@@ -19,7 +19,13 @@ from frappe.utils import add_days, cint, flt, getdate
 from kamra.authz import assert_property_access, require_roles
 from kamra.business_date import get_business_date
 from kamra.ledger import code_for_charge_type, home_currency, minor_unit, save_folio
-from kamra.pricing import active_holiday_package, billing_room_type, billing_segments, nightly_billing_room_types, rate_quantum
+from kamra.pricing import (
+	active_holiday_package,
+	billing_room_type,
+	billing_segments,
+	nightly_billing_room_types,
+	rate_quantum,
+)
 
 ELEMENT_TYPES = ("Meal", "Spa", "Transport", "F&B Allowance", "Utility/Amenity")
 ALLOWANCE_BASES = (
@@ -455,6 +461,15 @@ def _get_reservation_checked(reservation: str):
 	return res
 
 
+def _carries_forward_within_stay(res) -> bool:
+	field = "custom_carry_forward_policy"
+	return bool(
+		res.get("meal_plan")
+		and frappe.db.has_column("Meal Plan", field)
+		and frappe.db.get_value("Meal Plan", res.meal_plan, field) == "Carry Forward Within Stay"
+	)
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "F&B Manager", "POS Integrator", "Kamra Agent")
 def consume_package_allowance(
@@ -529,8 +544,10 @@ def consume_package_allowance(
 			}
 
 	rows = [r for r in all_rows if r.status == "Open" and _matches_scope(r)]
-	# Prefer exact business_date allowance bucket before earlier/other open stay buckets.
-	rows.sort(key=lambda r: (0 if str(getdate(r.business_date)) == bd else 1, str(r.business_date)))
+	if _carries_forward_within_stay(res):
+		rows.sort(key=lambda r: (getdate(r.business_date), r.name))
+	else:
+		rows.sort(key=lambda r: (0 if str(getdate(r.business_date)) == bd else 1, str(r.business_date)))
 
 	remaining_to_cover = req_amount
 	absorbed_total = Decimal(0)
@@ -683,15 +700,22 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 
 def expire_daily_allowances(res, business_date) -> dict:
 	"""Night Audit Step 9 helper: settle prior-day unconsumed allowances as package breakage."""
-	bd = str(getdate(business_date))
+	audit_date = getdate(business_date)
+	date_operator = "<"
+	if res.get("check_out_date") and _carries_forward_within_stay(res):
+		if audit_date < getdate(res.check_out_date):
+			return {"count": 0, "breakage_amount": 0.0}
+		date_operator = "<="
+
+	bd = str(audit_date)
 	unit = minor_unit(res.property)
 	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
 	rows = frappe.db.sql(
-		"""
+		f"""
 		SELECT name, allocated_amount, consumed_amount
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s
-		  AND status = 'Open' AND business_date < %(bd)s
+		  AND status = 'Open' AND business_date {date_operator} %(bd)s
 		FOR UPDATE
 		""",
 		{"res": res.name, "prop": res.property, "bd": bd},
