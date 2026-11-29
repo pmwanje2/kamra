@@ -10643,7 +10643,8 @@ def _move_price(res, new_type: str | None, rate_mode: str,
 				frappe.throw(_("A paid room move needs a server-priced reservation."))
 			resolved = contract_rate(
 				res.property, new_type, res.rate_plan, start, end,
-				res.adults, billable_children(res, room_type=new_type), res.get("extra_beds"), company=res.get("company"))
+				res.adults, billable_children(res, room_type=new_type), res.get("extra_beds"), company=res.get("company"),
+				group_booking=res.get("group_booking"), reservation=res.name)
 			if resolved:
 				if not res.get("auto_price"):
 					frappe.throw(_("A paid room move needs a server-priced reservation."))
@@ -10914,6 +10915,7 @@ def _is_tariff_target_plan(doc, plan: str, check_in_date=None, check_out_date=No
 			doc.property, doc.room_type, plan,
 			check_in_date or doc.check_in_date, check_out_date or doc.check_out_date,
 			doc.adults, billable_children(doc), doc.get("extra_beds"), company=doc.get("company"),
+			group_booking=doc.get("group_booking"), reservation=doc.name,
 		))
 	except ContractRateRefused:
 		return True
@@ -11299,7 +11301,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
               discount_currency: str | None = None,
               discount_reason: str | None = None, night_discounts=None,
               fixed_rate: int = 0, supervisor_pin: str | None = None,
-              supervisor_user: str | None = None, travel_agent: str | None = None):
+              supervisor_user: str | None = None, travel_agent: str | None = None,
+              group_booking: str | None = None, reservation: str | None = None):
 	"""Price a stay. With a company and no rate plan, the company's
 	negotiated plan applies - the same plan create_booking stores.
 	check_in_time / check_out_time price an hourly or block day-use plan.
@@ -11326,12 +11329,14 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	rate_plan = resolve_rate_plan(property, rate_plan)
 	typed = _check_night_prices(
 		property, room_type, check_in_date, check_out_date, night_prices,
-		voucher_code=voucher_code, rate_plan=rate_plan, company=company, travel_agent=travel_agent)
+		voucher_code=voucher_code, rate_plan=rate_plan, company=company,
+		group_booking=group_booking, travel_agent=travel_agent)
 	if not typed:
 		rate_plan = resolve_booking_rate_plan(
 			property, room_type, check_in_date, check_out_date,
 			rate_plan=rate_plan, company=company, travel_agent=travel_agent,
 			adults=int(adults), children=int(children), extra_beds=extra_beds,
+			group_booking=group_booking, reservation=reservation,
 		)
 	try:
 		q = quote_with_contract(property, room_type, check_in_date, check_out_date,
@@ -11339,6 +11344,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 		                        rate_plan or None, voucher_code or None,
 		                        over_capacity_charge=float(over_capacity_charge or 0),
 		                        pets=int(pets or 0), company=company or None,
+		                        group_booking=group_booking, reservation=reservation,
 		                        check_in_time=check_in_time or None, check_out_time=check_out_time or None,
 		                        extra_beds=extra_beds,
 		                        night_prices=[{"date": d, "price": str(p)} for d, p in typed.items()],
@@ -11855,7 +11861,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	if rate_plan and rate_cur == property_currency(property):
 		resolved_ct = contract_rate(
 			property, room_type, rate_plan, check_in_date, check_out_date,
-			int(adults), int(children), extra_beds_count, company=company,
+			int(adults), int(children), extra_beds_count, company=company, group_booking=group_booking,
 		)
 		if resolved_ct:
 			rate_cur = effective_rate_currency(property, contract_tariff=resolved_ct[1], rate_plan=rate_plan)
@@ -12984,7 +12990,7 @@ def verify_cashier_pin(property: str, pin: str):
 
 def _block_prices(property: str, check_in_date: str, check_out_date: str,
                   blocks, company: str | None = None, rate_plan: str | None = None,
-                  *, allow_unavailable: bool = False) -> dict:
+                  *, group_booking: str | None = None, allow_unavailable: bool = False) -> dict:
 	"""What a room block costs: per room type, its rooms per night × the
 	night's rate (the group rate when set, else the rate-card price for 2
 	adults, room only, on the company's negotiated rate plan when it has
@@ -13014,7 +13020,7 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			price_block = quote if rate else quote_with_contract
 			q = price_block(property, rt, check_in_date, check_out_date,
 			                min(2, cint(rt_doc.adults_capacity) or 2), 0, company=company,
-			                rate_plan=rate_plan, **({"agreed_rate": rate} if rate else {}))
+			                rate_plan=rate_plan, **({"agreed_rate": rate} if rate else {"group_booking": group_booking}))
 			# the quote's nights are the plan-free card; its room total is
 			# the plan's. Each night carries the plan's share, as the folio
 			# posts it (rate_plan_factor).
@@ -13103,7 +13109,7 @@ def group_quotation(group_booking: str):
 	prices = _block_prices(gb.property, str(gb.check_in_date), str(gb.check_out_date), [
 		{"room_type": b.room_type, "rooms_blocked": b.rooms_blocked,
 		 "block_rate": b.block_rate, "nightly_counts": b.get("nightly_counts")}
-		for b in gb.blocks], company=gb.get("company"), rate_plan=gb.get("rate_plan"))
+		for b in gb.blocks], company=gb.get("company"), rate_plan=gb.get("rate_plan"), group_booking=gb.name)
 	contact = None
 	if gb.get("master_reservation"):
 		contact = frappe.db.get_value("Reservation", gb.master_reservation, "guest_name")
@@ -13595,7 +13601,7 @@ def group_detail(group_booking: str):
 	prices = _block_prices(gb.property, str(gb.check_in_date), str(gb.check_out_date), [
 		{"room_type": b.room_type, "rooms_blocked": b.rooms_blocked,
 		 "block_rate": b.block_rate, "nightly_counts": b.get("nightly_counts")}
-		for b in gb.blocks], company=gb.get("company"), rate_plan=gb.get("rate_plan"), allow_unavailable=True)
+		for b in gb.blocks], company=gb.get("company"), rate_plan=gb.get("rate_plan"), group_booking=gb.name, allow_unavailable=True)
 	rooming = frappe.get_all(
 		"Reservation",
 		filters={"group_booking": gb.name},
