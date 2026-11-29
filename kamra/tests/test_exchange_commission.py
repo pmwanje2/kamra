@@ -187,3 +187,12 @@ class ExchangeCommissionTests(AuditTestCase):
 		ledger.upsert_exchange_rate(PROP_A, self.currency, 3650, 3770, 4, 550)
 		row = ledger.upsert_exchange_rate(PROP_A, self.currency, buy_rate=3660)
 		self.assertEqual((row.buy_rate, row.sell_rate, row.service_tax_pct, row.max_exchange), (3660, 3770, 4, 550))
+
+	def test_rate_limit_fits_storage_before_saving(self):
+		self.rate()
+		for maximum in (1e25, 1e12):
+			with self.assertRaisesRegex(frappe.ValidationError, "Transaction limit"):
+				ledger.upsert_exchange_rate(PROP_A, self.currency, max_exchange=maximum)
+		self.assertEqual(frappe.db.get_value("Exchange Rate", {"property": PROP_A}, "max_exchange"), 100)
+		row = ledger.upsert_exchange_rate(PROP_A, self.currency, max_exchange=999_999_999_999)
+		self.assertEqual(row.max_exchange, 999_999_999_999)

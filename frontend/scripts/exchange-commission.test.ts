@@ -88,3 +88,38 @@ test("two consecutive saves send only the latest edits and show the server value
     await page.context().close()
   })
 }, 90000)
+
+test("saving commission invalidates the old payout until the next calculation", async () => {
+  await withFixture(async (browser, origin) => {
+    let rate = { currency: "USD", buy_rate: 3650, sell_rate: 3750, service_tax_pct: 2, rate_date: "2031-03-12" }
+    const page = await fixturePage(browser, origin, "Hotel Admin", { width: 1024, height: 900 }, {
+      "kamra.api.property_locale": { currency: "UGX", locale: "en-GB" },
+      "kamra.ledger.exchange_history": { transactions: [] },
+    })
+    await page.route("**/kamra.ledger.list_exchange_rates", route =>
+      route.fulfill({ json: { message: { business_date: rate.rate_date, rates: [rate] } } }))
+    await page.route("**/kamra.ledger.currency_calculator", route => {
+      const fee = 365000 * rate.service_tax_pct / 100
+      return route.fulfill({ json: { message: {
+        direction: "Buy", currency: "USD", fx_amount: 100, net_rate: (365000 - fee) / 100,
+        gross_local: 365000, commission_amount: fee, total: 365000 - fee,
+      } } })
+    })
+    await page.route("**/kamra.ledger.upsert_exchange_rate", route => {
+      rate = { ...rate, ...route.request().postDataJSON() }
+      return route.fulfill({ json: { message: rate } })
+    })
+    await settled(page, "/hotel/cashier/fx")
+    const calculate = page.getByRole("button", { name: "Calculate", exact: true })
+    await calculate.click()
+    const oldPayout = page.getByText("357,700 UGX", { exact: true })
+    await oldPayout.waitFor()
+    await page.getByPlaceholder("CCY").fill("USD")
+    await page.getByLabel("Commission %").fill("4")
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect.poll(() => oldPayout.count()).toBe(0)
+    await calculate.click()
+    await page.getByText("350,400 UGX", { exact: true }).waitFor()
+    await page.context().close()
+  })
+}, 90000)
