@@ -32,6 +32,7 @@ class TestPackageCarryForward(unittest.TestCase):
 		self.db = Mock(sql=self.sql, set_value=self.set_value)
 		self.db.has_column.return_value = True
 		self.db.get_value.return_value = "Carry Forward Within Stay"
+
 		def decorator(*args, **kwargs):
 			return lambda fn: fn
 
@@ -39,7 +40,12 @@ class TestPackageCarryForward(unittest.TestCase):
 			"frappe": SimpleNamespace(db=self.db, whitelist=decorator, _=str),
 			"frappe.utils": Mock(getdate=lambda value: date.fromisoformat(str(value))),
 			"kamra.authz": Mock(assert_property_access=None, require_roles=decorator),
-			"kamra.ledger": Mock(code_for_charge_type=None, home_currency=None, save_folio=None, minor_unit=lambda prop: Decimal("0.01")),
+			"kamra.ledger": Mock(
+				code_for_charge_type=None,
+				home_currency=None,
+				save_folio=None,
+				minor_unit=lambda prop: Decimal("0.01"),
+			),
 			"kamra.pricing": Mock(),
 			"kamra.business_date": Mock(),
 			"kamra.folio": Mock(),
@@ -54,11 +60,14 @@ class TestPackageCarryForward(unittest.TestCase):
 		self.add_row("B", "2026-03-01")
 
 	def add_row(self, name, day):
-		self.conn.execute("""
+		self.conn.execute(
+			"""
 			INSERT INTO `tabReservation Package Allowance`
 			(name, business_date, allocated_amount, consumed_amount, status, creation)
 			VALUES (?, ?, 10, 2, 'Open', (SELECT COUNT(*) FROM `tabReservation Package Allowance`))
-		""", (name, day))
+		""",
+			(name, day),
+		)
 
 	def sql(self, query, params, as_dict=False):
 		query = query.replace("FOR UPDATE", "")
