@@ -1243,7 +1243,10 @@ def contract_rate(property, room_type, rate_plan, check_in, check_out, adults, c
 		raise ContractRateRefused(_("The contract rate is incomplete. Ask a manager to check the tariff."))
 	prop_currency = property_currency(property)
 	if currency != prop_currency and frappe.db.exists("DocType", "Currency Exchange") and workflow_state_field("Currency Exchange"):
-		published = posting_fx_rate(property, currency, fx_date)
+		# A group block keeps the approved selling rate from its lock date.
+		policy = result.get("fx_lock_policy") or form["fx_lock_policy"]
+		block_locked = policy == "Fixed at Block" and (group_booking or reservation)
+		published = posting_fx_rate(property, currency, price_date if block_locked else fx_date)
 		if published != (fx, price_date):
 			raise PostingFXRefused(_("No single approved posting exchange rate for {0}.").format(currency))
 	step, mode = plan.get("rounding_step"), plan.get("rounding_mode") or "Nearest"

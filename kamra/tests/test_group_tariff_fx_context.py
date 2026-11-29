@@ -27,11 +27,15 @@ class GroupTariffContextTests(MultiCurrencyDiscountHarness):
 		self.assertNotIn("group_booking", form)
 
 	def test_get_quote_checks_and_prices_with_context(self):
-		with (patch.object(self.api, "comp_rate_governance", return_value=None),
-		      patch.object(self.pricing, "tax_basis", return_value=None)):
+		with (
+			patch.object(self.api, "comp_rate_governance", return_value=None),
+			patch.object(self.pricing, "tax_basis", return_value=None),
+		):
 			self.api.get_quote(*STAY, rate_plan="BB-USD", group_booking="GRP-001", reservation="RES-001")
-		self.assertEqual([(f.get("group_booking"), f.get("reservation")) for f in self.tariff_forms()],
-		                 [("GRP-001", "RES-001")] * 2)
+		self.assertEqual(
+			[(f.get("group_booking"), f.get("reservation")) for f in self.tariff_forms()],
+			[("GRP-001", "RES-001")] * 2,
+		)
 
 	def test_reservation_prices_with_its_group_and_name(self):
 		doc = self.make_res("RES-001", is_new=True, group_booking="GRP-001", agreed_rate=0)
@@ -40,11 +44,19 @@ class GroupTariffContextTests(MultiCurrencyDiscountHarness):
 		self.assertEqual((form.get("group_booking"), form.get("reservation")), ("GRP-001", "RES-001"))
 
 	def test_group_quotation_prices_its_block(self):
-		self.add("Group Booking", "GRP-001", property=STAY[0], check_in_date=STAY[2],
-		         check_out_date=STAY[3], rate_plan="BB-USD",
-		         blocks=[Doc(room_type=STAY[1], rooms_blocked=1, block_rate=0)])
-		with (patch("kamra.localization.pack_for") as pack_for,
-		      patch.object(self.api, "_quotation_header", return_value={})):
+		self.add(
+			"Group Booking",
+			"GRP-001",
+			property=STAY[0],
+			check_in_date=STAY[2],
+			check_out_date=STAY[3],
+			rate_plan="BB-USD",
+			blocks=[Doc(room_type=STAY[1], rooms_blocked=1, block_rate=0)],
+		)
+		with (
+			patch("kamra.localization.pack_for") as pack_for,
+			patch.object(self.api, "_quotation_header", return_value={}),
+		):
 			pack_for.return_value.calculate_room_tax.return_value = 0
 			self.api.group_quotation("GRP-001")
 		self.assertEqual(self.tariff_forms()[-1].get("group_booking"), "GRP-001")
@@ -88,11 +100,15 @@ class GroupTariffContextTests(MultiCurrencyDiscountHarness):
 	def test_quote_and_booking_refuse_hand_priced_night_at_block_rate(self):
 		self.roles = ["Hotel Admin"]
 		prices = dict(group_booking="GRP-001", night_prices=[{"date": STAY[2], "price": 50}])
+
 		def block_rate(group, room_type):
 			return 100 if (group, room_type) == ("GRP-001", STAY[1]) else 0
-		with (patch("kamra.group_blocks.group_rate", side_effect=block_rate),
-		      patch.object(self.api, "comp_rate_governance", return_value=None),
-		      patch.object(self.pricing, "tax_basis", return_value=None)):
+
+		with (
+			patch("kamra.group_blocks.group_rate", side_effect=block_rate),
+			patch.object(self.api, "comp_rate_governance", return_value=None),
+			patch.object(self.pricing, "tax_basis", return_value=None),
+		):
 			with self.assertRaisesRegex(self.frappe.ValidationError, "the group's block rate") as booking:
 				self.api.create_booking(*STAY, guest_name="Group guest", room="101", **prices)
 			with self.assertRaisesRegex(self.frappe.ValidationError, "the group's block rate") as quote:

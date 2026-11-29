@@ -11329,7 +11329,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	rate_plan = resolve_rate_plan(property, rate_plan)
 	typed = _check_night_prices(
 		property, room_type, check_in_date, check_out_date, night_prices,
-		voucher_code=voucher_code, rate_plan=rate_plan, company=company, travel_agent=travel_agent)
+		voucher_code=voucher_code, rate_plan=rate_plan, company=company,
+		group_booking=group_booking, travel_agent=travel_agent)
 	if not typed:
 		rate_plan = resolve_booking_rate_plan(
 			property, room_type, check_in_date, check_out_date,
