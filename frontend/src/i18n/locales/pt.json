@@ -7336,5 +7336,9 @@
   "Credit notes": "Notas de crédito",
   "Control gap": "Lacuna de controle",
   "Credited amount": "Valor creditado",
-  "Configured cashiers": "Caixas configurados"
+  "Configured cashiers": "Caixas configurados",
+  "Net Buy rate": "Taxa líquida de compra",
+  "Net Sell rate": "Taxa líquida de venda",
+  "Gross": "Valor bruto",
+  "Transaction limit": "Limite por transação"
 }

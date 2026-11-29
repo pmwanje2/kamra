@@ -7931,5 +7931,9 @@
   "Agreed contract rate": "Tarif contractuel convenu",
   "Total {total} · Advance {balance}": "Total {total} · Avance {balance}",
   "Contract currency ({currency})": "Devise du contrat ({currency})",
-  "Approx. {cur} {total} (advance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}.": "Env. {cur} {total} (avance {cur} {balance}) au taux de {rate}, cours du {date}. Les montants de la facture fiscale sont en {home}."
+  "Approx. {cur} {total} (advance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}.": "Env. {cur} {total} (avance {cur} {balance}) au taux de {rate}, cours du {date}. Les montants de la facture fiscale sont en {home}.",
+  "Net Buy rate": "Taux d’achat net",
+  "Net Sell rate": "Taux de vente net",
+  "Gross": "Montant brut",
+  "Transaction limit": "Plafond par transaction"
 }

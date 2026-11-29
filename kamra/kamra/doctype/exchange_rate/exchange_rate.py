@@ -5,4 +5,7 @@ from frappe.model.document import Document
 
 
 class ExchangeRate(Document):
-	pass
+	def validate(self):
+		from kamra.ledger import validate_exchange_terms
+
+		validate_exchange_terms(self.service_tax_pct, self.max_exchange)

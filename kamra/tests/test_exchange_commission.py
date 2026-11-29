@@ -1,7 +1,7 @@
 import frappe
 
 from kamra import cashier, ledger
-from kamra.tests.audit_fixtures import AuditTestCase, PROP_A, TODAY, make_property
+from kamra.tests.audit_fixtures import PROP_A, TODAY, AuditTestCase, make_property
 
 
 class ExchangeCommissionTests(AuditTestCase):

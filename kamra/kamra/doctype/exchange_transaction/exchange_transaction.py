@@ -5,4 +5,9 @@ from frappe.model.document import Document
 
 
 class ExchangeTransaction(Document):
-	pass
+	def get_formatted(self, fieldname, *args, **kwargs):
+		if fieldname in ("local_amount", "service_tax", "net_local"):
+			from kamra.ledger import _fmt_currency, currency_precision, home_currency
+
+			return f"{home_currency(self.property)} {_fmt_currency(self.get(fieldname), currency_precision(self.property))}"
+		return super().get_formatted(fieldname, *args, **kwargs)

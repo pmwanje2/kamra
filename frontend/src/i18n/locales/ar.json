@@ -7468,5 +7468,9 @@
   "Agreed contract rate": "سعر العقد المتفق عليه",
   "Total {total} · Advance {balance}": "الإجمالي {total} · الدفعة المقدمة {balance}",
   "Contract currency ({currency})": "عملة العقد ({currency})",
-  "Approx. {cur} {total} (advance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}.": "حوالي {cur} {total} (دفعة مقدمة {cur} {balance}) بسعر {rate}، سعر يوم {date}. مبالغ الفاتورة الضريبية بعملة {home}."
+  "Approx. {cur} {total} (advance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}.": "حوالي {cur} {total} (دفعة مقدمة {cur} {balance}) بسعر {rate}، سعر يوم {date}. مبالغ الفاتورة الضريبية بعملة {home}.",
+  "Net Buy rate": "سعر الشراء الصافي",
+  "Net Sell rate": "سعر البيع الصافي",
+  "Gross": "الإجمالي قبل العمولة",
+  "Transaction limit": "الحد الأقصى للمعاملة"
 }

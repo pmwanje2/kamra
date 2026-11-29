@@ -7408,5 +7408,9 @@
   "Credit notes": "贷项通知单",
   "Control gap": "控制缺口",
   "Credited amount": "冲减金额",
-  "Configured cashiers": "已配置收银员"
+  "Configured cashiers": "已配置收银员",
+  "Net Buy rate": "净买入汇率",
+  "Net Sell rate": "净卖出汇率",
+  "Gross": "毛额",
+  "Transaction limit": "单笔交易限额"
 }

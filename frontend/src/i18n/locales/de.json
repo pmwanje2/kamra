@@ -872,5 +872,11 @@
   "Venues ({n})": "Veranstaltungsräume ({n})",
   "Other ({n})": "Sonstige ({n})",
   "Negotiated": "Ausgehandelt",
-  "Rate plans and contract tariffs set the price for all bookings at this property.": "Ratenpläne und Vertragstarife bestimmen den Preis für alle Buchungen in dieser Unterkunft."
+  "Rate plans and contract tariffs set the price for all bookings at this property.": "Ratenpläne und Vertragstarife bestimmen den Preis für alle Buchungen in dieser Unterkunft.",
+  "Net Buy rate": "Nettoankaufskurs",
+  "Net Sell rate": "Nettoverkaufskurs",
+  "Gross": "Bruttobetrag",
+  "Transaction limit": "Limit je Transaktion",
+  "Commission %": "Provision (%)",
+  "Commission": "Provision"
 }
