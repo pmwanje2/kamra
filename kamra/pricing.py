@@ -1176,7 +1176,7 @@ class PostingFXRefused(ContractRateRefused):
 
 
 def contract_rate(property, room_type, rate_plan, check_in, check_out, adults, children, extra_beds=0, *,
-                  company=None, pricing_event="reservation", fx_date=None):
+                  company=None, pricing_event="reservation", fx_date=None, group_booking=None, reservation=None):
 	"""Resolve an optional contract without reading the provider's records.
 
 	The resolver is told the plan's exchange-rate lock and rounding, the
@@ -1209,6 +1209,10 @@ def contract_rate(property, room_type, rate_plan, check_in, check_out, adults, c
 	        "rounding_mode": plan.get("rounding_mode") or "Nearest", "pricing_event": pricing_event}
 	if company:
 		form["company"] = company
+	if group_booking:
+		form["group_booking"] = group_booking
+	if reservation:
+		form["reservation"] = reservation
 	if fx_date:
 		form["fx_date"] = str(getdate(fx_date))
 	# the plan's own contract, else the nearest base plan's
@@ -1503,7 +1507,8 @@ def contract_tariff_for_new_dates(reservation, booked_check_in, booked_check_out
 		start, end = run[0], str(getdate(add_days(run[-1], 1)))
 		resolved = contract_rate(reservation.property, billing_room_type(reservation), reservation.rate_plan, start, end,
 			reservation.adults, billable_children(reservation), reservation.get("extra_beds"),
-			company=pricing_company, fx_date=tariff.get("fx_date"))
+			company=pricing_company, fx_date=tariff.get("fx_date"),
+			group_booking=reservation.get("group_booking"), reservation=reservation.get("name"))
 		if not resolved:
 			frappe.throw(_("The contract has no valid rate for the added nights {0} to {1}. Ask a manager to check "
 			               "the tariff, or keep the stay's dates.").format(start, end), ContractRateRefused)
@@ -1736,6 +1741,7 @@ def resolve_booking_rate_plan(
 	rate_plan: str | None = None,
 	company: str | None = None,
 	group_booking: str | None = None,
+	reservation: str | None = None,
 	travel_agent: str | None = None,
 	adults: int = 2,
 	children: int = 0,
@@ -1788,7 +1794,7 @@ def resolve_booking_rate_plan(
 		try:
 			contract_rate(
 				property, room_type, candidate, check_in_date, check_out_date,
-				adults, children, extra_beds, company=company,
+				adults, children, extra_beds, company=company, group_booking=group_booking, reservation=reservation,
 			)
 		except ContractRateRefused as exc:
 			rt_label = frappe.db.get_value("Room Type", room_type, "room_type_name") or room_type
@@ -1845,7 +1851,7 @@ def resolve_group_rate_plan(
 def quote_with_contract(property, room_type, check_in_date, check_out_date, adults=2, children=0,
 	                    meal_plan=None, rate_plan=None, voucher_code=None, *, extra_beds=0,
 	                    discount_type=None, discount_value=0, discount_currency=None,
-	                    night_discounts=None, travel_agent=None, **kwargs):
+	                    night_discounts=None, travel_agent=None, group_booking=None, reservation=None, **kwargs):
 	"""Use the same quote math as a booking with an agreed room rate. A desk
 	discount comes off the contract's agreed rate, which stays the gross."""
 	if date_diff(check_out_date, check_in_date) < 0:
@@ -1858,7 +1864,8 @@ def quote_with_contract(property, room_type, check_in_date, check_out_date, adul
 			                                    travel_agent=travel_agent, required=required)
 	resolved = contract_rate(property, room_type,
 		rate_plan or negotiated_rate_plan(property, kwargs.get("company")),
-		check_in_date, check_out_date, adults, children, extra_beds, company=kwargs.get("company"))
+		check_in_date, check_out_date, adults, children, extra_beds, company=kwargs.get("company"),
+		group_booking=group_booking, reservation=reservation)
 	nights = {night["date"]: night["agreed_rate"] for night in (resolved[1].get("nights") or [])} if resolved else {}
 	q = quote(property, room_type, check_in_date, check_out_date, adults, children,
 	          meal_plan, rate_plan, voucher_code, agreed_rate=resolved[0] if resolved else 0,

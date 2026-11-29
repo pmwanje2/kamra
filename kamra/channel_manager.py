@@ -1184,6 +1184,7 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 			resolved_rate_plan = resolve_booking_rate_plan(
 				conn.property, room_type, e["check_in"], e["check_out"],
 				rate_plan=mapped_rate_plan,
+				reservation=existing.name if existing and existing.status != "Cancelled" else None,
 				adults=e.get("adults") or 2, children=e.get("children") or 0,
 				check_availability=not bool(e.get("total")),
 			)
