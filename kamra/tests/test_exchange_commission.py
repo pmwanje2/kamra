@@ -70,3 +70,70 @@ class ExchangeCommissionTests(AuditTestCase):
 				ledger.post_exchange(PROP_A, self.currency, 100.01, direction)
 		self.assertFalse(frappe.db.exists("Exchange Transaction", {"property": PROP_A}))
 		self.assertFalse(frappe.db.exists("Cashier Transaction", {"property": PROP_A, "kind": "Exchange"}))
+
+	def test_invalid_fx_amounts(self):
+		self.rate()
+		cashier.open_session(PROP_A, 400000)
+		for amount in (-101, 0, float("nan"), float("inf"), float("-inf")):
+			for method in (ledger.currency_calculator, ledger.post_exchange):
+				with self.assertRaisesRegex(frappe.ValidationError, "FX amount"):
+					method(PROP_A, self.currency, amount)
+		self.assertFalse(frappe.db.exists("Exchange Transaction", {"property": PROP_A}))
+
+	def test_fx_amount_matches_foreign_minor_unit(self):
+		self.rate("KWD", sell=2)
+		cashier.open_session(PROP_A, 10)
+		for method in (ledger.currency_calculator, ledger.post_exchange):
+			with self.assertRaisesRegex(frappe.ValidationError, "decimal places"):
+				method(PROP_A, "USD", 0.001, "Sell")
+		self.assertEqual(ledger.post_exchange(PROP_A, "USD", 0.01, "Sell")["total"], 0.020)
+
+	def test_reject_invalid_commission_on_save(self):
+		self.rate()
+		for pct in (-2, 100, 101, float("nan"), float("inf"), float("-inf")):
+			with self.assertRaisesRegex(frappe.ValidationError, "Commission"):
+				ledger.upsert_exchange_rate(PROP_A, self.currency, 1, 2, service_tax_pct=pct)
+		doc = frappe.get_doc("Exchange Rate", {"property": PROP_A})
+		doc.service_tax_pct = 100
+		with self.assertRaisesRegex(frappe.ValidationError, "Commission"):
+			doc.save()
+
+	def test_reject_bad_commission_in_legacy_row(self):
+		self.rate()
+		cashier.open_session(PROP_A, 400000)
+		for pct in (-2, 100, 101):
+			frappe.db.set_value("Exchange Rate", {"property": PROP_A}, "service_tax_pct", pct)
+			for method in (ledger.currency_calculator, ledger.post_exchange):
+				with self.assertRaisesRegex(frappe.ValidationError, "Commission"):
+					method(PROP_A, self.currency, 1)
+
+	def test_exchange_requires_open_till_even_for_administrator(self):
+		self.rate()
+		with self.assertRaisesRegex(frappe.ValidationError, "NO_OPEN_SESSION"):
+			ledger.post_exchange(PROP_A, self.currency, 1)
+		self.assertFalse(frappe.db.exists("Exchange Transaction", {"property": PROP_A}))
+
+	def test_rate_update_preserves_omitted_controls(self):
+		self.rate()
+		for kwargs in ({}, {"service_tax_pct": None, "max_exchange": None}):
+			row = ledger.upsert_exchange_rate(PROP_A, self.currency, 3660, 3760, **kwargs)
+			self.assertEqual((row.service_tax_pct, row.max_exchange), (2, 100))
+		row = ledger.upsert_exchange_rate(PROP_A, self.currency, 3660, 3760, 0, 0)
+		self.assertEqual((row.service_tax_pct, row.max_exchange), (0, 0))
+
+	def test_history_retains_quoted_net_rate(self):
+		self.rate("KWD", buy=2.225)
+		cashier.open_session(PROP_A, 10)
+		q = ledger.post_exchange(PROP_A, self.currency, 1)
+		ledger.upsert_exchange_rate(PROP_A, self.currency, 5, 6)
+		row, = ledger.exchange_history(PROP_A)["transactions"]
+		self.assertEqual((row.net_rate, row.net_local), (2.1805, 2.180))
+		self.assertEqual(frappe.get_doc("Exchange Transaction", q["transaction"]).net_rate, row.net_rate)
+
+	def test_exchange_print_uses_home_precision(self):
+		self.rate("KWD", buy=2.225)
+		cashier.open_session(PROP_A, 10)
+		q = ledger.post_exchange(PROP_A, self.currency, 1)
+		html = frappe.get_print("Exchange Transaction", q["transaction"], print_format="Standard")
+		for amount in ("2.225", "0.045", "2.180"):
+			self.assertIn(amount, html)
