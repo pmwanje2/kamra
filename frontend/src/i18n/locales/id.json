@@ -872,5 +872,11 @@
   "Venues ({n})": "Ruang acara ({n})",
   "Other ({n})": "Lainnya ({n})",
   "Negotiated": "Dinegosiasikan",
-  "Rate plans and contract tariffs set the price for all bookings at this property.": "Paket tarif dan tarif kontrak menentukan harga semua pemesanan di properti ini."
+  "Rate plans and contract tariffs set the price for all bookings at this property.": "Paket tarif dan tarif kontrak menentukan harga semua pemesanan di properti ini.",
+  "Net Buy rate": "Kurs beli neto",
+  "Net Sell rate": "Kurs jual neto",
+  "Gross": "Jumlah bruto",
+  "Transaction limit": "Batas per transaksi",
+  "Commission %": "Komisi (%)",
+  "Commission": "Komisi"
 }
