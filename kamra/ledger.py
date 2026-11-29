@@ -2982,8 +2982,8 @@ def validate_exchange_terms(commission, limit):
 
 @frappe.whitelist(methods=["POST"])
 @require_roles("Finance", "Hotel Admin")  # payments convert at this: no agent sets it
-def upsert_exchange_rate(property: str, currency: str, buy_rate: float,
-                         sell_rate: float, service_tax_pct: float | None = None,
+def upsert_exchange_rate(property: str, currency: str, buy_rate: float | None = None,
+                         sell_rate: float | None = None, service_tax_pct: float | None = None,
                          max_exchange: float | None = None):
 	"""Set today's (business date) rate for one foreign currency. Rates are
 	home-currency units per 1 foreign unit. A rate typed in here is Manual
@@ -2994,8 +2994,6 @@ def upsert_exchange_rate(property: str, currency: str, buy_rate: float,
 		frappe.throw("Currency must be a 3-letter ISO code, e.g. USD.")
 	if currency == home_currency(property):
 		frappe.throw(f"{currency} is this hotel's own currency.")
-	if float(buy_rate or 0) <= 0 or float(sell_rate or 0) <= 0:
-		frappe.throw("Buy and sell rates must be above zero.")
 	bd = get_business_date(property)
 	existing = frappe.db.get_value(
 		"Exchange Rate",
@@ -3004,35 +3002,22 @@ def upsert_exchange_rate(property: str, currency: str, buy_rate: float,
 	)
 	if existing:
 		doc = frappe.get_doc("Exchange Rate", existing)
-		doc.buy_rate = float(buy_rate)
-		doc.sell_rate = float(sell_rate)
-		if service_tax_pct is not None:
-			doc.service_tax_pct = service_tax_pct
-		if max_exchange is not None:
-			doc.max_exchange = max_exchange
-		doc.source = "Manual"
-		doc.set_by = frappe.session.user
-		doc.market_rate = None
-		doc.save(ignore_permissions=True)
 	else:
-		# Carry the last configured terms forward when Finance posts a new day's rates.
+		# A new business date requires both rates. Carry forward only the desk terms.
 		previous = frappe.db.get_value(
 			"Exchange Rate", {"property": property, "currency": currency, "rate_date": ["<", bd], "disabled": 0},
 			["service_tax_pct", "max_exchange"], as_dict=True, order_by="rate_date desc",
 		) or {}
-		doc = frappe.get_doc({
-			"doctype": "Exchange Rate",
-			"property": property,
-			"currency": currency.upper(),
-			"rate_date": bd,
-			"buy_rate": float(buy_rate),
-			"sell_rate": float(sell_rate),
-			"service_tax_pct": previous.get("service_tax_pct") if service_tax_pct is None else service_tax_pct,
-			"max_exchange": previous.get("max_exchange") if max_exchange is None else max_exchange,
-			"source": "Manual",
-			"set_by": frappe.session.user,
-		})
-		doc.insert(ignore_permissions=True)
+		doc = frappe.get_doc({"doctype": "Exchange Rate", "property": property, "currency": currency,
+		                      "rate_date": bd, **previous})
+	for field, value in (("buy_rate", buy_rate), ("sell_rate", sell_rate),
+	                     ("service_tax_pct", service_tax_pct), ("max_exchange", max_exchange)):
+		if value is not None:
+			doc.set(field, value)
+	if not (flt(doc.buy_rate) > 0 and flt(doc.sell_rate) > 0):
+		frappe.throw("Buy and sell rates must be above zero.")
+	doc.update({"source": "Manual", "set_by": frappe.session.user, "market_rate": None})
+	doc.save(ignore_permissions=True)
 	return doc.as_dict()
 
 
@@ -3217,6 +3202,9 @@ def auto_fetch_exchange_rates():
 			                 message=frappe.get_traceback())
 
 
+_EXCHANGE_STORAGE_LIMIT = Decimal("1e12")  # DECIMAL(21,9) columns
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Kamra Agent")
 def currency_calculator(property: str, currency: str, fx_amount: float | str,
@@ -3231,11 +3219,9 @@ def currency_calculator(property: str, currency: str, fx_amount: float | str,
 		frappe.throw("FX amount must be numeric.")
 	if not amount.is_finite() or amount <= 0:
 		frappe.throw("FX amount must be finite and above zero.")
-	try:
-		rounded = amount.quantize(Decimal(1).scaleb(-places))
-	except InvalidOperation:
+	if amount >= _EXCHANGE_STORAGE_LIMIT:
 		frappe.throw("FX amount exceeds the supported range.")
-	if rounded != amount:
+	if amount.quantize(Decimal(1).scaleb(-places)) != amount:
 		frappe.throw(f"FX amount in {currency} allows at most {places} decimal places.")
 	bd = get_business_date(property)
 	# today's rate only, like payment_rate: an old rate is refused, not reused
@@ -3256,17 +3242,21 @@ def currency_calculator(property: str, currency: str, fx_amount: float | str,
 	commission = (local * fee_fraction).quantize(unit, rounding=ROUND_HALF_UP)
 	# Settle the displayed gross and fee in whole minor units.
 	sign = -1 if direction == "Buy" else 1
+	total = gross + sign * commission
+	net_rate = (rate * (1 + sign * fee_fraction)).quantize(Decimal("1e-9"), rounding=ROUND_HALF_UP)
+	if max(gross, total, net_rate) >= _EXCHANGE_STORAGE_LIMIT:
+		frappe.throw("FX amount exceeds the supported range.")
 	return {
 		"currency": currency,
 		"direction": direction,
 		"fx_amount": float(fx_amount),
 		"exchange_rate": float(rate),
-		"net_rate": float((rate * (1 + sign * fee_fraction)).quantize(Decimal("1e-9"), rounding=ROUND_HALF_UP)),
+		"net_rate": float(net_rate),
 		"local_amount": float(gross),
 		"gross_local": float(gross),
 		"service_tax": float(commission),
 		"commission_amount": float(commission),
-		"total": float(gross + sign * commission),
+		"total": float(total),
 		"max_exchange": rate_row.max_exchange,
 	}
 
@@ -3311,7 +3301,8 @@ def post_exchange(property: str, currency: str, fx_amount: float | str,
 		property, "Exchange", "Cash", amt,
 		folio=folio, reference=txn.name,
 		notes=f"{direction} {fx_amount} {currency} @ {calc['exchange_rate']}",
-		session=sess,
+		session=sess, currency=calc["currency"],
+		fx_amount=calc["fx_amount"] if direction == "Buy" else -calc["fx_amount"],
 	)
 	# ponytail: folio here is only a reference. Paying a bill in foreign
 	# money is api.add_folio_payment(currency=...), the one payment writer.
@@ -3466,17 +3457,22 @@ def exchange_history(property: str, business_date: str | None = None):
 		        "posted_at"],
 		order_by="posted_at desc",
 	)
-	# Rows predating net_local have a numeric default of zero. Use the actual
-	# local drawer movement for those receipts, including the original Buy sign.
+	# Rows predating net_local have a numeric default of zero.
 	legacy = [r for r in rows if not r.net_rate and not r.net_local]
 	if legacy:
-		movements = dict(frappe.get_all(
-			"Cashier Transaction", filters={"property": property, "kind": "Exchange",
-				"reference": ["in", [r.name for r in legacy]]}, fields=["reference", "amount"], as_list=True,
-		))
+		booked = _booked_exchange_amounts(property, [r.name for r in legacy])
 		for r in legacy:
-			r.net_local = abs(movements[r.name]) if r.name in movements else None
+			r.net_local = booked.get(r.name)
 	return {"business_date": date, "transactions": rows}
+
+
+def _booked_exchange_amounts(property: str, references: list[str]) -> dict[str, float]:
+	"""Net home amounts actually paid or received for legacy exchange receipts."""
+	movements = frappe.get_all(
+		"Cashier Transaction", filters={"property": property, "kind": "Exchange", "reference": ["in", references]},
+		fields=["reference", "amount"], as_list=True,
+	)
+	return {reference: abs(amount) for reference, amount in movements}
 
 
 # ── Reason codes ─────────────────────────────────────────────────────────────

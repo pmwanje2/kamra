@@ -44,8 +44,10 @@ export default function CurrencyDesk() {
   const [fxAmount, setFxAmount] = useState("100")
   const [direction, setDirection] = useState<"Buy" | "Sell">("Buy")
   const [calc, setCalc] = useState<Record<string, number | string> | null>(null)
+  const [businessDate, setBusinessDate] = useState<string>()
   const [editCurrency, setEditCurrency] = useState("")
   const [changes, setChanges] = useState<Partial<Record<"buy" | "sell" | "tax" | "limit", string>>>({})
+  const [savingRate, setSavingRate] = useState(false)
   const existing = rates.find(row => row.currency === editCurrency)
   const buy = changes.buy ?? String(existing?.buy_rate ?? "")
   const sell = changes.sell ?? String(existing?.sell_rate ?? "")
@@ -55,11 +57,12 @@ export default function CurrencyDesk() {
 
   const load = useCallback(async () => {
     try {
-      const r = await call<{ rates: typeof rates; posting_rates?: typeof posting }>(
+      const r = await call<{ business_date: string; rates: typeof rates; posting_rates?: typeof posting }>(
         "kamra.ledger.list_exchange_rates",
         { property: getCurrentProperty(), currency: requestedCurrency },
       )
       setRates(r.rates)
+      setBusinessDate(r.business_date)
       setCurrency(old => r.rates.some(row => row.currency === old) ? old : r.rates[0]?.currency ?? "")
       setPosting(r.posting_rates ?? [])
       if (!canExchange) return
@@ -136,18 +139,24 @@ export default function CurrencyDesk() {
   }
 
   const saveRate = async () => {
+    const isNewRate = !existing || existing.rate_date !== businessDate
+    setSavingRate(true)
     try {
-      await call("kamra.ledger.upsert_exchange_rate", {
+      const saved = await call<(typeof rates)[number]>("kamra.ledger.upsert_exchange_rate", {
         property: getCurrentProperty(),
         currency: editCurrency,
-        buy_rate: Number(buy),
-        sell_rate: Number(sell),
+        ...(!isNewRate && changes.buy === undefined ? {} : { buy_rate: Number(buy) }),
+        ...(!isNewRate && changes.sell === undefined ? {} : { sell_rate: Number(sell) }),
         ...(changes.tax === undefined ? {} : { service_tax_pct: Number(tax) }),
         ...(changes.limit === undefined ? {} : { max_exchange: Number(limit) }),
       })
+      setRates(rows => [...rows.filter(row => row.currency !== saved.currency), saved])
+      setChanges({})
       await load()
     } catch (e) {
       setErr(serverError(e))
+    } finally {
+      setSavingRate(false)
     }
   }
 
@@ -220,49 +229,51 @@ export default function CurrencyDesk() {
           <CardHeader>
             <CardTitle className="text-base">{t("Set rate")} · {home}</CardTitle>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            <input
-              className="w-20 rounded-lg border px-2 py-1.5 text-sm"
-              value={editCurrency}
-              onChange={(e) => {
-                setEditCurrency(e.target.value.trim().toUpperCase())
-                setChanges({})
-              }}
-              placeholder={translate("CCY")}
-            />
-            <input
-              className="w-24 rounded-lg border px-2 py-1.5 text-sm"
-              value={buy}
-              onChange={(e) => setChanges((r) => ({ ...r, buy: e.target.value }))}
-              placeholder={translate("Buy")}
-            />
-            <input
-              className="w-24 rounded-lg border px-2 py-1.5 text-sm"
-              value={sell}
-              onChange={(e) =>
-                setChanges((r) => ({ ...r, sell: e.target.value }))
-              }
-              placeholder={translate("Sell")}
-            />
-            <label className="text-sm">
-              {t("Commission %")}
-              <input type="number" min="0" step="any" value={tax}
-                className="block w-24 rounded-lg border px-2 py-1.5"
-                onChange={e => setChanges(r => ({ ...r, tax: e.target.value }))} />
-            </label>
-            <label className="text-sm">
-              {t("Transaction limit")}
-              <input type="number" min="0" step="any" value={limit}
-                className="block w-28 rounded-lg border px-2 py-1.5"
-                onChange={e => setChanges(r => ({ ...r, limit: e.target.value }))} />
-            </label>
-            <Button variant="outline" onClick={() => void saveRate()}>{translate("Save")}</Button>
-            <Button variant="outline" disabled={fetching} onClick={() => void fetchRates()}>
-                {fetching ? t("Fetching...") : t("Fetch today's rates")}
-            </Button>
-            <p className="w-full text-xs text-muted-ink">
-              {t("Rates are hotel currency per 1 unit of the foreign currency, for today's business date. Buy and sell rates apply to currency exchange. Bill payments use the published settlement rate.")}
-            </p>
+          <CardContent>
+            <fieldset disabled={savingRate} className="flex flex-wrap gap-2">
+              <input
+                className="w-20 rounded-lg border px-2 py-1.5 text-sm"
+                value={editCurrency}
+                onChange={(e) => {
+                  setEditCurrency(e.target.value.trim().toUpperCase())
+                  setChanges({})
+                }}
+                placeholder={translate("CCY")}
+              />
+              <input
+                className="w-24 rounded-lg border px-2 py-1.5 text-sm"
+                value={buy}
+                onChange={(e) => setChanges((r) => ({ ...r, buy: e.target.value }))}
+                placeholder={translate("Buy")}
+              />
+              <input
+                className="w-24 rounded-lg border px-2 py-1.5 text-sm"
+                value={sell}
+                onChange={(e) =>
+                  setChanges((r) => ({ ...r, sell: e.target.value }))
+                }
+                placeholder={translate("Sell")}
+              />
+              <label className="text-sm">
+                {t("Commission %")}
+                <input type="number" min="0" step="any" value={tax}
+                  className="block w-24 rounded-lg border px-2 py-1.5"
+                  onChange={e => setChanges(r => ({ ...r, tax: e.target.value }))} />
+              </label>
+              <label className="text-sm">
+                {t("Transaction limit")}
+                <input type="number" min="0" step="any" value={limit}
+                  className="block w-28 rounded-lg border px-2 py-1.5"
+                  onChange={e => setChanges(r => ({ ...r, limit: e.target.value }))} />
+              </label>
+              <Button variant="outline" onClick={() => void saveRate()}>{translate("Save")}</Button>
+              <Button variant="outline" disabled={fetching} onClick={() => void fetchRates()}>
+                  {fetching ? t("Fetching...") : t("Fetch today's rates")}
+              </Button>
+              <p className="w-full text-xs text-muted-ink">
+                {t("Rates are hotel currency per 1 unit of the foreign currency, for today's business date. Buy and sell rates apply to currency exchange. Bill payments use the published settlement rate.")}
+              </p>
+            </fieldset>
           </CardContent>
         </Card>}
       </div>}

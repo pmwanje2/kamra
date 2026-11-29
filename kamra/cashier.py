@@ -152,7 +152,7 @@ def _session_foreign_drawers(
 ) -> dict[str, list[dict[str, Any]]]:
 	"""OPERA Cashier Closure / SAP FBCJ per-currency foreign cash drawers for one
 	or more sessions. Combines FX cash Cashier Transactions (any Cash or Foreign Cash
-	tender) and Exchange Transactions (Buy adds FX notes, Sell removes FX notes)."""
+	tender) and exchange receipts for journals that predate signed FX amounts."""
 	names = [n for n in session_names if n]
 	if not names:
 		return {}
@@ -165,12 +165,12 @@ def _session_foreign_drawers(
 	has_ccy = _txn_has_currency_cols()
 	has_fc_col = _session_has_foreign_count_col()
 
-	fields = ["session", "kind", "mode", "amount", "notes"]
+	fields = ["session", "kind", "mode", "amount", "notes", "reference"]
 	if has_ccy:
 		fields.extend(["currency", "fx_amount"])
 	txns = frappe.get_all(
 		"Cashier Transaction",
-		filters={"session": ("in", names), "kind": ("in", ["Payment", "Refund"])},
+		filters={"session": ("in", names), "kind": ("in", ["Payment", "Refund", "Exchange"])},
 		fields=fields,
 		limit_page_length=0,
 	)
@@ -190,6 +190,24 @@ def _session_foreign_drawers(
 			},
 		)
 
+	# A receipt provides the gross home valuation. Its FX notes are the fallback
+	# only when the matching journal entry does not carry the foreign movement.
+	receipts = {}
+	if frappe.db.table_exists("Exchange Transaction"):
+		ex_rows = frappe.get_all(
+			"Exchange Transaction", filters={"session": ("in", names)},
+			fields=["session", "name", "direction", "currency", "fx_amount", "local_amount"],
+			limit_page_length=0,
+		)
+		receipts = {(ex.session, ex.name): ex for ex in ex_rows}
+
+	def add_movement(session, ccy, fx, home_value):
+		slot = _slot(session, ccy)
+		slot["receipts_fx" if fx > 0 else "refunds_fx"] += abs(fx)
+		slot["expected_fx"] += fx
+		slot["home_equivalent"] += home_value
+		slot["txns"] += 1
+
 	for r in txns:
 		mode = r.mode or "Other"
 		tt = tender_map.get(mode) or payment_tender_type(mode, property)
@@ -205,37 +223,19 @@ def _session_foreign_drawers(
 				fx_amt = -raw_fx if float(r.amount or 0) < 0 else raw_fx
 		if not ccy or ccy == home or not fx_amt:
 			continue
-		slot = _slot(r.session, ccy)
-		if fx_amt >= 0:
-			slot["receipts_fx"] += fx_amt
-		else:
-			slot["refunds_fx"] += abs(fx_amt)
-		slot["expected_fx"] += fx_amt
-		slot["home_equivalent"] += float(r.amount or 0)
-		slot["txns"] += 1
+		home_value = float(r.amount or 0)
+		if r.kind == "Exchange":
+			ex = receipts.pop((r.session, r.reference), None)
+			home_value = -home_value
+			if ex:
+				home_value = float(ex.local_amount or 0) * (1 if fx_amt > 0 else -1)
+		add_movement(r.session, ccy, fx_amt, home_value)
 
-	if frappe.db.table_exists("Exchange Transaction"):
-		ex_rows = frappe.get_all(
-			"Exchange Transaction",
-			filters={"session": ("in", names)},
-			fields=["session", "direction", "currency", "fx_amount", "local_amount"],
-			limit_page_length=0,
-		)
-		for ex in ex_rows:
-			ccy = (ex.currency or "").strip().upper()
-			fx_val = float(ex.fx_amount or 0)
-			if not ccy or ccy == home or not fx_val:
-				continue
-			slot = _slot(ex.session, ccy)
-			if ex.direction == "Buy":
-				slot["receipts_fx"] += fx_val
-				slot["expected_fx"] += fx_val
-				slot["home_equivalent"] += float(ex.local_amount or 0)
-			else:
-				slot["refunds_fx"] += fx_val
-				slot["expected_fx"] -= fx_val
-				slot["home_equivalent"] -= float(ex.local_amount or 0)
-			slot["txns"] += 1
+	for ex in receipts.values():
+		ccy = (ex.currency or "").strip().upper()
+		if ccy and ccy != home and ex.fx_amount:
+			sign = 1 if ex.direction == "Buy" else -1
+			add_movement(ex.session, ccy, sign * float(ex.fx_amount), sign * float(ex.local_amount or 0))
 
 	stored_counts: dict[str, dict[str, float]] = {}
 	if has_fc_col:
@@ -482,7 +482,7 @@ def _recompute_session_totals(session: str, persist: bool = True, *, locked_sess
 	opening = float(sess.opening_float or 0)
 	expected = opening + cash - paid_outs - drops - petty
 	fresh = dict(zip(_TOTAL_FIELDS, (cash, card, upi, other, paid_outs, drops,
-	                                 petty, expected)))
+	                                 petty, expected), strict=True))
 	tol = _eps(_prop_places(sess.property))
 	if persist and sess.status != "Closed" and (locked_session is not None or any(
 		abs(float(sess.get(k) or 0) - v) > tol for k, v in fresh.items()
@@ -959,7 +959,7 @@ def petty_cash_report(property: str, limit: int = 50):
 	"""Vouchers and totals for one property only — never mixed across hotels."""
 	from kamra.authz import assert_property_access
 	assert_property_access(property)
-	from frappe.utils import getdate, get_first_day
+	from frappe.utils import get_first_day, getdate
 	bd = get_business_date(property)
 	today = getdate(bd)
 	month_start = get_first_day(today)
