@@ -137,3 +137,53 @@ class ExchangeCommissionTests(AuditTestCase):
 		html = frappe.get_print("Exchange Transaction", q["transaction"], print_format="Standard")
 		for amount in ("2.225", "0.045", "2.180"):
 			self.assertIn(amount, html)
+
+	def test_journal_records_both_currencies_and_drawer_counts_each_once(self):
+		self.rate()
+		session = cashier.open_session(PROP_A, 400000)["name"]
+		for direction, cash, notes in (("Buy", -357700, 100), ("Sell", 382500, -100)):
+			q = ledger.post_exchange(PROP_A, self.currency, 100, direction)
+			rows = frappe.get_all("Cashier Transaction", filters={"session": session, "reference": q["transaction"]},
+			                      fields=["amount", "currency", "fx_amount"], as_list=True)
+			self.assertEqual([tuple(r) for r in rows], [(cash, "USD", notes)])
+			if direction == "Buy":
+				# A journal export alone must be sufficient to reconstruct this drawer.
+				frappe.db.set_value("Exchange Transaction", q["transaction"], "fx_amount", 0)
+				self.assertEqual(cashier.session_report(session)["foreign_drawers"][0]["expected_fx"], 100)
+		closed = cashier.close_session(session, counted_cash=424800, foreign_counts={"USD": 0})
+		self.assertEqual(closed["variance"], 0)
+		drawer, = closed["foreign_drawers"]
+		self.assertEqual((drawer["receipts_fx"], drawer["refunds_fx"], drawer["txns"], drawer["variance_fx"]),
+		                 (100, 100, 2, 0))
+
+	def test_mixed_journal_and_legacy_receipts(self):
+		self.rate()
+		session = cashier.open_session(PROP_A, 400000)["name"]
+		old = ledger.post_exchange(PROP_A, self.currency, 100)
+		frappe.db.set_value("Cashier Transaction", {"reference": old["transaction"]},
+		                    {"currency": "UGX", "fx_amount": 0})
+		ledger.post_exchange(PROP_A, self.currency, 50, "Sell")
+		drawer, = cashier.session_report(session)["foreign_drawers"]
+		self.assertEqual((drawer["expected_fx"], drawer["txns"]), (50, 2))
+
+	def test_legacy_reprint_uses_booked_local_amount(self):
+		self.rate()
+		cashier.open_session(PROP_A, 400000)
+		q = ledger.post_exchange(PROP_A, self.currency, 100)
+		frappe.db.set_value("Exchange Transaction", q["transaction"], {"net_rate": 0, "net_local": 0})
+		row, = ledger.exchange_history(PROP_A)["transactions"]
+		self.assertEqual(row.net_local, 357700)
+		html = frappe.get_print("Exchange Transaction", q["transaction"], print_format="Standard")
+		self.assertIn("UGX 357,700", html)
+
+	def test_quote_rejects_unpostable_fx_or_local_amount(self):
+		self.rate()
+		for amount in ("1e25", "1000000000000", "999999999999"):
+			with self.assertRaisesRegex(frappe.ValidationError, "supported range"):
+				ledger.currency_calculator(PROP_A, self.currency, amount)
+
+	def test_buy_only_rate_update_preserves_concurrent_edits(self):
+		self.rate()
+		ledger.upsert_exchange_rate(PROP_A, self.currency, 3650, 3770, 4, 550)
+		row = ledger.upsert_exchange_rate(PROP_A, self.currency, buy_rate=3660)
+		self.assertEqual((row.buy_rate, row.sell_rate, row.service_tax_pct, row.max_exchange), (3660, 3770, 4, 550))

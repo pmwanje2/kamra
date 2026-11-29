@@ -52,3 +52,39 @@ test("all desk commission labels have catalog entries and locale translations", 
     }
   }
 })
+
+test("two consecutive saves send only the latest edits and show the server values", async () => {
+  await withFixture(async (browser, origin) => {
+    let row = { currency: "USD", buy_rate: 3650, sell_rate: 3750, service_tax_pct: 2, max_exchange: 100, rate_date: "2031-03-12" }
+    const page = await fixturePage(browser, origin, "Hotel Admin", { width: 1024, height: 900 }, {
+      "kamra.ledger.exchange_history": { transactions: [] },
+    })
+    const writes: Record<string, unknown>[] = []
+    await page.route("**/kamra.ledger.list_exchange_rates", route =>
+      route.fulfill({ json: { message: { business_date: row.rate_date, rates: [row] } } }))
+    await page.route("**/kamra.ledger.upsert_exchange_rate", route => {
+      const args = route.request().postDataJSON()
+      writes.push(args)
+      row = { ...row, ...args }
+      return route.fulfill({ json: { message: row } })
+    })
+    await settled(page, "/hotel/cashier/fx")
+    await page.getByPlaceholder("CCY").fill("USD")
+    const fee = page.getByLabel("Commission %")
+    const limit = page.getByLabel("Transaction limit")
+    const save = page.getByRole("button", { name: "Save", exact: true })
+    await fee.fill("3")
+    await limit.fill("500")
+    await save.click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0]).toMatchObject({ service_tax_pct: 3, max_exchange: 500 })
+    row = { ...row, service_tax_pct: 4, max_exchange: 550, sell_rate: 3770 }
+    await page.getByPlaceholder("Buy", { exact: true }).fill("3660")
+    await save.click()
+    await expect.poll(() => writes.length).toBe(2)
+    expect(writes[1]).toEqual({ property: "Fixture Hotel", currency: "USD", buy_rate: 3660 })
+    await expect.poll(() => fee.inputValue()).toBe("4")
+    expect(await limit.inputValue()).toBe("550")
+    await page.context().close()
+  })
+}, 90000)
