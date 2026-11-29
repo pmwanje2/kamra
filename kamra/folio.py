@@ -3830,8 +3830,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 	no_show_rows: list[dict] = []
 
 	from kamra.fixed_charges import post_fixed_charges_for_date
-	from kamra.packages import expire_daily_allowances
+	from kamra.packages import _carries_forward_within_stay, expire_daily_allowances
 
+	allowance_fields = ["name", "property", "meal_plan", "check_out_date"]
 	in_house = frappe.qb.get_query(
 		"Reservation",
 		filters={
@@ -3840,7 +3841,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 			"check_in_date": ("<=", business_date),
 			"check_out_date": (">", business_date),
 		},
-		fields=["name"], order_by="name asc", for_update=True, ignore_permissions=True,
+		fields=allowance_fields, order_by="name asc", for_update=True, ignore_permissions=True,
 	).run(as_dict=True)
 	for row in in_house:
 		res = frappe.get_doc("Reservation", row.name)
@@ -3872,6 +3873,21 @@ def run_night_audit(property: str, business_date: str | None = None,
 			fixed_charges_amount += fc_amt
 			amount_posted += fc_amt
 			log_lines.append(f"posted {fc_res['count']} fixed charge(s) for {res.name}")
+
+	# An acknowledged departure can still be checked in after its last billable night.
+	departures = frappe.qb.get_query(
+		"Reservation",
+		filters={
+			"property": property,
+			"status": "Checked In",
+			"check_out_date": ("<=", business_date),
+		},
+		fields=allowance_fields,
+		order_by="name asc",
+		for_update=True,
+		ignore_permissions=True,
+	).run(as_dict=True)
+	for res in in_house + [row for row in departures if _carries_forward_within_stay(row)]:
 		brk_res = expire_daily_allowances(res, business_date)
 		if brk_res["count"]:
 			package_breakage_count += int(brk_res["count"])
