@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { call, getCurrentProperty } from "../lib/api"
 import { serverError } from "../lib/resource"
@@ -44,6 +44,7 @@ export default function CurrencyDesk() {
   const [fxAmount, setFxAmount] = useState("100")
   const [direction, setDirection] = useState<"Buy" | "Sell">("Buy")
   const [calc, setCalc] = useState<Record<string, number | string> | null>(null)
+  const quoteRequest = useRef(0)
   const [businessDate, setBusinessDate] = useState<string>()
   const [editCurrency, setEditCurrency] = useState("")
   const [changes, setChanges] = useState<Partial<Record<"buy" | "sell" | "tax" | "limit", string>>>({})
@@ -80,7 +81,14 @@ export default function CurrencyDesk() {
     void load()
   }, [load])
 
+  const invalidateQuote = () => {
+    // An earlier calculation may still be in flight when Finance saves new terms.
+    quoteRequest.current += 1
+    setCalc(null)
+  }
+
   const doCalc = async () => {
+    const request = ++quoteRequest.current
     try {
       const out = await call<Record<string, number | string>>(
         "kamra.ledger.currency_calculator",
@@ -91,9 +99,9 @@ export default function CurrencyDesk() {
           direction,
         },
       )
-      setCalc(out)
+      if (request === quoteRequest.current) setCalc(out)
     } catch (e) {
-      setErr(serverError(e))
+      if (request === quoteRequest.current) setErr(serverError(e))
     }
   }
 
@@ -124,6 +132,7 @@ export default function CurrencyDesk() {
         kept_manual: string[]
         not_offered: string[]
       }>("kamra.ledger.fetch_exchange_rates", { property: getCurrentProperty() })
+      if (out.updated.length) invalidateQuote()
       const parts = [t("Updated: {v0}", { v0: out.updated.join(", ") || "-" })]
       if (out.kept_manual.length)
         parts.push(t("Kept typed-in rates: {v0}", { v0: out.kept_manual.join(", ") }))
@@ -150,6 +159,7 @@ export default function CurrencyDesk() {
         ...(changes.tax === undefined ? {} : { service_tax_pct: Number(tax) }),
         ...(changes.limit === undefined ? {} : { max_exchange: Number(limit) }),
       })
+      invalidateQuote()
       setRates(rows => [...rows.filter(row => row.currency !== saved.currency), saved])
       setChanges({})
       await load()

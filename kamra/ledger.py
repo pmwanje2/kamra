@@ -2969,14 +2969,17 @@ def _posting_currencies(property, home, today, seen):
 	return currencies
 
 
+_EXCHANGE_STORAGE_LIMIT = Decimal("1e12")  # DECIMAL(21,9) columns
+
+
 def validate_exchange_terms(commission, limit):
 	"""A zero limit means unlimited. A Buy must retain a positive net rate."""
 	pct = _money(commission)
 	if not pct.is_finite() or not 0 <= pct < 100:
 		frappe.throw("Commission must be at least zero and less than 100%.")
 	maximum = _money(limit)
-	if not maximum.is_finite() or maximum < 0:
-		frappe.throw("Transaction limit must be finite and at least zero.")
+	if not maximum.is_finite() or not 0 <= maximum < _EXCHANGE_STORAGE_LIMIT:
+		frappe.throw(f"Transaction limit must be finite, at least zero and below {_EXCHANGE_STORAGE_LIMIT:,f}.")
 	return pct
 
 
@@ -3200,9 +3203,6 @@ def auto_fetch_exchange_rates():
 			frappe.db.rollback()
 			frappe.log_error(title=f"Exchange rate fetch failed: {prop}",
 			                 message=frappe.get_traceback())
-
-
-_EXCHANGE_STORAGE_LIMIT = Decimal("1e12")  # DECIMAL(21,9) columns
 
 
 @frappe.whitelist()
