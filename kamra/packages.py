@@ -19,13 +19,7 @@ from frappe.utils import add_days, cint, flt, getdate
 from kamra.authz import assert_property_access, require_roles
 from kamra.business_date import get_business_date
 from kamra.ledger import code_for_charge_type, home_currency, minor_unit, save_folio
-from kamra.pricing import (
-	active_holiday_package,
-	billing_room_type,
-	billing_segments,
-	nightly_billing_room_types,
-	rate_quantum,
-)
+from kamra.pricing import active_holiday_package, billing_room_type, billing_segments, nightly_billing_room_types, rate_quantum
 
 ELEMENT_TYPES = ("Meal", "Spa", "Transport", "F&B Allowance", "Utility/Amenity")
 ALLOWANCE_BASES = (
@@ -66,9 +60,7 @@ def _standing_charge_folio(idempotency_key: str) -> str | None:
 		"""
 		SELECT fc.parent FROM `tabFolio Charge` fc
 		WHERE fc.idempotency_key = %(key)s
-		  AND """
-		+ STANDS_ON_ITS_DATE
-		+ """
+		  AND """ + STANDS_ON_ITS_DATE + """
 		LIMIT 1
 		""",
 		{"key": idempotency_key},
@@ -98,9 +90,8 @@ def _parse_consumed_refs(raw) -> list[str]:
 def _package_window(res, date):
 	room_type = billing_room_type(res)
 	if date is not None and res.get("room_move_rate_cutoff"):
-		for name, dates in billing_segments(
-			res.check_in_date, res.check_out_date, room_type, nightly_billing_room_types(res)
-		):
+		for name, dates in billing_segments(res.check_in_date, res.check_out_date, room_type,
+		                                  nightly_billing_room_types(res)):
 			if dates[0] <= str(getdate(date)) <= dates[-1]:
 				return name, dates[0], add_days(dates[-1], 1)
 	return room_type, res.check_in_date, res.check_out_date
@@ -121,16 +112,11 @@ def reservation_package_id(res, date=None, *, snapshot=None):
 	room_type, start, end = _package_window(res, date)
 	name = (snapshot.get("package") or {}).get("name")
 	if name:
-		scope = frappe.db.get_value(
-			"Holiday Package", name, ["property", "room_type", "start_date", "end_date"], as_dict=True
-		)
-		if (
-			scope
-			and scope.property == res.property
-			and scope.room_type in (None, "", room_type)
-			and getdate(scope.start_date) <= max(getdate(start), getdate(add_days(end, -1)))
-			and getdate(scope.end_date) >= getdate(start)
-		):
+		scope = frappe.db.get_value("Holiday Package", name, ["property", "room_type", "start_date", "end_date"],
+		                            as_dict=True)
+		if (scope and scope.property == res.property and scope.room_type in (None, "", room_type)
+		        and getdate(scope.start_date) <= max(getdate(start), getdate(add_days(end, -1)))
+		        and getdate(scope.end_date) >= getdate(start)):
 			return name
 	if not flt(res.get("agreed_rate")):
 		pkg = active_holiday_package(res.property, start, end, room_type)
@@ -192,23 +178,18 @@ def fixed_package_postings(reservation, *, lock=False):
 
 	if not reservation:
 		return {}
-	sql = (
-		"""
+	sql = """
 		SELECT pe.name AS element, fc.idempotency_key, fc.posting_date
 		FROM `tabFolio Charge` fc
 		JOIN `tabPackage Element` pe
 		  ON pe.name = SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1)
 		WHERE fc.reservation = %s AND fc.idempotency_key LIKE 'pkg:%%'
-		  AND pe.allowance_basis = 'Fixed Per Stay' AND """
-		+ STANDS_ON_ITS_DATE
-	)
+		  AND pe.allowance_basis = 'Fixed Per Stay' AND """ + STANDS_ON_ITS_DATE
 	rows = frappe.db.sql(sql + (" FOR UPDATE" if lock else ""), reservation, as_dict=True)
 	return {r.element: (str(r.posting_date), r.idempotency_key) for r in rows}
 
 
-def split_package_night(
-	res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None
-) -> dict:
+def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None) -> dict:
 	"""Split a package night deterministically into Room Net + due Package Elements.
 
 	Included elements (`included_in_rate == 1`) are deducted from `night_total` to derive
@@ -241,13 +222,9 @@ def split_package_night(
 			dates = res.get("package_dates")
 			if dates is None and res.get("room_move_rate_cutoff"):
 				from kamra.pricing import _stay_nights
-
 				snapshot = frappe.parse_json(res.get("quote_snapshot") or "{}")
-				dates = [
-					day
-					for day in _stay_nights(res.check_in_date, res.check_out_date)
-					if reservation_package_id(res, day, snapshot=snapshot) == package_doc.name
-				]
+				dates = [day for day in _stay_nights(res.check_in_date, res.check_out_date)
+				         if reservation_package_id(res, day, snapshot=snapshot) == package_doc.name]
 			fixed_window = (dates[0], add_days(dates[-1], 1)) if dates else (start, end)
 		window = fixed_window if fixed else (start, end)
 		if not prior and not _element_due_on_date(el, *window, bd_str):
@@ -259,9 +236,7 @@ def split_package_night(
 		included = 1 if cint(el.get("included_in_rate")) else 0
 		el_gst = flt(el.get("gst_rate"))
 		if not el_gst and el.get("transaction_code"):
-			el_gst = flt(
-				frappe.db.get_value("Transaction Code", el.transaction_code, "default_tax_rate") or 0
-			)
+			el_gst = flt(frappe.db.get_value("Transaction Code", el.transaction_code, "default_tax_rate") or 0)
 		if included and not el_gst and flt(gst_rate or 0) > 0:
 			el_gst = flt(gst_rate)
 		allowance_gross = amt if cint(el.get("tax_inclusive")) else None
@@ -277,17 +252,11 @@ def split_package_night(
 			"gst_rate": el_gst,
 			"included_in_rate": included,
 			"folio_display_mode": el.get("folio_display_mode") or pkg_mode,
-			"idempotency_key": prior[1]
-			if prior
-			else f"pkg:{res.name}:{el.name}:" + ("stay" if fixed else bd_str),
+			"idempotency_key": prior[1] if prior else f"pkg:{res.name}:{el.name}:" + ("stay" if fixed else bd_str),
 		}
 		if item["included_in_rate"]:
 			if sold_gross is not None:
-				item["gross"] = (
-					allowance_gross
-					if allowance_gross is not None
-					else amt + _quantize(amt * _dec(el_gst) / 100, unit)
-				)
+				item["gross"] = allowance_gross if allowance_gross is not None else amt + _quantize(amt * _dec(el_gst) / 100, unit)
 			included_items.append(item)
 		else:
 			addon_items.append(item)
@@ -351,27 +320,25 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str) -> st
 	)
 	if existing:
 		return existing
-	doc = frappe.get_doc(
-		{
-			"doctype": "Reservation Package Allowance",
-			"property": res.property,
-			"reservation": res.name,
-			"holiday_package": package_doc.name,
-			"package_element": el_item["element_row"],
-			"element_name": el_item["element_name"],
-			"element_type": el_item["element_type"],
-			"transaction_code": el_item["transaction_code"],
-			"charge_type": el_item["charge_type"],
-			"business_date": bd_str,
-			"included_in_rate": 1 if cint(el_item.get("included_in_rate")) else 0,
-			"idempotency_key": el_item["idempotency_key"],
-			"allocated_amount": float(el_item["amount"]),
-			"consumed_amount": 0,
-			"overage_amount": 0,
-			"breakage_amount": 0,
-			"status": "Open",
-		}
-	)
+	doc = frappe.get_doc({
+		"doctype": "Reservation Package Allowance",
+		"property": res.property,
+		"reservation": res.name,
+		"holiday_package": package_doc.name,
+		"package_element": el_item["element_row"],
+		"element_name": el_item["element_name"],
+		"element_type": el_item["element_type"],
+		"transaction_code": el_item["transaction_code"],
+		"charge_type": el_item["charge_type"],
+		"business_date": bd_str,
+		"included_in_rate": 1 if cint(el_item.get("included_in_rate")) else 0,
+		"idempotency_key": el_item["idempotency_key"],
+		"allocated_amount": float(el_item["amount"]),
+		"consumed_amount": 0,
+		"overage_amount": 0,
+		"breakage_amount": 0,
+		"status": "Open",
+	})
 	doc.insert(ignore_permissions=True)
 	return doc.name
 
@@ -402,47 +369,35 @@ def post_package_night_split(
 			key = (c.get("idempotency_key") or "").split(":")
 			if not c.creation and len(key) == 4 and key[:2] == ["pkg", res.name] and key[2] in fixed:
 				fulfilled[key[2]] = (str(c.posting_date), c.idempotency_key)
-	split = split_package_night(
-		res, package_doc, night_total, bd_str, gst_rate=gst_rate, fulfilled=fulfilled, sold_gross=sold_gross
-	)
+	split = split_package_night(res, package_doc, night_total, bd_str, gst_rate=gst_rate, fulfilled=fulfilled,
+	                            sold_gross=sold_gross)
 
 	tax_fields = {}
 	if sold_gross is not None:
 		# Net components are payable currency amounts. Allocate the remainder
 		# of the locked gross to room tax after the included elements' tax.
-		included_tax = sum(
-			(item["gst_amount"] for item in split["elements"] if item["included_in_rate"]), Decimal(0)
-		)
-		tax_fields = {
-			"tax_as_posted": 1,
-			"gst_amount": float(_dec(sold_gross) - split["night_total"] - included_tax),
-		}
+		included_tax = sum((item["gst_amount"] for item in split["elements"] if item["included_in_rate"]), Decimal(0))
+		tax_fields = {"tax_as_posted": 1, "gst_amount": float(_dec(sold_gross) - split["night_total"] - included_tax)}
 
 	room_posted = False
 	room_key = split["room_idempotency_key"]
 	room_code = code_for_charge_type("Room") or "1000"
 	if not _charge_key_standing(room_key) and not _charge_posted(res.name, "Room", bd_str):
-		_append_charge(
-			folios,
-			res,
-			"Room",
-			{
-				**(fx_posted or {}),
-				**tax_fields,
-				"posting_date": bd_str,
-				"charge_type": "Room",
-				"transaction_code": room_code,
-				"idempotency_key": room_key,
-				"reservation": res.name,
-				"rate_category": rate_category,
-				"description": f"{room_desc} · {package_doc.package_name}",
-				"qty": 1,
-				"rate": float(split["room_net"]),
-				"amount": float(split["room_net"]),
-				"gst_rate": float(gst_rate or 0),
-				"auto_posted": 1,
-			},
-		)
+		_append_charge(folios, res, "Room", {
+			**(fx_posted or {}), **tax_fields,
+			"posting_date": bd_str,
+			"charge_type": "Room",
+			"transaction_code": room_code,
+			"idempotency_key": room_key,
+			"reservation": res.name,
+			"rate_category": rate_category,
+			"description": f"{room_desc} · {package_doc.package_name}",
+			"qty": 1,
+			"rate": float(split["room_net"]),
+			"amount": float(split["room_net"]),
+			"gst_rate": float(gst_rate or 0),
+			"auto_posted": 1,
+		})
 		room_posted = True
 
 	elements_posted = 0
@@ -452,46 +407,28 @@ def post_package_night_split(
 	for el_item in split["elements"]:
 		allowance = None
 		if el_item["element_row"] in fixed:
-			allowance = frappe.db.get_value(
-				"Reservation Package Allowance",
-				{
-					"reservation": res.name,
-					"package_element": el_item["element_row"],
-				},
-				["name", "idempotency_key"],
-				as_dict=True,
-				for_update=True,
-			)
+			allowance = frappe.db.get_value("Reservation Package Allowance", {
+				"reservation": res.name, "package_element": el_item["element_row"],
+			}, ["name", "idempotency_key"], as_dict=True, for_update=True)
 			if allowance and allowance.idempotency_key and el_item["element_row"] not in fulfilled:
 				el_item["idempotency_key"] = allowance.idempotency_key
 		el_key = el_item["idempotency_key"]
-		pending = any(
-			c.get("idempotency_key") == el_key for f in folios.values() for c in f.charges if not c.creation
-		)
+		pending = any(c.get("idempotency_key") == el_key for f in folios.values() for c in f.charges if not c.creation)
 		if not pending and not _charge_key_standing(el_key):
-			_append_charge(
-				folios,
-				res,
-				el_item["charge_type"],
-				{
-					"posting_date": bd_str,
-					"charge_type": el_item["charge_type"],
-					"transaction_code": el_item["transaction_code"],
-					"idempotency_key": el_key,
-					"reservation": res.name,
-					"description": f"{package_doc.package_name} · {el_item['element_name']}",
-					"qty": 1,
-					"rate": float(el_item["amount"]),
-					"amount": float(el_item["amount"]),
-					"gst_rate": float(el_item["gst_rate"] or 0),
-					**(
-						{"tax_as_posted": 1, "gst_amount": float(el_item["gst_amount"])}
-						if "gst_amount" in el_item
-						else {}
-					),
-					"auto_posted": 1,
-				},
-			)
+			_append_charge(folios, res, el_item["charge_type"], {
+				"posting_date": bd_str,
+				"charge_type": el_item["charge_type"],
+				"transaction_code": el_item["transaction_code"],
+				"idempotency_key": el_key,
+				"reservation": res.name,
+				"description": f"{package_doc.package_name} · {el_item['element_name']}",
+				"qty": 1,
+				"rate": float(el_item["amount"]),
+				"amount": float(el_item["amount"]),
+				"gst_rate": float(el_item["gst_rate"] or 0),
+				**({"tax_as_posted": 1, "gst_amount": float(el_item["gst_amount"])} if "gst_amount" in el_item else {}),
+				"auto_posted": 1,
+			})
 			elements_posted += 1
 			elements_amount += el_item["amount"]
 			if not el_item["included_in_rate"]:
@@ -528,9 +465,7 @@ def _carries_forward_within_stay(res) -> bool:
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(
-	"Front Desk", "Finance", "Night Auditor", "Hotel Admin", "F&B Manager", "POS Integrator", "Kamra Agent"
-)
+@require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "F&B Manager", "POS Integrator", "Kamra Agent")
 def consume_package_allowance(
 	reservation: str,
 	transaction_code: str | None = None,
@@ -646,14 +581,12 @@ def consume_package_allowance(
 		resolved_code = resolved_code or r.transaction_code
 		resolved_ct = resolved_ct or r.charge_type
 		resolved_el_name = resolved_el_name or r.element_name
-		touched_rows.append(
-			{
-				"name": r.name,
-				"absorbed": float(take),
-				"remaining": float(max(Decimal(0), alloc - new_cons)),
-				"status": new_status,
-			}
-		)
+		touched_rows.append({
+			"name": r.name,
+			"absorbed": float(take),
+			"remaining": float(max(Decimal(0), alloc - new_cons)),
+			"status": new_status,
+		})
 		if remaining_to_cover <= 0:
 			break
 
@@ -814,19 +747,10 @@ def package_allowance_summary(reservation: str) -> dict:
 		"Reservation Package Allowance",
 		filters={"reservation": res.name, "property": res.property},
 		fields=[
-			"name",
-			"holiday_package",
-			"element_name",
-			"element_type",
-			"transaction_code",
-			"charge_type",
-			"business_date",
-			"allocated_amount",
-			"consumed_amount",
-			"overage_amount",
-			"breakage_amount",
-			"status",
-			"settled_on",
+			"name", "holiday_package", "element_name", "element_type",
+			"transaction_code", "charge_type", "business_date",
+			"allocated_amount", "consumed_amount", "overage_amount",
+			"breakage_amount", "status", "settled_on",
 		],
 		order_by="business_date asc, creation asc",
 	)
@@ -837,8 +761,7 @@ def package_allowance_summary(reservation: str) -> dict:
 	remaining = sum(
 		(
 			max(Decimal(0), _quantize(r.allocated_amount, unit) - _quantize(r.consumed_amount, unit))
-			for r in rows
-			if r.status == "Open"
+			for r in rows if r.status == "Open"
 		),
 		Decimal(0),
 	)
@@ -893,7 +816,10 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 				allowance_included[rpa.idempotency_key] = 1 if cint(rpa.get("included_in_rate")) else 0
 
 	voided = {c.reversal_of for c in fdoc.charges if c.get("reversal_of")}
-	live_charges = [c for c in fdoc.charges if not c.get("reversal_of") and c.name not in voided]
+	live_charges = [
+		c for c in fdoc.charges
+		if not c.get("reversal_of") and c.name not in voided
+	]
 
 	unit = minor_unit(fdoc.property)
 
@@ -930,7 +856,8 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 		is_pkg = len(parts) == 4 and parts[0] == "pkg"
 		part_id = parts[2] if is_pkg else ""
 		include_in_bundle = is_pkg and (
-			part_id == "room" or allowance_included.get(key, element_included.get(part_id, 1)) == 1
+			part_id == "room"
+			or allowance_included.get(key, element_included.get(part_id, 1)) == 1
 		)
 		if include_in_bundle:
 			bkey = (parts[1], str(c.posting_date))
@@ -940,13 +867,8 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 					origin = frappe.get_doc("Reservation", bkey[0])
 				pkg_id = reservation_package_id(origin, bkey[1]) if origin else None
 				if pkg_id not in package_names:
-					package_names[pkg_id] = (
-						frappe.db.get_value(
-							"Holiday Package", {"name": pkg_id, "property": fdoc.property}, "package_name"
-						)
-						if pkg_id
-						else None
-					)
+					package_names[pkg_id] = frappe.db.get_value("Holiday Package",
+						{"name": pkg_id, "property": fdoc.property}, "package_name") if pkg_id else None
 				pkg_name = package_names[pkg_id] or _("Package")
 				bundle = {
 					"name": f"bundle:{bkey[0]}:{bkey[1]}",
@@ -1099,28 +1021,22 @@ def save_package_elements(
 		mode = raw.get("folio_display_mode") or pkg.folio_display_mode or "Inclusive"
 		if mode not in DISPLAY_MODES:
 			mode = "Inclusive"
-		pkg.append(
-			"elements",
-			{
-				"element_name": name_val[:140],
-				"element_type": el_type,
-				"transaction_code": code,
-				"charge_type": raw.get("charge_type")
-				or frappe.db.get_value("Transaction Code", code, "charge_type")
-				or _ELEMENT_TYPE_CHARGE_TYPE.get(el_type, "Misc"),
-				"allowance_basis": basis,
-				"unit_allowance": float(allowance),
-				"posting_rhythm": rhythm,
-				"included_in_rate": 1 if cint(raw.get("included_in_rate", 1)) else 0,
-				"folio_display_mode": mode,
-				"tax_inclusive": 1 if cint(raw.get("tax_inclusive", 0)) else 0,
-				"gst_rate": flt(raw.get("gst_rate") or 0),
-			},
-		)
+		pkg.append("elements", {
+			"element_name": name_val[:140],
+			"element_type": el_type,
+			"transaction_code": code,
+			"charge_type": raw.get("charge_type") or frappe.db.get_value("Transaction Code", code, "charge_type") or _ELEMENT_TYPE_CHARGE_TYPE.get(el_type, "Misc"),
+			"allowance_basis": basis,
+			"unit_allowance": float(allowance),
+			"posting_rhythm": rhythm,
+			"included_in_rate": 1 if cint(raw.get("included_in_rate", 1)) else 0,
+			"folio_display_mode": mode,
+			"tax_inclusive": 1 if cint(raw.get("tax_inclusive", 0)) else 0,
+			"gst_rate": flt(raw.get("gst_rate") or 0),
+		})
 
 	pkg.save(ignore_permissions=True)
 	from kamra.savings import log_action
-
 	log_action(
 		"package_elements_saved",
 		"Holiday Package",
@@ -1141,7 +1057,6 @@ def set_reservation_package_display_mode(reservation: str, display_mode: str = "
 		frappe.throw(_("Display mode must be Inclusive, Separate Add-on, or blank."))
 	frappe.db.set_value("Reservation", res.name, "package_display_mode", val, update_modified=True)
 	from kamra.savings import log_action
-
 	log_action(
 		"package_display_mode",
 		"Reservation",
