@@ -15,6 +15,7 @@
   "exchange_rate",
   "local_amount",
   "service_tax",
+  "net_local",
   "business_date",
   "posted_by",
   "posted_at"
@@ -90,6 +91,11 @@
    "default": "0"
   },
   {
+   "fieldname": "net_local",
+   "fieldtype": "Currency",
+   "label": "Net Local Amount"
+  },
+  {
    "fieldname": "business_date",
    "fieldtype": "Date",
    "label": "Business Date",
@@ -109,7 +115,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-09-07 00:00:00",
+ "modified": "2026-11-29 00:00:00",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Exchange Transaction",

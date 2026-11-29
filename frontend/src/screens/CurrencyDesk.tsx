@@ -204,16 +204,14 @@ export default function CurrencyDesk() {
               <Button variant="outline" disabled={!currency} onClick={() => void doCalc()}>{translate("Calculate")}</Button>
               <Button disabled={!currency} onClick={() => void post()}>{translate("Post exchange")}</Button>
             </div>
-            {calc ? (
+            {calc && calc.direction === direction && calc.currency === currency && calc.fx_amount === Number(fxAmount) ? (
               <p className="text-sm text-secondary-ink">
-                {(lang !== "en") ? t("Exchange rate") : translate("Rate")} {formatFxRate(Number(calc.exchange_rate), moneyLocale())}{translate(" → local")}{" "}
-                <span className="font-semibold tabular-nums">
-                  {localAmount(calc.local_amount)}
-                </span>
-                {Number(calc.service_tax) > 0
-                  ? translate(" + tax {v0}", { v0: String(localAmount(calc.service_tax)) })
-                  : ""}{" "}
-                = {localAmount(calc.total)}
+                {calc.direction === "Buy" ? t("Net Buy rate") : t("Net Sell rate")}{" "}
+                {Number(calc.net_rate).toLocaleString(moneyLocale(), { maximumSignificantDigits: 15 })}
+                <br />
+                {t("Gross")} {fmtAmount(calc.gross_local, home)}{" "}
+                {calc.direction === "Buy" ? "−" : "+"} {t("Commission")} {fmtAmount(calc.commission_amount, home)}{" "}
+                = <span className="font-semibold tabular-nums">{fmtAmount(calc.total, home)} {home}</span>
               </p>
             ) : null}
           </CardContent>

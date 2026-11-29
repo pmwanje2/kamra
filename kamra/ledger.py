@@ -3213,17 +3213,27 @@ def currency_calculator(property: str, currency: str, fx_amount: float,
 	if not rate_row:
 		frappe.throw(f"No {currency} rate set for {bd}. Finance fetches "
 		             "or types today's rate on the Currency Desk first.")
-	rate = float(rate_row.buy_rate if direction == "Buy" else rate_row.sell_rate)
-	local = float(fx_amount) * rate
-	tax = local * float(rate_row.service_tax_pct or 0) / 100.0
+	if direction not in ("Buy", "Sell"):
+		frappe.throw("Exchange direction must be Buy or Sell.")
+	rate = _money(rate_row.buy_rate if direction == "Buy" else rate_row.sell_rate)
+	fee_fraction = _money(rate_row.service_tax_pct) / 100
+	unit = minor_unit(property)
+	local = _money(fx_amount) * rate
+	gross = local.quantize(unit, rounding=ROUND_HALF_UP)
+	commission = (local * fee_fraction).quantize(unit, rounding=ROUND_HALF_UP)
+	# Settle the displayed gross and fee in whole minor units.
+	sign = -1 if direction == "Buy" else 1
 	return {
 		"currency": currency,
 		"direction": direction,
 		"fx_amount": float(fx_amount),
-		"exchange_rate": rate,
-		"local_amount": round(local, 2),
-		"service_tax": round(tax, 2),
-		"total": round(local + (tax if direction == "Buy" else 0), 2),
+		"exchange_rate": float(rate),
+		"net_rate": float(rate * (1 + sign * fee_fraction)),
+		"local_amount": float(gross),
+		"gross_local": float(gross),
+		"service_tax": float(commission),
+		"commission_amount": float(commission),
+		"total": float(gross + sign * commission),
 		"max_exchange": rate_row.max_exchange,
 	}
 
@@ -3237,7 +3247,7 @@ def post_exchange(property: str, currency: str, fx_amount: float,
 	from kamra.cashier import record_cashier_txn, require_open_session
 	require_cashier_pin(property, pin)
 	calc = currency_calculator(property, currency, fx_amount, direction)
-	if calc.get("max_exchange") and float(fx_amount) > float(calc["max_exchange"]):
+	if calc.get("max_exchange") and _money(fx_amount) > _money(calc["max_exchange"]):
 		frappe.throw("Exceeds per-transaction FX limit.")
 	sess = require_open_session(property, till_only=True)
 	bd = get_business_date(property)
@@ -3253,13 +3263,14 @@ def post_exchange(property: str, currency: str, fx_amount: float,
 		"exchange_rate": calc["exchange_rate"],
 		"local_amount": calc["local_amount"],
 		"service_tax": calc["service_tax"],
+		"net_local": calc["total"],
 		"business_date": bd,
 		"posted_by": frappe.session.user,
 		"posted_at": now_datetime(),
 	})
 	txn.insert(ignore_permissions=True)
 	# Buy foreign = hotel pays local cash out; Sell = hotel receives local cash
-	amt = -calc["total"] if direction == "Buy" else calc["local_amount"]
+	amt = -calc["total"] if direction == "Buy" else calc["total"]
 	record_cashier_txn(
 		property, "Exchange", "Cash", amt,
 		folio=folio, reference=txn.name,
