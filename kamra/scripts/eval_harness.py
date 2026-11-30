@@ -8505,7 +8505,7 @@ def t222():
 	# checkout bills Kamra's nights only: go-live (today) to departure
 	stay = frappe.get_doc("Reservation", res)
 	post_remaining_nights(stay)
-	nights = frappe.db.sql("""SELECT fc.posting_date FROM `tabFolio Charge` fc
+	nights = frappe.db.sql("""SELECT COALESCE(fc.stay_date, fc.posting_date) FROM `tabFolio Charge` fc
 	        JOIN `tabFolio` f ON f.name = fc.parent
 	        WHERE f.reservation = %s AND fc.charge_type = 'Room'""", res, pluck=True)
 	assert len(nights) == 2 and min(nights) == getdate(nowdate()), nights
@@ -8965,8 +8965,8 @@ def t343():
 	assert len(opened) == 1 and opened[0].status == "Open", opened
 	nights = frappe.get_all("Folio Charge",
 	                        filters={"reservation": res.name, "charge_type": "Room"},
-	                        fields=["parent", "posting_date"])
-	assert sorted(str(n.posting_date) for n in nights) == ["2037-03-01", "2037-03-02"], nights
+	                        fields=["parent", "stay_date"])
+	assert sorted(str(n.stay_date) for n in nights) == ["2037-03-01", "2037-03-02"], nights
 	assert {n.parent for n in nights} == {opened[0].name}, nights
 	# (c) what the preview said is owed is exactly the nights' bill
 	night_total = float(frappe.db.get_value("Folio", opened[0].name, "grand_total"))

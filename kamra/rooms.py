@@ -590,14 +590,14 @@ def _compute_insights(property: str, days: int, today, money: bool,
 	room_stays = {}
 	for name, date, stamped_room, category in frappe.db.sql(
 			"""
-			SELECT COALESCE(fc.reservation, f.reservation), fc.posting_date,
+			SELECT COALESCE(fc.reservation, f.reservation), COALESCE(fc.stay_date, fc.posting_date),
 			       fc.share_room, """ + POSTED_CATEGORY + """
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
 			WHERE f.property = %(p)s AND fc.charge_type = 'Room'
 			  AND """ + STANDS_ON_ITS_DATE + """
-			  AND fc.posting_date >= %(start)s AND fc.posting_date < %(end)s
+			  AND COALESCE(fc.stay_date, fc.posting_date) >= %(start)s AND COALESCE(fc.stay_date, fc.posting_date) < %(end)s
 			ORDER BY fc.creation, fc.name
 			""", {"p": property, "start": start, "end": end}):
 		key = (name, date)

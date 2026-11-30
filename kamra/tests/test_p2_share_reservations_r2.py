@@ -82,7 +82,7 @@ class TestP2ShareReservationsR2(AuditTestCase):
 					for stay in (sharer, self.primary):
 						self.assertTrue(folio.post_room_night(stay, night))
 				rows = frappe.get_all("Folio Charge", filters={"reservation": ("in", (self.primary.name, sharer.name)),
-				                      "charge_type": "Room", "posting_date": night},
+				                      "charge_type": "Room", "stay_date": night},
 				                      fields=["total", "tax_as_posted"])
 				self.assertEqual(sum(Decimal(str(row.total)) for row in rows), Decimal(gross))
 				self.assertTrue(all(row.tax_as_posted for row in rows))

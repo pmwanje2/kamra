@@ -179,14 +179,14 @@ def fixed_package_postings(reservation, *, lock=False):
 	if not reservation:
 		return {}
 	sql = """
-		SELECT pe.name AS element, fc.idempotency_key, fc.posting_date
+		SELECT pe.name AS element, fc.idempotency_key, COALESCE(fc.stay_date, fc.posting_date) AS night
 		FROM `tabFolio Charge` fc
 		JOIN `tabPackage Element` pe
 		  ON pe.name = SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1)
 		WHERE fc.reservation = %s AND fc.idempotency_key LIKE 'pkg:%%'
 		  AND pe.allowance_basis = 'Fixed Per Stay' AND """ + STANDS_ON_ITS_DATE
 	rows = frappe.db.sql(sql + (" FOR UPDATE" if lock else ""), reservation, as_dict=True)
-	return {r.element: (str(r.posting_date), r.idempotency_key) for r in rows}
+	return {r.element: (str(r.night), r.idempotency_key) for r in rows}
 
 
 def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None) -> dict:
@@ -357,9 +357,11 @@ def post_package_night_split(
 	sold_gross=None,
 ) -> dict:
 	"""Idempotently post Room Net + Package Element Folio Charges and Allowance buckets."""
+	from kamra.business_date import night_charge_dates
 	from kamra.folio import _append_charge, _charge_posted
 
-	bd_str = str(getdate(business_date))
+	dates = night_charge_dates(res.property, business_date)
+	stay_date = dates["stay_date"]
 	# Serialize claims even when the same stay is routed to distinct folios.
 	frappe.db.get_value("Reservation", res.name, "name", for_update=True)
 	fixed = {el.name for el in package_doc.get("elements") or [] if el.allowance_basis == "Fixed Per Stay"}
@@ -368,8 +370,8 @@ def post_package_night_split(
 		for c in f.charges:
 			key = (c.get("idempotency_key") or "").split(":")
 			if not c.creation and len(key) == 4 and key[:2] == ["pkg", res.name] and key[2] in fixed:
-				fulfilled[key[2]] = (str(c.posting_date), c.idempotency_key)
-	split = split_package_night(res, package_doc, night_total, bd_str, gst_rate=gst_rate, fulfilled=fulfilled,
+				fulfilled[key[2]] = (str(c.get("stay_date") or c.posting_date), c.idempotency_key)
+	split = split_package_night(res, package_doc, night_total, stay_date, gst_rate=gst_rate, fulfilled=fulfilled,
 	                            sold_gross=sold_gross)
 
 	tax_fields = {}
@@ -382,10 +384,10 @@ def post_package_night_split(
 	room_posted = False
 	room_key = split["room_idempotency_key"]
 	room_code = code_for_charge_type("Room") or "1000"
-	if not _charge_key_standing(room_key) and not _charge_posted(res.name, "Room", bd_str):
+	if not _charge_key_standing(room_key) and not _charge_posted(res.name, "Room", stay_date):
 		_append_charge(folios, res, "Room", {
 			**(fx_posted or {}), **tax_fields,
-			"posting_date": bd_str,
+			**dates,
 			"charge_type": "Room",
 			"transaction_code": room_code,
 			"idempotency_key": room_key,
@@ -416,7 +418,7 @@ def post_package_night_split(
 		pending = any(c.get("idempotency_key") == el_key for f in folios.values() for c in f.charges if not c.creation)
 		if not pending and not _charge_key_standing(el_key):
 			_append_charge(folios, res, el_item["charge_type"], {
-				"posting_date": bd_str,
+				**dates,
 				"charge_type": el_item["charge_type"],
 				"transaction_code": el_item["transaction_code"],
 				"idempotency_key": el_key,
@@ -434,7 +436,7 @@ def post_package_night_split(
 			if not el_item["included_in_rate"]:
 				addon_posted_amount += el_item["amount"]
 		if not allowance:
-			_ensure_allowance_record(res, package_doc, el_item, bd_str)
+			_ensure_allowance_record(res, package_doc, el_item, stay_date)
 
 	return {
 		"posted": room_posted,
@@ -827,6 +829,7 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 		return {
 			"name": c.name,
 			"posting_date": str(c.posting_date or ""),
+			"stay_date": str(c.get("stay_date") or c.posting_date or ""),
 			"charge_type": c.charge_type,
 			"transaction_code": c.transaction_code,
 			"description": c.description,
@@ -847,7 +850,7 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 			"lines": [_line_dict(c) for c in live_charges],
 		}
 
-	# Inclusive mode: roll up room + included package elements for each (reservation, posting_date)
+	# Inclusive mode: roll up room + included package elements for each (reservation, stay_date)
 	bundles: dict[tuple[str, str], dict] = {}
 	ordered_lines: list[dict] = []
 	for c in live_charges:
@@ -860,7 +863,7 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 			or allowance_included.get(key, element_included.get(part_id, 1)) == 1
 		)
 		if include_in_bundle:
-			bkey = (parts[1], str(c.posting_date))
+			bkey = (parts[1], str(c.get("stay_date") or c.posting_date))
 			if bkey not in bundles:
 				origin = res if res and res.name == bkey[0] else None
 				if not origin and frappe.db.get_value("Reservation", bkey[0], "property") == fdoc.property:
@@ -872,7 +875,8 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 				pkg_name = package_names[pkg_id] or _("Package")
 				bundle = {
 					"name": f"bundle:{bkey[0]}:{bkey[1]}",
-					"posting_date": bkey[1],
+					"posting_date": str(c.posting_date),
+					"stay_date": bkey[1],
 					"charge_type": "Room",
 					"transaction_code": "1000",
 					"description": f"Package Stay — {pkg_name} ({bkey[1]})",

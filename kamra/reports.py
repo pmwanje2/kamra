@@ -69,7 +69,7 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE fc.reservation IN %(r)s AND fc.charge_type = 'Room'
 		  AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
-		  AND fc.posting_date = %(d)s AND """ + STANDS_ON_ITS_DATE + """
+		  AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s AND """ + STANDS_ON_ITS_DATE + """
 		GROUP BY fc.reservation
 		""", {"r": stays or [""], "d": date})
 	posted = {n: float(v or 0) for n, v, _c in posted_rows}
@@ -466,9 +466,9 @@ def budget_vs_actual(property: str, period: str | None = None):
 		"""
 		SELECT
 		  MAX(CASE WHEN fc.charge_type='Room' AND """ + STANDS_ON_ITS_DATE + """
-		      THEN fc.posting_date END) AS posted_through
+		      THEN COALESCE(fc.stay_date, fc.posting_date) END) AS posted_through
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent=f.name
-		WHERE f.property=%(p)s AND fc.posting_date>=%(s)s AND fc.posting_date<%(n)s
+		WHERE f.property=%(p)s AND COALESCE(fc.stay_date, fc.posting_date)>=%(s)s AND COALESCE(fc.stay_date, fc.posting_date)<%(n)s
 		""",
 		{"p": property, "s": start, "n": nxt}, as_dict=True)[0]
 	sold = rooms["rooms_sold"]
@@ -491,11 +491,11 @@ def budget_vs_actual(property: str, period: str | None = None):
 	posted_by_stay = dict(frappe.db.sql(
 		"""
 		SELECT COALESCE(fc.reservation, f.reservation) AS res,
-		       COUNT(DISTINCT fc.posting_date)
+		       COUNT(DISTINCT COALESCE(fc.stay_date, fc.posting_date))
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent=f.name
 		WHERE f.property=%(p)s AND fc.charge_type='Room'
 		  AND """ + STANDS_ON_ITS_DATE + """
-		  AND fc.posting_date>=%(s)s AND fc.posting_date<%(e)s
+		  AND COALESCE(fc.stay_date, fc.posting_date)>=%(s)s AND COALESCE(fc.stay_date, fc.posting_date)<%(e)s
 		GROUP BY res
 		""",
 		{"p": property, "s": start, "e": window_end})) if stays else {}

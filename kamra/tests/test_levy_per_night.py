@@ -65,8 +65,9 @@ class LevyPerNightTestCase(AuditTestCase):
 		res = make_reservation(PROP_A, self.rt, d(0), d(2), status="Checked In",
 		                       room=self.room)
 		folio_mod.post_remaining_nights(frappe.get_doc("Reservation", res.name))
-		levies = sorted(charges(res.name, "Room Levy"), key=lambda c: str(c.posting_date))
-		self.assertEqual([str(c.posting_date) for c in levies], [d(0), d(1)])
+		levies = sorted(charges(res.name, "Room Levy"), key=lambda c: str(c.stay_date))
+		self.assertEqual([str(c.stay_date) for c in levies], [d(0), d(1)])
+		self.assertEqual([str(c.posting_date) for c in levies], [TODAY, TODAY])
 		self.assertEqual([float(c.amount) for c in levies], [2000, 2000])
 		self.assertTrue(all("Local hotel tax" in c.description for c in levies))
 		# booked to the levy account, apart from room revenue: on the charge

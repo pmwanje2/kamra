@@ -42,7 +42,7 @@ class TestRackRateMoveExtension(AuditTestCase):
 		                      ("folio", bill.grand_total)):
 			with self.subTest(stage=stage):
 				self.assertEqual(Decimal(str(amount)), Decimal(total))
-		charges = {str(row.posting_date): (row.gst_rate, Decimal(str(row.total)))
+		charges = {str(row.stay_date): (row.gst_rate, Decimal(str(row.total)))
 		           for row in bill.charges if row.charge_type == "Room"}
 		self.assertEqual(charges, {
 			TODAY: (5, Decimal(first_gross)), d(1): (18, Decimal(next_gross)), d(2): (18, Decimal(next_gross)),

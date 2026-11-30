@@ -196,7 +196,7 @@ def charges(reservation: str, charge_type: str | None = None) -> list:
 	if charge_type:
 		filters["charge_type"] = charge_type
 	return frappe.get_all("Folio Charge", filters=filters,
-	                      fields=["charge_type", "posting_date", "amount",
+	                      fields=["charge_type", "posting_date", "stay_date", "amount",
 	                              "description", "parent"])
 
 

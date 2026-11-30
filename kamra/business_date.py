@@ -31,6 +31,12 @@ def get_business_date(property: str) -> str:
 	return str(bd) if bd else nowdate()
 
 
+def night_charge_dates(property: str, stay_date) -> dict:
+	"""Identify the service night and cap its posting at the open business date."""
+	night = getdate(stay_date)
+	return {"stay_date": str(night), "posting_date": str(min(night, getdate(get_business_date(property))))}
+
+
 def ensure_business_date(property: str) -> str:
 	"""Seed business_date if blank, then return it."""
 	bd = frappe.db.get_value("Property", property, "business_date")

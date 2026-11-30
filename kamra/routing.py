@@ -85,7 +85,7 @@ def used(instruction: str, day=None, pending=(), *, for_update=False) -> Decimal
 	from kamra.folio import NOT_VOIDED, routed_figure
 	rows = frappe.db.sql(
 		"""SELECT f.property, fc.charge_type, fc.amount, fc.gst_amount,
-		          COALESCE(o.posting_date, fc.posting_date) AS day
+		          COALESCE(o.stay_date, o.posting_date, fc.stay_date, fc.posting_date) AS day
 		   FROM `tabFolio Charge` fc
 		   JOIN `tabFolio` f ON f.name = fc.parent
 		   LEFT JOIN `tabFolio Charge` o ON o.name = fc.corrects_row

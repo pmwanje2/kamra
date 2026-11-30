@@ -64,7 +64,7 @@ def lines(folio: str, charge_type: str | None = None) -> list:
 	if charge_type:
 		filters["charge_type"] = charge_type
 	return frappe.get_all("Folio Charge", filters=filters,
-	                      fields=["name", "amount", "posting_date", "reservation",
+	                      fields=["name", "amount", "posting_date", "stay_date", "reservation",
 	                              "routing_instruction", "charge_type"],
 	                      order_by="idx asc")
 
@@ -163,9 +163,9 @@ class RoutingTestCase(AuditTestCase):
 		      sunday=0)
 		for night in (-2, -1, 0, 1):
 			folio_mod.post_room_night(self.res, d(night))
-		routed = sorted(str(r.posting_date) for r in lines(self.w2, "Room"))
+		routed = sorted(str(r.stay_date) for r in lines(self.w2, "Room"))
 		self.assertEqual(routed, [d(-2), d(-1), d(0)])
-		self.assertEqual([str(r.posting_date) for r in
+		self.assertEqual([str(r.stay_date) for r in
 		                  lines(guest_folio(self.res.name), "Room")], [d(1)])
 		# a date range: from d(1) on, the rest of the stay
 		other = self.stay(1)
@@ -175,7 +175,7 @@ class RoutingTestCase(AuditTestCase):
 		      from_date=d(1))
 		for night in (-2, 1):
 			folio_mod.post_room_night(other, d(night))
-		self.assertEqual([str(r.posting_date) for r in lines(w2, "Room")], [d(1)])
+		self.assertEqual([str(r.stay_date) for r in lines(w2, "Room")], [d(1)])
 
 	def test_route_amount_limit_and_used(self):
 		ri = route(["Laundry"], reservation=self.res.name, target_type="Window",
@@ -207,7 +207,7 @@ class RoutingTestCase(AuditTestCase):
 		self.assertGreater(nightly, 600)
 		for night in (-2, -1):
 			folio_mod.post_room_night(self.res, d(night))
-		self.assertEqual([(str(r.posting_date), r.amount) for r in lines(self.w2, "Room")],
+		self.assertEqual([(str(r.stay_date), r.amount) for r in lines(self.w2, "Room")],
 		                 [(d(-2), 600), (d(-1), 600)])
 		self.assertEqual([r.amount for r in lines(guest_folio(self.res.name), "Room")],
 		                 [nightly - 600, nightly - 600])

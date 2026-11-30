@@ -2806,7 +2806,7 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 			orig_fig = fm.routed_figure(
 				doc.property, orig.charge_type, orig.amount, orig.gst_amount)
 			used_before = routing_mod.used(
-				ri.name, orig.posting_date if cint(ri.per_day) else None)
+				ri.name, (orig.stay_date or orig.posting_date) if cint(ri.per_day) else None)
 			left = Decimal(str(ri.limit_value or 0)) - (used_before - orig_fig)
 			if left < line["figure"]:
 				if left <= 0:
@@ -2834,7 +2834,7 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 	):
 		res_doc = frappe.get_doc("Reservation", orig.reservation)
 		parts = fm.line_parts(
-			res_doc, new_type, new_amount, orig.posting_date,
+			res_doc, new_type, new_amount, orig.stay_date or orig.posting_date,
 			transaction_code=repost_code, gst_rate=new_rate,
 		)
 		if len(parts) == 1 and parts[0]["folio"] == doc.name:

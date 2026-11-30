@@ -219,19 +219,21 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None) 
 	key = """CONCAT(CASE WHEN IFNULL(fc.share_room, '') != ''
 	                     THEN CONCAT('room:', fc.share_room)
 	                     ELSE CONCAT('stay:', COALESCE(fc.reservation, f.reservation))
-	                END, '|', fc.posting_date)"""
+	                END, '|', COALESCE(fc.stay_date, fc.posting_date))"""
 	by: dict = {}
 	for category, rooms, revenue in frappe.db.sql(
 			"""
 			SELECT """ + POSTED_CATEGORY + """,
-			  COUNT(DISTINCT CASE WHEN fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
+			  COUNT(DISTINCT CASE WHEN COALESCE(fc.stay_date, fc.posting_date) BETWEEN %(s)s AND %(e)s
+			        AND fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
 			        THEN """ + key + """ END),
-			  COALESCE(SUM(fc.amount), 0)
+			  SUM(CASE WHEN fc.posting_date BETWEEN %(s)s AND %(e)s THEN fc.amount ELSE 0 END)
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
-			WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
+			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
+			       OR (fc.charge_type = 'Room' AND fc.stay_date BETWEEN %(s)s AND %(e)s))
 			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 			GROUP BY """ + POSTED_CATEGORY + """
 			""",
@@ -253,7 +255,7 @@ def posted_night_category(property: str | None, reservation: str | None, stay_da
 			SELECT NULLIF(fc.rate_category, '')
 			FROM `tabFolio Charge` fc
 			WHERE fc.reservation = %(r)s AND fc.charge_type = 'Room'
-			  AND fc.posting_date = %(d)s AND """ + STANDS_ON_ITS_DATE + """
+			  AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s AND """ + STANDS_ON_ITS_DATE + """
 			ORDER BY fc.creation DESC LIMIT 1
 			""", {"r": reservation, "d": str(stay_date)})
 		if row and row[0][0]:

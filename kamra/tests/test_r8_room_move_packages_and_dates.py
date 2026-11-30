@@ -91,7 +91,7 @@ class MoveScenarios:
 		for day in (TODAY, d(1)):
 			self.assertTrue(folio.post_room_night(stay, day))
 		bill = frappe.get_doc("Folio", guest_folio(stay.name))
-		addons = [str(row.posting_date) for row in bill.charges if row.charge_type == "Taxi"]
+		addons = [str(row.stay_date) for row in bill.charges if row.charge_type == "Taxi"]
 		with self.subTest(stage="add-on"):
 			self.assertEqual(addons, [d(1)])
 		self.assertEqual(Decimal(str(bill.grand_total)), Decimal(self.package_total) + 500)

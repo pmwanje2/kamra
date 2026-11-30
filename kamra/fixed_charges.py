@@ -20,7 +20,7 @@ from frappe.utils import cint, date_diff, flt, getdate, now_datetime
 
 from kamra import pricing
 from kamra.authz import assert_property_access, require_roles
-from kamra.business_date import get_business_date
+from kamra.business_date import get_business_date, night_charge_dates
 from kamra.ledger import home_currency, minor_unit, save_folio
 
 FREQUENCIES = ("Daily", "Weekly", "Stay Day N", "On Arrival", "On Departure")
@@ -530,6 +530,8 @@ def post_fixed_charges_for_date(
 	unit = minor_unit(res.property)
 	snapshot = pricing.saved_contract_tariff(res)
 	tariff = snapshot.get("tariff") or snapshot
+	service_date = {"departure": res.check_out_date, "arrival": res.check_in_date}.get(trigger, bd_date)
+	dates = night_charge_dates(res.property, service_date)
 	posted_count = 0
 	posted_amount = Decimal(0)
 	posted_keys: list[str] = []
@@ -553,7 +555,7 @@ def post_fixed_charges_for_date(
 		gst_rate = flt(row.booked_tax_rate if row.booked_at_checkout else tc.get("default_tax_rate"))
 
 		qty = _dec(row.qty or 1)
-		amount, currency, unit_price, fx, fx_date = _posting_value(res, row, home, tariff, bd_str)
+		amount, currency, unit_price, fx, fx_date = _posting_value(res, row, home, tariff, dates["posting_date"])
 		if amount <= 0:
 			continue
 		fx_fields, fx_note = {}, ""
@@ -576,7 +578,7 @@ def post_fixed_charges_for_date(
 		if folio_name not in folios:
 			folios[folio_name] = frappe.get_doc("Folio", folio_name)
 		folios[folio_name].append("charges", {
-			"posting_date": bd_str,
+			**dates,
 			"charge_type": charge_type,
 			"transaction_code": row.transaction_code,
 			"idempotency_key": idem_key,
@@ -596,7 +598,7 @@ def post_fixed_charges_for_date(
 			row.name,
 			{
 				"post_count": cint(row.post_count or 0) + 1,
-				"last_posted_business_date": bd_str,
+				"last_posted_business_date": dates["posting_date"],
 			},
 			update_modified=False,
 		)
