@@ -11725,6 +11725,7 @@ def t_night_prices_refused():
 @check("folio: the desk cannot invoice an in-house guest's own bill; Settle & continue keeps the stay billable")
 def t_folio_no_close_in_house():
 	from kamra import api
+	from kamra.business_date import get_business_date
 	from kamra.folio import part_settle, post_room_night
 	res, folio = _in_house("Eval In House Close", "+91 70000 06401", "2036-09-01",
 	                       "2036-09-03", _ledger_room("L6401"))
@@ -11741,7 +11742,7 @@ def t_folio_no_close_in_house():
 	assert post_room_night(res, "2036-09-02")
 	assert frappe.db.get_value("Folio", out["new_folio"], "status") == "Open"
 	assert frappe.db.get_value("Folio Charge", {
-		"charge_type": "Room", "posting_date": "2036-09-02",
+		"charge_type": "Room", "stay_date": "2036-09-02", "posting_date": get_business_date(res.property),
 		"reservation": res.name, "parenttype": "Folio"}, "parent") == out["new_folio"]
 
 

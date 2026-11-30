@@ -530,8 +530,11 @@ def post_fixed_charges_for_date(
 	unit = minor_unit(res.property)
 	snapshot = pricing.saved_contract_tariff(res)
 	tariff = snapshot.get("tariff") or snapshot
-	service_date = {"departure": res.check_out_date, "arrival": res.check_in_date}.get(trigger, bd_date)
-	dates = night_charge_dates(res.property, service_date)
+	if trigger in ("arrival", "departure"):
+		service_date = res.check_in_date if trigger == "arrival" else res.check_out_date
+		dates = {"posting_date": get_business_date(res.property), "stay_date": str(getdate(service_date))}
+	else:
+		dates = night_charge_dates(res.property, bd_date)
 	posted_count = 0
 	posted_amount = Decimal(0)
 	posted_keys: list[str] = []

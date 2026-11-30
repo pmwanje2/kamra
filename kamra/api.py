@@ -2782,7 +2782,7 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 		frappe.throw(_("Nothing to correct: the line already has these values."))
 	from kamra.business_date import get_business_date
 	bd = get_business_date(doc.property)
-	common = {"posting_date": bd, "stay_date": orig.stay_date,
+	common = {"posting_date": bd, "stay_date": orig.stay_date or orig.posting_date,
 	          "reservation": orig.reservation, "is_alcohol": orig_alcohol,
 	          "corrects_row": orig.name, "idempotency_key": key, "qty": 1}
 	repost_common = {**common, "is_alcohol": repost_alcohol}

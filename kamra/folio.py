@@ -24,17 +24,13 @@ NOT_VOIDED = """(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS (
 	SELECT 1 FROM `tabFolio Charge` v
 	WHERE v.parent = fc.parent AND v.reversal_of = fc.name))"""
 
-# SQL on `tabFolio Charge` fc: a line that stands on its own posting date,
-# for the day's statistics and audit checks. A line voided the same day
-# drops out with its reversal; one voided on a later business date still
-# stands on its own date, and its reversal is an adjustment on the void
-# date (OPERA dates the adjustment of a past revenue date on the current
-# business date: the closed day is not restated). A reversal line is never
-# a room sold. Sums need nothing: each day's lines add up on their own.
+# A same-day void cancels its original charge. For an advance posting,
+# a linked void through the service day also releases the night for
+# replacement. A later void adjusts revenue on the open accounting day.
 STANDS_ON_ITS_DATE = """(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS (
 	SELECT 1 FROM `tabFolio Charge` v
 	WHERE v.parent = fc.parent AND v.reversal_of = fc.name
-	  AND v.posting_date = fc.posting_date))"""
+	  AND (v.posting_date = fc.posting_date OR v.posting_date <= fc.stay_date)))"""
 
 
 def _fnb_gst(property):
@@ -736,6 +732,11 @@ def open_folio(reservation, *, prearrival: bool = False) -> str:
 	return name
 
 
+def _arrival_charge_dates(reservation):
+	"""Booking and check-in charges are recognized on the open accounting day."""
+	return {"posting_date": _business_date(reservation.property), "stay_date": reservation.check_in_date}
+
+
 def _add_opening_voucher(reservation, folio):
 	voucher = voucher_discount(reservation)
 	if not voucher:
@@ -746,7 +747,7 @@ def _add_opening_voucher(reservation, folio):
 		voucher = float(round_rate_amount(
 			voucher, 0, "Nearest", property_currency(reservation.property)))
 	folio.append("charges", {
-		"posting_date": nowdate(), "charge_type": "Discount", "description": "Booking discount (voucher)",
+		**_arrival_charge_dates(reservation), "charge_type": "Discount", "description": "Booking discount (voucher)",
 		"qty": 1, "rate": -voucher, "amount": -voucher, "gst_rate": voucher_gst, "auto_posted": 1,
 	})
 
@@ -843,7 +844,7 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	doc.append(
 		"charges",
 		{
-			"posting_date": nowdate(),
+			**_arrival_charge_dates(reservation),
 			"charge_type": charge_type,
 			"description": description,
 			"qty": 1,
@@ -867,9 +868,10 @@ def _post_addons(reservation, folio_name: str):
 	doc = frappe.get_doc("Folio", folio_name)
 	if doc.status == "Closed":
 		return
+	dates = _arrival_charge_dates(reservation)
 	for a in pending:
 		doc.append("charges", {
-			"posting_date": nowdate(),
+			**dates,
 			"charge_type": "Misc",
 			"reservation": reservation.name,
 			"description": a.description or a.experience,
