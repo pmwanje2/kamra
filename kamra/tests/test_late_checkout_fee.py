@@ -76,6 +76,37 @@ class LateCheckoutFeeTestCase(AuditTestCase):
 		self.assertAlmostEqual(lc["suggested_fee"], 40000)
 		self.assertAlmostEqual(lc["night_rate"], 80000)
 
+	def test_percent_fee_uses_last_service_night_when_posting_dates_tie(self):
+		business_day, first, last = d(-3), d(-2), d(-1)
+		frappe.db.set_value("Property", PROP_A, "business_date", business_day)
+		self.res = make_reservation(PROP_A, self.rt, first, TODAY, status="Checked In",
+		                            room=make_room(PROP_A, self.rt, "102"))
+		for day, rate, tax in ((last, 2000, 12), (first, 1000, 5)):
+			with patch.object(folio_mod, "_nightly_room_rate", return_value=rate), \
+			     patch.object(folio_mod, "_nightly_gst", return_value=tax):
+				folio_mod.post_room_night(self.res, day)
+		rows = frappe.get_all("Folio Charge", filters={"reservation": self.res.name, "charge_type": "Room"},
+		                      fields=["name", "posting_date", "stay_date"])
+		self.assertCountEqual([(str(r.stay_date), str(r.posting_date)) for r in rows],
+		                      [(first, business_day), (last, business_day)])
+
+		# Reverse only the service dates for the second case. The names, indices
+		# and posting dates stay fixed, so an arbitrary tie cannot pass both.
+		for reverse, expected in ((False, (2000, 1000, 12)), (True, (1000, 500, 5))):
+			with self.subTest(reverse=reverse):
+				if reverse:
+					for row in rows:
+						frappe.db.set_value("Folio Charge", row.name, "stay_date",
+						                    first if str(row.stay_date) == last else last)
+				lc = self.late(late_checkout_fee_mode="Percent of Night", late_checkout_fee_value=50)
+				self.assertEqual((lc["night_rate"], lc["suggested_fee"], lc["tax_rate"]), expected)
+
+		# The final night can also be a pre-dual-date room charge.
+		legacy = next(r for r in rows if str(r.stay_date) == first)
+		frappe.db.set_value("Folio Charge", legacy.name, {"stay_date": None, "posting_date": last})
+		lc = self.late()
+		self.assertEqual((lc["night_rate"], lc["suggested_fee"], lc["tax_rate"]), (1000, 500, 5))
+
 	def test_the_settings_screen_offers_it(self):
 		from kamra.settings import SETTINGS
 		self.assertTrue("late_checkout_fee_mode" in SETTINGS, "late_checkout_fee_mode")
