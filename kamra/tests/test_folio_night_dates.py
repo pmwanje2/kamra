@@ -73,3 +73,58 @@ class TestFolioNightDates(AuditTestCase):
 		self.assertCountEqual([r.charge_type for r in rows], ["Room", "Meal Plan"])
 		self.assertEqual({(str(r.posting_date), str(r.stay_date)) for r in rows}, {(BUSINESS_DAY, FUTURE_NIGHT)})
 		self.assertFalse(folio.post_room_night(res, FUTURE_NIGHT))
+
+	def test_advance_night_voided_on_service_day_can_be_replaced(self):
+		res = self.reservation()
+		folio.post_room_night(res, FUTURE_NIGHT)
+		frappe.db.set_value("Property", PROP_A, "business_date", FUTURE_NIGHT)
+		parent, row = frappe.db.get_value("Folio Charge", {"reservation": res.name, "charge_type": "Room"},
+		                                  ["parent", "name"])
+		folio.void_charge(parent, row, "Replace advance charge")
+		self.assertTrue(folio.post_room_night(res, FUTURE_NIGHT))
+		self.assertFalse(folio.post_room_night(res, FUTURE_NIGHT))
+
+	def test_late_arrival_and_departure_fees_post_on_open_day(self):
+		from kamra import fixed_charges
+		res = make_reservation(PROP_A, self.rt, BUSINESS_DAY, "2026-11-29", room=self.room)
+		for frequency in ("On Arrival", "On Departure"):
+			fixed_charges.save_fixed_charge(res.name, {
+				"transaction_code": "3200", "charge_type": "Taxi", "description": frequency,
+				"unit_price": 15, "qty": 1, "frequency": frequency,
+				"start_date": BUSINESS_DAY, "end_date": "2026-11-29", "window_no": 1,
+			})
+		frappe.db.set_value("Property", PROP_A, "business_date", FUTURE_NIGHT)
+		res.reload()
+		res.status = "Checked In"
+		res.save()
+		fixed_charges.post_departure_fixed_charges(res)
+		rows = frappe.get_all("Folio Charge", filters={"reservation": res.name, "charge_type": "Taxi"},
+		                      fields=["posting_date", "stay_date"])
+		self.assertCountEqual([(str(r.posting_date), str(r.stay_date)) for r in rows],
+		                      [(FUTURE_NIGHT, BUSINESS_DAY), (FUTURE_NIGHT, "2026-11-29")])
+
+	def test_correction_keeps_legacy_charge_service_date(self):
+		res = self.reservation()
+		res.over_capacity_charge = 15
+		folio.post_room_night(res, BUSINESS_DAY)
+		parent, row = frappe.db.get_value("Folio Charge", {"reservation": res.name, "charge_type": "Extra Guests"},
+		                                  ["parent", "name"])
+		frappe.db.set_value("Folio Charge", row, "stay_date", None)
+		frappe.db.set_value("Property", PROP_A, "business_date", "2026-11-29")
+		api.correct_folio_charge(parent, row, reason="Correct price", amount=20)
+		rows = frappe.get_all("Folio Charge", filters={"corrects_row": row}, fields=["posting_date", "stay_date"])
+		self.assertCountEqual([(str(r.posting_date), str(r.stay_date)) for r in rows],
+		                      [("2026-11-29", BUSINESS_DAY)] * 2)
+
+	def test_opening_charges_use_property_day_and_arrival_date(self):
+		res = make_reservation(PROP_A, self.rt, FUTURE_NIGHT, "2026-12-01", room=self.room)
+		tour = frappe.get_doc({"doctype": "Experience", "property": PROP_A, "experience_name": "Tour"}).insert()
+		res.append("addons", {"experience": tour.name, "description": "Tour", "qty": 1, "rate": 15, "amount": 15})
+		res.save()
+		res.pets = 1
+		res.quote_snapshot = {"voucher_discount": 5, "line_items": [
+			{"component": "cleaning_fee", "amount": 10}, {"component": "pet_charge", "amount": 20}]}
+		parent = folio.open_folio(res)
+		rows = frappe.get_all("Folio Charge", filters={"parent": parent}, fields=["charge_type", "posting_date", "stay_date"])
+		self.assertCountEqual([(r.charge_type, str(r.posting_date), str(r.stay_date)) for r in rows],
+		                      [(ct, BUSINESS_DAY, FUTURE_NIGHT) for ct in ("Discount", "Cleaning Fee", "Pet Charge", "Misc")])
