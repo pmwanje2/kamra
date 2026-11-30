@@ -68,9 +68,11 @@ class InclusiveBoundaryCases:
 		self.assertEqual([Decimal(str(n["sold_room_gross"])) for n in quote["nightly"]], sold)
 		self.assertEqual([(n["date"], Decimal(str(n["rate"])), n["gst_rate"]) for n in quote["nightly"]], rows)
 		self.assertEqual([(str(n.stay_date), Decimal(str(n.rate)), n.gst_rate) for n in stay.night_rates], rows)
-		self.assertEqual(sorted((str(c.posting_date), Decimal(str(c.amount)), c.gst_rate)
+		self.assertEqual({str(c.posting_date) for c in bill.charges
+		                  if c.charge_type in ("Room", "Extra Guests")}, {TODAY})
+		self.assertEqual(sorted((str(c.stay_date), Decimal(str(c.amount)), c.gst_rate)
 		                        for c in bill.charges if c.charge_type == "Room"), rows)
-		self.assertEqual(sorted((str(c.posting_date), c.amount, c.gst_rate)
+		self.assertEqual(sorted((str(c.stay_date), c.amount, c.gst_rate)
 		                        for c in bill.charges if c.charge_type == "Extra Guests"), beds)
 
 	def test_markup_then_flat_discount_at_boundary(self):

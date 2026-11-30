@@ -50,7 +50,7 @@ class TestRoomMoveRediscountTax(AuditTestCase):
 		                      ("folio", bill.grand_total)):
 			with self.subTest(stage=stage):
 				self.assertEqual(Decimal(str(amount)), Decimal(total))
-		charges = {str(r.posting_date): (r.gst_rate, Decimal(str(r.total)))
+		charges = {str(r.stay_date): (r.gst_rate, Decimal(str(r.total)))
 		           for r in bill.charges if r.charge_type == "Room"}
 		for night, (gst, gross) in enumerate(expected_lines):
 			with self.subTest(night=night):

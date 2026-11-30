@@ -2517,8 +2517,11 @@ def _projected_lines(f) -> list[dict]:
 		for c in frappe.get_doc("Folio", f.get("name")).charges:
 			if c.name in before:
 				continue
+			# A projection is dated for the expected service, as it is on
+			# the guest's estimate. The simulated postings are rolled back.
+			service_day = str(c.get("stay_date") or c.posting_date)
 			lines.append({
-				"posting_date": str(c.posting_date), "charge_type": c.charge_type,
+				"posting_date": service_day, "stay_date": service_day, "charge_type": c.charge_type,
 				"description": c.description, "qty": c.qty, "rate": c.rate,
 				"amount": c.amount, "gst_rate": c.gst_rate,
 				"gst_amount": c.gst_amount, "total": c.total, "projected": True,

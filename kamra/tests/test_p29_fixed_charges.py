@@ -202,6 +202,7 @@ class TestP29FixedCharges(AuditTestCase):
 		gdoc.reload()
 		dep_lines = [c for c in gdoc.charges if c.idempotency_key == f"fc:{res.name}:{dep_row['name']}:departure"]
 		self.assertEqual(len(dep_lines), 1)
+		self.assertEqual((str(dep_lines[0].posting_date), str(dep_lines[0].stay_date)), (self.day2, self.day3))
 		self.assertEqual(Decimal(str(dep_lines[0].amount)), Decimal("40.00"))
 
 		# Calling post_remaining_nights a second time never duplicates On Departure

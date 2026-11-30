@@ -107,12 +107,12 @@ def _frozen_night(res, date, lock, folios):
 	for bill in (folios or {}).values():
 		for row in reversed(bill.charges):
 			if (row.is_new() and row.share_group == res.share_group_id and row.charge_type == "Room"
-			    and str(row.posting_date) == str(date) and row.share_snapshot):
+			    and str(row.get("stay_date") or row.posting_date) == str(date) and row.share_snapshot):
 				return json.loads(row.share_snapshot), True
 	query = """
 		SELECT fc.share_snapshot FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON f.name = fc.parent
-		WHERE f.property = %(property)s AND fc.posting_date = %(date)s
+		WHERE f.property = %(property)s AND COALESCE(fc.stay_date, fc.posting_date) = %(date)s
 		  AND fc.share_group = %(group)s AND fc.charge_type = 'Room'
 		  AND fc.auto_posted = 1 AND """ + STANDS_ON_ITS_DATE + """
 		  AND IFNULL(fc.share_snapshot, '') != ''
@@ -355,7 +355,7 @@ def _priced_from_lead(property, snapshot, group, day):
 		    FROM `tabFolio Charge` fc JOIN `tabFolio Ledger Entry` e
 		      ON e.source_doctype = 'Folio Charge' AND e.source_name = fc.name AND e.folio = fc.parent
 		    WHERE e.property = %(property)s AND e.ledger = 'Guest' AND e.business_date <= %(day)s
-		      AND fc.share_group = %(group)s AND fc.share_room = %(room)s AND fc.posting_date = %(day)s
+		      AND fc.share_group = %(group)s AND fc.share_room = %(room)s AND COALESCE(fc.stay_date, fc.posting_date) = %(day)s
 		      AND fc.auto_posted = 1 AND fc.charge_type = 'Room' AND IFNULL(e.reversal_of, '') = ''
 		      AND IFNULL(fc.split_of, '') = '' AND IFNULL(fc.idempotency_key, '') = ''
 		      AND """ + STANDS_ON_ITS_DATE + """
@@ -483,7 +483,7 @@ def independent_rounding_adjustment(property, charges):
 		if (row.get("charge_type") != "Room" or not row.get("auto_posted") or row.get("reversal_of")
 		    or row.get("name") in reversed_lines):
 			continue
-		name, day = row.get("reservation"), str(row.get("posting_date"))
+		name, day = row.get("reservation"), str(row.get("stay_date") or row.get("posting_date"))
 		frozen = json.loads(row.share_snapshot) if row.get("share_snapshot") else None
 		levy = (frozen or {}).get("levy") or {}
 		if frozen and not (levy.get("per_folio") or levy.get("primary_pays")):
@@ -744,7 +744,7 @@ def _assert_unposted(doc, reservations, start):
 	if frappe.db.sql(
 		"""SELECT fc.name FROM `tabFolio Charge` fc
 		   JOIN `tabFolio` f ON f.name = fc.parent
-		   WHERE f.property = %(property)s AND fc.posting_date >= %(start)s
+		   WHERE f.property = %(property)s AND COALESCE(fc.stay_date, fc.posting_date) >= %(start)s
 		     AND COALESCE(NULLIF(fc.reservation, ''), f.reservation) IN %(names)s
 		     AND fc.charge_type = 'Room' AND fc.auto_posted = 1 AND """ + STANDS_ON_ITS_DATE + """
 		   LIMIT 1 FOR UPDATE""",
@@ -758,10 +758,10 @@ def _assert_prior_shares_posted(doc, members, business_date):
 	from kamra.folio import STANDS_ON_ITS_DATE, _charge_posted
 
 	rows = frappe.db.sql(
-		"""SELECT fc.reservation, fc.posting_date, fc.share_snapshot FROM `tabFolio Charge` fc
+		"""SELECT fc.reservation, COALESCE(fc.stay_date, fc.posting_date), fc.share_snapshot FROM `tabFolio Charge` fc
 		   JOIN `tabFolio` f ON f.name = fc.parent
 		   WHERE f.property = %(property)s AND fc.share_group = %(group)s
-		     AND fc.posting_date < %(date)s AND fc.charge_type = 'Room'
+		     AND COALESCE(fc.stay_date, fc.posting_date) < %(date)s AND fc.charge_type = 'Room'
 		     AND fc.auto_posted = 1 AND """ + STANDS_ON_ITS_DATE + " FOR UPDATE",
 		{"property": doc.property, "group": doc.share_group_id, "date": business_date},
 	)

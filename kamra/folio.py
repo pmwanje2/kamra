@@ -24,17 +24,13 @@ NOT_VOIDED = """(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS (
 	SELECT 1 FROM `tabFolio Charge` v
 	WHERE v.parent = fc.parent AND v.reversal_of = fc.name))"""
 
-# SQL on `tabFolio Charge` fc: a line that stands on its own posting date,
-# for the day's statistics and audit checks. A line voided the same day
-# drops out with its reversal; one voided on a later business date still
-# stands on its own date, and its reversal is an adjustment on the void
-# date (OPERA dates the adjustment of a past revenue date on the current
-# business date: the closed day is not restated). A reversal line is never
-# a room sold. Sums need nothing: each day's lines add up on their own.
+# A same-day void cancels its original charge. For an advance posting,
+# a linked void through the service day also releases the night for
+# replacement. A later void adjusts revenue on the open accounting day.
 STANDS_ON_ITS_DATE = """(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS (
 	SELECT 1 FROM `tabFolio Charge` v
 	WHERE v.parent = fc.parent AND v.reversal_of = fc.name
-	  AND v.posting_date = fc.posting_date))"""
+	  AND (v.posting_date = fc.posting_date OR v.posting_date <= fc.stay_date)))"""
 
 
 def _fnb_gst(property):
@@ -736,6 +732,11 @@ def open_folio(reservation, *, prearrival: bool = False) -> str:
 	return name
 
 
+def _arrival_charge_dates(reservation):
+	"""Booking and check-in charges are recognized on the open accounting day."""
+	return {"posting_date": _business_date(reservation.property), "stay_date": reservation.check_in_date}
+
+
 def _add_opening_voucher(reservation, folio):
 	voucher = voucher_discount(reservation)
 	if not voucher:
@@ -746,7 +747,7 @@ def _add_opening_voucher(reservation, folio):
 		voucher = float(round_rate_amount(
 			voucher, 0, "Nearest", property_currency(reservation.property)))
 	folio.append("charges", {
-		"posting_date": nowdate(), "charge_type": "Discount", "description": "Booking discount (voucher)",
+		**_arrival_charge_dates(reservation), "charge_type": "Discount", "description": "Booking discount (voucher)",
 		"qty": 1, "rate": -voucher, "amount": -voucher, "gst_rate": voucher_gst, "auto_posted": 1,
 	})
 
@@ -843,7 +844,7 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	doc.append(
 		"charges",
 		{
-			"posting_date": nowdate(),
+			**_arrival_charge_dates(reservation),
 			"charge_type": charge_type,
 			"description": description,
 			"qty": 1,
@@ -867,9 +868,10 @@ def _post_addons(reservation, folio_name: str):
 	doc = frappe.get_doc("Folio", folio_name)
 	if doc.status == "Closed":
 		return
+	dates = _arrival_charge_dates(reservation)
 	for a in pending:
 		doc.append("charges", {
-			"posting_date": nowdate(),
+			**dates,
 			"charge_type": "Misc",
 			"reservation": reservation.name,
 			"description": a.description or a.experience,
@@ -1239,7 +1241,7 @@ WHERE fc.charge_type = %(ct)s
 def posted_room_nights(reservation_name: str, *, lock=False) -> set:
 	"""Dates on which night audit already has a standing automated Room charge."""
 	rows = frappe.db.sql(
-		"SELECT fc.posting_date " + _STANDING_AUTOMATED_CHARGES + (" FOR UPDATE" if lock else ""),
+		"SELECT COALESCE(fc.stay_date, fc.posting_date) " + _STANDING_AUTOMATED_CHARGES + (" FOR UPDATE" if lock else ""),
 		{"ct": "Room", "res": reservation_name},
 	)
 	return {row[0] for row in rows}
@@ -1264,7 +1266,7 @@ def _posted_charge_folio(reservation_name: str, charge_type: str, date: str, *, 
 	rows = frappe.db.sql(
 		"""
 		SELECT fc.parent """ + _STANDING_AUTOMATED_CHARGES + """
-		  AND fc.posting_date = %(date)s
+		  AND COALESCE(fc.stay_date, fc.posting_date) = %(date)s
 		ORDER BY fc.creation, fc.name LIMIT 1
 		""" + (" FOR UPDATE" if lock else ""),
 		{"res": reservation_name, "ct": charge_type, "date": str(date)},
@@ -1282,11 +1284,11 @@ def _posted_room_gst(reservation_name: str, date) -> float | None:
 	when no automated room line of the stay holds the night."""
 	rows = frappe.get_all("Folio Charge", filters={
 		"parenttype": "Folio", "reservation": reservation_name, "charge_type": "Room", "auto_posted": 1},
-		fields=["name", "posting_date", "gst_rate", "reversal_of"])
+		fields=["name", "stay_date", "posting_date", "gst_rate", "reversal_of"])
 	voided = {row.reversal_of for row in rows if row.get("reversal_of")}
 	key = str(getdate(date))
 	return next((float(row.gst_rate or 0) for row in rows if not row.get("reversal_of") and row.name not in voided
-	             and row.get("posting_date") and str(getdate(row.posting_date)) == key), None)
+	             and str(row.get("stay_date") or row.get("posting_date")) == key), None)
 
 
 def _room_gst(reservation) -> float:
@@ -1578,7 +1580,7 @@ def _pending_routed(folios) -> list[tuple]:
 	"""Routed lines appended to the loaded folios and not saved yet, so a
 	multi-night posting run spends a routing limit only once:
 	[(instruction, posting_date, figure)]."""
-	return [(c.routing_instruction, c.posting_date,
+	return [(c.routing_instruction, c.get("stay_date") or c.posting_date,
 	         routed_figure(doc.property, c.charge_type, c.amount,
 	                       _line_tax(c, Decimal(str(c.amount or 0)))))
 	        for doc in folios.values() for c in doc.charges
@@ -1613,7 +1615,7 @@ def _append_charge(folios, reservation, charge_type, line):
 	so a multi-night posting run saves each folio once. A routing limit
 	splits it: the routed part and the remainder are each a line, with their
 	tax to the minor unit."""
-	parts = line_parts(reservation, charge_type, line["amount"], line["posting_date"],
+	parts = line_parts(reservation, charge_type, line["amount"], line.get("stay_date") or line["posting_date"],
 	                   transaction_code=line.get("transaction_code"),
 	                   gst_rate=line.get("gst_rate"),
 	                   tax=line.get("gst_amount") if line.get("tax_as_posted") else None,
@@ -1758,7 +1760,7 @@ def _posted_contract_fx(reservation, currency: str, projected=()) -> tuple[Decim
 	`projected` room nights count at the rate they would post at."""
 	rows = frappe.get_all("Folio Charge", filters={
 		"parenttype": "Folio", "reservation": reservation.name, "charge_type": "Room"},
-		fields=["name", "posting_date", "contract_currency", "contract_fx_rate", "contract_fx_date", "reversal_of"])
+		fields=["name", "stay_date", "posting_date", "contract_currency", "contract_fx_rate", "contract_fx_date", "reversal_of"])
 	rows += [frappe._dict(row) for row in projected if row.get("charge_type") == "Room"]
 	reversed_rows = {row.reversal_of for row in rows if row.get("reversal_of")}
 	posted = [row for row in rows if not row.get("reversal_of") and row.name not in reversed_rows
@@ -1767,7 +1769,7 @@ def _posted_contract_fx(reservation, currency: str, projected=()) -> tuple[Decim
 		return None
 	nights: dict[str, list[Decimal]] = {}
 	for row in posted:
-		night = str(getdate(row.posting_date)) if row.get("posting_date") else row.name
+		night = str(row.get("stay_date") or row.get("posting_date") or row.name)
 		nights.setdefault(night, []).append(Decimal(str(row.contract_fx_rate)))
 	average = sum((sum(rates, Decimal(0)) / len(rates) for rates in nights.values()), Decimal(0)) / len(nights)
 	latest = max(str(getdate(row.contract_fx_date)) for row in posted if row.contract_fx_date) \
@@ -1976,13 +1978,16 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 	`room_posted` (a list) takes the amount of the room line this call
 	posted - a Current Date night at its posting rate - for Night Audit's
 	total."""
-	date = str(date)
+	from kamra.business_date import night_charge_dates
+
 	shared = bool(reservation.get("share_group_id"))
 	if shared:
 		from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 		lock_property_for_inventory(reservation.property)
 		reservation = frappe.get_doc("Reservation", reservation.name, for_update=True)
 		shared = bool(reservation.get("share_group_id"))
+	dates = night_charge_dates(reservation.property, date)
+	date = dates["stay_date"]
 	own_batch = folios is None
 	if own_batch:
 		folios = {}
@@ -2085,13 +2090,13 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 				room_gst = gst_rate
 				if room_posted is not None:
 					room_posted.append(pkg_res["night_total"])
-				_post_room_levy(folios, reservation, date, night_rate, gst_rate)
+				_post_room_levy(folios, reservation, dates, night_rate, gst_rate)
 		else:
 			line = {
 				**fx_posted,
 				**({"tax_as_posted": 1, "gst_amount": float(Decimal(str(sold_gross)) - Decimal(str(night_rate)))}
 				   if sold_gross is not None else {}),
-				"posting_date": date,
+				**dates,
 				"charge_type": "Room",
 				"reservation": reservation.name,
 				"rate_category": rate_cat,
@@ -2112,7 +2117,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			room_gst = gst_rate
 			if room_posted is not None:
 				room_posted.append(night_rate)
-			_post_room_levy(folios, reservation, date, night_rate, gst_rate, **({"share": share} if share else {}))
+			_post_room_levy(folios, reservation, dates, night_rate, gst_rate, **({"share": share} if share else {}))
 
 	# Its own charge type, not the shared Misc bucket: dedupe is by type and
 	# date, so a sundry the desk had already typed as Misc that day would
@@ -2125,7 +2130,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			# the room line posted in an earlier call: its rate, else the locked night's
 			room_gst = _posted_room_gst(reservation.name, date)
 		_append_charge(folios, reservation, "Extra Guests", {
-			"posting_date": date,
+			**dates,
 			"charge_type": "Extra Guests",
 			"reservation": reservation.name,
 			"description": (f"{guests} extra guests by arrangement"
@@ -2156,7 +2161,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 				meal_amount, 0, "Nearest", property_currency(reservation.property)))
 		if meal_amount:
 			_append_charge(folios, reservation, "Meal Plan", {
-				"posting_date": date,
+				**dates,
 				"charge_type": "Meal Plan",
 				"reservation": reservation.name,
 				"description": f"{mp.label or mp.code} × {reservation.adults} adult(s)",
@@ -2180,13 +2185,14 @@ def room_levy_components(base, pct, fixed, unit):
 	        Decimal(str(fixed)).quantize(precision, rounding=ROUND_HALF_UP))
 
 
-def _post_room_levy(folios, reservation, date, night_rate, gst_rate=None, *, share=None):
+def _post_room_levy(folios, reservation, dates, night_rate, gst_rate=None, *, share=None):
 	"""The property's per-night levy on the room rate (municipality fee,
 	city / tourism tax): a % of the night's rate and/or a fixed amount per
 	occupied room-night (room_levy_per_night) - its own line so the invoice
 	shows it and the ledger books it apart from room revenue. A taxable
 	levy is taxed at `gst_rate`, the rate the night's room line posted at
 	(a Current Date night's own), else the night's locked rate."""
+	date = dates["stay_date"]
 	prop = frappe.get_cached_doc("Property", reservation.property)
 	frozen = share.get("levy") if share else None
 	posted_tax = {}
@@ -2218,7 +2224,7 @@ def _post_room_levy(folios, reservation, date, night_rate, gst_rate=None, *, sha
 	parts = ([f"{pct:g}%"] if pct and night_rate else []) + (
 		[f"{fixed:,g} per night"] if fixed else [])
 	_append_charge(folios, reservation, "Room Levy", {
-		"posting_date": date,
+		**dates,
 		"charge_type": "Room Levy",
 		**posted_tax,
 		"reservation": reservation.name,
@@ -2271,7 +2277,7 @@ def charged_nights(reservation_name: str) -> dict:
 	be posted again) at the net amount the folio still holds for it."""
 	rows = frappe.db.sql(
 		"""
-		SELECT IF(fc.charge_type = %(adj)s, fc.stay_date, fc.posting_date) AS night,
+		SELECT COALESCE(fc.stay_date, fc.posting_date) AS night,
 		       fc.charge_type, fc.amount, fc.gst_rate, fc.gst_amount, fc.tax_as_posted,
 		       fc.idempotency_key, fc.parent, fc.share_room,
 		       CASE WHEN """ + NOT_VOIDED + """ THEN 1 ELSE 0 END AS live
@@ -2310,7 +2316,7 @@ def charged_nights(reservation_name: str) -> dict:
 	if pkg_nights:
 		pkg_rows = frappe.db.sql(
 			"""
-			SELECT fc.posting_date AS night, fc.amount, fc.gst_rate, fc.gst_amount, fc.tax_as_posted,
+			SELECT COALESCE(fc.stay_date, fc.posting_date) AS night, fc.amount, fc.gst_rate, fc.gst_amount, fc.tax_as_posted,
 			       CASE WHEN """ + NOT_VOIDED + """ THEN 1 ELSE 0 END AS live
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name

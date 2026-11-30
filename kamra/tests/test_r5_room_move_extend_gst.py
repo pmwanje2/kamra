@@ -58,7 +58,7 @@ class TestRoomMoveExtendGst(AuditTestCase):
 		stay.reload()
 		for day in (TODAY, d(1), d(2)):
 			self.assertTrue(folio.post_room_night(stay, day))
-		charges = {str(row.posting_date): row
+		charges = {str(row.stay_date): row
 		           for row in frappe.get_doc("Folio", guest_folio(stay.name)).charges
 		           if row.charge_type == "Room"}
 		self.assertEqual(charges[TODAY].total, 9450)

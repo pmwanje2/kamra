@@ -110,12 +110,12 @@ class TestR10Posting(AuditTestCase):
 		for day in (TODAY, d(1)):
 			folio.post_room_night(self.stay, day)
 		bill = self.bill()
-		actual = {str(r.posting_date): r.description for r in bill.charges if r.charge_type == "Room"}
+		actual = {str(r.stay_date): r.description for r in bill.charges if r.charge_type == "Room"}
 		with self.subTest(view="historical room"):
 			self.assertIn("101", actual[TODAY])
 			self.assertIn("R10A", actual[TODAY])
 			self.assertIn("202", actual[d(1)])
-		bundles = {line["posting_date"]: line["description"] for line in
+		bundles = {line["stay_date"]: line["description"] for line in
 		           packages.package_folio_view(bill.name, "Inclusive")["lines"] if line["bundled"]}
 		with self.subTest(view="inclusive labels"):
 			self.assertIn("R10 Source Escape", bundles[TODAY])

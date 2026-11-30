@@ -8505,7 +8505,7 @@ def t222():
 	# checkout bills Kamra's nights only: go-live (today) to departure
 	stay = frappe.get_doc("Reservation", res)
 	post_remaining_nights(stay)
-	nights = frappe.db.sql("""SELECT fc.posting_date FROM `tabFolio Charge` fc
+	nights = frappe.db.sql("""SELECT COALESCE(fc.stay_date, fc.posting_date) FROM `tabFolio Charge` fc
 	        JOIN `tabFolio` f ON f.name = fc.parent
 	        WHERE f.reservation = %s AND fc.charge_type = 'Room'""", res, pluck=True)
 	assert len(nights) == 2 and min(nights) == getdate(nowdate()), nights
@@ -8965,8 +8965,8 @@ def t343():
 	assert len(opened) == 1 and opened[0].status == "Open", opened
 	nights = frappe.get_all("Folio Charge",
 	                        filters={"reservation": res.name, "charge_type": "Room"},
-	                        fields=["parent", "posting_date"])
-	assert sorted(str(n.posting_date) for n in nights) == ["2037-03-01", "2037-03-02"], nights
+	                        fields=["parent", "stay_date"])
+	assert sorted(str(n.stay_date) for n in nights) == ["2037-03-01", "2037-03-02"], nights
 	assert {n.parent for n in nights} == {opened[0].name}, nights
 	# (c) what the preview said is owed is exactly the nights' bill
 	night_total = float(frappe.db.get_value("Folio", opened[0].name, "grand_total"))
@@ -11725,6 +11725,7 @@ def t_night_prices_refused():
 @check("folio: the desk cannot invoice an in-house guest's own bill; Settle & continue keeps the stay billable")
 def t_folio_no_close_in_house():
 	from kamra import api
+	from kamra.business_date import get_business_date
 	from kamra.folio import part_settle, post_room_night
 	res, folio = _in_house("Eval In House Close", "+91 70000 06401", "2036-09-01",
 	                       "2036-09-03", _ledger_room("L6401"))
@@ -11741,7 +11742,7 @@ def t_folio_no_close_in_house():
 	assert post_room_night(res, "2036-09-02")
 	assert frappe.db.get_value("Folio", out["new_folio"], "status") == "Open"
 	assert frappe.db.get_value("Folio Charge", {
-		"charge_type": "Room", "posting_date": "2036-09-02",
+		"charge_type": "Room", "stay_date": "2036-09-02", "posting_date": get_business_date(res.property),
 		"reservation": res.name, "parenttype": "Folio"}, "parent") == out["new_folio"]
 
 

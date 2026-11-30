@@ -442,7 +442,7 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		       MAX(CASE WHEN fc.idempotency_key LIKE 'pkg:%%' THEN 1 ELSE 0 END) AS has_pkg
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
-		WHERE f.property = %(p)s AND fc.posting_date = %(d)s
+		WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
 		  AND fc.charge_type = 'Room'
 		  AND """ + STANDS_ON_ITS_DATE + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
@@ -462,7 +462,7 @@ def check_rate_variance(property: str, bd: str) -> dict:
 			      NULLIF(rpa.package_element, ''),
 			      SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1)
 			  )
-			WHERE f.property = %(p)s AND fc.posting_date = %(d)s
+			WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
 			  AND fc.charge_type != 'Room'
 			  AND fc.idempotency_key LIKE 'pkg:%%'
 			  AND fc.idempotency_key NOT LIKE 'pkg:%%:room:%%'

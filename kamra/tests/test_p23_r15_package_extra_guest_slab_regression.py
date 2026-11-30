@@ -64,7 +64,7 @@ class ExtraGuestSlabs:
 		self.assertEqual(actual, [expected] * 3)
 		extra = next(row for row in quote["line_items"] if row["component"] == "over_capacity")
 		self.assertEqual((extra["amount"], Decimal(str(extra["tax_amount"]))), (nights * 5, guest_tax))
-		self.assertEqual(sorted((str(c.posting_date), c.amount, c.gst_rate, Decimal(str(c.gst_amount)))
+		self.assertEqual(sorted((str(c.stay_date), c.amount, c.gst_rate, Decimal(str(c.gst_amount)))
 		                        for c in billed.charges if c.charge_type == "Extra Guests"), expected_lines)
 
 	def test_exclusive_package_discount(self):

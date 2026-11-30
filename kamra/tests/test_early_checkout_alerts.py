@@ -99,7 +99,7 @@ class EarlyCheckoutTestCase(_Base):
 		self.addCleanup(setattr, frappe.flags, "allow_unsettled_checkout", False)
 
 	def nights(self, res):
-		return sorted(str(c.posting_date) for c in charges(res.name, "Room"))
+		return sorted(str(c.stay_date or c.posting_date) for c in charges(res.name, "Room"))
 
 	def test_default_policy_bills_every_booked_night_as_before(self):
 		res = self.stay()

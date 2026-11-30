@@ -393,11 +393,13 @@ def _late_checkout(res, prop, folio_rows) -> dict | None:
 	names = [f["folio"] for f in folio_rows]
 	charged = bool(names) and bool(frappe.db.exists(
 		"Folio Charge", {"parent": ("in", names), "charge_type": "Late Checkout"}))
-	room_rate = frappe.get_all(
-		"Folio Charge",
-		filters={"parent": ("in", names), "charge_type": "Room"} if names
-		else {"name": ""},
-		fields=["gst_rate", "amount"], order_by="posting_date desc", limit=1)
+	room_rate = frappe.db.sql(
+		"""SELECT gst_rate, amount FROM `tabFolio Charge`
+		   WHERE parent IN %(folios)s AND charge_type = 'Room'
+		   ORDER BY COALESCE(stay_date, posting_date) DESC, idx DESC
+		   LIMIT 1""",
+		{"folios": tuple(names)}, as_dict=True,
+	) if names else []
 	night_rate = flt(room_rate[0].amount) if room_rate else 0.0
 	if not night_rate:
 		from kamra.folio import _nightly_room_rate

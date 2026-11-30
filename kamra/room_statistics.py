@@ -158,8 +158,9 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 	"""ADR, RevPAR, occupancy and rooms by category from a period's room
 	revenue and rooms.
 
-	by_category: {category: {"rooms", "revenue", "occupied"}} ("occupied"
-	defaults to "rooms"). rooms_occupied defaults to the rooms sold (a closed
+	Each category carries rooms, posted revenue and occupancy ("occupied"
+	defaults to "rooms"). Posted figures also carry adr_revenue for the
+	service nights in the period. rooms_occupied defaults to the rooms sold (a closed
 	date). The occupied rooms are divided by occupancy_rooms, and room
 	revenue by revpar_rooms (default occupancy_rooms). Each report passes its
 	own denominators: the rooms not out of order, every room, or the room
@@ -171,6 +172,9 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 		return sum(v.get(what, 0) for v in rows)
 
 	paid = rooms_sold - left_out("adr", "rooms")
+	adr_revenue = room_revenue - left_out("adr", "revenue")
+	if any("adr_revenue" in row for row in by.values()):
+		adr_revenue = sum(row.get("adr_revenue", 0) for c, row in by.items() if rules.counts("adr", c))
 	occupied = counted_occupied(rules, rooms_sold if rooms_occupied is None else rooms_occupied,
 	                            occupied_by_category(by))
 	revpar_rooms = occupancy_rooms if revpar_rooms is None else revpar_rooms
@@ -180,7 +184,7 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 		"rooms_by_category": {c: int(occupied_by_category(by).get(c, 0))
 		                      for c in rules.categories if c != rules.default},
 		"occupancy_pct": occupancy_pct(occupied, occupancy_rooms),
-		"adr": round((room_revenue - left_out("adr", "revenue")) / paid, 0) if paid > 0 else 0,
+		"adr": round(adr_revenue / paid, 0) if paid > 0 else 0,
 		"revpar": round((room_revenue - left_out("revpar", "revenue")) / revpar_rooms, 0)
 		if revpar_rooms else 0,
 	}
@@ -192,11 +196,13 @@ def occupied_by_category(by_category: dict | None) -> dict:
 	return {c: v.get("occupied", v.get("rooms", 0)) for c, v in (by_category or {}).items()}
 
 
-def add_rooms(by: dict, category: str, rooms=0, revenue=0.0, occupied=0) -> None:
+def add_rooms(by: dict, category: str, rooms=0, revenue=0.0, occupied=0, *, adr_revenue=None) -> None:
 	row = by.setdefault(category, {"rooms": 0, "revenue": 0.0, "occupied": 0})
 	row["rooms"] += int(rooms or 0)
 	row["revenue"] += float(revenue or 0)
 	row["occupied"] += int(occupied or 0)
+	if adr_revenue is not None:
+		row["adr_revenue"] = row.get("adr_revenue", 0) + float(adr_revenue)
 
 
 def sum_categories(rows) -> dict:
@@ -204,7 +210,8 @@ def sum_categories(rows) -> dict:
 	out: dict = {}
 	for by in rows:
 		for category, v in (by or {}).items():
-			add_rooms(out, category, v.get("rooms"), v.get("revenue"), v.get("occupied"))
+			add_rooms(out, category, v.get("rooms"), v.get("revenue"), v.get("occupied"),
+			          adr_revenue=v.get("adr_revenue"))
 	return out
 
 
@@ -219,24 +226,32 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None) 
 	key = """CONCAT(CASE WHEN IFNULL(fc.share_room, '') != ''
 	                     THEN CONCAT('room:', fc.share_room)
 	                     ELSE CONCAT('stay:', COALESCE(fc.reservation, f.reservation))
-	                END, '|', fc.posting_date)"""
+	                END, '|', COALESCE(fc.stay_date, fc.posting_date))"""
+	# Attribute billed nights to the service day for ADR. An adjustment
+	# made after a night closed still affects its own accounting period.
+	adr_day = """CASE WHEN fc.charge_type = 'Room' AND IFNULL(fc.reversal_of, '') = ''
+	                  THEN COALESCE(fc.stay_date, fc.posting_date)
+	                  ELSE GREATEST(COALESCE(fc.stay_date, fc.posting_date), fc.posting_date) END"""
 	by: dict = {}
-	for category, rooms, revenue in frappe.db.sql(
+	for category, rooms, revenue, adr_revenue in frappe.db.sql(
 			"""
 			SELECT """ + POSTED_CATEGORY + """,
-			  COUNT(DISTINCT CASE WHEN fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
+			  COUNT(DISTINCT CASE WHEN COALESCE(fc.stay_date, fc.posting_date) BETWEEN %(s)s AND %(e)s
+			        AND fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
 			        THEN """ + key + """ END),
-			  COALESCE(SUM(fc.amount), 0)
+			  SUM(CASE WHEN fc.posting_date BETWEEN %(s)s AND %(e)s THEN fc.amount ELSE 0 END),
+			  SUM(CASE WHEN """ + adr_day + """ BETWEEN %(s)s AND %(e)s THEN fc.amount ELSE 0 END)
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
-			WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
+			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
+			       OR fc.stay_date BETWEEN %(s)s AND %(e)s)
 			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 			GROUP BY """ + POSTED_CATEGORY + """
 			""",
 			{"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES}):
-		add_rooms(by, rules.of(category), rooms, revenue, rooms)
+		add_rooms(by, rules.of(category), rooms, revenue, rooms, adr_revenue=adr_revenue)
 	return {"rooms_sold": sum(v["rooms"] for v in by.values()),
 	        "room_revenue": sum(v["revenue"] for v in by.values()),
 	        "by_category": by}
@@ -253,7 +268,7 @@ def posted_night_category(property: str | None, reservation: str | None, stay_da
 			SELECT NULLIF(fc.rate_category, '')
 			FROM `tabFolio Charge` fc
 			WHERE fc.reservation = %(r)s AND fc.charge_type = 'Room'
-			  AND fc.posting_date = %(d)s AND """ + STANDS_ON_ITS_DATE + """
+			  AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s AND """ + STANDS_ON_ITS_DATE + """
 			ORDER BY fc.creation DESC LIMIT 1
 			""", {"r": reservation, "d": str(stay_date)})
 		if row and row[0][0]:
