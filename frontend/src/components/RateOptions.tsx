@@ -427,7 +427,7 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
                 <span className="font-semibold text-ink">
                   {p.label}
                   {p.restricted && <><span className="ms-2 text-danger-ink">{t("Closed")}</span>
-                    <span className="block font-normal" id={`closed-${encodeURIComponent(p.name)}`}>{p.restriction_reason}</span></>}
+                    <span className="block font-normal" aria-hidden="true" id={`closed-${encodeURIComponent(p.name)}`}>{p.restriction_reason}</span></>}
                   {(p.is_negotiated || p.name === data.company_plan) && <span className="ms-1 rounded bg-accent-subtle px-1.5 text-xs text-accent-ink">{t("Negotiated")}</span>}
                   {p.is_default && <span className="ms-1 rounded bg-subtle px-1.5 text-xs text-secondary-ink">{t("Default")}</span>}
                   {p.rate_category && p.rate_category !== "Standard" && <span className="ms-1 rounded bg-info-subtle px-1.5 text-xs text-info-ink">{t(p.rate_category)}</span>}
