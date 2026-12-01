@@ -215,12 +215,20 @@ def erp_receivables(property: str, *, company: str | None = None,
 			if (("open_balance" in row and open_balance != gross)
 					or _money(gross - credit, "receivables", places) != balance):
 				return None
+		limit = row.get("credit_limit")
 		out.append({
 			"account": row.get("account") or None,
 			"company": row.get("company") or row.get("customer") or None,
 			"customer": row.get("customer") or row.get("company") or None,
 			"account_number": row.get("account_number") or "",
-			"credit_limit": _money(row.get("credit_limit", 0.0), "receivables", places),
+			"credit_limit": _money(limit if limit is not None else 0.0, "receivables", places),
+			"has_erp_credit_limit": limit is not None,
+			"credit_hold": any(row.get(flag) for flag in ("credit_hold", "is_frozen", "disabled", "on_hold")),
+			"is_frozen": bool(row.get("is_frozen")),
+			"disabled": bool(row.get("disabled")),
+			"on_hold": bool(row.get("on_hold")),
+			"overdue_billing_threshold": _money(row.get("overdue_billing_threshold", 0.0), "receivables", places),
+			"unconsolidated_pos": _money(row.get("unconsolidated_pos", 0.0), "receivables", places),
 			"balance": balance,
 			"open_balance": open_balance,
 			"unapplied_credit": credit,
