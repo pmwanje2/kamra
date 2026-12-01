@@ -433,7 +433,9 @@ class RatePlanRequiredTest(AuditTestCase):
 		with patch("kamra.erp_bridge.get_bridge_script", return_value=None):
 			loc = api.property_locale(self.property)
 			self.assertIs(loc["erp_tax_managed"], False)
-		with patch("kamra.erp_bridge.get_bridge_script", return_value=object()), \
+		# Only the ERP tax script is installed in this fixture.
+		with patch("kamra.erp_bridge.get_bridge_script",
+		           side_effect=lambda method: object() if method == "hospitality_kamra.tax_basis" else None), \
 		     patch("kamra.pricing.tax_basis", return_value={"determined": 0, "label": "", "rate": 0, "inclusive": 0}):
 			loc = api.property_locale(self.property)
 			self.assertIs(loc["erp_tax_managed"], True)
