@@ -37,7 +37,7 @@ class PublicBookingTestCase(IntegrationTestCase):
 		from kamra.settings import clear_cache, write_kv
 
 		frappe.get_doc({"doctype": "Rate Plan", "property": self.property,
-			"rate_plan_name": "Day use", "code": "HOUR", "billing_basis": "Hourly",
+			"rate_plan_name": "Day use", "code": "HOUR", "stay_type": "Day Use", "billing_basis": "Hourly",
 			"hourly_rate": 200, "min_hours": 1, "is_default": 0,
 			"modifier_type": "Percent", "modifier_value": 0}).insert(ignore_permissions=True)
 		write_kv(self.property, "rate_plan_required", 1)

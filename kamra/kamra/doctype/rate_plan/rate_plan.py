@@ -36,9 +36,25 @@ class RatePlan(Document):
 		if flt(self.rounding_step) < 0:
 			frappe.throw(_("The rounding step cannot be negative."))
 		self.validate_base_rate_plan()
+		self.validate_stay_type()
 		self.validate_tariff_price_list()
 		self.validate_derived_plans()
 		self.validate_rate_category()
+
+	def validate_stay_type(self):
+		from kamra.pricing import resolve_rate_plan_chain
+		from kamra.rates import all_active_plans_use_tariffs
+		from kamra.settings import get_setting
+
+		tariff = any(plan.get("custom_tariff_price_list") for plan in resolve_rate_plan_chain(self))
+		if self.billing_basis in ("Hourly", "Block"):
+			if tariff:
+				frappe.throw(_("This plan is priced by its approved contract tariff, so it bills a flat amount per stay day. Use Flat billing, or remove the tariff price list."))
+			if self.stay_type != "Day Use":
+				frappe.throw(_("Hourly or Block billing requires a Day Use rate plan."))
+		if (not self.disabled and not tariff and not get_setting(self.property, "rate_plan_required")
+			and all_active_plans_use_tariffs(self.property)):
+			frappe.msgprint(_("Enable Rate Plan Required to preserve contract pricing when adding a non-tariff plan."), alert=True)
 
 	def validate_base_rate_plan(self):
 		"""A derived plan (OPERA Cloud Derived Rates) prices from a base plan

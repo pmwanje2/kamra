@@ -372,7 +372,7 @@ class DayUseDiscountTests(RoundTwoTestCase):
 		self.hourly = frappe.get_doc({
 			"doctype": "Rate Plan", "property": PROP_A, "rate_plan_name": "UT Hourly",
 			"code": "HRLY", "modifier_type": "Percent", "modifier_value": 0,
-			"billing_basis": "Hourly", "hourly_rate": 200, "min_hours": 2,
+			"stay_type": "Day Use", "billing_basis": "Hourly", "hourly_rate": 200, "min_hours": 2,
 		}).insert(ignore_permissions=True).name
 
 	def day_use_stay(self):

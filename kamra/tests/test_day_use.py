@@ -38,13 +38,13 @@ class DayUsePricingTestCase(AuditTestCase):
 			"doctype": "Rate Plan", "property": PROP_A,
 			"rate_plan_name": "Hourly Day Use", "code": "HRLY",
 			"modifier_type": "Percent", "modifier_value": 0,
-			"billing_basis": "Hourly", "hourly_rate": 200, "min_hours": 2,
+			"stay_type": "Day Use", "billing_basis": "Hourly", "hourly_rate": 200, "min_hours": 2,
 		}).insert(ignore_permissions=True)
 		self.block = frappe.get_doc({
 			"doctype": "Rate Plan", "property": PROP_A,
 			"rate_plan_name": "Block Day Use", "code": "BLK",
 			"modifier_type": "Percent", "modifier_value": 0,
-			"billing_basis": "Block", "hourly_rate": 200,
+			"stay_type": "Day Use", "billing_basis": "Block", "hourly_rate": 200,
 			"min_hours": 3, "block_hours": 3, "block_rate": 500,
 		}).insert(ignore_permissions=True)
 

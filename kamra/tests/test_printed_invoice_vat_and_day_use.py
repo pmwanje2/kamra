@@ -900,7 +900,7 @@ class DayUseBeforeTenTests(AuditTestCase):
 			"doctype": "Rate Plan", "property": PROP_A,
 			"rate_plan_name": "Hourly Morning", "code": "HRLY9",
 			"modifier_type": "Percent", "modifier_value": 0,
-			"billing_basis": "Hourly", "hourly_rate": 200, "min_hours": 2,
+			"stay_type": "Day Use", "billing_basis": "Hourly", "hourly_rate": 200, "min_hours": 2,
 		}).insert(ignore_permissions=True)
 
 	def test_slot_hours_and_due_out_handle_single_digit_hour_timedelta(self):
