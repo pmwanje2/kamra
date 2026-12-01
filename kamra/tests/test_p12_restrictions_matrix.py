@@ -160,6 +160,15 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			}).insert(ignore_permissions=True)
 		return user.name
 
+	def test_day_use_applies_stop_sell_and_cta_only(self):
+		h = self._make_hotel()
+		arrival = day(5)
+		bulk_set_restrictions(h.property, arrival, arrival, ctd=1, min_los=3, max_los=7)
+		self.assertTrue(evaluate_stay_restrictions(h.property, h.std, arrival, arrival)["allowed"])
+		bulk_set_restrictions(h.property, arrival, arrival, room_type=h.std, stop_sell=1, cta=1)
+		result = evaluate_stay_restrictions(h.property, h.std, arrival, arrival)
+		self.assertEqual({v["code"] for v in result["violations"]}, {"cta", "stop_sell"})
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
