@@ -114,7 +114,7 @@ export function useRateOptions({ roomType, checkIn, checkOut, adults, children, 
   const [result, setResult] = useState<{ key: string; data: Options } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [syncRev, setSyncRev] = useState(0)
-
+  const immediateQuery = useRef("")
 
   useEffect(() => {
     const bump = () => setSyncRev((v) => v + 1)
@@ -126,7 +126,7 @@ export function useRateOptions({ roomType, checkIn, checkOut, adults, children, 
   useEffect(() => {
     if (!roomType || !checkIn || !checkOut) return
     let live = true
-    call<Options>("kamra.rates.rate_options", {
+    const fetchRates = () => call<Options>("kamra.rates.rate_options", {
       property: getCurrentProperty(),
       room_type: roomType,
       check_in_date: checkIn,
@@ -152,7 +152,13 @@ export function useRateOptions({ roomType, checkIn, checkOut, adults, children, 
         }
       })
       .catch(() => live && setErr(t("Could not load the rates.")))
+    const immediateKey = JSON.stringify([getCurrentProperty(), roomType, checkIn, checkOut, ratePlan, company, travelAgent, syncRev])
+    const debounce = immediateQuery.current === immediateKey
+    immediateQuery.current = immediateKey
+    const timer = debounce ? setTimeout(fetchRates, 350) : undefined
+    if (!debounce) void fetchRates()
     return () => {
+      clearTimeout(timer)
       live = false
     }
   }, [roomType, checkIn, checkOut, adults, children, extraBeds, mealPlan, voucher, ratePlan, company, travelAgent, t, syncRev, key])
