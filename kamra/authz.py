@@ -1772,6 +1772,66 @@ def manage_pos_override_pin(
 	return {"ok": True, "has_pin": False, "must_reset": True}
 
 
+def list_enrolled_pos_override_pin_users(
+	pos_profile: str | None = None, company: str | None = None, property: str | None = None,
+) -> set[str]:
+	"""Return human approvers with a usable enrollment in the till's authority store."""
+	try:
+		actor = require_pin_identity()
+	except frappe.PermissionError:
+		return set()
+	if frappe.db.get_value("User", actor, "user_type") != "System User":
+		return set()
+
+	prop = property
+	if pos_profile is not None:
+		prop = resolve_property_for_pos_profile(pos_profile, user=actor, strict=True)
+		if property is not None and property != prop:
+			return set()
+	if not prop:
+		return set()
+	resolved_company = _pos_pin_company(pos_profile, prop)
+	if company is not None and company != resolved_company:
+		return set()
+	property_company = _linked_pin_scope("Property", prop, "company")
+	if pos_profile is not None and property_company and property_company != resolved_company:
+		return set()
+	if not _pin_scope_allows(actor, prop, resolved_company):
+		return set()
+
+	if _doa_floor_script() is not None:
+		roles = _approval_limit_floor_roles(resolved_company)
+		if not roles:
+			return set()
+		holders = _company_scoped_role_holders(resolved_company, roles)
+		rows = frappe.db.sql("""
+			select distinct h.parent from tabDefaultValue h
+			where h.parenttype = %s and h.defkey = %s and h.defvalue <> ''
+			and not exists (select 1 from tabDefaultValue r where r.parent = h.parent
+				and r.parenttype = h.parenttype and r.defkey = %s and r.defvalue = '1')
+		""", (_FLOOR_PIN_PARENT, _FLOOR_PIN_HASH, _FLOOR_PIN_RESET))
+		candidates = holders.intersection(user for user, in rows)
+	else:
+		# Older enrollments use the encrypted password field until their next successful verification.
+		rows = frappe.db.sql("""
+			select c.name from `tabCashier PIN` c where coalesce(c.must_reset, 0) <> 1
+			and (c.pin_hash <> '' or exists (select 1 from `__Auth` a where a.name = c.name
+				and a.doctype = 'Cashier PIN' and a.fieldname = 'pin'
+				and a.encrypted = 1 and a.password <> ''))
+		""")
+		enrolled = [user for user, in rows]
+		if not enrolled:
+			return set()
+		users = frappe.get_all("User", filters={"name": ["in", enrolled], "enabled": 1,
+		                       "user_type": "System User"}, pluck="name")
+		candidates = {user for user in users if is_supervisor(user, POS_SUPERVISOR_ROLES)}
+
+	excluded = {actor.casefold(), "administrator", "guest"}
+	return {user for user in candidates if user.casefold() not in excluded
+	        and "Kamra Agent" not in frappe.get_roles(user)
+	        and _pin_scope_allows(user, prop, resolved_company)}
+
+
 def verify_pos_override_pin(
 	approver: str | None,
 	pin: str | None,
