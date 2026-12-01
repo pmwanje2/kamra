@@ -1750,6 +1750,7 @@ def resolve_booking_rate_plan(
 	children: int = 0,
 	extra_beds: int = 0,
 	check_availability: bool = True,
+	check_stay_type: bool = True,
 	required: bool | None = None,
 ) -> str | None:
 	"""Resolve the rate plan for a booking or quote in OPERA Cloud order:
@@ -1801,7 +1802,8 @@ def resolve_booking_rate_plan(
 			.format(plan_label)
 		)
 
-	assert_plan_sells_stay(property, rp_doc, check_in_date, check_out_date)
+	if check_stay_type:
+		assert_plan_sells_stay(property, rp_doc, check_in_date, check_out_date)
 	if check_availability:
 		try:
 			contract_rate(

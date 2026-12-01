@@ -944,6 +944,7 @@ class Reservation(Document):
 				children=billable_children(self),
 				extra_beds=cint(self.get("extra_beds") or 0),
 				check_availability=check_avail,
+				check_stay_type=not self.flags.kamra_ota_restriction_override and self.status not in ("Cancelled", "No Show", "Checked Out"),
 				required=enforce,
 			)
 			if resolved:
@@ -978,6 +979,7 @@ class Reservation(Document):
 				children=billable_children(self),
 				extra_beds=cint(self.get("extra_beds") or 0),
 				check_availability=check_avail,
+				check_stay_type=not self.flags.kamra_ota_restriction_override and self.status not in ("Cancelled", "No Show", "Checked Out"),
 				required=enforce,
 			)
 
@@ -1226,7 +1228,7 @@ class Reservation(Document):
 		if diff < 0:
 			frappe.throw(_("Check-out cannot be before check-in."))
 		self.is_day_use = int(diff == 0)
-		if self.status in ("Cancelled", "No Show", "Checked Out"):
+		if self.status in ("Cancelled", "No Show", "Checked Out") or self.flags.kamra_ota_restriction_override:
 			return
 		if self.is_new() or any(self.has_value_changed(k) for k in ("rate_plan", "check_in_date", "check_out_date")):
 			from kamra.rate_plan_eligibility import assert_plan_sells_stay
