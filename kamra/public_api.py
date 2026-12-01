@@ -10,6 +10,7 @@ import re
 from decimal import Decimal
 from hmac import compare_digest
 from io import BytesIO
+from urllib.parse import urlsplit
 
 import frappe
 from frappe.rate_limiter import rate_limit
@@ -292,10 +293,10 @@ def resolve_slug(slug: str):
 
 
 def _social_logins() -> list[dict]:
-	"""Public provider metadata for the guest login screen."""
+	"""Public display names only; generate OAuth state when a guest selects one."""
+	if frappe.session.user != "Guest":
+		return []
 	try:
-		from frappe.utils.oauth import get_oauth2_authorize_url
-
 		keys = frappe.get_all(
 			"Social Login Key",
 			filters={"enable_social_login": 1},
@@ -304,17 +305,40 @@ def _social_logins() -> list[dict]:
 		)
 	except Exception:
 		return []
+	return [{"name": key.name, "provider_name": key.provider_name or key.name} for key in keys]
 
-	providers = []
-	for key in keys:
-		try:
-			auth_url = get_oauth2_authorize_url(key.name, redirect_to=app_path())
-		except Exception:
-			# One incomplete configuration must not hide the other sign-in options.
-			continue
-		if auth_url:
-			providers.append({"name": key.name, "provider_name": key.provider_name or key.name, "auth_url": auth_url})
-	return providers
+
+def _safe_authorization_url(url: str) -> bool:
+	if not url or "\\" in url or any(c.isspace() or ord(c) < 32 for c in url):
+		return False
+	if url.startswith("/"):
+		return not url.startswith("//")
+	parsed = urlsplit(url)
+	return bool(parsed.hostname) and (
+		parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})
+	)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=20, seconds=60)
+def start_social_login(provider: str):
+	"""Issue a fresh authorization URL for the selected, currently enabled provider."""
+	before = len(getattr(frappe.local, "message_log", None) or ())
+	try:
+		from frappe.utils.oauth import get_oauth2_authorize_url
+
+		if isinstance(provider, str) and provider and frappe.db.exists(
+			"Social Login Key", {"name": provider, "enable_social_login": 1}
+		):
+			url = get_oauth2_authorize_url(provider, redirect_to=app_path())
+			if _safe_authorization_url(url):
+				return {"auth_url": url}
+	except Exception:
+		# frappe.throw queues messages for the HTTP response before raising.
+		if messages := getattr(frappe.local, "message_log", None):
+			del messages[before:]
+		frappe.logger().warning("Failed to start social login for %r", provider, exc_info=True)
+	return {"auth_url": None}
 
 
 @frappe.whitelist(allow_guest=True)

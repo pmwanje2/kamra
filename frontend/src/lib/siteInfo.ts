@@ -1,6 +1,6 @@
 import { call } from "./api"
 
-export type SocialLogin = { name: string; provider_name: string; auth_url: string }
+export type SocialLogin = { name: string; provider_name: string }
 
 export type SiteInfo = {
   social_logins?: SocialLogin[]

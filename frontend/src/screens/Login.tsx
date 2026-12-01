@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 
-import { login, requestPasswordReset, serverError } from "../lib/api"
+import { callGuest, login, requestPasswordReset, serverError } from "../lib/api"
 import BrandMark from "../components/BrandMark"
 import { product, whiteLabel } from "../lib/brand"
 import { Button } from "../components/ui/button"
@@ -9,10 +9,16 @@ import { getLang, setLang, type Lang } from "../lib/dir"
 import { useOfferedLanguages, useT, t as translate } from "../lib/i18n"
 
 
-function safeAuthUrl(url: string): boolean {
-  if (typeof url !== "string" || /[\s\\]/.test(url)) return false
+function safeAuthUrl(url: unknown): url is string {
+  if (typeof url !== "string" || /[\s\\\x00-\x1f]/.test(url)) return false
   if (url.startsWith("/")) return !url.startsWith("//")
-  return /^https?:\/\//i.test(url) && URL.canParse(url)
+  if (!/^https?:\/\//i.test(url)) return false
+  try {
+    const { protocol, hostname } = new URL(url)
+    return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname))
+  } catch {
+    return false
+  }
 }
 
 const inputCls =
@@ -49,13 +55,32 @@ export default function Login(props: { onSuccess: () => void }) {
   }, [lang])
 
   useEffect(() => {
-    // Frappe issues a single-use OAuth state for each authorization URL.
+    // Refresh guest metadata when returning from an authenticated session.
     getSiteInfo(true).then((info) => {
-      setProviders((info.social_logins ?? []).filter(provider => safeAuthUrl(provider.auth_url)))
+      setProviders(info.social_logins ?? [])
       setDemoMode(Boolean(info.demo_mode))
       setVersion(versionLabel(info))
     })
   }, [])
+
+  async function startSocialLogin(provider: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const { auth_url } = await callGuest<{ auth_url: string | null }>(
+        "kamra.public_api.start_social_login", { provider },
+      )
+      if (safeAuthUrl(auth_url)) {
+        window.location.assign(auth_url)
+      } else {
+        setError("Sign-in failed")
+      }
+    } catch {
+      setError("Sign-in failed")
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(u = usr, p = pwd) {
     setBusy(true)
@@ -145,7 +170,7 @@ export default function Login(props: { onSuccess: () => void }) {
             <>
               {providers.map(provider => (
                 <Button key={provider.name} type="button" className="w-full justify-center"
-                  onClick={() => window.location.assign(provider.auth_url)}>
+                  disabled={busy} onClick={() => startSocialLogin(provider.name)}>
                   {t("Sign in with {provider_name}", { provider_name: provider.provider_name })}
                 </Button>
               ))}
@@ -175,6 +200,7 @@ export default function Login(props: { onSuccess: () => void }) {
               <span>{t("Password")}</span>
               <button
                 type="button"
+                disabled={busy}
                 className="font-medium text-accent-ink hover:underline"
                 onClick={() => {
                   setMode("forgot")
