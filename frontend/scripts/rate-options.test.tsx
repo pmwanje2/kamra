@@ -96,6 +96,23 @@ describe("Rate Options", () => {
     }, { interval: 5, timeout: 5000 })
   }
 
+  it("hides closed rates and opens their restriction details on request", async () => {
+    const data = options(null)
+    Object.assign(data.plans[1], { restricted: true, sellable: false, restriction_reason: "Minimum 3 nights",
+      restrictions: [{ code: "min_los", required: 3, message: "Minimum 3 nights" }] })
+    rpc.mockResolvedValue(data)
+    await render()
+    expect(button("Corporate")).toBeUndefined()
+    const toggle = button("Show closed rates (1)")!
+    await act(async () => toggle.click())
+    const card = button("Corporate")!
+    expect(card.getAttribute("aria-disabled")).toBe("true")
+    await act(async () => card.click())
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Extend to 3 nights")
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+    expect(document.activeElement).toBe(card)
+  })
+
   it("asks for the company's own rates and shows its plan as the one pricing the stay", async () => {
     await render("Client Co")
     expect(optionCalls().at(-1)).toMatchObject({ property: "Test Hotel", room_type: "Test Hotel-DLX", company: "Client Co" })
