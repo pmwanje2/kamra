@@ -362,6 +362,22 @@ describe("ERP-kept books", () => {
     expect(hrefs.filter((h) => h === RECEIVABLES.url).length).toBeGreaterThanOrEqual(4)
   })
 
+  it("keeps the accounting limit read-only when saving payment terms", async () => {
+    rpc.mockResolvedValue({
+      credit_allowed: true, can_edit: true, credit_limit: 100, credit_source: "erp",
+      credit_days: 15, use_default_credit_days: false, balance: 0,
+    })
+    await act(async () => root.render(<CreditTermsEditor row={{ name: "Acme" }} reload={() => undefined} />))
+    const [limit, days] = host.querySelectorAll<HTMLInputElement>('input[type="number"]')
+    expect(limit.disabled).toBe(true)
+    expect(days.disabled).toBe(false)
+    expect(host.textContent).toContain("Kept in the accounting system")
+    await act(async () => host.querySelector("button")!.click())
+    expect(rpc).toHaveBeenCalledWith("kamra.credit.set_company_credit_terms", {
+      company: "Acme", property: "Test Hotel", credit_days: 15, use_default_credit_days: 0,
+    })
+  })
+
   it("CreditTermsEditor: shows a dash, not zero, when receivables balance is null", async () => {
     boot({ receivables: RECEIVABLES })
     rpc.mockImplementation(async (method: string) => method === "kamra.credit.company_credit_terms" ? {
