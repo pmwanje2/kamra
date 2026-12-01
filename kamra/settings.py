@@ -1045,10 +1045,12 @@ def _validate(spec: S, val):
 			frappe.throw(_("{0} can't be above {1}.").format(_(spec.label), spec.max))
 		return int(num) if num.is_integer() and not isinstance(spec.default, float) else num
 	if spec.key == "restriction_override_roles":
-		roles = parse_list(val)
-		for role in roles:
-			if role in {"All", "Guest", "Front Desk", "Desk User"} or not frappe.db.exists("Role", role):
-				frappe.throw(_("Choose an existing supervisory role for stay overrides: {0}.").format(role))
+		roles = []
+		for value in parse_list(val):
+			role = frappe.db.exists("Role", value)
+			if not role or role in {"All", "Guest", "Front Desk", "Desk User"}:
+				frappe.throw(_("Choose an existing supervisory role for stay overrides: {0}.").format(value))
+			roles.append(role)
 		return "\n".join(roles)
 	if spec.key == "door_lock_endpoint" and val:
 		from kamra.bridge_transport import bridge_endpoint
