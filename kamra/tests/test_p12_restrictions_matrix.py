@@ -323,6 +323,12 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		for basis in ("Hourly", "Block"):
 			self.assertFalse(plan_sells_stay({"stay_type": "", "billing_basis": basis}, 1))
 
+	def test_foreign_plan_error_identifies_property_mismatch(self):
+		from kamra.rate_plan_eligibility import assert_plan_sells_stay
+		hotel = self._make_hotel()
+		with self.assertRaisesRegex(frappe.ValidationError, "belongs to another property"):
+			assert_plan_sells_stay("Different property", hotel.rate_plan, day(1), day(2))
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
