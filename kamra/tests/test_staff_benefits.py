@@ -1,8 +1,10 @@
 """Staff policy and posting behaviour using the siteless Frappe harness."""
+from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from kamra.tests.rate_matrix_harness import Doc, RateMatrixHarness, ValidationError
 from kamra.tests.test_rate_matrix_parity_r6 import stub_module
+from kamra.tests.test_rate_matrix_parity_r11 import _tax_invoice_localization
 
 
 class StaffBenefitsTest(RateMatrixHarness):
@@ -10,7 +12,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 
 	def extra_modules(self):
 		return {
-			"kamra.localization": stub_module("kamra.localization", money_text=lambda p, n: str(n)),
+			"kamra.localization": _tax_invoice_localization(Decimal(0)),
 			"kamra.webhooks": stub_module("kamra.webhooks", emit_approval=Mock()),
 			"kamra.savings": stub_module("kamra.savings", log_action=Mock()),
 		}
@@ -33,6 +35,8 @@ class StaffBenefitsTest(RateMatrixHarness):
 		                                  ("Spa", "5000", 0), ("Food & Beverage", "2010", 0),
 		                                  ("Food & Beverage", "2020", 1), ("Room", "1000", 0)])])
 		self.api._pin_guard = Mock()
+		self.api.post_discount = self.api.post_discount.__wrapped__
+		self.api.post_allowance = self.api.post_allowance.__wrapped__
 		self.authz.restricted_properties = lambda user=None: None
 		self.folio.settlement_balance = lambda doc: 500
 		self.api.agent_channel = lambda: None
