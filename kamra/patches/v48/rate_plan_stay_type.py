@@ -20,6 +20,12 @@ def execute():
 			and coalesce(custom_tariff_price_list, '') <> ''
 		"""):
 			frappe.logger("kamra").warning("Review tariff-linked time billing on Rate Plan %s", name)
+			title = "Review tariff-linked time billing"
+			if frappe.db.table_exists("Error Log") and not frappe.db.exists("Error Log", {
+				"method": title, "reference_doctype": "Rate Plan", "reference_name": name,
+			}):
+				frappe.log_error(title, "Review the contract tariff and choose flat billing or remove the price list.",
+				                 reference_doctype="Rate Plan", reference_name=name)
 	frappe.db.sql("""
 		update `tabRate Plan` set stay_type = case
 			when billing_basis in ('Hourly', 'Block') then 'Day Use'
