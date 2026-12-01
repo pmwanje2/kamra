@@ -753,8 +753,6 @@ class Reservation(Document):
 		self.validate_past_check_in()
 		self.nights = date_diff(self.check_out_date, self.check_in_date)
 		self.validate_minimum_nights()
-		from kamra.restrictions import assert_stay_allowed
-		assert_stay_allowed(self)
 		self.validate_status_transition()
 		from kamra.precheckin_links import REVOKED_STATUSES
 		if self.status in REVOKED_STATUSES:
@@ -774,6 +772,8 @@ class Reservation(Document):
 		self.validate_type_capacity()
 		self.validate_cancellation_path()
 		self.validate_rate_plan()
+		from kamra.restrictions import assert_stay_allowed
+		assert_stay_allowed(self)
 		self.govern_rate_category()
 		self.capture_contract_tariff()
 		self.guard_agreed_rate()
