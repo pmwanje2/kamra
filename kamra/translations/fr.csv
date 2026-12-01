@@ -3216,3 +3216,4 @@ The derived plan {0} must use flat billing before its base can use a contract ta
 Choose an existing supervisory role for stay overrides: {0}.,Choisissez un rôle d’encadrement existant pour les dérogations de séjour : {0}.
 Review the current stay restrictions before authorizing this booking.,Vérifiez les restrictions de séjour en vigueur avant d’autoriser cette réservation.
 Minimum stay through cannot exceed maximum stay through.,La durée minimale de séjour ne peut pas dépasser la durée maximale.
+Choose a rate plan for this booking.,Choisissez un plan tarifaire pour cette réservation.
