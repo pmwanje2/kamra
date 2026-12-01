@@ -34,7 +34,7 @@ class TransactionCodePermissionsTestCase(AuditTestCase):
 			"for_value": PROP_A,
 		}).insert()
 		frappe.clear_cache(user=user)
-		frappe.set_user(user)
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- test fixture
 		return user
 
 	def test_role_permissions(self):
@@ -72,13 +72,36 @@ class TransactionCodePermissionsTestCase(AuditTestCase):
 	def test_kamra_agent_read_only(self):
 		self.check_read_only("Kamra Agent")
 
-	def test_front_desk_posts_using_existing_code(self):
+	def checked_in_stay(self):
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
 		rt = make_room_type(PROP_A)
-		stay = make_reservation(PROP_A, rt, d(-1), d(1), status="Checked In",
+		return make_reservation(PROP_A, rt, d(-1), d(1), status="Checked In",
 		                        room=make_room(PROP_A, rt, "301"))
+
+	def test_front_desk_posts_using_existing_code(self):
+		stay = self.checked_in_stay()
 		self.act_as("Front Desk")
 		result = api.post_stay_charge(stay.name, "Laundry", "Shirt", 25, transaction_code=self.code)
 		self.assertEqual(frappe.db.get_value("Folio Charge", {
 			"parent": result["folio"], "transaction_code": self.code, "reservation": stay.name,
 		}, "amount"), 25)
+
+	def check_post_with_missing_default(self, role):
+		stay = self.checked_in_stay()
+		default_code = "8000"  # Misc
+		frappe.db.delete(DOCTYPE, {"name": default_code})
+		self.act_as(role)
+		self.assertFalse(frappe.db.exists(DOCTYPE, default_code))
+
+		result = api.post_stay_charge(stay.name, "Misc", "Lost key", 25)
+
+		self.assertTrue(frappe.db.exists(DOCTYPE, default_code))
+		self.assertEqual(frappe.db.get_value("Folio Charge", {
+			"parent": result["folio"], "transaction_code": default_code, "reservation": stay.name,
+		}, "amount"), 25)
+
+	def test_front_desk_posts_with_missing_default(self):
+		self.check_post_with_missing_default("Front Desk")
+
+	def test_kamra_agent_posts_with_missing_default(self):
+		self.check_post_with_missing_default("Kamra Agent")
