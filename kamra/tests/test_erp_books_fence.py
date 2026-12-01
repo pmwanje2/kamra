@@ -543,6 +543,89 @@ class ERPBooksFenceTestCase(AuditTestCase):
 		self.assertEqual(len(ov["items"]), 1)
 		self.assertEqual(ov["items"][0]["overdue"], 2500.0)
 
+	def test_credit_master_flags_and_defaults(self):
+		from kamra.erp_books import receivables_source
+		self.keeps(receivables=RECEIVABLES)
+		for flag in (None, "credit_hold", "is_frozen", "on_hold", "disabled"):
+			raw = {"balance": 0, "open_items": []}
+			if flag:
+				raw.update({flag: True, "credit_limit": 0})
+			self.ar_answer = {"accounts": [raw]}
+			with self.subTest(flag=flag), self.installed():
+				row, = receivables_source(PROP_A).rows
+				self.assertIs(row["credit_hold"], bool(flag))
+				self.assertIs(row["has_erp_credit_limit"], bool(flag))
+				for field in ("disabled", "is_frozen", "on_hold"):
+					self.assertIs(row[field], field == flag)
+				self.assertEqual(row["unconsolidated_pos"], 0)
+				self.assertEqual(row["overdue_billing_threshold"], 0)
+
+	def test_credit_master_limit_and_pending_sales(self):
+		from kamra import credit
+		company, account, _ = self._seed_stale_city_ledger(credit_limit=500, amount=100, days_ago=1)
+		self.keeps(receivables=RECEIVABLES)
+		raw = {"account": account, "company": company, "balance": 40, "unconsolidated_pos": 50, "open_items": []}
+		self.ar_answer = {"accounts": [raw]}
+		for limit, expected, source in ((100, 100, "erp"), (0, 500, "city_ledger"), (None, 500, "city_ledger")):
+			raw["credit_limit"] = limit
+			with self.subTest(limit=limit), self.installed():
+				res = credit.check_company_credit(company, PROP_A, 20)
+				terms = credit.company_credit_terms(company, PROP_A)
+				self.assertEqual(res["credit_limit"], expected)
+				self.assertEqual(res["unconsolidated_pos"], 50)
+				self.assertEqual(res["exposure"], 110)
+				self.assertEqual(res["over_limit_by"], max(0, 110 - expected))
+				self.assertEqual((terms["credit_limit"], terms["credit_source"]), (expected, source))
+
+	def test_accounting_hold_prevents_local_override(self):
+		from kamra import credit
+		from kamra.settings import clear_cache, write_kv
+		self.addCleanup(clear_cache, PROP_A)
+		self.keeps(receivables=RECEIVABLES)
+		self.ar_answer = {"accounts": [{"company": "A", "balance": 0, "open_items": [], "disabled": 1}]}
+		with self.installed():
+			for policy in ("warn", "block"):
+				write_kv(PROP_A, "credit_control", policy)
+				clear_cache(PROP_A)
+				with self.subTest(policy=policy):
+					res = credit.check_company_credit("A", PROP_A)
+					self.assertTrue(res["blocked"])
+					self.assertTrue(res["restricted"])
+					self.assertTrue(credit.company_credit_terms("A", PROP_A)["credit_hold"])
+					with self.assertRaisesRegex(credit.CreditBlocked, "credit hold in accounting"):
+						credit.enforce_company_credit("A", PROP_A, 0, override_reason="Approved")
+			write_kv(PROP_A, "credit_control", "off")
+			clear_cache(PROP_A)
+			self.assertTrue(credit.enforce_company_credit("A", PROP_A, 0)["ok"])
+
+	def test_overdue_limit_has_one_reason(self):
+		from kamra import credit
+		self.keeps(receivables=RECEIVABLES)
+		self.ar_answer = {"accounts": [{"company": "A", "balance": 50, "overdue_billing_threshold": 40,
+		    "open_items": [{"invoice_date": "2000-01-01", "due_date": "2000-01-01", "outstanding": 50}]}]}
+		with self.installed():
+			res = credit.check_company_credit("A", PROP_A)
+		self.assertEqual(res["overdue_threshold"], 40)
+		self.assertEqual(len(res["reasons"]), 1)
+		self.assertIn("overdue limit", res["reasons"][0].lower())
+
+	def test_customer_in_house_exposure_uses_matching_pairs(self):
+		from unittest.mock import call
+		from kamra import credit
+		with patch.object(frappe, "get_meta") as meta, patch.object(frappe, "get_all") as names, \
+		     patch.object(credit, "in_house_exposure", side_effect=[1.001, 2, 3, 4]) as exposure, \
+		     patch("kamra.ledger._currency_places", return_value=3):
+			meta.return_value.has_field.return_value = False
+			self.assertEqual(credit.customer_in_house_exposure("C", "Co"), 0)
+			names.assert_not_called()
+			meta.return_value.has_field.return_value = True
+			names.side_effect = [["A", "B"], ["P", "Q"]]
+			self.assertEqual(credit.customer_in_house_exposure("C", "Co", for_update=True), 10.001)
+			self.assertEqual(names.call_args_list[0].kwargs["filters"], {"customer": "C"})
+			self.assertEqual(names.call_args_list[1].kwargs["filters"], {"company": "Co"})
+			exposure.assert_has_calls([call(c, p, for_update=True) for c in ("A", "B") for p in ("P", "Q")],
+			                          any_order=True)
+
 	def test_credit_control_uses_erp_receivables_and_avoids_false_credit_blocked(self):
 		from frappe.utils import add_days
 
