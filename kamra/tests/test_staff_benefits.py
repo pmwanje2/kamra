@@ -2,6 +2,8 @@
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
+import kamra
+
 from kamra.tests.rate_matrix_harness import Doc, RateMatrixHarness, ValidationError
 from kamra.tests.test_rate_matrix_parity_r6 import stub_module
 from kamra.tests.test_rate_matrix_parity_r11 import _tax_invoice_localization
@@ -11,14 +13,30 @@ class StaffBenefitsTest(RateMatrixHarness):
 	modules = ("kamra.pricing", "kamra.authz", "kamra.api", "kamra.folio", "kamra.ledger")
 
 	def extra_modules(self):
+		localization = _tax_invoice_localization(Decimal(0))
+		localization.money_text = lambda prop, value: str(value)
 		return {
-			"kamra.localization": _tax_invoice_localization(Decimal(0)),
+			"kamra.localization": localization,
 			"kamra.webhooks": stub_module("kamra.webhooks", emit_approval=Mock()),
 			"kamra.savings": stub_module("kamra.savings", log_action=Mock()),
 		}
 
+	def get_doc(self, doctype, *args, **kwargs):
+		doc = super().get_doc(doctype, *args, **kwargs)
+		if isinstance(doctype, dict):
+			doc.flags = Doc()
+		return doc
+
 	def setUp(self):
 		super().setUp()
+		# The harness reloads Frappe for every case. Bind the policy adapter
+		# to that case too, including imports through the package attribute.
+		import importlib.util
+		if importlib.util.find_spec("kamra.staff_benefits"):
+			adapter = self.load("kamra.staff_benefits")
+			binding = patch.object(kamra, "staff_benefits", adapter, create=True)
+			binding.start()
+			self.addCleanup(binding.stop)
 		self.records["Employee"] = []
 		self.employee = self.add("Employee", "E1", status="Active", user_id="employee@test")
 		self.records["Transaction Code"] = [
@@ -50,6 +68,11 @@ class StaffBenefitsTest(RateMatrixHarness):
 		result = self.discount(preview=1)
 		self.assertEqual(result["total"], 20)
 		self.assertEqual(result["lines"][0]["transaction_code"], "9510")
+		with patch.object(self.api, "_allowance_serial", return_value="ALW-1"), patch.object(
+			self.folio, "post_allowance"
+		) as post, patch("kamra.webhooks.emit_discount_applied", create=True):
+			self.assertFalse(self.discount()["pending"])
+			self.assertEqual(post.call_args.kwargs["transaction_code"], "9510")
 		self.assertEqual(self.api.post_discount("F1", value=10, preview=1)["total"], 10)
 
 	def test_folio_staff_discount_cap_refusal_and_self_sod(self):
