@@ -304,6 +304,16 @@ class RatePlanSyncAndPolicyTest(RateMatrixHarness):
 
 	# ── Requirement 1: precedence + plain actionable refusal + comp/house use ──
 
+	def test_override_role_names_use_the_canonical_database_spelling(self):
+		from kamra.settings import SETTINGS, _validate
+		spec = SETTINGS["restriction_override_roles"][1]
+		# MariaDB's role-name lookup is case insensitive.
+		names = {"front desk": "Front Desk", "revenue manager": "Revenue Manager"}
+		with patch.object(self.frappe.db, "exists", side_effect=lambda dt, name: names.get(name.casefold())):
+			with self.assertRaises(ValidationError):
+				_validate(spec, "front desk")
+			self.assertEqual(_validate(spec, "revenue manager"), "Revenue Manager")
+
 	def test_resolve_booking_rate_plan_precedence_and_refusals(self):
 		self.mutable_bridge.add_version(
 			room_type=STD, item_code="ROOM-STD", rate=100,
