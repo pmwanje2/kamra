@@ -245,6 +245,19 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		self.assertEqual(settings._values(h.property, module)[key], "")
 		self.assertEqual(restriction_authority(h.property), {"can_override_restrictions": False, "restriction_supervisors": []})
 
+	def test_migration_without_billing_basis_preserves_configured_types(self):
+		from unittest.mock import patch
+		from kamra.patches.v48.rate_plan_stay_type import execute
+		frappe.db._cursor.execute("create temporary table `tabRate Plan` (name varchar(40), stay_type varchar(40))")
+		try:
+			frappe.db.sql("insert into `tabRate Plan` values ('A', ''), ('B', 'Day Use')")
+			with patch.object(frappe.db, "has_column", side_effect=lambda dt, col: col == "stay_type"):
+				execute()
+				execute()
+			self.assertEqual(frappe.db.sql("select stay_type from `tabRate Plan` order by name"), (("Overnight and Day Use",), ("Day Use",)))
+		finally:
+			frappe.db._cursor.execute("drop temporary table `tabRate Plan`")
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
