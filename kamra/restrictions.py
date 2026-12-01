@@ -258,7 +258,7 @@ def evaluate_stay_restrictions(
 	existing_nights: set[str] | None = None,
 ) -> dict:
 	"""Evaluate all active Rate Restrictions for a stay `[check_in_date, check_out_date)`."""
-	if not property or not check_in_date or not check_out_date or not _table_available():
+	if not property or not check_in_date or not check_out_date:
 		return {"allowed": True, "violations": [], "summary": ""}
 
 	ci = getdate(check_in_date)
@@ -268,10 +268,24 @@ def evaluate_stay_restrictions(
 		return {"allowed": True, "violations": [], "summary": ""}
 
 	rows_by_date = _fetch_rows_for_window(property, ci, co)
-	if not rows_by_date:
-		return {"allowed": True, "violations": [], "summary": ""}
-
 	violations: list[dict] = []
+	if rate_plan and nights:
+		limits = frappe.db.get_value(
+			"Rate Plan", {"name": rate_plan, "property": property},
+			["min_stay_through", "max_stay_through"], as_dict=True,
+		)
+		if limits and 0 < nights < cint(limits.min_stay_through):
+			violations.append({
+				"code": "min_stay_through", "scope": "rate_plan", "date": str(ci),
+				"actual": nights, "required": limits.min_stay_through,
+				"message": _("This rate plan requires a minimum stay of {0} nights.").format(limits.min_stay_through),
+			})
+		if limits and 0 < cint(limits.max_stay_through) < nights:
+			violations.append({
+				"code": "max_stay_through", "scope": "rate_plan", "date": str(ci),
+				"actual": nights, "maximum": limits.max_stay_through,
+				"message": _("This rate plan allows a maximum stay of {0} nights.").format(limits.max_stay_through),
+			})
 	stay_dates = [str(getdate(add_days(ci, i))) for i in range(max(nights, 1))]
 	ci_str = str(ci)
 	co_str = str(co)
