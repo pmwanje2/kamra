@@ -276,6 +276,33 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		approved.append({"code": "stop_sell", "date": day(4)})
 		self.assertTrue(api.create_booking(**args, restriction_override_violations=approved)["reservation"])
 
+	def test_request_stages_consumes_and_scrubs_restriction_pin(self):
+		from unittest.mock import patch
+		from werkzeug.wrappers import Request
+		from kamra.authz import _PinSecret, prepare_pin_request, scrub_pin_arguments
+
+		@scrub_pin_arguments
+		def consume(restriction_supervisor_pin=None, keep=None):
+			self.assertIsInstance(restriction_supervisor_pin, _PinSecret)
+			self.assertEqual(keep, "note")
+			return restriction_supervisor_pin.reveal()
+
+		path = f"/api/method/{consume.__module__}.consume"
+		payload = {"keep": "note", "restriction_supervisor_pin": "2468"}
+		for params in ({"json": payload}, {"data": payload}):
+			with self.subTest(media=next(iter(params))):
+				request = Request.from_values(path=path, method="POST", **params)
+				request.get_data()
+				form = frappe._dict(request.get_json() if request.is_json else request.form)
+				with patch.object(frappe.local, "request", request, create=True), patch.object(frappe.local, "form_dict", form):
+					prepare_pin_request()
+					self.assertNotIn("restriction_supervisor_pin", form)
+					self.assertIsInstance(frappe.local.kamra_pin_arguments[1]["restriction_supervisor_pin"], _PinSecret)
+					self.assertEqual(consume(**form), "2468")
+					self.assertIsNone(frappe.local.kamra_pin_arguments)
+					self.assertNotIn(b"2468", request.get_data())
+					self.assertEqual(dict(request.get_json() if request.is_json else request.form), {"keep": "note"})
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
