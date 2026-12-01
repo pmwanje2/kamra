@@ -210,14 +210,17 @@ class RatePlanSyncAndPolicyTest(RateMatrixHarness):
 	def extra_modules(self):
 		folio = ModuleType("kamra.folio")
 		folio._fnb_gst = lambda property: 5
-		settings_mod = ModuleType("kamra.settings")
-		settings_mod.get_setting = lambda prop, key: self.settings_store.get((prop, key), 0)
-		return {"kamra.folio": folio, "kamra.settings": settings_mod}
+		return {"kamra.folio": folio}
 
 	def setUp(self):
 		self.settings_store: dict[tuple[str, str], int] = {(PROP, "rate_plan_required"): 1}
 		self.mutable_bridge = _MutableTariffBridge(fx_rate=3650.0, fx_date="2026-12-01")
 		super().setUp()
+		from kamra.settings import get_setting
+		setting = patch("kamra.settings.get_setting", side_effect=lambda prop, key:
+		                self.settings_store[(prop, key)] if (prop, key) in self.settings_store else get_setting(prop, key))
+		setting.start()
+		self.addCleanup(setting.stop)
 		import sys
 		sys.modules["kamra.erp_bridge"].erp_determines_tax = lambda: self.mutable_bridge.erp_tax_active
 		self.authz.restricted_properties = lambda user=None: None
