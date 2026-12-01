@@ -184,6 +184,21 @@ describe("Rate Options", () => {
     }, { timeout: 3000 })
   })
 
+  it("explains how to proceed when no plan sells day use", async () => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
+      if (method === "kamra.api.booking_options") return { ...await original(method, args), rate_plans: [] }
+      if (method === "kamra.rates.rate_options") return { ...options(null), plans: [], stay_type: "Day Use" }
+      return original(method, args)
+    })
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await act(async () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(b => b.textContent === "Day use")!.click())
+    expect(host.querySelector("#booking-rate-plan")).not.toBeNull()
+    expect(host.textContent).toContain("No rate plan sells day use")
+    expect(host.textContent).toContain("Choose other stay dates or configure a fitting rate plan.")
+  })
+
   it("passes the booking's company from the booking dialog", async () => {
     await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
       date: "2026-12-30", stays: 3 }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
