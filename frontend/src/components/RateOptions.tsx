@@ -406,7 +406,7 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
                 {homeText(data.plain.room_total)}
               </span>
             </button>}
-            {data.plans.filter(p => !p.restricted || showClosed).map((p) => (
+            {data.plans.filter(p => !p.restricted || showClosed || p.name === picked).map((p) => (
               <button
                 key={p.name}
                 type="button"
