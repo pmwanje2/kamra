@@ -521,7 +521,7 @@ export function BookingDialog(props: {
   const selectedRow = rows?.find(p => p.name === form.rate_plan)
   const approvalKey = (name: string) => JSON.stringify([getCurrentProperty(), form.room_type, form.check_in_date, checkOut,
     name, rows?.find(p => p.name === name)?.restrictions])
-  const signOff = approval?.key === approvalKey(form.rate_plan) ? approval.sign : undefined
+  const signOff = moreRooms.length === 0 && approval?.key === approvalKey(form.rate_plan) ? approval.sign : undefined
   const noPlan = rows?.length === 0 && planRequired
   const rateProblem = serverRateError || (noPlan
     ? (dayUse ? t("No rate plan sells day use") : t("No rate plan sells overnight stays"))
@@ -2255,7 +2255,7 @@ export function BookingDialog(props: {
                 {form.room_type && (
                   <RateOptionsCards {...query} {...dated} slot={slot} showClosed={showClosed} onShowClosed={setShowClosed}
                     onStayLength={nights => { setDayUse(false); set("nights", nights) }}
-                    onOverride={(name, sign) => {
+                    onOverride={moreRooms.length ? undefined : (name, sign) => {
                       ratePlanTouched.current = true
                       setApproval({ key: approvalKey(name), sign })
                       set("rate_plan", name)
