@@ -12,7 +12,7 @@ import secrets
 from contextlib import contextmanager
 from copy import copy
 from functools import wraps
-from urllib.parse import parse_qsl, unquote_plus
+from urllib.parse import parse_qsl, unquote_plus, urlencode
 
 import frappe
 from frappe.utils import add_to_date, cint, now_datetime
@@ -547,6 +547,25 @@ def _reject_pin_query(request) -> None:
 		frappe.throw(frappe._("Send PINs and passwords in the request body."), frappe.ValidationError)
 
 
+def _scrub_pin_request_body(request):
+	"""Frappe parsed the RPC already. Keep Werkzeug's cached body free of credentials."""
+	if not hasattr(request, "get_data"):
+		return
+	if request.is_json:
+		data = request.get_json(silent=True)
+		if not isinstance(data, dict):
+			return
+		for key in _PIN_FIELDS:
+			data.pop(key, None)
+		request._cached_data = json.dumps(data).encode()
+	else:
+		fields = [(k, v) for k, v in request.form.items(multi=True) if k not in _PIN_FIELDS]
+		request.form = type(request.form)(fields)
+		vars(request).pop("values", None)
+		request._cached_data = urlencode(fields).encode() if request.mimetype == "application/x-www-form-urlencoded" else b""
+	vars(request).pop("data", None)
+
+
 def prepare_pin_request() -> None:
 	"""Stage credentials before Frappe copies RPC kwargs or logs a denied request."""
 	form = getattr(frappe.local, "form_dict", None)
@@ -559,6 +578,8 @@ def prepare_pin_request() -> None:
 		return
 	_reject_pin_query(request)
 	credentials = {key: _protect_pin(form.pop(key)) for key in _PIN_FIELDS if key in form}
+	if credentials:
+		_scrub_pin_request_body(request)
 	staged = getattr(request, "environ", {}).pop("kamra.approval_credential", None)
 	if staged and staged[0] == method and isinstance(staged[1], _PinSecret):
 		credentials["pin_secret"] = staged[1]
