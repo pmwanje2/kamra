@@ -44,7 +44,7 @@ const options = (companyPlan: string | null) => ({
     { name: "CORP", label: "Corporate", code: "CORP", room_total: 1460000, vs_plain: 1160000, available: true, tariff,
       agreed_rate: 365000, fx_lock_policy: "Fixed at Check In", derived_from: "Best available" },
   ],
-  voucher: null, company_plan: companyPlan, default_plan: null, tax_inclusive: false,
+  voucher: null, company_plan: companyPlan, default_plan: companyPlan, tax_inclusive: false,
 })
 
 describe("Rate Options", () => {
@@ -265,6 +265,23 @@ describe("Rate Options", () => {
     expect(host.querySelector("#booking-rate-plan")).not.toBeNull()
     expect(host.textContent).toContain("No rate plan sells day use")
     expect(host.textContent).toContain("Choose other stay dates or configure a fitting rate plan.")
+  })
+
+  it("requires the desk to choose when its contracted plan needs sign-off", async () => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
+      if (method === "kamra.rates.rate_options" && args.company)
+        return { ...options("CORP"), default_plan: null, negotiated_plan: "CORP" }
+      return original(method, args)
+    })
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await act(async () => button("Company, add-ons & arrival details")!.click())
+    const company = Array.from(host.querySelectorAll("select")).find(s => Array.from(s.options).some(o => o.value === "Client Co"))!
+    await act(async () => { company.value = "Client Co"; company.dispatchEvent(new Event("change", { bubbles: true })) })
+    expect((host.querySelector("#booking-rate-plan") as HTMLSelectElement).value).toBe("")
+    expect(button("Corporate")?.getAttribute("aria-pressed")).toBe("false")
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Choose a rate plan")
   })
 
   it("requires a reason and supervisor PIN, then sends them only with the booking", async () => {
