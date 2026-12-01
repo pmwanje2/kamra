@@ -54,7 +54,7 @@ class RatePlan(Document):
 				frappe.throw(_("Hourly or Block billing requires a Day Use rate plan."))
 		if (not self.disabled and not tariff and not get_setting(self.property, "rate_plan_required")
 			and all_active_plans_use_tariffs(self.property)):
-			frappe.msgprint(_("Enable Rate Plan Required to preserve contract pricing when adding a non-tariff plan."), alert=True)
+			frappe.throw(_("Enable Rate Plan Required to preserve contract pricing when adding a non-tariff plan."))
 
 	def validate_base_rate_plan(self):
 		"""A derived plan (OPERA Cloud Derived Rates) prices from a base plan
