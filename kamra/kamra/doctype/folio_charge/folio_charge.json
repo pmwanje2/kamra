@@ -29,6 +29,7 @@
   "contract_fx_stale",
   "auto_posted",
   "is_alcohol",
+  "experience",
   "reservation",
   "share_room",
   "share_group",
@@ -289,6 +290,13 @@
    "fieldtype": "Link",
    "label": "Routing Instruction",
    "options": "Routing Instruction",
+   "read_only": 1
+  },
+  {
+   "fieldname": "experience",
+   "fieldtype": "Link",
+   "label": "Experience",
+   "options": "Experience",
    "read_only": 1
   }
  ],

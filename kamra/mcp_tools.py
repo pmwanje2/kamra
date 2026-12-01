@@ -926,6 +926,18 @@ TOOLS: tuple[ToolSpec, ...] = (
 		group="Billing",
 	),
 	_t(
+		"request_staff_discount",
+		"api.post_discount",
+		"""Request an employee's policy discount on eligible posted folio charges.
+		The policy sets the percentages. A manager decides the pending allowance.""",
+		{"folio": _p("string"), "staff_beneficiary": _p("string"),
+		 "revenue_groups": _p("array", items=_p("string", enum=["Room", "F&B", "Spa", "Laundry", "Minibar", "Experience"])),
+		 "reason": _p("string")},
+		required=("folio", "staff_beneficiary", "revenue_groups", "reason"),
+		mutating=True,
+		group="Billing",
+	),
+	_t(
 		"apply_allowance",
 		"api.post_allowance",
 		"""Credit back part of a bill on an open folio without deleting the

@@ -310,9 +310,10 @@ export default function ReservationDetail({
     setPlan(savedPlan)
   }, [savedPlan])
   const planDiffers = !!d?.rate_plans?.length && !!plan && plan !== savedPlan
+  const [beneficiary, setBeneficiary] = useState("")
   const [compSupervisor, setCompSupervisor] = useState("")
   const [compPin, setCompPin] = useState("")
-  const compGov = planDiffers ? datePreview?.comp_governance ?? null : null
+  const compGov = datePreview?.comp_governance ?? null
   // one manager whose roles cover both prompts signs both (OPERA's one authorizer)
   const discountCoversComp = !!dateGov?.needs_supervisor && !!dateSupervisor &&
     !!compGov?.supervisors.some((s) => s.user === dateSupervisor)
@@ -741,6 +742,12 @@ export default function ReservationDetail({
                   supervisors={datePreview?.supervisors ?? dateGov.supervisors}
                   supervisor={dateSupervisor} pin={datePin} onSupervisor={setDateSupervisor} onPin={setDatePin} />
               )}
+              {compGov?.require_employee_beneficiary && (
+                <label>{translate("Staff beneficiary")}
+                  <input className="ms-2 rounded border border-control p-2" value={beneficiary}
+                    onChange={(e) => setBeneficiary(e.target.value)} />
+                </label>
+              )}
               {compAsks && compGov && (
                 <SupervisorSignOff
                   reason={translate("A {category} rate plan needs a manager's sign-off.",
@@ -756,6 +763,7 @@ export default function ReservationDetail({
                   act(() => amendStay(name, ci, co, datePreview.needs_confirmation ? 1 : 0, {
                     ...dateSignOff,
                     ...compSignOff,
+                    ...(compGov?.require_employee_beneficiary && beneficiary.trim() ? { staff_beneficiary: beneficiary.trim() } : {}),
                     ...(planDiffers ? { rate_plan: plan } : {}),
                   }))
                 }

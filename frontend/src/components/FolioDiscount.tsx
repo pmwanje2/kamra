@@ -41,7 +41,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
   const { t } = useT()
   const sym = currencySymbol ?? cur()
   const fmt = (n: unknown) => fmtAmount(n, currency || undefined, numberLocale || undefined)
-  const blank = { kind: "Percent", value: "", basis: "Stay", code: "", reason: "", reason_code: "" }
+  const blank = { kind: "Percent", value: "", basis: "Stay", code: "", reason: "", reason_code: "", group: "Room", beneficiary: "", supervisor: "", supervisorPin: "" }
   const [d, setD] = useState(blank)
   const [stayCurrency, setStayCurrency] = useState<{ folio: string; currency: string } | null>(null)
   const [foreignSelection, setForeignSelection] = useState<{ folio: string; currency: string } | null>(null)
@@ -69,13 +69,16 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
 
   const promo = d.code.trim()
   const contractCurrency = stayCurrency?.folio === folio ? stayCurrency.currency : null
-  const foreignEntry = !promo && d.kind === "Amount" && foreignSelection?.folio === folio
+  const foreignEntry = !d.beneficiary && !promo && d.kind === "Amount" && foreignSelection?.folio === folio
   const discountCurrency = foreignEntry && foreignSelection.currency === contractCurrency ? contractCurrency : null
   const entryCurrency = (foreignEntry ? foreignSelection.currency : currency) || undefined
   const entryLabel = (foreignEntry ? foreignSelection.currency : sym.trim())
-  const params = promo
+  const params = d.beneficiary.trim()
+    ? { folio, staff_beneficiary: d.beneficiary.trim(), revenue_groups: [d.group] }
+    : promo
     ? { folio, voucher_code: promo }
     : { folio, kind: d.kind, value: Number(d.value), basis: d.kind === "Amount" ? d.basis : "Stay",
+        ...(d.group === "Room" ? {} : { revenue_groups: [d.group] }),
         discount_currency: discountCurrency || undefined }
 
   // what it takes off, before anyone presses Give
@@ -83,7 +86,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
     setPreview(null)
     setHint(null)
     setNoNights(false)
-    if ((!promo && !(Number(d.value) > 0)) || (foreignEntry && !discountCurrency)) return
+    if ((!d.beneficiary.trim() && !promo && !(Number(d.value) > 0)) || (foreignEntry && !discountCurrency)) return
     let live = true
     const id = setTimeout(() => {
       call<Preview>("kamra.api.post_discount", { ...params, preview: 1 })
@@ -96,7 +99,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
     }, 350)
     return () => { live = false; clearTimeout(id) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folio, promo, d.kind, d.value, d.basis, foreignEntry, discountCurrency, refreshKey])
+  }, [folio, promo, d.group, d.beneficiary, d.kind, d.value, d.basis, foreignEntry, discountCurrency, refreshKey])
 
   const nights = preview?.lines.reduce((s, l) => s + l.nights, 0) ?? 0
   const canGive = !!preview && (promo || d.reason.trim() || d.reason_code) && pin !== "" && (!foreignEntry || !!discountCurrency)
@@ -110,7 +113,20 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
         </span>
       </div>
       <div className="flex flex-wrap items-end gap-2">
-        <select className={inputCls} aria-label={t("Discount type")} value={d.kind} disabled={!!promo}
+        <select className={inputCls} aria-label={t("Revenue group")} value={d.group} disabled={!!promo}
+          onChange={(e) => setD({ ...d, group: e.target.value })}>
+          {["Room", "F&B", "Spa", "Laundry", "Minibar", "Experience"].map((group) =>
+            <option key={group} value={group}>{t(group)}</option>)}
+        </select>
+        <input className={inputCls} placeholder={t("Staff beneficiary")} aria-label={t("Staff beneficiary")}
+          disabled={!!promo} value={d.beneficiary} onChange={(e) => setD({ ...d, beneficiary: e.target.value })} />
+        {d.beneficiary && <>
+          <input className={inputCls} placeholder={t("Supervisor")} aria-label={t("Supervisor")}
+            value={d.supervisor} onChange={(e) => setD({ ...d, supervisor: e.target.value })} />
+          <input className={inputCls} type="password" autoComplete="off" placeholder={t("Supervisor PIN")}
+            aria-label={t("Supervisor PIN")} value={d.supervisorPin} onChange={(e) => setD({ ...d, supervisorPin: e.target.value })} />
+        </>}
+        <select className={inputCls} aria-label={t("Discount type")} value={d.kind} disabled={!!promo || !!d.beneficiary}
           onChange={(e) => {
             if (foreignSelection?.folio === folio) {
               setD({ ...d, kind: e.target.value, value: "" })
@@ -122,7 +138,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
           <option value="Percent">{t("Percent (%)")}</option>
           <option value="Amount">{t("Amount ({cur})", { cur: entryLabel })}</option>
         </select>
-        <input className={`${inputCls} w-24`} type="number" min="0" step={d.kind === "Amount" ? moneyStep(entryCurrency) : "0.01"} inputMode="decimal" disabled={!!promo}
+        <input className={`${inputCls} w-24`} type="number" min="0" step={d.kind === "Amount" ? moneyStep(entryCurrency) : "0.01"} inputMode="decimal" disabled={!!promo || !!d.beneficiary}
           placeholder={d.kind === "Percent" ? "%" : entryLabel} aria-label={t("Discount")}
           value={d.value} onChange={(e) => setD({ ...d, value: e.target.value })} />
         {d.kind === "Amount" && !promo && (
@@ -134,7 +150,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
         )}
         <span className="self-center text-xs text-muted-ink">{t("or")}</span>
         <input className={`${inputCls} w-32 uppercase`} placeholder={t("Promo code")}
-          aria-label={t("Promo code")} value={d.code}
+          aria-label={t("Promo code")} disabled={!!d.beneficiary || d.group !== "Room"} value={d.code}
           onChange={(e) => setD({ ...d, code: e.target.value })} />
       </div>
       {d.kind === "Amount" && !promo && (contractCurrency || foreignEntry) && (
@@ -176,7 +192,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
           onClick={() => act(async () => {
             const r = await call<{ pending?: boolean }>("kamra.api.post_discount", {
               ...params, reason: d.reason.trim(), reason_code: d.reason_code || undefined,
-              pin: pin || undefined,
+              pin: pin || undefined, supervisor: d.supervisor || undefined, supervisor_pin: d.supervisorPin || undefined,
             }).catch((e) => {
               // a manager gives it: their own PIN signs it, like an allowance
               if (serverError(e).includes("SUPERVISOR_PIN_REQUIRED")) {
@@ -196,7 +212,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
       </div>
       {preview && (
         <p className="mt-2 text-xs text-secondary-ink">
-          {t("{label}: {amount} off {n} room nights ({base}), before tax", {
+          {d.group !== "Room" ? `${sym}${fmt(preview.total)}` : t("{label}: {amount} off {n} room nights ({base}), before tax", {
             label: preview.label,
             amount: `${sym}${fmt(preview.total)}`,
             n: nights,

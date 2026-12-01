@@ -52,3 +52,8 @@ You do not have permission to maintain Reason Codes.,Sie haben keine Berechtigun
 Reason Code audit comments are read-only.,Audit-Kommentare zu Ursachencodes sind schreibgeschützt.
 {0} changed {1}: {2} → {3},{0} änderte {1}: {2} → {3}
 Disable this Reason Code to preserve its audit history.,"Deaktivieren Sie diesen Ursachencode, um seinen Prüfverlauf zu erhalten."
+Staff beneficiary,Begünstigter Mitarbeiter
+Staff benefit amount,Mitarbeitervorteil
+Staff discount policy refused this benefit.,Die Mitarbeiterrabattrichtlinie hat diesen Vorteil abgelehnt.
+Staff discount,Mitarbeiterrabatt
+"One category per line. Flags: sign-off, no ADR, no RevPAR, no occupancy, employee. The first category is the default. Employee rates require an active employee and supervisor approval.","Eine Kategorie pro Zeile. Optionen: sign-off, no ADR, no RevPAR, no occupancy, employee. Die erste Kategorie ist der Standard. Mitarbeitertarife erfordern einen aktiven Mitarbeiter und die Genehmigung einer Führungskraft."

@@ -52,3 +52,8 @@ You do not have permission to maintain Reason Codes.,Anda tidak memiliki izin un
 Reason Code audit comments are read-only.,Komentar audit kode alasan hanya dapat dibaca.
 {0} changed {1}: {2} → {3},{0} mengubah {1}: {2} → {3}
 Disable this Reason Code to preserve its audit history.,Nonaktifkan kode alasan ini untuk mempertahankan riwayat auditnya.
+Staff beneficiary,Karyawan penerima manfaat
+Staff benefit amount,Nilai manfaat karyawan
+Staff discount policy refused this benefit.,Kebijakan diskon staf menolak manfaat ini.
+Staff discount,Diskon staf
+"One category per line. Flags: sign-off, no ADR, no RevPAR, no occupancy, employee. The first category is the default. Employee rates require an active employee and supervisor approval.","Satu kategori per baris. Opsi: sign-off, no ADR, no RevPAR, no occupancy, employee. Kategori pertama menjadi standar. Tarif staf memerlukan karyawan aktif dan persetujuan penyelia."

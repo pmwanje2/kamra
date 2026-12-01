@@ -2386,3 +2386,8 @@ You do not have permission to maintain Reason Codes.,您没有维护原因代码
 Reason Code audit comments are read-only.,原因代码的审计备注为只读。
 {0} changed {1}: {2} → {3},{0} 更改了 {1}：{2} → {3}
 Disable this Reason Code to preserve its audit history.,请停用此原因代码以保留审计历史记录。
+Staff beneficiary,受益员工
+Staff benefit amount,员工福利金额
+Staff discount policy refused this benefit.,员工折扣政策拒绝了此项福利。
+Staff discount,员工折扣
+"One category per line. Flags: sign-off, no ADR, no RevPAR, no occupancy, employee. The first category is the default. Employee rates require an active employee and supervisor approval.",每行一个类别。可用标记：sign-off、no ADR、no RevPAR、no occupancy、employee。首个类别为默认类别。员工价要求员工在职且经主管批准。

@@ -38,6 +38,7 @@ from kamra.authz import (
 	verify_supervisor,
 )
 from kamra.branding import role_label
+from kamra.hook_values import hook_values as _hook_values
 from kamra.install import AGENT_EMAIL
 from kamra.pos import RoomChargesBlocked
 from kamra.room_charge_money import available_credit, minor_amount, rounded_tip
@@ -72,19 +73,6 @@ _OUTLET_BYPASS_ROLES = frozenset({
 CHARGE = "External POS Charge"
 # what an outlet sells; room nights, fees and allowances stay with the hotel
 CHARGE_TYPES = ("Food & Beverage", "Minibar", "Laundry", "Spa", "Misc", "Outlet Tip")
-
-
-def _hook_values(hook_name: str) -> tuple[str, ...]:
-	raw = frappe.get_hooks(hook_name) or ()
-	if isinstance(raw, str):
-		raw = (raw,)
-	out: list[str] = []
-	for item in raw:
-		if isinstance(item, str) and item.strip():
-			out.append(item.strip())
-		elif isinstance(item, (list, tuple, set)):
-			out.extend(v.strip() for v in item if isinstance(v, str) and v.strip())
-	return tuple(dict.fromkeys(out))
 
 
 def _pos_outlet_roles() -> tuple[str, ...]:

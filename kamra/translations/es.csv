@@ -3209,3 +3209,8 @@ You do not have permission to maintain Reason Codes.,No tiene permiso para admin
 Reason Code audit comments are read-only.,Los comentarios de auditoría de códigos de motivo son de solo lectura.
 {0} changed {1}: {2} → {3},{0} cambió {1}: {2} → {3}
 Disable this Reason Code to preserve its audit history.,Desactive este código de motivo para conservar su historial de auditoría.
+Staff beneficiary,Empleado beneficiario
+Staff benefit amount,Importe del beneficio del empleado
+Staff discount policy refused this benefit.,La política de descuentos al personal ha rechazado este beneficio.
+Staff discount,Descuento al personal
+"One category per line. Flags: sign-off, no ADR, no RevPAR, no occupancy, employee. The first category is the default. Employee rates require an active employee and supervisor approval.","Una categoría por línea. Indicadores: sign-off, no ADR, no RevPAR, no occupancy, employee. La primera categoría es la predeterminada. Las tarifas de personal requieren un empleado activo y la aprobación de un supervisor."

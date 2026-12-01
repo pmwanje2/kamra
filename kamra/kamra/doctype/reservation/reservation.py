@@ -774,11 +774,11 @@ class Reservation(Document):
 		self.validate_rate_plan()
 		from kamra.restrictions import assert_stay_allowed
 		assert_stay_allowed(self)
-		self.govern_rate_category()
 		self.capture_contract_tariff()
 		self.guard_agreed_rate()
 		self.keep_hand_set_nights()
 		self.apply_pricing()
+		self.govern_rate_category()
 		self.validate_check_in_path()
 		self.govern_discount()
 		self.guard_rate_plan()
@@ -1002,21 +1002,37 @@ class Reservation(Document):
 		doc.flags from a REST payload, so a plain save or PUT that puts a stay
 		on such a plan is refused. A save that keeps the stay's plan asks
 		nothing again. The approver is logged by on_update."""
-		from kamra.room_statistics import rate_category
+		from kamra.room_statistics import category_rules, rate_category
+		from kamra.staff_benefits import record_room_benefit
 		old = None if self.is_new() else self.get_doc_before_save()
 		if old is not None and (old.get("rate_plan") or "") == (self.get("rate_plan") or ""):
 			if (self.get("rate_category") or "") != (old.get("rate_category") or ""):
 				frappe.throw(_("A stay's rate category is its rate plan's when it was booked. It "
 				               "changes only when the stay moves to another plan."),
 				             frappe.PermissionError, title=_("Rate category"))
-			return
-		self.rate_category = rate_category(self.property, self.get("rate_plan"))
+			if self.rate_category not in category_rules(self.property).require_employee_beneficiary:
+				self.staff_beneficiary = None
+				self.staff_benefit_amount = 0
+				return
+			keys = ("check_in_date", "check_out_date", "adults", "children", "room_type", "staff_beneficiary")
+			if old.get("staff_beneficiary") and all(self.get(k) == old.get(k) for k in keys) and [
+				(n.stay_date, n.rate) for n in self.night_rates
+			] == [(n.stay_date, n.rate) for n in old.night_rates]:
+				self.staff_benefit_amount = old.get("staff_benefit_amount")
+				return
+		else:
+			self.rate_category = rate_category(self.property, self.get("rate_plan"))
+		if self.rate_category in category_rules(self.property).require_employee_beneficiary:
+			record_room_benefit(self, old)
+		else:
+			self.staff_benefit_amount = 0
+			self.staff_beneficiary = None
 		if not self.get("rate_plan"):
 			return
 		from kamra.api import comp_rate_governance
 		sign = (self.flags.get("kamra_comp_supervisor")
 		        or self.flags.get("kamra_discount_supervisor") or {})
-		gov = comp_rate_governance(self.property, self.rate_plan, check=True,
+		gov = comp_rate_governance(self.property, self.rate_plan, check=True, booked_category=self.rate_category,
 		                           supervisor_user=sign.get("user"),
 		                           supervisor_pin=sign.get("pin"))
 		if gov.get("approver"):

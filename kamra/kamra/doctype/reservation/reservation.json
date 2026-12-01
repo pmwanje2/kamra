@@ -47,6 +47,8 @@
   "meal_plan",
   "rate_plan",
   "rate_category",
+  "staff_beneficiary",
+  "staff_benefit_amount",
   "column_break_b",
   "check_in_date",
   "check_out_date",
@@ -1312,6 +1314,17 @@
    "fieldname": "relocation_recovery_reference",
    "label": "Relocation Recovery Reference",
    "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "staff_beneficiary",
+   "fieldtype": "Data",
+   "label": "Staff beneficiary"
+  },
+  {
+   "fieldname": "staff_benefit_amount",
+   "fieldtype": "Currency",
+   "label": "Staff benefit amount",
    "read_only": 1
   }
  ],

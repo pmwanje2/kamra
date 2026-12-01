@@ -2203,6 +2203,7 @@ export const generateApiKey = () =>
  * list; OPERA's Complimentary / House Use by default): a booking on one that
  * needs a sign-off is signed off by another manager with their PIN. */
 export interface CompGovernance {
+  require_employee_beneficiary?: boolean
   rate_category: string
   needs_supervisor: boolean
   agent: boolean
@@ -2256,6 +2257,7 @@ export const amendStay = (
     supervisor_user?: string
     supervisor_pin?: string
     rate_plan?: string
+    staff_beneficiary?: string
     comp_supervisor_user?: string
     comp_supervisor_pin?: string
   } = {},
