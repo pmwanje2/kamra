@@ -61,6 +61,8 @@ beforeEach(() => {
   })
   settingsModules = [revenue]
   rpc.mockReset().mockImplementation(async (method: string) => {
+    if (method === "kamra.rates.rate_options") return { plans: [{ ...ratePlan, available: true, sellable: true, room_total: 100, vs_plain: 0 }],
+      nights: [], plain: { room_total: 100, amount_after_tax: 100 }, voucher: null }
     if (method === "kamra.api.booking_options") return optionalPlans
     if (method === "kamra.rates.list_contract_tariffs") return directory
     if (method === "kamra.settings.settings_schema") return {

@@ -269,7 +269,7 @@ describe("BookingDialog: Tankhill Walk-In USD 150 - USD 50 = USD 100 & Collect U
         })
       }
       if (method === "kamra.rates.rate_options") {
-        return Promise.resolve({ nights: [], plans: [], voucher: null, plain: { room_total: GROSS_UGX, amount_after_tax: GROSS_UGX, discount: 0 }, tax_inclusive: false })
+        return Promise.resolve({ nights: [], plans: TANKHILL_OPTIONS.rate_plans.map(p => ({ ...p, label: p.rate_plan_name, available: true, sellable: true, room_total: 1000, vs_plain: 0 })), voucher: null, plain: { room_total: GROSS_UGX, amount_after_tax: GROSS_UGX, discount: 0 }, tax_inclusive: false })
       }
       if (method === "kamra.api.get_quote") {
         const discType = params.discount_type as string | undefined
