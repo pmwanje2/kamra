@@ -192,6 +192,30 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		rate_plan_stay_type.execute()
 		self.assertEqual(frappe.db.get_value("Rate Plan", h.rate_plan, "stay_type"), "Day Use")
 
+	def test_dates_govern_quote_and_rate_pickers(self):
+		h = self._make_hotel()
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"stay_type": "Day Use", "is_default": 1})
+		day_plan = h.rate_plan
+		night_plan = frappe.copy_doc(frappe.get_doc("Rate Plan", day_plan))
+		night_plan.update({"code": "NIGHT", "rate_plan_name": "Night rate", "stay_type": "Overnight", "is_default": 0})
+		night_plan.insert()
+		options = api.booking_options(h.property)
+		self.assertEqual(options["default_plan_by_stay_type"], {"day_use": day_plan, "overnight": night_plan.name})
+		for length, name, stay in ((0, day_plan, "Day Use"), (1, night_plan.name, "Overnight")):
+			r = rates.rate_options(h.property, h.std, day(4), day(4 + length))
+			self.assertEqual(r["stay_type"], stay)
+			self.assertEqual([(p["name"], p["sellable"]) for p in r["plans"]], [(name, True)])
+		with self.assertRaisesRegex(frappe.ValidationError, "day-use stays"):
+			api.get_quote(h.property, h.std, day(4), day(5), rate_plan=day_plan)
+		bulk_set_restrictions(h.property, day(4), day(4), rate_plan=night_plan.name, stop_sell=1)
+		result = rates.rate_options(h.property, h.std, day(4), day(5))
+		self.assertIsNone(result["default_plan"])
+		self.assertEqual(result["closed_count"], 1)
+		self.assertTrue(result["plans"][0]["available"])
+		self.assertFalse(result["plans"][0]["sellable"])
+		q = api.get_quote(h.property, h.std, day(4), day(5), rate_plan=night_plan.name)
+		self.assertFalse(q["restriction"]["allowed"])
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
