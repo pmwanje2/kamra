@@ -112,10 +112,12 @@ class RatePlan(Document):
 			return
 		from kamra.pricing import RATE_PLAN_CHAIN_LIMIT, rate_plan_currency, resolve_rate_plan_chain
 
+		chain = resolve_rate_plan_chain(self)
+		tariff = any(plan.get("custom_tariff_price_list") for plan in chain)
 		currency = None
 		lists = frappe.db.exists("DocType", "Price List") and frappe.get_meta("Rate Plan").has_field(
 			"custom_tariff_price_list")
-		fields = ["name", "rate_plan_name", "currency", "disabled", *(["custom_tariff_price_list"] if lists else [])]
+		fields = ["name", "rate_plan_name", "currency", "disabled", "billing_basis", *(["custom_tariff_price_list"] if lists else [])]
 		bases, seen = [self.name], {self.name}
 		for _depth in range(RATE_PLAN_CHAIN_LIMIT):
 			children = [child for base in bases for child in frappe.get_all(
@@ -126,8 +128,10 @@ class RatePlan(Document):
 				names = ", ".join(child.rate_plan_name or child.name for child in children if not cint(child.disabled))
 				frappe.throw(_("Rate plans derive from this plan ({0}). Disable them or choose another base plan "
 				               "for them first.").format(names))
-			currency = currency or rate_plan_currency(resolve_rate_plan_chain(self))
+			currency = currency or rate_plan_currency(chain)
 			for child in children:
+				if tariff and child.billing_basis in ("Hourly", "Block"):
+					frappe.throw(_("The derived plan {0} must use flat billing before its base can use a contract tariff.").format(child.name))
 				if child.currency and child.currency != currency:
 					frappe.throw(_("The derived rate plan {0} uses {1}; this plan's currency would be {2}. Change "
 					               "the derived plan first.").format(child.rate_plan_name or child.name,
@@ -139,7 +143,7 @@ class RatePlan(Document):
 					               "currency would be {3}. Change the derived plan first.").format(
 						child.rate_plan_name or child.name, price_list, list_currency, currency))
 			seen.update(child.name for child in children)
-			bases = [child.name for child in children if not child.currency]
+			bases = [child.name for child in children if tariff or not child.currency]
 
 	def validate_rate_category(self):
 		"""The plan's category is one of its property's rate categories
