@@ -197,6 +197,8 @@ describe("Rate Options", () => {
     await act(async () => window.dispatchEvent(new CustomEvent("kamra:tariffs-changed")))
     await vi.waitFor(async () => {
       await act(() => new Promise(resolve => setTimeout(resolve, 25)))
+      expect(button("Corporate")?.getAttribute("aria-disabled")).toBe("true")
+      expect(button("Corporate")?.textContent).toContain("Closed to arrival")
       expect(picker().selectedOptions[0].disabled).toBe(true)
       expect(picker().selectedOptions[0].textContent).toContain("closed: Closed to arrival")
       expect(picker().value).toBe("CORP")
