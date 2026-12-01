@@ -1320,13 +1320,15 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 
 	plans = []
 	active = frappe.get_all("Rate Plan", filters={"property": property, "disabled": 0},
-	                        fields=_rate_plan_fields(("modifier_type", "modifier_value", "is_default", "discount_eligible", "rate_category")),
+	                        fields=_rate_plan_fields(("modifier_type", "modifier_value", "is_default", "discount_eligible", "rate_category", "stay_type", "billing_basis")),
 	                        order_by="rate_plan_name asc, name asc")
 	labels = {rp.name: rp.rate_plan_name for rp in active}
 	all_tariff = all_active_plans_use_tariffs(property, active)
 	raw_required = bool(get_setting(property, "rate_plan_required"))
 	required = raw_required or all_tariff
-	pricing_plan = rate_plan or negotiated or (default_plan(active, allow_sole=True) if required else None)
+	from kamra.rate_plan_eligibility import plan_sells_stay
+	active = [p for p in active if plan_sells_stay(p, nights)]
+	pricing_plan = rate_plan
 	plain = {"room_total": 0, "amount_after_tax": 0, "discount": 0} if required else total()
 	night_rows = [] if all_tariff else [
 		explain_night(property, rt, add_days(check_in_date, i), int(adults), int(children), small_ok=small_ok)
@@ -1340,6 +1342,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 			"name": rp.name, "label": rp.rate_plan_name, "code": rp.code,
 			"modifier": f"{rp.modifier_type} {float(rp.modifier_value or 0):g}",
 			"is_default": bool(rp.is_default),
+			"stay_type": rp.stay_type, "billing_basis": rp.billing_basis,
 			"is_negotiated": bool(negotiated and rp.name == negotiated),
 			"rate_category": rp.get("rate_category") or None,
 			# OPERA Rate Code "Discount": may the desk discount this plan
@@ -1349,21 +1352,22 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 			"derived_from": (labels.get(base) or frappe.db.get_value("Rate Plan", base, "rate_plan_name") or base)
 			if base else None,
 		}
-		if nights > 0:
-			ev = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan=rp.name)
-			if not ev["allowed"]:
-				row["restricted"] = True
-				row["restriction_reason"] = ev["summary"]
-				row["restrictions"] = ev["violations"]
+		ev = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan=rp.name)
+		if not ev["allowed"]:
+			row["restricted"] = True
+			row["restriction_reason"] = ev["summary"]
+			row["restrictions"] = ev["violations"]
 		try:
 			q = total(rp.name)
 		except ContractRateRefused as exc:
-			plans.append({**row, "available": False, "refusal": str(exc), "tariff": None})
+			plans.append({**row, "available": False, "sellable": False, "refusal": str(exc), "tariff": None})
 			continue
-		plans.append({**row, "available": True, "tariff": q.get("tariff"),
+		plans.append({**row, "available": True, "sellable": ev["allowed"], "tariff": q.get("tariff"),
 		              "agreed_rate": q.get("agreed_rate"),
 		              "room_total": q["room_total"], "amount_after_tax": q["amount_after_tax"],
 		              "vs_plain": 0 if required else round(q["room_total"] - plain["room_total"], 2)})
+		if not pricing_plan and ev["allowed"]:
+			pricing_plan = rp.name
 		if required and rp.name == pricing_plan:
 			plain = q
 		if rp.name == pricing_plan and q.get("tariff"):
@@ -1386,8 +1390,10 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 		except frappe.ValidationError as e:
 			voucher = {"code": code, "valid": False, "reason": str(e)}
 	from kamra.api import discount_options
-	default = default_plan(active, allow_sole=required)
-	return {"nights": night_rows, "plans": plans, "voucher": voucher,
+	default = next((p["name"] for p in plans if p["sellable"]), None)
+	return {"stay_type": "Overnight" if nights else "Day Use",
+	        "closed_count": sum(bool(p.get("restricted")) for p in plans), "pricing_plan": pricing_plan,
+	        "nights": night_rows, "plans": plans, "voucher": voucher,
 	        "plain": {k: plain[k] for k in ("room_total", "amount_after_tax", "discount")},
 	        "company_plan": company_plan, "negotiated_plan": negotiated,
 	        "default_plan": default, "default_rate_plan": default,

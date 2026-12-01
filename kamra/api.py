@@ -11160,7 +11160,8 @@ def booking_options(property: str):
 	from kamra.channel_manager import channel_commission_pcts
 	from kamra.rates import all_active_plans_use_tariffs, default_plan, picker_currency
 	from kamra.settings import get_setting
-	plan_fields = ["name", "rate_plan_name", "code", "is_default", "discount_eligible", "rate_category"]
+	from kamra.rate_plan_eligibility import plan_sells_stay
+	plan_fields = ["name", "rate_plan_name", "code", "is_default", "discount_eligible", "rate_category", "stay_type", "billing_basis"]
 	meta = frappe.get_meta("Rate Plan")
 	if meta.has_field("custom_tariff_price_list"):
 		plan_fields.extend(("custom_tariff_price_list", "base_rate_plan"))
@@ -11210,6 +11211,10 @@ def booking_options(property: str):
 		"rate_plans": [{key: value for key, value in plan.items() if key not in
 		                ("custom_tariff_price_list", "base_rate_plan")} for plan in plans],
 		"default_plan": default,
+		"default_plan_by_stay_type": {
+			key: next((p.name for p in sorted(plans, key=lambda p: not p.is_default) if plan_sells_stay(p, length)), None)
+			for key, length in (("overnight", 1), ("day_use", 0))
+		},
 		"default_rate_plan": default,
 		"all_active_plans_tariff": all_tariff,
 		"rate_plan_required": raw_required,
@@ -11359,6 +11364,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 			property, room_type, q.get("rate_plan"), q["nightly"],
 			reason_code=discount_reason, fixed_rate=fixed_rate)
 	# a Complimentary or House Use plan: who signs the booking off
+	from kamra.restrictions import evaluate_stay_restrictions
+	q["restriction"] = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan)
 	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan)
 	q["tax_basis"] = tax_basis(property)
 	q["cancellation"] = cancellation_outlook(property, room_type, check_in_date, check_out_date)

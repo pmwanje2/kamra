@@ -1763,14 +1763,22 @@ def resolve_booking_rate_plan(
 	from kamra.rates import effective_rate_plan_required
 
 	enforce = effective_rate_plan_required(property) if required is None else bool(required)
-	candidate = (
-		rate_plan
-		or _group_rate_plan(property, group_booking)
-		or negotiated_rate_plan(property, company)
-		or travel_agent_rate_plan(property, travel_agent)
-	)
-	if not candidate and enforce:
-		candidate = default_rate_plan(property)
+	from kamra.rate_plan_eligibility import assert_plan_sells_stay, plan_sells_stay
+
+	candidate = rate_plan
+	if not candidate:
+		def automatic_plans():
+			yield _group_rate_plan(property, group_booking)
+			yield negotiated_rate_plan(property, company)
+			yield travel_agent_rate_plan(property, travel_agent)
+			if enforce:
+				yield default_rate_plan(property)
+				yield from frappe.get_all("Rate Plan", filters={"property": property, "disabled": 0},
+				                          pluck="name", order_by="rate_plan_name asc, name asc")
+
+		nights = date_diff(check_out_date, check_in_date)
+		candidate = next((name for name in automatic_plans() if name and
+		                  plan_sells_stay(frappe.get_doc("Rate Plan", name), nights)), None)
 
 	if not candidate:
 		if enforce:
@@ -1793,6 +1801,7 @@ def resolve_booking_rate_plan(
 			.format(plan_label)
 		)
 
+	assert_plan_sells_stay(property, rp_doc, check_in_date, check_out_date)
 	if check_availability:
 		try:
 			contract_rate(
