@@ -555,6 +555,8 @@ MODULES: tuple[Module, ...] = (
 				S("max_cash_refund", "Cash refund limit for new cashiers", "number", None, min=0),
 				S("till_variance_tolerance", "Till variance that needs a manager", "number", 0, min=0,
 				  hint="A till closed over or short by more than this is flagged for a manager to review. 0 turns the check off."),
+				S("restriction_override_roles", "Override stay restriction", "textarea", "Revenue Manager\nHotel Admin",
+				  hint="One role per line. These roles may authorize a restricted stay at this property."),
 				S("allowance_approval", "Allowances need a manager's approval", "select", "Off",
 				  options=("Off", "Hotel Admin", "Hotel Admin or Finance"),
 				  hint="Who approves an allowance the desk asks for. Until approved it stays off the bill. "

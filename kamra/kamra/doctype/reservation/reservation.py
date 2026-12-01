@@ -3102,6 +3102,12 @@ class Reservation(Document):
 			               "bill is cleared first."), title=_("Check out"))
 
 	def on_update(self):
+		sign = self.flags.pop("kamra_restriction_approved", None)
+		if sign:
+			from kamra.savings import log_action
+			approver, reason, violations = sign
+			log_action("stay_restriction_override", "Reservation", self.name, self.property,
+			           rationale=reason, approver=approver, after_snapshot={"violations": violations}, strict=True)
 		self.log_comp_sign_off()
 		lines = self.flags.pop("rate_change_lines", None)
 		if lines:

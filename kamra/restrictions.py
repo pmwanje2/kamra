@@ -375,6 +375,25 @@ def evaluate_stay_restrictions(
 	}
 
 
+def restriction_roles(property):
+	from kamra.settings import get_setting
+	value = get_setting(property, "restriction_override_roles") or ""
+	return tuple(role.strip() for role in value.splitlines() if role.strip())
+
+
+def restriction_authority(property):
+	from kamra.authz import supervisors_for
+	roles = restriction_roles(property)
+	may_override = bool(set(roles).intersection(frappe.get_roles()))
+	return {
+		"can_override_restrictions": may_override,
+		"restriction_supervisors": [] if may_override else [
+			person for person in supervisors_for(property, roles, exclude=frappe.session.user)
+			if set(roles).intersection(frappe.get_roles(person["user"]))
+		],
+	}
+
+
 def assert_stay_allowed(res) -> None:
 	"""Enforce active Rate Restrictions on a Reservation document."""
 	if res.status in _EXEMPT_STATUSES:
@@ -419,8 +438,24 @@ def assert_stay_allowed(res) -> None:
 		res.property, res.room_type, res.check_in_date, res.check_out_date,
 		rate_plan=rp, skip_arrival_cta=skip_arrival_cta, existing_nights=existing_nights,
 	)
-	if not ev["allowed"]:
+	if ev["allowed"]:
+		return
+	sign = res.flags.pop("kamra_restriction_override", None) or {}
+	reason = (sign.get("reason") or "").strip()
+	if not reason:
 		frappe.throw(ev["summary"], StayRestrictionError, title=_("Stay restriction"))
+	roles = restriction_roles(res.property)
+	approver = frappe.session.user
+	if not set(roles).intersection(frappe.get_roles()):
+		from kamra.authz import verify_supervisor
+		if not sign.get("user") or not set(roles).intersection(frappe.get_roles(sign["user"])):
+			frappe.throw(_("Choose a supervisor authorized to override stay restrictions."), frappe.PermissionError)
+		try:
+			approver = verify_supervisor(res.property, sign["user"], sign.get("pin"), roles=roles,
+			                             requester=frappe.session.user, reason=reason)
+		except frappe.ValidationError as exc:
+			frappe.throw(str(exc), frappe.PermissionError)
+	res.flags.kamra_restriction_approved = (approver, reason, ev["violations"])
 
 
 def calendar_restrictions_map(

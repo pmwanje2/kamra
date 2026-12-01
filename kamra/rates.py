@@ -1390,8 +1390,10 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 		except frappe.ValidationError as e:
 			voucher = {"code": code, "valid": False, "reason": str(e)}
 	from kamra.api import discount_options
+	from kamra.restrictions import restriction_authority
 	default = next((p["name"] for p in plans if p["sellable"]), None)
 	return {"stay_type": "Overnight" if nights else "Day Use",
+	        **restriction_authority(property),
 	        "closed_count": sum(bool(p.get("restricted")) for p in plans), "pricing_plan": pricing_plan,
 	        "nights": night_rows, "plans": plans, "voucher": voucher,
 	        "plain": {k: plain[k] for k in ("room_total", "amount_after_tax", "discount")},
