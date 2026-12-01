@@ -264,17 +264,15 @@ def evaluate_stay_restrictions(
 	ci = getdate(check_in_date)
 	co = getdate(check_out_date)
 	nights = date_diff(co, ci)
-	if nights <= 0:
-		if ignore_day_use:
-			return {"allowed": True, "violations": [], "summary": ""}
-		nights = 1
+	if nights < 0:
+		return {"allowed": True, "violations": [], "summary": ""}
 
 	rows_by_date = _fetch_rows_for_window(property, ci, co)
 	if not rows_by_date:
 		return {"allowed": True, "violations": [], "summary": ""}
 
 	violations: list[dict] = []
-	stay_dates = [str(getdate(add_days(ci, i))) for i in range(nights)]
+	stay_dates = [str(getdate(add_days(ci, i))) for i in range(max(nights, 1))]
 	ci_str = str(ci)
 	co_str = str(co)
 
@@ -311,7 +309,7 @@ def evaluate_stay_restrictions(
 
 	# 3. CTD on departure date
 	r_co = resolved_by_day[co_str]
-	if r_co["ctd"]:
+	if nights and r_co["ctd"]:
 		violations.append({
 			"code": "ctd",
 			"date": co_str,
@@ -320,7 +318,7 @@ def evaluate_stay_restrictions(
 		})
 
 	# 4. MinLOS on arrival date
-	if r_ci["min_los"] > 0 and nights < r_ci["min_los"]:
+	if 0 < nights < r_ci["min_los"]:
 		violations.append({
 			"code": "min_los",
 			"date": ci_str,
@@ -371,7 +369,7 @@ def assert_stay_allowed(res) -> None:
 		return
 	if not res.property or not res.check_in_date or not res.check_out_date:
 		return
-	if date_diff(res.check_out_date, res.check_in_date) <= 0:
+	if date_diff(res.check_out_date, res.check_in_date) < 0:
 		return
 
 	# Allow non-stay edits (e.g. room swap, guest note, check-in/out) on existing stays
