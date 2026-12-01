@@ -8,6 +8,10 @@ def execute():
 	if not frappe.db.has_column("Rate Plan", "stay_type"):
 		from frappe.database.schema import add_column
 		add_column("Rate Plan", "stay_type", "Select")
+	if not frappe.db.has_column("Rate Plan", "billing_basis"):
+		frappe.db.sql("""update `tabRate Plan` set stay_type = 'Overnight and Day Use'
+		                 where coalesce(stay_type, '') = ''""")
+		return
 	eligible = ""
 	if frappe.db.has_column("Rate Plan", "custom_tariff_price_list"):
 		eligible = " and not (coalesce(billing_basis, '') in ('Hourly', 'Block') and coalesce(custom_tariff_price_list, '') <> '')"
