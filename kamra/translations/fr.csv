@@ -2164,6 +2164,7 @@ That terminal is not at this property.,Ce terminal n'appartient pas à cet étab
 That trace is not on this stay.,Cette trace ne figure pas sur ce séjour.
 That vendor belongs to another property.,Ce fournisseur appartient à un autre établissement.
 That webhook belongs to another property.,Ce webhook appartient à un autre établissement.
+The account is on credit hold in accounting.,La comptabilité a bloqué le crédit de ce compte.
 The account is restricted{0}.,Le compte est restreint{0}.
 The advance and interim add up to more than the bill.,L'acompte et le règlement intermédiaire dépassent le montant de la note.
 The amount must be more than zero.,Le montant doit être supérieur à zéro.
@@ -2729,6 +2730,7 @@ ZATCA response,Réponse ZATCA
 "{0}{1} is owed back on folio {2}, which is already invoiced ({3}). A refund needs the invoice cancelled first: open the folio.","{0}{1} est dû au client sur le folio {2}, déjà facturé ({3}). Un remboursement nécessite d'annuler d'abord la facture : ouvrez le folio."
 {0}{1} overdue (oldest due {2}).,{0}{1} en retard (plus ancienne échéance {2}).
 {0}{1} overdue by more than {2} days (oldest due {3}).,{0}{1} en retard de plus de {2} jours (plus ancienne échéance {3}).
+{0}{1} overdue exceeds the overdue limit of {0}{2} (oldest due {3}).,Le montant en retard de {0}{1} dépasse le seuil de {0}{2} (plus ancienne échéance le {3}).
 "{product} can't read this ID's code. Type the details in, and take a picture of the ID.",{product} ne peut pas lire le code de cette pièce d'identité. Saisissez les informations et photographiez la pièce.
 {product} is temporarily unavailable. Contact your system administrator.,{product} est temporairement indisponible. Contactez votre administrateur système.
 A card pre-authorization hold is active - release it before waiving.,Une préautorisation bancaire est active — libérez-la avant de dispenser la caution.

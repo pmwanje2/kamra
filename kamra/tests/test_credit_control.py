@@ -55,6 +55,28 @@ def _balance(folio: str) -> float:
 class CreditControlTestCase(AuditTestCase):
 	properties = (PROP_A,)
 
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from kamra.tests.bridge_fields import ensure_bridge_field
+		ensure_bridge_field("Property", "company")
+		ensure_bridge_field("Corporate Account", "customer")
+
+	def test_customer_exposure_exclusions_and_currency(self):
+		_, folio = self.corporate_stay()
+		frappe.db.set_value("Corporate Account", self.company, "customer", "UT Customer")
+		frappe.db.set_value("Property", PROP_A, "company", "UT Books")
+		amount = _balance(folio)
+		self.assertGreater(amount, 0)
+		# The standalone site has no accounting Company master.
+		with patch("kamra.credit._company_currency", return_value="INR"), \
+		     patch.object(credit, "in_house_exposure", wraps=credit.in_house_exposure) as reader:
+			self.assertEqual(credit.customer_in_house_exposure("UT Customer", "UT Books", for_update=True), amount)
+			self.assertFalse(reader.call_args.kwargs.get("for_update"))
+			self.assertEqual(credit.customer_in_house_exposure("UT Customer", "UT Books", exclude_folios=[folio]), 0)
+		with patch("kamra.credit._company_currency", return_value="USD"):
+			self.assertEqual(credit.customer_in_house_exposure("UT Customer", "UT Books"), 0)
+
 	def setUp(self):
 		super().setUp()
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
@@ -371,6 +393,12 @@ class CreditControlTestCase(AuditTestCase):
 		                                  credit_override_reason="UT approved")
 		self.assertTrue(out["credit"]["overridden"])
 		self.assertEqual(len(self.logs("credit_override")), 1)
+
+	def test_guided_checkout_disallows_an_accounting_hold_override(self):
+		res, _ = self.corporate_stay()
+		with patch("kamra.credit.checkout_credit_checks", return_value=[
+				{"ok": False, "blocked": True, "credit_hold": True, "reasons": ["Held"]}]):
+			self.assertFalse(api.checkout_context(res.name)["credit"]["can_override"])
 
 	def test_checkout_preview_matches_the_checkout(self):
 		self.terms(limit=100)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import frappe
 
 BRIDGE_FIELDS = {
+	("Corporate Account", "customer"): {"label": "Customer"},
 	("Folio Charge", "source_ref"): {"label": "Outlet Source Reference", "unique": 1},
 	("Folio", "sales_invoice"): {"label": "Sales Invoice", "unique": 1},
 	("Property", "company"): {"label": "Company"},

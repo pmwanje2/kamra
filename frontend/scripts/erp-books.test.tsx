@@ -362,6 +362,52 @@ describe("ERP-kept books", () => {
     expect(hrefs.filter((h) => h === RECEIVABLES.url).length).toBeGreaterThanOrEqual(4)
   })
 
+  it("saves a local credit limit only when its value changes", async () => {
+    rpc.mockResolvedValue({
+      credit_allowed: true, can_edit: true, credit_limit: 0, credit_source: "city_ledger",
+      credit_days: 15, use_default_credit_days: false, balance: 0,
+    })
+    await act(async () => root.render(<CreditTermsEditor row={{ name: "Acme" }} reload={() => undefined} />))
+    const [limit, days] = host.querySelectorAll<HTMLInputElement>('input[type="number"]')
+    const save = host.querySelector("button")!
+    async function edit(input: HTMLInputElement, value: string) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+    }
+    await edit(days, "21")
+    await act(async () => save.click())
+    expect(rpc).toHaveBeenLastCalledWith("kamra.credit.set_company_credit_terms", {
+      company: "Acme", property: "Test Hotel", credit_days: 21, use_default_credit_days: 0,
+    })
+    await edit(limit, "250")
+    await act(async () => save.click())
+    expect(rpc).toHaveBeenLastCalledWith("kamra.credit.set_company_credit_terms", {
+      company: "Acme", property: "Test Hotel", credit_days: 15, use_default_credit_days: 0, credit_limit: 250,
+    })
+  })
+
+  it.each([
+    ["erp", "Kept in the accounting system"],
+    ["unavailable", "Unavailable"],
+    [undefined, "Unavailable"],
+  ])("keeps the limit read-only when its source is %s", async (source, hint) => {
+    rpc.mockResolvedValue({
+      credit_allowed: true, can_edit: true, credit_limit: 100, credit_source: source,
+      credit_days: 15, use_default_credit_days: false, balance: 0,
+    })
+    await act(async () => root.render(<CreditTermsEditor row={{ name: "Acme" }} reload={() => undefined} />))
+    const [limit, days] = host.querySelectorAll<HTMLInputElement>('input[type="number"]')
+    expect(limit.disabled).toBe(true)
+    expect(days.disabled).toBe(false)
+    expect(host.textContent).toContain(hint)
+    await act(async () => host.querySelector("button")!.click())
+    expect(rpc).toHaveBeenCalledWith("kamra.credit.set_company_credit_terms", {
+      company: "Acme", property: "Test Hotel", credit_days: 15, use_default_credit_days: 0,
+    })
+  })
+
   it("CreditTermsEditor: shows a dash, not zero, when receivables balance is null", async () => {
     boot({ receivables: RECEIVABLES })
     rpc.mockImplementation(async (method: string) => method === "kamra.credit.company_credit_terms" ? {

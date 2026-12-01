@@ -543,6 +543,143 @@ class ERPBooksFenceTestCase(AuditTestCase):
 		self.assertEqual(len(ov["items"]), 1)
 		self.assertEqual(ov["items"][0]["overdue"], 2500.0)
 
+	def test_credit_master_flags_and_defaults(self):
+		from kamra.erp_books import receivables_source
+		self.keeps(receivables=RECEIVABLES)
+		for flag in (None, "credit_hold", "is_frozen", "on_hold", "disabled"):
+			raw = {"balance": 0, "open_items": []}
+			if flag:
+				raw.update({flag: True, "credit_limit": 0})
+			self.ar_answer = {"accounts": [raw]}
+			with self.subTest(flag=flag), self.installed():
+				row, = receivables_source(PROP_A).rows
+				self.assertIs(row["credit_hold"], bool(flag))
+				self.assertIsNone(row["erp_credit_limit"])
+				for field in ("disabled", "is_frozen", "on_hold"):
+					self.assertIs(row[field], field == flag)
+				self.assertEqual(row["unconsolidated_pos"], 0)
+				self.assertEqual(row["overdue_billing_threshold"], 0)
+
+	def test_credit_master_limit_and_pending_sales(self):
+		from kamra import credit
+		company, account, _ = self._seed_stale_city_ledger(credit_limit=500, amount=100, days_ago=1)
+		self.keeps(receivables=RECEIVABLES)
+		raw = {"account": account, "company": company, "balance": 40, "unconsolidated_pos": 50, "open_items": []}
+		self.ar_answer = {"accounts": [raw]}
+		for limit, expected, source in ((100, 100, "erp"), (0, 500, "city_ledger"), (None, 500, "city_ledger")):
+			raw["credit_limit"] = 200
+			raw["erp_credit_limit"] = limit
+			with self.subTest(limit=limit), self.installed():
+				res = credit.check_company_credit(company, PROP_A, 20)
+				terms = credit.company_credit_terms(company, PROP_A)
+				self.assertEqual(res["credit_limit"], expected)
+				self.assertEqual(res["unconsolidated_pos"], 50)
+				self.assertEqual(res["exposure"], 110)
+				self.assertEqual(res["over_limit_by"], max(0, 110 - expected))
+				self.assertEqual((terms["credit_limit"], terms["credit_source"]), (expected, source))
+
+	def test_accounting_hold_prevents_local_override(self):
+		from kamra import credit
+		from kamra.settings import clear_cache, write_kv
+		self.addCleanup(clear_cache, PROP_A)
+		self.keeps(receivables=RECEIVABLES)
+		self.ar_answer = {"accounts": [{"company": "A", "balance": 0, "open_items": [], "disabled": 1}]}
+		with self.installed():
+			for policy in ("warn", "block"):
+				write_kv(PROP_A, "credit_control", policy)
+				clear_cache(PROP_A)
+				with self.subTest(policy=policy):
+					res = credit.check_company_credit("A", PROP_A)
+					self.assertTrue(res["blocked"])
+					self.assertTrue(res["restricted"])
+					self.assertTrue(credit.company_credit_terms("A", PROP_A)["credit_hold"])
+					with self.assertRaisesRegex(credit.CreditBlocked, "credit hold in accounting"):
+						credit.enforce_company_credit("A", PROP_A, 0, override_reason="Approved")
+			write_kv(PROP_A, "credit_control", "off")
+			clear_cache(PROP_A)
+			self.assertTrue(credit.enforce_company_credit("A", PROP_A, 0)["ok"])
+
+	def test_overdue_limit_has_one_reason(self):
+		from kamra import credit
+		self.keeps(receivables=RECEIVABLES)
+		self.ar_answer = {"accounts": [{"company": "A", "balance": 50, "overdue_billing_threshold": 40,
+		    "open_items": [{"invoice_date": "2000-01-01", "due_date": "2000-01-01", "outstanding": 50}]}]}
+		with self.installed():
+			res = credit.check_company_credit("A", PROP_A)
+		self.assertEqual(res["overdue_threshold"], 40)
+		self.assertEqual(len(res["reasons"]), 1)
+		self.assertIn("overdue limit", res["reasons"][0].lower())
+
+	def test_overdue_within_accounting_tolerance(self):
+		from kamra import credit
+		self.keeps(receivables=RECEIVABLES)
+		for amount in (30, 40):
+			self.ar_answer = {"accounts": [{"company": "A", "balance": amount, "overdue_billing_threshold": 40,
+				"open_items": [{"invoice_date": "2000-01-01", "due_date": "2000-01-01", "outstanding": amount}]}]}
+			with self.subTest(amount=amount), self.installed():
+				self.assertTrue(credit.check_company_credit("A", PROP_A)["ok"])
+
+	def test_optional_amounts_reject_negative_and_allow_null(self):
+		from kamra.erp_books import erp_receivables
+		row = {"balance": 0, "unapplied_credit": 0, "open_items": []}
+		self.ar_answer = {"accounts": [row]}
+		for key in ("erp_credit_limit", "overdue_billing_threshold", "unconsolidated_pos"):
+			with self.subTest(key=key), self.installed():
+				row[key] = None
+				self.assertEqual(erp_receivables(PROP_A)[0][key], None if key == "erp_credit_limit" else 0)
+				row[key] = -0.001
+				with self.assertRaises(ValueError):
+					erp_receivables(PROP_A)
+				self.assertIsNone(erp_receivables(PROP_A, require_schedule=True))
+				del row[key]
+
+	def test_legacy_limit_stays_out_of_editable_credit_terms(self):
+		from kamra import credit
+		company, account, _ = self._seed_stale_city_ledger(credit_limit=0)
+		self.keeps(receivables=RECEIVABLES)
+		row = {"company": company, "credit_limit": 1000, "balance": 0, "open_items": []}
+		self.ar_answer = {"accounts": [row]}
+		with self.installed():
+			terms = credit.company_credit_terms(company, PROP_A)
+			self.assertEqual(terms["credit_source"], "city_ledger")
+			self.assertEqual(terms["credit_limit"], 0)
+			self.assertTrue(credit.check_company_credit(company, PROP_A, 800)["ok"])
+			updated = credit.set_company_credit_terms(company, PROP_A, credit_days=21)
+			self.assertEqual(updated["credit_days"], 21)
+			self.assertEqual(frappe.db.get_value("City Ledger Account", account, "credit_limit"), 0)
+			row["credit_limit"] = 500
+			self.assertEqual(credit.check_company_credit(company, PROP_A, 800)["over_limit_by"], 300)
+
+	def test_terms_save_preserves_local_limit_when_accounting_owns_it(self):
+		from kamra import credit
+		company, account, _ = self._seed_stale_city_ledger(credit_limit=500)
+		self.keeps(receivables=RECEIVABLES)
+		row = {"company": company, "credit_limit": 400, "balance": 0, "open_items": []}
+		self.ar_answer = {"accounts": [row]}
+		with self.installed():
+			self.assertEqual(credit.check_company_credit(company, PROP_A)["credit_limit"], 500)
+			frappe.db.set_value("City Ledger Account", account, "credit_limit", 0)
+			self.assertEqual(credit.check_company_credit(company, PROP_A)["credit_limit"], 400)
+			self.assertEqual(credit.company_credit_terms(company, PROP_A)["credit_source"], "city_ledger")
+			row["erp_credit_limit"] = 100
+			terms = credit.set_company_credit_terms(company, PROP_A, credit_limit=999, credit_days=21)
+			self.assertEqual(terms["local_credit_limit"], 0)
+			self.assertEqual(terms["erp_credit_limit"], 100)
+			self.assertEqual(terms["credit_days"], 21)
+			self.assertEqual(frappe.db.get_value("City Ledger Account", account, "credit_limit"), 0)
+			self.ar_answer = None
+			terms = credit.set_company_credit_terms(company, PROP_A, credit_limit=999)
+			self.assertIsNone(terms["credit_hold"])
+			self.assertEqual(terms["credit_source"], "unavailable")
+			self.assertEqual(terms["local_credit_limit"], 0)
+
+	def test_snapshot_includes_accounting_controls(self):
+		from kamra.credit import _snapshot
+		values = {"unconsolidated_pos": 30, "credit_hold": True, "overdue_threshold": 40}
+		snapshot = _snapshot(values)
+		for key, value in values.items():
+			self.assertEqual(snapshot[key], value)
+
 	def test_credit_control_uses_erp_receivables_and_avoids_false_credit_blocked(self):
 		from frappe.utils import add_days
 

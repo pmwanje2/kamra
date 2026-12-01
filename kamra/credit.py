@@ -17,6 +17,10 @@ than `credit_overdue_grace_days` past their due date. The property's
   Block  refused (CREDIT_BLOCKED) unless Finance or a Hotel Admin overrides
          with a reason; the override is logged with who, why and the amount
 
+An accounting credit hold always blocks company billing under Warn and Block.
+Only accounting can release that hold. A positive accounting credit limit
+takes precedence, and pending restaurant bills count towards exposure.
+
 It runs when a stay is booked on company billing (api.create_booking) and
 when a bill moves to the city ledger at check-out (api.check_out,
 ledger.city_ledger_transfer). The role check is on the server; an AI agent
@@ -149,6 +153,47 @@ def in_house_exposure(company: str, property: str,
 	return _round_currency(total, places)
 
 
+def _company_currency(company: str) -> str | None:
+	if frappe.db.exists("DocType", "Company"):
+		return frappe.get_cached_value("Company", company, "default_currency")
+	return None
+
+
+def customer_in_house_exposure(customer: str, erp_company: str, *, exclude_folios=None,
+                               for_update: bool = False) -> float:
+	"""Read unbilled hotel exposure in the accounting company's currency.
+
+	This cross-property snapshot reads folios without taking posting locks.
+	"""
+	from kamra.ledger import round_cents
+
+	if (not customer or not erp_company or not frappe.get_meta("Corporate Account").has_field("customer")
+			or not frappe.get_meta("Property").has_field("company")):
+		return 0.0
+	currency = _company_currency(erp_company)
+	if not currency:
+		return 0.0
+	companies = frappe.get_all("Corporate Account", filters={"customer": customer}, pluck="name")
+	properties = frappe.get_all("Property", filters={"company": erp_company, "currency": currency}, pluck="name")
+	total = sum(in_house_exposure(corp, prop, exclude_folios=exclude_folios)
+	            for corp in companies for prop in properties)
+	return round_cents(total, currency=currency)
+
+
+def _credit_row(rows, company, account):
+	return next((row for row in rows if row.get("company") == company
+	             or (account and row.get("account") == account)), None)
+
+
+def _effective_limit(local_limit: float, row: dict) -> float:
+	erp_limit = row.get("erp_credit_limit")
+	if flt(erp_limit) > 0:
+		return erp_limit
+	if erp_limit is None and local_limit <= 0:
+		return flt(row.get("credit_limit"))
+	return local_limit
+
+
 def check_company_credit(account_or_company: str, property: str,
                          amount: float = 0, exclude_folios=None, *,
                          lock: bool = False) -> dict:
@@ -206,16 +251,20 @@ def check_company_credit(account_or_company: str, property: str,
 		out["blocked"] = policy == "block"
 		return out
 	if src.in_erp:
-		row = next((a for a in src.rows
-		            if a.get("company") == company
-		            or (account and a.get("account") == account)), None)
+		row = _credit_row(src.rows, company, account)
 		if row:
-			if limit <= 0:
-				limit = flt(row.get("credit_limit"))
+			limit = _effective_limit(limit, row)
+			out["unconsolidated_pos"] = max(0.0, flt(row.get("unconsolidated_pos")))
+			if row.get("credit_hold"):
+				out.update(credit_hold=True, restricted=True)
+				out["reasons"].append(_("The account is on credit hold in accounting."))
 			ar = _round_currency(row.get("balance"), places)
 			out["overdue_amount"], out["oldest_due_date"] = overdue_past_grace(
 				row["open_items"], row["unapplied_credit"], out["grace_days"],
 				aging_date(property), places=places)
+			threshold = flt(row.get("overdue_billing_threshold"))
+			if threshold > 0:
+				out["overdue_threshold"] = threshold
 	elif account:
 		if lock:
 			from kamra.ledger import locked_account_figures
@@ -232,7 +281,7 @@ def check_company_credit(account_or_company: str, property: str,
 		out["overdue_amount"], out["oldest_due_date"] = overdue, oldest
 	in_house = in_house_exposure(company, property, exclude_folios,
 	                             for_update=lock)
-	exposure = _round_currency(ar + in_house + amount, places)
+	exposure = _round_currency(ar + in_house + amount + out.get("unconsolidated_pos", 0.0), places)
 	out.update(credit_limit=limit, ar_balance=ar, in_house=in_house,
 	           exposure=exposure)
 	sym = _symbol(property)
@@ -251,7 +300,12 @@ def check_company_credit(account_or_company: str, property: str,
 		out["reasons"].append(_("The account is restricted{0}.").format(
 			f" ({restricted.restricted_reason})"
 			if restricted.restricted_reason else ""))
-	if out["overdue_amount"] > eps:
+	threshold = out.get("overdue_threshold", 0.0)
+	if threshold > 0 and out["overdue_amount"] > threshold + eps:
+		out["reasons"].append(_("{0}{1} overdue exceeds the overdue limit of {0}{2} (oldest due {3}).").format(
+			sym, _fmt_money(out["overdue_amount"], display_places),
+			_fmt_money(out["overdue_threshold"], display_places), out["oldest_due_date"]))
+	elif threshold == 0 and out["overdue_amount"] > eps:
 		if out["grace_days"]:
 			out["reasons"].append(_(
 				"{0}{1} overdue by more than {2} days (oldest due {3}).").format(
@@ -263,7 +317,7 @@ def check_company_credit(account_or_company: str, property: str,
 					sym, _fmt_money(out["overdue_amount"], display_places),
 					out["oldest_due_date"]))
 	out["ok"] = not out["reasons"]
-	out["blocked"] = not out["ok"] and policy == "block"
+	out["blocked"] = not out["ok"] and (policy == "block" or bool(out.get("credit_hold")))
 	return out
 
 
@@ -285,6 +339,9 @@ def enforce_company_credit(company: str, property: str, amount: float,
 	PermissionError when someone who may not override tries to."""
 	res = check_company_credit(company, property, amount, exclude_folios,
 	                           lock=True)
+	if res.get("credit_hold"):
+		frappe.throw(f"{BLOCKED}: {company} - {' '.join(res['reasons'])}",
+		             CreditBlocked, title=_("Company credit"))
 	if res["ok"]:
 		return res
 	from kamra.api import agent_channel
@@ -331,12 +388,13 @@ def enforce_company_credit(company: str, property: str, amount: float,
 def _snapshot(res: dict) -> dict:
 	keys = ("company", "account", "policy", "amount", "credit_limit",
 	        "ar_balance", "in_house", "exposure", "over_limit_by",
-	        "overdue_amount", "oldest_due_date", "grace_days", "reasons")
+	        "overdue_amount", "oldest_due_date", "grace_days", "reasons",
+	        "unconsolidated_pos", "credit_hold", "overdue_threshold")
 	return {k: res.get(k) for k in keys}
 
 
 def _for_ui(res: dict) -> dict:
-	return {**res, "can_override": can_override()}
+	return {**res, "can_override": not res.get("credit_hold") and can_override()}
 
 
 # --- endpoints ---------------------------------------------------------------
@@ -417,7 +475,7 @@ def checkout_credit_preview(reservation: str):
 		"checks": checks,
 		"ok": all(c["ok"] for c in checks),
 		"blocked": any(c["blocked"] for c in checks),
-		"can_override": can_override(),
+		"can_override": not any(c.get("credit_hold") for c in checks) and can_override(),
 	}
 
 
@@ -437,12 +495,19 @@ def company_credit_terms(company: str, property: str):
 	from kamra.erp_books import receivables_source
 	from kamra.ledger import _currency_places, _round_currency
 	src = receivables_source(property, company=company, strict=False)
+	local_limit = flt(account.credit_limit) if account else 0.0
+	row = {}
+	credit_source = "city_ledger"
+	credit_hold = False
 	if src.unavailable:
+		credit_source = "unavailable"
+		credit_hold = None
 		balance = None
 	elif src.in_erp:
-		row = next((a for a in src.rows
-		            if a.get("company") == company
-		            or (account and a.get("account") == account.name)), None)
+		row = _credit_row(src.rows, company, account.name if account else None) or {}
+		if flt(row.get("erp_credit_limit")) > 0:
+			credit_source = "erp"
+		credit_hold = bool(row.get("credit_hold"))
 		balance = _round_currency(row.get("balance"), _currency_places(property)) if row else 0.0
 	else:
 		balance = flt(account.balance) if account else 0.0
@@ -450,7 +515,11 @@ def company_credit_terms(company: str, property: str):
 		"company": company,
 		"credit_allowed": credit_applies(company),
 		"account": account.name if account else None,
-		"credit_limit": flt(account.credit_limit) if account else 0.0,
+		"credit_limit": row["erp_credit_limit"] if credit_source == "erp" else local_limit,
+		"local_credit_limit": local_limit,
+		"erp_credit_limit": row.get("erp_credit_limit"),
+		"credit_source": credit_source,
+		"credit_hold": credit_hold,
 		"credit_days": int(account.credit_days or 0) if account else 0,
 		"use_default_credit_days": bool(account.use_default_credit_days)
 		                           if account else True,
@@ -483,7 +552,7 @@ def set_company_credit_terms(company: str, property: str,
 	before = {"credit_limit": flt(acc.credit_limit),
 	          "credit_days": int(acc.credit_days or 0),
 	          "use_default_credit_days": int(acc.use_default_credit_days or 0)}
-	if credit_limit not in (None, ""):
+	if credit_limit not in (None, "") and company_credit_terms(company, property)["credit_source"] == "city_ledger":
 		limit = flt(credit_limit)
 		if limit < 0:
 			frappe.throw(_("The credit limit can't be negative."))
