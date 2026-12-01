@@ -81,7 +81,10 @@ PACKAGE_AND_FIXED_CODES = (
 def _insert_shared_code(fields: dict) -> None:
 	doc = frappe.get_doc({"doctype": "Transaction Code", "property": None, **fields})
 	# A seeder can run under a cashier whose sole hotel is the default for new documents.
-	doc.dont_update_if_missing.append("property")
+	dont_update = list(getattr(doc, "dont_update_if_missing", None) or ())
+	if "property" not in dont_update:
+		dont_update.append("property")
+	doc.dont_update_if_missing = dont_update
 	doc.insert(ignore_permissions=True)
 
 
