@@ -43,6 +43,7 @@ class TestPmsP1R3Regressions(AuditTestCase):
 			rate_plan=hourly.name, auto_price=1, is_day_use=1, planned_check_in_time="09:00:00",
 			planned_check_out_time="12:00:00",
 		)
+		self.assertEqual((res.rate_plan, res.is_day_use, res.nights), (hourly.name, 1, 0))
 		api.move_room(res.name, self.destination, upgrade_type="Complimentary", reason="Recovery")
 		res.reload()
 		self.assertEqual(res.room_type_to_charge, self.standard)
