@@ -228,6 +228,23 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			self.assertIsNone(available["pricing_plan"])
 			self.assertEqual(resolve_booking_rate_plan(*args, rate_plan=other.name), other.name)
 
+	def test_override_role_policy_restricts_editors_validates_roles_and_can_be_disabled(self):
+		from kamra import settings
+		from kamra.restrictions import restriction_authority, restriction_roles
+		h = self._make_hotel()
+		key = "restriction_override_roles"
+		module, spec = settings.SETTINGS[key]
+		self.assertFalse(settings.can_edit_setting(spec, {"Finance"}))
+		self.assertTrue(settings.can_edit_setting(spec, {"Hotel Admin"}))
+		for bad in ("All", "Guest", "Front Desk", "Desk User", "Nonexistent approval role"):
+			with self.assertRaises(frappe.ValidationError):
+				settings.save_settings(h.property, module.id, {key: bad})
+		settings.save_settings(h.property, module.id, {key: "Revenue Manager"})
+		self.assertEqual(restriction_roles(h.property), ("Revenue Manager",))
+		settings.save_settings(h.property, module.id, {key: ""})
+		self.assertEqual(settings._values(h.property, module)[key], "")
+		self.assertEqual(restriction_authority(h.property), {"can_override_restrictions": False, "restriction_supervisors": []})
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
