@@ -96,6 +96,30 @@ describe("Rate Options", () => {
     }, { interval: 5, timeout: 5000 })
   }
 
+  it("debounces pricing inputs and requests new stay dates immediately", async () => {
+    vi.useFakeTimers()
+    const draw = async (voucher: string, adults: number, extraBeds: number, checkOut: string) => {
+      await act(async () => root.render(<RateOptions roomType="STD" checkIn="2027-01-03" checkOut={checkOut}
+        adults={adults} children={0} ratePlan="" voucher={voucher} extraBeds={extraBeds} onPickPlan={() => {}}
+        nightPrices={{}} onNightPrices={() => {}} canSetPrice={false} />))
+    }
+    try {
+      await draw("", 2, 0, "2027-01-04")
+      expect(optionCalls()).toHaveLength(1)
+      await draw("A", 3, 0, "2027-01-04")
+      await draw("AB", 3, 1, "2027-01-04")
+      await act(async () => vi.advanceTimersByTime(349))
+      expect(optionCalls()).toHaveLength(1)
+      await act(async () => vi.advanceTimersByTime(1))
+      expect(optionCalls().at(-1)).toMatchObject({ voucher_code: "AB", adults: 3, extra_beds: 1 })
+      await draw("ABC", 3, 1, "2027-01-04")
+      await draw("ABC", 3, 1, "2027-01-03")
+      expect(optionCalls().at(-1)?.check_out_date).toBe("2027-01-03")
+      await act(async () => vi.advanceTimersByTime(350))
+      expect(optionCalls()).toHaveLength(3)
+    } finally { vi.useRealTimers() }
+  })
+
   it("disables the picker until the dated list arrives", async () => {
     const original = rpc.getMockImplementation()!
     let release!: (value: unknown) => void
