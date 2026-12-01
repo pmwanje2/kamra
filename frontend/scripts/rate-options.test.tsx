@@ -96,6 +96,16 @@ describe("Rate Options", () => {
     }, { interval: 5, timeout: 5000 })
   }
 
+  it("keeps the form usable when dated availability is missing from a response", async () => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) =>
+      method === "kamra.rates.rate_options" ? {} : original(method, args))
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await act(() => new Promise(resolve => setTimeout(resolve, 600)))
+    expect(host.querySelector("#booking-rate-plan")).not.toBeNull()
+  })
+
   it("hides closed rates and opens their restriction details on request", async () => {
     const data = options(null)
     Object.assign(data.plans[1], { restricted: true, sellable: false, restriction_reason: "Minimum 3 nights",
