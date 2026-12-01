@@ -6,7 +6,8 @@ def execute():
 	if not frappe.db.table_exists("Rate Plan"):
 		return
 	if not frappe.db.has_column("Rate Plan", "stay_type"):
-		frappe.db.add_column("Rate Plan", "stay_type", "varchar(140)")
+		from frappe.database.schema import add_column
+		add_column("Rate Plan", "stay_type", "Select")
 	if frappe.db.has_column("Rate Plan", "custom_tariff_price_list"):
 		for (name,) in frappe.db.sql("""
 			select name from `tabRate Plan` where billing_basis in ('Hourly', 'Block')
