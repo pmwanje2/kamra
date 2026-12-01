@@ -149,6 +149,7 @@ describe("Rate Options", () => {
       nightPrices={{}} onNightPrices={() => {}} canSetPrice={false} />))
     const card = button("Corporate")!
     const ids = card.getAttribute("aria-describedby")!.split(/\s+/)
+    expect(document.getElementById(ids[0])?.getAttribute("aria-hidden")).toBe("true")
     expect(ids.map(id => document.getElementById(id)?.textContent)).toEqual(["Maximum 2 nights"])
     await act(async () => card.click())
     await act(async () => button("Shorten to 2 nights")!.click())
