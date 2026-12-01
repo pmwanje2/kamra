@@ -276,6 +276,33 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			rate_plan_stay_type.execute()
 		add.assert_called_once_with("Rate Plan", "stay_type", "Select")
 
+	def test_booking_and_walkin_reject_day_plan_before_guest_or_folio(self):
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		h = self._make_hotel()
+		frappe.db.set_value("Rate Plan", h.rate_plan, "stay_type", "Day Use")
+		args = dict(property=h.property, room_type=h.dlx, check_out_date=day(1),
+		            rate_plan=h.rate_plan, guest_name="Refused walk-in", phone="+12025550129")
+		guests = frappe.db.count("Guest")
+		folios = frappe.db.count("Folio")
+		with self.assertRaises(RatePlanStayTypeError):
+			api.create_booking(**args, check_in_date=day(0))
+		with self.assertRaises(RatePlanStayTypeError):
+			api.walk_in(**args, room=h.dlx_room)
+		self.assertFalse(frappe.db.exists("Reservation", {"property": h.property}))
+		self.assertEqual(frappe.db.count("Guest"), guests)
+		self.assertEqual(frappe.db.count("Folio"), folios)
+
+	def test_right_holder_requires_reason_and_audits_without_pin(self):
+		h = self._make_hotel()
+		bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1)
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            rate_plan=h.rate_plan, guest_name="Authorized stay", phone="+12025550130")
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args, restriction_override_reason="  ")
+		key = api.create_booking(**args, restriction_override_reason="Released by revenue")["reservation"]
+		self.assertEqual(frappe.db.get_value("Agent Action Log", {"reference_name": key,
+			"action_type": "stay_restriction_override"}, "approver"), "Administrator")
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
