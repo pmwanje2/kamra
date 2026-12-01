@@ -39,7 +39,7 @@ interface PlanRow extends TariffReference {
   restricted?: boolean
   sellable?: boolean
   restriction_reason?: string
-  restrictions?: { code: string; required?: number; maximum?: number; message: string }[]
+  restrictions?: { code: string; date: string; required?: number; maximum?: number; message: string }[]
   refusal?: string
   /** OPERA Exchange Type: when a foreign-currency contract converts to the home currency */
   fx_lock_policy?: string
@@ -48,6 +48,7 @@ interface PlanRow extends TariffReference {
 }
 
 export interface OverrideSignOff {
+  restriction_override_violations: { code: string; date: string }[]
   restriction_override_reason: string
   restriction_supervisor_user: string
   restriction_supervisor_pin: string
@@ -468,6 +469,7 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
               supervisor={manager} pin={pin} onSupervisor={setManager} onPin={setPin} />}
             <button type="button" disabled={!onOverride || !reason.trim() || (!data.can_override_restrictions && (!manager || !pin))}
               onClick={() => { onOverride?.(inspected.name, { restriction_override_reason: reason.trim(),
+                restriction_override_violations: (inspected.restrictions ?? []).map(({ code, date }) => ({ code, date })),
                 restriction_supervisor_user: manager, restriction_supervisor_pin: pin }); closePanel() }}>{t("Book with override")}</button>
             <button type="button" onClick={closePanel}>{t("Close")}</button>
           </div>}
