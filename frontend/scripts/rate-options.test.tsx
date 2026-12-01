@@ -203,10 +203,32 @@ describe("Rate Options", () => {
     }, { timeout: 3000 })
   })
 
+  it("books standard day use when the property has no required plan", async () => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
+      if (method === "kamra.rates.rate_options") return { ...options(null), plans: [] }
+      if (method === "kamra.api.create_booking") return { reservation: "RES-DAY" }
+      return original(method, args)
+    })
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      guest_name: "Desk Guest", phone: "+256772111222", date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await act(async () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(b => b.textContent === "Day use")!.click())
+    await vi.waitFor(async () => {
+      await act(() => new Promise(resolve => setTimeout(resolve, 25)))
+      expect(rpc.mock.calls.filter(([m]) => m === "kamra.api.get_quote").at(-1)?.[1]).toMatchObject({
+        check_in_date: "2027-01-02", check_out_date: "2027-01-02",
+      })
+    })
+    expect(host.textContent).not.toContain("No rate plan sells day use")
+    await act(async () => button("Confirm booking")!.click())
+    expect(rpc.mock.calls.find(([m]) => m === "kamra.api.create_booking")?.[1].rate_plan).toBeUndefined()
+    expect(rpc.mock.calls.some(([m]) => m === "kamra.api.create_booking")).toBe(true)
+  })
+
   it("explains how to proceed when no plan sells day use", async () => {
     const original = rpc.getMockImplementation()!
     rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
-      if (method === "kamra.api.booking_options") return { ...await original(method, args), rate_plans: [] }
+      if (method === "kamra.api.booking_options") return { ...await original(method, args), rate_plans: [], rate_plan_required: true }
       if (method === "kamra.rates.rate_options") return { ...options(null), plans: [], stay_type: "Day Use" }
       return original(method, args)
     })
