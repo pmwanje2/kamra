@@ -7978,3 +7978,5 @@ Net Buy rate,Net Buy rate,سعر الشراء الصافي,Tipo de compra neto,T
 Net Sell rate,Net Sell rate,سعر البيع الصافي,Tipo de venta neto,Taxa líquida de venda,净卖出汇率,Taux de vente net,screens/CurrencyDesk.tsx,,translated
 Gross,Gross,الإجمالي قبل العمولة,Importe bruto,Valor bruto,毛额,Montant brut,screens/CurrencyDesk.tsx,,translated
 Transaction limit,Transaction limit,الحد الأقصى للمعاملة,Límite por transacción,Limite por transação,单笔交易限额,Plafond par transaction,screens/CurrencyDesk.tsx,,translated
+Sign in with {provider_name},Sign in with {provider_name},تسجيل الدخول باستخدام {provider_name},Iniciar sesión con {provider_name},Entrar com {provider_name},使用 {provider_name} 登录,Se connecter avec {provider_name},screens/Login.tsx,provider_name,translated
+Or sign in with email and password,Or sign in with email and password,أو سجّل الدخول باستخدام البريد الإلكتروني وكلمة المرور,O inicia sesión con tu correo electrónico y contraseña,Ou entre com e-mail e senha,或使用电子邮件和密码登录,Ou connectez-vous avec votre adresse e-mail et votre mot de passe,screens/Login.tsx,,translated

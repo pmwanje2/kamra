@@ -1,4 +1,6 @@
 {
+  "Or sign in with email and password": "或使用电子邮件和密码登录",
+  "Sign in with {provider_name}": "使用 {provider_name} 登录",
   " (complimentary)": "（免费）",
   " (every charge).": "（全部费用）。",
   " (min {v0})": "（最少 {v0}）",

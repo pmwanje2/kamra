@@ -1,13 +1,25 @@
 import { useEffect, useState } from "react"
 
-import { login, requestPasswordReset, serverError } from "../lib/api"
+import { callGuest, login, requestPasswordReset, serverError } from "../lib/api"
 import BrandMark from "../components/BrandMark"
 import { product, whiteLabel } from "../lib/brand"
 import { Button } from "../components/ui/button"
-import { getSiteInfo, versionLabel } from "../lib/siteInfo"
+import { getSiteInfo, versionLabel, type SocialLogin } from "../lib/siteInfo"
 import { getLang, setLang, type Lang } from "../lib/dir"
 import { useOfferedLanguages, useT, t as translate } from "../lib/i18n"
 
+
+function safeAuthUrl(url: unknown): url is string {
+  if (typeof url !== "string" || /[\s\\\x00-\x1f]/.test(url)) return false
+  if (url.startsWith("/")) return !url.startsWith("//")
+  if (!/^https?:\/\//i.test(url)) return false
+  try {
+    const { protocol, hostname } = new URL(url)
+    return protocol === "https:" || (protocol === "http:" && ["localhost", "127.0.0.1"].includes(hostname))
+  } catch {
+    return false
+  }
+}
 
 const inputCls =
   "w-full rounded border border-control bg-surface px-3 py-2 text-sm " +
@@ -32,6 +44,7 @@ export default function Login(props: { onSuccess: () => void }) {
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<"sign-in" | "forgot">("sign-in")
   const [resetSent, setResetSent] = useState(false)
+  const [providers, setProviders] = useState<SocialLogin[]>([])
   // Demo accounts only exist on the seeded demo site; hide them elsewhere.
   const [demoMode, setDemoMode] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -42,11 +55,32 @@ export default function Login(props: { onSuccess: () => void }) {
   }, [lang])
 
   useEffect(() => {
-    getSiteInfo().then((info) => {
+    // Refresh guest metadata when returning from an authenticated session.
+    getSiteInfo(true).then((info) => {
+      setProviders(info.social_logins ?? [])
       setDemoMode(Boolean(info.demo_mode))
       setVersion(versionLabel(info))
     })
   }, [])
+
+  async function startSocialLogin(provider: string) {
+    setBusy(true)
+    setError(null)
+    try {
+      const { auth_url } = await callGuest<{ auth_url: string | null }>(
+        "kamra.public_api.start_social_login", { provider },
+      )
+      if (safeAuthUrl(auth_url)) {
+        window.location.assign(auth_url)
+      } else {
+        setError("Sign-in failed")
+      }
+    } catch {
+      setError("Sign-in failed")
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(u = usr, p = pwd) {
     setBusy(true)
@@ -132,6 +166,19 @@ export default function Login(props: { onSuccess: () => void }) {
             submit()
           }}
         >
+          {providers.length > 0 && (
+            <>
+              {providers.map(provider => (
+                <Button key={provider.name} type="button" className="w-full justify-center"
+                  disabled={busy} onClick={() => startSocialLogin(provider.name)}>
+                  {t("Sign in with {provider_name}", { provider_name: provider.provider_name })}
+                </Button>
+              ))}
+              <p className="border-t border-control pt-3 text-center text-xs text-muted-ink">
+                {t("Or sign in with email and password")}
+              </p>
+            </>
+          )}
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-secondary-ink">
               {t("Email or username")}
@@ -153,6 +200,7 @@ export default function Login(props: { onSuccess: () => void }) {
               <span>{t("Password")}</span>
               <button
                 type="button"
+                disabled={busy}
                 className="font-medium text-accent-ink hover:underline"
                 onClick={() => {
                   setMode("forgot")

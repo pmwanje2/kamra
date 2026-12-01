@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import Login from "../src/screens/Login"
+import { getSiteInfo } from "../src/lib/siteInfo"
+import { callGuest, login, requestPasswordReset } from "../src/lib/api"
+
+vi.mock("../src/lib/siteInfo", () => ({ getSiteInfo: vi.fn(), versionLabel: () => null }))
+vi.mock("../src/lib/api", () => ({ callGuest: vi.fn(), login: vi.fn(), requestPasswordReset: vi.fn() }))
+
+let host: HTMLDivElement
+let root: Root
+const success = vi.fn()
+const divider = "Or sign in with email and password"
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("localStorage", jsdom.window.localStorage)
+  host = document.createElement("div")
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.clearAllMocks()
+  vi.unstubAllGlobals()
+})
+
+async function render(names?: string[]) {
+  const social_logins = names?.map(name => ({ name, provider_name: "Hotel " + name }))
+  vi.mocked(getSiteInfo).mockResolvedValue({ demo_mode: false, social_logins })
+  await act(async () => root.render(<Login onSuccess={success} />))
+}
+
+function button(label: string) {
+  return Array.from(host.querySelectorAll("button")).find(el => el.textContent === label)
+}
+
+function captureNavigation() {
+  const assign = vi.fn()
+  vi.stubGlobal("window", Object.create(window, { location: { value: { assign } } }))
+  return assign
+}
+
+it.each(["/oauth/start", "https://id.example/start", "http://localhost:3000/start", "http://127.0.0.1/start"])(
+  "requests fresh state only when the selected provider is clicked, without URL.canParse (%s)", async url => {
+    class LegacyURL extends URL {}
+    Object.defineProperty(LegacyURL, "canParse", { value: undefined })
+    vi.stubGlobal("URL", LegacyURL)
+    await render(["one", "two"])
+    expect(callGuest).not.toHaveBeenCalled()
+    expect(host.textContent).toContain(divider)
+    const assign = captureNavigation()
+    vi.mocked(callGuest).mockResolvedValue({ auth_url: url })
+    await act(async () => button("Sign in with Hotel two")!.click())
+    expect(callGuest).toHaveBeenCalledExactlyOnceWith("kamra.public_api.start_social_login", { provider: "two" })
+    expect(assign).toHaveBeenCalledExactlyOnceWith(url)
+    expect(login).not.toHaveBeenCalled()
+  },
+)
+
+it.each(["javascript:alert(1)", "//outside.example", "/\\outside.example", "http://id.example", "http://localhost.evil", null])(
+  "keeps local sign-in available after invalid start response (%s)", async auth_url => {
+    await render(["one"])
+    const assign = captureNavigation()
+    vi.mocked(callGuest).mockResolvedValue({ auth_url })
+    expect(button("Sign in with Hotel one")).toBeDefined()
+    await act(async () => button("Sign in with Hotel one")!.click())
+    expect(assign).not.toHaveBeenCalled()
+    expect(host.textContent).toContain("Sign-in failed")
+    expect(button("Forgot password?")).toBeDefined()
+    expect(button("Sign in with Hotel one")?.disabled).toBe(false)
+  },
+)
+
+async function fill(selector: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(selector)!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+}
+
+it("keeps local login working with absent provider metadata", async () => {
+  await render()
+  expect(host.textContent).not.toContain(divider)
+  await fill("input[type=text]", "guest")
+  await fill("input[type=password]", "test-password")
+  await act(async () => button("Sign in")!.click())
+  expect(login).toHaveBeenCalledWith("guest", "test-password")
+  expect(success).toHaveBeenCalledOnce()
+})
+
+it("keeps SSO out of the password reset flow", async () => {
+  await render(["0"])
+  await fill("input[type=text]", "guest")
+  await act(async () => button("Forgot password?")!.click())
+  expect(host.textContent).not.toContain(divider)
+  expect(button("Sign in with Hotel 0")).toBeUndefined()
+  await act(async () => button("Send reset link")!.click())
+  expect(requestPasswordReset).toHaveBeenCalledWith("guest")
+  await act(async () => button("Back to sign in")!.click())
+  expect(button("Sign in with Hotel 0")).toBeDefined()
+})
