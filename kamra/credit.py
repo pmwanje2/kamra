@@ -163,8 +163,7 @@ def customer_in_house_exposure(customer: str, erp_company: str, *, exclude_folio
                                for_update: bool = False) -> float:
 	"""Read unbilled hotel exposure in the accounting company's currency.
 
-	The for_update keyword is accepted for existing callers. This cross-property
-	snapshot never locks folios; posting locks belong to the individual account.
+	This cross-property snapshot reads folios without taking posting locks.
 	"""
 	from kamra.ledger import round_cents
 
@@ -516,7 +515,7 @@ def company_credit_terms(company: str, property: str):
 		"company": company,
 		"credit_allowed": credit_applies(company),
 		"account": account.name if account else None,
-		"credit_limit": _effective_limit(local_limit, row),
+		"credit_limit": row["erp_credit_limit"] if credit_source == "erp" else local_limit,
 		"local_credit_limit": local_limit,
 		"erp_credit_limit": row.get("erp_credit_limit"),
 		"credit_source": credit_source,

@@ -53,9 +53,11 @@ export default function CreditTermsEditor({ row }: { row: Row; reload: () => voi
       .catch((e) => setErr(serverError(e)))
   }, [row.name])
 
-  const limitReadOnly = terms?.credit_source === "erp" || terms?.credit_source === "unavailable"
+  const localLimit = terms?.credit_source === "city_ledger"
 
   async function save() {
+    const creditLimit = Number(limit || 0)
+    const limitChanged = localLimit && creditLimit !== terms.credit_limit
     setBusy(true)
     setErr(null)
     try {
@@ -63,7 +65,7 @@ export default function CreditTermsEditor({ row }: { row: Row; reload: () => voi
         await call<Terms>("kamra.credit.set_company_credit_terms", {
           company: row.name,
           property: getCurrentProperty(),
-          ...(limitReadOnly ? {} : { credit_limit: Number(limit || 0) }),
+          ...(limitChanged ? { credit_limit: creditLimit } : {}),
           credit_days: Number(days || 0),
           use_default_credit_days: useDefault ? 1 : 0,
         }),
@@ -106,15 +108,15 @@ export default function CreditTermsEditor({ row }: { row: Row; reload: () => voi
             inputMode="decimal"
             className={inputCls}
             value={limit}
-            disabled={!terms.can_edit || limitReadOnly}
+            disabled={!terms.can_edit || !localLimit}
             onChange={(e) => {
               setSaved(false)
               setLimit(e.target.value)
             }}
           />
           <span className="mt-0.5 block text-xs text-muted-ink">
-            {terms.credit_source === "unavailable" ? t("Unavailable")
-              : limitReadOnly ? t("Kept in the accounting system") : t("0 = no limit")}
+            {localLimit ? t("0 = no limit")
+              : terms.credit_source === "erp" ? t("Kept in the accounting system") : t("Unavailable")}
           </span>
         </label>
         <div className="text-sm">
