@@ -2382,3 +2382,7 @@ Tax is calculated on the accounting tax invoice at settlement.,税额将在结�
 Legacy Advance Basis,历史预收款核算依据
 Manage this in the point of sale.,请在收银系统中管理此项。
 This is kept in the accounting system.,此记录由会计系统管理。
+You do not have permission to maintain Reason Codes.,您没有维护原因代码的权限。
+Reason Code audit comments are read-only.,原因代码的审计备注为只读。
+{0} changed {1}: {2} → {3},{0} 更改了 {1}：{2} → {3}
+Disable this Reason Code to preserve its audit history.,请停用此原因代码以保留审计历史记录。

@@ -3205,3 +3205,7 @@ Taxi,تاكسي
 Your AI key is out of credit. Top it up with your provider or change the key in Settings > AI assistant.,نفد رصيد مفتاح الذكاء الاصطناعي. اشحن الرصيد لدى مزوّدك أو غيّر المفتاح من الإعدادات > مساعد الذكاء الاصطناعي.
 Manage this in the point of sale.,يمكنك إدارة هذا في نقطة البيع.
 This is kept in the accounting system.,يُحفظ هذا في نظام المحاسبة.
+You do not have permission to maintain Reason Codes.,ليس لديك صلاحية إدارة رموز الأسباب.
+Reason Code audit comments are read-only.,تعليقات تدقيق رموز الأسباب للقراءة فقط.
+{0} changed {1}: {2} → {3},غيّر {0} الحقل {1}: {2} → {3}
+Disable this Reason Code to preserve its audit history.,عطّل رمز السبب هذا للاحتفاظ بسجل التدقيق.

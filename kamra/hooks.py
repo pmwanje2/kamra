@@ -337,6 +337,11 @@ doc_events = {
 	                "Service Ticket", "Laundry Order", "Agent Action Log")
 }
 
+doc_events["Comment"] = {
+	"validate": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
+	"on_trash": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
+}
+
 # The notification bell (kamra.notifications): a short line for the module
 # that should know, written next to the realtime ping. The bell itself
 # re-fetches when a new Kamra Notification is pinged.
