@@ -444,7 +444,7 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 		self.partial = self.persona([HOME])
 
 	def switch(self, user):
-		frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise fixture role
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- test fixture
 
 	def persona(self, properties, role="Hotel Admin"):
 		self.switch("Administrator")
@@ -505,12 +505,6 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			frappe.client.set_value(self.tc.doctype, self.tc.name, "description", "Changed")
 		self.assertEqual(self.tc.reload().description, "Scope test")
-
-	def test_shared_to_home(self):
-		self.tc.property = HOME
-		with self.assertRaises(frappe.PermissionError):
-			self.tc.check_permission("write")
-		self.assertFalse(self.tc.reload().property)
 
 	def test_home_to_shared(self):
 		self.switch("Administrator")
@@ -594,16 +588,44 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 				self.tc.property = prop
 				self.assertFalse(authz.property_has_permission(self.tc, "write"))
 
-	def test_operational_write_requires_authority_over_stored_property(self):
+	def assert_client_reassignment_denied(self, doctype, name, user):
 		self.switch("Administrator")
-		doc = frappe.get_doc("Room", _record("Room", OTHER))
-		self.switch(self.partial)
-		doc.property = HOME
+		home_row = _record(doctype, HOME)
+		original = frappe.db.get_value(doctype, name, "property")
+		self.switch(user)
 		for strict in (0, 1):
 			with self.subTest(strict=strict), patch.dict(frappe.conf, {"kamra_strict_property_scope": strict}):
-				with self.assertRaises(frappe.PermissionError):
-					doc.check_permission("write")
-				self.assertEqual(frappe.db.get_value("Room", doc.name, "property"), OTHER)
+				self.assertEqual(authz.restricted_properties(), {HOME})
+				self.assertTrue(frappe.has_permission(doctype, "write", home_row))
+				with patch.object(authz, "_stored_property", wraps=authz._stored_property) as lookup:
+					# Reaching persistence is itself a failure, even if a later check would refuse.
+					with patch.object(type(frappe.get_doc(doctype, name)), "db_update",
+						side_effect=AssertionError("unauthorized write reached persistence")):
+						with self.assertRaises(frappe.PermissionError):
+							frappe.client.set_value(doctype, name, "property", HOME)
+				self.assertIn((doctype, name, HOME), [
+					(doc.doctype, doc.name, doc.property) for (doc,), _ in lookup.call_args_list
+				])
+				self.assertEqual(frappe.db.get_value(doctype, name, "property"), original)
+
+	def test_client_cannot_reassign_shared_transaction_code(self):
+		self.assertFalse(self.tc.reload().property)
+		self.assert_client_reassignment_denied(self.tc.doctype, self.tc.name, self.partial)
+
+	def test_client_cannot_reassign_other_room(self):
+		self.switch("Administrator")
+		self.assert_client_reassignment_denied("Room", _record("Room", OTHER), self.partial)
+
+	def test_client_cannot_reassign_other_reservation(self):
+		self.switch("Administrator")
+		self.assert_client_reassignment_denied("Reservation", _record("Reservation", OTHER), self.partial)
+
+	def test_client_cannot_reassign_other_city_ledger_account(self):
+		# Only System Manager has write DocPerm here. An explicit assignment still restricts that role.
+		manager = self.persona([HOME], role="System Manager")
+		self.switch("Administrator")
+		doctype = "City Ledger Account"
+		self.assert_client_reassignment_denied(doctype, _record(doctype, OTHER), manager)
 
 	def test_seeder_only_creates_shared_codes(self):
 		from kamra import ledger
