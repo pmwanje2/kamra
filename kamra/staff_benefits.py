@@ -1,5 +1,6 @@
 """Employee eligibility and policy adapters shared by reservations and folios."""
-from decimal import Decimal, InvalidOperation
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
 
 import frappe
 from frappe import _
@@ -51,6 +52,18 @@ def require_staff_supervisor(user):
 		refuse()
 
 
+def _apply_room_policy(doc, beneficiary, amount, previous_amount):
+	for policy in policy_results("kamra_staff_discount_policy_check", property=doc.property,
+	                             staff_beneficiary=beneficiary, reservation=doc.name,
+	                             amount=float(amount), previous_amount=previous_amount):
+		check_limit(policy, amount)
+
+
+def release_room_benefit(doc, old):
+	if old and old.get("staff_beneficiary") and old.get("staff_benefit_amount"):
+		_apply_room_policy(doc, old.staff_beneficiary, 0, old.staff_benefit_amount)
+
+
 def record_room_benefit(doc, old):
 	"""Check the net room benefit in property currency. A room policy is optional.
 	Each installed policy must return approved=True and may set remaining_cap,
@@ -62,10 +75,12 @@ def record_room_benefit(doc, old):
 	                 billing_types_by_date=nightly_billing_room_types(doc))
 	amount = max(Decimal(0), number(standard["room_total"]) -
 	             sum(number(n.rate) for n in doc.night_rates))
-	for policy in policy_results("kamra_staff_discount_policy_check", property=doc.property,
-	                             staff_beneficiary=doc.staff_beneficiary, reservation=doc.name,
-	                             amount=float(amount), previous_amount=old.get("staff_benefit_amount") if old else 0):
-		check_limit(policy, amount)
+	previous = 0
+	if old and old.get("staff_beneficiary") == doc.staff_beneficiary:
+		previous = old.get("staff_benefit_amount") or 0
+	else:
+		release_room_benefit(doc, old)
+	_apply_room_policy(doc, doc.staff_beneficiary, amount, previous)
 	doc.staff_benefit_amount = float(amount)
 
 
@@ -87,7 +102,8 @@ def scope(revenue_groups, charge_types):
 
 def folio_policy(doc, beneficiary, groups):
 	"""One resolver returns approved, percentages keyed by group, exclude_alcohol
-	and optionally remaining_cap in property currency. Employee locking serializes
+	and optionally remaining_cap in property currency, compared to the pre-tax net
+	discount total. Employee locking serializes
 	checks and writes for the same beneficiary within the posting transaction."""
 	if not beneficiary:
 		return None
@@ -122,10 +138,10 @@ def adjustment_codes(prop, groups):
 	return codes
 
 
-def charge_group(row, policy):
+def charge_group(row, policy, beverage_code=None):
 	group = ALIASES.get(row.charge_type, row.charge_type)
 	code = row.get("transaction_code")
-	if policy and policy["exclude_alcohol"] and (cint(row.get("is_alcohol")) or code == "2010"
+	if policy and policy["exclude_alcohol"] and (cint(row.get("is_alcohol")) or code == "2010" or (code and code == beverage_code)
 			or (code and frappe.db.get_value("Transaction Code", code, "is_alcohol"))):
 		return None
 	if group == "Misc":
@@ -134,3 +150,48 @@ def charge_group(row, policy):
 		if code:
 			return frappe.db.get_value("Transaction Code", code, "revenue_group")
 	return group
+
+
+def available_discounts(doc, groups, policy, voided, approving_request, places):
+	"""Reserve each pending amount once. Posted amounts follow live allowance
+	lines by voucher serial, including split lines and partial voids. The folio
+	writer holds the folio lock while checking and creating a request or posting."""
+	used = defaultdict(Decimal)
+	query = dict(fieldname=["name", "discount_group", "gst_rate", "amount", "serial", "staff_beneficiary"],
+	             for_update=bool(doc.flags.for_update), as_dict=True)
+	for req in frappe.db.get_values("Allowance Request", filters={"folio": doc.name, "status": "Pending"}, **query):
+		if req.staff_beneficiary and req.name != approving_request:
+			used[req.discount_group, float(req.gst_rate or 0)] += number(req.amount)
+
+	posted = [c for c in doc.charges if c.get("allowance_serial") and c.charge_type == "Allowance"
+	          and c.name not in voided and not c.get("reversal_of") and c.amount < 0]
+	if posted:
+		serials = list({c.allowance_serial for c in posted})
+		by_serial = {r.serial: r.discount_group for r in frappe.db.get_values(
+			"Allowance Request", filters={"serial": ("in", serials)}, **query
+		) if r.staff_beneficiary}
+		for c in posted:
+			if c.allowance_serial in by_serial:
+				used[by_serial[c.allowance_serial], float(c.gst_rate or 0)] += number(-c.amount)
+
+	available = {}
+	remaining = defaultdict(Decimal)
+	for (group, tax), charges in groups.items():
+		pct = number(policy["percentages"].get(group, 0))
+		if pct > 100:
+			refuse()
+		ceiling = charges["base"] * pct / 100
+		remaining[group] += ceiling
+		available[group, tax] = max(Decimal(0), ceiling - used[group, tax])
+	for (group, tax), amount in used.items():
+		remaining[group] -= amount
+
+	# A void or rate change can reduce a group's base in a different tax
+	# bucket. Enforce the group ceiling as well as each tax bucket's limit.
+	unit = Decimal(1).scaleb(-places)
+	for key, amount in available.items():
+		group, tax = key
+		share = min(amount, max(Decimal(0), remaining[group]))
+		available[key] = share.quantize(unit, rounding=ROUND_DOWN)
+		remaining[group] -= available[key]
+	return available

@@ -1003,7 +1003,7 @@ class Reservation(Document):
 		on such a plan is refused. A save that keeps the stay's plan asks
 		nothing again. The approver is logged by on_update."""
 		from kamra.room_statistics import category_rules, rate_category
-		from kamra.staff_benefits import record_room_benefit
+		from kamra.staff_benefits import record_room_benefit, release_room_benefit
 		old = None if self.is_new() else self.get_doc_before_save()
 		if old is not None and (old.get("rate_plan") or "") == (self.get("rate_plan") or ""):
 			if (self.get("rate_category") or "") != (old.get("rate_category") or ""):
@@ -1011,13 +1011,15 @@ class Reservation(Document):
 				               "changes only when the stay moves to another plan."),
 				             frappe.PermissionError, title=_("Rate category"))
 			if self.rate_category not in category_rules(self.property).require_employee_beneficiary:
+				release_room_benefit(self, old)
 				self.staff_beneficiary = None
 				self.staff_benefit_amount = 0
 				return
-			keys = ("check_in_date", "check_out_date", "adults", "children", "room_type", "staff_beneficiary")
-			if old.get("staff_beneficiary") and all(self.get(k) == old.get(k) for k in keys) and [
-				(n.stay_date, n.rate) for n in self.night_rates
-			] == [(n.stay_date, n.rate) for n in old.night_rates]:
+			dates_match = all(getdate(self.get(k)) == getdate(old.get(k)) for k in ("check_in_date", "check_out_date"))
+			keys = ("adults", "children", "room_type", "staff_beneficiary")
+			if old.get("staff_beneficiary") and dates_match and all(self.get(k) == old.get(k) for k in keys) and [
+				(getdate(n.stay_date), n.rate) for n in self.night_rates
+			] == [(getdate(n.stay_date), n.rate) for n in old.night_rates]:
 				self.staff_benefit_amount = old.get("staff_benefit_amount")
 				return
 		else:
@@ -1025,6 +1027,7 @@ class Reservation(Document):
 		if self.rate_category in category_rules(self.property).require_employee_beneficiary:
 			record_room_benefit(self, old)
 		else:
+			release_room_benefit(self, old)
 			self.staff_benefit_amount = 0
 			self.staff_beneficiary = None
 		if not self.get("rate_plan"):
@@ -1033,6 +1036,7 @@ class Reservation(Document):
 		sign = (self.flags.get("kamra_comp_supervisor")
 		        or self.flags.get("kamra_discount_supervisor") or {})
 		gov = comp_rate_governance(self.property, self.rate_plan, check=True, booked_category=self.rate_category,
+		                           staff_beneficiary=self.get("staff_beneficiary"),
 		                           supervisor_user=sign.get("user"),
 		                           supervisor_pin=sign.get("pin"))
 		if gov.get("approver"):

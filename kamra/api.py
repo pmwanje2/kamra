@@ -4142,7 +4142,7 @@ class AdvancePaidIsLedgerOwned(frappe.ValidationError):
 
 
 def _discount_lines(doc, kind: str, value: float, basis: str, *, exact: bool = False,
-                    groups_scope=("Room",), policy=None) -> list[dict]:
+                    groups_scope=("Room",), policy=None, approving_request=None) -> list[dict]:
 	"""What a discount takes off the room nights on the bill, one line per
 	tax rate (the allowance reverses tax at the rate of the nights it
 	reduces). Percent is the same per night or for the stay; an Amount is
@@ -4155,10 +4155,14 @@ def _discount_lines(doc, kind: str, value: float, basis: str, *, exact: bool = F
 	from kamra.folio import voided_rows
 	from kamra.ledger import _currency_places, _money, _round_currency
 	voided = voided_rows(doc)
+	beverage_code = None
+	if policy and policy["exclude_alcohol"]:
+		from kamra.settings import get_setting
+		beverage_code = get_setting(doc.property, "beverage_transaction_code")
 	for c in doc.charges:
 		if flt(c.amount) <= 0 or c.name in voided or c.get("reversal_of"):
 			continue
-		group = staff.charge_group(c, policy) if scoped else c.charge_type
+		group = staff.charge_group(c, policy, beverage_code) if scoped else c.charge_type
 		if group not in groups_scope:
 			continue
 		g = groups.setdefault((group, flt(c.gst_rate)), {"base": _money(0), "nights": 0})
@@ -4175,12 +4179,9 @@ def _discount_lines(doc, kind: str, value: float, basis: str, *, exact: bool = F
 	if not policy and value <= 0:
 		frappe.throw(_("Enter a discount above zero."))
 	if policy:
-		want = {}
-		for key, group_data in groups.items():
-			pct = staff.number(policy["percentages"].get(key[0], 0))
-			if pct > 100:
-				staff.refuse()
-			want[key] = group_data["base"] * pct / 100
+		want = staff.available_discounts(doc, groups, policy, voided, approving_request, _currency_places(doc.property))
+		if not any(want.values()):
+			staff.refuse()
 	elif kind == "Percent":
 		if value > 100:
 			frappe.throw(_("A discount can't be more than 100%."))
@@ -4558,7 +4559,8 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 		staff.check_limit(policy, amount)
 		if approver and staff.employee(req.staff_beneficiary).user_id == approver:
 			staff.refuse()
-		current = _discount_lines(bill, "Percent", 0, "Stay", exact=True, groups_scope=(req.discount_group,), policy=policy)
+		current = _discount_lines(bill, "Percent", 0, "Stay", exact=True, groups_scope=(req.discount_group,),
+		                          policy=policy, approving_request=req.name)
 		from kamra.pricing import property_currency
 		current = _allocate_discount_minor_units(bill, _cap_discount_to_open_balance(bill, current, exact=True),
 		                                         property_currency(prop))
@@ -10082,7 +10084,8 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 
 def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = False,
                          supervisor_user: str | None = None,
-                         supervisor_pin: str | None = None, booked_category: str | None = None) -> dict:
+                         supervisor_pin: str | None = None, booked_category: str | None = None,
+                         staff_beneficiary: str | None = None) -> dict:
 	"""A rate plan whose category needs a sign-off (Rate Plan.rate_category
 	and the property's rate_categories: OPERA's Complimentary and House Use
 	by default) is signed off by another supervisor with their PIN whoever
@@ -10110,6 +10113,9 @@ def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = 
 	makers = [frappe.session.user,
 	          frappe.db.get_value("Rate Plan", rate_plan, "rate_category_set_by")
 	          if rate_plan and needs else None]
+	if staff and staff_beneficiary:
+		from kamra.staff_benefits import employee
+		makers.append(employee(staff_beneficiary).user_id)
 	out = {"require_employee_beneficiary": staff, "rate_category": category, "needs_supervisor": needs, "agent": agent,
 	       # who can sign it off here (names only); nobody signs their own
 	       "supervisors": supervisors_for(property, roles=roles, exclude=makers)
@@ -10987,8 +10993,9 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	pv = _reprice_preview(doc, check_in_date=check_in_date,
 	                      check_out_date=check_out_date, **_party(adults, children), **plan)
 	return {**pv, **_repriced_governance(doc),
-	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"])
-	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category)
+	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"], staff_beneficiary=doc.get("staff_beneficiary"))
+	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category,
+	                                          staff_beneficiary=doc.staff_beneficiary)
 	        if doc.get("staff_beneficiary") else None}
 
 
@@ -11462,10 +11469,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	# a Complimentary or House Use plan: who signs the booking off
 	from kamra.restrictions import evaluate_stay_restrictions
 	q["restriction"] = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan)
-	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan)
-	if staff_beneficiary and q["comp_governance"].get("require_employee_beneficiary"):
-		from kamra.staff_benefits import employee
-		employee(staff_beneficiary)
+	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan,
+	                                            staff_beneficiary=staff_beneficiary)
 	q["tax_basis"] = tax_basis(property)
 	q["cancellation"] = cancellation_outlook(property, room_type, check_in_date, check_out_date)
 	return q

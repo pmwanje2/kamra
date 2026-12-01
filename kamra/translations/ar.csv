@@ -3212,5 +3212,3 @@ Disable this Reason Code to preserve its audit history.,عطّل رمز السب
 Staff beneficiary,الموظف المستفيد
 Staff benefit amount,قيمة منفعة الموظف
 Staff discount policy refused this benefit.,رفضت سياسة خصم الموظفين هذه المنفعة.
-Staff discount,خصم الموظفين
-"One category per line. Flags: sign-off, no ADR, no RevPAR, no occupancy, employee. The first category is the default. Employee rates require an active employee and supervisor approval.","فئة واحدة لكل سطر. الخيارات: sign-off, no ADR, no RevPAR, no occupancy, employee. الفئة الأولى هي الافتراضية. تتطلب أسعار الموظفين موظفًا نشطًا وموافقة مشرف."

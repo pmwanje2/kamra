@@ -44,6 +44,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 			binding = patch.object(kamra, "staff_benefits", adapter, create=True)
 			binding.start()
 			self.addCleanup(binding.stop)
+		self.frappe.db.get_values = lambda doctype, filters, fieldname, **kw: self.get_all(doctype, filters, fieldname)
 		self.records["Employee"] = []
 		self.employee = self.add("Employee", "E1", status="Active", user_id="employee@test")
 		self.records["Transaction Code"] = [
