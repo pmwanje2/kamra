@@ -169,6 +169,18 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		result = evaluate_stay_restrictions(h.property, h.std, arrival, arrival)
 		self.assertEqual({v["code"] for v in result["violations"]}, {"cta", "stop_sell"})
 
+	def test_permanent_stay_through_controls(self):
+		h = self._make_hotel()
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"min_stay_through": 14, "max_stay_through": 21})
+		def violations(length):
+			result = evaluate_stay_restrictions(h.property, h.std, day(5), day(5 + length), h.rate_plan)
+			return {v["code"] for v in result["violations"]}
+		self.assertEqual(violations(1), {"min_stay_through"})
+		self.assertEqual(violations(22), {"max_stay_through"})
+		self.assertFalse(violations(14))
+		bulk_set_restrictions(h.property, day(5), day(5), min_los=5)
+		self.assertEqual(violations(1), {"min_stay_through", "min_los"})
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
