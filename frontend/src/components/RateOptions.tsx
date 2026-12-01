@@ -193,7 +193,7 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
   // no plan picked: the company's negotiated plan prices the stay, as the quote does
   const required = planRequired || data.rate_plan_required || (data.all_active_plans_tariff && data.plans.length > 0)
   const negotiated = data.negotiated_plan || data.company_plan
-  const picked = ratePlan || negotiated || (required && data.plans.find(p => p.is_default)?.name) || ""
+  const picked = ratePlan || negotiated || (required && data.default_plan) || ""
   const selected = data.plans.find((plan) => plan.name === picked)
   const references = [...new Map(data.plans.flatMap(({ tariff }) => tariff ? [[
     JSON.stringify([tariff.currency, tariff.property_currency, tariff.fx_rate, tariff.fx_date]), tariff,

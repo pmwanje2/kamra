@@ -51,6 +51,15 @@ def default_plan(plans, *, allow_sole=False):
 	            plans[0]["name"] if allow_sole and len(plans) == 1 else None)
 
 
+def booking_default_plan(property, plans, *, allow_sole):
+	"""Use the published (or sole governed) rate only when it needs no sign-off."""
+	from kamra.room_statistics import category_rules
+	name = default_plan(plans, allow_sole=allow_sole)
+	rules = category_rules(property)
+	return next((plan["name"] for plan in plans if plan["name"] == name
+	             and rules.of(plan.get("rate_category")) not in rules.sign_off), None)
+
+
 def picker_currency(plan):
 	"""Show the currency used by the tariff even when the plan inherits it."""
 	if not plan.get("currency") and (plan.get("custom_tariff_price_list") or plan.get("base_rate_plan")):
@@ -1323,14 +1332,18 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 	raw_required = bool(get_setting(property, "rate_plan_required"))
 	required = raw_required or all_tariff
 	from kamra.rate_plan_eligibility import plan_sells_stay
+	published = booking_default_plan(property, active, allow_sole=required)
 	active = [p for p in active if plan_sells_stay(p, nights)]
 	fitting_names = {p.name for p in active}
-	company_plan = company_plan if company_plan in fitting_names else None
-	negotiated = company_plan
-	if travel_agent and not negotiated:
+	contract = company_plan
+	if travel_agent and not contract:
 		from kamra.pricing import travel_agent_rate_plan
-		agent_plan = travel_agent_rate_plan(property, travel_agent)
-		negotiated = agent_plan if agent_plan in fitting_names else None
+		contract = travel_agent_rate_plan(property, travel_agent)
+	company_plan = company_plan if company_plan in fitting_names else None
+	negotiated = contract if contract in fitting_names else None
+	automatic = contract or published
+	from kamra.room_statistics import category_rules
+	rules = category_rules(property)
 	pricing_plan = rate_plan
 	plain = {"room_total": 0, "amount_after_tax": 0, "discount": 0} if required else total()
 	night_rows = [] if all_tariff else [
@@ -1369,7 +1382,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 		              "agreed_rate": q.get("agreed_rate"),
 		              "room_total": q["room_total"], "amount_after_tax": q["amount_after_tax"],
 		              "vs_plain": 0 if required else round(q["room_total"] - plain["room_total"], 2)})
-		if not pricing_plan and ev["allowed"]:
+		if not pricing_plan and rp.name == automatic and ev["allowed"] and rules.of(rp.rate_category) not in rules.sign_off:
 			pricing_plan = rp.name
 		if required and rp.name == pricing_plan:
 			plain = q
@@ -1394,7 +1407,8 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 			voucher = {"code": code, "valid": False, "reason": str(e)}
 	from kamra.api import discount_options
 	from kamra.restrictions import restriction_authority
-	default = next((p["name"] for p in plans if p["sellable"]), None)
+	default = next((p["name"] for p in plans if p["name"] == automatic and p["sellable"]
+	                and rules.of(p["rate_category"]) not in rules.sign_off), None)
 	return {"stay_type": "Overnight" if nights else "Day Use",
 	        **restriction_authority(property),
 	        "closed_count": sum(bool(p.get("restricted")) for p in plans), "pricing_plan": pricing_plan,

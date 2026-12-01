@@ -11170,7 +11170,7 @@ def _sellable_room_types(property: str, room_type_names: list[str]) -> set[str]:
 def booking_options(property: str):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
-	from kamra.rates import all_active_plans_use_tariffs, default_plan, picker_currency
+	from kamra.rates import all_active_plans_use_tariffs, booking_default_plan, picker_currency
 	from kamra.settings import get_setting
 	from kamra.rate_plan_eligibility import plan_sells_stay
 	plan_fields = ["name", "rate_plan_name", "code", "is_default", "discount_eligible", "rate_category", "stay_type", "billing_basis"]
@@ -11203,7 +11203,7 @@ def booking_options(property: str):
 			company.negotiated_rate_plan = negotiated_rate_plan(property, company.name)
 	raw_required = bool(get_setting(property, "rate_plan_required"))
 	all_tariff = all_active_plans_use_tariffs(property, plans)
-	default = default_plan(plans, allow_sole=raw_required or all_tariff)
+	default = booking_default_plan(property, plans, allow_sole=raw_required or all_tariff)
 	agent_fields = ["name", "agent_name", "commission_pct"]
 	if frappe.db.has_column("Travel Agent", "negotiated_rate_plan"):
 		agent_fields.append("negotiated_rate_plan")
@@ -11224,7 +11224,7 @@ def booking_options(property: str):
 		                ("custom_tariff_price_list", "base_rate_plan")} for plan in plans],
 		"default_plan": default,
 		"default_plan_by_stay_type": {
-			key: next((p.name for p in sorted(plans, key=lambda p: not p.is_default) if plan_sells_stay(p, length)), None)
+			key: next((p.name for p in plans if p.name == default and plan_sells_stay(p, length)), None)
 			for key, length in (("overnight", 1), ("day_use", 0))
 		},
 		"default_rate_plan": default,

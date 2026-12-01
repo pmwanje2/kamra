@@ -460,9 +460,7 @@ export function BookingDialog(props: {
         const governed = o.all_active_plans_tariff && o.rate_plans.length > 0
         const negotiated = o.companies?.find(c => c.name === f.company)?.negotiated_rate_plan
           || o.travel_agents?.find(a => a.name === f.travel_agent)?.negotiated_rate_plan
-        const defaultRate = o.rate_plans.find(p => p.name === negotiated)?.name || o.default_rate_plan || o.default_plan
-          || o.rate_plans.find((rp) => rp.is_default)?.name
-          || ((o.rate_plan_required || governed) && o.rate_plans.length === 1 ? o.rate_plans[0].name : "") || ""
+        const defaultRate = o.rate_plans.find(p => p.name === negotiated)?.name || o.default_rate_plan || o.default_plan || ""
         const rateValid = !f.rate_plan || o.rate_plans.some((rp) => rp.name === f.rate_plan)
         const canKeepBlankRate = (!o.rate_plan_required && !governed) || !!f.company
         const nextRate = isInitial && !ratePlanTouched.current
@@ -546,13 +544,13 @@ export function BookingDialog(props: {
     if (!rows || !form.rate_plan || !options) return
     const old = options.rate_plans.find(p => p.name === form.rate_plan)
     if (!old?.stay_type || old.stay_type === "Overnight and Day Use" || old.stay_type === (dayUse ? "Day Use" : "Overnight")) return
-    const name = dated.data?.default_plan ?? options.default_plan_by_stay_type?.[dayUse ? "day_use" : "overnight"]
+    const name = negotiatedPlan ? undefined : dated.data?.default_plan
     const next = rows.find(p => p.name === name && !p.restricted && p.available !== false)
     ratePlanTouched.current = false
     setForm(f => ({ ...f, rate_plan: next?.name ?? "" }))
     setAnnouncement(next ? t("Rate plan changed to {label}: {old} is sold only on {stay} stays.",
       { label: next.label, old: old.rate_plan_name, stay: t(old.stay_type) }) : t("Choose other stay dates or configure a fitting rate plan."))
-  }, [rows, dayUse, options, form.rate_plan, dated.data, t])
+  }, [rows, dayUse, options, form.rate_plan, negotiatedPlan, dated.data, t])
   useEffect(() => { setServerRateError(""); setApproval(null) }, [checkOut, form.check_in_date, form.room_type])
   const canSetPrice = !!options?.can_set_rate && otaTotal <= 0 && !dayUse && !form.rate_plan && !planRequired
   const stayNights = badDate || dayUse
