@@ -125,37 +125,34 @@ export function useRateOptions({ roomType, checkIn, checkOut, adults, children, 
   useEffect(() => {
     if (!roomType || !checkIn || !checkOut) return
     let live = true
-    const h = setTimeout(() => {
-      call<Options>("kamra.rates.rate_options", {
-        property: getCurrentProperty(),
-        room_type: roomType,
-        check_in_date: checkIn,
-        check_out_date: checkOut,
-        adults,
-        children,
-        extra_beds: extraBeds || undefined,
-        rate_plan: ratePlan || undefined,
-        meal_plan: mealPlan || undefined,
-        voucher_code: voucher || undefined,
-        ...(company ? { company } : {}),
-        ...(travelAgent ? { travel_agent: travelAgent } : {}),
-      })
-        .then((d) => {
-          if (live) {
-            if (Array.isArray(d?.plans) && Array.isArray(d.nights)) {
-              setResult({ key, data: d })
-              setErr(null)
-            } else {
-              setResult(null)
-              setErr(t("Could not load the rates."))
-            }
+    call<Options>("kamra.rates.rate_options", {
+      property: getCurrentProperty(),
+      room_type: roomType,
+      check_in_date: checkIn,
+      check_out_date: checkOut,
+      adults,
+      children,
+      extra_beds: extraBeds || undefined,
+      rate_plan: ratePlan || undefined,
+      meal_plan: mealPlan || undefined,
+      voucher_code: voucher || undefined,
+      ...(company ? { company } : {}),
+      ...(travelAgent ? { travel_agent: travelAgent } : {}),
+    })
+      .then((d) => {
+        if (live) {
+          if (Array.isArray(d?.plans) && Array.isArray(d.nights)) {
+            setResult({ key, data: d })
+            setErr(null)
+          } else {
+            setResult(null)
+            setErr(t("Could not load the rates."))
           }
-        })
-        .catch(() => live && setErr(t("Could not load the rates.")))
-    }, 350)
+        }
+      })
+      .catch(() => live && setErr(t("Could not load the rates.")))
     return () => {
       live = false
-      clearTimeout(h)
     }
   }, [roomType, checkIn, checkOut, adults, children, extraBeds, mealPlan, voucher, ratePlan, company, travelAgent, t, syncRev, key])
 

@@ -2184,6 +2184,7 @@ export function BookingDialog(props: {
                       <select
                         className={inputCls}
                         {...target("rate-plan")}
+                        disabled={!!(checkOut && form.room_type && !rows)}
                         value={form.rate_plan}
                         onChange={(e) => {
                           ratePlanTouched.current = true
