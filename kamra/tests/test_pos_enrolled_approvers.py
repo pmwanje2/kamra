@@ -59,7 +59,8 @@ class EnrolledApprovers(unittest.TestCase):
 	def test_governed_reserved_roles(self):
 		self.enroll_floor("gm@alpha.ug")
 		for role in ("All", "Guest", "Desk User", "Administrator", "System Manager", "Agent",
-		             "Tenant Admin", "Front Desk Agent", "Audit-Agent", "Regional Tenant Admin"):
+		             "Tenant Admin", "Script Manager", "Employee", "Employee Self Service", "Website Manager",
+		             "Front Desk Agent", "Audit-Agent", "Regional Tenant Admin"):
 			with self.subTest(role=role):
 				self.configure_role(role)
 				self.assertEqual(self.listed(pos_profile="Till"), set())
