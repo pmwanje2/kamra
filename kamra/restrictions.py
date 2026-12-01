@@ -387,7 +387,7 @@ def restriction_authority(property):
 	may_override = bool(set(roles).intersection(frappe.get_roles()))
 	return {
 		"can_override_restrictions": may_override,
-		"restriction_supervisors": [] if may_override else [
+		"restriction_supervisors": [] if may_override or not roles else [
 			person for person in supervisors_for(property, roles, exclude=frappe.session.user)
 			if set(roles).intersection(frappe.get_roles(person["user"]))
 		],

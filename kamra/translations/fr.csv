@@ -3213,3 +3213,4 @@ This rate plan requires a minimum stay of {0} nights.,Ce plan tarifaire exige un
 "{0} is sold only on day-use stays. Choose an overnight rate plan, or switch the booking to Day use.",{0} est réservé aux séjours en journée. Choisissez un tarif avec nuitée ou passez la réservation en séjour de journée.
 "{0} is sold only on overnight stays. Choose a day-use rate plan, or switch the booking to Overnight.",{0} est réservé aux séjours avec nuitée. Choisissez un tarif de journée ou passez la réservation en séjour avec nuitée.
 The derived plan {0} must use flat billing before its base can use a contract tariff.,Le plan dérivé {0} doit être facturé au forfait avant que son plan de base puisse utiliser un tarif contractuel.
+Choose an existing supervisory role for stay overrides: {0}.,Choisissez un rôle d’encadrement existant pour les dérogations de séjour : {0}.
