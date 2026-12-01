@@ -43,6 +43,15 @@ class PublicBookingTestCase(IntegrationTestCase):
 		write_kv(self.property, "rate_plan_required", 1)
 		clear_cache(self.property)
 
+	def test_flat_day_use_is_excluded_from_public_rates(self):
+		from kamra.direct_booking_cart import public_rate_plans
+		from kamra.public_api import _public_default_rate_plan
+		frappe.get_doc({"doctype": "Rate Plan", "property": self.property,
+			"rate_plan_name": "Flat Day", "code": "DAY", "billing_basis": "Nightly",
+			"stay_type": "Day Use", "is_default": 1, "show_on_booking_page": 1}).insert()
+		self.assertIsNone(_public_default_rate_plan(self.property))
+		self.assertEqual(public_rate_plans(self.property, None), [])
+
 	def test_overnight_search_refuses_hourly_only_catalog(self):
 		from kamra.public_api import NO_RATE_AVAILABLE
 
