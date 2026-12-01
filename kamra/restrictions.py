@@ -252,29 +252,40 @@ def evaluate_stay_restrictions(
 	check_in_date,
 	check_out_date,
 	rate_plan: str | None = None,
-	ignore_day_use: bool = True,
 	*,
 	skip_arrival_cta: bool = False,
 	existing_nights: set[str] | None = None,
 ) -> dict:
 	"""Evaluate all active Rate Restrictions for a stay `[check_in_date, check_out_date)`."""
-	if not property or not check_in_date or not check_out_date or not _table_available():
+	if not property or not check_in_date or not check_out_date:
 		return {"allowed": True, "violations": [], "summary": ""}
 
 	ci = getdate(check_in_date)
 	co = getdate(check_out_date)
 	nights = date_diff(co, ci)
-	if nights <= 0:
-		if ignore_day_use:
-			return {"allowed": True, "violations": [], "summary": ""}
-		nights = 1
-
-	rows_by_date = _fetch_rows_for_window(property, ci, co)
-	if not rows_by_date:
+	if nights < 0:
 		return {"allowed": True, "violations": [], "summary": ""}
 
+	rows_by_date = _fetch_rows_for_window(property, ci, co)
 	violations: list[dict] = []
-	stay_dates = [str(getdate(add_days(ci, i))) for i in range(nights)]
+	if rate_plan and nights:
+		limits = frappe.db.get_value(
+			"Rate Plan", {"name": rate_plan, "property": property},
+			["min_stay_through", "max_stay_through"], as_dict=True,
+		)
+		if limits and 0 < nights < cint(limits.min_stay_through):
+			violations.append({
+				"code": "min_stay_through", "scope": "rate_plan", "date": str(ci),
+				"actual": nights, "required": limits.min_stay_through,
+				"message": _("This rate plan requires a minimum stay of {0} nights.").format(limits.min_stay_through),
+			})
+		if limits and 0 < cint(limits.max_stay_through) < nights:
+			violations.append({
+				"code": "max_stay_through", "scope": "rate_plan", "date": str(ci),
+				"actual": nights, "maximum": limits.max_stay_through,
+				"message": _("This rate plan allows a maximum stay of {0} nights.").format(limits.max_stay_through),
+			})
+	stay_dates = [str(getdate(add_days(ci, i))) for i in range(max(nights, 1))]
 	ci_str = str(ci)
 	co_str = str(co)
 
@@ -311,7 +322,7 @@ def evaluate_stay_restrictions(
 
 	# 3. CTD on departure date
 	r_co = resolved_by_day[co_str]
-	if r_co["ctd"]:
+	if nights and r_co["ctd"]:
 		violations.append({
 			"code": "ctd",
 			"date": co_str,
@@ -320,7 +331,7 @@ def evaluate_stay_restrictions(
 		})
 
 	# 4. MinLOS on arrival date
-	if r_ci["min_los"] > 0 and nights < r_ci["min_los"]:
+	if 0 < nights < r_ci["min_los"]:
 		violations.append({
 			"code": "min_los",
 			"date": ci_str,
@@ -363,6 +374,25 @@ def evaluate_stay_restrictions(
 	}
 
 
+def restriction_roles(property):
+	from kamra.settings import get_setting
+	value = get_setting(property, "restriction_override_roles") or ""
+	return tuple(role.strip() for role in value.splitlines() if role.strip())
+
+
+def restriction_authority(property):
+	from kamra.authz import supervisors_for
+	roles = restriction_roles(property)
+	may_override = bool(set(roles).intersection(frappe.get_roles()))
+	return {
+		"can_override_restrictions": may_override,
+		"restriction_supervisors": [] if may_override or not roles else [
+			person for person in supervisors_for(property, roles, exclude=frappe.session.user)
+			if set(roles).intersection(frappe.get_roles(person["user"]))
+		],
+	}
+
+
 def assert_stay_allowed(res) -> None:
 	"""Enforce active Rate Restrictions on a Reservation document."""
 	if res.status in _EXEMPT_STATUSES:
@@ -371,7 +401,7 @@ def assert_stay_allowed(res) -> None:
 		return
 	if not res.property or not res.check_in_date or not res.check_out_date:
 		return
-	if date_diff(res.check_out_date, res.check_in_date) <= 0:
+	if date_diff(res.check_out_date, res.check_in_date) < 0:
 		return
 
 	# Allow non-stay edits (e.g. room swap, guest note, check-in/out) on existing stays
@@ -407,8 +437,35 @@ def assert_stay_allowed(res) -> None:
 		res.property, res.room_type, res.check_in_date, res.check_out_date,
 		rate_plan=rp, skip_arrival_cta=skip_arrival_cta, existing_nights=existing_nights,
 	)
-	if not ev["allowed"]:
+	if ev["allowed"]:
+		return
+	sign = res.flags.pop("kamra_restriction_override", None) or {}
+	reason = (sign.get("reason") or "").strip()
+	if not reason:
 		frappe.throw(ev["summary"], StayRestrictionError, title=_("Stay restriction"))
+	approved = sign.get("violations")
+	if isinstance(approved, str):
+		try:
+			approved = frappe.parse_json(approved)
+		except ValueError:
+			approved = None
+	reviewed = {(v["code"], v["date"]) for v in approved if isinstance(v, dict)
+	            and isinstance(v.get("code"), str) and isinstance(v.get("date"), str)} if isinstance(approved, list) else set()
+	if any((v["code"], v["date"]) not in reviewed for v in ev["violations"]):
+		frappe.throw(_("Review the current stay restrictions before authorizing this booking.") + " " + ev["summary"],
+		             StayRestrictionError)
+	roles = restriction_roles(res.property)
+	approver = frappe.session.user
+	if not set(roles).intersection(frappe.get_roles()):
+		from kamra.authz import verify_supervisor
+		if not sign.get("user") or not set(roles).intersection(frappe.get_roles(sign["user"])):
+			frappe.throw(_("Choose a supervisor authorized to override stay restrictions."), frappe.PermissionError)
+		try:
+			approver = verify_supervisor(res.property, sign["user"], sign.get("pin"), roles=roles,
+			                             requester=frappe.session.user, reason=reason)
+		except frappe.ValidationError as exc:
+			frappe.throw(str(exc), frappe.PermissionError)
+	res.flags.kamra_restriction_approved = (approver, reason, ev["violations"])
 
 
 def calendar_restrictions_map(

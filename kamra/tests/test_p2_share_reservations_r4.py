@@ -22,7 +22,7 @@ class TestShareDayUseTurnover(AuditTestCase):
 		frappe.db.set_value("Reservation", late, "planned_check_out_time", "09:30:00")
 		hourly = frappe.get_doc({
 			"doctype": "Rate Plan", "property": prop, "code": "R4HR",
-			"rate_plan_name": "Hourly", "billing_basis": "Hourly", "hourly_rate": 200,
+			"rate_plan_name": "Hourly", "stay_type": "Day Use", "billing_basis": "Hourly", "hourly_rate": 200,
 			"modifier_type": "Percent", "modifier_value": 0,
 		}).insert()
 		arrival = make_reservation(

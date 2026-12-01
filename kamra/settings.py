@@ -555,6 +555,8 @@ MODULES: tuple[Module, ...] = (
 				S("max_cash_refund", "Cash refund limit for new cashiers", "number", None, min=0),
 				S("till_variance_tolerance", "Till variance that needs a manager", "number", 0, min=0,
 				  hint="A till closed over or short by more than this is flagged for a manager to review. 0 turns the check off."),
+				S("restriction_override_roles", "Override stay restriction", "textarea", "Revenue Manager\nHotel Admin",
+				  editors=("Hotel Admin",), hint="One role per line. These roles may authorize a restricted stay at this property."),
 				S("allowance_approval", "Allowances need a manager's approval", "select", "Off",
 				  options=("Off", "Hotel Admin", "Hotel Admin or Finance"),
 				  hint="Who approves an allowance the desk asks for. Until approved it stays off the bill. "
@@ -745,7 +747,7 @@ def get_setting(property: str | None, key: str, default=None):
 			val = frappe.db.get_value("Turnover Profile", name, key) if name else None
 	except Exception:
 		return fallback
-	if val is None or val == "":
+	if val is None or (val == "" and key != "restriction_override_roles"):
 		return fallback
 	return _coerce(spec, val)
 
@@ -831,7 +833,7 @@ def _values(property: str, module: Module) -> dict:
 				bridge_endpoint(raw)
 			except ValueError:
 				raw = None
-		out[s.key] = _default(property, s) if raw is None or raw == "" else _coerce(s, raw)
+		out[s.key] = _default(property, s) if raw is None or (raw == "" and s.key != "restriction_override_roles") else _coerce(s, raw)
 	return out
 
 
@@ -1042,6 +1044,14 @@ def _validate(spec: S, val):
 		if spec.max is not None and num > spec.max:
 			frappe.throw(_("{0} can't be above {1}.").format(_(spec.label), spec.max))
 		return int(num) if num.is_integer() and not isinstance(spec.default, float) else num
+	if spec.key == "restriction_override_roles":
+		roles = []
+		for value in parse_list(val):
+			role = frappe.db.exists("Role", value)
+			if not role or role in {"All", "Guest", "Front Desk", "Desk User"}:
+				frappe.throw(_("Choose an existing supervisory role for stay overrides: {0}.").format(value))
+			roles.append(role)
+		return "\n".join(roles)
 	if spec.key == "door_lock_endpoint" and val:
 		from kamra.bridge_transport import bridge_endpoint
 		try:

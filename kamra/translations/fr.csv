@@ -633,7 +633,6 @@ Day of Week,Jour de la semaine
 Day of week must be Monday through Sunday.,Le jour de la semaine doit être compris entre lundi et dimanche.
 Day Use,Usage de jour
 Day-use billing,Facturation usage de jour
-Day-use stays check out the same day.,Les séjours en usage de jour repartent le jour même.
 Days Before Arrival,Jours avant l'arrivée
 Days of Week,Jours de la semaine
 Days to push,Jours à synchroniser
@@ -3204,3 +3203,21 @@ You do not have permission to maintain Reason Codes.,Vous n’avez pas la permis
 Reason Code audit comments are read-only.,Les commentaires d’audit des codes de motif sont en lecture seule.
 {0} changed {1}: {2} → {3},{0} a modifié {1} : {2} → {3}
 Disable this Reason Code to preserve its audit history.,Désactivez ce code de motif pour conserver son historique d’audit.
+Choose a supervisor authorized to override stay restrictions.,Choisissez un responsable habilité à déroger aux restrictions de séjour.
+Configure the stay type for {0} before selling it.,Configurez le type de séjour de {0} avant de le mettre en vente.
+Enable Rate Plan Required to preserve contract pricing when adding a non-tariff plan.,Activez l’obligation de choisir un plan tarifaire pour préserver les prix contractuels lors de l’ajout d’un plan sans grille tarifaire.
+Hourly or Block billing requires a Day Use rate plan.,La facturation à l’heure ou par tranche nécessite un plan tarifaire pour les séjours en journée.
+Maximum Stay Through,Durée maximale de séjour applicable à toute la période
+Minimum Stay Through,Durée minimale de séjour applicable à toute la période
+Stay Type,Type de séjour
+"This plan is priced by its approved contract tariff, so it bills a flat amount per stay day. Use Flat billing, or remove the tariff price list.",Ce plan applique le tarif contractuel approuvé et facture un forfait par journée de séjour. Choisissez la facturation au forfait ou retirez la grille tarifaire.
+This rate plan allows a maximum stay of {0} nights.,Ce plan tarifaire autorise un séjour de {0} nuits au maximum.
+This rate plan belongs to another property. Choose an active rate plan at this property.,Ce plan tarifaire appartient à un autre établissement. Choisissez un plan actif dans cet établissement.
+This rate plan requires a minimum stay of {0} nights.,Ce plan tarifaire exige un séjour d’au moins {0} nuits.
+"{0} is sold only on day-use stays. Choose an overnight rate plan, or switch the booking to Day use.",{0} est réservé aux séjours en journée. Choisissez un tarif avec nuitée ou passez la réservation en séjour de journée.
+"{0} is sold only on overnight stays. Choose a day-use rate plan, or switch the booking to Overnight.",{0} est réservé aux séjours avec nuitée. Choisissez un tarif de journée ou passez la réservation en séjour avec nuitée.
+The derived plan {0} must use flat billing before its base can use a contract tariff.,Le plan dérivé {0} doit être facturé au forfait avant que son plan de base puisse utiliser un tarif contractuel.
+Choose an existing supervisory role for stay overrides: {0}.,Choisissez un rôle d’encadrement existant pour les dérogations de séjour : {0}.
+Review the current stay restrictions before authorizing this booking.,Vérifiez les restrictions de séjour en vigueur avant d’autoriser cette réservation.
+Minimum stay through cannot exceed maximum stay through.,La durée minimale de séjour ne peut pas dépasser la durée maximale.
+Choose a rate plan for this booking.,Choisissez un plan tarifaire pour cette réservation.

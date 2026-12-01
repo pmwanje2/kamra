@@ -1711,12 +1711,12 @@ def default_rate_plan(property: str) -> str | None:
 	rows = frappe.get_all(
 		"Rate Plan",
 		filters={"property": property, "disabled": 0},
-		fields=["name", "is_default"],
+		fields=["name", "is_default", "rate_category"],
 		order_by="is_default desc, rate_plan_name asc, name asc",
 		limit=2,
 	)
-	from kamra.rates import default_plan
-	return default_plan(rows, allow_sole=True)
+	from kamra.rates import booking_default_plan
+	return booking_default_plan(property, rows, allow_sole=True)
 
 
 def _group_rate_plan(property: str, group_booking: str | None) -> str | None:
@@ -1750,6 +1750,7 @@ def resolve_booking_rate_plan(
 	children: int = 0,
 	extra_beds: int = 0,
 	check_availability: bool = True,
+	check_stay_type: bool = True,
 	required: bool | None = None,
 ) -> str | None:
 	"""Resolve the rate plan for a booking or quote in OPERA Cloud order:
@@ -1763,20 +1764,16 @@ def resolve_booking_rate_plan(
 	from kamra.rates import effective_rate_plan_required
 
 	enforce = effective_rate_plan_required(property) if required is None else bool(required)
-	candidate = (
-		rate_plan
-		or _group_rate_plan(property, group_booking)
-		or negotiated_rate_plan(property, company)
-		or travel_agent_rate_plan(property, travel_agent)
-	)
-	if not candidate and enforce:
-		candidate = default_rate_plan(property)
+	from kamra.rate_plan_eligibility import RatePlanStayTypeError, assert_plan_sells_stay
+
+	candidate = (rate_plan or _group_rate_plan(property, group_booking) or negotiated_rate_plan(property, company)
+	             or travel_agent_rate_plan(property, travel_agent) or (default_rate_plan(property) if enforce else None))
 
 	if not candidate:
 		if enforce:
 			frappe.throw(
 				_("A rate plan is required for this property. Set up a default rate plan in Rate Plans, "
-				  "or choose a rate plan for this booking.")
+				  "or choose a rate plan for this booking."), RatePlanStayTypeError
 			)
 		return None
 
@@ -1793,6 +1790,13 @@ def resolve_booking_rate_plan(
 			.format(plan_label)
 		)
 
+	if not rate_plan:
+		from kamra.room_statistics import category_rules
+		rules = category_rules(property)
+		if rules.of(rp_doc.get("rate_category")) in rules.sign_off:
+			frappe.throw(_("Choose a rate plan for this booking."), RatePlanStayTypeError)
+	if check_stay_type:
+		assert_plan_sells_stay(property, rp_doc, check_in_date, check_out_date)
 	if check_availability:
 		try:
 			contract_rate(
@@ -1860,13 +1864,10 @@ def quote_with_contract(property, room_type, check_in_date, check_out_date, adul
 	if date_diff(check_out_date, check_in_date) < 0:
 		frappe.throw(_("Check-out cannot be before check-in."))
 	if not rate_plan:
-		from kamra.rates import effective_rate_plan_required
-		required = effective_rate_plan_required(property)
-		if travel_agent or required:
-			rate_plan = resolve_group_rate_plan(property, company=kwargs.get("company"),
-			                                    travel_agent=travel_agent, required=required)
-	resolved = contract_rate(property, room_type,
-		rate_plan or negotiated_rate_plan(property, kwargs.get("company")),
+		rate_plan = resolve_booking_rate_plan(property, room_type, check_in_date, check_out_date,
+		                                      company=kwargs.get("company"), travel_agent=travel_agent,
+		                                      group_booking=group_booking, check_availability=False)
+	resolved = contract_rate(property, room_type, rate_plan,
 		check_in_date, check_out_date, adults, children, extra_beds, company=kwargs.get("company"),
 		group_booking=group_booking, reservation=reservation)
 	nights = {night["date"]: night["agreed_rate"] for night in (resolved[1].get("nights") or [])} if resolved else {}
@@ -2678,7 +2679,8 @@ def quote(
 	# unless the caller named a plan of its own
 	company_plan = False
 	if not rate_plan and company:
-		rate_plan = negotiated_rate_plan(property, company)
+		rate_plan = resolve_booking_rate_plan(property, room_type, check_in_date, check_out_date,
+		                                      company=company, required=False, check_availability=False)
 		company_plan = bool(rate_plan)
 	nights = date_diff(check_out_date, check_in_date)
 	day_use = nights == 0

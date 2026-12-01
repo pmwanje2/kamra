@@ -5778,7 +5778,7 @@ def t177b():
 	plan = frappe.get_doc({
 		"doctype": "Rate Plan", "property": P, "rate_plan_name": "Eval Hourly",
 		"code": "EHRLY", "modifier_type": "Percent", "modifier_value": 0,
-		"billing_basis": "Hourly", "hourly_rate": 250, "min_hours": 2,
+		"stay_type": "Day Use", "billing_basis": "Hourly", "hourly_rate": 250, "min_hours": 2,
 	}).insert(ignore_permissions=True)
 	nightly = quote(P, RT, d, d, 2, 0)
 	hourly = quote(P, RT, d, d, 2, 0, rate_plan=plan.name,

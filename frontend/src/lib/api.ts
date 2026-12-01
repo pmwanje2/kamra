@@ -471,7 +471,10 @@ export interface BookingOptions {
     price_per_adult: number
     is_default: 0 | 1
   }[]
+  default_plan_by_stay_type?: { overnight: string | null; day_use: string | null }
   rate_plans: {
+    stay_type?: string
+    billing_basis?: string
     name: string
     rate_plan_name: string
     code: string
@@ -603,6 +606,7 @@ export function isTaxUndetermined(basis?: TaxBasis | null): boolean {
 }
 
 export interface Quote extends TariffReference {
+  restriction?: { allowed: boolean; summary: string; violations: { code: string; message: string }[] }
   nights: number
   /** same-day stay: nights is 0 and one date is billed */
   day_use?: boolean

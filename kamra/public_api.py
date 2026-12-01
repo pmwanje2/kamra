@@ -425,14 +425,15 @@ def _public_locale(property: str) -> dict:
 
 def _public_default_rate_plan(property: str) -> dict | None:
 	"""The property's active default overnight rate plan for /book, or None."""
+	from kamra.rate_plan_eligibility import plan_sells_stay
 	plans = frappe.get_all(
 		"Rate Plan",
 		filters={"property": property, "disabled": 0},
-		fields=["name", "is_default", "rate_plan_name", "billing_basis"],
+		fields=["name", "is_default", "rate_plan_name", "stay_type"],
 		order_by="is_default desc, rate_plan_name asc, name asc",
 	)
 	from kamra.rates import default_plan, effective_rate_plan_required
-	nightly = [plan for plan in plans if (plan.get("billing_basis") or "Nightly") == "Nightly"]
+	nightly = [plan for plan in plans if plan_sells_stay(plan, 1)]
 	name = default_plan(nightly, allow_sole=len(plans) == 1 and effective_rate_plan_required(property))
 	return next((plan for plan in nightly if plan["name"] == name), None)
 

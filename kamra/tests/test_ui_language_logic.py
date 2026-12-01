@@ -78,6 +78,12 @@ class UiLanguageLogicTest(unittest.TestCase):
 					leaks.append(f"fr.csv:{lineno}: {row[1]}")
 		self.assertEqual(leaks, [], f"Vendor leaks in fr.csv: {leaks[:10]}")
 
+	def test_french_rate_controls_distinguish_minimum_and_maximum(self):
+		with (ROOT / "kamra/translations/fr.csv").open(newline="", encoding="utf-8") as file:
+			labels = dict((row[0], row[1]) for row in csv.reader(file))
+		self.assertIn("minimale", labels["Minimum Stay Through"])
+		self.assertIn("maximale", labels["Maximum Stay Through"])
+
 	def test_generic_pack_locale_never_hardcodes_en_us(self):
 		fake_frappe = ModuleType("frappe")
 		sys_lang = {"value": None}

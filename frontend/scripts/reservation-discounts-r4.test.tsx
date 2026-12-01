@@ -334,7 +334,7 @@ describe("Booking dialog (R4-15)", () => {
         case "kamra.api.available_rooms": return Promise.resolve([{ name: "STD-101", room_number: "101", housekeeping_status: "Clean" }])
         case "kamra.api.property_locale": return Promise.resolve({ currency: "KES", currency_symbol: "KES ", locale: "en",
           tax_label: "VAT", tax_rates: [0], payment_modes: ["Cash"] })
-        case "kamra.rates.rate_options": return Promise.resolve({ nights: [], plans: [], voucher: null,
+        case "kamra.rates.rate_options": return Promise.resolve({ nights: [], plans: OPTIONS.rate_plans.map(p => ({ ...p, label: p.rate_plan_name, available: true, sellable: true, room_total: 1000, vs_plain: 0 })), voucher: null,
           plain: { room_total: 1000, amount_after_tax: 1000, discount: 0 }, tax_inclusive: false })
         case "kamra.cashier.my_till": return Promise.resolve({ open: true })
         case "kamra.ledger.list_exchange_rates": return Promise.resolve({})
