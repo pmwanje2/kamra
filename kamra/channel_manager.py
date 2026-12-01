@@ -1186,7 +1186,7 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 				rate_plan=mapped_rate_plan,
 				reservation=existing.name if existing and existing.status != "Cancelled" else None,
 				adults=e.get("adults") or 2, children=e.get("children") or 0,
-				check_availability=not bool(e.get("total")),
+				check_availability=not bool(e.get("total")), check_stay_type=False,
 			)
 		except frappe.ValidationError as exc:
 			from kamra.savings import log_action
@@ -1222,6 +1222,13 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 					"reason": restriction_mismatch,
 					"violations": restr_ev["violations"],
 				}
+		if resolved_rate_plan:
+			from kamra.rate_plan_eligibility import RatePlanStayTypeError, assert_plan_sells_stay
+			try:
+				assert_plan_sells_stay(conn.property, resolved_rate_plan, e["check_in"], e["check_out"])
+			except RatePlanStayTypeError as exc:
+				frappe.clear_last_message()
+				restriction_mismatch = " ".join(filter(None, (restriction_mismatch, str(exc))))
 	property_currency = frappe.db.get_value("Property", conn.property, "currency")
 	# a modify of a stay the OTA sold on a foreign contract: what it was stamped with
 	booked = _booked_channel_snapshot(existing.name) if e["event"] == "modify" and existing else None

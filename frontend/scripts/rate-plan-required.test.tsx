@@ -749,7 +749,10 @@ describe("Rate plan required frontend contracts", () => {
       if (method === "kamra.api.guest_search") return Promise.resolve([])
       if (method === "kamra.rates.rate_options") {
         return Promise.resolve({
-          nights: [], plans: [], voucher: null,
+          nights: [], plans: [
+            { name: "STD-USD", label: "Standard USD", available: true, sellable: true, room_total: 160, vs_plain: 0 },
+            { name: "PROMO-USD", label: "Promo USD", available: true, sellable: true, room_total: 144, vs_plain: -16 },
+          ], voucher: null,
           plain: { room_total: 160, amount_after_tax: 160, discount: 0 },
           company_plan: null, default_plan: "STD-USD", rate_plan_required: policyRequired, tax_inclusive: true,
           can_discount: true, discount_reasons: [{ name: "LOYAL", description: "Loyalty guest" }],

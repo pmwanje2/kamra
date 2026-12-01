@@ -28,6 +28,21 @@ class RatesTestCase(AuditTestCase):
 			"start_date": self.day, "end_date": self.day, "adjustment_type": "Percent",
 			"adjustment_value": 20, "priority": 10}, **kw)).insert(ignore_permissions=True)
 
+	def test_overnight_quote_requires_choice_for_day_only_negotiated_rate(self):
+		from kamra.api import get_quote
+		from kamra.settings import clear_cache, write_kv
+		write_kv(PROP_A, "rate_plan_required", 0)
+		clear_cache(PROP_A)
+		plan = frappe.get_doc({"doctype": "Rate Plan", "property": PROP_A, "code": "DAY",
+			"rate_plan_name": "Day only", "stay_type": "Day Use", "modifier_value": -50}).insert()
+		company = frappe.get_doc({"doctype": "Corporate Account", "company_name": "Day-only contract",
+			"negotiated_rate_plan": plan.name}).insert()
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		with self.assertRaisesRegex(RatePlanStayTypeError, "Choose an overnight rate plan"):
+			get_quote(PROP_A, self.rt, self.day, self.next, company=company.name)
+		opts = rates.rate_options(PROP_A, self.rt, self.day, self.next, company=company.name)
+		self.assertIsNone(opts["negotiated_plan"])
+
 	def test_bar_alone_is_the_base_price(self):
 		n = rates.explain_night(PROP_A, frappe.get_doc("Room Type", self.rt), self.day)
 		self.assertEqual((n["bar"], n["rate"]), (1000.0, 1000.0))

@@ -7311,7 +7311,9 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             fixed_rate: int = 0, supervisor_pin: str | None = None,
             supervisor_user: str | None = None, discount_note: str | None = None,
             comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None,
-            travel_agent: str | None = None):
+            travel_agent: str | None = None,
+            restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
+            restriction_supervisor_pin: str | None = None, restriction_override_violations=None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -7387,7 +7389,9 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		discount_reason=discount_reason, night_discounts=night_discounts,
 		fixed_rate=fixed_rate, supervisor_pin=supervisor_pin,
 		supervisor_user=supervisor_user, discount_note=discount_note,
-		comp_supervisor_user=comp_supervisor_user, comp_supervisor_pin=comp_supervisor_pin)
+		comp_supervisor_user=comp_supervisor_user, comp_supervisor_pin=comp_supervisor_pin,
+		restriction_override_reason=restriction_override_reason, restriction_supervisor_user=restriction_supervisor_user,
+		restriction_supervisor_pin=restriction_supervisor_pin, restriction_override_violations=restriction_override_violations)
 	reservation = booked["reservation"]
 	folio_filter = {"reservation": reservation, "folio_type": "Guest"}
 
@@ -10047,6 +10051,11 @@ def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = 
 	return out
 
 
+def _restriction_sign_off(doc, user, pin, reason, violations):
+	if reason:
+		doc.flags.kamra_restriction_override = {"user": user, "pin": pin, "reason": reason, "violations": violations}
+
+
 def _comp_sign_off(doc, comp_supervisor_user=None, comp_supervisor_pin=None) -> None:
 	"""A comp or house-use plan's own sign-off, when the discount's
 	(_discount_sign_off) is by a manager who can't approve the comp
@@ -10971,7 +10980,9 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
                confirm_price: int = 0, supervisor_user: str | None = None,
                supervisor_pin: str | None = None, adults: int | None = None,
                children: int | None = None, rate_plan: str | None = None,
-               comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None):
+               comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None,
+               restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
+               restriction_supervisor_pin: str | None = None, restriction_override_violations=None):
 	"""Extend / shorten a stay; the overlap guard validates the new window.
 
 	An auto-priced stay is re-quoted for its new dates and its nightly
@@ -11000,6 +11011,7 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 	assert_property_access(doc.property)
 	_discount_sign_off(doc, supervisor_user, supervisor_pin)
 	_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
+	_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
 	return _amend_dates(
 		doc, check_in_date, check_out_date, confirm_price,
 		party=_party(adults, children),
@@ -11158,9 +11170,10 @@ def _sellable_room_types(property: str, room_type_names: list[str]) -> set[str]:
 def booking_options(property: str):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
-	from kamra.rates import all_active_plans_use_tariffs, default_plan, picker_currency
+	from kamra.rates import all_active_plans_use_tariffs, booking_default_plan, picker_currency
 	from kamra.settings import get_setting
-	plan_fields = ["name", "rate_plan_name", "code", "is_default", "discount_eligible", "rate_category"]
+	from kamra.rate_plan_eligibility import plan_sells_stay
+	plan_fields = ["name", "rate_plan_name", "code", "is_default", "discount_eligible", "rate_category", "stay_type", "billing_basis"]
 	meta = frappe.get_meta("Rate Plan")
 	if meta.has_field("custom_tariff_price_list"):
 		plan_fields.extend(("custom_tariff_price_list", "base_rate_plan"))
@@ -11190,7 +11203,7 @@ def booking_options(property: str):
 			company.negotiated_rate_plan = negotiated_rate_plan(property, company.name)
 	raw_required = bool(get_setting(property, "rate_plan_required"))
 	all_tariff = all_active_plans_use_tariffs(property, plans)
-	default = default_plan(plans, allow_sole=raw_required or all_tariff)
+	default = booking_default_plan(property, plans, allow_sole=raw_required or all_tariff)
 	agent_fields = ["name", "agent_name", "commission_pct"]
 	if frappe.db.has_column("Travel Agent", "negotiated_rate_plan"):
 		agent_fields.append("negotiated_rate_plan")
@@ -11210,6 +11223,10 @@ def booking_options(property: str):
 		"rate_plans": [{key: value for key, value in plan.items() if key not in
 		                ("custom_tariff_price_list", "base_rate_plan")} for plan in plans],
 		"default_plan": default,
+		"default_plan_by_stay_type": {
+			key: next((p.name for p in plans if p.name == default and plan_sells_stay(p, length)), None)
+			for key, length in (("overnight", 1), ("day_use", 0))
+		},
 		"default_rate_plan": default,
 		"all_active_plans_tariff": all_tariff,
 		"rate_plan_required": raw_required,
@@ -11359,6 +11376,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 			property, room_type, q.get("rate_plan"), q["nightly"],
 			reason_code=discount_reason, fixed_rate=fixed_rate)
 	# a Complimentary or House Use plan: who signs the booking off
+	from kamra.restrictions import evaluate_stay_restrictions
+	q["restriction"] = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan)
 	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan)
 	q["tax_basis"] = tax_basis(property)
 	q["cancellation"] = cancellation_outlook(property, room_type, check_in_date, check_out_date)
@@ -11740,7 +11759,9 @@ def create_booking(property: str, room_type: str, check_in_date: str,
                    discount_note: str | None = None,
                    comp_supervisor_user: str | None = None,
                    comp_supervisor_pin: str | None = None,
-                   sellable_unit: str | None = None):
+                   sellable_unit: str | None = None,
+               restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
+               restriction_supervisor_pin: str | None = None, restriction_override_violations=None):
 	"""One-call booking: attach to an existing guest profile when given,
 	else reuse a profile whose phone and full name both match (a
 	blacklisted phone always resolves to its profile) / create one.
@@ -12043,6 +12064,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	# their roles cover it, else by comp_supervisor_user with their PIN
 	_discount_sign_off(doc, supervisor_user, supervisor_pin)
 	_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
+	_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
 
 	# extras chosen at booking - priced from the Experience, posted to the
 	# folio the moment it opens
@@ -12172,6 +12194,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 				_set_discount_inputs(doc, disc, discount_reason, fixed_rate, **discount_request)
 			_discount_sign_off(doc, supervisor_user, supervisor_pin)
 			_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
+			_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
 	if via:
 		set_ota_commission(doc, ota_commission_pct)
 	if typed:

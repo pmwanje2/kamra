@@ -30,6 +30,9 @@
   "rounding_step",
   "rounding_mode",
   "sb_day_use",
+  "stay_type",
+  "min_stay_through",
+  "max_stay_through",
   "billing_basis",
   "hourly_rate",
   "min_hours",
@@ -180,6 +183,30 @@
    "fieldtype": "Section Break",
    "label": "Day-use billing",
    "description": "For same-day stays. Nightly keeps the usual one-night price; Hourly and Block charge from the planned (then actual) times."
+  },
+  {
+   "fieldname": "stay_type",
+   "fieldtype": "Select",
+   "label": "Stay Type",
+   "options": "Overnight\nDay Use\nOvernight and Day Use",
+   "default": "Overnight",
+   "reqd": 1
+  },
+  {
+   "fieldname": "min_stay_through",
+   "fieldtype": "Int",
+   "label": "Minimum Stay Through",
+   "default": "0",
+   "non_negative": 1,
+   "description": "Number of nights. Zero disables this control."
+  },
+  {
+   "fieldname": "max_stay_through",
+   "fieldtype": "Int",
+   "label": "Maximum Stay Through",
+   "default": "0",
+   "non_negative": 1,
+   "description": "Number of nights. Zero disables this control."
   },
   {
    "default": "Nightly",

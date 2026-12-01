@@ -772,6 +772,8 @@ class Reservation(Document):
 		self.validate_type_capacity()
 		self.validate_cancellation_path()
 		self.validate_rate_plan()
+		from kamra.restrictions import assert_stay_allowed
+		assert_stay_allowed(self)
 		self.govern_rate_category()
 		self.capture_contract_tariff()
 		self.guard_agreed_rate()
@@ -942,6 +944,7 @@ class Reservation(Document):
 				children=billable_children(self),
 				extra_beds=cint(self.get("extra_beds") or 0),
 				check_availability=check_avail,
+				check_stay_type=not self.flags.kamra_ota_restriction_override and self.status not in ("Cancelled", "No Show", "Checked Out"),
 				required=enforce,
 			)
 			if resolved:
@@ -976,6 +979,7 @@ class Reservation(Document):
 				children=billable_children(self),
 				extra_beds=cint(self.get("extra_beds") or 0),
 				check_availability=check_avail,
+				check_stay_type=not self.flags.kamra_ota_restriction_override and self.status not in ("Cancelled", "No Show", "Checked Out"),
 				required=enforce,
 			)
 
@@ -1130,8 +1134,6 @@ class Reservation(Document):
 				title=_("Minimum stay"),
 			)
 
-		from kamra.restrictions import assert_stay_allowed
-		assert_stay_allowed(self)
 
 	def validate_status_transition(self):
 		if self.is_new():
@@ -1223,11 +1225,14 @@ class Reservation(Document):
 
 	def validate_dates(self):
 		diff = date_diff(self.check_out_date, self.check_in_date)
-		if getattr(self, "is_day_use", 0):
-			if diff != 0:
-				frappe.throw(_("Day-use stays check out the same day."))
-		elif diff < 1:
-			frappe.throw(_("Check-out must be after check-in."))
+		if diff < 0:
+			frappe.throw(_("Check-out cannot be before check-in."))
+		self.is_day_use = int(diff == 0)
+		if self.status in ("Cancelled", "No Show", "Checked Out") or self.flags.kamra_ota_restriction_override:
+			return
+		if self.is_new() or any(self.has_value_changed(k) for k in ("rate_plan", "check_in_date", "check_out_date")):
+			from kamra.rate_plan_eligibility import assert_plan_sells_stay
+			assert_plan_sells_stay(self.property, self.rate_plan, self.check_in_date, self.check_out_date)
 
 	def validate_past_check_in(self):
 		"""Check-in cannot be before calendar today for sellable stays.
@@ -3099,6 +3104,12 @@ class Reservation(Document):
 			               "bill is cleared first."), title=_("Check out"))
 
 	def on_update(self):
+		sign = self.flags.pop("kamra_restriction_approved", None)
+		if sign:
+			from kamra.savings import log_action
+			approver, reason, violations = sign
+			log_action("stay_restriction_override", "Reservation", self.name, self.property,
+			           rationale=reason, approver=approver, after_snapshot={"violations": violations}, strict=True)
 		self.log_comp_sign_off()
 		lines = self.flags.pop("rate_change_lines", None)
 		if lines:

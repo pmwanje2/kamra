@@ -1366,7 +1366,7 @@ class PropertyCurrencyFormattingTests(RoundFourTestCase):
 			"doctype": "Rate Plan", "property": PROP_UGX,
 			"rate_plan_name": "UGX Hourly", "code": "DUH",
 			"modifier_type": "Percent", "modifier_value": 0,
-			"billing_basis": "Hourly", "hourly_rate": 50000, "min_hours": 2,
+			"stay_type": "Day Use", "billing_basis": "Hourly", "hourly_rate": 50000, "min_hours": 2,
 			"discount_eligible": 1,
 		}).insert(ignore_permissions=True)
 		du = make_reservation(

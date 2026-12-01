@@ -1,7 +1,7 @@
 import { fiscalBridge } from "../lib/brand"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
-import { RateOptions } from "./RateOptions"
+import { RateOptionsCards, useRateOptions, readClosedPreference, type OverrideSignOff } from "./RateOptions"
 import { currencyText, formatFxRate, fxLockNote, TariffRoomTotal } from "./ContractTariff"
 import { useEffect, useRef, useState } from "react"
 import { htmlToText, formatDate, roomLabel } from "../lib/utils"
@@ -460,9 +460,7 @@ export function BookingDialog(props: {
         const governed = o.all_active_plans_tariff && o.rate_plans.length > 0
         const negotiated = o.companies?.find(c => c.name === f.company)?.negotiated_rate_plan
           || o.travel_agents?.find(a => a.name === f.travel_agent)?.negotiated_rate_plan
-        const defaultRate = o.rate_plans.find(p => p.name === negotiated)?.name || o.default_rate_plan || o.default_plan
-          || o.rate_plans.find((rp) => rp.is_default)?.name
-          || ((o.rate_plan_required || governed) && o.rate_plans.length === 1 ? o.rate_plans[0].name : "") || ""
+        const defaultRate = negotiated ? "" : o.default_rate_plan || o.default_plan || ""
         const rateValid = !f.rate_plan || o.rate_plans.some((rp) => rp.name === f.rate_plan)
         const canKeepBlankRate = (!o.rate_plan_required && !governed) || !!f.company
         const nextRate = isInitial && !ratePlanTouched.current
@@ -511,10 +509,54 @@ export function BookingDialog(props: {
   const planRequired = !!options?.rate_plan_required || (!!options?.all_active_plans_tariff && options.rate_plans.length > 0)
   const negotiatedPlan = options?.companies?.find(c => c.name === form.company)?.negotiated_rate_plan
     || options?.travel_agents?.find(a => a.name === form.travel_agent)?.negotiated_rate_plan
-  const orderedPlans = [...(options?.rate_plans ?? [])].sort((a, b) =>
-    Number(b.name === negotiatedPlan) - Number(a.name === negotiatedPlan)
-    || Number(Boolean(b.is_default)) - Number(Boolean(a.is_default))
-    || a.rate_plan_name.localeCompare(b.rate_plan_name))
+  const query = { roomType: form.room_type, checkIn: form.check_in_date, checkOut,
+    adults: form.adults, children: form.children, extraBeds: extra.extra_beds, mealPlan: form.meal_plan,
+    voucher: form.voucher_code, ratePlan: form.rate_plan, company: form.company, travelAgent: form.travel_agent }
+  const dated = useRateOptions(query)
+  const rows = Array.isArray(dated.data?.plans) ? dated.data.plans : null
+  const [showClosed, setShowClosed] = useState(readClosedPreference)
+  const [announcement, setAnnouncement] = useState("")
+  const [serverRateError, setServerRateError] = useState("")
+  const [approval, setApproval] = useState<{ key: string; sign: OverrideSignOff } | null>(null)
+  const selectedRow = rows?.find(p => p.name === form.rate_plan)
+  const approvalKey = (name: string) => JSON.stringify([getCurrentProperty(), form.room_type, form.check_in_date, checkOut,
+    name, rows?.find(p => p.name === name)?.restrictions])
+  const signOff = moreRooms.length === 0 && approval?.key === approvalKey(form.rate_plan) ? approval.sign : undefined
+  const noPlan = rows?.length === 0 && planRequired
+  const contractNeedsChoice = !!(negotiatedPlan && rows && !form.rate_plan && dated.data?.default_plan !== negotiatedPlan)
+  const rateProblem = serverRateError || (contractNeedsChoice ? t("Choose a rate plan for this booking.") : noPlan
+    ? (dayUse ? t("No rate plan sells day use") : t("No rate plan sells overnight stays"))
+    : !signOff && selectedRow?.restricted ? selectedRow.restriction_reason : "")
+  const orderedPlans = rows
+    ? rows.filter(p => p.available !== false && (!p.restricted || showClosed || p.name === form.rate_plan))
+      .map(p => ({ ...p, rate_plan_name: p.label }))
+    : !checkOut || !form.room_type ? options?.rate_plans ?? [] : []
+  useEffect(() => {
+    if (negotiatedPlan && !ratePlanTouched.current && dated.data?.default_plan === negotiatedPlan && !form.rate_plan)
+      setForm(f => ({ ...f, rate_plan: negotiatedPlan }))
+  }, [negotiatedPlan, dated.data, form.rate_plan])
+  const initializedDatedPlan = useRef(false)
+  useEffect(() => {
+    if (!rows || !options || initializedDatedPlan.current) return
+    initializedDatedPlan.current = true
+    if (!ratePlanTouched.current && dated.data?.default_plan &&
+      (planRequired || selectedRow?.restricted || selectedRow?.available === false)) {
+      const name = dated.data.default_plan
+      setForm(f => ({ ...f, rate_plan: name }))
+    }
+  }, [rows, options, dated.data, planRequired, selectedRow])
+  useEffect(() => {
+    if (!rows || !form.rate_plan || !options) return
+    const old = options.rate_plans.find(p => p.name === form.rate_plan)
+    if (!old?.stay_type || old.stay_type === "Overnight and Day Use" || old.stay_type === (dayUse ? "Day Use" : "Overnight")) return
+    const name = negotiatedPlan ? undefined : dated.data?.default_plan
+    const next = rows.find(p => p.name === name && !p.restricted && p.available !== false)
+    ratePlanTouched.current = false
+    setForm(f => ({ ...f, rate_plan: next?.name ?? "" }))
+    setAnnouncement(next ? t("Rate plan changed to {label}: {old} is sold only on {stay} stays.",
+      { label: next.label, old: old.rate_plan_name, stay: t(old.stay_type) }) : t("Choose other stay dates or configure a fitting rate plan."))
+  }, [rows, dayUse, options, form.rate_plan, negotiatedPlan, dated.data, t])
+  useEffect(() => { setServerRateError(""); setApproval(null) }, [checkOut, form.check_in_date, form.room_type])
   const canSetPrice = !!options?.can_set_rate && otaTotal <= 0 && !dayUse && !form.rate_plan && !planRequired
   const stayNights = badDate || dayUse
     ? []
@@ -623,6 +665,7 @@ export function BookingDialog(props: {
   const discountSignOff = {
     ...supervisorArgs(discountGov, discountSupervisor, discountPin),
     ...compSignOff,
+    ...signOff,
     // the desk's optional note goes with the booking, never with a quote
     ...discountNote(discount, discountEntered),
   }
@@ -717,13 +760,14 @@ export function BookingDialog(props: {
       })
         .then((q) => {
           if (!live) return
+          setServerRateError("")
           setQuoted({ rateKey: rateCurKey, quote: q })
           setError(null)
         })
         .catch((e) => {
           if (!live) return
           setQuoted(null)
-          setError(shortErr(e))
+          if (!handleRateError(e)) setError(shortErr(e))
         })
         .finally(() => { if (live) setQuoting(false) })
     }, 300)
@@ -840,6 +884,14 @@ export function BookingDialog(props: {
       }
     }
     return (e as Error).message
+  }
+
+  function handleRateError(e: unknown) {
+    const err = e as { name?: string; body?: string; message?: string }
+    if (!/StayRestrictionError|RatePlanStayTypeError/.test([err.name, err.body, err.message].join(" "))) return false
+    setServerRateError(shortErr(e))
+    document.getElementById("booking-rate-plan")?.focus()
+    return true
   }
 
   async function submit(waitlist = false) {
@@ -1017,6 +1069,7 @@ export function BookingDialog(props: {
         )
         .catch(() => {})
     } catch (e) {
+      if (handleRateError(e)) return
       if (waitlist) setError(shortErr(e))
       else { setSubmitError(shortErr(e)); setMessagesOpen(true) }
     } finally {
@@ -1110,7 +1163,7 @@ export function BookingDialog(props: {
       setGuidedCheckIn(res.checked_in === 0 ? res.reservation : null)
       props.onBooked()
     } catch (e) {
-      setError(shortErr(e))
+      if (!handleRateError(e)) setError(shortErr(e))
     } finally {
       setBusy(false)
     }
@@ -1125,8 +1178,7 @@ export function BookingDialog(props: {
       if (ratePlanTouched.current) return next
       const negotiated = options?.companies?.find(c => c.name === next.company)?.negotiated_rate_plan
         || options?.travel_agents?.find(a => a.name === next.travel_agent)?.negotiated_rate_plan
-      next.rate_plan = options?.rate_plans.find(p => p.name === negotiated)?.name
-        || options?.default_rate_plan || options?.default_plan || ""
+      next.rate_plan = negotiated ? "" : options?.default_rate_plan || options?.default_plan || ""
       return next
     })
   }
@@ -1161,6 +1213,7 @@ export function BookingDialog(props: {
   requireField(blacklistBlocked, "blacklist", t("Resolve the guest blacklist restriction."))
   requireField(creditBlocked, "credit", t("Resolve the company credit restriction."))
   requireField(extraNeedsReason, "extra", t("Enter the reason for the extra guests."))
+  requireField(!!rateProblem, "rate-plan", rateProblem || "")
   requireField(planRequired && !form.rate_plan && !companyPlan, "rate-plan", t("Choose a rate plan for this booking."))
   // the discount's own checks, for a booking and a walk-in alike: the
   // bounds (the stay's against its lowest night, each Daily Details night
@@ -1271,7 +1324,7 @@ export function BookingDialog(props: {
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
   const tillClosed = walkIn && payAmount > 0 && !!till && !till.open
   const walkInBlocked =
-    blacklistBlocked ||
+    !!rateProblem || blacklistBlocked ||
     // the same discount checks as a booking, before any money or PIN
     !!discountProblem ||
     compProblem ||
@@ -2127,11 +2180,12 @@ export function BookingDialog(props: {
                       ))}
                     </select>
                   </Field>
-                  {(planRequired || (options?.rate_plans.length ?? 0) > 0) && (
+                  {(noPlan || planRequired || (options?.rate_plans.length ?? 0) > 0) && (
                     <Field label={t("Rate plan")}>
                       <select
                         className={inputCls}
                         {...target("rate-plan")}
+                        disabled={!!(checkOut && form.room_type && !rows)}
                         value={form.rate_plan}
                         onChange={(e) => {
                           ratePlanTouched.current = true
@@ -2144,8 +2198,8 @@ export function BookingDialog(props: {
                             : planRequired ? t("Choose a rate plan") : t("Standard rate (no plan)")}
                         </option>
                         {orderedPlans.map((rp) => (
-                          <option key={rp.name} value={rp.name}>
-                            {rp.rate_plan_name}
+                          <option key={rp.name} value={rp.name} disabled={"restricted" in rp && !!rp.restricted && !(rp.name === form.rate_plan && signOff)}>
+                            {rp.rate_plan_name}{"restricted" in rp && rp.restricted ? t(" — closed: {reason}", { reason: rp.restriction_reason ?? "" }) : ""}
                             {rp.code ? ` (${rp.code})` : ""}
                             {rp.name === negotiatedPlan && ` · ${t("Negotiated")}`}
                             {rp.is_default ? ` · ${t("Default")}` : ""}
@@ -2153,6 +2207,8 @@ export function BookingDialog(props: {
                           </option>
                         ))}
                       </select>
+                      <span aria-live="polite" className="sr-only">{announcement}</span>
+                      {rateProblem && <span role="alert" className="text-danger-ink">{rateProblem}{noPlan && <>. {t("Choose other stay dates or configure a fitting rate plan.")}</>}</span>}
                     </Field>
                   )}
                   {!fiscalBridge() && <Field label={t("Voucher")}>
@@ -2199,19 +2255,15 @@ export function BookingDialog(props: {
                   </div>
                 )}
 
+                {quote?.restriction && !quote.restriction.allowed && <p className="text-warning-ink">{quote.restriction.summary}</p>}
                 {form.room_type && (
-                  <RateOptions
-                    roomType={form.room_type}
-                    checkIn={form.check_in_date}
-                    checkOut={checkOut}
-                    adults={form.adults}
-                    children={form.children}
-                    extraBeds={extra.extra_beds}
-                    mealPlan={form.meal_plan || undefined}
-                    voucher={form.voucher_code || undefined}
-                    ratePlan={form.rate_plan}
-                    company={form.company || undefined}
-                    travelAgent={form.travel_agent || undefined}
+                  <RateOptionsCards {...query} {...dated} slot={slot} showClosed={showClosed} onShowClosed={setShowClosed}
+                    onStayLength={nights => { setDayUse(false); set("nights", nights) }}
+                    onOverride={moreRooms.length ? undefined : (name, sign) => {
+                      ratePlanTouched.current = true
+                      setApproval({ key: approvalKey(name), sign })
+                      set("rate_plan", name)
+                    }}
                     planRequired={planRequired}
                     onPickPlan={(p) => {
                       ratePlanTouched.current = true

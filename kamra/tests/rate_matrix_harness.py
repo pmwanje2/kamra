@@ -161,7 +161,7 @@ class RateMatrixHarness(unittest.TestCase):
 		return doc
 
 	def plan(self, name, **fields):
-		defaults = {"property": "Test Hotel", "rate_plan_name": name, "code": name,
+		defaults = {"property": "Test Hotel", "rate_plan_name": name, "code": name, "stay_type": "Overnight",
 		            "modifier_type": "Percent", "modifier_value": 0,
 		            "fx_lock_policy": "Fixed at Reservation", "rounding_step": 0,
 		            "rounding_mode": "Nearest", "adjust_extra_person": 0}

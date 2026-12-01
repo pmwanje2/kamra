@@ -160,6 +160,334 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			}).insert(ignore_permissions=True)
 		return user.name
 
+	def test_document_insert_enforces_resolved_plan_controls(self):
+		h = self._make_hotel()
+		write_kv(h.property, "rate_plan_required", 1)
+		clear_cache(h.property)
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"is_default": 1, "min_stay_through": 14})
+		guest = frappe.get_doc({"doctype": "Guest", "first_name": "Direct", "last_name": "Guest"}).insert()
+		for code in ("min_stay_through", "stop_sell", "cta"):
+			with self.subTest(code=code):
+				if code != "min_stay_through":
+					frappe.db.set_value("Rate Plan", h.rate_plan, "min_stay_through", 0)
+					bulk_set_restrictions(h.property, day(4), day(4), rate_plan=h.rate_plan,
+					                      stop_sell=int(code == "stop_sell"), cta=int(code == "cta"))
+				ev = evaluate_stay_restrictions(h.property, h.std, day(4), day(5), h.rate_plan)
+				self.assertEqual([v["code"] for v in ev["violations"]], [code])
+				doc = frappe.get_doc({"doctype": "Reservation", "property": h.property, "guest": guest.name,
+				                      "room_type": h.std, "status": "Confirmed", "adults": 1,
+				                      "check_in_date": day(4), "check_out_date": day(5)})
+				with self.assertRaises(StayRestrictionError):
+					doc.insert()
+
+	def test_tariff_on_base_requires_flat_billing_on_descendants(self):
+		h = self._make_hotel()
+		base = frappe.get_doc("Rate Plan", h.rate_plan)
+		parent = base.name
+		for code in ("CHILD", "GRANDCHILD"):
+			child = frappe.copy_doc(base)
+			child.update({"code": code, "rate_plan_name": code, "base_rate_plan": parent,
+			              "billing_basis": "Block" if code == "GRANDCHILD" else "Nightly", "stay_type": "Day Use"})
+			parent = child.insert().name
+		base.custom_tariff_price_list = "Approved"
+		with self.assertRaisesRegex(frappe.ValidationError, "flat"):
+			base.validate_derived_plans()
+
+	def test_new_non_tariff_requires_explicit_plan_governance(self):
+		from unittest.mock import patch
+		h = self._make_hotel()
+		plan = frappe.copy_doc(frappe.get_doc("Rate Plan", h.rate_plan))
+		plan.update({"code": "DAY", "rate_plan_name": "Day", "stay_type": "Day Use"})
+		with patch("kamra.rates.all_active_plans_use_tariffs", return_value=True):
+			with self.assertRaisesRegex(frappe.ValidationError, "Enable Rate Plan Required"):
+				plan.insert()
+			write_kv(h.property, "rate_plan_required", 1)
+			clear_cache(h.property)
+			plan.insert()
+
+	def test_required_default_never_substitutes_a_promotion_or_signoff_plan(self):
+		from kamra.pricing import resolve_booking_rate_plan
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		h = self._make_hotel()
+		write_kv(h.property, "rate_plan_required", 1)
+		clear_cache(h.property)
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"stay_type": "Day Use", "is_default": 1})
+		other = frappe.copy_doc(frappe.get_doc("Rate Plan", h.rate_plan))
+		other.update({"code": "PROMO", "rate_plan_name": "A promotion", "is_default": 0, "stay_type": "Overnight"})
+		other.insert()
+		args = (h.property, h.std, day(4), day(5))
+		for signoff in (False, True):
+			if signoff:
+				frappe.db.set_value("Rate Plan", h.rate_plan, {"is_default": 0})
+				frappe.db.set_value("Rate Plan", other.name, {"is_default": 1, "rate_category": "Complimentary"})
+			with self.assertRaises(RatePlanStayTypeError):
+				resolve_booking_rate_plan(*args)
+			self.assertIsNone(api.booking_options(h.property)["default_plan_by_stay_type"]["overnight"])
+			available = rates.rate_options(*args)
+			self.assertIsNone(available["default_plan"])
+			self.assertIsNone(available["pricing_plan"])
+			self.assertEqual(resolve_booking_rate_plan(*args, rate_plan=other.name), other.name)
+
+	def test_override_role_policy_restricts_editors_validates_roles_and_can_be_disabled(self):
+		from kamra import settings
+		from kamra.restrictions import restriction_authority, restriction_roles
+		h = self._make_hotel()
+		key = "restriction_override_roles"
+		module, spec = settings.SETTINGS[key]
+		self.assertFalse(settings.can_edit_setting(spec, {"Finance"}))
+		self.assertTrue(settings.can_edit_setting(spec, {"Hotel Admin"}))
+		for bad in ("All", "Guest", "Front Desk", "Desk User", "Nonexistent approval role"):
+			with self.assertRaises(frappe.ValidationError):
+				settings.save_settings(h.property, module.id, {key: bad})
+		settings.save_settings(h.property, module.id, {key: "Revenue Manager"})
+		self.assertEqual(restriction_roles(h.property), ("Revenue Manager",))
+		settings.save_settings(h.property, module.id, {key: ""})
+		self.assertEqual(settings._values(h.property, module)[key], "")
+		self.assertEqual(restriction_authority(h.property), {"can_override_restrictions": False, "restriction_supervisors": []})
+
+	def test_migration_without_billing_basis_preserves_configured_types(self):
+		from unittest.mock import patch
+		from kamra.patches.v48.rate_plan_stay_type import execute
+		frappe.db._cursor.execute("create temporary table `tabRate Plan` (name varchar(40), stay_type varchar(40))")
+		try:
+			frappe.db.sql("insert into `tabRate Plan` values ('A', ''), ('B', 'Day Use')")
+			with patch.object(frappe.db, "has_column", side_effect=lambda dt, col: col == "stay_type"):
+				execute()
+				execute()
+			self.assertEqual(frappe.db.sql("select stay_type from `tabRate Plan` order by name"), (("Overnight and Day Use",), ("Day Use",)))
+		finally:
+			frappe.db._cursor.execute("drop temporary table `tabRate Plan`")
+
+	def test_override_requires_review_of_every_current_violation(self):
+		h = self._make_hotel()
+		bulk_set_restrictions(h.property, day(4), day(4), cta=1)
+		approved = [{"code": "cta", "date": day(4)}]
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            rate_plan=h.rate_plan, guest_name="Date-specific approval", phone="+12025550129",
+		            restriction_override_reason="Manager release")
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args)
+		bulk_set_restrictions(h.property, day(4), day(4), cta=1, stop_sell=1)
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args, restriction_override_violations=approved)
+		approved.append({"code": "stop_sell", "date": day(3)})
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args, restriction_override_violations=approved)
+		approved.append({"code": "stop_sell", "date": day(4)})
+		self.assertTrue(api.create_booking(**args, restriction_override_violations=approved)["reservation"])
+
+	def test_request_stages_consumes_and_scrubs_restriction_pin(self):
+		from unittest.mock import patch
+		from werkzeug.wrappers import Request
+		from kamra.authz import _PinSecret, prepare_pin_request, scrub_pin_arguments
+
+		@scrub_pin_arguments
+		def consume(restriction_supervisor_pin=None, keep=None):
+			self.assertIsInstance(restriction_supervisor_pin, _PinSecret)
+			self.assertEqual(keep, "note")
+			return restriction_supervisor_pin.reveal()
+
+		path = f"/api/method/{consume.__module__}.consume"
+		payload = {"keep": "note", "restriction_supervisor_pin": "2468"}
+		for params in ({"json": payload}, {"data": payload}):
+			with self.subTest(media=next(iter(params))):
+				request = Request.from_values(path=path, method="POST", **params)
+				request.get_data()
+				form = frappe._dict(request.get_json() if request.is_json else request.form)
+				with patch.object(frappe.local, "request", request, create=True), patch.object(frappe.local, "form_dict", form):
+					prepare_pin_request()
+					self.assertNotIn("restriction_supervisor_pin", form)
+					self.assertIsInstance(frappe.local.kamra_pin_arguments[1]["restriction_supervisor_pin"], _PinSecret)
+					self.assertEqual(consume(**form), "2468")
+					self.assertIsNone(frappe.local.kamra_pin_arguments)
+					self.assertNotIn(b"2468", request.get_data())
+					self.assertEqual(dict(request.get_json() if request.is_json else request.form), {"keep": "note"})
+
+	def test_permanent_stay_range_is_consistent(self):
+		h = self._make_hotel()
+		plan = frappe.get_doc("Rate Plan", h.rate_plan)
+		plan.min_stay_through, plan.max_stay_through = 4, 3
+		with self.assertRaisesRegex(frappe.ValidationError, "maximum"):
+			plan.save()
+		plan.reload()
+		for low, high in ((4, 4), (0, 3), (4, 0)):
+			plan.min_stay_through, plan.max_stay_through = low, high
+			plan.save()
+
+	def test_day_use_applies_stop_sell_and_cta_only(self):
+		h = self._make_hotel()
+		arrival = day(5)
+		bulk_set_restrictions(h.property, arrival, arrival, ctd=1, min_los=3, max_los=7)
+		self.assertTrue(evaluate_stay_restrictions(h.property, h.std, arrival, arrival)["allowed"])
+		bulk_set_restrictions(h.property, arrival, arrival, room_type=h.std, stop_sell=1, cta=1)
+		result = evaluate_stay_restrictions(h.property, h.std, arrival, arrival)
+		self.assertEqual({v["code"] for v in result["violations"]}, {"cta", "stop_sell"})
+
+	def test_permanent_stay_through_controls(self):
+		h = self._make_hotel()
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"min_stay_through": 14, "max_stay_through": 21})
+		def violations(length):
+			result = evaluate_stay_restrictions(h.property, h.std, day(5), day(5 + length), h.rate_plan)
+			return {v["code"] for v in result["violations"]}
+		self.assertEqual(violations(1), {"min_stay_through"})
+		self.assertEqual(violations(22), {"max_stay_through"})
+		self.assertFalse(violations(14))
+		bulk_set_restrictions(h.property, day(5), day(5), min_los=5)
+		self.assertEqual(violations(1), {"min_stay_through", "min_los"})
+
+	def test_stay_type_patch_preserves_configured_plans(self):
+		from kamra.patches.v48 import rate_plan_stay_type
+		h = self._make_hotel()
+		for basis, expected in (("Nightly", "Overnight and Day Use"), ("Hourly", "Day Use"), ("Block", "Day Use")):
+			frappe.db.set_value("Rate Plan", h.rate_plan, {"billing_basis": basis, "stay_type": ""})
+			rate_plan_stay_type.execute()
+			self.assertEqual(frappe.db.get_value("Rate Plan", h.rate_plan, "stay_type"), expected)
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"billing_basis": "Nightly", "stay_type": "Day Use"})
+		rate_plan_stay_type.execute()
+		self.assertEqual(frappe.db.get_value("Rate Plan", h.rate_plan, "stay_type"), "Day Use")
+
+	def test_dates_govern_quote_and_rate_pickers(self):
+		h = self._make_hotel()
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"stay_type": "Day Use", "is_default": 1})
+		day_plan = h.rate_plan
+		night_plan = frappe.copy_doc(frappe.get_doc("Rate Plan", day_plan))
+		night_plan.update({"code": "NIGHT", "rate_plan_name": "Night rate", "stay_type": "Overnight", "is_default": 0})
+		night_plan.insert()
+		options = api.booking_options(h.property)
+		self.assertEqual(options["default_plan_by_stay_type"], {"day_use": day_plan, "overnight": None})
+		for length, name, stay in ((0, day_plan, "Day Use"), (1, night_plan.name, "Overnight")):
+			r = rates.rate_options(h.property, h.std, day(4), day(4 + length))
+			self.assertEqual(r["stay_type"], stay)
+			self.assertEqual([(p["name"], p["sellable"]) for p in r["plans"]], [(name, True)])
+		with self.assertRaisesRegex(frappe.ValidationError, "day-use stays"):
+			api.get_quote(h.property, h.std, day(4), day(5), rate_plan=day_plan)
+		bulk_set_restrictions(h.property, day(4), day(4), rate_plan=night_plan.name, stop_sell=1)
+		result = rates.rate_options(h.property, h.std, day(4), day(5))
+		self.assertIsNone(result["default_plan"])
+		self.assertEqual(result["closed_count"], 1)
+		self.assertTrue(result["plans"][0]["available"])
+		self.assertFalse(result["plans"][0]["sellable"])
+		q = api.get_quote(h.property, h.std, day(4), day(5), rate_plan=night_plan.name)
+		self.assertFalse(q["restriction"]["allowed"])
+
+	def test_time_billing_requires_day_use_and_flat_tariffs(self):
+		h = self._make_hotel()
+		plan = frappe.get_doc("Rate Plan", h.rate_plan)
+		for basis in ("Hourly", "Block"):
+			plan.billing_basis = basis
+			for stay in ("Overnight", "Overnight and Day Use"):
+				plan.stay_type = stay
+				with self.assertRaisesRegex(frappe.ValidationError, "Day Use"):
+					plan.validate()
+			plan.stay_type = "Day Use"
+			plan.validate()
+			plan.custom_tariff_price_list = "Approved"
+			with self.assertRaisesRegex(frappe.ValidationError, "approved contract tariff"):
+				plan.validate()
+			plan.custom_tariff_price_list = None
+
+	def test_amend_dates_rechecks_plan_and_day_use(self):
+		h = self._make_hotel()
+		key = api.create_booking(h.property, h.std, day(4), day(5), guest_name="Change dates", phone="+12025550144", rate_plan=h.rate_plan)["reservation"]
+		with self.assertRaisesRegex(frappe.ValidationError, "overnight stays"):
+			api.amend_stay(key, day(4), day(4), confirm_price=1)
+		frappe.db.set_value("Rate Plan", h.rate_plan, "stay_type", "Overnight and Day Use")
+		api.amend_stay(key, day(4), day(4), confirm_price=1)
+		self.assertEqual(frappe.db.get_value("Reservation", key, "is_day_use"), 1)
+		api.amend_stay(key, day(4), day(6), confirm_price=1)
+		self.assertEqual(frappe.db.get_value("Reservation", key, "is_day_use"), 0)
+
+	def test_manager_pin_override_records_all_violations(self):
+		import json
+		h = self._make_hotel()
+		manager = self._make_user("rst-mgr@example.test", ["Revenue Manager"], h.property)
+		desk = self._make_user("rst-clerk@example.test", ["Front Desk"], h.property)
+		frappe.get_doc({"doctype": "Cashier PIN", "user": manager, "pin": "3462"}).insert(ignore_permissions=True)
+		bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1, cta=1)
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- permission boundary test
+		options = rates.rate_options(h.property, h.std, day(4), day(5))
+		self.assertFalse(options["can_override_restrictions"])
+		self.assertIn(manager, [s["user"] for s in options["restriction_supervisors"]])
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            guest_name="Manager approval", phone="+12025550144", rate_plan=h.rate_plan)
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args)
+		args.update(restriction_override_reason="Group release", restriction_supervisor_user=manager,
+		            restriction_override_violations=[{"code": code, "date": day(4)} for code in ("cta", "stop_sell")])
+		with self.assertRaises(frappe.PermissionError):
+			api.create_booking(**args, restriction_supervisor_pin="0000")
+		key = api.create_booking(**args, restriction_supervisor_pin="3462")["reservation"]
+		log = frappe.db.get_value("Agent Action Log", {"reference_name": key, "action_type": "stay_restriction_override"},
+		                          ["approver", "rationale", "after_snapshot"], as_dict=True)
+		self.assertEqual(log.approver, manager)
+		self.assertIn("Group release", log.rationale)
+		self.assertEqual({v["code"] for v in json.loads(log.after_snapshot)["violations"]}, {"cta", "stop_sell"})
+
+	def test_stay_type_patch_can_add_column_before_model_sync(self):
+		from unittest.mock import patch
+		from kamra.patches.v48 import rate_plan_stay_type
+		# Simulate pre-sync metadata; the real test site has the current schema.
+		with patch.object(frappe.db, "has_column", return_value=False), patch("frappe.database.schema.add_column") as add:
+			rate_plan_stay_type.execute()
+		add.assert_called_once_with("Rate Plan", "stay_type", "Select")
+
+	def test_booking_and_walkin_reject_day_plan_before_guest_or_folio(self):
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		h = self._make_hotel()
+		frappe.db.set_value("Rate Plan", h.rate_plan, "stay_type", "Day Use")
+		args = dict(property=h.property, room_type=h.dlx, check_out_date=day(1),
+		            rate_plan=h.rate_plan, guest_name="Refused walk-in", phone="+12025550129")
+		guests = frappe.db.count("Guest")
+		folios = frappe.db.count("Folio")
+		with self.assertRaises(RatePlanStayTypeError):
+			api.create_booking(**args, check_in_date=day(0))
+		with self.assertRaises(RatePlanStayTypeError):
+			api.walk_in(**args, room=h.dlx_room)
+		self.assertFalse(frappe.db.exists("Reservation", {"property": h.property}))
+		self.assertEqual(frappe.db.count("Guest"), guests)
+		self.assertEqual(frappe.db.count("Folio"), folios)
+
+	def test_right_holder_requires_reason_and_audits_without_pin(self):
+		h = self._make_hotel()
+		bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1)
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            rate_plan=h.rate_plan, guest_name="Authorized stay", phone="+12025550130")
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args, restriction_override_reason="  ")
+		key = api.create_booking(**args, restriction_override_reason="Released by revenue",
+		                         restriction_override_violations=[{"code": "stop_sell", "date": day(4)}])["reservation"]
+		self.assertEqual(frappe.db.get_value("Agent Action Log", {"reference_name": key,
+			"action_type": "stay_restriction_override"}, "approver"), "Administrator")
+
+	def test_conflicting_tariff_plan_is_logged_without_backfill(self):
+		from unittest.mock import patch
+		from kamra.patches.v48 import rate_plan_stay_type
+		# A temporary table shadows the tenant's plans for this SQL migration fixture.
+		frappe.db._cursor.execute("""create temporary table `tabRate Plan` (
+			name varchar(140), stay_type varchar(140), billing_basis varchar(20), custom_tariff_price_list varchar(140))""")
+		try:
+			frappe.db.sql("insert into `tabRate Plan` values ('CONFLICT', '', 'Hourly', 'Approved')")
+			with patch.object(frappe.db, "has_column", return_value=True), patch.object(frappe, "logger") as logger:
+				rate_plan_stay_type.execute()
+				rate_plan_stay_type.execute()
+			self.assertEqual(frappe.db.count("Error Log", {"reference_doctype": "Rate Plan", "reference_name": "CONFLICT",
+				"method": "Review tariff-linked time billing"}), 1)
+			self.assertIn("CONFLICT", str(logger.return_value.warning.call_args))
+			self.assertEqual(frappe.db.sql("select * from `tabRate Plan`")[0], ("CONFLICT", "", "Hourly", "Approved"))
+		finally:
+			frappe.db._cursor.execute("drop temporary table `tabRate Plan`")
+
+	def test_unclassified_time_billing_cannot_leak_into_overnight_sales(self):
+		from kamra.rate_plan_eligibility import plan_sells_stay
+		for basis in ("Hourly", "Block"):
+			self.assertFalse(plan_sells_stay({"stay_type": "", "billing_basis": basis}, 1))
+
+	def test_foreign_plan_error_identifies_property_mismatch(self):
+		from kamra.rate_plan_eligibility import assert_plan_sells_stay
+		hotel = self._make_hotel()
+		with self.assertRaisesRegex(frappe.ValidationError, "belongs to another property"):
+			assert_plan_sells_stay("Different property", hotel.rate_plan, day(1), day(2))
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)

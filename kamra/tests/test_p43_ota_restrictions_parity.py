@@ -264,6 +264,24 @@ class OtaRestrictionsParityTestCase(IntegrationTestCase):
 		self.assertIs(rate_entry["cta"], True)
 		self.assertIs(rate_entry["ctd"], True)
 
+	def test_ota_preserves_stay_type_mismatch_for_review(self):
+		h = self._make_channel_hotel(currency="USD", country="United States", price=150)
+		plan = frappe.get_doc({"doctype": "Rate Plan", "property": h.property, "code": "DAY",
+			"rate_plan_name": "Day", "stay_type": "Day Use"}).insert()
+		h.mapping.db_set("rate_plan", plan.name)
+		result = cm._apply_event(h.conn, {
+			"event": "book", "ota_ref": f"OTA-DAY-{h.tag}", "channel": "Booking.com",
+			"room_type_external_id": h.mapping.external_room_id, "rate_plan_external_id": h.mapping.external_rate_id,
+			"check_in": day(8), "check_out": day(9), "adults": 2, "children": 0, "guest_name": "OTA guest",
+			"phone": "+12025550201", "total": 150, "currency": "USD", "notes": "",
+			"nightly": [{"date": day(8), "amount": 150}],
+		})
+		self.assertEqual(result["result"], "booked")
+		doc = frappe.get_doc("Reservation", result["reservation"])
+		self.assertEqual(doc.rate_plan, plan.name)
+		self.assertTrue(doc.channel_review_needed)
+		self.assertIn("day-use stays", doc.special_requests)
+
 	def test_inbound_ota_restriction_mismatch_honor_vs_strict(self):
 		h = self._make_channel_hotel(currency="USD", country="United States", price=150.0)
 		d8, d9 = day(8), day(9)

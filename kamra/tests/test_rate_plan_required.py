@@ -268,6 +268,15 @@ class RatePlanRequiredTest(AuditTestCase):
 		)
 		self.assertEqual(frappe.db.get_value("Reservation", picked2["reservation"], "rate_plan"), grp_plan)
 
+		from kamra.pricing import resolve_booking_rate_plan
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		frappe.db.set_value("Rate Plan", grp_plan, "stay_type", "Day Use")
+		frappe.db.set_value("Group Booking", gb.name, "rate_plan", grp_plan)
+		args = (self.property, self.room_type, self.tomorrow, self.day3)
+		with self.assertRaisesRegex(RatePlanStayTypeError, "Choose an overnight rate plan"):
+			resolve_booking_rate_plan(*args, group_booking=gb.name)
+		self.assertEqual(resolve_booking_rate_plan(*args, group_booking=gb.name, rate_plan=default), default)
+
 	def test_ota_channel_and_desk_ota_resolve_rate_plan_or_refuse(self):
 		self.require_plan(1)
 		conn = frappe.get_doc({
@@ -433,7 +442,9 @@ class RatePlanRequiredTest(AuditTestCase):
 		with patch("kamra.erp_bridge.get_bridge_script", return_value=None):
 			loc = api.property_locale(self.property)
 			self.assertIs(loc["erp_tax_managed"], False)
-		with patch("kamra.erp_bridge.get_bridge_script", return_value=object()), \
+		# Only the ERP tax script is installed in this fixture.
+		with patch("kamra.erp_bridge.get_bridge_script",
+		           side_effect=lambda method: object() if method == "hospitality_kamra.tax_basis" else None), \
 		     patch("kamra.pricing.tax_basis", return_value={"determined": 0, "label": "", "rate": 0, "inclusive": 0}):
 			loc = api.property_locale(self.property)
 			self.assertIs(loc["erp_tax_managed"], True)

@@ -115,6 +115,7 @@ export interface FieldSpec {
     | "tags"
     | "table"
   options?: string[] // for select / tags (static fallback)
+  optionLabels?: Record<string, string>
   /** table: a child table's columns, in order */
   columns?: TableColumn[]
   /** table: rows are tried in order - they can be moved up and down */
@@ -580,7 +581,7 @@ function FieldInput(props: {
           <option value="">-</option>
           {masterOpts.map((o) => (
             <option key={o} value={o}>
-              {t(spec.field === "provider" ? providerLabel(o) : o)}
+              {t(spec.optionLabels?.[o] ?? (spec.field === "provider" ? providerLabel(o) : o))}
             </option>
           ))}
         </select>
