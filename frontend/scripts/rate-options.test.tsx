@@ -278,10 +278,13 @@ describe("Rate Options", () => {
       expect(rpc.mock.calls.filter(([m]) => m === "kamra.api.get_quote").at(-1)?.[1]).toMatchObject({ rate_plan: "CORP" })
     })
     await act(async () => button("Add another room")!.click())
+    await act(async () => button("Corporate")!.click())
+    expect(button("Book with override")).toBeUndefined()
+    const groupPanel = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Stay restrictions"]')!
+    expect(groupPanel.querySelector('input[type="password"]')).toBeNull()
+    await act(async () => groupPanel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
     await act(async () => button("Confirm booking")!.click())
-    const group = rpc.mock.calls.find(([m]) => m === "kamra.api.create_group_booking")?.[1]
-    expect(group).toBeDefined()
-    expect(group).not.toHaveProperty("restriction_supervisor_pin")
+    expect(rpc.mock.calls.some(([m]) => m === "kamra.api.create_group_booking")).toBe(false)
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove room 2"]')!.click())
     await act(async () => button("Confirm booking")!.click())
     const sent = rpc.mock.calls.find(([m]) => m === "kamra.api.create_booking")?.[1]
