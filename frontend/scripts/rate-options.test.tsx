@@ -96,6 +96,20 @@ describe("Rate Options", () => {
     }, { interval: 5, timeout: 5000 })
   }
 
+  it("disables the picker until the dated list arrives", async () => {
+    const original = rpc.getMockImplementation()!
+    let release!: (value: unknown) => void
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) =>
+      method === "kamra.rates.rate_options" ? new Promise(resolve => { release = resolve }) : original(method, args))
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    const picker = host.querySelector<HTMLSelectElement>("#booking-rate-plan")!
+    expect(picker.disabled).toBe(true)
+    await vi.waitFor(() => expect(release).toBeDefined())
+    await act(async () => release(options(null)))
+    expect(picker.disabled).toBe(false)
+  })
+
   it("keeps the form usable when dated availability is missing from a response", async () => {
     const original = rpc.getMockImplementation()!
     rpc.mockImplementation(async (method: string, args: Record<string, unknown>) =>
