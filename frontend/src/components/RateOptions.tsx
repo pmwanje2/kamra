@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { call, getCurrentProperty, type TariffReference } from "../lib/api"
 import { onSettingsChanged, onTariffsChanged } from "../lib/tariffSync"
 import { currencyText, formatFxRate, tariffDate } from "./ContractTariff"
+import SupervisorSignOff from "./SupervisorSignOff"
 import { InfoTip } from "./InfoTip"
 import { fmtMoney, locale, moneyDigits, moneyLocale } from "../lib/money"
 import { isOverride, maxPriceDigits, parsePrice, splitRoomTotal } from "../lib/nightPrices"
@@ -10,6 +11,10 @@ import { cn } from "../lib/utils"
 
 
 const homeText = (n: number) => currencyText(locale().currency, n, moneyLocale())
+
+export function readClosedPreference() {
+  try { return localStorage.getItem("kamra.showClosedRates") === "1" } catch { return false }
+}
 
 export interface NightRate {
   date: string
@@ -31,6 +36,10 @@ interface PlanRow extends TariffReference {
   room_total: number
   vs_plain: number
   available?: boolean
+  restricted?: boolean
+  sellable?: boolean
+  restriction_reason?: string
+  restrictions?: { code: string; required?: number; maximum?: number; message: string }[]
   refusal?: string
   /** OPERA Exchange Type: when a foreign-currency contract converts to the home currency */
   fx_lock_policy?: string
@@ -38,7 +47,17 @@ interface PlanRow extends TariffReference {
   derived_from?: string | null
 }
 
+export interface OverrideSignOff {
+  restriction_override_reason: string
+  restriction_supervisor_user: string
+  restriction_supervisor_pin: string
+}
+
 interface Options {
+  default_plan?: string | null
+  stay_type?: string
+  can_override_restrictions?: boolean
+  restriction_supervisors?: { user: string; full_name: string }[]
   nights: NightRate[]
   plain: { room_total: number; amount_after_tax: number }
   plans: PlanRow[]
@@ -71,8 +90,13 @@ export function RateOptions({
   canSetPrice,
   lockedNote,
   planRequired,
-  company, travelAgent,
+  company, travelAgent, onStayLength, onOverride, showClosed: controlledClosed, onShowClosed, slot,
 }: {
+  onStayLength?: (nights: number) => void
+  onOverride?: (name: string, sign: OverrideSignOff) => void
+  showClosed?: boolean
+  onShowClosed?: (show: boolean) => void
+  slot?: { from: string; to: string }
   roomType: string
   checkIn: string
   checkOut: string
@@ -141,6 +165,24 @@ export function RateOptions({
       clearTimeout(h)
     }
   }, [roomType, checkIn, checkOut, adults, children, extraBeds, mealPlan, voucher, ratePlan, company, travelAgent, t, syncRev])
+
+  const [storedClosed, setStoredClosed] = useState(readClosedPreference)
+  const showClosed = controlledClosed ?? storedClosed
+  const [panel, setPanel] = useState<string | null>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const [reason, setReason] = useState("")
+  const [manager, setManager] = useState("")
+  const [pin, setPin] = useState("")
+  useEffect(() => { if (panel) panelRef.current?.focus() }, [panel])
+  useEffect(() => { setPanel(null); setPin("") }, [roomType, checkIn, checkOut])
+  function closePanel() {
+    setPanel(null)
+    setPin("")
+    trigger.current?.focus()
+  }
+  const inspected = data?.plans.find(p => p.name === panel && p.restricted)
+  const closedCount = data?.plans.filter(p => p.restricted).length ?? 0
 
   if (err) return <p className="text-xs text-muted-ink">{translate(err)}</p>
   if (!data || !Array.isArray(data.plans) || !Array.isArray(data.nights)) return null
@@ -211,7 +253,13 @@ export function RateOptions({
   return (
     <div className="space-y-3 rounded-xl border border-line p-4">
       <div className="flex items-center gap-1.5">
-        <h3 className="text-sm font-semibold text-ink">{t("Rates for these dates")}</h3>
+        <h3 className="text-sm font-semibold text-ink">{t("Rates for these dates")} · {checkOut === checkIn ? t("Day use") : t("Overnight")}{checkOut === checkIn && slot && ` ${slot.from}–${slot.to}`}</h3>
+        {closedCount > 0 && <button type="button" aria-pressed={showClosed} onClick={() => {
+          try { localStorage.setItem("kamra.showClosedRates", showClosed ? "0" : "1") } catch { /* storage unavailable */ }
+          onShowClosed?.(!showClosed)
+          setStoredClosed(!showClosed)
+          closePanel()
+        }}>{t("Show closed rates ({count})", { count: closedCount })}</button>}
         {!selected?.tariff && <InfoTip doc="revenue">
           {t("BAR is the best available rate: the room type's base price. A season or a busy-house (demand) rule can move it for a date. A rate plan then adjusts the whole stay, and a voucher comes off the total.")}
         </InfoTip>}
@@ -353,12 +401,18 @@ export function RateOptions({
                 {homeText(data.plain.room_total)}
               </span>
             </button>}
-            {data.plans.map((p) => (
+            {data.plans.filter(p => !p.restricted || showClosed).map((p) => (
               <button
                 key={p.name}
                 type="button"
-                onClick={() => onPickPlan(p.name)}
-                disabled={hasTyped || p.available === false}
+                aria-disabled={p.restricted || undefined}
+                aria-describedby={p.restricted ? `closed-${p.name}` : undefined}
+                onClick={e => {
+                  if (!p.restricted) return onPickPlan(p.name)
+                  trigger.current = e.currentTarget
+                  setReason(""); setManager(""); setPin(""); setPanel(p.name)
+                }}
+                disabled={!p.restricted && (hasTyped || p.available === false)}
                 aria-pressed={picked === p.name}
                 className={cn(
                   "flex w-full items-center justify-between gap-3 text-start rounded-xl border px-3.5 py-2.5 transition-colors text-sm disabled:cursor-not-allowed disabled:opacity-50",
@@ -367,6 +421,8 @@ export function RateOptions({
               >
                 <span className="font-semibold text-ink">
                   {p.label}
+                  {p.restricted && <><span className="ms-2 text-danger-ink">{t("Closed")}</span>
+                    <span className="block font-normal" id={`closed-${p.name}`}>{p.restriction_reason}</span></>}
                   {(p.is_negotiated || p.name === data.company_plan) && <span className="ms-1 rounded bg-accent-subtle px-1.5 text-xs text-accent-ink">{t("Negotiated")}</span>}
                   {p.is_default && <span className="ms-1 rounded bg-subtle px-1.5 text-xs text-secondary-ink">{t("Default")}</span>}
                   {p.rate_category && p.rate_category !== "Standard" && <span className="ms-1 rounded bg-info-subtle px-1.5 text-xs text-info-ink">{t(p.rate_category)}</span>}
@@ -376,12 +432,12 @@ export function RateOptions({
                   </span>}
                 </span>
                 {p.available === false ? <span className="text-danger-ink">{p.refusal}</span> : p.tariff ? (
-                  <span className="text-right font-semibold tabular-nums">
+                  <span className={cn("text-right font-semibold tabular-nums", p.restricted && "line-through")}>
                     {currencyText(p.tariff.currency, p.tariff.nightly, moneyLocale())}{" "}
                     <span className="text-xs font-normal text-muted-ink">/ {t("night")}</span>
                     <span className="block text-xs font-normal text-muted-ink">≈ {currencyText(p.tariff.property_currency, p.agreed_rate ?? p.room_total / Math.max(1, data.nights.length), moneyLocale())}</span>
                   </span>
-                ) : <span className="tabular-nums">
+                ) : <span className={cn("tabular-nums", p.restricted && "line-through")}>
                   {homeText(p.room_total)}
                   {p.vs_plain !== 0 && (
                     <span className={cn("ms-2 text-xs", p.vs_plain < 0 ? "text-success-ink" : "text-danger-ink")}>
@@ -393,6 +449,24 @@ export function RateOptions({
               </button>
             ))}
           </div>
+          {inspected && <div role="dialog" aria-label={t("Stay restrictions")} tabIndex={-1} ref={panelRef}
+            className="space-y-2 rounded-lg border border-line p-3" onKeyDown={e => {
+              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePanel() }
+            }}>
+            <strong>{inspected.label}</strong>
+            <ul>{inspected.restrictions?.map((v, i) => <li key={i}>{v.message}{" "}
+              {(v.required || v.maximum) && <button type="button" onClick={() => {
+                onStayLength?.((v.required || v.maximum)!); closePanel()
+              }}>{v.required ? t("Extend to {n} nights", { n: v.required }) : t("Shorten to {n} nights", { n: v.maximum! })}</button>}
+            </li>)}</ul>
+            <label>{t("Override reason")}<input value={reason} onChange={e => setReason(e.target.value)} /></label>
+            {!data.can_override_restrictions && <SupervisorSignOff supervisors={data.restriction_supervisors ?? []}
+              supervisor={manager} pin={pin} onSupervisor={setManager} onPin={setPin} />}
+            <button type="button" disabled={!onOverride || !reason.trim() || (!data.can_override_restrictions && (!manager || !pin))}
+              onClick={() => { onOverride?.(inspected.name, { restriction_override_reason: reason.trim(),
+                restriction_supervisor_user: manager, restriction_supervisor_pin: pin }); closePanel() }}>{t("Book with override")}</button>
+            <button type="button" onClick={closePanel}>{t("Close")}</button>
+          </div>}
           {references.map(r => <p key={JSON.stringify(r)} className="mt-2 text-xs text-secondary-ink tabular-nums">
             {t("Published rate: 1 {foreign} = {rate} {home} · Effective {date}", {
               foreign: r.currency, rate: formatFxRate(r.fx_rate, moneyLocale()), home: r.property_currency, date: tariffDate(r.fx_date, moneyLocale()),
