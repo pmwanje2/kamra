@@ -77,3 +77,9 @@ it("offers stay controls and shows flat billing while storing Nightly", async ()
     options: ["Nightly", "Hourly", "Block"], optionLabels: { Nightly: "Flat (per night or per day)" },
   })
 })
+
+it("gives French-speaking staff the flat billing label and restriction actions", async () => {
+  const { default: fr } = await import("../src/i18n/locales/fr.json")
+  expect(fr).toHaveProperty("Flat (per night or per day)", "Forfait (par nuit ou par jour)")
+  expect(fr).toHaveProperty("Book with override", "Réserver avec dérogation")
+})
