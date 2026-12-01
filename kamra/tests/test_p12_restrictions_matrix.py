@@ -205,6 +205,29 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			clear_cache(h.property)
 			plan.insert()
 
+	def test_required_default_never_substitutes_a_promotion_or_signoff_plan(self):
+		from kamra.pricing import resolve_booking_rate_plan
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		h = self._make_hotel()
+		write_kv(h.property, "rate_plan_required", 1)
+		clear_cache(h.property)
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"stay_type": "Day Use", "is_default": 1})
+		other = frappe.copy_doc(frappe.get_doc("Rate Plan", h.rate_plan))
+		other.update({"code": "PROMO", "rate_plan_name": "A promotion", "is_default": 0, "stay_type": "Overnight"})
+		other.insert()
+		args = (h.property, h.std, day(4), day(5))
+		for signoff in (False, True):
+			if signoff:
+				frappe.db.set_value("Rate Plan", h.rate_plan, {"is_default": 0})
+				frappe.db.set_value("Rate Plan", other.name, {"is_default": 1, "rate_category": "Complimentary"})
+			with self.assertRaises(RatePlanStayTypeError):
+				resolve_booking_rate_plan(*args)
+			self.assertIsNone(api.booking_options(h.property)["default_plan_by_stay_type"]["overnight"])
+			available = rates.rate_options(*args)
+			self.assertIsNone(available["default_plan"])
+			self.assertIsNone(available["pricing_plan"])
+			self.assertEqual(resolve_booking_rate_plan(*args, rate_plan=other.name), other.name)
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
@@ -245,7 +268,7 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		night_plan.update({"code": "NIGHT", "rate_plan_name": "Night rate", "stay_type": "Overnight", "is_default": 0})
 		night_plan.insert()
 		options = api.booking_options(h.property)
-		self.assertEqual(options["default_plan_by_stay_type"], {"day_use": day_plan, "overnight": night_plan.name})
+		self.assertEqual(options["default_plan_by_stay_type"], {"day_use": day_plan, "overnight": None})
 		for length, name, stay in ((0, day_plan, "Day Use"), (1, night_plan.name, "Overnight")):
 			r = rates.rate_options(h.property, h.std, day(4), day(4 + length))
 			self.assertEqual(r["stay_type"], stay)
