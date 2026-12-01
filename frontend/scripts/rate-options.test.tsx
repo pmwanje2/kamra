@@ -144,6 +144,23 @@ describe("Rate Options", () => {
     expect(host.querySelector("#booking-rate-plan")).not.toBeNull()
   })
 
+  it("requests a fresh review when the restrictions in an open panel change", async () => {
+    const data = options(null)
+    Object.assign(data.plans[1], { restricted: true, restriction_reason: "Closed to arrival",
+      restrictions: [{ code: "cta", date: "2027-01-03", message: "Closed to arrival" }] })
+    rpc.mockResolvedValue(data)
+    await render()
+    await act(async () => button("Show closed rates")!.click())
+    await act(async () => button("Corporate")!.click())
+    expect(host.querySelector('[aria-label="Stay restrictions"]')).not.toBeNull()
+    const changed = structuredClone(data)
+    Object.assign(changed.plans[1], { restrictions: [{ code: "stop_sell", date: "2027-01-03", message: "Sales stopped" }] })
+    rpc.mockResolvedValue(changed)
+    await act(async () => window.dispatchEvent(new CustomEvent("kamra:tariffs-changed")))
+    expect(host.querySelector('[aria-label="Stay restrictions"]')).toBeNull()
+    expect(document.activeElement).toBe(button("Corporate"))
+  })
+
   it("hides closed rates and opens their restriction details on request", async () => {
     const data = options(null)
     Object.assign(data.plans[1], { restricted: true, sellable: false, restriction_reason: "Minimum 3 nights",
