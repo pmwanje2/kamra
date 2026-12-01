@@ -180,6 +180,19 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 				with self.assertRaises(StayRestrictionError):
 					doc.insert()
 
+	def test_tariff_on_base_requires_flat_billing_on_descendants(self):
+		h = self._make_hotel()
+		base = frappe.get_doc("Rate Plan", h.rate_plan)
+		parent = base.name
+		for code in ("CHILD", "GRANDCHILD"):
+			child = frappe.copy_doc(base)
+			child.update({"code": code, "rate_plan_name": code, "base_rate_plan": parent,
+			              "billing_basis": "Block" if code == "GRANDCHILD" else "Nightly", "stay_type": "Day Use"})
+			parent = child.insert().name
+		base.custom_tariff_price_list = "Approved"
+		with self.assertRaisesRegex(frappe.ValidationError, "flat"):
+			base.validate_derived_plans()
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
