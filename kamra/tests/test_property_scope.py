@@ -421,3 +421,222 @@ class ConnectionScopeTestCase(IntegrationTestCase):
 		for doctype in sorted(linked):
 			self.assertIn("kamra.authz.connection_query_conditions", queries.get(doctype, []), doctype)
 			self.assertIn("kamra.authz.connection_has_permission", checks.get(doctype, []), doctype)
+
+
+THIRD = "TEST Scope Third"
+OPERATIONAL_OPTIONAL = {
+	"Agent Action Log", "Channel ARI Outbox", "Copilot Conversation",
+	"POS Table Reservation", "Security Deposit",
+}
+
+
+class SharedMasterScopeTestCase(IntegrationTestCase):
+	def setUp(self):
+		self.enterContext(patch.dict(frappe.conf, {"kamra_strict_property_scope": 1}))
+		self.switch("Administrator")
+		self.addCleanup(self.switch, "Administrator")
+		for prop in (HOME, OTHER, THIRD):
+			_property(prop)
+		self.tc = self.new_code().insert()
+		self.pm = frappe.get_doc({
+			"doctype": "Payment Method", "code": self.tc.code, "tender_type": "Cash",
+		}).insert()
+		self.partial = self.persona([HOME])
+
+	def switch(self, user):
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- test fixture
+
+	def persona(self, properties, role="Hotel Admin"):
+		self.switch("Administrator")
+		user = frappe.get_doc({
+			"doctype": "User", "email": f"scope.{frappe.generate_hash(length=10)}@test.local",
+			"first_name": "Scope", "roles": [{"role": role}], "send_welcome_email": 0,
+		}).insert().name
+		for prop in properties:
+			frappe.get_doc({"doctype": "User Permission", "user": user, "allow": "Property",
+				"for_value": prop}).insert()
+		frappe.clear_cache(user=user)
+		self.switch(user)
+		return user
+
+	def full_scope(self):
+		return self.persona(frappe.get_all("Property", pluck="name"))
+
+	def new_code(self, prop=""):
+		# None allows Frappe to default a new document to the sole permitted property.
+		return frappe.get_doc({"doctype": "Transaction Code", "code": frappe.generate_hash(length=10),
+			"description": "Scope test", "txn_type": "Revenue", "property": prop})
+
+	def assert_shared_reads(self, doc):
+		from frappe.desk.search import search_link
+		self.assertTrue(frappe.has_permission(doc.doctype, "read", doc.name))
+		self.assertEqual(frappe.client.get(doc.doctype, doc.name)["name"], doc.name)
+		self.assertEqual(frappe.get_list(doc.doctype, filters={"name": doc.name}, pluck="name"), [doc.name])
+		self.assertIn(doc.name, [row["value"] for row in search_link(doc.doctype, doc.name)])
+
+	def test_shared_transaction_code_reads(self):
+		self.assert_shared_reads(self.tc)
+
+	def test_shared_payment_method_reads(self):
+		self.assert_shared_reads(self.pm)
+
+	def test_other_transaction_code_hidden(self):
+		self.switch("Administrator")
+		doc = self.new_code(OTHER).insert()
+		self.switch(self.partial)
+		self.assertFalse(frappe.has_permission(doc.doctype, "read", doc.name))
+		self.assertFalse(frappe.get_list(doc.doctype, filters={"name": doc.name}))
+
+	def test_no_assignments(self):
+		self.persona([])
+		for doc in (self.tc, self.pm):
+			self.assertFalse(frappe.has_permission(doc.doctype, "read", doc.name))
+			self.assertEqual(authz.property_query_conditions(doctype=doc.doctype), "1=0")
+
+	def test_shared_actions(self):
+		for action in ("read", "select", "print", "report", "export", "email"):
+			with self.subTest(action=action):
+				self.assertTrue(authz.property_has_permission(self.tc, action))
+		for action in ("write", "create", "delete", "submit", "cancel", "amend", "share"):
+			with self.subTest(action=action):
+				self.assertFalse(authz.property_has_permission(self.tc, action))
+
+	def test_shared_description_protected(self):
+		with self.assertRaises(frappe.PermissionError):
+			frappe.client.set_value(self.tc.doctype, self.tc.name, "description", "Changed")
+		self.assertEqual(self.tc.reload().description, "Scope test")
+
+	def test_home_to_shared(self):
+		self.switch("Administrator")
+		doc = self.new_code(HOME).insert()
+		self.switch(self.partial)
+		doc.property = ""
+		with self.assertRaises(frappe.PermissionError):
+			doc.save()
+		self.assertEqual(doc.reload().property, HOME)
+
+	def test_shared_create_delete_refused(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.new_code().insert()
+		with self.assertRaises(frappe.PermissionError):
+			self.tc.delete()
+
+	def test_full_scope_maintenance(self):
+		self.full_scope()
+		self.tc.description = "Updated"
+		self.tc.save()
+		self.assertEqual(self.tc.reload().description, "Updated")
+		doc = self.new_code().insert()
+		self.assertFalse(doc.reload().property)
+		doc.delete()
+		self.assertFalse(frappe.db.exists(doc.doctype, doc.name))
+
+	def test_single_property(self):
+		with patch.object(authz, "restricted_properties", return_value={HOME}), patch.object(
+			frappe, "get_all", return_value=[HOME]
+		):
+			self.assertTrue(authz.property_has_permission(self.tc, "write"))
+
+	def test_disabled_property_counts(self):
+		self.switch("Administrator")
+		frappe.db.set_value("Property", THIRD, "disabled", 1)
+		self.persona(set(frappe.get_all("Property", pluck="name")) - {THIRD})
+		self.assertFalse(authz.property_has_permission(self.tc, "write"))
+
+	def test_system_manager(self):
+		self.persona([], role="System Manager")
+		self.assertTrue(authz.property_has_permission(self.tc, "write"))
+
+	def test_shared_payment_method_maintenance(self):
+		self.pm.mode_of_payment = "Cash"
+		with self.assertRaises(frappe.PermissionError):
+			self.pm.save()
+		self.full_scope()
+		self.pm.save()
+		self.assertEqual(self.pm.reload().mode_of_payment, "Cash")
+
+	def test_operational_blank_rows(self):
+		self.switch("Administrator")
+		rows = {dt: _record(dt, None) for dt in OPERATIONAL_OPTIONAL}
+		full = self.full_scope()
+		for user in (self.partial, full):
+			self.switch(user)
+			for dt, name in rows.items():
+				with self.subTest(user=user, doctype=dt):
+					doc = frappe.get_doc(dt, name)
+					self.assertFalse(authz.property_has_permission(doc, "read"))
+					# Apply the hook predicate directly so role-level denials cannot mask a leak.
+					table = frappe.qb.DocType(dt)
+					from pypika.terms import LiteralValue
+					self.assertFalse(frappe.qb.from_(table).select(table.name)
+						.where(table.name == name).where(LiteralValue(
+							authz.property_query_conditions(doctype=dt))).run())
+					doc.property = HOME
+					self.assertFalse(authz.property_has_permission(doc, "write"))
+
+	def test_optional_property_classification(self):
+		shared = frozenset({"Transaction Code", "Payment Method"})
+		self.assertEqual(authz.SHARED_ROW_DOCTYPES, shared)
+		optional = {dt for dt, handlers in frappe.get_hooks("has_permission").items()
+			if "kamra.authz.property_has_permission" in handlers
+			and not frappe.get_meta(dt).get_field("property").reqd}
+		self.assertEqual(optional - shared, OPERATIONAL_OPTIONAL)
+
+	def test_legacy_shared_write(self):
+		with patch.dict(frappe.conf, {"kamra_strict_property_scope": 0}):
+			for prop in (None, HOME):
+				self.tc.property = prop
+				self.assertFalse(authz.property_has_permission(self.tc, "write"))
+
+	def assert_client_reassignment_denied(self, doctype, name, user):
+		self.switch("Administrator")
+		home_row = _record(doctype, HOME)
+		original = frappe.db.get_value(doctype, name, "property")
+		self.switch(user)
+		for strict in (0, 1):
+			with self.subTest(strict=strict), patch.dict(frappe.conf, {"kamra_strict_property_scope": strict}):
+				self.assertEqual(authz.restricted_properties(), {HOME})
+				self.assertTrue(frappe.has_permission(doctype, "write", home_row))
+				with patch.object(authz, "_stored_property", wraps=authz._stored_property) as lookup:
+					# Reaching persistence is itself a failure, even if a later check would refuse.
+					with patch.object(type(frappe.get_doc(doctype, name)), "db_update",
+						side_effect=AssertionError("unauthorized write reached persistence")):
+						with self.assertRaises(frappe.PermissionError):
+							frappe.client.set_value(doctype, name, "property", HOME)
+				self.assertIn((doctype, name, HOME), [
+					(doc.doctype, doc.name, doc.property) for (doc,), _ in lookup.call_args_list
+				])
+				self.assertEqual(frappe.db.get_value(doctype, name, "property"), original)
+
+	def test_client_cannot_reassign_shared_transaction_code(self):
+		self.assertFalse(self.tc.reload().property)
+		self.assert_client_reassignment_denied(self.tc.doctype, self.tc.name, self.partial)
+
+	def test_client_cannot_reassign_other_room(self):
+		self.switch("Administrator")
+		self.assert_client_reassignment_denied("Room", _record("Room", OTHER), self.partial)
+
+	def test_client_cannot_reassign_other_reservation(self):
+		self.switch("Administrator")
+		self.assert_client_reassignment_denied("Reservation", _record("Reservation", OTHER), self.partial)
+
+	def test_client_cannot_reassign_other_city_ledger_account(self):
+		# Only System Manager has write DocPerm here. An explicit assignment still restricts that role.
+		manager = self.persona([HOME], role="System Manager")
+		self.switch("Administrator")
+		doctype = "City Ledger Account"
+		self.assert_client_reassignment_denied(doctype, _record(doctype, OTHER), manager)
+
+	def test_seeder_only_creates_shared_codes(self):
+		from kamra import ledger
+		self.switch("Administrator")
+		with self.assertRaises(TypeError):
+			ledger.ensure_default_transaction_codes(property=HOME)
+		codes = {row[0] for group in (ledger.CHARGE_TYPE_TO_CODE.values(), ledger.EXTRA_REVENUE_CODES,
+			ledger.PAYMENT_CODES.values(), ledger.PACKAGE_AND_FIXED_CODES) for row in group}
+		frappe.db.delete("Transaction Code", {"name": ["in", list(codes)]})
+		self.switch(self.partial)
+		ledger.ensure_default_transaction_codes()
+		rows = frappe.get_all("Transaction Code", filters={"name": ["in", list(codes)]}, fields=["name", "property"])
+		self.assertEqual({row.name for row in rows}, codes)
+		self.assertTrue(all(not row.property for row in rows))

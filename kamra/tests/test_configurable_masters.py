@@ -888,6 +888,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 	def test_property_scoped_user_cannot_mutate_shared_payment_method(self):
 		from kamra.tests.audit_fixtures import ensure_user
 
+		make_property(PROP_B)  # PROP_A alone would grant authority over the entire site.
 		fin_user = ensure_user("ut.r2.fin@test.local", ["Finance"])
 		up = frappe.get_doc({
 			"doctype": "User Permission", "user": fin_user,

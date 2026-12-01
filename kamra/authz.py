@@ -169,6 +169,24 @@ def _strict_scope() -> bool:
 	return bool(cint(frappe.conf.get("kamra_strict_property_scope")))
 
 
+SHARED_ROW_DOCTYPES = frozenset({"Transaction Code", "Payment Method"})
+_READ_PTYPES = frozenset({"read", "select", "print", "report", "export", "email"})
+
+
+def may_maintain_shared(user: str | None = None) -> bool:
+	allowed = restricted_properties(user)
+	if allowed is None:
+		return True
+	every = set(frappe.get_all("Property", pluck="name"))
+	return bool(allowed) and bool(every) and every <= allowed
+
+
+def _stored_property(doc):
+	if doc.is_new() or not doc.name:
+		return None
+	return frappe.db.get_value(doc.doctype, doc.name, "property")
+
+
 def property_query_conditions(user: str | None = None, doctype: str | None = None) -> str:
 	"""permission_query_conditions hook for property-linked doctypes. Only
 	under strict scope: a user without Property permissions then lists none,
@@ -184,6 +202,8 @@ def property_query_conditions(user: str | None = None, doctype: str | None = Non
 	if not allowed:
 		return "1=0"
 	props = ", ".join(frappe.db.escape(p) for p in sorted(allowed))
+	if doctype in SHARED_ROW_DOCTYPES:
+		return f"(IFNULL(`tab{doctype}`.`property`, '') = '' OR `tab{doctype}`.`property` IN ({props}))"
 	return f"`tab{doctype}`.`property` IN ({props})"
 
 
@@ -194,10 +214,26 @@ def property_has_permission(doc, ptype: str | None = None, user: str | None = No
 	from kamra.ownership import local_document_available
 	if not local_document_available(doc.doctype):
 		return False
-	if not _strict_scope():
-		return True
+	is_read = (ptype or "read") in _READ_PTYPES
+	shared = doc.doctype in SHARED_ROW_DOCTYPES
 	allowed = restricted_properties(user)
-	return allowed is None or doc.get("property") in allowed
+	prop = doc.get("property")
+	strict = _strict_scope()
+	if not is_read and allowed is not None:
+		has_stored = not doc.is_new() and bool(doc.name)
+		stored_prop = _stored_property(doc)
+		if stored_prop and stored_prop not in allowed:
+			return False
+		stored_blank = has_stored and not stored_prop
+		if not shared and strict and stored_blank:
+			return False
+		if shared and (not prop or stored_blank) and not may_maintain_shared(user):
+			return False
+	if not strict or allowed is None:
+		return True
+	if not prop:
+		return shared and bool(allowed)
+	return prop in allowed
 
 
 # A connection pushes and pulls one property's channel data; these doctypes

@@ -8,6 +8,7 @@ import hashlib
 import frappe
 from frappe import _
 
+from kamra import authz
 from kamra.masters import MasterCode
 
 
@@ -30,7 +31,7 @@ def _is_property_scoped_user() -> bool:
 	user = getattr(frappe.session, "user", None)
 	if not user or user in ("Administrator", "Guest"):
 		return False
-	return bool(frappe.db.exists("User Permission", {"user": user, "allow": "Property"}))
+	return not authz.may_maintain_shared(user)
 
 
 class PaymentMethod(MasterCode):
