@@ -193,6 +193,18 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "flat"):
 			base.validate_derived_plans()
 
+	def test_new_non_tariff_requires_explicit_plan_governance(self):
+		from unittest.mock import patch
+		h = self._make_hotel()
+		plan = frappe.copy_doc(frappe.get_doc("Rate Plan", h.rate_plan))
+		plan.update({"code": "DAY", "rate_plan_name": "Day", "stay_type": "Day Use"})
+		with patch("kamra.rates.all_active_plans_use_tariffs", return_value=True):
+			with self.assertRaisesRegex(frappe.ValidationError, "Enable Rate Plan Required"):
+				plan.insert()
+			write_kv(h.property, "rate_plan_required", 1)
+			clear_cache(h.property)
+			plan.insert()
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
