@@ -181,6 +181,17 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		bulk_set_restrictions(h.property, day(5), day(5), min_los=5)
 		self.assertEqual(violations(1), {"min_stay_through", "min_los"})
 
+	def test_stay_type_patch_preserves_configured_plans(self):
+		from kamra.patches.v48 import rate_plan_stay_type
+		h = self._make_hotel()
+		for basis, expected in (("Nightly", "Overnight and Day Use"), ("Hourly", "Day Use"), ("Block", "Day Use")):
+			frappe.db.set_value("Rate Plan", h.rate_plan, {"billing_basis": basis, "stay_type": ""})
+			rate_plan_stay_type.execute()
+			self.assertEqual(frappe.db.get_value("Rate Plan", h.rate_plan, "stay_type"), expected)
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"billing_basis": "Nightly", "stay_type": "Day Use"})
+		rate_plan_stay_type.execute()
+		self.assertEqual(frappe.db.get_value("Rate Plan", h.rate_plan, "stay_type"), "Day Use")
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
