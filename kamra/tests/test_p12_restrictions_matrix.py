@@ -303,6 +303,16 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 					self.assertNotIn(b"2468", request.get_data())
 					self.assertEqual(dict(request.get_json() if request.is_json else request.form), {"keep": "note"})
 
+	def test_permanent_stay_range_is_consistent(self):
+		h = self._make_hotel()
+		plan = frappe.get_doc("Rate Plan", h.rate_plan)
+		plan.min_stay_through, plan.max_stay_through = 4, 3
+		with self.assertRaisesRegex(frappe.ValidationError, "maximum"):
+			plan.save()
+		for low, high in ((4, 4), (0, 3), (4, 0)):
+			plan.min_stay_through, plan.max_stay_through = low, high
+			plan.save()
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
