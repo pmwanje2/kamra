@@ -918,6 +918,17 @@ class TestP53AllowanceConvergence(unittest.TestCase):
 		self.assertEqual(request.status, "Approved")
 		self.assertEqual(len(self._open_workflow_actions(site, request.name)), 0)
 
+	def test_agent_allowance_approval_off_stays_pending(self):
+		site = _base_site()
+		api, modules, posted, *_ = self._build_api_env(site, allowance_approval="Off")
+		modules["kamra.credit"]._is_agent = lambda: True
+		with patch.dict(sys.modules, modules):
+			result = api["post_allowance"]("FOL-001", 20000, reason="Service recovery")
+		self.assertTrue(result.get("pending"))
+		self.assertFalse(posted)
+		request, = site.tables["Allowance Request"]
+		self.assertEqual(request.status, "Pending")
+
 	def test_post_allowance_approval_off_leaves_no_open_workflow_action(self):
 		site = _base_site()
 		api, modules, posted, *_ = self._build_api_env(site, allowance_approval="Off")

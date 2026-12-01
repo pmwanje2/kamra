@@ -463,7 +463,11 @@ class CompSignOffTests(DiscountTestCase):
 			self.book(rate_plan=plan, **sign)
 		# Standalone installations need no HRMS fixture. Exercise the booking,
 		# pricing, PIN verifier, audit and persisted fields with an eligible employee.
-		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active")):
+		self.desk_with_finance()
+		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active", user_id=SELF)):
+			with self.assertRaises(frappe.PermissionError):
+				self.book(rate_plan=plan, staff_beneficiary="UT-STAFF", comp_supervisor_user=SELF,
+				          comp_supervisor_pin="5678")
 			with self.assertRaises(frappe.PermissionError):
 				self.book(rate_plan=plan, staff_beneficiary="UT-STAFF")
 			out = self.book(rate_plan=plan, staff_beneficiary="UT-STAFF", **sign)

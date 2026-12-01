@@ -25,6 +25,13 @@ class StaffBenefitsTest(RateMatrixHarness):
 		doc = super().get_doc(doctype, *args, **kwargs)
 		if isinstance(doctype, dict):
 			doc.flags = Doc()
+			if doc.doctype == "Allowance Request":
+				def insert(**kwargs):
+					rows = self.records.setdefault("Allowance Request", [])
+					doc.name = f"REQ-{len(rows) + 1}"
+					rows.append(doc)
+					return doc
+				doc.insert = insert
 		return doc
 
 	def setUp(self):
@@ -107,3 +114,71 @@ class StaffBenefitsTest(RateMatrixHarness):
 			self.employee.status = "Active"
 			record_room_benefit(doc, None)
 			self.assertEqual(doc.staff_benefit_amount, 40)
+
+	def record_posting(self, folio, amount, reason, gst_rate, *, serial, **kwargs):
+		self.bill.charges.append(Doc(name=serial, charge_type="Allowance", amount=-amount,
+		                             gst_rate=gst_rate, allowance_serial=serial))
+
+	def test_posted_ceiling_only_new_charges_unlock_more(self):
+		with patch.object(self.api, "_allowance_serial", side_effect=["A1", "A2"]), patch.object(
+			self.folio, "post_allowance", self.record_posting
+		), patch("kamra.webhooks.emit_discount_applied", create=True):
+			self.assertEqual(self.discount()["total"], 20)
+			with self.assertRaises(ValidationError):
+				self.discount()
+			self.bill.charges.append(Doc(name="extra", charge_type="Spa", gst_rate=0, amount=50))
+			self.assertEqual(self.discount()["total"], 10)
+			self.bill.charges.append(Doc(name="void", reversal_of="A1", amount=20, charge_type="Allowance"))
+			self.assertEqual(self.discount(preview=1)["total"], 20)
+
+	def test_pending_ceiling_and_competing_approval(self):
+		self.roles = ["Kamra Agent"]
+		self.assertTrue(self.discount()["pending"])
+		req, = self.records["Allowance Request"]
+		with self.assertRaises(ValidationError):
+			self.discount(preview=1)
+		self.roles = ["Finance"]
+		# A second legacy pending request for the same department consumes the ceiling.
+		other = Doc({**req, "name": "REQ-2", "staff_beneficiary": "E2"})
+		self.records["Allowance Request"].append(other)
+		with patch.object(self.api, "_allowance_serial", return_value="A1"), patch.object(
+			self.folio, "post_allowance", self.record_posting
+		), patch("kamra.webhooks.emit_discount_applied", create=True):
+			with self.assertRaises(ValidationError):
+				self.api._post_allowance("F1", 20, "Staff", 0, "finance@test", req=req)
+			other.status = "Rejected"
+			self.assertEqual(self.api._post_allowance("F1", 20, "Staff", 0, "finance@test", req=req), "A1")
+
+	def test_room_beneficiary_is_excluded_from_supervisor_pin(self):
+		stats = self.load("kamra.room_statistics")
+		rules = stats.parse_rules("Standard\nStaff: employee", "Hotel Admin\nFinance")
+		def verify(prop, user, pin, roles, requester):
+			if user in requester:
+				raise ValidationError("Self approval")
+			return user
+		with patch.object(stats, "category_rules", return_value=rules), patch.object(
+			self.authz, "verify_supervisor", verify
+		), patch.object(self.authz, "supervisors_for", return_value=[]):
+			options = dict(check=True, booked_category="Staff", staff_beneficiary="E1", supervisor_pin="1234")
+			with self.assertRaises(ValidationError):
+				self.api.comp_rate_governance("Test Hotel", "STAFF", supervisor_user=self.employee.user_id, **options)
+			self.assertEqual(self.api.comp_rate_governance("Test Hotel", "STAFF", supervisor_user="gm@test",
+			                                              **options)["approver"], "gm@test")
+
+	def test_beneficiary_change_releases_only_previous_employee(self):
+		from kamra.staff_benefits import record_room_benefit
+		old = Doc(staff_beneficiary="E2", staff_benefit_amount=12)
+		doc = Doc(property="Test Hotel", room_type="Double", adults=1, name="R1", staff_beneficiary="E1",
+		          night_rates=[Doc(rate=80)])
+		with patch("kamra.staff_benefits.policy_results", return_value=[{"approved": True}]) as check, patch.object(
+			self.pricing, "quote", return_value={"room_total": 100}
+		):
+			record_room_benefit(doc, old)
+			self.assertEqual([(c.kwargs["staff_beneficiary"], c.kwargs["amount"], c.kwargs["previous_amount"])
+			                  for c in check.call_args_list], [("E2", 0, 12), ("E1", 20, 0)])
+
+	def test_configured_alcohol_code_is_excluded_even_without_flag(self):
+		self.bill.charges.append(Doc(name="special", charge_type="Food & Beverage", transaction_code="2999",
+		                             amount=100, gst_rate=0))
+		with patch("kamra.settings.get_setting", return_value="2999"):
+			self.assertEqual(self.discount(preview=1)["total"], 20)
