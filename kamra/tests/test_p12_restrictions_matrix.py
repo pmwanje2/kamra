@@ -303,6 +303,21 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Agent Action Log", {"reference_name": key,
 			"action_type": "stay_restriction_override"}, "approver"), "Administrator")
 
+	def test_conflicting_tariff_plan_is_logged_without_backfill(self):
+		from unittest.mock import patch
+		from kamra.patches.v48 import rate_plan_stay_type
+		# A temporary table shadows the tenant's plans for this SQL migration fixture.
+		frappe.db._cursor.execute("""create temporary table `tabRate Plan` (
+			name varchar(140), stay_type varchar(140), billing_basis varchar(20), custom_tariff_price_list varchar(140))""")
+		try:
+			frappe.db.sql("insert into `tabRate Plan` values ('CONFLICT', '', 'Hourly', 'Approved')")
+			with patch.object(frappe.db, "has_column", return_value=True), patch.object(frappe, "logger") as logger:
+				rate_plan_stay_type.execute()
+			self.assertIn("CONFLICT", str(logger.return_value.warning.call_args))
+			self.assertEqual(frappe.db.sql("select * from `tabRate Plan`")[0], ("CONFLICT", "", "Hourly", "Approved"))
+		finally:
+			frappe.db._cursor.execute("drop temporary table `tabRate Plan`")
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
