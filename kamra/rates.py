@@ -1306,10 +1306,6 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 
 	company = company or None
 	company_plan = negotiated_rate_plan(property, company)
-	negotiated = company_plan
-	if travel_agent and not negotiated:
-		from kamra.pricing import travel_agent_rate_plan
-		negotiated = travel_agent_rate_plan(property, travel_agent)
 
 	def total(plan=None, voucher=None):
 		return quote_with_contract(property, room_type, check_in_date, check_out_date, int(adults),
@@ -1328,6 +1324,13 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 	required = raw_required or all_tariff
 	from kamra.rate_plan_eligibility import plan_sells_stay
 	active = [p for p in active if plan_sells_stay(p, nights)]
+	fitting_names = {p.name for p in active}
+	company_plan = company_plan if company_plan in fitting_names else None
+	negotiated = company_plan
+	if travel_agent and not negotiated:
+		from kamra.pricing import travel_agent_rate_plan
+		agent_plan = travel_agent_rate_plan(property, travel_agent)
+		negotiated = agent_plan if agent_plan in fitting_names else None
 	pricing_plan = rate_plan
 	plain = {"room_total": 0, "amount_after_tax": 0, "discount": 0} if required else total()
 	night_rows = [] if all_tariff else [

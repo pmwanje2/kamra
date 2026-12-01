@@ -1871,13 +1871,10 @@ def quote_with_contract(property, room_type, check_in_date, check_out_date, adul
 	if date_diff(check_out_date, check_in_date) < 0:
 		frappe.throw(_("Check-out cannot be before check-in."))
 	if not rate_plan:
-		from kamra.rates import effective_rate_plan_required
-		required = effective_rate_plan_required(property)
-		if travel_agent or required:
-			rate_plan = resolve_group_rate_plan(property, company=kwargs.get("company"),
-			                                    travel_agent=travel_agent, required=required)
-	resolved = contract_rate(property, room_type,
-		rate_plan or negotiated_rate_plan(property, kwargs.get("company")),
+		rate_plan = resolve_booking_rate_plan(property, room_type, check_in_date, check_out_date,
+		                                      company=kwargs.get("company"), travel_agent=travel_agent,
+		                                      group_booking=group_booking, check_availability=False)
+	resolved = contract_rate(property, room_type, rate_plan,
 		check_in_date, check_out_date, adults, children, extra_beds, company=kwargs.get("company"),
 		group_booking=group_booking, reservation=reservation)
 	nights = {night["date"]: night["agreed_rate"] for night in (resolved[1].get("nights") or [])} if resolved else {}
@@ -2689,7 +2686,8 @@ def quote(
 	# unless the caller named a plan of its own
 	company_plan = False
 	if not rate_plan and company:
-		rate_plan = negotiated_rate_plan(property, company)
+		rate_plan = resolve_booking_rate_plan(property, room_type, check_in_date, check_out_date,
+		                                      company=company, required=False, check_availability=False)
 		company_plan = bool(rate_plan)
 	nights = date_diff(check_out_date, check_in_date)
 	day_use = nights == 0
