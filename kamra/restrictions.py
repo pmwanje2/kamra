@@ -444,6 +444,17 @@ def assert_stay_allowed(res) -> None:
 	reason = (sign.get("reason") or "").strip()
 	if not reason:
 		frappe.throw(ev["summary"], StayRestrictionError, title=_("Stay restriction"))
+	approved = sign.get("violations")
+	if isinstance(approved, str):
+		try:
+			approved = frappe.parse_json(approved)
+		except ValueError:
+			approved = None
+	reviewed = {(v["code"], v["date"]) for v in approved if isinstance(v, dict)
+	            and isinstance(v.get("code"), str) and isinstance(v.get("date"), str)} if isinstance(approved, list) else set()
+	if any((v["code"], v["date"]) not in reviewed for v in ev["violations"]):
+		frappe.throw(_("Review the current stay restrictions before authorizing this booking.") + " " + ev["summary"],
+		             StayRestrictionError)
 	roles = restriction_roles(res.property)
 	approver = frappe.session.user
 	if not set(roles).intersection(frappe.get_roles()):
