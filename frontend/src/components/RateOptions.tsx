@@ -142,8 +142,13 @@ export function useRateOptions({ roomType, checkIn, checkOut, adults, children, 
       })
         .then((d) => {
           if (live) {
-            setResult({ key, data: d })
-            setErr(null)
+            if (Array.isArray(d?.plans) && Array.isArray(d.nights)) {
+              setResult({ key, data: d })
+              setErr(null)
+            } else {
+              setResult(null)
+              setErr(t("Could not load the rates."))
+            }
           }
         })
         .catch(() => live && setErr(t("Could not load the rates.")))
