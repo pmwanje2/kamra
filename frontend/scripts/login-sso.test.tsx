@@ -4,10 +4,10 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import Login from "../src/screens/Login"
 import { getSiteInfo } from "../src/lib/siteInfo"
-import { login, requestPasswordReset } from "../src/lib/api"
+import { callGuest, login, requestPasswordReset } from "../src/lib/api"
 
 vi.mock("../src/lib/siteInfo", () => ({ getSiteInfo: vi.fn(), versionLabel: () => null }))
-vi.mock("../src/lib/api", () => ({ login: vi.fn(), requestPasswordReset: vi.fn() }))
+vi.mock("../src/lib/api", () => ({ callGuest: vi.fn(), login: vi.fn(), requestPasswordReset: vi.fn() }))
 
 let host: HTMLDivElement
 let root: Root
@@ -28,8 +28,8 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function render(urls?: string[]) {
-  const social_logins = urls?.map((auth_url, i) => ({ name: String(i), provider_name: "Hotel " + i, auth_url }))
+async function render(names?: string[]) {
+  const social_logins = names?.map(name => ({ name, provider_name: "Hotel " + name }))
   vi.mocked(getSiteInfo).mockResolvedValue({ demo_mode: false, social_logins })
   await act(async () => root.render(<Login onSuccess={success} />))
 }
@@ -38,24 +38,42 @@ function button(label: string) {
   return Array.from(host.querySelectorAll("button")).find(el => el.textContent === label)
 }
 
-it("offers each safe provider and navigates to its supplied URL", async () => {
-  const urls = ["/oauth/start", "https://id.example/start", "http://localhost/start"]
-  await render(urls)
-  expect(host.textContent).toContain(divider)
+function captureNavigation() {
   const assign = vi.fn()
   vi.stubGlobal("window", Object.create(window, { location: { value: { assign } } }))
-  for (const [i, url] of urls.entries()) {
-    button("Sign in with Hotel " + i)!.click()
-    expect(assign).toHaveBeenLastCalledWith(url)
-  }
-  expect(login).not.toHaveBeenCalled()
-})
+  return assign
+}
 
-it("omits unsafe destinations and the divider when no valid providers remain", async () => {
-  await render(["javascript:alert(1)", "//outside.example", "/\\outside.example", "data:text/html,test"])
-  expect(host.textContent).not.toContain("Sign in with Hotel")
-  expect(host.textContent).not.toContain(divider)
-})
+it.each(["/oauth/start", "https://id.example/start", "http://localhost:3000/start", "http://127.0.0.1/start"])(
+  "requests fresh state only when the selected provider is clicked, without URL.canParse (%s)", async url => {
+    class LegacyURL extends URL {}
+    Object.defineProperty(LegacyURL, "canParse", { value: undefined })
+    vi.stubGlobal("URL", LegacyURL)
+    await render(["one", "two"])
+    expect(callGuest).not.toHaveBeenCalled()
+    expect(host.textContent).toContain(divider)
+    const assign = captureNavigation()
+    vi.mocked(callGuest).mockResolvedValue({ auth_url: url })
+    await act(async () => button("Sign in with Hotel two")!.click())
+    expect(callGuest).toHaveBeenCalledExactlyOnceWith("kamra.public_api.start_social_login", { provider: "two" })
+    expect(assign).toHaveBeenCalledExactlyOnceWith(url)
+    expect(login).not.toHaveBeenCalled()
+  },
+)
+
+it.each(["javascript:alert(1)", "//outside.example", "/\\outside.example", "http://id.example", "http://localhost.evil", null])(
+  "keeps local sign-in available after invalid start response (%s)", async auth_url => {
+    await render(["one"])
+    const assign = captureNavigation()
+    vi.mocked(callGuest).mockResolvedValue({ auth_url })
+    expect(button("Sign in with Hotel one")).toBeDefined()
+    await act(async () => button("Sign in with Hotel one")!.click())
+    expect(assign).not.toHaveBeenCalled()
+    expect(host.textContent).toContain("Sign-in failed")
+    expect(button("Forgot password?")).toBeDefined()
+    expect(button("Sign in with Hotel one")?.disabled).toBe(false)
+  },
+)
 
 async function fill(selector: string, value: string) {
   const input = host.querySelector<HTMLInputElement>(selector)!
@@ -76,7 +94,7 @@ it("keeps local login working with absent provider metadata", async () => {
 })
 
 it("keeps SSO out of the password reset flow", async () => {
-  await render(["/authorize"])
+  await render(["0"])
   await fill("input[type=text]", "guest")
   await act(async () => button("Forgot password?")!.click())
   expect(host.textContent).not.toContain(divider)

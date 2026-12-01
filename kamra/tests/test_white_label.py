@@ -204,6 +204,7 @@ class Refused(Exception):
 class WhiteLabelTest(unittest.TestCase):
 	def setUp(self):
 		frappe = self.frappe = ModuleType("frappe")
+		frappe.session = SimpleNamespace(user="Guest")
 		frappe.conf = CONFIG.copy()
 		frappe.db = SimpleNamespace(
 			get_default=lambda _: None,
