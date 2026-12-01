@@ -132,6 +132,34 @@ describe("Rate Options", () => {
     expect(button("Best available")!.textContent).not.toContain("Fixed at Reservation")
   })
 
+  it("starts on the sellable dated default and keeps a chosen plan visible when it closes", async () => {
+    let closed = "BAR"
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
+      if (method === "kamra.api.booking_options") return { ...await original(method, args), default_plan: "BAR" }
+      if (method !== "kamra.rates.rate_options") return original(method, args)
+      const data = options(null)
+      return { ...data, stay_type: "Overnight", default_plan: closed === "BAR" ? "CORP" : "BAR",
+        plans: data.plans.map(p => ({ ...p, restricted: p.name === closed, sellable: p.name !== closed,
+          restriction_reason: p.name === closed ? "Closed to arrival" : "" })) }
+    })
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    const picker = () => host.querySelector<HTMLSelectElement>("#booking-rate-plan")!
+    await vi.waitFor(async () => {
+      await act(() => new Promise(resolve => setTimeout(resolve, 25)))
+      expect(picker().value).toBe("CORP")
+    }, { timeout: 3000 })
+    closed = "CORP"
+    await act(async () => window.dispatchEvent(new CustomEvent("kamra:tariffs-changed")))
+    await vi.waitFor(async () => {
+      await act(() => new Promise(resolve => setTimeout(resolve, 25)))
+      expect(picker().selectedOptions[0].disabled).toBe(true)
+      expect(picker().selectedOptions[0].textContent).toContain("closed: Closed to arrival")
+      expect(picker().value).toBe("CORP")
+    }, { timeout: 3000 })
+  })
+
   it("passes the booking's company from the booking dialog", async () => {
     await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
       date: "2026-12-30", stays: 3 }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
