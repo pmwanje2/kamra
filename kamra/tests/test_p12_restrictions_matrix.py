@@ -250,7 +250,7 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		desk = self._make_user("rst-clerk@example.test", ["Front Desk"], h.property)
 		frappe.get_doc({"doctype": "Cashier PIN", "user": manager, "pin": "3462"}).insert(ignore_permissions=True)
 		bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1, cta=1)
-		frappe.set_user(desk)
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- permission boundary test
 		options = rates.rate_options(h.property, h.std, day(4), day(5))
 		self.assertFalse(options["can_override_restrictions"])
 		self.assertIn(manager, [s["user"] for s in options["restriction_supervisors"]])
