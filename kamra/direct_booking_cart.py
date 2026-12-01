@@ -38,15 +38,16 @@ def public_rate_plans(property: str, default_plan: dict | None) -> list[dict]:
 	from kamra.room_statistics import category_rules, rate_category
 
 	rules = category_rules(property)
+	from kamra.rate_plan_eligibility import plan_sells_stay
 	plans = frappe.get_all(
 		"Rate Plan", filters={"property": property, "disabled": 0, "show_on_booking_page": 1},
-		fields=["name", "rate_plan_name", "billing_basis"], order_by="rate_plan_name asc",
+		fields=["name", "rate_plan_name", "stay_type"], order_by="rate_plan_name asc",
 	)
 	if default_plan and all(p["name"] != default_plan["name"] for p in plans):
 		plans.insert(0, default_plan)
 	return [
 		{"name": p["name"], "label": p["rate_plan_name"] or p["name"]}
-		for p in plans if (p.get("billing_basis") or "Nightly") == "Nightly"
+		for p in plans if plan_sells_stay(p, 1)
 		and rate_category(property, p["name"]) not in rules.sign_off
 	]
 
