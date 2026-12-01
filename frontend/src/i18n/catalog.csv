@@ -7992,3 +7992,8 @@ Rate plan changed to {label}: {old} is sold only on {stay} stays.,Rate plan chan
 Choose other stay dates or configure a fitting rate plan.,Choose other stay dates or configure a fitting rate plan.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
 Override stay restriction,Override stay restriction,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
 One role per line. These roles may authorize a restricted stay at this property.,One role per line. These roles may authorize a restricted stay at this property.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+Flat (per night or per day),Flat (per night or per day),,,,,,screens/configs.ts,,untranslated
+Billing basis,Billing basis,,,,,,screens/configs.ts,,untranslated
+Minimum stay through,Minimum stay through,,,,,,screens/configs.ts,,untranslated
+Maximum stay through,Maximum stay through,,,,,,screens/configs.ts,,untranslated
+Overnight and Day Use,Overnight and Day Use,,,,,,screens/configs.ts,,untranslated
