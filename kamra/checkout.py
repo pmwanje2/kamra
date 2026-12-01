@@ -588,7 +588,7 @@ def _checkout_context(reservation: str) -> dict:
 			credit = {"policy": credit_policy(res.property), "checks": checks,
 			          "ok": all(c["ok"] for c in checks),
 			          "blocked": any(c["blocked"] for c in checks),
-			          "can_override": can_override()}
+			          "can_override": not any(c.get("credit_hold") for c in checks) and can_override()}
 		late = _late_checkout(res, prop, folio_rows) if not nights_error else None
 
 	pending = _pending_bills(res, modes) if in_house else []

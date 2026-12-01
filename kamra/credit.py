@@ -17,6 +17,10 @@ than `credit_overdue_grace_days` past their due date. The property's
   Block  refused (CREDIT_BLOCKED) unless Finance or a Hotel Admin overrides
          with a reason; the override is logged with who, why and the amount
 
+An accounting credit hold always blocks company billing under Warn and Block.
+Only accounting can release that hold. A positive accounting credit limit
+takes precedence, and pending restaurant bills count towards exposure.
+
 It runs when a stay is booked on company billing (api.create_booking) and
 when a bill moves to the city ledger at check-out (api.check_out,
 ledger.city_ledger_transfer). The role check is on the server; an AI agent
@@ -149,26 +153,46 @@ def in_house_exposure(company: str, property: str,
 	return _round_currency(total, places)
 
 
-def customer_in_house_exposure(customer: str, erp_company: str, *, for_update: bool = False) -> float:
-	"""Unbilled hotel exposure for one accounting customer and company."""
-	from kamra.ledger import _currency_places, _round_currency
+def _company_currency(company: str) -> str | None:
+	if frappe.db.exists("DocType", "Company"):
+		return frappe.get_cached_value("Company", company, "default_currency")
+	return None
+
+
+def customer_in_house_exposure(customer: str, erp_company: str, *, exclude_folios=None,
+                               for_update: bool = False) -> float:
+	"""Read unbilled hotel exposure in the accounting company's currency.
+
+	The for_update keyword is accepted for existing callers. This cross-property
+	snapshot never locks folios; posting locks belong to the individual account.
+	"""
+	from kamra.ledger import round_cents
 
 	if (not customer or not erp_company or not frappe.get_meta("Corporate Account").has_field("customer")
 			or not frappe.get_meta("Property").has_field("company")):
 		return 0.0
-	companies = frappe.get_all("Corporate Account", filters={"customer": customer}, pluck="name", order_by="name")
-	properties = frappe.get_all("Property", filters={"company": erp_company}, pluck="name", order_by="name")
-	if not companies or not properties:
+	currency = _company_currency(erp_company)
+	if not currency:
 		return 0.0
-	places = max(2, *(_currency_places(prop) for prop in properties))
-	total = sum(in_house_exposure(corp, prop, for_update=for_update)
+	companies = frappe.get_all("Corporate Account", filters={"customer": customer}, pluck="name")
+	properties = frappe.get_all("Property", filters={"company": erp_company, "currency": currency}, pluck="name")
+	total = sum(in_house_exposure(corp, prop, exclude_folios=exclude_folios)
 	            for corp in companies for prop in properties)
-	return _round_currency(total, places)
+	return round_cents(total, currency=currency)
 
 
 def _credit_row(rows, company, account):
 	return next((row for row in rows if row.get("company") == company
 	             or (account and row.get("account") == account)), None)
+
+
+def _effective_limit(local_limit: float, row: dict) -> float:
+	erp_limit = row.get("erp_credit_limit")
+	if flt(erp_limit) > 0:
+		return erp_limit
+	if erp_limit is None and local_limit <= 0:
+		return flt(row.get("credit_limit"))
+	return local_limit
 
 
 def check_company_credit(account_or_company: str, property: str,
@@ -230,9 +254,7 @@ def check_company_credit(account_or_company: str, property: str,
 	if src.in_erp:
 		row = _credit_row(src.rows, company, account)
 		if row:
-			erp_limit = flt(row.get("credit_limit"))
-			if erp_limit > 0:
-				limit = erp_limit
+			limit = _effective_limit(limit, row)
 			out["unconsolidated_pos"] = max(0.0, flt(row.get("unconsolidated_pos")))
 			if row.get("credit_hold"):
 				out.update(credit_hold=True, restricted=True)
@@ -242,7 +264,7 @@ def check_company_credit(account_or_company: str, property: str,
 				row["open_items"], row["unapplied_credit"], out["grace_days"],
 				aging_date(property), places=places)
 			threshold = flt(row.get("overdue_billing_threshold"))
-			if threshold > 0 and out["overdue_amount"] > threshold + eps:
+			if threshold > 0:
 				out["overdue_threshold"] = threshold
 	elif account:
 		if lock:
@@ -279,11 +301,12 @@ def check_company_credit(account_or_company: str, property: str,
 		out["reasons"].append(_("The account is restricted{0}.").format(
 			f" ({restricted.restricted_reason})"
 			if restricted.restricted_reason else ""))
-	if "overdue_threshold" in out:
+	threshold = out.get("overdue_threshold", 0.0)
+	if threshold > 0 and out["overdue_amount"] > threshold + eps:
 		out["reasons"].append(_("{0}{1} overdue exceeds the overdue limit of {0}{2} (oldest due {3}).").format(
 			sym, _fmt_money(out["overdue_amount"], display_places),
 			_fmt_money(out["overdue_threshold"], display_places), out["oldest_due_date"]))
-	elif out["overdue_amount"] > eps:
+	elif threshold == 0 and out["overdue_amount"] > eps:
 		if out["grace_days"]:
 			out["reasons"].append(_(
 				"{0}{1} overdue by more than {2} days (oldest due {3}).").format(
@@ -318,7 +341,7 @@ def enforce_company_credit(company: str, property: str, amount: float,
 	res = check_company_credit(company, property, amount, exclude_folios,
 	                           lock=True)
 	if res.get("credit_hold"):
-		frappe.throw(_("{0}: {1} - {2}").format(BLOCKED, company, " ".join(res["reasons"])),
+		frappe.throw(f"{BLOCKED}: {company} - {' '.join(res['reasons'])}",
 		             CreditBlocked, title=_("Company credit"))
 	if res["ok"]:
 		return res
@@ -366,7 +389,8 @@ def enforce_company_credit(company: str, property: str, amount: float,
 def _snapshot(res: dict) -> dict:
 	keys = ("company", "account", "policy", "amount", "credit_limit",
 	        "ar_balance", "in_house", "exposure", "over_limit_by",
-	        "overdue_amount", "oldest_due_date", "grace_days", "reasons")
+	        "overdue_amount", "oldest_due_date", "grace_days", "reasons",
+	        "unconsolidated_pos", "credit_hold", "overdue_threshold")
 	return {k: res.get(k) for k in keys}
 
 
@@ -472,15 +496,19 @@ def company_credit_terms(company: str, property: str):
 	from kamra.erp_books import receivables_source
 	from kamra.ledger import _currency_places, _round_currency
 	src = receivables_source(property, company=company, strict=False)
-	erp_limit = 0.0
+	local_limit = flt(account.credit_limit) if account else 0.0
+	row = {}
+	credit_source = "city_ledger"
 	credit_hold = False
 	if src.unavailable:
+		credit_source = "unavailable"
+		credit_hold = None
 		balance = None
 	elif src.in_erp:
-		row = _credit_row(src.rows, company, account.name if account else None)
-		if row:
-			erp_limit = flt(row.get("credit_limit"))
-			credit_hold = bool(row.get("credit_hold"))
+		row = _credit_row(src.rows, company, account.name if account else None) or {}
+		if flt(row.get("erp_credit_limit")) > 0:
+			credit_source = "erp"
+		credit_hold = bool(row.get("credit_hold"))
 		balance = _round_currency(row.get("balance"), _currency_places(property)) if row else 0.0
 	else:
 		balance = flt(account.balance) if account else 0.0
@@ -488,8 +516,10 @@ def company_credit_terms(company: str, property: str):
 		"company": company,
 		"credit_allowed": credit_applies(company),
 		"account": account.name if account else None,
-		"credit_limit": erp_limit if erp_limit > 0 else flt(account.credit_limit if account else 0),
-		"credit_source": "erp" if erp_limit > 0 else "city_ledger",
+		"credit_limit": _effective_limit(local_limit, row),
+		"local_credit_limit": local_limit,
+		"erp_credit_limit": row.get("erp_credit_limit"),
+		"credit_source": credit_source,
 		"credit_hold": credit_hold,
 		"credit_days": int(account.credit_days or 0) if account else 0,
 		"use_default_credit_days": bool(account.use_default_credit_days)
@@ -523,7 +553,7 @@ def set_company_credit_terms(company: str, property: str,
 	before = {"credit_limit": flt(acc.credit_limit),
 	          "credit_days": int(acc.credit_days or 0),
 	          "use_default_credit_days": int(acc.use_default_credit_days or 0)}
-	if credit_limit not in (None, ""):
+	if credit_limit not in (None, "") and company_credit_terms(company, property)["credit_source"] == "city_ledger":
 		limit = flt(credit_limit)
 		if limit < 0:
 			frappe.throw(_("The credit limit can't be negative."))

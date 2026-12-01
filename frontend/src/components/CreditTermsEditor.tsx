@@ -15,6 +15,7 @@ interface Terms {
   credit_allowed: boolean
   account: string | null
   credit_limit: number
+  credit_source?: "erp" | "city_ledger" | "unavailable"
   credit_days: number
   use_default_credit_days: boolean
   effective_credit_days: number
@@ -52,6 +53,8 @@ export default function CreditTermsEditor({ row }: { row: Row; reload: () => voi
       .catch((e) => setErr(serverError(e)))
   }, [row.name])
 
+  const limitReadOnly = terms?.credit_source === "erp" || terms?.credit_source === "unavailable"
+
   async function save() {
     setBusy(true)
     setErr(null)
@@ -60,7 +63,7 @@ export default function CreditTermsEditor({ row }: { row: Row; reload: () => voi
         await call<Terms>("kamra.credit.set_company_credit_terms", {
           company: row.name,
           property: getCurrentProperty(),
-          credit_limit: Number(limit || 0),
+          ...(limitReadOnly ? {} : { credit_limit: Number(limit || 0) }),
           credit_days: Number(days || 0),
           use_default_credit_days: useDefault ? 1 : 0,
         }),
@@ -103,13 +106,16 @@ export default function CreditTermsEditor({ row }: { row: Row; reload: () => voi
             inputMode="decimal"
             className={inputCls}
             value={limit}
-            disabled={!terms.can_edit}
+            disabled={!terms.can_edit || limitReadOnly}
             onChange={(e) => {
               setSaved(false)
               setLimit(e.target.value)
             }}
           />
-          <span className="mt-0.5 block text-xs text-muted-ink">{t("0 = no limit")}</span>
+          <span className="mt-0.5 block text-xs text-muted-ink">
+            {terms.credit_source === "unavailable" ? t("Unavailable")
+              : limitReadOnly ? t("Kept in the accounting system") : t("0 = no limit")}
+          </span>
         </label>
         <div className="text-sm">
           <span className="mb-1 block text-muted-ink">{t("Payment terms")}</span>

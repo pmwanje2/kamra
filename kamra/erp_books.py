@@ -141,6 +141,15 @@ def _money(value, label: str, places: int = 2) -> float:
 	return _round_currency(value, places)
 
 
+def _optional_credit_amount(value, places: int, *, default=0.0):
+	"""Validate the sign before rounding, including fractions of a minor unit."""
+	if value is None:
+		return default
+	if _negative_amount(value):
+		raise ValueError("Invalid receivables response.")
+	return _money(value, "receivables", places)
+
+
 def erp_receivables(property: str, *, company: str | None = None,
                     require_schedule: bool = False) -> list[dict] | None:
 	"""Live ERP Customer receivable accounts and open vouchers for `property`
@@ -202,6 +211,9 @@ def erp_receivables(property: str, *, company: str | None = None,
 		if require_schedule and (_negative_amount(raw_credit) or _negative_amount(raw_open_balance)):
 			return None
 		try:
+			erp_limit = _optional_credit_amount(row.get("erp_credit_limit"), places, default=None)
+			threshold = _optional_credit_amount(row.get("overdue_billing_threshold"), places)
+			pending_pos = _optional_credit_amount(row.get("unconsolidated_pos"), places)
 			credit = _money(raw_credit, "receivables", places)
 			open_balance = _money(raw_open_balance, "receivables", places)
 		except ValueError:
@@ -222,13 +234,13 @@ def erp_receivables(property: str, *, company: str | None = None,
 			"customer": row.get("customer") or row.get("company") or None,
 			"account_number": row.get("account_number") or "",
 			"credit_limit": _money(limit if limit is not None else 0.0, "receivables", places),
-			"has_erp_credit_limit": limit is not None,
+			"erp_credit_limit": erp_limit,
 			"credit_hold": any(row.get(flag) for flag in ("credit_hold", "is_frozen", "disabled", "on_hold")),
 			"is_frozen": bool(row.get("is_frozen")),
 			"disabled": bool(row.get("disabled")),
 			"on_hold": bool(row.get("on_hold")),
-			"overdue_billing_threshold": _money(row.get("overdue_billing_threshold", 0.0), "receivables", places),
-			"unconsolidated_pos": _money(row.get("unconsolidated_pos", 0.0), "receivables", places),
+			"overdue_billing_threshold": threshold,
+			"unconsolidated_pos": pending_pos,
 			"balance": balance,
 			"open_balance": open_balance,
 			"unapplied_credit": credit,
