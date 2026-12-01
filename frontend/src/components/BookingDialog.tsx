@@ -460,7 +460,7 @@ export function BookingDialog(props: {
         const governed = o.all_active_plans_tariff && o.rate_plans.length > 0
         const negotiated = o.companies?.find(c => c.name === f.company)?.negotiated_rate_plan
           || o.travel_agents?.find(a => a.name === f.travel_agent)?.negotiated_rate_plan
-        const defaultRate = o.rate_plans.find(p => p.name === negotiated)?.name || o.default_rate_plan || o.default_plan || ""
+        const defaultRate = negotiated ? "" : o.default_rate_plan || o.default_plan || ""
         const rateValid = !f.rate_plan || o.rate_plans.some((rp) => rp.name === f.rate_plan)
         const canKeepBlankRate = (!o.rate_plan_required && !governed) || !!f.company
         const nextRate = isInitial && !ratePlanTouched.current
@@ -523,13 +523,18 @@ export function BookingDialog(props: {
     name, rows?.find(p => p.name === name)?.restrictions])
   const signOff = moreRooms.length === 0 && approval?.key === approvalKey(form.rate_plan) ? approval.sign : undefined
   const noPlan = rows?.length === 0 && planRequired
-  const rateProblem = serverRateError || (noPlan
+  const contractNeedsChoice = !!(negotiatedPlan && rows && !form.rate_plan && dated.data?.default_plan !== negotiatedPlan)
+  const rateProblem = serverRateError || (contractNeedsChoice ? t("Choose a rate plan for this booking.") : noPlan
     ? (dayUse ? t("No rate plan sells day use") : t("No rate plan sells overnight stays"))
     : !signOff && selectedRow?.restricted ? selectedRow.restriction_reason : "")
   const orderedPlans = rows
     ? rows.filter(p => p.available !== false && (!p.restricted || showClosed || p.name === form.rate_plan))
       .map(p => ({ ...p, rate_plan_name: p.label }))
     : !checkOut || !form.room_type ? options?.rate_plans ?? [] : []
+  useEffect(() => {
+    if (negotiatedPlan && !ratePlanTouched.current && dated.data?.default_plan === negotiatedPlan && !form.rate_plan)
+      setForm(f => ({ ...f, rate_plan: negotiatedPlan }))
+  }, [negotiatedPlan, dated.data, form.rate_plan])
   const initializedDatedPlan = useRef(false)
   useEffect(() => {
     if (!rows || !options || initializedDatedPlan.current) return
@@ -1173,8 +1178,7 @@ export function BookingDialog(props: {
       if (ratePlanTouched.current) return next
       const negotiated = options?.companies?.find(c => c.name === next.company)?.negotiated_rate_plan
         || options?.travel_agents?.find(a => a.name === next.travel_agent)?.negotiated_rate_plan
-      next.rate_plan = options?.rate_plans.find(p => p.name === negotiated)?.name
-        || options?.default_rate_plan || options?.default_plan || ""
+      next.rate_plan = negotiated ? "" : options?.default_rate_plan || options?.default_plan || ""
       return next
     })
   }
