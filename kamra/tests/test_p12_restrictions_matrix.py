@@ -318,6 +318,11 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		finally:
 			frappe.db._cursor.execute("drop temporary table `tabRate Plan`")
 
+	def test_unclassified_time_billing_cannot_leak_into_overnight_sales(self):
+		from kamra.rate_plan_eligibility import plan_sells_stay
+		for basis in ("Hourly", "Block"):
+			self.assertFalse(plan_sells_stay({"stay_type": "", "billing_basis": basis}, 1))
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
