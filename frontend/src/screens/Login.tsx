@@ -4,10 +4,16 @@ import { login, requestPasswordReset, serverError } from "../lib/api"
 import BrandMark from "../components/BrandMark"
 import { product, whiteLabel } from "../lib/brand"
 import { Button } from "../components/ui/button"
-import { getSiteInfo, versionLabel } from "../lib/siteInfo"
+import { getSiteInfo, versionLabel, type SocialLogin } from "../lib/siteInfo"
 import { getLang, setLang, type Lang } from "../lib/dir"
 import { useOfferedLanguages, useT, t as translate } from "../lib/i18n"
 
+
+function safeAuthUrl(url: string): boolean {
+  if (typeof url !== "string" || /[\s\\]/.test(url)) return false
+  if (url.startsWith("/")) return !url.startsWith("//")
+  return /^https?:\/\//i.test(url) && URL.canParse(url)
+}
 
 const inputCls =
   "w-full rounded border border-control bg-surface px-3 py-2 text-sm " +
@@ -32,6 +38,7 @@ export default function Login(props: { onSuccess: () => void }) {
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<"sign-in" | "forgot">("sign-in")
   const [resetSent, setResetSent] = useState(false)
+  const [providers, setProviders] = useState<SocialLogin[]>([])
   // Demo accounts only exist on the seeded demo site; hide them elsewhere.
   const [demoMode, setDemoMode] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -42,7 +49,9 @@ export default function Login(props: { onSuccess: () => void }) {
   }, [lang])
 
   useEffect(() => {
-    getSiteInfo().then((info) => {
+    // Frappe issues a single-use OAuth state for each authorization URL.
+    getSiteInfo(true).then((info) => {
+      setProviders((info.social_logins ?? []).filter(provider => safeAuthUrl(provider.auth_url)))
       setDemoMode(Boolean(info.demo_mode))
       setVersion(versionLabel(info))
     })
@@ -132,6 +141,19 @@ export default function Login(props: { onSuccess: () => void }) {
             submit()
           }}
         >
+          {providers.length > 0 && (
+            <>
+              {providers.map(provider => (
+                <Button key={provider.name} type="button" className="w-full justify-center"
+                  onClick={() => window.location.assign(provider.auth_url)}>
+                  {t("Sign in with {provider_name}", { provider_name: provider.provider_name })}
+                </Button>
+              ))}
+              <p className="border-t border-control pt-3 text-center text-xs text-muted-ink">
+                {t("Or sign in with email and password")}
+              </p>
+            </>
+          )}
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-secondary-ink">
               {t("Email or username")}

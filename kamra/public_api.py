@@ -6,20 +6,20 @@ behind auth. Money still comes only from the pricing engine.
 """
 
 import base64
-from io import BytesIO
 import re
 from decimal import Decimal
 from hmac import compare_digest
+from io import BytesIO
 
 import frappe
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_days, cint, date_diff
 
-from kamra.labels import room_type_label
 from kamra.authz import act_as
 from kamra.booking_slugs import resolve_public_slug, slugify
-from kamra.branding import brand_context, brand_logo, product_name, white_label
+from kamra.branding import app_path, brand_context, brand_logo, product_name, white_label
 from kamra.install import AGENT_EMAIL
+from kamra.labels import room_type_label
 from kamra.precheckin_links import active as _precheckin_link_active
 
 
@@ -291,6 +291,32 @@ def resolve_slug(slug: str):
 	return resolve_public_slug(slug)
 
 
+def _social_logins() -> list[dict]:
+	"""Public provider metadata for the guest login screen."""
+	try:
+		from frappe.utils.oauth import get_oauth2_authorize_url
+
+		keys = frappe.get_all(
+			"Social Login Key",
+			filters={"enable_social_login": 1},
+			fields=["name", "provider_name"],
+			order_by="name asc",
+		)
+	except Exception:
+		return []
+
+	providers = []
+	for key in keys:
+		try:
+			auth_url = get_oauth2_authorize_url(key.name, redirect_to=app_path())
+		except Exception:
+			# One incomplete configuration must not hide the other sign-in options.
+			continue
+		if auth_url:
+			providers.append({"name": key.name, "provider_name": key.provider_name or key.name, "auth_url": auth_url})
+	return providers
+
+
 @frappe.whitelist(allow_guest=True)
 def site_info():
 	"""Public site metadata for the login/boot screen.
@@ -302,6 +328,7 @@ def site_info():
 	from kamra import __version__
 	info = {
 		"demo_mode": frappe.db.get_default("kamra_demo_mode") == "1",
+		"social_logins": _social_logins(),
 		**_brand(),
 	}
 	info["brand"] = brand_context(info["brand_logo"])
