@@ -1165,7 +1165,7 @@ export const transactionCodesConfig: ScreenConfig = {
   doctype: "Transaction Code",
   title: "Transaction Codes",
   description:
-    "Chart of posting codes for the folio journal - revenue, payment, tax, package and adjustment. Ledgers and night audit group by these. Leave Property blank for every property; set it to override for one hotel only.",
+    "Chart of posting codes for the folio journal - revenue, payment, tax, package and adjustment. Ledgers and night audit group by these. Leave Property blank to make the code available to every property. Select a property to limit the code to that hotel.",
   searchFields: ["code", "description", "revenue_group"],
   filters: [
     { field: "txn_type", label: "Type",
@@ -1188,7 +1188,7 @@ export const transactionCodesConfig: ScreenConfig = {
       hint: "Short stable id (e.g. 1000). Becomes the document name - do not rename after use." },
     { field: "description", label: "Description", type: "data", required: true },
     { field: "property", label: "Property", type: "link", linkDoctype: "Property",
-      hint: "Blank = all properties. Set only for a property-specific override." },
+      hint: "Leave Property blank to make the code available to every property. Select a property to limit the code to that hotel." },
     { field: "txn_type", label: "Type", type: "select", required: true,
       options: ["Revenue", "Payment", "Tax", "Package", "Adjustment"] },
     { field: "revenue_group", label: "Revenue group", type: "data",

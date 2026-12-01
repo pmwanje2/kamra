@@ -78,15 +78,20 @@ PACKAGE_AND_FIXED_CODES = (
 )
 
 
-def ensure_default_transaction_codes(property: str | None = None) -> None:
+def _insert_shared_code(fields: dict) -> None:
+	doc = frappe.get_doc({"doctype": "Transaction Code", "property": None, **fields})
+	# A seeder can run under a cashier whose sole hotel is the default for new documents.
+	doc.dont_update_if_missing.append("property")
+	doc.insert(ignore_permissions=True)
+
+
+def ensure_default_transaction_codes() -> None:
 	for charge_type, (code, desc, group, _) in CHARGE_TYPE_TO_CODE.items():
 		if frappe.db.exists("Transaction Code", code):
 			continue
-		frappe.get_doc({
-			"doctype": "Transaction Code",
+		_insert_shared_code({
 			"code": code,
 			"description": desc,
-			"property": None if charge_type == "Outlet Tip" else property,
 			"tax_exempt": int(charge_type == "Outlet Tip"),
 			"txn_type": "Non-Revenue" if charge_type == "Outlet Tip" else "Adjustment" if charge_type in (
 				"Discount", "Allowance", "Opening Balance")
@@ -95,47 +100,42 @@ def ensure_default_transaction_codes(property: str | None = None) -> None:
 			"subgroup": charge_type,
 			"charge_type": charge_type,
 			"is_alcohol": 0,
-		}).insert(ignore_permissions=True)
+		})
 	for code, desc, group, subgroup, charge_type, is_alc in EXTRA_REVENUE_CODES:
 		if frappe.db.exists("Transaction Code", code):
 			continue
-		frappe.get_doc({
-			"doctype": "Transaction Code",
+		_insert_shared_code({
 			"code": code,
 			"description": desc,
-			"property": property,
 			"txn_type": "Revenue",
 			"revenue_group": group,
 			"subgroup": subgroup,
 			"charge_type": charge_type,
 			"is_alcohol": is_alc,
-		}).insert(ignore_permissions=True)
+		})
 	for kind, (code, desc, group) in PAYMENT_CODES.items():
 		if frappe.db.exists("Transaction Code", code):
 			continue
-		frappe.get_doc({
-			"doctype": "Transaction Code",
+		_insert_shared_code({
 			"code": code,
 			"description": desc,
 			"txn_type": "Payment",
 			"revenue_group": group,
 			"subgroup": kind,
-		}).insert(ignore_permissions=True)
+		})
 	for code, desc, txn_type, group, charge_type in PACKAGE_AND_FIXED_CODES:
 		if frappe.db.exists("Transaction Code", code):
 			continue
-		frappe.get_doc({
-			"doctype": "Transaction Code",
+		_insert_shared_code({
 			"code": code,
 			"description": desc,
-			"property": property,
 			"txn_type": txn_type,
 			"revenue_group": group,
 			"subgroup": desc,
 			"charge_type": charge_type,
 			"is_alcohol": 0,
 			"disabled": 0,
-		}).insert(ignore_permissions=True)
+		})
 
 
 def code_for_charge_type(charge_type: str) -> str | None:

@@ -462,7 +462,8 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 	def full_scope(self):
 		return self.persona(frappe.get_all("Property", pluck="name"))
 
-	def new_code(self, prop=None):
+	def new_code(self, prop=""):
+		# None allows Frappe to default a new document to the sole permitted property.
 		return frappe.get_doc({"doctype": "Transaction Code", "code": frappe.generate_hash(length=10),
 			"description": "Scope test", "txn_type": "Revenue", "property": prop})
 
@@ -507,7 +508,8 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 
 	def test_shared_to_home(self):
 		self.tc.property = HOME
-		self.assertFalse(authz.property_has_permission(self.tc, "write"))
+		with self.assertRaises(frappe.PermissionError):
+			self.tc.check_permission("write")
 		self.assertFalse(self.tc.reload().property)
 
 	def test_home_to_shared(self):
@@ -531,6 +533,7 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 		self.tc.save()
 		self.assertEqual(self.tc.reload().description, "Updated")
 		doc = self.new_code().insert()
+		self.assertFalse(doc.reload().property)
 		doc.delete()
 		self.assertFalse(frappe.db.exists(doc.doctype, doc.name))
 
@@ -598,7 +601,8 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 		doc.property = HOME
 		for strict in (0, 1):
 			with self.subTest(strict=strict), patch.dict(frappe.conf, {"kamra_strict_property_scope": strict}):
-				self.assertFalse(authz.property_has_permission(doc, "write"))
+				with self.assertRaises(frappe.PermissionError):
+					doc.check_permission("write")
 				self.assertEqual(frappe.db.get_value("Room", doc.name, "property"), OTHER)
 
 	def test_seeder_only_creates_shared_codes(self):
@@ -609,6 +613,7 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 		codes = {row[0] for group in (ledger.CHARGE_TYPE_TO_CODE.values(), ledger.EXTRA_REVENUE_CODES,
 			ledger.PAYMENT_CODES.values(), ledger.PACKAGE_AND_FIXED_CODES) for row in group}
 		frappe.db.delete("Transaction Code", {"name": ["in", list(codes)]})
+		self.switch(self.partial)
 		ledger.ensure_default_transaction_codes()
 		rows = frappe.get_all("Transaction Code", filters={"name": ["in", list(codes)]}, fields=["name", "property"])
 		self.assertEqual({row.name for row in rows}, codes)

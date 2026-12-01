@@ -1,7 +1,7 @@
 """Property-scoped tender vocabulary and validation without a database."""
 
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -123,6 +123,9 @@ class TenderModesTest(unittest.TestCase):
 		with (
 			self.bridge(MAPPED),
 			patch.object(api, "_pin_guard"),
+			patch("kamra.cashier.require_open_session", return_value=None),
+			patch("kamra.folio.payment_savepoint", nullcontext),
+			patch("kamra.traces.assert_no_blocking_alerts"),
 			patch("frappe.get_doc", return_value=folio),
 			patch(
 				"kamra.business_date.get_business_date",
