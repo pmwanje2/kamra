@@ -633,6 +633,23 @@ class ERPBooksFenceTestCase(AuditTestCase):
 				self.assertIsNone(erp_receivables(PROP_A, require_schedule=True))
 				del row[key]
 
+	def test_legacy_limit_stays_out_of_editable_credit_terms(self):
+		from kamra import credit
+		company, account, _ = self._seed_stale_city_ledger(credit_limit=0)
+		self.keeps(receivables=RECEIVABLES)
+		row = {"company": company, "credit_limit": 1000, "balance": 0, "open_items": []}
+		self.ar_answer = {"accounts": [row]}
+		with self.installed():
+			terms = credit.company_credit_terms(company, PROP_A)
+			self.assertEqual(terms["credit_source"], "city_ledger")
+			self.assertEqual(terms["credit_limit"], 0)
+			self.assertTrue(credit.check_company_credit(company, PROP_A, 800)["ok"])
+			updated = credit.set_company_credit_terms(company, PROP_A, credit_days=21)
+			self.assertEqual(updated["credit_days"], 21)
+			self.assertEqual(frappe.db.get_value("City Ledger Account", account, "credit_limit"), 0)
+			row["credit_limit"] = 500
+			self.assertEqual(credit.check_company_credit(company, PROP_A, 800)["over_limit_by"], 300)
+
 	def test_terms_save_preserves_local_limit_when_accounting_owns_it(self):
 		from kamra import credit
 		company, account, _ = self._seed_stale_city_ledger(credit_limit=500)
