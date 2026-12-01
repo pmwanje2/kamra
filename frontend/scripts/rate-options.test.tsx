@@ -227,6 +227,7 @@ describe("Rate Options", () => {
           restrictions: [{ code: "cta", message: "Closed to arrival" }] })
         return { ...data, can_override_restrictions: false, restriction_supervisors: [{ user: "manager", full_name: "Manager" }] }
       }
+      if (method === "kamra.api.create_group_booking") throw new Error("Group request declined")
       if (method === "kamra.api.create_booking") throw Object.assign(new Error("New stop-sell"), { body: '{"exc_type":"StayRestrictionError"}' })
       return original(method, args)
     })
@@ -254,6 +255,12 @@ describe("Rate Options", () => {
       await act(() => new Promise(resolve => setTimeout(resolve, 20)))
       expect(rpc.mock.calls.filter(([m]) => m === "kamra.api.get_quote").at(-1)?.[1]).toMatchObject({ rate_plan: "CORP" })
     })
+    await act(async () => button("Add another room")!.click())
+    await act(async () => button("Confirm booking")!.click())
+    const group = rpc.mock.calls.find(([m]) => m === "kamra.api.create_group_booking")?.[1]
+    expect(group).toBeDefined()
+    expect(group).not.toHaveProperty("restriction_supervisor_pin")
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove room 2"]')!.click())
     await act(async () => button("Confirm booking")!.click())
     const sent = rpc.mock.calls.find(([m]) => m === "kamra.api.create_booking")?.[1]
     expect(sent).toMatchObject({ rate_plan: "CORP", restriction_override_reason: "Group release",
