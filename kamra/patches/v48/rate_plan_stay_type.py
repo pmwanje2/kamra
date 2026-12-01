@@ -1,0 +1,21 @@
+"""Classify legacy plans before model sync assigns the new Overnight default."""
+import frappe
+
+
+def execute():
+	if not frappe.db.table_exists("Rate Plan"):
+		return
+	if not frappe.db.has_column("Rate Plan", "stay_type"):
+		frappe.db.add_column("Rate Plan", "stay_type", "varchar(140)")
+	if frappe.db.has_column("Rate Plan", "custom_tariff_price_list"):
+		for (name,) in frappe.db.sql("""
+			select name from `tabRate Plan` where billing_basis in ('Hourly', 'Block')
+			and coalesce(custom_tariff_price_list, '') <> ''
+		"""):
+			frappe.logger("kamra").warning("Review tariff-linked time billing on Rate Plan %s", name)
+	frappe.db.sql("""
+		update `tabRate Plan` set stay_type = case
+			when billing_basis in ('Hourly', 'Block') then 'Day Use'
+			else 'Overnight and Day Use' end
+		where coalesce(stay_type, '') = ''
+	""")
