@@ -268,6 +268,14 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		self.assertIn("Group release", log.rationale)
 		self.assertEqual({v["code"] for v in json.loads(log.after_snapshot)["violations"]}, {"cta", "stop_sell"})
 
+	def test_stay_type_patch_can_add_column_before_model_sync(self):
+		from unittest.mock import patch
+		from kamra.patches.v48 import rate_plan_stay_type
+		# Simulate pre-sync metadata; the real test site has the current schema.
+		with patch.object(frappe.db, "has_column", return_value=False), patch("frappe.database.schema.add_column") as add:
+			rate_plan_stay_type.execute()
+		add.assert_called_once_with("Rate Plan", "stay_type", "Select")
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
