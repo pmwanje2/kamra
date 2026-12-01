@@ -524,7 +524,7 @@ export function BookingDialog(props: {
   const approvalKey = (name: string) => JSON.stringify([getCurrentProperty(), form.room_type, form.check_in_date, checkOut,
     name, rows?.find(p => p.name === name)?.restrictions])
   const signOff = approval?.key === approvalKey(form.rate_plan) ? approval.sign : undefined
-  const noPlan = rows?.length === 0 && (dayUse || planRequired || !!options?.rate_plans.length)
+  const noPlan = rows?.length === 0 && planRequired
   const rateProblem = serverRateError || (noPlan
     ? (dayUse ? t("No rate plan sells day use") : t("No rate plan sells overnight stays"))
     : !signOff && selectedRow?.restricted ? selectedRow.restriction_reason : "")
