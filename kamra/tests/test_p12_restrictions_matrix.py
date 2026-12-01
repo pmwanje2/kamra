@@ -258,6 +258,24 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		finally:
 			frappe.db._cursor.execute("drop temporary table `tabRate Plan`")
 
+	def test_override_requires_review_of_every_current_violation(self):
+		h = self._make_hotel()
+		bulk_set_restrictions(h.property, day(4), day(4), cta=1)
+		approved = [{"code": "cta", "date": day(4)}]
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            rate_plan=h.rate_plan, guest_name="Date-specific approval", phone="+12025550129",
+		            restriction_override_reason="Manager release")
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args)
+		bulk_set_restrictions(h.property, day(4), day(4), cta=1, stop_sell=1)
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args, restriction_override_violations=approved)
+		approved.append({"code": "stop_sell", "date": day(3)})
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args, restriction_override_violations=approved)
+		approved.append({"code": "stop_sell", "date": day(4)})
+		self.assertTrue(api.create_booking(**args, restriction_override_violations=approved)["reservation"])
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
@@ -356,7 +374,8 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		            guest_name="Manager approval", phone="+12025550144", rate_plan=h.rate_plan)
 		with self.assertRaises(StayRestrictionError):
 			api.create_booking(**args)
-		args.update(restriction_override_reason="Group release", restriction_supervisor_user=manager)
+		args.update(restriction_override_reason="Group release", restriction_supervisor_user=manager,
+		            restriction_override_violations=[{"code": code, "date": day(4)} for code in ("cta", "stop_sell")])
 		with self.assertRaises(frappe.PermissionError):
 			api.create_booking(**args, restriction_supervisor_pin="0000")
 		key = api.create_booking(**args, restriction_supervisor_pin="3462")["reservation"]
@@ -397,7 +416,8 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		            rate_plan=h.rate_plan, guest_name="Authorized stay", phone="+12025550130")
 		with self.assertRaises(StayRestrictionError):
 			api.create_booking(**args, restriction_override_reason="  ")
-		key = api.create_booking(**args, restriction_override_reason="Released by revenue")["reservation"]
+		key = api.create_booking(**args, restriction_override_reason="Released by revenue",
+		                         restriction_override_violations=[{"code": "stop_sell", "date": day(4)}])["reservation"]
 		self.assertEqual(frappe.db.get_value("Agent Action Log", {"reference_name": key,
 			"action_type": "stay_restriction_override"}, "approver"), "Administrator")
 
