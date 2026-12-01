@@ -216,6 +216,22 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		q = api.get_quote(h.property, h.std, day(4), day(5), rate_plan=night_plan.name)
 		self.assertFalse(q["restriction"]["allowed"])
 
+	def test_time_billing_requires_day_use_and_flat_tariffs(self):
+		h = self._make_hotel()
+		plan = frappe.get_doc("Rate Plan", h.rate_plan)
+		for basis in ("Hourly", "Block"):
+			plan.billing_basis = basis
+			for stay in ("Overnight", "Overnight and Day Use"):
+				plan.stay_type = stay
+				with self.assertRaisesRegex(frappe.ValidationError, "Day Use"):
+					plan.validate()
+			plan.stay_type = "Day Use"
+			plan.validate()
+			plan.custom_tariff_price_list = "Approved"
+			with self.assertRaisesRegex(frappe.ValidationError, "approved contract tariff"):
+				plan.validate()
+			plan.custom_tariff_price_list = None
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
