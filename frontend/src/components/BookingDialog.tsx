@@ -978,7 +978,6 @@ export function BookingDialog(props: {
           ...viaArgs,
           // a comp or house-use plan: one sign-off for every room
           ...compSignOff,
-    ...signOff,
         })
         if (out.skipped.length > 0) {
           setError(
