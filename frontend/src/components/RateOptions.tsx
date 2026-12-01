@@ -74,24 +74,7 @@ interface Options {
 /** The stay's rate, explained: each night's BAR and what moved it, the whole
  *  stay under each rate plan, and the voucher. Every figure is a real quote;
  *  picking a plan here picks it on the booking. */
-export function RateOptions({
-  roomType,
-  checkIn,
-  checkOut,
-  adults,
-  children,
-  extraBeds,
-  mealPlan,
-  voucher,
-  ratePlan,
-  onPickPlan,
-  nightPrices,
-  onNightPrices,
-  canSetPrice,
-  lockedNote,
-  planRequired,
-  company, travelAgent, onStayLength, onOverride, showClosed: controlledClosed, onShowClosed, slot,
-}: {
+interface RateOptionsProps {
   onStayLength?: (nights: number) => void
   onOverride?: (name: string, sign: OverrideSignOff) => void
   showClosed?: boolean
@@ -118,14 +101,19 @@ export function RateOptions({
   /** the booking's company: each plan is priced at its own tariff (OPERA Rate Query with a Company) */
   company?: string
   travelAgent?: string
-}) {
+}
+
+type Query = Pick<RateOptionsProps, "roomType" | "checkIn" | "checkOut" | "adults" | "children" |
+  "extraBeds" | "mealPlan" | "voucher" | "ratePlan" | "company" | "travelAgent">
+
+export function useRateOptions({ roomType, checkIn, checkOut, adults, children, extraBeds, mealPlan,
+  voucher, ratePlan, company, travelAgent }: Query) {
   const { t } = useT()
-  const [data, setData] = useState<Options | null>(null)
+  const key = JSON.stringify([getCurrentProperty(), roomType, checkIn, checkOut, adults, children, company, travelAgent])
+  const [result, setResult] = useState<{ key: string; data: Options } | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  // what is being typed, before it is a valid price (a night's text, or the room total)
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [syncRev, setSyncRev] = useState(0)
-  const inputs = useRef<Record<string, HTMLInputElement | null>>({})
+
 
   useEffect(() => {
     const bump = () => setSyncRev((v) => v + 1)
@@ -154,7 +142,7 @@ export function RateOptions({
       })
         .then((d) => {
           if (live) {
-            setData(d)
+            setResult({ key, data: d })
             setErr(null)
           }
         })
@@ -164,8 +152,22 @@ export function RateOptions({
       live = false
       clearTimeout(h)
     }
-  }, [roomType, checkIn, checkOut, adults, children, extraBeds, mealPlan, voucher, ratePlan, company, travelAgent, t, syncRev])
+  }, [roomType, checkIn, checkOut, adults, children, extraBeds, mealPlan, voucher, ratePlan, company, travelAgent, t, syncRev, key])
 
+  return { data: result?.key === key ? result.data : null, err }
+}
+
+export function RateOptions(props: RateOptionsProps) {
+  const result = useRateOptions(props)
+  return <RateOptionsCards {...props} {...result} />
+}
+
+export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, ratePlan, onPickPlan,
+  nightPrices, onNightPrices, canSetPrice, lockedNote, planRequired, onStayLength, onOverride,
+  showClosed: controlledClosed, onShowClosed, slot }: RateOptionsProps & ReturnType<typeof useRateOptions>) {
+  const { t } = useT()
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const inputs = useRef<Record<string, HTMLInputElement | null>>({})
   const [storedClosed, setStoredClosed] = useState(readClosedPreference)
   const showClosed = controlledClosed ?? storedClosed
   const [panel, setPanel] = useState<string | null>(null)

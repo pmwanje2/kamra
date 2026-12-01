@@ -7980,3 +7980,15 @@ Gross,Gross,الإجمالي قبل العمولة,Importe bruto,Valor bruto,毛
 Transaction limit,Transaction limit,الحد الأقصى للمعاملة,Límite por transacción,Limite por transação,单笔交易限额,Plafond par transaction,screens/CurrencyDesk.tsx,,translated
 Sign in with {provider_name},Sign in with {provider_name},تسجيل الدخول باستخدام {provider_name},Iniciar sesión con {provider_name},Entrar com {provider_name},使用 {provider_name} 登录,Se connecter avec {provider_name},screens/Login.tsx,provider_name,translated
 Or sign in with email and password,Or sign in with email and password,أو سجّل الدخول باستخدام البريد الإلكتروني وكلمة المرور,O inicia sesión con tu correo electrónico y contraseña,Ou entre com e-mail e senha,或使用电子邮件和密码登录,Ou connectez-vous avec votre adresse e-mail et votre mot de passe,screens/Login.tsx,,translated
+Show closed rates ({count}),Show closed rates ({count}),,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,count,untranslated
+Extend to {n} nights,Extend to {n} nights,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,n,untranslated
+Shorten to {n} nights,Shorten to {n} nights,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,n,untranslated
+Override reason,Override reason,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+Book with override,Book with override,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+ — closed: {reason}, — closed: {reason},,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,reason,untranslated
+No rate plan sells day use,No rate plan sells day use,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+No rate plan sells overnight stays,No rate plan sells overnight stays,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+Rate plan changed to {label}: {old} is sold only on {stay} stays.,Rate plan changed to {label}: {old} is sold only on {stay} stays.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,"label,old,stay",untranslated
+Choose other stay dates or configure a fitting rate plan.,Choose other stay dates or configure a fitting rate plan.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+Override stay restriction,Override stay restriction,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
+One role per line. These roles may authorize a restricted stay at this property.,One role per line. These roles may authorize a restricted stay at this property.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
