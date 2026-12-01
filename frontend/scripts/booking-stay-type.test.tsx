@@ -83,3 +83,12 @@ it("gives French-speaking staff the flat billing label and restriction actions",
   expect(fr).toHaveProperty("Flat (per night or per day)", "Forfait (par nuit ou par jour)")
   expect(fr).toHaveProperty("Book with override", "Réserver avec dérogation")
 })
+
+it("translates stay types and restriction actions in every desk locale", () => {
+  const dictionaries = import.meta.glob<Record<string, string>>("../src/i18n/locales/*.json", { eager: true, import: "default" })
+  for (const [locale, text] of Object.entries(dictionaries)) {
+    for (const key of ["Day Use", "Overnight", "Book with override", "Show closed rates ({count})", "Minimum stay through"]) {
+      expect(text[key], locale + " " + key).toBeTruthy()
+    }
+  }
+})
