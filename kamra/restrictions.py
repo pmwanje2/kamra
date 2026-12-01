@@ -252,7 +252,6 @@ def evaluate_stay_restrictions(
 	check_in_date,
 	check_out_date,
 	rate_plan: str | None = None,
-	ignore_day_use: bool = True,
 	*,
 	skip_arrival_cta: bool = False,
 	existing_nights: set[str] | None = None,

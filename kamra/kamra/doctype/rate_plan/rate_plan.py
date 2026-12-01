@@ -35,6 +35,8 @@ class RatePlan(Document):
 	def validate(self):
 		if flt(self.rounding_step) < 0:
 			frappe.throw(_("The rounding step cannot be negative."))
+		if 0 < cint(self.max_stay_through) < cint(self.min_stay_through):
+			frappe.throw(_("Minimum stay through cannot exceed maximum stay through."))
 		self.validate_base_rate_plan()
 		self.validate_stay_type()
 		self.validate_tariff_price_list()

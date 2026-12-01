@@ -309,6 +309,7 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		plan.min_stay_through, plan.max_stay_through = 4, 3
 		with self.assertRaisesRegex(frappe.ValidationError, "maximum"):
 			plan.save()
+		plan.reload()
 		for low, high in ((4, 4), (0, 3), (4, 0)):
 			plan.min_stay_through, plan.max_stay_through = low, high
 			plan.save()

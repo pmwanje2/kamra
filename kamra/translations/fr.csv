@@ -3215,3 +3215,4 @@ This rate plan requires a minimum stay of {0} nights.,Ce plan tarifaire exige un
 The derived plan {0} must use flat billing before its base can use a contract tariff.,Le plan dérivé {0} doit être facturé au forfait avant que son plan de base puisse utiliser un tarif contractuel.
 Choose an existing supervisory role for stay overrides: {0}.,Choisissez un rôle d’encadrement existant pour les dérogations de séjour : {0}.
 Review the current stay restrictions before authorizing this booking.,Vérifiez les restrictions de séjour en vigueur avant d’autoriser cette réservation.
+Minimum stay through cannot exceed maximum stay through.,La durée minimale de séjour ne peut pas dépasser la durée maximale.
