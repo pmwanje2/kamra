@@ -7980,20 +7980,20 @@ Gross,Gross,الإجمالي قبل العمولة,Importe bruto,Valor bruto,毛
 Transaction limit,Transaction limit,الحد الأقصى للمعاملة,Límite por transacción,Limite por transação,单笔交易限额,Plafond par transaction,screens/CurrencyDesk.tsx,,translated
 Sign in with {provider_name},Sign in with {provider_name},تسجيل الدخول باستخدام {provider_name},Iniciar sesión con {provider_name},Entrar com {provider_name},使用 {provider_name} 登录,Se connecter avec {provider_name},screens/Login.tsx,provider_name,translated
 Or sign in with email and password,Or sign in with email and password,أو سجّل الدخول باستخدام البريد الإلكتروني وكلمة المرور,O inicia sesión con tu correo electrónico y contraseña,Ou entre com e-mail e senha,或使用电子邮件和密码登录,Ou connectez-vous avec votre adresse e-mail et votre mot de passe,screens/Login.tsx,,translated
-Show closed rates ({count}),Show closed rates ({count}),,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,count,untranslated
-Extend to {n} nights,Extend to {n} nights,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,n,untranslated
-Shorten to {n} nights,Shorten to {n} nights,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,n,untranslated
-Override reason,Override reason,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
-Book with override,Book with override,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
- — closed: {reason}, — closed: {reason},,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,reason,untranslated
-No rate plan sells day use,No rate plan sells day use,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
-No rate plan sells overnight stays,No rate plan sells overnight stays,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
-Rate plan changed to {label}: {old} is sold only on {stay} stays.,Rate plan changed to {label}: {old} is sold only on {stay} stays.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,"label,old,stay",untranslated
-Choose other stay dates or configure a fitting rate plan.,Choose other stay dates or configure a fitting rate plan.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
-Override stay restriction,Override stay restriction,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
-One role per line. These roles may authorize a restricted stay at this property.,One role per line. These roles may authorize a restricted stay at this property.,,,,,,components/BookingDialog.tsx;components/RateOptions.tsx,,untranslated
-Flat (per night or per day),Flat (per night or per day),,,,,,screens/configs.ts,,untranslated
-Billing basis,Billing basis,,,,,,screens/configs.ts,,untranslated
-Minimum stay through,Minimum stay through,,,,,,screens/configs.ts,,untranslated
-Maximum stay through,Maximum stay through,,,,,,screens/configs.ts,,untranslated
-Overnight and Day Use,Overnight and Day Use,,,,,,screens/configs.ts,,untranslated
+Show closed rates ({count}),Show closed rates ({count}),,,,,Afficher les tarifs fermés ({count}),components/BookingDialog.tsx;components/RateOptions.tsx,count,translated
+Extend to {n} nights,Extend to {n} nights,,,,,Prolonger à {n} nuits,components/BookingDialog.tsx;components/RateOptions.tsx,n,translated
+Shorten to {n} nights,Shorten to {n} nights,,,,,Raccourcir à {n} nuits,components/BookingDialog.tsx;components/RateOptions.tsx,n,translated
+Override reason,Override reason,,,,,Motif de la dérogation,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+Book with override,Book with override,,,,,Réserver avec dérogation,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+ — closed: {reason}, — closed: {reason},,,,, — fermé : {reason},components/BookingDialog.tsx;components/RateOptions.tsx,reason,translated
+No rate plan sells day use,No rate plan sells day use,,,,,Aucun tarif pour les séjours en journée,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+No rate plan sells overnight stays,No rate plan sells overnight stays,,,,,Aucun tarif pour les séjours avec nuitée,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+Rate plan changed to {label}: {old} is sold only on {stay} stays.,Rate plan changed to {label}: {old} is sold only on {stay} stays.,,,,,Tarif remplacé par {label} : {old} est réservé aux séjours de type {stay}.,components/BookingDialog.tsx;components/RateOptions.tsx,"label,old,stay",translated
+Choose other stay dates or configure a fitting rate plan.,Choose other stay dates or configure a fitting rate plan.,,,,,Modifiez les dates du séjour ou configurez un tarif adapté.,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+Override stay restriction,Override stay restriction,,,,,Déroger à une restriction de séjour,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+One role per line. These roles may authorize a restricted stay at this property.,One role per line. These roles may authorize a restricted stay at this property.,,,,,Un rôle par ligne. Ces rôles peuvent autoriser un séjour soumis à restriction dans cet établissement.,components/BookingDialog.tsx;components/RateOptions.tsx,,translated
+Flat (per night or per day),Flat (per night or per day),,,,,Forfait (par nuit ou par jour),screens/configs.ts,,translated
+Billing basis,Billing basis,,,,,Mode de facturation,screens/configs.ts,,translated
+Minimum stay through,Minimum stay through,,,,,Durée minimale de séjour,screens/configs.ts,,translated
+Maximum stay through,Maximum stay through,,,,,Durée maximale de séjour,screens/configs.ts,,translated
+Overnight and Day Use,Overnight and Day Use,,,,,Avec nuitée ou en journée,screens/configs.ts,,translated
