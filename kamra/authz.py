@@ -831,7 +831,31 @@ def _platform_roles_denylist() -> set[str]:
 	return denied
 
 
-def _approval_limit_floor_roles(company: str) -> list[str] | None:
+def _doa_approver_roles(roles: list[str]) -> list[str]:
+	"""Apply the floor authority's reserved-name and security-permission checks."""
+	reserved = {
+		"all", "guest", "desk user", "administrator", "system manager", "agent", "tenant admin",
+		"script manager", "employee", "employee self service", "website manager",
+	}
+	business_roles = [
+		role for role in roles if role.casefold() not in reserved
+		and not role.casefold().endswith((" agent", "-agent", " tenant admin"))
+	]
+	if not business_roles:
+		return []
+	protected = ["User", "User Permission", "Role", "Role Profile", "DocType", "Custom DocPerm", "Server Script"]
+	security_roles = set()
+	for doctype in ("DocPerm", "Custom DocPerm"):
+		for perm in frappe.get_all(
+			doctype, filters={"role": ["in", business_roles], "parent": ["in", protected]},
+			fields=["role", "create", "write", "delete"], limit_page_length=0,
+		):
+			if any(cint(perm.get(right)) for right in ("create", "write", "delete")):
+				security_roles.add(perm.role)
+	return [role for role in business_roles if role not in security_roles]
+
+
+def _approval_limit_floor_roles(company: str, *, doa_policy: bool = False) -> list[str] | None:
 	"""Return active non-platform roles from Approval Limit.custom_floor_override_approver_roles,
 	or None when the field/record is not configured for `company`."""
 	if not company:
@@ -843,21 +867,21 @@ def _approval_limit_floor_roles(company: str) -> list[str] | None:
 	raw = frappe.db.get_value("Approval Limit", company, "custom_floor_override_approver_roles")
 	if raw is None or not str(raw).strip():
 		return None
-	denied = _platform_roles_denylist()
 	roles: list[str] = []
 	for piece in str(raw).replace("\n", ",").split(","):
 		rname = piece.strip()
-		if not rname or rname.casefold() in denied:
+		if not rname:
 			continue
 		role_row = frappe.db.get_value("Role", rname, ["name", "disabled"], as_dict=True)
 		if not role_row or cint(role_row.get("disabled")) == 1:
 			continue
 		canon = str(role_row.get("name") or rname).strip()
-		if canon.casefold() in denied:
-			continue
 		if canon not in roles:
 			roles.append(canon)
-	return roles
+	if doa_policy:
+		return _doa_approver_roles(roles)
+	denied = _platform_roles_denylist()
+	return [role for role in roles if role.casefold() not in denied]
 
 
 def floor_override_max_amount(property: str | None, company: str | None = None) -> float | None:
@@ -1770,6 +1794,75 @@ def manage_pos_override_pin(
 		write_cashier_pin(target, None)
 	log_action("reset_cashier_pin", "Cashier PIN", target, None, rationale=f"PIN reset by {actor}")
 	return {"ok": True, "has_pin": False, "must_reset": True}
+
+
+def _enrolled_cashier_pin_users() -> set[str]:
+	# Older enrollments use the encrypted password field until their next successful verification.
+	rows = frappe.db.sql("""
+		select c.name from `tabCashier PIN` c where coalesce(c.must_reset, 0) <> 1
+		and (c.pin_hash <> '' or exists (select 1 from `__Auth` a where a.name = c.name
+			and a.doctype = 'Cashier PIN' and a.fieldname = 'pin'
+			and a.encrypted = 1 and a.password <> ''))
+	""")
+	return {user for user, in rows}
+
+
+def list_enrolled_pos_override_pin_users(
+	pos_profile: str | None = None, company: str | None = None, property: str | None = None,
+) -> set[str]:
+	"""Return human approvers with a usable enrollment in the till's authority store."""
+	try:
+		actor = require_pin_identity()
+	except frappe.PermissionError:
+		return set()
+	if frappe.db.get_value("User", actor, "user_type") != "System User":
+		return set()
+
+	prop = property
+	if pos_profile is not None:
+		prop = resolve_property_for_pos_profile(pos_profile, user=actor, strict=True)
+		if property is not None and property != prop:
+			return set()
+	if not prop:
+		return set()
+	resolved_company = _pos_pin_company(pos_profile, prop)
+	if company is not None and company != resolved_company:
+		return set()
+	property_company = _linked_pin_scope("Property", prop, "company")
+	if pos_profile is not None and property_company and property_company != resolved_company:
+		return set()
+	if not _pin_scope_allows(actor, prop, resolved_company):
+		return set()
+
+	if _doa_floor_script() is not None:
+		if not floor_override_max_amount(prop, resolved_company):
+			return set()
+		roles = _approval_limit_floor_roles(resolved_company, doa_policy=True)
+		if not roles:
+			return set()
+		holders = _company_scoped_role_holders(resolved_company, roles)
+		rows = frappe.db.sql("""
+			select distinct h.parent from tabDefaultValue h
+			where h.parenttype = %s and h.defkey = %s and h.defvalue <> ''
+			and not exists (select 1 from tabDefaultValue r where r.parent = h.parent
+				and r.parenttype = h.parenttype and r.defkey = %s and r.defvalue = '1')
+		""", (_FLOOR_PIN_PARENT, _FLOOR_PIN_HASH, _FLOOR_PIN_RESET))
+		enrolled = {user for user, in rows}
+		if _horizontal_floor_status_script() is None:
+			enrolled.update(_enrolled_cashier_pin_users())
+		candidates = holders & enrolled
+	else:
+		enrolled = _enrolled_cashier_pin_users()
+		if not enrolled:
+			return set()
+		users = frappe.get_all("User", filters={"name": ["in", sorted(enrolled)], "enabled": 1,
+		                       "user_type": "System User"}, pluck="name")
+		candidates = {user for user in users if is_supervisor(user, POS_SUPERVISOR_ROLES)}
+
+	excluded = {actor.casefold(), "administrator", "guest"}
+	return {user for user in candidates if user.casefold() not in excluded
+	        and "Kamra Agent" not in frappe.get_roles(user)
+	        and _pin_scope_allows(user, prop, resolved_company)}
 
 
 def verify_pos_override_pin(

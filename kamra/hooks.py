@@ -481,6 +481,7 @@ kamra_door_lock_adapters = {"manual": "kamra.door_lock.ManualAdapter"}
 
 # POS manager-override PIN verifier hook (reuses existing Cashier PIN store).
 pos_override_pin_verifier = "kamra.authz.verify_pos_override_pin"
+pos_override_pin_enrolled_users = "kamra.authz.list_enrolled_pos_override_pin_users"
 pos_override_pin_manager = "kamra.authz.manage_pos_override_pin"
 
 # Remote MCP + OAuth live at /mcp and /mcp/oauth/* (not the SPA).
