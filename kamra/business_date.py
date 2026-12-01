@@ -53,6 +53,17 @@ def advance_business_date(property: str, from_date: str | None = None) -> str:
 	nxt = add_days(current, 1)
 	frappe.db.set_value("Property", property, "business_date", nxt,
 	                    update_modified=False)
+	payload = {"property": property, "closed_date": str(current), "business_date": str(nxt)}
+	for index, path in enumerate(frappe.get_hooks("kamra_after_business_date_roll") or []):
+		savepoint = f"kamra_bd_roll_hook_{index}"
+		frappe.db.savepoint(savepoint)
+		try:
+			frappe.get_attr(path)(**payload)
+		except Exception:
+			frappe.db.rollback(save_point=savepoint)
+			frappe.log_error(title=f"Business date roll hook failed: {path}")
+
+	frappe.publish_realtime("kamra_business_date_rolled", payload, after_commit=True)
 	from kamra.housekeeping import retire_turndown_tasks
 	retire_turndown_tasks(property, before=nxt)
 	return str(nxt)
