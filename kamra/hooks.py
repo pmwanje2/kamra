@@ -327,10 +327,6 @@ has_permission = {
 # Hook on document methods and events
 
 doc_events = {
-	"Comment": {
-		"validate": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
-		"on_trash": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
-	},
 	doctype: {
 		"on_update": "kamra.realtime.notify",
 		"after_insert": "kamra.realtime.notify",
@@ -339,6 +335,11 @@ doc_events = {
 	for doctype in ("Reservation", "Folio", "Room", "Housekeeping Task",
 	                "Venue Booking", "Group Booking", "POS Order",
 	                "Service Ticket", "Laundry Order", "Agent Action Log")
+}
+
+doc_events["Comment"] = {
+	"validate": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
+	"on_trash": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
 }
 
 # The notification bell (kamra.notifications): a short line for the module
