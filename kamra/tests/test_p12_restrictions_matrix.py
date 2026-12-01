@@ -411,6 +411,9 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			frappe.db.sql("insert into `tabRate Plan` values ('CONFLICT', '', 'Hourly', 'Approved')")
 			with patch.object(frappe.db, "has_column", return_value=True), patch.object(frappe, "logger") as logger:
 				rate_plan_stay_type.execute()
+				rate_plan_stay_type.execute()
+			self.assertEqual(frappe.db.count("Error Log", {"reference_doctype": "Rate Plan", "reference_name": "CONFLICT",
+				"method": "Review tariff-linked time billing"}), 1)
 			self.assertIn("CONFLICT", str(logger.return_value.warning.call_args))
 			self.assertEqual(frappe.db.sql("select * from `tabRate Plan`")[0], ("CONFLICT", "", "Hourly", "Approved"))
 		finally:
