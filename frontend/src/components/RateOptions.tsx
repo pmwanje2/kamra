@@ -179,7 +179,7 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
   const inputs = useRef<Record<string, HTMLInputElement | null>>({})
   const [storedClosed, setStoredClosed] = useState(readClosedPreference)
   const showClosed = controlledClosed ?? storedClosed
-  const [panel, setPanel] = useState<string | null>(null)
+  const [panel, setPanel] = useState<{ name: string; violations: string } | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const [reason, setReason] = useState("")
@@ -192,7 +192,11 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
     setPin("")
     trigger.current?.focus()
   }
-  const inspected = data?.plans.find(p => p.name === panel && p.restricted)
+  const inspected = data?.plans.find(p => p.name === panel?.name && p.restricted)
+  const currentViolations = JSON.stringify(inspected?.restrictions ?? [])
+  useEffect(() => {
+    if (panel && data && (!inspected || currentViolations !== panel.violations)) closePanel()
+  }, [panel, data, inspected, currentViolations])
   const closedCount = data?.plans.filter(p => p.restricted).length ?? 0
 
   if (err) return <p className="text-xs text-muted-ink">{translate(err)}</p>
@@ -421,7 +425,7 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
                 onClick={e => {
                   if (!p.restricted) return onPickPlan(p.name)
                   trigger.current = e.currentTarget
-                  setReason(""); setManager(""); setPin(""); setPanel(p.name)
+                  setReason(""); setManager(""); setPin(""); setPanel({ name: p.name, violations: JSON.stringify(p.restrictions ?? []) })
                 }}
                 disabled={!p.restricted && (hasTyped || p.available === false)}
                 aria-pressed={picked === p.name}
