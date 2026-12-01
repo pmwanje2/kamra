@@ -243,6 +243,31 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		api.amend_stay(key, day(4), day(6), confirm_price=1)
 		self.assertEqual(frappe.db.get_value("Reservation", key, "is_day_use"), 0)
 
+	def test_manager_pin_override_records_all_violations(self):
+		import json
+		h = self._make_hotel()
+		manager = self._make_user("rst-mgr@example.test", ["Revenue Manager"], h.property)
+		desk = self._make_user("rst-clerk@example.test", ["Front Desk"], h.property)
+		frappe.get_doc({"doctype": "Cashier PIN", "user": manager, "pin": "3462"}).insert(ignore_permissions=True)
+		bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1, cta=1)
+		frappe.set_user(desk)
+		options = rates.rate_options(h.property, h.std, day(4), day(5))
+		self.assertFalse(options["can_override_restrictions"])
+		self.assertIn(manager, [s["user"] for s in options["restriction_supervisors"]])
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            guest_name="Manager approval", phone="+12025550144", rate_plan=h.rate_plan)
+		with self.assertRaises(StayRestrictionError):
+			api.create_booking(**args)
+		args.update(restriction_override_reason="Group release", restriction_supervisor_user=manager)
+		with self.assertRaises(frappe.PermissionError):
+			api.create_booking(**args, restriction_supervisor_pin="0000")
+		key = api.create_booking(**args, restriction_supervisor_pin="3462")["reservation"]
+		log = frappe.db.get_value("Agent Action Log", {"reference_name": key, "action_type": "stay_restriction_override"},
+		                          ["approver", "rationale", "after_snapshot"], as_dict=True)
+		self.assertEqual(log.approver, manager)
+		self.assertIn("Group release", log.rationale)
+		self.assertEqual({v["code"] for v in json.loads(log.after_snapshot)["violations"]}, {"cta", "stop_sell"})
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
