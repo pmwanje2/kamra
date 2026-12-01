@@ -160,6 +160,26 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 			}).insert(ignore_permissions=True)
 		return user.name
 
+	def test_document_insert_enforces_resolved_plan_controls(self):
+		h = self._make_hotel()
+		write_kv(h.property, "rate_plan_required", 1)
+		clear_cache(h.property)
+		frappe.db.set_value("Rate Plan", h.rate_plan, {"is_default": 1, "min_stay_through": 14})
+		guest = frappe.get_doc({"doctype": "Guest", "first_name": "Direct", "last_name": "Guest"}).insert()
+		for code in ("min_stay_through", "stop_sell", "cta"):
+			with self.subTest(code=code):
+				if code != "min_stay_through":
+					frappe.db.set_value("Rate Plan", h.rate_plan, "min_stay_through", 0)
+					bulk_set_restrictions(h.property, day(4), day(4), rate_plan=h.rate_plan,
+					                      stop_sell=int(code == "stop_sell"), cta=int(code == "cta"))
+				ev = evaluate_stay_restrictions(h.property, h.std, day(4), day(5), h.rate_plan)
+				self.assertEqual([v["code"] for v in ev["violations"]], [code])
+				doc = frappe.get_doc({"doctype": "Reservation", "property": h.property, "guest": guest.name,
+				                      "room_type": h.std, "status": "Confirmed", "adults": 1,
+				                      "check_in_date": day(4), "check_out_date": day(5)})
+				with self.assertRaises(StayRestrictionError):
+					doc.insert()
+
 	def test_day_use_applies_stop_sell_and_cta_only(self):
 		h = self._make_hotel()
 		arrival = day(5)
