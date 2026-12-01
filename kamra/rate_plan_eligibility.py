@@ -9,7 +9,7 @@ class RatePlanStayTypeError(frappe.ValidationError):
 
 
 def plan_sells_stay(plan, nights):
-	stay = plan.get("stay_type") or "Overnight"
+	stay = plan.get("stay_type")
 	return nights >= 0 and stay in ("Overnight and Day Use", "Day Use" if nights == 0 else "Overnight")
 
 
@@ -22,6 +22,8 @@ def assert_plan_sells_stay(property, rate_plan, check_in, check_out):
 	nights = date_diff(check_out, check_in)
 	if nights < 0:
 		frappe.throw(_("Check-out cannot be before check-in."))
+	if not plan.get("stay_type"):
+		frappe.throw(_("Configure the stay type for {0} before selling it.").format(plan.name), RatePlanStayTypeError)
 	if not plan_sells_stay(plan, nights):
 		message = (
 			_("{0} is sold only on day-use stays. Choose an overnight rate plan, or switch the booking to Day use.")
