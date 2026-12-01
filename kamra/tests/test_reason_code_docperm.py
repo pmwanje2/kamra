@@ -13,3 +13,9 @@ class ReasonCodeDocPermTest(unittest.TestCase):
 			with self.subTest(role=role):
 				grants = {k for row in rows if row["role"] == role for k, v in row.items() if v == 1}
 				self.assertEqual(grants, {"read", "print", "email", "report"})
+
+	def test_comment_guard_hooks_are_registered(self):
+		from kamra.hooks import doc_events
+
+		for event in ("validate", "on_trash"):
+			self.assertTrue(doc_events["Comment"][event].endswith(".protect_audit_comment"))
