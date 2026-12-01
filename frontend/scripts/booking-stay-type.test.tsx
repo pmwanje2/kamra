@@ -67,3 +67,13 @@ it("switches the picker and announces the fitting plan when stay type changes", 
     vi.unstubAllGlobals()
   }
 })
+
+it("offers stay controls and shows flat billing while storing Nightly", async () => {
+  const { ratePlansConfig } = await import("../src/screens/configs")
+  const fields = ratePlansConfig.form!
+  expect(fields.find(f => f.field === "stay_type")?.default).toBe("Overnight")
+  expect(fields.map(f => f.field)).toEqual(expect.arrayContaining(["min_stay_through", "max_stay_through"]))
+  expect(fields.find(f => f.field === "billing_basis")).toMatchObject({
+    options: ["Nightly", "Hourly", "Block"], optionLabels: { Nightly: "Flat (per night or per day)" },
+  })
+})
