@@ -137,6 +137,25 @@ describe("Rate Options", () => {
     expect(document.activeElement).toBe(card)
   })
 
+  it("links closed reasons for property-prefixed plan names and applies the offered night count", async () => {
+    const data = options(null)
+    Object.assign(data.plans[1], { name: "Test Hotel-CORP", restricted: true, restriction_reason: "Maximum 2 nights",
+      restrictions: [{ code: "max_stay_through", maximum: 2, message: "Maximum 2 nights" }] })
+    rpc.mockResolvedValue(data)
+    localStorage.setItem("kamra.showClosedRates", "1")
+    const onPickPlan = vi.fn(), onStayLength = vi.fn()
+    await act(async () => root.render(<RateOptions roomType="STD" checkIn="2027-01-03" checkOut="2027-01-08"
+      adults={2} children={0} ratePlan="" onPickPlan={onPickPlan} onStayLength={onStayLength}
+      nightPrices={{}} onNightPrices={() => {}} canSetPrice={false} />))
+    const card = button("Corporate")!
+    const ids = card.getAttribute("aria-describedby")!.split(/\s+/)
+    expect(ids.map(id => document.getElementById(id)?.textContent)).toEqual(["Maximum 2 nights"])
+    await act(async () => card.click())
+    await act(async () => button("Shorten to 2 nights")!.click())
+    expect(onStayLength).toHaveBeenCalledWith(2)
+    expect(onPickPlan).not.toHaveBeenCalled()
+  })
+
   it("asks for the company's own rates and shows its plan as the one pricing the stay", async () => {
     await render("Client Co")
     expect(optionCalls().at(-1)).toMatchObject({ property: "Test Hotel", room_type: "Test Hotel-DLX", company: "Client Co" })
