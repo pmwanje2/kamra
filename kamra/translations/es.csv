@@ -3205,3 +3205,7 @@ Early Departure,Salida anticipada
 Extra Guests,Huéspedes adicionales
 Manage this in the point of sale.,Gestione esto en el punto de venta.
 This is kept in the accounting system.,Este registro se lleva en el sistema contable.
+You do not have permission to maintain Reason Codes.,No tiene permiso para administrar códigos de motivo.
+Reason Code audit comments are read-only.,Los comentarios de auditoría de códigos de motivo son de solo lectura.
+{0} changed {1}: {2} → {3},{0} cambió {1}: {2} → {3}
+Disable this Reason Code to preserve its audit history.,Desactive este código de motivo para conservar su historial de auditoría.

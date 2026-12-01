@@ -48,3 +48,7 @@ Payment method {0} is not available for this property.,Die Zahlungsmethode {0} i
 No approved contract tariffs.,Keine genehmigten Vertragstarife.
 Manage this in the point of sale.,Verwalten Sie dies im Kassensystem.
 This is kept in the accounting system.,Dies wird im Buchhaltungssystem geführt.
+You do not have permission to maintain Reason Codes.,Sie haben keine Berechtigung zur Pflege von Ursachencodes.
+Reason Code audit comments are read-only.,Audit-Kommentare zu Ursachencodes sind schreibgeschützt.
+{0} changed {1}: {2} → {3},{0} änderte {1}: {2} → {3}
+Disable this Reason Code to preserve its audit history.,"Deaktivieren Sie diesen Ursachencode, um seinen Prüfverlauf zu erhalten."

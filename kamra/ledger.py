@@ -3501,17 +3501,22 @@ DEFAULT_REASONS = [
 ]
 
 
+_REASON_SEED = object()  # Trusted server-only marker for inserts from DEFAULT_REASONS.
+
+
 def ensure_default_reason_codes() -> None:
 	for code, desc, cat, sup in DEFAULT_REASONS:
 		if frappe.db.exists("Reason Code", code):
 			continue
-		frappe.get_doc({
+		doc = frappe.get_doc({
 			"doctype": "Reason Code",
 			"code": code,
 			"description": desc,
 			"category": cat,
 			"requires_supervisor": sup,
-		}).insert(ignore_permissions=True)
+		})
+		doc.flags.kamra_seeding = _REASON_SEED
+		doc.insert(ignore_permissions=True)
 
 
 @frappe.whitelist()

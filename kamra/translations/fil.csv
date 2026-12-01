@@ -117,3 +117,7 @@ Payment method {0} is not available for this property.,Hindi available ang paraa
 No approved contract tariffs.,Walang naaprubahang taripa sa kontrata.
 Manage this in the point of sale.,Pamahalaan ito sa sistema ng pagbebenta.
 This is kept in the accounting system.,Nakatala ito sa sistema ng accounting.
+You do not have permission to maintain Reason Codes.,Wala kang pahintulot na pamahalaan ang mga code ng dahilan.
+Reason Code audit comments are read-only.,Mababasa lamang ang mga komento sa audit ng code ng dahilan.
+{0} changed {1}: {2} → {3},Binago ni {0} ang {1}: {2} → {3}
+Disable this Reason Code to preserve its audit history.,I-disable ang code ng dahilang ito upang mapanatili ang kasaysayan ng audit nito.

@@ -168,3 +168,7 @@ No exchange rate available for {0} to {1}.,Nenhuma taxa de câmbio disponível d
 No approved contract tariffs.,Não há tarifas contratuais aprovadas.
 Manage this in the point of sale.,Faça a gestão deste registo no ponto de venda.
 This is kept in the accounting system.,Este registo é mantido no sistema de contabilidade.
+You do not have permission to maintain Reason Codes.,Você não tem permissão para gerenciar códigos de motivo.
+Reason Code audit comments are read-only.,Os comentários de auditoria de códigos de motivo são somente leitura.
+{0} changed {1}: {2} → {3},{0} alterou {1}: {2} → {3}
+Disable this Reason Code to preserve its audit history.,Desative este código de motivo para preservar o histórico de auditoria.

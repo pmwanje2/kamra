@@ -327,6 +327,10 @@ has_permission = {
 # Hook on document methods and events
 
 doc_events = {
+	"Comment": {
+		"validate": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
+		"on_trash": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
+	},
 	doctype: {
 		"on_update": "kamra.realtime.notify",
 		"after_insert": "kamra.realtime.notify",

@@ -48,3 +48,7 @@ Payment method {0} is not available for this property.,Metode pembayaran {0} tid
 No approved contract tariffs.,Tidak ada tarif kontrak yang disetujui.
 Manage this in the point of sale.,Kelola ini di sistem kasir.
 This is kept in the accounting system.,Data ini disimpan di sistem akuntansi.
+You do not have permission to maintain Reason Codes.,Anda tidak memiliki izin untuk mengelola kode alasan.
+Reason Code audit comments are read-only.,Komentar audit kode alasan hanya dapat dibaca.
+{0} changed {1}: {2} → {3},{0} mengubah {1}: {2} → {3}
+Disable this Reason Code to preserve its audit history.,Nonaktifkan kode alasan ini untuk mempertahankan riwayat auditnya.
