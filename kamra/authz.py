@@ -833,7 +833,10 @@ def _platform_roles_denylist() -> set[str]:
 
 def _doa_approver_roles(roles: list[str]) -> list[str]:
 	"""Apply the floor authority's reserved-name and security-permission checks."""
-	reserved = {"all", "guest", "desk user", "administrator", "system manager", "agent", "tenant admin"}
+	reserved = {
+		"all", "guest", "desk user", "administrator", "system manager", "agent", "tenant admin",
+		"script manager", "employee", "employee self service", "website manager",
+	}
 	business_roles = [
 		role for role in roles if role.casefold() not in reserved
 		and not role.casefold().endswith((" agent", "-agent", " tenant admin"))
