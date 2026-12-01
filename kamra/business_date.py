@@ -53,6 +53,30 @@ def advance_business_date(property: str, from_date: str | None = None) -> str:
 	nxt = add_days(current, 1)
 	frappe.db.set_value("Property", property, "business_date", nxt,
 	                    update_modified=False)
+	payload = {"property": property, "closed_date": str(current), "business_date": str(nxt)}
+	for path in frappe.get_hooks("kamra_after_business_date_roll") or []:
+		savepoint = f"kamra_bd_roll_{frappe.generate_hash(length=8)}"
+		frappe.db.savepoint(savepoint)
+		message_count = len(frappe.local.message_log)
+		frappe.db._disable_transaction_control += 1
+		try:
+			frappe.get_attr(path)(**payload)
+		except Exception:
+			frappe.db.rollback(save_point=savepoint)
+			del frappe.local.message_log[message_count:]
+			frappe.log_error(title=f"Business date roll hook failed: {path}")
+		finally:
+			frappe.db._disable_transaction_control -= 1
+
+	def publish_if_rolled():
+		# A failed audit can roll back to its savepoint, then commit its failure log.
+		persisted_date = frappe.db.get_value("Property", property, "business_date")
+		if str(persisted_date) == payload["business_date"]:
+			frappe.publish_realtime(  # nosemgrep: frappe-realtime-pick-room -- property business-date rollover broadcast (property ID and business dates only, no guest PII) consumed by POS and PMS terminals
+				"kamra_business_date_rolled", payload
+			)
+
+	frappe.db.after_commit.add(publish_if_rolled)
 	from kamra.housekeeping import retire_turndown_tasks
 	retire_turndown_tasks(property, before=nxt)
 	return str(nxt)
