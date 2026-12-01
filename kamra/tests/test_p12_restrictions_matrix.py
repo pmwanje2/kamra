@@ -232,6 +232,17 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 				plan.validate()
 			plan.custom_tariff_price_list = None
 
+	def test_amend_dates_rechecks_plan_and_day_use(self):
+		h = self._make_hotel()
+		key = api.create_booking(h.property, h.std, day(4), day(5), guest_name="Change dates", phone="+12025550144", rate_plan=h.rate_plan)["reservation"]
+		with self.assertRaisesRegex(frappe.ValidationError, "overnight stays"):
+			api.amend_stay(key, day(4), day(4), confirm_price=1)
+		frappe.db.set_value("Rate Plan", h.rate_plan, "stay_type", "Overnight and Day Use")
+		api.amend_stay(key, day(4), day(4), confirm_price=1)
+		self.assertEqual(frappe.db.get_value("Reservation", key, "is_day_use"), 1)
+		api.amend_stay(key, day(4), day(6), confirm_price=1)
+		self.assertEqual(frappe.db.get_value("Reservation", key, "is_day_use"), 0)
+
 	def test_specificity_precedence_and_cta_ctd_minlos_maxlos_stop_sell(self):
 		h = self._make_hotel(currency="USD", base_price=150.0)
 		d5, d6, d7, d8 = day(5), day(6), day(7), day(8)
