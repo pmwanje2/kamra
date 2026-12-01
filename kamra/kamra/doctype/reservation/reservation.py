@@ -753,6 +753,8 @@ class Reservation(Document):
 		self.validate_past_check_in()
 		self.nights = date_diff(self.check_out_date, self.check_in_date)
 		self.validate_minimum_nights()
+		from kamra.restrictions import assert_stay_allowed
+		assert_stay_allowed(self)
 		self.validate_status_transition()
 		from kamra.precheckin_links import REVOKED_STATUSES
 		if self.status in REVOKED_STATUSES:
@@ -1130,8 +1132,6 @@ class Reservation(Document):
 				title=_("Minimum stay"),
 			)
 
-		from kamra.restrictions import assert_stay_allowed
-		assert_stay_allowed(self)
 
 	def validate_status_transition(self):
 		if self.is_new():
@@ -1223,11 +1223,14 @@ class Reservation(Document):
 
 	def validate_dates(self):
 		diff = date_diff(self.check_out_date, self.check_in_date)
-		if getattr(self, "is_day_use", 0):
-			if diff != 0:
-				frappe.throw(_("Day-use stays check out the same day."))
-		elif diff < 1:
-			frappe.throw(_("Check-out must be after check-in."))
+		if diff < 0:
+			frappe.throw(_("Check-out cannot be before check-in."))
+		self.is_day_use = int(diff == 0)
+		if self.status in ("Cancelled", "No Show", "Checked Out"):
+			return
+		if self.is_new() or any(self.has_value_changed(k) for k in ("rate_plan", "check_in_date", "check_out_date")):
+			from kamra.rate_plan_eligibility import assert_plan_sells_stay
+			assert_plan_sells_stay(self.property, self.rate_plan, self.check_in_date, self.check_out_date)
 
 	def validate_past_check_in(self):
 		"""Check-in cannot be before calendar today for sellable stays.
