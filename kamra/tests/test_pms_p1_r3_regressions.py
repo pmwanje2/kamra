@@ -35,7 +35,7 @@ class TestPmsP1R3Regressions(AuditTestCase):
 	def test_full_day_overstay_after_complimentary_move_posts_its_own_gst_slab(self):
 		hourly = frappe.get_doc(
 			doctype="Rate Plan", property=PROP_A, rate_plan_name="R3 Hourly", code="R3H",
-			modifier_type="Percent", modifier_value=0, billing_basis="Hourly",
+			modifier_type="Percent", modifier_value=0, stay_type="Day Use", billing_basis="Hourly",
 			hourly_rate=1000, min_hours=1,
 		).insert(ignore_permissions=True)
 		res = make_reservation(
