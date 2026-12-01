@@ -218,6 +218,51 @@ describe("Rate Options", () => {
     expect(host.textContent).toContain("Choose other stay dates or configure a fitting rate plan.")
   })
 
+  it("requires a reason and supervisor PIN, then sends them only with the booking", async () => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
+      if (method === "kamra.rates.rate_options") {
+        const data = options(null)
+        Object.assign(data.plans[1], { restricted: true, restriction_reason: "Closed to arrival",
+          restrictions: [{ code: "cta", message: "Closed to arrival" }] })
+        return { ...data, can_override_restrictions: false, restriction_supervisors: [{ user: "manager", full_name: "Manager" }] }
+      }
+      if (method === "kamra.api.create_booking") throw Object.assign(new Error("New stop-sell"), { body: '{"exc_type":"StayRestrictionError"}' })
+      return original(method, args)
+    })
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
+      guest_name: "Desk Guest", phone: "+256772111222", date: "2027-01-02" }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await act(async () => button("Show closed rates")!.click())
+    await act(async () => button("Corporate")!.click())
+    const panel = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Stay restrictions"]')!
+    const authorize = button("Book with override")!
+    expect(authorize.disabled).toBe(true)
+    const input = async (node: HTMLInputElement, value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(node, value)
+      node.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await input(panel.querySelector("label input")!, "Group release")
+    await act(async () => {
+      const supervisor = panel.querySelector("select")!
+      supervisor.value = "manager"
+      supervisor.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(authorize.disabled).toBe(true)
+    await input(panel.querySelector('input[type="password"]')!, "3462")
+    await act(async () => authorize.click())
+    await vi.waitFor(async () => {
+      await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+      expect(rpc.mock.calls.filter(([m]) => m === "kamra.api.get_quote").at(-1)?.[1]).toMatchObject({ rate_plan: "CORP" })
+    })
+    await act(async () => button("Confirm booking")!.click())
+    const sent = rpc.mock.calls.find(([m]) => m === "kamra.api.create_booking")?.[1]
+    expect(sent).toMatchObject({ rate_plan: "CORP", restriction_override_reason: "Group release",
+      restriction_supervisor_user: "manager", restriction_supervisor_pin: "3462" })
+    expect(rpc.mock.calls.filter(([m]) => m !== "kamra.api.create_booking").every(([,args]) => !args?.restriction_supervisor_pin)).toBe(true)
+    expect(document.activeElement).toBe(host.querySelector("#booking-rate-plan"))
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("New stop-sell")
+  })
+
   it("passes the booking's company from the booking dialog", async () => {
     await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Test Hotel-DLX",
       date: "2026-12-30", stays: 3 }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
