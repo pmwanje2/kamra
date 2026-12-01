@@ -1445,7 +1445,7 @@ class CompRelease2AndInvoiceCompositionTests(AuditTestCase):
 		self.no_field_tariff = mk_plan("TBRIDGE", modifier_type="Percent", modifier_value=0, currency="USD")
 		self.comp = mk_plan(
 			"COMP", modifier_type="Absolute", modifier_value=0, currency="UGX",
-			rate_category="Complimentary",
+			rate_category="Complimentary", stay_type="Overnight and Day Use",
 		)
 		self.house = mk_plan(
 			"HOUSE", modifier_type="Absolute", modifier_value=0, currency="UGX",
