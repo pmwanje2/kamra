@@ -532,6 +532,16 @@ export function BookingDialog(props: {
     ? rows.filter(p => p.available !== false && (!p.restricted || showClosed || p.name === form.rate_plan))
       .map(p => ({ ...p, rate_plan_name: p.label }))
     : !checkOut || !form.room_type ? options?.rate_plans ?? [] : []
+  const initializedDatedPlan = useRef(false)
+  useEffect(() => {
+    if (!rows || !options || initializedDatedPlan.current) return
+    initializedDatedPlan.current = true
+    if (!ratePlanTouched.current && dated.data?.default_plan &&
+      (planRequired || selectedRow?.restricted || selectedRow?.available === false)) {
+      const name = dated.data.default_plan
+      setForm(f => ({ ...f, rate_plan: name }))
+    }
+  }, [rows, options, dated.data, planRequired, selectedRow])
   useEffect(() => {
     if (!rows || !form.rate_plan || !options) return
     const old = options.rate_plans.find(p => p.name === form.rate_plan)
@@ -2186,7 +2196,7 @@ export function BookingDialog(props: {
                             : planRequired ? t("Choose a rate plan") : t("Standard rate (no plan)")}
                         </option>
                         {orderedPlans.map((rp) => (
-                          <option key={rp.name} value={rp.name} disabled={"restricted" in rp && !!rp.restricted && !signOff}>
+                          <option key={rp.name} value={rp.name} disabled={"restricted" in rp && !!rp.restricted && !(rp.name === form.rate_plan && signOff)}>
                             {rp.rate_plan_name}{"restricted" in rp && rp.restricted ? t(" — closed: {reason}", { reason: rp.restriction_reason ?? "" }) : ""}
                             {rp.code ? ` (${rp.code})` : ""}
                             {rp.name === negotiatedPlan && ` · ${t("Negotiated")}`}
