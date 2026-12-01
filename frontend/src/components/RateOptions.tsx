@@ -475,13 +475,13 @@ export function RateOptionsCards({ data, err, roomType, checkIn, checkOut, rateP
               }}>{v.required ? t("Extend to {n} nights", { n: v.required }) : t("Shorten to {n} nights", { n: v.maximum! })}</button>}
             </li>)}</ul>
             {onOverride && <>
-            <label>{t("Override reason")}<input value={reason} onChange={e => setReason(e.target.value)} /></label>
-            {!data.can_override_restrictions && <SupervisorSignOff supervisors={data.restriction_supervisors ?? []}
-              supervisor={manager} pin={pin} onSupervisor={setManager} onPin={setPin} />}
-            <button type="button" disabled={!reason.trim() || (!data.can_override_restrictions && (!manager || !pin))}
-              onClick={() => { onOverride(inspected.name, { restriction_override_reason: reason.trim(),
-                restriction_override_violations: (inspected.restrictions ?? []).map(({ code, date }) => ({ code, date })),
-                restriction_supervisor_user: manager, restriction_supervisor_pin: pin }); closePanel() }}>{t("Book with override")}</button>
+              <label>{t("Override reason")}<input value={reason} onChange={e => setReason(e.target.value)} /></label>
+              {!data.can_override_restrictions && <SupervisorSignOff supervisors={data.restriction_supervisors ?? []}
+                supervisor={manager} pin={pin} onSupervisor={setManager} onPin={setPin} />}
+              <button type="button" disabled={!reason.trim() || (!data.can_override_restrictions && (!manager || !pin))}
+                onClick={() => { onOverride(inspected.name, { restriction_override_reason: reason.trim(),
+                  restriction_override_violations: (inspected.restrictions ?? []).map(({ code, date }) => ({ code, date })),
+                  restriction_supervisor_user: manager, restriction_supervisor_pin: pin }); closePanel() }}>{t("Book with override")}</button>
             </>}
             <button type="button" onClick={closePanel}>{t("Close")}</button>
           </div>}

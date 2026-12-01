@@ -268,6 +268,15 @@ class RatePlanRequiredTest(AuditTestCase):
 		)
 		self.assertEqual(frappe.db.get_value("Reservation", picked2["reservation"], "rate_plan"), grp_plan)
 
+		from kamra.pricing import resolve_booking_rate_plan
+		from kamra.rate_plan_eligibility import RatePlanStayTypeError
+		frappe.db.set_value("Rate Plan", grp_plan, "stay_type", "Day Use")
+		frappe.db.set_value("Group Booking", gb.name, "rate_plan", grp_plan)
+		args = (self.property, self.room_type, self.tomorrow, self.day3)
+		with self.assertRaisesRegex(RatePlanStayTypeError, "Choose an overnight rate plan"):
+			resolve_booking_rate_plan(*args, group_booking=gb.name)
+		self.assertEqual(resolve_booking_rate_plan(*args, group_booking=gb.name, rate_plan=default), default)
+
 	def test_ota_channel_and_desk_ota_resolve_rate_plan_or_refuse(self):
 		self.require_plan(1)
 		conn = frappe.get_doc({
