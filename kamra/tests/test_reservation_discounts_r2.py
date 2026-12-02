@@ -33,7 +33,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, flt, nowdate
+from frappe.utils import flt
 
 from kamra import api, pricing
 from kamra import folio as folio_mod
@@ -193,12 +193,11 @@ class InitialNightDiscountTests(RoundTwoTestCase):
 		self.assertEqual(self.doc(out["reservation"]).rate_lock_key, key)
 
 	def test_walk_in_daily_details_reach_an_insert_without_night_rows(self):
-		today = nowdate()
 		with self.tariff_resolver():
 			out = self.as_user(DESK, api.walk_in, PROP_A, self.rt, self.rooms[3],
-			                   str(add_days(today, 2)), "UT Walk Daily", defer_check_in=1,
+			                   d(1), "UT Walk Daily", defer_check_in=1,
 			                   discount_reason="RATE-PROMO", night_discounts=[
-				                   {"date": str(add_days(today, 1)), "discount_type": "Percent",
+				                   {"date": TODAY, "discount_type": "Percent",
 				                    "discount_value": 15}])
 		self.assertEqual(self.rows(out["reservation"]), [(1000, 0, 1000), (1000, 150, 850)])
 

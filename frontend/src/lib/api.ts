@@ -514,6 +514,7 @@ export interface BookingOptions {
     gst_rate: number
   }[]
   property: {
+    business_date?: string
     sell_message: string | null
     free_cancel_days: number
     cancellation_fee: "None" | "First Night" | "Full Stay"

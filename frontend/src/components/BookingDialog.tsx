@@ -191,14 +191,12 @@ export function BookingDialog(props: {
       setError(t("Booked, but the other guests' names were not saved: {v0}", { v0: shortErr(e) }))
     }
   }
-  const [form, setForm] = useState({
+  const [walkIn, setWalkIn] = useState(!!props.initial.walkIn)
+  const [bookingForm, setForm] = useState({
     guest_name: props.initial.guest_name ?? "",
     phone: props.initial.phone ?? "",
     room_type: props.initial.room_type ?? "",
-    // a walk-in arrives today, whatever date the screen it came from showed
-    check_in_date: props.initial.walkIn
-      ? todayLocal()
-      : props.initial.date ?? props.initial.check_in_date ?? todayLocal(),
+    check_in_date: props.initial.date ?? props.initial.check_in_date ?? todayLocal(),
     nights: props.initial.nights ?? 1,
     adults: props.initial.adults ?? 2,
     children: props.initial.children ?? 0,
@@ -219,6 +217,8 @@ export function BookingDialog(props: {
     booker_relation: "",
     contact_preference: "Booker",
   })
+  const earliestArrival = walkIn ? (options?.property?.business_date ?? (options ? todayLocal() : "")) : todayLocal()
+  const form = walkIn ? { ...bookingForm, check_in_date: earliestArrival } : bookingForm
   const rateCurKey = `${form.rate_plan}|${form.company}|${form.travel_agent}|${form.room_type}`
   const quote = quoted?.rateKey === rateCurKey ? quoted.quote : null
   // Booked via an OTA (keyed from its email): the site, its reference and
@@ -334,7 +334,6 @@ export function BookingDialog(props: {
   const anyMoneyText = (amount: number, currency?: string) =>
     currencyText(currency || loc.currency, amount, moneyLoc)
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
-  const [walkIn, setWalkIn] = useState(!!props.initial.walkIn)
   // Overnight stay: the arrival and departure time. They default to the
   // property's standard check-in / check-out time until the desk changes them,
   // and are kept on the reservation as planned times (display only, never price).
@@ -374,7 +373,7 @@ export function BookingDialog(props: {
     setWalkIn(on)
     setError(null)
     if (on) {
-      setForm((f) => ({ ...f, check_in_date: todayLocal() }))
+      setOutDraft(null)
       setMoreRooms([])
       setGroupName("")
       setAddonQty({})
@@ -491,7 +490,7 @@ export function BookingDialog(props: {
 
   // a new booking cannot start in the past - the input's `min` is advisory
   // only (typed and pasted values bypass it), so gate the submit too
-  const pastCheckIn = !!form.check_in_date && form.check_in_date < todayLocal()
+  const pastCheckIn = !!form.check_in_date && form.check_in_date < earliestArrival
 
   // a date typed key by key is empty, or a year like 0002, until the year is
   // complete: leave check-out empty and hold quotes and submit until then
@@ -1934,7 +1933,7 @@ export function BookingDialog(props: {
                     <input
                       type="date"
                       className={inputCls + (walkIn ? " bg-canvas text-muted-ink" : "")}
-                      min={todayLocal()}
+                      min={earliestArrival}
                       {...target("arrival")} value={form.check_in_date}
                       readOnly={walkIn}
                       title={(walkIn ? t("A walk-in arrives today") : undefined)}
@@ -1986,7 +1985,7 @@ export function BookingDialog(props: {
                         <input
                           type="date"
                           className={inputCls}
-                          min={shiftDate(form.check_in_date || todayLocal(), 1)}
+                          min={form.check_in_date ? shiftDate(form.check_in_date, 1) : undefined}
                           {...target("departure")} value={outDraft ?? checkOut}
                           onChange={(e) => {
                             const v = e.target.value

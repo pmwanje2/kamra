@@ -1987,6 +1987,8 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 		lock_property_for_inventory(reservation.property)
 		reservation = frappe.get_doc("Reservation", reservation.name, for_update=True)
 		shared = bool(reservation.get("share_group_id"))
+	if getdate(date) < getdate(reservation.check_in_date):
+		frappe.throw(frappe._("Cannot post a room night before check-in ({0}).").format(reservation.check_in_date))
 	dates = night_charge_dates(reservation.property, date)
 	date = dates["stay_date"]
 	own_batch = folios is None

@@ -7403,9 +7403,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	It is the same writers chained (create_booking → check_in →
 	add_folio_payment), inside one request, so it is all-or-nothing: a
 	refused PIN or a room that just sold rolls the booking back too.
-	Arrival is always today (calendar, like every new booking - a lagging
-	night audit must not turn walk-ins away); a future stay is a normal
-	booking, not a walk-in.
+	Arrival is on the property's open business date, including after midnight
+	while End of Day is pending.
 
 	An OTA guest who books and arrives the same day is a walk-in booked
 	via that site: booked_via / ota_ref / ota_total / ota_commission_pct
@@ -7425,7 +7424,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		assert_payment_mode(property, payment_mode, currency, pack_only=True)
 	validate_id_type(property, id_type)
 
-	check_in_date = nowdate()
+	from kamra.business_date import get_business_date
+	check_in_date = str(get_business_date(property))
 	# a same-day check-out is a day-use walk-in (hourly), never the past
 	if str(check_out_date) < check_in_date:
 		frappe.throw(_("Check-out must be today (day use) or later ({0}).")
@@ -11373,9 +11373,10 @@ def _booking_property_policy(property: str) -> dict:
 		"Property", property,
 		["sell_message", "free_cancel_days", "cancellation_fee",
 		 "no_show_charge", "deposit_pct", "country", "pets_allowed",
-		 "pet_charge", "pet_charge_basis", "checkin_time", "checkout_time"],
+		 "pet_charge", "pet_charge_basis", "checkin_time", "checkout_time", "business_date"],
 		as_dict=True,
 	) or {}
+	prop["business_date"] = str(prop.get("business_date") or nowdate())
 	# the property's standard times: the booking dialog offers them as the
 	# arrival and departure time of an overnight stay
 	prop["checkin_time"] = str(prop.get("checkin_time") or "14:00")[:5]
@@ -11931,6 +11932,8 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	from kamra.channel_manager import (canonical_channel,
 	                                   channel_commission_pcts,
 	                                   lock_channel_rates, set_ota_commission)
+	# Preserve walk-in arrival semantics when an OTA supplies the reservation source.
+	is_walk_in = source == "Walk-in"
 	via = canonical_channel(booked_via)
 	ota_ref = (ota_ref or "").strip() or None
 	if via:
@@ -12219,6 +12222,10 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 			doc.append("instructions", {
 				"department": dept, "instruction": note, "status": "Open",
 			})
+
+	if is_walk_in:
+		from kamra.business_date import get_business_date
+		doc.flags.allow_past_check_in = str(check_in_date) == get_business_date(property)
 
 	# A company on credit: check its credit for this stay. The booking is
 	# priced on insert, so it is checked straight after, inside a savepoint

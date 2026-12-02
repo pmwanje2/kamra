@@ -101,8 +101,6 @@ class SettlementRateTests(AuditTestCase):
 		self.assertFalse(frappe.get_doc("Folio", folio).payments)
 
 	def test_walk_in_accepts_explicit_foreign_cash(self):
-		from frappe.utils import add_days, nowdate
-
 		from kamra import cashier
 		from kamra.tests.audit_fixtures import make_room
 
@@ -114,7 +112,7 @@ class SettlementRateTests(AuditTestCase):
 			PROP_A,
 			rt,
 			room,
-			add_days(nowdate(), 1),
+			d(1),
 			"FX Walk In",
 			defer_check_in=1,
 			payment_mode="Foreign Cash",
@@ -141,7 +139,6 @@ class SettlementRateTests(AuditTestCase):
 			self.assertEqual(ledger.payment_rate(PROP_A, "EUR")["rate"], expected)
 
 	def test_walk_in_contract_amount_settles_in_whole_shillings(self):
-		from frappe.utils import add_days, nowdate
 		from kamra import cashier
 		from kamra.tests.audit_fixtures import make_room
 
@@ -155,7 +152,7 @@ class SettlementRateTests(AuditTestCase):
 		room = make_room(PROP_A, rt, "104")
 		cashier.open_session(PROP_A, 0)
 		with patch("kamra.pricing.contract_rate", return_value=(524194, tariff)):
-			result = api.walk_in(PROP_A, rt, room, add_days(nowdate(), 1), "USD Guest", rate_plan=plan.name,
+			result = api.walk_in(PROP_A, rt, room, d(1), "USD Guest", rate_plan=plan.name,
 			                     defer_check_in=1, payment_mode="Foreign Cash", currency="USD", payment_amount=130)
 
 		self.assertEqual(result["paid"], 524194)

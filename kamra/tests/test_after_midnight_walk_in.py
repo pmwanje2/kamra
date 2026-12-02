@@ -5,7 +5,13 @@ import frappe
 
 from kamra import api, folio, ledger
 from kamra.tests.audit_fixtures import (
-	PROP_A, AuditTestCase, charges, make_property, make_reservation, make_room, make_room_type,
+	PROP_A,
+	AuditTestCase,
+	charges,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
 )
 
 OPEN_DAY = "2026-12-01"
@@ -55,3 +61,20 @@ class TestAfterMidnightWalkIn(AuditTestCase):
 		res = frappe.get_doc("Reservation", booked["reservation"])
 		self.assertEqual((str(res.check_in_date), str(res.check_out_date), res.is_day_use, res.nights),
 		                 (OPEN_DAY, ARRIVAL, 0, 1))
+
+	def test_same_business_day_walk_in_is_day_use(self):
+		booked = api.walk_in(PROP_A, self.rt, self.room, OPEN_DAY, "Day guest",
+		                     check_in_time="01:22", check_out_time="11:00")
+		res = frappe.get_doc("Reservation", booked["reservation"])
+		self.assertEqual((str(res.check_in_date), str(res.check_out_date), res.is_day_use),
+		                 (OPEN_DAY, OPEN_DAY, 1))
+
+	def test_unset_business_date_uses_calendar_date(self):
+		frappe.db.set_value("Property", PROP_A, "business_date", None)
+		booked = api.walk_in(PROP_A, self.rt, self.room, DEPARTURE, "Calendar guest")
+		res = frappe.get_doc("Reservation", booked["reservation"])
+		self.assertEqual((str(res.check_in_date), res.nights), (ARRIVAL, 1))
+
+	def test_regular_booking_still_rejects_past_arrival(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "already passed"):
+			api.create_booking(PROP_A, self.rt, OPEN_DAY, ARRIVAL, "Backdated guest")
