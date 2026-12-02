@@ -3148,7 +3148,17 @@ class Reservation(Document):
 		previous = self.get_doc_before_save()
 		old_status = previous.status if previous else None
 		if self.status == old_status:
+			if self.status == "Checked In" and any(self.has_value_changed(field) for field in (
+				"adults", "children", "meal_plan", "check_out_date", "check_in_date",
+				"rate_plan", "agreed_rate", "room_type", "share_group_id",
+			)):
+				from kamra.business_date import get_business_date
+				from kamra.folio import refresh_same_day_allowances
+				refresh_same_day_allowances(self, get_business_date(self.property))
 			return
+		if self.status == "Cancelled" or (old_status == "Checked In" and self.status == "Confirmed"):
+			from kamra.packages import void_unsold_same_day
+			void_unsold_same_day(self)
 		if self.status == "Checked In" and old_status == "Checked Out":
 			self.handle_reinstate()
 		elif self.status == "Checked In":
