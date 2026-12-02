@@ -248,3 +248,54 @@ class GroupContractTestCase(IntegrationTestCase):
 		                [{"room_type": self.room_type, "guest_name": "Lead"}])
 		frappe.db.set_value("Reservation", out["created"][0], "status", "Checked Out")
 		self.assertEqual(sum(unpicked_by_night(out["group_booking"], self.room_type).values()), 0)
+
+	def test_full_cancel_preserves_live_rooms_and_no_show_history(self):
+		from kamra.api import group_cancel
+		for status in ("Held", "Pending Payment", "No Show"):
+			with self.subTest(status=status):
+				out = self.make([{"room_type": self.room_type, "rooms_blocked": 1}],
+				                [{"room_type": self.room_type, "guest_name": "Lead"}])
+				frappe.db.set_value("Reservation", out["created"][0], "status", status)
+				gb = out["group_booking"]
+				result = group_cancel(gb)
+				self.assertFalse(result.get("group_cancelled"))
+				self.assertEqual(frappe.db.get_value("Group Booking", gb, "status"), "Confirmed")
+
+	def test_full_cancel_refuses_open_group_bills_with_money(self):
+		from kamra.api import add_folio_charge, group_cancel
+		for kind in ("balance", "settled charge", "advance", "security deposit"):
+			with self.subTest(kind=kind):
+				gb = self.make([{"room_type": self.room_type, "rooms_blocked": 1}])["group_booking"]
+				bill = group_master_folio(gb)["folio"]
+				if kind == "balance":
+					frappe.db.set_value("Folio", bill, "balance", -1)
+				elif kind == "settled charge":
+					add_folio_charge(bill, "Misc", "Meeting", 100, gst_rate=0)
+					add_folio_payment(bill, "Cash", 100)
+				elif kind == "advance":
+					add_folio_payment(bill, "Cash", 100, kind="Advance")
+				else:
+					doc = frappe.get_doc("Folio", bill)
+					doc.append("payments", {"mode": "Cash", "payment_kind": "Security Deposit",
+					                        "amount": 100, "posting_date": nowdate()})
+					doc.save()
+					self.assertEqual(doc.balance, 0)
+				with self.assertRaises(frappe.ValidationError):
+					group_cancel(gb)
+				self.assertEqual(frappe.db.get_value("Group Booking", gb, "status"), "Confirmed")
+
+	def test_final_selected_room_logs_and_returns_group_transition(self):
+		from kamra.api import group_cancel
+		out = self.make([{"room_type": self.room_type, "rooms_blocked": 1}],
+		                [{"room_type": self.room_type, "guest_name": "Lead"}])
+		gb = out["group_booking"]
+		self.assertEqual(group_cancel(gb, out["created"], waive_fee=1).get("group_cancelled"), 1)
+		self.assertEqual(frappe.db.count("Agent Action Log", {"reference_name": gb,
+		                 "reference_doctype": "Group Booking", "action_type": "group_cancel"}), 1)
+
+	def test_pickup_cannot_reopen_cancelled_group(self):
+		from kamra.api import group_cancel, pickup_group_room
+		gb = self.make([{"room_type": self.room_type, "rooms_blocked": 1}])["group_booking"]
+		group_cancel(gb)
+		with self.assertRaisesRegex(frappe.ValidationError, "(?i)cancelled"):
+			pickup_group_room(gb, self.room_type, "Late pickup")

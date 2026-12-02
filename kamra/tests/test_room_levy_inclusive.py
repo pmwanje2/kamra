@@ -84,6 +84,16 @@ class InclusiveLevyTest(AuditTestCase):
 		q = api.group_price_preview(PROP_A, d(0), d(2), [{"room_type": self.rt, "rooms_blocked": 2}])
 		self.assertEqual((q["total"], q["levy"]), (4 * 398853, 8000))
 
+	def test_group_quote_separates_added_levy_vat_from_inclusive_room_price(self):
+		self.configure(room_levy_inclusive=0, room_levy_per_night=0, room_levy_percent=1, room_levy_taxable=1)
+		prices = api.group_price_preview(PROP_A, d(0), d(2), [
+			{"room_type": self.rt, "rooms_blocked": 1, "block_rate": 118000}])
+		row, = prices["rows"]
+		self.assertEqual(row.get("sold_rate"), 118000)
+		for amounts in (row, prices):
+			self.assertEqual((amounts["sold_subtotal"], amounts["room_tax"], amounts["levy_tax"],
+			                  amounts["levy"], amounts["total"]), (236000, 36000, 360, 2000, 238360))
+
 	def test_group_fixed_levy_with_different_rates_and_room_counts(self):
 		frappe.get_doc({
 			"doctype": "Season", "property": PROP_A, "season_name": "Second night",

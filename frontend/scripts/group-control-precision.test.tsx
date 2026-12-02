@@ -129,6 +129,24 @@ describe("KWD 3dp precision in GroupControl and FolioView", () => {
     vi.unstubAllGlobals()
   })
 
+  it("lets the desk cancel an eligible empty group", async () => {
+    rpc.mockReset().mockImplementation(async (method: string) => {
+      if (method === "kamra.api.property_locale") return KWD_LOCALE
+      if (method === "kamra.api.group_detail") return makeGroupDetail({
+        rooming_list: [], can_cancel_empty_group: true, master_folio_balance: 0, business_date: "2031-03-01",
+      })
+      if (method === "kamra.api.group_cancel") return { results: [], group_cancelled: 1 }
+      return { folios: [], reservations: [] }
+    })
+    vi.stubGlobal("confirm", () => true)
+    await act(async () => root.render(<MemoryRouter><GroupControl row={{ name: "GRP-KWD-1" }}
+      reload={() => {}} /></MemoryRouter>))
+    const button = [...host.querySelectorAll("button")].find(el => el.textContent === "Cancel group")
+    expect(button?.disabled).toBe(false)
+    await act(async () => button!.click())
+    expect(rpc).toHaveBeenCalledWith("kamra.api.group_cancel", { group_booking: "GRP-KWD-1", reservations: undefined })
+  })
+
   it("displays KWD 3dp amounts, treats 0.250 KWD as unpaid, pre-fills 125.750, and uses step='0.001'", async () => {
     rpc.mockReset().mockImplementation(async (method: string) => {
       if (method === "kamra.api.property_locale") return KWD_LOCALE
