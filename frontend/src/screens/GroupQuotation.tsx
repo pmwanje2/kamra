@@ -18,6 +18,7 @@ interface PriceRow {
   nightly: Record<string, number>
   room_nights: number
   group_rate: boolean
+  cleaning_fee_per_room: number
   sold_rate: number
   before_tax: number
   tax: number
@@ -50,7 +51,7 @@ interface Quote {
     attrition_pct: number
     deposit_due: number
   }
-  prices: { rates_include_tax?: number; room_levy_inclusive?: number; sold_subtotal: number; rounding?: number; room_tax: number; levy_tax: number; rows: PriceRow[]; nights: number; before_tax: number; tax: number; levy: number; total: number }
+  prices: { cleaning_fee: number; cleaning_tax: number; rates_include_tax?: number; room_levy_inclusive?: number; sold_subtotal: number; rounding?: number; room_tax: number; levy_tax: number; rows: PriceRow[]; nights: number; before_tax: number; tax: number; levy: number; total: number }
   issued_on: string
 }
 
@@ -134,6 +135,9 @@ export default function GroupQuotation() {
                 <td className="py-2 pr-2">
                   {r.room_type_name}
                   {r.group_rate && <span className="ml-1 text-xs text-accent-ink">{translate("group rate")}</span>}
+                  {r.cleaning_fee_per_room > 0 && (
+                    <div className="text-xs text-muted-ink">{translate("Cleaning fee per room")} · {money(r.cleaning_fee_per_room)}</div>
+                  )}
                   {Object.keys(r.nightly).length > 0 && (
                     <div className="text-xs text-muted-ink">
                       {Object.entries(r.nightly).map(([date, n]) => `${date.slice(5)}: ${n}`).join(" · ")}
@@ -151,12 +155,22 @@ export default function GroupQuotation() {
           <tfoot>
             <tr><td colSpan={5} className="pt-3 text-right text-muted-ink">{translate(inclusive ? "Room subtotal" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.sold_subtotal)}</td></tr>
             <tr><td colSpan={5} className="text-right text-muted-ink">{translate(p.tax_label)}{Boolean(prices.rates_include_tax) && <> ({translate("included")})</>}</td><td className="text-right">{money(prices.room_tax)}</td></tr>
+            {prices.cleaning_fee > 0 && (
+              <tr><td colSpan={5} className="text-end text-muted-ink">{translate("Cleaning fee")}</td>
+                <td className="text-end">{money(prices.cleaning_fee + (prices.rates_include_tax ? prices.cleaning_tax : 0))}</td></tr>
+            )}
+            {prices.cleaning_tax > 0 && (
+              <tr><td colSpan={5} className="text-end text-muted-ink">
+                {translate("{tax} on cleaning fee", { tax: translate(p.tax_label) })}
+                {Boolean(prices.rates_include_tax) && <> ({translate("included")})</>}
+              </td><td className="text-end">{money(prices.cleaning_tax)}</td></tr>
+            )}
             {prices.levy > 0 && (
               <tr><td colSpan={5} className="text-right text-muted-ink">{translate("Room levy")}{Boolean(prices.room_levy_inclusive) && <> ({translate("included")})</>}</td><td className="text-right">{money(prices.levy)}</td></tr>
             )}
             {prices.levy_tax > 0 && (
               <tr><td colSpan={5} className="text-end text-muted-ink">
-                {translate("{tax} on room levy", { tax: p.tax_label })}
+                {translate("{tax} on room levy", { tax: translate(p.tax_label) })}
                 {Boolean(prices.rates_include_tax && prices.room_levy_inclusive) && <> ({translate("included")})</>}
               </td><td className="text-end">{money(prices.levy_tax)}</td></tr>
             )}

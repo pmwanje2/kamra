@@ -7504,5 +7504,15 @@
   "Includes {label} ({levy}) + {tax} ({amount})": "يشمل {label} ({levy}) + {tax} ({amount})",
   "Consumption Day": "يوم الاستهلاك",
   "Same Day": "اليوم نفسه",
-  "Next Day": "اليوم التالي"
+  "Next Day": "اليوم التالي",
+  "On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.": "على محطة عمل مقترنة، استخدم اسم المستخدم وكلمة المرور المحليين. لتسجيل الدخول الموحّد، استخدم صفحة تسجيل الدخول المركزية للفندق.",
+  "included": "مشمول",
+  "Room subtotal": "المجموع الفرعي للغرف",
+  "{tax} on room levy": "{tax} على رسم الإقامة",
+  "Cancel group": "إلغاء حجز المجموعة",
+  "Cancel this empty group?": "هل تريد إلغاء حجز هذه المجموعة الفارغة؟",
+  "Group cancelled.": "تم إلغاء حجز المجموعة.",
+  "Cleaning fee per room": "رسوم التنظيف لكل غرفة",
+  "{tax} on cleaning fee": "{tax} على رسوم التنظيف",
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "يبقى حجز المجموعة مفتوحًا. سدّد فاتورة المجموعة أو رُدّ المبلغ المستحق ثم أغلق الفاتورة قبل إلغاء حجز المجموعة."
 }

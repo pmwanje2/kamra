@@ -7444,5 +7444,15 @@
   "Includes {label} ({levy}) + {tax} ({amount})": "含{label}（{levy}） + {tax}（{amount}）",
   "Consumption Day": "使用日",
   "Same Day": "当天",
-  "Next Day": "次日"
+  "Next Day": "次日",
+  "On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.": "在已配对的终端上，请使用本地用户名和密码登录。如需单点登录，请使用酒店的统一登录页面。",
+  "included": "已含",
+  "Room subtotal": "客房小计",
+  "{tax} on room levy": "客房附加费的{tax}",
+  "Cancel group": "取消团体预订",
+  "Cancel this empty group?": "取消这个没有客房的团体预订吗？",
+  "Group cancelled.": "团体预订已取消。",
+  "Cleaning fee per room": "每间客房清洁费",
+  "{tax} on cleaning fee": "清洁费的{tax}",
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "团体预订仍处于开放状态。请先结清团体账单或退还余款，关闭账单后再取消团体预订。"
 }

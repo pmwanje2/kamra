@@ -1476,9 +1476,25 @@ def _day_use_discount(reservation, date, rt, inclusive: bool, amount: float, gst
 
 def _missing_plan_is_free(reservation, plan) -> bool:
 	free = reservation.get("rate_category") in ("Complimentary", "House Use")
-	frappe.logger("kamra.folio").warning(
-		"Unavailable rate plan %s for reservation %s. Using %s.", plan, reservation.name,
-		"zero room charge" if free else "the agreed or room type rate")
+	flags = getattr(reservation, "flags", None)
+	if flags is not None and flags.get("warned_missing_rate_plan") == plan:
+		return free
+	# Night audit and checkout may load the same booking in different workers.
+	# Retain the marker through departure and the following audit month.
+	days = max((getdate(reservation.check_out_date) - getdate(nowdate())).days, 0) + 30
+	key = f"kamra_missing_plan:{reservation.name}:{plan}"
+	cache = frappe.cache
+	try:
+		first_warning = cache.set(cache.make_key(key), 1, nx=True, ex=days * 86400)
+	except Exception:
+		# A cache outage must not interrupt billing or suppress the warning.
+		first_warning = True
+	if first_warning:
+		frappe.logger("kamra.folio").warning(
+			"Unavailable rate plan %s for reservation %s. Using %s.", plan, reservation.name,
+			"zero room charge" if free else "the agreed or room type rate")
+	if flags is not None:
+		flags["warned_missing_rate_plan"] = plan
 	return free
 
 

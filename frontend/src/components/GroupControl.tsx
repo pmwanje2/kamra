@@ -327,12 +327,12 @@ export default function GroupControl({
   function groupAction(method: string, args: Record<string, unknown>, question: string, doneLabel: string) {
     if (!confirm(question)) return
     act(async () => {
-      const out = await call<{ results: RoomResult[]; group_cancelled?: number }>(method, { ...args, reservations })
+      const out = await call<{ results: RoomResult[]; group_cancelled?: number; notice?: string }>(method, { ...args, reservations })
       setSelected(new Set())
       const summary = summarize(out.results, doneLabel)
       setNotice(out.group_cancelled
         ? [translate("Group cancelled."), out.results.length ? summary : ""].filter(Boolean).join(" ")
-        : summary)
+        : [summary, out.notice && translate(out.notice)].filter(Boolean).join(" "))
     })
   }
   const checkInAll = () => {
