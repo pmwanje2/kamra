@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
@@ -427,6 +428,43 @@ class ReservationDiscountGovernanceTests(DiscountTestCase):
 		                 "ADJ-RATE")
 		# no discount, no reason needed: existing callers are unchanged
 		self.assertTrue(self.book()["reservation"])
+
+	def book_with_floor_authority(self, cap):
+		set_setting(PROP_A, "rate_override_limit_pct", 10)
+		calls = []
+
+		def execute_method():
+			form = frappe.form_dict
+			pin = str(form.pop("pin") or "").strip()
+			calls.append((form.get("property"), form.get("company"), form.get("amount"),
+			              form.get("max_amount_field")))
+			if pin != "1234":
+				state = "<redacted>" if pin == "<redacted>" else "incorrect"
+				raise frappe.ValidationError(f"floor authority call #{len(calls)} received {state} PIN")
+			if form["amount"] > cap:
+				raise frappe.PermissionError("[SITEOPS-DOA-LIMIT] Discount exceeds cap.")
+			frappe.response["message"] = {"ok": 1, "approver": GM}
+
+		script = SimpleNamespace(execute_method=execute_method)
+		def lookup(method):
+			return script if method == "siteops_doa.verify_floor_authority" else None
+
+		with patch("kamra.erp_bridge.get_bridge_script", side_effect=lookup), \
+		     patch("kamra.api._property_company", return_value="UT Company"):
+			args = dict(discount_type="Percent", discount_value=25, discount_reason="RATE-PROMO",
+			            supervisor_user=GM, supervisor_pin="1234")
+			if cap < 500:
+				with self.assertRaisesRegex(frappe.PermissionError, "SITEOPS-DOA-LIMIT"):
+					self.book(**args)
+			else:
+				self.assertTrue(self.book(**args)["reservation"])
+		self.assertEqual(calls, [(PROP_A, "UT Company", 500, "custom_floor_override_max_amount")])
+
+	def test_discount_floor_authority_receives_one_complete_approval(self):
+		self.book_with_floor_authority(cap=500)
+
+	def test_discount_floor_authority_refuses_over_cap_once(self):
+		self.book_with_floor_authority(cap=499)
 
 	def test_a_desk_cut_over_the_limit_needs_a_supervisors_pin(self):
 		set_setting(PROP_A, "rate_override_limit_pct", 10)
