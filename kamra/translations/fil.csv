@@ -121,3 +121,6 @@ You do not have permission to maintain Reason Codes.,Wala kang pahintulot na pam
 Reason Code audit comments are read-only.,Mababasa lamang ang mga komento sa audit ng code ng dahilan.
 {0} changed {1}: {2} → {3},Binago ni {0} ang {1}: {2} → {3}
 Disable this Reason Code to preserve its audit history.,I-disable ang code ng dahilang ito upang mapanatili ang kasaysayan ng audit nito.
+Staff beneficiary,Empleyadong benepisyaryo
+Staff benefit amount,Halaga ng benepisyo ng empleyado
+Staff discount policy refused this benefit.,Tinanggihan ng patakaran sa diskuwento ng kawani ang benepisyong ito.

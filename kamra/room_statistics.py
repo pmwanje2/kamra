@@ -65,6 +65,7 @@ class CategoryRules:
 	sign_off: frozenset
 	out_of: dict = field(default_factory=dict)
 	approvers: tuple = ()
+	require_employee_beneficiary: frozenset = frozenset()
 
 	@property
 	def default(self) -> str:
@@ -102,7 +103,7 @@ def parse_rules(raw, approvers=None) -> CategoryRules:
 	from kamra.settings import parse_list
 	if raw is None or not str(raw).strip():
 		raw = _seeded("rate_categories")
-	categories, seen, sign_off = [], set(), set()
+	categories, seen, sign_off, employees = [], set(), set(), set()
 	out_of: dict[str, set] = {f: set() for f in FIGURES}
 	for line in str(raw).splitlines():
 		head, _, rules = line.partition(":")
@@ -112,6 +113,10 @@ def parse_rules(raw, approvers=None) -> CategoryRules:
 		seen.add(name.casefold())
 		categories.append(name)
 		for word in rules.split(","):
+			if word.strip().casefold() == "employee":
+				employees.add(name)
+				sign_off.add(name)
+				continue
 			rule = FLAGS.get(" ".join(word.split()).casefold())
 			if rule == "sign_off":
 				sign_off.add(name)
@@ -122,7 +127,7 @@ def parse_rules(raw, approvers=None) -> CategoryRules:
 	if approvers is None or not str(approvers).strip():
 		approvers = _seeded("rate_category_approvers")
 	return CategoryRules(tuple(categories), frozenset(sign_off),
-	                     {f: frozenset(v) for f, v in out_of.items()}, tuple(parse_list(approvers)))
+	                     {f: frozenset(v) for f, v in out_of.items()}, tuple(parse_list(approvers)), frozenset(employees))
 
 
 def category_rules(property: str | None) -> CategoryRules:

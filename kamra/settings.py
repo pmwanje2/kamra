@@ -452,10 +452,7 @@ MODULES: tuple[Module, ...] = (
 				# the approvers (kamra.room_statistics.can_configure)
 				S("rate_categories", "Rate categories", "textarea",
 				  "Standard\nComplimentary: sign-off, no ADR\nHouse Use: sign-off, no ADR", editors=(),
-				  hint="One category a line, then what it means: sign-off, no ADR, no RevPAR, no "
-				       "occupancy. A category left out of a figure adds neither rooms nor revenue to "
-				       "it. The first line is the category of a plan that names none. OPERA's "
-				       "defaults count comp and house-use rooms as occupied but not in ADR."),
+				  hint="One category per line. Flags: sign-off, no ADR, no RevPAR, no occupancy, employee. The first category is the default. Employee rates require an active employee and supervisor approval."),
 				S("rate_category_approvers", "Who signs them off", "textarea", "Hotel Admin\nFinance",
 				  editors=(),
 				  hint="One role a line. A user with one of these roles and a cashier PIN signs off a "

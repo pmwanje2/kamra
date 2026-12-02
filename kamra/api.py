@@ -4037,6 +4037,8 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	discount = _discount_allowance_fx.get()
 	fx_fields = discount[3] if discount and discount[1] == folio else {}
 
+	department, pending, signatory = _discount_department.get() or ({}, False, None)
+
 	def _record_request(now):
 		req = frappe.get_doc({
 			"doctype": "Allowance Request", "property": doc.property,
@@ -4045,8 +4047,9 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			"reason_code": reason_code or None, "reason": text,
 			"status": "Pending", "requested_by": frappe.session.user,
 			"requested_on": now, "channel": agent_channel() or "Desk",
-			**fx_fields,
+			**fx_fields, **department,
 		})
+		req.flags.kamra_discount_source = bool(department)
 		req.flags.kamra_fx_discount_source = bool(fx_fields)
 		return req.insert(ignore_permissions=True)
 
@@ -4081,11 +4084,11 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			)
 		return serial
 
-	if _allowance_needs_approval(doc.property, amount, reason_code):
-		from kamra.credit import _is_agent
+	from kamra.credit import _is_agent
+	if pending or _is_agent() or _allowance_needs_approval(doc.property, amount, reason_code):
 		sup_user = (supervisor or "").strip()
 		sup_pin = (supervisor_pin or "").strip()
-		if not _is_agent() and (sup_user or sup_pin):
+		if not pending and not _is_agent() and (sup_user or sup_pin):
 			from kamra.authz import (
 				doa_floor_bridge_active,
 				floor_override_max_amount,
@@ -4124,7 +4127,7 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 		           approval_status="Pending")
 		return {"ok": True, "pending": True, "request": req.name,
 		        "folio": folio}
-	serial = _record_and_post()
+	serial = _record_and_post(signatory)
 	return {"ok": True, "folio": folio, "serial": serial}
 
 
@@ -4138,31 +4141,48 @@ class AdvancePaidIsLedgerOwned(frappe.ValidationError):
 	refunds keep it (frappe.db.set_value). A booking save never changes it."""
 
 
-def _discount_lines(doc, kind: str, value: float, basis: str, *, exact: bool = False) -> list[dict]:
+def _discount_lines(doc, kind: str, value: float, basis: str, *, exact: bool = False,
+                    groups_scope=("Room",), policy=None, approving_request=None) -> list[dict]:
 	"""What a discount takes off the room nights on the bill, one line per
 	tax rate (the allowance reverses tax at the rate of the nights it
 	reduces). Percent is the same per night or for the stay; an Amount is
 	either for the stay (spread over the rates by value) or per room night.
 	Exact shares are used by the FX path until the balance cap has applied."""
-	groups: dict[float, dict] = {}
+	from kamra import staff_benefits as staff
+	groups = {}
+	scoped = groups_scope != ("Room",) or policy is not None
+	codes = staff.adjustment_codes(doc.property, groups_scope) if scoped else {}
 	from kamra.folio import voided_rows
 	from kamra.ledger import _currency_places, _money, _round_currency
 	voided = voided_rows(doc)
+	beverage_code = None
+	if policy and policy["exclude_alcohol"]:
+		from kamra.settings import get_setting
+		beverage_code = get_setting(doc.property, "beverage_transaction_code")
 	for c in doc.charges:
-		if c.charge_type != "Room" or flt(c.amount) <= 0 or c.name in voided:
+		if flt(c.amount) <= 0 or c.name in voided or c.get("reversal_of"):
 			continue
-		g = groups.setdefault(flt(c.gst_rate), {"base": _money(0), "nights": 0})
+		group = staff.charge_group(c, policy, beverage_code) if scoped else c.charge_type
+		if group not in groups_scope:
+			continue
+		g = groups.setdefault((group, flt(c.gst_rate)), {"base": _money(0), "nights": 0})
 		g["base"] += _money(c.amount)
 		g["nights"] += 1
+	if not groups and scoped:
+		staff.refuse()
 	if not groups:
 		frappe.throw(_("No nights are posted yet. Use Advance bill to post the stay "
 		               "now, then give the discount, or use a rate plan or promo "
 		               "code at booking."), NoRoomNightsToDiscount)
 	base = sum(g["base"] for g in groups.values())
 	value = _money(flt(value))
-	if value <= 0:
+	if not policy and value <= 0:
 		frappe.throw(_("Enter a discount above zero."))
-	if kind == "Percent":
+	if policy:
+		want = staff.available_discounts(doc, groups, policy, voided, approving_request, _currency_places(doc.property))
+		if not any(want.values()):
+			staff.refuse()
+	elif kind == "Percent":
 		if value > 100:
 			frappe.throw(_("A discount can't be more than 100%."))
 		want = {r: g["base"] * value / 100 for r, g in groups.items()}
@@ -4176,7 +4196,8 @@ def _discount_lines(doc, kind: str, value: float, basis: str, *, exact: bool = F
 	for rate, share in want.items():
 		amount = share if exact else _round_currency(share, places)
 		if amount > 0:
-			lines.append({"gst_rate": rate, "amount": amount, "nights": groups[rate]["nights"],
+			lines.append({"gst_rate": rate[1],
+			              **({"discount_group": rate[0], "transaction_code": codes.get(rate[0], "9100")} if scoped else {}), "amount": amount, "nights": groups[rate]["nights"],
 			              "base": _round_currency(groups[rate]["base"], places)})
 	if sum(_money(ln["amount"]) for ln in lines) > base + eps:
 		from kamra.localization import money_text
@@ -4304,6 +4325,7 @@ def folio_discount_currency(folio: str):
 
 # One discount can split into multiple allowances by tax rate. All of them
 # use the whole discount for approval and carry the same transaction FX.
+_discount_department = ContextVar("discount_department", default=None)
 _discount_allowance_fx = ContextVar("discount_allowance_fx", default=None)
 
 
@@ -4313,7 +4335,9 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
                   basis: str = "Stay", reason: str = "",
                   reason_code: str | None = None, pin: str | None = None,
                   voucher_code: str | None = None, preview: int = 0,
-                  discount_currency: str | None = None):
+                  discount_currency: str | None = None, revenue_groups=None, charge_types=None,
+                  staff_beneficiary: str | None = None, supervisor: str | None = None,
+                  supervisor_pin: str | None = None):
 	"""Give a discount on the room nights already on the bill: a percent, or
 	an amount for the whole stay or per room night. A promo code
 	(voucher_code, a Discount Voucher) sets the kind and value instead.
@@ -4323,7 +4347,15 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	line the desk only asks and a manager approves. preview=1 returns the
 	lines without posting."""
 	from kamra.localization import money_text
-	doc = frappe.get_doc("Folio", folio)
+	from kamra import staff_benefits as staff
+	from kamra.credit import _is_agent
+	doc = frappe.get_doc("Folio", folio, for_update=not cint(preview))
+	groups_scope = staff.scope(revenue_groups, charge_types)
+	policy = staff.folio_policy(doc, staff_beneficiary, groups_scope)
+	if voucher_code and (policy or groups_scope != ("Room",)):
+		staff.refuse()
+	if policy and (discount_currency or kind != "Percent"):
+		staff.refuse()
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - give the discount on the guest's "
 		               "open folio, or cancel the invoice first."))
@@ -4375,14 +4407,20 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 			fx_label = f"{source_currency} {tx_amount:,f} @ {fx.normalize():,f}"
 	from kamra.ledger import _currency_places, _round_currency
 	places = max(_currency_places(doc.property), 2)
-	exact = bool(fx_fields)
-	lines = _discount_lines(doc, kind, value, basis, exact=exact)
+	exact = bool(fx_fields or policy)
+	lines = _discount_lines(doc, kind, value, basis, exact=exact, groups_scope=groups_scope, policy=policy)
 	lines = _cap_discount_to_open_balance(doc, lines, exact=exact)
 	if exact:
-		lines = _allocate_discount_minor_units(doc, lines, home)
+		from kamra.pricing import property_currency
+		lines = _allocate_discount_minor_units(doc, lines, property_currency(doc.property))
 		if not lines:
 			frappe.throw(_("The discount is below the smallest amount that can be posted."))
 	total = _round_currency(sum(ln["amount"] for ln in lines), places)
+	if policy:
+		if not lines:
+			staff.refuse()
+		staff.check_limit(policy, total)
+		label = _("Discount")
 	if not label:
 		label = (_("Discount {0}%").format(f"{flt(value):g}") if kind == "Percent"
 		         else _("Discount {0} per night").format(money_text(doc.property, value))
@@ -4399,12 +4437,32 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 		heading = label if voucher_code else _("Discount")
 		details = note or (_allowance_reason(reason_code, "") if reason_code else "")
 		text = _("{0}: {1} ({2})").format(heading, fx_label, details) if details else f"{heading}: {fx_label}"
-	token = _discount_allowance_fx.set((doc.property, folio, total, fx_fields) if fx_fields else None)
+	agent = _is_agent()
+	scoped = bool(policy or groups_scope != ("Room",))
+	pending = agent or (scoped and not _may_approve_allowance(doc.property))
+	verified_supervisor = None
+	if policy and not agent and staff.employee(staff_beneficiary).user_id == frappe.session.user:
+		from kamra.authz import verify_supervisor
+		if not supervisor or supervisor.casefold() == frappe.session.user.casefold():
+			staff.refuse()
+		staff.require_staff_supervisor(supervisor)
+		verified_supervisor = verify_supervisor(doc.property, supervisor, supervisor_pin, roles=("Hotel Admin", "Finance"),
+		                  requester=frappe.session.user, amount=total, reference_doctype="Folio",
+		                  reference_name=folio)
+	token = _discount_allowance_fx.set((doc.property, folio, total, fx_fields) if fx_fields or scoped else None)
 	try:
 		results = []
 		for ln in lines:
-			result = post_allowance(folio, ln["amount"], reason=text, gst_rate=ln["gst_rate"],
-			                        pin=pin, reason_code=reason_code)
+			fields = {}
+			if scoped:
+				fields = {"staff_beneficiary": staff_beneficiary, "discount_group": ln["discount_group"],
+				          "transaction_code": ln["transaction_code"]}
+			context = _discount_department.set((fields, pending, verified_supervisor))
+			try:
+				result = post_allowance(folio, ln["amount"], reason=text, gst_rate=ln["gst_rate"],
+				                        pin=pin, reason_code=reason_code)
+			finally:
+				_discount_department.reset(context)
 			results.append(result)
 	finally:
 		_discount_allowance_fx.reset(token)
@@ -4491,6 +4549,24 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 	saves it), or an Approved one written here for an allowance that
 	posted straight away. Returns the serial."""
 	prop = frappe.db.get_value("Folio", folio, "property")
+	department, _, _signatory = _discount_department.get() or ({}, False, None)
+	if req and req.get("discount_group"):
+		department = {k: req.get(k) for k in ("staff_beneficiary", "discount_group", "transaction_code")}
+	if req and req.get("staff_beneficiary"):
+		from kamra import staff_benefits as staff
+		bill = frappe.get_doc("Folio", folio, for_update=True)
+		policy = staff.folio_policy(bill, req.staff_beneficiary, [req.discount_group])
+		staff.check_limit(policy, amount)
+		if approver and staff.employee(req.staff_beneficiary).user_id == approver:
+			staff.refuse()
+		current = _discount_lines(bill, "Percent", 0, "Stay", exact=True, groups_scope=(req.discount_group,),
+		                          policy=policy, approving_request=req.name)
+		from kamra.pricing import property_currency
+		current = _allocate_discount_minor_units(bill, _cap_discount_to_open_balance(bill, current, exact=True),
+		                                         property_currency(prop))
+		if not any(ln["gst_rate"] == flt(gst_rate) and amount <= ln["amount"]
+		           and ln["transaction_code"] == req.transaction_code for ln in current):
+			staff.refuse()
 	serial = _allowance_serial(prop)
 	from kamra.folio import post_allowance as _allow
 	fx_fields = {}
@@ -4500,7 +4576,7 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 	elif discount and discount[1] == folio:
 		fx_fields = discount[3]
 	_allow(folio, amount, text, flt(gst_rate), approver=approver,
-	       requested_by=requested_by, serial=serial, **fx_fields)
+	       requested_by=requested_by, serial=serial, **({"transaction_code": department["transaction_code"]} if department else {}), **fx_fields)
 	if req is None:
 		now = now_datetime()
 		req = frappe.get_doc({
@@ -4511,7 +4587,8 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 			"status": "Approved", "requested_by": frappe.session.user,
 			"requested_on": now, "channel": agent_channel() or "Desk",
 			"decided_by": approver, "decided_on": now if approver else None,
-			"serial": serial, **fx_fields})
+			"serial": serial, **department, **fx_fields})
+		req.flags.kamra_discount_source = bool(department)
 		req.flags.kamra_decision = True
 		req.flags.kamra_fx_discount_source = bool(fx_fields)
 		req.insert(ignore_permissions=True)
@@ -7313,7 +7390,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None,
             travel_agent: str | None = None,
             restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
-            restriction_supervisor_pin: str | None = None, restriction_override_violations=None):
+            restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -7390,6 +7467,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		fixed_rate=fixed_rate, supervisor_pin=supervisor_pin,
 		supervisor_user=supervisor_user, discount_note=discount_note,
 		comp_supervisor_user=comp_supervisor_user, comp_supervisor_pin=comp_supervisor_pin,
+		staff_beneficiary=staff_beneficiary,
 		restriction_override_reason=restriction_override_reason, restriction_supervisor_user=restriction_supervisor_user,
 		restriction_supervisor_pin=restriction_supervisor_pin, restriction_override_violations=restriction_override_violations)
 	reservation = booked["reservation"]
@@ -10006,7 +10084,8 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 
 def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = False,
                          supervisor_user: str | None = None,
-                         supervisor_pin: str | None = None) -> dict:
+                         supervisor_pin: str | None = None, booked_category: str | None = None,
+                         staff_beneficiary: str | None = None) -> dict:
 	"""A rate plan whose category needs a sign-off (Rate Plan.rate_category
 	and the property's rate_categories: OPERA's Complimentary and House Use
 	by default) is signed off by another supervisor with their PIN whoever
@@ -10025,16 +10104,21 @@ def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = 
 	from kamra.credit import _is_agent
 	from kamra.room_statistics import category_rules, rate_category
 	rules = category_rules(property)
-	category = rate_category(property, rate_plan)
+	category = booked_category or rate_category(property, rate_plan)
+	staff = category in rules.require_employee_beneficiary
+	roles = ("Hotel Admin", "Finance") if staff else rules.approvers
 	needs = category in rules.sign_off
 	agent = _is_agent()
 	# the booker, and whoever set the plan's category
 	makers = [frappe.session.user,
 	          frappe.db.get_value("Rate Plan", rate_plan, "rate_category_set_by")
 	          if rate_plan and needs else None]
-	out = {"rate_category": category, "needs_supervisor": needs, "agent": agent,
+	if staff and staff_beneficiary:
+		from kamra.staff_benefits import employee
+		makers.append(employee(staff_beneficiary).user_id)
+	out = {"require_employee_beneficiary": staff, "rate_category": category, "needs_supervisor": needs, "agent": agent,
 	       # who can sign it off here (names only); nobody signs their own
-	       "supervisors": supervisors_for(property, roles=rules.approvers, exclude=makers)
+	       "supervisors": supervisors_for(property, roles=roles, exclude=makers)
 	       if needs and not agent else [],
 	       "approver": None}
 	if not check or not needs:
@@ -10044,10 +10128,13 @@ def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = 
 		_refuse_agent_rate(_("{0} needs a manager's sign-off.").format(why))
 	if not (supervisor_user or "").strip():
 		frappe.throw(_("{0} needs a manager's sign-off: a {1} user signs it off with their "
-		               "PIN.").format(why, _(" or ").join(_(r) for r in rules.approvers)),
+		               "PIN.").format(why, _(" or ").join(_(r) for r in roles)),
 		             frappe.PermissionError)
+	if staff:
+		from kamra.staff_benefits import require_staff_supervisor
+		require_staff_supervisor(supervisor_user)
 	out["approver"] = verify_supervisor(property, supervisor_user, supervisor_pin,
-	                                    roles=rules.approvers, requester=makers)
+	                                    roles=roles, requester=makers)
 	return out
 
 
@@ -10906,8 +10993,10 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	pv = _reprice_preview(doc, check_in_date=check_in_date,
 	                      check_out_date=check_out_date, **_party(adults, children), **plan)
 	return {**pv, **_repriced_governance(doc),
-	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"])
-	        if plan else None}
+	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"], staff_beneficiary=doc.get("staff_beneficiary"))
+	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category,
+	                                          staff_beneficiary=doc.staff_beneficiary)
+	        if doc.get("staff_beneficiary") else None}
 
 
 def _is_tariff_target_plan(doc, plan: str, check_in_date=None, check_out_date=None) -> bool:
@@ -10982,7 +11071,7 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
                children: int | None = None, rate_plan: str | None = None,
                comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None,
                restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
-               restriction_supervisor_pin: str | None = None, restriction_override_violations=None):
+               restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None):
 	"""Extend / shorten a stay; the overlap guard validates the new window.
 
 	An auto-priced stay is re-quoted for its new dates and its nightly
@@ -11010,6 +11099,8 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
 	_discount_sign_off(doc, supervisor_user, supervisor_pin)
+	if staff_beneficiary is not None:
+		doc.staff_beneficiary = staff_beneficiary
 	_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
 	_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
 	return _amend_dates(
@@ -11319,7 +11410,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
               discount_reason: str | None = None, night_discounts=None,
               fixed_rate: int = 0, supervisor_pin: str | None = None,
               supervisor_user: str | None = None, travel_agent: str | None = None,
-              group_booking: str | None = None, reservation: str | None = None):
+              group_booking: str | None = None, reservation: str | None = None, staff_beneficiary: str | None = None):
 	"""Price a stay. With a company and no rate plan, the company's
 	negotiated plan applies - the same plan create_booking stores.
 	check_in_time / check_out_time price an hourly or block day-use plan.
@@ -11378,7 +11469,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	# a Complimentary or House Use plan: who signs the booking off
 	from kamra.restrictions import evaluate_stay_restrictions
 	q["restriction"] = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan)
-	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan)
+	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan,
+	                                            staff_beneficiary=staff_beneficiary)
 	q["tax_basis"] = tax_basis(property)
 	q["cancellation"] = cancellation_outlook(property, room_type, check_in_date, check_out_date)
 	return q
@@ -11761,7 +11853,7 @@ def create_booking(property: str, room_type: str, check_in_date: str,
                    comp_supervisor_pin: str | None = None,
                    sellable_unit: str | None = None,
                restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
-               restriction_supervisor_pin: str | None = None, restriction_override_violations=None):
+               restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None):
 	"""One-call booking: attach to an existing guest profile when given,
 	else reuse a profile whose phone and full name both match (a
 	blacklisted phone always resolves to its profile) / create one.
@@ -12063,6 +12155,8 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	# (Reservation.govern_rate_category): by the discount's approver when
 	# their roles cover it, else by comp_supervisor_user with their PIN
 	_discount_sign_off(doc, supervisor_user, supervisor_pin)
+	if staff_beneficiary is not None:
+		doc.staff_beneficiary = staff_beneficiary
 	_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
 	_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
 

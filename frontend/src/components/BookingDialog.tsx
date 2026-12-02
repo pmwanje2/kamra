@@ -580,6 +580,7 @@ export function BookingDialog(props: {
   const [discount, setDiscount] = useState<DiscountState>(emptyDiscount)
   const [discountSupervisor, setDiscountSupervisor] = useState("")
   const [discountPin, setDiscountPin] = useState("")
+  const [beneficiary, setBeneficiary] = useState("")
   const [compSupervisor, setCompSupervisor] = useState("")
   const [compPin, setCompPin] = useState("")
   useEffect(() => {
@@ -665,6 +666,7 @@ export function BookingDialog(props: {
   const discountSignOff = {
     ...supervisorArgs(discountGov, discountSupervisor, discountPin),
     ...compSignOff,
+    ...(compGov?.require_employee_beneficiary && beneficiary.trim() ? { staff_beneficiary: beneficiary.trim() } : {}),
     ...signOff,
     // the desk's optional note goes with the booking, never with a quote
     ...discountNote(discount, discountEntered),
@@ -1230,7 +1232,7 @@ export function BookingDialog(props: {
           supervisor: discountSupervisor, pin: discountPin, fixedOverride: discountAllowed && !discountOk })
         ? "A manager signs this off with their PIN." : null)
   if (discountProblem) requireField(true, "discount", t(discountProblem))
-  const compProblem = compAsks && !(compSupervisor && compPin.trim())
+  const compProblem = (compAsks && !(compSupervisor && compPin.trim())) || (!!compGov?.require_employee_beneficiary && !beneficiary.trim())
   requireField(compProblem, "comp", t("A manager signs this off with their PIN."))
   const messages = attempted ? [...problems, ...(submitError ? [{field: "server", message: submitError}] : [])] : []
   const target = (field: string) => ({id: `booking-${field}`, "aria-invalid": attempted && problems.some(p => p.field === field) || undefined})
@@ -2223,6 +2225,12 @@ export function BookingDialog(props: {
                   </Field>}
                 </div>
 
+                {compGov?.require_employee_beneficiary && (
+                  <label>{t("Staff beneficiary")}
+                    <input className="ms-2 rounded border border-control p-2" value={beneficiary}
+                      onChange={(e) => setBeneficiary(e.target.value)} />
+                  </label>
+                )}
                 {compAsks && compGov && (
                   <div id="booking-comp" tabIndex={-1}>
                     <SupervisorSignOff

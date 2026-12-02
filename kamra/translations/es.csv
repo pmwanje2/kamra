@@ -3209,3 +3209,6 @@ You do not have permission to maintain Reason Codes.,No tiene permiso para admin
 Reason Code audit comments are read-only.,Los comentarios de auditoría de códigos de motivo son de solo lectura.
 {0} changed {1}: {2} → {3},{0} cambió {1}: {2} → {3}
 Disable this Reason Code to preserve its audit history.,Desactive este código de motivo para conservar su historial de auditoría.
+Staff beneficiary,Empleado beneficiario
+Staff benefit amount,Importe del beneficio del empleado
+Staff discount policy refused this benefit.,La política de descuentos al personal ha rechazado este beneficio.

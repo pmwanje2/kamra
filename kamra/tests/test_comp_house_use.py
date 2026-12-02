@@ -454,6 +454,28 @@ class CompSignOffTests(DiscountTestCase):
 					             f"UT Comp {plan}", rate_plan=plan)
 				self.assertEqual(self.booked(f"UT Comp {plan}"), 0)
 
+	def test_staff_category_requires_active_beneficiary(self):
+		from unittest.mock import patch
+		set_setting(PROP_A, "rate_categories", "Standard\nStaff: employee, no ADR")
+		plan = self.plan("STAFF", "Percent", -20, rate_category="Staff")
+		sign = {"comp_supervisor_user": GM, "comp_supervisor_pin": "4321"}
+		with self.assertRaises(frappe.ValidationError):
+			self.book(rate_plan=plan, **sign)
+		# Standalone installations need no HRMS fixture. Exercise the booking,
+		# pricing, PIN verifier, audit and persisted fields with an eligible employee.
+		self.desk_with_finance()
+		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active", user_id=SELF)):
+			with self.assertRaises(frappe.PermissionError):
+				self.book(rate_plan=plan, staff_beneficiary="UT-STAFF", comp_supervisor_user=SELF,
+				          comp_supervisor_pin="5678")
+			with self.assertRaises(frappe.PermissionError):
+				self.book(rate_plan=plan, staff_beneficiary="UT-STAFF")
+			out = self.book(rate_plan=plan, staff_beneficiary="UT-STAFF", **sign)
+		doc = frappe.get_doc("Reservation", out["reservation"])
+		self.assertEqual(doc.staff_beneficiary, "UT-STAFF")
+		self.assertEqual(flt(doc.staff_benefit_amount), 400)
+		self.assertEqual([r.approver for r in sign_off_logs(doc.name)], [GM])
+
 	def test_a_supervisors_pin_signs_it_off_and_is_logged(self):
 		out = self.book(DESK, rate_plan=self.comp, supervisor_user=GM, supervisor_pin="4321")
 		doc = frappe.get_doc("Reservation", out["reservation"])

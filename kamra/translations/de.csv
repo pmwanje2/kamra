@@ -52,3 +52,6 @@ You do not have permission to maintain Reason Codes.,Sie haben keine Berechtigun
 Reason Code audit comments are read-only.,Audit-Kommentare zu Ursachencodes sind schreibgeschützt.
 {0} changed {1}: {2} → {3},{0} änderte {1}: {2} → {3}
 Disable this Reason Code to preserve its audit history.,"Deaktivieren Sie diesen Ursachencode, um seinen Prüfverlauf zu erhalten."
+Staff beneficiary,Begünstigter Mitarbeiter
+Staff benefit amount,Mitarbeitervorteil
+Staff discount policy refused this benefit.,Die Mitarbeiterrabattrichtlinie hat diesen Vorteil abgelehnt.

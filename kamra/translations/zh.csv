@@ -2386,3 +2386,6 @@ You do not have permission to maintain Reason Codes.,您没有维护原因代码
 Reason Code audit comments are read-only.,原因代码的审计备注为只读。
 {0} changed {1}: {2} → {3},{0} 更改了 {1}：{2} → {3}
 Disable this Reason Code to preserve its audit history.,请停用此原因代码以保留审计历史记录。
+Staff beneficiary,受益员工
+Staff benefit amount,员工福利金额
+Staff discount policy refused this benefit.,员工折扣政策拒绝了此项福利。
