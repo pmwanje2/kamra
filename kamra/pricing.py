@@ -19,9 +19,9 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
 
-from kamra.ownership import local_only, require_local_fiscal
 from kamra.branding import product_name
 from kamra.localization import default_currency, pack_for
+from kamra.ownership import local_only, require_local_fiscal
 
 
 def _dec(v) -> Decimal:
@@ -2572,6 +2572,10 @@ def _package_night_price(pseudo_res, pkg_doc, night_rate: Decimal, room_gst: Dec
 	from kamra.packages import split_package_night
 	split = split_package_night(pseudo_res, pkg_doc, night_rate, night_date, gst_rate=float(room_gst),
 	                            fulfilled=pseudo_res.get("fixed_postings"), sold_gross=sold_gross)
+	return _included_night_price(split, night_rate, room_gst, sold_gross)
+
+
+def _included_night_price(split, night_rate, room_gst, sold_gross):
 	inc_items = [item for item in split["elements"] if item["included_in_rate"]]
 	if sold_gross is not None and inc_items:
 		net = split["night_total"]
@@ -2586,6 +2590,42 @@ def _package_night_price(pseudo_res, pkg_doc, night_rate: Decimal, room_gst: Dec
 	)
 	eff = (tax_val * Decimal(100) / night_rate).quantize(Decimal("0.01")) if night_rate else room_gst
 	return night_rate, tax_val, eff, {"room_gst_rate": float(room_gst), "package_tax": str(tax_val)}
+
+
+def _quote_meal_elements(party, meal, nightly, nets, package_prices, locked, inclusive, unit):
+	"""Split the final selling price on eligible nights. Add-ons stay outside the locked room rate."""
+	from kamra.packages import split_package_night
+
+	net_delta = tax_delta = addon = addon_tax = flat = Decimal(0)
+	for night, net in zip(nightly, nets, strict=True):
+		day = night["date"]
+		flat_amount = _dec((locked.get(day) or {}).get("meal_amount"))
+		if flat_amount > 0:
+			night["locked_meal_amount"] = float(flat_amount)
+			flat += flat_amount
+			continue
+		if day in package_prices and package_prices[day][2].get("elements"):
+			continue
+		room_gst = _dec(night.get("room_gst_rate", night["gst_rate"]))
+		gross = None
+		old_tax = _dec(night.get("package_tax", net * _dec(night["gst_rate"]) / 100))
+		if inclusive:
+			gross = _dec(night["sold_room_gross"]) if "sold_room_gross" in night else sold_night_gross(net, room_gst, unit)
+			if "sold_room_gross" in night:
+				old_tax = gross - net
+			night["sold_room_gross"] = float(gross)
+		split = split_package_night(party, meal, net, day, gst_rate=room_gst, sold_gross=gross,
+		                            fulfilled=party.fixed_postings)
+		priced, tax, gst, metadata = _included_night_price(split, split["night_total"], room_gst, gross)
+		if gross is not None:
+			tax = gross - priced
+		night.update(metadata, rate=float(priced), planned_rate=float(priced), gst_rate=float(gst))
+		net_delta += priced - net
+		tax_delta += tax - old_tax
+		addon += split["addon_total"]
+		addon_tax += sum(item["amount"] * _dec(item["gst_rate"]) / 100
+		                 for item in split["elements"] if not item["included_in_rate"])
+	return net_delta, tax_delta, addon, addon_tax, flat
 
 
 def _plan_package_nights(rate_plan, nightly, package_prices, entry_rates, entry_extras, entry_floor,
@@ -3065,6 +3105,37 @@ def quote(
 			            places=night_rate_places(property), gross_unit=gross_unit,
 			            priced_nets=[_dec(n["rate"]) for n in nightly] if disc else exact_nets)
 
+	from kamra.folio import _fnb_gst
+	fnb_rate = _fnb_gst(property)  # the country pack's F&B rate
+
+	billable_nights = max(nights, 1)
+	meal_total = meal_tax = Decimal(0)
+	if meal_plan:
+		mp = frappe.get_doc("Meal Plan", meal_plan)
+		flat = billable_nights * (
+			adults * _dec(mp.price_per_adult)
+			+ children * _dec(mp.price_per_child)
+		)
+		if mp.get("package_elements") and mp.property == property:
+			from kamra.ledger import minor_unit
+			from kamra.packages import fixed_package_postings, meal_element_package
+
+			if not exclude_reservation or not frappe.db.get_value("Reservation", exclude_reservation, "share_group_id"):
+				party = frappe._dict(name=exclude_reservation, property=property, adults=adults, children=children,
+				                     check_in_date=check_in_date, check_out_date=check_out_date, fixed_postings={})
+				if exclude_reservation and any(el.allowance_basis == "Fixed Per Stay" for el in mp.package_elements):
+					party.fixed_postings = fixed_package_postings(exclude_reservation)
+				nets = [_dec(n["rate"]) for n in nightly] if disc or locked_nights else exact_nets
+				net_delta, tax_delta, meal_total, meal_tax, flat = _quote_meal_elements(
+					party, meal_element_package(mp, property), nightly, nets, package_prices,
+					locked_nights or {}, inclusive, minor_unit(property))
+				room_total += net_delta
+				room_tax += tax_delta
+		if inclusive:
+			flat /= Decimal(1) + _dec(fnb_rate) / Decimal(100)
+		meal_total += flat
+		meal_tax += flat * _dec(fnb_rate) / Decimal(100)
+
 	# The folio posts the agreed extra bed as a separate taxable base even
 	# when room tariffs include tax. Lock the room slab for that line;
 	# mixed-rate package components retain their exact tax in package_tax.
@@ -3075,21 +3146,6 @@ def quote(
 			if "room_gst_rate" in night:
 				night["gst_rate"] = night["room_gst_rate"]
 			over_cap_tax += night_over_cap * _dec(night["gst_rate"]) / 100
-
-	from kamra.folio import _fnb_gst
-	fnb_rate = _fnb_gst(property)  # the country pack's F&B rate
-
-	billable_nights = max(nights, 1)
-	meal_total = Decimal(0)
-	if meal_plan:
-		mp = frappe.get_doc("Meal Plan", meal_plan)
-		meal_total = billable_nights * (
-			adults * _dec(mp.price_per_adult)
-			+ children * _dec(mp.price_per_child)
-		)
-		if inclusive:
-			meal_total /= Decimal(1) + _dec(fnb_rate) / Decimal(100)
-	meal_tax = meal_total * _dec(fnb_rate) / Decimal(100)
 
 	subtotal = room_total + meal_total
 
@@ -3251,7 +3307,7 @@ def quote(
 	if pet_fee > 0:
 		line_items.append({
 			"component": "pet_charge",
-			"description": f"Pets × {pets}",
+			"description": f"Pets × {pets}",  # noqa: RUF001
 			"amount": float(pet_fee),
 			"tax_amount": float(pet_tax),
 			"nights_applied": billable_nights

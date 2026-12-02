@@ -583,6 +583,7 @@ class Reservation(Document):
 	def _select_composite(self, dates, occupied_unit, positions):
 		"""Pin an actual bundle for its entire stay under the property inventory lock."""
 		from collections import Counter
+
 		from kamra.rooms import nightly_inventory_position, withheld_rooms
 		from kamra.siu.availability import availability
 		if self.sellable_unit:
@@ -708,6 +709,9 @@ class Reservation(Document):
 			from kamra.api import AdvancePaidIsLedgerOwned
 			frappe.throw(_("Advance paid follows the payments on the folio; take a payment or refund there."),
 			             AdvancePaidIsLedgerOwned)
+		if self.meal_plan and (self.is_new() or self.has_value_changed("meal_plan") or self.has_value_changed("property")):
+			if frappe.db.get_value("Meal Plan", self.meal_plan, "property") != self.property:
+				frappe.throw(_("Choose a Meal Plan belonging to this property."))
 		self.validate_in_house_room_change()
 		self.validate_room_move_audit()
 		self.guard_discount_inputs()
@@ -2322,6 +2326,12 @@ class Reservation(Document):
 						**row.as_dict(), "package_id": package_id,
 						**{k: night[k] for k in ("package", "room_gst_rate", "package_tax", "sold_room_gross") if k in night},
 					}
+		if pinned:
+			old = self.stored()
+			if old and old.meal_plan != self.meal_plan:
+				# Keep the booked room price. The meal amount belongs to the old plan.
+				for night in pinned.values():
+					night.pop("meal_amount", None)
 		tariff = None
 		if flt(self.get("agreed_rate")) > 0 and not self.agreed_rate_overrides():
 			tariff = saved_contract_tariff(self).get("tariff") or None
@@ -2765,7 +2775,7 @@ class Reservation(Document):
 				"stay_date": n["date"],
 				"rate": rate,
 				"gst_rate": float(n.get("gst_rate") or 0),
-				"meal_amount": meal,
+				"meal_amount": n.get("locked_meal_amount", meal),
 				"demand_premium_pct": float(n.get("demand_premium_pct") or 0),
 				# what the desk typed for the night (0: Kamra priced it)
 				"hand_price": float(n.get("typed_price") or 0),
