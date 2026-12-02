@@ -60,8 +60,10 @@ def _apply_room_policy(doc, beneficiary, amount, previous_amount):
 
 
 def release_room_benefit(doc, old):
+	"""Notify providers of the credit even when the former beneficiary is now ineligible."""
 	if old and old.get("staff_beneficiary") and old.get("staff_benefit_amount"):
-		_apply_room_policy(doc, old.staff_beneficiary, 0, old.staff_benefit_amount)
+		policy_results("kamra_staff_discount_policy_check", property=doc.property, reservation=doc.name,
+		               staff_beneficiary=old.staff_beneficiary, amount=0, previous_amount=old.staff_benefit_amount)
 
 
 def record_room_benefit(doc, old):
