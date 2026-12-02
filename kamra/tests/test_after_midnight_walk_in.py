@@ -1,4 +1,5 @@
 """Walk-ins and advance room charges while End of Day is pending."""
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -23,6 +24,8 @@ class TestAfterMidnightWalkIn(AuditTestCase):
 	def setUp(self):
 		super().setUp()
 		self.at(ARRIVAL, "kamra.api", "kamra.business_date", "kamra.folio")
+		self.clock = self.enterContext(patch("kamra.no_show.property_now",
+		                                   return_value=datetime(2026, 12, 2, 1, 30)))
 		self.enterContext(patch("kamra.kamra.doctype.reservation.reservation.today", return_value=ARRIVAL))
 		make_property(PROP_A, country="Uganda", currency="UGX", business_date=OPEN_DAY)
 		self.rt = make_room_type(PROP_A, "JRS", base_price=410619, tax_percent=0)
@@ -78,3 +81,29 @@ class TestAfterMidnightWalkIn(AuditTestCase):
 	def test_regular_booking_still_rejects_past_arrival(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "already passed"):
 			api.create_booking(PROP_A, self.rt, OPEN_DAY, ARRIVAL, "Backdated guest")
+
+	def check_calendar_arrival(self, open_day, hour):
+		self.clock.return_value = datetime(2026, 12, 2, hour)
+		frappe.db.set_value("Property", PROP_A, "business_date", open_day)
+		booked = api.walk_in(PROP_A, self.rt, self.room, DEPARTURE, "Late audit guest")
+		res = frappe.get_doc("Reservation", booked["reservation"])
+		self.assertEqual((str(res.check_in_date), res.nights), (ARRIVAL, 1))
+
+	def test_multiple_missed_audits(self):
+		self.check_calendar_arrival("2026-11-28", 1)
+
+	def test_daytime_audit_hold(self):
+		self.check_calendar_arrival(OPEN_DAY, 15)
+
+	def test_six_am_ends_rollover_window(self):
+		self.check_calendar_arrival(OPEN_DAY, 6)
+
+	def test_stale_arrival_after_eod(self):
+		frappe.db.set_value("Property", PROP_A, "business_date", ARRIVAL)
+		with self.assertRaisesRegex(frappe.ValidationError, "(?i)refresh"):
+			api.walk_in(PROP_A, self.rt, self.room, ARRIVAL, "Stale quote", check_in_date=OPEN_DAY)
+		self.assertFalse(frappe.db.exists("Reservation", {"room": self.room}))
+
+	def test_public_booking_cannot_backdate_with_walk_in_source(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "already passed"):
+			api.create_booking(PROP_A, self.rt, OPEN_DAY, ARRIVAL, "Public booking", source="Walk-in")

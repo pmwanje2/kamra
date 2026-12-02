@@ -17,6 +17,7 @@ can be marked not discountable (OPERA Rate Code "Discount" flag)."""
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -375,6 +376,7 @@ class ReservationDiscountBookingTests(DiscountTestCase):
 			                 discount_reason="RATE-PROMO")
 
 	def test_walk_in_prices_the_discount_before_the_money_is_taken(self):
+		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(TODAY + "T01:30")))
 		out = self.as_user(DESK, api.walk_in, PROP_A, self.rt, self.rooms[2],
 		                   d(1), "UT Walk Discount", defer_check_in=1,
 		                   discount_type="Percent", discount_value=10,

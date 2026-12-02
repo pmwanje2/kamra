@@ -193,6 +193,7 @@ class InitialNightDiscountTests(RoundTwoTestCase):
 		self.assertEqual(self.doc(out["reservation"]).rate_lock_key, key)
 
 	def test_walk_in_daily_details_reach_an_insert_without_night_rows(self):
+		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(TODAY + "T01:30")))
 		with self.tariff_resolver():
 			out = self.as_user(DESK, api.walk_in, PROP_A, self.rt, self.rooms[3],
 			                   d(1), "UT Walk Daily", defer_check_in=1,

@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -101,6 +102,7 @@ class SettlementRateTests(AuditTestCase):
 		self.assertFalse(frappe.get_doc("Folio", folio).payments)
 
 	def test_walk_in_accepts_explicit_foreign_cash(self):
+		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(TODAY + "T01:30")))
 		from kamra import cashier
 		from kamra.tests.audit_fixtures import make_room
 
@@ -139,6 +141,7 @@ class SettlementRateTests(AuditTestCase):
 			self.assertEqual(ledger.payment_rate(PROP_A, "EUR")["rate"], expected)
 
 	def test_walk_in_contract_amount_settles_in_whole_shillings(self):
+		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(TODAY + "T01:30")))
 		from kamra import cashier
 		from kamra.tests.audit_fixtures import make_room
 
