@@ -1,0 +1,30 @@
+from unittest.mock import patch
+
+from kamra.tests.test_multicurrency_discounts import MultiCurrencyDiscountHarness
+
+
+class LegacyGroupAndRateTests(MultiCurrencyDiscountHarness):
+	def test_full_cancel_of_empty_group_records_transition(self):
+		self.add("Group Booking", "G", property="Tankhill", status="Confirmed")
+		with (
+			patch.object(self.api, "_group_rooms", return_value=[]),
+			patch.object(self.frappe.db, "exists", return_value=False),
+			patch.object(self.frappe.db, "set_value", create=True) as update,
+		):
+			result = self.api.group_cancel("G")
+		self.assertEqual(result.get("group_cancelled"), 1)
+		update.assert_called_once_with("Group Booking", "G", "status", "Cancelled")
+		self.assertEqual([entry["reference_name"] for entry in self.action_logs], ["G"])
+
+	def test_unlocked_night_honours_agreed_inclusive_rate(self):
+		self.room_tax = 18
+		self.docs["Property", "Tankhill"].rates_include_tax = 1
+		res = self.make_res(agreed_rate=118, night_rates=[])
+		with patch.object(self.folio, "_planned_nights", return_value={}):
+			self.assertAlmostEqual(self.folio._nightly_room_rate(res, res.check_in_date), 100)
+
+	def test_deleted_plan_without_agreed_rate_uses_room_card(self):
+		res = self.make_res(agreed_rate=0, night_rates=[])
+		card = self.folio._plan_free_night_rate(res, res.check_in_date)
+		with patch.object(self.pricing, "plan_stay_nights", side_effect=self.frappe.DoesNotExistError):
+			self.assertEqual(self.folio._nightly_room_rate(res, res.check_in_date), float(card))

@@ -104,3 +104,10 @@ it("keeps SSO out of the password reset flow", async () => {
   await act(async () => button("Back to sign in")!.click())
   expect(button("Sign in with Hotel 0")).toBeDefined()
 })
+
+it("explains local paired-station credentials and central SSO when providers are absent", async () => {
+  await render([])
+  expect(host.textContent).toMatch(/paired station/i)
+  expect(host.textContent).toMatch(/central sign-in/i)
+  expect(callGuest).not.toHaveBeenCalled()
+})

@@ -160,11 +160,13 @@ class GroupContractTestCase(IntegrationTestCase):
 			group_amend_dates(out["group_booking"], new_ci, new_co, confirm_price=1)
 		self.assertEqual(str(frappe.db.get_value("Group Booking", out["group_booking"], "check_in_date")), self.ci)
 
-	def test_cancelling_nothing_or_after_a_stay_leaves_the_group_open(self):
+	def test_full_cancel_closes_empty_group_but_keeps_group_after_a_stay(self):
 		from kamra.api import group_cancel
 		empty = self.make([{"room_type": self.room_type, "rooms_blocked": 1}])
-		group_cancel(empty["group_booking"], waive_fee=1)
+		group_cancel(empty["group_booking"], reservations=[], waive_fee=1)
 		self.assertEqual(frappe.db.get_value("Group Booking", empty["group_booking"], "status"), "Confirmed")
+		self.assertEqual(group_cancel(empty["group_booking"], waive_fee=1)["group_cancelled"], 1)
+		self.assertEqual(frappe.db.get_value("Group Booking", empty["group_booking"], "status"), "Cancelled")
 		stayed = self.make([{"room_type": self.room_type, "rooms_blocked": 1}],
 		                   [{"room_type": self.room_type, "guest_name": "Lead"}])
 		frappe.db.set_value("Reservation", stayed["created"][0], "status", "Checked Out")
