@@ -204,3 +204,174 @@ class TestPackageConsumptionDay(AuditTestCase):
 		execute()
 		self.assertEqual(frappe.db.get_value("Package Element", row.package_element, "consumption_day"), "Default")
 		self.assertEqual(self.consume(1, 20), 20)
+
+
+class TestSameDayReconciliation(AuditTestCase):
+	properties = (PROP,)
+
+	def plan(self, code, amount, *, day="Same Day", extra=()):
+		return frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP, "code": code, "label": code,
+			"package_elements": [{"element_name": code, "allowance_basis": "Per Adult Night",
+				"transaction_code": "1400", "unit_allowance": amount, "consumption_day": day,
+				"included_in_rate": 1}, *extra],
+		}).insert()
+
+	def stay(self, nights=1, adults=2, **plan_kwargs):
+		self.at(TODAY)
+		make_property(PROP, business_date=d(0))
+		rt = make_room_type(PROP, base_price=200)
+		ensure_default_transaction_codes()
+		self.cp = self.plan("CP", 10, **plan_kwargs)
+		self.res = make_reservation(PROP, rt, d(0), d(nights), status="Checked In",
+			room=make_room(PROP, rt, "201"), adults=adults, meal_plan=self.cp.name)
+
+	def rows(self, day=0):
+		return frappe.get_all("Reservation Package Allowance",
+			filters={"reservation": self.res.name, "business_date": d(day)},
+			fields=["name", "meal_plan", "allocated_amount", "consumed_amount", "overage_amount",
+				"breakage_amount", "status", "idempotency_key", "consumed_refs"])
+
+	def consume(self, day, amount):
+		return packages.consume_package_allowance(self.res.name, transaction_code="1400",
+			business_date=d(day), amount=amount, source_ref=f"outlet-{day}-{amount}")["absorbed"]
+
+	def ledger(self, row, code):
+		entries = frappe.get_all("Folio Ledger Entry", filters={"source_name": row.name,
+			"ledger": "Package", "transaction_code": code}, fields=["credit", "debit"])
+		return sum(entry.credit - entry.debit for entry in entries)
+
+	def assert_sold(self, row, amount):
+		self.assertEqual(frappe.db.get_value("Folio Charge", {"idempotency_key": row.idempotency_key}, "amount"), amount)
+		self.assertEqual(row.allocated_amount, amount)
+		self.assertEqual(self.ledger(row, "1400"), row.breakage_amount)
+		self.assertEqual(self.ledger(row, "1410"), -row.breakage_amount)
+
+	def assert_void(self, row):
+		self.assertEqual((row.status, row.allocated_amount, row.breakage_amount), ("Voided", 0, 0))
+		self.assertEqual((self.ledger(row, "1400"), self.ledger(row, "1410")), (0, 0))
+		self.assertFalse(frappe.db.exists("Folio Charge", {"idempotency_key": row.idempotency_key}))
+
+	def test_audit_reconciles_occupancy_increase(self):
+		self.stay()
+		self.assertEqual(self.consume(0, 20), 20)
+		# Simulate a desk/import update which bypasses document hooks: posting is authoritative.
+		self.res.db_set("adults", 3)
+		folio.run_night_audit(PROP, d(0))
+		row, = self.rows()
+		self.assertEqual((row.consumed_amount, row.breakage_amount), (20, 10))
+		self.assert_sold(row, 30)
+		folio.post_room_night(self.res.reload(), d(0))
+		self.assert_sold(self.rows()[0], 30)
+
+	def test_decrease_reclassifies_only_consumed_excess(self):
+		self.stay(adults=3)
+		self.assertEqual(self.consume(0, 25), 25)
+		self.res.db_set("adults", 2)
+		folio.run_night_audit(PROP, d(0))
+		row, = self.rows()
+		self.assert_sold(row, 20)
+		self.assertEqual((row.consumed_amount, row.overage_amount, row.breakage_amount), (20, 5, 0))
+		self.assertIn("outlet-0-25", row.consumed_refs)
+		self.assertEqual(frappe.db.count("Folio Charge", {"reservation": self.res.name,
+			"transaction_code": "1400", "amount": 5}), 1)
+
+	def test_plan_switch_replaces_live_entitlement(self):
+		self.stay()
+		self.res.meal_plan = self.plan("MAP", 15).name
+		self.res.save()
+		self.assertEqual(self.consume(0, 24), 24)
+		folio.run_night_audit(PROP, d(0))
+		rows = {r.meal_plan: r for r in self.rows()}
+		self.assert_void(rows[self.cp.name])
+		new = rows[self.res.meal_plan]
+		self.assertEqual((new.consumed_amount, new.breakage_amount), (24, 6))
+		self.assert_sold(new, 30)
+
+	def shorten(self, spent):
+		from kamra.checkout import apply_early_departure
+
+		self.stay(nights=3)
+		folio.run_night_audit(PROP, d(0))
+		self.at(d(1))
+		if spent:
+			self.assertEqual(self.consume(1, spent), spent)
+		apply_early_departure(self.res.name, "Leaving today", fee="None")
+		row, = self.rows(1)
+		self.assert_void(row)
+		self.assertEqual(row.overage_amount, spent)
+		if spent:
+			self.assertEqual(frappe.db.count("Folio Charge", {"reservation": self.res.name,
+				"transaction_code": "1400", "amount": spent}), 1)
+		self.assertEqual(self.consume(1, 1), 0)
+		packages.settle_package_breakage(self.res.name)
+		self.assert_void(self.rows(1)[0])
+
+	def test_shortened_unsold_night(self):
+		self.shorten(0)
+
+	def test_shortened_partly_consumed_night(self):
+		self.shorten(8)
+
+	def test_no_departure_day_rollover(self):
+		self.stay()
+		folio.run_night_audit(PROP, d(0))
+		self.assertEqual(self.rows(1), [])
+		self.assertEqual(self.consume(1, 5), 0)
+
+	def test_mixed_checkin_only_opens_same_day(self):
+		self.stay(extra=[{"element_name": "Default meal", "transaction_code": "1400",
+			"unit_allowance": 5, "consumption_day": "Default"}])
+		row, = self.rows()
+		self.assertEqual(row.allocated_amount, 20)
+
+	def test_default_cutoff_is_strict(self):
+		self.stay(nights=3, day="Default")
+		folio.post_room_night(self.res, d(0))
+		self.assertEqual(packages.expire_daily_allowances(self.res, d(0))["count"], 0)
+		self.assertEqual(packages.expire_daily_allowances(self.res, d(1))["count"], 1)
+
+	def test_current_default_night_first(self):
+		self.stay(nights=3, day="Default")
+		folio.post_room_night(self.res, d(0))
+		folio.post_room_night(self.res, d(1))
+		self.assertEqual(self.consume(1, 8), 8)
+		self.assertEqual([self.rows(day)[0].consumed_amount for day in (0, 1)], [0, 8])
+
+	def test_posted_room_excludes_new_meal_plan(self):
+		self.stay(day="Default")
+		folio.post_room_night(self.res, d(0))
+		self.res.db_set("meal_plan", self.plan("MAP", 15).name)
+		folio.provision_same_day_allowances(self.res, d(0))
+		self.assertEqual([r.meal_plan for r in self.rows()], [self.cp.name])
+
+	def test_shared_holiday_does_not_provision(self):
+		self.stay(day="Default")
+		element = {"element_name": "Lunch", "transaction_code": "1400", "consumption_day": "Same Day",
+			"allowance_basis": "Per Room Night", "unit_allowance": 10}
+		pkg = frappe.get_doc({"doctype": "Holiday Package", "property": PROP, "package_name": "Shared lunch",
+			"room_type": self.res.room_type, "start_date": d(0), "end_date": d(1),
+			"package_nights": 1, "price_2_pax": 200, "elements": [element]}).insert()
+		self.res.db_set("share_group_id", "UT-SHARED")
+		with patch("kamra.packages.reservation_package_id", return_value=pkg.name):
+			folio.provision_same_day_allowances(self.res, d(0))
+		self.assertEqual(self.rows(), [])
+
+	def test_checkout_discards_unsold_night_without_amend_hook(self):
+		self.stay(nights=3)
+		folio.run_night_audit(PROP, d(0))
+		self.res.db_set({"check_out_date": d(1), "status": "Checked Out"})
+		folio.post_remaining_nights(self.res)
+		self.assert_void(self.rows(1)[0])
+
+	def test_reversed_arrival_withdraws_provision(self):
+		from kamra.api import reverse_check_in
+
+		self.stay()
+		reverse_check_in(self.res.name, "Wrong guest")
+		self.assert_void(self.rows()[0])
+
+	def test_provision_is_not_eligible_for_manual_breakage(self):
+		self.stay()
+		self.assertEqual(packages.settle_package_breakage(self.res.name, d(0))["settled_count"], 0)
+		self.assertEqual(self.consume(0, 7), 7)
