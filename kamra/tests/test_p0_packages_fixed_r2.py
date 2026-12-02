@@ -223,7 +223,7 @@ class TestPackagesFixedR2(AuditTestCase):
 		"""Finding 3 [P1]: Replaying consume_package_allowance with the same source_ref must be
 		100% idempotent both when overage > 0 and when overage == 0."""
 		_rt, _room, res = self._make_kwd_inclusive_stay()
-		folio.post_room_night(res, self.day0)
+		folio.run_night_audit(PROP_KWD, self.day0)
 
 		guest_folio = frappe.db.get_value(
 			"Folio", {"reservation": res.name, "folio_type": "Guest"}, "name",

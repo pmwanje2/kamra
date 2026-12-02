@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act } from "react"
+import { act, Suspense } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import PackageElementsEditor from "../src/components/PackageElementsEditor"
+import { mealPlansConfig } from "../src/screens/configs"
 import { adoptUiLocale } from "../src/lib/money"
 
 const { rpc } = vi.hoisted(() => {
@@ -104,7 +105,7 @@ describe("PackageElementsEditor (P13)", () => {
     })
 
     const day = Array.from(host.querySelectorAll("label")).find(label => label.textContent?.includes("Consumption Day"))?.querySelector("select")
-    expect(day?.value).toBe("Same Day")
+    expect(day?.value).toBe("Default")
     await act(async () => {
       day!.value = "Next Day"
       day!.dispatchEvent(new Event("change", { bubbles: true }))
@@ -131,6 +132,26 @@ describe("PackageElementsEditor (P13)", () => {
         folio_display_mode: "Separate Add-on",
       }),
     )
+  })
+
+  it("edits a meal plan through its configured drawer", async () => {
+    const Editor = mealPlansConfig.extra!
+    rpc.mockReset().mockResolvedValue({ elements: [], transaction_codes: [] })
+    await act(async () => {
+      root.render(<Suspense><Editor row={{ name: "CP" }} reload={vi.fn()} /></Suspense>)
+    })
+    expect(rpc).toHaveBeenCalledWith("kamra.packages.list_package_elements", { meal_plan: "CP" })
+    expect(host.querySelector('[aria-label="Folio display"]')).toBeNull()
+    expect(host.textContent).not.toContain("Net room revenue preview")
+    const click = async (label: string) => {
+      const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.includes(label))!
+      await act(async () => button.click())
+    }
+    await click("Add element")
+    await click("Save elements")
+    expect(rpc).toHaveBeenCalledWith("kamra.packages.save_package_elements", expect.objectContaining({
+      meal_plan: "CP", elements: [expect.objectContaining({ consumption_day: "Default" })],
+    }))
   })
 
   it("handles null/empty list_package_elements responses without throwing TypeError", async () => {

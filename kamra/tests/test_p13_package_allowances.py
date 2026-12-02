@@ -111,7 +111,6 @@ class TestP13PackageAllowances(AuditTestCase):
 			"elements": [
 				{
 					"element_name": "Breakfast",
-					"consumption_day": "Next Day",
 					"element_type": "Meal",
 					"transaction_code": "1100",
 					"charge_type": "Meal Plan",
@@ -123,7 +122,6 @@ class TestP13PackageAllowances(AuditTestCase):
 				},
 				{
 					"element_name": "Spa Credit",
-					"consumption_day": "Next Day",
 					"element_type": "Spa",
 					"transaction_code": "3100",
 					"charge_type": "Spa",
@@ -174,7 +172,7 @@ class TestP13PackageAllowances(AuditTestCase):
 		# Outlet posts 55.000 KWD Spa -> absorbs 20.000 allowance, bills only 35.000 overage
 		spa_out = packages.consume_package_allowance(
 			res.name, transaction_code="3100", amount=55.000,
-			business_date=self.day1, description="Deep Tissue Massage",
+			business_date=self.day0, description="Deep Tissue Massage",
 		)
 		self.assertEqual(Decimal(str(spa_out["absorbed"])), Decimal("20.000"))
 		self.assertEqual(Decimal(str(spa_out["guest_overage"])), Decimal("35.000"))
@@ -183,8 +181,8 @@ class TestP13PackageAllowances(AuditTestCase):
 		fdoc.reload()
 		self.assertEqual(Decimal(str(fdoc.charges_total)), Decimal("335.000"))
 
-		# Settle breakage on the consumption date: unused Breakfast (40.000) recorded as breakage, guest NOT double-charged
-		brk = packages.settle_package_breakage(res.name, business_date=self.day1)
+		# Settle breakage for day0: unused Breakfast (40.000) recorded as breakage, guest NOT double-charged
+		brk = packages.settle_package_breakage(res.name, business_date=self.day0)
 		self.assertEqual(Decimal(str(brk["breakage_total"])), Decimal("40.000"))
 		self.assertEqual(brk["breakage_code"], "1410")
 		entries = frappe.get_all("Folio Ledger Entry", filters={"folio": guest_folio_name, "ledger": "Package"},
