@@ -209,10 +209,10 @@ class TestPackageConsumptionDay(AuditTestCase):
 class TestSameDayReconciliation(AuditTestCase):
 	properties = (PROP,)
 
-	def plan(self, code, amount, *, day="Same Day", extra=()):
+	def plan(self, code, amount, *, day="Same Day", basis="Per Adult Night", extra=()):
 		return frappe.get_doc({
 			"doctype": "Meal Plan", "property": PROP, "code": code, "label": code,
-			"package_elements": [{"element_name": code, "allowance_basis": "Per Adult Night",
+			"package_elements": [{"element_name": code, "allowance_basis": basis,
 				"transaction_code": "1400", "unit_allowance": amount, "consumption_day": day,
 				"included_in_rate": 1}, *extra],
 		}).insert()
@@ -375,3 +375,80 @@ class TestSameDayReconciliation(AuditTestCase):
 		self.stay()
 		self.assertEqual(packages.settle_package_breakage(self.res.name, d(0))["settled_count"], 0)
 		self.assertEqual(self.consume(0, 7), 7)
+
+	def test_audit_voids_the_old_plan_after_an_imported_plan_change(self):
+		self.stay()
+		old, = self.rows()
+		replacement = self.plan("MAP", 15)
+		frappe.db.set_value("Reservation", self.res.name, "meal_plan", replacement.name)
+
+		folio.run_night_audit(PROP, d(0))
+		rows = {row.meal_plan: row for row in self.rows()}
+		self.assertEqual(rows[self.cp.name].name, old.name)
+		self.assert_void(rows[self.cp.name])
+		self.assertFalse(frappe.db.exists("Folio Ledger Entry", {
+			"source_name": old.name, "ledger": "Package", "transaction_code": "1410",
+		}))
+		self.assert_sold(rows[replacement.name], 30)
+
+	def test_first_redemption_opens_a_new_same_day_entitlement(self):
+		self.stay(day="Default")
+		self.cp.package_elements[0].consumption_day = "Same Day"
+		self.cp.save()
+		self.assertEqual(self.rows(), [])
+
+		self.assertEqual(self.consume(0, 8), 8)
+		row, = self.rows()
+		self.assertEqual((row.allocated_amount, row.consumed_amount), (20, 8))
+
+	def test_day_use_guest_can_redeem_on_the_stay_date(self):
+		self.stay(nights=0)
+		self.assertTrue(self.res.is_day_use)
+		self.assertEqual(self.res.check_in_date, self.res.check_out_date)
+		self.assertEqual(self.consume(0, 8), 8)
+		row, = self.rows()
+		self.assertEqual(row.consumed_amount, 8)
+
+	def test_decrease_to_the_redeemed_amount_leaves_the_row_consumed(self):
+		self.stay(adults=3)
+		self.assertEqual(self.consume(0, 20), 20)
+		self.res.db_set("adults", 2)
+
+		folio.run_night_audit(PROP, d(0))
+		row, = self.rows()
+		self.assertEqual((row.status, row.consumed_amount, row.breakage_amount), ("Consumed", 20, 0))
+		self.assert_sold(row, 20)
+
+	def test_fixed_per_stay_sale_reconciles_the_original_provision(self):
+		self.stay(nights=2, basis="Fixed Per Stay")
+		original, = self.rows()
+		self.assertEqual(original.allocated_amount, 10)
+		self.cp.package_elements[0].unit_allowance = 18
+		self.cp.save()
+
+		folio.run_night_audit(PROP, d(0))
+		row, = self.rows()
+		self.assertEqual(row.name, original.name)
+		self.assert_sold(row, 18)
+		self.assertEqual(row.breakage_amount, 18)
+		self.assertEqual(self.rows(1), [])
+
+	def test_sale_syncs_the_changed_element_and_consumption_window(self):
+		self.stay()
+		original, = self.rows()
+		self.cp.package_elements[0].update({
+			"element_name": "Breakfast credit", "element_type": "F&B Allowance",
+			"transaction_code": "2000", "charge_type": "Food & Beverage",
+			"consumption_day": "Next Day", "included_in_rate": 0,
+		})
+		self.cp.save()
+
+		folio.run_night_audit(PROP, d(0))
+		row = frappe.get_doc("Reservation Package Allowance", original.name)
+		self.assertEqual((row.element_name, row.element_type, row.transaction_code, row.charge_type),
+			("Breakfast credit", "F&B Allowance", "2000", "Food & Beverage"))
+		self.assertEqual((row.included_in_rate, row.consumption_day, str(row.consumption_date)),
+			(0, "Next Day", d(1)))
+		redeemed = packages.consume_package_allowance(self.res.name, transaction_code="2000",
+			business_date=d(1), amount=8)
+		self.assertEqual(redeemed["absorbed"], 8)
