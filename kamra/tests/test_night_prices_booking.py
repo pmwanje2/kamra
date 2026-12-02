@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, nowdate
+from frappe.utils import add_days, get_datetime, nowdate
 
 from kamra.api import amend_stay, create_booking, create_group_booking, get_quote, walk_in
 
@@ -133,6 +133,8 @@ class NightPricesBookingTestCase(IntegrationTestCase):
 	def test_walk_in_takes_the_typed_price(self):
 		room = frappe.get_all("Room", filters={"property": self.property}, pluck="name")[0]
 		today = nowdate()
+		# Keep this two-night pricing fixture at noon on the arrival day at the hotel.
+		self.enterContext(patch("kamra.no_show.property_now", return_value=get_datetime(f"{today} 12:00:00")))
 		out = walk_in(self.property, self.room_type, room, str(add_days(today, 2)),
 		              "Walk Typed", defer_check_in=1,
 		              night_prices=[{"date": today, "price": 1300}])
