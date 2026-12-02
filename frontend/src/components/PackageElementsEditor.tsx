@@ -150,7 +150,7 @@ export default function PackageElementsEditor({
         allowance_basis: "Per Adult Night",
         unit_allowance: 0,
         posting_rhythm: "Every Night",
-        consumption_day: "Same Day",
+        consumption_day: "Default",
         included_in_rate: displayMode === "Inclusive" ? 1 : 0,
         folio_display_mode: displayMode,
       },
@@ -345,12 +345,14 @@ export default function PackageElementsEditor({
                 <label className="block">
                   <span className="mb-1 block text-xs font-medium text-secondary-ink">{translate("Consumption Day")}</span>
                   <select
-                    value={el.consumption_day || "Same Day"}
+                    value={el.consumption_day || "Default"}
                     onChange={(e) => updateRow(idx, { consumption_day: e.target.value })}
                     className="w-full min-h-11 sm:min-h-9 rounded-lg border border-control bg-surface px-2.5 py-1.5 text-sm text-ink"
                   >
-                    {["Same Day", "Next Day"].map((r) => (
-                      <option key={r} value={r}>{translate(r)}</option>
+                    {["Default", "Same Day", "Next Day"].map((r) => (
+                      <option key={r} value={r}>
+                        {r === "Default" ? `${translate("Default")} (${translate("Same Day")} + ${translate("Next Day")})` : translate(r)}
+                      </option>
                     ))}
                   </select>
                 </label>

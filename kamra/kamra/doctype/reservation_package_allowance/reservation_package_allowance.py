@@ -7,5 +7,5 @@ from frappe.utils import add_days
 
 class ReservationPackageAllowance(Document):
 	def validate(self):
-		self.consumption_day = self.consumption_day or "Same Day"
+		self.consumption_day = self.consumption_day or "Default"
 		self.consumption_date = add_days(self.business_date, int(self.consumption_day == "Next Day"))

@@ -92,8 +92,8 @@
    "fieldname": "consumption_day",
    "fieldtype": "Select",
    "label": "Consumption Day",
-   "default": "Same Day",
-   "options": "Same Day\nNext Day",
+   "default": "Default",
+   "options": "Default\nSame Day\nNext Day",
    "read_only": 1
   },
   {

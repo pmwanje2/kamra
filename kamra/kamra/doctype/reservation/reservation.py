@@ -3227,9 +3227,13 @@ class Reservation(Document):
 			if not occ.get("arrived_at"):
 				occ.db_set("arrived_at", at, update_modified=False)
 		self._mark_rooms_occupied(rooms)
-		from kamra.folio import open_folio
+		from kamra.business_date import get_business_date
+		from kamra.folio import open_folio, provision_same_day_allowances
 
 		open_folio(self)
+		day = max(getdate(self.check_in_date), getdate(get_business_date(self.property)))
+		if day < getdate(self.check_out_date) or (self.is_day_use and day == getdate(self.check_out_date)):
+			provision_same_day_allowances(self, day)
 		# the advance stops being a deposit the moment the guest is in house:
 		# it pays the stay, so it moves to the Guest ledger
 		from kamra.ledger import transfer_advances_to_guest

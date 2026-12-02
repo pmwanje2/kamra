@@ -1589,7 +1589,6 @@ Hold Expires On,عقد المحاولات على
 Hold Window (minutes),مدة الاحتفاظ بالحجز بالدقائق
 Holiday / Long Weekend,هوليداي/أسبوع طويل
 Holiday Package,حزمة يومية
-Holiday Package {0} not found.,لم يتم العثور على حزمة هوليداي {0}
 Hotel admins and IT always have full AI access.,إعلانات الفنادق و تكنولوجيا المعلومات دائماً ما يكون لديهم وصول كامل
 Hourly Rate,المعدل الشهري
 Hourly View End,نهاية العرض بالساعة
@@ -3217,3 +3216,4 @@ Same Day,اليوم نفسه
 Next Day,اليوم التالي
 Consumption Date,تاريخ الاستهلاك
 Select a Meal Plan or Holiday Package.,اختر خطة وجبات أو باقة عطلات.
+Default,افتراضي

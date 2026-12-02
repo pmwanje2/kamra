@@ -1988,6 +1988,44 @@ def _night_room_description(reservation, date):
 	return (f"Room {number}" if number else "Room") + (f" · {room_type_label(room_type, reservation.property)}" if room_type else "")
 
 
+def _overnight_rate(res, date):
+	current = current_date_contract_night(res, date)
+	if current:
+		return current["rate"], current["gst_rate"], current
+	return _nightly_room_rate(res, date), _nightly_gst(res, date), None
+
+
+def _posting_rate(rate, gst_rate, property_name):
+	if float(gst_rate or 0):
+		return rate
+	from kamra.pricing import property_currency, round_rate_amount
+	return float(round_rate_amount(rate, 0, "Nearest", property_currency(property_name)))
+
+
+def provision_same_day_allowances(res, date):
+	"""Open today's POS entitlements without posting tonight's room or element charges."""
+	from kamra.packages import _ensure_allowance_record, active_package_for_reservation, split_package_night
+
+	if res.get("share_group_id"):
+		return
+	day = str(getdate(date))
+	pkg = active_package_for_reservation(res, day)
+	if not pkg or not any(el.consumption_day == "Same Day" for el in pkg.elements):
+		return
+	frappe.db.get_value("Reservation", res.name, "name", for_update=True)
+	if pkg.get("doctype") == "Meal Plan" and _charge_posted(res.name, "Room", day):
+		return
+	day_use = _day_use_room_charge(res, day)
+	rate, gst, current = (*day_use[:2], None) if day_use else _overnight_rate(res, day)
+	quote = _quoted_room_night(res, day)
+	split = split_package_night(res, pkg, _posting_rate(rate, gst, res.property), day,
+		gst_rate=quote.get("room_gst_rate", gst),
+		sold_gross=quote.get("sold_room_gross") if not current and not day_use else None)
+	for item in split["elements"]:
+		if item["consumption_day"] == "Same Day":
+			_ensure_allowance_record(res, pkg, item, day)
+
+
 def post_room_night(reservation, date, folios=None, *, room_posted: list | None = None,
                     package_stats: dict | None = None, advance_bill: bool = False) -> bool:
 	"""Post one night's room (and meal plan / package elements) charge, routed by the
@@ -2039,12 +2077,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			night_rate, gst_rate, du_label = day_use
 			desc = f"{room_label} · {du_label}"
 		else:
-			current = current_date_contract_night(reservation, date)
-			if current:
-				night_rate, gst_rate = current["rate"], current["gst_rate"]
-			else:
-				night_rate = _nightly_room_rate(reservation, date)
-				gst_rate = _nightly_gst(reservation, date)
+			night_rate, gst_rate, current = _overnight_rate(reservation, date)
 			desc = (room_label
 			        + (" · day use" if getattr(reservation, "is_day_use", 0) else "")
 			        + (f" · {current['label']}" if current else ""))
@@ -2065,13 +2098,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 				                        rates_include_tax(reservation.property), places)) + off
 				desc += (f" · {amount_text(reservation.property, base)} "
 				         f"less discount {amount_text(reservation.property, off)}")
-		if not float(gst_rate or 0):
-			# SAP TCURX / OPERA: 0%-tax nightly room charges stay at the
-			# currency's ISO 4217 minor unit at the line so charges_total ==
-			# sum(lines) with payable currency units.
-			from kamra.pricing import property_currency, round_rate_amount
-			night_rate = float(round_rate_amount(
-				night_rate, 0, "Nearest", property_currency(reservation.property)))
+		night_rate = _posting_rate(night_rate, gst_rate, reservation.property)
 		fx_posted = {}
 		if current:
 			# the rate this night posted at: ACTUAL reference currency and Night Audit read it
@@ -3875,6 +3902,26 @@ def run_night_audit(property: str, business_date: str | None = None,
 		},
 		fields=allowance_fields, order_by="name asc", for_update=True, ignore_permissions=True,
 	).run(as_dict=True)
+	# An acknowledged departure can still be checked in after its last billable night.
+	departures = frappe.qb.get_query(
+		"Reservation",
+		filters={
+			"property": property,
+			"status": "Checked In",
+			"check_out_date": ("<=", business_date),
+		},
+		fields=allowance_fields,
+		order_by="name asc",
+		for_update=True,
+		ignore_permissions=True,
+	).run(as_dict=True)
+	# Expire only entitlements that existed before this audit posts its room nights.
+	for res in in_house + departures:
+		brk_res = expire_daily_allowances(res, business_date)
+		if brk_res["count"]:
+			package_breakage_count += int(brk_res["count"])
+			package_breakage_total += Decimal(str(brk_res["breakage_amount"]))
+
 	for row in in_house:
 		res = frappe.get_doc("Reservation", row.name)
 		if not frappe.db.get_value(
@@ -3905,25 +3952,6 @@ def run_night_audit(property: str, business_date: str | None = None,
 			fixed_charges_amount += fc_amt
 			amount_posted += fc_amt
 			log_lines.append(f"posted {fc_res['count']} fixed charge(s) for {res.name}")
-
-	# An acknowledged departure can still be checked in after its last billable night.
-	departures = frappe.qb.get_query(
-		"Reservation",
-		filters={
-			"property": property,
-			"status": "Checked In",
-			"check_out_date": ("<=", business_date),
-		},
-		fields=allowance_fields,
-		order_by="name asc",
-		for_update=True,
-		ignore_permissions=True,
-	).run(as_dict=True)
-	for res in in_house + departures:
-		brk_res = expire_daily_allowances(res, business_date)
-		if brk_res["count"]:
-			package_breakage_count += int(brk_res["count"])
-			package_breakage_total += Decimal(str(brk_res["breakage_amount"]))
 
 	# no-shows: closing day D ends D's arrivals too (Opera end of day), so
 	# a confirmed stay due on or before the closed date that never checked
@@ -4059,6 +4087,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 	from kamra.business_date import advance_business_date, ensure_business_date
 	ensure_business_date(property)
 	new_bd = advance_business_date(property, business_date)
+	for row in in_house:
+		if getdate(new_bd) < getdate(row.check_out_date):
+			provision_same_day_allowances(frappe.get_doc("Reservation", row.name), new_bd)
 	# reports scheduled "After night audit" go out once this commits
 	frappe.enqueue("kamra.custom_reports.send_after_night_audit",
 	               property=property, business_date=business_date,

@@ -10,6 +10,7 @@ guest-facing folios in Inclusive or Separate Add-on mode without altering GL tru
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
@@ -263,7 +264,7 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 			amt = _quantize(amt / (Decimal(1) + _dec(el_gst) / Decimal(100)), unit)
 		item = {
 			"element_row": el.name,
-			"consumption_day": el.get("consumption_day") or "Same Day",
+			"consumption_day": el.get("consumption_day") or "Default",
 			"element_name": el.element_name,
 			"element_type": el.element_type or "Meal",
 			"transaction_code": el.transaction_code,
@@ -436,7 +437,6 @@ def post_package_night_split(
 		if el_item["element_row"] in fixed:
 			allowance = frappe.db.get_value("Reservation Package Allowance", {
 				"reservation": res.name, "package_element": el_item["element_row"],
-		"consumption_day": el_item["consumption_day"],
 			}, ["name", "idempotency_key"], as_dict=True, for_update=True)
 			if allowance and allowance.idempotency_key and el_item["element_row"] not in fulfilled:
 				el_item["idempotency_key"] = allowance.idempotency_key
@@ -492,6 +492,17 @@ def _carries_forward_within_stay(res) -> bool:
 	)
 
 
+def _consumption_window(row, checkout, carry_forward):
+	start = getdate(row.consumption_date or row.business_date)
+	end = getdate(checkout)
+	if start > end:
+		return None, None
+	if not carry_forward:
+		legacy = (row.consumption_day or "Default") == "Default"
+		end = min(end, start + timedelta(days=int(legacy)))
+	return start, end
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "F&B Manager", "POS Integrator", "Kamra Agent")
 def consume_package_allowance(
@@ -523,7 +534,7 @@ def consume_package_allowance(
 	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
 	all_rows = frappe.db.sql(
 		"""
-		SELECT name, business_date, COALESCE(consumption_date, business_date) AS eligible_from, element_name, element_type,
+		SELECT name, business_date, consumption_day, consumption_date, element_name, element_type,
 		       transaction_code, charge_type, allocated_amount,
 		       consumed_amount, overage_amount, status, consumed_refs
 		FROM `tabReservation Package Allowance`
@@ -538,10 +549,8 @@ def consume_package_allowance(
 	carry_forward = _carries_forward_within_stay(res)
 
 	def _matches_scope(row) -> bool:
-		start = str(row.eligible_from)
-		if res.get("status") == "Checked Out" or bd > str(res.check_out_date):
-			return False
-		if start > bd or (start < bd and not carry_forward):
+		start, end = _consumption_window(row, res.check_out_date, carry_forward)
+		if res.get("status") == "Checked Out" or start is None or not start <= getdate(bd) <= end:
 			return False
 		if transaction_code and row.transaction_code != transaction_code:
 			return False
@@ -575,7 +584,10 @@ def consume_package_allowance(
 
 	rows = [r for r in all_rows if r.status == "Open" and _matches_scope(r)]
 	if carry_forward:
-		rows.sort(key=lambda r: (r.eligible_from, r.business_date, r.name))
+		rows.sort(key=lambda r: (r.consumption_date or r.business_date, r.business_date, r.name))
+	else:
+		# Legacy buckets can overlap. Apply the current night before the preceding one.
+		rows.sort(key=lambda r: str(r.business_date) != bd)
 
 	remaining_to_cover = req_amount
 	absorbed_total = Decimal(0)
@@ -748,7 +760,9 @@ def expire_daily_allowances(res, business_date) -> dict:
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s
 		  AND status = 'Open'
-		  AND (COALESCE(consumption_date, business_date) <= %(bd)s OR %(departure_due)s = 1)
+		  AND (%(departure_due)s = 1 OR COALESCE(consumption_date, business_date) < %(bd)s
+		       OR (COALESCE(consumption_date, business_date) = %(bd)s
+		           AND COALESCE(consumption_day, 'Default') IN ('Same Day', 'Next Day')))
 		FOR UPDATE
 		""",
 		{"res": res.name, "prop": res.property, "bd": bd, "departure_due": departure_due},
@@ -795,11 +809,7 @@ def package_allowance_summary(reservation: str) -> dict:
 	)
 	carry_forward = _carries_forward_within_stay(res)
 	for row in rows:
-		row.valid_from_date = row.consumption_date or row.business_date
-		if carry_forward:
-			row.valid_to_date = res.check_out_date
-		else:
-			row.valid_to_date = min(getdate(res.check_out_date), getdate(row.valid_from_date))
+		row.valid_from_date, row.valid_to_date = _consumption_window(row, res.check_out_date, carry_forward)
 	allocated = sum((_quantize(r.allocated_amount, unit) for r in rows), Decimal(0))
 	consumed = sum((_quantize(r.consumed_amount, unit) for r in rows), Decimal(0))
 	overage = sum((_quantize(r.overage_amount, unit) for r in rows), Decimal(0))
@@ -988,7 +998,7 @@ def list_package_elements(holiday_package: str | None = None, meal_plan: str | N
 			"charge_type": el.charge_type or _resolve_element_charge_type(el),
 			"allowance_basis": el.allowance_basis or "Per Adult Night",
 			"unit_allowance": float(_quantize(el.unit_allowance or 0, unit)),
-			"consumption_day": el.consumption_day or "Same Day",
+			"consumption_day": el.consumption_day or "Default",
 			"posting_rhythm": el.posting_rhythm or "Every Night",
 			"included_in_rate": 1 if cint(el.included_in_rate) else 0,
 			"folio_display_mode": el.folio_display_mode or pkg.get("folio_display_mode") or "Inclusive",
@@ -1086,7 +1096,7 @@ def save_package_elements(
 			"allowance_basis": basis,
 			"unit_allowance": float(allowance),
 			"posting_rhythm": rhythm,
-			"consumption_day": raw.get("consumption_day") or row.get("consumption_day") or "Same Day",
+			"consumption_day": raw.get("consumption_day") or row.get("consumption_day") or "Default",
 			"included_in_rate": 1 if cint(raw.get("included_in_rate", 1)) else 0,
 			"folio_display_mode": mode,
 			"tax_inclusive": 1 if cint(raw.get("tax_inclusive", 0)) else 0,
