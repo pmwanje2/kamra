@@ -46,7 +46,7 @@ it("switches the picker and announces the fitting plan when stay type changes", 
   })
   try {
     await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "Room",
-      date: "2027-01-01", stays: 1 }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+      stays: 1 }} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
     const picker = () => host.querySelector<HTMLSelectElement>("#booking-rate-plan")!
     await vi.waitFor(async () => {
       await act(() => new Promise(resolve => setTimeout(resolve, 25)))
