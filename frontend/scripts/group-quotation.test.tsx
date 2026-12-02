@@ -37,13 +37,13 @@ it("prints only room VAT as included when a taxable levy is added", async () => 
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const host = document.createElement("div")
   const root = createRoot(host)
-  const amounts = { before_tax: 200000, tax: 36360, levy: 2000, total: 238360,
+  const amounts = { before_tax: 200000, tax: 36396, levy: 2000, total: 238596, cleaning_fee: 200, cleaning_tax: 36,
     sold_subtotal: 236000, room_tax: 36000, levy_tax: 360 }
   vi.mocked(call).mockResolvedValue({
     property: { property_name: "Hotel", tax_label: "VAT" }, group: { name: "G" },
     prices: { ...amounts, nights: 2, rates_include_tax: 1, room_levy_inclusive: 0,
       rows: [{ ...amounts, room_type: "Suite", room_nights: 2, rooms: 1, nightly: {},
-        rate: 100000, sold_rate: 118000 }] },
+        rate: 100000, sold_rate: 118000, cleaning_fee_per_room: 236 }] },
   })
   try {
     await act(async () => root.render(<MemoryRouter initialEntries={["/G"]}><Routes>
@@ -51,6 +51,9 @@ it("prints only room VAT as included when a taxable levy is added", async () => 
     expect(host.querySelector("tbody tr")?.children[3].textContent).toBe("$118000")
     const footer = host.querySelector("tfoot")!.textContent
     expect(footer).toContain("Room subtotal$236000")
+    expect(host.querySelector("tbody")?.textContent).toMatch(/Cleaning fee per room.*\$236/)
+    expect(footer).toContain("Cleaning fee$236")
+    expect(footer).toContain("VAT on cleaning fee (included)$36")
     expect(footer).toContain("VAT (included)$36000")
     expect([...host.querySelectorAll("tfoot tr")].map(r => r.lastElementChild?.textContent)).toContain("$360")
     expect(footer).not.toContain("(included)$36360")

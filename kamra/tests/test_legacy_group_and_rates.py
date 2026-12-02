@@ -78,3 +78,10 @@ class LegacyGroupAndRateTests(MultiCurrencyDiscountHarness):
 			patch("kamra.day_use.reservation_slot_hours", return_value=(8, 4)),
 		):
 			self.assertEqual(self.folio._day_use_room_charge(res, res.check_in_date)[:2], (100, 18))
+
+	def test_missing_plan_warning_is_emitted_once_for_the_stays_agreed_nights(self):
+		res = self.make_res(rate_plan="Removed agreement", agreed_rate=118, night_rates=[])
+		with patch.object(self.frappe, "logger") as logger:
+			for day in ("2026-12-01", "2026-12-02"):
+				self.folio._nightly_room_rate(res, day)
+		logger.return_value.warning.assert_called_once()

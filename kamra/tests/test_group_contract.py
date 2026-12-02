@@ -299,3 +299,92 @@ class GroupContractTestCase(IntegrationTestCase):
 		group_cancel(gb)
 		with self.assertRaisesRegex(frappe.ValidationError, "(?i)cancelled"):
 			pickup_group_room(gb, self.room_type, "Late pickup")
+
+	def test_funded_group_releases_last_room_before_the_bill_is_settled(self):
+		from kamra.api import group_cancel
+		out = self.make([{"room_type": self.room_type, "rooms_blocked": 1}],
+		                [{"room_type": self.room_type, "guest_name": "Lead"}])
+		gb = out["group_booking"]
+		bill = group_master_folio(gb)["folio"]
+		add_folio_payment(bill, "Cash", 100, kind="Advance")
+		result = group_cancel(gb, waive_fee=1)
+		self.assertEqual(result["group_cancelled"], 0)
+		self.assertIn("bill", result["notice"].lower())
+		self.assertEqual(frappe.db.get_value("Reservation", out["created"][0], "status"), "Cancelled")
+		self.assertEqual(frappe.db.get_value("Group Booking", gb, "status"), "Confirmed")
+		with self.assertRaises(frappe.ValidationError):
+			group_cancel(gb)
+
+	def test_preconfirmation_rooms_keep_the_group_open(self):
+		from kamra.api import group_cancel
+		for status in ("Waitlist", "Requested", "Inquiry", "Quoted"):
+			with self.subTest(status=status):
+				frappe.db.savepoint("early_room_state")
+				out = self.make([{"room_type": self.room_type, "rooms_blocked": 2}],
+				                [{"room_type": self.room_type, "guest_name": "Lead"},
+				                 {"room_type": self.room_type, "guest_name": "Next"}])
+				gb = out["group_booking"]
+				frappe.db.set_value("Reservation", out["created"][1], "status", status)
+				group_cancel(gb, waive_fee=1)
+				self.assertEqual(frappe.db.get_value("Reservation", out["created"][0], "status"), "Cancelled")
+				self.assertEqual(frappe.db.get_value("Group Booking", gb, "status"), "Confirmed")
+				self.assertFalse(group_detail(gb)["can_cancel_empty_group"])
+				group_cancel(gb)
+				self.assertEqual(frappe.db.get_value("Group Booking", gb, "status"), "Confirmed")
+				frappe.db.rollback(save_point="early_room_state")
+
+	def test_existing_group_member_can_change_assigned_room_after_group_cancellation(self):
+		out = self.make([{"room_type": self.room_type, "rooms_blocked": 1}],
+		                [{"room_type": self.room_type, "guest_name": "Lead"}])
+		frappe.db.set_value("Group Booking", out["group_booking"], "status", "Cancelled")
+		res = frappe.get_doc("Reservation", out["created"][0])
+		destination = next(r for r in frappe.get_all("Room", filters={"property": self.property},
+		                                            pluck="name") if r != res.room)
+		res.room = destination
+		res.save()
+		self.assertEqual(frappe.db.get_value("Reservation", res.name, "room"), destination)
+
+	def test_group_cleaning_fee_is_charged_once_per_room_and_reconciles(self):
+		from kamra.folio import open_folio
+		from kamra.pricing import quote
+		for inclusive in (0, 1):
+			with self.subTest(inclusive=inclusive):
+				entry_fee = 118 if inclusive else 100
+				rate = 1180 if inclusive else 1000
+				frappe.db.set_value("Property", self.property, {
+					"rates_include_tax": inclusive, "gst_rate_low": 18,
+					"cleaning_fee": entry_fee, "cleaning_fee_taxable": 1})
+				frappe.clear_document_cache("Property", self.property)
+				out = self.make([{"room_type": self.room_type, "rooms_blocked": 2, "block_rate": rate}],
+				                [{"room_type": self.room_type, "guest_name": "Lead"}])
+				gb = out["group_booking"]
+				stay = quote(self.property, self.room_type, self.ci, self.co, 2, 0, agreed_rate=rate)
+				prices = group_quotation(gb)["prices"]
+				row, = prices["rows"]
+				self.assertEqual(row.get("cleaning_fee_per_room"), entry_fee)
+				for line in (row, prices):
+					self.assertEqual((line["cleaning_fee"], line["cleaning_tax"]), (200, 36))
+					self.assertEqual(line["total"], 2 * stay["amount_after_tax"])
+				res = frappe.get_doc("Reservation", out["created"][0])
+				bill = open_folio(res)
+				self.assertEqual(frappe.db.get_value("Folio Charge", {"parent": bill, "charge_type": "Cleaning Fee"},
+				                                     "total"), 118)
+				detail = group_detail(gb)
+				self.assertEqual(detail["money"]["block_value"], prices["total"])
+				self.assertEqual(detail["money"]["due"], stay["amount_after_tax"])
+				self.assertEqual(detail["attrition"]["fee_estimate"], stay["amount_after_tax"])
+
+	def test_stepped_block_rounds_the_cleaning_fee_once_per_stay(self):
+		from kamra.pricing import quote
+		frappe.db.set_value("Property", self.property, {
+			"rates_include_tax": 0, "gst_rate_low": 18, "cleaning_fee": 101, "cleaning_fee_taxable": 1})
+		frappe.clear_document_cache("Property", self.property)
+		prices = group_price_preview(self.property, self.ci, self.co, [{
+			"room_type": self.room_type, "block_rate": 1000,
+			"nightly_counts": {self.ci: 1, self.mid: 2}}])
+		stays = [quote(self.property, self.room_type, start, self.co, 2, 0, agreed_rate=1000)
+		         for start in (self.ci, self.mid)]
+		self.assertEqual(prices["total"], sum(stay["amount_after_tax"] for stay in stays))
+		self.assertEqual(prices["cleaning_fee"], 202)
+		self.assertAlmostEqual(prices["cleaning_tax"], 36.36)
+		self.assertAlmostEqual(prices["rounding"], -0.36)
