@@ -15,6 +15,8 @@
   "element_type",
   "column_break_a",
   "business_date",
+  "consumption_day",
+  "consumption_date",
   "transaction_code",
   "charge_type",
   "status",
@@ -85,6 +87,20 @@
    "in_standard_filter": 1,
    "label": "Business Date",
    "reqd": 1
+  },
+  {
+   "fieldname": "consumption_day",
+   "fieldtype": "Select",
+   "label": "Consumption Day",
+   "default": "Same Day",
+   "options": "Same Day\nNext Day",
+   "read_only": 1
+  },
+  {
+   "fieldname": "consumption_date",
+   "fieldtype": "Date",
+   "label": "Consumption Date",
+   "read_only": 1
   },
   {
    "fieldname": "transaction_code",

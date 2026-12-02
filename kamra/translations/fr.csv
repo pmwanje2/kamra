@@ -3231,3 +3231,8 @@ Package breakage,Part non consommée du forfait
 Package elements replace flat meal plan charges. Set both adult and child prices to zero.,Les éléments du forfait remplacent la facturation forfaitaire des repas. Fixez à zéro le tarif adulte et le tarif enfant.
 Cannot post a room night before check-in ({0}).,Impossible d’imputer une nuitée avant la date d’arrivée ({0}).
 The walk-in arrival date has changed. Refresh and re-quote before booking.,La date d’arrivée du client de passage a changé. Actualisez le devis avant de réserver.
+Consumption Day,Jour de consommation
+Same Day,Le jour même
+Next Day,Le lendemain
+Consumption Date,Date de consommation
+Select a Meal Plan or Holiday Package.,Sélectionnez une formule de repas ou un forfait vacances.

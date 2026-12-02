@@ -3862,7 +3862,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 	no_show_rows: list[dict] = []
 
 	from kamra.fixed_charges import post_fixed_charges_for_date
-	from kamra.packages import _carries_forward_within_stay, expire_daily_allowances
+	from kamra.packages import expire_daily_allowances
 
 	allowance_fields = ["name", "property", "meal_plan", "check_out_date"]
 	in_house = frappe.qb.get_query(
@@ -3919,7 +3919,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		for_update=True,
 		ignore_permissions=True,
 	).run(as_dict=True)
-	for res in in_house + [row for row in departures if _carries_forward_within_stay(row)]:
+	for res in in_house + departures:
 		brk_res = expire_daily_allowances(res, business_date)
 		if brk_res["count"]:
 			package_breakage_count += int(brk_res["count"])

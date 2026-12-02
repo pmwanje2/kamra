@@ -263,6 +263,7 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 			amt = _quantize(amt / (Decimal(1) + _dec(el_gst) / Decimal(100)), unit)
 		item = {
 			"element_row": el.name,
+			"consumption_day": el.get("consumption_day") or "Same Day",
 			"element_name": el.element_name,
 			"element_type": el.element_type or "Meal",
 			"transaction_code": el.transaction_code,
@@ -348,6 +349,7 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str) -> st
 		"holiday_package": package_doc.name if package_doc.get("doctype") != "Meal Plan" else None,
 		"meal_plan": package_doc.name if package_doc.get("doctype") == "Meal Plan" else None,
 		"package_element": el_item["element_row"],
+		"consumption_day": el_item["consumption_day"],
 		"element_name": el_item["element_name"],
 		"element_type": el_item["element_type"],
 		"transaction_code": el_item["transaction_code"],
@@ -434,6 +436,7 @@ def post_package_night_split(
 		if el_item["element_row"] in fixed:
 			allowance = frappe.db.get_value("Reservation Package Allowance", {
 				"reservation": res.name, "package_element": el_item["element_row"],
+		"consumption_day": el_item["consumption_day"],
 			}, ["name", "idempotency_key"], as_dict=True, for_update=True)
 			if allowance and allowance.idempotency_key and el_item["element_row"] not in fulfilled:
 				el_item["idempotency_key"] = allowance.idempotency_key
@@ -520,7 +523,7 @@ def consume_package_allowance(
 	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
 	all_rows = frappe.db.sql(
 		"""
-		SELECT name, business_date, element_name, element_type,
+		SELECT name, business_date, COALESCE(consumption_date, business_date) AS eligible_from, element_name, element_type,
 		       transaction_code, charge_type, allocated_amount,
 		       consumed_amount, overage_amount, status, consumed_refs
 		FROM `tabReservation Package Allowance`
@@ -532,7 +535,14 @@ def consume_package_allowance(
 		as_dict=True,
 	)
 
+	carry_forward = _carries_forward_within_stay(res)
+
 	def _matches_scope(row) -> bool:
+		start = str(row.eligible_from)
+		if res.get("status") == "Checked Out" or bd > str(res.check_out_date):
+			return False
+		if start > bd or (start < bd and not carry_forward):
+			return False
 		if transaction_code and row.transaction_code != transaction_code:
 			return False
 		if element_type and row.element_type != element_type:
@@ -564,10 +574,8 @@ def consume_package_allowance(
 			}
 
 	rows = [r for r in all_rows if r.status == "Open" and _matches_scope(r)]
-	if _carries_forward_within_stay(res):
-		rows.sort(key=lambda r: (getdate(r.business_date), r.name))
-	else:
-		rows.sort(key=lambda r: (0 if str(getdate(r.business_date)) == bd else 1, str(r.business_date)))
+	if carry_forward:
+		rows.sort(key=lambda r: (r.eligible_from, r.business_date, r.name))
 
 	remaining_to_cover = req_amount
 	absorbed_total = Decimal(0)
@@ -690,7 +698,7 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 	"""
 	params = {"res": res.name, "prop": res.property}
 	if business_date:
-		sql += " AND business_date <= %(bd)s"
+		sql += " AND COALESCE(consumption_date, business_date) <= %(bd)s"
 		params["bd"] = bd
 	sql += " FOR UPDATE"
 	rows = frappe.db.sql(sql, params, as_dict=True)
@@ -723,15 +731,13 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 
 
 def expire_daily_allowances(res, business_date) -> dict:
-	"""Night Audit Step 9 helper: settle prior-day unconsumed allowances as package breakage."""
+	"""Night Audit Step 9 helper: settle allowances whose consumption window ends on the closing date as package breakage."""
 	from kamra.ledger import record_package_allowance
 
 	audit_date = getdate(business_date)
-	include_cutoff = False
-	if res.get("check_out_date") and _carries_forward_within_stay(res):
-		if audit_date < getdate(res.check_out_date):
-			return {"count": 0, "breakage_amount": 0.0}
-		include_cutoff = True
+	departure_due = bool(res.get("check_out_date") and audit_date >= getdate(res.check_out_date))
+	if not departure_due and _carries_forward_within_stay(res):
+		return {"count": 0, "breakage_amount": 0.0}
 
 	bd = str(audit_date)
 	unit = minor_unit(res.property)
@@ -742,10 +748,10 @@ def expire_daily_allowances(res, business_date) -> dict:
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s
 		  AND status = 'Open'
-		  AND (business_date < %(bd)s OR (%(include_cutoff)s = 1 AND business_date = %(bd)s))
+		  AND (COALESCE(consumption_date, business_date) <= %(bd)s OR %(departure_due)s = 1)
 		FOR UPDATE
 		""",
-		{"res": res.name, "prop": res.property, "bd": bd, "include_cutoff": include_cutoff},
+		{"res": res.name, "prop": res.property, "bd": bd, "departure_due": departure_due},
 		as_dict=True,
 	)
 	count = 0
@@ -781,12 +787,19 @@ def package_allowance_summary(reservation: str) -> dict:
 		filters={"reservation": res.name, "property": res.property},
 		fields=[
 			"name", "holiday_package", "meal_plan", "element_name", "element_type",
-			"transaction_code", "charge_type", "business_date",
+			"transaction_code", "charge_type", "business_date", "consumption_day", "consumption_date",
 			"allocated_amount", "consumed_amount", "overage_amount",
 			"breakage_amount", "status", "settled_on",
 		],
 		order_by="business_date asc, creation asc",
 	)
+	carry_forward = _carries_forward_within_stay(res)
+	for row in rows:
+		row.valid_from_date = row.consumption_date or row.business_date
+		if carry_forward:
+			row.valid_to_date = res.check_out_date
+		else:
+			row.valid_to_date = min(getdate(res.check_out_date), getdate(row.valid_from_date))
 	allocated = sum((_quantize(r.allocated_amount, unit) for r in rows), Decimal(0))
 	consumed = sum((_quantize(r.consumed_amount, unit) for r in rows), Decimal(0))
 	overage = sum((_quantize(r.overage_amount, unit) for r in rows), Decimal(0))
@@ -948,18 +961,23 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 	}
 
 
+def _element_parent(holiday_package, meal_plan):
+	if bool(holiday_package) == bool(meal_plan):
+		frappe.throw(_("Select a Meal Plan or Holiday Package."))
+	parent = frappe.get_doc("Meal Plan", meal_plan) if meal_plan else frappe.get_doc("Holiday Package", holiday_package)
+	assert_property_access(parent.property)
+	return parent
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Revenue Manager", "Hotel Admin", "Kamra Agent")
-def list_package_elements(holiday_package: str) -> dict:
+def list_package_elements(holiday_package: str | None = None, meal_plan: str | None = None) -> dict:
 	"""Return Package Elements, active Transaction Codes, and per-occupancy Net Room Revenue preview."""
-	if not frappe.db.exists("Holiday Package", holiday_package):
-		frappe.throw(_("Holiday Package {0} not found.").format(holiday_package), frappe.DoesNotExistError)
-	pkg = frappe.get_doc("Holiday Package", holiday_package)
-	assert_property_access(pkg.property)
+	pkg = _element_parent(holiday_package, meal_plan)
 
 	unit = rate_quantum(pkg.property)
 	currency = home_currency(pkg.property)
-	pkg_nights = max(1, cint(pkg.package_nights or pkg.minimum_nights or 1))
+	pkg_nights = max(1, cint(pkg.get("package_nights") or pkg.get("minimum_nights") or 1))
 
 	elements = [
 		{
@@ -970,13 +988,14 @@ def list_package_elements(holiday_package: str) -> dict:
 			"charge_type": el.charge_type or _resolve_element_charge_type(el),
 			"allowance_basis": el.allowance_basis or "Per Adult Night",
 			"unit_allowance": float(_quantize(el.unit_allowance or 0, unit)),
+			"consumption_day": el.consumption_day or "Same Day",
 			"posting_rhythm": el.posting_rhythm or "Every Night",
 			"included_in_rate": 1 if cint(el.included_in_rate) else 0,
-			"folio_display_mode": el.folio_display_mode or pkg.folio_display_mode or "Inclusive",
+			"folio_display_mode": el.folio_display_mode or pkg.get("folio_display_mode") or "Inclusive",
 			"tax_inclusive": 1 if cint(el.tax_inclusive) else 0,
 			"gst_rate": flt(el.gst_rate or 0),
 		}
-		for el in (pkg.get("elements") or [])
+		for el in (pkg.get("package_elements" if meal_plan else "elements") or [])
 	]
 
 	txn_codes = frappe.get_all(
@@ -992,16 +1011,16 @@ def list_package_elements(holiday_package: str) -> dict:
 	)
 
 	return {
-		"holiday_package": pkg.name,
-		"package_name": pkg.package_name,
+		("meal_plan" if meal_plan else "holiday_package"): pkg.name,
+		"package_name": pkg.get("label") if meal_plan else pkg.package_name,
 		"property": pkg.property,
 		"currency": currency,
 		"package_nights": pkg_nights,
 		"folio_display_mode": pkg.get("folio_display_mode") or "Inclusive",
-		"price_1_pax": float(_quantize(pkg.price_1_pax or pkg.price_2_pax or 0, unit)),
-		"price_2_pax": float(_quantize(pkg.price_2_pax or 0, unit)),
-		"price_3_pax": float(_quantize(pkg.price_3_pax or 0, unit)),
-		"price_4_pax": float(_quantize(pkg.price_4_pax or 0, unit)),
+		"price_1_pax": float(_quantize(pkg.get("price_1_pax") or pkg.get("price_2_pax") or 0, unit)),
+		"price_2_pax": float(_quantize(pkg.get("price_2_pax") or 0, unit)),
+		"price_3_pax": float(_quantize(pkg.get("price_3_pax") or 0, unit)),
+		"price_4_pax": float(_quantize(pkg.get("price_4_pax") or 0, unit)),
 		"elements": elements,
 		"transaction_codes": txn_codes,
 	}
@@ -1010,15 +1029,13 @@ def list_package_elements(holiday_package: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @require_roles("Revenue Manager", "Hotel Admin")
 def save_package_elements(
-	holiday_package: str,
-	elements,
+	holiday_package: str | None = None,
+	elements=None,
 	folio_display_mode: str | None = None,
+	meal_plan: str | None = None,
 ) -> dict:
-	"""Save itemised Package Elements and Folio Display Mode on a Holiday Package."""
-	if not frappe.db.exists("Holiday Package", holiday_package):
-		frappe.throw(_("Holiday Package {0} not found.").format(holiday_package), frappe.DoesNotExistError)
-	pkg = frappe.get_doc("Holiday Package", holiday_package)
-	assert_property_access(pkg.property)
+	"""Save itemised elements on a meal plan or holiday package."""
+	pkg = _element_parent(holiday_package, meal_plan)
 
 	if isinstance(elements, str):
 		elements = json.loads(elements)
@@ -1026,12 +1043,14 @@ def save_package_elements(
 		frappe.throw(_("Elements must be a list."))
 
 	unit = rate_quantum(pkg.property)
-	if folio_display_mode is not None:
+	if not meal_plan and folio_display_mode is not None:
 		if folio_display_mode not in DISPLAY_MODES:
 			frappe.throw(_("Folio display mode must be Inclusive or Separate Add-on."))
 		pkg.folio_display_mode = folio_display_mode
 
-	pkg.set("elements", [])
+	table = "package_elements" if meal_plan else "elements"
+	existing_rows = {row.name: row for row in pkg.get(table)}
+	pkg.set(table, [])
 	for raw in elements:
 		if not isinstance(raw, dict):
 			continue
@@ -1053,10 +1072,13 @@ def save_package_elements(
 		allowance = _quantize(raw.get("unit_allowance") or 0, unit)
 		if allowance < 0:
 			frappe.throw(_("Unit allowance cannot be negative for {0}.").format(name_val))
-		mode = raw.get("folio_display_mode") or pkg.folio_display_mode or "Inclusive"
+		mode = raw.get("folio_display_mode") or pkg.get("folio_display_mode") or "Inclusive"
 		if mode not in DISPLAY_MODES:
 			mode = "Inclusive"
-		pkg.append("elements", {
+		# Keep the child identifier referenced by previously posted allowances.
+		row = existing_rows.pop(raw.get("name"), None)
+		row = pkg.append(table, row or {})
+		row.update({
 			"element_name": name_val[:140],
 			"element_type": el_type,
 			"transaction_code": code,
@@ -1064,6 +1086,7 @@ def save_package_elements(
 			"allowance_basis": basis,
 			"unit_allowance": float(allowance),
 			"posting_rhythm": rhythm,
+			"consumption_day": raw.get("consumption_day") or row.get("consumption_day") or "Same Day",
 			"included_in_rate": 1 if cint(raw.get("included_in_rate", 1)) else 0,
 			"folio_display_mode": mode,
 			"tax_inclusive": 1 if cint(raw.get("tax_inclusive", 0)) else 0,
@@ -1074,12 +1097,12 @@ def save_package_elements(
 	from kamra.savings import log_action
 	log_action(
 		"package_elements_saved",
-		"Holiday Package",
+		pkg.doctype,
 		pkg.name,
 		pkg.property,
-		rationale=f"Saved {len(pkg.elements)} package element(s) ({pkg.folio_display_mode})",
+		rationale=f"Saved {len(pkg.get(table))} package element(s)",
 	)
-	return {"ok": True, **list_package_elements(pkg.name)}
+	return {"ok": True, **list_package_elements(holiday_package, meal_plan)}
 
 
 @frappe.whitelist(methods=["POST"])

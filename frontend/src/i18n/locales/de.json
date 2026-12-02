@@ -904,5 +904,8 @@
   "Maximum stay through": "Höchstaufenthalt bei Überschneidung",
   "Overnight and Day Use": "Übernachtung und Tagesaufenthalt",
   "Day Use": "Tagesaufenthalt",
-  "Overnight": "Übernachtung"
+  "Overnight": "Übernachtung",
+  "Consumption Day": "Verzehrtag",
+  "Same Day": "Gleicher Tag",
+  "Next Day": "Nächster Tag"
 }

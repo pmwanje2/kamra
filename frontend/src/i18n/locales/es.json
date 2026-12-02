@@ -7508,5 +7508,8 @@
   "Minimum stay through": "Estancia mínima aplicable al período",
   "Maximum stay through": "Estancia máxima aplicable al período",
   "Overnight and Day Use": "Pernoctación y uso diurno",
-  "Day Use": "Uso diurno"
+  "Day Use": "Uso diurno",
+  "Consumption Day": "Día de consumo",
+  "Same Day": "Mismo día",
+  "Next Day": "Día siguiente"
 }
