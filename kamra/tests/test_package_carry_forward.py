@@ -22,7 +22,7 @@ class TestPackageCarryForward(unittest.TestCase):
 		self.conn.execute("CREATE TABLE tabReservation (name TEXT)")
 		self.conn.execute("""
 			CREATE TABLE `tabReservation Package Allowance` (
-				name TEXT, business_date TEXT, allocated_amount REAL, consumed_amount REAL,
+				name TEXT, business_date TEXT, consumption_date TEXT, allocated_amount REAL, consumed_amount REAL,
 				status TEXT, breakage_amount REAL DEFAULT 0, settled_on TEXT, creation INTEGER,
 				reservation TEXT DEFAULT 'RES', property TEXT DEFAULT 'Hotel', element_name TEXT,
 				element_type TEXT DEFAULT 'Meal', transaction_code TEXT, charge_type TEXT,
@@ -114,19 +114,19 @@ class TestPackageCarryForward(unittest.TestCase):
 		self.assertEqual(self.state(), ("Settled", 8))
 		self.assertEqual(self.expire("2026-03-04"), {"count": 0, "breakage_amount": 0.0})
 
-	def consume(self):
+	def consume(self, amount=12):
 		self.add_row("A", "2026-03-01")
 		self.add_row("C", "2026-03-02")
 		result = self.packages.consume_package_allowance(
-			"RES", amount=12, business_date="2026-03-02", element_type="Meal"
+			"RES", amount=amount, business_date="2026-03-02", element_type="Meal"
 		)
-		self.assertEqual(result["remaining_allowance"], 12)
+		self.assertEqual(result["remaining_allowance"], 12 if amount == 12 else 0)
 		return [(row["name"], row["absorbed"]) for row in result["allowance_rows"]]
 
 	def test_carry_forward_fifo(self):
 		self.assertEqual(self.consume(), [("A", 8), ("B", 4)])
 
-	def test_default_consumption_order(self):
+	def test_daily_only_matches_consumption_date(self):
 		self.res.pop("meal_plan")
-		self.assertEqual(self.consume(), [("C", 8), ("B", 4)])
+		self.assertEqual(self.consume(amount=8), [("C", 8)])
 		self.db.get_value.assert_not_called()

@@ -103,6 +103,13 @@ describe("PackageElementsEditor (P13)", () => {
       expect(host.textContent).toContain("240.000")
     })
 
+    const day = Array.from(host.querySelectorAll("label")).find(label => label.textContent?.includes("Consumption Day"))?.querySelector("select")
+    expect(day?.value).toBe("Same Day")
+    await act(async () => {
+      day!.value = "Next Day"
+      day!.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
     // Switch folio display mode to Separate Add-on and save
     const sepBtn = Array.from(host.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Separate Add-on"),
@@ -120,6 +127,7 @@ describe("PackageElementsEditor (P13)", () => {
       "kamra.packages.save_package_elements",
       expect.objectContaining({
         holiday_package: "PKG-00001",
+        elements: expect.arrayContaining([expect.objectContaining({ name: "PE-1", consumption_day: "Next Day" })]),
         folio_display_mode: "Separate Add-on",
       }),
     )
