@@ -804,7 +804,7 @@ def _post_pet_charge(reservation, folio_name: str):
 		date_diff(reservation.check_out_date, reservation.check_in_date),
 	)) if prop.get("pets_allowed") else 0.0
 	_post_stay_fee(reservation, folio_name, "pet_charge", "Pet Charge",
-	               f"Pets × {pets}", fallback)
+	               f"Pets × {pets}", fallback)  # noqa: RUF001
 
 
 def _post_stay_fee(reservation, folio_name: str, component: str,
@@ -1279,6 +1279,18 @@ def _charge_posted(reservation_name: str, charge_type: str, date: str, *, lock: 
 	return bool(_posted_charge_folio(reservation_name, charge_type, date, lock=lock))
 
 
+def _package_allowance_posted(reservation, date):
+	if frappe.db.exists("Reservation Package Allowance", {"reservation": reservation, "business_date": date}):
+		return True
+	# Imported and pre-allowance postings can still stand on the guest's bill.
+	return bool(frappe.db.sql("""
+		SELECT 1 FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
+		WHERE COALESCE(NULLIF(fc.reservation, ''), f.reservation) = %s
+		  AND COALESCE(fc.stay_date, fc.posting_date) = %s
+		  AND (fc.charge_type = 'Allowance' OR fc.transaction_code = '1400')
+		  AND """ + STANDS_ON_ITS_DATE + " LIMIT 1", (reservation, date)))
+
+
 def _posted_room_gst(reservation_name: str, date) -> float | None:
 	"""The GST rate the night's own room line posted at (a Current Date
 	night's own slab), voided lines and their reversals left out; None
@@ -1379,7 +1391,7 @@ def _day_use_room_charge(reservation, date) -> tuple[float, float, str] | None:
 	if plan["billing_basis"] == "Hourly":
 		label = f"day use · {units['hours']:g} h"
 	else:
-		label = (f"day use · {units['units']:g} × "
+		label = (f"day use · {units['units']:g} × "  # noqa: RUF001
 		         f"{plan['block_hours']:g}h")
 	return _day_use_discount(reservation, date, rt, inclusive, amount, gst, label)
 
@@ -1679,10 +1691,10 @@ def current_date_contract_night(reservation, date, *, log_missing=True) -> dict 
 	(pricing.reservation_fx_policy)."""
 	from kamra.pricing import (
 		apply_currency_discount,
+		contract_fx_context,
 		contract_local_amount,
 		posting_fx_rate,
 		rates_include_tax,
-		contract_fx_context,
 		room_gst_rate,
 		round_rate_amount,
 	)
@@ -1998,11 +2010,6 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 
 	from kamra.packages import active_package_for_reservation, post_package_night_split
 	pkg_doc = None if shared else active_package_for_reservation(reservation, date)
-	if shared and reservation.meal_plan and frappe.db.exists(
-		"Package Element", {"parenttype": "Meal Plan", "parent": reservation.meal_plan}
-	):
-		frappe.throw(frappe._("Shared stays do not support meal plans with package elements."))
-
 	lock_options = {"lock": True} if shared else {}
 	# A meal plan can change mid-stay. Only decompose nights whose room charge
 	# has not already been sold and posted in full.
@@ -2155,10 +2162,10 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			reservation.name, "Meal Plan", date, **lock_options):
 		mp = frappe.get_doc("Meal Plan", reservation.meal_plan)
 		locked = locked_night(reservation, date)
-		if mp.get("package_elements"):
-			meal_amount = 0
-		elif locked is not None:
+		if locked is not None:
 			meal_amount = float(locked.meal_amount or 0)
+		elif mp.get("package_elements"):
+			meal_amount = 0
 		else:
 			meal_amount = (
 				(reservation.adults or 1) * float(mp.price_per_adult or 0)
@@ -2169,12 +2176,12 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			from kamra.pricing import property_currency, round_rate_amount
 			meal_amount = float(round_rate_amount(
 				meal_amount, 0, "Nearest", property_currency(reservation.property)))
-		if meal_amount:
+		if meal_amount and not _package_allowance_posted(reservation.name, date):
 			_append_charge(folios, reservation, "Meal Plan", {
 				**dates,
 				"charge_type": "Meal Plan",
 				"reservation": reservation.name,
-				"description": f"{mp.label or mp.code} × {reservation.adults} adult(s)",
+				"description": f"{mp.label or mp.code} × {reservation.adults} adult(s)",  # noqa: RUF001
 				"qty": 1,
 				"rate": meal_amount,
 				"amount": meal_amount,
@@ -2924,7 +2931,7 @@ def share_charges(from_folio: str, charge_rows: list, to_folios: list,
 		whole = _split_whole(line)
 		rem_base, rem_tax = whole
 		cuts, left = [], line["figure"]
-		for dst, share in zip(targets, shares):
+		for dst, share in zip(targets, shares, strict=True):
 			part = cut_figure(line, line["figure"] * share)
 			if 0 < _figure(line, part) < left:
 				if not line["priced_with_tax"] and part[1] > rem_tax:

@@ -18,7 +18,7 @@ from frappe.utils import add_days, cint, flt, getdate
 
 from kamra.authz import assert_property_access, require_roles
 from kamra.business_date import get_business_date
-from kamra.ledger import code_for_charge_type, home_currency, minor_unit, record_package_allowance, save_folio
+from kamra.ledger import code_for_charge_type, home_currency, minor_unit, save_folio
 from kamra.pricing import (
 	active_holiday_package,
 	billing_room_type,
@@ -129,21 +129,26 @@ def reservation_package_id(res, date=None, *, snapshot=None):
 		return pkg.name if pkg else None
 
 
-def active_package_for_reservation(res, date=None):
-	"""The sold package, if it has elements to split on the folio."""
-	meal = frappe.get_doc("Meal Plan", res.meal_plan) if res.get("meal_plan") else None
+def meal_element_package(meal, property_name):
+	"""Expose meal inclusions to the package splitter without supplying a room price."""
+	if meal.get("package_elements") and meal.property == property_name:
+		return frappe._dict(doctype="Meal Plan", name=meal.name, package_name=meal.label or meal.code,
+		                    elements=meal.package_elements)
+
+
+def active_package_for_reservation(res, date=None, *, include_meal=True):
+	"""Holiday elements take precedence over a local, unshared meal entitlement."""
 	name = reservation_package_id(res, date)
 	if name and frappe.db.exists("Holiday Package", name):
 		doc = frappe.get_doc("Holiday Package", name)
 		if doc.property == res.property and doc.get("elements"):
-			if meal and meal.get("package_elements"):
-				frappe.throw(_("Both the Holiday Package and the Meal Plan have package elements. Select one source of allowances."))
 			return doc
-	if meal and meal.get("package_elements"):
-		if meal.property != res.property:
-			frappe.throw(_("The Meal Plan belongs to another property."))
-		return frappe._dict(doctype="Meal Plan", name=meal.name, package_name=meal.label or meal.code,
-		                    elements=meal.package_elements)
+	if include_meal and res.get("meal_plan") and not res.get("share_group_id"):
+		from kamra.folio import locked_night
+
+		locked = locked_night(res, date) if date else None
+		if not locked or flt(locked.meal_amount) <= 0:
+			return meal_element_package(frappe.get_doc("Meal Plan", res.meal_plan), res.property)
 	return None
 
 
@@ -327,6 +332,8 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 
 
 def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str) -> str:
+	from kamra.ledger import record_package_allowance
+
 	existing = frappe.db.get_value(
 		"Reservation Package Allowance",
 		{"idempotency_key": el_item["idempotency_key"]},
@@ -495,6 +502,7 @@ def consume_package_allowance(
 ) -> dict:
 	"""Apply an outlet charge against open package allowances; post ONLY excess to the folio."""
 	from kamra.folio import _recalculate, open_line_target
+	from kamra.ledger import record_package_allowance
 
 	res = _get_reservation_checked(reservation)
 	unit = minor_unit(res.property)
@@ -591,7 +599,7 @@ def consume_package_allowance(
 			updates,
 			update_modified=True,
 		)
-		record_package_allowance(res, r.name, debit=take, opening=avail, business_date=bd)
+		record_package_allowance(res, r.name, debit=take, opening=avail)
 		r.consumed_amount = float(new_cons)
 		r.status = new_status
 		absorbed_total += take
@@ -668,6 +676,8 @@ def consume_package_allowance(
 @require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
 def settle_package_breakage(reservation: str, business_date: str | None = None) -> dict:
 	"""Settle unconsumed package allowances as breakage profit without charging the guest."""
+	from kamra.ledger import record_package_allowance
+
 	res = _get_reservation_checked(reservation)
 	unit = minor_unit(res.property)
 	bd = str(getdate(business_date or get_business_date(res.property)))
@@ -700,7 +710,7 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 			},
 			update_modified=True,
 		)
-		record_package_allowance(res, r.name, debit=unused, opening=unused, breakage=True, business_date=bd)
+		record_package_allowance(res, r.name, debit=unused, opening=unused, breakage=True)
 		settled_count += 1
 		breakage_total += unused
 
@@ -714,6 +724,8 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 
 def expire_daily_allowances(res, business_date) -> dict:
 	"""Night Audit Step 9 helper: settle prior-day unconsumed allowances as package breakage."""
+	from kamra.ledger import record_package_allowance
+
 	audit_date = getdate(business_date)
 	include_cutoff = False
 	if res.get("check_out_date") and _carries_forward_within_stay(res):
@@ -752,7 +764,7 @@ def expire_daily_allowances(res, business_date) -> dict:
 			},
 			update_modified=True,
 		)
-		record_package_allowance(res, r.name, debit=unused, opening=unused, breakage=True, business_date=bd)
+		record_package_allowance(res, r.name, debit=unused, opening=unused, breakage=True)
 		count += 1
 		breakage += unused
 	return {"count": count, "breakage_amount": float(_quantize(breakage, unit))}

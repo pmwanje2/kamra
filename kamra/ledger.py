@@ -332,14 +332,14 @@ def write_ledger_entry(
 	return doc.name
 
 
-def record_package_allowance(res, allowance, *, credit=0, debit=0, opening=0, breakage=False, business_date=None):
+def record_package_allowance(res, allowance, *, credit=0, debit=0, opening=0, breakage=False):
 	"""Record the liability on the stay's guest folio under the caller's reservation lock."""
 	if not (credit or debit):
 		return
 	folio = frappe.db.get_value("Folio", {"reservation": res.name, "folio_type": "Guest"}, "name",
 	                           order_by="creation asc")
 	source = {"source_doctype": "Reservation Package Allowance", "source_name": allowance}
-	common = dict(property=res.property, folio=folio, ledger="Package", business_date=business_date, **source)
+	common = dict(property=res.property, folio=folio, ledger="Package", **source)
 	# Pre-upgrade entitlements have no credit. Bring forward only their outstanding amount.
 	if opening and not frappe.db.exists("Folio Ledger Entry", {"ledger": "Package", **source}):
 		write_ledger_entry(**common, credit=opening, transaction_code="1400", description=frappe._("Opening package allowance"))
