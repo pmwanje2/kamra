@@ -939,7 +939,7 @@ class Reservation(Document):
 				rate_plan=new_plan,
 				company=self.get("company"),
 				group_booking=self.get("group_booking"), travel_agent=self.get("travel_agent"),
-				reservation=self.get("name"),
+				reservation=None,
 				adults=int(self.adults or 2),
 				children=billable_children(self),
 				extra_beds=cint(self.get("extra_beds") or 0),
@@ -1089,7 +1089,7 @@ class Reservation(Document):
 		from kamra.pricing import billable_children, contract_rate
 		resolved = contract_rate(self.property, self.room_type, self.rate_plan, self.check_in_date,
 			self.check_out_date, self.adults, billable_children(self), self.get("extra_beds"), company=self.get("company"),
-			group_booking=self.get("group_booking"), reservation=self.get("name"))
+			group_booking=self.get("group_booking"), reservation=None)
 		if not resolved:
 			return
 		agreed_rate, tariff = resolved
