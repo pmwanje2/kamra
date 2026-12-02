@@ -287,14 +287,18 @@ class InclusiveLevyTest(AuditTestCase):
 		self.assertEqual([(i["component"], i["amount"]) for i in q["lines"]],
 		                 [("accommodation", 336316), ("room_levy", 2000)])
 
+	def channel_connection(self):
+		conn = frappe.get_doc(dict(doctype="Channel Manager Connection", property=PROP_A,
+		                           provider="AioSell", external_property_id="levy-channel", active=1)).insert()
+		frappe.get_doc(dict(doctype="Channel Room Mapping", connection=conn.name,
+		                    room_type=self.rt, external_room_id="std")).insert()
+		return conn
+
 	def test_channel_modify_keeps_original_inclusive_levy(self):
 		from kamra.channel_manager import _apply_event
-		conn = frappe.get_doc(dict(doctype="Channel Manager Connection", property=PROP_A,
-		                           provider="AioSell", external_property_id="r3-channel", active=1)).insert()
-		frappe.get_doc(dict(doctype="Channel Room Mapping", connection=conn.name,
-		                    room_type=self.rt, external_room_id="r3-room")).insert()
+		conn = self.channel_connection()
 		event = dict(event="book", ota_ref="R3-CHANNEL", guest_name="Channel guest", channel="Booking.com",
-		             room_type_external_id="r3-room", check_in=d(0), check_out=d(1), total=400000,
+		             room_type_external_id="std", check_in=d(0), check_out=d(1), total=400000,
 		             currency="UGX", nightly=[{"date": d(0), "amount": 400000}])
 		name = _apply_event(conn, event)["reservation"]
 		self.configure(room_levy_inclusive=0)
@@ -302,6 +306,30 @@ class InclusiveLevyTest(AuditTestCase):
 		                                  nightly=[{"date": d(0), "amount": 398853}]))
 		self.assertEqual(changed["result"], "modified")
 		self.assert_ota_bill(name)
+
+	def assert_held_channel_booking(self, *, toggle_off):
+		from kamra.channel_manager import _apply_event
+		conn = self.channel_connection()
+		event = dict(ota_ref="HELD-LEVY", channel="Booking.com", guest_name="Held guest",
+		             room_type_external_id="std", check_in=d(0), check_out=d(1), currency="UGX")
+		# Missing tax rules hold the arrival until the channel can supply its price.
+		name = _apply_event(conn, dict(event, event="book", tax_rules=False))["reservation"]
+		held = frappe.get_doc("Reservation", name)
+		self.assertEqual((held.status, held.amount_after_tax, len(held.night_rates)), ("Requested", 0, 0))
+		self.assertEqual(frappe.parse_json(held.quote_snapshot or "{}").get("room_levy_inclusive"), 1)
+
+		if toggle_off:
+			self.configure(room_levy_inclusive=0)
+		changed = _apply_event(conn, dict(event, event="modify", tax_rules=True, total=398853))
+		self.assertEqual((changed["result"], changed["reservation"]), ("modified", name))
+		self.assertEqual(held.reload().status, "Confirmed")
+		self.assert_ota_bill(name)
+
+	def test_requested_channel_booking_keeps_inclusive_levy_when_priced(self):
+		self.assert_held_channel_booking(toggle_off=False)
+
+	def test_requested_channel_booking_keeps_inclusive_levy_after_toggle(self):
+		self.assert_held_channel_booking(toggle_off=True)
 
 	def test_desk_ota_keeps_original_inclusive_levy(self):
 		out = api.create_booking(PROP_A, self.rt, d(0), d(1), "Desk OTA", booked_via="Booking.com",
