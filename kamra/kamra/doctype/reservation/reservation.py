@@ -1770,7 +1770,7 @@ class Reservation(Document):
 		          exclude_reservation=None if self.is_new() else self.name)
 		nightly = q.get("nightly") or []
 		plan_free = sum(float(n["rate"]) for n in nightly)
-		factor = float(q.get("room_total") or 0) / plan_free if plan_free else 1.0
+		factor = float(q.get("tariff_net_total", q.get("room_total")) or 0) / plan_free if plan_free else 1.0
 		inclusive = rates_include_tax(self.property)
 		places = night_rate_places(self.property)
 		return {str(n["date"]): round(float(entry_rate(
@@ -1949,7 +1949,7 @@ class Reservation(Document):
 			)
 			nightly = q_base.get("nightly") or []
 			plan_free = sum((_dec(n["rate"]) for n in nightly), Decimal(0))
-			room_total = _dec(q_base.get("room_total"))
+			room_total = _dec(q_base.get("tariff_net_total", q_base.get("room_total")))
 			factor = room_total / plan_free if plan_free else Decimal(1)
 			nets: dict[str, Decimal] = {}
 			gsts: dict[str, Decimal] = {}
@@ -2013,7 +2013,9 @@ class Reservation(Document):
 						flt(row.get("rate")) - (flt(row.get("base_rate")) or flt(row.get("rate")))
 						for row in was.values()
 					)
-					if not levy_pct:
+					if snap.get("tariff_net_total") is not None:
+						orig = flt(snap["tariff_net_total"]) - delta_room
+					elif not levy_pct:
 						non_room = (
 							flt(snap.get("meal_total"))
 							+ flt(snap.get("cleaning_fee"))
@@ -2532,6 +2534,23 @@ class Reservation(Document):
 			)
 			row.update(rate=float(net), gst_rate=float(new_gst), base_rate=float(base),
 			           discount_amount=float(new_off))
+			# The desk edits the locked tariff. Compare the posted components
+			# on each side so a fully discounted night also releases its levy.
+			if cint(snap.get("room_levy_inclusive")):
+				from kamra.ledger import minor_unit
+				from kamra.pricing import inclusive_levy_night
+				unit_home = minor_unit(self.property)
+				old = inclusive_levy_night(entry - off, gst, prop, unit_home)
+				new = inclusive_levy_night(entry - new_off, new_gst, prop, unit_home)
+				d_room += new[0] - old[0]
+				d_tax += new[1] - old[1]
+				d_levy += new[2] - old[2]
+				d_levy_tax += new[3] - old[3]
+				night.update(room_net=float(new[0]), room_tax=float(new[1]), levy_net=float(new[2]), levy_tax=float(new[3]))
+				if inclusive:
+					night["sold_room_gross"] = float(entry - new_off)
+				d_oc_tax += over_cap * (new_gst - gst) / 100
+				continue
 			d_room += net - rate
 			if inclusive and (sold_gross is not None or new_off):
 				old_tax = _dec(sold_gross) - rate if sold_gross is not None else rate * gst / Decimal(100)
@@ -2624,6 +2643,7 @@ class Reservation(Document):
 			discount=round(voucher + off_total, places), tax=d["tax"], total=d["after"])
 		return {
 			"nightly": out_nights, "line_items": lines, "totals": totals,
+			**({"tariff_net_total": sum(flt(r["rate"]) for r in rows)} if snap.get("room_levy_inclusive") else {}),
 			"room_total": round(flt(snap.get("room_total")) + d["room"], places),
 			"over_capacity_total": round(flt(snap.get("over_capacity_total")) + d["over_cap"], places),
 			"room_levy": round(flt(snap.get("room_levy")) + d["levy"], places),
@@ -2729,7 +2749,7 @@ class Reservation(Document):
 		q9 = Decimal("0.000000001")
 		nightly = q.get("nightly") or []
 		plan_free = sum((_dec(n["rate"]) for n in nightly), Decimal(0))
-		room_total = _dec(q.get("room_total"))
+		room_total = _dec(q.get("tariff_net_total", q.get("room_total")))
 		factor = room_total / plan_free if plan_free else Decimal(1)
 		meal = 0.0
 		if self.meal_plan:
@@ -2773,6 +2793,7 @@ class Reservation(Document):
 			)
 			rows.append({
 				"stay_date": n["date"],
+				**({"levy_components": n} if "levy_net" in n else {}),
 				"rate": rate,
 				"gst_rate": float(n.get("gst_rate") or 0),
 				"meal_amount": n.get("locked_meal_amount", meal),
@@ -2849,7 +2870,9 @@ class Reservation(Document):
 				     "levy_tax": levy * gst / 100 if levy_taxed else 0}
 			if not c:
 				continue
-			new, new_gst = flt(row["rate"]), flt(row["gst_rate"])
+			parts = row.get("levy_components")
+			new = flt(parts["room_net"] if parts else row["rate"])
+			new_gst = flt(row["gst_rate"])
 			base, gst = c["base"], c["gst_rate"]
 			changed = abs(new - base) >= tol or (correct and abs(new_gst - gst) >= 0.01)
 			action = "kept" if changed else "same"
@@ -2874,17 +2897,25 @@ class Reservation(Document):
 			# the folio's levy for the night stays as posted
 			# ponytail: the quote taxes its levy at the stay's average rate;
 			# a per-night levy rate here can differ by a rounding paisa
-			levy_new = new * levy_pct + levy_fixed
+			levy_new = parts["levy_net"] if parts else new * levy_pct + levy_fixed
 			out["base"] += (base - new) + (c["levy_base"] - levy_new)
-			out["tax"] += (base * gst - new * new_gst) / 100 + c["levy_tax"] - (
-				levy_new * new_gst / 100 if levy_taxed else 0)
+			if parts:
+				room_tax = c.get("tax", parts["room_tax"]) + (base - c["base"]) * gst / 100
+				out["tax"] += room_tax - parts["room_tax"] + c["levy_tax"] - parts["levy_tax"]
+			else:
+				out["tax"] += (base * gst - new * new_gst) / 100 + c["levy_tax"] - (
+					levy_new * new_gst / 100 if levy_taxed else 0)
 			if action != "same":
 				out["nights"].append({"date": night, "charged": c["base"],
 				                      "new": round(new, places), "action": action})
 			# the night's base on the desk's basis, before the folio's figure
 			# replaces the quote's
 			entry = flt(entry_rate(new, new_gst, inclusive, places)) + flt(row.get("discount_amount"))
-			row["rate"], row["gst_rate"] = round(base, places), gst
+			if parts:
+				if action == "kept" and was is not None:
+					row["rate"], row["gst_rate"] = was.rate, was.gst_rate
+			else:
+				row["rate"], row["gst_rate"] = round(base, places), gst
 			was = held.get(night)
 			if action in ("kept", "same") and was is not None and flt(was.get("base_rate")):
 				# kept as charged: its base, discount and rate-code amount as

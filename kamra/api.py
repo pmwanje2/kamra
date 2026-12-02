@@ -13180,6 +13180,9 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	from kamra.pricing import apply_rate_plan, quote, quote_with_contract, room_gst_rate
 	places = max(_currency_places(property), 2)
 	nights = group_nights(check_in_date, check_out_date)
+	prop = frappe.get_cached_doc("Property", property)
+	levy_inclusive = cint(prop.get("room_levy_inclusive"))
+	levy_fixed = max(flt(frappe.db.get_value("Property", property, "room_levy_per_night")), 0.0)
 	rows, before, tax, levy = [], 0.0, 0.0, 0.0
 	refusal = None
 	for b in blocks or []:
@@ -13191,7 +13194,7 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			continue
 		rate = flt(b.get("block_rate"))
 		rt_doc = frappe.get_cached_doc("Room Type", rt)
-		levy_fixed = max(flt(frappe.db.get_value("Property", property, "room_levy_per_night")), 0.0)
+		night_components = {}
 		try:
 			price_block = quote if rate else quote_with_contract
 			q = price_block(property, rt, check_in_date, check_out_date,
@@ -13200,6 +13203,9 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			# the quote's nights are the plan-free card; its room total is
 			# the plan's. Each night carries the plan's share, as the folio
 			# posts it (rate_plan_factor).
+			if levy_inclusive:
+				night_components = {str(n["date"]): (n["room_net"], n["room_tax"] + n["levy_tax"], n["levy_net"])
+				                    for n in q["nightly"]}
 			card = sum(float(n["rate"]) for n in q["nightly"])
 			factor = float(q["room_total"]) / card if card else 1.0
 			per = {str(getdate(n["date"])): float(n["rate"]) * factor for n in q["nightly"]}
@@ -13234,6 +13240,16 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 		room_nights = sum(counts.values())
 		row_tax = row_before * tax_share
 		row_levy = row_before * levy_share + room_nights * levy_fixed
+		if levy_inclusive:
+			if not night_components:
+				from kamra.ledger import minor_unit
+				from kamra.pricing import inclusive_levy_night
+				for day, price in per.items():
+					room, vat, fee, fee_vat = inclusive_levy_night(
+						price, room_gst_rate(property, rt_doc, Decimal(str(price))), prop, minor_unit(property))
+					night_components[day] = (float(room), float(vat + fee_vat), float(fee))
+			row_before, row_tax, row_levy = (
+				sum(count * night_components[day][i] for day, count in counts.items()) for i in range(3))
 		rows.append({
 			"room_type": rt, "room_type_name": rt_doc.room_type_name,
 			"rooms": max(counts.values()), "nightly": counts if nightly else {},
@@ -13249,7 +13265,9 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	if refusal:
 		return {"rows": rows, "nights": len(nights), "before_tax": None, "tax": None,
 		        "levy": None, "total": None, "refusal": refusal}
-	return {"rows": rows, "nights": len(nights), "before_tax": _round_currency(before, places),
+	return {"rows": rows, "nights": len(nights), "rates_include_tax": cint(prop.get("rates_include_tax")),
+	        "room_levy_inclusive": levy_inclusive,
+	        "room_levy_label": prop.get("room_levy_label"), "before_tax": _round_currency(before, places),
 	        "tax": _round_currency(tax, places), "levy": _round_currency(levy, places),
 	        "total": _round_currency(before + tax + levy, places)}
 
@@ -13409,7 +13427,7 @@ def _quotation_lines(res, nights: list[dict], meal_label: str | None, snapshot: 
 	return lines
 
 
-def _quotation_terms(cancellation: dict, meal_label: str | None) -> list[str]:
+def _quotation_terms(cancellation: dict, meal_label: str | None, included_levy_label: str | None) -> list[str]:
 	"""The terms printed under the price, matching the lines shown."""
 	c = cancellation or {}
 	if c.get("free_now") and c.get("free_until"):
@@ -13423,6 +13441,8 @@ def _quotation_terms(cancellation: dict, meal_label: str | None) -> list[str]:
 		terms.append(_("Meal plan included: {0}, as priced above.").format(meal_label))
 	else:
 		terms.append(_("Room only: meals are not included."))
+	if included_levy_label:
+		terms.append(_("The quoted room tariff includes {0}.").format(included_levy_label))
 	terms.append(_("The lines above plus tax make up the total. Anything else taken "
 	               "during the stay is billed separately."))
 	return terms
@@ -13437,7 +13457,13 @@ def _booking_quotation(res) -> dict:
 	quote_snapshot = _booking_quote_snapshot(res)
 	prop = frappe.get_doc("Property", res.property)
 	ctx = pack_for(res.property).invoice_context(prop) or {}
-	nights = [{"date": str(n.stay_date), "rate": flt(n.rate),
+	included_levy_label = None
+	room_nets = {}
+	if quote_snapshot.get("room_levy_inclusive"):
+		included_levy_label = quote_snapshot.get("room_levy_label") if quote_snapshot.get("room_levy") else None
+		room_nets = {n["date"]: n["room_net"] for n in quote_snapshot.get("nightly") or []
+		             if n.get("room_net") is not None}
+	nights = [{"date": str(n.stay_date), "rate": flt(room_nets.get(str(n.stay_date), n.rate)),
 	           "meal": flt(n.get("meal_amount"))}
 	          for n in (res.get("night_rates") or [])]
 	meal_label = ((frappe.db.get_value("Meal Plan", res.meal_plan, "label")
@@ -13467,7 +13493,7 @@ def _booking_quotation(res) -> dict:
 			"deposit_due": _deposit_state(res)["due"],
 		},
 		"cancellation": cancellation,
-		"terms": _quotation_terms(cancellation, meal_label),
+		"terms": _quotation_terms(cancellation, meal_label, included_levy_label),
 		"email_to": _quotation_recipient(res),
 	}
 	snapshot = saved_contract_tariff(res)

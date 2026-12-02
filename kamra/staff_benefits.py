@@ -75,8 +75,14 @@ def record_room_benefit(doc, old):
 	standard = quote(doc.property, billing_room_type(doc), doc.check_in_date, doc.check_out_date,
 	                 adults=doc.adults, children=billable_children(doc), exclude_reservation=doc.name,
 	                 billing_types_by_date=nightly_billing_room_types(doc))
-	amount = max(Decimal(0), number(standard["room_total"]) -
-	             sum(number(n.rate) for n in doc.night_rates))
+	# The locked daily rates spread the whole tariff. The quote's room
+	# component already excludes the levy, on both sides of this comparison.
+	booked_room = sum(number(n.rate) for n in doc.night_rates)
+	if standard.get("room_levy_inclusive") and doc.get("quote_snapshot"):
+		snapshot = frappe.parse_json(doc.quote_snapshot)
+		if snapshot.get("room_total") is not None:
+			booked_room = number(snapshot["room_total"])
+	amount = max(Decimal(0), number(standard["room_total"]) - booked_room)
 	previous = 0
 	if old and old.get("staff_beneficiary") == doc.staff_beneficiary:
 		previous = old.get("staff_benefit_amount") or 0

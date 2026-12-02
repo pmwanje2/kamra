@@ -2389,6 +2389,9 @@ Disable this Reason Code to preserve its audit history.,请停用此原因代码
 Staff beneficiary,受益员工
 Staff benefit amount,员工福利金额
 Staff discount policy refused this benefit.,员工折扣政策拒绝了此项福利。
+Room levy included in tariff,房价包含客房税费
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.",从客房报价中扣除这笔税费。取消勾选时，该税费将另加到房价上。
+The quoted room tariff includes {0}.,所报房价已包含{0}。
 Consumption Day,使用日
 Same Day,当天
 Next Day,次日

@@ -7438,6 +7438,10 @@
   "Maximum stay through": "跨期住宿最多晚数",
   "Overnight and Day Use": "过夜及日间住宿",
   "Day Use": "日间住宿",
+  "Room levy included in tariff": "房价包含客房税费",
+  "Includes {tax} ({amount}) and {label} ({levy})": "含{tax}（{amount}）和{label}（{levy}）",
+  "Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.": "从客房报价中扣除这笔税费。取消勾选时，该税费将另加到房价上。",
+  "Includes {label} ({levy}) + {tax} ({amount})": "含{label}（{levy}） + {tax}（{amount}）",
   "Consumption Day": "使用日",
   "Same Day": "当天",
   "Next Day": "次日"

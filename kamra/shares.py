@@ -13,7 +13,7 @@ from frappe.utils import add_days, cint, getdate
 from kamra.authz import ADMIN, assert_guest_access, assert_property_access, require_roles
 from kamra.kamra.doctype.reservation.reservation import is_entire_place, lock_property_for_inventory
 from kamra.localization import _minor_unit_for_currency
-from kamra.pricing import property_currency, rates_include_tax, round_rate_amount
+from kamra.pricing import booked_levy_inclusive, property_currency, rates_include_tax, round_rate_amount
 from kamra.savings import log_action
 
 MODES = ("Split Equal", "Primary Pays", "Full Rate Each", "Custom")
@@ -199,7 +199,7 @@ def _price_night(res, date, members, carry, pending, lock, log_missing_fx):
 		carry = {}
 	rates, taxes, levy, rounding = _night_charges(
 		res.property, rate, gst, mode, [(m.name, m.name == leader.name, m.share_custom_rate) for m in members],
-		leader.name, carry, pending,
+		leader.name, carry, pending, levy_inclusive=booked_levy_inclusive(rate_source.get("quote_snapshot")),
 	)
 	return {
 		"room": res.room, "gst": gst, "category": leader.rate_category or "",
@@ -504,7 +504,7 @@ def independent_rounding_adjustment(property, charges):
 	return adjustment
 
 
-def _night_charges(property, room_rate, gst, mode, members, lead, carry, pending):
+def _night_charges(property, room_rate, gst, mode, members, lead, carry, pending, *, levy_inclusive=None):
 	from kamra.folio import room_levy_components
 	from kamra.ledger import minor_unit
 
@@ -520,6 +520,26 @@ def _night_charges(property, room_rate, gst, mode, members, lead, carry, pending
 
 	# Use the same base the independent room posting passes to the levy.
 	base = Decimal(str(room_rate)) if gst else sum(rates.values())
+	if levy_inclusive is None:
+		levy_inclusive = cint(prop.get("room_levy_inclusive"))
+	if levy_inclusive:
+		from kamra.pricing import inclusive_levy_night, sold_night_gross
+		tariff = sold_night_gross(room_rate, gst, unit) if rates_include_tax(property) else room_rate
+		room, vat, fee, fee_vat = inclusive_levy_night(tariff, gst, prop, unit)
+		if per_folio:
+			rates, room_taxes, amounts, taxes = (dict.fromkeys(rates, v) for v in (room, vat, fee, fee_vat))
+		else:
+			weights = rates if any(rates.values()) else {name: 1 for name in rates}
+			rates = _apportion(room, weights, unit)
+			room_taxes = _apportion(vat, weights, unit)
+			flat = min(fee, Decimal(str(fixed)).quantize(unit, rounding=ROUND_HALF_UP))
+			amounts = _apportion(fee - flat, weights, unit)
+			amounts[lead] += flat
+			taxes = _apportion(fee_vat, amounts, unit)
+		return rates, room_taxes, {"percent": str(pct), "fixed": str(fixed), "gst": levy_gst,
+		        "per_folio": per_folio, "primary_pays": mode == "Primary Pays",
+		        "amounts": {n: str(v) for n, v in amounts.items()},
+		        "taxes": {n: str(v) for n, v in taxes.items()}}, {"currency": property_currency(property), "fractions": {}}
 	if per_folio or mode == "Primary Pays":
 		base = rates[lead]
 	percentage, flat = room_levy_components(base, pct, fixed, unit)

@@ -47,6 +47,7 @@ const { calls, fetches, state } = vi.hoisted(() => ({
   state: {
     taxBasis: null as { label: string; rate: number; inclusive: number; determined?: number } | null,
     quoteTaxBasis: undefined as { label: string; rate: number; inclusive: number; determined?: number } | null | undefined,
+    levyQuote: false,
     canDeletePerm: true,
   },
 }))
@@ -140,6 +141,7 @@ const SETTINGS_SCHEMA = {
           title: "Fees & levies",
           description: "",
           settings: [
+            { key: "room_levy_inclusive", label: "Room levy included in tariff", type: "check", default: 0, hint: "", store: "property" },
             { key: "room_levy_per_night", label: "Room levy per night", type: "number", default: 0, hint: "", store: "property" },
           ],
         },
@@ -168,6 +170,7 @@ describe("PR-44 R2 masters UI, Uganda defaults, cashier limits and PR-11 tax not
     localStorage.clear()
     state.taxBasis = null
     state.quoteTaxBasis = undefined
+    state.levyQuote = false
     state.canDeletePerm = true
 
     calls.mockReset().mockImplementation(async (method: string) => {
@@ -228,6 +231,8 @@ describe("PR-44 R2 masters UI, Uganda defaults, cashier limits and PR-11 tax not
           tax_percent: 0,
           tax_amount: 0,
           amount_after_tax: 250000,
+          ...(state.levyQuote && { room_levy_inclusive: 1, room_levy: 2000, room_levy_label: "Local Hotel Tax",
+            room_total: 336316, tax_amount: 60537, amount_after_tax: 398853 }),
           tax_basis: state.quoteTaxBasis,
         }
       }
@@ -451,6 +456,37 @@ describe("PR-44 R2 masters UI, Uganda defaults, cashier limits and PR-11 tax not
     const put = fetches.mock.calls.find(([p, init]) => String(p).includes("/api/resource/Cashier/CSH-1") && init?.method === "PUT")
     expect(put).toBeDefined()
     expect(JSON.parse(String(put![1]?.body)).max_cash_refund).toBe(250000)
+  })
+
+  it("shows the inclusive levy and posted VAT in the booking quote", async () => {
+    state.levyQuote = true
+    state.quoteTaxBasis = { label: "VAT 18%", rate: 18, inclusive: 1 }
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "STD" }}
+      onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await vi.waitFor(async () => {
+      await settle()
+      expect(host.textContent).toMatch(/Includes VAT 18%.*60,537.*Local Hotel Tax.*2,000/)
+    })
+  })
+
+  it("shows VAT on top when only the levy is included in the tariff", async () => {
+    state.levyQuote = true
+    state.quoteTaxBasis = { label: "VAT 18%", rate: 18, inclusive: 0 }
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "STD" }}
+      onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await vi.waitFor(async () => {
+      await settle()
+      expect(host.textContent).toMatch(/Includes Local Hotel Tax.*2,000.*\+ VAT 18%.*60,537/)
+    })
+    expect(host.textContent).not.toContain("Includes VAT 18%")
+  })
+
+  it("offers the inclusive levy toggle in finance settings", async () => {
+    await act(async () => root.render(<MemoryRouter initialEntries={["/settings/finance"]}><App /></MemoryRouter>))
+    await vi.waitFor(async () => {
+      await settle()
+      expect(host.textContent).toContain("Room levy included in tariff")
+    })
   })
 
   it("PR-11: shows tax-not-set-up notice on Settings > Finance and BookingDialog only when determined is 0", async () => {

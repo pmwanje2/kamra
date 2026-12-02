@@ -175,6 +175,9 @@ Disable this Reason Code to preserve its audit history.,Desative este código de
 Staff beneficiary,Funcionário beneficiário
 Staff benefit amount,Valor do benefício do funcionário
 Staff discount policy refused this benefit.,A política de desconto para funcionários recusou este benefício.
+Room levy included in tariff,Taxa de hospedagem incluída na tarifa
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.","Deduzir a taxa de hospedagem da tarifa de quarto cotada. Se desmarcada, a taxa é somada à tarifa."
+The quoted room tariff includes {0}.,A tarifa de quarto cotada inclui {0}.
 Consumption Day,Dia de consumo
 Same Day,Mesmo dia
 Next Day,Dia seguinte

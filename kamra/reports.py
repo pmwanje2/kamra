@@ -47,7 +47,7 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 	the property's rate categories (kamra.room_statistics: OPERA leaves comp
 	and house use out of ADR). The posted figures are left as they are;
 	these are labelled projected."""
-	from kamra.folio import _nightly_room_rate
+	from kamra.folio import _nightly_room_rate, _quoted_room_night
 	from kamra.room_statistics import add_rooms, category_rules, room_figures, stay_categories
 	from kamra.shares import inventory_key, nightly_share
 	from kamra.localization import _minor_unit_for_currency
@@ -55,7 +55,7 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 	rows = frappe.get_all("Reservation", filters={
 		"property": property, "status": "Checked In",
 		"check_in_date": ("<=", date), "check_out_date": (">", date)},
-		fields=["name", "room", "share_group_id"],
+		fields=["name", "room", "share_group_id", "quote_snapshot", "meal_plan", "property"],
 		order_by="is_share_primary desc, check_in_date asc, name asc")
 	stays = [row.name for row in rows]
 	share_nights = {
@@ -83,9 +83,27 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 				"parenttype": "Reservation", "parent": ("in", unposted),
 				"stay_date": date}, fields=["parent", "rate"]):
 			rates[r.parent] = float(r.rate or 0)
-		for name in unposted:
+		for row in rows:
+			name = row.name
+			if name in posted:
+				continue
 			if share_nights.get(name):
 				each[name] = float(share_nights[name]["rate"])
+				continue
+			night = _quoted_room_night(row, str(date))
+			if night.get("room_net") is not None:
+				each[name] = float(night["room_net"])
+				if row.meal_plan or night.get("package_id") or night.get("package"):
+					# Only the residual after included elements is room revenue.
+					from kamra.packages import active_package_for_reservation, split_package_night
+					res = frappe.get_doc("Reservation", name)
+					package = active_package_for_reservation(res, date)
+					if package:
+						gross = (night["room_net"] + night["room_tax"]) if night.get("sold_room_gross") is not None else None
+						split = split_package_night(res, package, night["room_net"], date,
+						                            gst_rate=night.get("room_gst_rate", night["gst_rate"]),
+						                            sold_gross=gross)
+						each[name] = float(split["room_net"])
 			elif name in rates:
 				each[name] = rates[name]
 			else:  # booked before rates were locked: priced as the audit prices it

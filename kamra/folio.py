@@ -741,12 +741,18 @@ def _add_opening_voucher(reservation, folio):
 	voucher = voucher_discount(reservation)
 	if not voucher:
 		return
+	try:
+		snapshot = frappe.parse_json(reservation.get("quote_snapshot") or "{}")
+	except (ValueError, TypeError):
+		snapshot = {}
+	voucher_tax = snapshot.get("voucher_tax_amount") if isinstance(snapshot, dict) else None
 	voucher_gst = _room_gst(reservation)
 	if not float(voucher_gst or 0):
 		from kamra.pricing import property_currency, round_rate_amount
 		voucher = float(round_rate_amount(
 			voucher, 0, "Nearest", property_currency(reservation.property)))
 	folio.append("charges", {
+		**({"gst_amount": -voucher_tax, "tax_as_posted": 1} if voucher_tax is not None else {}),
 		**_arrival_charge_dates(reservation), "charge_type": "Discount", "description": "Booking discount (voucher)",
 		"qty": 1, "rate": -voucher, "amount": -voucher, "gst_rate": voucher_gst, "auto_posted": 1,
 	})
@@ -2134,6 +2140,29 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			share["category"] if share else reservation.get("rate_category"))
 		night_quote = {} if share else _quoted_room_night(reservation, date)
 		sold_gross = night_quote.get("sold_room_gross") if not current and not day_use else None
+		components = {}
+		prop = frappe.get_cached_doc("Property", reservation.property)
+		from kamra.pricing import booked_levy_inclusive
+		if not share and booked_levy_inclusive(reservation.get("quote_snapshot")):
+			from kamra.ledger import minor_unit
+			from kamra.pricing import inclusive_levy_night, sold_night_gross
+			unit = minor_unit(reservation.property)
+			tax_included = int(prop.get("rates_include_tax") or 0)
+			tariff = sold_gross
+			if tariff is None:
+				tariff = sold_night_gross(night_rate, gst_rate, unit) if tax_included else night_rate
+			room, vat, fee, fee_vat = inclusive_levy_night(
+				tariff, night_quote.get("room_gst_rate", gst_rate), prop, unit)
+			if not current and not day_use and "levy_net" in night_quote:
+				# Use the quote's voucher allocation and currency rounding.
+				fee = Decimal(str(night_quote["levy_net"]))
+				fee_vat = Decimal(str(night_quote["levy_tax"]))
+				room = Decimal(str(night_quote["room_net"]))
+				vat = Decimal(str(night_quote["room_tax"]))
+			night_rate = float(room)
+			sold_gross = float(room + vat) if tax_included or pkg_doc is None else None
+			levy_gst = night_quote.get("levy_gst_rate") if not current and not day_use else None
+			components = {"included": (fee, fee_vat, levy_gst)}
 		if pkg_doc is not None:
 			pkg_room_gst = night_quote.get("room_gst_rate", gst_rate)
 			pkg_res = post_package_night_split(
@@ -2165,7 +2194,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 				room_gst = gst_rate
 				if room_posted is not None:
 					room_posted.append(pkg_res["night_total"])
-				_post_room_levy(folios, reservation, dates, night_rate, gst_rate)
+				_post_room_levy(folios, reservation, dates, night_rate, pkg_room_gst if components else gst_rate, **components)
 		else:
 			line = {
 				**fx_posted,
@@ -2192,7 +2221,9 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			room_gst = gst_rate
 			if room_posted is not None:
 				room_posted.append(night_rate)
-			_post_room_levy(folios, reservation, dates, night_rate, gst_rate, **({"share": share} if share else {}))
+			if share:
+				components["share"] = share
+			_post_room_levy(folios, reservation, dates, night_rate, gst_rate, **components)
 
 	# Its own charge type, not the shared Misc bucket: dedupe is by type and
 	# date, so a sundry the desk had already typed as Misc that day would
@@ -2262,7 +2293,7 @@ def room_levy_components(base, pct, fixed, unit):
 	        Decimal(str(fixed)).quantize(precision, rounding=ROUND_HALF_UP))
 
 
-def _post_room_levy(folios, reservation, dates, night_rate, gst_rate=None, *, share=None):
+def _post_room_levy(folios, reservation, dates, night_rate, gst_rate=None, *, share=None, included=None):
 	"""The property's per-night levy on the room rate (municipality fee,
 	city / tourism tax): a % of the night's rate and/or a fixed amount per
 	occupied room-night (room_levy_per_night) - its own line so the invoice
@@ -2287,11 +2318,17 @@ def _post_room_levy(folios, reservation, dates, night_rate, gst_rate=None, *, sh
 			if int(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1)
 			else 0
 		)
-		from kamra.ledger import minor_unit
-		unit = minor_unit(reservation.property)
-		levy = sum(room_levy_components(night_rate, pct, fixed, unit))
-		if not levy_gst:
-			levy = levy.quantize(unit, rounding=ROUND_HALF_UP)
+		if included is not None:
+			levy, vat, frozen_gst = included
+			if frozen_gst is not None:
+				levy_gst = frozen_gst
+			posted_tax = {"tax_as_posted": 1, "gst_amount": float(vat)}
+		else:
+			from kamra.ledger import minor_unit
+			unit = minor_unit(reservation.property)
+			levy = sum(room_levy_components(night_rate, pct, fixed, unit))
+			if not levy_gst:
+				levy = levy.quantize(unit, rounding=ROUND_HALF_UP)
 		levy = float(levy)
 	if levy <= 0 or _charge_posted(
 			reservation.name, "Room Levy", date, **({"lock": True} if share else {})):

@@ -3230,6 +3230,9 @@ Package breakage,Part non consommée du forfait
 Package elements replace flat meal plan charges. Set both adult and child prices to zero.,Les éléments du forfait remplacent la facturation forfaitaire des repas. Fixez à zéro le tarif adulte et le tarif enfant.
 Cannot post a room night before check-in ({0}).,Impossible d’imputer une nuitée avant la date d’arrivée ({0}).
 The walk-in arrival date has changed. Refresh and re-quote before booking.,La date d’arrivée du client de passage a changé. Actualisez le devis avant de réserver.
+Room levy included in tariff,Taxe de séjour incluse dans le tarif
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.","Déduire la taxe de séjour du tarif de chambre annoncé. Si la case est décochée, la taxe s’ajoute au tarif."
+The quoted room tariff includes {0}.,Le tarif de chambre indiqué comprend la taxe suivante : {0}.
 Consumption Day,Jour de consommation
 Same Day,Le jour même
 Next Day,Le lendemain

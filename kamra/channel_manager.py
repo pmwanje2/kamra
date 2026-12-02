@@ -1467,10 +1467,7 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 	if not doc.auto_price:
 		# the channel's own price: the channel manager is its writer
 		# (Reservation.guard_locked_nights), with or without a total yet
-		doc.flags.kamra_night_rates_writer = True
-	if e.get("total"):
-		doc.amount_after_tax = e["total"]
-		lock_channel_rates(doc, e["total"], e.get("nightly"), e.get("nightly_net"))
+		lock_channel_rates(doc, e.get("total"), e.get("nightly"), e.get("nightly_net"))
 	if contract:
 		_stamp_channel_contract(doc, contract)
 	if restriction_mismatch:
@@ -1639,6 +1636,39 @@ def _stamp_channel_contract(doc, contract: dict) -> None:
 	doc.flags.kamra_channel_tariff = True
 
 
+def _channel_levy_quote(prop, rows, gross_nights, unit):
+	"""An OTA sells a tax-included total, even if the property's rate card excludes VAT."""
+	from kamra.localization import pack_for
+	from kamra.pricing import inclusive_levy_night
+
+	label = prop.get("room_levy_label") or getattr(pack_for(prop.name), "ROOM_LEVY_LABEL", None) or "Room levy"
+	nightly = []
+	levy_taxable = prop.get("room_levy_taxable")
+	room = vat = levy = levy_vat = Decimal(0)
+	for row in rows:
+		gross = gross_nights[row["stay_date"]]
+		gst = row["gst_rate"]
+		net, tax, fee, fee_tax = inclusive_levy_night(gross, gst, prop, unit, tax_included=True)
+		nightly.append({"date": row["stay_date"], "rate": row["rate"], "gst_rate": gst,
+		                "sold_room_gross": float(gross), "room_net": float(net), "room_tax": float(tax),
+		                "levy_net": float(fee), "levy_tax": float(fee_tax),
+		                "levy_gst_rate": gst if levy_taxable is None or int(levy_taxable) else 0})
+		room += net
+		vat += tax
+		levy += fee
+		levy_vat += fee_tax
+	return {
+		"room_levy_inclusive": 1, "room_levy_label": label, "room_levy": float(levy),
+		"nightly": nightly, "room_total": float(room), "tariff_net_total": sum(r["rate"] for r in rows),
+		"amount_before_tax": float(room + levy), "tax_amount": float(vat + levy_vat),
+		"amount_after_tax": float(room + levy + vat + levy_vat),
+		"line_items": [{"component": "accommodation", "description": "Room nights",
+		                "amount": float(room), "tax_amount": float(vat)},
+		               {"component": "room_levy", "description": label,
+		                "amount": float(levy), "tax_amount": float(levy_vat)}],
+	}
+
+
 def lock_channel_rates(doc, total_after_tax, nightly=None, nightly_net=False) -> None:
 	"""Lock an OTA booking's nightly rates from the channel's own prices.
 
@@ -1654,6 +1684,12 @@ def lock_channel_rates(doc, total_after_tax, nightly=None, nightly_net=False) ->
 	(a currency mismatch or a tax that cannot be read, held for staff)
 	locks nothing, and a night locked before it is cleared: a stay billed
 	nothing keeps no price."""
+	from kamra.pricing import booked_levy_inclusive
+
+	prop = frappe.get_cached_doc("Property", doc.property)
+	# A channel modification or FX relock keeps the original sale's levy mode.
+	levy_inclusive = (prop.get("room_levy_inclusive") if not doc.name and not doc.get("quote_snapshot")
+	                  else booked_levy_inclusive(doc.get("quote_snapshot")))
 	total = float(total_after_tax or 0)
 	if total <= 0:
 		doc.set("night_rates", [])
@@ -1661,8 +1697,7 @@ def lock_channel_rates(doc, total_after_tax, nightly=None, nightly_net=False) ->
 		doc.tax_amount = 0
 		doc.amount_after_tax = 0
 		doc.discount_amount = 0
-		if hasattr(doc, "quote_snapshot"):
-			doc.quote_snapshot = None
+		doc.quote_snapshot = json.dumps({"room_levy_inclusive": 1}) if levy_inclusive else None
 		doc.rate_lock_key = None
 		doc.flags.kamra_night_rates_writer = True
 		return
@@ -1685,10 +1720,22 @@ def lock_channel_rates(doc, total_after_tax, nightly=None, nightly_net=False) ->
 		weights = [1.0] * nights
 	places = night_rate_places(doc.property)
 	inclusive = rates_include_tax(doc.property)
+	gross_nights = {}
+	if levy_inclusive:
+		from decimal import ROUND_HALF_UP
+
+		from kamra.ledger import minor_unit
+		from kamra.shares import _apportion
+		unit = minor_unit(doc.property)
+		sold = Decimal(str(total)).quantize(unit, rounding=ROUND_HALF_UP)
+		gross_nights = _apportion(sold, {d: Decimal(str(w)) for d, w in zip(dates, weights, strict=True)}, unit)
 	shares, running = [], 0.0
 	scale = total / sum(weights)
 	for i, (d, w) in enumerate(zip(dates, weights, strict=True)):
-		gross = round(total - running, places) if i == nights - 1 else round(w * scale, places)
+		if levy_inclusive:
+			gross = float(gross_nights[d])
+		else:
+			gross = round(total - running, places) if i == nights - 1 else round(w * scale, places)
 		running += gross
 		gst = Decimal(str(room_gst_rate(doc.property, rt, Decimal(str(gross)))))
 		pre = Decimal(str(gross)) / (1 + gst / 100)
@@ -1724,8 +1771,13 @@ def lock_channel_rates(doc, total_after_tax, nightly=None, nightly_net=False) ->
 	doc.tax_amount = tax_amount
 	doc.amount_after_tax = after_tax
 	doc.discount_amount = 0
-	if hasattr(doc, "quote_snapshot"):
-		doc.quote_snapshot = None
+	doc.quote_snapshot = None
+	if levy_inclusive:
+		snapshot = _channel_levy_quote(prop, rows, gross_nights, unit)
+		doc.amount_before_tax = snapshot["amount_before_tax"]
+		doc.tax_amount = snapshot["tax_amount"]
+		doc.amount_after_tax = snapshot["amount_after_tax"]
+		doc.quote_snapshot = json.dumps(snapshot)
 	doc.rate_lock_key = None
 	# the channel's own prices: the one writer of a locked night besides the
 	# booking's own pricing (Reservation.guard_locked_nights)

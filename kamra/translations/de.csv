@@ -55,6 +55,9 @@ Disable this Reason Code to preserve its audit history.,"Deaktivieren Sie diesen
 Staff beneficiary,Begünstigter Mitarbeiter
 Staff benefit amount,Mitarbeitervorteil
 Staff discount policy refused this benefit.,Die Mitarbeiterrabattrichtlinie hat diesen Vorteil abgelehnt.
+Room levy included in tariff,Zimmerabgabe im Preis enthalten
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.",Die Abgabe vom angebotenen Zimmerpreis abziehen. Ohne Häkchen wird sie zum Zimmerpreis addiert.
+The quoted room tariff includes {0}.,Der angebotene Zimmerpreis enthält {0}.
 Consumption Day,Verzehrtag
 Same Day,Gleicher Tag
 Next Day,Nächster Tag

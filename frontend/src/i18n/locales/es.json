@@ -7509,6 +7509,10 @@
   "Maximum stay through": "Estancia máxima aplicable al período",
   "Overnight and Day Use": "Pernoctación y uso diurno",
   "Day Use": "Uso diurno",
+  "Room levy included in tariff": "Tasa de habitación incluida en la tarifa",
+  "Includes {tax} ({amount}) and {label} ({levy})": "Incluye {tax} ({amount}) y {label} ({levy})",
+  "Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.": "Descontar la tasa de la tarifa de habitación cotizada. Si se desmarca, se suma a la tarifa.",
+  "Includes {label} ({levy}) + {tax} ({amount})": "Incluye {label} ({levy}) + {tax} ({amount})",
   "Consumption Day": "Día de consumo",
   "Same Day": "Mismo día",
   "Next Day": "Día siguiente"
