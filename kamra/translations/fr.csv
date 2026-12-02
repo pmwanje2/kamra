@@ -1003,7 +1003,6 @@ Hold Expires On,Expiration de l'option
 Hold Window (minutes),Délai de maintien (minutes)
 Holiday / Long Weekend,Vacances / Week-end prolongé
 Holiday Package,Forfait séjour
-Holiday Package {0} not found.,Forfait séjour {0} introuvable.
 Hotel admins and IT always have full AI access.,Les administrateurs hôtel et l'informatique disposent toujours de l'accès IA complet.
 Hourly Rate,Tarif horaire
 Hourly View End,Fin de la vue horaire
@@ -3234,3 +3233,9 @@ The walk-in arrival date has changed. Refresh and re-quote before booking.,La da
 Room levy included in tariff,Taxe de séjour incluse dans le tarif
 "Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.","Déduire la taxe de séjour du tarif de chambre annoncé. Si la case est décochée, la taxe s’ajoute au tarif."
 The quoted room tariff includes {0}.,Le tarif de chambre indiqué comprend la taxe suivante : {0}.
+Consumption Day,Jour de consommation
+Same Day,Le jour même
+Next Day,Le lendemain
+Consumption Date,Date de consommation
+Select a Meal Plan or Holiday Package.,Sélectionnez une formule de repas ou un forfait vacances.
+Default,Par défaut

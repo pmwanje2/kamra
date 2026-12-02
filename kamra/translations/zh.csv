@@ -2392,3 +2392,9 @@ Staff discount policy refused this benefit.,员工折扣政策拒绝了此项福
 Room levy included in tariff,房价包含客房税费
 "Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.",从客房报价中扣除这笔税费。取消勾选时，该税费将另加到房价上。
 The quoted room tariff includes {0}.,所报房价已包含{0}。
+Consumption Day,使用日
+Same Day,当天
+Next Day,次日
+Consumption Date,使用日期
+Select a Meal Plan or Holiday Package.,请选择餐饮计划或度假套餐。
+Default,默认

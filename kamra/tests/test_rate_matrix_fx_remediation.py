@@ -514,6 +514,7 @@ class NightAuditPostedAmountTest(CurrentDateTrailHarness):
 			patch.object(self.frappe.db, "set_value", lambda *args, **kwargs: None, create=True),
 			patch.object(self.folio, "nowdate", lambda: "2026-12-03"),
 			patch.object(self.folio, "open_folio", lambda reservation: self.guest.name),
+			patch("kamra.packages.void_unsold_same_day"),
 			patch("kamra.packages.expire_daily_allowances", return_value={"count": 0}),
 			patch.object(self.folio, "save_folios", lambda folios: None),
 		)

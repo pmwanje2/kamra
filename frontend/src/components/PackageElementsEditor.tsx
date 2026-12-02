@@ -33,6 +33,7 @@ interface PackageElementRow {
   charge_type?: string
   allowance_basis: string
   unit_allowance: number
+  consumption_day?: string
   posting_rhythm: string
   included_in_rate: number
   folio_display_mode?: string
@@ -47,7 +48,8 @@ interface TxnCodeOption {
 }
 
 interface PackageElementsResponse {
-  holiday_package: string
+  holiday_package?: string
+  meal_plan?: string
   package_name: string
   currency?: string
   package_nights: number
@@ -79,8 +81,10 @@ function perNightDeduction(el: PackageElementRow, adults: number, nights: number
 export default function PackageElementsEditor({
   row,
   reload,
+  mealPlan = false,
 }: {
   row: Row
+  mealPlan?: boolean
   reload: () => void
 }) {
   useUILanguage()
@@ -95,7 +99,7 @@ export default function PackageElementsEditor({
   const load = useCallback(() => {
     if (!pkgName) return
     call<PackageElementsResponse | null>("kamra.packages.list_package_elements", {
-      holiday_package: pkgName,
+      [mealPlan ? "meal_plan" : "holiday_package"]: pkgName,
     })
       .then((res) => {
         if (!res) return
@@ -105,7 +109,7 @@ export default function PackageElementsEditor({
         setError(null)
       })
       .catch((e) => setError(serverError(e)))
-  }, [pkgName])
+  }, [pkgName, mealPlan])
 
   useEffect(load, [load])
 
@@ -146,6 +150,7 @@ export default function PackageElementsEditor({
         allowance_basis: "Per Adult Night",
         unit_allowance: 0,
         posting_rhythm: "Every Night",
+        consumption_day: "Default",
         included_in_rate: displayMode === "Inclusive" ? 1 : 0,
         folio_display_mode: displayMode,
       },
@@ -169,7 +174,7 @@ export default function PackageElementsEditor({
     setSavedMsg(null)
     try {
       const res = await call<PackageElementsResponse>("kamra.packages.save_package_elements", {
-        holiday_package: pkgName,
+        [mealPlan ? "meal_plan" : "holiday_package"]: pkgName,
         folio_display_mode: displayMode,
         elements,
       })
@@ -197,7 +202,7 @@ export default function PackageElementsEditor({
           <h3 className="text-sm font-semibold text-ink">{translate("Package elements")}</h3>
           <Badge tone="zinc">{elements.length}</Badge>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={translate("Folio display")}>
+        {!mealPlan && <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={translate("Folio display")}>
           {DISPLAY_MODES.map((mode) => (
             <button
               key={mode}
@@ -216,11 +221,11 @@ export default function PackageElementsEditor({
               {translate(mode)}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
       {/* Live Net Room Revenue preview per occupancy tier */}
-      {tiers.length > 0 && (
+      {!mealPlan && tiers.length > 0 && (
         <div className="rounded-lg border border-line bg-canvas p-3">
           <p className="mb-2 text-xs font-medium text-secondary-ink">
             {translate("Net room revenue preview (per night)")}
@@ -337,6 +342,20 @@ export default function PackageElementsEditor({
                     ))}
                   </select>
                 </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs font-medium text-secondary-ink">{translate("Consumption Day")}</span>
+                  <select
+                    value={el.consumption_day || "Default"}
+                    onChange={(e) => updateRow(idx, { consumption_day: e.target.value })}
+                    className="w-full min-h-11 sm:min-h-9 rounded-lg border border-control bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  >
+                    {["Default", "Same Day", "Next Day"].map((r) => (
+                      <option key={r} value={r}>
+                        {r === "Default" ? `${translate("Default")} (${translate("Same Day")} + ${translate("Next Day")})` : translate(r)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -379,4 +398,8 @@ export default function PackageElementsEditor({
       {error && <p className="text-xs text-danger-ink">{translate(error)}</p>}
     </section>
   )
+}
+
+export function MealPlanElementsEditor(props: { row: Row; reload: () => void }) {
+  return <PackageElementsEditor {...props} mealPlan />
 }

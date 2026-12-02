@@ -2,7 +2,10 @@
 # For license information, please see license.txt
 
 from frappe.model.document import Document
+from frappe.utils import add_days
 
 
 class ReservationPackageAllowance(Document):
-	pass
+	def validate(self):
+		self.consumption_day = self.consumption_day or "Default"
+		self.consumption_date = add_days(self.business_date, int(self.consumption_day == "Next Day"))

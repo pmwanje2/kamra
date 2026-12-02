@@ -14,6 +14,7 @@ const GroupControl = lazy(() => import("../components/GroupControl"))
 const RoomTypeTariffs = lazy(() => import("../components/RoomTypeTariffs"))
 const RoomTypeMedia = lazy(() => import("../components/RoomTypeMedia"))
 const OutletWaiters = lazy(() => import("../components/OutletWaiters"))
+const MealPlanElementsEditor = lazy(() => import("../components/PackageElementsEditor").then(module => ({ default: module.MealPlanElementsEditor })))
 const PackageElementsEditor = lazy(() => import("../components/PackageElementsEditor"))
 const ChannelConnectionActions = lazy(() => import("../components/ChannelConnectionActions"))
 const HkTaskMediaPanel = lazy(() =>
@@ -423,6 +424,7 @@ export const longStayConfig: ScreenConfig = {
 }
 
 export const mealPlansConfig: ScreenConfig = {
+  extra: MealPlanElementsEditor,
   doctype: "Meal Plan",
   title: "Meal Plans",
   description: "Board basis added per person, per night.",
