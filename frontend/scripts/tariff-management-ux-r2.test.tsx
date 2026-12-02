@@ -90,7 +90,7 @@ async function tariffs(path: string) {
 
 it.each([false, true])("starts on Standard rate for walk-in=%s when optional plans have no designated default", async (walkIn) => {
   await act(async () => root.render(<MemoryRouter><BookingDialog
-    initial={{ room_type: standard.name, check_in_date: "2026-11-25", nights: 1, walkIn }}
+    initial={{ room_type: standard.name, nights: 1, walkIn }}
     onClose={() => {}} onBooked={() => {}} />
   </MemoryRouter>))
   const picker = [...host.querySelectorAll("select")].find((node) => node.textContent?.includes("Promotion 20% off"))

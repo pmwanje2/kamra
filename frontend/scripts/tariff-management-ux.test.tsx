@@ -119,7 +119,7 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
     required = policy
     governed = !policy
     await act(async () => root.render(<MemoryRouter>
-      <BookingDialog initial={{ room_type: "STD", check_in_date: "2026-11-25", nights: 1, walkIn }}
+      <BookingDialog initial={{ room_type: "STD", nights: 1, walkIn }}
         onClose={() => {}} onBooked={() => {}} />
     </MemoryRouter>))
     const picker = [...host.querySelectorAll("select")].find((node) => node.textContent?.includes("Corporate (CORP)"))
@@ -163,7 +163,7 @@ it("requires an operator choice for multiple governed plans with no default", as
       rate_plans: data.rate_plans.map((plan: object) => ({ ...plan, is_default: false })) } : data
   })
   await act(async () => root.render(<MemoryRouter><BookingDialog
-    initial={{ room_type: "STD", check_in_date: "2026-11-25", nights: 1 }}
+    initial={{ room_type: "STD", nights: 1 }}
     onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
   const picker = [...host.querySelectorAll("select")].find(node => node.textContent?.includes("Corporate (CORP)"))
   expect(picker?.value).toBe("")
