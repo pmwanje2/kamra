@@ -157,8 +157,11 @@ const basePanel = {
 describe("Rate plan required frontend contracts", () => {
   let host: HTMLDivElement
   let root: Root
+  let pendingSettle: Promise<void> | undefined
 
   beforeEach(() => {
+    // BookingDialog validates arrivals against the local calendar day.
+    vi.setSystemTime(new Date(2026, 11, 1, 12))
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
     vi.stubGlobal("localStorage", jsdom.window.localStorage)
     // jsdom lacks HTMLDialogElement.prototype.showModal
@@ -200,15 +203,25 @@ describe("Rate plan required frontend contracts", () => {
   })
 
   afterEach(async () => {
-    await act(async () => root.unmount())
-    host.remove()
-    setLang("en")
-    localStorage.clear()
-    vi.unstubAllGlobals()
+    try {
+      // waitFor can time out while its last callback is still inside act().
+      await pendingSettle
+      await act(async () => root.unmount())
+    } finally {
+      pendingSettle = undefined
+      host.remove()
+      setLang("en")
+      localStorage.clear()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   const text = (scope: ParentNode = host) => scope.textContent ?? ""
-  const settle = () => act(() => new Promise((r) => setTimeout(r, 15)))
+  const settle = () => {
+    pendingSettle = Promise.resolve(act(() => new Promise<void>((resolve) => setTimeout(resolve, 15))))
+    return pendingSettle
+  }
   const inputFor = (label: string, scope: ParentNode = host) => {
     const owner = Array.from(scope.querySelectorAll("label")).find(
       (node) => node.querySelector("span")?.textContent?.replace(/\s*\*$/, "").trim() === label,

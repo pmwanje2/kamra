@@ -52,6 +52,7 @@ describe("Rate Options", () => {
   let root: Root
 
   beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 30, 12))
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
     vi.stubGlobal("localStorage", jsdom.window.localStorage)
     rpc.mockReset().mockImplementation(async (method: string, params: Record<string, unknown>) => {
@@ -78,6 +79,7 @@ describe("Rate Options", () => {
     await act(async () => root.unmount())
     host.remove()
     localStorage.clear()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -97,6 +99,7 @@ describe("Rate Options", () => {
   }
 
   it("debounces pricing inputs and requests new stay dates immediately", async () => {
+    vi.useRealTimers()
     vi.useFakeTimers()
     const draw = async (voucher: string, adults: number, extraBeds: number, checkOut: string) => {
       await act(async () => root.render(<RateOptions roomType="STD" checkIn="2027-01-03" checkOut={checkOut}
