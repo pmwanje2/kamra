@@ -1,6 +1,6 @@
 """Staff policy and posting behaviour using the siteless Frappe harness."""
 from decimal import Decimal
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import kamra
 
@@ -183,3 +183,45 @@ class StaffBenefitsTest(RateMatrixHarness):
 		                             amount=100, gst_rate=0))
 		with patch("kamra.settings.get_setting", return_value="2999"):
 			self.assertEqual(self.discount(preview=1)["total"], 20)
+
+	def room_policy_provider(self):
+		provider = Mock(side_effect=lambda **kw: {"approved": kw["staff_beneficiary"] == "E2"})
+		self.frappe.get_hooks = lambda key: ["example.room_policy"] if key == "kamra_staff_discount_policy_check" else []
+		self.frappe.get_attr = lambda path: provider
+		return provider
+
+	def test_standard_rate_releases_refused_employee_benefit(self):
+		provider = self.room_policy_provider()
+		reservation = self.load("kamra.kamra.doctype.reservation.reservation")
+		stats = self.load("kamra.room_statistics")
+		rules = stats.parse_rules("Standard\nStaff: employee", "Finance")
+		old = Doc(rate_plan="STAFF", rate_category="Staff", staff_beneficiary="E1", staff_benefit_amount=12)
+		doc = Doc(name="R1", property="Test Hotel", rate_plan="BAR", flags=Doc(),
+		          staff_beneficiary="E1", staff_benefit_amount=12, _doc_before_save=old)
+		self.plan("BAR", rate_category="Standard")
+		with patch.object(stats, "category_rules", return_value=rules):
+			reservation.Reservation.govern_rate_category(doc)
+		provider.assert_called_once_with(property="Test Hotel", reservation="R1", staff_beneficiary="E1",
+		                                 amount=0, previous_amount=12)
+		self.assertEqual(doc.rate_category, "Standard")
+		self.assertIsNone(doc.staff_beneficiary)
+		self.assertEqual(doc.staff_benefit_amount, 0)
+
+	def test_correcting_refused_employee_releases_old_and_checks_new_grant(self):
+		from kamra.staff_benefits import record_room_benefit
+		provider = self.room_policy_provider()
+		self.add("Employee", "E2", status="Active")
+		old = Doc(staff_beneficiary="E1", staff_benefit_amount=12)
+		doc = Doc(name="R1", property="Test Hotel", room_type="Double", adults=1,
+		          staff_beneficiary="E2", night_rates=[Doc(rate=80)])
+		with patch.object(self.pricing, "quote", return_value={"room_total": 100}):
+			record_room_benefit(doc, old)
+			self.assertEqual(doc.staff_benefit_amount, 20)
+			self.assertEqual(provider.call_args_list, [
+				call(property="Test Hotel", reservation="R1", staff_beneficiary="E1", amount=0, previous_amount=12),
+				call(property="Test Hotel", reservation="R1", staff_beneficiary="E2", amount=20, previous_amount=0),
+			])
+			# The same refusal still blocks a positive grant.
+			doc.staff_beneficiary = "E1"
+			with self.assertRaisesRegex(ValidationError, "Staff discount policy refused this benefit"):
+				record_room_benefit(doc, None)
