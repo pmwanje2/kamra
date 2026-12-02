@@ -30,6 +30,7 @@ import {
   discountEligible,
   discountError,
   discountReady,
+  managerSignOffHint,
   emptyDiscount,
   entryBase,
   supervisorArgs,
@@ -1241,10 +1242,10 @@ export function BookingDialog(props: {
     ?? (discountAsked && !discountParam.discount_reason ? "Pick a reason for the discount."
       : discountAsked && !discountReady({ args: discountParam, governance: discountGov,
           supervisor: discountSupervisor, pin: discountPin, fixedOverride: discountAllowed && !discountOk })
-        ? "A manager signs this off with their PIN." : null)
+        ? managerSignOffHint(discountSupervisor, discountPin) : null)
   if (discountProblem) requireField(true, "discount", t(discountProblem))
   const compProblem = (compAsks && !(compSupervisor && compPin.trim())) || (!!compGov?.require_employee_beneficiary && !beneficiary.trim())
-  requireField(compProblem, "comp", t("A manager signs this off with their PIN."))
+  requireField(compProblem, "comp", t(compAsks ? managerSignOffHint(compSupervisor, compPin) : "A manager signs this off with their PIN."))
   const messages = attempted ? [...problems, ...(submitError ? [{field: "server", message: submitError}] : [])] : []
   const target = (field: string) => ({id: `booking-${field}`, "aria-invalid": attempted && problems.some(p => p.field === field) || undefined})
   function jump(field: string) {

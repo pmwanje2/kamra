@@ -9470,30 +9470,18 @@ def _verify_discount_supervisor(property: str, supervisor_user: str | None,
 
 	`amount_home` is always translated into Property/Company currency (HWAER) so
 	a foreign-currency discount can never bypass a Company-currency Approval Limit."""
-	from uuid import uuid4
-
 	from kamra.authz import verify_supervisor
-	from kamra.erp_bridge import call_bridge_script, get_bridge_script
+	from kamra.erp_bridge import get_bridge_script
 	from kamra.localization import money_text
 
 	req = requester or frappe.session.user
-	approver = verify_supervisor(property, supervisor_user, supervisor_pin, requester=req)
 	company = _property_company(property)
 	amt = flt(amount_home)
-	if amt <= 0 or not company:
-		return approver
-
-	script = get_bridge_script("siteops_doa.verify_floor_authority")
-	if script is not None and callable(getattr(script, "execute_method", None)):
-		call_bridge_script(script, {
-			"company": company,
-			"requester": req,
-			"approver": approver,
-			"amount": amt,
-			"pin": supervisor_pin,
-			"nonce": f"disc-{uuid4().hex}",
-			"max_amount_field": "custom_floor_override_max_amount",
-		})
+	approver = verify_supervisor(
+		property, supervisor_user, supervisor_pin, requester=req,
+		company=company, amount=amt, max_amount_field="custom_floor_override_max_amount",
+	)
+	if amt <= 0 or not company or get_bridge_script("siteops_doa.verify_floor_authority") is not None:
 		return approver
 
 	if frappe.db.exists("DocType", "Approval Limit"):
