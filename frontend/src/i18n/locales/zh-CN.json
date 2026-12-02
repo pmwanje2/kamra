@@ -7437,5 +7437,8 @@
   "Minimum stay through": "跨期住宿最少晚数",
   "Maximum stay through": "跨期住宿最多晚数",
   "Overnight and Day Use": "过夜及日间住宿",
-  "Day Use": "日间住宿"
+  "Day Use": "日间住宿",
+  "Consumption Day": "使用日",
+  "Same Day": "当天",
+  "Next Day": "次日"
 }

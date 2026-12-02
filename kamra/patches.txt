@@ -63,3 +63,5 @@ kamra.patches.v48.backfill_occupied_members
 kamra.patches.v48.reconcile_advances_r8
 kamra.patches.v48.reconcile_legacy_deposits
 kamra.patches.v48.reconcile_reposted_legacy_deposits
+kamra.patches.v48.backfill_allowance_consumption_date
+kamra.patches.v48.backfill_allowance_consumption_date # Preserve open legacy windows on sites running the first K2 backfill

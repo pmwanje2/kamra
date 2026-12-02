@@ -7960,5 +7960,8 @@
   "Minimum stay through": "Durée minimale de séjour",
   "Maximum stay through": "Durée maximale de séjour",
   "Overnight and Day Use": "Avec nuitée ou en journée",
-  "Day Use": "Séjour en journée"
+  "Day Use": "Séjour en journée",
+  "Consumption Day": "Jour de consommation",
+  "Same Day": "Le jour même",
+  "Next Day": "Le lendemain"
 }

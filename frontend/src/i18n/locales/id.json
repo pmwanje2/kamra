@@ -904,5 +904,9 @@
   "Maximum stay through": "Masa inap maksimum selama periode terkait",
   "Overnight and Day Use": "Menginap semalam dan penggunaan siang hari",
   "Day Use": "Penggunaan siang hari",
-  "Overnight": "Menginap semalam"
+  "Overnight": "Menginap semalam",
+  "Consumption Day": "Hari penggunaan",
+  "Same Day": "Hari yang sama",
+  "Next Day": "Hari berikutnya",
+  "Default": "Bawaan"
 }

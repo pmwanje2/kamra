@@ -2126,7 +2126,6 @@ Hold Expires On,Mantener los explosivos en
 Hold Window (minutes),Sostenga ventana (minutos)
 Holiday / Long Weekend,Vacaciones / Fin de semana largo
 Holiday Package,Paquete de vacaciones
-Holiday Package {0} not found.,Paquete de vacaciones {0} no se encuentra.
 Hourly Rate,Tasa horaria
 Hourly View End,Vista hora Final
 Hourly View Start,Hora de ver Inicio
@@ -3212,3 +3211,9 @@ Disable this Reason Code to preserve its audit history.,Desactive este código d
 Staff beneficiary,Empleado beneficiario
 Staff benefit amount,Importe del beneficio del empleado
 Staff discount policy refused this benefit.,La política de descuentos al personal ha rechazado este beneficio.
+Consumption Day,Día de consumo
+Same Day,Mismo día
+Next Day,Día siguiente
+Consumption Date,Fecha de consumo
+Select a Meal Plan or Holiday Package.,Seleccione un plan de comidas o un paquete vacacional.
+Default,Predeterminado
