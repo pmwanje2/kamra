@@ -18,8 +18,14 @@ from frappe.utils import add_days, cint, flt, getdate
 
 from kamra.authz import assert_property_access, require_roles
 from kamra.business_date import get_business_date
-from kamra.ledger import code_for_charge_type, home_currency, minor_unit, save_folio
-from kamra.pricing import active_holiday_package, billing_room_type, billing_segments, nightly_billing_room_types, rate_quantum
+from kamra.ledger import code_for_charge_type, home_currency, minor_unit, record_package_allowance, save_folio
+from kamra.pricing import (
+	active_holiday_package,
+	billing_room_type,
+	billing_segments,
+	nightly_billing_room_types,
+	rate_quantum,
+)
 
 ELEMENT_TYPES = ("Meal", "Spa", "Transport", "F&B Allowance", "Utility/Amenity")
 ALLOWANCE_BASES = (
@@ -125,11 +131,19 @@ def reservation_package_id(res, date=None, *, snapshot=None):
 
 def active_package_for_reservation(res, date=None):
 	"""The sold package, if it has elements to split on the folio."""
+	meal = frappe.get_doc("Meal Plan", res.meal_plan) if res.get("meal_plan") else None
 	name = reservation_package_id(res, date)
 	if name and frappe.db.exists("Holiday Package", name):
 		doc = frappe.get_doc("Holiday Package", name)
 		if doc.property == res.property and doc.get("elements"):
+			if meal and meal.get("package_elements"):
+				frappe.throw(_("Both the Holiday Package and the Meal Plan have package elements. Select one source of allowances."))
 			return doc
+	if meal and meal.get("package_elements"):
+		if meal.property != res.property:
+			frappe.throw(_("The Meal Plan belongs to another property."))
+		return frappe._dict(doctype="Meal Plan", name=meal.name, package_name=meal.label or meal.code,
+		                    elements=meal.package_elements)
 	return None
 
 
@@ -208,7 +222,7 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 	addon_items: list[dict] = []
 
 	start, end = res.check_in_date, res.check_out_date
-	if res.get("room_move_rate_cutoff"):
+	if package_doc.get("doctype") != "Meal Plan" and res.get("room_move_rate_cutoff"):
 		_, start, end = _package_window(res, bd_str)
 	fixed_window = None
 	for el in package_doc.get("elements") or []:
@@ -220,7 +234,7 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 			continue
 		if fixed and not prior and fixed_window is None:
 			dates = res.get("package_dates")
-			if dates is None and res.get("room_move_rate_cutoff"):
+			if dates is None and package_doc.get("doctype") != "Meal Plan" and res.get("room_move_rate_cutoff"):
 				from kamra.pricing import _stay_nights
 				snapshot = frappe.parse_json(res.get("quote_snapshot") or "{}")
 				dates = [day for day in _stay_nights(res.check_in_date, res.check_out_date)
@@ -324,7 +338,8 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str) -> st
 		"doctype": "Reservation Package Allowance",
 		"property": res.property,
 		"reservation": res.name,
-		"holiday_package": package_doc.name,
+		"holiday_package": package_doc.name if package_doc.get("doctype") != "Meal Plan" else None,
+		"meal_plan": package_doc.name if package_doc.get("doctype") == "Meal Plan" else None,
 		"package_element": el_item["element_row"],
 		"element_name": el_item["element_name"],
 		"element_type": el_item["element_type"],
@@ -340,6 +355,7 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str) -> st
 		"status": "Open",
 	})
 	doc.insert(ignore_permissions=True)
+	record_package_allowance(res, doc.name, credit=el_item["amount"])
 	return doc.name
 
 
@@ -575,6 +591,7 @@ def consume_package_allowance(
 			updates,
 			update_modified=True,
 		)
+		record_package_allowance(res, r.name, debit=take, opening=avail, business_date=bd)
 		r.consumed_amount = float(new_cons)
 		r.status = new_status
 		absorbed_total += take
@@ -683,6 +700,7 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 			},
 			update_modified=True,
 		)
+		record_package_allowance(res, r.name, debit=unused, opening=unused, breakage=True, business_date=bd)
 		settled_count += 1
 		breakage_total += unused
 
@@ -734,6 +752,7 @@ def expire_daily_allowances(res, business_date) -> dict:
 			},
 			update_modified=True,
 		)
+		record_package_allowance(res, r.name, debit=unused, opening=unused, breakage=True, business_date=bd)
 		count += 1
 		breakage += unused
 	return {"count": count, "breakage_amount": float(_quantize(breakage, unit))}
@@ -749,7 +768,7 @@ def package_allowance_summary(reservation: str) -> dict:
 		"Reservation Package Allowance",
 		filters={"reservation": res.name, "property": res.property},
 		fields=[
-			"name", "holiday_package", "element_name", "element_type",
+			"name", "holiday_package", "meal_plan", "element_name", "element_type",
 			"transaction_code", "charge_type", "business_date",
 			"allocated_amount", "consumed_amount", "overage_amount",
 			"breakage_amount", "status", "settled_on",

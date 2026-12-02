@@ -15,6 +15,24 @@ def _dec(val) -> Decimal:
 	return Decimal(str(val))
 
 
+def validate_package_elements(property_name, elements):
+	for row in elements or []:
+		if _dec(row.get("unit_allowance")) < 0:
+			frappe.throw(_("Package element allowance cannot be negative."))
+		code = row.get("transaction_code")
+		if not code or not frappe.db.exists("Transaction Code", code):
+			frappe.throw(_("Package element requires a valid Transaction Code."))
+		tc = frappe.db.get_value(
+			"Transaction Code", code, ["disabled", "txn_type", "property", "charge_type"], as_dict=True,
+		)
+		if tc.disabled or tc.txn_type == "Payment":
+			frappe.throw(_("Package element Transaction Code {0} must be an active non-payment code.").format(code))
+		if tc.property and property_name and tc.property != property_name:
+			frappe.throw(_("Transaction Code {0} belongs to another property.").format(code))
+		if not row.get("charge_type") and tc.charge_type:
+			row.charge_type = tc.charge_type
+
+
 class HolidayPackage(Document):
 	def validate(self):
 		if getdate(self.start_date) > getdate(self.end_date):
@@ -48,21 +66,7 @@ class HolidayPackage(Document):
 		if self.get("folio_display_mode") and self.folio_display_mode not in ("Inclusive", "Separate Add-on"):
 			frappe.throw(_("Folio Display Mode must be Inclusive or Separate Add-on."))
 
-		for row in self.get("elements") or []:
-			if _dec(row.get("unit_allowance")) < 0:
-				frappe.throw(_("Package element allowance cannot be negative."))
-			code = row.get("transaction_code")
-			if not code or not frappe.db.exists("Transaction Code", code):
-				frappe.throw(_("Package element requires a valid Transaction Code."))
-			tc = frappe.db.get_value(
-				"Transaction Code", code, ["disabled", "txn_type", "property", "charge_type"], as_dict=True,
-			)
-			if tc.disabled or tc.txn_type == "Payment":
-				frappe.throw(_("Package element Transaction Code {0} must be an active non-payment code.").format(code))
-			if tc.property and self.property and tc.property != self.property:
-				frappe.throw(_("Transaction Code {0} belongs to another property.").format(code))
-			if not row.get("charge_type") and tc.charge_type:
-				row.charge_type = tc.charge_type
+		validate_package_elements(self.property, self.get("elements"))
 
 	def _quantum(self) -> Decimal:
 		from kamra.pricing import rate_quantum

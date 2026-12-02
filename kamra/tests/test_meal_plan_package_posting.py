@@ -1,9 +1,16 @@
 import frappe
 
 from kamra import folio, packages
-from kamra.ledger import ensure_default_transaction_codes
+from kamra.ledger import ensure_default_transaction_codes, ledger_balances
 from kamra.tests.audit_fixtures import (
-	AuditTestCase, TODAY, d, guest_folio, make_property, make_reservation, make_room, make_room_type,
+	TODAY,
+	AuditTestCase,
+	d,
+	guest_folio,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
 )
 
 PROP = "UT Breakfast Package"
@@ -46,6 +53,20 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		_, bill = self.post(self.plan(package_elements=[], price_per_adult=10))
 		self.assertEqual([(c.charge_type, c.amount) for c in bill.charges], [("Room", 200), ("Meal Plan", 20)])
 
+	def test_switch_to_elements_preserves_posted_nights(self):
+		plan = self.plan(package_elements=[], price_per_adult=10)
+		res, bill = self.post(plan)
+		plan.price_per_adult = 0
+		plan.append("package_elements", self.plan().package_elements[0].as_dict())
+		plan.save()
+		folio.post_room_night(res, d(0))
+		folio.post_room_night(res, d(1))
+		bill.reload()
+		self.assertEqual(
+			[(c.transaction_code, c.amount) for c in bill.charges],
+			[("1000", 200), ("1100", 20), ("1000", 180), ("1400", 20)],
+		)
+
 	def test_included_breakfast_and_package_ledger(self):
 		res, bill = self.post(self.plan())
 		folio.post_room_night(res, d(0))
@@ -61,6 +82,9 @@ class TestMealPlanPackagePosting(AuditTestCase):
 			}, fields=["debit", "credit"], as_list=True))
 
 		self.assertEqual(entries(), [(0, 20)])
+		trial = ledger_balances(PROP, d(0))
+		self.assertTrue(trial["in_balance"])
+		self.assertEqual(next(row["balance"] for row in trial["ledgers"] if row["ledger"] == "Package"), -20)
 		packages.consume_package_allowance(res.name, transaction_code="1400", amount=8, business_date=d(0))
 		self.assertEqual(entries(), [(0, 20), (8, 0)])
 		packages.expire_daily_allowances(res, d(1))

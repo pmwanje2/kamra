@@ -1998,9 +1998,16 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 
 	from kamra.packages import active_package_for_reservation, post_package_night_split
 	pkg_doc = None if shared else active_package_for_reservation(reservation, date)
+	if shared and reservation.meal_plan and frappe.db.exists(
+		"Package Element", {"parenttype": "Meal Plan", "parent": reservation.meal_plan}
+	):
+		frappe.throw(frappe._("Shared stays do not support meal plans with package elements."))
 
 	lock_options = {"lock": True} if shared else {}
-	if pkg_doc is not None or not _charge_posted(reservation.name, "Room", date, **lock_options):
+	# A meal plan can change mid-stay. Only decompose nights whose room charge
+	# has not already been sold and posted in full.
+	holiday_split = pkg_doc is not None and pkg_doc.get("doctype") != "Meal Plan"
+	if holiday_split or not _charge_posted(reservation.name, "Room", date, **lock_options):
 		room_label = _night_room_description(reservation, date)
 		day_use = _day_use_room_charge(reservation, date)
 		current = None
@@ -2148,7 +2155,9 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			reservation.name, "Meal Plan", date, **lock_options):
 		mp = frappe.get_doc("Meal Plan", reservation.meal_plan)
 		locked = locked_night(reservation, date)
-		if locked is not None:
+		if mp.get("package_elements"):
+			meal_amount = 0
+		elif locked is not None:
 			meal_amount = float(locked.meal_amount or 0)
 		else:
 			meal_amount = (

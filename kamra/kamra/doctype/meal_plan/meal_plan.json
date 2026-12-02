@@ -15,7 +15,8 @@
   "price_per_adult",
   "price_per_child",
   "is_default",
-  "disabled"
+  "disabled",
+  "package_elements"
  ],
  "fields": [
   {
@@ -69,12 +70,18 @@
    "fieldname": "disabled",
    "fieldtype": "Check",
    "label": "Disabled"
+  },
+  {
+   "fieldname": "package_elements",
+   "fieldtype": "Table",
+   "label": "Package Elements",
+   "options": "Package Element"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-23 18:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Meal Plan",
