@@ -61,6 +61,7 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		plan.price_per_adult = 0
 		plan.append("package_elements", self.plan().package_elements[0].as_dict())
 		plan.save()
+		self.assertEqual([row.meal_amount for row in res.reload().night_rates], [20, 20])
 		folio.post_room_night(res, d(0))
 		folio.post_room_night(res, d(1))
 		bill.reload()
@@ -199,3 +200,56 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		plan = self.plan().insert()
 		res = make_reservation(PROP, self.rt, d(0), d(2), room=self.room, meal_plan=plan.name)
 		_check_eligible(res)
+
+	def test_holiday_spa_and_sold_flat_meal_both_post(self):
+		plan = self.plan(code="AP", package_elements=[], price_per_adult=10).insert()
+		frappe.get_doc({
+			"doctype": "Holiday Package", "property": PROP, "package_name": "Spa weekend",
+			"room_type": self.rt, "start_date": d(0), "end_date": d(1), "package_nights": 2,
+			"price_2_pax": 400, "elements": [{
+				"element_name": "Spa", "element_type": "Spa", "transaction_code": "3100",
+				"allowance_basis": "Per Room Night", "unit_allowance": 30, "included_in_rate": 1,
+			}],
+		}).insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
+		folio.post_remaining_nights(res)
+		folio.post_remaining_nights(res)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		for day in (d(0), d(1)):
+			self.assertEqual(
+				[(c.transaction_code, c.amount) for c in bill.charges if str(c.stay_date) == day],
+				[("1000", 170), ("3100", 30), ("1100", 20)],
+			)
+		self.assertEqual(bill.grand_total, res.amount_after_tax)
+
+	def test_desk_change_from_flat_to_element_meal_plan(self):
+		old = self.plan(code="AP", package_elements=[], price_per_adult=10).insert()
+		new = self.plan().insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=old.name)
+		self.assertEqual([row.meal_amount for row in res.night_rates], [20, 20])
+		res.meal_plan = new.name
+		res.save()
+		folio.post_remaining_nights(res)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual([row.meal_amount for row in res.reload().night_rates], [0, 0])
+		self.assertEqual((res.amount_after_tax, bill.grand_total), (400, 400))
+		for day in (d(0), d(1)):
+			self.assertEqual(
+				[(c.transaction_code, c.amount) for c in bill.charges if str(c.stay_date) == day],
+				[("1000", 180), ("1400", 20)],
+			)
+		rows = frappe.get_all("Reservation Package Allowance", filters={"reservation": res.name},
+		                      fields=["business_date", "meal_plan", "allocated_amount"], order_by="business_date")
+		self.assertEqual([(str(r.business_date), r.meal_plan, r.allocated_amount) for r in rows],
+		                 [(d(0), new.name, 20), (d(1), new.name, 20)])
+
+	def test_unrelated_allowance_code_does_not_cover_flat_meal(self):
+		plan = self.plan(package_elements=[], price_per_adult=10).insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		bill.append("charges", {"reservation": res.name, "posting_date": d(0), "stay_date": d(0),
+		                        "charge_type": "Allowance", "transaction_code": "1400", "description": "Spa credit",
+		                        "qty": 1, "rate": 12, "amount": 12})
+		bill.save()
+		folio.post_room_night(res, d(0))
+		self.assertEqual([c.amount for c in bill.reload().charges if c.transaction_code == "1100"], [20])
