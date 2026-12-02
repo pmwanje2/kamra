@@ -515,6 +515,7 @@ export interface BookingOptions {
   }[]
   property: {
     business_date?: string
+    local_datetime?: string
     sell_message: string | null
     free_cancel_days: number
     cancellation_fee: "None" | "First Night" | "Full Stay"

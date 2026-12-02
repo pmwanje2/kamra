@@ -130,6 +130,17 @@ function todayLocal() {
 }
 
 
+// Use the property clock captured with booking options. The submitted quote keeps
+// its arrival even if the drawer stays open through EOD or the 06:00 cutoff.
+function walkInArrival(options: BookingOptions | null) {
+  if (!options) return ""
+  const local = options.property?.local_datetime
+  if (!local) return todayLocal()
+  const today = local.slice(0, 10)
+  const open = options.property.business_date
+  return local.slice(11, 13) < "06" && open === shiftDate(today, -1) ? open : today
+}
+
 export function BookingDialog(props: {
   initial: {
     room_type?: string
@@ -217,7 +228,7 @@ export function BookingDialog(props: {
     booker_relation: "",
     contact_preference: "Booker",
   })
-  const earliestArrival = walkIn ? (options?.property?.business_date ?? (options ? todayLocal() : "")) : todayLocal()
+  const earliestArrival = walkIn ? walkInArrival(options) : todayLocal()
   const form = walkIn ? { ...bookingForm, check_in_date: earliestArrival } : bookingForm
   const rateCurKey = `${form.rate_plan}|${form.company}|${form.travel_agent}|${form.room_type}`
   const quote = quoted?.rateKey === rateCurKey ? quoted.quote : null
@@ -1130,6 +1141,7 @@ export function BookingDialog(props: {
         property: getCurrentProperty(),
         room_type: form.room_type,
         room: walk.room,
+        check_in_date: form.check_in_date,
         check_out_date: checkOut,
         guest_name: form.guest_name,
         phone: form.phone || undefined,

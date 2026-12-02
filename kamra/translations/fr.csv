@@ -3224,3 +3224,5 @@ Choose a rate plan for this booking.,Choisissez un plan tarifaire pour cette ré
 Staff beneficiary,Bénéficiaire salarié
 Staff benefit amount,Montant de l’avantage salarié
 Staff discount policy refused this benefit.,La politique de remise au personnel refuse cet avantage.
+Cannot post a room night before check-in ({0}).,Impossible d’imputer une nuitée avant la date d’arrivée ({0}).
+The walk-in arrival date has changed. Refresh and re-quote before booking.,La date d’arrivée du client de passage a changé. Actualisez le devis avant de réserver.
