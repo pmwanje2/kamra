@@ -303,6 +303,31 @@ describe("GroupControl: comp pickup requires and sends supervisor sign-off", () 
 describe("GroupBookingDialog: corporate comp block prompts once for supervisor sign-off", () => {
   beforeEach(() => rpc.mockReset())
 
+  it.each([true, false])("shows the group tariff with VAT inclusion %s", async (inclusive) => {
+    rpc.mockImplementation(async (method: string) => {
+      if (method === "kamra.api.booking_options") return {
+        room_types: [{ name: "STD", room_type_name: "Standard" }], rate_plans: [], companies: [],
+        property: { country: "Uganda" },
+      }
+      if (method === "kamra.api.group_price_preview") return {
+        rows: [{ room_type: "STD", rooms: 1, room_nights: 1, rate: 336316, total: 398853 }],
+        nights: 1, total: 398853, before_tax: 336316, tax: 60537, levy: 2000,
+        room_levy_label: "Local Hotel Tax", room_levy_inclusive: 1, rates_include_tax: Number(inclusive),
+      }
+      return []
+    })
+    await act(async () => root.render(<MemoryRouter><GroupBookingDialog onClose={() => {}} onDone={() => {}} /></MemoryRouter>))
+    const group = host.querySelector<HTMLInputElement>('input[placeholder="e.g. Sharma Wedding"]')!
+    await typeInto(group, "Wedding")
+    const label = Array.from(host.querySelectorAll("label")).find(l => l.textContent?.includes("Main guest"))!
+    await typeInto(label.querySelector("input")!, "Guest")
+    await press("Next")
+    await until(() => expect(text()).toContain("Local Hotel Tax"))
+    expect(text()).toMatch(/398,853.*398,853/)
+    expect(text()).toMatch(inclusive ? /Includes Tax.*60,537.*Local Hotel Tax.*2,000/ : /Includes Local Hotel Tax.*2,000.*\+ Tax.*60,537/)
+    expect(text()).not.toContain("room-nights ×")
+  })
+
   it("passes company to group_price_preview, requires sign-off to book, and sends comp_supervisor_user/pin", async () => {
     rpc.mockImplementation((method: string, params: Record<string, unknown>) => {
       switch (method) {

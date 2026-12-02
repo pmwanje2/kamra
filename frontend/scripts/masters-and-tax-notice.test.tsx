@@ -469,6 +469,18 @@ describe("PR-44 R2 masters UI, Uganda defaults, cashier limits and PR-11 tax not
     })
   })
 
+  it("shows VAT on top when only the levy is included in the tariff", async () => {
+    state.levyQuote = true
+    state.quoteTaxBasis = { label: "VAT 18%", rate: 18, inclusive: 0 }
+    await act(async () => root.render(<MemoryRouter><BookingDialog initial={{ room_type: "STD" }}
+      onClose={() => {}} onBooked={() => {}} /></MemoryRouter>))
+    await vi.waitFor(async () => {
+      await settle()
+      expect(host.textContent).toMatch(/Includes Local Hotel Tax.*2,000.*\+ VAT 18%.*60,537/)
+    })
+    expect(host.textContent).not.toContain("Includes VAT 18%")
+  })
+
   it("offers the inclusive levy toggle in finance settings", async () => {
     await act(async () => root.render(<MemoryRouter initialEntries={["/settings/finance"]}><App /></MemoryRouter>))
     await vi.waitFor(async () => {
