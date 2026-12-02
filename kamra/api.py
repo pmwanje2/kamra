@@ -13182,6 +13182,7 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	nights = group_nights(check_in_date, check_out_date)
 	prop = frappe.get_cached_doc("Property", property)
 	levy_inclusive = cint(prop.get("room_levy_inclusive"))
+	levy_fixed = max(flt(frappe.db.get_value("Property", property, "room_levy_per_night")), 0.0)
 	rows, before, tax, levy = [], 0.0, 0.0, 0.0
 	refusal = None
 	for b in blocks or []:
@@ -13194,7 +13195,6 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 		rate = flt(b.get("block_rate"))
 		rt_doc = frappe.get_cached_doc("Room Type", rt)
 		night_components = {}
-		levy_fixed = max(flt(prop.get("room_levy_per_night")), 0.0)
 		try:
 			price_block = quote if rate else quote_with_contract
 			q = price_block(property, rt, check_in_date, check_out_date,
