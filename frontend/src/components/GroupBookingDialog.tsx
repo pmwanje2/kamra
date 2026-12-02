@@ -39,6 +39,7 @@ interface Guest {
   check_out_date?: string
 }
 interface Prices {
+  rates_include_tax?: number
   room_levy_inclusive?: number
   room_levy_label?: string
   rows: { room_type: string; room_type_name: string; rooms: number; room_nights: number;
@@ -625,7 +626,8 @@ export default function GroupBookingDialog(props: {
                 {prices && (
                   <span className="block font-medium text-ink">
                     {prices.room_levy_inclusive ? <>
-                      {money(prices.total)} · {t("Includes {tax} ({amount}) and {label} ({levy})", {
+                      {money(prices.total)} · {t(prices.rates_include_tax ? "Includes {tax} ({amount}) and {label} ({levy})"
+                        : "Includes {label} ({levy}) + {tax} ({amount})", {
                         tax: t("Tax"), amount: money(prices.tax),
                         label: prices.room_levy_label || t("Room levy"), levy: money(prices.levy),
                       })}

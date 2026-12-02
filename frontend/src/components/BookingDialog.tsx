@@ -1301,6 +1301,9 @@ export function BookingDialog(props: {
   })()
   const quoteTaxBasis = quote?.tax_basis === undefined ? loc.tax_basis : quote.tax_basis
 
+  const tariffIncludesTax = quote?.line_items?.find(item => item.component === "accommodation")?.is_tax_inclusive
+    ?? quoteTaxBasis?.inclusive
+
   const pureContractStay = Boolean(
     contractSummary &&
     !contractSummary.has_home_currency_extras &&
@@ -3041,7 +3044,8 @@ export function BookingDialog(props: {
                         {t(TAX_NOT_SET_UP_MSG)}
                       </p>
                     ) : quote.room_levy_inclusive ? <p className="text-xs text-secondary-ink">
-                      {t("Includes {tax} ({amount}) and {label} ({levy})", {
+                      {t(tariffIncludesTax ? "Includes {tax} ({amount}) and {label} ({levy})"
+                        : "Includes {label} ({levy}) + {tax} ({amount})", {
                         tax: quoteTaxBasis?.label || [loc.tax_label,
                           ...new Set(quote.nightly.map(n => n.gst_rate).filter(rate => rate != null).map(rate => `${rate}%`))].join(" "),
                         amount: homeText(quote.tax_amount),

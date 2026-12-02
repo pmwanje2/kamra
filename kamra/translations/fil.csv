@@ -125,3 +125,4 @@ Staff beneficiary,Empleyadong benepisyaryo
 Staff benefit amount,Halaga ng benepisyo ng empleyado
 Staff discount policy refused this benefit.,Tinanggihan ng patakaran sa diskuwento ng kawani ang benepisyong ito.
 Room levy included in tariff,Kasama sa presyo ang singil sa kuwarto
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.","Ibawas ang singil sa nakasaad na presyo ng kuwarto. Kapag walang tsek, idadagdag ito sa presyo."

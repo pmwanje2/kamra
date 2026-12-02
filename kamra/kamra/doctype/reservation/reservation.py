@@ -2013,7 +2013,9 @@ class Reservation(Document):
 						flt(row.get("rate")) - (flt(row.get("base_rate")) or flt(row.get("rate")))
 						for row in was.values()
 					)
-					if not levy_pct:
+					if snap.get("tariff_net_total") is not None:
+						orig = flt(snap["tariff_net_total"]) - delta_room
+					elif not levy_pct:
 						non_room = (
 							flt(snap.get("meal_total"))
 							+ flt(snap.get("cleaning_fee"))
@@ -2534,7 +2536,7 @@ class Reservation(Document):
 			           discount_amount=float(new_off))
 			# The desk edits the locked tariff. Compare the posted components
 			# on each side so a fully discounted night also releases its levy.
-			if cint(prop.get("room_levy_inclusive")):
+			if cint(snap.get("room_levy_inclusive")):
 				from kamra.ledger import minor_unit
 				from kamra.pricing import inclusive_levy_night
 				unit_home = minor_unit(self.property)

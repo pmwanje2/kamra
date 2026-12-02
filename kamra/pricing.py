@@ -2488,6 +2488,16 @@ def stay_room_tax_rate(room_tax: Decimal, room_total: Decimal, nightly: list) ->
 	return sum(rates, Decimal(0)) / len(rates) if rates else Decimal(0)
 
 
+def booked_levy_inclusive(snapshot):
+	"""A reservation sold before the inclusive option existed has an additive levy."""
+	if isinstance(snapshot, str):
+		try:
+			snapshot = frappe.parse_json(snapshot)
+		except (TypeError, ValueError):
+			return 0
+	return cint(snapshot.get("room_levy_inclusive")) if isinstance(snapshot, dict) else 0
+
+
 def inclusive_levy_night(tariff, gst, prop, unit):
 	"""Split one sold tariff. The fixed fee and percentage are levy bases before VAT."""
 	gross = max(Decimal(0), _dec(tariff)).quantize(unit, rounding=ROUND_HALF_UP)
@@ -3106,7 +3116,10 @@ def quote(
 	# must reproduce it even after the booked net rounds in the night table.
 	gross_unit = None
 	prop = frappe.get_cached_doc("Property", property)
-	levy_inclusive = cint(prop.get("room_levy_inclusive"))
+	levy_inclusive = (
+		booked_levy_inclusive(frappe.db.get_value("Reservation", exclude_reservation, "quote_snapshot"))
+		if exclude_reservation else cint(prop.get("room_levy_inclusive"))
+	)
 	if inclusive and (disc or planned_by_plan or any(sold_packages.values()) or levy_inclusive):
 		from kamra.ledger import minor_unit
 		gross_unit = minor_unit(property)
@@ -3133,6 +3146,7 @@ def quote(
 
 	billable_nights = max(nights, 1)
 	meal_total = meal_tax = Decimal(0)
+	meal_package = None
 	if meal_plan:
 		mp = frappe.get_doc("Meal Plan", meal_plan)
 		flat = billable_nights * (
@@ -3149,8 +3163,10 @@ def quote(
 				if exclude_reservation and any(el.allowance_basis == "Fixed Per Stay" for el in mp.package_elements):
 					party.fixed_postings = fixed_package_postings(exclude_reservation)
 				nets = [_dec(n["rate"]) for n in nightly] if disc or locked_nights else exact_nets
+				meal_package = meal_element_package(mp, property)
+				meal_party = party
 				net_delta, tax_delta, meal_total, meal_tax, flat = _quote_meal_elements(
-					party, meal_element_package(mp, property), nightly, nets, package_prices,
+					party, meal_package, nightly, nets, package_prices,
 					locked_nights or {}, inclusive, minor_unit(property))
 				room_total += net_delta
 				room_tax += tax_delta
@@ -3231,8 +3247,12 @@ def quote(
 				voucher_net += net_off
 				voucher_tax += tax_off
 			package = package_prices.get(n["date"])
-			if package and package[2].get("elements"):
-				_rate, _label, doc, party = package
+			doc = package[2] if package else None
+			if doc and doc.get("elements"):
+				party = package[3]
+			elif meal_package and not n.get("locked_meal_amount"):
+				doc, party = meal_package, meal_party
+			if doc and doc.get("elements"):
 				room, vat, _effective, _meta = _package_night_price(
 					party, doc, room, gst, n["date"], room + vat if inclusive else None)
 			n.update(room_net=float(room), room_tax=float(vat), levy_net=float(fee), levy_tax=float(fee_vat),

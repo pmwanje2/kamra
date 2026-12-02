@@ -56,3 +56,4 @@ Staff beneficiary,Begünstigter Mitarbeiter
 Staff benefit amount,Mitarbeitervorteil
 Staff discount policy refused this benefit.,Die Mitarbeiterrabattrichtlinie hat diesen Vorteil abgelehnt.
 Room levy included in tariff,Zimmerabgabe im Preis enthalten
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.",Die Abgabe vom angebotenen Zimmerpreis abziehen. Ohne Häkchen wird sie zum Zimmerpreis addiert.

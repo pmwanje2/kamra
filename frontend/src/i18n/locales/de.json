@@ -906,5 +906,7 @@
   "Day Use": "Tagesaufenthalt",
   "Overnight": "Übernachtung",
   "Room levy included in tariff": "Zimmerabgabe im Preis enthalten",
-  "Includes {tax} ({amount}) and {label} ({levy})": "Enthält {tax} ({amount}) und {label} ({levy})"
+  "Includes {tax} ({amount}) and {label} ({levy})": "Enthält {tax} ({amount}) und {label} ({levy})",
+  "Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.": "Die Abgabe vom angebotenen Zimmerpreis abziehen. Ohne Häkchen wird sie zum Zimmerpreis addiert.",
+  "Includes {label} ({levy}) + {tax} ({amount})": "Enthält {label} ({levy}) + {tax} ({amount})"
 }

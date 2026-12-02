@@ -176,3 +176,4 @@ Staff beneficiary,Funcionário beneficiário
 Staff benefit amount,Valor do benefício do funcionário
 Staff discount policy refused this benefit.,A política de desconto para funcionários recusou este benefício.
 Room levy included in tariff,Taxa de hospedagem incluída na tarifa
+"Deduct the levy from the quoted room tariff. When cleared, add it to the tariff.","Deduzir a taxa de hospedagem da tarifa de quarto cotada. Se desmarcada, a taxa é somada à tarifa."

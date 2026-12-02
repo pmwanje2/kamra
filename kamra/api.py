@@ -13265,7 +13265,8 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	if refusal:
 		return {"rows": rows, "nights": len(nights), "before_tax": None, "tax": None,
 		        "levy": None, "total": None, "refusal": refusal}
-	return {"rows": rows, "nights": len(nights), "room_levy_inclusive": levy_inclusive,
+	return {"rows": rows, "nights": len(nights), "rates_include_tax": cint(prop.get("rates_include_tax")),
+	        "room_levy_inclusive": levy_inclusive,
 	        "room_levy_label": prop.get("room_levy_label"), "before_tax": _round_currency(before, places),
 	        "tax": _round_currency(tax, places), "levy": _round_currency(levy, places),
 	        "total": _round_currency(before + tax + levy, places)}

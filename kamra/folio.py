@@ -2090,7 +2090,8 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 		sold_gross = night_quote.get("sold_room_gross") if not current and not day_use else None
 		components = {}
 		prop = frappe.get_cached_doc("Property", reservation.property)
-		if not share and ("levy_net" in night_quote or int(prop.get("room_levy_inclusive") or 0)):
+		from kamra.pricing import booked_levy_inclusive
+		if not share and booked_levy_inclusive(reservation.get("quote_snapshot")):
 			from kamra.ledger import minor_unit
 			from kamra.pricing import inclusive_levy_night, sold_night_gross
 			unit = minor_unit(reservation.property)
