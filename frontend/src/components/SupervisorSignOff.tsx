@@ -4,7 +4,7 @@
     room move). The server checks the PIN and refuses the person asking. */
 
 import type { ReactNode } from "react"
-import type { DiscountGovernance } from "../lib/reservationDiscount"
+import { managerSignOffHint, type DiscountGovernance } from "../lib/reservationDiscount"
 import { useT } from "../lib/i18n"
 
 const inputCls =
@@ -25,7 +25,7 @@ export default function SupervisorSignOff(props: {
     <div className="space-y-2 rounded-lg bg-warning-subtle p-2">
       <p className="text-xs text-warning-ink">
         {props.reason ? <>{props.reason}{" "}</> : null}
-        {t("A manager signs this off with their PIN.")}
+        {t(managerSignOffHint(props.supervisor, props.pin))}
       </p>
       {props.supervisors.length === 0 ? (
         <p className="text-xs text-danger-ink">{t("No manager with a cashier PIN can approve here yet.")}</p>

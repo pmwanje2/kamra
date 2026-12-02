@@ -10,6 +10,8 @@ frappe.flags.allow_past_transaction for night audit, go-live, and seeds."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
 from frappe.utils import add_days, getdate, nowdate
@@ -29,6 +31,18 @@ def get_business_date(property: str) -> str:
 		return nowdate()
 	bd = frappe.db.get_value("Property", property, "business_date")
 	return str(bd) if bd else nowdate()
+
+
+def effective_walk_in_check_in(property: str) -> str:
+	"""Resolve arrival under the property lock so EOD cannot roll during booking."""
+	from kamra.no_show import property_now
+
+	open_day = frappe.db.get_value("Property", property, "business_date", for_update=True)
+	now = property_now(property)
+	today = now.date()
+	if open_day and now.hour < 6 and getdate(open_day) == today - timedelta(days=1):
+		return str(open_day)
+	return str(today)
 
 
 def night_charge_dates(property: str, stay_date) -> dict:

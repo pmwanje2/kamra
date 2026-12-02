@@ -7390,7 +7390,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None,
             travel_agent: str | None = None,
             restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
-            restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None):
+            restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
+            check_in_date: str | None = None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -7403,9 +7404,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	It is the same writers chained (create_booking → check_in →
 	add_folio_payment), inside one request, so it is all-or-nothing: a
 	refused PIN or a room that just sold rolls the booking back too.
-	Arrival is always today (calendar, like every new booking - a lagging
-	night audit must not turn walk-ins away); a future stay is a normal
-	booking, not a walk-in.
+	Before 06:00 property time, yesterday is the arrival date if it is still
+	open. Otherwise arrival is on the property's current calendar date.
 
 	An OTA guest who books and arrives the same day is a walk-in booked
 	via that site: booked_via / ota_ref / ota_total / ota_commission_pct
@@ -7425,7 +7425,11 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		assert_payment_mode(property, payment_mode, currency, pack_only=True)
 	validate_id_type(property, id_type)
 
-	check_in_date = nowdate()
+	from kamra.business_date import effective_walk_in_check_in
+	arrival = effective_walk_in_check_in(property)
+	if check_in_date is not None and check_in_date != arrival:
+		frappe.throw(_("The walk-in arrival date has changed. Refresh and re-quote before booking."))
+	check_in_date = arrival
 	# a same-day check-out is a day-use walk-in (hourly), never the past
 	if str(check_out_date) < check_in_date:
 		frappe.throw(_("Check-out must be today (day use) or later ({0}).")
@@ -7445,7 +7449,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		require_cashier_pin(property, pin)
 		require_open_session(property)
 
-	booked = create_booking(
+	booked = _create_booking(
+		_allow_walk_in_arrival=True,
 		property=property, room_type=room_type,
 		check_in_date=check_in_date, check_out_date=check_out_date,
 		guest_name=guest_name, phone=phone, guest=guest,
@@ -9465,30 +9470,18 @@ def _verify_discount_supervisor(property: str, supervisor_user: str | None,
 
 	`amount_home` is always translated into Property/Company currency (HWAER) so
 	a foreign-currency discount can never bypass a Company-currency Approval Limit."""
-	from uuid import uuid4
-
 	from kamra.authz import verify_supervisor
-	from kamra.erp_bridge import call_bridge_script, get_bridge_script
+	from kamra.erp_bridge import get_bridge_script
 	from kamra.localization import money_text
 
 	req = requester or frappe.session.user
-	approver = verify_supervisor(property, supervisor_user, supervisor_pin, requester=req)
 	company = _property_company(property)
 	amt = flt(amount_home)
-	if amt <= 0 or not company:
-		return approver
-
-	script = get_bridge_script("siteops_doa.verify_floor_authority")
-	if script is not None and callable(getattr(script, "execute_method", None)):
-		call_bridge_script(script, {
-			"company": company,
-			"requester": req,
-			"approver": approver,
-			"amount": amt,
-			"pin": supervisor_pin,
-			"nonce": f"disc-{uuid4().hex}",
-			"max_amount_field": "custom_floor_override_max_amount",
-		})
+	approver = verify_supervisor(
+		property, supervisor_user, supervisor_pin, requester=req,
+		company=company, amount=amt, max_amount_field="custom_floor_override_max_amount",
+	)
+	if amt <= 0 or not company or get_bridge_script("siteops_doa.verify_floor_authority") is not None:
 		return approver
 
 	if frappe.db.exists("DocType", "Approval Limit"):
@@ -11369,13 +11362,18 @@ def _ota_channels(property: str) -> list[str]:
 
 def _booking_property_policy(property: str) -> dict:
 	"""Property policy fields for the booking dialog — never null strings."""
+	from kamra.no_show import property_now
+
 	prop = frappe.db.get_value(
 		"Property", property,
 		["sell_message", "free_cancel_days", "cancellation_fee",
 		 "no_show_charge", "deposit_pct", "country", "pets_allowed",
-		 "pet_charge", "pet_charge_basis", "checkin_time", "checkout_time"],
+		 "pet_charge", "pet_charge_basis", "checkin_time", "checkout_time", "business_date"],
 		as_dict=True,
 	) or {}
+	local_now = property_now(property)
+	prop["local_datetime"] = local_now.isoformat()
+	prop["business_date"] = str(prop.get("business_date") or local_now.date())
 	# the property's standard times: the booking dialog offers them as the
 	# arrival and departure time of an overnight stay
 	prop["checkin_time"] = str(prop.get("checkin_time") or "14:00")[:5]
@@ -11892,6 +11890,64 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 	Manager's / Hotel Admin's override of a plan that is not discountable).
 	discount_note is the desk's optional free text beside the reason; it goes
 	on the discount's audit row. Leaving them out books exactly as before."""
+	return _create_booking(**locals())
+
+
+def _create_booking(property: str, room_type: str, check_in_date: str,
+                   check_out_date: str, guest_name: str,
+                   phone: str | None = None, adults: int = 2,
+                   children: int = 0, meal_plan: str | None = None,
+                   rate_plan: str | None = None,
+                   voucher_code: str | None = None,
+                   booking_type: str = "Individual",
+                   company: str | None = None,
+                   group_booking: str | None = None,
+                   source: str = "Manual", assign_room: int = 1,
+                   travel_agent: str | None = None,
+                   booked_by_name: str | None = None,
+                   booked_by_phone: str | None = None,
+                   booker_relation: str | None = None,
+                   contact_preference: str | None = None,
+                   guest: str | None = None,
+                   waitlist: int = 0,
+                   addons=None,
+                   guest_category: str | None = None,
+                   stay_details=None,
+                   instructions=None,
+                   room: str | None = None,
+                   status: str | None = None,
+                   idempotency_key: str | None = None,
+                   hold_expires_on: str | None = None,
+                   over_capacity_reason: str | None = None,
+                   over_capacity_guests: int = 0,
+                   over_capacity_charge: float = 0,
+                   check_in_time: str | None = None,
+                   check_out_time: str | None = None,
+                   blacklist_override_reason: str | None = None,
+                   pets: int = 0,
+                   credit_override_reason: str | None = None,
+                   booked_via: str | None = None,
+                   ota_ref: str | None = None,
+                   ota_total: float = 0,
+                   ota_commission_pct: float | None = None,
+                   marketing_consent: int = 0,
+                   market_segment: str | None = None,
+                   night_prices=None,
+                   discount_type: str | None = None,
+                   discount_value: float = 0,
+                   discount_currency: str | None = None,
+                   discount_reason: str | None = None,
+                   night_discounts=None,
+                   fixed_rate: int = 0,
+                   supervisor_pin: str | None = None,
+                   supervisor_user: str | None = None,
+                   discount_note: str | None = None,
+                   comp_supervisor_user: str | None = None,
+                   comp_supervisor_pin: str | None = None,
+                   sellable_unit: str | None = None,
+               restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
+               restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
+                    *, _allow_walk_in_arrival: bool = False):
 	from kamra.crs import assert_property_access
 	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 	from kamra.reservation_state import find_by_idempotency, lock_sius_for_booking
@@ -12219,6 +12275,9 @@ def create_booking(property: str, room_type: str, check_in_date: str,
 			doc.append("instructions", {
 				"department": dept, "instruction": note, "status": "Open",
 			})
+
+	if _allow_walk_in_arrival:
+		doc.flags.allow_past_check_in = True
 
 	# A company on credit: check its credit for this stay. The booking is
 	# priced on insert, so it is checked straight after, inside a savepoint

@@ -1,6 +1,8 @@
 {
   "Close in outlet POS": "Clôturer dans le logiciel de caisse du point de vente",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "Clôturez les caisses des points de vente dans leur logiciel de caisse. Comptez et clôturez les caisses locales ici.",
+  "Enter the manager's PIN.": "Saisissez le code PIN du responsable.",
+  "Select the manager who is signing off.": "Sélectionnez le responsable qui valide cette opération.",
   "Staff beneficiary": "Bénéficiaire salarié",
   "Or sign in with email and password": "Ou connectez-vous avec votre adresse e-mail et votre mot de passe",
   "Sign in with {provider_name}": "Se connecter avec {provider_name}",

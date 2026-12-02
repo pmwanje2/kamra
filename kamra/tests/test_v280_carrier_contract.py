@@ -96,8 +96,8 @@ class TestV280CarrierContract(unittest.TestCase):
 			any(
 				node.arg == "night_prices" and isinstance(node.value, ast.Name) and node.value.id == "night_prices"
 				for call in ast.walk(api["walk_in"])
-				if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "create_booking"
+				if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in ("create_booking", "_create_booking")
 				for node in call.keywords
 			),
-			"walk_in must forward night_prices to create_booking",
+			"walk_in must forward night_prices to the booking writer",
 		)

@@ -2395,8 +2395,7 @@ def _advance_bill_locked(reservation, nights, pin):
 		n = max(1, min(int(nights), stay))
 
 	posted = []
-	start = ci if res.status != "Checked In" else getdate(
-		get_business_date(res.property))
+	start = ci if res.status != "Checked In" else max(ci, getdate(get_business_date(res.property)))
 	# a night routed to the Company or Group bill lands on that folio, not the
 	# guest's: what was posted is judged across every folio of the stay
 	from kamra.folio import _posted_charge_folio
