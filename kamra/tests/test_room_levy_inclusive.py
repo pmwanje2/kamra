@@ -270,3 +270,103 @@ class InclusiveLevyTest(AuditTestCase):
 		self.configure(room_levy_inclusive=1)
 		folio.post_room_night(res, d(0))
 		self.assertEqual(self.bill(res).grand_total, 400853)
+
+	def assert_ota_bill(self, name):
+		res = frappe.get_doc("Reservation", name)
+		res.room = self.room
+		res.status = "Checked In"
+		res.save()
+		folio.post_room_night(res, d(0))
+		bill = self.bill(res)
+		self.assertEqual(bill.grand_total, 398853)
+		self.assertEqual({c.charge_type: (c.amount, c.gst_amount) for c in bill.charges},
+		                 {"Room": (336316, 60537), "Room Levy": (2000, 0)})
+		self.assertEqual((res.amount_before_tax, res.tax_amount, res.amount_after_tax),
+		                 (338316, 60537, 398853))
+		q = api.booking_quotation(name)
+		self.assertEqual([(i["component"], i["amount"]) for i in q["lines"]],
+		                 [("accommodation", 336316), ("room_levy", 2000)])
+
+	def test_channel_modify_keeps_original_inclusive_levy(self):
+		from kamra.channel_manager import _apply_event
+		conn = frappe.get_doc(dict(doctype="Channel Manager Connection", property=PROP_A,
+		                           provider="AioSell", external_property_id="r3-channel", active=1)).insert()
+		frappe.get_doc(dict(doctype="Channel Room Mapping", connection=conn.name,
+		                    room_type=self.rt, external_room_id="r3-room")).insert()
+		event = dict(event="book", ota_ref="R3-CHANNEL", guest_name="Channel guest", channel="Booking.com",
+		             room_type_external_id="r3-room", check_in=d(0), check_out=d(1), total=400000,
+		             currency="UGX", nightly=[{"date": d(0), "amount": 400000}])
+		name = _apply_event(conn, event)["reservation"]
+		self.configure(room_levy_inclusive=0)
+		changed = _apply_event(conn, dict(event, event="modify", total=398853,
+		                                  nightly=[{"date": d(0), "amount": 398853}]))
+		self.assertEqual(changed["result"], "modified")
+		self.assert_ota_bill(name)
+
+	def test_desk_ota_keeps_original_inclusive_levy(self):
+		out = api.create_booking(PROP_A, self.rt, d(0), d(1), "Desk OTA", booked_via="Booking.com",
+		                         ota_ref="R3-DESK", ota_total=398853)
+		self.configure(room_levy_inclusive=0)
+		self.assert_ota_bill(out["reservation"])
+
+	def test_desk_ota_gross_even_when_rack_rates_exclude_vat(self):
+		self.configure(rates_include_tax=0)
+		out = api.create_booking(PROP_A, self.rt, d(0), d(1), "Desk OTA", booked_via="Booking.com",
+		                         ota_ref="R3-EXCL", ota_total=398853)
+		self.configure(rates_include_tax=0, room_levy_inclusive=0)
+		self.assert_ota_bill(out["reservation"])
+
+	def test_guest_quotation_breaks_out_booked_levy_and_vat(self):
+		res = self.stay(2)
+		self.configure(room_levy_inclusive=0)
+		q = api.booking_quotation(res.name)
+		self.assertEqual([(i["description"], i["amount"]) for i in q["lines"]],
+		                 [("Room nights", 672632), ("Local Hotel Tax", 4000)])
+		self.assertEqual([n["rate"] for n in q["nights"]], [336316, 336316])
+		self.assertEqual((q["totals"]["tax"], q["totals"]["total"]), (121074, 797706))
+		self.assertTrue(any("includes Local Hotel Tax" in term for term in q["terms"]))
+
+	def test_staff_room_benefit_uses_same_levy_basis_on_both_rates(self):
+		from kamra.staff_benefits import record_room_benefit
+		res = self.stay()
+		frappe.db.set_value("Room Type", self.rt, "base_price", 516853)
+		frappe.clear_document_cache("Room Type", self.rt)
+		res.staff_beneficiary = "Test employee"
+		with patch("kamra.staff_benefits.employee"), patch("kamra.staff_benefits._apply_room_policy") as policy:
+			record_room_benefit(res, None)
+		self.assertEqual(res.staff_benefit_amount, 100000)
+		self.assertEqual(policy.call_args.args[2], 100000)
+
+	def test_voucher_tax_reverses_the_posted_minor_unit(self):
+		# 33% off 4400 leaves 2948. Its taxable room is 803 plus 145 VAT.
+		# A blended VAT allocation rounds to 144 and underquotes by one shilling.
+		frappe.get_doc(dict(doctype="Discount Voucher", property=PROP_A, voucher_code="R3ROUND",
+		                    discount_type="Percent", value=33)).insert()
+		frappe.db.set_value("Room Type", self.rt, "base_price", 4400)
+		frappe.clear_document_cache("Room Type", self.rt)
+		q = self.quote(voucher_code="R3ROUND")
+		self.assertEqual((q["voucher_tax_amount"], q["tax_amount"], q["amount_after_tax"]), (221, 145, 2948))
+
+	def test_ota_odd_total_splits_at_the_currency_unit(self):
+		out = api.create_booking(PROP_A, self.rt, d(0), d(2), "Desk OTA", booked_via="Agoda",
+		                         ota_ref="R3-SPLIT", ota_total=797705)
+		res = frappe.get_doc("Reservation", out["reservation"])
+		res.status = "Checked In"
+		res.save()
+		for date in (d(0), d(1)):
+			folio.post_room_night(res, date)
+		bill = self.bill(res)
+		room = [c.amount + c.gst_amount for c in bill.charges if c.charge_type == "Room"]
+		self.assertEqual(room, [396853, 396852])
+		self.assertEqual(bill.grand_total, 797705)
+
+	def test_additive_ota_stays_additive_after_toggle(self):
+		self.configure(room_levy_inclusive=0)
+		out = api.create_booking(PROP_A, self.rt, d(0), d(1), "Desk OTA", booked_via="Booking.com",
+		                         ota_ref="R3-ADD", ota_total=398853)
+		self.configure(room_levy_inclusive=1)
+		res = frappe.get_doc("Reservation", out["reservation"])
+		res.status = "Checked In"
+		res.save()
+		folio.post_room_night(res, d(0))
+		self.assertEqual(self.bill(res).grand_total, 400853)
