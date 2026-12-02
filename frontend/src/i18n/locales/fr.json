@@ -7960,5 +7960,7 @@
   "Minimum stay through": "Durée minimale de séjour",
   "Maximum stay through": "Durée maximale de séjour",
   "Overnight and Day Use": "Avec nuitée ou en journée",
-  "Day Use": "Séjour en journée"
+  "Day Use": "Séjour en journée",
+  "Room levy included in tariff": "Taxe de séjour incluse dans le tarif",
+  "Includes {tax} ({amount}) and {label} ({levy})": "Comprend {tax} ({amount}) et {label} ({levy})"
 }

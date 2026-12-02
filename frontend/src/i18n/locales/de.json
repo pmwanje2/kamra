@@ -904,5 +904,7 @@
   "Maximum stay through": "Höchstaufenthalt bei Überschneidung",
   "Overnight and Day Use": "Übernachtung und Tagesaufenthalt",
   "Day Use": "Tagesaufenthalt",
-  "Overnight": "Übernachtung"
+  "Overnight": "Übernachtung",
+  "Room levy included in tariff": "Zimmerabgabe im Preis enthalten",
+  "Includes {tax} ({amount}) and {label} ({levy})": "Enthält {tax} ({amount}) und {label} ({levy})"
 }

@@ -1615,5 +1615,7 @@
   "Maximum stay through": "Pinakamahabang pananatili sa sakop na panahon",
   "Overnight and Day Use": "Magdamagang pananatili at paggamit sa araw",
   "Day Use": "Paggamit sa araw",
-  "Overnight": "Magdamagang pananatili"
+  "Overnight": "Magdamagang pananatili",
+  "Room levy included in tariff": "Kasama sa presyo ang singil sa kuwarto",
+  "Includes {tax} ({amount}) and {label} ({levy})": "Kasama ang {tax} ({amount}) at {label} ({levy})"
 }

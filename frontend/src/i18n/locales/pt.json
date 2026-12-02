@@ -7365,5 +7365,7 @@
   "Minimum stay through": "Estadia mínima aplicável ao período",
   "Maximum stay through": "Estadia máxima aplicável ao período",
   "Overnight and Day Use": "Pernoite e uso diurno",
-  "Day Use": "Uso diurno"
+  "Day Use": "Uso diurno",
+  "Room levy included in tariff": "Taxa de hospedagem incluída na tarifa",
+  "Includes {tax} ({amount}) and {label} ({levy})": "Inclui {tax} ({amount}) e {label} ({levy})"
 }

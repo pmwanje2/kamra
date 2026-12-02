@@ -904,5 +904,7 @@
   "Maximum stay through": "Masa inap maksimum selama periode terkait",
   "Overnight and Day Use": "Menginap semalam dan penggunaan siang hari",
   "Day Use": "Penggunaan siang hari",
-  "Overnight": "Menginap semalam"
+  "Overnight": "Menginap semalam",
+  "Room levy included in tariff": "Pungutan kamar termasuk dalam tarif",
+  "Includes {tax} ({amount}) and {label} ({levy})": "Termasuk {tax} ({amount}) dan {label} ({levy})"
 }

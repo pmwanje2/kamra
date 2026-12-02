@@ -608,6 +608,9 @@ export function isTaxUndetermined(basis?: TaxBasis | null): boolean {
 }
 
 export interface Quote extends TariffReference {
+  room_levy_inclusive?: number
+  room_levy_label?: string
+  room_levy?: number
   restriction?: { allowed: boolean; summary: string; violations: { code: string; message: string }[] }
   nights: number
   /** same-day stay: nights is 0 and one date is billed */

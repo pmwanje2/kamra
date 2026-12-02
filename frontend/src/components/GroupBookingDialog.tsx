@@ -39,6 +39,8 @@ interface Guest {
   check_out_date?: string
 }
 interface Prices {
+  room_levy_inclusive?: number
+  room_levy_label?: string
   rows: { room_type: string; room_type_name: string; rooms: number; room_nights: number;
           group_rate: boolean; rate: number; before_tax: number; tax: number; levy: number; total: number }[]
   nights: number
@@ -599,7 +601,7 @@ export default function GroupBookingDialog(props: {
                     )}
                     <span className={`text-xs sm:col-span-4 ${over ? "text-danger-text" : "text-muted-ink"}`}>
                       {free[b.room_type] !== undefined && t("{n} free on these dates", { n: String(free[b.room_type]) })}
-                      {price && ` · ${t("{rn} room-nights × {rate} + tax = {total}", {
+                      {price && prices?.room_levy_inclusive ? ` · ${money(price.total)}` : price && ` · ${t("{rn} room-nights × {rate} + tax = {total}", {
                         rn: String(price.room_nights), rate: money(price.rate), total: money(price.total),
                       })}`}
                     </span>
@@ -622,7 +624,12 @@ export default function GroupBookingDialog(props: {
                 {" · "}{t("{n} room(s)", { n: String(total) })}
                 {prices && (
                   <span className="block font-medium text-ink">
-                    {t("Rooms total {v0} (before tax {v1} + tax {v2})", {
+                    {prices.room_levy_inclusive ? <>
+                      {money(prices.total)} · {t("Includes {tax} ({amount}) and {label} ({levy})", {
+                        tax: t("Tax"), amount: money(prices.tax),
+                        label: prices.room_levy_label || t("Room levy"), levy: money(prices.levy),
+                      })}
+                    </> : t("Rooms total {v0} (before tax {v1} + tax {v2})", {
                       v0: money(prices.total), v1: money(prices.before_tax), v2: money(prices.tax),
                     })}
                   </span>

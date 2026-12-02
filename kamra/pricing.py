@@ -2488,6 +2488,27 @@ def stay_room_tax_rate(room_tax: Decimal, room_total: Decimal, nightly: list) ->
 	return sum(rates, Decimal(0)) / len(rates) if rates else Decimal(0)
 
 
+def inclusive_levy_night(tariff, gst, prop, unit):
+	"""Split one sold tariff. The fixed fee and percentage are levy bases before VAT."""
+	gross = max(Decimal(0), _dec(tariff)).quantize(unit, rounding=ROUND_HALF_UP)
+	rate = _dec(gst) / 100
+	taxable = prop.get("room_levy_taxable")
+	levy_rate = rate if taxable is None or cint(taxable) else Decimal(0)
+	inclusive = cint(prop.get("rates_include_tax"))
+	room_factor = 1 + rate if inclusive else 1
+	levy_factor = 1 + levy_rate if inclusive else 1
+	pct = max(Decimal(0), _dec(prop.get("room_levy_percent") or 0)) / 100
+	fixed = max(Decimal(0), _dec(prop.get("room_levy_per_night") or 0))
+	room = max(Decimal(0), gross - fixed * levy_factor) / (room_factor + pct * levy_factor)
+	levy_gross = min(gross, ((fixed + room * pct) * levy_factor).quantize(unit, rounding=ROUND_HALF_UP))
+	room_gross = gross - levy_gross
+	room = (room_gross / room_factor).quantize(unit, rounding=ROUND_HALF_UP)
+	levy = (levy_gross / levy_factor).quantize(unit, rounding=ROUND_HALF_UP)
+	room_tax = room_gross - room if inclusive else (room * rate).quantize(unit, rounding=ROUND_HALF_UP)
+	levy_tax = levy_gross - levy if inclusive else (levy * levy_rate).quantize(unit, rounding=ROUND_HALF_UP)
+	return room, room_tax, levy, levy_tax
+
+
 def sold_night_gross(net, gst, unit, package_tax=None):
 	"""Payable gross at the property's precision, including mixed-tax components."""
 	net = _dec(net)
@@ -3044,7 +3065,9 @@ def quote(
 	# Freeze the sold gross after a discount, slab change or package split. Posting
 	# must reproduce it even after the booked net rounds in the night table.
 	gross_unit = None
-	if inclusive and (disc or planned_by_plan or any(sold_packages.values())):
+	prop = frappe.get_cached_doc("Property", property)
+	levy_inclusive = cint(prop.get("room_levy_inclusive"))
+	if inclusive and (disc or planned_by_plan or any(sold_packages.values()) or levy_inclusive):
 		from kamra.ledger import minor_unit
 		gross_unit = minor_unit(property)
 		for n, exact in zip(nightly, exact_nets, strict=True):
@@ -3126,13 +3149,55 @@ def quote(
 		# or rate plan alone keeps its old behaviour
 		discount = min(discount, max(Decimal(0), subtotal - los_floor))
 
+	tariff_net_total = room_total
+	included_levy = included_levy_tax = Decimal(0)
+	if levy_inclusive:
+		from kamra.ledger import minor_unit
+		unit = minor_unit(property)
+		payable_fraction = 1 - discount / subtotal if subtotal else Decimal(1)
+		meal_discount = (meal_total * (1 - payable_fraction)).quantize(unit, rounding=ROUND_HALF_UP)
+		voucher_net = meal_discount
+		voucher_tax = (meal_tax * (1 - payable_fraction)).quantize(unit, rounding=ROUND_HALF_UP)
+		room_total = room_tax = Decimal(0)
+		for n, exact in zip(nightly, exact_nets, strict=True):
+			gst = _dec(n.get("room_gst_rate", n["gst_rate"]))
+			tariff = _dec(n["sold_room_gross"]) if inclusive else (
+				_dec(n["rate"]) if disc or locked_nights else exact)
+			room, vat, fee, fee_vat = inclusive_levy_night(tariff * payable_fraction, gst, prop, unit)
+			# The voucher is posted separately. Leave its share on the room
+			# line, then reverse precisely that base and VAT on the voucher.
+			if discount:
+				reduction = tariff - (tariff * payable_fraction).quantize(unit, rounding=ROUND_HALF_UP)
+				net_off = (reduction / (1 + gst / 100) if inclusive else reduction).quantize(unit, rounding=ROUND_HALF_UP)
+				tax_off = reduction - net_off if inclusive else (net_off * gst / 100).quantize(unit, rounding=ROUND_HALF_UP)
+				room += net_off
+				vat += tax_off
+				voucher_net += net_off
+				voucher_tax += tax_off
+			package = package_prices.get(n["date"])
+			if package and package[2].get("elements"):
+				_rate, _label, doc, party = package
+				room, vat, _effective, _meta = _package_night_price(
+					party, doc, room, gst, n["date"], room + vat if inclusive else None)
+			n.update(room_net=float(room), room_tax=float(vat), levy_net=float(fee), levy_tax=float(fee_vat),
+			         levy_gst_rate=float(gst) if cint(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1) else 0)
+			room_total += room
+			room_tax += vat
+			included_levy += fee
+			included_levy_tax += fee_vat
+		subtotal = room_total + meal_total
+		discount = voucher_net
+		if voucher_code:
+			voucher_reference["voucher_tax_amount"] = float(voucher_tax)
+
 	taxable = subtotal - discount
 	# discount reduces tax proportionally across the blended rate
 	gross_tax = room_tax + meal_tax
 	tax = gross_tax * (taxable / subtotal) if subtotal else Decimal(0)
+	if levy_inclusive:
+		tax = gross_tax - voucher_tax
 
 	# Cleaning fee (ADR-008): separate line; taxable at room GST when enabled.
-	prop = frappe.get_cached_doc("Property", property)
 	cleaning = _dec(prop.get("cleaning_fee") or 0)
 	cleaning_tax = Decimal(0)
 	# the lines taxed like the room (cleaning, pets, a taxable levy) take the
@@ -3174,10 +3239,10 @@ def quote(
 	levy_pct = _dec(prop.get("room_levy_percent") or 0)
 	levy_fixed = _dec(prop.get("room_levy_per_night") or 0)
 	levy = levy_tax = Decimal(0)
-	if levy_pct > 0 and room_total:
+	if not levy_inclusive and levy_pct > 0 and room_total:
 		room_net = room_total * (taxable / subtotal) if subtotal else room_total
 		levy = room_net * levy_pct / Decimal(100)
-	if levy_fixed > 0:
+	if not levy_inclusive and levy_fixed > 0:
 		levy += levy_fixed * billable_nights
 	if levy:
 		if cint(prop.get("room_levy_taxable")
@@ -3185,6 +3250,11 @@ def quote(
 			levy_tax = levy * avg_gst / Decimal(100)
 		tax += levy_tax
 		total_base += levy
+
+	if levy_inclusive:
+		levy, levy_tax = included_levy, included_levy_tax
+		total_base += levy
+		tax += levy_tax
 
 	effective_pct = float(tax / total_base * 100) if total_base else 0
 	# Document-level currency minor-unit rounding (SAP TCURX style: e.g. whole
@@ -3296,17 +3366,20 @@ def quote(
 			for n in nightly:
 				n_tx = _dec(n.get("contract_rate"))
 				n_gst = _dec(n.get("gst_rate"))
-				if n_gst > 0 and n_tx > 0:
+				if levy_inclusive and n_tx > 0:
+					c_tax += round_rate_amount((_dec(n["room_tax"]) + _dec(n["levy_tax"])) / t_fx, 0, currency=t_cur)
+				elif n_gst > 0 and n_tx > 0:
 					if inclusive:
 						c_tax += round_rate_amount(n_tx * n_gst / (Decimal(100) + n_gst), 0, "Nearest", t_cur)
 					else:
 						c_tax += round_rate_amount(n_tx * n_gst / Decimal(100), 0, "Nearest", t_cur)
 			c_tax = round_rate_amount(c_tax, 0, "Nearest", t_cur)
 			c_after_tax = c_net if inclusive else round_rate_amount(c_net + c_tax, 0, "Nearest", t_cur)
-			has_extras = bool(meal_total or over_cap or cleaning or pet_fee or levy or discount)
+			extra_levy = Decimal(0) if levy_inclusive else levy + levy_tax
+			has_extras = bool(meal_total or over_cap or cleaning or pet_fee or extra_levy or discount)
 			extras_home = float(round_rate_amount(
 				meal_total + meal_tax + over_cap + over_cap_tax + cleaning + cleaning_tax
-				+ pet_fee + pet_tax + levy + levy_tax - discount,
+				+ pet_fee + pet_tax + extra_levy - discount,
 				0, "Nearest", currency,
 			)) if has_extras else 0.0
 			contract_summary = {
@@ -3337,6 +3410,10 @@ def quote(
 		"pets": pets,
 		"pet_charge": float(pet_fee),
 		"room_levy": float(levy),
+		"room_levy_inclusive": levy_inclusive,
+		**({"tariff_net_total": float(tariff_net_total),
+		    "room_levy_label": prop.get("room_levy_label") or getattr(pack_for(property), "ROOM_LEVY_LABEL", None) or "Room levy"}
+		   if levy_inclusive else {}),
 		# every discount on the stay: the voucher plus the desk's discount
 		# (which is already inside room_total, the net accommodation)
 		"discount": float(discount + reservation_discount),

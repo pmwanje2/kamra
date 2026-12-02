@@ -13180,6 +13180,8 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	from kamra.pricing import apply_rate_plan, quote, quote_with_contract, room_gst_rate
 	places = max(_currency_places(property), 2)
 	nights = group_nights(check_in_date, check_out_date)
+	prop = frappe.get_cached_doc("Property", property)
+	levy_inclusive = cint(prop.get("room_levy_inclusive"))
 	rows, before, tax, levy = [], 0.0, 0.0, 0.0
 	refusal = None
 	for b in blocks or []:
@@ -13191,7 +13193,8 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			continue
 		rate = flt(b.get("block_rate"))
 		rt_doc = frappe.get_cached_doc("Room Type", rt)
-		levy_fixed = max(flt(frappe.db.get_value("Property", property, "room_levy_per_night")), 0.0)
+		night_components = {}
+		levy_fixed = max(flt(prop.get("room_levy_per_night")), 0.0)
 		try:
 			price_block = quote if rate else quote_with_contract
 			q = price_block(property, rt, check_in_date, check_out_date,
@@ -13200,6 +13203,9 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			# the quote's nights are the plan-free card; its room total is
 			# the plan's. Each night carries the plan's share, as the folio
 			# posts it (rate_plan_factor).
+			if levy_inclusive:
+				night_components = {str(n["date"]): (n["room_net"], n["room_tax"] + n["levy_tax"], n["levy_net"])
+				                    for n in q["nightly"]}
 			card = sum(float(n["rate"]) for n in q["nightly"])
 			factor = float(q["room_total"]) / card if card else 1.0
 			per = {str(getdate(n["date"])): float(n["rate"]) * factor for n in q["nightly"]}
@@ -13234,6 +13240,16 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 		room_nights = sum(counts.values())
 		row_tax = row_before * tax_share
 		row_levy = row_before * levy_share + room_nights * levy_fixed
+		if levy_inclusive:
+			if not night_components:
+				from kamra.ledger import minor_unit
+				from kamra.pricing import inclusive_levy_night
+				for day, price in per.items():
+					room, vat, fee, fee_vat = inclusive_levy_night(
+						price, room_gst_rate(property, rt_doc, Decimal(str(price))), prop, minor_unit(property))
+					night_components[day] = (float(room), float(vat + fee_vat), float(fee))
+			row_before, row_tax, row_levy = (
+				sum(count * night_components[day][i] for day, count in counts.items()) for i in range(3))
 		rows.append({
 			"room_type": rt, "room_type_name": rt_doc.room_type_name,
 			"rooms": max(counts.values()), "nightly": counts if nightly else {},
@@ -13249,7 +13265,8 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	if refusal:
 		return {"rows": rows, "nights": len(nights), "before_tax": None, "tax": None,
 		        "levy": None, "total": None, "refusal": refusal}
-	return {"rows": rows, "nights": len(nights), "before_tax": _round_currency(before, places),
+	return {"rows": rows, "nights": len(nights), "room_levy_inclusive": levy_inclusive,
+	        "room_levy_label": prop.get("room_levy_label"), "before_tax": _round_currency(before, places),
 	        "tax": _round_currency(tax, places), "levy": _round_currency(levy, places),
 	        "total": _round_currency(before + tax + levy, places)}
 

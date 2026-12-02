@@ -46,6 +46,7 @@
   "room_levy_percent",
   "room_levy_per_night",
   "room_levy_taxable",
+  "room_levy_inclusive",
   "default_company_billing",
   "access_instructions",
   "require_precheckin_for_access",
@@ -334,6 +335,12 @@
    "fieldtype": "Check",
    "label": "VAT / tax applies to the levy",
    "default": "1"
+  },
+  {
+   "fieldname": "room_levy_inclusive",
+   "fieldtype": "Check",
+   "label": "Room levy included in tariff",
+   "default": "0"
   },
   {
    "default": "Room and F&B",

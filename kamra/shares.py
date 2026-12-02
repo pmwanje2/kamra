@@ -520,6 +520,24 @@ def _night_charges(property, room_rate, gst, mode, members, lead, carry, pending
 
 	# Use the same base the independent room posting passes to the levy.
 	base = Decimal(str(room_rate)) if gst else sum(rates.values())
+	if int(prop.get("room_levy_inclusive") or 0):
+		from kamra.pricing import inclusive_levy_night, sold_night_gross
+		tariff = sold_night_gross(room_rate, gst, unit) if rates_include_tax(property) else room_rate
+		room, vat, fee, fee_vat = inclusive_levy_night(tariff, gst, prop, unit)
+		if per_folio:
+			rates, room_taxes, amounts, taxes = (dict.fromkeys(rates, v) for v in (room, vat, fee, fee_vat))
+		else:
+			weights = rates if any(rates.values()) else {name: 1 for name in rates}
+			rates = _apportion(room, weights, unit)
+			room_taxes = _apportion(vat, weights, unit)
+			flat = min(fee, Decimal(str(fixed)).quantize(unit, rounding=ROUND_HALF_UP))
+			amounts = _apportion(fee - flat, weights, unit)
+			amounts[lead] += flat
+			taxes = _apportion(fee_vat, amounts, unit)
+		return rates, room_taxes, {"percent": str(pct), "fixed": str(fixed), "gst": levy_gst,
+		        "per_folio": per_folio, "primary_pays": mode == "Primary Pays",
+		        "amounts": {n: str(v) for n, v in amounts.items()},
+		        "taxes": {n: str(v) for n, v in taxes.items()}}, {"currency": property_currency(property), "fractions": {}}
 	if per_folio or mode == "Primary Pays":
 		base = rates[lead]
 	percentage, flat = room_levy_components(base, pct, fixed, unit)

@@ -7497,5 +7497,7 @@
   "Minimum stay through": "الحد الأدنى لمدة الإقامة",
   "Maximum stay through": "الحد الأقصى لمدة الإقامة",
   "Overnight and Day Use": "مبيت وإقامة نهارية",
-  "Day Use": "إقامة نهارية"
+  "Day Use": "إقامة نهارية",
+  "Room levy included in tariff": "رسم الغرفة مشمول في التعرفة",
+  "Includes {tax} ({amount}) and {label} ({levy})": "يشمل {tax} ({amount}) و{label} ({levy})"
 }
