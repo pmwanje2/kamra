@@ -441,3 +441,28 @@ describe("BookingDialog & Walk-in quote rail discount reason", () => {
     expect(span.getAttribute("title")).toBe("Discount (Promotional rate change)")
   })
 })
+
+it("quotes a walk-in from the open business date through the next morning", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    vi.setSystemTime(new Date(2026, 11, 2, 1, 22))
+    rpc.mockImplementation(async (method: string) => {
+      if (method === "kamra.api.booking_options") return {
+        property: { business_date: "2026-12-01" },
+        room_types: [{ name: "JRS", room_type_name: "Junior Suite", base_price: 410619, adults_capacity: 2 }],
+        meal_plans: [], rate_plans: [], companies: [], travel_agents: [], experiences: [],
+      }
+      return null
+    })
+    await act(async () => root.render(
+      <MemoryRouter>
+        <BookingDialog initial={{ room_type: "JRS", walkIn: true }} onClose={() => {}} onBooked={() => {}} />
+      </MemoryRouter>,
+    ))
+    await until(() => expect(rpc).toHaveBeenCalledWith("kamra.api.get_quote", expect.objectContaining({
+      check_in_date: "2026-12-01", check_out_date: "2026-12-02",
+    })))
+  } finally {
+    vi.useRealTimers()
+  }
+})
