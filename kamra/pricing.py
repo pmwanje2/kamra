@@ -2498,13 +2498,13 @@ def booked_levy_inclusive(snapshot):
 	return cint(snapshot.get("room_levy_inclusive")) if isinstance(snapshot, dict) else 0
 
 
-def inclusive_levy_night(tariff, gst, prop, unit):
+def inclusive_levy_night(tariff, gst, prop, unit, *, tax_included=None):
 	"""Split one sold tariff. The fixed fee and percentage are levy bases before VAT."""
 	gross = max(Decimal(0), _dec(tariff)).quantize(unit, rounding=ROUND_HALF_UP)
 	rate = _dec(gst) / 100
 	taxable = prop.get("room_levy_taxable")
 	levy_rate = rate if taxable is None or cint(taxable) else Decimal(0)
-	inclusive = cint(prop.get("rates_include_tax"))
+	inclusive = cint(prop.get("rates_include_tax")) if tax_included is None else tax_included
 	room_factor = 1 + rate if inclusive else 1
 	levy_factor = 1 + levy_rate if inclusive else 1
 	pct = max(Decimal(0), _dec(prop.get("room_levy_percent") or 0)) / 100

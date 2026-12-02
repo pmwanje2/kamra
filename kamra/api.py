@@ -13427,7 +13427,7 @@ def _quotation_lines(res, nights: list[dict], meal_label: str | None, snapshot: 
 	return lines
 
 
-def _quotation_terms(cancellation: dict, meal_label: str | None) -> list[str]:
+def _quotation_terms(cancellation: dict, meal_label: str | None, included_levy_label: str | None) -> list[str]:
 	"""The terms printed under the price, matching the lines shown."""
 	c = cancellation or {}
 	if c.get("free_now") and c.get("free_until"):
@@ -13441,6 +13441,8 @@ def _quotation_terms(cancellation: dict, meal_label: str | None) -> list[str]:
 		terms.append(_("Meal plan included: {0}, as priced above.").format(meal_label))
 	else:
 		terms.append(_("Room only: meals are not included."))
+	if included_levy_label:
+		terms.append(_("The quoted room tariff includes {0}.").format(included_levy_label))
 	terms.append(_("The lines above plus tax make up the total. Anything else taken "
 	               "during the stay is billed separately."))
 	return terms
@@ -13455,7 +13457,13 @@ def _booking_quotation(res) -> dict:
 	quote_snapshot = _booking_quote_snapshot(res)
 	prop = frappe.get_doc("Property", res.property)
 	ctx = pack_for(res.property).invoice_context(prop) or {}
-	nights = [{"date": str(n.stay_date), "rate": flt(n.rate),
+	included_levy_label = None
+	room_nets = {}
+	if quote_snapshot.get("room_levy_inclusive"):
+		included_levy_label = quote_snapshot.get("room_levy_label") if quote_snapshot.get("room_levy") else None
+		room_nets = {n["date"]: n["room_net"] for n in quote_snapshot.get("nightly") or []
+		             if n.get("room_net") is not None}
+	nights = [{"date": str(n.stay_date), "rate": flt(room_nets.get(str(n.stay_date), n.rate)),
 	           "meal": flt(n.get("meal_amount"))}
 	          for n in (res.get("night_rates") or [])]
 	meal_label = ((frappe.db.get_value("Meal Plan", res.meal_plan, "label")
@@ -13485,7 +13493,7 @@ def _booking_quotation(res) -> dict:
 			"deposit_due": _deposit_state(res)["due"],
 		},
 		"cancellation": cancellation,
-		"terms": _quotation_terms(cancellation, meal_label),
+		"terms": _quotation_terms(cancellation, meal_label, included_levy_label),
 		"email_to": _quotation_recipient(res),
 	}
 	snapshot = saved_contract_tariff(res)
