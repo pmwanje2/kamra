@@ -14016,17 +14016,23 @@ def group_assign_rooms(group_booking: str, reservations=None):
 def group_cancel(group_booking: str, reservations=None,
                  reason: str = "Guest request", waive_fee: int = 0):
 	"""Cancel the group's confirmed rooms (the picked ones, or all), each
-	under the cancellation policy. When no active room is left the group
-	itself is marked Cancelled - unless nothing was cancelled here, or a
-	room has already stayed."""
+	under the cancellation policy. A full cancellation also closes an empty
+	group. A room that has stayed keeps the group open."""
 	out = _each_room(
 		_group_rooms(group_booking, reservations, ("Confirmed",)),
 		lambda r: {"cancelled": 1, **(cancel_reservation(
 			r.name, reason=reason, waive_fee=cint(waive_fee)) or {})})
-	if any(x.get("cancelled") for x in out["results"]) and not frappe.db.exists(
+	if (reservations is None or any(x.get("cancelled") for x in out["results"])) and not frappe.db.exists(
 			"Reservation", {"group_booking": group_booking,
 			                "status": ("in", ["Confirmed", "Checked In", "Checked Out"])}):
-		frappe.db.set_value("Group Booking", group_booking, "status", "Cancelled")
+		gb = frappe.db.get_value("Group Booking", group_booking, ["status", "property"],
+		                         as_dict=True, for_update=True)
+		if gb and gb.status != "Cancelled":
+			frappe.db.set_value("Group Booking", group_booking, "status", "Cancelled")
+			if reservations is None:
+				from kamra.savings import log_action
+				log_action("group_cancel", "Group Booking", group_booking, gb.property, rationale=reason)
+				out["group_cancelled"] = 1
 	return out
 
 

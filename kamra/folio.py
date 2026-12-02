@@ -1354,7 +1354,7 @@ def _nightly_room_rate(reservation, date) -> float:
 	if locked is not None:
 		return float(locked.rate or 0)
 	plan = reservation.get("rate_plan")
-	if plan:
+	if plan and not reservation.get("agreed_rate"):
 		planned = _planned_nights(reservation, plan).get(str(getdate(date)))
 		if planned is not None:
 			return float(planned)
@@ -1509,9 +1509,13 @@ def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 		dates.append(str(getdate(day)))
 		nights.append((rate, gst))
 	from kamra.pricing import property_currency
-	rates, _rounded = plan_stay_nights(plan, nights, extras, inclusive,
-	                                   currency=property_currency(reservation.property))
-	planned = dict(zip(dates, rates, strict=True))
+	try:
+		result = plan_stay_nights(plan, nights, extras, inclusive,
+		                         currency=property_currency(reservation.property))
+	except frappe.DoesNotExistError:
+		# A legacy booking can still refer to a removed rate plan.
+		result = None
+	planned = dict(zip(dates, result[0], strict=True)) if result and result[0] is not None else {}
 	if flags is not None:
 		flags["_kamra_planned_nights"] = (key, planned)
 	return planned
@@ -1533,12 +1537,14 @@ def _plan_free_night(reservation, date) -> tuple[Decimal, Decimal]:
 	)
 
 	rt = frappe.get_doc("Room Type", billing_room_type(reservation, date))
-	base = occupancy_rate(
-		rt, reservation.adults, reservation.children, date,
-		allow_small_group=small_group_allows_stay(
-			rt, reservation.check_in_date, reservation.check_out_date))
-	rate = season_adjust(reservation.property, date, base,
-	                     rt.name)
+	rate = Decimal(str(reservation.get("agreed_rate") or 0))
+	if not rate:
+		base = occupancy_rate(
+			rt, reservation.adults, reservation.children, date,
+			allow_small_group=small_group_allows_stay(
+				rt, reservation.check_in_date, reservation.check_out_date))
+		rate = season_adjust(reservation.property, date, base,
+		                     rt.name)
 	gst = Decimal(str(room_gst_rate(reservation.property, rt,
 	                                rate + _over_cap_night(reservation))))
 	if rates_include_tax(reservation.property):
@@ -1557,22 +1563,7 @@ def _nightly_gst(reservation, date) -> float:
 	locked = locked_night(reservation, date)
 	if locked is not None:
 		return float(locked.gst_rate or 0)
-	from kamra.pricing import (
-		occupancy_rate,
-		room_gst_rate,
-		season_adjust,
-		small_group_allows_stay,
-	)
-
-	rt = frappe.get_doc("Room Type", billing_room_type(reservation, date))
-	base = occupancy_rate(
-		rt, reservation.adults, reservation.children, date,
-		allow_small_group=small_group_allows_stay(
-			rt, reservation.check_in_date, reservation.check_out_date))
-	gross = season_adjust(reservation.property, date, base,
-	                      rt.name)
-	return float(room_gst_rate(reservation.property, rt,
-	                           gross + _over_cap_night(reservation)))
+	return float(_plan_free_night(reservation, date)[1])
 
 
 def open_line_target(reservation, charge_type: str, name: str | None = None) -> str:
