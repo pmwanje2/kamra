@@ -32,7 +32,7 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
   rpc.mockImplementation(async (method: string) => method === "kamra.night_audit.eod_session" ? {
     property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-24",
     property_now: "2026-11-24 23:00:00", auto_audit_with_blockers: "Hold and alert", reports: [], acknowledgements: [], steps: [], sessions: [],
-    checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 2, items, action }],
+    checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 2, items, action, resolve: "/cashier/sessions" }],
   } : {})
   try {
     await act(async () => root.render(
@@ -58,6 +58,7 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
     expect(outlet.textContent).not.toContain("null")
     expect(outlet.textContent).toContain("Pool Bar")
     expect(outlet.textContent).toContain("Close in outlet POS")
+    expect(host.querySelector('a[href="/cashier/sessions"]')).toBeNull()
     expect(host.textContent).not.toContain(action)
     expect(host.textContent).not.toContain("close the session on its row below")
   } finally {

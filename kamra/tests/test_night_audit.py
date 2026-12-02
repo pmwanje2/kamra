@@ -1502,7 +1502,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		for key in ("outlet", "user", "user_name", "business_date", "opened_at"):
 			invalid[key] = [7]
 		for key, values in invalid.items():
-			bad.extend({"tills": [row, {**row, key: value}]} for value in values)
+			bad.extend({"tills": [row, {**row, "session": "other", key: value}]} for value in values)
 		for answer in bad:
 			with self.subTest(answer=answer), self.outlet_tills(answer), self.assertRaisesRegex(
 				ValueError, r"^Invalid outlet till response\.$"
