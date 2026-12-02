@@ -17,10 +17,10 @@ can be marked not discountable (OPERA Rate Code "Discount" flag)."""
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, nowdate
 
 from kamra import api, pricing, rates
 from kamra import folio as folio_mod
@@ -376,15 +376,15 @@ class ReservationDiscountBookingTests(DiscountTestCase):
 			                 discount_reason="RATE-PROMO")
 
 	def test_walk_in_prices_the_discount_before_the_money_is_taken(self):
-		today = nowdate()
+		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(TODAY + "T01:30")))
 		out = self.as_user(DESK, api.walk_in, PROP_A, self.rt, self.rooms[2],
-		                   str(add_days(today, 2)), "UT Walk Discount", defer_check_in=1,
+		                   d(1), "UT Walk Discount", defer_check_in=1,
 		                   discount_type="Percent", discount_value=10,
 		                   discount_reason="RATE-PROMO")
 		res = frappe.get_doc("Reservation", out["reservation"])
 		self.assertEqual(self.rows(res.name), [(1000, 100, 900), (1000, 100, 900)])
 		self.assertAlmostEqual(out["amount_after_tax"], float(res.amount_after_tax), places=2)
-		plain = pricing.quote(PROP_A, self.rt, today, str(add_days(today, 2)))
+		plain = pricing.quote(PROP_A, self.rt, YESTERDAY, d(1))
 		self.assertAlmostEqual(plain["amount_after_tax"] - out["amount_after_tax"],
 		                       200 * (1 + plain["nightly"][0]["gst_rate"] / 100), places=2)
 
