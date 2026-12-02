@@ -37,11 +37,12 @@ class GroupTariffContextTests(MultiCurrencyDiscountHarness):
 			[("GRP-001", "RES-001")] * 2,
 		)
 
-	def test_reservation_prices_with_its_group_and_name(self):
+	def test_new_reservation_prices_with_its_group(self):
 		doc = self.make_res("RES-001", is_new=True, group_booking="GRP-001", agreed_rate=0)
 		doc.capture_contract_tariff()
 		form = self.tariff_forms()[-1]
-		self.assertEqual((form.get("group_booking"), form.get("reservation")), ("GRP-001", "RES-001"))
+		self.assertEqual(form["group_booking"], "GRP-001")
+		self.assertNotIn("reservation", form)
 
 	def test_group_quotation_prices_its_block(self):
 		self.add(
