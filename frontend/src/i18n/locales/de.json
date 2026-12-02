@@ -912,5 +912,16 @@
   "Consumption Day": "Verzehrtag",
   "Same Day": "Gleicher Tag",
   "Next Day": "Nächster Tag",
-  "Default": "Standard"
+  "Default": "Standard",
+  "On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.": "Melden Sie sich an einem gekoppelten Gerät mit Ihrem lokalen Benutzernamen und Passwort an. Für Single Sign-on verwenden Sie die zentrale Anmeldeseite Ihres Hotels.",
+  "included": "enthalten",
+  "Room subtotal": "Zwischensumme Zimmer",
+  "{tax} on room levy": "{tax} auf die Zimmerabgabe",
+  "Cancel group": "Gruppenbuchung stornieren",
+  "Cancel this empty group?": "Diese leere Gruppenbuchung stornieren?",
+  "Group cancelled.": "Gruppenbuchung storniert.",
+  "Cleaning fee": "Reinigungsgebühr",
+  "Cleaning fee per room": "Reinigungsgebühr pro Zimmer",
+  "{tax} on cleaning fee": "{tax} auf die Reinigungsgebühr",
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Die Gruppenbuchung bleibt offen. Begleichen Sie die Gruppenrechnung oder erstatten Sie das Guthaben. Schließen Sie die Rechnung, bevor Sie die Gruppenbuchung stornieren."
 }

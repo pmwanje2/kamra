@@ -1354,7 +1354,10 @@ def _nightly_room_rate(reservation, date) -> float:
 	if locked is not None:
 		return float(locked.rate or 0)
 	plan = reservation.get("rate_plan")
-	if plan:
+	if plan and reservation.get("agreed_rate") and not frappe.db.exists("Rate Plan", plan):
+		if _missing_plan_is_free(reservation, plan):
+			return 0.0
+	if plan and not reservation.get("agreed_rate"):
 		planned = _planned_nights(reservation, plan).get(str(getdate(date)))
 		if planned is not None:
 			return float(planned)
@@ -1471,6 +1474,30 @@ def _day_use_discount(reservation, date, rt, inclusive: bool, amount: float, gst
 	        f"{label} · {amount_text(reservation.property, used)} less discount {amount_text(reservation.property, off)}")
 
 
+def _missing_plan_is_free(reservation, plan) -> bool:
+	free = reservation.get("rate_category") in ("Complimentary", "House Use")
+	flags = getattr(reservation, "flags", None)
+	if flags is not None and flags.get("warned_missing_rate_plan") == plan:
+		return free
+	# Night audit and checkout may load the same booking in different workers.
+	# Retain the marker through departure and the following audit month.
+	days = max((getdate(reservation.check_out_date) - getdate(nowdate())).days, 0) + 30
+	key = f"kamra_missing_plan:{reservation.name}:{plan}"
+	cache = frappe.cache
+	try:
+		first_warning = cache.set(cache.make_key(key), 1, nx=True, ex=days * 86400)
+	except Exception:
+		# A cache outage must not interrupt billing or suppress the warning.
+		first_warning = True
+	if first_warning:
+		frappe.logger("kamra.folio").warning(
+			"Unavailable rate plan %s for reservation %s. Using %s.", plan, reservation.name,
+			"zero room charge" if free else "the agreed or room type rate")
+	if flags is not None:
+		flags["warned_missing_rate_plan"] = plan
+	return free
+
+
 def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 	"""The stay's nights under its rate plan, priced the way pricing.quote
 	prices them (pricing.plan_stay_nights): the plan on the whole stay, a
@@ -1486,7 +1513,7 @@ def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 
 	room_types = nightly_billing_room_types(reservation)
 	default_type = billing_room_type(reservation)
-	key = (plan, str(reservation.check_in_date), str(reservation.check_out_date),
+	key = (plan, reservation.get("rate_category"), str(reservation.check_in_date), str(reservation.check_out_date),
 	       reservation.adults, reservation.children, default_type, room_types,
 	       reservation.get("over_capacity_charge"))
 	flags = getattr(reservation, "flags", None)
@@ -1509,9 +1536,17 @@ def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 		dates.append(str(getdate(day)))
 		nights.append((rate, gst))
 	from kamra.pricing import property_currency
-	rates, _rounded = plan_stay_nights(plan, nights, extras, inclusive,
-	                                   currency=property_currency(reservation.property))
-	planned = dict(zip(dates, rates, strict=True))
+	try:
+		result = plan_stay_nights(plan, nights, extras, inclusive,
+		                         currency=property_currency(reservation.property))
+	except frappe.DoesNotExistError:
+		# A legacy booking can still refer to a removed rate plan.
+		result = None
+	if result and result[0] is not None:
+		planned = dict(zip(dates, result[0], strict=True))
+	else:
+		free = _missing_plan_is_free(reservation, plan)
+		planned = {day: Decimal(0) if free else rate for day, (rate, _) in zip(dates, nights, strict=True)}
 	if flags is not None:
 		flags["_kamra_planned_nights"] = (key, planned)
 	return planned
@@ -1533,12 +1568,14 @@ def _plan_free_night(reservation, date) -> tuple[Decimal, Decimal]:
 	)
 
 	rt = frappe.get_doc("Room Type", billing_room_type(reservation, date))
-	base = occupancy_rate(
-		rt, reservation.adults, reservation.children, date,
-		allow_small_group=small_group_allows_stay(
-			rt, reservation.check_in_date, reservation.check_out_date))
-	rate = season_adjust(reservation.property, date, base,
-	                     rt.name)
+	rate = Decimal(str(reservation.get("agreed_rate") or 0))
+	if not rate:
+		base = occupancy_rate(
+			rt, reservation.adults, reservation.children, date,
+			allow_small_group=small_group_allows_stay(
+				rt, reservation.check_in_date, reservation.check_out_date))
+		rate = season_adjust(reservation.property, date, base,
+		                     rt.name)
 	gst = Decimal(str(room_gst_rate(reservation.property, rt,
 	                                rate + _over_cap_night(reservation))))
 	if rates_include_tax(reservation.property):
@@ -1557,22 +1594,7 @@ def _nightly_gst(reservation, date) -> float:
 	locked = locked_night(reservation, date)
 	if locked is not None:
 		return float(locked.gst_rate or 0)
-	from kamra.pricing import (
-		occupancy_rate,
-		room_gst_rate,
-		season_adjust,
-		small_group_allows_stay,
-	)
-
-	rt = frappe.get_doc("Room Type", billing_room_type(reservation, date))
-	base = occupancy_rate(
-		rt, reservation.adults, reservation.children, date,
-		allow_small_group=small_group_allows_stay(
-			rt, reservation.check_in_date, reservation.check_out_date))
-	gross = season_adjust(reservation.property, date, base,
-	                      rt.name)
-	return float(room_gst_rate(reservation.property, rt,
-	                           gross + _over_cap_night(reservation)))
+	return float(_plan_free_night(reservation, date)[1])
 
 
 def open_line_target(reservation, charge_type: str, name: str | None = None) -> str:

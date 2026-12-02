@@ -912,5 +912,16 @@
   "Consumption Day": "Hari penggunaan",
   "Same Day": "Hari yang sama",
   "Next Day": "Hari berikutnya",
-  "Default": "Bawaan"
+  "Default": "Bawaan",
+  "On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.": "Pada terminal yang sudah dipasangkan, gunakan nama pengguna dan kata sandi lokal Anda. Untuk masuk dengan SSO, gunakan halaman masuk pusat hotel Anda.",
+  "included": "sudah termasuk",
+  "Room subtotal": "Subtotal kamar",
+  "{tax} on room levy": "{tax} atas pungutan kamar",
+  "Cancel group": "Batalkan reservasi grup",
+  "Cancel this empty group?": "Batalkan reservasi grup tanpa kamar ini?",
+  "Group cancelled.": "Reservasi grup dibatalkan.",
+  "Cleaning fee": "Biaya pembersihan",
+  "Cleaning fee per room": "Biaya pembersihan per kamar",
+  "{tax} on cleaning fee": "{tax} atas biaya pembersihan",
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Reservasi grup tetap terbuka. Lunasi tagihan grup atau kembalikan kelebihan pembayaran, lalu tutup tagihan sebelum membatalkan reservasi grup."
 }

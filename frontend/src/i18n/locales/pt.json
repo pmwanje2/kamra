@@ -7372,5 +7372,15 @@
   "Includes {label} ({levy}) + {tax} ({amount})": "Inclui {label} ({levy}) + {tax} ({amount})",
   "Consumption Day": "Dia de consumo",
   "Same Day": "Mesmo dia",
-  "Next Day": "Dia seguinte"
+  "Next Day": "Dia seguinte",
+  "On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.": "Num terminal emparelhado, use o seu nome de utilizador e a sua palavra-passe locais. Para a autenticação única, use a página central de acesso do hotel.",
+  "included": "incluído",
+  "Room subtotal": "Subtotal dos quartos",
+  "{tax} on room levy": "{tax} sobre a taxa de quarto",
+  "Cancel group": "Cancelar reserva de grupo",
+  "Cancel this empty group?": "Cancelar esta reserva de grupo sem quartos?",
+  "Group cancelled.": "Reserva de grupo cancelada.",
+  "Cleaning fee per room": "Taxa de limpeza por quarto",
+  "{tax} on cleaning fee": "{tax} sobre a taxa de limpeza",
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "A reserva de grupo continua aberta. Liquide a conta do grupo ou reembolse o saldo credor e feche a conta antes de cancelar a reserva."
 }

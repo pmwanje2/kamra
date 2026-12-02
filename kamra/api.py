@@ -13164,6 +13164,31 @@ def verify_cashier_pin(property: str, pin: str):
 # MICE: group room blocks + pickup (Group Rooms Control)
 # ---------------------------------------------------------------------------
 
+def _block_stay_adjustments(counts, nightly_gross, cleaning, cleaning_tax, taxable, currency_places):
+	"""Count contiguous room stays and round each stay with its one-time fee.
+
+	When the nightly block changes size, existing rooms continue first. Rooms
+	added later or picked up again after a gap start a new stay.
+	"""
+	from itertools import groupby
+
+	from kamra.ledger import _round_currency
+
+	stays = 0
+	rounding = 0.0
+	previous = 0
+	for level in sorted(set(counts.values()) - {0}):
+		rooms = level - previous
+		previous = level
+		for occupied, days in groupby(counts, key=lambda day: counts[day] >= level):
+			if occupied:
+				stays += rooms
+				if taxable:
+					gross = sum(nightly_gross[day] for day in days) + cleaning + cleaning_tax
+					rounding += rooms * (_round_currency(gross, currency_places) - gross)
+	return stays, rounding
+
+
 def _block_prices(property: str, check_in_date: str, check_out_date: str,
                   blocks, company: str | None = None, rate_plan: str | None = None,
                   *, group_booking: str | None = None, allow_unavailable: bool = False) -> dict:
@@ -13178,12 +13203,16 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 	from kamra.group_blocks import group_nights, parse_nightly
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.pricing import apply_rate_plan, quote, quote_with_contract, room_gst_rate
-	places = max(_currency_places(property), 2)
+	currency_places = _currency_places(property)
+	places = max(currency_places, 2)
 	nights = group_nights(check_in_date, check_out_date)
 	prop = frappe.get_cached_doc("Property", property)
+	tax_inclusive = cint(prop.get("rates_include_tax"))
 	levy_inclusive = cint(prop.get("room_levy_inclusive"))
 	levy_fixed = max(flt(frappe.db.get_value("Property", property, "room_levy_per_night")), 0.0)
-	rows, before, tax, levy = [], 0.0, 0.0, 0.0
+	rows = []
+	before = room_tax = levy = levy_tax = sold = rounding = 0.0
+	cleaning_total = cleaning_tax_total = 0.0
 	refusal = None
 	for b in blocks or []:
 		rt = resolve_room_type(property, b.get("room_type"))
@@ -13195,16 +13224,19 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 		rate = flt(b.get("block_rate"))
 		rt_doc = frappe.get_cached_doc("Room Type", rt)
 		night_components = {}
+		quoted = False
+		rounding_per_night = 0.0
 		try:
 			price_block = quote if rate else quote_with_contract
 			q = price_block(property, rt, check_in_date, check_out_date,
 			                min(2, cint(rt_doc.adults_capacity) or 2), 0, company=company,
 			                rate_plan=rate_plan, **({"agreed_rate": rate} if rate else {"group_booking": group_booking}))
+			quoted = True
 			# the quote's nights are the plan-free card; its room total is
 			# the plan's. Each night carries the plan's share, as the folio
 			# posts it (rate_plan_factor).
 			if levy_inclusive:
-				night_components = {str(n["date"]): (n["room_net"], n["room_tax"] + n["levy_tax"], n["levy_net"])
+				night_components = {str(n["date"]): (n["room_net"], n["room_tax"], n["levy_net"], n["levy_tax"])
 				                    for n in q["nightly"]}
 			card = sum(float(n["rate"]) for n in q["nightly"])
 			factor = float(q["room_total"]) / card if card else 1.0
@@ -13214,8 +13246,19 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			pct_levy = max(flt(q.get("room_levy")) - levy_fixed * billable_q, 0.0)
 			# percent levy scales with room rate; fixed per-night levy scales with room_nights
 			levy_share = pct_levy / room_total if room_total else 0
-			tax_share = (flt(q["amount_after_tax"]) - room_total - flt(q.get("room_levy"))) \
-				/ room_total if room_total else 0
+			components = {item["component"]: item for item in q.get("line_items", [])}
+			cleaning_line = components.get("cleaning_fee", {})
+			cleaning = flt(cleaning_line.get("amount"))
+			cleaning_tax = flt(cleaning_line.get("tax_amount"))
+			levy_vat = flt(components.get("room_levy", {}).get("tax_amount"))
+			levy_tax_share = levy_vat / q["room_levy"] if q.get("room_levy") else 0
+			room_vat = flt(components.get("accommodation", {}).get("tax_amount"))
+			tax_share = room_vat / room_total if room_total else 0
+			if "tax_amount" in q and (not levy_inclusive or cleaning):
+				# Pricing rounds the whole stay once. Keep that residual off the sold tariff.
+				raw_tax = sum(flt(item.get("tax_amount")) for item in q["line_items"])
+				rounding_per_night = (q["tax_amount"] - raw_tax) / billable_q
+
 		except frappe.ValidationError as exc:
 			from kamra.rates import effective_rate_plan_required
 			if rate_plan or effective_rate_plan_required(property):
@@ -13234,12 +13277,22 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 			if plan and nights:
 				base = float(apply_rate_plan(plan, Decimal(str(base * len(nights))), nights=len(nights))) / len(nights)
 			per = {d: base for d in nights}
-			levy_share = 0
+			levy_share = max(flt(prop.get("room_levy_percent")), 0) / 100
 			tax_share = float(room_gst_rate(property, rt_doc, Decimal(str(base)))) / 100
+			levy_tax_share = tax_share if prop.get("room_levy_taxable") in (None, 1, "1") else 0
+			cleaning = max(flt(prop.get("cleaning_fee")), 0)
+			cleaning_rate = tax_share if prop.get("cleaning_fee_taxable") in (None, 1, "1") else 0
+			if tax_inclusive:
+				cleaning /= 1 + cleaning_rate
+			cleaning_tax = cleaning * cleaning_rate
+			if tax_inclusive and not levy_inclusive:
+				per = {d: base / (1 + tax_share) for d in nights}
+
 		row_before = sum(n * per.get(d, 0) for d, n in counts.items())
 		room_nights = sum(counts.values())
-		row_tax = row_before * tax_share
+		row_room_tax = row_before * tax_share
 		row_levy = row_before * levy_share + room_nights * levy_fixed
+		row_levy_tax = row_levy * levy_tax_share
 		if levy_inclusive:
 			if not night_components:
 				from kamra.ledger import minor_unit
@@ -13247,29 +13300,59 @@ def _block_prices(property: str, check_in_date: str, check_out_date: str,
 				for day, price in per.items():
 					room, vat, fee, fee_vat = inclusive_levy_night(
 						price, room_gst_rate(property, rt_doc, Decimal(str(price))), prop, minor_unit(property))
-					night_components[day] = (float(room), float(vat + fee_vat), float(fee))
-			row_before, row_tax, row_levy = (
-				sum(count * night_components[day][i] for day, count in counts.items()) for i in range(3))
+					night_components[day] = (float(room), float(vat), float(fee), float(fee_vat))
+			row_before, row_room_tax, row_levy, row_levy_tax = (
+				sum(count * night_components[day][i] for day, count in counts.items()) for i in range(4))
+		row_rounding = rounding_per_night * room_nights
+		stays = max(counts.values())
+		if cleaning and (len(set(counts.values())) > 1 or not quoted):
+			if levy_inclusive:
+				nightly_gross = {day: sum(parts) for day, parts in night_components.items()}
+			else:
+				nightly_gross = {day: price * (1 + tax_share) + (price * levy_share + levy_fixed) * (1 + levy_tax_share)
+				                 for day, price in per.items()}
+			stays, row_rounding = _block_stay_adjustments(
+				counts, nightly_gross, cleaning, cleaning_tax, row_room_tax or row_levy_tax or cleaning_tax, currency_places)
+		row_cleaning = stays * cleaning
+		row_cleaning_tax = stays * cleaning_tax
+		row_tax = row_room_tax + row_levy_tax + row_cleaning_tax + row_rounding
+		row_sold = row_before + (row_room_tax if tax_inclusive else 0)
+		if levy_inclusive:
+			row_sold += row_levy + (row_levy_tax if tax_inclusive else 0)
 		rows.append({
 			"room_type": rt, "room_type_name": rt_doc.room_type_name,
 			"rooms": max(counts.values()), "nightly": counts if nightly else {},
 			"room_nights": room_nights, "group_rate": rate > 0,
+			"sold_rate": _round_currency(row_sold / room_nights, places),
+			"sold_subtotal": _round_currency(row_sold, places),
+			"cleaning_fee_per_room": _round_currency(cleaning + (cleaning_tax if tax_inclusive else 0), places),
+			"cleaning_fee": _round_currency(row_cleaning, places), "cleaning_tax": _round_currency(row_cleaning_tax, places),
+			"room_tax": _round_currency(row_room_tax, places), "levy_tax": _round_currency(row_levy_tax, places),
 			"rate": _round_currency(row_before / room_nights, places) if room_nights else 0,
 			"before_tax": _round_currency(row_before, places), "tax": _round_currency(row_tax, places),
 			"levy": _round_currency(row_levy, places),
-			"total": _round_currency(row_before + row_tax + row_levy, places),
+			"total": _round_currency(row_before + row_tax + row_levy + row_cleaning, places),
 		})
 		before += row_before
-		tax += row_tax
+		cleaning_total += row_cleaning
+		cleaning_tax_total += row_cleaning_tax
+		room_tax += row_room_tax
+		levy_tax += row_levy_tax
+		sold += row_sold
+		rounding += row_rounding
 		levy += row_levy
 	if refusal:
 		return {"rows": rows, "nights": len(nights), "before_tax": None, "tax": None,
 		        "levy": None, "total": None, "refusal": refusal}
-	return {"rows": rows, "nights": len(nights), "rates_include_tax": cint(prop.get("rates_include_tax")),
+	return {"rows": rows, "nights": len(nights), "rates_include_tax": tax_inclusive,
+	        "rounding": _round_currency(rounding, places),
+	        "cleaning_fee": _round_currency(cleaning_total, places), "cleaning_tax": _round_currency(cleaning_tax_total, places),
+	        "sold_subtotal": _round_currency(sold, places), "room_tax": _round_currency(room_tax, places),
+	        "levy_tax": _round_currency(levy_tax, places),
 	        "room_levy_inclusive": levy_inclusive,
 	        "room_levy_label": prop.get("room_levy_label"), "before_tax": _round_currency(before, places),
-	        "tax": _round_currency(tax, places), "levy": _round_currency(levy, places),
-	        "total": _round_currency(before + tax + levy, places)}
+	        "tax": _round_currency(room_tax + levy_tax + cleaning_tax_total + rounding, places), "levy": _round_currency(levy, places),
+	        "total": _round_currency(before + room_tax + levy_tax + levy + cleaning_total + cleaning_tax_total + rounding, places)}
 
 
 @frappe.whitelist()
@@ -13734,7 +13817,8 @@ def _group_money(gb, prices, rooming, group_folios, member_folios) -> dict:
 	folios = [f.name for f in group_folios + member_folios]
 	posted = flt(frappe.db.sql(
 		"""SELECT COALESCE(SUM(total), 0) FROM `tabFolio Charge`
-		   WHERE parent IN %(f)s AND charge_type IN ('Room', 'Meal Plan', 'Room Levy', 'Extra Guests')""",
+		   WHERE parent IN %(f)s AND (charge_type IN ('Room', 'Meal Plan', 'Room Levy', 'Extra Guests')
+		   OR (charge_type = 'Cleaning Fee' AND auto_posted = 1))""",
 		{"f": folios or [""]})[0][0])
 	open_balances = sum(f.settlement_balance for f in group_folios + member_folios)
 	# the advance alone: a settlement on the same bill is not a deposit
@@ -13782,8 +13866,10 @@ def _group_attrition(gb, prices: dict) -> dict:
 def group_detail(group_booking: str):
 	"""Everything Group Rooms Control needs: the block, per-type pickup,
 	the rooming list, the tied event and the master folio."""
+	from kamra.crs import assert_property_access
 	from kamra.group_blocks import _unpicked, effective_cutoff, parse_nightly
 	gb = frappe.get_doc("Group Booking", group_booking)
+	assert_property_access(gb.property)
 	released_on = frappe.db.get_value("Group Booking", gb.name, "released_on") \
 		if frappe.db.has_column("Group Booking", "released_on") else None
 	pickup = []
@@ -13868,8 +13954,12 @@ def group_detail(group_booking: str):
 	comp_plan = negotiated_rate_plan(gb.property, gb.company) if gb.company else None
 	live_reservations = {r.name for r in rooming if r.status in ("Confirmed", "Checked In", "Checked Out")}
 	master_balance = next((f.settlement_balance for f in group_folios if f.name == master), 0)
+	from kamra.reservation_state import GROUP_CLOSE_BLOCKING_STATUSES
+	protected = (*GROUP_CLOSE_BLOCKING_STATUSES, "No Show")
 	return {
 		"business_date": get_business_date(gb.property),
+		"can_cancel_empty_group": gb.status != "Cancelled" and not any(r.status in protected for r in rooming)
+			and not _group_bill_with_activity(gb.name),
 		"comp_governance": comp_rate_governance(gb.property, comp_plan),
 		"group": {
 			"rooms_total": rooms_total,
@@ -13905,7 +13995,22 @@ def group_detail(group_booking: str):
 	}
 
 
-def _group_rooms(group_booking: str, reservations, statuses: tuple) -> list:
+def _group_bill_with_activity(group_booking: str, *, for_update=False):
+	"""An open posting-master window that must be settled or refunded first."""
+	from kamra.folio import security_deposit_held_on_folio
+
+	names = frappe.qb.get_query(
+		"Folio", fields=["name"], filters={"group_booking": group_booking, "folio_type": "Group", "status": "Open"},
+		order_by="name", for_update=for_update,
+	).run(pluck=True)
+	for name in names:
+		bill = frappe.get_doc("Folio", name, for_update=for_update)
+		if bill.balance or bill.charges or bill.payments_total or security_deposit_held_on_folio(bill):
+			return name
+	return None
+
+
+def _group_rooms(group_booking: str, reservations, statuses: tuple, *, for_update=False) -> list:
 	"""The group's reservations in `statuses`: the ones picked on the
 	rooming list, or every room when nothing is picked."""
 	from kamra.crs import assert_property_access
@@ -13916,10 +14021,9 @@ def _group_rooms(group_booking: str, reservations, statuses: tuple) -> list:
 	filters = {"group_booking": group_booking, "status": ("in", statuses)}
 	if reservations:
 		filters["name"] = ("in", list(reservations))
-	return frappe.get_all(
-		"Reservation", filters=filters,
-		fields=["name", "room", "status", "check_in_date", "check_out_date"],
-		order_by="creation asc")
+	return frappe.db.get_values(
+		"Reservation", filters, ["name", "room", "status", "check_in_date", "check_out_date"],
+		as_dict=True, order_by="creation asc", for_update=for_update)
 
 
 def _each_room(rows: list, fn) -> dict:
@@ -14016,17 +14120,40 @@ def group_assign_rooms(group_booking: str, reservations=None):
 def group_cancel(group_booking: str, reservations=None,
                  reason: str = "Guest request", waive_fee: int = 0):
 	"""Cancel the group's confirmed rooms (the picked ones, or all), each
-	under the cancellation policy. When no active room is left the group
-	itself is marked Cancelled - unless nothing was cancelled here, or a
-	room has already stayed."""
+	under the cancellation policy. A full cancellation also closes an empty
+	group. A room that has stayed keeps the group open."""
+	from kamra.crs import assert_property_access
+	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
+	from kamra.reservation_state import GROUP_CLOSE_BLOCKING_STATUSES
+	from kamra.savings import log_action
+
+	prop = frappe.db.get_value("Group Booking", group_booking, "property")
+	assert_property_access(prop)
+	lock_property_for_inventory(prop)
+	gb = frappe.db.get_value("Group Booking", group_booking, ["status", "property"],
+	                         as_dict=True, for_update=True)
 	out = _each_room(
-		_group_rooms(group_booking, reservations, ("Confirmed",)),
+		_group_rooms(group_booking, reservations, ("Confirmed",), for_update=True),
 		lambda r: {"cancelled": 1, **(cancel_reservation(
 			r.name, reason=reason, waive_fee=cint(waive_fee)) or {})})
-	if any(x.get("cancelled") for x in out["results"]) and not frappe.db.exists(
-			"Reservation", {"group_booking": group_booking,
-			                "status": ("in", ["Confirmed", "Checked In", "Checked Out"])}):
-		frappe.db.set_value("Group Booking", group_booking, "status", "Cancelled")
+	cancelled_rooms = any(x.get("cancelled") for x in out["results"])
+	if not gb or gb.status == "Cancelled" or (reservations is not None and not cancelled_rooms):
+		return out
+	protected = GROUP_CLOSE_BLOCKING_STATUSES
+	if not cancelled_rooms:
+		protected += ("No Show",)
+	if frappe.db.get_value("Reservation", {"group_booking": group_booking, "status": ("in", protected)},
+	                       "name", for_update=True):
+		return out
+	bill = _group_bill_with_activity(group_booking, for_update=True)
+	if bill:
+		if cancelled_rooms:
+			return {**out, "group_cancelled": 0, "notice": _(
+				"The group remains open. Settle or refund the group bill and close it before cancelling the group.")}
+		frappe.throw(_("Settle or refund group bill {0} and close it before cancelling the group.").format(bill))
+	frappe.db.set_value("Group Booking", group_booking, "status", "Cancelled")
+	log_action("group_cancel", "Group Booking", group_booking, gb.property, rationale=reason)
+	out["group_cancelled"] = 1
 	return out
 
 

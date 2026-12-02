@@ -44,7 +44,7 @@ export default function Login(props: { onSuccess: () => void }) {
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<"sign-in" | "forgot">("sign-in")
   const [resetSent, setResetSent] = useState(false)
-  const [providers, setProviders] = useState<SocialLogin[]>([])
+  const [providers, setProviders] = useState<SocialLogin[] | null>(null)
   // Demo accounts only exist on the seeded demo site; hide them elsewhere.
   const [demoMode, setDemoMode] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -166,7 +166,12 @@ export default function Login(props: { onSuccess: () => void }) {
             submit()
           }}
         >
-          {providers.length > 0 && (
+          {providers?.length === 0 && (
+            <p className="text-sm text-muted-ink">
+              {t("On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.")}
+            </p>
+          )}
+          {providers && providers.length > 0 && (
             <>
               {providers.map(provider => (
                 <Button key={provider.name} type="button" className="w-full justify-center"

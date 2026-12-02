@@ -1623,5 +1623,15 @@
   "Consumption Day": "Araw ng paggamit",
   "Same Day": "Parehong araw",
   "Next Day": "Susunod na araw",
-  "Default": "Paunang itinakda"
+  "Default": "Paunang itinakda",
+  "On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.": "Sa isang nakapares na terminal, gamitin ang iyong lokal na username at password. Para sa single sign-on, gamitin ang sentral na pahina ng pag-sign in ng iyong hotel.",
+  "included": "kasama na",
+  "Room subtotal": "Subtotal ng mga kuwarto",
+  "{tax} on room levy": "{tax} sa singil sa panunuluyan",
+  "Cancel group": "Kanselahin ang booking ng grupo",
+  "Cancel this empty group?": "Kanselahin ang booking ng grupong ito na walang kuwarto?",
+  "Group cancelled.": "Kinansela na ang booking ng grupo.",
+  "Cleaning fee per room": "Bayad sa paglilinis bawat kuwarto",
+  "{tax} on cleaning fee": "{tax} sa bayad sa paglilinis",
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Bukas pa ang booking ng grupo. Bayaran ang balanse o isauli ang sobrang bayad, at isara ang kuwenta ng grupo bago kanselahin ang booking."
 }

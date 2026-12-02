@@ -301,8 +301,8 @@ export async function call<T = unknown>(
     const { pin, supervisor_pin, pin_secret, confirm_pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? pin }
     if (method === "kamra.api.decide_allowance") params.confirm_pin_secret = confirm_pin_secret ?? supervisor_pin
-  } else if (method === "kamra.api.booking_quotation" || method === "kamra.api.email_booking_quotation") {
-    // Frappe applies _lang before localizing the quote or rendering its PDF.
+  } else if (["kamra.api.booking_quotation", "kamra.api.email_booking_quotation", "kamra.api.group_cancel"].includes(method)) {
+    // Match server-localized quotations and cancellation notices to the desk language.
     params = { ...params, _lang: getLang() }
   }
   if (method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room") {

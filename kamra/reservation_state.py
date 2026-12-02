@@ -13,6 +13,9 @@ from __future__ import annotations
 # kamra.siu.availability.LIVE_STATUSES).
 LIVE_STATUSES = ("Confirmed", "Checked In", "Held", "Pending Payment")
 
+# A group cannot close while it still has prospective, live or completed stays.
+GROUP_CLOSE_BLOCKING_STATUSES = (*LIVE_STATUSES, "Checked Out", "Waitlist", "Requested", "Inquiry", "Quoted")
+
 # How long an identical agent booking (no idempotency_key) counts as a retry
 # of the first one. Lives here, not in api.py, so the frappe-free MCP
 # registry can quote it in the tool docs.
