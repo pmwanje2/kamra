@@ -1,0 +1,255 @@
+from unittest.mock import patch
+
+import frappe
+
+from kamra import folio, packages
+from kamra.ledger import ensure_default_transaction_codes, ledger_balances
+from kamra.tests.audit_fixtures import (
+	TODAY,
+	AuditTestCase,
+	d,
+	guest_folio,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
+)
+
+PROP = "UT Breakfast Package"
+
+
+class TestMealPlanPackagePosting(AuditTestCase):
+	properties = (PROP,)
+
+	def setUp(self):
+		super().setUp()
+		self.at(TODAY)
+		make_property(PROP, business_date=d(0), gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0)
+		self.rt = make_room_type(PROP, "DLX", base_price=200)
+		self.room = make_room(PROP, self.rt, "101")
+		ensure_default_transaction_codes()
+
+	def plan(self, **fields):
+		return frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Breakfast",
+			"package_elements": [{
+				"element_name": "Breakfast", "element_type": "Meal", "transaction_code": "1400",
+				"allowance_basis": "Per Adult Night", "unit_allowance": 10, "included_in_rate": 1,
+			}], **fields,
+		})
+
+	def post(self, plan):
+		plan.insert(ignore_permissions=True)
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room,
+		                       meal_plan=plan.name, adults=2)
+		self.assertFalse(res.agreed_rate)
+		folio.post_room_night(res, d(0))
+		return res, frappe.get_doc("Folio", guest_folio(res.name))
+
+	def test_flat_prices_conflict_with_included_breakfast(self):
+		for field in ("price_per_adult", "price_per_child"):
+			with self.subTest(field=field), self.assertRaisesRegex(frappe.ValidationError, "(?i)flat"):
+				self.plan(**{field: 10}).insert(ignore_permissions=True)
+
+	def test_flat_breakfast(self):
+		_, bill = self.post(self.plan(package_elements=[], price_per_adult=10))
+		self.assertEqual([(c.charge_type, c.amount) for c in bill.charges], [("Room", 200), ("Meal Plan", 20)])
+
+	def test_switch_to_elements_preserves_posted_nights(self):
+		plan = self.plan(package_elements=[], price_per_adult=10)
+		res, bill = self.post(plan)
+		plan.price_per_adult = 0
+		plan.append("package_elements", self.plan().package_elements[0].as_dict())
+		plan.save()
+		self.assertEqual([row.meal_amount for row in res.reload().night_rates], [20, 20])
+		folio.post_room_night(res, d(0))
+		folio.post_room_night(res, d(1))
+		bill.reload()
+		self.assertEqual(
+			[(c.transaction_code, c.amount) for c in bill.charges],
+			[("1000", 200), ("1100", 20), ("1000", 200), ("1100", 20)],
+		)
+
+	def test_included_breakfast_and_package_ledger(self):
+		res, bill = self.post(self.plan())
+		folio.post_room_night(res, d(0))
+		bill.reload()
+		self.assertEqual([(c.transaction_code, c.amount) for c in bill.charges], [("1000", 180), ("1400", 20)])
+		rows = frappe.get_all("Reservation Package Allowance", filters={"reservation": res.name},
+		                      fields=["name", "allocated_amount", "business_date"])
+		self.assertEqual([(r.allocated_amount, str(r.business_date)) for r in rows], [(20, str(d(0)))])
+
+		def entries():
+			return sorted(tuple(row) for row in frappe.get_all("Folio Ledger Entry", filters={
+				"folio": bill.name, "ledger": "Package", "source_name": rows[0].name,
+			}, fields=["debit", "credit"], as_list=True))
+
+		self.assertEqual(entries(), [(0, 20)])
+		trial = ledger_balances(PROP, d(0))
+		self.assertTrue(trial["in_balance"])
+		self.assertEqual(next(row["balance"] for row in trial["ledgers"] if row["ledger"] == "Package"), -20)
+		packages.consume_package_allowance(res.name, transaction_code="1400", amount=8, business_date=d(0))
+		self.assertEqual(entries(), [(0, 20), (8, 0)])
+		packages.expire_daily_allowances(res, d(1))
+		packages.settle_package_breakage(res.name)
+		self.assertEqual(entries(), [(0, 20), (8, 0), (12, 0)])
+		trial = ledger_balances(PROP, d(1))
+		self.assertEqual(next(row["balance"] for row in trial["ledgers"] if row["ledger"] == "Package"), 0)
+
+	def test_holiday_elements_take_precedence_at_night_audit(self):
+		plan = self.plan().insert()
+		holiday = frappe.get_doc({
+			"doctype": "Holiday Package", "property": PROP, "package_name": "Spa weekend",
+			"room_type": self.rt, "start_date": d(0), "end_date": d(1), "package_nights": 2,
+			"price_2_pax": 600, "elements": [{
+				"element_name": "Spa", "element_type": "Spa", "transaction_code": "3100",
+				"allowance_basis": "Per Room Night", "unit_allowance": 30, "included_in_rate": 1,
+			}],
+		}).insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
+		folio.run_night_audit(PROP, d(0))
+		rows = frappe.get_all("Reservation Package Allowance", filters={"reservation": res.name},
+		                      fields=["holiday_package", "element_name", "allocated_amount"])
+		self.assertEqual([(r.holiday_package, r.element_name, r.allocated_amount) for r in rows], [(holiday.name, "Spa", 30)])
+		self.assertTrue(packages.package_folio_view(guest_folio(res.name))["lines"])
+
+	def test_cross_property_assignment_refused_on_save(self):
+		other = make_property("UT Other Breakfast")
+		other_plan = self.plan(property=other).insert()
+		with self.assertRaisesRegex(frappe.ValidationError, "(?i)property"):
+			make_reservation(PROP, self.rt, d(0), d(2), meal_plan=other_plan.name)
+
+	def test_legacy_foreign_plan_ignored_at_posting(self):
+		other = make_property("UT Other Breakfast")
+		other_plan = self.plan(property=other).insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room)
+		res.db_set("meal_plan", other_plan.name)
+		folio.post_room_night(res, d(0))
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual([(r.transaction_code, r.amount) for r in bill.charges], [("1000", 200)])
+
+	def test_shared_stay_skips_meal_plan_elements(self):
+		plan = self.plan().insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
+		res.db_set({"share_group_id": "UT-SHARE", "share_rate_mode": "Split Equal", "is_share_primary": 1})
+		folio.post_room_night(res, d(0))
+		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+		self.assertIsNone(packages.active_package_for_reservation(res, d(0)))
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual([(r.transaction_code, r.amount) for r in bill.charges], [("1000", 200)])
+
+	def test_switch_from_elements_to_flat_at_checkout(self):
+		res, bill = self.post(self.plan())
+		res.meal_plan = self.plan(code="AP", package_elements=[], price_per_adult=10).insert().name
+		res.save()
+		folio.post_remaining_nights(res)
+		bill.reload()
+		self.assertEqual([(r.transaction_code, r.amount) for r in bill.charges],
+		                 [("1000", 180), ("1400", 20), ("1000", 200), ("1100", 20)])
+
+	def test_legacy_allowance_redeemed_and_settled_on_open_date(self):
+		res, bill = self.post(self.plan())
+		row = frappe.db.get_value("Reservation Package Allowance", {"reservation": res.name})
+		# Simulate a partially redeemed allowance from before the Package ledger existed.
+		frappe.db.delete("Folio Ledger Entry", {"ledger": "Package", "source_name": row})
+		frappe.db.set_value("Reservation Package Allowance", row, "consumed_amount", 5)
+		frappe.db.set_value("Property", PROP, "business_date", d(1))
+		with patch("kamra.business_date.can_backdate", return_value=False):
+			packages.consume_package_allowance(res.name, transaction_code="1400", amount=8, business_date=d(0))
+			packages.settle_package_breakage(res.name, business_date=d(0))
+		rows = frappe.get_all("Folio Ledger Entry", filters={"folio": bill.name, "ledger": "Package"},
+		                      fields=["business_date", "debit", "credit"])
+		self.assertEqual(sorted((str(r.business_date), r.debit, r.credit) for r in rows),
+		                 [(d(1), 0, 15), (d(1), 7, 0), (d(1), 8, 0)])
+		trial = ledger_balances(PROP, d(1))
+		self.assertEqual(next(r["balance"] for r in trial["ledgers"] if r["ledger"] == "Package"), 0)
+
+	def check_quote(self, *, inclusive, addon):
+		frappe.db.set_value("Property", PROP, "rates_include_tax", inclusive)
+		plan = self.plan()
+		element = plan.package_elements[0]
+		element.gst_rate = 10
+		element.included_in_rate = int(not addon)
+		res, bill = self.post(plan)
+		folio.post_room_night(res, d(1))
+		bill.reload()
+		expected = 444 if addon else 400 if inclusive else 404
+		self.assertEqual((res.amount_after_tax, bill.grand_total), (expected, expected))
+
+	def test_quote_includes_mixed_element_tax(self):
+		self.check_quote(inclusive=False, addon=False)
+
+	def test_quote_keeps_inclusive_sold_gross(self):
+		self.check_quote(inclusive=True, addon=False)
+
+	def test_quote_includes_addon_with_tax(self):
+		self.check_quote(inclusive=False, addon=True)
+
+	def test_legacy_breakfast_charge_without_allowance_is_not_posted_twice(self):
+		res, bill = self.post(self.plan())
+		frappe.db.delete("Reservation Package Allowance", {"reservation": res.name})
+		res.meal_plan = self.plan(code="AP", package_elements=[], price_per_adult=10).insert().name
+		res.save()
+		folio.post_remaining_nights(res)
+		bill.reload()
+		self.assertEqual([r.transaction_code for r in bill.charges if str(r.stay_date) == d(0)], ["1000", "1400"])
+
+	def test_meal_elements_allow_share_assignment(self):
+		from kamra.shares import _check_eligible
+
+		plan = self.plan().insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), room=self.room, meal_plan=plan.name)
+		_check_eligible(res)
+
+	def test_holiday_spa_and_sold_flat_meal_both_post(self):
+		plan = self.plan(code="AP", package_elements=[], price_per_adult=10).insert()
+		frappe.get_doc({
+			"doctype": "Holiday Package", "property": PROP, "package_name": "Spa weekend",
+			"room_type": self.rt, "start_date": d(0), "end_date": d(1), "package_nights": 2,
+			"price_2_pax": 400, "elements": [{
+				"element_name": "Spa", "element_type": "Spa", "transaction_code": "3100",
+				"allowance_basis": "Per Room Night", "unit_allowance": 30, "included_in_rate": 1,
+			}],
+		}).insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
+		folio.post_remaining_nights(res)
+		folio.post_remaining_nights(res)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		for day in (d(0), d(1)):
+			self.assertEqual(
+				[(c.transaction_code, c.amount) for c in bill.charges if str(c.stay_date) == day],
+				[("1000", 170), ("3100", 30), ("1100", 20)],
+			)
+		self.assertEqual(bill.grand_total, res.amount_after_tax)
+
+	def test_desk_change_from_flat_to_element_meal_plan(self):
+		old = self.plan(code="AP", package_elements=[], price_per_adult=10).insert()
+		new = self.plan().insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=old.name)
+		self.assertEqual([row.meal_amount for row in res.night_rates], [20, 20])
+		res.meal_plan = new.name
+		res.save()
+		folio.post_remaining_nights(res)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual([row.meal_amount for row in res.reload().night_rates], [0, 0])
+		self.assertEqual((res.amount_after_tax, bill.grand_total), (400, 400))
+		for day in (d(0), d(1)):
+			self.assertEqual(
+				[(c.transaction_code, c.amount) for c in bill.charges if str(c.stay_date) == day],
+				[("1000", 180), ("1400", 20)],
+			)
+		rows = frappe.get_all("Reservation Package Allowance", filters={"reservation": res.name},
+		                      fields=["business_date", "meal_plan", "allocated_amount"], order_by="business_date")
+		self.assertEqual([(str(r.business_date), r.meal_plan, r.allocated_amount) for r in rows],
+		                 [(d(0), new.name, 20), (d(1), new.name, 20)])
+
+	def test_unrelated_allowance_code_does_not_cover_flat_meal(self):
+		plan = self.plan(package_elements=[], price_per_adult=10).insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		bill.append("charges", {"reservation": res.name, "posting_date": d(0), "stay_date": d(0),
+		                        "charge_type": "Allowance", "transaction_code": "1400", "description": "Spa credit",
+		                        "qty": 1, "rate": 12, "amount": 12})
+		bill.save()
+		folio.post_room_night(res, d(0))
+		self.assertEqual([c.amount for c in bill.reload().charges if c.transaction_code == "1100"], [20])

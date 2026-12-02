@@ -185,6 +185,9 @@ class TestP13PackageAllowances(AuditTestCase):
 		brk = packages.settle_package_breakage(res.name, business_date=self.day0)
 		self.assertEqual(Decimal(str(brk["breakage_total"])), Decimal("40.000"))
 		self.assertEqual(brk["breakage_code"], "1410")
+		entries = frappe.get_all("Folio Ledger Entry", filters={"folio": guest_folio_name, "ledger": "Package"},
+		                         fields=["debit", "credit"])
+		self.assertEqual(sorted((e.debit, e.credit) for e in entries), [(0, 20), (0, 40), (20, 0), (40, 0)])
 
 		fdoc.reload()
 		self.assertEqual(Decimal(str(fdoc.charges_total)), Decimal("335.000"))

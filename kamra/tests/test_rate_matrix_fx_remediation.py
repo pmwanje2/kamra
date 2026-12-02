@@ -509,6 +509,7 @@ class NightAuditPostedAmountTest(CurrentDateTrailHarness):
 			patch.object(self.frappe, "get_all", get_all), patch.object(self.frappe, "get_doc", get_doc),
 			patch.object(self.frappe, "qb", SimpleNamespace(get_query=lambda doctype, **opts: SimpleNamespace(
 				run=lambda **_: get_all(doctype, **opts)))),
+			patch.object(self.frappe.db, "after_commit", set(), create=True),
 			patch.object(self.frappe.db, "commit", lambda: None, create=True),
 			patch.object(self.frappe.db, "set_value", lambda *args, **kwargs: None, create=True),
 			patch.object(self.folio, "nowdate", lambda: "2026-12-03"),

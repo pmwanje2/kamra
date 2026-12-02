@@ -706,7 +706,7 @@ def _check_eligible(res, *, require_active=True):
 	if not res.room or res.get("is_day_use") or is_entire_place(res.room_type):
 		frappe.throw(_("Assign a regular overnight room before sharing."))
 	from kamra.packages import active_package_for_reservation
-	if require_active and active_package_for_reservation(res):
+	if require_active and active_package_for_reservation(res, include_meal=False):
 		frappe.throw(_("Reservations with an active package cannot share a room."))
 
 
@@ -887,8 +887,8 @@ def combine_into_share(reservation: str, other_reservation: str, custom_rate: fl
 def break_share(reservation: str, new_room: str):
 	"""Detach a sharer and assign a separate room of the same type."""
 	from kamra.api import _available_rooms, _room_move_target
-	from kamra.housekeeping import clear_stay_room_state
 	from kamra.business_date import get_business_date
+	from kamra.housekeeping import clear_stay_room_state
 
 	with current_inventory_reads(), _operation(reservation) as doc:
 		members = _member_rows(doc, lock=True)
