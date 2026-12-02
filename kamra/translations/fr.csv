@@ -387,6 +387,7 @@ Cannot close the folio: {0} is owed back to the guest. Issue the refund first.,I
 Cannot create or keep an active routing instruction for cancelled group {0}.,Impossible de créer ou de conserver une instruction de routage active pour le groupe annulé {0}.
 Cannot edit fixed charges on a {0} stay.,Impossible de modifier les frais fixes sur un séjour {0}.
 Cannot move reservation from {0} to {1}.,Impossible de faire passer la réservation de {0} à {1}.
+Cannot pick up a room in cancelled group {0}.,Impossible de réserver une chambre dans le groupe annulé {0}.
 Cannot release access yet. Failed gates: {0},Impossible de libérer l'accès pour le moment. Contrôles échoués : {0}
 Cannot remove fixed charges on a {0} stay.,Impossible de supprimer les frais fixes sur un séjour {0}.
 Cannot route to cancelled group {0}.,Impossible de router vers le groupe annulé {0}.
@@ -1973,6 +1974,7 @@ Set the guaranteed pax first - an indent without a headcount is a guess.,Défini
 Set up at least one room type first.,Configurez d'abord au moins une catégorie de chambre.
 Setting,Paramètre
 Settle before check-out,Régler avant le départ
+Settle or refund group bill {0} and close it before cancelling the group.,Soldez ou remboursez la facture de groupe {0} et clôturez-la avant d’annuler le groupe.
 Settled By,Réglé par
 Settled On,Soldé le
 Setup Access From,Accès mise en place dès

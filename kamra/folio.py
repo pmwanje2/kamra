@@ -1354,6 +1354,9 @@ def _nightly_room_rate(reservation, date) -> float:
 	if locked is not None:
 		return float(locked.rate or 0)
 	plan = reservation.get("rate_plan")
+	if plan and reservation.get("agreed_rate") and not frappe.db.exists("Rate Plan", plan):
+		if _missing_plan_is_free(reservation, plan):
+			return 0.0
 	if plan and not reservation.get("agreed_rate"):
 		planned = _planned_nights(reservation, plan).get(str(getdate(date)))
 		if planned is not None:
@@ -1471,6 +1474,14 @@ def _day_use_discount(reservation, date, rt, inclusive: bool, amount: float, gst
 	        f"{label} · {amount_text(reservation.property, used)} less discount {amount_text(reservation.property, off)}")
 
 
+def _missing_plan_is_free(reservation, plan) -> bool:
+	free = reservation.get("rate_category") in ("Complimentary", "House Use")
+	frappe.logger("kamra.folio").warning(
+		"Unavailable rate plan %s for reservation %s. Using %s.", plan, reservation.name,
+		"zero room charge" if free else "the agreed or room type rate")
+	return free
+
+
 def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 	"""The stay's nights under its rate plan, priced the way pricing.quote
 	prices them (pricing.plan_stay_nights): the plan on the whole stay, a
@@ -1486,7 +1497,7 @@ def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 
 	room_types = nightly_billing_room_types(reservation)
 	default_type = billing_room_type(reservation)
-	key = (plan, str(reservation.check_in_date), str(reservation.check_out_date),
+	key = (plan, reservation.get("rate_category"), str(reservation.check_in_date), str(reservation.check_out_date),
 	       reservation.adults, reservation.children, default_type, room_types,
 	       reservation.get("over_capacity_charge"))
 	flags = getattr(reservation, "flags", None)
@@ -1515,7 +1526,11 @@ def _planned_nights(reservation, plan) -> dict[str, Decimal]:
 	except frappe.DoesNotExistError:
 		# A legacy booking can still refer to a removed rate plan.
 		result = None
-	planned = dict(zip(dates, result[0], strict=True)) if result and result[0] is not None else {}
+	if result and result[0] is not None:
+		planned = dict(zip(dates, result[0], strict=True))
+	else:
+		free = _missing_plan_is_free(reservation, plan)
+		planned = {day: Decimal(0) if free else rate for day, (rate, _) in zip(dates, nights, strict=True)}
 	if flags is not None:
 		flags["_kamra_planned_nights"] = (key, planned)
 	return planned

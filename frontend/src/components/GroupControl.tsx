@@ -85,6 +85,7 @@ interface Detail {
   room_types: { name: string; room_type_name: string }[]
   /** may this user set the billed group rate (Revenue Manager / Hotel Admin) */
   can_set_rate: boolean
+  can_cancel_empty_group: boolean
   rooming_list: Guest[]
   event: {
     name: string
@@ -326,9 +327,12 @@ export default function GroupControl({
   function groupAction(method: string, args: Record<string, unknown>, question: string, doneLabel: string) {
     if (!confirm(question)) return
     act(async () => {
-      const out = await call<{ results: RoomResult[] }>(method, { ...args, reservations })
+      const out = await call<{ results: RoomResult[]; group_cancelled?: number }>(method, { ...args, reservations })
       setSelected(new Set())
-      setNotice(summarize(out.results, doneLabel))
+      const summary = summarize(out.results, doneLabel)
+      setNotice(out.group_cancelled
+        ? [translate("Group cancelled."), out.results.length ? summary : ""].filter(Boolean).join(" ")
+        : summary)
     })
   }
   const checkInAll = () => {
@@ -576,6 +580,12 @@ export default function GroupControl({
       {/* ------------------------------ GUESTS ------------------------------ */}
       {shownTab === "guests" && (
         <div className="space-y-3">
+          {d.can_cancel_empty_group && !selected.size && (
+            <Button variant="outline" disabled={busy} onClick={() =>
+              groupAction("kamra.api.group_cancel", { group_booking: name },
+                translate("Cancel this empty group?"), translate("cancelled"))
+            }>{translate("Cancel group")}</Button>
+          )}
           {list.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <Button disabled={busy || ciCount === 0} onClick={checkInAll}>

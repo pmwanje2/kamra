@@ -366,6 +366,10 @@ class Reservation(Document):
 		assignment_changed = before and (before.room, before.sellable_unit) != (self.room, self.sellable_unit)
 		if not self._takes_new_inventory() and not self.flags.share_operation and not assignment_changed:
 			return
+		if self.group_booking and frappe.db.get_value(
+			"Group Booking", self.group_booking, "status", for_update=True
+		) == "Cancelled":
+			frappe.throw(_("Cannot pick up a room in cancelled group {0}.").format(self.group_booking))
 		from kamra.group_blocks import group_nights, restored_pickup_nights
 
 		dates = (group_nights(self.check_in_date, self.check_out_date) if requested_by_night is None

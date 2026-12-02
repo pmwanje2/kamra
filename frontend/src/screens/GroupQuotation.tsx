@@ -18,7 +18,7 @@ interface PriceRow {
   nightly: Record<string, number>
   room_nights: number
   group_rate: boolean
-  rate: number
+  sold_rate: number
   before_tax: number
   tax: number
   levy: number
@@ -50,7 +50,7 @@ interface Quote {
     attrition_pct: number
     deposit_due: number
   }
-  prices: { rates_include_tax?: number; room_levy_inclusive?: number; rows: PriceRow[]; nights: number; before_tax: number; tax: number; levy: number; total: number }
+  prices: { rates_include_tax?: number; room_levy_inclusive?: number; sold_subtotal: number; rounding?: number; room_tax: number; levy_tax: number; rows: PriceRow[]; nights: number; before_tax: number; tax: number; levy: number; total: number }
   issued_on: string
 }
 
@@ -75,8 +75,6 @@ export default function GroupQuotation() {
 
   const { property: p, group: g, prices } = d
   const inclusive = Boolean(prices.rates_include_tax || prices.room_levy_inclusive)
-  const soldAmount = (line: { total: number; tax: number; levy: number }) =>
-    line.total - (prices.rates_include_tax ? 0 : line.tax) - (prices.room_levy_inclusive ? 0 : line.levy)
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-4 flex items-center justify-between print:hidden">
@@ -144,17 +142,27 @@ export default function GroupQuotation() {
                 </td>
                 <td className="py-2 pr-2 text-right">{r.rooms}</td>
                 <td className="py-2 pr-2 text-right">{r.room_nights}</td>
-                <td className="py-2 pr-2 text-right">{money(inclusive && r.room_nights ? soldAmount(r) / r.room_nights : r.rate)}</td>
+                <td className="py-2 pr-2 text-right">{money(r.sold_rate)}</td>
                 <td className="py-2 pr-2 text-right">{money(r.tax)}</td>
                 <td className="py-2 text-right font-medium">{money(r.total)}</td>
               </tr>
             ))}
           </tbody>
           <tfoot>
-            <tr><td colSpan={5} className="pt-3 text-right text-muted-ink">{translate(inclusive ? "Room subtotal" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(inclusive ? soldAmount(prices) : prices.before_tax)}</td></tr>
-            <tr><td colSpan={5} className="text-right text-muted-ink">{translate(p.tax_label)}{Boolean(prices.rates_include_tax) && <> ({translate("included")})</>}</td><td className="text-right">{money(prices.tax)}</td></tr>
+            <tr><td colSpan={5} className="pt-3 text-right text-muted-ink">{translate(inclusive ? "Room subtotal" : "Rooms before tax")}</td><td className="pt-3 text-right">{money(prices.sold_subtotal)}</td></tr>
+            <tr><td colSpan={5} className="text-right text-muted-ink">{translate(p.tax_label)}{Boolean(prices.rates_include_tax) && <> ({translate("included")})</>}</td><td className="text-right">{money(prices.room_tax)}</td></tr>
             {prices.levy > 0 && (
               <tr><td colSpan={5} className="text-right text-muted-ink">{translate("Room levy")}{Boolean(prices.room_levy_inclusive) && <> ({translate("included")})</>}</td><td className="text-right">{money(prices.levy)}</td></tr>
+            )}
+            {prices.levy_tax > 0 && (
+              <tr><td colSpan={5} className="text-end text-muted-ink">
+                {translate("{tax} on room levy", { tax: p.tax_label })}
+                {Boolean(prices.rates_include_tax && prices.room_levy_inclusive) && <> ({translate("included")})</>}
+              </td><td className="text-end">{money(prices.levy_tax)}</td></tr>
+            )}
+            {Boolean(prices.rounding) && (
+              <tr><td colSpan={5} className="text-end text-muted-ink">{translate("Rounding")}</td>
+                <td className="text-end">{money(prices.rounding ?? 0)}</td></tr>
             )}
             <tr className="text-base font-semibold"><td colSpan={5} className="pt-1 text-right">{translate("Total")}</td><td className="pt-1 text-right">{money(prices.total)}</td></tr>
             {g.deposit_due > 0 && (
