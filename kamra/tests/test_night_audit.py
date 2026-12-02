@@ -1413,6 +1413,78 @@ class NightAuditChecklistTestCase(AuditTestCase):
 
 	# scheduled run: hold or report ---------------------------------------
 
+	def outlet_tills(self, answer):
+		def provider(method, *, response_types=None, **form):
+			if method == "hospitality_kamra.open_outlet_tills":
+				self.assertEqual(form, {"property": PROP_A, "business_date": YESTERDAY})
+				self.assertEqual(response_types, (dict, list))
+				if isinstance(answer, Exception):
+					raise answer
+				return answer
+			return None
+		return patch("kamra.erp_bridge.bridge_call", side_effect=provider)
+
+	def test_outlet_tills_merge_with_local_sessions(self):
+		local = self.open_till()
+		self.setting("use_cashier_tills", 0)
+		with self.outlet_tills(None):
+			baseline = na_mod.check_open_tills(PROP_A, YESTERDAY)
+		self.assertEqual((baseline["count"], baseline["severity"]), (1, "warn"))
+		self.assertEqual(baseline["items"][0]["session"], local)
+		expired = {"session": "expired", "transactions": 0}
+		active = {"session": "active", "transactions": 0, "will_roll_forward": 1}
+		sales = {"session": "sales", "outlet": "Bar", "user": "u", "user_name": "Cashier",
+		         "opened_at": "07:00", "business_date": YESTERDAY, "transactions": 2,
+		         "opening_float": 12.345, "cash_taken": 8.125, "will_roll_forward": 0}
+		with self.outlet_tills({"tills": [active, expired]}):
+			result = na_mod.check_open_tills(PROP_A, YESTERDAY)
+		self.assertEqual((result["count"], result["severity"]), (2, "block"))
+		self.assertEqual(result["items"][0], baseline["items"][0])
+		self.assertEqual(result["items"][1], {
+			"session": "expired", "transactions": 0, "opening_float": 0.0, "cash_taken": 0.0,
+			"user": None, "user_name": None, "cashier_id": None, "business_date": None,
+			"opened_at": None, "terminal": None, "foreign_drawers": [], "source": "outlet", "outlet": None})
+		with self.outlet_tills({"tills": [sales]}), patch("kamra.outlet_checks._places", return_value=2):
+			item = na_mod.check_open_tills(PROP_A, YESTERDAY)["items"][1]
+		self.assertEqual(item, {
+			"session": "sales", "transactions": 2, "opening_float": 12.35, "cash_taken": 8.13,
+			"user": "u", "user_name": "Cashier", "cashier_id": None, "business_date": YESTERDAY,
+			"opened_at": "07:00", "terminal": "Bar", "foreign_drawers": [], "source": "outlet", "outlet": "Bar"})
+
+	def test_scheduled_hold_respects_outlet_roll_forward(self):
+		self.setting("use_cashier_tills", 0)
+		self.setting("na_auto_audit_with_blockers", "Hold and alert")
+		row = {"session": "shift", "transactions": 0, "will_roll_forward": False}
+		with self.outlet_tills({"tills": [row]}):
+			self.assertTrue(folio_mod.run_night_audit(PROP_A, mode="scheduled")["held"])
+		self.assertEqual(self.bd(), YESTERDAY)
+		self.alerts.assert_called_once()
+		row["will_roll_forward"] = True
+		with self.outlet_tills({"tills": [row]}):
+			self.assertEqual(na_mod.check_open_tills(PROP_A, YESTERDAY)["items"], [])
+			folio_mod.run_night_audit(PROP_A, mode="scheduled")
+		self.assertEqual(self.bd(), TODAY)
+
+	def test_outlet_till_precheck_propagates_provider_errors(self):
+		row = {"session": "shift", "transactions": 0}
+		bad = [[], {}, {"tills": {}}, {"tills": ["shift"]}, {"tills": [{"transactions": 0}]},
+		       {"tills": [{"session": "shift"}]}]
+		invalid = {"session": [" ", 7], "transactions": [True, -1, 0.5, None],
+		           "will_roll_forward": [2, "0", 1.0, None]}
+		for key in ("opening_float", "cash_taken"):
+			invalid[key] = [False, float("nan"), float("inf"), "100", None]
+		for key in ("outlet", "user", "user_name", "business_date", "opened_at"):
+			invalid[key] = [7]
+		for key, values in invalid.items():
+			bad.extend({"tills": [row, {**row, key: value}]} for value in values)
+		for answer in bad:
+			with self.subTest(answer=answer), self.outlet_tills(answer), self.assertRaisesRegex(
+				ValueError, r"^Invalid outlet till response\.$"
+			):
+				na_mod.check_open_tills(PROP_A, YESTERDAY)
+		with self.outlet_tills(RuntimeError("offline")), self.assertRaisesRegex(RuntimeError, "offline"):
+			na_mod.check_open_tills(PROP_A, YESTERDAY)
+
 	def test_scheduled_run_reports_blockers_by_default(self):
 		self.open_till()
 		out = folio_mod.run_night_audit(PROP_A, mode="scheduled")
