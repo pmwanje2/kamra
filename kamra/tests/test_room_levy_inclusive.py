@@ -84,6 +84,22 @@ class InclusiveLevyTest(AuditTestCase):
 		q = api.group_price_preview(PROP_A, d(0), d(2), [{"room_type": self.rt, "rooms_blocked": 2}])
 		self.assertEqual((q["total"], q["levy"]), (4 * 398853, 8000))
 
+	def test_group_fixed_levy_with_different_rates_and_room_counts(self):
+		frappe.get_doc({
+			"doctype": "Season", "property": PROP_A, "season_name": "Second night",
+			"room_type": self.rt, "start_date": d(1), "end_date": d(1),
+			"adjustment_type": "Absolute", "adjustment_value": 120000,
+		}).insert()
+		q = api.group_price_preview(PROP_A, d(0), d(2), [
+			{"room_type": self.rt, "nightly_counts": {d(0): 3, d(1): 1}},
+		])
+		row, = q["rows"]
+		self.assertEqual(row["room_nights"], 4)
+		# The second tariff comprises 100,000 room, 18,000 VAT and the same 2,000 levy.
+		for amounts in (row, q):
+			self.assertEqual((amounts["before_tax"], amounts["tax"], amounts["levy"], amounts["total"]),
+			                 (3 * 336316 + 100000, 3 * 60537 + 18000, 4 * 2000, 3 * 398853 + 120000))
+
 	def test_shares(self):
 		rates, taxes, levy, _ = shares._night_charges(PROP_A, Decimal(398853) / Decimal("1.18"),
 			18, "Split Equal", [("lead", True, 0), ("second", False, 0)], "lead", {}, False)
