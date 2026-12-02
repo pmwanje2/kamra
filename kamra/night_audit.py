@@ -200,6 +200,7 @@ def check_open_tills(property: str, bd: str) -> dict:
 	from kamra.cashier import _session_foreign_drawers, _txn_has_currency_cols, tills_required
 	from kamra.ledger import home_currency
 	from kamra.masters import client_tender_types, payment_tender_type
+	from kamra.outlet_checks import open_outlet_tills
 
 	sess_names = [r.name for r in rows]
 	cash_by_sess: dict[str, float] = {}
@@ -237,8 +238,18 @@ def check_open_tills(property: str, bd: str) -> dict:
 		"cash_taken": flt(cash_by_sess.get(r.name, 0.0)),
 		"foreign_drawers": drawers_by_sess.get(r.name, []),
 	} for r in rows]
+	for till in open_outlet_tills(property, business_date=bd) or []:
+		if till["will_roll_forward"]:
+			continue
+		items.append({
+			"session": till["session"], "user": till["user"], "user_name": till["user_name"],
+			"cashier_id": None, "business_date": till["business_date"], "opened_at": till["opened_at"],
+			"terminal": till["outlet"], "opening_float": till["opening_float"],
+			"transactions": till["transactions"], "cash_taken": till["cash_taken"], "foreign_drawers": [],
+			"source": "outlet", "outlet": till["outlet"],
+		})
 	severity = _severity(property, "open_tills")
-	if not tills_required(property) and not any(i["transactions"] for i in items):
+	if not tills_required(property) and not any(i["transactions"] or i.get("source") == "outlet" for i in items):
 		# tills are off here: an empty till holds no money to count. One that
 		# took money still blocks, so none is dropped from the count.
 		severity = "warn"

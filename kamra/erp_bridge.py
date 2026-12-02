@@ -33,11 +33,15 @@ def run_bridge_script(script, form: dict):
 _REAL_RUN_BRIDGE_SCRIPT = run_bridge_script
 
 
+class UnexpectedResponseType(TypeError):
+	"""An installed script returned a value outside the caller's response types."""
+
+
 def call_bridge_script(script, form: dict, response_types=(dict, NoneType)) -> dict | list | None:
 	"""Run a bridge script already looked up, refusing an unexpected answer type."""
 	result = run_bridge_script(script, form)
 	if not isinstance(result, response_types):
-		raise TypeError("Unexpected integration response.")
+		raise UnexpectedResponseType("Unexpected integration response.")
 	return result
 
 

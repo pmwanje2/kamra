@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { expect, it, vi } from "vitest"
+import EndOfDayWizard from "../src/screens/EndOfDayWizard"
+
+const { rpc } = vi.hoisted(() => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
+  return { rpc: vi.fn() }
+})
+
+vi.mock("../src/lib/api", async (original) => ({
+  ...await original<typeof import("../src/lib/api")>(),
+  call: rpc,
+  getCurrentProperty: () => "Hotel",
+}))
+vi.mock("../src/lib/cashierAuth", () => ({
+  useCashierAuth: () => ({ withPin: (fn: (pin: string) => unknown) => fn("1234") }),
+}))
+
+it("routes outlet tills to their POS and only counts local tills in the wizard", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  const action = "Close each till under Finance → Cashier: count the cash and record the variance."
+  const items = [
+    { session: "S1", source: "outlet", outlet: "Pool Bar", cashier_id: null, user_name: null, user: null },
+    { session: "LOCAL", cashier_id: "Desk cashier" },
+  ]
+  rpc.mockImplementation(async (method: string) => method === "kamra.night_audit.eod_session" ? {
+    property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-24",
+    property_now: "2026-11-24 23:00:00", auto_audit_with_blockers: "Hold and alert", reports: [], acknowledgements: [], steps: [], sessions: [],
+    checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 2, items, action, resolve: "/cashier/sessions" }],
+  } : {})
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
+        <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
+      </MemoryRouter>,
+    ))
+    const [outlet, local] = host.querySelectorAll("tbody tr")
+    expect(local.textContent).toContain("Desk cashier")
+    const input = local.querySelector<HTMLInputElement>('input[aria-label="Counted cash"]')!
+    expect(input).toBeTruthy()
+    expect(local.textContent).toContain("Count and close")
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "50")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => local.querySelector("button")!.click())
+    expect(rpc).toHaveBeenCalledWith("kamra.cashier.close_session", expect.objectContaining({
+      session: "LOCAL", counted_cash: 50, pin: "1234",
+    }))
+    expect(outlet.querySelector("input")).toBeNull()
+    expect(outlet.textContent).not.toContain("Count and close")
+    expect(outlet.textContent).not.toContain("null")
+    expect(outlet.textContent).toContain("Pool Bar")
+    expect(outlet.textContent).toContain("Close in outlet POS")
+    expect(host.querySelector('a[href="/cashier/sessions"]')).toBeNull()
+    expect(host.textContent).not.toContain(action)
+    expect(host.textContent).not.toContain("close the session on its row below")
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

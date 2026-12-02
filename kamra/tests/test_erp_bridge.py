@@ -63,3 +63,14 @@ class TestERPBridge(unittest.TestCase):
 		with self.assertRaisesRegex(RuntimeError, "fixture refuses"):
 			self.bridge.bridge_call("fixture.read", property="Test Hotel")
 		self.assert_request_restored()
+
+
+class TestOutletTillBridge(unittest.TestCase):
+	def test_missing_provider_preserves_none(self):
+		from kamra import outlet_checks
+
+		with patch("kamra.erp_bridge", create=True) as bridge:
+			bridge.bridge_call.return_value = None
+			self.assertIsNone(outlet_checks.open_outlet_tills("Test Hotel"))
+			bridge.bridge_call.assert_called_once_with(
+				"hospitality_kamra.open_outlet_tills", response_types=(dict, list), property="Test Hotel")

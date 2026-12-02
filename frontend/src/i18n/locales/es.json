@@ -1,4 +1,6 @@
 {
+  "Close in outlet POS": "Cerrar en el TPV del punto de venta",
+  "Close outlet tills in the outlet POS. Count and close local tills here.": "Cierre las cajas de cada punto de venta en su TPV. Cuente y cierre aquí las cajas locales.",
   "Staff beneficiary": "Empleado beneficiario",
   "Or sign in with email and password": "O inicia sesión con tu correo electrónico y contraseña",
   "Sign in with {provider_name}": "Iniciar sesión con {provider_name}",
