@@ -1279,15 +1279,21 @@ def _charge_posted(reservation_name: str, charge_type: str, date: str, *, lock: 
 	return bool(_posted_charge_folio(reservation_name, charge_type, date, lock=lock))
 
 
-def _package_allowance_posted(reservation, date):
-	if frappe.db.exists("Reservation Package Allowance", {"reservation": reservation, "business_date": date}):
+def _meal_plan_allowance_posted(reservation, date):
+	if frappe.db.exists("Reservation Package Allowance", {
+		"reservation": reservation, "business_date": date, "meal_plan": ("is", "set"),
+	}):
 		return True
-	# Imported and pre-allowance postings can still stand on the guest's bill.
+	# A legacy charge can outlive its allowance. Its package key identifies the
+	# child row that was sold, including when the desk has since changed plans.
 	return bool(frappe.db.sql("""
 		SELECT 1 FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
+		JOIN `tabPackage Element` pe
+		  ON pe.name = SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', -2), ':', 1)
+		  AND pe.parenttype = 'Meal Plan'
 		WHERE COALESCE(NULLIF(fc.reservation, ''), f.reservation) = %s
 		  AND COALESCE(fc.stay_date, fc.posting_date) = %s
-		  AND (fc.charge_type = 'Allowance' OR fc.transaction_code = '1400')
+		  AND fc.idempotency_key LIKE 'pkg:%%'
 		  AND """ + STANDS_ON_ITS_DATE + " LIMIT 1", (reservation, date)))
 
 
@@ -2176,7 +2182,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			from kamra.pricing import property_currency, round_rate_amount
 			meal_amount = float(round_rate_amount(
 				meal_amount, 0, "Nearest", property_currency(reservation.property)))
-		if meal_amount and not _package_allowance_posted(reservation.name, date):
+		if meal_amount and not _meal_plan_allowance_posted(reservation.name, date):
 			_append_charge(folios, reservation, "Meal Plan", {
 				**dates,
 				"charge_type": "Meal Plan",

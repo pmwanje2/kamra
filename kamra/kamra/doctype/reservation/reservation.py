@@ -2326,6 +2326,12 @@ class Reservation(Document):
 						**row.as_dict(), "package_id": package_id,
 						**{k: night[k] for k in ("package", "room_gst_rate", "package_tax", "sold_room_gross") if k in night},
 					}
+		if pinned:
+			old = self.stored()
+			if old and old.meal_plan != self.meal_plan:
+				# Keep the booked room price. The meal amount belongs to the old plan.
+				for night in pinned.values():
+					night.pop("meal_amount", None)
 		tariff = None
 		if flt(self.get("agreed_rate")) > 0 and not self.agreed_rate_overrides():
 			tariff = saved_contract_tariff(self).get("tariff") or None
