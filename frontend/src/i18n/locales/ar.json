@@ -1,6 +1,8 @@
 {
   "Close in outlet POS": "أغلق الدرج في نظام نقطة بيع المنفذ",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "أغلق أدراج منافذ البيع في نظام نقطة البيع الخاص بكل منفذ. عُدّ النقد وأغلق الأدراج المحلية هنا.",
+  "Enter the manager's PIN.": "أدخل رمز PIN الخاص بالمدير.",
+  "Select the manager who is signing off.": "اختر المدير الذي سيوافق على العملية.",
   "Staff beneficiary": "الموظف المستفيد",
   "Or sign in with email and password": "أو سجّل الدخول باستخدام البريد الإلكتروني وكلمة المرور",
   "Sign in with {provider_name}": "تسجيل الدخول باستخدام {provider_name}",

@@ -1,6 +1,8 @@
 {
   "Close in outlet POS": "在营业点的收银系统中结账",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "请在各营业点的收银系统中关闭其钱箱。在此清点并关闭本地钱箱。",
+  "Enter the manager's PIN.": "输入经理的 PIN。",
+  "Select the manager who is signing off.": "选择批准此操作的经理。",
   "Staff beneficiary": "受益员工",
   "Or sign in with email and password": "或使用电子邮件和密码登录",
   "Sign in with {provider_name}": "使用 {provider_name} 登录",

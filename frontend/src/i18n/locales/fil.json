@@ -1,6 +1,8 @@
 {
   "Close in outlet POS": "Isara sa POS ng outlet",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "Isara ang mga kaha ng outlet sa POS ng outlet. Bilangin ang laman ng mga lokal na kaha at isara ang mga ito rito.",
+  "Enter the manager's PIN.": "Ilagay ang PIN ng manager.",
+  "Select the manager who is signing off.": "Piliin ang manager na mag-aapruba.",
   "Staff beneficiary": "Empleyadong benepisyaryo",
   "Or sign in with email and password": "O mag-sign in gamit ang email at password",
   "Sign in with {provider_name}": "Mag-sign in gamit ang {provider_name}",

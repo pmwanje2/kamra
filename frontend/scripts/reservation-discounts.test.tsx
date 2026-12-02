@@ -200,7 +200,11 @@ describe("BookingDialog: inline discount for new bookings and walk-ins", () => {
       await settle()
       expect(byLabel("Manager PIN")).not.toBeNull()
     }, { timeout: 3000, interval: 20 })
+    await typeInto(byLabel<HTMLInputElement>("Manager PIN")!, "4321")
+    expect(text().includes("Select the manager who is signing off.")).toBe(true)
+    await typeInto(byLabel<HTMLInputElement>("Manager PIN")!, "")
     await choose(byLabel<HTMLSelectElement>("Manager")!, "gm@test")
+    expect(text().includes("Enter the manager's PIN.")).toBe(true)
     await typeInto(byLabel<HTMLInputElement>("Manager PIN")!, "4321")
     await press("Confirm booking")
     await vi.waitFor(() => expect(rpc.mock.calls.some(([m]) => m === "kamra.api.create_booking")).toBe(true),

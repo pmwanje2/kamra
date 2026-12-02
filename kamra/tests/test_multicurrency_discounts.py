@@ -15,7 +15,7 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kamra.tests.rate_matrix_harness import Doc, PermissionDenied, RateMatrixHarness, ValidationError
 from kamra.tests.test_rate_matrix_parity_r6 import QuotePatches, stub_module
@@ -54,9 +54,7 @@ class MultiCurrencyDiscountHarness(QuotePatches, RateMatrixHarness):
 	def extra_modules(self):
 		self.action_logs: list[dict] = []
 		self.verified_supervisors: list[dict] = []
-		self.doa_bridge_calls: list[dict] = []
 		self.doa_bridge_enabled = False
-		self.doa_bridge_error: str | None = None
 		self.settings: dict[tuple[str, str], object] = {}
 
 		def _money_text(prop, amount, currency=None):
@@ -158,8 +156,8 @@ class MultiCurrencyDiscountHarness(QuotePatches, RateMatrixHarness):
 			{"user": "gm@test", "full_name": "General Manager"},
 		]
 
-		def _fake_verify_sup(prop, sup, pin, roles=None, requester=None):
-			self.verified_supervisors.append({"property": prop, "supervisor": sup, "pin": pin, "requester": requester})
+		def _fake_verify_sup(prop, sup, pin, roles=None, requester=None, **authority):
+			self.verified_supervisors.append({"property": prop, "supervisor": sup, "requester": requester, **authority})
 			if not sup or pin != "4321":
 				raise ValidationError("Wrong cashier PIN.")
 			return sup
@@ -171,22 +169,14 @@ class MultiCurrencyDiscountHarness(QuotePatches, RateMatrixHarness):
 
 		# Wire optional siteops_doa.verify_floor_authority bridge hook cleanly
 		bridge_mod = sys.modules["kamra.erp_bridge"]
-		orig_bridge_call = bridge_mod.bridge_call
 
 		def _get_bridge_script(api_method):
 			if api_method == "siteops_doa.verify_floor_authority" and self.doa_bridge_enabled:
 				return SimpleNamespace(name="DOA-002", execute_method=lambda: None)
 			return None
 
-		def _call_bridge_script(script, form, response_types=None):
-			self.doa_bridge_calls.append(dict(form))
-			if self.doa_bridge_error:
-				raise PermissionDenied(self.doa_bridge_error)
-			return {"ok": 1, "approver": form.get("approver"), "authority_event": "HAE-1"}
-
 		bridge_mod.get_bridge_script = _get_bridge_script
-		bridge_mod.call_bridge_script = _call_bridge_script
-		bridge_mod.bridge_call = orig_bridge_call
+		bridge_mod.call_bridge_script = Mock(side_effect=AssertionError("Discount called the bridge directly"))
 
 		# Tankhill UGX property + Room Type + Reason Codes + USD Rate Plan
 		self.add("Property", "Tankhill", currency="UGX", company="Tankhill Ltd",
@@ -532,15 +522,15 @@ class MultiCurrencyDiscountsCoreTests(MultiCurrencyDiscountHarness):
 		# When siteops_doa.verify_floor_authority bridge is enabled, amount passed MUST be UGX 204,292 (never 50!)
 		self.records["Approval Limit"] = []
 		self.doa_bridge_enabled = True
-		self.doa_bridge_calls.clear()
+		self.verified_supervisors.clear()
 		self.api.discount_governance(
 			"Tankhill", "Tankhill-STD", "BB-USD", q["nightly"],
 			reason_code="RATE-PROMO", check=True,
 			supervisor_user="gm@test", supervisor_pin="4321",
 		)
-		self.assertEqual(len(self.doa_bridge_calls), 1)
-		self.assertEqual(self.doa_bridge_calls[0]["amount"], TANKHILL_DISC_UGX)
-		self.assertEqual(self.doa_bridge_calls[0]["company"], "Tankhill Ltd")
+		self.assertEqual(len(self.verified_supervisors), 1)
+		self.assertEqual(self.verified_supervisors[0]["amount"], TANKHILL_DISC_UGX)
+		self.assertEqual(self.verified_supervisors[0]["company"], "Tankhill Ltd")
 
 	def test_set_agreed_rate_with_override_currency_usd_updates_home_and_logs_both(self):
 		self.roles = ["Revenue Manager"]

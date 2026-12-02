@@ -207,6 +207,12 @@ export function discountError(
   return null
 }
 
+export function managerSignOffHint(supervisor: string, pin: string): string {
+  if (pin.trim() && !supervisor) return "Select the manager who is signing off."
+  if (supervisor && !pin.trim()) return "Enter the manager's PIN."
+  return "A manager signs this off with their PIN."
+}
+
 /** Whether the booking (or Save) can go ahead: a discount needs a reason,
  * a rate plan that takes one (or a manager's fixed-rate override), and a
  * supervisor with their PIN when the server says it is over the desk's
