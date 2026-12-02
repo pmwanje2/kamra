@@ -370,6 +370,7 @@ function CheckBlock({
   if (!check) return null
   const ack = state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
+  const hasOutletTills = check.key === "open_tills" && check.items?.some((row) => row.source === "outlet")
   const glTieOut = check.key === "gl_control_tieout"
   const canOverride = !glTieOut || (!check.unverified && check.can_override_gl_variance === true)
   const minReasonLen = glTieOut ? 10 : 3
@@ -383,14 +384,16 @@ function CheckBlock({
             {check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
-        {check.resolve && needsAttention && (
+        {check.resolve && needsAttention && !hasOutletTills && (
           <AppLink to={check.resolve} className="text-xs text-accent-ink hover:underline">
             {t("Resolve")} →
           </AppLink>
         )}
       </div>
-      {needsAttention && <p className="text-xs text-muted-ink">{t(check.action)}</p>}
-      {needsAttention && !state.ran && check.severity !== "info" && (
+      {needsAttention && <p className="text-xs text-muted-ink">
+        {hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.") : t(check.action)}
+      </p>}
+      {needsAttention && !hasOutletTills && !state.ran && check.severity !== "info" && (
         <FixHelp check={check} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
@@ -796,7 +799,7 @@ export default function EndOfDayWizard() {
           <StepTable
             currency={wizardCurrency}
             cols={[
-              { key: "cashier_id", label: "Cashier", render: (r) => String(r.cashier_id || r.user_name || r.user) },
+              { key: "cashier_id", label: "Cashier", render: (r) => String(r.cashier_id || r.user_name || r.user || r.outlet || r.terminal || r.session || "") },
               { key: "business_date", label: "Business date", kind: "date" },
               { key: "opened_at", label: "Opened", render: (r) => String(r.opened_at ?? "").slice(0, 16) },
               { key: "opening_float", label: "Float", kind: "money" },
@@ -805,8 +808,10 @@ export default function EndOfDayWizard() {
             ]}
             rows={items}
             empty={translate("Every till is closed.")}
-            actions={(r) =>
-              state.ran ? null : (
+            actions={(r) => {
+              if (state.ran) return null
+              if (r.source === "outlet") return <span className="text-xs text-muted-ink">{t("Close in outlet POS")}</span>
+              return (
                 <div className="flex flex-wrap items-center justify-end gap-1.5 md:gap-1">
                   <input
                     inputMode="decimal"
@@ -834,7 +839,7 @@ export default function EndOfDayWizard() {
                   </Button>
                 </div>
               )
-            }
+            }}
           />
         )
       }

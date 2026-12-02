@@ -87,7 +87,7 @@ def open_outlet_tills(property: str, *, business_date: str | None = None) -> lis
 		form["business_date"] = business_date
 	try:
 		result = erp_bridge.bridge_call(OPEN_TILLS, response_types=(dict, list), **form)
-	except TypeError as exc:
+	except erp_bridge.UnexpectedResponseType as exc:
 		raise ValueError("Invalid outlet till response.") from exc
 	if result is None:
 		return None
@@ -95,7 +95,10 @@ def open_outlet_tills(property: str, *, business_date: str | None = None) -> lis
 	if not isinstance(rows, list):
 		raise ValueError("Invalid outlet till response.")
 	places = _places(property)
-	return [_till(row, places) for row in rows]
+	tills = [_till(row, places) for row in rows]
+	if len({till["session"] for till in tills}) != len(tills):
+		raise ValueError("Invalid outlet till response.")
+	return tills
 
 
 def _till(row, places: int) -> dict:
@@ -109,20 +112,22 @@ def _till(row, places: int) -> dict:
 	roll = row.get("will_roll_forward", False)
 	if not isinstance(roll, (bool, int)) or roll not in (0, 1):
 		raise ValueError("Invalid outlet till response.")
-	out = {"session": row["session"], "transactions": transactions, "will_roll_forward": bool(roll)}
+	out = {"session": row["session"].strip(), "transactions": transactions}
 	for key in ("outlet", "user", "user_name", "business_date", "opened_at"):
 		value = row.get(key)
 		if value is not None and not isinstance(value, str):
 			raise ValueError("Invalid outlet till response.")
-		out[key] = value
+		out[key] = value or None
 	for key in ("opening_float", "cash_taken"):
 		value = row.get(key, 0.0)
 		if isinstance(value, bool) or not isinstance(value, (int, float)):
 			raise ValueError("Invalid outlet till response.")
 		try:
-			if not math.isfinite(value):
+			if value < 0 or not math.isfinite(value):
 				raise ValueError("Invalid outlet till response.")
 			out[key] = _round_currency(value, places)
 		except ArithmeticError as exc:
 			raise ValueError("Invalid outlet till response.") from exc
+	# Check the raw cash amount: rounding for display can hide a nonzero taking.
+	out["will_roll_forward"] = bool(roll) and transactions == 0 and row.get("cash_taken", 0) == 0
 	return out
