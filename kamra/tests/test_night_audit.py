@@ -1465,6 +1465,32 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			folio_mod.run_night_audit(PROP_A, mode="scheduled")
 		self.assertEqual(self.bd(), TODAY)
 
+	def test_scheduled_hold_for_flagged_outlet_tills_with_activity(self):
+		self.setting("use_cashier_tills", 0)
+		self.setting("na_auto_audit_with_blockers", "Hold and alert")
+		for transactions, cash_taken in [(9, 500.0), (0, 10.0), (1, 0), (0, 0.0001)]:
+			row = {"session": "S1", "transactions": transactions, "cash_taken": cash_taken,
+			       "will_roll_forward": True}
+			with self.subTest(row=row), self.outlet_tills({"tills": [row]}):
+				check = na_mod.check_open_tills(PROP_A, YESTERDAY)
+				self.assertEqual([item["session"] for item in check["items"]], ["S1"])
+				self.assertEqual(check["severity"], "block")
+				self.assertTrue(folio_mod.run_night_audit(PROP_A, mode="scheduled")["held"])
+				self.assertEqual(self.bd(), YESTERDAY)
+
+	def test_outlet_till_identifiers_and_empty_text(self):
+		keys = ("outlet", "user", "user_name", "business_date", "opened_at")
+		row = {"session": " S1 ", "transactions": 0, **dict.fromkeys(keys, "")}
+		with self.outlet_tills({"tills": [row]}):
+			item, = na_mod.check_open_tills(PROP_A, YESTERDAY)["items"]
+		for key, expected in {"session": "S1", **dict.fromkeys(keys)}.items():
+			with self.subTest(key=key):
+				self.assertEqual(item[key], expected)
+		with self.outlet_tills({"tills": [row, {**row, "session": "S1"}]}), self.assertRaisesRegex(
+			ValueError, "Invalid outlet till response"
+		):
+			na_mod.check_open_tills(PROP_A, YESTERDAY)
+
 	def test_outlet_till_precheck_propagates_provider_errors(self):
 		row = {"session": "shift", "transactions": 0}
 		bad = [[], {}, {"tills": {}}, {"tills": ["shift"]}, {"tills": [{"transactions": 0}]},
@@ -1472,7 +1498,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		invalid = {"session": [" ", 7], "transactions": [True, -1, 0.5, None],
 		           "will_roll_forward": [2, "0", 1.0, None]}
 		for key in ("opening_float", "cash_taken"):
-			invalid[key] = [False, float("nan"), float("inf"), "100", None]
+			invalid[key] = [False, float("nan"), float("inf"), "100", None, -0.001, 10**400]
 		for key in ("outlet", "user", "user_name", "business_date", "opened_at"):
 			invalid[key] = [7]
 		for key, values in invalid.items():
@@ -1483,6 +1509,13 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			):
 				na_mod.check_open_tills(PROP_A, YESTERDAY)
 		with self.outlet_tills(RuntimeError("offline")), self.assertRaisesRegex(RuntimeError, "offline"):
+			na_mod.check_open_tills(PROP_A, YESTERDAY)
+
+		with patch("kamra.erp_bridge.get_bridge_script", return_value=object()), patch(
+			"kamra.erp_bridge.run_bridge_script", return_value="invalid"
+		), self.assertRaisesRegex(ValueError, "Invalid outlet till response"):
+			na_mod.check_open_tills(PROP_A, YESTERDAY)
+		with self.outlet_tills(TypeError("provider bug")), self.assertRaisesRegex(TypeError, "provider bug"):
 			na_mod.check_open_tills(PROP_A, YESTERDAY)
 
 	def test_scheduled_run_reports_blockers_by_default(self):
