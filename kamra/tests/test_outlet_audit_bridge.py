@@ -369,6 +369,12 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			        "carried_forward":debit-credit}
 		day = {"total_revenue":100, "tax":10, "gross_revenue":110, "pass_through":5, "usali_departments":[]}
 		balances = [balance("Guest",80,10),balance("AR",30,15),balance("Deposit",0,10),balance("Package",0,5)]
+		ar = next(row for row in audit_report._balances(PROP_A, TODAY) if row["ledger"] == "AR")
+		self.assertEqual((ar["city_receipts"], ar["write_offs"]), (10, 5))
+		balances[1].update(city_receipts=ar["city_receipts"], write_offs=ar["write_offs"])
+		# A later receipt must not change an equation using the frozen balances.
+		frappe.get_doc({"doctype":"City Ledger Entry", "account":acc.name, "property":PROP_A,
+		                "posting_date":TODAY, "kind":"Payment", "credit":9}).insert(ignore_permissions=True)
 		pack = {"property":PROP_A, "business_date":TODAY, "audit_report":{"periods":[day],"balances":balances},
 		        "manager_flash":{"collections":{"grand_total":26,"transfers":[
 		            {"outlet":"O", "is_direct_bill":True,"amount":4}, {"is_direct_bill":True,"amount":30}]}}}
