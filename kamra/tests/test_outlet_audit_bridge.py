@@ -234,3 +234,13 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			"outlets": [dict(OUTLET, food=80, beverage=0, total=80)], "folio_source_refs": refs}
 		self.assertEqual(audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)["total_revenue"], 87)
 		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 3)["total_revenue"], 87)
+
+	def test_unmatched_transfer(self):
+		self.answers["hospitality_kamra.outlet_room_postings"] = {"postings": [
+			dict(name="UNMATCHED", outlet="GRILL", room=None, reservation=None, folio=None,
+			     table_no=None, amount=40, posted_at=TODAY, mismatch=False)]}
+		checks = night_audit.run_checks(PROP_A, TODAY)
+		check, = [c for c in checks if c["key"] == "pos_room_postings"]
+		self.assertEqual((check["severity"], check["mismatches"], check["amount"]), ("warn", 1, 40))
+		self.assertTrue(check["items"][0]["room_mismatch"])
+		self.assertNotIn(check, night_audit.open_blockers(checks))
