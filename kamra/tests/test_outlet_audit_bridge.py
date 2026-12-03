@@ -570,3 +570,19 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			self.assertNotIn(f"({order})", void)
 			period = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
 			self.assertEqual((period["food"], period["total_revenue"], period["tax"]), (0, 0, 0))
+
+	def test_provider_message_log(self):
+		from kamra.outlet_checks import read_outlet_report
+
+		for provider_logs_error in (False, True):
+			with self.subTest(provider_logs_error=provider_logs_error), patch.object(frappe.local, "message_log", []):
+				frappe.msgprint("Existing audit notice")
+				existing = list(frappe.local.message_log)
+				def denied():
+					if provider_logs_error:
+						frappe.throw("Verification refused", frappe.PermissionError)
+					raise frappe.PermissionError("Verification refused")
+				result, warning = read_outlet_report(denied)
+				self.assertIsNone(result)
+				self.assertEqual(warning["status"], "Unverified")
+				self.assertEqual(frappe.local.message_log, existing)
