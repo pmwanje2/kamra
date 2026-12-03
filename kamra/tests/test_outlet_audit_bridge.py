@@ -586,3 +586,13 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 				self.assertIsNone(result)
 				self.assertEqual(warning["status"], "Unverified")
 				self.assertEqual(frappe.local.message_log, existing)
+
+	def test_verification_warning_copy(self):
+		from kamra.outlet_checks import read_outlet_report
+
+		def refused():
+			raise frappe.PermissionError("Property could not be verified")
+
+		_, warning = read_outlet_report(refused)
+		self.assertEqual(warning["status"], "Unverified")
+		self.assertEqual(warning["message"], frappe._("Outlet verification unavailable. Figures shown are partial."))
