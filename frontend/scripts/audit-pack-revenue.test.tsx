@@ -39,3 +39,10 @@ it("prints the executive sheets before cashiering and the trial balance before l
   expect(keys.indexOf("trial_balance")).toBeLessThan(keys.indexOf("guest_ledger"))
   expect(keys.indexOf("rate_variance")).toBeLessThan(keys.indexOf("no_shows"))
 })
+
+it("identifies an unverified departmental reconciliation explicitly", () => {
+  const Body = REPORTS.find(r => r.key === "trial_balance")!.Body
+  const html = renderToStaticMarkup(<Body p={{departmental_reconciliation:{status:"Unverified",lhs:115,rhs:null,variance:null}}}/>)
+  expect(html).toContain("Unverified")
+  expect(html).toContain("Variance")
+})
