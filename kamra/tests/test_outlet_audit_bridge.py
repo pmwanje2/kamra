@@ -519,3 +519,27 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 				self.assertEqual((result["net"], result["delta_g"]), (revenue, revenue))
 				memo = result["package_entitlement"]
 				self.assertEqual((memo["opening"], memo["movement"], memo["closing"]), entitlement)
+
+	def test_exact_native_order_reference(self):
+		from kamra import pos
+		from kamra.tests.test_folio_leaks import FolioLeaksTestCase
+
+		rt = make_room_type(PROP_A)
+		room = make_room(PROP_A, rt, "101")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=room)
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			outlet, item, _ = FolioLeaksTestCase.outlet(self)
+			order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+			                         room=room, order_type="Room Service")["order"]
+			pos.deliver_order(order)
+			folio = guest_folio(stay.name)
+			for ref in (order[:-1], order + "-missing"):
+				api.add_folio_charge(folio, "Food & Beverage", f"Desk charge ({ref})", 7, gst_rate=0)
+			with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
+				period = audit_report._period(PROP_A, "Year to date", TODAY[:4] + "-01-01", TODAY, 1)
+		self.assertEqual(period["outlets"][0]["to_rooms"], 200)
+		self.assertEqual((period["food"], period["total_revenue"]), (214, 214))
+		for call in queries.call_args_list:
+			query = str(call.args[0]).lower()
+			if "tabpos order" in query and "tabfolio charge" in query:
+				self.assertNotRegex(query, r"like\s+concat\(", "wildcard order join in period aggregation")
