@@ -376,7 +376,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		frappe.get_doc({"doctype":"City Ledger Entry", "account":acc.name, "property":PROP_A,
 		                "posting_date":TODAY, "kind":"Payment", "credit":9}).insert(ignore_permissions=True)
 		pack = {"property":PROP_A, "business_date":TODAY, "audit_report":{"periods":[day],"balances":balances},
-		        "manager_flash":{"collections":{"grand_total":26,"transfers":[
+		        "manager_flash":{"collections":{"grand_total":21,"transfers":[
 		            {"outlet":"O", "is_direct_bill":True,"amount":4}, {"is_direct_bill":True,"amount":30}]}}}
 		def reconcile():
 			return night_audit._departmental_reconciliation(pack)
@@ -465,3 +465,57 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		                *(s["postings_warning"] for s in pack["revenue_centres"].values())):
 			self.assertEqual(warning["status"], "Unverified")
 			self.assertTrue(warning["message"])
+
+	def test_two_night_entitlement(self):
+		from kamra import folio, packages
+		from kamra.ledger import ensure_default_transaction_codes
+		from kamra.outlet_checks import OUTLET_REVENUE
+
+		make_property(PROP_A, business_date=TODAY, gst_rate_low=0, gst_rate_high=0)
+		ensure_default_transaction_codes()
+		rt = make_room_type(PROP_A, base_price=200)
+		plan = frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP_A, "code": "CP", "label": "Breakfast",
+			"package_elements": [{"element_name": "Breakfast", "element_type": "Meal",
+				"transaction_code": "1400", "allowance_basis": "Per Room Night",
+				"unit_allowance": 60, "included_in_rate": 1, "consumption_day": "Next Day"}],
+		}).insert()
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", meal_plan=plan.name,
+		                        room=make_room(PROP_A, rt, "101"))
+		with patch("kamra.packages.post_package_night_split", wraps=packages.post_package_night_split) as split:
+			folio.post_room_night(stay, TODAY)
+			split.assert_called_once()
+
+		def close(day):
+			return night_audit._departmental_reconciliation({
+				"property": PROP_A, "business_date": day,
+				"audit_report": {"periods": [audit_report._period(PROP_A, "Day", day, day, 1)],
+				                 "balances": audit_report._balances(PROP_A, day)},
+				"manager_flash": {"collections": reports._collection_summary(PROP_A, day, day)},
+			})
+
+		posting = close(TODAY)
+		tomorrow = d(1)
+		self.at(tomorrow, "kamra.folio", "kamra.business_date", "kamra.ledger")
+		frappe.db.set_value("Property", PROP_A, "business_date", tomorrow)
+		check = "BREAKFAST-1"
+		used = packages.consume_package_allowance(stay.name, transaction_code="1400", amount=100,
+		                                          business_date=tomorrow, source_ref=check)
+		self.assertEqual((used["absorbed"], used["guest_overage"]), (60, 40))
+		# The external provider stamps the folio overage and reports that same source reference.
+		frappe.db.set_value("Folio Charge", {"parent": used["overage_folio"],
+			"idempotency_key": f"pkgover:{stay.name}:{check}"}, "source_ref", check)
+		def breakfast(method, **form):
+			if method == OUTLET_REVENUE:
+				self.assertEqual((form["property"], form["from_date"], form["to_date"]), (PROP_A, tomorrow, tomorrow))
+				return {"outlets": [dict(OUTLET, bills=1, food=40, beverage=0, total=40, to_rooms=40,
+				                         package_allowance_applied=60)], "folio_source_refs": [check]}
+		with patch("kamra.erp_bridge.bridge_call", side_effect=breakfast):
+			consumption = close(tomorrow)
+
+		for result, revenue, entitlement in ((posting, 200, (0, 60, 60)), (consumption, 40, (60, -60, 0))):
+			with self.subTest(revenue=revenue):
+				self.assertEqual((result["status"], result["variance"]), ("Balanced", 0))
+				self.assertEqual((result["net"], result["delta_g"]), (revenue, revenue))
+				memo = result["package_entitlement"]
+				self.assertEqual((memo["opening"], memo["movement"], memo["closing"]), entitlement)

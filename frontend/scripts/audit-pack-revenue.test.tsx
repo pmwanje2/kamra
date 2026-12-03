@@ -62,3 +62,14 @@ it.each([
   const html = renderToStaticMarkup(<Body p={{departmental_reconciliation: {status}}}/>)
   expect(html.match(new RegExp('<span class="([^"]*)">' + status + '</span>'))?.[1]).toContain(tone)
 })
+
+it("keeps the package entitlement opening, movement and closing below the control ledgers", () => {
+  const Body = REPORTS.find(r => r.key === "trial_balance")!.Body
+  const html = renderToStaticMarkup(<Body p={{
+    departmental_reconciliation: {status: "Balanced", package_entitlement: {opening: 60, movement: -60, closing: 0}},
+    ledger_balances: {ledgers: [{ledger: "Guest", debit: 40}]},
+  }}/>)
+  expect(html.indexOf("Package entitlement ledger")).toBeGreaterThan(html.indexOf(">Guest<"))
+  expect(html).toContain("-60")
+  expect(html).not.toContain("deposit and package liabilities")
+})
