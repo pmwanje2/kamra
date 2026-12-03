@@ -775,6 +775,10 @@ function TrialBalance({ p }: { p: Pack }) {
   const { t } = useT()
   const { money } = usePackMoney()
   const tb = p.ledger_balances || { ledgers: [] }
+  const memo = p.departmental_reconciliation?.package_entitlement
+  const ledgers = (tb.ledgers || []).filter((row: Period) => !memo || row.ledger !== "Package")
+  const debit = memo ? sum(ledgers, "debit") : tb.total_debit
+  const credit = memo ? sum(ledgers, "credit") : tb.total_credit
   const codes = p.revenue_by_transaction_code?.rows || []
   const tieout = p.gl_control_tieout && typeof p.gl_control_tieout === "object"
     ? (p.gl_control_tieout as ControlTieOutSummary)
@@ -790,7 +794,9 @@ function TrialBalance({ p }: { p: Pack }) {
           <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : p.departmental_reconciliation.status === "Out of Balance" ? "rose" : "amber"}>
             {t(p.departmental_reconciliation.status)}
           </Badge>
-          <p className="my-2 text-sm">{t("Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposit and package liabilities + write-offs")}</p>
+          <p className="my-2 text-sm">{t(p.departmental_reconciliation.delta_k != null
+            ? "Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposit and package liabilities + write-offs"
+            : "Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposits + write-offs")}</p>
           <DataTable rows={[p.departmental_reconciliation]} cols={[
             amountCol("lhs","Charges"), amountCol("rhs","Settlement and ledger movement"),amountCol("variance","Variance"),
             amountCol("city_transfers","City ledger transfers"),amountCol("write_offs","Write-offs"),
@@ -813,11 +819,11 @@ function TrialBalance({ p }: { p: Pack }) {
             render: (r) => (r.unverified ? t("Not verified") : r.balance == null ? "—" : money(r.balance)),
           },
         ]}
-        rows={tb.ledgers || []}
+        rows={ledgers}
         total={{
           ledger: t("Total"),
-          debit: money(tb.total_debit),
-          credit: money(tb.total_credit),
+          debit: money(debit),
+          credit: money(credit),
           // a pack carries the folio reconciliation from this release on;
           // an older pack's in_balance compared debits with credits, which
           // never match while guests owe money - show the net instead
@@ -829,9 +835,13 @@ function TrialBalance({ p }: { p: Pack }) {
                   ? t("Kept in the accounting system")
                   : t("Agrees with folios")
               : t("Differs from folios by {amount}", { amount: money(tb.reconciliation.difference) })
-            : money(Number(tb.total_debit ?? 0) - Number(tb.total_credit ?? 0)),
+            : money(Number(debit ?? 0) - Number(credit ?? 0)),
         }}
       />
+      {memo && <>
+        <Sub>{t("Package entitlement ledger (memo)")}</Sub>
+        <DataTable rows={[memo]} cols={[amountCol("opening", "Opening"), amountCol("movement", "Movement"), amountCol("closing", "Closing")]}/>
+      </>}
       <Sub>{t("Revenue by transaction code")}</Sub>
       <DataTable
         cols={[

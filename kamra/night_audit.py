@@ -1728,10 +1728,16 @@ def _departmental_reconciliation(pack):
 	          "gross": day["gross_revenue"], "pass_through": p, "payments": collections["grand_total"],
 	          "city_transfers": sum(r["amount"] for r in transfers if not r.get("outlet")),
 	          "lhs": lhs, "rhs": None, "variance": None, "net_ledger_movement": None, "status": "Unverified"}
+	package = balances.get("Package")
+	if package and all(package.get(k) is not None for k in ("brought_forward", "debit", "credit", "carried_forward")):
+		# Entitlements are credit-positive. Their sale already debits Guest and earns revenue.
+		result["package_entitlement"] = {"opening": -package["brought_forward"],
+		                                 "movement": _r(package["credit"] - package["debit"], places),
+		                                 "closing": -package["carried_forward"]}
 	if day.get("outlet_warning") or collections.get("outlet_warning") or any(
 		key not in balances or balances[key].get("kept_in_erp") or balances[key].get("unverified")
 		or balances[key]["debit"] is None or balances[key]["credit"] is None
-		for key in ("Guest","AR","Deposit","Package")
+		for key in ("Guest", "AR", "Deposit")
 	):
 		return result
 
@@ -1739,19 +1745,19 @@ def _departmental_reconciliation(pack):
 	write_offs = balances["AR"].get("write_offs")
 	if city_receipts is None or write_offs is None:
 		return result
-	# Debtor increases are debit-positive. Deposit and package liabilities
-	# increase on credit. A guest-to-city transfer is already in G and A.
+	# Debtor increases are debit-positive. Deposits increase on credit.
+	# A guest-to-city transfer is already in G and A.
 	def movement(key):
 		return balances[key]["debit"] - balances[key]["credit"]
 	g, ar = movement("Guest"), movement("AR")
-	d, k = -movement("Deposit"), -movement("Package")
+	d = -movement("Deposit")
 	x = sum(r["amount"] for r in transfers if r.get("outlet"))
 	c = collections["grand_total"] + flt(city_receipts)
-	change = g + ar + x - d - k
+	change = g + ar + x - d
 	rhs = _r(c + change + flt(write_offs), places)
 	variance = _r(lhs - rhs, places)
 	return {**result, "city_receipts":flt(city_receipts), "write_offs":flt(write_offs),
-	        "payments":_r(c, places), "delta_g":g, "delta_a":ar, "delta_x":x, "delta_d":d, "delta_k":k,
+	        "payments":_r(c, places), "delta_g":g, "delta_a":ar, "delta_x":x, "delta_d":d,
 	        "net_ledger_movement":_r(change, places), "rhs":rhs, "variance":variance,
 	        "status":"Balanced" if variance == 0 else "Out of Balance"}
 
