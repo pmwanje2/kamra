@@ -136,9 +136,9 @@ def _day_stats(property: str, date: str, total_rooms: int) -> dict:
 
 def _operated_revenue(property, start, end, summary):
 	from kamra import audit_report
-	banquet = audit_report._banquets(property, start, end)["total"]
-	if not (summary.get("external_provider") or summary["outlets"] or banquet):
+	if summary.get("provider_missing"):
 		return None
+	banquet = audit_report._banquets(property, start, end)["total"]
 	f = audit_report._folio(property, start, end, exclude_source_refs=summary["folio_source_refs"])
 	fnb = sum(o["total"] for o in summary["outlets"] if o["usali_department"] == "Food & Beverage") + f["food"] + f["beverage"] + f["meal_plan_minibar"]
 	other = f["other"] + banquet

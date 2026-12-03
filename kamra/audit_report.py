@@ -115,7 +115,9 @@ def _outlet_data(property, start, end):
 
 	if erp_pos_url():
 		summary = outlet_revenue_summary(property, start, end)
-		return {**summary, "external_provider": True} if summary is not None else {"outlets": [], "folio_source_refs": []}
+		if summary is None:
+			return {"outlets": [], "folio_source_refs": [], "provider_missing": True}
+		return summary
 	return _local_outlets(property, start, end)
 
 
