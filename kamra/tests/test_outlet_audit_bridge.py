@@ -341,3 +341,12 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(len(calls), 2)
 		self.assertEqual([r["bill_no"] for r in sheet["day"]["room_postings"]], ["D"])
 		self.assertCountEqual([r["bill_no"] for r in sheet["mtd"]["room_postings"]], ["D", "M"])
+
+	def test_package_ledger_movement(self):
+		from kamra.ledger import write_ledger_entry
+		rt = make_room_type(PROP_A, "STD")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		write_ledger_entry(property=PROP_A, folio=guest_folio(stay.name), ledger="Package", credit=35)
+		row = {r["ledger"]:r for r in audit_report._balances(PROP_A, TODAY)}["Package"]
+		self.assertEqual((row["brought_forward"], row["credit"], row["carried_forward"]), (0, 35, -35))
