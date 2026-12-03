@@ -530,7 +530,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		with patch("kamra.erp_books.erp_pos_url", return_value=None):
 			outlet, item, _ = FolioLeaksTestCase.outlet(self)
 			# Menu labels are free text. Only the marker appended by the POS identifies this sale.
-			frappe.db.set_value("Menu Item", item, "item_name", "Breakfast (ORD-MENU)")
+			frappe.db.set_value("Menu Item", item, "item_name", "Breakfast (ORD-00005) - special")
 			order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
 			                         room=room, order_type="Room Service")["order"]
 			pos.deliver_order(order)
@@ -540,8 +540,33 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as queries:
 				period = audit_report._period(PROP_A, "Year to date", TODAY[:4] + "-01-01", TODAY, 1)
 		self.assertEqual(period["outlets"][0]["to_rooms"], 200)
+		tax_query, = [call for call in queries.call_args_list if "AS bill, SUM(fc.gst_amount)" in str(call.args[0])]
+		self.assertIn("fc.posting_date >= %(start)s", tax_query.args[0])
 		self.assertEqual((period["food"], period["total_revenue"]), (214, 214))
 		for call in queries.call_args_list:
 			query = str(call.args[0]).lower()
 			if "tabpos order" in query and "tabfolio charge" in query:
 				self.assertNotRegex(query, r"like\s+concat\(", "wildcard order join in period aggregation")
+
+	def test_truncated_native_void(self):
+		from kamra import pos
+		from kamra.tests.test_folio_leaks import FolioLeaksTestCase
+
+		rt = make_room_type(PROP_A)
+		room = make_room(PROP_A, rt, "101")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=room)
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			outlet, item, _ = FolioLeaksTestCase.outlet(self)
+			frappe.db.set_value("Menu Item", item, "item_name", "Breakfast " + "x" * 125)
+			order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+			                         room=room, order_type="Room Service")["order"]
+			pos.deliver_order(order)
+			folio = guest_folio(stay.name)
+			charge, = frappe.get_doc("Folio", folio).charges
+			self.assertEqual(len(charge.description), 140)
+			self.assertTrue(charge.description.endswith(f"({order})"))
+			api.void_folio_charge(folio, charge.name, reason="Wrong guest")
+			void = frappe.db.get_value("Folio Charge", {"reversal_of": charge.name}, "description")
+			self.assertNotIn(f"({order})", void)
+			period = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
+			self.assertEqual((period["food"], period["total_revenue"], period["tax"]), (0, 0, 0))
