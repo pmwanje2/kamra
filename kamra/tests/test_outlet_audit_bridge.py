@@ -323,3 +323,21 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual((flash["today"]["total_revenue"], flash["mtd"]["total_revenue"]), (150, 200))
 		self.assertEqual(flash["trend"][-1]["total_revenue"], 150)
 		self.assertIsNone(flash["trend"][-2]["total_revenue"])
+
+	def test_postings_call_budget(self):
+		start = TODAY[:8] + "01"
+		calls = []
+		def provider(method, **form):
+			calls.append(form)
+			row = dict(name="D",outlet="O",room=None,reservation=None,folio="F",table_no=None,
+			           amount=10,posted_at=TODAY,mismatch=False)
+			if form.get("from_date") == start:
+				return {"from_date": start, "to_date": TODAY, "postings":[row, dict(row,name="M",posted_at=start)]}
+			return {"postings":[row]}
+		periods = [dict(outlets=[], payments_by_mode=[], taxes_by_account=[], direct_postings=[], from_date=s)
+		           for s in (TODAY, start)]
+		with patch("kamra.erp_bridge.bridge_call", side_effect=provider):
+			sheet = night_audit._revenue_centres(PROP_A, TODAY, periods)
+		self.assertEqual(len(calls), 2)
+		self.assertEqual([r["bill_no"] for r in sheet["day"]["room_postings"]], ["D"])
+		self.assertCountEqual([r["bill_no"] for r in sheet["mtd"]["room_postings"]], ["D", "M"])
