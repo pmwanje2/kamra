@@ -779,7 +779,7 @@ function TrialBalance({ p }: { p: Pack }) {
           {key:"name",label:"Department"}, amountCol("net","Net"), amountCol("tax","Tax"), amountCol("gross","Gross"),
         ]}/>
         {p.departmental_reconciliation.status && <>
-          <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : "amber"}>
+          <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : p.departmental_reconciliation.status === "Out of Balance" ? "rose" : "amber"}>
             {t(p.departmental_reconciliation.status)}
           </Badge>
           <p className="my-2 text-sm">{t("Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposit and package liabilities + write-offs")}</p>
