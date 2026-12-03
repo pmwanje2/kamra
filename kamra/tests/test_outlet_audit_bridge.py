@@ -308,3 +308,18 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			     folio="F", table_no=None, amount=40, posted_at=TODAY, mismatch=False)]}
 		row, = night_audit.check_pos_room_postings(PROP_A, TODAY)["items"]
 		self.assertEqual((row["outlet"], row["outlet_id"]), ("Lobby Grill", "ID-1"))
+
+	def test_range_call_budget(self):
+		calls = []
+		def provider(method, **form):
+			if method.endswith("outlet_revenue_summary"):
+				calls.append((form["from_date"], form["to_date"]))
+				net = 150 if form["from_date"] == TODAY else 200
+				return {"outlets": [dict(OUTLET, food=net, beverage=0, total=net)]}
+			return None
+		with patch("kamra.erp_bridge.bridge_call", side_effect=provider):
+			flash = reports.manager_flash(PROP_A, TODAY)
+		self.assertCountEqual(calls, [(TODAY,TODAY), (TODAY[:8]+"01",TODAY)])
+		self.assertEqual((flash["today"]["total_revenue"], flash["mtd"]["total_revenue"]), (150, 200))
+		self.assertEqual(flash["trend"][-1]["total_revenue"], 150)
+		self.assertIsNone(flash["trend"][-2]["total_revenue"])
