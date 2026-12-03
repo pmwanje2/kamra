@@ -155,6 +155,13 @@ class InclusiveLevyTest(AuditTestCase):
 		self.assertEqual(reports._day_stats(PROP_A, TODAY, 1)["total_revenue"], period["total_revenue"])
 		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 1)["total_revenue"], period["total_revenue"])
 
+	def test_missing_outlet_script_keeps_levy_with_tax(self):
+		from unittest.mock import patch
+		folio.post_room_night(self.stay(), TODAY)
+		with patch("kamra.erp_books.erp_pos_url", return_value="/pos"), patch("kamra.erp_bridge.bridge_call", return_value=None):
+			self.assertEqual(reports._day_stats(PROP_A, TODAY, 1)["total_revenue"], 336316)
+			self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 1)["total_revenue"], 336316)
+
 	def test_real_finance_settings_schema(self):
 		schema = settings.settings_schema(PROP_A)
 		finance = next(m for m in schema["modules"] if m["id"] == "finance")
