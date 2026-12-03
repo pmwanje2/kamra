@@ -90,20 +90,28 @@ def cashier_breakdown(property, bd, sessions, collections):
 
 	places = _currency_places(property)
 	desk = frappe.db.sql("""
-		SELECT COALESCE((
-		    SELECT IF(COUNT(DISTINCT ct.posted_by)=1, MAX(ct.posted_by), NULL)
-		    FROM `tabCashier Transaction` ct
-		    WHERE ct.property=f.property AND ct.folio=f.name AND ct.business_date=fp.posting_date
-		      AND ct.kind IN ('Payment','Refund') AND ct.mode=fp.mode AND ct.amount=fp.amount
-		      AND ct.session=posting.session
-		), posting.posted_by) AS user, fp.mode, fp.amount
+		SELECT posting.posted_by AS user, posting.session, fp.parent AS folio, fp.mode, fp.amount, fp.reference
 		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
 		LEFT JOIN `tabFolio Ledger Entry` posting ON posting.name=(
 		    SELECT le.name FROM `tabFolio Ledger Entry` le WHERE le.property=f.property
 		      AND le.folio=fp.parent AND le.source_name=fp.name
 		      AND le.source_doctype IN ('Folio Payment','Security Deposit Refund')
 		    ORDER BY le.creation, le.name LIMIT 1)
-		WHERE f.property=%s AND fp.posting_date=%s AND IFNULL(fp.transfer_group_key, '')=''""", (property, bd), as_dict=True)
+		WHERE f.property=%s AND fp.posting_date=%s AND IFNULL(fp.transfer_group_key, '')=''
+		ORDER BY fp.creation, fp.name""", (property, bd), as_dict=True)
+	# Receipt references need not be unique. Consume each till posting just
+	# once within the ledger-linked session, even for equal cash amounts.
+	till_users = defaultdict(list)
+	for session, folio, mode, amount, reference, actor in frappe.db.sql("""
+		SELECT session, folio, mode, amount, reference, posted_by FROM `tabCashier Transaction`
+		WHERE property=%s AND business_date=%s AND IFNULL(folio,'')!=''
+		  AND IFNULL(pos_order,'')='' AND kind IN ('Payment','Refund')
+		ORDER BY creation DESC, name DESC""", (property, bd)):
+		till_users[(session, folio, mode, amount, reference or "")].append(actor)
+	for payment in desk:
+		actors = till_users[(payment.session, payment.folio, payment.mode, payment.amount, payment.reference or "")]
+		if actors:
+			payment.user = actors.pop()
 	native = frappe.db.sql("""
 		SELECT posted_by AS user, outlet, mode, SUM(amount) AS amount FROM `tabCashier Transaction`
 		WHERE property=%s AND business_date=%s AND IFNULL(pos_order,'')!='' AND kind IN ('Payment','Refund')
