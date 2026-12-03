@@ -134,6 +134,20 @@ def _day_stats(property: str, date: str, total_rooms: int) -> dict:
 	return _day_parts(property, date, total_rooms)[0]
 
 
+def _dashboard_outlets(property, start, end):
+	from kamra.audit_report import _outlet_data
+	from kamra.erp_books import erp_pos_url
+	try:
+		return _outlet_data(property, start, end)
+	except frappe.PermissionError:
+		if not erp_pos_url():
+			raise
+		frappe.clear_last_message()
+		return {"outlets": [], "folio_source_refs": [], "provider_missing": True,
+		        "outlet_warning": {"status": "Unverified", "reason": "outlet_permission_denied",
+		                           "message": frappe._("Outlet figures are unavailable for your role. Figures shown are partial.")}}
+
+
 def _operated_revenue(property, start, end, summary):
 	from kamra import audit_report
 	if summary.get("provider_missing"):
@@ -185,8 +199,7 @@ def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
 		with_occupied,
 	)
 	rules = category_rules(property)
-	from kamra.audit_report import _outlet_data
-	summary = _outlet_data(property, date, date)
+	summary = _dashboard_outlets(property, date, date)
 	rooms = posted_rooms(property, date, date, rules, exclude_source_refs=summary["folio_source_refs"])
 	bridged = _operated_revenue(property, date, date, summary)
 	if bridged is None:
@@ -224,6 +237,7 @@ def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
 	                       revpar_rooms=total_rooms)
 	return ({
 		**projected,
+		"outlet_warning": summary.get("outlet_warning"),
 		"date": str(date),
 		"rooms_sold": sold,
 		# the rooms the occupancy counts (a category left out of it is not)
@@ -338,10 +352,9 @@ def movement_counts(property: str, start: str, date: str) -> dict:
 
 
 def _collection_summary(property, start, end):
-	from kamra.audit_report import _outlet_data
 	from kamra.ledger import _currency_places, _round_currency
 
-	summary = _outlet_data(property, start, end)
+	summary = _dashboard_outlets(property, start, end)
 	desk = frappe.db.sql("""
 		SELECT fp.mode, COUNT(*) AS txns, SUM(fp.amount) AS amount,
 		       IF(IFNULL(fp.transfer_group_key, '') != '', 1, 0) AS internal_transfer
@@ -370,7 +383,7 @@ def _collection_summary(property, start, end):
 			add(row, "outlets")
 	for row in modes.values():
 		row["total"] = _round_currency(row["front_desk"] + row["outlets"], places)
-	return {"date": start, "modes": sorted(modes.values(), key=lambda r: -r["total"]),
+	return {"date": start, "outlet_warning": summary.get("outlet_warning"), "modes": sorted(modes.values(), key=lambda r: -r["total"]),
 	        "transfers": transfers, "source": "folio_and_outlets",
 	        "grand_total": _round_currency(sum(r["total"] for r in modes.values()), places)}
 
@@ -426,7 +439,7 @@ def manager_flash(property: str, date: str | None = None,
 		})
 
 	return {
-		**dates, "from_date": str(start), "total_rooms": total_rooms,
+		**dates, "outlet_warning": collections.get("outlet_warning"), "from_date": str(start), "total_rooms": total_rooms,
 		"sellable": sellable,
 		"os_rooms": _out_of_service(property),
 		"available_rooms": days[-1]["available_rooms"],
@@ -484,8 +497,7 @@ def range_stats(property: str, start, end, total_rooms: int) -> dict:
 	a query per day - year to date is a year of days."""
 	from kamra.room_statistics import category_rules, posted_rooms, room_figures
 	rules = category_rules(property)
-	from kamra.audit_report import _outlet_data
-	summary = _outlet_data(property, start, end)
+	summary = _dashboard_outlets(property, start, end)
 	rooms = posted_rooms(property, start, end, rules, exclude_source_refs=summary["folio_source_refs"])
 	bridged = _operated_revenue(property, start, end, summary)
 	if bridged is None:
@@ -504,7 +516,8 @@ def range_stats(property: str, start, end, total_rooms: int) -> dict:
 	else:
 		total_revenue = rooms["room_revenue"] + sum(bridged)
 	n = total_rooms * ((getdate(end) - getdate(start)).days + 1)
-	return {"rooms_sold": rooms["rooms_sold"], "room_revenue": rooms["room_revenue"],
+	return {"outlet_warning": summary.get("outlet_warning"),
+	        "rooms_sold": rooms["rooms_sold"], "room_revenue": rooms["room_revenue"],
 	        "total_revenue": total_revenue,
 	        **room_figures(rules, room_revenue=rooms["room_revenue"],
 	                       rooms_sold=rooms["rooms_sold"], by_category=rooms["by_category"],
