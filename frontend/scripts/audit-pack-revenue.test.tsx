@@ -73,3 +73,14 @@ it("keeps the package entitlement opening, movement and closing below the contro
   expect(html).toContain("-60")
   expect(html).not.toContain("deposit and package liabilities")
 })
+
+it.each([
+  ["revenue_centres", {revenue_centres: {day: {postings_warning: {message: "Posting verification pending"}}}}, "Posting verification pending"],
+  ["revenue_centres", {revenue_centres: {mtd: {outlet_warning: {message: "Sales verification pending"}}}}, "Sales verification pending"],
+  ["cashier_summary", {cashier_warning: {message: "Cashier verification pending"}}, "Cashier verification pending"],
+  ["audit_report", {audit_report: {periods: [{label: "Day"}, {label: "MTD", outlet_warning: {message: "Revenue verification pending"}}]}}, "Revenue verification pending"],
+] as const)("renders the saved %s warning as an unverified status", (key, pack, message) => {
+  const Body = REPORTS.find(r => r.key === key)!.Body
+  const html = renderToStaticMarkup(<Body p={pack}/>)
+  expect(html).toMatch(new RegExp('<p role="status"><span[^>]*>Unverified</span> ' + message + '</p>'))
+})

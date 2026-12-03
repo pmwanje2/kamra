@@ -67,3 +67,33 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
     vi.unstubAllGlobals()
   }
 })
+
+it("shows unverified room postings and a cashier warning when outlet verification is unavailable", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const posting = "Room postings could not be verified."
+  const cashier = "Cashier verification pending"
+  rpc.mockImplementation(async (method: string) => method === "kamra.night_audit.eod_session" ? {
+    property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-24",
+    property_now: "2026-11-24 23:00:00", auto_audit_with_blockers: "Hold and alert", reports: [], acknowledgements: [], steps: [], sessions: [],
+    checks: [{key: "pos_room_postings", title: "Outlet bills charged to rooms", severity: "warn",
+      count: 0, items: [], unverified: true, action: posting}],
+    cashier_warning: {status: "Unverified", message: cashier},
+  } : {})
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
+        <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
+      </MemoryRouter>,
+    ))
+    expect(host.textContent).toContain(posting)
+    expect(host.textContent).toContain("Not verified")
+    expect(host.textContent).not.toContain("No outlet bills were posted to rooms today.")
+    const statuses = [...host.querySelectorAll('[role="status"]')].map(node => node.textContent)
+    expect(statuses).toContain("Unverified " + cashier)
+  } finally {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
