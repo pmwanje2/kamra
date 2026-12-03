@@ -1089,7 +1089,7 @@ function AuditReport({ p }: { p: Pack }) {
       <DataTable compact dense rows={ordered} rowClass={r => r.key === "gross" ? "border-b-4 border-double font-bold" : r.depth ? "" : "font-semibold"}
         cols={[{key:"name",label:"Department",render:r => <span className={r.depth ? "ps-3" : ""}>{t(r.name)}</span>},
           {...amountCol("day","Day net"),render:r => ["levy","tax","gross"].includes(r.key) || r.day == null ? "—" : money(r.day)},
-          amountCol("tax","Day tax"),amountCol("gross","Day gross"),amountCol("mtd","MTD net"),amountCol("ytd","YTD net")]}/>
+          amountCol("tax","Day tax"),amountCol("gross","Day gross"),amountCol("mtd","MTD"),amountCol("ytd","YTD")]}/>
       {sales.size > 0 && <>
         <Sub>{t("Sales by outlet and category")}</Sub>
         <DataTable compact dense rows={[...sales.values()]} cols={[{key:"name",label:"Outlet"},
