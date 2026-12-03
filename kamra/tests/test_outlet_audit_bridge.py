@@ -394,3 +394,14 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		collections = {"modes":[{"mode":"Card","total":10},{"mode":"Cash","total":50}],"transfers":[]}
 		result = cashier_breakdown(PROP_A, TODAY, [shift], collections)
 		self.assertEqual([r["difference"] for r in result["cashier_collections_by_mode"]], [0,0])
+
+	def test_range_without_echo(self):
+		start = TODAY[:8] + "01"
+		row = dict(name="D",outlet="O",room=None,reservation=None,folio="F",table_no=None,
+		           amount=10,posted_at=TODAY,mismatch=False)
+		self.answers["hospitality_kamra.outlet_room_postings"] = {"postings":[row]}
+		periods = [dict(outlets=[], payments_by_mode=[], taxes_by_account=[], direct_postings=[], from_date=s)
+		           for s in (TODAY, start)]
+		month = night_audit._revenue_centres(PROP_A, TODAY, periods)["mtd"]
+		self.assertEqual([r["bill_no"] for r in month["room_postings"]], ["D"])
+		self.assertTrue(month["room_postings_unverified"])
