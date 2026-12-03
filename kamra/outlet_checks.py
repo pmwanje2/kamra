@@ -291,19 +291,25 @@ def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
 	return sessions
 
 
-def outlet_room_postings(property: str, business_date, *, from_date=None) -> list[dict] | None:
+def outlet_room_postings(property: str, business_date) -> list[dict] | None:
 	"""Room transfers already posted by the outlet, including any mismatches."""
-	dates = {"business_date": str(business_date)}
-	if from_date is not None:
-		dates.update(from_date=str(from_date), to_date=str(business_date))
-	result = _report(OUTLET_ROOM_POSTINGS, "postings", property, **dates)
-	if from_date is not None and result is not None:
-		# Day-only providers ignore the new parameters. Require period coverage
-		# before presenting their answer as the full month's postings.
-		if (result.get("from_date"), result.get("to_date")) != (str(from_date), str(business_date)):
-			return None
+	result = _report(OUTLET_ROOM_POSTINGS, "postings", property, business_date=str(business_date))
+	return _posting_rows(result, property) if result is not None else None
+
+
+def outlet_room_postings_range(property, start, end):
+	"""Return known items and whether the provider confirmed the full reporting period."""
+	start, end = str(start), str(end)
+	result = _report(OUTLET_ROOM_POSTINGS, "postings", property, business_date=end, from_date=start, to_date=end)
 	if result is None:
-		return None
+		return [], False
+	coverage = result.get("from_date"), result.get("to_date")
+	if coverage not in ((None, None), (start, end)):
+		raise ValueError("Invalid outlet posting period.")
+	return _posting_rows(result, property), coverage == (start, end)
+
+
+def _posting_rows(result, property):
 	places = _places(property)
 	postings = []
 	for row in _records(result["postings"], "name"):

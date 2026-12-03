@@ -1683,7 +1683,7 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 
 
 def _revenue_centres(property, bd, periods):
-	from kamra.outlet_checks import outlet_room_postings
+	from kamra.outlet_checks import outlet_room_postings_range
 	bd = str(bd)
 	day, mtd = periods[:2]
 	keys = ("outlets", "payments_by_mode", "taxes_by_account", "direct_postings")
@@ -1699,9 +1699,9 @@ def _revenue_centres(property, bd, periods):
 	if mtd["from_date"] == bd:
 		result["mtd"]["room_postings"] = day_items
 	else:
-		rows = outlet_room_postings(property, bd, from_date=mtd["from_date"])
-		result["mtd"]["room_postings"] = [_outlet_posting_item(r) for r in rows or []]
-		result["mtd"]["room_postings_unverified"] = rows is None
+		rows, verified = outlet_room_postings_range(property, mtd["from_date"], bd)
+		result["mtd"]["room_postings"] = [_outlet_posting_item(r) for r in rows]
+		result["mtd"]["room_postings_unverified"] = not verified
 	return result
 
 
