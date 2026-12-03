@@ -777,6 +777,16 @@ function TrialBalance({ p }: { p: Pack }) {
         <DataTable rows={p.departmental_reconciliation.departments || []} cols={[
           {key:"name",label:"Department"}, amountCol("net","Net"), amountCol("tax","Tax"), amountCol("gross","Gross"),
         ]}/>
+        {p.departmental_reconciliation.status && <>
+          <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : "amber"}>
+            {t(p.departmental_reconciliation.status)}
+          </Badge>
+          <p className="my-2 text-sm">{t("Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposit and package liabilities + write-offs")}</p>
+          <DataTable rows={[p.departmental_reconciliation]} cols={[
+            amountCol("lhs","Charges"), amountCol("rhs","Settlement and ledger movement"),amountCol("variance","Variance"),
+            amountCol("city_transfers","City ledger transfers"),amountCol("write_offs","Write-offs"),
+          ]}/>
+        </>}
         <DataTable rows={[p.departmental_reconciliation]} cols={[
           amountCol("net","Net revenue"),amountCol("tax","Taxes"),amountCol("payments","Payments"),amountCol("net_ledger_movement","Net ledger movement"),
         ]}/>
