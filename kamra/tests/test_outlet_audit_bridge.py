@@ -386,3 +386,11 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		result = night_audit.check_pos_room_postings(PROP_A, TODAY)
 		self.assertEqual(result["mismatches"], 1)
 		self.assertIsNone(result["items"][0]["folio"])
+
+	def test_noncash_opening_before_cash(self):
+		from kamra.audit_pack_details import cashier_breakdown
+		shift = {"source":"POS", "user":"cashier", "outlet":"O", "opening_float":20,
+		         "payment_modes":[{"mode":"Card","expected":13,"opening_amount":3},{"mode":"Cash","expected":70}]}
+		collections = {"modes":[{"mode":"Card","total":10},{"mode":"Cash","total":50}],"transfers":[]}
+		result = cashier_breakdown(PROP_A, TODAY, [shift], collections)
+		self.assertEqual([r["difference"] for r in result["cashier_collections_by_mode"]], [0,0])
