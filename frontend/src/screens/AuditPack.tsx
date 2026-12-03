@@ -200,6 +200,7 @@ function PostingTables({ section }: { section: Period }) {
   const { t } = useT()
   return <>
     <Sub>{t("Outlet postings to rooms")}</Sub>
+    {section.room_postings_unverified && <p>{t("Month-to-date room postings are unverified.")}</p>}
     <DataTable dense rows={(section.room_postings || []).map((r: Period) => ({...r, outlet:r.outlet_name || r.outlet}))} cols={[
       {key: "bill_no", label: "Bill"}, {key: "outlet", label: "Outlet"}, {key: "room", label: "Room"},
       {key: "guest_name", label: "Guest"}, {key: "folio", label: "Folio"}, amountCol("total", "Amount"),

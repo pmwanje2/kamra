@@ -291,9 +291,17 @@ def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
 	return sessions
 
 
-def outlet_room_postings(property: str, business_date) -> list[dict] | None:
+def outlet_room_postings(property: str, business_date, *, from_date=None) -> list[dict] | None:
 	"""Room transfers already posted by the outlet, including any mismatches."""
-	result = _report(OUTLET_ROOM_POSTINGS, "postings", property, business_date=str(business_date))
+	dates = {"business_date": str(business_date)}
+	if from_date is not None:
+		dates.update(from_date=str(from_date), to_date=str(business_date))
+	result = _report(OUTLET_ROOM_POSTINGS, "postings", property, **dates)
+	if from_date is not None and result is not None:
+		# Day-only providers ignore the new parameters. Require period coverage
+		# before presenting their answer as the full month's postings.
+		if (result.get("from_date"), result.get("to_date")) != (str(from_date), str(business_date)):
+			return None
 	if result is None:
 		return None
 	places = _places(property)

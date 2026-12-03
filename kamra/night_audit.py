@@ -561,15 +561,18 @@ def _local_room_postings(property: str, bd: str, end: str | None = None) -> tupl
 	return items, mismatches
 
 
+def _outlet_posting_item(row):
+	return {**row, "order": row["name"], "bill_no": row["name"], "outlet_id": row["outlet"],
+	        "outlet": row.get("outlet_name") or row["outlet"],
+	        "total": row["amount"], "room_mismatch": row["mismatch"]}
+
+
 def _room_posting_items(property: str, bd: str):
 	from kamra.erp_books import erp_pos_url
 
 	if erp_pos_url():
 		from kamra.outlet_checks import outlet_room_postings
-		items = [{**r, "order": r["name"], "bill_no": r["name"], "outlet_id": r["outlet"],
-		          "outlet": r.get("outlet_name") or r["outlet"],
-		          "total": r["amount"], "room_mismatch": r["mismatch"]}
-		         for r in outlet_room_postings(property, bd) or []]
+		items = [_outlet_posting_item(r) for r in outlet_room_postings(property, bd) or []]
 		mismatches = sum(i["room_mismatch"] for i in items)
 	else:
 		items, mismatches = _local_room_postings(property, bd)
@@ -1680,7 +1683,7 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 
 
 def _revenue_centres(property, bd, periods):
-	from frappe.utils import add_days
+	from kamra.outlet_checks import outlet_room_postings
 	bd = str(bd)
 	day, mtd = periods[:2]
 	keys = ("outlets", "payments_by_mode", "taxes_by_account", "direct_postings")
@@ -1693,13 +1696,12 @@ def _revenue_centres(property, bd, periods):
 		return result
 	day_items, _ = _room_posting_items(property, bd)
 	result["day"]["room_postings"] = day_items
-	rows = []
-	date = mtd["from_date"]
-	while date < bd:
-		items, _ = _room_posting_items(property, date)
-		rows.extend(items)
-		date = str(add_days(date, 1))
-	result["mtd"]["room_postings"] = rows + day_items
+	if mtd["from_date"] == bd:
+		result["mtd"]["room_postings"] = day_items
+	else:
+		rows = outlet_room_postings(property, bd, from_date=mtd["from_date"])
+		result["mtd"]["room_postings"] = [_outlet_posting_item(r) for r in rows or []]
+		result["mtd"]["room_postings_unverified"] = rows is None
 	return result
 
 
