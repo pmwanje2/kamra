@@ -244,3 +244,18 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual((check["severity"], check["mismatches"], check["amount"]), ("warn", 1, 40))
 		self.assertTrue(check["items"][0]["room_mismatch"])
 		self.assertNotIn(check, night_audit.open_blockers(checks))
+
+	def test_dashboard_permission(self):
+		from kamra import dashboards
+		def denied(method, **kwargs):
+			if method.endswith("outlet_revenue_summary"):
+				raise frappe.PermissionError("Outlet report access denied")
+			return None
+		with patch("kamra.erp_bridge.bridge_call", side_effect=denied):
+			flash = reports.manager_flash(PROP_A, TODAY)
+			owner = dashboards.owner_snapshot(PROP_A, TODAY)
+			span = reports.range_stats(PROP_A, TODAY, TODAY, 1)
+			with patch("kamra.api.my_properties", return_value=[{"name": PROP_A, "business_date": TODAY}]):
+				portfolio = dashboards.portfolio_dashboard(TODAY)
+		for result in (flash, flash["collections"], span, owner, portfolio, portfolio["properties"][0]):
+			self.assertEqual(result["outlet_warning"]["status"], "Unverified")
