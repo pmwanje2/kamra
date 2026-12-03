@@ -17,6 +17,7 @@ const inr = (n: unknown) => fmtAmount(n ?? 0)
 const count = (n: unknown) => Math.round(Number(n ?? 0)).toLocaleString(activeMoneyLocale())
 
 interface PropDash {
+  outlet_warning?: {message: string} | null
   pending_tariffs?: number
   property_name: string
   date: string
@@ -66,6 +67,7 @@ interface Period {
 }
 
 interface Portfolio {
+  outlet_warning?: {message: string} | null
   date: string
   totals: {
     properties: number
@@ -181,6 +183,9 @@ export default function Dashboard() {
         </div>
       )}
 
+      {(scope === "property" ? prop : port)?.outlet_warning && (
+        <p role="status">{(scope === "property" ? prop : port)?.outlet_warning?.message}</p>
+      )}
       {scope === "property" && prop && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

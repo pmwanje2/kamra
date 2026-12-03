@@ -30,6 +30,7 @@ interface Day {
 }
 
 interface Snapshot {
+  outlet_warning?: {message: string} | null
   pending_tariffs?: number
   property_name: string
   date: string
@@ -47,6 +48,7 @@ interface Snapshot {
 }
 
 interface PortfolioRow {
+  outlet_warning?: {message: string} | null
   property: string
   property_name: string
   occupancy_pct: number
@@ -209,6 +211,7 @@ export default function Owner() {
         <div className="space-y-3">
           {port.map((p) => (
             <Section key={p.property} title={p.property_name}>
+              {p.outlet_warning && <p role="status">{p.outlet_warning.message}</p>}
               <div className="grid grid-cols-2 gap-3">
                 <Figure label={t("Occupancy")} value={`${p.occupancy_pct}%`} />
                 <Figure label={t("Revenue")} value={money(p.revenue_today)} />
@@ -220,6 +223,7 @@ export default function Owner() {
         </div>
       )}
 
+      {scope === "property" && snap?.outlet_warning && <p role="status">{snap.outlet_warning.message}</p>}
       {scope === "property" && !snap && !error && <p className="py-10 text-center text-sm text-muted-ink">{t("Loading…")}</p>}
 
       {scope === "property" && snap && d && (

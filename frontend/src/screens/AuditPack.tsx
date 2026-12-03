@@ -262,6 +262,7 @@ function ManagerFlash({ p }: { p: Pack }) {
   const modes = f.collections?.modes || []
   return (
     <div>
+      {f.outlet_warning && <p role="status">{f.outlet_warning.message}</p>}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label={translate("Occupancy")} value={`${today.occupancy_pct ?? 0}%`} />
         <Stat label={translate("ADR")} value={`${symbol}${money(today.adr)}`} />
