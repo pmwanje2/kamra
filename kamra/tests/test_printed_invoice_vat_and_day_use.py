@@ -862,6 +862,7 @@ class BridgedFolioInvoiceVatTests(AuditTestCase):
 			"Invoice",
 			"Provisional Bill",
 			"Credited",
+			"Outlet figures are unavailable for your role. Figures shown are partial.",
 		)
 		vendor_re = re.compile(r"(?<![a-z0-9])(?:kamra|frappe|erpnext|ury)(?![a-z0-9])", re.I)
 		for lang in ("ar", "de", "es", "fil", "id", "pt", "zh"):
