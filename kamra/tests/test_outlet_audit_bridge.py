@@ -205,3 +205,15 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		status = detail.room_status(PROP_A, TODAY, {"total_rooms": 2, "available_rooms": 2}, 0)
 		self.assertEqual((status["occupied"], status["vacant"], status["arrived_rooms"], status["checked_out_rooms"]), (1, 1, 1, 1))
 		self.assertEqual(sum(r["adults"] for r in status["pax_by_rate_plan"]), present.adults)
+
+	def test_package_overage(self):
+		rt = make_room_type(PROP_A, "STD")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		api.add_folio_charge(guest_folio(stay.name), "Meal Plan", "Breakfast", 60, gst_rate=0)
+		self.answers["hospitality_kamra.outlet_revenue_summary"] = {"outlets": [
+			dict(OUTLET, food=40, beverage=0, total=40, package_allowance_applied=60)]}
+		day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
+		self.assertEqual(day["outlets"][0]["package_allowance_applied"], 60)
+		self.assertEqual(day["total_revenue"], 100)
+		self.assertEqual(reports.manager_flash(PROP_A, TODAY)["today"]["fnb_revenue"], 100)
