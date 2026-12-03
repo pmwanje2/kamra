@@ -296,7 +296,9 @@ def outlet_room_postings(property: str, business_date) -> list[dict] | None:
 	places = _places(property)
 	postings = []
 	for row in _records(result["postings"], "name"):
-		out = {k: _text_value(row, k) for k in ("name", "outlet", "room", "reservation", "folio", "posted_at")}
+		out = {k: _text_value(row, k) for k in ("name", "outlet", "posted_at")}
+		for k in ("room", "reservation", "folio"):
+			out[k] = _text_value(row, k, nullable=True)
 		out["table_no"] = _text_value(row, "table_no", nullable=True)
 		out["amount"] = _amount(row, "amount", places)
 		if type(row.get("mismatch")) is not bool:
@@ -307,5 +309,5 @@ def outlet_room_postings(property: str, business_date) -> list[dict] | None:
 		for k in ("net_amount", "tax_amount", "allowance_applied"):
 			if k in row:
 				out[k] = _amount(row, k, places)
-		postings.append({**out, "mismatch": row["mismatch"]})
+		postings.append({**out, "mismatch": row["mismatch"] or not out["folio"]})
 	return postings
