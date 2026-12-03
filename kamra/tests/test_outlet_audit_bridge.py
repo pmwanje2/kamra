@@ -529,6 +529,8 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=room)
 		with patch("kamra.erp_books.erp_pos_url", return_value=None):
 			outlet, item, _ = FolioLeaksTestCase.outlet(self)
+			# Menu labels are free text. Only the marker appended by the POS identifies this sale.
+			frappe.db.set_value("Menu Item", item, "item_name", "Breakfast (ORD-MENU)")
 			order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
 			                         room=room, order_type="Room Service")["order"]
 			pos.deliver_order(order)
