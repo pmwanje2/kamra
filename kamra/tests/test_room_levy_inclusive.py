@@ -146,6 +146,15 @@ class InclusiveLevyTest(AuditTestCase):
 		folio.post_room_night(res, d(0))
 		self.assertEqual(reports._projected_room_revenue(PROP_A, d(0), 1), expected)
 
+	def test_room_only_final_reports_keep_levy_with_tax(self):
+		from kamra import audit_report
+		folio.post_room_night(self.stay(), TODAY)
+		period = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
+		self.assertEqual((period["total_revenue"], period["tax"], period["gross_revenue"]),
+		                 (336316, 62537, 398853))
+		self.assertEqual(reports._day_stats(PROP_A, TODAY, 1)["total_revenue"], period["total_revenue"])
+		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 1)["total_revenue"], period["total_revenue"])
+
 	def test_real_finance_settings_schema(self):
 		schema = settings.settings_schema(PROP_A)
 		finance = next(m for m in schema["modules"] if m["id"] == "finance")
