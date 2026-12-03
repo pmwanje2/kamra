@@ -46,3 +46,9 @@ it("identifies an unverified departmental reconciliation explicitly", () => {
   expect(html).toContain("Unverified")
   expect(html).toContain("Variance")
 })
+
+it("warns the reader when outlet revenue was unavailable for their role", () => {
+  const Body = REPORTS.find(r => r.key === "manager_flash")!.Body
+  const html = renderToStaticMarkup(<Body p={{manager_flash:{outlet_warning:{status:"Unverified",message:"Outlet totals unavailable"}}}}/>)
+  expect(html).toContain("Outlet totals unavailable")
+})
