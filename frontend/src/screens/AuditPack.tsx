@@ -1046,7 +1046,10 @@ function AuditReport({ p }: { p: Pack }) {
       {name:"Other Operated Departments",net:per.other}, {name:"Discounts & allowances",net:per.allowances},
     ]
     for (const group of groups) {
-      if (group.name === "Taxes & Levies") continue
+      if (group.name === "Taxes & Levies") {
+        add("levy","Room levy",i,group.tax,group.tax,group.tax)
+        continue
+      }
       add(group.name,group.name,i,group.net,group.tax,group.gross)
       for (const child of group.children || []) {
         add(group.name + "/" + child.key,child.name,i,child.net,child.tax,child.gross,1)
@@ -1085,7 +1088,7 @@ function AuditReport({ p }: { p: Pack }) {
       <Sub>{t("Operated departments and revenue centres")}</Sub>
       <DataTable compact dense rows={ordered} rowClass={r => r.key === "gross" ? "border-b-4 border-double font-bold" : r.depth ? "" : "font-semibold"}
         cols={[{key:"name",label:"Department",render:r => <span className={r.depth ? "ps-3" : ""}>{t(r.name)}</span>},
-          {...amountCol("day","Day net"),render:r => ["tax","gross"].includes(r.key) || r.day == null ? "—" : money(r.day)},
+          {...amountCol("day","Day net"),render:r => ["levy","tax","gross"].includes(r.key) || r.day == null ? "—" : money(r.day)},
           amountCol("tax","Day tax"),amountCol("gross","Day gross"),amountCol("mtd","MTD net"),amountCol("ytd","YTD net")]}/>
       {sales.size > 0 && <>
         <Sub>{t("Sales by outlet and category")}</Sub>
