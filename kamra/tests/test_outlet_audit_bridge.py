@@ -423,3 +423,14 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		result = cashier_breakdown(PROP_A, TODAY, [], reports._collection_summary(PROP_A, TODAY, TODAY))
 		self.assertCountEqual(result["cashier_collections_by_user"],
 		                      [{"user":"first","amount":75},{"user":"second","amount":75}])
+
+	def test_range_stats_supplied_inventory(self):
+		rt = make_room_type(PROP_A, "STD")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		frappe.db.set_value("Room", make_room(PROP_A, rt, "102"), "housekeeping_status", "Out of Order")
+		api.add_folio_charge(guest_folio(stay.name), "Room", "Night", 100, gst_rate=0)
+		# Forward comparisons already pass sellable inventory. Removing the
+		# out-of-order room again would leave zero room nights in this case.
+		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 1)["revpar"], 100)
+		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 2)["revpar"], 50)
