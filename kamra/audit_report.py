@@ -412,16 +412,26 @@ def _balances(property: str, d) -> list[dict]:
 				"debit": _round_currency(after[key]["debit"] - before[key]["debit"], places),
 				"credit": _round_currency(after[key]["credit"] - before[key]["credit"], places),
 				"carried_forward": _round_currency(after[key]["balance"], places),
+				**({k: after[key][k] for k in ("city_receipts", "write_offs")} if key == "AR" else {}),
 			})
 	return out
 
 
 def _city_ledger(property: str, d) -> dict:
-	debit, credit = frappe.db.sql(
-		"""SELECT COALESCE(SUM(debit), 0), COALESCE(SUM(credit), 0)
-		   FROM `tabCity Ledger Entry` WHERE property = %s AND posting_date <= %s""",
-		(property, str(d)))[0]
-	return {"debit": flt(debit), "credit": flt(credit), "balance": flt(debit) - flt(credit)}
+	# Cumulative asset balance and the day's settlement components share the
+	# same read, behind _balances' native-receivables ownership check.
+	debit, credit, receipts, write_offs = frappe.db.sql("""
+		SELECT COALESCE(SUM(e.debit), 0), COALESCE(SUM(e.credit), 0),
+		       COALESCE(SUM(CASE WHEN e.posting_date=%(d)s AND e.kind='Payment' THEN e.credit-e.debit END),0),
+		       COALESCE(SUM(CASE WHEN e.posting_date=%(d)s AND e.kind='Credit Note' AND NOT EXISTS (
+		           SELECT 1 FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		           WHERE f.property=e.property AND fp.parent=e.folio AND fp.posting_date=e.posting_date
+		             AND fp.reference=CONCAT('city-ledger-back:',e.account) AND fp.amount=e.debit-e.credit
+		       ) THEN e.credit-e.debit END),0)
+		FROM `tabCity Ledger Entry` e WHERE e.property=%(p)s AND e.posting_date<=%(d)s""",
+		{"p": property, "d": str(d)})[0]
+	return {"debit": flt(debit), "credit": flt(credit), "balance": flt(debit) - flt(credit),
+	        "city_receipts": flt(receipts), "write_offs": flt(write_offs)}
 
 
 def build(property: str, d) -> dict:

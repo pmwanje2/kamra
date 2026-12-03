@@ -1724,15 +1724,10 @@ def _departmental_reconciliation(pack):
 	):
 		return result
 
-	city_receipts, write_offs = frappe.db.sql("""
-		SELECT COALESCE(SUM(CASE WHEN e.kind='Payment' THEN e.credit-e.debit END),0),
-		       COALESCE(SUM(CASE WHEN e.kind='Credit Note' AND NOT EXISTS (
-		           SELECT 1 FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
-		           WHERE f.property=e.property AND fp.parent=e.folio AND fp.posting_date=e.posting_date
-		             AND fp.reference=CONCAT('city-ledger-back:',e.account) AND fp.amount=e.debit-e.credit
-		       ) THEN e.credit-e.debit END),0)
-		FROM `tabCity Ledger Entry` e WHERE e.property=%s AND e.posting_date=%s""",
-		(pack["property"], pack["business_date"]))[0]
+	city_receipts = balances["AR"].get("city_receipts")
+	write_offs = balances["AR"].get("write_offs")
+	if city_receipts is None or write_offs is None:
+		return result
 	# Debtor increases are debit-positive. Deposit and package liabilities
 	# increase on credit. A guest-to-city transfer is already in G and A.
 	def movement(key):
