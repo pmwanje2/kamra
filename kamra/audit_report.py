@@ -34,7 +34,7 @@ from kamra.folio import NOT_VOIDED
 
 FOLIO_SKIP = ("Opening Balance", "Room Levy")
 FNB_TYPES = ("Food & Beverage",)
-LEDGERS = (("Guest", "Guest ledger"), ("Deposit", "Advance deposits"), ("AR", "City ledger"))
+LEDGERS = (("Guest", "Guest ledger"), ("Deposit", "Advance deposits"), ("AR", "City ledger"), ("Package", "Package ledger"))
 
 
 # the folio's own lines in no other column: room revenue
