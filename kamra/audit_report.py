@@ -67,18 +67,18 @@ def _folio(property: str, start, end, exclude_source_refs=()) -> dict:
 		        THEN fc.amount END), 0) AS other
 		""" + _FOLIO_FROM + _exclude_refs(exclude_source_refs),
 		{"p": property, "s": start, "e": end, "skip": FOLIO_SKIP, "fnb": FNB_TYPES,
-		 "not_other": NOT_OTHER, "refs": tuple(exclude_source_refs)}, as_dict=True)[0]
+		 "not_other": NOT_OTHER, "refs": tuple(exclude_source_refs), "order_pattern": _ORDER_PATTERN}, as_dict=True)[0]
 	return {k: flt(v) for k, v in row.items()}
 
 
 # Extract the parenthesized native order ID, including on voids with a reason after it.
 # The POS key stays bare so MariaDB can use its unique name index.
-_NATIVE_ORDER_REF = "REGEXP_SUBSTR(fc.description, '(?<=[(])ORD-[^()[:space:]]+(?=[)])')"
+_ORDER_PATTERN = r"(?<=[(])ORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
 
 
 # outlet bills and banquets are counted from their own records, so the folio
 # lines they post are left out here
-_FOLIO_FROM = f"""
+_FOLIO_FROM = """
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
@@ -86,7 +86,7 @@ _FOLIO_FROM = f"""
 		  AND fc.charge_type != 'Outlet Tip' AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 		  AND NOT EXISTS (
 		      SELECT 1 FROM `tabPOS Order` native_order
-		      WHERE native_order.name = {_NATIVE_ORDER_REF} AND native_order.property = f.property)
+		      WHERE native_order.name = REGEXP_SUBSTR(fc.description, %(order_pattern)s) AND native_order.property = f.property)
 		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%'
 """
 
@@ -150,12 +150,12 @@ def _local_outlets(property, start, end):
 	# folio: a void at the desk reverses the line (a transfer keeps the order
 	# number in it) but leaves the order Delivered, so it counted as sold
 	to_room = [r.bill for r in rows if not r.paid]
-	room_tax = dict(frappe.db.sql(f"""
-		SELECT {_NATIVE_ORDER_REF} AS bill, SUM(fc.gst_amount)
+	room_tax = dict(frappe.db.sql("""
+		SELECT REGEXP_SUBSTR(fc.description, %(order_pattern)s) AS bill, SUM(fc.gst_amount)
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
-		WHERE f.property = %(p)s AND fc.parenttype = 'Folio'
-		  AND {_NATIVE_ORDER_REF} IN %(b)s AND {NOT_VOIDED}
-		GROUP BY bill""", {"b": tuple(to_room), "p": property})) if to_room else {}
+		WHERE f.property = %(p)s AND fc.parenttype = 'Folio' AND """ + NOT_VOIDED + """
+		GROUP BY bill HAVING bill IN %(b)s""",
+		{"b": tuple(to_room), "p": property, "order_pattern": _ORDER_PATTERN})) if to_room else {}
 	# A native cashier receipt stores what the till actually collected, including tax.
 	receipts = dict(frappe.db.sql("""
 		SELECT pos_order, SUM(amount) FROM `tabCashier Transaction`
@@ -261,7 +261,7 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 		target.append(line(o["name"], o["total"], o["tax"], key="outlet:" + o["outlet"]))
 	folio = frappe.db.sql("SELECT fc.charge_type, SUM(fc.amount), SUM(fc.gst_amount)" + _FOLIO_FROM
 	                      + _exclude_refs(refs) + " GROUP BY fc.charge_type ORDER BY fc.charge_type",
-	                      {"p": property, "s": start, "e": end, "refs": tuple(refs)})
+	                      {"p": property, "s": start, "e": end, "refs": tuple(refs), "order_pattern": _ORDER_PATTERN})
 	room_tax = levy = allowances = allowance_tax = 0
 	for kind, amount, tax in folio:
 		net, tax = flt(amount), flt(tax)
