@@ -17,3 +17,11 @@ describe("saved audit pack reports", () => {
     }
   })
 })
+
+it("shows the levy separately from the total tax", () => {
+  const Body = REPORTS.find(r => r.key === "audit_report")!.Body
+  const html = renderToStaticMarkup(<Body p={{audit_report:{periods:[{label:'Day',tax:12,usali_departments:[
+    {name:"Rooms",net:100,tax:10,gross:110},{name:"Taxes & Levies",net:0,tax:2,gross:2},
+  ]}]}}}/>)
+  expect(html).toContain("Room levy")
+})
