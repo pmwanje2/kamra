@@ -186,7 +186,7 @@ def _day_folio_revenue(property, date):
 	return fnb, other, allowances
 
 
-def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
+def _day_parts(property: str, date: str, total_rooms: int, outlet_data=None) -> tuple[dict, dict]:
 	"""_day_stats and the date's rooms by rate category, which _sum_days
 	totals for a span."""
 	from kamra.room_statistics import (
@@ -199,7 +199,7 @@ def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
 		with_occupied,
 	)
 	rules = category_rules(property)
-	summary = _dashboard_outlets(property, date, date)
+	summary = outlet_data if outlet_data is not None else _dashboard_outlets(property, date, date)
 	rooms = posted_rooms(property, date, date, rules, exclude_source_refs=summary["folio_source_refs"])
 	bridged = _operated_revenue(property, date, date, summary)
 	if bridged is None:
@@ -350,10 +350,10 @@ def movement_counts(property: str, start: str, date: str) -> dict:
 	}
 
 
-def _collection_summary(property, start, end):
+def _collection_summary(property, start, end, outlet_data=None):
 	from kamra.ledger import _currency_places, _round_currency
 
-	summary = _dashboard_outlets(property, start, end)
+	summary = outlet_data if outlet_data is not None else _dashboard_outlets(property, start, end)
 	desk = frappe.db.sql("""
 		SELECT fp.mode, COUNT(*) AS txns, SUM(fp.amount) AS amount,
 		       IF(IFNULL(fp.transfer_group_key, '') != '', 1, 0) AS internal_transfer
@@ -410,17 +410,44 @@ def manager_flash(property: str, date: str | None = None,
 	sellable = max(total_rooms - _out_of_order(property, date, True), 0)
 
 	month_start = getdate(date).replace(day=1)
-	month, month_by = _days(property, month_start, getdate(date), total_rooms)
+	from kamra.erp_books import erp_pos_url
+	summaries = {}
+	daily_basis = None
+	if erp_pos_url():
+		# Report each distinct span once. Source refs from the longest span
+		# also deduplicate its constituent room/folio posting days.
+		for lower in dict.fromkeys((str(month_start), str(start), str(date))):
+			summaries[lower] = _dashboard_outlets(property, lower, date)
+		daily_basis = {**summaries[min(summaries)], "outlets": []}
+	month, month_by = _days(property, month_start, getdate(date), total_rooms, daily_basis)
 	offset = (getdate(start) - month_start).days
 	if offset >= 0:
 		days, days_by = month[offset:], month_by[offset:]
 	else:
-		earlier, earlier_by = _days(property, getdate(start), getdate(add_days(month_start, -1)), total_rooms)
+		earlier, earlier_by = _days(property, getdate(start), getdate(add_days(month_start, -1)), total_rooms, daily_basis)
 		days, days_by = earlier + month, earlier_by + month_by
 
 	movement = movement_counts(property, start, date)
 
-	collections = _collection_summary(property, start, date)
+	collections = _collection_summary(property, start, date, summaries.get(str(start)))
+	def period(rows, categories, lower):
+		stats = dict(rows[0]) if len(rows) == 1 else _sum_days(property, rows, categories, total_rooms)
+		for outlet in summaries.get(str(lower), {}).get("outlets", []):
+			key = "fnb_revenue" if outlet["usali_department"] == "Food & Beverage" else "other_revenue"
+			stats[key] += outlet["total"]
+			stats["total_revenue"] += outlet["total"]
+		stats["trevpar"] = stats["total_revenue"] / stats["available_rooms"] if stats["available_rooms"] else 0
+		stats["revpax"] = round(stats["total_revenue"] / stats["pax"]) if stats["pax"] else 0
+		return stats
+
+	today = period(days, days_by, start)
+	mtd = period(month, month_by, month_start)
+	trend = days if len(days) > 1 else month[-14:]
+	if summaries and summaries[min(summaries)]["outlets"]:
+		# The range contract has no per-date breakdown. Historical daily
+		# totals cannot be inferred by spreading MTD sales across days.
+		unknown = dict.fromkeys(("fnb_revenue", "other_revenue", "total_revenue", "trevpar", "revpax"))
+		trend = [{**row, **unknown} for row in trend[:-1]] + [period(days[-1:], days_by[-1:], date)]
 
 	# the next 7 nights on the books, occupancy by the property's rate
 	# categories (kamra.room_statistics)
@@ -442,20 +469,19 @@ def manager_flash(property: str, date: str | None = None,
 		"sellable": sellable,
 		"os_rooms": _out_of_service(property),
 		"available_rooms": days[-1]["available_rooms"],
-		"today": days[-1] if len(days) == 1 else _sum_days(property, days, days_by, total_rooms),
-		"mtd": _sum_days(property, month, month_by, total_rooms), "movement": movement,
+		"today": today, "mtd": mtd, "movement": movement,
 		"collections": collections,
-		"trend": days if len(days) > 1 else month[-14:],
+		"trend": trend,
 		"outlook": outlook,
 	}
 
 
-def _days(property: str, d, end, total_rooms: int) -> tuple[list[dict], list[dict]]:
+def _days(property: str, d, end, total_rooms: int, outlet_data=None) -> tuple[list[dict], list[dict]]:
 	"""Each date's stats from d to end, and each date's rooms by rate
 	category (for _sum_days)."""
 	out, by = [], []
 	while d <= end:
-		stats, cats = _day_parts(property, str(d), total_rooms)
+		stats, cats = _day_parts(property, str(d), total_rooms, outlet_data)
 		out.append(stats)
 		by.append(cats)
 		d = getdate(add_days(d, 1))

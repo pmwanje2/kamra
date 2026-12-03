@@ -1137,7 +1137,7 @@ function FlashPanel(props: {
                     <td className="py-1.5 pr-3 text-right">{inr(r.adr)}</td>
                     <td className="py-1.5 pr-3 text-right">{inr(r.revpar)}</td>
                     <td className="py-1.5 text-right">
-                      {inr(r.total_revenue)}
+                      {r.total_revenue == null ? t("Not verified") : inr(r.total_revenue)}
                     </td>
                   </tr>
                 ))}
