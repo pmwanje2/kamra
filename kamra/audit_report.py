@@ -79,7 +79,9 @@ _FOLIO_FROM = """
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
 		  AND fc.charge_type != 'Outlet Tip' AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
-		  AND IFNULL(fc.description, '') NOT LIKE '%%(ORD-%%'
+		  AND (IFNULL(fc.description, '') NOT LIKE '%%(ORD-%%' OR NOT EXISTS (
+		      SELECT 1 FROM `tabPOS Order` native_order WHERE native_order.property=f.property
+		      AND fc.description LIKE CONCAT('%%(', native_order.name, ')%%')))
 		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%'
 """
 
