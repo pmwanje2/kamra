@@ -273,3 +273,19 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		                    "posted_by", "cashier@example.org")
 		rows = cashier_breakdown(PROP_A, TODAY, [], reports._collection_summary(PROP_A, TODAY, TODAY))
 		self.assertEqual(rows["cashier_collections_by_user"], [{"user": "cashier@example.org", "amount": 75}])
+
+	def test_opening_float_attribution(self):
+		from kamra.audit_pack_details import cashier_breakdown
+		self.answers["hospitality_kamra.outlet_cashier_sessions"] = {"sessions": [dict(
+			session="SHIFT", outlet="O", user="cashier", user_name="Cashier", business_date=TODAY,
+			status="Closed", source="POS", opened_at=TODAY, closed_at=TODAY, terminal=None,
+			cashier_id="C17", opening_float=20, cash=50, card=10, upi=0, other=0, room_charge=0,
+			paid_outs=0, drops=0, petty_cash=0, expected_cash=70, counted_cash=70, variance=0,
+			payment_modes=[dict(mode="Cash", expected=70, opening_amount=20, counted=70, difference=0),
+			               dict(mode="Card", expected=13, opening_amount=3, counted=13, difference=0)])]}
+		shift, = night_audit._cashier_sessions(PROP_A, TODAY)
+		collections = {"modes": [{"mode":"Cash","total":50},{"mode":"Card","total":10}], "transfers":[]}
+		result = cashier_breakdown(PROP_A, TODAY, [shift], collections)
+		self.assertEqual(result["cashier_collections_by_user"], [{"user": "cashier", "amount": 60}])
+		self.assertEqual([r["difference"] for r in result["cashier_collections_by_mode"]], [0, 0])
+		self.assertEqual(shift["cashier_id"], "C17")
