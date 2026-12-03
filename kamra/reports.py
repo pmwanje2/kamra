@@ -233,8 +233,7 @@ def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
 	projected = _projected_room_revenue(property, date, total_rooms) \
 		if in_house else {}
 	figures = room_figures(rules, room_revenue=rev, rooms_sold=sold, by_category=by,
-	                       rooms_occupied=occupied, occupancy_rooms=available,
-	                       revpar_rooms=total_rooms)
+	                       rooms_occupied=occupied, occupancy_rooms=available)
 	return ({
 		**projected,
 		"outlet_warning": summary.get("outlet_warning"),
@@ -475,13 +474,12 @@ def _sum_days(property: str, days: list[dict], by_category: list[dict],
 	tot = {k: sum(d[k] for d in days) for k in
 	       ("rooms_sold", "rooms_occupied", "available_rooms", "pax", "room_revenue",
 	        "fnb_revenue", "other_revenue", "total_revenue")}
-	n = total_rooms * len(days)
 	by = sum_categories(by_category)
 	# every room occupied, each day's rooms_occupied being the counted ones
 	figures = room_figures(category_rules(property), room_revenue=tot["room_revenue"],
 	                       rooms_sold=tot["rooms_sold"], by_category=by,
 	                       rooms_occupied=sum(occupied_by_category(by).values()),
-	                       occupancy_rooms=tot["available_rooms"], revpar_rooms=n)
+	                       occupancy_rooms=tot["available_rooms"])
 	return {**tot,
 	        "occupancy_basis": "in_house" if any(
 	            d["occupancy_basis"] == "in_house" for d in days) else "posted",
@@ -515,7 +513,8 @@ def range_stats(property: str, start, end, total_rooms: int) -> dict:
 		total_revenue = float(row.total_revenue or 0)
 	else:
 		total_revenue = rooms["room_revenue"] + sum(bridged)
-	n = total_rooms * ((getdate(end) - getdate(start)).days + 1)
+	from kamra.audit_report import _available_room_nights
+	n = _available_room_nights(property, start, end, total_rooms)
 	return {"outlet_warning": summary.get("outlet_warning"),
 	        "rooms_sold": rooms["rooms_sold"], "room_revenue": rooms["room_revenue"],
 	        "total_revenue": total_revenue,

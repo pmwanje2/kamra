@@ -334,8 +334,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	# ADR, RevPAR and occupancy as every report counts them, by the
 	# property's rate categories (kamra.room_statistics)
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=nights,
-	                       by_category=rooms["by_category"], occupancy_rooms=available,
-	                       revpar_rooms=total_rooms * (date_diff(end, start) + 1))
+	                       by_category=rooms["by_category"], occupancy_rooms=available)
 	# discounts and allowances given after a charge (negative) get their own
 	# column: inside "other" they made it negative and hid the other income
 	tree = _department_tree(property, start, end, refs, rooms, outlets, banq, places)
