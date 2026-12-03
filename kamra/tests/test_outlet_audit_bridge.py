@@ -259,3 +259,17 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 				portfolio = dashboards.portfolio_dashboard(TODAY)
 		for result in (flash, flash["collections"], span, owner, portfolio, portfolio["properties"][0]):
 			self.assertEqual(result["outlet_warning"]["status"], "Unverified")
+
+	def test_receiving_cashier(self):
+		from kamra.audit_pack_details import cashier_breakdown
+		rt = make_room_type(PROP_A, "STD")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		folio = guest_folio(stay.name)
+		cashier.open_session(PROP_A)
+		payment = api.add_folio_payment(folio, "Cash", 75)
+		frappe.db.set_value("Folio Payment", payment["name"], "owner", "creator@example.org")
+		frappe.db.set_value("Cashier Transaction", {"folio": folio, "kind": "Payment"},
+		                    "posted_by", "cashier@example.org")
+		rows = cashier_breakdown(PROP_A, TODAY, [], reports._collection_summary(PROP_A, TODAY, TODAY))
+		self.assertEqual(rows["cashier_collections_by_user"], [{"user": "cashier@example.org", "amount": 75}])
