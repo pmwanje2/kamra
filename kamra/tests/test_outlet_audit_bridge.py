@@ -350,3 +350,31 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		write_ledger_entry(property=PROP_A, folio=guest_folio(stay.name), ledger="Package", credit=35)
 		row = {r["ledger"]:r for r in audit_report._balances(PROP_A, TODAY)}["Package"]
 		self.assertEqual((row["brought_forward"], row["credit"], row["carried_forward"]), (0, 35, -35))
+
+	def test_balancing_equation(self):
+		# The city receipt and closed-invoice credit note reduce AR. Neither
+		# appears as a payment or allowance on today's guest folios.
+		acc = frappe.get_doc({"doctype":"City Ledger Account", "property":PROP_A, "company":"UT Co"}).insert(
+			ignore_permissions=True, ignore_links=True)
+		for kind, amount in (("Payment", 10), ("Credit Note", 5)):
+			frappe.get_doc({"doctype":"City Ledger Entry", "account":acc.name, "property":PROP_A,
+			               "posting_date":TODAY, "kind":kind, "credit":amount, "invoice_number":"CN-1"}).insert(
+				ignore_permissions=True)
+		def balance(name, debit, credit):
+			return {"ledger":name, "debit":debit, "credit":credit, "brought_forward":0,
+			        "carried_forward":debit-credit}
+		day = {"total_revenue":100, "tax":10, "gross_revenue":110, "pass_through":5, "usali_departments":[]}
+		balances = [balance("Guest",80,10),balance("AR",30,15),balance("Deposit",0,10),balance("Package",0,5)]
+		pack = {"property":PROP_A, "business_date":TODAY, "audit_report":{"periods":[day],"balances":balances},
+		        "manager_flash":{"collections":{"grand_total":26,"transfers":[
+		            {"outlet":"O", "is_direct_bill":True,"amount":4}, {"is_direct_bill":True,"amount":30}]}}}
+		def reconcile():
+			return night_audit._departmental_reconciliation(pack)
+		row = reconcile()
+		self.assertEqual((row["lhs"],row["rhs"],row["variance"],row["status"]), (115,115,0,"Balanced"))
+		self.assertEqual((row["city_receipts"],row["write_offs"],row["delta_x"],row["city_transfers"]), (10,5,4,30))
+		day["total_revenue"] += 1
+		self.assertEqual((reconcile()["variance"],reconcile()["status"]), (1,"Out of Balance"))
+		balances[1].update(kept_in_erp=True,debit=None,credit=None)
+		row = reconcile()
+		self.assertEqual((row["rhs"],row["variance"],row["status"]), (None,None,"Unverified"))
