@@ -378,3 +378,11 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		balances[1].update(kept_in_erp=True,debit=None,credit=None)
 		row = reconcile()
 		self.assertEqual((row["rhs"],row["variance"],row["status"]), (None,None,"Unverified"))
+
+	def test_absent_folio_key(self):
+		self.answers["hospitality_kamra.outlet_room_postings"] = {"postings": [
+			dict(name="B",outlet="O",room=None,reservation=None,table_no=None,
+			     amount=5,posted_at=TODAY,mismatch=False)]}
+		result = night_audit.check_pos_room_postings(PROP_A, TODAY)
+		self.assertEqual(result["mismatches"], 1)
+		self.assertIsNone(result["items"][0]["folio"])
