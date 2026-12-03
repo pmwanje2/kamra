@@ -135,6 +135,16 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			self.assertIn(key, night_audit.PACK_FIGURE_SECTIONS)
 		self.assertEqual(pack["revenue_centres"]["day"]["outlets"][1]["gross_total"], 85)
 
+	def test_catering_outlet_keeps_its_usali_department(self):
+		self.answers["hospitality_kamra.outlet_revenue_summary"] = {"outlets": [
+			dict(OUTLET, usali_department="Banquets & Catering", tax=15)]}
+		period = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
+		departments = {row["name"]: row for row in period["usali_departments"]}
+		catering = departments["Banquets & Catering"]
+		self.assertEqual((catering["net"], catering["tax"], period["banquets"]), (150, 15, 150))
+		self.assertEqual([r["name"] for r in catering["children"]], ["Grill"])
+		self.assertEqual(departments["Other Operated Departments"]["net"], 0)
+
 	def test_invalid_optional_breakdown(self):
 		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
 			"outlets": [OUTLET], "folio_source_refs": [], "taxes_by_account": [{}]}
