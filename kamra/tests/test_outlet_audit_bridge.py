@@ -440,3 +440,28 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		# out-of-order room again would leave zero room nights in this case.
 		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 1)["revpar"], 100)
 		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 2)["revpar"], 50)
+
+	def test_eod_outlet_permission(self):
+		from kamra.outlet_checks import OUTLET_CASHIER_SESSIONS, OUTLET_REVENUE, OUTLET_ROOM_POSTINGS
+		desk = cashier.open_session(PROP_A, opening_float=20)["name"]
+		def denied(method, **kwargs):
+			if method in {OUTLET_REVENUE, OUTLET_CASHIER_SESSIONS, OUTLET_ROOM_POSTINGS}:
+				raise frappe.PermissionError("Denied outlet audit data")
+			return None
+		with patch("kamra.erp_bridge.bridge_call", side_effect=denied):
+			checks = night_audit.run_checks(PROP_A, TODAY)
+			pack = night_audit.build_pack(PROP_A, TODAY, checks=checks, acknowledgements=[],
+			                              summary={}, no_shows=[], held_late=[])
+			state = night_audit._eod_state(PROP_A)
+		posting = next(row for row in checks if row["key"] == "pos_room_postings")
+		self.assertTrue(posting["unverified"])
+		self.assertIsNone(posting["amount"])
+		self.assertEqual(posting["severity"], "warn")
+		self.assertEqual(pack["departmental_reconciliation"]["status"], "Unverified")
+		self.assertEqual([r["session"] for r in pack["cashier_sessions"]], [desk])
+		self.assertEqual([r["session"] for r in state["sessions"]], [desk])
+		for warning in (posting["outlet_warning"], pack["cashier_warning"], state["cashier_warning"],
+		                *(p["outlet_warning"] for p in pack["audit_report"]["periods"]),
+		                *(s["postings_warning"] for s in pack["revenue_centres"].values())):
+			self.assertEqual(warning["status"], "Unverified")
+			self.assertTrue(warning["message"])
