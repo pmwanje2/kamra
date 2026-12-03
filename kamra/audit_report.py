@@ -71,9 +71,9 @@ def _folio(property: str, start, end, exclude_source_refs=()) -> dict:
 	return {k: flt(v) for k, v in row.items()}
 
 
-# Extract the parenthesized native order ID, including on voids with a reason after it.
-# The POS key stays bare so MariaDB can use its unique name index.
-_ORDER_PATTERN = r"(?<=[(])ORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
+# The greedy prefix selects the last eligible marker; \K returns only the key.
+# Older reversals may carry a reason after it when the original line is unavailable.
+_ORDER_PATTERN = r"(?s)^.*[(]\KORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
 
 
 # outlet bills and banquets are counted from their own records, so the folio
@@ -81,12 +81,13 @@ _ORDER_PATTERN = r"(?<=[(])ORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
 _FOLIO_FROM = """
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
+		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
 		  AND fc.charge_type != 'Outlet Tip' AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 		  AND NOT EXISTS (
 		      SELECT 1 FROM `tabPOS Order` native_order
-		      WHERE native_order.name = REGEXP_SUBSTR(fc.description, %(order_pattern)s) AND native_order.property = f.property)
+		      WHERE native_order.name = REGEXP_SUBSTR(COALESCE(orig.description, fc.description), %(order_pattern)s) AND native_order.property = f.property)
 		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%'
 """
 
@@ -153,9 +154,10 @@ def _local_outlets(property, start, end):
 	room_tax = dict(frappe.db.sql("""
 		SELECT REGEXP_SUBSTR(fc.description, %(order_pattern)s) AS bill, SUM(fc.gst_amount)
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
-		WHERE f.property = %(p)s AND fc.parenttype = 'Folio' AND """ + NOT_VOIDED + """
+		WHERE f.property = %(p)s AND fc.parenttype = 'Folio'
+		  AND fc.posting_date >= %(start)s AND """ + NOT_VOIDED + """
 		GROUP BY bill HAVING bill IN %(b)s""",
-		{"b": tuple(to_room), "p": property, "order_pattern": _ORDER_PATTERN})) if to_room else {}
+		{"b": tuple(to_room), "p": property, "start": start, "order_pattern": _ORDER_PATTERN})) if to_room else {}
 	# A native cashier receipt stores what the till actually collected, including tax.
 	receipts = dict(frappe.db.sql("""
 		SELECT pos_order, SUM(amount) FROM `tabCashier Transaction`
