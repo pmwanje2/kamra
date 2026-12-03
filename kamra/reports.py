@@ -169,7 +169,7 @@ def _day_folio_revenue(property, date):
 		        AS fnb_revenue,
 		  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN ('Room', 'Rate Adjustment',
 		        'Food & Beverage', 'Meal Plan', 'Minibar', 'Discount',
-		        'Opening Balance', 'Allowance', 'Outlet Tip')
+		        'Opening Balance', 'Allowance', 'Outlet Tip', 'Room Levy')
 		        THEN fc.amount ELSE 0 END), 0) AS other_revenue,
 		  -- a credit to the guest, not a revenue stream: its own figure
 		  COALESCE(SUM(CASE WHEN fc.charge_type = 'Allowance'
@@ -504,7 +504,7 @@ def range_stats(property: str, start, end, total_rooms: int) -> dict:
 		row = frappe.db.sql(
 			"""
 			SELECT
-			  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN ('Discount', 'Opening Balance', 'Outlet Tip')
+			  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN ('Discount', 'Opening Balance', 'Outlet Tip', 'Room Levy')
 			        THEN fc.amount ELSE 0 END), 0) AS total_revenue
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name
