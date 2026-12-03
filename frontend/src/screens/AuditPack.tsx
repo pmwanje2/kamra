@@ -196,7 +196,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 const amountCol = (key: string, label: string): Col => ({ key, label, kind: "money" })
 const countCol = (key: string, label: string): Col => ({ key, label, kind: "num" })
 
-function OutletWarning({ warning }: { warning?: { message: string } | null }) {
+export function OutletWarning({ warning }: { warning?: { message: string } | null }) {
   const { t } = useT()
   return warning ? <p role="status"><Badge tone="amber">{t("Unverified")}</Badge> {warning.message}</p> : null
 }
