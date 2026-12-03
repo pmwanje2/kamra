@@ -409,3 +409,17 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		month = night_audit._revenue_centres(PROP_A, TODAY, periods)["mtd"]
 		self.assertEqual([r["bill_no"] for r in month["room_postings"]], ["D"])
 		self.assertTrue(month["room_postings_unverified"])
+
+	def test_equal_receipts(self):
+		from kamra.audit_pack_details import cashier_breakdown
+		rt = make_room_type(PROP_A, "STD")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		folio = guest_folio(stay.name)
+		cashier.open_session(PROP_A)
+		for user in ("first", "second"):
+			api.add_folio_payment(folio, "Cash", 75, reference=user)
+			frappe.db.set_value("Cashier Transaction", {"folio":folio,"reference":user}, "posted_by", user)
+		result = cashier_breakdown(PROP_A, TODAY, [], reports._collection_summary(PROP_A, TODAY, TODAY))
+		self.assertCountEqual(result["cashier_collections_by_user"],
+		                      [{"user":"first","amount":75},{"user":"second","amount":75}])
