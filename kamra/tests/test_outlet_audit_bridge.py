@@ -53,7 +53,8 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		                    "source_ref", "CHECK-1")
 		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
 			"outlets": [OUTLET], "folio_source_refs": ["CHECK-1"]}
-		self.assertEqual(audit_report._outlets(PROP_A, TODAY, TODAY), [OUTLET])
+		outlet, = audit_report._outlets(PROP_A, TODAY, TODAY)
+		self.assertEqual({key: outlet[key] for key in OUTLET}, OUTLET)
 		for p in audit_report.build(PROP_A, TODAY)["periods"]:
 			self.assertEqual((p["food"], p["beverage"], p["total_revenue"]), (112, 50, 162))
 		depts = {r["department"]: r["amount"] for r in audit_report.departments(PROP_A, TODAY, TODAY)}
@@ -99,3 +100,37 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(audit_report._outlets(PROP_A, TODAY, TODAY), [])
 		self.assertEqual(night_audit._cashier_sessions(PROP_A, TODAY), [])
 		self.assertEqual(night_audit.check_pos_room_postings(PROP_A, TODAY)["count"], 0)
+
+	def test_operated_departments_and_settlement_routes(self):
+		rows = [
+			dict(OUTLET, tax=12, covers=3, discounts=8),
+			dict(OUTLET, outlet="WELL", name="Wellness", usali_department="Spa",
+			     food=0, beverage=0, other=80, total=80, tax=5, to_rooms=0),
+		]
+		def tender(mode, amount, room=False, direct=False):
+			return dict(outlet="GRILL", outlet_name="Grill", mode=mode, amount=amount,
+			            txns=1, is_room_charge=room, is_direct_bill=direct)
+		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
+			"outlets": rows, "payments_by_mode": [tender("Card", 50), tender("Room", 40, True),
+			                                      tender("Invoice", 60, direct=True)]}
+		day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 2)
+		self.assertEqual((day["total_revenue"], day["tax"], day["gross_revenue"], day["trevpar"]),
+		                 (230, 17, 247, 115))
+		self.assertEqual(sum(r["net"] for r in day["usali_departments"]), 230)
+		flash = reports.manager_flash(PROP_A, TODAY)
+		self.assertEqual((flash["today"]["fnb_revenue"], flash["today"]["other_revenue"]), (150, 80))
+		self.assertEqual(flash["collections"]["grand_total"], 50)
+		self.assertEqual(sum(r["amount"] for r in flash["collections"]["transfers"]), 100)
+		pack = night_audit.build_pack(PROP_A, TODAY, checks=[], acknowledgements=[], summary={},
+		                              no_shows=[], held_late=[])
+		for key in ("revenue_centres", "room_status", "room_charges", "checked_out_settlements",
+		            "departmental_reconciliation", "cashier_collections_by_mode", "cashier_collections_by_user"):
+			self.assertIn(key, pack)
+			self.assertIn(key, night_audit.PACK_FIGURE_SECTIONS)
+		self.assertEqual(pack["revenue_centres"]["day"]["outlets"][1]["gross_total"], 85)
+
+	def test_invalid_optional_breakdown(self):
+		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
+			"outlets": [OUTLET], "folio_source_refs": [], "taxes_by_account": [{}]}
+		with self.assertRaises(ValueError):
+			audit_report._outlets(PROP_A, TODAY, TODAY)
