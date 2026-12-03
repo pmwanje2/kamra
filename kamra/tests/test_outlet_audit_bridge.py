@@ -222,10 +222,14 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		from hashlib import sha256
 		refs = ["SALE-" + sha256(ticket.encode()).hexdigest() for ticket in ("check", "return")]
 		rt = make_room_type(PROP_A, "STD")
-		for index, (ref, amount) in enumerate(zip([*refs, None], [100, -20, 7])):
-			room = make_room(PROP_A, rt, str(101 + index))
-			stay = make_reservation(PROP_A, rt, TODAY, d(2), room=room, status="Checked In")
-			folio = guest_folio(stay.name)
+		from kamra.folio import open_window
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		for folio, ref, amount in (
+			(open_window(reservation=stay.name), refs[0], 100),
+			(open_window(reservation=stay.name), refs[1], -20),
+			(guest_folio(stay.name), None, 7),
+		):
 			description = "Routed window" if ref else "Desk correction (ORD-external)"
 			api.add_folio_charge(folio, "Food & Beverage", description, abs(amount), gst_rate=0)
 			frappe.db.set_value("Folio Charge", {"parent": folio, "description": description},
