@@ -25,3 +25,10 @@ it("shows the levy separately from the total tax", () => {
   ]}]}}}/>)
   expect(html).toContain("Room levy")
 })
+
+it("labels MTD and YTD columns for their mixed net, tax and gross rows", () => {
+  const Body = REPORTS.find(r => r.key === "audit_report")!.Body
+  const html = renderToStaticMarkup(<Body p={{audit_report:{periods:[{label:"Day",total_revenue:10,tax:2,gross_revenue:12}]}}}/>)
+  expect(html).toContain(">MTD<")
+  expect(html).toContain(">YTD<")
+})
