@@ -134,20 +134,23 @@ def _day_stats(property: str, date: str, total_rooms: int) -> dict:
 	return _day_parts(property, date, total_rooms)[0]
 
 
-def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
-	"""_day_stats and the date's rooms by rate category, which _sum_days
-	totals for a span."""
-	from kamra.room_statistics import (
-		category_rules,
-		counted_occupied,
-		in_house_by_category,
-		occupied_by_category,
-		posted_rooms,
-		room_figures,
-		with_occupied,
-	)
-	rules = category_rules(property)
-	rooms = posted_rooms(property, date, date, rules)
+def _external_revenue(property, start, end):
+	from kamra import audit_report
+	from kamra.erp_books import erp_pos_url
+	from kamra.outlet_checks import outlet_revenue_summary
+
+	if not erp_pos_url():
+		return None
+	summary = outlet_revenue_summary(property, start, end)
+	if summary is None:
+		return None
+	f = audit_report._folio(property, start, end, exclude_source_refs=summary["folio_source_refs"])
+	fnb = sum(o["total"] for o in summary["outlets"]) + f["food"] + f["beverage"] + f["meal_plan_minibar"]
+	other = f["other"] + audit_report._banquets(property, start, end)["total"]
+	return fnb, other, f["allowances"]
+
+
+def _day_folio_revenue(property, date):
 	row = frappe.db.sql(
 		"""
 		SELECT
@@ -167,11 +170,33 @@ def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
 		WHERE IFNULL(tc.txn_type, '') != 'Non-Revenue' AND f.property = %(p)s AND fc.posting_date = %(d)s
 		""",
 		{"p": property, "d": date}, as_dict=True)[0]
-	sold = rooms["rooms_sold"]
-	rev = rooms["room_revenue"]
 	fnb = float(row.fnb_revenue or 0)
 	other = float(row.other_revenue or 0)
 	allowances = float(row.allowances or 0)
+	return fnb, other, allowances
+
+
+def _day_parts(property: str, date: str, total_rooms: int) -> tuple[dict, dict]:
+	"""_day_stats and the date's rooms by rate category, which _sum_days
+	totals for a span."""
+	from kamra.room_statistics import (
+		category_rules,
+		counted_occupied,
+		in_house_by_category,
+		occupied_by_category,
+		posted_rooms,
+		room_figures,
+		with_occupied,
+	)
+	rules = category_rules(property)
+	rooms = posted_rooms(property, date, date, rules)
+	bridged = _external_revenue(property, date, date)
+	if bridged is None:
+		fnb, other, allowances = _day_folio_revenue(property, date)
+	else:
+		fnb, other, allowances = bridged
+	sold = rooms["rooms_sold"]
+	rev = rooms["room_revenue"]
 	total_rev = rev + fnb + other + allowances
 	# guests (pax) in-house that night — the denominator for RevPAX
 	pax = int(frappe.db.sql(
@@ -417,20 +442,25 @@ def range_stats(property: str, start, end, total_rooms: int) -> dict:
 	from kamra.room_statistics import category_rules, posted_rooms, room_figures
 	rules = category_rules(property)
 	rooms = posted_rooms(property, start, end, rules)
-	row = frappe.db.sql(
-		"""
-		SELECT
-		  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN ('Discount', 'Opening Balance', 'Outlet Tip')
-		        THEN fc.amount ELSE 0 END), 0) AS total_revenue
-		FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON fc.parent = f.name
-		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
-		WHERE IFNULL(tc.txn_type, '') != 'Non-Revenue' AND f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
-		""",
-		{"p": property, "s": str(start), "e": str(end)}, as_dict=True)[0]
+	bridged = _external_revenue(property, start, end)
+	if bridged is None:
+		row = frappe.db.sql(
+			"""
+			SELECT
+			  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN ('Discount', 'Opening Balance', 'Outlet Tip')
+			        THEN fc.amount ELSE 0 END), 0) AS total_revenue
+			FROM `tabFolio Charge` fc
+			JOIN `tabFolio` f ON fc.parent = f.name
+			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+			WHERE IFNULL(tc.txn_type, '') != 'Non-Revenue' AND f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
+			""",
+			{"p": property, "s": str(start), "e": str(end)}, as_dict=True)[0]
+		total_revenue = float(row.total_revenue or 0)
+	else:
+		total_revenue = rooms["room_revenue"] + sum(bridged)
 	n = total_rooms * ((getdate(end) - getdate(start)).days + 1)
 	return {"rooms_sold": rooms["rooms_sold"], "room_revenue": rooms["room_revenue"],
-	        "total_revenue": float(row.total_revenue or 0),
+	        "total_revenue": total_revenue,
 	        **room_figures(rules, room_revenue=rooms["room_revenue"],
 	                       rooms_sold=rooms["rooms_sold"], by_category=rooms["by_category"],
 	                       occupancy_rooms=n)}

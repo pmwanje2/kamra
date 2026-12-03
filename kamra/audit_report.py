@@ -43,7 +43,12 @@ LEDGERS = (("Guest", "Guest ledger"), ("Deposit", "Advance deposits"), ("AR", "C
 NOT_OTHER = ("Room", "Rate Adjustment", "Discount", "Meal Plan", "Minibar", "Allowance")
 
 
-def _folio(property: str, start, end) -> dict:
+def _exclude_refs(refs):
+	# Standalone sites do not have the bridge's source_ref custom field.
+	return " AND IFNULL(fc.source_ref, '') NOT IN %(refs)s " if refs else ""
+
+
+def _folio(property: str, start, end, exclude_source_refs=()) -> dict:
 	row = frappe.db.sql(
 		"""
 		SELECT
@@ -60,8 +65,9 @@ def _folio(property: str, start, end) -> dict:
 		  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN %(not_other)s
 		        AND fc.charge_type NOT IN %(fnb)s AND fc.charge_type NOT IN %(skip)s
 		        THEN fc.amount END), 0) AS other
-		""" + _FOLIO_FROM, {"p": property, "s": start, "e": end, "skip": FOLIO_SKIP,
-		                     "fnb": FNB_TYPES, "not_other": NOT_OTHER}, as_dict=True)[0]
+		""" + _FOLIO_FROM + _exclude_refs(exclude_source_refs),
+		{"p": property, "s": start, "e": end, "skip": FOLIO_SKIP, "fnb": FNB_TYPES,
+		 "not_other": NOT_OTHER, "refs": tuple(exclude_source_refs)}, as_dict=True)[0]
 	return {k: flt(v) for k, v in row.items()}
 
 
@@ -85,7 +91,8 @@ def departments(property: str, start, end) -> list[dict]:
 	as "other"."""
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(property)
-	p = _period(property, "", start, end, 0)
+	outlet_data = _outlet_data(property, start, end)
+	p = _period(property, "", start, end, 0, outlet_data=outlet_data)
 	outlets = sum(o["total"] for o in p["outlets"])
 	rows = [("Rooms", p["room_revenue"])]
 	rows += [(o["name"], o["total"]) for o in p["outlets"]]
@@ -93,12 +100,12 @@ def departments(property: str, start, end) -> list[dict]:
 	         ("Banquets", p["banquets"]),
 	         ("Meal plans and minibar", p["meal_plan_minibar"])]
 	rows += frappe.db.sql(
-		"""SELECT fc.charge_type, SUM(fc.amount)""" + _FOLIO_FROM + """
+		"""SELECT fc.charge_type, SUM(fc.amount)""" + _FOLIO_FROM + _exclude_refs(outlet_data[1]) + """
 		  AND fc.charge_type NOT IN %(not_other)s
 		  AND fc.charge_type NOT IN %(fnb)s AND fc.charge_type NOT IN %(skip)s
 		GROUP BY fc.charge_type ORDER BY fc.charge_type""",
 		{"p": property, "s": start, "e": end, "skip": FOLIO_SKIP, "fnb": FNB_TYPES,
-		 "not_other": NOT_OTHER})
+		 "not_other": NOT_OTHER, "refs": tuple(outlet_data[1])})
 	rows.append(("Discounts and allowances", p["allowances"]))
 	return [{"department": frappe._(name), "amount": _round_currency(flt(amt), places)}
 	        for name, amt in rows if name == "Rooms" or _round_currency(flt(amt), places)]
@@ -106,10 +113,20 @@ def departments(property: str, start, end) -> list[dict]:
 
 def _outlets(property: str, start, end) -> list[dict]:
 	"""Each outlet's food and beverage sales (before tax, after discount)."""
+	return _outlet_data(property, start, end)[0]
+
+
+def _outlet_data(property, start, end):
 	from kamra.erp_books import erp_pos_url
+	from kamra.outlet_checks import outlet_revenue_summary
 
 	if erp_pos_url():
-		return []
+		summary = outlet_revenue_summary(property, start, end)
+		return (summary["outlets"], summary["folio_source_refs"]) if summary else ([], [])
+	return _local_outlets(property, start, end), []
+
+
+def _local_outlets(property, start, end):
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(property)
 	rows = frappe.db.sql(
@@ -173,14 +190,14 @@ def _banquets(property: str, start, end) -> dict:
 	        "other": max(0.0, total - fnb - hall), "total": total}
 
 
-def _period(property: str, label: str, start, end, total_rooms: int) -> dict:
+def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_data=None) -> dict:
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.room_statistics import category_rules, posted_rooms, room_figures
 	places = _currency_places(property)
-	f = _folio(property, start, end)
+	outlets, refs = outlet_data or _outlet_data(property, start, end)
+	f = _folio(property, start, end, exclude_source_refs=refs)
 	rules = category_rules(property)
 	rooms = posted_rooms(property, start, end, rules)
-	outlets = _outlets(property, start, end)
 	banq = _banquets(property, start, end)
 	# the restaurants' bills, plus F&B posted on folios some other way
 	food = sum(o["food"] for o in outlets) + f["food"]

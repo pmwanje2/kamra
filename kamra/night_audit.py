@@ -560,7 +560,14 @@ def _local_room_postings(property: str, bd: str) -> tuple[list[dict], int]:
 def check_pos_room_postings(property: str, bd: str) -> dict:
 	from kamra.erp_books import erp_pos_url
 
-	items, mismatches = ([], 0) if erp_pos_url() else _local_room_postings(property, bd)
+	if erp_pos_url():
+		from kamra.outlet_checks import outlet_room_postings
+		items = [{**r, "order": r["name"], "bill_no": r["name"], "outlet_id": r["outlet"],
+		          "total": r["amount"], "room_mismatch": r["mismatch"]}
+		         for r in outlet_room_postings(property, bd) or []]
+		mismatches = sum(i["room_mismatch"] for i in items)
+	else:
+		items, mismatches = _local_room_postings(property, bd)
 	places = _places(property)
 	return _check(
 		"pos_room_postings", "Outlet bills charged to rooms",
@@ -1650,6 +1657,13 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 			"foreign_drawers": drawers_by_sess.get(r.name, []),
 			"opened_at": _iso(r.opened_at), "closed_at": _iso(r.closed_at),
 		})
+	from kamra.erp_books import erp_pos_url
+	from kamra.outlet_checks import outlet_cashier_sessions
+	if erp_pos_url():
+		sessions = outlet_cashier_sessions(property, bd)
+		if sessions:
+			out.extend(sessions)
+			out.sort(key=lambda r: ((r["opened_at"] or "").replace("T", " "), r["session"]))
 	return out
 
 
