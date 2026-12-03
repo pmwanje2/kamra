@@ -567,6 +567,7 @@ def _room_posting_items(property: str, bd: str):
 	if erp_pos_url():
 		from kamra.outlet_checks import outlet_room_postings
 		items = [{**r, "order": r["name"], "bill_no": r["name"], "outlet_id": r["outlet"],
+		          "outlet": r.get("outlet_name") or r["outlet"],
 		          "total": r["amount"], "room_mismatch": r["mismatch"]}
 		         for r in outlet_room_postings(property, bd) or []]
 		mismatches = sum(i["room_mismatch"] for i in items)

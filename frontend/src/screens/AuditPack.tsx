@@ -200,7 +200,7 @@ function PostingTables({ section }: { section: Period }) {
   const { t } = useT()
   return <>
     <Sub>{t("Outlet postings to rooms")}</Sub>
-    <DataTable dense rows={section.room_postings || []} cols={[
+    <DataTable dense rows={(section.room_postings || []).map((r: Period) => ({...r, outlet:r.outlet_name || r.outlet}))} cols={[
       {key: "bill_no", label: "Bill"}, {key: "outlet", label: "Outlet"}, {key: "room", label: "Room"},
       {key: "guest_name", label: "Guest"}, {key: "folio", label: "Folio"}, amountCol("total", "Amount"),
       {key: "room_mismatch", label: "Mismatch", render: r => r.room_mismatch ? <Badge tone="amber">{t("Mismatch")}</Badge> : "—"},
