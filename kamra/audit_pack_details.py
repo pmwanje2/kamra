@@ -122,10 +122,12 @@ def cashier_breakdown(property, bd, sessions, collections):
 		for mode in modes:
 			if (shift["outlet"], mode["mode"]) in internal:
 				continue
+			cash_mode = payment_tender_type(mode["mode"], property) == "Cash"
 			float_amount = mode.get("opening_amount")
 			if float_amount is None:
-				float_amount = opening if payment_tender_type(mode["mode"], property) == "Cash" else 0
-			opening = max(0, opening - float_amount)
+				float_amount = opening if cash_mode else 0
+			if cash_mode:
+				opening = max(0, opening - float_amount)
 			rows.append({"user": shift["user"], "mode": mode["mode"], "amount": mode["expected"] - float_amount})
 	users, modes = defaultdict(float), defaultdict(float)
 	for row in rows:
