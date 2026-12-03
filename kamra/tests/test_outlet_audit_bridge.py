@@ -301,3 +301,10 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		for row in (day, flash["today"]):
 			self.assertEqual((row["revpar"], row["trevpar"]), (100, 100))
 		self.assertEqual(flash["mtd"]["revpar"], round(flash["mtd"]["trevpar"]))
+
+	def test_posting_outlet_label(self):
+		self.answers["hospitality_kamra.outlet_room_postings"] = {"postings": [
+			dict(name="B", outlet="ID-1", outlet_name="Lobby Grill", room="101", reservation="R",
+			     folio="F", table_no=None, amount=40, posted_at=TODAY, mismatch=False)]}
+		row, = night_audit.check_pos_room_postings(PROP_A, TODAY)["items"]
+		self.assertEqual((row["outlet"], row["outlet_id"]), ("Lobby Grill", "ID-1"))
