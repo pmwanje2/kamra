@@ -52,3 +52,13 @@ it("warns the reader when outlet revenue was unavailable for their role", () => 
   const html = renderToStaticMarkup(<Body p={{manager_flash:{outlet_warning:{status:"Unverified",message:"Outlet totals unavailable"}}}}/>)
   expect(html).toContain("Outlet totals unavailable")
 })
+
+it.each([
+  ["Balanced", "bg-success-subtle"],
+  ["Unverified", "bg-warning-subtle"],
+  ["Out of Balance", "bg-danger-subtle"],
+])("uses the correct reconciliation badge for %s", (status, tone) => {
+  const Body = REPORTS.find(r => r.key === "trial_balance")!.Body
+  const html = renderToStaticMarkup(<Body p={{departmental_reconciliation: {status}}}/>)
+  expect(html.match(new RegExp('<span class="([^"]*)">' + status + '</span>'))?.[1]).toContain(tone)
+})
