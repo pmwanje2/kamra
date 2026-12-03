@@ -2127,8 +2127,12 @@ def _bill_tax(doc) -> tuple[float, float]:
 	"""The outlet's tax rate on this bill and the tax amount, as the bill
 	prints it. The guest pays order_total plus this tax."""
 	rate = frappe.db.get_value("POS Outlet", doc.outlet, "gst_rate")
-	rate = 0.0 if doc.nc else float(5 if rate is None else rate)
-	return rate, round(float(doc.order_total or 0) * rate / 100, 2)
+	return _bill_tax_at_rate(doc.order_total, rate, doc.nc)
+
+
+def _bill_tax_at_rate(total, rate, nc=False):
+	rate = 0.0 if nc else float(5 if rate is None else rate)
+	return rate, round(float(total or 0) * rate / 100, 2)
 
 
 @frappe.whitelist()

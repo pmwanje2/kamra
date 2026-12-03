@@ -70,18 +70,24 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		               source="POS", opened_at="2000-01-01 10:00:00", closed_at=TODAY,
 		               opening_float=20, cash=10, card=5, upi=0, other=0, room_charge=40,
 		               paid_outs=0, drops=0, petty_cash=0, expected_cash=30, counted_cash=28, variance=-2)
+		session.update(outlet_name="Grill", cost_center="OPER", direct_bill=15,
+		               payment_modes=[{"mode": "Card", "expected": 5, "counted": 5, "difference": 0}])
 		self.answers["hospitality_kamra.outlet_cashier_sessions"] = {"sessions": [session]}
 		rows = night_audit._cashier_sessions(PROP_A, TODAY)
 		self.assertEqual([r["session"] for r in rows], ["SHIFT", desk])
 		self.assertEqual(rows[0]["variance"], -2)
+		self.assertEqual(rows[0]["payment_modes"], session["payment_modes"])
+		self.assertEqual(rows[0]["cost_center"], "OPER")
 
 	def test_postings(self):
 		self.answers["hospitality_kamra.outlet_room_postings"] = {"postings": [
 			dict(name="CHECK-1", outlet="Grill", room="101", reservation="R1", folio="F1",
-			     table_no=None, amount=40, posted_at=TODAY, mismatch=True)]}
+			     table_no=None, amount=40, posted_at=TODAY, mismatch=True, net_amount=35,
+			     tax_amount=5, allowance_applied=0, guest_name="Guest", outlet_name="Grill")]}
 		result = night_audit.check_pos_room_postings(PROP_A, TODAY)
 		self.assertEqual((result["count"], result["amount"], result["mismatches"]), (1, 40, 1))
 		self.assertEqual(result["items"][0]["bill_no"], "CHECK-1")
+		self.assertEqual(result["items"][0]["tax_amount"], 5)
 
 	def test_invalid_payloads(self):
 		key = "hospitality_kamra.outlet_revenue_summary"
@@ -134,3 +140,58 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			"outlets": [OUTLET], "folio_source_refs": [], "taxes_by_account": [{}]}
 		with self.assertRaises(ValueError):
 			audit_report._outlets(PROP_A, TODAY, TODAY)
+
+	def test_native_spa_sale_and_desk_receipt_reconcile(self):
+		from kamra import pos
+		from kamra.tests.test_folio_leaks import FolioLeaksTestCase
+
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			outlet, item, _ = FolioLeaksTestCase.outlet(self)
+			frappe.db.set_value("POS Outlet", outlet, "outlet_type", "Spa")
+			order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")
+			pos.pay_order(order["order"], "Cash")
+			rt = make_room_type(PROP_A, "STD", base_price=1000)
+			res = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In",
+			                       room=make_room(PROP_A, rt, "101"))
+			api.add_folio_payment(guest_folio(res.name), "Cash", 20)
+			p = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
+			self.assertEqual((p["outlets"][0]["other"], p["tax"], p["gross_revenue"]), (200, 10, 210))
+			f = reports.manager_flash(PROP_A, TODAY)
+			self.assertEqual(f["today"]["other_revenue"], 200)
+			mode, = f["collections"]["modes"]
+			self.assertEqual((mode["front_desk"], mode["outlets"], mode["total"]), (20, 210, 230))
+
+	def test_duplicated_room_coded_folio_charge(self):
+		rt = make_room_type(PROP_A, "STD", base_price=1000)
+		res = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In",
+		                       room=make_room(PROP_A, rt, "101"))
+		folio = guest_folio(res.name)
+		api.add_folio_charge(folio, "Room", "Transfer", 40)
+		frappe.db.set_value("Folio Charge", {"parent": folio, "description": "Transfer"},
+		                    "source_ref", "CHECK-1")
+		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
+			"outlets": [OUTLET], "folio_source_refs": ["CHECK-1"]}
+		p = audit_report._period(PROP_A, "Day", TODAY, TODAY, 1)
+		self.assertEqual((p["rooms_sold"], p["room_revenue"], p["total_revenue"]), (0, 0, 150))
+		self.assertEqual(reports._day_stats(PROP_A, TODAY, 1)["total_revenue"], 150)
+
+	def test_operational_detail_uses_checkout_business_date(self):
+		from kamra import audit_pack_details as detail
+		rt = make_room_type(PROP_A, "STD", base_price=1000)
+		present = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In",
+		                           room=make_room(PROP_A, rt, "101"))
+		leaving = make_reservation(PROP_A, rt, d(-2), d(1), status="Checked In",
+		                           room=make_room(PROP_A, rt, "102"))
+		folio = guest_folio(leaving.name)
+		api.add_folio_charge(folio, "Room", "Night", 100, gst_rate=0)
+		api.add_folio_charge(folio, "Laundry", "Laundry", 15, gst_rate=0)
+		api.add_folio_payment(folio, "Cash", 20)
+		frappe.db.set_value("Reservation", leaving.name, {"status": "Checked Out", "check_out_business_date": TODAY})
+		rows = detail.checked_out_settlements(PROP_A, TODAY)
+		row, = [r for r in rows if r.name == folio]
+		self.assertEqual((row.nights, row.room_revenue, row.extras, row.payment), (2, 100, 15, 20))
+		charge, = detail.room_charges(PROP_A, TODAY)
+		self.assertEqual((charge.reservation, charge.posted_rate), (leaving.name, 100))
+		status = detail.room_status(PROP_A, TODAY, {"total_rooms": 2, "available_rooms": 2}, 0)
+		self.assertEqual((status["occupied"], status["vacant"], status["arrived_rooms"], status["checked_out_rooms"]), (1, 1, 1, 1))
+		self.assertEqual(sum(r["adults"] for r in status["pax_by_rate_plan"]), present.adults)

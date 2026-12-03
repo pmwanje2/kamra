@@ -1,0 +1,123 @@
+"""Property-scoped operational detail saved with the End of Day reports."""
+
+from collections import defaultdict
+
+import frappe
+from frappe.utils import flt, getdate
+
+from kamra.folio import STANDS_ON_ITS_DATE, project_settlement_balances
+
+
+def room_status(property, bd, stats, os_rooms):
+	stays = frappe.db.sql("""
+		SELECT room, name, rate_plan, adults, children, check_in_date,
+		       COALESCE(check_out_business_date, check_out_date) AS departure, status
+		FROM `tabReservation` WHERE property=%(p)s AND status IN ('Checked In', 'Checked Out')
+		AND check_in_date <= %(d)s AND COALESCE(check_out_business_date, check_out_date) >= %(d)s
+		ORDER BY rate_plan, room, name""", {"p": property, "d": bd}, as_dict=True)
+	rooms = defaultdict(set)
+	pax = defaultdict(int)
+	plans = defaultdict(lambda: {"adults": 0, "children": 0})
+	occupied = set()
+	for stay in stays:
+		departed = stay.status == "Checked Out" and str(stay.departure) == bd
+		groups = []
+		if str(stay.check_in_date) == bd:
+			groups.append("arrived")
+		elif not departed and str(stay.departure) > bd:
+			groups.append("stayover")
+		if departed:
+			groups.append("checked_out")
+		if not departed and str(stay.departure) > bd:
+			occupied.add(stay.room or stay.name)
+			plan = plans[stay.rate_plan]
+			for key in ("adults", "children"):
+				plan[key] += stay[key] or 0
+		for group in groups:
+			rooms[group].add(stay.room or stay.name)
+			for key in ("adults", "children"):
+				pax[f"{group}_{key}"] += stay[key] or 0
+	sellable = stats["available_rooms"]
+	return {"total_rooms": stats["total_rooms"], "sellable": sellable, "occupied": len(occupied),
+	        "vacant": max(0, sellable - len(occupied)), "out_of_service": os_rooms,
+	        "out_of_order": stats["total_rooms"] - sellable,
+	        **{f"{g}_rooms": len(rooms[g]) for g in ("arrived", "stayover", "checked_out")},
+	        **{f"{g}_{k}": pax[f"{g}_{k}"] for g in ("arrived", "stayover", "checked_out") for k in ("adults", "children")},
+	        "pax_by_rate_plan": [{"rate_plan": plan, **counts} for plan, counts in plans.items()]}
+
+
+def room_charges(property, bd):
+	return frappe.db.sql("""
+		SELECT COALESCE(fc.stay_date,fc.posting_date) AS stay_date, GROUP_CONCAT(DISTINCT f.name) AS folio,
+		       r.name AS reservation, COALESCE(NULLIF(MAX(fc.share_room),''),r.room) AS room,
+		       r.guest_name, r.checked_in_by, n.base_rate AS standard_rate, n.rate AS booked_rate,
+		       SUM(fc.amount) AS posted_rate, SUM(fc.gst_amount) AS tax, SUM(fc.total) AS total,
+		       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
+		  AND r.property=f.property
+		LEFT JOIN `tabReservation Night Rate` n ON n.parent=r.name AND n.stay_date=COALESCE(fc.stay_date,fc.posting_date)
+		WHERE f.property=%(p)s AND fc.posting_date=%(d)s AND fc.charge_type='Room'
+		  AND """ + STANDS_ON_ITS_DATE + """
+		GROUP BY COALESCE(r.name,f.name), COALESCE(fc.stay_date,fc.posting_date)
+		ORDER BY r.room, stay_date""", {"p": property, "d": bd}, as_dict=True)
+
+
+def checked_out_settlements(property, bd):
+	rows = frappe.db.sql("""
+		SELECT r.name AS reservation, r.room, r.guest_name, r.check_in_date AS arrival,
+		       COALESCE(r.check_out_business_date,r.check_out_date) AS departure,
+		       f.name, f.invoice_number, f.tax_total AS tax, f.balance, f.payments_total AS payment,
+		       SUM(CASE WHEN c.charge_type IN ('Room','Rate Adjustment') THEN c.amount ELSE 0 END) AS room_revenue,
+		       SUM(CASE WHEN c.charge_type IN ('Allowance','Discount') THEN c.amount ELSE 0 END) AS discount,
+		       SUM(CASE WHEN c.charge_type NOT IN ('Room','Rate Adjustment','Allowance','Discount')
+		                THEN c.amount ELSE 0 END) AS extras
+		FROM `tabReservation` r LEFT JOIN `tabFolio` f ON f.reservation=r.name AND f.property=r.property
+		  AND NOT (f.folio_type='Group' AND IFNULL(f.group_booking,'')!='')
+		LEFT JOIN `tabFolio Charge` c ON c.parent=f.name
+		WHERE r.status='Checked Out' AND r.property=%(p)s AND COALESCE(r.check_out_business_date,r.check_out_date)=%(d)s
+		GROUP BY r.name, f.name ORDER BY r.room, f.name""", {"p": property, "d": bd}, as_dict=True)
+	project_settlement_balances([r for r in rows if r.name], property)
+	for row in rows:
+		row["nights"] = (getdate(row.departure) - getdate(row.arrival)).days
+	return rows
+
+
+def cashier_breakdown(property, bd, sessions, collections):
+	"""Attribute posted collections to users; retain differences from expected shift tenders."""
+	from kamra.ledger import _currency_places, _round_currency
+	from kamra.erp_books import erp_pos_url
+
+	places = _currency_places(property)
+	desk = frappe.db.sql("""
+		SELECT fp.owner AS user, fp.mode, SUM(fp.amount) AS amount
+		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		WHERE f.property=%s AND fp.posting_date=%s AND IFNULL(fp.transfer_group_key, '')=''
+		GROUP BY fp.owner, fp.mode""", (property, bd), as_dict=True)
+	native = frappe.db.sql("""
+		SELECT posted_by AS user, outlet, mode, SUM(amount) AS amount FROM `tabCashier Transaction`
+		WHERE property=%s AND business_date=%s AND IFNULL(pos_order,'')!='' AND kind IN ('Payment','Refund')
+		GROUP BY posted_by, outlet, mode""", (property, bd), as_dict=True) if not erp_pos_url() else []
+	internal = {(r.get("outlet"), r["mode"]) for r in collections["transfers"] if r.get("outlet") or r.get("is_direct_bill")}
+	rows = [r for r in [*desk, *native] if (r.get("outlet"), r["mode"]) not in internal]
+	for shift in sessions:
+		if not shift.get("source"):
+			continue
+		modes = shift.get("payment_modes") or [
+			{"mode": label, "expected": shift[k]} for k, label in
+			(("cash", "Cash"), ("card", "Card"), ("upi", "Instant payments"), ("other", "Other")) if shift[k]]
+		rows.extend({"user": shift["user"], "mode": m["mode"], "amount": m["expected"]} for m in modes
+		            if (shift["outlet"], m["mode"]) not in internal)
+	users, modes = defaultdict(float), defaultdict(float)
+	for row in rows:
+		users[row["user"]] += flt(row["amount"])
+		modes[row["mode"]] += flt(row["amount"])
+	posted = {m["mode"]: m["total"] for m in collections["modes"]}
+	return {
+		"cashier_collections_by_mode": [
+			{"mode": mode, "amount": posted.get(mode, 0), "attributed": _round_currency(modes[mode], places),
+			 "difference": _round_currency(posted.get(mode, 0) - modes[mode], places)}
+			for mode in sorted(posted.keys() | modes.keys())],
+		"cashier_collections_by_user": [{"user": user, "amount": _round_currency(total, places)}
+		                               for user, total in users.items()],
+	}

@@ -91,29 +91,22 @@ def departments(property: str, start, end) -> list[dict]:
 	as "other"."""
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(property)
-	outlet_data = _outlet_data(property, start, end)
-	p = _period(property, "", start, end, 0, outlet_data=outlet_data)
-	outlets = sum(o["total"] for o in p["outlets"])
-	rows = [("Rooms", p["room_revenue"])]
-	rows += [(o["name"], o["total"]) for o in p["outlets"]]
-	rows += [("Food and beverage on folios", p["food"] + p["beverage"] - outlets),
-	         ("Banquets", p["banquets"]),
-	         ("Meal plans and minibar", p["meal_plan_minibar"])]
-	rows += frappe.db.sql(
-		"""SELECT fc.charge_type, SUM(fc.amount)""" + _FOLIO_FROM + _exclude_refs(outlet_data[1]) + """
-		  AND fc.charge_type NOT IN %(not_other)s
-		  AND fc.charge_type NOT IN %(fnb)s AND fc.charge_type NOT IN %(skip)s
-		GROUP BY fc.charge_type ORDER BY fc.charge_type""",
-		{"p": property, "s": start, "e": end, "skip": FOLIO_SKIP, "fnb": FNB_TYPES,
-		 "not_other": NOT_OTHER, "refs": tuple(outlet_data[1])})
-	rows.append(("Discounts and allowances", p["allowances"]))
+	period = _period(property, "", start, end, 0)
+	rows = []
+	for dept in period["usali_departments"]:
+		if dept["name"] == "Taxes & Levies":
+			continue
+		for row in dept["children"] or [dept]:
+			label = {"Banquets & Catering": "Banquets", "Allowances & Discounts": "Discounts and allowances"}.get(
+				row["name"], row["name"]) if not dept["children"] else row["name"]
+			rows.append((label, row["net"]))
 	return [{"department": frappe._(name), "amount": _round_currency(flt(amt), places)}
 	        for name, amt in rows if name == "Rooms" or _round_currency(flt(amt), places)]
 
 
 def _outlets(property: str, start, end) -> list[dict]:
 	"""Each outlet's food and beverage sales (before tax, after discount)."""
-	return _outlet_data(property, start, end)[0]
+	return _outlet_data(property, start, end)["outlets"]
 
 
 def _outlet_data(property, start, end):
@@ -122,8 +115,8 @@ def _outlet_data(property, start, end):
 
 	if erp_pos_url():
 		summary = outlet_revenue_summary(property, start, end)
-		return (summary["outlets"], summary["folio_source_refs"]) if summary else ([], [])
-	return _local_outlets(property, start, end), []
+		return {**summary, "external_provider": True} if summary is not None else {"outlets": [], "folio_source_refs": []}
+	return _local_outlets(property, start, end)
 
 
 def _local_outlets(property, start, end):
@@ -131,7 +124,7 @@ def _local_outlets(property, start, end):
 	places = _currency_places(property)
 	rows = frappe.db.sql(
 		"""
-		SELECT o.outlet, o.name AS bill, o.subtotal, o.discount_amount, o.paid,
+		SELECT o.outlet, o.name AS bill, o.subtotal, o.discount_amount, o.paid, o.payment_mode, o.guests, o.order_total, o.customer_name, o.room,
 		       COALESCE(SUM(CASE WHEN mi.is_alcohol = 1 OR IFNULL(tc.is_alcohol, 0) = 1 THEN i.amount END), 0) AS bev,
 		       COALESCE(SUM(CASE WHEN IFNULL(mi.is_alcohol, 0) = 0 AND IFNULL(tc.is_alcohol, 0) = 0 THEN i.amount END), 0) AS food
 		FROM `tabPOS Order` o
@@ -142,16 +135,37 @@ def _local_outlets(property, start, end):
 		  AND COALESCE(o.business_date, DATE(o.creation)) BETWEEN %(s)s AND %(e)s
 		GROUP BY o.name
 		""", {"p": property, "s": start, "e": end}, as_dict=True)
+	if not rows:
+		return {"outlets": [], "folio_source_refs": [], "payments_by_mode": [], "direct_postings": [], "taxes_by_account": []}
 	# a bill charged to a room is revenue only while its charge stands on a
 	# folio: a void at the desk reverses the line (a transfer keeps the order
 	# number in it) but leaves the order Delivered, so it counted as sold
 	to_room = [r.bill for r in rows if not r.paid]
 	on_folio = {o for (o,) in frappe.db.sql(
-		"""SELECT o.name FROM `tabPOS Order` o WHERE o.name IN %(b)s AND EXISTS (
-		       SELECT 1 FROM `tabFolio Charge` fc WHERE fc.parenttype = 'Folio'
+		"""SELECT o.name FROM `tabPOS Order` o WHERE o.name IN %(b)s AND o.property=%(p)s AND EXISTS (
+		       SELECT 1 FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent AND f.property=o.property WHERE fc.parenttype = 'Folio'
 		         AND fc.description LIKE CONCAT('%%(', o.name, ')%%')
 		         AND """ + NOT_VOIDED + """)""",
-		{"b": tuple(to_room)})} if to_room else set()
+		{"b": tuple(to_room), "p": property})} if to_room else set()
+	# A native cashier receipt stores what the till actually collected, including tax.
+	receipts = dict(frappe.db.sql("""
+		SELECT pos_order, SUM(amount) FROM `tabCashier Transaction`
+		WHERE property=%(p)s AND business_date BETWEEN %(s)s AND %(e)s AND pos_order IS NOT NULL
+		GROUP BY pos_order""", {"p": property, "s": start, "e": end}))
+	room_tax = dict(frappe.db.sql("""
+		SELECT o.name, SUM(fc.gst_amount) FROM `tabPOS Order` o
+		JOIN `tabFolio Charge` fc ON fc.description LIKE CONCAT('%%(', o.name, ')%%')
+		JOIN `tabFolio` f ON f.name=fc.parent AND f.property=o.property
+		WHERE o.name IN %(b)s AND o.property=%(p)s AND """ + NOT_VOIDED + """
+		GROUP BY o.name""", {"b": tuple(on_folio), "p": property})) if on_folio else {}
+	payments = {}
+	direct_postings = []
+	from kamra.masters import payment_tender_type
+	direct_bill_modes = {mode for mode in {r.payment_mode for r in rows if r.paid}
+	                     if payment_tender_type(mode, property) == "Company Credit"}
+	config = {row.name: row for row in frappe.get_all(
+		"POS Outlet", filters={"property": property, "name": ("in", sorted({r.outlet for r in rows}))},
+		fields=["name", "outlet_name", "outlet_type", "gst_rate"], limit_page_length=0)}
 	out: dict[str, dict] = {}
 	for r in rows:
 		if not r.paid and r.bill not in on_folio:
@@ -159,20 +173,57 @@ def _local_outlets(property, start, end):
 		gross = flt(r.food) + flt(r.bev)
 		keep = 1 - (flt(r.discount_amount) / gross) if gross else 0
 		o = out.setdefault(r.outlet, {"outlet": r.outlet, "bills": 0, "food": 0.0,
-		                              "beverage": 0.0, "to_rooms": 0.0})
+		                              "beverage": 0.0, "to_rooms": 0.0, "tax": 0.0, "other": 0.0,
+		                              "covers": 0, "discounts": 0.0, "direct_payments": 0.0, "direct_bill": 0.0,
+		                              "usali_department": "Food & Beverage"})
+		net = flt(r.order_total)
+		if not r.paid:
+			tax = flt(room_tax.get(r.bill))
+		elif r.bill in receipts:
+			tax = flt(receipts[r.bill]) - net
+		else:
+			# Legacy paid bills without a till entry only retain the printable bill basis.
+			from kamra.pos import _bill_tax_at_rate
+			tax = _bill_tax_at_rate(net, (config.get(r.outlet) or {}).get("gst_rate"))[1]
+			o["tax_basis"] = "Printed bill"
+		mode = r.payment_mode if r.paid else "Room Charge"
+		direct_bill = bool(r.paid and mode in direct_bill_modes)
+		key = (r.outlet, mode, not r.paid)
+		payment = payments.setdefault(key, {"outlet": r.outlet, "mode": mode, "txns": 0, "amount": 0.0,
+		                                    "is_room_charge": not r.paid, "is_direct_bill": direct_bill})
+		payment["amount"] += net + tax
+		payment["txns"] += 1
+		o["tax"] += tax
+		if direct_bill:
+			o["direct_bill"] += net + tax
+			direct_postings.append({"outlet": r.outlet, "posting_type": "Direct bill", "reference": r.bill,
+			                        "party": r.customer_name, "room": r.room, "folio": None, "amount": net + tax})
+		elif r.paid:
+			o["direct_payments"] += net + tax
+		o["discounts"] += flt(r.discount_amount)
+		o["covers"] += int(r.guests or 0)
 		o["bills"] += 1
 		o["food"] += flt(r.food) * keep
 		o["beverage"] += flt(r.bev) * keep
 		if not r.paid:
 			o["to_rooms"] += gross * keep
-	names = dict(frappe.get_all("POS Outlet", filters={"name": ("in", list(out) or [""])},
-	                            fields=["name", "outlet_name"], as_list=True))
 	for o in out.values():
-		o["name"] = names.get(o["outlet"]) or o["outlet"]
-		o["total"] = o["food"] + o["beverage"]
-		for k in ("food", "beverage", "to_rooms", "total"):
+		meta = config.get(o["outlet"]) or {}
+		o["name"] = meta.get("outlet_name") or o["outlet"]
+		kind = meta.get("outlet_type")
+		if kind and kind not in ("Restaurant", "Room Service", "Bar"):
+			o["usali_department"] = kind
+			o["other"], o["food"], o["beverage"] = o["food"] + o["beverage"], 0., 0.
+		o["total"] = o["food"] + o["beverage"] + o["other"]
+		for k in ("food", "beverage", "other", "to_rooms", "total", "tax", "discounts", "direct_payments"):
 			o[k] = _round_currency(o[k], places)
-	return sorted(out.values(), key=lambda o: o["name"])
+		o["gross_total"] = _round_currency(o["total"] + o["tax"], places)
+	for row in [*payments.values(), *direct_postings]:
+		row["outlet_name"] = out[row["outlet"]]["name"]
+	return {"outlets": sorted(out.values(), key=lambda o: o["name"]), "folio_source_refs": [],
+	        "payments_by_mode": list(payments.values()), "direct_postings": direct_postings,
+	        "taxes_by_account": [{"account": None, "description": o["name"], "taxable_net": o["total"],
+	                              "tax_amount": o["tax"]} for o in out.values() if o["tax"]]}
 
 
 def _banquets(property: str, start, end) -> dict:
@@ -180,48 +231,121 @@ def _banquets(property: str, start, end) -> dict:
 		"""
 		SELECT COUNT(*) AS functions, COALESCE(SUM(fnb_spend), 0) AS fnb,
 		       COALESCE(SUM(venue_rental), 0) AS hall,
-		       COALESCE(SUM(taxable_amount), 0) AS total
+		       COALESCE(SUM(tax_amount), 0) AS tax, COALESCE(SUM(taxable_amount), 0) AS total
 		FROM `tabVenue Booking`
 		WHERE property = %(p)s AND status IN ('Confirmed', 'Completed')
 		  AND event_date BETWEEN %(s)s AND %(e)s
 		""", {"p": property, "s": start, "e": end}, as_dict=True)[0]
 	fnb, hall, total = flt(row.fnb), flt(row.hall), flt(row.total)
 	return {"functions": int(row.functions or 0), "fnb": fnb, "hall": hall,
-	        "other": max(0.0, total - fnb - hall), "total": total}
+	        "other": max(0.0, total - fnb - hall), "total": total, "tax": flt(row.tax)}
+
+
+def _department_tree(property, start, end, refs, rooms, outlets, banquet, places):
+	from kamra.ledger import _round_currency
+	def line(name, net=0, tax=0, children=(), key=None):
+		return {"key": key or name, "name": name, "net": _round_currency(net, places),
+		        "tax": _round_currency(tax, places), "gross": _round_currency(net + tax, places),
+		        "children": list(children)}
+
+	def parent(name, rows):
+		return line(name, sum(r["net"] for r in rows), sum(r["tax"] for r in rows), rows)
+
+	fnb, others = [], []
+	for o in outlets:
+		target = fnb if o["usali_department"] == "Food & Beverage" else others
+		target.append(line(o["name"], o["total"], o["tax"], key="outlet:" + o["outlet"]))
+	folio = frappe.db.sql("SELECT fc.charge_type, SUM(fc.amount), SUM(fc.gst_amount)" + _FOLIO_FROM
+	                      + _exclude_refs(refs) + " GROUP BY fc.charge_type ORDER BY fc.charge_type",
+	                      {"p": property, "s": start, "e": end, "refs": tuple(refs)})
+	room_tax = levy = allowances = allowance_tax = 0
+	for kind, amount, tax in folio:
+		net, tax = flt(amount), flt(tax)
+		if kind in ("Room", "Rate Adjustment"):
+			room_tax += tax
+		elif kind in ("Allowance", "Discount"):
+			allowances += net
+			allowance_tax += tax
+		elif kind == "Room Levy":
+			levy += net + tax
+		elif kind in ("Minibar", "Meal Plan"):
+			fnb.append(line(kind, net, tax))
+		elif kind in FNB_TYPES:
+			fnb.append(line("Food and beverage on folios", net, tax))
+		elif kind != "Opening Balance":
+			others.append(line(kind, net, tax))
+	return [line("Rooms", rooms["room_revenue"], room_tax), parent("Food & Beverage", fnb),
+	        line("Banquets & Catering", banquet["total"], banquet["tax"]),
+	        parent("Other Operated Departments", others), line("Allowances & Discounts", allowances, allowance_tax),
+	        line("Taxes & Levies", 0, levy)]
+
+
+def _available_room_nights(property, start, end, inventory):
+	from kamra.business_date import get_business_date
+	from kamra.reports import _out_of_order
+
+	if not inventory:
+		return 0
+	start, end = getdate(start), getdate(end)
+	business = getdate(get_business_date(property))
+	past_end = min(getdate(add_days(end, 1)), business)
+	blocks = frappe.db.sql("""
+		SELECT room, from_date, to_date FROM `tabRoom Block`
+		WHERE property=%s AND block_status='Active' AND reason='Maintenance'
+		  AND from_date < %s AND to_date > %s ORDER BY room, from_date""",
+		(property, past_end, start)) if start < past_end else []
+	excluded = 0
+	last_end = {}
+	for room, begins, ends in blocks:
+		lo = max(start, begins, last_end.get(room, start))
+		hi = min(past_end, ends)
+		excluded += max(0, (hi - lo).days)
+		last_end[room] = max(lo, hi)
+	open_days = max(0, (end - max(start, business)).days + 1)
+	if open_days:
+		excluded += open_days * _out_of_order(property, str(business), True)
+	return max(0, inventory * ((end - start).days + 1) - excluded)
 
 
 def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_data=None) -> dict:
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.room_statistics import category_rules, posted_rooms, room_figures
 	places = _currency_places(property)
-	outlets, refs = outlet_data or _outlet_data(property, start, end)
+	summary = outlet_data or _outlet_data(property, start, end)
+	outlets, refs = summary["outlets"], summary["folio_source_refs"]
 	f = _folio(property, start, end, exclude_source_refs=refs)
 	rules = category_rules(property)
-	rooms = posted_rooms(property, start, end, rules)
+	rooms = posted_rooms(property, start, end, rules, exclude_source_refs=refs)
 	banq = _banquets(property, start, end)
 	# the restaurants' bills, plus F&B posted on folios some other way
 	food = sum(o["food"] for o in outlets) + f["food"]
 	bev = sum(o["beverage"] for o in outlets) + f["beverage"]
 	nights = rooms["rooms_sold"]
-	available = total_rooms * (date_diff(end, start) + 1)
+	available = _available_room_nights(property, start, end, total_rooms)
 	# ADR, RevPAR and occupancy as every report counts them, by the
 	# property's rate categories (kamra.room_statistics)
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=nights,
-	                       by_category=rooms["by_category"], occupancy_rooms=available)
+	                       by_category=rooms["by_category"], occupancy_rooms=available,
+	                       revpar_rooms=total_rooms * (date_diff(end, start) + 1))
 	# discounts and allowances given after a charge (negative) get their own
 	# column: inside "other" they made it negative and hid the other income
-	total = (rooms["room_revenue"] + food + bev + banq["total"] + f["meal_plan_minibar"]
-	         + f["other"] + f["allowances"])
+	tree = _department_tree(property, start, end, refs, rooms, outlets, banq, places)
+	total = sum(row["net"] for row in tree)
+	tax = sum(row["tax"] for row in tree)
 	return {
 		"label": label, "from_date": str(start), "to_date": str(end),
-		"rooms_sold": nights,
+		"rooms_sold": nights, "available_rooms": available,
+		"trevpar": _round_currency(total / available, places) if available else 0,
+		"usali_departments": tree, "tax": _round_currency(tax, places),
+		"gross_revenue": _round_currency(total + tax, places),
+		**{key: summary.get(key, []) for key in ("payments_by_mode", "taxes_by_account", "direct_postings")},
 		# the room revenue ADR and RevPAR divide (kamra.room_statistics)
 		"room_revenue": rooms["room_revenue"],
 		# rooms_by_category, occupancy_pct, adr, revpar
 		**figures,
 		"food": _round_currency(food, places), "beverage": _round_currency(bev, places),
 		"banquets": banq["total"], "meal_plan_minibar": f["meal_plan_minibar"],
-		"other": f["other"], "allowances": f["allowances"],
+		"other": f["other"] + sum(o["other"] for o in outlets), "allowances": f["allowances"],
 		"total_revenue": _round_currency(total, places),
 		"outlets": outlets, "banquet": banq,
 	}

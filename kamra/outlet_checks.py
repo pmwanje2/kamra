@@ -164,7 +164,7 @@ def _records(rows, id_key):
 
 def _text_value(row, key, nullable=False):
 	value = row.get(key)
-	if nullable and key in row and value is None:
+	if nullable and key in row and (value is None or value == ""):
 		return None
 	if not isinstance(value, str) or not value.strip():
 		raise ValueError(f"Invalid {key}.")
@@ -184,6 +184,35 @@ def _amount(row, key, places):
 		raise ValueError(f"Invalid {key}.") from exc
 
 
+def _count(row, key):
+	value = row.get(key)
+	if type(value) is not int or value < 0:
+		raise ValueError(f"Invalid {key}.")
+	return value
+
+
+def _lines(payload, key, places, *, text=(), nullable=(), amounts=(), nullable_amounts=(), counts=(), flags=()):
+	rows = payload.get(key, [])
+	if not isinstance(rows, list):
+		raise ValueError(f"Invalid {key}.")
+	result = []
+	for row in rows:
+		if not isinstance(row, dict):
+			raise ValueError(f"Invalid {key} row.")
+		out = {k: _text_value(row, k) for k in text}
+		out.update({k: _text_value(row, k, nullable=True) for k in nullable})
+		out.update({k: _amount(row, k, places) for k in amounts})
+		for k in nullable_amounts:
+			out[k] = None if k in row and row[k] is None else _amount(row, k, places)
+		out.update({k: _count(row, k) for k in counts})
+		for k in flags:
+			if type(row.get(k)) not in (int, bool) or row[k] not in (0, 1):
+				raise ValueError(f"Invalid {k}.")
+			out[k] = bool(row[k])
+		result.append(out)
+	return result
+
+
 def outlet_revenue_summary(property: str, start, end) -> dict | None:
 	"""Net sales by outlet, with the folio references included in those sales."""
 	from kamra.ledger import _round_currency
@@ -191,24 +220,42 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 	result = _report(OUTLET_REVENUE, "outlets", property, from_date=str(start), to_date=str(end))
 	if result is None:
 		return None
-	refs = result.get("folio_source_refs")
+	refs = result.get("folio_source_refs", [])
 	if not isinstance(refs, list) or any(not isinstance(ref, str) or not ref.strip() for ref in refs):
 		raise ValueError("Invalid folio source references.")
 	places = _places(property)
 	outlets = []
 	for row in _records(result["outlets"], "outlet"):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
-		bills = row.get("bills")
-		if type(bills) is not int or bills < 0:
-			raise ValueError("Invalid bill count.")
-		out.update({k: _amount(row, k, places) for k in ("food", "beverage", "to_rooms", "total")})
-		difference = Decimal(str(row["total"])) - Decimal(str(row["food"])) - Decimal(str(row["beverage"]))
-		if abs(difference) > Decimal(1).scaleb(-places):
-			raise ValueError("Outlet total differs from food and beverage.")
-		# Use the displayed components for a total that ties in every report.
-		out["total"] = _round_currency(Decimal(str(out["food"])) + Decimal(str(out["beverage"])), places)
-		outlets.append({**out, "bills": bills})
-	return {"outlets": sorted(outlets, key=lambda o: o["name"]), "folio_source_refs": refs}
+		out["bills"] = _count(row, "bills")
+		out["covers"] = _count(row, "covers") if "covers" in row else 0
+		out["cost_center"] = _text_value(row, "cost_center", nullable=True) if "cost_center" in row else None
+		out["usali_department"] = _text_value(row, "usali_department") if "usali_department" in row else "Food & Beverage"
+		for k in ("food", "beverage", "total"):
+			out[k] = _amount(row, k, places)
+		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "direct_payments",
+		          "to_rooms", "direct_bill"):
+			out[k] = _amount(row, k, places) if k in row else 0.0
+		for k in ("non_alcoholic_beverage", "alcohol"):
+			if k in row:
+				out[k] = _amount(row, k, places)
+		components = ("food", "beverage", "other")
+		net = sum(Decimal(str(row.get(k, 0))) for k in components)
+		if abs(Decimal(str(row["total"])) - net) > Decimal(1).scaleb(-places):
+			raise ValueError("Outlet net differs from its components.")
+		out["total"] = _round_currency(sum(out[k] for k in components), places)
+		out["gross_total"] = (_amount(row, "gross_total", places) if "gross_total" in row else
+		                      _round_currency(sum(out[k] for k in ("total", "tax", "service_charge", "tips", "round_off")), places))
+		outlets.append(out)
+	return {
+		"outlets": sorted(outlets, key=lambda o: o["name"]), "folio_source_refs": refs,
+		"payments_by_mode": _lines(result, "payments_by_mode", places, text=("outlet", "outlet_name", "mode"),
+		                          amounts=("amount",), counts=("txns",), flags=("is_room_charge", "is_direct_bill")),
+		"taxes_by_account": _lines(result, "taxes_by_account", places, text=("account",), nullable=("description",),
+		                          amounts=("taxable_net", "tax_amount")),
+		"direct_postings": _lines(result, "direct_postings", places, text=("outlet", "outlet_name", "posting_type", "reference"),
+		                         nullable=("party", "room", "folio"), amounts=("amount",)),
+	}
 
 
 def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
@@ -231,6 +278,12 @@ def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
 				out[k] = None
 			else:
 				out[k] = _amount(row, k, places)
+		for k in ("outlet_name", "cost_center"):
+			if k in row:
+				out[k] = _text_value(row, k, nullable=True)
+		out["direct_bill"] = _amount(row, "direct_bill", places) if "direct_bill" in row else 0.0
+		out["payment_modes"] = _lines(row, "payment_modes", places, text=("mode",),
+		                              amounts=("expected",), nullable_amounts=("counted", "difference"))
 		sessions.append({**out, "cashier_id": None, "foreign_drawers": []})
 	return sessions
 
@@ -248,5 +301,11 @@ def outlet_room_postings(property: str, business_date) -> list[dict] | None:
 		out["amount"] = _amount(row, "amount", places)
 		if type(row.get("mismatch")) is not bool:
 			raise ValueError("Invalid room mismatch flag.")
+		for k in ("outlet_name", "guest_name"):
+			if k in row:
+				out[k] = _text_value(row, k, nullable=True)
+		for k in ("net_amount", "tax_amount", "allowance_applied"):
+			if k in row:
+				out[k] = _amount(row, k, places)
 		postings.append({**out, "mismatch": row["mismatch"]})
 	return postings

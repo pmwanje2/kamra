@@ -510,54 +510,58 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		None, tolerance=tol)
 
 
-def _local_room_postings(property: str, bd: str) -> tuple[list[dict], int]:
+def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
 	from kamra.folio import STANDS_ON_ITS_DATE
 	rows = frappe.db.sql(
 		"""
 		SELECT fc.name AS row_name, fc.parent AS folio, fc.description,
-		       fc.amount, fc.total,
+		       fc.amount, fc.total, fc.posting_date, fc.gst_amount,
 		       COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
-		       f.guest_name
+		       COALESCE(r.guest_name, f.guest_name) AS guest_name, r.room AS room
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
-		WHERE f.property = %(p)s AND fc.posting_date = %(d)s
+		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation) AND r.property=f.property
+		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(d)s AND %(end)s
 		  AND fc.charge_type = 'Food & Beverage' AND fc.description LIKE '%%(%%)'
 		  AND """ + STANDS_ON_ITS_DATE + """
 		ORDER BY fc.creation
-		""", {"p": property, "d": bd}, as_dict=True)
+		""", {"p": property, "d": bd, "end": end or bd}, as_dict=True)
 	refs = {}
 	for r in rows:
 		m = _ORDER_REF.search(r.description or "")
 		if m:
 			refs[r.row_name] = m.group(1)
+	if not refs:
+		return [], 0
 	orders = {o.name: o for o in frappe.get_all(
-		"POS Order", filters={"name": ("in", list(set(refs.values())) or [""])},
+		"POS Order", filters={"property": property, "name": ("in", list(set(refs.values())) or [""])},
 		fields=["name", "outlet", "room", "reservation", "kot_no", "table_no",
 		        "order_total"])}
+	outlet_names = dict(frappe.get_all("POS Outlet", filters={"property": property},
+	                                   fields=["name", "outlet_name"], as_list=True, limit_page_length=0))
 	items = []
 	mismatches = 0
 	for r in rows:
 		o = orders.get(refs.get(r.row_name))
 		if not o:
 			continue
-		res = frappe.db.get_value("Reservation", r.reservation,
-		                          ["room", "guest_name"], as_dict=True) or {}
-		wrong = bool(o.room and res.get("room") and o.room != res.get("room"))
+		wrong = bool(o.room and r.room and o.room != r.room)
 		mismatches += wrong
 		items.append({
 			"bill_no": o.name, "order": o.name, "kot_no": o.kot_no,
-			"outlet": (o.outlet or "").split("-")[-1], "outlet_id": o.outlet,
+			"outlet": outlet_names.get(o.outlet) or o.outlet, "outlet_id": o.outlet,
 			"table_no": o.table_no,
-			"room": _room_no(res.get("room")), "bill_room": _room_no(o.room),
+			"room": _room_no(r.room), "bill_room": _room_no(o.room),
 			"reservation": r.reservation,
-			"guest_name": res.get("guest_name") or r.guest_name,
+			"guest_name": r.guest_name,
 			"folio": r.folio, "amount": flt(r.amount), "total": flt(r.total),
-			"room_mismatch": wrong,
+			"room_mismatch": wrong, "posted_at": str(r.posting_date),
+			"net_amount": flt(r.amount), "tax_amount": flt(r.gst_amount),
 		})
 	return items, mismatches
 
 
-def check_pos_room_postings(property: str, bd: str) -> dict:
+def _room_posting_items(property: str, bd: str):
 	from kamra.erp_books import erp_pos_url
 
 	if erp_pos_url():
@@ -568,6 +572,11 @@ def check_pos_room_postings(property: str, bd: str) -> dict:
 		mismatches = sum(i["room_mismatch"] for i in items)
 	else:
 		items, mismatches = _local_room_postings(property, bd)
+	return items, mismatches
+
+
+def check_pos_room_postings(property: str, bd: str) -> dict:
+	items, mismatches = _room_posting_items(property, bd)
 	places = _places(property)
 	return _check(
 		"pos_room_postings", "Outlet bills charged to rooms",
@@ -1214,9 +1223,11 @@ def night_audit_pack(audit: str):
 # it keeps movement, prechecks, its cashier sessions and the journal
 PACK_FIGURE_SECTIONS = ("statistics", "manager_flash", "audit_report",
                         "revenue_by_transaction_code", "ledger_balances", "city_ledger",
-                        "overdue_ar", "deposit_ledger", "gl_control_tieout")
+                        "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
+                        "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
+                        "cashier_collections_by_mode", "cashier_collections_by_user")
 PACK_FIGURE_REPORTS = ("audit_report", "manager_flash", "city_ledger", "deposit_ledger",
-                       "trial_balance", "occupancy")
+                       "trial_balance", "occupancy", "revenue_centres")
 
 
 def _visible_reports() -> list[dict]:
@@ -1625,7 +1636,7 @@ def _movement(property: str, field: str, bd: str) -> list[dict]:
 def _cashier_sessions(property: str, bd: str) -> list[dict]:
 	rows = frappe.db.sql(
 		"""
-		SELECT name, user, cashier, business_date, status, terminal,
+		SELECT name, user, cashier, business_date, status, terminal, outlet,
 		       opening_float, system_cash, system_card, system_upi, system_other,
 		       paid_outs, drops, petty_cash, expected_cash, counted_cash,
 		       variance, opened_at, closed_at, closed_by
@@ -1646,7 +1657,7 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 			"user_name": frappe.db.get_value("User", r.user, "full_name") or r.user,
 			"cashier_id": frappe.db.get_value("Cashier", r.cashier, "cashier_id"),
 			"business_date": _iso(r.business_date), "status": r.status,
-			"terminal": r.terminal, "opening_float": flt(r.opening_float),
+			"terminal": r.terminal, "outlet": r.outlet, "opening_float": flt(r.opening_float),
 			"cash": flt(r.system_cash), "card": flt(r.system_card),
 			"upi": flt(r.system_upi), "other": flt(r.system_other),
 			"paid_outs": flt(r.paid_outs), "drops": flt(r.drops),
@@ -1665,6 +1676,41 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 			out.extend(sessions)
 			out.sort(key=lambda r: ((r["opened_at"] or "").replace("T", " "), r["session"]))
 	return out
+
+
+def _revenue_centres(property, bd, periods):
+	from frappe.utils import add_days
+	bd = str(bd)
+	day, mtd = periods[:2]
+	keys = ("outlets", "payments_by_mode", "taxes_by_account", "direct_postings")
+	result = {label: {k: period[k] for k in keys} for label, period in (("day", day), ("mtd", mtd))}
+	from kamra.erp_books import erp_pos_url
+	if not erp_pos_url():
+		rows, _ = _local_room_postings(property, mtd["from_date"], bd)
+		result["day"]["room_postings"] = [r for r in rows if r["posted_at"] == bd]
+		result["mtd"]["room_postings"] = rows
+		return result
+	day_items, _ = _room_posting_items(property, bd)
+	result["day"]["room_postings"] = day_items
+	rows = []
+	date = mtd["from_date"]
+	while date < bd:
+		items, _ = _room_posting_items(property, date)
+		rows.extend(items)
+		date = str(add_days(date, 1))
+	result["mtd"]["room_postings"] = rows + day_items
+	return result
+
+
+def _departmental_reconciliation(pack):
+	day = pack["audit_report"]["periods"][0]
+	balances = pack["audit_report"]["balances"]
+	movements = [r["debit"] - r["credit"] for r in balances
+	             if r.get("debit") is not None and r.get("credit") is not None]
+	return {"departments": day["usali_departments"], "net": day["total_revenue"],
+	        "tax": day["tax"], "gross": day["gross_revenue"],
+	        "payments": pack["manager_flash"]["collections"]["grand_total"],
+	        "net_ledger_movement": sum(movements) if len(movements) == len(balances) else None}
 
 
 def build_pack(property: str, bd: str, *, checks: list[dict],
@@ -1734,6 +1780,15 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	         lambda: _raw(ledger.city_ledger_aging)(property))
 	_section(pack, "cancellations", lambda: _cancellations(property, bd))
 	_section(pack, "no_show_credits", lambda: no_show_credits(property))
+	from kamra import audit_pack_details as detail
+	_section(pack, "revenue_centres", lambda: _revenue_centres(property, bd, pack["audit_report"]["periods"]))
+	_section(pack, "room_status", lambda: detail.room_status(property, bd, pack["statistics"], reports._out_of_service(property)))
+	_section(pack, "room_charges", lambda: detail.room_charges(property, bd))
+	_section(pack, "checked_out_settlements", lambda: detail.checked_out_settlements(property, bd))
+	_section(pack, "departmental_reconciliation", lambda: _departmental_reconciliation(pack))
+	_section(pack, "cashier_collections", lambda: detail.cashier_breakdown(
+		property, bd, pack["cashier_sessions"], pack["manager_flash"]["collections"]))
+	pack.update(pack.pop("cashier_collections", {}))
 	pack["notes"] = summary.get("notes")
 	pack["reports"] = [{"key": k, "title": t} for k, t in REPORTS]
 	return pack
@@ -1744,6 +1799,7 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 REPORTS = (
 	("audit_report", "Night audit report"),
 	("manager_flash", "Manager's flash"),
+	("revenue_centres", "Revenue centres & outlets"),
 	("journal", "Journal by cashier and transaction code"),
 	("cashier_summary", "Cashier summary"),
 	("guest_ledger", "Guest ledger detail"),
