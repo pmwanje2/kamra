@@ -38,7 +38,7 @@ def read_outlet_report(reader, *args):
 		if len(frappe.local.message_log) > message_count:
 			frappe.clear_last_message()
 		return None, {"status": "Unverified", "reason": "outlet_permission_denied",
-		              "message": frappe._("Outlet figures are unavailable for your role. Figures shown are partial.")}
+		              "message": frappe._("Outlet verification unavailable. Figures shown are partial.")}
 
 
 def _places(property: str | None) -> int:
