@@ -289,3 +289,15 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(result["cashier_collections_by_user"], [{"user": "cashier", "amount": 60}])
 		self.assertEqual([r["difference"] for r in result["cashier_collections_by_mode"]], [0, 0])
 		self.assertEqual(shift["cashier_id"], "C17")
+
+	def test_revpar_supply(self):
+		rt = make_room_type(PROP_A, "STD")
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), room=make_room(PROP_A, rt, "101"),
+		                        status="Checked In")
+		frappe.db.set_value("Room", make_room(PROP_A, rt, "102"), "housekeeping_status", "Out of Order")
+		api.add_folio_charge(guest_folio(stay.name), "Room", "Night", 100, gst_rate=0)
+		day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 2)
+		flash = reports.manager_flash(PROP_A, TODAY)
+		for row in (day, flash["today"]):
+			self.assertEqual((row["revpar"], row["trevpar"]), (100, 100))
+		self.assertEqual(flash["mtd"]["revpar"], round(flash["mtd"]["trevpar"]))
