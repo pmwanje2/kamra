@@ -27,7 +27,7 @@ financial year); everywhere else on 1 January.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import add_days, date_diff, flt, getdate
+from frappe.utils import add_days, flt, getdate
 
 from kamra.authz import require_roles
 from kamra.folio import NOT_VOIDED
@@ -341,12 +341,22 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	total = sum(row["net"] for row in tree)
 	tax = sum(row["tax"] for row in tree)
 	net_by_department = {row["name"]: row["net"] for row in tree}
+	# Pass-throughs go into the settlement equation but not operating revenue.
+	folio_pass = frappe.db.sql("""
+		SELECT COALESCE(SUM(fc.amount + IFNULL(fc.gst_amount,0)),0)
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+		LEFT JOIN `tabTransaction Code` tc ON tc.name=fc.transaction_code
+		WHERE f.property=%(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
+		  AND (fc.charge_type='Outlet Tip' OR tc.txn_type='Non-Revenue')
+		  AND fc.charge_type NOT IN ('Room Levy','Opening Balance')
+		""" + _exclude_refs(refs), {"p":property, "s":start, "e":end, "refs":tuple(refs)})[0][0]
+	pass_through = flt(folio_pass) + sum(o.get(k, 0) for o in outlets for k in ("tips","service_charge","round_off"))
 	return {
 		"label": label, "from_date": str(start), "to_date": str(end),
 		"rooms_sold": nights, "available_rooms": available,
 		"trevpar": _round_currency(total / available, places) if available else 0,
 		"usali_departments": tree, "tax": _round_currency(tax, places),
-		"gross_revenue": _round_currency(total + tax, places),
+		"gross_revenue": _round_currency(total + tax, places), "pass_through": _round_currency(pass_through, places),
 		**{key: summary.get(key, []) for key in ("payments_by_mode", "taxes_by_account", "direct_postings")},
 		# the room revenue ADR and RevPAR divide (kamra.room_statistics)
 		"room_revenue": rooms["room_revenue"],

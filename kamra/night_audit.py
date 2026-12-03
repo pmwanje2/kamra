@@ -1707,13 +1707,47 @@ def _revenue_centres(property, bd, periods):
 
 def _departmental_reconciliation(pack):
 	day = pack["audit_report"]["periods"][0]
-	balances = pack["audit_report"]["balances"]
-	movements = [r["debit"] - r["credit"] for r in balances
-	             if r.get("debit") is not None and r.get("credit") is not None]
-	return {"departments": day["usali_departments"], "net": day["total_revenue"],
-	        "tax": day["tax"], "gross": day["gross_revenue"],
-	        "payments": pack["manager_flash"]["collections"]["grand_total"],
-	        "net_ledger_movement": sum(movements) if len(movements) == len(balances) else None}
+	balances = {r["ledger"]: r for r in pack["audit_report"]["balances"]}
+	collections = pack["manager_flash"]["collections"]
+	places = _places(pack["property"])
+	p = day["pass_through"]
+	lhs = _r(day["total_revenue"] + day["tax"] + p, places)
+	transfers = [r for r in collections["transfers"] if r.get("is_direct_bill")]
+	result = {"departments": day["usali_departments"], "net": day["total_revenue"], "tax": day["tax"],
+	          "gross": day["gross_revenue"], "pass_through": p, "payments": collections["grand_total"],
+	          "city_transfers": sum(r["amount"] for r in transfers if not r.get("outlet")),
+	          "lhs": lhs, "rhs": None, "variance": None, "net_ledger_movement": None, "status": "Unverified"}
+	if collections.get("outlet_warning") or any(
+		key not in balances or balances[key].get("kept_in_erp") or balances[key].get("unverified")
+		or balances[key]["debit"] is None or balances[key]["credit"] is None
+		for key in ("Guest","AR","Deposit","Package")
+	):
+		return result
+
+	city_receipts, write_offs = frappe.db.sql("""
+		SELECT COALESCE(SUM(CASE WHEN e.kind='Payment' THEN e.credit-e.debit END),0),
+		       COALESCE(SUM(CASE WHEN e.kind='Credit Note' AND NOT EXISTS (
+		           SELECT 1 FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		           WHERE f.property=e.property AND fp.parent=e.folio AND fp.posting_date=e.posting_date
+		             AND fp.reference=CONCAT('city-ledger-back:',e.account) AND fp.amount=e.debit-e.credit
+		       ) THEN e.credit-e.debit END),0)
+		FROM `tabCity Ledger Entry` e WHERE e.property=%s AND e.posting_date=%s""",
+		(pack["property"], pack["business_date"]))[0]
+	# Debtor increases are debit-positive. Deposit and package liabilities
+	# increase on credit. A guest-to-city transfer is already in G and A.
+	def movement(key):
+		return balances[key]["debit"] - balances[key]["credit"]
+	g, ar = movement("Guest"), movement("AR")
+	d, k = -movement("Deposit"), -movement("Package")
+	x = sum(r["amount"] for r in transfers if r.get("outlet"))
+	c = collections["grand_total"] + flt(city_receipts)
+	change = g + ar + x - d - k
+	rhs = _r(c + change + flt(write_offs), places)
+	variance = _r(lhs - rhs, places)
+	return {**result, "city_receipts":flt(city_receipts), "write_offs":flt(write_offs),
+	        "payments":_r(c, places), "delta_g":g, "delta_a":ar, "delta_x":x, "delta_d":d, "delta_k":k,
+	        "net_ledger_movement":_r(change, places), "rhs":rhs, "variance":variance,
+	        "status":"Balanced" if variance == 0 else "Out of Balance"}
 
 
 def build_pack(property: str, bd: str, *, checks: list[dict],
