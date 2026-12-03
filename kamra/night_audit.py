@@ -510,57 +510,82 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		None, tolerance=tol)
 
 
-def _local_room_postings(property: str, bd: str) -> tuple[list[dict], int]:
+def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
 	from kamra.folio import STANDS_ON_ITS_DATE
 	rows = frappe.db.sql(
 		"""
 		SELECT fc.name AS row_name, fc.parent AS folio, fc.description,
-		       fc.amount, fc.total,
+		       fc.amount, fc.total, fc.posting_date, fc.gst_amount,
 		       COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
-		       f.guest_name
+		       COALESCE(r.guest_name, f.guest_name) AS guest_name, r.room AS room
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
-		WHERE f.property = %(p)s AND fc.posting_date = %(d)s
+		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation) AND r.property=f.property
+		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(d)s AND %(end)s
 		  AND fc.charge_type = 'Food & Beverage' AND fc.description LIKE '%%(%%)'
 		  AND """ + STANDS_ON_ITS_DATE + """
 		ORDER BY fc.creation
-		""", {"p": property, "d": bd}, as_dict=True)
+		""", {"p": property, "d": bd, "end": end or bd}, as_dict=True)
 	refs = {}
 	for r in rows:
 		m = _ORDER_REF.search(r.description or "")
 		if m:
 			refs[r.row_name] = m.group(1)
+	if not refs:
+		return [], 0
 	orders = {o.name: o for o in frappe.get_all(
-		"POS Order", filters={"name": ("in", list(set(refs.values())) or [""])},
+		"POS Order", filters={"property": property, "name": ("in", list(set(refs.values())) or [""])},
 		fields=["name", "outlet", "room", "reservation", "kot_no", "table_no",
 		        "order_total"])}
+	outlet_names = dict(frappe.get_all("POS Outlet", filters={"property": property},
+	                                   fields=["name", "outlet_name"], as_list=True, limit_page_length=0))
 	items = []
 	mismatches = 0
 	for r in rows:
 		o = orders.get(refs.get(r.row_name))
 		if not o:
 			continue
-		res = frappe.db.get_value("Reservation", r.reservation,
-		                          ["room", "guest_name"], as_dict=True) or {}
-		wrong = bool(o.room and res.get("room") and o.room != res.get("room"))
+		wrong = bool(o.room and r.room and o.room != r.room)
 		mismatches += wrong
 		items.append({
 			"bill_no": o.name, "order": o.name, "kot_no": o.kot_no,
-			"outlet": (o.outlet or "").split("-")[-1], "outlet_id": o.outlet,
+			"outlet": outlet_names.get(o.outlet) or o.outlet, "outlet_id": o.outlet,
 			"table_no": o.table_no,
-			"room": _room_no(res.get("room")), "bill_room": _room_no(o.room),
+			"room": _room_no(r.room), "bill_room": _room_no(o.room),
 			"reservation": r.reservation,
-			"guest_name": res.get("guest_name") or r.guest_name,
+			"guest_name": r.guest_name,
 			"folio": r.folio, "amount": flt(r.amount), "total": flt(r.total),
-			"room_mismatch": wrong,
+			"room_mismatch": wrong, "posted_at": str(r.posting_date),
+			"net_amount": flt(r.amount), "tax_amount": flt(r.gst_amount),
 		})
 	return items, mismatches
 
 
-def check_pos_room_postings(property: str, bd: str) -> dict:
+def _outlet_posting_item(row):
+	return {**row, "order": row["name"], "bill_no": row["name"], "outlet_id": row["outlet"],
+	        "outlet": row.get("outlet_name") or row["outlet"],
+	        "total": row["amount"], "room_mismatch": row["mismatch"]}
+
+
+def _room_posting_items(property: str, bd: str):
 	from kamra.erp_books import erp_pos_url
 
-	items, mismatches = ([], 0) if erp_pos_url() else _local_room_postings(property, bd)
+	if erp_pos_url():
+		from kamra.outlet_checks import outlet_room_postings, read_outlet_report
+		rows, warning = read_outlet_report(outlet_room_postings, property, bd)
+		items = [_outlet_posting_item(r) for r in rows or []]
+		mismatches = sum(i["room_mismatch"] for i in items)
+	else:
+		items, mismatches = _local_room_postings(property, bd)
+		warning = None
+	return items, mismatches, warning
+
+
+def check_pos_room_postings(property: str, bd: str) -> dict:
+	items, mismatches, warning = _room_posting_items(property, bd)
+	if warning:
+		return _check("pos_room_postings", "Outlet bills charged to rooms", "warn", [], warning["message"],
+		              unverified=True, outlet_warning=warning, mismatches=None, amount=None)
 	places = _places(property)
 	return _check(
 		"pos_room_postings", "Outlet bills charged to rooms",
@@ -1207,9 +1232,11 @@ def night_audit_pack(audit: str):
 # it keeps movement, prechecks, its cashier sessions and the journal
 PACK_FIGURE_SECTIONS = ("statistics", "manager_flash", "audit_report",
                         "revenue_by_transaction_code", "ledger_balances", "city_ledger",
-                        "overdue_ar", "deposit_ledger", "gl_control_tieout")
+                        "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
+                        "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
+                        "cashier_collections_by_mode", "cashier_collections_by_user")
 PACK_FIGURE_REPORTS = ("audit_report", "manager_flash", "city_ledger", "deposit_ledger",
-                       "trial_balance", "occupancy")
+                       "trial_balance", "occupancy", "revenue_centres")
 
 
 def _visible_reports() -> list[dict]:
@@ -1615,10 +1642,10 @@ def _movement(property: str, field: str, bd: str) -> list[dict]:
 	} for r in rows]
 
 
-def _cashier_sessions(property: str, bd: str) -> list[dict]:
+def _cashier_sessions(property: str, bd: str, *, warnings=None) -> list[dict]:
 	rows = frappe.db.sql(
 		"""
-		SELECT name, user, cashier, business_date, status, terminal,
+		SELECT name, user, cashier, business_date, status, terminal, outlet,
 		       opening_float, system_cash, system_card, system_upi, system_other,
 		       paid_outs, drops, petty_cash, expected_cash, counted_cash,
 		       variance, opened_at, closed_at, closed_by
@@ -1639,7 +1666,7 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 			"user_name": frappe.db.get_value("User", r.user, "full_name") or r.user,
 			"cashier_id": frappe.db.get_value("Cashier", r.cashier, "cashier_id"),
 			"business_date": _iso(r.business_date), "status": r.status,
-			"terminal": r.terminal, "opening_float": flt(r.opening_float),
+			"terminal": r.terminal, "outlet": r.outlet, "opening_float": flt(r.opening_float),
 			"cash": flt(r.system_cash), "card": flt(r.system_card),
 			"upi": flt(r.system_upi), "other": flt(r.system_other),
 			"paid_outs": flt(r.paid_outs), "drops": flt(r.drops),
@@ -1650,7 +1677,89 @@ def _cashier_sessions(property: str, bd: str) -> list[dict]:
 			"foreign_drawers": drawers_by_sess.get(r.name, []),
 			"opened_at": _iso(r.opened_at), "closed_at": _iso(r.closed_at),
 		})
+	from kamra.erp_books import erp_pos_url
+	from kamra.outlet_checks import outlet_cashier_sessions, read_outlet_report
+	if erp_pos_url():
+		sessions, warning = read_outlet_report(outlet_cashier_sessions, property, bd)
+		if warning and warnings is not None:
+			warnings["cashier_warning"] = warning
+		if sessions:
+			out.extend(sessions)
+			out.sort(key=lambda r: ((r["opened_at"] or "").replace("T", " "), r["session"]))
 	return out
+
+
+def _revenue_centres(property, bd, periods):
+	from kamra.outlet_checks import outlet_room_postings_range, read_outlet_report
+	bd = str(bd)
+	day, mtd = periods[:2]
+	keys = ("outlets", "payments_by_mode", "taxes_by_account", "direct_postings")
+	result = {label: {"outlet_warning": period.get("outlet_warning"), **{k: period[k] for k in keys}} for label, period in (("day", day), ("mtd", mtd))}
+	from kamra.erp_books import erp_pos_url
+	if not erp_pos_url():
+		rows, _ = _local_room_postings(property, mtd["from_date"], bd)
+		result["day"]["room_postings"] = [r for r in rows if r["posted_at"] == bd]
+		result["mtd"]["room_postings"] = rows
+		return result
+	day_items, _, warning = _room_posting_items(property, bd)
+	result["day"]["postings_warning"] = warning
+	result["day"]["room_postings"] = day_items
+	if mtd["from_date"] == bd:
+		result["mtd"]["room_postings"] = day_items
+		result["mtd"]["postings_warning"] = warning
+	else:
+		response, warning = read_outlet_report(outlet_room_postings_range, property, mtd["from_date"], bd)
+		rows, verified = response if response is not None else ([], False)
+		result["mtd"]["postings_warning"] = warning
+		result["mtd"]["room_postings"] = [_outlet_posting_item(r) for r in rows]
+		result["mtd"]["room_postings_unverified"] = not verified
+	return result
+
+
+def _departmental_reconciliation(pack):
+	day = pack["audit_report"]["periods"][0]
+	balances = {r["ledger"]: r for r in pack["audit_report"]["balances"]}
+	collections = pack["manager_flash"]["collections"]
+	places = _places(pack["property"])
+	p = day["pass_through"]
+	lhs = _r(day["total_revenue"] + day["tax"] + p, places)
+	transfers = [r for r in collections["transfers"] if r.get("is_direct_bill")]
+	result = {"departments": day["usali_departments"], "net": day["total_revenue"], "tax": day["tax"],
+	          "gross": day["gross_revenue"], "pass_through": p, "payments": collections["grand_total"],
+	          "city_transfers": sum(r["amount"] for r in transfers if not r.get("outlet")),
+	          "lhs": lhs, "rhs": None, "variance": None, "net_ledger_movement": None, "status": "Unverified"}
+	package = balances.get("Package")
+	if package and all(package.get(k) is not None for k in ("brought_forward", "debit", "credit", "carried_forward")):
+		# Entitlements are credit-positive. Their sale already debits Guest and earns revenue.
+		result["package_entitlement"] = {"opening": -package["brought_forward"],
+		                                 "movement": _r(package["credit"] - package["debit"], places),
+		                                 "closing": -package["carried_forward"]}
+	if day.get("outlet_warning") or collections.get("outlet_warning") or any(
+		key not in balances or balances[key].get("kept_in_erp") or balances[key].get("unverified")
+		or balances[key]["debit"] is None or balances[key]["credit"] is None
+		for key in ("Guest", "AR", "Deposit")
+	):
+		return result
+
+	city_receipts = balances["AR"].get("city_receipts")
+	write_offs = balances["AR"].get("write_offs")
+	if city_receipts is None or write_offs is None:
+		return result
+	# Debtor increases are debit-positive. Deposits increase on credit.
+	# A guest-to-city transfer is already in G and A.
+	def movement(key):
+		return balances[key]["debit"] - balances[key]["credit"]
+	g, ar = movement("Guest"), movement("AR")
+	d = -movement("Deposit")
+	x = sum(r["amount"] for r in transfers if r.get("outlet"))
+	c = collections["grand_total"] + flt(city_receipts)
+	change = g + ar + x - d
+	rhs = _r(c + change + flt(write_offs), places)
+	variance = _r(lhs - rhs, places)
+	return {**result, "city_receipts":flt(city_receipts), "write_offs":flt(write_offs),
+	        "payments":_r(c, places), "delta_g":g, "delta_a":ar, "delta_x":x, "delta_d":d,
+	        "net_ledger_movement":_r(change, places), "rhs":rhs, "variance":variance,
+	        "status":"Balanced" if variance == 0 else "Out of Balance"}
 
 
 def build_pack(property: str, bd: str, *, checks: list[dict],
@@ -1713,13 +1822,22 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	_section(pack, "overdue_ar", lambda: check_overdue_ar(property))
 	_section(pack, "pos_room_postings", lambda: check_pos_room_postings(property, bd))
 	_section(pack, "rate_variance", lambda: check_rate_variance(property, bd))
-	_section(pack, "cashier_sessions", lambda: _cashier_sessions(property, bd))
+	_section(pack, "cashier_sessions", lambda: _cashier_sessions(property, bd, warnings=pack))
 	_section(pack, "journal", lambda: journal_by_cashier(property, bd))
 	_section(pack, "deposit_ledger", lambda: _deposit_ledger(property, bd))
 	_section(pack, "city_ledger",
 	         lambda: _raw(ledger.city_ledger_aging)(property))
 	_section(pack, "cancellations", lambda: _cancellations(property, bd))
 	_section(pack, "no_show_credits", lambda: no_show_credits(property))
+	from kamra import audit_pack_details as detail
+	_section(pack, "revenue_centres", lambda: _revenue_centres(property, bd, pack["audit_report"]["periods"]))
+	_section(pack, "room_status", lambda: detail.room_status(property, bd, pack["statistics"], reports._out_of_service(property)))
+	_section(pack, "room_charges", lambda: detail.room_charges(property, bd))
+	_section(pack, "checked_out_settlements", lambda: detail.checked_out_settlements(property, bd))
+	_section(pack, "departmental_reconciliation", lambda: _departmental_reconciliation(pack))
+	_section(pack, "cashier_collections", lambda: detail.cashier_breakdown(
+		property, bd, pack["cashier_sessions"], pack["manager_flash"]["collections"]))
+	pack.update(pack.pop("cashier_collections", {}))
 	pack["notes"] = summary.get("notes")
 	pack["reports"] = [{"key": k, "title": t} for k, t in REPORTS]
 	return pack
@@ -1730,6 +1848,7 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 REPORTS = (
 	("audit_report", "Night audit report"),
 	("manager_flash", "Manager's flash"),
+	("revenue_centres", "Revenue centres & outlets"),
 	("journal", "Journal by cashier and transaction code"),
 	("cashier_summary", "Cashier summary"),
 	("guest_ledger", "Guest ledger detail"),
@@ -1964,7 +2083,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 			        "notes": run.auditor_notes, "acknowledgements": acks,
 			        "checks": checks, "has_pack": bool(pack),
 			        "steps": _step_rows(checks, state, acks, True),
-			        "sessions": pack.get("cashier_sessions") or []}
+			        "sessions": pack.get("cashier_sessions") or [], "cashier_warning": pack.get("cashier_warning")}
 	bd = get_business_date(property)
 	done = frappe.db.get_value(
 		"Night Audit Run", {"property": property, "business_date": bd,
@@ -1979,6 +2098,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	checks = _redact_check_figures(run_checks(property, bd))
 	state = _loads(run.eod_state, {})
 	acks = draft_acknowledgements(property, checks, run.acknowledgements)
+	sessions = _cashier_sessions(property, bd, warnings=base)
 	return {**base, "business_date": bd, "audit": draft, "ran": False,
 	        "status": "Draft", "current_step": cint(run.eod_step) or 1,
 	        "notes": run.auditor_notes, "acknowledgements": acks,
@@ -1986,7 +2106,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	        "blockers": [c["key"] for c in open_blockers(checks)
 	                     if c["key"] not in {a["key"] for a in acks}],
 	        "steps": _step_rows(checks, state, acks, False),
-	        "sessions": _cashier_sessions(property, bd)}
+	        "sessions": sessions}
 
 
 @frappe.whitelist(methods=["POST"])

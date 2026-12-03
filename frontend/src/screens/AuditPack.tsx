@@ -69,12 +69,16 @@ export function DataTable({
   empty,
   total,
   dense,
+  compact,
+  rowClass,
   exportName,
 }: {
   cols: Col[]
   rows: any[]
   empty?: string
   total?: Record<string, ReactNode>
+  compact?: boolean
+  rowClass?: (row: any) => string
   dense?: boolean
   /** Shows an Export CSV button; the file gets this name. */
   exportName?: string
@@ -113,7 +117,8 @@ export function DataTable({
           numbers running into each other; print fits the page */}
       <table
         style={{ ["--table-min" as string]: `${Math.max(32, cols.length * 7 + 3)}rem` }}
-        className={cn("w-full min-w-[var(--table-min)] table-fixed text-sm print:min-w-0", dense && "text-xs")}
+        className={cn("w-full table-fixed print:min-w-0 print:[overflow-wrap:anywhere]",
+          dense ? "text-xs" : "text-sm", compact ? "min-w-0 [overflow-wrap:anywhere]" : "min-w-[var(--table-min)]")}
       >
         <thead>
           <tr className="border-b border-line text-start text-[11px] font-medium uppercase tracking-wider text-muted-ink">
@@ -133,12 +138,12 @@ export function DataTable({
         </thead>
         <tbody className="divide-y divide-line-subtle">
           {rows.map((r, i) => (
-            <tr key={i} className="break-inside-avoid">
-              {cols.map((c) => (
-                <td key={c.key} className={cn("px-2 py-1.5 align-top", right(c))}>
-                  {cell(c, r)}
-                </td>
-              ))}
+            <tr key={i} className={cn("break-inside-avoid", rowClass?.(r))}>
+              {cols.map((c, index) => {
+                const Cell = compact && index === 0 ? "th" : "td"
+                return <Cell key={c.key} scope={Cell === "th" ? "row" : undefined}
+                  className={cn("px-2 py-1.5 text-start align-top font-[inherit]", right(c))}>{cell(c, r)}</Cell>
+              })}
             </tr>
           ))}
           {rows.length === 0 && (
@@ -188,6 +193,72 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 
 /* --- the reports ---------------------------------------------------------- */
 
+const amountCol = (key: string, label: string): Col => ({ key, label, kind: "money" })
+const countCol = (key: string, label: string): Col => ({ key, label, kind: "num" })
+
+export function OutletWarning({ warning }: { warning?: { message: string } | null }) {
+  const { t } = useT()
+  return warning ? <p role="status"><Badge tone="amber">{t("Unverified")}</Badge> {warning.message}</p> : null
+}
+
+function PostingTables({ section }: { section: Period }) {
+  const { t } = useT()
+  return <>
+    <Sub>{t("Outlet postings to rooms")}</Sub>
+    <OutletWarning warning={section.postings_warning}/>
+    {!section.postings_warning && section.room_postings_unverified && <p>{t("Month-to-date room postings are unverified.")}</p>}
+    <DataTable dense rows={(section.room_postings || []).map((r: Period) => ({...r, outlet:r.outlet_name || r.outlet}))} cols={[
+      {key: "bill_no", label: "Bill"}, {key: "outlet", label: "Outlet"}, {key: "room", label: "Room"},
+      {key: "guest_name", label: "Guest"}, {key: "folio", label: "Folio"}, amountCol("total", "Amount"),
+      {key: "room_mismatch", label: "Mismatch", render: r => r.room_mismatch ? <Badge tone="amber">{t("Mismatch")}</Badge> : "—"},
+    ]}/>
+    <Sub>{t("Direct postings")}</Sub>
+    <DataTable dense rows={section.direct_postings || []} cols={[
+      {key: "outlet_name", label: "Outlet"}, {key: "posting_type", label: "Type"},
+      {key: "reference", label: "Reference"}, {key: "party", label: "Party"},
+      {key: "room", label: "Room"}, {key: "folio", label: "Folio"}, amountCol("amount", "Amount"),
+    ]}/>
+  </>
+}
+
+function RevenueCentres({ p }: { p: Pack }) {
+  const { t } = useT()
+  const { money } = usePackMoney()
+  return <>{(["day", "mtd"] as const).map(key => {
+    const section = p.revenue_centres?.[key]
+    if (!section) return null
+    const sales = section.outlets || []
+    return <section key={key} className="mb-6">
+      <h4 className="font-semibold">{t(key === "day" ? "Day" : "Month to date")}</h4>
+      <OutletWarning warning={section.outlet_warning}/>
+      <Sub>{t("Outlet sales summary")}</Sub>
+      <DataTable dense rows={sales} cols={[
+        {key: "name", label: "Outlet"}, countCol("bills","Bills"), countCol("covers","Covers"),
+        amountCol("food","Food"), amountCol("beverage","Beverage"), amountCol("other","Other"),
+        amountCol("total","Net"), amountCol("tax","Tax"), amountCol("gross_total","Gross"),
+      ]} total={{name:t("Total"), total:money(sum(sales,"total")), tax:money(sum(sales,"tax")), gross_total:money(sum(sales,"gross_total"))}}/>
+      {sales.some((o: Period) => o.cost_center || o.discounts || o.service_charge || o.tips || o.round_off || o.alcohol != null || o.non_alcoholic_beverage != null) && <>
+        <Sub>{t("Sales detail")}</Sub>
+        <DataTable dense rows={sales} cols={[{key:"name",label:"Outlet"},{key:"cost_center",label:"Cost centre"},
+          {key:"usali_department",label:"Department"},amountCol("alcohol","Alcohol"),
+          amountCol("non_alcoholic_beverage","Non-alcoholic beverages"),amountCol("discounts","Discounts"),
+          amountCol("service_charge","Service charge"),amountCol("tips","Tips"),amountCol("round_off","Rounding")]}/>
+      </>}
+      <Sub>{t("Collections by mode and outlet")}</Sub>
+      <DataTable rows={section.payments_by_mode || []} cols={[
+        {key:"outlet_name",label:"Outlet"}, {key:"mode",label:"Mode"}, countCol("txns","Transactions"),
+        amountCol("amount","Amount"), {key:"is_room_charge",label:"Settlement",render:r => t(r.is_room_charge ? "Room charge" : r.is_direct_bill ? "Direct bill" : "Direct payment")},
+      ]}/>
+      <PostingTables section={section}/>
+      <Sub>{t("Outlet tax summary")}</Sub>
+      <DataTable rows={section.taxes_by_account || []} cols={[
+        {key:"account",label:"Account"}, {key:"description",label:"Description"},
+        amountCol("taxable_net","Taxable net"), amountCol("tax_amount","Tax"),
+      ]}/>
+    </section>
+  })}</>
+}
+
 function ManagerFlash({ p }: { p: Pack }) {
   const { t } = useT()
   const { money, symbol } = usePackMoney()
@@ -198,6 +269,7 @@ function ManagerFlash({ p }: { p: Pack }) {
   const modes = f.collections?.modes || []
   return (
     <div>
+      {f.outlet_warning && <p role="status">{f.outlet_warning.message}</p>}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label={translate("Occupancy")} value={`${today.occupancy_pct ?? 0}%`} />
         <Stat label={translate("ADR")} value={`${symbol}${money(today.adr)}`} />
@@ -216,6 +288,7 @@ function ManagerFlash({ p }: { p: Pack }) {
           { key: "allowances", label: "Allowances", kind: "money" },
           { key: "adr", label: "ADR", kind: "money" },
           { key: "revpar", label: "RevPAR", kind: "money" },
+          amountCol("trevpar", "TRevPAR"), amountCol("revpax", "RevPAX"),
         ]}
         rows={[
           { label: t("Day"), ...today },
@@ -236,12 +309,17 @@ function ManagerFlash({ p }: { p: Pack }) {
       <DataTable
         cols={[
           { key: "mode", label: "Mode" },
+          ...(modes.some((r: Period) => r.front_desk != null) ? [amountCol("front_desk", "Front desk"), amountCol("outlets", "Outlets")] : []),
           { key: "txns", label: "Transactions", kind: "num" },
           { key: "total", label: "Amount", kind: "money" },
         ]}
         rows={modes}
         total={{ mode: t("Total"), total: money(sum(modes, "total")) }}
       />
+      {!!f.collections?.transfers?.length && <>
+        <Sub>{t("Internal transfers and direct bills")}</Sub>
+        <DataTable rows={f.collections.transfers} cols={[{key:"mode",label:"Mode"}, countCol("txns","Transactions"), amountCol("amount","Amount")]}/>
+      </>}
     </div>
   )
 }
@@ -306,6 +384,7 @@ function Journal({ p }: { p: Pack }) {
           credit: money(j.total_credit),
         }}
       />
+      {p.revenue_centres?.day && <PostingTables section={p.revenue_centres.day}/>}
     </div>
   )
 }
@@ -314,6 +393,7 @@ function Journal({ p }: { p: Pack }) {
  *  country pack has instant modes. */
 export const sessionCols = (): Col[] => [
   { key: "cashier_id", label: "Cashier", render: (r) => r.cashier_id || r.user_name || r.user },
+  { key: "outlet", label: "Outlet / location", render: r => r.outlet_name || r.outlet || r.terminal || translate("Front desk") },
   { key: "status", label: "Status" },
   { key: "opening_float", label: "Float", kind: "money" },
   { key: "cash", label: "Cash", kind: "money" },
@@ -348,6 +428,8 @@ function CashierSummary({ p }: { p: Pack }) {
   const { money } = usePackMoney()
   const rows = p.cashier_sessions || []
   return (
+    <>
+    <OutletWarning warning={p.cashier_warning}/>
     <DataTable
       cols={sessionCols()}
       rows={rows}
@@ -362,6 +444,12 @@ function CashierSummary({ p }: { p: Pack }) {
         variance: money(sum(rows, "variance")),
       }}
     />
+      {(["mode", "user"] as const).map(key => p[`cashier_collections_by_${key}`] && <section key={key}>
+        <Sub>{translate(key === "mode" ? "Collections by mode" : "Collections by user")}</Sub>
+        <DataTable rows={p[`cashier_collections_by_${key}`]} cols={[{key,label:key === "mode" ? "Mode" : "User"}, amountCol("amount","Amount"),
+          ...(key === "mode" ? [amountCol("attributed","Attributed to cashiers"),amountCol("difference","Difference")] : [])]}/>
+      </section>)}
+    </>
   )
 }
 
@@ -687,12 +775,37 @@ function TrialBalance({ p }: { p: Pack }) {
   const { t } = useT()
   const { money } = usePackMoney()
   const tb = p.ledger_balances || { ledgers: [] }
+  const memo = p.departmental_reconciliation?.package_entitlement
+  const ledgers = (tb.ledgers || []).filter((row: Period) => !memo || row.ledger !== "Package")
+  const debit = memo ? sum(ledgers, "debit") : tb.total_debit
+  const credit = memo ? sum(ledgers, "credit") : tb.total_credit
   const codes = p.revenue_by_transaction_code?.rows || []
   const tieout = p.gl_control_tieout && typeof p.gl_control_tieout === "object"
     ? (p.gl_control_tieout as ControlTieOutSummary)
     : null
   return (
     <div>
+      {p.departmental_reconciliation && <>
+        <Sub>{t("Departmental revenue and tax reconciliation")}</Sub>
+        <DataTable rows={p.departmental_reconciliation.departments || []} cols={[
+          {key:"name",label:"Department"}, amountCol("net","Net"), amountCol("tax","Tax"), amountCol("gross","Gross"),
+        ]}/>
+        {p.departmental_reconciliation.status && <>
+          <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : p.departmental_reconciliation.status === "Out of Balance" ? "rose" : "amber"}>
+            {t(p.departmental_reconciliation.status)}
+          </Badge>
+          <p className="my-2 text-sm">{t(p.departmental_reconciliation.delta_k != null
+            ? "Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposit and package liabilities + write-offs"
+            : "Revenue + taxes + pass-throughs = collections + change in guest, AR and external receivables − change in deposits + write-offs")}</p>
+          <DataTable rows={[p.departmental_reconciliation]} cols={[
+            amountCol("lhs","Charges"), amountCol("rhs","Settlement and ledger movement"),amountCol("variance","Variance"),
+            amountCol("city_transfers","City ledger transfers"),amountCol("write_offs","Write-offs"),
+          ]}/>
+        </>}
+        <DataTable rows={[p.departmental_reconciliation]} cols={[
+          amountCol("net","Net revenue"),amountCol("tax","Taxes"),amountCol("payments","Payments"),amountCol("net_ledger_movement","Net ledger movement"),
+        ]}/>
+      </>}
       {tieout && <ControlTieOutCard tieout={tieout} />}
       <DataTable
         cols={[
@@ -706,11 +819,11 @@ function TrialBalance({ p }: { p: Pack }) {
             render: (r) => (r.unverified ? t("Not verified") : r.balance == null ? "—" : money(r.balance)),
           },
         ]}
-        rows={tb.ledgers || []}
+        rows={ledgers}
         total={{
           ledger: t("Total"),
-          debit: money(tb.total_debit),
-          credit: money(tb.total_credit),
+          debit: money(debit),
+          credit: money(credit),
           // a pack carries the folio reconciliation from this release on;
           // an older pack's in_balance compared debits with credits, which
           // never match while guests owe money - show the net instead
@@ -722,9 +835,13 @@ function TrialBalance({ p }: { p: Pack }) {
                   ? t("Kept in the accounting system")
                   : t("Agrees with folios")
               : t("Differs from folios by {amount}", { amount: money(tb.reconciliation.difference) })
-            : money(Number(tb.total_debit ?? 0) - Number(tb.total_credit ?? 0)),
+            : money(Number(debit ?? 0) - Number(credit ?? 0)),
         }}
       />
+      {memo && <>
+        <Sub>{t("Package entitlement ledger (memo)")}</Sub>
+        <DataTable rows={[memo]} cols={[amountCol("opening", "Opening"), amountCol("movement", "Movement"), amountCol("closing", "Closing")]}/>
+      </>}
       <Sub>{t("Revenue by transaction code")}</Sub>
       <DataTable
         cols={[
@@ -766,6 +883,30 @@ function Occupancy({ p }: { p: Pack }) {
         ]}
         rows={[s]}
       />
+      {p.room_status && <>
+        <Sub>{t("Room status and pax summary")}</Sub>
+        <DataTable compact rows={[p.room_status]} cols={[countCol("total_rooms","Rooms"),countCol("sellable","Sellable"),
+          countCol("out_of_order","Out of order"),countCol("out_of_service","Out of service"),countCol("occupied","Occupied"),countCol("vacant","Vacant")]}/>
+        <DataTable compact rows={["arrived","stayover","checked_out"].map((key,i) => ({
+          label:t(["Arrived","Stayover","Checked out"][i]), rooms:p.room_status[key+"_rooms"],
+          adults:p.room_status[key+"_adults"], children:p.room_status[key+"_children"],
+        }))} cols={[{key:"label",label:"Movement"},countCol("rooms","Rooms"),countCol("adults","Adults"),countCol("children","Children")]}/>
+        <Sub>{t("Pax by rate plan")}</Sub>
+        <DataTable rows={p.room_status.pax_by_rate_plan || []} cols={[{key:"rate_plan",label:"Rate plan"}, countCol("adults","Adults"),countCol("children","Children")]}/>
+      </>}
+      {p.room_charges && <>
+        <Sub>{t("Room charges detail")}</Sub>
+        <DataTable dense rows={p.room_charges} cols={[{key:"stay_date",label:"Night",kind:"date"},{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
+          amountCol("standard_rate","Standard rate"),amountCol("booked_rate","Booked rate"),amountCol("posted_rate","Posted"),
+          amountCol("tax","Tax"),amountCol("total","Total"),countCol("variance_pct","Var %"),{key:"checked_in_by",label:"Check-in user"}]}/>
+      </>}
+      {p.checked_out_settlements && <>
+        <Sub>{t("Checked-out settlement summary")}</Sub>
+        <DataTable dense rows={p.checked_out_settlements} cols={[{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
+          {key:"invoice_number",label:"Invoice"},{key:"arrival",label:"Arrival",kind:"date"},{key:"departure",label:"Departure",kind:"date"},
+          countCol("nights","Nights"),amountCol("room_revenue","Room revenue"),amountCol("extras","Extras"),amountCol("discount","Discount"),
+          amountCol("tax","Tax"),amountCol("payment","Payment"),amountCol("balance","Balance")]}/>
+      </>}
       <Sub>{t("Arrivals")}</Sub>
       <DataTable cols={MOVE_COLS} rows={p.arrivals || []} dense />
       <Sub>{t("Departures")}</Sub>
@@ -919,49 +1060,80 @@ function AuditReport({ p }: { p: Pack }) {
   const r = p.audit_report
   if (!r) return <p className="text-sm text-muted-ink">{t("This audit was closed before the night audit report existed.")}</p>
   const periods: Period[] = r.periods || []
-  const col = (key: string, label: string, kind: "num" | "money" = "money") => ({ key, label, kind })
-  const outlets = new Map<string, Period>()
-  periods.forEach((per, i) => (per.outlets || []).forEach((o: Period) => {
-    const row = outlets.get(o.outlet) || { name: o.name }
-    row[`food${i}`] = o.food
-    row[`beverage${i}`] = o.beverage
-    outlets.set(o.outlet, row)
-  }))
+  const hierarchy = new Map<string, Period>()
+  function add(key: string, name: string, index: number, net: number, tax?: number, gross?: number, depth = 0) {
+    const row = hierarchy.get(key) || {name, depth, key}
+    row[["day","mtd","ytd"][index]] = net
+    if (index === 0) Object.assign(row, {tax, gross})
+    hierarchy.set(key, row)
+  }
+  periods.forEach((per, i) => {
+    const groups = per.usali_departments || [
+      {name:"Rooms",net:per.room_revenue},
+      {name:"Food & Beverage",net:(per.food || 0)+(per.beverage || 0),
+        children:(per.outlets || []).map((o: Period) => ({key:o.outlet,name:o.name,net:o.total}))},
+      {name:"Banquets & Catering",net:per.banquets}, {name:"Meal plan & minibar",net:per.meal_plan_minibar},
+      {name:"Other Operated Departments",net:per.other}, {name:"Discounts & allowances",net:per.allowances},
+    ]
+    for (const group of groups) {
+      if (group.name === "Taxes & Levies") {
+        add("levy","Room levy",i,group.tax,group.tax,group.tax)
+        continue
+      }
+      add(group.name,group.name,i,group.net,group.tax,group.gross)
+      for (const child of group.children || []) {
+        add(group.name + "/" + child.key,child.name,i,child.net,child.tax,child.gross,1)
+      }
+    }
+    add("net","Net operating revenue",i,per.total_revenue)
+    if (per.tax != null) add("tax","Taxes & levies",i,per.tax,per.tax)
+    if (per.gross_revenue != null) add("gross","Gross property revenue",i,per.gross_revenue,undefined,per.gross_revenue)
+  })
+  // Keep MTD/YTD-only children under the same department as Day children.
+  const rows = [...hierarchy.values()]
+  const ordered = rows.filter(r => !r.depth).flatMap(r => [r, ...rows.filter(child => child.depth && child.key.startsWith(r.key + "/"))])
+  const sales = new Map<string, Period>()
+  periods.forEach((period, index) => {
+    for (const outlet of period.outlets || []) {
+      for (const [field, label] of [["food","Food"], ["beverage","Beverage"], ["other","Other"]]) {
+        if (!outlet[field]) continue
+        const key = JSON.stringify([outlet.outlet, field])
+        const row = sales.get(key) || { name: outlet.name, category: t(label) }
+        row[String(index)] = outlet[field]
+        sales.set(key, row)
+      }
+    }
+  })
   return (
     <div>
-      <DataTable
-        cols={[
-          { key: "label", label: "" },
-          col("rooms_sold", "Room nights", "num"), col("occupancy_pct", "Occ %", "num"),
-          col("room_revenue", "Rooms"), col("adr", "ADR"), col("revpar", "RevPAR"),
-          col("food", "Food"), col("beverage", "Beverage"), col("banquets", "Banquets"),
-          col("meal_plan_minibar", "Meal plan & minibar"), col("other", "Other"),
-          // a pack saved before this column existed has none: hide it there
-          ...(periods.some((p) => p.allowances != null) ? [col("allowances", "Discounts & allowances")] : []),
-          col("total_revenue", "Total"),
-        ]}
-        rows={periods.map((per) => ({ ...per, label: t(per.label) }))}
-      />
-      <Sub>{t("Food and beverage by outlet")}</Sub>
-      <DataTable
-        cols={[
-          { key: "name", label: "Outlet" },
-          col("food0", "Food, day"), col("beverage0", "Beverage, day"),
-          col("food1", "Food, MTD"), col("beverage1", "Beverage, MTD"),
-          col("food2", "Food, YTD"), col("beverage2", "Beverage, YTD"),
-        ]}
-        rows={[...outlets.values()]}
-      />
-      <Sub>{t("Banquets")}</Sub>
-      <DataTable
-        cols={[
-          { key: "label", label: "" }, col("functions", "Functions", "num"),
-          col("fnb", "Food & beverage"), col("hall", "Hall"), col("other", "Other"), col("total", "Total"),
-        ]}
-        rows={periods.map((per) => ({ label: t(per.label), ...per.banquet }))}
-      />
+      <OutletWarning warning={periods.find(per => per.outlet_warning)?.outlet_warning}/>
+      <Sub>{t("Room statistics")}</Sub>
+      <DataTable compact dense cols={[{key:"label",label:"Statistic"}, ...periods.map((per,i) => ({
+          key:String(i), label:per.label, kind:"num" as const,
+          render:(r: Period) => r[i] == null ? "—" : r.monetary ? money(r[i]) : r[i],
+        }))]}
+        rows={[["rooms_sold","Room nights"],["available_rooms","Available"],["occupancy_pct","Occ %"],
+          ["adr","ADR"],["revpar","RevPAR"],["trevpar","TRevPAR"]].map(([key,label]) => ({label:t(label),
+            monetary: ["adr","revpar","trevpar"].includes(key), ...Object.fromEntries(periods.map((per,i) => [i,per[key]])),
+          }))}/>
+      <Sub>{t("Operated departments and revenue centres")}</Sub>
+      <DataTable compact dense rows={ordered} rowClass={r => r.key === "gross" ? "border-b-4 border-double font-bold" : r.depth ? "" : "font-semibold"}
+        cols={[{key:"name",label:"Department",render:r => <span className={r.depth ? "ps-3" : ""}>{t(r.name)}</span>},
+          {...amountCol("day","Day net"),render:r => ["levy","tax","gross"].includes(r.key) || r.day == null ? "—" : money(r.day)},
+          amountCol("tax","Day tax"),amountCol("gross","Day gross"),amountCol("mtd","MTD"),amountCol("ytd","YTD")]}/>
+      {sales.size > 0 && <>
+        <Sub>{t("Sales by outlet and category")}</Sub>
+        <DataTable compact dense rows={[...sales.values()]} cols={[{key:"name",label:"Outlet"},
+          {key:"category",label:"Category"}, ...periods.map((per,i) => amountCol(String(i),per.label))]}/>
+      </>}
+      {periods.some(per => per.banquet?.functions) && <>
+        <Sub>{t("Banquets")}</Sub>
+        <DataTable compact dense rows={periods.map(per => ({label:t(per.label), ...per.banquet}))}
+          cols={[{key:"label",label:"Period"},countCol("functions","Functions"),amountCol("fnb","Food & beverage"),
+            amountCol("hall","Hall"),amountCol("other","Other"),amountCol("total","Total")]}/>
+      </>}
       <Sub>{t("Balances brought and carried forward")}</Sub>
-      <DataTable
+      <DataTable compact
         cols={[
           { key: "label", label: "" },
           ...(["brought_forward", "debit", "credit", "carried_forward"] as const).map((key, idx) => ({
@@ -973,16 +1145,15 @@ function AuditReport({ p }: { p: Pack }) {
         ]}
         rows={(r.balances || []).map((b: Period) => ({ ...b, label: t(b.label) }))}
       />
-      <p className="mt-2 text-xs text-muted-ink">
-        {t("Food and beverage come from the restaurant bills (paid at the outlet or charged to a room), split by whether the item is liquor. Year to date starts {d}.", { d: fmtDay(periods[2]?.from_date) })}
-      </p>
+
     </div>
   )
 }
 
-export const REPORTS: { key: string; title: string; Body: (props: { p: Pack }) => ReactNode }[] = [
+const sheets: { key: string; title: string; Body: (props: { p: Pack }) => ReactNode }[] = [
   { key: "audit_report", title: "Night audit report", Body: AuditReport },
   { key: "manager_flash", title: "Manager's flash", Body: ManagerFlash },
+  { key: "revenue_centres", title: "Revenue centres & outlets", Body: RevenueCentres },
   { key: "journal", title: "Journal by cashier and transaction code", Body: Journal },
   { key: "cashier_summary", title: "Cashier summary", Body: CashierSummary },
   { key: "guest_ledger", title: "Guest ledger detail", Body: GuestLedger },
@@ -994,6 +1165,36 @@ export const REPORTS: { key: string; title: string; Body: (props: { p: Pack }) =
   { key: "rate_variance", title: "Rate variance", Body: RateVariance },
   { key: "exceptions", title: "Pre-checks and exceptions", Body: Exceptions },
 ]
+
+const reportGroups = [
+  ["Executive & Revenue", ["audit_report","manager_flash","revenue_centres","occupancy"]],
+  ["Cashiering & Audit Trail", ["journal","cashier_summary"]],
+  ["Ledgers & Financial Control", ["trial_balance","guest_ledger","city_ledger","deposit_ledger"]],
+  ["Exceptions & Compliance", ["rate_variance","no_shows","exceptions"]],
+] as const
+
+export const REPORTS = reportGroups.flatMap(([, keys]) => keys.map(key => sheets.find(sheet => sheet.key === key)!))
+
+function ExecutiveStrip({ p }: { p: Pack }) {
+  const { t } = useT()
+  const { money } = usePackMoney()
+  const day = p.manager_flash?.today || p.statistics
+  if (!day || p.figures_hidden) return null
+  const gl = p.gl_control_tieout
+  const verified = Array.isArray(gl?.controls) && gl.controls.length > 0 && Number.isFinite(gl.total_variance)
+  const status = verified && gl.in_balance && gl.status === "Balanced" ? "Balanced"
+    : verified && gl.status === "Variance" ? "Variance" : "Not verified"
+  return <div className="mb-4 space-y-2 print:hidden">
+    <Badge tone={status === "Balanced" ? "green" : status === "Variance" ? "rose" : "amber"}>{t("GL control")} · {t(status)}</Badge>
+    <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
+      <Stat label="Occupancy" value={day.occupancy_pct == null ? "—" : day.occupancy_pct + "%"}/>
+      <Stat label="ADR / RevPAR" value={money(day.adr) + " / " + money(day.revpar)}/>
+      <Stat label="TRevPAR" value={day.trevpar == null ? "—" : money(day.trevpar)}/>
+      <Stat label="Total revenue" value={money(day.total_revenue)}/>
+      <Stat label="Collections" value={p.manager_flash?.collections ? money(p.manager_flash.collections.grand_total) : "—"}/>
+    </div>
+  </div>
+}
 
 function ReportSheet({ p, report, first }: { p: Pack; report: (typeof REPORTS)[number]; first: boolean }) {
   const { t } = useT()
@@ -1071,7 +1272,8 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
     )
   const p = data.pack
   // the server leaves the money reports out of the pack for the front desk
-  const reports = p.reports ? REPORTS.filter((r) => p.reports.some((x: { key: string }) => x.key === r.key)) : REPORTS
+  const reports = REPORTS.filter(r => (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
+    && (r.key !== "revenue_centres" || p.revenue_centres))
   const current = reports.some((r) => r.key === active) ? active : reports[0]?.key
   const shown = all ? reports : reports.filter((r) => r.key === current)
   return (
@@ -1080,11 +1282,17 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
         <div className="px-2 pb-1 pt-1 text-xs font-medium uppercase tracking-wider text-muted-ink">
           {t("Final reports")}
         </div>
+        {reportGroups.map(([label, keys]) => {
+          const group = keys.flatMap(key => reports.filter(r => r.key === key))
+          if (!group.length) return null
+          return <nav key={label} aria-label={t(label)}>
+          <h4 className="mt-3 px-2 text-[11px] font-semibold uppercase tracking-wide text-muted-ink">{t(label)}</h4>
         <ul className={cn(embedded && "flex flex-wrap gap-1 2xl:block")}>
-          {reports.map((r) => (
+          {group.map((r) => (
             <li key={r.key}>
               <button
                 type="button"
+                aria-current={current === r.key ? "page" : undefined}
                 onClick={() => setActive(r.key)}
                 className={cn(
                   "rounded-lg px-2 py-1.5 text-start text-sm hover:bg-subtle",
@@ -1096,7 +1304,8 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
               </button>
             </li>
           ))}
-        </ul>
+        </ul></nav>
+        })}
         <div className="mt-2 border-t border-line-subtle p-2">
           <Button className="w-full" onClick={() => print(true)}>
             <Printer className="size-4" aria-hidden />
@@ -1123,6 +1332,7 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
             </Button>
           </div>
         </div>
+        <PackMoney.Provider value={{currency:p.currency, symbol:p.currency_symbol}}><ExecutiveStrip p={p}/></PackMoney.Provider>
         <div className="space-y-8">
           {shown.map((r, i) => (
             <ReportSheet key={r.key} p={p} report={r} first={i === 0} />

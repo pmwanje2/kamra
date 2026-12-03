@@ -220,7 +220,7 @@ def sum_categories(rows) -> dict:
 	return out
 
 
-def posted_rooms(property: str, start, end, rules: CategoryRules | None = None) -> dict:
+def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, *, exclude_source_refs=()) -> dict:
 	"""Rooms sold and room revenue posted from start to end (inclusive), in
 	total and by rate category, in one query. On a closed date a room sold is
 	a room occupied, so each category's "occupied" is its rooms."""
@@ -237,6 +237,8 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None) 
 	adr_day = """CASE WHEN fc.charge_type = 'Room' AND IFNULL(fc.reversal_of, '') = ''
 	                  THEN COALESCE(fc.stay_date, fc.posting_date)
 	                  ELSE GREATEST(COALESCE(fc.stay_date, fc.posting_date), fc.posting_date) END"""
+	# The integration owns this optional custom field only on bridged sites.
+	exclude = " AND IFNULL(fc.source_ref, '') NOT IN %(refs)s " if exclude_source_refs else ""
 	by: dict = {}
 	for category, rooms, revenue, adr_revenue in frappe.db.sql(
 			"""
@@ -253,9 +255,9 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None) 
 			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
 			       OR fc.stay_date BETWEEN %(s)s AND %(e)s)
 			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
-			GROUP BY """ + POSTED_CATEGORY + """
+			""" + exclude + """ GROUP BY """ + POSTED_CATEGORY + """
 			""",
-			{"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES}):
+			{"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES, "refs": tuple(exclude_source_refs)}):
 		add_rooms(by, rules.of(category), rooms, revenue, rooms, adr_revenue=adr_revenue)
 	return {"rooms_sold": sum(v["rooms"] for v in by.values()),
 	        "room_revenue": sum(v["revenue"] for v in by.values()),

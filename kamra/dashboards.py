@@ -296,7 +296,7 @@ def property_dashboard(property: str, date: str | None = None, with_comparison: 
 	return {
 		"property": property,
 		"property_name": frappe.db.get_value("Property", property, "property_name"),
-		**dates,
+		**dates, "outlet_warning": flash.get("outlet_warning"),
 		"total_rooms": flash.get("total_rooms", 0),
 		"pending_tariffs": _pending_tariffs(property),
 		# headline metrics
@@ -360,6 +360,7 @@ def _property_summary(property: str, date: str):
 		"total_rooms": total_rooms,
 		"occupancy_pct": s.get("occupancy_pct", 0),
 		"rooms_sold": s.get("rooms_sold", 0),
+		"outlet_warning": s.get("outlet_warning"),
 		# the rooms the occupancy counts, over the rooms not out of order
 		# (reports._day_stats): what the portfolio totals add up
 		"rooms_occupied": s.get("rooms_occupied", 0),
@@ -407,7 +408,8 @@ def portfolio_dashboard(date: str | None = None):
 		"outstanding": sum(r["outstanding"] for r in rows),
 	}
 	rows.sort(key=lambda r: r["revenue_today"], reverse=True)
-	return {"date": date, "totals": totals, "properties": rows}
+	return {"date": date, "totals": totals, "properties": rows,
+	        "outlet_warning": next((r["outlet_warning"] for r in rows if r.get("outlet_warning")), None)}
 
 
 @frappe.whitelist()

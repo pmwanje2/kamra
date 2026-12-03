@@ -129,6 +129,7 @@ export interface EodState {
   blockers?: string[]
   steps: Step[]
   sessions: Session[]
+  cashier_warning?: {message: string} | null
   has_pack?: boolean
   /** Completed audit for the open BD but the date roll did not stick. */
   stuck_date?: {

@@ -96,6 +96,7 @@ interface Day {
 }
 
 interface Flash {
+  outlet_warning?: {message: string} | null
   report_date: string
   business_date: string
   basis: "projected" | "actual"
@@ -1050,6 +1051,7 @@ function FlashPanel(props: {
 
   return (
     <div>
+      {d.outlet_warning && <p role="status">{d.outlet_warning.message}</p>}
       <p className="mb-2 text-sm">{t("Report date")} · {formatDate(d.report_date)} · {t("Business date")} · {formatDate(d.business_date)} · <strong>{d.basis === "actual" ? t("Actual") : t("Projected")}</strong></p>
       <div className="mb-4 flex flex-wrap justify-end gap-2 print:hidden">
         <input
@@ -1137,7 +1139,7 @@ function FlashPanel(props: {
                     <td className="py-1.5 pr-3 text-right">{inr(r.adr)}</td>
                     <td className="py-1.5 pr-3 text-right">{inr(r.revpar)}</td>
                     <td className="py-1.5 text-right">
-                      {inr(r.total_revenue)}
+                      {r.total_revenue == null ? t("Not verified") : inr(r.total_revenue)}
                     </td>
                   </tr>
                 ))}
