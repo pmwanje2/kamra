@@ -278,13 +278,16 @@ def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
 				out[k] = None
 			else:
 				out[k] = _amount(row, k, places)
-		for k in ("outlet_name", "cost_center"):
+		for k in ("outlet_name", "cost_center", "cashier_id"):
 			if k in row:
 				out[k] = _text_value(row, k, nullable=True)
 		out["direct_bill"] = _amount(row, "direct_bill", places) if "direct_bill" in row else 0.0
 		out["payment_modes"] = _lines(row, "payment_modes", places, text=("mode",),
 		                              amounts=("expected",), nullable_amounts=("counted", "difference"))
-		sessions.append({**out, "cashier_id": None, "foreign_drawers": []})
+		for mode, raw in zip(out["payment_modes"], row.get("payment_modes", [])):
+			if "opening_amount" in raw:
+				mode["opening_amount"] = _amount(raw, "opening_amount", places)
+		sessions.append({"cashier_id": None, **out, "foreign_drawers": []})
 	return sessions
 
 

@@ -116,8 +116,17 @@ def cashier_breakdown(property, bd, sessions, collections):
 		modes = shift.get("payment_modes") or [
 			{"mode": label, "expected": shift[k]} for k, label in
 			(("cash", "Cash"), ("card", "Card"), ("upi", "Instant payments"), ("other", "Other")) if shift[k]]
-		rows.extend({"user": shift["user"], "mode": m["mode"], "amount": m["expected"]} for m in modes
-		            if (shift["outlet"], m["mode"]) not in internal)
+		from kamra.masters import payment_tender_type
+		# Older mode rows only report a shift-level cash opening. Deduct it once.
+		opening = shift["opening_float"] if shift.get("payment_modes") else 0
+		for mode in modes:
+			if (shift["outlet"], mode["mode"]) in internal:
+				continue
+			float_amount = mode.get("opening_amount")
+			if float_amount is None:
+				float_amount = opening if payment_tender_type(mode["mode"], property) == "Cash" else 0
+			opening = max(0, opening - float_amount)
+			rows.append({"user": shift["user"], "mode": mode["mode"], "amount": mode["expected"] - float_amount})
 	users, modes = defaultdict(float), defaultdict(float)
 	for row in rows:
 		users[row["user"]] += flt(row["amount"])
