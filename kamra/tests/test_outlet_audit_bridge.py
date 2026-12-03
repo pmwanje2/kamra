@@ -217,3 +217,20 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(day["outlets"][0]["package_allowance_applied"], 60)
 		self.assertEqual(day["total_revenue"], 100)
 		self.assertEqual(reports.manager_flash(PROP_A, TODAY)["today"]["fnb_revenue"], 100)
+
+	def test_routed_sale_and_return(self):
+		from hashlib import sha256
+		refs = ["SALE-" + sha256(ticket.encode()).hexdigest() for ticket in ("check", "return")]
+		rt = make_room_type(PROP_A, "STD")
+		for index, (ref, amount) in enumerate(zip([*refs, None], [100, -20, 7])):
+			room = make_room(PROP_A, rt, str(101 + index))
+			stay = make_reservation(PROP_A, rt, TODAY, d(2), room=room, status="Checked In")
+			folio = guest_folio(stay.name)
+			description = "Routed window" if ref else "Desk correction (ORD-external)"
+			api.add_folio_charge(folio, "Food & Beverage", description, abs(amount), gst_rate=0)
+			frappe.db.set_value("Folio Charge", {"parent": folio, "description": description},
+			                    {"source_ref": ref, "amount": amount})
+		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
+			"outlets": [dict(OUTLET, food=80, beverage=0, total=80)], "folio_source_refs": refs}
+		self.assertEqual(audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)["total_revenue"], 87)
+		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 3)["total_revenue"], 87)
