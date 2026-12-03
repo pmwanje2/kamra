@@ -253,9 +253,10 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 	def parent(name, rows):
 		return line(name, sum(r["net"] for r in rows), sum(r["tax"] for r in rows), rows)
 
-	fnb, others = [], []
+	fnb, catering, others = [], [], []
+	outlet_groups = {"Food & Beverage": fnb, "Banquets & Catering": catering}
 	for o in outlets:
-		target = fnb if o["usali_department"] == "Food & Beverage" else others
+		target = outlet_groups.get(o["usali_department"], others)
 		target.append(line(o["name"], o["total"], o["tax"], key="outlet:" + o["outlet"]))
 	folio = frappe.db.sql("SELECT fc.charge_type, SUM(fc.amount), SUM(fc.gst_amount)" + _FOLIO_FROM
 	                      + _exclude_refs(refs) + " GROUP BY fc.charge_type ORDER BY fc.charge_type",
@@ -276,8 +277,11 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 			fnb.append(line("Food and beverage on folios", net, tax))
 		elif kind != "Opening Balance":
 			others.append(line(kind, net, tax))
-	return [line("Rooms", rooms["room_revenue"], room_tax), parent("Food & Beverage", fnb),
-	        line("Banquets & Catering", banquet["total"], banquet["tax"]),
+	if catering and banquet["functions"]:
+		catering.append(line("Venue bookings", banquet["total"], banquet["tax"]))
+	banquets = (parent("Banquets & Catering", catering) if catering else
+	           line("Banquets & Catering", banquet["total"], banquet["tax"]))
+	return [line("Rooms", rooms["room_revenue"], room_tax), parent("Food & Beverage", fnb), banquets,
 	        parent("Other Operated Departments", others), line("Allowances & Discounts", allowances, allowance_tax),
 	        line("Taxes & Levies", 0, levy)]
 
@@ -320,8 +324,9 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	rooms = posted_rooms(property, start, end, rules, exclude_source_refs=refs)
 	banq = _banquets(property, start, end)
 	# the restaurants' bills, plus F&B posted on folios some other way
-	food = sum(o["food"] for o in outlets) + f["food"]
-	bev = sum(o["beverage"] for o in outlets) + f["beverage"]
+	fnb = [o for o in outlets if o["usali_department"] == "Food & Beverage"]
+	food = sum(o["food"] for o in fnb) + f["food"]
+	bev = sum(o["beverage"] for o in fnb) + f["beverage"]
 	nights = rooms["rooms_sold"]
 	available = _available_room_nights(property, start, end, total_rooms)
 	# ADR, RevPAR and occupancy as every report counts them, by the
@@ -334,6 +339,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	tree = _department_tree(property, start, end, refs, rooms, outlets, banq, places)
 	total = sum(row["net"] for row in tree)
 	tax = sum(row["tax"] for row in tree)
+	net_by_department = {row["name"]: row["net"] for row in tree}
 	return {
 		"label": label, "from_date": str(start), "to_date": str(end),
 		"rooms_sold": nights, "available_rooms": available,
@@ -346,8 +352,9 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		# rooms_by_category, occupancy_pct, adr, revpar
 		**figures,
 		"food": _round_currency(food, places), "beverage": _round_currency(bev, places),
-		"banquets": banq["total"], "meal_plan_minibar": f["meal_plan_minibar"],
-		"other": f["other"] + sum(o["other"] for o in outlets), "allowances": f["allowances"],
+		"banquets": net_by_department["Banquets & Catering"], "meal_plan_minibar": f["meal_plan_minibar"],
+		"other": net_by_department["Other Operated Departments"] + sum(o["other"] for o in fnb),
+		"allowances": f["allowances"],
 		"total_revenue": _round_currency(total, places),
 		"outlets": outlets, "banquet": banq,
 	}
