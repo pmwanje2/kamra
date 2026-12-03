@@ -1119,7 +1119,7 @@ function AuditReport({ p }: { p: Pack }) {
   )
 }
 
-export const REPORTS: { key: string; title: string; Body: (props: { p: Pack }) => ReactNode }[] = [
+const sheets: { key: string; title: string; Body: (props: { p: Pack }) => ReactNode }[] = [
   { key: "audit_report", title: "Night audit report", Body: AuditReport },
   { key: "manager_flash", title: "Manager's flash", Body: ManagerFlash },
   { key: "revenue_centres", title: "Revenue centres & outlets", Body: RevenueCentres },
@@ -1141,6 +1141,8 @@ const reportGroups = [
   ["Ledgers & Financial Control", ["trial_balance","guest_ledger","city_ledger","deposit_ledger"]],
   ["Exceptions & Compliance", ["rate_variance","no_shows","exceptions"]],
 ] as const
+
+export const REPORTS = reportGroups.flatMap(([, keys]) => keys.map(key => sheets.find(sheet => sheet.key === key)!))
 
 function ExecutiveStrip({ p }: { p: Pack }) {
   const { t } = useT()
