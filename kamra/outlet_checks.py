@@ -309,7 +309,7 @@ def outlet_room_postings(property: str, business_date, *, from_date=None) -> lis
 	for row in _records(result["postings"], "name"):
 		out = {k: _text_value(row, k) for k in ("name", "outlet", "posted_at")}
 		for k in ("room", "reservation", "folio"):
-			out[k] = _text_value(row, k, nullable=True)
+			out[k] = _text_value(row, k, nullable=True) if k in row else None
 		out["table_no"] = _text_value(row, "table_no", nullable=True)
 		out["amount"] = _amount(row, "amount", places)
 		if type(row.get("mismatch")) is not bool:
