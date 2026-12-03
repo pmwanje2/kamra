@@ -539,8 +539,9 @@ def range_stats(property: str, start, end, total_rooms: int) -> dict:
 		total_revenue = float(row.total_revenue or 0)
 	else:
 		total_revenue = rooms["room_revenue"] + sum(bridged)
-	from kamra.audit_report import _available_room_nights
-	n = _available_room_nights(property, start, end, total_rooms)
+	# Comparison callers choose their inventory basis, including a precomputed
+	# sellable count for forward comparisons. Do not remove blocked rooms twice.
+	n = total_rooms * ((getdate(end) - getdate(start)).days + 1)
 	return {"outlet_warning": summary.get("outlet_warning"),
 	        "rooms_sold": rooms["rooms_sold"], "room_revenue": rooms["room_revenue"],
 	        "total_revenue": total_revenue,
