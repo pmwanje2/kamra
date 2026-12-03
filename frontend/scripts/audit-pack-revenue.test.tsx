@@ -32,3 +32,10 @@ it("labels MTD and YTD columns for their mixed net, tax and gross rows", () => {
   expect(html).toContain(">MTD<")
   expect(html).toContain(">YTD<")
 })
+
+it("prints the executive sheets before cashiering and the trial balance before ledger detail", () => {
+  const keys = REPORTS.map(r => r.key)
+  expect(keys.indexOf("occupancy")).toBeLessThan(keys.indexOf("journal"))
+  expect(keys.indexOf("trial_balance")).toBeLessThan(keys.indexOf("guest_ledger"))
+  expect(keys.indexOf("rate_variance")).toBeLessThan(keys.indexOf("no_shows"))
+})
