@@ -214,7 +214,7 @@ def _lines(payload, key, places, *, text=(), nullable=(), amounts=(), nullable_a
 
 
 def outlet_revenue_summary(property: str, start, end) -> dict | None:
-	"""Net sales by outlet, with the folio references included in those sales."""
+	"""Sales and tax are net of package coverage. The allowance is informational."""
 	from kamra.ledger import _round_currency
 
 	result = _report(OUTLET_REVENUE, "outlets", property, from_date=str(start), to_date=str(end))
@@ -233,7 +233,7 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 		out["usali_department"] = _text_value(row, "usali_department") if "usali_department" in row else "Food & Beverage"
 		for k in ("food", "beverage", "total"):
 			out[k] = _amount(row, k, places)
-		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "direct_payments",
+		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "package_allowance_applied", "direct_payments",
 		          "to_rooms", "direct_bill"):
 			out[k] = _amount(row, k, places) if k in row else 0.0
 		for k in ("non_alcoholic_beverage", "alcohol"):
