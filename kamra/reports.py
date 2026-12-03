@@ -136,16 +136,7 @@ def _day_stats(property: str, date: str, total_rooms: int) -> dict:
 
 def _dashboard_outlets(property, start, end):
 	from kamra.audit_report import _outlet_data
-	from kamra.erp_books import erp_pos_url
-	try:
-		return _outlet_data(property, start, end)
-	except frappe.PermissionError:
-		if not erp_pos_url():
-			raise
-		frappe.clear_last_message()
-		return {"outlets": [], "folio_source_refs": [], "provider_missing": True,
-		        "outlet_warning": {"status": "Unverified", "reason": "outlet_permission_denied",
-		                           "message": frappe._("Outlet figures are unavailable for your role. Figures shown are partial.")}}
+	return _outlet_data(property, start, end)
 
 
 def _operated_revenue(property, start, end, summary):

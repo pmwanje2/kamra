@@ -113,12 +113,12 @@ def _outlets(property: str, start, end) -> list[dict]:
 
 def _outlet_data(property, start, end):
 	from kamra.erp_books import erp_pos_url
-	from kamra.outlet_checks import outlet_revenue_summary
+	from kamra.outlet_checks import outlet_revenue_summary, read_outlet_report
 
 	if erp_pos_url():
-		summary = outlet_revenue_summary(property, start, end)
+		summary, warning = read_outlet_report(outlet_revenue_summary, property, start, end)
 		if summary is None:
-			return {"outlets": [], "folio_source_refs": [], "provider_missing": True}
+			return {"outlets": [], "folio_source_refs": [], "provider_missing": True, "outlet_warning": warning}
 		return summary
 	return _local_outlets(property, start, end)
 
@@ -352,6 +352,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		""" + _exclude_refs(refs), {"p":property, "s":start, "e":end, "refs":tuple(refs)})[0][0]
 	pass_through = flt(folio_pass) + sum(o.get(k, 0) for o in outlets for k in ("tips","service_charge","round_off"))
 	return {
+		"outlet_warning": summary.get("outlet_warning"),
 		"label": label, "from_date": str(start), "to_date": str(end),
 		"rooms_sold": nights, "available_rooms": available,
 		"trevpar": _round_currency(total / available, places) if available else 0,

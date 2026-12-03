@@ -725,6 +725,7 @@ export default function EndOfDayWizard() {
       case "open_pos_bills":
         return <StepTable currency={wizardCurrency} cols={POS_COLS} rows={items} empty={translate("Every outlet bill is settled.")} />
       case "pos_room_postings":
+        if (c.unverified) return null // CheckBlock displays the provider warning.
         return (
           <>
             {(c.mismatches ?? 0) > 0 && (
@@ -1066,6 +1067,7 @@ export default function EndOfDayWizard() {
             </details>
           )}
 
+          {state.cashier_warning && <Message tone="warn">{state.cashier_warning.message}</Message>}
           {tillsTable && (
             <details className="rounded-xl border border-line bg-surface p-4">
               <summary className="cursor-pointer text-sm font-semibold text-ink">{t("Tills on this date: expected and counted")}</summary>

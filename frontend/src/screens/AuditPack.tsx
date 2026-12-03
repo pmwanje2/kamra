@@ -196,11 +196,17 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 const amountCol = (key: string, label: string): Col => ({ key, label, kind: "money" })
 const countCol = (key: string, label: string): Col => ({ key, label, kind: "num" })
 
+function OutletWarning({ warning }: { warning?: { message: string } | null }) {
+  const { t } = useT()
+  return warning ? <p role="status"><Badge tone="amber">{t("Unverified")}</Badge> {warning.message}</p> : null
+}
+
 function PostingTables({ section }: { section: Period }) {
   const { t } = useT()
   return <>
     <Sub>{t("Outlet postings to rooms")}</Sub>
-    {section.room_postings_unverified && <p>{t("Month-to-date room postings are unverified.")}</p>}
+    <OutletWarning warning={section.postings_warning}/>
+    {!section.postings_warning && section.room_postings_unverified && <p>{t("Month-to-date room postings are unverified.")}</p>}
     <DataTable dense rows={(section.room_postings || []).map((r: Period) => ({...r, outlet:r.outlet_name || r.outlet}))} cols={[
       {key: "bill_no", label: "Bill"}, {key: "outlet", label: "Outlet"}, {key: "room", label: "Room"},
       {key: "guest_name", label: "Guest"}, {key: "folio", label: "Folio"}, amountCol("total", "Amount"),
@@ -224,6 +230,7 @@ function RevenueCentres({ p }: { p: Pack }) {
     const sales = section.outlets || []
     return <section key={key} className="mb-6">
       <h4 className="font-semibold">{t(key === "day" ? "Day" : "Month to date")}</h4>
+      <OutletWarning warning={section.outlet_warning}/>
       <Sub>{t("Outlet sales summary")}</Sub>
       <DataTable dense rows={sales} cols={[
         {key: "name", label: "Outlet"}, countCol("bills","Bills"), countCol("covers","Covers"),
@@ -422,6 +429,7 @@ function CashierSummary({ p }: { p: Pack }) {
   const rows = p.cashier_sessions || []
   return (
     <>
+    <OutletWarning warning={p.cashier_warning}/>
     <DataTable
       cols={sessionCols()}
       rows={rows}
@@ -1088,6 +1096,7 @@ function AuditReport({ p }: { p: Pack }) {
   })
   return (
     <div>
+      <OutletWarning warning={periods.find(per => per.outlet_warning)?.outlet_warning}/>
       <Sub>{t("Room statistics")}</Sub>
       <DataTable compact dense cols={[{key:"label",label:"Statistic"}, ...periods.map((per,i) => ({
           key:String(i), label:per.label, kind:"num" as const,

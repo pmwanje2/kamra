@@ -27,6 +27,18 @@ OPEN_TILLS = "hospitality_kamra.open_outlet_tills"
 _TEXT = ("outlet", "table", "room", "reservation", "opened_at")
 
 
+def read_outlet_report(reader, *args):
+	"""Return a partial-report warning only when the optional provider denies access."""
+	import frappe
+
+	try:
+		return reader(*args), None
+	except frappe.PermissionError:
+		frappe.clear_last_message()
+		return None, {"status": "Unverified", "reason": "outlet_permission_denied",
+		              "message": frappe._("Outlet figures are unavailable for your role. Figures shown are partial.")}
+
+
 def _places(property: str | None) -> int:
 	if not property:
 		return 2
