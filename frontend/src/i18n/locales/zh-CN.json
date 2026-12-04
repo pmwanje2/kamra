@@ -7457,5 +7457,10 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "团体预订仍处于开放状态。请先结清团体账单或退还余款，关闭账单后再取消团体预订。",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · 记账汇率（{type}）· 有效期为 {from} 至 {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · 记账汇率（{type}）· 自 {from} 起生效",
-  "{currency} at today's settlement rate": "{currency}（按今日结算汇率）"
+  "{currency} at today's settlement rate": "{currency}（按今日结算汇率）",
+  "Fixed at Block": "房量预留时锁定",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 余额 {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 预付款 {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 已结清",
+  "FX rate diff {amount}": "汇率差额 {amount}"
 }

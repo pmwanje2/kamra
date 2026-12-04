@@ -7385,5 +7385,10 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "A reserva de grupo continua aberta. Liquide a conta do grupo ou reembolse o saldo credor e feche a conta antes de cancelar a reserva.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Taxa contábil ({type}) · válida de {from} a {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Taxa contábil ({type}) · válida a partir de {from}",
-  "{currency} at today's settlement rate": "{currency} à taxa de liquidação de hoje"
+  "{currency} at today's settlement rate": "{currency} à taxa de liquidação de hoje",
+  "Fixed at Block": "Fixo no bloqueio",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pago {paid} · Saldo {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pago {paid} · Adiantamento {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} a {rate} ({date}, {policy}) · Pago {paid} · Liquidado",
+  "FX rate diff {amount}": "Diferença cambial {amount}"
 }

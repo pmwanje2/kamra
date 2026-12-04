@@ -683,8 +683,8 @@ def _line_tax(c, amount: Decimal) -> Decimal:
 	"""A line's tax: worked out from its rate, or, for a line split to the
 	currency's minor unit (tax_as_posted), the tax it was posted with."""
 	if c.get("tax_as_posted"):
-		return Decimal(str(c.gst_amount or 0))
-	return amount * Decimal(str(c.gst_rate or 0)) / 100
+		return Decimal(str(c.get("gst_amount") or 0))
+	return amount * Decimal(str(c.get("gst_rate") or 0)) / 100
 
 
 def open_folio(reservation, *, prearrival: bool = False) -> str:
@@ -1824,20 +1824,19 @@ def _posted_contract_fx(reservation, currency: str, projected=()) -> tuple[Decim
 	return average.quantize(Decimal("0.000000001")), latest, len(nights)
 
 
-def _actual_reference_amounts(property: str, currency: str, booked_fx: Decimal, charges, payments) \
-		-> tuple[Decimal, Decimal]:
-	"""OPERA REFERENCE_CURRENCY_CALCULATION ACTUAL on a Current Date stay:
-	each transaction in the reference currency at the rate of its own
-	posting date - a room night at the rate it posted at (contract_fx_rate),
-	any other line or payment at the governed rate of its posting date
-	(pricing.posting_fx_rate), else the booked rate - and a payment
-	tendered in that currency at what was tendered. A voided line and its
-	reversal net to nothing and are left out. (charges, payments)."""
+def _actual_reference_amounts(property: str, currency: str, booked_fx: Decimal, charges, payments,
+                              *, current_date: bool) -> tuple[Decimal, Decimal, Decimal | None]:
+	"""OPERA ACTUAL values a charge at its posting rate and foreign tender at face value.
+	Unstamped lines use the stay's lock, or their posting date on Current Date stays.
+	Voided charges and their reversals cancel.
+	"""
 	from kamra.pricing import posting_fx_rate
 
 	rates: dict = {}
 
 	def rate_on(day) -> Decimal:
+		if not current_date:
+			return booked_fx
 		key = str(getdate(day)) if day else None
 		if key not in rates:
 			posting = posting_fx_rate(property, currency, key) if key else None
@@ -1850,18 +1849,21 @@ def _actual_reference_amounts(property: str, currency: str, booked_fx: Decimal, 
 		if row.get("reversal_of") or row.get("name") in voided:
 			continue
 		amount = Decimal(str(row.get("amount") or 0))
-		gross = amount + amount * Decimal(str(row.get("gst_rate") or 0)) / Decimal(100)
+		gross = amount + _line_tax(row, amount)
 		posted = Decimal(str(row.get("contract_fx_rate") or 0)) if row.get("contract_currency") == currency else 0
 		total += gross / (posted if posted > 0 else rate_on(row.get("posting_date")))
 	paid = Decimal(0)
+	tender_rate = None
 	for row in payments:
 		amount = Decimal(str(row.get("amount") or 0))
 		tendered = abs(Decimal(str(row.get("fx_amount") or 0)))
 		if row.get("currency") == currency and tendered:
 			paid += tendered if amount >= 0 else -tendered
+			if amount > 0:
+				tender_rate = Decimal(str(row.get("exchange_rate") or 0)) or amount / tendered
 		else:
 			paid += amount / rate_on(row.get("posting_date"))
-	return total, paid
+	return total, paid, tender_rate
 
 
 def active_billing_contract(reservation):
@@ -1894,18 +1896,57 @@ def active_billing_contract(reservation):
 	return snapshot
 
 
+def contract_posting_fx(reservation, current=None):
+	"""Currency evidence for the price actually used to post a contract night."""
+	from kamra.pricing import property_currency, reservation_fx_policy
+
+	if current:
+		return {"contract_currency": current["currency"], "contract_fx_rate": current["fx_rate"],
+		        "contract_fx_date": str(current["fx_date"]) if current["fx_date"] else None,
+		        "contract_fx_stale": cint(current["stale"])}
+	if not reservation.get("contract_tariff") or (reservation_fx_policy(reservation) == "Current Date"
+			and not cint(reservation.get("fixed_rate"))):
+		return {}
+	tariff = active_billing_contract(reservation).get("tariff") or {}
+	if not tariff.get("currency") or not tariff.get("fx_rate"):
+		return {}
+	if tariff["currency"] == (tariff.get("property_currency") or property_currency(reservation.property)):
+		return {}
+	return {"contract_currency": tariff["currency"], "contract_fx_rate": tariff["fx_rate"],
+	        "contract_fx_date": tariff.get("fx_date"), "contract_fx_stale": cint(tariff.get("fx_stale"))}
+
+
+def _actual_reference_balance(actual_due, home_balance, fx, tender_rate, currency, current_date):
+	"""Reconcile the reference balance with the home ledger; retain genuine tender advances."""
+	from kamra.pricing import rate_quantum, round_rate_amount
+
+	home_due = home_balance / fx
+	if home_balance < 0:
+		one_minor_unit = rate_quantum(currency=currency) * (tender_rate or fx)
+		# A whole-unit home charge can leave a fraction of a reference cent
+		# after the guest pays the exact foreign price.
+		if round_rate_amount(actual_due, 0, currency=currency) < 0 and abs(home_balance) >= one_minor_unit:
+			return actual_due, Decimal(0)
+	if home_balance <= 0:
+		due = Decimal(0)
+	elif actual_due <= 0 or (tender_rate and not current_date):
+		due = home_due
+	else:
+		# The displayed balance already uses the actual transaction amounts.
+		return actual_due, Decimal(0)
+	return due, actual_due - home_due
+
+
 def reference_currency(reservation, grand_total=None, balance=None, *, charges=None, payments=None, adjustment=0, billing_contract=None) -> dict | None:
 	"""The stay's contract currency beside the bill's home amounts, as the
 	Property's reference_currency_calculation says (OPERA Cloud): ACTUAL is
 	the rate the stay was priced or posted at - its locked contract rate,
 	or for a Current Date stay the average of the rates its nights posted
 	at - and CURRENT is today's published rate (pricing.posting_fx_rate).
-	With the bill's grand_total and balance, their equivalents in the
-	contract currency at that rate; for ACTUAL on a Current Date stay with
-	the bill's `charges` and `payments`, the sum of each transaction at its
-	own posting rate instead. A fixed rate (OPERA Fixed Rate) is billed at
-	its locked rate on any plan, so ACTUAL converts it at that rate. None
-	for a home-currency stay, or when CURRENT has no published rate today."""
+	With ACTUAL transaction detail, value stamped charges at their own rates
+	and reference-currency payments at face value. Unstamped rows use the
+	locked rate or, on a Current Date stay, their posting date's rate.
+	Return None for home currency or an unavailable CURRENT rate."""
 	from kamra.business_date import get_business_date
 	from kamra.pricing import posting_fx_rate, reservation_fx_policy, round_rate_amount
 
@@ -1918,15 +1959,15 @@ def reference_currency(reservation, grand_total=None, balance=None, *, charges=N
 		"Property", reservation.property, "reference_currency_calculation") or "ACTUAL"
 	fx, fx_date, nights = Decimal(str(tariff["fx_rate"])), tariff.get("fx_date"), None
 	booked_fx = fx
-	per_transaction = False
+	policy = reservation_fx_policy(reservation)
+	current_date = policy == "Current Date" and not cint(reservation.get("fixed_rate"))
 	if calculation == "CURRENT":
 		posting = posting_fx_rate(reservation.property, currency, get_business_date(reservation.property))
 		if not posting:
 			return None
 		fx, fx_date = posting
-	elif reservation_fx_policy(reservation) == "Current Date" and not cint(reservation.get("fixed_rate")):
+	elif current_date:
 		# a fixed rate is never re-converted (current_date_contract_night): it stays at its locked rate
-		per_transaction = charges is not None
 		posted = _posted_contract_fx(reservation, currency, [row for row in charges or [] if row.get("projected")])
 		if posted:
 			fx, fx_date, nights = posted[0], posted[1] or fx_date, posted[2]
@@ -1934,10 +1975,25 @@ def reference_currency(reservation, grand_total=None, balance=None, *, charges=N
 	       "fx_rate": float(fx), "fx_date": fx_date}
 	if nights:
 		out["posted_nights"] = nights
-	if per_transaction:
-		total, paid = _actual_reference_amounts(reservation.property, currency, booked_fx, charges, payments or [])
+	if calculation == "ACTUAL" and charges is not None:
+		total, paid, tender_rate = _actual_reference_amounts(
+			reservation.property, currency, booked_fx, charges, payments or [], current_date=current_date)
+		if grand_total is not None and balance is not None:
+			# Preserve deposit exclusions and other home-ledger payment adjustments.
+			row_payments = sum(Decimal(str(row.get("amount") or 0)) for row in payments or [])
+			paid += (Decimal(str(grand_total)) - Decimal(str(balance)) - row_payments) / booked_fx
+		due = total - paid + adjustment / fx
+		if balance is not None:
+			home_balance = Decimal(str(balance)) + adjustment
+			out["home_balance"] = float(home_balance)
+			due, diff = _actual_reference_balance(due, home_balance, fx, tender_rate, currency, current_date)
+			diff = round_rate_amount(diff, 0, currency=currency)
+			if diff:
+				out["fx_rate_diff_reference"] = float(diff)
+		out["fx_lock_policy"] = "Fixed rate" if cint(reservation.get("fixed_rate")) else policy
+		out["paid_reference"] = float(round_rate_amount(paid, 0, currency=currency))
 		out["grand_total_reference"] = float(round_rate_amount(total, 0, currency=currency))
-		out["balance_reference"] = float(round_rate_amount(total - paid + adjustment / fx, 0, currency=currency))
+		out["balance_reference"] = float(round_rate_amount(due, 0, currency=currency))
 		return out
 	if balance is not None:
 		balance = Decimal(str(balance)) + adjustment
@@ -2152,11 +2208,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 				desc += (f" · {amount_text(reservation.property, base)} "
 				         f"less discount {amount_text(reservation.property, off)}")
 		night_rate = _posting_rate(night_rate, gst_rate, reservation.property)
-		fx_posted = {}
-		if current:
-			# the rate this night posted at: ACTUAL reference currency and Night Audit read it
-			fx_posted = {"contract_currency": current["currency"], "contract_fx_rate": current["fx_rate"],
-			             "contract_fx_date": current["fx_date"], "contract_fx_stale": int(current["stale"])}
+		fx_posted = {} if share or day_use else contract_posting_fx(reservation, current)
 		from kamra.room_statistics import category_rules
 		rate_cat = category_rules(reservation.property).of(
 			share["category"] if share else reservation.get("rate_category"))
