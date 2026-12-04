@@ -51,7 +51,11 @@ class FixedRateCurrentDateTest(PostedLines, PerNightContractStay):
 		self.assertIsNone(self.folio.current_date_contract_night(self.res, "2026-12-30"))
 		room = self.post_night("2026-12-30")["Room"]
 		self.assertEqual(room["rate"], 365000)  # not USD 100 at 4,000
-		self.assertNotIn("contract_fx_rate", room)
+		self.assertEqual(
+			(room["contract_currency"], room["contract_fx_rate"], room["contract_fx_date"],
+			 self.folio.reference_currency(self.res, charges=[room])["fx_lock_policy"]),
+			("USD", 3650, "2026-12-20", "Fixed rate"),
+		)
 		self.assertNotIn("USD", room["description"])
 		# after the renewal too: the locked night, not USD 200 at 4,000
 		self.docs["Property", "Test Hotel"].business_date = "2027-01-01"
