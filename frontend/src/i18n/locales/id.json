@@ -966,6 +966,7 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Lunas",
   "FX rate diff {amount}": "Selisih kurs {amount}",
   "DRAFT": "DRAF",
+  "Credit": "Kredit",
   "COPY {n}": "SALINAN {n}",
   "Pro forma (stay estimate)": "Proforma (estimasi biaya menginap)",
   "No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.": "Belum ada biaya yang dibukukan sebelum kedatangan. Cetak proforma untuk estimasi biaya menginap atau tanda terima deposit untuk dana yang diterima.",

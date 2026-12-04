@@ -966,6 +966,7 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Beglichen",
   "FX rate diff {amount}": "Kursdifferenz {amount}",
   "DRAFT": "ENTWURF",
+  "Credit": "Guthaben",
   "COPY {n}": "KOPIE {n}",
   "Pro forma (stay estimate)": "Pro forma (Kostenschätzung für den Aufenthalt)",
   "No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.": "Vor der Anreise werden keine Kosten gebucht. Drucken Sie die Pro-forma-Rechnung für die geschätzten Aufenthaltskosten oder den Anzahlungsbeleg für den erhaltenen Betrag.",

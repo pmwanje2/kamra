@@ -5,12 +5,11 @@ from typing import NamedTuple
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, get_fullname, now_datetime
+from frappe.utils import cint, get_fullname, getdate, now_datetime
 
-from kamra import localization
-from kamra.api import _stay_balances
+from kamra import localization, stay_position
 from kamra.authz import require_roles
-from kamra.ledger import _money, round_money
+from kamra.ledger import _money, copy_legend, round_money
 from kamra.settings import get_setting
 
 
@@ -83,8 +82,8 @@ def _source(doc, payment):
 		elif native_key and belongs and not any(
 			r.name != row.name and native_key in (r.get("payment_entry"), r.reference) for r in doc.payments
 		):
-			# A unique legacy reference may have been printed under the voucher number.
-			numbers = (fallback, native_key)
+			# Keep both historical numbers, and issue readable vouchers under their ERP key.
+			numbers = (native_key, fallback) if pe else (fallback, native_key)
 	return ReceiptSource(row, pe, pe.name if pe else fallback, numbers, void, reversal, native_key)
 
 
@@ -92,11 +91,58 @@ def _history(folio, number):
 	return {"folio": folio, "reprint_of": "Payment Receipt", "internal_number": number}
 
 
+def _prior_issues(folio, source, lock=False):
+	# A reversal/transfer-out has its own receipt even if it points to the original PE.
+	entry = source.entry
+	native = entry.name if entry and entry.name in source.history_numbers else None
+	if lock and native and frappe.db.table_exists("Payment Entry"):
+		frappe.db.get_value("Payment Entry", native, "name", for_update=True)
+
+	rows = frappe.qb.DocType("Folio Reprint")
+	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
+	history = frappe.qb.from_(rows).select(rows.name).where((rows.reprint_of == "Payment Receipt") & scope)
+	prior = len((history.for_update() if lock else history).run())
+	if native and frappe.db.table_exists("Comment"):
+		comments = frappe.qb.DocType("Comment")
+		issues = frappe.qb.from_(comments).select(comments.name).where(
+			(comments.reference_doctype == "Payment Entry") & (comments.reference_name == native)
+			& (comments.comment_type == "Info") & comments.content.like("[RCPT-ISSUE]%"))
+		prior += len((issues.for_update() if lock else issues).run())
+	return prior
+
+
+def _running(doc):
+	if doc.reservation:
+		try:
+			position = stay_position.stay_position(doc.reservation)
+		except Exception:
+			# Historical reservations may no longer be priceable.
+			position = None
+		if position:
+			paid, due = position["received"], position["estimated_balance_due"]
+			return dict(stay_total=position["total_cost_of_stay"], paid_to_date=paid, received=paid,
+				balance_due=due, estimated_balance_due=due, credit=position["credit"])
+	total, paid = _money(doc.grand_total), _money(doc.payments_total)
+	due = max(0, total - paid)
+	return dict(stay_total=total, paid_to_date=paid, received=paid, balance_due=due,
+		estimated_balance_due=due, credit=max(0, paid - total))
+
+
+def _is_legacy_stay_payment(pe, res):
+	if not pe or pe.get("kamra_payment_kind") or not pe.get("posting_date"):
+		return False
+	posted = getdate(pe.posting_date)
+	return any(date and getdate(date) <= posted for date in (
+		res.get("check_in_date"), res.get("actual_check_in"), res.get("checked_in_at")))
+
+
 def _payment(row, pe, native_key, home):
 	internal_refs = {native_key, row.name, row.parent, row.get("payment_entry"), row.get("reversal_of"),
-		row.get("idempotency_key"), pe and pe.get("reference_no")}
+		row.get("idempotency_key"), pe and (pe.get("kamra_idempotency_key") or pe.get("reference_no"))}
 	ref = row.reference
-	if not ref or ref in internal_refs or ref.startswith("deposit:"):
+	if pe and pe.get("kamra_idempotency_key") and pe.get("reference_no"):
+		ref = pe.reference_no
+	if not ref or ref in internal_refs or ref.startswith(("deposit:", "folio:")):
 		ref = None
 	elif not pe and native_key and frappe.db.exists(
 		"Payment Entry", {"name": native_key, "reference_no": ref}
@@ -140,30 +186,28 @@ def _payment(row, pe, native_key, home):
 def payment_receipt(folio: str, payment: str) -> dict:
 	doc = _read_folio(folio)
 	source = _source(doc, payment)
-	row, pe, number, history_numbers, void, reversal, native_key = source
-	prior_prints = frappe.db.count("Folio Reprint", _history(folio, ("in", history_numbers)))
+	row, pe, number, _history_numbers, void, reversal, native_key = source
+	prior_prints = _prior_issues(folio, source)
 	prop = frappe.get_cached_doc("Property", doc.property)
 	pack = localization.pack_for(doc.property)
 	loc = pack.locale(prop)
 	home = loc.get("currency") or prop.currency
 	tender = _payment(row, pe, native_key, home)
+	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else frappe._dict()
 	if row.payment_kind == "Refund" or row.amount < 0:
 		tender["amount"] = abs(tender["amount"])
 		if tender["fx_amount"] is not None:
 			tender["fx_amount"] = abs(tender["fx_amount"])
 		kind, title, note = "refund", _("Refund Voucher"), _("Refund paid by {mode}.").format(mode=tender["mode"])
-	elif row.payment_kind == "Advance":
+	elif row.payment_kind == "Advance" and not _is_legacy_stay_payment(pe, res):
 		kind, title = "advance_deposit", _("Advance Deposit Receipt")
 		note = _("Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.")
 	else:
 		kind, title = ("security_deposit", _("Security Deposit Receipt")) if row.payment_kind == "Security Deposit" else ("payment", _("Payment Receipt"))
 		note = _("Payment received against guest folio.")
-	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else frappe._dict()
-	balance = _stay_balances([doc.reservation]).get(doc.reservation, {})
-	total = balance.get("total", doc.grand_total)
-	paid = balance.get("paid", doc.payments_total)
 	return {
-		"header": dict(kind=kind, title=title, receipt_no=number, revision=prior_prints + 1 if prior_prints else 0,
+		"header": dict(kind=kind, title=title, receipt_no=number, revision=prior_prints + 1,
+			prior_issues=prior_prints, legend="VOID" if void else copy_legend(prior_prints + 1),
 			status="void" if void else "copy" if prior_prints else "original",
 			void_reason=row.get("void_reason") or (pe and pe.get("void_reason")) or (reversal and reversal.get("void_reason")),
 			cancelled_on=row.get("cancelled_on") or (pe and pe.docstatus == 2 and (pe.get("cancelled_on") or pe.modified))
@@ -181,7 +225,7 @@ def payment_receipt(folio: str, payment: str) -> dict:
 		"stay": dict(reservation=doc.reservation, room_label=frappe.db.get_value("Room", res.room, "room_number") if res.room else None,
 			room_type=res.room_type, check_in=res.check_in_date, check_out=res.check_out_date, nights=res.nights,
 			pax=cint(res.adults) + cint(res.children), meal_plan=res.meal_plan, group_booking=res.group_booking),
-		"payment": tender, "running": dict(stay_total=total, paid_to_date=paid, balance_due=_money(total) - _money(paid)),
+		"payment": tender, "running": _running(doc),
 		"legal_note": note,
 	}
 
@@ -189,20 +233,24 @@ def payment_receipt(folio: str, payment: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
 def record_receipt_print(folio: str, payment: str, reason: str | None = None) -> dict:
-	doc = _read_folio(folio, lock=True)
-	source = _source(doc, payment)
-	history = _history(folio, source.history_numbers[0])
-	# Locking read sees the previous printer's commit even under repeatable read.
-	rows = frappe.qb.DocType("Folio Reprint")
-	existing = (frappe.qb.from_(rows).select(rows.name).where((rows.folio == folio)
-		& (rows.reprint_of == history["reprint_of"]) & rows.internal_number.isin(source.history_numbers)).for_update().run())
-	revision = len(existing) + 1
-	reason = (reason or "").strip()
-	if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
-		frappe.throw(_("Enter a reason to reprint this receipt."))
-	frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
-		printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
-	return dict(receipt_no=source.number, revision=revision, status="void" if source.void else "original" if revision == 1 else "copy")
+	try:
+		doc = _read_folio(folio, lock=True)
+		source = _source(doc, payment)
+		history = _history(folio, source.history_numbers[0])
+		revision = _prior_issues(folio, source, lock=True) + 1
+		reason = (reason or "").strip()
+		if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
+			frappe.throw(_("Enter a reason to reprint this receipt."))
+		frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
+			printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
+	except Exception as exc:
+		from kamra.api import _is_snapshot_conflict
+
+		if not _is_snapshot_conflict(exc):
+			raise
+		frappe.throw(_("The print station could not print.") + " " + _("Try again"))
+	return dict(receipt_no=source.number, revision=revision, legend="VOID" if source.void else copy_legend(revision),
+		status="void" if source.void else "original" if revision == 1 else "copy")
 
 
 @frappe.whitelist()

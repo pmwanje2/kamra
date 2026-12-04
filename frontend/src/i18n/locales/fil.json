@@ -1675,6 +1675,7 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Bayad na",
   "FX rate diff {amount}": "Diperensiya sa palitan {amount}",
   "DRAFT": "DRAFT",
+  "Credit": "Kredito",
   "COPY {n}": "KOPYA {n}",
   "Pro forma (stay estimate)": "Pro forma (tantiya sa pananatili)",
   "No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.": "Walang sinisingil bago dumating ang bisita. I-print ang pro forma para sa tantiya ng gastos sa pananatili, o ang resibo ng deposito para sa halagang natanggap.",
