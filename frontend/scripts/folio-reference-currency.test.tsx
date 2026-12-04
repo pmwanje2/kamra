@@ -60,7 +60,12 @@ describe("Folio reference currency", () => {
     rpc.mockReset().mockImplementation(async (method: string) => {
       if (method === "kamra.api.folio_invoice") return { ...invoice(reference), ...changes }
       if (method === "kamra.api.property_locale") return { locale: "en", currency: "UGX", payment_modes: ["Cash"] }
-      if (method === "kamra.ledger.list_exchange_rates") return { rates: [{ currency: "EUR", rate_date: "2026-11-22", buy_rate: 4000 }], business_date: "2026-11-22" }
+      if (method === "kamra.ledger.list_exchange_rates") return {
+        settlement_rates: [
+          { currency: "EUR", rate: 4000, settlement_rate: 4000, rate_type: "M", rate_source: "Currency Exchange",
+            rate_date: "2026-11-22", valid_through: "2026-11-22", tenderable: true },
+        ],
+        rates: [{ currency: "EUR", rate_date: "2026-11-22", buy_rate: 4000 }], business_date: "2026-11-22" }
       if (method === "kamra.ledger.folio_in_currency") return { currency: "EUR", rate: 4000, rate_date: "2026-11-22", home_currency: "UGX", grand_total: 215.16, balance: -1936.41 }
       if (method === "kamra.cashier.my_till") return { open: true, property: "Test Hotel", terminal_links: [] }
       if (method === "kamra.api.linked_records") return { folios: [], reservations: [] }

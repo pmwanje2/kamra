@@ -340,6 +340,10 @@ describe("Bridged Tax Invoice VAT in FolioView", () => {
       if (method === "kamra.ledger.list_exchange_rates") {
         return Promise.resolve({
           business_date: "2026-11-24",
+          settlement_rates: [
+            { currency: "USD", rate: 3725, settlement_rate: 3725, rate_type: "M", rate_source: "Currency Exchange",
+              rate_date: "2026-11-24", valid_through: "2026-11-24", tenderable: true },
+          ],
           rates: [{ currency: "USD", rate_date: "2026-11-24", buy_rate: 3725, sell_rate: 3725 }],
         })
       }

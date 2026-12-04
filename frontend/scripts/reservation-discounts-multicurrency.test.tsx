@@ -253,6 +253,12 @@ describe("BookingDialog: Tankhill Walk-In USD 150 - USD 50 = USD 100 & Collect U
       if (method === "kamra.ledger.list_exchange_rates") {
         return Promise.resolve({
           business_date: "2026-12-01",
+          settlement_rates: [
+            { currency: "USD", rate: FX_RATE, settlement_rate: FX_RATE, rate_type: "M", rate_source: "Currency Exchange",
+              rate_date: "2026-12-01", valid_through: "2026-12-01", tenderable: true },
+            { currency: "KWD", rate: 12500, settlement_rate: 12500, rate_type: "M", rate_source: "Currency Exchange",
+              rate_date: "2026-12-01", valid_through: "2026-12-01", tenderable: true },
+          ],
           rates: [
             { currency: "USD", rate_date: "2026-12-01", buy_rate: FX_RATE, settlement_rate: FX_RATE },
             { currency: "KWD", rate_date: "2026-12-01", buy_rate: 12500, settlement_rate: 12500 },

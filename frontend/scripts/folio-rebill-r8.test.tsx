@@ -38,6 +38,10 @@ it.each(["UGX", "USD", "KWD"])("uses collectible debt for the %s window, cash, f
     if (method.endsWith("linked_records")) return { folios: [], reservations: [] }
     if (method.endsWith("folio_windows_overview")) return { windows: [window] }
     if (method.endsWith("list_exchange_rates")) return { business_date: "2026-11-25",
+      settlement_rates: [
+        { currency: "EUR", rate: 2, settlement_rate: 2, rate_type: "M", rate_source: "Currency Exchange",
+          rate_date: "2026-11-25", valid_through: "2026-11-25", tenderable: true },
+      ],
       rates: [{ currency: "EUR", rate_date: "2026-11-25", settlement_rate: 2 }] }
     if (method.endsWith("payment_rate")) return { currency: "EUR", home_currency: currency,
       rate_date: "2026-11-25", rate: 2, home_amount: 2 * Number(args.amount), quote_id: "quote" }
