@@ -1,4 +1,5 @@
 """Desk quote estimates must never alter the amounts posted to the folio."""
+from types import ModuleType
 from unittest.mock import patch
 
 import frappe
@@ -81,3 +82,10 @@ class TestBridgeQuoteTaxDisplay(AuditTestCase):
 		result = self.quote(125_000, denied=True)
 		self.assertIsNone(result.get("tax_display"))
 		self.assertEqual(result["amount_after_tax"], 125_000)
+
+	def test_quote_with_minimal_bridge(self):
+		with patch("kamra.tax_display.erp_bridge", ModuleType("kamra.erp_bridge")):
+			result = self.quote(100_000, inclusive=False, bridge=False)
+		self.assertIsNone(result.get("tax_display"))
+		self.assertEqual(result["tax_amount"], 18_000)
+		self.assertEqual(result["amount_after_tax"], 118_000)
