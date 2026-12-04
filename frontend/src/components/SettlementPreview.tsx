@@ -49,7 +49,7 @@ export function SettlementPreview({
 }: {
   result: ReturnType<typeof useSettlementQuote>
   amount: number
-  balance: number
+  balance?: number | null
 }) {
   if (result?.error)
     return (
@@ -66,7 +66,7 @@ export function SettlementPreview({
     )
   const locale = moneyLocale()
   const scale = 10 ** moneyDigits(q.home_currency)
-  const rest = (Math.round(balance * scale) - Math.round(q.home_amount * scale)) / scale
+  const rest = (Math.round((balance ?? 0) * scale) - Math.round(q.home_amount * scale)) / scale
   const facts = [
     [t("Amount tendered"), currencyText(q.currency, amount, locale)],
     [t("Exchange rate"), `1 ${q.currency} = ${formatFxRate(q.rate, locale)} ${q.home_currency}`],
@@ -79,11 +79,14 @@ export function SettlementPreview({
     {facts.map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 py-1">
       <dt>{label}</dt><dd className="text-right font-semibold tabular-nums">{value}</dd>
     </div>)}
-    <div className="mt-2 flex items-center justify-between gap-3 border-t border-line pt-2.5">
+    {balance != null && balance > 0 && <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2.5">
       <dt className={`rounded-full border px-2 py-1 font-medium ${tone}`}>
-        {rest === 0 ? t("Settled in full") : rest > 0 ? t("Remaining balance") : t("Change due")}
+        {rest === 0 ? t("Settled in full") : rest > 0 ? t("Remaining balance") : t("Credit on folio")}
       </dt>
       <dd className="font-bold tabular-nums">{currencyText(q.home_currency, Math.abs(rest), locale)}</dd>
-    </div>
+      {rest < 0 && <dd className="w-full text-info-ink">
+        {t("Full tender posts to the folio; do not hand out cash change.")}
+      </dd>}
+    </div>}
   </dl>
 }
