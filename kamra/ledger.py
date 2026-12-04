@@ -2467,7 +2467,7 @@ def _proforma_payments(folio, payments):
 		p = visible[payment["row"]]
 		reference = p.get("reference_no") or p.reference
 		if reference and (reference.startswith(("deposit:", "folio:")) or reference in internal or
-			reference in (p.get("erpnext_voucher"), p.get("internal_number"), p.get("payment_entry"),
+			reference in (p.get("internal_number"), p.get("payment_entry"),
 				p.get("idempotency_key"), p.get("kamra_idempotency_key"))):
 			reference = None
 		rows.append({

@@ -96,18 +96,37 @@ class TestFolioPrintLegend(AuditTestCase):
 
 	def test_proforma_hides_system_payment_references(self):
 		doc = frappe.get_doc("Folio", self.folio)
-		references = ["deposit:RES-2026-00001", "folio:FOLIO-X", "ACC-PAY-00001", "MM-800K-DAY1"]
+		references = ["deposit:RES-2026-00001", "folio:FOLIO-X", "ACC-PAY-2026-00001",
+		              "bridge-retry-42", "row-retry-53", "MM-800K-DAY1"]
 		for reference in references:
 			doc.append("payments", {"mode": "Cash", "payment_kind": "Advance", "amount": 100,
 				"posting_date": now_datetime().date(), "reference": reference})
 		doc.save()
-		# Standalone sites have no ERP bridge custom fields. Supply the voucher
-		# metadata at the same projection boundary used on bridged sites.
 		invoice = api.folio_invoice(self.folio)
-		invoice["folio"]["payments"][2]["erpnext_voucher"] = references[2]
-		with patch.object(api, "folio_invoice", return_value=invoice):
+		projected = invoice["folio"]["payments"]
+		projected[2]["payment_entry"] = references[2]
+		projected[4]["idempotency_key"] = references[4]
+		exists, get_meta, get_all = frappe.db.exists, frappe.get_meta, frappe.get_all
+
+		def query(doctype, *args, **kwargs):
+			if doctype != "Payment Entry":
+				return get_all(doctype, *args, **kwargs)
+			field = kwargs["pluck"]
+			operator, values = kwargs["filters"][field]
+			self.assertEqual(operator, "in")
+			return [references[3]] if field == "kamra_idempotency_key" and references[3] in values else []
+
+		with (
+			patch.object(api, "folio_invoice", return_value=invoice),
+			patch.object(frappe.db, "exists", side_effect=lambda dt, name=None, **kw:
+				True if (dt, name) == ("DocType", "Payment Entry") else exists(dt, name, **kw)),
+			patch.object(frappe, "get_meta", side_effect=lambda dt, *a, **kw:
+				frappe._dict(has_field=lambda field: field == "kamra_idempotency_key")
+				if dt == "Payment Entry" else get_meta(dt, *a, **kw)),
+			patch.object(frappe, "get_all", side_effect=query),
+		):
 			rows = ledger.generate_proforma(self.folio)["invoice"]["payments"]
-		self.assertEqual([row["reference"] or None for row in rows], [None, None, None, references[3]])
+		self.assertEqual([row["reference"] for row in rows], [None] * 5 + ["MM-800K-DAY1"])
 
 	def test_tax_basis_permission_warning_survives(self):
 		def deny(property):
@@ -256,8 +275,14 @@ class TestClosedFolioPrintLegend(fiscal_fixtures.FiscalStayFixture):
 
 	def test_cancelled_bridge_invoice_is_void(self):
 		self.settle()
-		with patch.object(api, "_resolve_accounting_invoice", return_value=(None, None, "cancelled")):
-			self.assertTrue(api.folio_invoice(self.folio)["document"]["is_void"])
+		with fiscal_fixtures.FiscalFolioTests.owned_fiscal_reader(self, fiscal_fixtures.FISCALISED, docstatus=2):
+			doc = frappe.get_doc("Folio", self.folio)
+			prop = frappe.get_cached_doc("Property", PROP_A)
+			_, _, state = api._resolve_accounting_invoice(doc, prop, prop.currency)
+			self.assertEqual(state, "cancelled")
+			document = api.folio_invoice(self.folio)["document"]
+			self.assertIs(document["is_void"], True)
+			self.assertIs(document["is_final"], False)
 
 	def test_credited_bridge_status_is_void_without_local_notes(self):
 		self.settle()
