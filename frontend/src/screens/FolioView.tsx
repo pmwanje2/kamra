@@ -529,16 +529,18 @@ export default function FolioView() {
       .catch(() => {})
   }, [folioOpen, folioProperty, stayRes])
 
+  const otherRates = fxRates.filter((rate) => rate.currency !== home)
+  const displayCurrency = otherRates.some(r => r.currency === showIn) ? showIn : ""
   const balanceNow = data?.settlement_balance ?? data?.net_collectible_balance ?? data?.folio.balance
   useEffect(() => {
     setShown(null)
-    if (!showIn || !name) return
+    if (!displayCurrency || !name) return
     let active = true
-    call<NonNullable<typeof shown>>("kamra.ledger.folio_in_currency", { folio: name, currency: showIn })
+    call<NonNullable<typeof shown>>("kamra.ledger.folio_in_currency", { folio: name, currency: displayCurrency })
       .then((result) => { if (active) setShown(result) })
       .catch((e) => { if (active) setError(serverError(e)) })
     return () => { active = false }
-  }, [showIn, name, balanceNow])
+  }, [displayCurrency, name, balanceNow])
 
   const grand = data?.folio.grand_total
   useEffect(() => {
@@ -624,7 +626,6 @@ export default function FolioView() {
 
   const { folio, property, stay, gst_summary } = data
   const propertyLabel = (name: string) => folio.property && name.startsWith(folio.property + "-") ? name.slice(folio.property.length + 1) : name
-  const otherRates = fxRates.filter((rate) => rate.currency !== stay.reference_currency?.currency)
   const doc = data.document
   const docCurrency = property.currency || loc.currency
   const docSymbol =
@@ -1773,13 +1774,13 @@ export default function FolioView() {
                 <label className="flex items-center justify-end gap-2 text-xs text-muted-ink print:hidden">
                   {t("Show in")}
                   <select className="rounded border border-line px-1.5 py-0.5"
-                    value={otherRates.some((r) => r.currency === showIn) ? showIn : ""} onChange={(e) => setShowIn(e.target.value)}>
+                    value={displayCurrency} onChange={(e) => setShowIn(e.target.value)}>
                     <option value="">{stay.reference_currency ? t("Contract currency ({currency})", { currency: stay.reference_currency.currency }) : t("Hotel currency only")}</option>
-                    {otherRates.map((r) => <option key={r.currency}>{r.currency}</option>)}
+                    {otherRates.map((r) => <option key={r.currency} value={r.currency}>{t("{currency} at today's settlement rate", { currency: r.currency })}</option>)}
                   </select>
                 </label>
               )}
-              {shown && shown.currency === showIn && otherRates.some((r) => r.currency === shown.currency) && (
+              {shown && shown.currency === displayCurrency && (
                 <p className="text-xs text-secondary-ink">
                   {t(shown.balance < 0 ? "Approx. {cur} {total} (advance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}."
                     : "Approx. {cur} {total} (balance {cur} {balance}) at {rate}, rate of {date}. Tax invoice amounts are in {home}.", {
@@ -2212,7 +2213,7 @@ export default function FolioView() {
                   <option key={k} value={k}>{t(k)}</option>
                 ))}
               </select>
-              <TenderPicker home={home} chosen={tender} modes={paymentTenders} rates={settlementRates}
+              <TenderPicker home={home} chosen={tender} modes={paymentTenders} rates={settlementRates} rateDetails={fxRates}
                 onChange={(choice) => setPayment({
                   ...payment, ...choice,
                   amount: choice.currency === tender.currency ? payment.amount : tenderAmount(displayedBalance, choice.currency, home, settlementRates),

@@ -1947,6 +1947,7 @@ class R4HydrogenFollowupPrecisionTest(QuotePatches, RateMatrixHarness):
 				source="Manual", max_exchange=1000.0, disabled=0,
 			),
 		]
+		self.rate("KWD", 3.25, "2026-11-24", to="USD")
 		# 1. 11.944 KWD @ 3.25 USD = 38.818 -> 38.82 USD (NOT 38.81 from round_cents(11.944) == 11.94)
 		q = self.ledger.payment_rate("USD Hotel", "KWD", 11.944)
 		self.assertEqual(q["home_amount"], 38.82)

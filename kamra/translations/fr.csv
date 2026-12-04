@@ -204,7 +204,6 @@ an agreed rate,un tarif convenu
 "An agreed rate is set with Agreed rate on the reservation: a Rate Change reason, the desk's limit and a supervisor's sign-off when it needs one.","Un tarif convenu se définit via Tarif convenu sur la réservation : un motif de changement de tarif, le plafond de la réception et la validation d'un superviseur si nécessaire."
 "An AI agent can lower a stay's rate, not raise it.","Un agent IA peut baisser le tarif d'un séjour, pas l'augmenter."
 An AI agent can't agree a rate on its own.,Un agent IA ne peut pas convenir d'un tarif seul.
-An AI agent can't approve or reject an allowance. Ask a manager.,Un agent IA ne peut ni approuver ni refuser un dégrèvement. Demandez à un responsable.
 An AI agent can't confirm a company payment. Ask Finance.,Un agent IA ne peut pas confirmer un paiement société. Demandez à la Finance.
 An AI agent can't fix a rate.,Un agent IA ne peut pas fixer un tarif.
 An AI agent can't give a discount on its own.,Un agent IA ne peut pas accorder une remise seul.
@@ -2690,7 +2689,6 @@ ZATCA response,Réponse ZATCA
 {0} must be a number.,{0} doit être un nombre.
 {0} must be a time like 14:00.,{0} doit être une heure comme 14:00.
 "{0} must be on {1}, where the manifest is.","{0} doit se trouver sur {1}, où est hébergé le manifeste."
-{0} needs a manager's sign-off.,{0} nécessite la validation d'un responsable.
 {0} needs a manager's sign-off: a Hotel Admin or Finance user signs it off with their PIN.,{0} nécessite la validation d'un responsable : un Administrateur hôtel ou utilisateur Finance le valide avec son code PIN.
 {0} needs a manager's sign-off: a {1} user signs it off with their PIN.,{0} nécessite la validation d'un responsable : un utilisateur {1} le valide avec son code PIN.
 {0} needs a stay of at least {1} nights.,{0} exige un séjour d'au moins {1} nuits.
@@ -3245,6 +3243,13 @@ Outlet verification unavailable. Figures shown are partial.,Les données des poi
 "Add an 'AI Assistant: 0' line first, so AI agents keep their own limit.",Ajoutez d’abord une ligne « AI Assistant: 0 » pour que les agents IA conservent leur propre limite.
 Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
 Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.
+{0} needs a manager's sign-off.,{0} nécessite la validation d'un responsable.
+An allowance decision needs a manager at the hotel screen.,Un responsable doit approuver la décision sur le dégrèvement depuis l’écran de l’hôtel.
+Waiving the early check-in fee needs a manager at the hotel screen.,Un responsable doit approuver l’exonération des frais d’arrivée anticipée depuis l’écran de l’hôtel.
+Correcting charged nights needs a manager at the hotel screen.,Un responsable doit approuver la correction des nuitées facturées depuis l’écran de l’hôtel.
+A complimentary upgrade needs a manager at the hotel screen.,Un responsable doit approuver le surclassement gratuit depuis l’écran de l’hôtel.
+Overriding a stay restriction needs a manager at the hotel screen.,Un responsable doit approuver la dérogation à la restriction de séjour depuis l’écran de l’hôtel.
+This folio correction needs a manager at the hotel screen.,Un responsable doit approuver cette correction du folio depuis l’écran de l’hôtel.
 "No {0} exchange rate is available for {1}. Add an approved selling rate in Currency Exchange, or quote in {2}.",Aucun taux de change {0} n’est disponible pour le {1}. Ajoutez un taux de vente approuvé dans les cours de change ou établissez le devis en {2}.
 Choose gross or net for the fixed rate.,Choisissez TTC ou HT pour le tarif fixe.
 This net rate sits on a tax-slab boundary; enter the rate including tax.,Ce tarif net se situe au seuil d’une tranche de taxe. Saisissez le tarif TTC.
@@ -3255,6 +3260,8 @@ Enter a note for this fixed rate.,Saisissez une note pour ce tarif fixe.
 Unknown salutation.,Civilité inconnue.
 Salutation,Civilité
 Group reservations must be Confirmed or Held.,Les réservations de groupe doivent être confirmées ou mises en attente.
+KMR-FX-002 / HSP-CASHIER-FX-RATE: Multiple approved {0}→{1} book rates on {2}. Ask Finance.,KMR-FX-002 / HSP-CASHIER-FX-RATE : Plusieurs taux comptables {0}→{1} approuvés au {2}. Contactez le service financier.
+KMR-FX-001 / HSP-CASHIER-FX-RATE: No approved {0}→{1} book rate valid on {2}; Finance publishes it in Currency Exchange.,KMR-FX-001 / HSP-CASHIER-FX-RATE : Aucun taux comptable {0}→{1} approuvé valable au {2}. Le service financier le publie dans Currency Exchange.
 KMR-RCPT-001: Payment row not found on this folio.,KMR-RCPT-001 : Paiement introuvable sur ce folio.
 Refund Voucher,Bon de remboursement
 Refund paid by {mode}.,Remboursement effectué par {mode}.

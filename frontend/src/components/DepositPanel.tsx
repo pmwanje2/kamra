@@ -83,7 +83,7 @@ export default function DepositPanel(props: {
   const [requested, setRequested] = useState({ mode: "", currency: "" })
   const property = getCurrentProperty()
   const { receipt, prepare, posted, clear } = usePostedReceipt(property)
-  const { today: settlementRates } = useTenderRates(property, mode === "record")
+  const { today: settlementRates, rates: rateDetails } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
   const payCurrency = tender.currency
@@ -260,7 +260,7 @@ export default function DepositPanel(props: {
 
       {mode && (
         <div className="mt-3 space-y-3 rounded-lg bg-canvas p-3">
-          {mode === "record" && <TenderPicker home={loc.currency} chosen={tender} modes={modes} rates={settlementRates}
+          {mode === "record" && <TenderPicker home={loc.currency} chosen={tender} modes={modes} rates={settlementRates} rateDetails={rateDetails}
             onChange={(choice) => {
               setRequested(choice)
               if (choice.currency !== payCurrency) setAmount(tenderAmount(deposit.due, choice.currency, loc.currency, settlementRates))

@@ -46,6 +46,8 @@ class TestV280CarrierContract(unittest.TestCase):
 			"home_currency": lambda property: "UGX",
 			"get_business_date": lambda property: "2026-11-21",
 			"_settlement_window": lambda: 1,
+			"settlement_rate": lambda p, c, d: dict(rate=4198.45, rate_date=d, rate_type="M",
+				rate_source="Currency Exchange", valid_through=d),
 			"flt": float,
 			"Decimal": Decimal,
 			"ROUND_HALF_UP": ROUND_HALF_UP,
@@ -54,14 +56,14 @@ class TestV280CarrierContract(unittest.TestCase):
 		}
 		payment_rate.decorator_list = []
 		module = ast.Module(
-			body=[ledger[name] for name in ("_settlement_rate", "_money", "round_cents", "fx_to_home", "payment_rate")],
+			body=[ledger[name] for name in ("_settlement_rate", "_money", "round_cents", "fx_to_home", "payment_rate") if name in ledger],
 			type_ignores=[],
 		)
 		with patch.dict(sys.modules, {"frappe.utils": utils, "babel.numbers": numbers}):
 			exec(compile(module, str(KAMRA / "ledger.py"), "exec"), namespace)
 			quote = namespace["payment_rate"]("Test Hotel", "USD", amount=130)
 			other = namespace["payment_rate"]("Test Hotel", "USD", amount=131)
-		self.assertEqual((quote["rate"], quote["home_amount"]), (4032.258064516, 524194))
+		self.assertEqual((quote["rate"], quote["home_amount"]), (4198.45, 545799))
 		self.assertRegex(quote["quote_id"], r"^[0-9a-f]{64}$")
 		self.assertNotEqual(quote["quote_id"], other["quote_id"])
 
