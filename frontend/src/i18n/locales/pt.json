@@ -7386,6 +7386,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Taxa contábil ({type}) · válida de {from} a {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Taxa contábil ({type}) · válida a partir de {from}",
   "{currency} at today's settlement rate": "{currency} à taxa de liquidação de hoje",
+  "Change to give {amount}": "Troco a devolver {amount}",
   "Advance Deposit Receipt": "Recibo de adiantamento",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Recebemos um adiantamento para a sua estadia. Este recibo não é uma fatura fiscal. A fatura fiscal é emitida no check-out.",
   "COPY – reprint {n}": "CÓPIA – reimpressão {n}",
@@ -7426,5 +7427,10 @@
   "Less received": "Menos o valor recebido",
   "Estimated balance due": "Saldo estimado a pagar",
   "Credit on stay": "Crédito da estadia",
-  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Pro forma – apenas uma estimativa, não é uma fatura fiscal. A fatura fiscal é emitida no check-out."
+  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Pro forma – apenas uma estimativa, não é uma fatura fiscal. A fatura fiscal é emitida no check-out.",
+  "Override room discount": "Alterar o desconto deste quarto",
+  "A fixed rate replaces discounts and typed prices; use one.": "A tarifa fixa substitui os descontos e os preços introduzidos manualmente. Escolha uma só opção.",
+  "Apply to all rooms": "Aplicar a todos os quartos",
+  "The room discount changed. Review the booking and try again.": "O desconto do quarto mudou. Revise a reserva e tente novamente.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Um desconto de grupo de até {0}% exige a aprovação de um gerente."
 }
