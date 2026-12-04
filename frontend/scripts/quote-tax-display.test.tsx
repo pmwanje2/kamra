@@ -100,6 +100,20 @@ for (const dialog of ["Booking", "Group"]) {
     expect.soft(host.textContent).toContain(estimate.text)
     expect(host.textContent).not.toContain("Local Hotel Tax")
   })
+  it(dialog + " hides a zero levy without a tax estimate", async () => {
+    Object.assign(dialog === "Group" ? prices : quote, {
+      room_levy_inclusive: 1, room_levy_label: "Local Hotel Tax", room_levy: 0,
+    })
+    await open(dialog)
+    expect(host.textContent).not.toContain("Local Hotel Tax")
+  })
+  it(dialog + " displays the formatted levy alongside the estimate", async () => {
+    Object.assign(dialog === "Group" ? prices : quote, {
+      tax_display: estimate, levy_display: { label: "Local Hotel Tax", amount: 2500 },
+    })
+    await open(dialog)
+    expect(host.textContent).toMatch(/Local Hotel Tax \([^)]*2,500[^)]*\)/)
+  })
   it(dialog + " preserves the standalone tax summary", async () => {
     Object.assign(quote, { tax_percent: 18, tax_amount: 22500, amount_after_tax: 147500 })
     Object.assign(prices, { tax: 22500, total: 147500 })

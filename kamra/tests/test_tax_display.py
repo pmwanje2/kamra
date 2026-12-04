@@ -109,12 +109,12 @@ class TaxDisplayTest(unittest.TestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-TAX-002"):
 			estimate(100_000, "Hotel")
 
-	def test_guest_permission_error_clears_server_messages(self):
+	def test_guest_permission_error_preserves_earlier_messages(self):
 		def deny_access(property):
 			frappe.local.message_log.append({"message": "Guest cannot read the tax basis"})
 			raise frappe.PermissionError
 
 		self.basis.side_effect = deny_access
-		with patch.object(frappe.local, "message_log", [], create=True):
+		with patch.object(frappe.local, "message_log", [{"message": "earlier"}], create=True):
 			self.assertIsNone(estimate(100_000, "Hotel"))
-			self.assertEqual(frappe.local.message_log, [])
+			self.assertEqual(frappe.local.message_log, [{"message": "earlier"}])
