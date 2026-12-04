@@ -161,7 +161,7 @@ describe("PR #47 R2 OPERA/SAP cashier, FX reclassification, permissions and mast
       if (method === "kamra.api.rate_options") return { nights: [], plans: [], plain: null, voucher: null }
       if (method === "kamra.api.guest_alert") return {}
       if (method === "kamra.cashier.my_till") return { required: false, open: true }
-      if (method === "kamra.ledger.list_exchange_rates") return { business_date: "2026-11-24", rates: [] }
+      if (method === "kamra.ledger.list_exchange_rates") return { business_date: "2026-11-24", settlement_rates: [] }
       if (method === "kamra.api.create_group_booking") {
         return { group_booking: "GRP-2026-0001", created: ["RES-1", "RES-2"], skipped: [] }
       }
