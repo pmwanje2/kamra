@@ -243,7 +243,14 @@ class RestrictionsMatrixTestCase(IntegrationTestCase):
 		self.assertEqual(restriction_roles(h.property), ("Revenue Manager",))
 		settings.save_settings(h.property, module.id, {key: ""})
 		self.assertEqual(settings._values(h.property, module)[key], "")
-		self.assertEqual(restriction_authority(h.property), {"can_override_restrictions": False, "restriction_supervisors": []})
+		self.assertEqual(restriction_authority(h.property), {
+			"can_override_restrictions": False,
+			"restriction_supervisors": [],
+			"needs_supervisor": True,
+			"supervisors": [],
+			"approval_waived_by_policy": False,
+			"policy_state": None,
+		})
 
 	def test_migration_without_billing_basis_preserves_configured_types(self):
 		from unittest.mock import patch
