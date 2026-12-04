@@ -46,7 +46,7 @@ class FixedRateCurrentDateTest(PostedLines, PerNightContractStay):
 	policy = "Current Date"
 
 	def test_a_fixed_rate_night_bills_its_locked_rate_whatever_the_posting_rate(self):
-		self.res.fixed_rate = 1  # the manager's fixed rate in the home currency
+		self.res.fixed_rate = 1  # the fixed USD contract keeps its locked FX on a Current Date plan
 		self.rate("USD", 4000, "2026-12-30")
 		self.assertIsNone(self.folio.current_date_contract_night(self.res, "2026-12-30"))
 		room = self.post_night("2026-12-30")["Room"]

@@ -1918,19 +1918,22 @@ def contract_posting_fx(reservation, current=None):
 
 def _actual_reference_balance(actual_due, home_balance, fx, tender_rate, currency, current_date):
 	"""Reconcile the reference balance with the home ledger; retain genuine tender advances."""
-	from kamra.pricing import rate_quantum
+	from kamra.pricing import rate_quantum, round_rate_amount
 
 	home_due = home_balance / fx
-	if home_balance == 0:
-		return Decimal(0), actual_due
 	if home_balance < 0:
 		one_minor_unit = rate_quantum(currency=currency) * (tender_rate or fx)
-		if actual_due >= 0 or abs(home_balance) < one_minor_unit:
-			return Decimal(0), actual_due
+		# A whole-unit home charge can leave a fraction of a reference cent
+		# after the guest pays the exact foreign price.
+		if round_rate_amount(actual_due, 0, currency=currency) < 0 and abs(home_balance) >= one_minor_unit:
+			return actual_due, Decimal(0)
+	if home_balance <= 0:
+		due = Decimal(0)
+	elif actual_due <= 0 or (tender_rate and not current_date):
+		due = home_due
+	else:
+		# The displayed balance already uses the actual transaction amounts.
 		return actual_due, Decimal(0)
-	# A fixed contract paid at a different rate still owes the open home debt.
-	# Current Date charges keep their individual posting rates where possible.
-	due = home_due if actual_due <= 0 or (tender_rate and not current_date) else actual_due
 	return due, actual_due - home_due
 
 
