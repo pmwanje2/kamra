@@ -2685,9 +2685,21 @@ def record_folio_reprint(folio: str, document: str = "Guest Folio",
 	return _insert_folio_reprint(fdoc.name, fdoc.property, fdoc.invoice_number, invoice, document, reason)
 
 
+def copy_legend(revision: int) -> str:
+	return "ORIGINAL" if revision <= 1 else f"COPY {revision - 1}"
+
+
 def _insert_folio_reprint(folio, property, internal_number, verified_invoice, document, reason):
 	internal_number = internal_number or folio
-	revision = frappe.db.count("Folio Reprint", {"folio": folio}) + 1
+	# The parent exists even before the first print. Read the count under
+	# lock as well so it includes a previous printer's newly committed row.
+	frappe.db.sql("SELECT name FROM `tabFolio` WHERE name = %s FOR UPDATE", (folio,))
+	revision = 1 + frappe.db.sql(
+		"""SELECT COUNT(*) FROM `tabFolio Reprint`
+		   WHERE folio = %s AND reprint_of = %s
+		     AND COALESCE(NULLIF(internal_number, ''), folio) = %s FOR UPDATE""",
+		(folio, document, internal_number),
+	)[0][0]
 	doc = frappe.get_doc({
 		"doctype": "Folio Reprint",
 		"property": property,
@@ -2700,7 +2712,7 @@ def _insert_folio_reprint(folio, property, internal_number, verified_invoice, do
 		"reason": reason,
 		"revision": revision,
 	}).insert(ignore_permissions=True)
-	return {"reprint": doc.name, "revision": revision}
+	return {"reprint": doc.name, "revision": revision, "legend": copy_legend(revision)}
 
 
 @frappe.whitelist()
@@ -2799,7 +2811,9 @@ def folio_history(property: str, query: str | None = None,
 	for r in rows:
 		r["money"] = money
 		r["fx_payments"] = by_folio.get(r.name, [])
-		r["reprints"] = frappe.db.count("Folio Reprint", {"folio": r.name})
+		r["reprints"] = frappe.db.count(
+			"Folio Reprint", {"folio": r.name, "reprint_of": "Guest Folio", "revision": [">=", 2]}
+		)
 	return {"folios": rows}
 
 

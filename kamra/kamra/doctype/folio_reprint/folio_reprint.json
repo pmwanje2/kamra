@@ -56,7 +56,7 @@
    "fieldname": "reprint_of",
    "fieldtype": "Select",
    "label": "Document",
-   "options": "Guest Folio\nProforma\nCredit Note\nPayment Receipt",
+   "options": "Guest Folio\nProforma\nCredit Note\nPayment Receipt\nInterim Folio",
    "default": "Guest Folio"
   },
   {
@@ -86,7 +86,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 00:00:00",
+ "modified": "2026-12-04 00:00:00",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Folio Reprint",
