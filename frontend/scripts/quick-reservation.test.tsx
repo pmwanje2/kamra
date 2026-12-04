@@ -275,7 +275,16 @@ test.each([true, false])(
         "kamra.api.property_locale": propertyLocale,
         "kamra.ledger.list_exchange_rates": {
           business_date: "2030-03-04",
-          rates: [{ currency: "USD", rate_date: "2030-03-04", settlement_rate: 3999 }],
+          settlement_rates: [{
+            currency: "USD",
+            rate: 3999,
+            settlement_rate: 3999,
+            rate_type: "M",
+            rate_source: "Currency Exchange",
+            rate_date: "2030-03-04",
+            valid_through: "2030-03-04",
+            tenderable: true,
+          }],
         },
         "kamra.ledger.payment_rate": {
           currency: "USD",
