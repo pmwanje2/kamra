@@ -1702,14 +1702,25 @@ def _room_levy_label(prop):
 	return prop.get("room_levy_label") or getattr(pack_for(prop.name), "ROOM_LEVY_LABEL", None) or "Room levy"
 
 
-def quote_display_fields(prop, amount, levy, *, currency, inclusive):
+def quote_display_fields(prop, amount, levy, *, currency, inclusive, include_basis=False):
 	"""Indicative amounts for the desk, independent of posted line tax."""
 	from kamra.tax_display import estimate
 
-	fields = {}
-	display = estimate(amount, prop.name, currency=currency, inclusive=inclusive)
-	if display is not None:
-		fields["tax_display"] = display
+	fields = {"tax_basis": None} if include_basis else {}
+	before = len(getattr(frappe.local, "message_log", None) or [])
+	try:
+		basis = None
+		if include_basis:
+			fields["tax_basis"] = tax_basis(prop.name)
+			# An empty result was already fetched by this request.
+			basis = fields["tax_basis"] or {}
+		display = estimate(amount, prop.name, currency=currency, inclusive=inclusive, basis=basis)
+		if display is not None:
+			fields["tax_display"] = display
+	except Exception:
+		# A broken optional ERP script must not prevent the desk seeing its quote.
+		if getattr(frappe.local, "message_log", None):
+			del frappe.local.message_log[before:]
 	if flt(prop.get("room_levy_percent")) > 0 or flt(prop.get("room_levy_per_night")) > 0:
 		fields["levy_display"] = {
 			"label": _room_levy_label(prop),
@@ -3572,8 +3583,6 @@ def quote(
 		"is_holiday": stay_rules["is_holiday"],
 		"quoted_at": str(now_datetime()),
 	}
-	out.update(quote_display_fields(prop, total if inclusive else total_base, levy,
-	                               currency=currency, inclusive=inclusive))
 	if day_use_meta:
 		out["day_use_billing"] = {
 			"billing_basis": day_use_meta["billing_basis"],

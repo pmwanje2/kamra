@@ -19,10 +19,12 @@ def estimate(
 	if is_bridge_active is None or not is_bridge_active():
 		return None
 	if basis is None:
+		before = len(getattr(frappe.local, "message_log", None) or [])
 		try:
 			basis = pricing.tax_basis(property)
 		except frappe.PermissionError:
-			frappe.clear_messages()
+			if getattr(frappe.local, "message_log", None):
+				del frappe.local.message_log[before:]
 			return None
 	if not basis or not basis.get("determined"):
 		return None

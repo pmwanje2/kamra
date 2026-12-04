@@ -11594,7 +11594,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	checks a PIN: supervisor_user / supervisor_pin are accepted so a booking
 	screen can send one payload, and ignored."""
 	from kamra.booking_refs import resolve_meal_plan, resolve_rate_plan, resolve_room_type
-	from kamra.pricing import ContractRateRefused, quote_with_contract, resolve_booking_rate_plan, tax_basis
+	from kamra.pricing import ContractRateRefused, quote_display_fields, quote_with_contract, resolve_booking_rate_plan
 
 	# agents name things the way staff do ("Deluxe", "breakfast"); resolve
 	# to IDs at this property or refuse with the valid options
@@ -11657,7 +11657,12 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	}
 	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan,
 	                                            staff_beneficiary=staff_beneficiary)
-	q["tax_basis"] = tax_basis(property)
+	prop = frappe.get_cached_doc("Property", property)
+	inclusive = bool(cint(prop.get("rates_include_tax")))
+	q.update(quote_display_fields(
+		prop, q["amount_after_tax"] if inclusive else q["amount_before_tax"], q["room_levy"],
+		currency=q["currency"], inclusive=inclusive, include_basis=True,
+	))
 	q["cancellation"] = cancellation_outlook(property, room_type, check_in_date, check_out_date)
 	return q
 
@@ -13609,11 +13614,16 @@ def group_price_preview(property: str, check_in_date: str, check_out_date: str,
                         blocks, company: str | None = None, rate_plan: str | None = None):
 	"""The price of a block before it is booked (New group booking)."""
 	from kamra.crs import assert_property_access
-	from kamra.pricing import resolve_group_rate_plan
+	from kamra.pricing import quote_display_fields, resolve_group_rate_plan
 	assert_property_access(property)
 	blocks = frappe.parse_json(blocks) if isinstance(blocks, str) else blocks
 	comp_plan = resolve_group_rate_plan(property, rate_plan=rate_plan, company=company)
-	return {**_block_prices(property, check_in_date, check_out_date, blocks, company=company, rate_plan=comp_plan),
+	prices = _block_prices(property, check_in_date, check_out_date, blocks, company=company, rate_plan=comp_plan)
+	prop = frappe.get_cached_doc("Property", property)
+	inclusive = bool(prices["rates_include_tax"])
+	amount = prices["total"] if inclusive else prices["total"] - prices["tax"]
+	prices.update(quote_display_fields(prop, amount, prices["levy"], currency=prop.currency, inclusive=inclusive))
+	return {**prices,
 	        "can_set_rate": _can_set_rate(),
 	        "comp_governance": comp_rate_governance(property, comp_plan)}
 
