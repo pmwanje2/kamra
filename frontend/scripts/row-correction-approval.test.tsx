@@ -83,7 +83,7 @@ describe("Effective correction approval", () => {
     })
   }
 
-  it("opens the PIN pad on click and submits only the PIN entered there", async () => {
+  it("requires the PIN when effective approval is true and the raw supervisor flag is false", async () => {
     await openCorrection(true)
     await click("Confirm correction")
 
@@ -99,7 +99,7 @@ describe("Effective correction approval", () => {
     }))
   })
 
-  it("submits on click without a PIN when approval is unnecessary", async () => {
+  it("submits without the PIN when effective approval is false and the raw supervisor flag is true", async () => {
     await openCorrection(false)
     await click("Confirm correction")
 

@@ -33,16 +33,34 @@ class DiscountWaivers(discounts.DiscountTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			self.book(**args)
 		switch(control, 0)
-		with eve(), self.assertRaises(frappe.PermissionError):
+		with eve(), self.assertRaisesRegex(frappe.PermissionError, "no charge" if pct == 100 else "20%"):
 			self.book(**args)
 		with self.assertRaises(frappe.ValidationError):
 			self.book(**{**args, "discount_reason": ""})
 		before = waivers()
-		self.book(**args)
-		self.assertGreater(waivers(), before)
+		name = self.book(**args)["reservation"]
+		self.assertEqual(waivers(), before + 1)
+		self.assertTrue(frappe.db.exists("Agent Action Log", {
+			"action_type": "approval_waived_by_policy", "reference_doctype": "Reservation", "reference_name": name,
+		}))
 
 	def test_comp(self):
 		self.check_cut("comps", 100)
+
+	def test_comp_plan_still_requires_category_sign_off(self):
+		switch("comps", 0)
+		plan = self.plan("COMP", "Percent", -100, rate_category="Complimentary")
+		with self.assertRaises(frappe.PermissionError):
+			self.book(rate_plan=plan)
+
+	def test_default_discount_pin_amount(self):
+		switch("rates", 1)
+		night = dict(date=d(5), discount_type="Amount", discount_value=50, rate=400,
+		             discount_amount=50, rate_code_amount=1000, gst_rate=0)
+		with patch.object(api, "_verify_discount_supervisor", return_value=discounts.GM) as verify:
+			self.as_user(discounts.DESK, api.discount_governance, PROP_A, self.rt, None, [night],
+			             check=True, reason_code="RATE-PROMO", supervisor_user=discounts.GM, supervisor_pin="4321")
+		self.assertEqual(verify.call_args.kwargs["amount_home"], 50)
 
 	def test_over_limit(self):
 		self.check_cut("rates", 20)
@@ -58,8 +76,10 @@ class DiscountWaivers(discounts.DiscountTestCase):
 		            supervisor_user=discounts.GM)
 		with self.assertRaises(frappe.ValidationError):
 			self.book(**args, supervisor_pin="0000")
+		before = waivers()
 		name = self.book(**args, supervisor_pin="4321")["reservation"]
 		self.assertEqual(self.discount_logs(name)[0].approver, discounts.GM)
+		self.assertEqual(waivers(), before)
 
 	def test_eve_limit(self):
 		settings.write_kv(PROP_A, "rate_override_limit_pct", 100)
@@ -114,6 +134,31 @@ class AllowanceWaivers(AuditTestCase):
 		self.assertEqual(waivers(), before + 2)
 
 
+	def test_active_workflow_requires_second_person(self):
+		for state in ("Pending", "Approved"):
+			if not frappe.db.exists("Workflow State", state):
+				frappe.get_doc({"doctype": "Workflow State", "workflow_state_name": state}).insert()
+		if not frappe.db.exists("Workflow Action Master", "Approve"):
+			frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": "Approve"}).insert()
+		frappe.get_doc({
+			"doctype": "Workflow", "workflow_name": "FDQ Allowance Four Eyes",
+			"document_type": "Allowance Request", "is_active": 1, "workflow_state_field": "status",
+			"states": [{"state": state, "doc_status": 0, "allow_edit": "System Manager"}
+			           for state in ("Pending", "Approved")],
+			"transitions": [{"state": "Pending", "action": "Approve", "next_state": "Approved",
+			                 "allowed": "System Manager", "allow_self_approval": 0}],
+		}).insert(ignore_permissions=True)
+		switch("allowances", 0)
+		folio = guest_folio(self.stay().name)
+		api.add_folio_charge(folio, "Laundry", "Laundry", 500, gst_rate=0)
+		before = waivers()
+		response = api.post_allowance(folio, 20, "Recovery", reason_code="ADJ-COMP")
+		self.assertTrue(response.get("pending"))
+		request = frappe.get_doc("Allowance Request", response["request"])
+		self.assertEqual(request.status, "Pending")
+		self.assertFalse(request.decided_by)
+		self.assertEqual(waivers(), before)
+
 	def test_platform_separation_of_duties(self):
 		from kamra import approval_policy, ledger, staff_benefits
 		for control in approval_policy.GATES:
@@ -145,6 +190,15 @@ class PaymentWaivers(AuditTestCase):
 		cashier.open_session(PROP_A, 0)
 		self.row = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
 
+	def test_reversal_uses_pin_without_floor_amount(self):
+		user = payments.CorrectionTests.supervisor(self)
+		switch("corrections", 1)
+		from kamra.authz import verify_supervisor
+		with patch("kamra.authz.verify_supervisor", wraps=verify_supervisor) as verify:
+			payments.CorrectionTests.submit(self, "reverse_payment", "REV-ERR", "fdq-signed",
+			                               supervisor_user=user, supervisor_pin="8394")
+		self.assertEqual(verify.call_args.kwargs.get("amount", 0), 0)
+
 	def test_reversal(self):
 		def submit():
 			return payments.CorrectionTests.submit(self, "reverse_payment", "REV-ERR", "fdq-reversal")
@@ -168,6 +222,18 @@ class PaymentWaivers(AuditTestCase):
 
 
 class ChargedWaivers(charged.ChargedNightRatesTestCase):
+	def test_signed_correction_uses_pin_without_floor_amount(self):
+		self.policy("Correct back-dated rates")
+		_, stay = self.extend()
+		ensure_user(charged.FIN, ["Finance"])
+		billing.set_pin(charged.FIN, "4321")
+		switch("manager_resign", 1)
+		from kamra.authz import verify_supervisor
+		frappe.set_user(charged.FIN)  # nosemgrep: frappe-setuser -- test fixture
+		with patch("kamra.authz.verify_supervisor", wraps=verify_supervisor) as verify:
+			api.correct_charged_nights(stay.name, reason="Tariff", pin="4321")
+		self.assertEqual(verify.call_args.kwargs.get("amount", 0), 0)
+
 	def test_resign(self):
 		self.policy("Correct back-dated rates")
 		_, stay = self.extend()
@@ -197,6 +263,12 @@ class ExistingWaivers(AuditTestCase):
 		self.source = make_room(PROP_A, self.standard, "101")
 		self.destination = make_room(PROP_A, suite, "201")
 
+	def test_confirmed_keep_rate_move(self):
+		stay = make_reservation(PROP_A, self.standard, TODAY, d(2), room=self.source, auto_price=1)
+		frappe.db.set_value("Property", PROP_A, "complimentary_upgrade_approval", 0)
+		api.move_reservation(stay.name, self.destination, rate_mode="source")
+		self.assertEqual(stay.reload().room, self.destination)
+
 	def test_comp_upgrade_policy(self):
 		stay = make_reservation(PROP_A, self.standard, TODAY, d(2), status="Checked In", room=self.source, auto_price=1)
 		def move():
@@ -205,6 +277,9 @@ class ExistingWaivers(AuditTestCase):
 		with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
 			move()
 		frappe.db.set_value("Property", PROP_A, "complimentary_upgrade_approval", 0)
+		preview = api.room_move_preview(stay.name, self.destination, upgrade_type="Complimentary")
+		self.assertTrue(preview["approval_waived_by_policy"])
+		self.assertEqual(preview["policy_state"], "pin_bypassed_by_property_policy")
 		with eve(), self.assertRaises(frappe.PermissionError):
 			move()
 		before = waivers()
@@ -219,8 +294,11 @@ class ExistingWaivers(AuditTestCase):
 		def waive():
 			return api.check_in(stay.name, waive_early_checkin_reason="Guest recovery")
 		with patch.object(checkin, "property_local_now", return_value=datetime(2031, 3, 12, 10)):
-			with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
-				waive()
+			from kamra.authz import verify_supervisor
+			with patch("kamra.authz.verify_supervisor", wraps=verify_supervisor) as verify:
+				with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+					waive()
+			self.assertEqual(verify.call_args.kwargs.get("amount", 0), 0)
 			frappe.db.set_value("Property", PROP_A, "early_checkin_waiver_approval", 0)
 			with eve():
 				self.assertTrue(checkin.early_checkin_fee(stay)["waiver_approval_required"])
@@ -245,17 +323,23 @@ class RestrictionWaivers(AuditTestCase):
 			api.create_booking(**args)
 		args["restriction_override_violations"] = [{"code": "stop_sell", "date": day(4)}]
 		clerk = ensure_user("fdq.restrictions@test.local", ["Front Desk"])
-		for setting in (1, 0):
-			settings.write_kv(h.property, "approval_pin_restrictions", setting)
-			settings.clear_cache(h.property)
-			frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
-			with self.assertRaises(frappe.PermissionError):
-				api.create_booking(**args)
-			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		settings.write_kv(h.property, "approval_pin_restrictions", 1)
+		settings.clear_cache(h.property)
+		frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
+		with self.assertRaises(frappe.PermissionError):
+			api.create_booking(**args)
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		settings.write_kv(h.property, "approval_pin_restrictions", 0)
+		settings.clear_cache(h.property)
+		before = waivers(h.property)
+		with eve(), self.assertRaises(frappe.PermissionError):
+			api.create_booking(**args)
+		api.create_booking(**args)
+		self.assertEqual(waivers(h.property), before)
+		frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
 		with self.assertRaises(restrictions.StayRestrictionError):
 			api.create_booking(**{**args, "restriction_override_reason": ""})
 		with eve(), self.assertRaises(frappe.PermissionError):
 			api.create_booking(**args)
-		before = waivers(h.property)
-		api.create_booking(**args)
+		api.create_booking(**{**args, "guest_name": "Desk override", "phone": "+12025550131"})
 		self.assertEqual(waivers(h.property), before + 1)
