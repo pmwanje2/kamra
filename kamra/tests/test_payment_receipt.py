@@ -49,7 +49,7 @@ class TestPaymentReceipt(AuditTestCase):
 			self.assertEqual((h["kind"], h["receipt_no"], h["status"], str(h["received_on"])),
 				("advance_deposit", pe.name, "original", pe.creation))
 			self.assertTrue(h["amount_in_words"])
-			self.assertEqual((result["payment"]["mode"], result["payment"]["amount"]), ("Mobile Money", 35))
+			self.assertEqual((result["payment"]["mode"], result["payment"]["amount"]), ("Mobile Money", 20))
 			r = result["running"]
 			self.assertEqual(r["balance_due"], r["stay_total"] - r["paid_to_date"])
 			pe.docstatus = 2
@@ -282,3 +282,46 @@ class TestPaymentReceipt(AuditTestCase):
 			preview = receipts.payment_receipt(self.folio, row.name)["header"]
 			self.assertEqual((preview["receipt_no"], preview["status"]), (f"{self.folio}/{row.idx}", "copy"))
 			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 2)
+
+	def test_partial_transfer_in_prints_five_from_twenty(self):
+		with self.bridge() as (row, pe, _):
+			row.amount = 5
+			row.transferred_from = pe.kamra_ref = "SOURCE-FOLIO"
+			pe.received_amount = 20
+			pe.mode_of_payment = "MTN Mobile Money"
+			pe.creation = "2026-03-01 10:11:12"
+			doc = receipts.payment_receipt(self.folio, row.name)
+			h, payment = doc["header"], doc["payment"]
+			self.assertEqual((h["receipt_no"], payment["mode"], h["received_on"]),
+				(pe.name, "MTN Mobile Money", pe.creation))
+			self.assertEqual(payment["amount"], 5)
+			self.assertIn("Five", h["amount_in_words"])
+			self.assertNotIn("Twenty", h["amount_in_words"])
+
+	def test_transfer_out_prints_its_own_fx_at_positive_magnitude(self):
+		with self.bridge() as (row, pe, _):
+			row.transferred_to = "DESTINATION-FOLIO"
+			row.amount, row.fx_amount, row.currency = -20, -10, "GBP"
+			row.exchange_rate, row.exchange_rate_date = 2, TODAY
+			pe.received_amount, pe.paid_to_account_currency = 16, "EUR"
+			pe.base_received_amount, pe.target_exchange_rate = 20, 1.25
+			doc = receipts.payment_receipt(self.folio, row.name)
+			p = doc["payment"]
+			self.assertEqual(doc["header"]["status"], "void")
+			self.assertEqual((p["amount"], p["currency"], p["fx_amount"], p["fx_currency"],
+				p["exchange_rate"], p["exchange_rate_date"]), (20, "USD", 10, "GBP", 2, TODAY))
+
+	def test_compare_unmarked_allocation_to_native_home_amount(self):
+		with self.bridge() as (row, pe, _):
+			pe.received_amount, pe.paid_to_account_currency = 5, "EUR"
+			pe.base_received_amount, pe.target_exchange_rate = 20, 4
+			pe.posting_date = TODAY
+			row.amount = 20
+			p = receipts.payment_receipt(self.folio, row.name)["payment"]
+			self.assertEqual((p["amount"], p["fx_amount"], p["fx_currency"], p["exchange_rate"]),
+				(20, 5, "EUR", 4))
+			row.amount = 5
+			row.fx_amount = None
+			p = receipts.payment_receipt(self.folio, row.name)["payment"]
+			self.assertEqual((p["amount"], p["currency"], p["fx_amount"], p["fx_currency"]),
+				(5, "USD", None, None))
