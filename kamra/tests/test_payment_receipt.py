@@ -1,3 +1,6 @@
+from contextlib import contextmanager
+import csv
+from pathlib import Path
 from unittest.mock import patch
 
 from kamra import receipts
@@ -30,7 +33,7 @@ class TestPaymentReceipt(AuditTestCase):
 	def test_native_advance(self):
 		doc = frappe.get_doc("Folio", self.folio)
 		doc.payments[-1].payment_entry = "ACC-PAY-001"
-		pe = frappe._dict(name="ACC-PAY-001", mode_of_payment="Mobile Money", creation="2026-01-01 09:30:05",
+		pe = frappe._dict(name="ACC-PAY-001", kamra_ref=self.folio, mode_of_payment="Mobile Money", creation="2026-01-01 09:30:05",
 			owner="Administrator", received_amount=35, paid_to_account_currency="USD", docstatus=1)
 		get_doc, exists = frappe.get_doc, frappe.db.exists
 		def read(dt, *args, **kw):
@@ -113,3 +116,96 @@ class TestPaymentReceipt(AuditTestCase):
 		frappe.clear_cache(user=user.name)
 		with act_as(user.name), self.assertRaises(frappe.PermissionError):
 			receipts.payment_receipt(self.folio, self.a)
+
+	@contextmanager
+	def bridge(self):
+		"""Tankhill stores the retry key on the voucher, not on its folio child."""
+		doc = frappe.get_doc("Folio", self.folio)
+		row = doc.payments[0]
+		key = "2eb5a6e3-24fb-4704-929d-e73bec9ce2fa"
+		pe = frappe._dict(name="ACC-PAY-003", kamra_ref=doc.name, mode_of_payment="Mobile Money",
+			owner="Administrator", received_amount=38, paid_to_account_currency="USD",
+			docstatus=1, creation=row.creation, reference_no=key)
+		row.payment_entry = row.reference = pe.name
+		row.idempotency_key = None
+		get_doc, exists, get_value, get_meta = frappe.get_doc, frappe.db.exists, frappe.db.get_value, frappe.get_meta
+		def read(dt, *args, **kw):
+			if dt == "Payment Entry" and args == (pe.name,):
+				return pe
+			return get_doc(dt, *args, **kw)
+		def lookup(doctype, filters=None, *args, **kw):
+			if doctype == "Payment Entry" and isinstance(filters, dict):
+				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
+			return get_value(doctype, filters, *args, **kw)
+		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe, "get_doc", side_effect=read), \
+			patch.object(frappe.db, "exists", side_effect=lambda dt, name, *a, **k:
+				True if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry") else exists(dt, name, *a, **k)), \
+			patch.object(frappe.db, "get_value", side_effect=lookup), patch.object(frappe, "get_meta",
+				side_effect=lambda dt, *a, **k: frappe._dict(has_field=lambda f: f == "kamra_ref")
+				if dt == "Payment Entry" else get_meta(dt, *a, **k)), patch.object(frappe, "has_permission", return_value=True) as permission:
+			yield row, pe, permission
+
+	def test_bridge_posted_action_resolves_submitted_voucher(self):
+		with self.bridge() as (row, pe, _):
+			self.assertEqual(receipts.posted_receipt_action(self.folio, pe.reference_no)["payment"], row.name)
+			self.assertIsNone(receipts.posted_receipt_action(self.folio, "other")["payment"])
+
+	def test_guest_reference_excludes_bridge_retry_key(self):
+		with self.bridge() as (row, pe, _):
+			for reference in (pe.name, pe.reference_no, None):
+				row.reference = reference
+				self.assertIsNone(receipts.payment_receipt(self.folio, row.name)["payment"]["reference"])
+			row.reference = "Card slip 987"
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["payment"]["reference"], row.reference)
+
+	def test_native_source_requires_matching_folio(self):
+		with self.bridge() as (row, pe, _):
+			row.payment_entry = None
+			pe.kamra_ref = "different-folio"
+			doc = receipts.payment_receipt(self.folio, row.name)
+			self.assertEqual((doc["header"]["receipt_no"], doc["payment"]["mode"], doc["payment"]["amount"]),
+				(f"{self.folio}/{row.idx}", row.mode, row.amount))
+
+	def test_shared_history_with_different_native_read_access(self):
+		with self.bridge() as (row, pe, permission):
+			first = receipts.record_receipt_print(self.folio, row.name)
+			self.assertEqual((first["status"], first["receipt_no"]), ("original", pe.name))
+			permission.return_value = False
+			h = receipts.payment_receipt(self.folio, row.name)["header"]
+			self.assertEqual((h["status"], h["receipt_no"]), ("copy", f"{self.folio}/{row.idx}"))
+			second = receipts.record_receipt_print(self.folio, row.name)
+			self.assertEqual((second["status"], second["revision"]), ("copy", 2))
+			self.assertEqual(frappe.db.count("Folio Reprint", {"folio": self.folio,
+				"reprint_of": "Payment Receipt", "internal_number": pe.name}), 2)
+
+	def test_native_refund_marks_the_original_void(self):
+		with self.bridge() as (row, pe, _):
+			doc = receipts._read_folio(self.folio)
+			refund = doc.append("payments", {"payment_kind": "Refund", "amount": -20})
+			for original in (row.name, pe.name):
+				refund.refund_of = original
+				self.assertEqual(receipts.payment_receipt(self.folio, row.name)["header"]["status"], "void")
+
+	def test_refund_display_magnitude(self):
+		doc = frappe.get_doc("Folio", self.folio)
+		row = doc.payments[0]
+		row.payment_kind, row.amount, row.fx_amount = "Refund", -5, -12
+		with patch.object(receipts, "_read_folio", return_value=doc):
+			result = receipts.payment_receipt(self.folio, row.name)
+			self.assertEqual((result["payment"]["amount"], result["payment"]["fx_amount"]), (5, 12))
+			self.assertNotIn("minus", result["header"]["amount_in_words"].lower())
+
+	def test_next_copy_revision_matches_print(self):
+		receipts.record_receipt_print(self.folio, self.a)
+		for expected in (2, 3):
+			header = receipts.payment_receipt(self.folio, self.a)["header"]
+			printed = receipts.record_receipt_print(self.folio, self.a)
+			self.assertEqual((header["status"], header["revision"]), ("copy", expected))
+			self.assertEqual((printed["status"], printed["revision"]), ("copy", expected))
+
+	def test_french_registry_preserves_integrated_translations(self):
+		path = Path(receipts.__file__).parent / "translations" / "fr.csv"
+		with path.open(encoding="utf-8-sig", newline="") as stream:
+			keys = {row[0] for row in csv.reader(stream) if row}
+		self.assertTrue({"Choose gross or net for the fixed rate.", "Unknown salutation.",
+			"Group reservations must be Confirmed or Held.", "Enter a reason to reprint this receipt."} <= keys)
