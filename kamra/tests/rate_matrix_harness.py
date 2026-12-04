@@ -127,7 +127,13 @@ class RateMatrixHarness(unittest.TestCase):
 		babel = ModuleType("babel")
 		babel.numbers = numbers
 		self.room_tax = 0
+		# These siteless rate tests have no ERP vouchers or indicative bridge tax.
+		tax_display = ModuleType("kamra.tax_display")
+		tax_display.estimate = lambda amount, property: None
+		receipts = ModuleType("kamra.receipts")
+		receipts.document_payment_rows = lambda folio, payments: payments
 		stubs = {
+			"kamra.tax_display": tax_display, "kamra.receipts": receipts,
 			"frappe": self.frappe, "frappe.utils": self.utils, "frappe.model": model,
 			"frappe.model.document": document, "kamra.erp_bridge": bridge,
 			"kamra.localization": localization, "babel": babel, "babel.numbers": numbers,

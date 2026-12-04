@@ -1,0 +1,71 @@
+import { useT } from "../lib/i18n"
+import { fmtMoney, type MoneyContext } from "../lib/money"
+import { formatDate } from "../lib/utils"
+import { DocumentLetterhead, type LetterheadProperty } from "./DocumentLetterhead"
+
+interface EstimateLine {
+  posting_date: string
+  description?: string | null
+  charge_type?: string
+  total: number
+}
+
+export interface Proforma {
+  proforma: string
+  issued_on?: string
+  revision?: number
+  is_void?: boolean
+  invoice: {
+    folio: { name: string; payments_total: number; charges: EstimateLine[] }
+    property: LetterheadProperty & MoneyContext
+    guest: { name: string }
+    stay: { reservation?: string | null; room?: string | null; room_number?: string | null; room_type?: string | null
+      room_type_name?: string | null; check_in?: string; check_out?: string; nights?: number }
+    document?: { date: string }
+    projected_lines: EstimateLine[]
+    lines?: EstimateLine[]
+    estimate: { grand_total: number; balance: number }
+    payments?: Array<{ row: string; posting_date: string; amount: number; mode: string; mode_label?: string
+      reference?: string | null; receipt_no?: string; payment_entry?: string }>
+    tax_display?: { amount: number; label: string; inclusive: boolean } | null
+  }
+}
+
+export function ProformaDocument({ payload }: { payload: Proforma }) {
+  const { t } = useT()
+  const { property, guest, stay, folio, estimate, payments, tax_display: tax } = payload.invoice
+  const amount = (value: number) => fmtMoney(value, property)
+  const posted = payload.invoice.lines ?? folio.charges
+  const lines = [...posted, ...payload.invoice.projected_lines]
+  return <article className="space-y-5 rounded-lg bg-surface p-4 text-ink sm:p-6 print:p-0">
+    <DocumentLetterhead property={property} />
+    <header className="flex flex-wrap items-center gap-3 border-y border-line py-3">
+      <h1 className="text-xl font-semibold">{t("Proforma")} · {payload.proforma}</h1>
+      <span>{formatDate(payload.issued_on || payload.invoice.document?.date)}</span>
+    </header>
+    <section>
+      <p className="font-semibold">{guest.name}</p>
+      <p>{[stay.reservation, stay.room_number || stay.room, stay.room_type_name || stay.room_type].filter(Boolean).join(" · ")}</p>
+      {stay.reservation && <p>{formatDate(stay.check_in)} → {formatDate(stay.check_out)} · {t("Nights")}: {stay.nights}</p>}
+    </section>
+    <table className="w-full text-start text-sm">
+      <thead><tr><th className="text-start">{t("Date")}</th><th className="text-start">{t("Description")}</th><th className="text-end">{t("Amount")}</th></tr></thead>
+      <tbody>{lines.map((line, i) => <tr key={i} className="border-t border-line"><td>{formatDate(line.posting_date)}</td>
+        <td>{line.description || line.charge_type}{i >= posted.length && <small className="ms-2 text-muted-ink">{t("Projected")}</small>}</td><td className="text-end tabular-nums">{amount(line.total)}</td></tr>)}</tbody>
+    </table>
+    <section><h2 className="font-semibold">{t("Deposits and payments received")}</h2>
+      <ul>{payments?.map(p => <li key={p.row || p.receipt_no || p.payment_entry} className="flex flex-wrap justify-between gap-2 border-b border-line py-1 text-sm">
+        <span>{[formatDate(p.posting_date), p.mode_label || p.mode, p.reference, p.receipt_no || p.payment_entry].filter(Boolean).join(" · ")}</span>
+        <span className="tabular-nums">{amount(p.amount)}</span>
+      </li>)}</ul>
+    </section>
+    <dl className="ms-auto grid w-fit grid-cols-[1fr_auto] gap-x-6 text-end tabular-nums">
+      <dt>{t("Estimated total")}</dt><dd>{amount(estimate.grand_total)}</dd>
+      {tax && tax.amount > 0 && <><dt>{tax.inclusive ? t("of which {tax} ≈", { tax: tax.label }) : t("{tax} ≈", { tax: tax.label })}</dt><dd>{amount(tax.amount)}</dd></>}
+      <dt>{t("Less received")}</dt><dd>{amount(folio.payments_total)}</dd>
+      <dt>{t("Estimated balance due")}</dt><dd>{amount(Math.max(0, estimate.balance))}</dd>
+      {estimate.balance < 0 && <><dt>{t("Credit on stay")}</dt><dd>{amount(-estimate.balance)}</dd></>}
+    </dl>
+    <footer className="border-t border-line pt-3 text-sm">{t("Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.")}</footer>
+  </article>
+}

@@ -1609,7 +1609,7 @@ export default function CheckOutDialog(props: {
                             <a href={folioLink(f.folio)} target="_blank" rel="noreferrer"
                               className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline">
                               <Printer className="size-4" aria-hidden />
-                              {t("View or print")}
+                              {t("Print invoice")}
                             </a>
                           ) : !f.has_charges ? (
                             <span className="text-xs text-muted-ink">{t("Nothing to invoice")}</span>
