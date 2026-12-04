@@ -3,6 +3,8 @@
 import unittest
 from unittest.mock import patch
 
+import frappe
+
 from kamra.tax_display import estimate
 
 
@@ -67,3 +69,37 @@ class TaxDisplayTest(unittest.TestCase):
 			with self.subTest(rate=rate):
 				self.basis.return_value["rate"] = rate
 				self.assertIsNone(estimate(125_000, "Hotel"))
+
+	def test_exclusive_basis_without_override(self):
+		self.basis.return_value["inclusive"] = 0
+		result = estimate(100_000, "Hotel")
+		self.assertIs(result["inclusive"], False)
+		self.assertEqual(result["amount"], 18000)
+
+	def test_site_currency_precision(self):
+		with patch("kamra.localization.frappe") as site:
+			site.db.table_exists.return_value = True
+			site.db.get_value.return_value = "#,###"
+			result = estimate(12_500, "Hotel", currency="TZS")
+			site.db.get_value.assert_any_call("Currency", "TZS", "number_format")
+		self.assertEqual(result["text"], "VAT 18% ≈ TZS 1,907 · final on tax invoice")
+		self.assertEqual(result["amount"], 1907)
+
+	def test_integer_inclusive_override_returns_true(self):
+		self.assertIs(estimate(100_000, "Hotel", inclusive=1)["inclusive"], True)
+
+	def test_integer_exclusive_override_returns_false(self):
+		self.assertIs(estimate(100_000, "Hotel", inclusive=0)["inclusive"], False)
+
+	def test_supplied_basis_skips_fetch(self):
+		result = estimate(100_000, "Hotel", basis=dict(self.basis.return_value, inclusive=0))
+		self.assertEqual(result["amount"], 18000)
+		self.basis.assert_not_called()
+
+	def test_empty_supplied_basis_skips_fetch(self):
+		self.assertIsNone(estimate(100_000, "Hotel", basis={}))
+		self.basis.assert_not_called()
+
+	def test_guest_without_tax_basis_permission(self):
+		self.basis.side_effect = frappe.PermissionError
+		self.assertIsNone(estimate(100_000, "Hotel"))
