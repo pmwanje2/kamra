@@ -103,3 +103,18 @@ class TaxDisplayTest(unittest.TestCase):
 	def test_guest_without_tax_basis_permission(self):
 		self.basis.side_effect = frappe.PermissionError
 		self.assertIsNone(estimate(100_000, "Hotel"))
+
+	def test_tax_basis_configuration_error_propagates(self):
+		self.basis.side_effect = frappe.ValidationError("HSP-TAX-002")
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-TAX-002"):
+			estimate(100_000, "Hotel")
+
+	def test_guest_permission_error_clears_server_messages(self):
+		def deny_access(property):
+			frappe.local.message_log.append({"message": "Guest cannot read the tax basis"})
+			raise frappe.PermissionError
+
+		self.basis.side_effect = deny_access
+		with patch.object(frappe.local, "message_log", [], create=True):
+			self.assertIsNone(estimate(100_000, "Hotel"))
+			self.assertEqual(frappe.local.message_log, [])
