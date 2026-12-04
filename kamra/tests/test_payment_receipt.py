@@ -4,6 +4,7 @@ from kamra import receipts
 import frappe
 
 from kamra import api, cashier
+from kamra.authz import act_as
 from kamra.folio import open_folio
 from kamra.settings import write_kv
 from kamra.tests.audit_fixtures import (
@@ -12,7 +13,7 @@ from kamra.tests.audit_fixtures import (
 
 
 class TestPaymentReceipt(AuditTestCase):
-	properties = ("UT Receipt",)
+	properties = ("UT Receipt", "UT Other Receipt")
 
 	def setUp(self):
 		super().setUp()
@@ -80,3 +81,35 @@ class TestPaymentReceipt(AuditTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				receipts.payment_receipt(self.folio, self.a)
 			check.assert_called_with("read")
+
+
+	def test_keyed_advance_action(self):
+		b = api.add_folio_payment(self.folio, "Cash", 12, kind="Advance", idempotency_key="receipt-b")
+		self.pay()
+		self.assertEqual(receipts.posted_receipt_action(self.folio, "receipt-b"),
+			{"payment": b["payments"][-1]["name"], "preference": "ask"})
+		self.assertIsNone(receipts.posted_receipt_action(self.folio, "")["payment"])
+		with self.assertRaises(frappe.ValidationError):
+			receipts.payment_receipt(self.folio, "missing")
+
+	def test_unreadable_native_receipt(self):
+		doc = frappe.get_doc("Folio", self.folio)
+		row = doc.payments[0]
+		row.reference = row.payment_entry = "ACC-PAY-002"
+		exists = frappe.db.exists
+		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe.db, "exists",
+			side_effect=lambda dt, key, *a, **k: True if "Payment Entry" in (dt, key) else exists(dt, key, *a, **k)), patch.object(frappe, "has_permission", return_value=False):
+			result = receipts.payment_receipt(self.folio, self.a)
+			self.assertEqual(result["header"]["receipt_no"], f"{self.folio}/1")
+			self.assertEqual(result["payment"]["mode"], row.mode)
+			self.assertIsNone(result["payment"]["reference"])
+
+	def test_other_property(self):
+		other = make_property(self.properties[1])
+		user = frappe.get_doc({"doctype": "User", "email": "receipt.desk@example.test",
+			"first_name": "Receipt", "send_welcome_email": 0, "roles": [{"role": "Front Desk"}]}).insert()
+		frappe.get_doc({"doctype": "User Permission", "user": user.name, "allow": "Property",
+			"for_value": other}).insert()
+		frappe.clear_cache(user=user.name)
+		with act_as(user.name), self.assertRaises(frappe.PermissionError):
+			receipts.payment_receipt(self.folio, self.a)

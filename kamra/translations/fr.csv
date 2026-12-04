@@ -3246,3 +3246,12 @@ Outlet verification unavailable. Figures shown are partial.,Les données des poi
 "Add an 'AI Assistant: 0' line first, so AI agents keep their own limit.",Ajoutez d’abord une ligne « AI Assistant: 0 » pour que les agents IA conservent leur propre limite.
 Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
 Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.
+KMR-RCPT-001: Payment row not found on this folio.,KMR-RCPT-001 : Paiement introuvable sur ce folio.
+Refund Voucher,Bon de remboursement
+Refund paid by {mode}.,Remboursement effectué par {mode}.
+Advance Deposit Receipt,Reçu d’acompte
+Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.,Acompte reçu pour votre séjour. La facture fiscale sera émise au départ.
+Security Deposit Receipt,Reçu de dépôt de garantie
+Payment Receipt,Reçu de paiement
+Payment received against guest folio.,Paiement reçu pour le folio du client.
+Enter a reason to reprint this receipt.,Indiquez le motif de la réimpression de ce reçu.

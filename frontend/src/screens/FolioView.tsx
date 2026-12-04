@@ -1,3 +1,4 @@
+import { usePostedReceipt } from "../components/DepositPanel"
 import { SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
 import { currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
@@ -416,6 +417,7 @@ export default function FolioView() {
   // one key per Record press; reused on retry (#550)
   const [paymentKey, setPaymentKey] = useState(newIdempotencyKey)
   const folioProperty = data?.folio.property || getCurrentProperty()
+  const { receipt, prepare, posted } = usePostedReceipt(data?.folio.property || null)
   const home = data?.property.currency || loc.currency
   const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!data)
   const availableTenders = tenderModes(loc, home, true)
@@ -1869,6 +1871,7 @@ export default function FolioView() {
                         <span className={Number(p.amount) < 0 ? "font-medium text-danger-text" : ""}>
                           <span dir="ltr" className="inline-block tabular-nums">{docCurrency} {fmt(p.amount)}</span>
                         </span>
+                        <Link className="text-accent-ink underline print:hidden" to={`/receipt/${encodeURIComponent(folio.name)}/${encodeURIComponent(p.name)}`}>{t("Receipt")}</Link>
                         {canTransferRow && (
                           <button
                             type="button"
@@ -2196,6 +2199,7 @@ export default function FolioView() {
           <Card>
             <CardHeader>
               <CardTitle>{t("Record a payment")}</CardTitle>
+              {receipt?.folio === folio.name && <a className="text-accent-ink underline print:hidden" href={receipt.href}>{t("Print receipt")}</a>}
             </CardHeader>
             <CardContent className="flex flex-wrap items-end gap-2">
               <select
@@ -2227,8 +2231,9 @@ export default function FolioView() {
               {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={displayedBalance} />}
               <Button className="min-h-11 sm:min-h-0"
                 disabled={busy || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
-                onClick={() =>
-                  act(async () => {
+                onClick={() => {
+                  const pending = prepare()
+                  void act(async () => {
                     if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
                     if (foreign && !quote?.quote) throw new Error(quote?.error || t("Wait for the settlement preview."))
                     await call("kamra.api.add_folio_payment", withPin({
@@ -2241,8 +2246,9 @@ export default function FolioView() {
                       idempotency_key: paymentKey,
                     }))
                     setPaymentKey(newIdempotencyKey())
-                  })
-                }
+                    await posted(folio.name, paymentKey, pending).catch(e => { pending?.close(); setError(serverError(e)) })
+                  }, message => { pending?.close(); setError(message) })
+                }}
               >
                 {t("Record")}
               </Button>
