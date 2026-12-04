@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import frappe
@@ -6,6 +7,12 @@ from kamra import api
 from kamra.ledger import ensure_default_reason_codes
 from kamra.tests.audit_fixtures import AuditTestCase, TODAY, d, ensure_user, make_property, make_room, make_room_type
 from kamra.tests.test_agreed_rate import DESK, GM, set_setting
+
+
+def resolve_group_tariff(doc, method):
+	# SiteOps Before Validate sets the agreed price without a contract snapshot.
+	if doc.group_booking and doc.is_new():
+		doc.agreed_rate = 800
 
 
 class TestGroupDiscounts(AuditTestCase):
@@ -99,3 +106,88 @@ class TestGroupDiscounts(AuditTestCase):
 		with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
 			self.book(25, supervisor=GM, supervisor_pin="4321")
 		self.assertFalse(frappe.db.exists("Group Booking", {"property": self.prop}))
+
+	@contextmanager
+	def tariff_resolver(self):
+		hooks = frappe.get_doc_hooks()
+		events = hooks.get("Reservation", {})
+		def tariff(method, **form):
+			if method == "hospitality_tariffs.tariff_rate" and form["rate_plan"] == self.plan:
+				return {"tariff": {"is_tariff": 1, "currency": "INR", "agreed_rate": 800,
+				                   "nightly": 800, "fx_rate": 1, "fx_date": d(1)}}
+
+		with patch.dict(hooks, Reservation={**events, "before_validate": [
+				*events.get("before_validate", []), f"{__name__}.resolve_group_tariff"]}), patch(
+				"kamra.erp_bridge.bridge_call", side_effect=tariff):
+			yield
+
+	def test_tariff_signoff_verifies_actual_cut_once(self):
+		with self.tariff_resolver(), patch.object(api, "_verify_discount_supervisor",
+				wraps=api._verify_discount_supervisor) as verify:
+			result = self.book(10, supervisor=GM, supervisor_pin="4321")
+		self.assertEqual([call.kwargs["amount_home"] for call in verify.call_args_list], [1680])
+		self.assertEqual(len(result["created"]), 3)
+		for name in result["created"]:
+			doc = frappe.get_doc("Reservation", name)
+			self.assertEqual(doc.agreed_rate, 800)
+			self.assertFalse(doc.contract_tariff)
+			self.assertTrue(frappe.db.exists("Agent Action Log", {
+				"action_type": "reservation_discount", "reference_name": name, "approver": GM}))
+
+	def test_tariff_needs_signoff_on_actual_cut(self):
+		with self.tariff_resolver(), self.assertRaisesRegex(frappe.PermissionError, "28%.*manager's sign-off"):
+			self.book(10)
+		self.assertFalse(frappe.db.exists("Reservation", {"property": self.prop}))
+		self.assertFalse(frappe.db.exists("Group Booking", {"property": self.prop}))
+
+	def test_tariff_larger_discount(self):
+		with self.tariff_resolver():
+			result = self.book(25, supervisor=GM, supervisor_pin="4321")
+		self.assertEqual(len(result["created"]), 3)
+
+	def test_tariff_mixed_nightly_discount(self):
+		self.rooms[0].update(discount_type=None)
+		self.rooms[1].update(night_discounts=[dict(date=d(1), discount_type="Percent",
+		                                          discount_value=25, discount_reason="RATE-PROMO")])
+		with self.tariff_resolver():
+			result = self.book(10, supervisor=GM, supervisor_pin="4321")
+		self.assertEqual(len(result["created"]), 3)
+
+	def test_agent_without_pin_needs_hotel_signoff(self):
+		with patch("kamra.approval_policy.is_agent_origin", return_value=True):
+			with self.assertRaisesRegex(frappe.PermissionError, "25%.*20%.*manager's sign-off.*hotel screen"):
+				self.book(25)
+			with self.assertRaisesRegex(frappe.PermissionError, "can't use a supervisor's PIN"):
+				self.book(25, supervisor=GM, supervisor_pin="4321")
+
+	def test_group_waiver_high_cap(self):
+		set_setting(self.prop, "approval_pin_rates", 0)
+		with patch("kamra.authz.floor_override_max_amount", return_value=2000):
+			result = self.book(25)
+		self.check_rooms(result, [25, 25, 25])
+		for name in result["created"]:
+			self.assertTrue(frappe.db.exists("Agent Action Log", {
+				"action_type": "approval_waived_by_policy", "reference_name": name}))
+
+	def test_wrong_pin_verified_once_and_rolled_back(self):
+		with patch.object(api, "_verify_discount_supervisor", wraps=api._verify_discount_supervisor) as verify:
+			with self.assertRaisesRegex(frappe.ValidationError, "Wrong cashier PIN") as refusal:
+				self.book(25, supervisor=GM, supervisor_pin="9876")
+		verify.assert_called_once()
+		self.assertNotIn("9876", str(refusal.exception))
+		self.assertFalse(frappe.db.exists("Reservation", {"property": self.prop}))
+
+	def test_group_self_approval(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.book(25, supervisor=DESK, supervisor_pin="4321")
+		self.assertFalse(frappe.db.exists("Reservation", {"property": self.prop}))
+
+	def test_duplicate_undiscounted_room_rolls_back_group(self):
+		set_setting(self.prop, "approval_pin_rates", 0)
+		self.rooms[-1].update(room=self.rooms[0]["room"], discount_type=None)
+		with self.assertRaises(frappe.ValidationError):
+			self.book(25)
+		self.assertFalse(frappe.db.exists("Group Booking", {"property": self.prop}))
+		self.assertFalse(frappe.db.exists("Reservation", {"property": self.prop}))
+		self.assertFalse(frappe.db.exists("Agent Action Log", {
+			"property": self.prop, "action_type": "approval_waived_by_policy"}))
