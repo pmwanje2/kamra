@@ -1,3 +1,5 @@
+import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
+import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
 import { usePostedReceipt } from "../components/DepositPanel"
 import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
@@ -191,6 +193,8 @@ interface InvoiceData {
     /** this folio's own number, when the ERP invoice is the tax invoice */
     internal_number?: string | null
     reprint?: number | null
+    prints?: number
+    is_void?: boolean
     date: string
     amount_in_words: string
     footer: string | null
@@ -360,14 +364,6 @@ function ChargeActions({ folio, row, correct, onMove, act }: {
   )
 }
 
-interface Proforma {
-  proforma: string
-  invoice: InvoiceData & {
-    projected_lines: Array<{ posting_date: string; description: string; total: number }>
-    estimate: { posted_total: number; projected_total: number; grand_total: number; balance: number }
-  }
-}
-
 export default function FolioView() {
   const { t } = useT()
   const { name } = useParams()
@@ -407,6 +403,10 @@ export default function FolioView() {
   const [moveRoomTarget, setMoveRoomTarget] = useState("")
   const [moveRoomReason, setMoveRoomReason] = useState("")
   const loc = useLocale()
+  const [display, setDisplay] = useState<Record<string, { mode_label: string; display_kind: string; reference: string | null }>>({})
+  type StayPosition = { unposted_nights?: number | null; estimated_balance_due: number; credit: number; posted_charges: number; total_cost_of_stay: number }
+  const [position, setPosition] = useState<StayPosition | null>(null)
+  const [fillStay, setFillStay] = useState(false)
   const [payment, setPayment] = useState({
     mode: "",
     amount: "",
@@ -420,12 +420,18 @@ export default function FolioView() {
   const { receipt, prepare, posted } = usePostedReceipt(data?.folio.property || null)
   const home = data?.property.currency || loc.currency
   const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!data)
+  const currentRates = useRef({ property: folioProperty, rates: settlementRates })
+  useEffect(() => {
+    currentRates.current = { property: folioProperty, rates: settlementRates }
+  }, [folioProperty, settlementRates])
   const availableTenders = tenderModes(loc, home, true)
   const paymentTenders = payment.kind === "Security Deposit"
     ? availableTenders.filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => ({ mode, currencies: [home] }))
     : availableTenders
   const tender = resolveTender(paymentTenders, home, payment)
   const paymentReady = tenderReady(tender, home, settlementRates)
+  const needsReference = ["Instant", "Bank Transfer", "Card"].includes(tenderTypeOf(loc, tender.mode))
+  const missingReference = needsReference && !payment.reference.trim()
   const foreign = !!tender.currency && tender.currency !== home
   const [showIn, setShowIn] = useState("")
   const [shown, setShown] = useState<{
@@ -454,14 +460,33 @@ export default function FolioView() {
     { date: string; charged: number; new: number }[]>([])
   const [correction, setCorrection] = useState({ reason: "", pin: "" })
 
+  const latestLoad = useRef(0)
   const load = useCallback(() => {
     if (!name) return
+    const request = ++latestLoad.current
     call<InvoiceData>("kamra.api.folio_invoice", { folio: name })
       .then(async (d) => {
+        if (request !== latestLoad.current) return
+        const [labels, stayPosition] = await Promise.all([
+          d.folio.payments.length ? call<typeof display>("kamra.payment_display.payment_display", { folio: name }).catch(() => ({})) : {},
+          (d.folio.folio_type || "Guest") === "Guest" && d.stay.reservation && d.folio.status === "Open"
+            ? call<StayPosition>("kamra.stay_position.get_stay_position", { reservation: d.stay.reservation }).catch(() => null)
+            : null,
+        ])
+        if (request !== latestLoad.current) return
+        const useStayBalance = d.stay.status === "Checked In" && stayPosition?.estimated_balance_due != null
+        setFillStay(useStayBalance)
+        setDisplay(labels)
+        setPosition(stayPosition)
         setData(d)
+        const arrival = d.stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(d.stay.status)
+        const posted = windowBalance({ ...d, balance: d.folio.balance })
+        const initial = useStayBalance ? stayPosition.estimated_balance_due : posted
+        const rates = currentRates.current.property === d.folio.property ? currentRates.current.rates : {}
         setPayment((p) => ({
           ...p,
-          amount: p.currency && p.currency !== d.property.currency ? "" : String(Math.max(0, d.settlement_balance ?? d.net_collectible_balance ?? d.folio.balance) || ""),
+          kind: arrival ? "Advance" : "Payment",
+          amount: tenderAmount(initial, p.currency || d.property.currency, d.property.currency, rates),
         }))
         const [ov, sibs] = await Promise.all([
           call<{
@@ -475,6 +500,7 @@ export default function FolioView() {
               }).catch(() => [])
             : Promise.resolve([]),
         ])
+        if (request !== latestLoad.current) return
         const normalizedSibs = Array.isArray(sibs) ? sibs : []
         if (ov && Array.isArray(ov.windows) && ov.windows.length > 0) {
           const mapped: FolioWindowTabItem[] = ov.windows.map((w) => ({
@@ -497,7 +523,7 @@ export default function FolioView() {
           setSiblings(normalizedSibs)
         }
       })
-      .catch((e) => setError(serverError(e)))
+      .catch((e) => { if (request === latestLoad.current) setError(serverError(e)) })
   }, [name])
 
   useEffect(load, [load])
@@ -611,6 +637,8 @@ export default function FolioView() {
     const button = document.getElementById(ADVANCE_BILL_ACTION)
     if (!button) return
     focusedAdvanceBill.current = true
+    const menu = button.closest("details")
+    if (menu) menu.open = true
     button.scrollIntoView({ block: "center" })
     button.focus()
   }, [wantsAdvanceBill, data])
@@ -649,10 +677,16 @@ export default function FolioView() {
     taxRows.length > 0
   const showLineTax = taxed && !taxUnavailable
   const displayedBalance = windowBalance({ ...data, balance: folio.balance })
+  const beforeArrival = !!(stay.reservation && stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status))
+  const showStayFill = position?.estimated_balance_due != null && (folio.folio_type || "Guest") === "Guest"
+  const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
+  const fullBalance = fillStay && showStayFill ? stayDue : displayedBalance
+  const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates)
+  const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates)
   const tendered = Number(payment.amount)
   const homePayment = payment.kind === "Payment" && tender.currency === home
   const homeCash = homePayment && tenderTypeOf(loc, tender.mode) === "Cash"
-  const paymentAmount = homeCash && displayedBalance > 0 ? Math.min(tendered, displayedBalance) : tendered
+  const paymentAmount = homeCash && fullBalance > 0 ? Math.min(tendered, fullBalance) : tendered
   const closeHint = displayedBalance !== 0 ? t("Settle the balance before closing this folio.")
     : (folio.folio_type || "Guest") === "Guest" && stay.status === "Checked In"
       ? t("This guest is still in house. Use Settle & continue stay.") : undefined
@@ -710,40 +744,43 @@ export default function FolioView() {
   }
 
   if (proforma && proforma.invoice.folio.name === name) {
-    const { invoice } = proforma
-    const { estimate } = invoice
-    const lines = [
-      ...(invoice.lines ?? invoice.folio.charges).map(line => ({ ...line, projected: false })),
-      ...invoice.projected_lines.map(line => ({ ...line, projected: true })),
-    ]
-    return <article className="space-y-4 rounded-lg bg-surface p-6 text-ink">
+    return <>
       <Button variant="outline" className="print:hidden" onClick={() => setProforma(null)}>{t("Back")}</Button>
-      <header>
-        <h1 className="text-xl font-semibold">{t("Proforma")} · {proforma.proforma}</h1>
-        <p>{invoice.property.legal_name || invoice.property.name} · {invoice.guest.name} · {invoice.folio.name}</p>
-      </header>
-      <table className="w-full text-start text-sm">
-        <thead><tr>
-          <th className="text-start">{t("Date")}</th><th className="text-start">{t("Description")}</th>
-          <th className="text-end">{t("Amount")}</th>
-        </tr></thead>
-        <tbody>{lines.map((line, index) => <tr key={index} className="border-t border-line">
-          <td>{formatDate(line.posting_date)}</td>
-          <td>{line.description}{line.projected && <small className="ms-2">{t("Projected")}</small>}</td>
-          <td className="text-end">{amount(line.total)}</td>
-        </tr>)}</tbody>
-      </table>
-      <dl className="ms-auto grid w-fit grid-cols-2 gap-x-6 text-end">
-        <dt>{t("Posted")}</dt><dd>{amount(estimate.posted_total)}</dd>
-        <dt>{t("Projected")}</dt><dd>{amount(estimate.projected_total)}</dd>
-        <dt>{t("Grand total")}</dt><dd>{amount(estimate.grand_total)}</dd>
-        <dt>{t("Balance due")}</dt><dd>{amount(estimate.balance)}</dd>
-      </dl>
-    </article>
+      <ProformaDocument payload={proforma} />
+    </>
   }
+
+  const preArrival = open && stay.reservation && stay.status &&
+    !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status) && folio.charges.length === 0
+  const prints = doc?.reprint ?? doc?.prints ?? 0
+  const printFolio = <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={async () => {
+    setBusy(true)
+    try {
+      if (isFinal) {
+        const printed = await call<InvoiceData>("kamra.api.reprint_fiscal_folio", { folio: folio.name })
+        flushSync(() => setData(printed))
+      } else {
+        const result = await call<{ revision: number }>("kamra.ledger.record_folio_reprint", {
+          folio: folio.name, document: "Interim Folio",
+        })
+        flushSync(() => setData({ ...data, document: { ...doc, reprint: result.revision } }))
+      }
+      window.print()
+    } catch (e) {
+      setError(serverError(e))
+    } finally {
+      setBusy(false)
+    }
+  }}>
+    <Printer className="size-4" aria-hidden />
+    {isFinal ? (prints > 0 ? t("Reprint invoice") : t("Print invoice")) : t("Print folio")}
+  </Button>
 
   return (
     <div>
+      {preArrival && <p role="status" className="mb-4 rounded-lg bg-info-subtle p-3 text-info-ink print:hidden">
+        {t("No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.")}
+      </p>}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Link
           to="/billing"
@@ -816,10 +853,13 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
-          <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={() =>
+          <Button className="min-h-11 sm:min-h-0" variant={preArrival ? "primary" : "outline"} disabled={busy} onClick={() =>
               act(async () => {
                 const result = await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name })
-                flushSync(() => setProforma(result))
+                const print = await call<{ revision: number }>("kamra.ledger.record_folio_reprint", {
+                  folio: folio.name, document: "Proforma", internal_number: result.proforma,
+                })
+                flushSync(() => setProforma({ ...result, revision: print.revision }))
                 try {
                   window.print()
                 } catch (error) {
@@ -828,15 +868,8 @@ export default function FolioView() {
                 }
               })
             }>
-            {t("Proforma")}
+            {preArrival ? t("Pro forma (stay estimate)") : t("Proforma")}
           </Button>
-          {open && stay?.reservation ? (
-            <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} id={ADVANCE_BILL_ACTION}
-              title={t("Post future room & tax ahead of night audit")}
-              onClick={advanceBill}>
-              {t("Advance bill")}
-            </Button>
-          ) : null}
           {!open && invoiced && (folio.sales_invoice
             ? canCreditInvoice && data.bridge_credit_and_rebill !== false
             : canCreditInvoice || (folio.folio_type !== "Account" && roles.includes("Front Desk"))) ? (
@@ -849,32 +882,18 @@ export default function FolioView() {
               {t("Credit & Rebill")}
             </Button>
           ) : null}
-          {data.fiscal ? (
-            // the tax invoice is the ERP fiscal document: reprint it (logged
-            // with its number) only once it is final
-            <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={() => {
-              if (!isFinal) return window.print()
-              void call<InvoiceData>("kamra.api.reprint_fiscal_folio", { folio: folio.name })
-                .then((d) => setData(d))
-                .then(() => window.setTimeout(() => window.print(), 0))
-                .catch((e) => setError(serverError(e)))
-            }}>
-              <Printer className="size-4" aria-hidden />
-              {isFinal
-                ? (data.fiscal.state === "fiscalised" ? t("Reprint fiscal invoice") : t("Reprint invoice"))
-                : t("Print folio")}
-            </Button>
-          ) : (
-            <Button className="min-h-11 sm:min-h-0" variant="outline" onClick={() => {
-              void call("kamra.ledger.record_folio_reprint", {
-                folio: folio.name,
-                document: isFinal ? "Guest Folio" : "Proforma",
-              }).finally(() => window.print())
-            }}>
-              <Printer className="size-4" aria-hidden />
-              {isFinal ? t("Print invoice") : t("Print folio")}
-            </Button>
-          )}
+          {!preArrival && printFolio}
+          {open && stay.reservation && <details className="relative">
+            <summary className="cursor-pointer rounded-lg border border-control px-3 py-1.5 text-sm">{t("More")}</summary>
+            <div className="absolute end-0 z-10 whitespace-nowrap rounded-lg bg-surface p-1 shadow">
+              {preArrival && printFolio}
+              <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} id={ADVANCE_BILL_ACTION}
+                title={t("Post future room & tax ahead of night audit")}
+                onClick={advanceBill}>
+                {t("Advance bill")}
+              </Button>
+            </div>
+          </details>}
           {open &&
             displayedBalance === 0 &&
             folio.charges.length > 0 && (
@@ -1104,38 +1123,7 @@ export default function FolioView() {
             </span>
           </div>
           <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
-            <div className="flex items-start gap-3">
-              {property.logo_url && (
-                <img
-                  src={property.logo_url}
-                  alt=""
-                  className="h-12 w-12 shrink-0 rounded object-contain"
-                  onError={(e) => {
-                    ;(e.target as HTMLImageElement).style.display = "none"
-                  }}
-                />
-              )}
-              <div>
-                <h1 className="text-xl font-semibold">
-                  {property.legal_name || property.name}
-                </h1>
-                {property.legal_name &&
-                  property.legal_name !== property.name && (
-                    <p className="text-sm text-muted-ink">{property.name}</p>
-                  )}
-                <p className="text-sm text-muted-ink">{property.address}</p>
-                <p className="text-sm text-muted-ink">
-                  {property.gstin && (
-                    <>
-                      {translate(property.tax_id_label ?? "Tax ID")}:{" "}
-                      <span className="font-medium">{property.gstin}</span>{" "}
-                      ·{" "}
-                    </>
-                  )}
-                  {property.phone}
-                </p>
-              </div>
-            </div>
+            <DocumentLetterhead property={property} />
             <div className="text-end">
               <p className="font-mono text-lg font-semibold">
                 {doc?.number ?? folio.invoice_number ?? folio.name}
@@ -1148,11 +1136,8 @@ export default function FolioView() {
                   {t("Place of supply")}: {property.place_of_supply}
                 </p>
               )}
-              {doc?.reprint ? (
-                <p className="mt-1 text-xs font-semibold uppercase text-secondary-ink">
-                  {t("Copy - reprint {n}", { n: doc.reprint })}
-                </p>
-              ) : null}
+              {doc?.is_final && <DocumentLegend revision={prints} isVoid={doc.is_void} />}
+              {!doc?.is_final && doc?.is_void && <Badge tone="rose">{t("VOID")}</Badge>}
               {data.fiscal ? (
                 <FiscalDocument fiscal={data.fiscal} verifiedInvoice={folio.sales_invoice ?? null} internalNumber={doc?.internal_number} />
               ) : !doc?.is_final && (
@@ -1831,6 +1816,8 @@ export default function FolioView() {
               </h3>
               <ul className="divide-y divide-line-subtle">
                 {folio.payments.map((p) => {
+                  const details = display[p.name]
+                  const kind = details?.display_kind ?? (p.payment_kind === "Advance" ? "Deposit" : p.payment_kind)
                   const canTransferRow =
                     open &&
                     !invoiced &&
@@ -1846,13 +1833,13 @@ export default function FolioView() {
                   return (
                     <li key={p.name} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                       <span>
-                        {formatDate(p.posting_date)} · {translate(p.mode)}
-                        {p.payment_kind && p.payment_kind !== "Payment" && (
+                        {formatDate(p.posting_date)} · {translate(details?.mode_label || p.mode)}
+                        {kind && kind !== "Payment" && (
                           <span className={"ms-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold " +
-                            (p.payment_kind === "Refund" ? "bg-danger-subtle text-danger-text"
-                              : p.payment_kind === "Security Deposit" ? "bg-violet-subtle text-violet-ink"
+                            (kind === "Refund" ? "bg-danger-subtle text-danger-text"
+                              : kind === "Security Deposit" ? "bg-violet-subtle text-violet-ink"
                                 : "bg-info-subtle text-info-ink")}>
-                            {t(p.payment_kind)}
+                            {t(kind)}
                           </span>
                         )}
                         {p.transferred_to && (
@@ -1865,8 +1852,8 @@ export default function FolioView() {
                             {t("Transferred in")}
                           </span>
                         )}
-                        {p.reference && (
-                          <span className="text-muted-ink"> · {p.reference}</span>
+                        {details?.reference && (
+                          <span className="text-muted-ink"> · {details.reference}</span>
                         )}
                         {!!Number(p.fx_amount) && (
                           <span className="text-muted-ink"> · {currencyText(p.currency!, Number(p.fx_amount), loc.locale)} @ {formatFxRate(Number(p.exchange_rate), loc.locale)}{p.exchange_rate_date && ` · ${formatDate(p.exchange_rate_date)}`}</span>
@@ -2204,41 +2191,68 @@ export default function FolioView() {
           <Card>
             <CardHeader>
               <CardTitle>{t("Record a payment")}</CardTitle>
+              <dl className="flex flex-wrap gap-6">
+                <div><dt className="text-sm">{t("Posted balance")}</dt>
+                  <dd className={displayedBalance < 0 ? "font-semibold text-success-ink" : "font-semibold"}>
+                    {displayedBalance < 0 && t("Credit")} {amount(Math.abs(displayedBalance))}
+                  </dd></div>
+                {position?.estimated_balance_due != null && <div><dt className="text-sm">{t("Estimated stay balance")}</dt>
+                  <dd className={position.credit > 0 ? "font-semibold text-success-ink" : position.estimated_balance_due > 0 ? "font-semibold text-warning-ink" : "font-semibold"}>
+                    {position.credit > 0 && t("Credit on stay")} {amount(Math.max(0, position.credit || position.estimated_balance_due))}
+                  </dd></div>}
+              </dl>
+              {stay.status === "Checked In" && position && (position.unposted_nights == null
+                ? position.total_cost_of_stay > position.posted_charges : position.unposted_nights > 0) &&
+                <p role="status" className="rounded-lg bg-info-subtle p-3 text-info-ink">{t("Night charges post at the night audit. Money taken now stays on the folio as a credit until then.")}</p>}
               {receipt?.folio === folio.name && <a className="text-accent-ink underline print:hidden" href={receipt.href}>{t("Print receipt")}</a>}
             </CardHeader>
             <CardContent className="flex flex-wrap items-end gap-2">
-              <select
-                className={inputCls}
-                value={payment.kind}
-                title={t("What this money is: against the bill, an advance, or a refundable deposit")}
-                onChange={(e) => setPayment({ ...payment, kind: e.target.value })}
-              >
-                {["Payment", "Advance", ...(foreign ? [] : ["Security Deposit"])].map((k) => (
-                  <option key={k} value={k}>{t(k)}</option>
+              <div role="group" aria-label={t("Payment kind")} className="flex gap-2">
+                {[beforeArrival ? "Advance" : "Payment", "Security Deposit"].map(kind => (
+                  <button type="button" key={kind} aria-pressed={payment.kind === kind} disabled={foreign && kind === "Security Deposit"}
+                    className="rounded-full border px-3 py-1 aria-pressed:bg-accent-subtle disabled:opacity-50"
+                    onClick={() => setPayment({ ...payment, kind })}>
+                    {kind === "Advance" ? t("Deposit") : kind === "Security Deposit" ? t("Security deposit") : t("Payment")}
+                  </button>
                 ))}
-              </select>
+              </div>
               <TenderPicker home={home} chosen={tender} modes={paymentTenders} rates={settlementRates} rateDetails={fxRates}
                 onChange={(choice) => setPayment({
                   ...payment, ...choice,
-                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(displayedBalance, choice.currency, home, settlementRates),
+                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(fullBalance, choice.currency, home, settlementRates),
                 })} />
               <TenderInput currency={tender.currency} value={payment.amount}
-                full={tenderAmount(displayedBalance, tender.currency, home, settlementRates)}
+                fullLabel={showStayFill ? t("Full stay") : undefined}
+                full={fullTender}
+                onFull={() => {
+                  setFillStay(showStayFill)
+                  setPayment({ ...payment, amount: fullTender })
+                }}
                 onChange={amount => setPayment({ ...payment, amount })} />
+              {showStayFill && <button type="button" className="rounded-full border px-2 py-1 text-xs disabled:opacity-50"
+                disabled={!postedTender}
+                onClick={() => {
+                  setFillStay(false)
+                  setPayment({ ...payment, amount: postedTender })
+                }}>
+                {t("Posted balance")}
+              </button>}
               <input
-                className={`${inputCls} flex-1`}
-                placeholder={t("Reference (optional)")}
+                aria-label={t("Reference")} required={needsReference} aria-invalid={missingReference} aria-describedby={missingReference ? "payment-reference-error" : undefined}
+                className={`${inputCls} flex-1 aria-invalid:border-danger-text`}
+                placeholder={needsReference ? t("Reference") : t("Reference (optional)")}
                 value={payment.reference}
                 onChange={(e) =>
                   setPayment({ ...payment, reference: e.target.value })
                 }
               />
-              {homePayment && displayedBalance > 0 && tendered > 0 && <dl aria-live="polite">
-                <SettlementBalance currency={home} amount={tendered} balance={displayedBalance} cash={homeCash} />
+              {homePayment && fullBalance > 0 && tendered > 0 && <dl aria-live="polite">
+                <SettlementBalance currency={home} amount={tendered} balance={fullBalance} cash={homeCash} />
               </dl>}
-              {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={displayedBalance} />}
+              {missingReference && <span id="payment-reference-error" className="text-sm text-danger-text">{t("Enter the transaction reference")}</span>}
+              {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={fullBalance} />}
               <Button className="min-h-11 sm:min-h-0"
-                disabled={busy || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
+                disabled={busy || missingReference || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
                 onClick={() => {
                   let pending: Window | null = null
                   void act(async () => {
@@ -2250,7 +2264,7 @@ export default function FolioView() {
                       mode: tender.mode,
                       kind: payment.kind,
                       amount: paymentAmount,
-                      reference: payment.reference || undefined,
+                      reference: payment.reference.trim() || undefined,
                       currency: tender.currency, quote_id: quote?.quote?.quote_id,
                       idempotency_key: paymentKey,
                     }))

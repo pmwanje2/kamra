@@ -284,7 +284,7 @@ describe("FolioView bridge reprint & correction labels", () => {
     }
   }
 
-  it("labels non-EFRIS final bridge invoice 'Reprint invoice' and hides Credit note / Cancel invoice when credit_and_rebill is absent", async () => {
+  it("labels first non-EFRIS final bridge print and hides Credit note / Cancel invoice when credit_and_rebill is absent", async () => {
     authState.roles = ["Finance", "Hotel Admin"]
     const payload = bridgePayload()
     callMock.mockImplementation((method: string) => {
@@ -304,16 +304,18 @@ describe("FolioView bridge reprint & correction labels", () => {
     })
     await flush()
     const labels = [...host.querySelectorAll("button")].map((b) => b.textContent?.trim())
-    expect(labels).toContain("Reprint invoice")
+    expect(labels).toContain("Print invoice")
     expect(labels).not.toContain("Reprint fiscal invoice")
     expect(labels).not.toContain("Credit note")
     expect(labels).not.toContain("Cancel invoice")
     await act(async () => root.unmount())
   })
 
-  it("keeps 'Reprint fiscal invoice' for fiscalised invoices and shows Credit & Rebill when credit_and_rebill is installed", async () => {
+  it.each([[0, "Print invoice", "ORIGINAL"], [2, "Reprint invoice", "COPY 1"]] as const)(
+    "offers the fiscal invoice action after %i prints", async (prints, action, legend) => {
     authState.roles = ["Finance"]
     const payload = bridgePayload({
+      document: { ...bridgePayload().document, prints },
       bridge_credit_and_rebill: true,
       fiscal: {
         state: "fiscalised", sales_invoice: "ACC-SINV-2026-0001",
@@ -339,7 +341,8 @@ describe("FolioView bridge reprint & correction labels", () => {
     })
     await flush()
     const labels = [...host.querySelectorAll("button")].map((b) => b.textContent?.trim())
-    expect(labels).toContain("Reprint fiscal invoice")
+    expect(labels).toContain(action)
+    expect(host.textContent).toContain(legend)
     expect(labels.filter((label) => label === "Credit & Rebill")).toHaveLength(1)
     expect(labels).not.toContain("Credit note")
     expect(labels).not.toContain("Cancel invoice")

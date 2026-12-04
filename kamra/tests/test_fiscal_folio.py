@@ -88,7 +88,7 @@ class FiscalStayFixture(AuditTestCase):
 
 class FiscalFolioTests(FiscalStayFixture):
 	@contextmanager
-	def owned_fiscal_reader(self, answer):
+	def owned_fiscal_reader(self, answer, *, docstatus=1):
 		"""Supply the accounting record as well as the bridge's fiscal answer."""
 		from kamra.tests import test_folio_credit_and_advance_r2 as r2
 
@@ -97,7 +97,7 @@ class FiscalFolioTests(FiscalStayFixture):
 		frappe.db.set_value("Folio", self.folio, "sales_invoice", INVOICE)
 		erp = r2.FolioCreditAndAdvanceR2Test()
 		vat = 18 if answer.get("charges_tax") else 0
-		invoice = erp._invoice(INVOICE, self.folio, currency="UGX", net_total=100,
+		invoice = erp._invoice(INVOICE, self.folio, docstatus=docstatus, currency="UGX", net_total=100,
 		                       total_taxes_and_charges=vat, grand_total=100 + vat,
 		                       taxes=[{"description": "VAT", "rate": vat, "tax_amount": vat}])
 		get_doc = frappe.get_doc

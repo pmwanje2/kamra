@@ -30,7 +30,13 @@ export function useSettlementQuote(
     let active = true
     call<Quote>("kamra.ledger.payment_rate", { property, currency, amount })
       .then((quote) => {
-        if (active) setResult({ key, quote })
+        if (!active) return
+        if (!quote?.quote_id || !Number.isFinite(quote.rate) || quote.rate <= 0 ||
+            !quote.currency || !quote.home_currency || !quote.rate_date || !Number.isFinite(quote.home_amount)) {
+          setResult({ key, error: t("The stay currency exchange rate is unavailable.") })
+          return
+        }
+        setResult({ key, quote })
       })
       .catch((e) => {
         if (active) setResult({ key, error: serverError(e) })

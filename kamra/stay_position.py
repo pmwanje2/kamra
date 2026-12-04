@@ -81,12 +81,12 @@ def _project_cost(res):
 	db.savepoint(savepoint)
 	try:
 		with _suppress_projection_errors():
-			folio.post_remaining_nights(res)
+			unposted = folio.post_remaining_nights(res)
 			projected = api._guest_folio_sums([res.name]).get(res.name)
 		if projected is not None:
-			return projected.total
+			return projected.total, unposted
 	except Exception:
-		return None
+		return None, None
 	finally:
 		db.rollback(save_point=savepoint)
 		for queue, saved in zip(queues, callbacks, strict=True):
@@ -96,7 +96,7 @@ def _project_cost(res):
 			frappe.local._realtime_log = realtime
 		elif hasattr(frappe.local, "_realtime_log"):
 			del frappe.local._realtime_log
-	return None
+	return None, None
 
 
 def stay_position(reservation: str) -> dict:
@@ -111,12 +111,13 @@ def stay_position(reservation: str) -> dict:
 	balance = None
 	cost = None
 	unavailable = 0
+	unposted = None
 	if phase != "pre_arrival":
 		sums = api._guest_folio_sums([reservation]).get(reservation)
 		posted = round_money(sums.total if sums else 0, res.property)
 		if phase == "in_house":
 			balance = round_money(_money(posted) - _money(received), res.property)
-			cost = _project_cost(res)
+			cost, unposted = _project_cost(res)
 			unavailable = int(cost is None)
 		else:
 			cost = posted
@@ -136,7 +137,7 @@ def stay_position(reservation: str) -> dict:
 	return {
 		"phase": phase, "total_cost_of_stay": cost, "deposits_received": advance,
 		"payments_received": payments, "received": received, "security_deposit_held": round_money(held, res.property),
-		"posted_charges": posted, "posted_balance": balance, "estimated_balance_due": max(0, net),
+		"unposted_nights": unposted, "posted_charges": posted, "posted_balance": balance, "estimated_balance_due": max(0, net),
 		"credit": max(0, -net), "projection_unavailable": unavailable,
 	}
 
