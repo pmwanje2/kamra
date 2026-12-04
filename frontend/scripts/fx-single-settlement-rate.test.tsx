@@ -63,7 +63,8 @@ it("fills the amount using the book rate and requests the corresponding settleme
 it("discloses the selected book rate and validity window", async () => {
   await openBill()
   await act(async () => usdButton().click())
-  expect(host.textContent).toMatch(/Book rate \(M\).*4,?198\.45.*2026-12-01.*2026-12-07/)
+  const disclosure = [...host.querySelectorAll("p")].find(p => p.textContent.includes("Book rate"))
+  expect(disclosure?.textContent).toBe("USD 1 = UGX 4,198.45 · Book rate (M) · valid from Dec 1, 2026 to Dec 7, 2026")
 })
 it("offers only tenderable foreign currencies in Show in", async () => {
   await openBill()
@@ -80,7 +81,8 @@ it("accepts a rate-only alias row and discloses an open-ended validity period", 
   overrideRateResponse({ tender_rates: [{ ...usd, settlement_rate: undefined, valid_through: undefined }] })
   await openBill()
   await act(async () => usdButton().click())
-  expect(host.textContent).toMatch(/Book rate \(M\).*4,?198\.45.*valid from 2026-12-01(?! to)/)
+  const disclosure = [...host.querySelectorAll("p")].find(p => p.textContent.includes("Book rate"))
+  expect(disclosure?.textContent).toBe("USD 1 = UGX 4,198.45 · Book rate (M) · valid from Dec 1, 2026")
 })
 it.each([["USD", usd.rate], ["EUR", 4451.67], ["GBP", 5202.35]] as const)(
   "settles rounded home balances for 1 through 1000 %s", (currency, rate) => {
@@ -90,6 +92,8 @@ it.each([["USD", usd.rate], ["EUR", 4451.67], ["GBP", 5202.35]] as const)(
       expect(tender.toFixed(2)).toBe(amount.toFixed(2))
       const quote = { currency, rate, rate_date: usd.rate_date, quote_id: "Q", home_currency: "UGX", home_amount: Math.round(tender * rate) }
       expect(quote.home_amount).toBe(balance)
-      expect(renderToStaticMarkup(<SettlementPreview result={{ key: "Q", quote }} amount={tender} balance={balance} />)).toContain("Settled in full")
+      const preview = renderToStaticMarkup(<SettlementPreview result={{ key: "Q", quote }} amount={tender} balance={balance} />)
+      expect(preview).toContain("Settled in full")
+      expect(preview).not.toContain("Change due")
     }
   })
