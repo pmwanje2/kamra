@@ -7514,5 +7514,10 @@
   "Group cancelled.": "تم إلغاء حجز المجموعة.",
   "Cleaning fee per room": "رسوم التنظيف لكل غرفة",
   "{tax} on cleaning fee": "{tax} على رسوم التنظيف",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "يبقى حجز المجموعة مفتوحًا. سدّد فاتورة المجموعة أو رُدّ المبلغ المستحق ثم أغلق الفاتورة قبل إلغاء حجز المجموعة."
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "يبقى حجز المجموعة مفتوحًا. سدّد فاتورة المجموعة أو رُدّ المبلغ المستحق ثم أغلق الفاتورة قبل إلغاء حجز المجموعة.",
+  "Fixed at Block": "ثابت عند حجز المجموعة",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · الرصيد {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · دفعة مقدمة {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · تمت التسوية",
+  "FX rate diff {amount}": "فرق سعر الصرف {amount}"
 }

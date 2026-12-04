@@ -923,5 +923,10 @@
   "Cleaning fee": "Biaya pembersihan",
   "Cleaning fee per room": "Biaya pembersihan per kamar",
   "{tax} on cleaning fee": "{tax} atas biaya pembersihan",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Reservasi grup tetap terbuka. Lunasi tagihan grup atau kembalikan kelebihan pembayaran, lalu tutup tagihan sebelum membatalkan reservasi grup."
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Reservasi grup tetap terbuka. Lunasi tagihan grup atau kembalikan kelebihan pembayaran, lalu tutup tagihan sebelum membatalkan reservasi grup.",
+  "Fixed at Block": "Tetap saat pemblokiran kamar",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Saldo {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Uang muka {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Lunas",
+  "FX rate diff {amount}": "Selisih kurs {amount}"
 }

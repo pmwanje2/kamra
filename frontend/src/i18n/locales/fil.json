@@ -1633,5 +1633,10 @@
   "Group cancelled.": "Kinansela na ang booking ng grupo.",
   "Cleaning fee per room": "Bayad sa paglilinis bawat kuwarto",
   "{tax} on cleaning fee": "{tax} sa bayad sa paglilinis",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Bukas pa ang booking ng grupo. Bayaran ang balanse o isauli ang sobrang bayad, at isara ang kuwenta ng grupo bago kanselahin ang booking."
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Bukas pa ang booking ng grupo. Bayaran ang balanse o isauli ang sobrang bayad, at isara ang kuwenta ng grupo bago kanselahin ang booking.",
+  "Fixed at Block": "Nakapirmi sa pagreserba ng bloke",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Balanse {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Paunang bayad {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Bayad na",
+  "FX rate diff {amount}": "Diperensiya sa palitan {amount}"
 }

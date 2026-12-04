@@ -7977,5 +7977,10 @@
   "Group cancelled.": "Réservation de groupe annulée.",
   "Cleaning fee per room": "Frais de ménage par chambre",
   "{tax} on cleaning fee": "{tax} sur les frais de ménage",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "La réservation de groupe reste ouverte. Réglez la facture du groupe ou remboursez le solde créditeur, puis clôturez la facture avant d’annuler la réservation."
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "La réservation de groupe reste ouverte. Réglez la facture du groupe ou remboursez le solde créditeur, puis clôturez la facture avant d’annuler la réservation.",
+  "Fixed at Block": "Fixé au bloc",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} au taux de {rate} ({date}, {policy}) · Payé {paid} · Solde {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} au taux de {rate} ({date}, {policy}) · Payé {paid} · Avance {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} au taux de {rate} ({date}, {policy}) · Payé {paid} · Soldé",
+  "FX rate diff {amount}": "Écart de change {amount}"
 }

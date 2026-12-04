@@ -82,14 +82,40 @@ export function StayRateNote({ stay, home, reference }: { stay: TariffReference;
   </p>
 }
 
-/** The bill in its contract currency: which rate (Actual or Current), its date, and the total and balance at it. */
-export function ReferenceCurrencyNote({ reference }: { reference?: ReferenceCurrency | null }) {
+type FolioReference = ReferenceCurrency & { paid_reference?: number; fx_lock_policy?: string; fx_rate_diff_reference?: number; home_balance?: number }
+
+/** The folio in its reference currency, including actual tender and settlement-rate differences. */
+export function ReferenceCurrencyNote({ reference }: { reference?: FolioReference | null }) {
   const { t, tn } = useT()
   const locale = activeMoneyLocale()
   if (!reference?.currency || !Number.isFinite(reference.fx_rate) || reference.fx_rate <= 0) return null
   const current = reference.calculation === "CURRENT"
   const nights = reference.posted_nights ?? 0
   const hasTotals = reference.grand_total_reference != null && reference.balance_reference != null
+  if (!current && hasTotals && reference.paid_reference != null && reference.fx_lock_policy) {
+    const money = (amount: number) => currencyText(reference.currency, amount, locale)
+    const balance = reference.balance_reference!
+    const rate = formatFxRate(reference.fx_rate, locale)
+    const date = reference.fx_date ? tariffDate(reference.fx_date, locale) : "—"
+    const policyLabels: Record<string, string> = {
+      "Fixed at Reservation": t("Fixed at Reservation"),
+      "Fixed at Check In": t("Fixed at Check In"),
+      "Fixed at Block": t("Fixed at Block"),
+      "Current Date": t("Current Date"),
+      "Fixed rate": t("Fixed rate"),
+    }
+    const values = { total: money(reference.grand_total_reference!), rate, date,
+      policy: policyLabels[reference.fx_lock_policy] ?? "—", paid: money(reference.paid_reference),
+      balance: money(Math.abs(balance)) }
+    const settled = balance === 0 && (reference.home_balance ?? 0) <= 0
+    return <p data-reference-currency className="mb-3 text-sm text-secondary-ink tabular-nums">
+      {settled ? t("Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled", values)
+        : balance < 0 ? t("Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}", values)
+        : t("Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}", values)}
+      {!!reference.fx_rate_diff_reference && <> · {t("FX rate diff {amount}", { amount: money(reference.fx_rate_diff_reference) })}</>}
+      {nights > 0 && <> · {tn(nights, "Rate {n} night posted at", "Average of the rates {n} nights posted at")}</>}
+    </p>
+  }
   return <p data-reference-currency className="mb-3 text-sm text-secondary-ink tabular-nums"
     title={current ? t("Converted at today's published rate.") : t("Converted at the rate the stay was priced or posted at.")}>
     {t(current ? "Reference currency {currency} · Current: 1 {currency} = {rate} {home} ({date})"

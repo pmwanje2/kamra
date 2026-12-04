@@ -7454,5 +7454,10 @@
   "Group cancelled.": "团体预订已取消。",
   "Cleaning fee per room": "每间客房清洁费",
   "{tax} on cleaning fee": "清洁费的{tax}",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "团体预订仍处于开放状态。请先结清团体账单或退还余款，关闭账单后再取消团体预订。"
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "团体预订仍处于开放状态。请先结清团体账单或退还余款，关闭账单后再取消团体预订。",
+  "Fixed at Block": "房量预留时锁定",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 余额 {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 预付款 {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 已结清",
+  "FX rate diff {amount}": "汇率差额 {amount}"
 }
