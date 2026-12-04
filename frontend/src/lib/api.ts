@@ -143,16 +143,35 @@ export function serverError(e: unknown): string {
     return translate("Your session ended. Please sign in again.")
   // 5xx is an unhandled crash (frappe.throw answers 4xx): the text is internals
   if (!status || status < 500) {
+    let first = ""
+    let flagged = ""
+    let raising = ""
+    const unsafe = /Traceback|File ".*", line \d+/
     try {
-      const msgs = JSON.parse(parsed._server_messages ?? "[]")
-      const text = msgs.length ? htmlToText(String(JSON.parse(msgs[0]).message)).trim() : ""
-      if (text && !/Traceback|File ".*", line \d+/.test(text)) return translate(text)
+      const entries = JSON.parse(parsed._server_messages ?? "[]")
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          try {
+            const msg = typeof entry === "string" ? JSON.parse(entry) : entry
+            if (typeof msg?.message !== "string") continue
+            const text = htmlToText(msg.message).trim()
+            if (!text || unsafe.test(text)) continue
+            first ||= text
+            if (msg.raise_exception) raising = text
+            if (msg.indicator === "red" || msg.indicator === "error") flagged ||= text
+          } catch {
+            // A malformed entry can precede a valid refusal.
+          }
+        }
+      }
     } catch {
-      /* fall through */
+      /* fall through to the exception or HTTP status */
     }
-    // "frappe.exceptions.ValidationError: Room is occupied" -> "Room is occupied"
-    const exc = String(parsed.exception ?? "").replace(/^[\w.]+(Error|Exception):\s*/, "").trim()
-    if (exc && !/^[\w.]+$/.test(exc) && !exc.includes("Traceback")) return translate(exc)
+    if (raising || flagged) return translate(raising || flagged)
+    const exception = String(parsed.exception ?? "").trim()
+    const exc = htmlToText(exception.replace(/^[\w.]+(Error|Exception):\s*/, "")).trim()
+    if (exc && !/^[\w.]+$/.test(exc) && !unsafe.test(exc)) return translate(exc)
+    if (!exception && first) return translate(first)
   }
   if (status === 403)
     return translate("You don't have permission for that, or your session ended - sign in again if this persists.")
