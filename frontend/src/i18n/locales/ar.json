@@ -7547,5 +7547,10 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · الرصيد {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · دفعة مقدمة {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · تمت التسوية",
-  "FX rate diff {amount}": "فرق سعر الصرف {amount}"
+  "FX rate diff {amount}": "فرق سعر الصرف {amount}",
+  "Override room discount": "تعديل خصم الغرفة",
+  "A fixed rate replaces discounts and typed prices; use one.": "يحلّ السعر الثابت محل الخصومات والأسعار المُدخلة يدويًا. اختر خيارًا واحدًا.",
+  "Apply to all rooms": "تطبيق على جميع الغرف",
+  "The room discount changed. Review the booking and try again.": "تغيّر خصم الغرفة. راجع الحجز وحاول مرة أخرى.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "يتطلب خصم المجموعة الذي يصل إلى {0}% موافقة المدير."
 }

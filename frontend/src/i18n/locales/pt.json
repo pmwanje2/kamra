@@ -7415,5 +7415,10 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pago {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pago {paid} · Adiantamento {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} a {rate} ({date}, {policy}) · Pago {paid} · Liquidado",
-  "FX rate diff {amount}": "Diferença cambial {amount}"
+  "FX rate diff {amount}": "Diferença cambial {amount}",
+  "Override room discount": "Alterar o desconto deste quarto",
+  "A fixed rate replaces discounts and typed prices; use one.": "A tarifa fixa substitui os descontos e os preços introduzidos manualmente. Escolha uma só opção.",
+  "Apply to all rooms": "Aplicar a todos os quartos",
+  "The room discount changed. Review the booking and try again.": "O desconto do quarto mudou. Revise a reserva e tente novamente.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Um desconto de grupo de até {0}% exige a aprovação de um gerente."
 }

@@ -7486,5 +7486,10 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 余额 {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 预付款 {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 已结清",
-  "FX rate diff {amount}": "汇率差额 {amount}"
+  "FX rate diff {amount}": "汇率差额 {amount}",
+  "Override room discount": "单独设置此房间的折扣",
+  "A fixed rate replaces discounts and typed prices; use one.": "固定房价会取代折扣和手动输入的价格。请选择其中一种。",
+  "Apply to all rooms": "应用于所有客房",
+  "The room discount changed. Review the booking and try again.": "客房折扣已更改。请核对预订后重试。",
+  "A group discount of up to {0}% needs a manager's sign-off.": "最高为 {0}% 的团体折扣需要经理批准。"
 }

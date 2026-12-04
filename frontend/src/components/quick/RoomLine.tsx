@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { call, getCurrentProperty } from "../../lib/api"
 import { useT } from "../../lib/i18n"
 import {
@@ -15,6 +15,22 @@ import { useRateOptions } from "../RateOptions"
 import { TariffNight, formatFxRate } from "../ContractTariff"
 import SupervisorSignOff from "../SupervisorSignOff"
 import CurrencyRateField from "./CurrencyRateField"
+
+export function RoomDiscountOverride({ active, toggle, children, roomLabel }: {
+  roomLabel?: string
+  active: boolean
+  toggle: () => void
+  children: ReactNode
+}) {
+  const { t } = useT()
+  return <div className="w-full">
+    <button type="button" aria-expanded={active} onClick={toggle}>
+      {roomLabel ? roomLabel + " · " + t("Discount") : t("Override room discount")}
+    </button>
+    {active && children}
+  </div>
+}
+
 export default function RoomLine({
   line,
   stay,
