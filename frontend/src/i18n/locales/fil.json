@@ -1637,6 +1637,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from} hanggang {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from}",
   "{currency} at today's settlement rate": "{currency} sa halaga ng palitan para sa pagbabayad ngayong araw",
+  "Change to give {amount}": "Sukling ibibigay {amount}",
   "Advance Deposit Receipt": "Resibo ng paunang bayad",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Natanggap ang paunang bayad para sa inyong pananatili. Hindi ito invoice para sa buwis. Ibibigay ang invoice sa pag-check out.",
   "COPY – reprint {n}": "KOPYA – muling pag-print {n}",

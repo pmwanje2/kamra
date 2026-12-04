@@ -7458,6 +7458,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · 记账汇率（{type}）· 有效期为 {from} 至 {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · 记账汇率（{type}）· 自 {from} 起生效",
   "{currency} at today's settlement rate": "{currency}（按今日结算汇率）",
+  "Change to give {amount}": "应找零 {amount}",
   "Advance Deposit Receipt": "预付款收据",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "已收到您的住宿预付款。本收据并非税务发票，税务发票将在退房时开具。",
   "COPY – reprint {n}": "副本 – 第 {n} 次打印",

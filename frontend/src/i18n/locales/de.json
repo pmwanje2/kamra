@@ -927,6 +927,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig vom {from} bis {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig ab {from}",
   "{currency} at today's settlement rate": "{currency} zum heutigen Abrechnungskurs",
+  "Change to give {amount}": "Rückgeld {amount}",
   "Advance Deposit Receipt": "Anzahlungsbeleg",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Anzahlung für Ihren Aufenthalt erhalten. Dies ist keine Steuerrechnung. Die Steuerrechnung wird bei der Abreise ausgestellt.",
   "COPY – reprint {n}": "KOPIE – Nachdruck {n}",

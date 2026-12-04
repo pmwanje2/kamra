@@ -7529,6 +7529,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Tipo contable ({type}) · válido del {from} al {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Tipo contable ({type}) · válido desde el {from}",
   "{currency} at today's settlement rate": "{currency} al tipo de liquidación de hoy",
+  "Change to give {amount}": "Cambio a devolver {amount}",
   "Advance Deposit Receipt": "Recibo de anticipo",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Hemos recibido un anticipo para su estancia. Este recibo no es una factura fiscal. La factura fiscal se emite a la salida.",
   "COPY – reprint {n}": "COPIA – reimpresión {n}",
