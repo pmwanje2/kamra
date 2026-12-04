@@ -4,8 +4,7 @@ from unittest.mock import patch
 import frappe
 
 from kamra import authz, settings
-from kamra.tests.audit_fixtures import AuditTestCase, PROP_A, PROP_B, ensure_user, make_property
-
+from kamra.tests.audit_fixtures import PROP_A, PROP_B, AuditTestCase, ensure_user, make_property
 
 CONTROLS = ("rates", "comps", "allowances", "corrections", "restrictions", "manager_resign")
 MESSAGE = "Add an 'AI Assistant: 0' line first, so AI agents keep their own limit."
