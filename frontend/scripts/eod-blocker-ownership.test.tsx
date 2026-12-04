@@ -23,12 +23,12 @@ expect.extend({
 
 let root: ReturnType<typeof createRoot>
 const host = document.createElement("div")
-async function renderWizard(count: number, canOverride: boolean) {
+async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   document.body.append(host)
   root = createRoot(host)
   const check = { key: "gl_control_tieout", title: "Accounting GL control tie-out", action: "Reconcile",
-    severity: count ? "block" : "info", count, items: [], can_override_gl_variance: canOverride }
+    severity, count, items: [], can_override_gl_variance: canOverride }
   const state = { business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
   session.mockResolvedValue(state)
@@ -78,8 +78,14 @@ it("allows Finance to record an override reason and close the day", async () => 
   expect(run).toHaveBeenCalledOnce()
 })
 
-it("allows Front Desk to close when the GL check passes", async () => {
-  const close = await renderWizard(0, false)
+it.each([
+  ["balanced", "block"],
+  ["not enabled", "info"],
+] as const)("allows Front Desk to close when the GL check is %s", async (_state, severity) => {
+  const close = await renderWizard(0, false, severity)
+  expect(close).not.toBeDisabled()
+  expect(close.getAttribute("aria-describedby")).toBeNull()
+  expect(document.getElementById("audit-blocker-owner")).toBeNull()
   await act(async () => close.click())
   expect(run).toHaveBeenCalledOnce()
 })
