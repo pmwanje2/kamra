@@ -54,3 +54,13 @@ it.each(["frappe.exceptions.ValidationError", "frappe.exceptions.ValidationError
     expect(response([{ message: refusal }], exception)).toBe(refusal)
   },
 )
+
+it("shows the missing field after a Payment Entry alert", () => {
+  const message = "Error: Value missing for Payment Entry: Cost Center"
+  const exception = "frappe.exceptions.MandatoryError: [Payment Entry, None]: cost_center"
+  expect(response([{ ...notice, alert: 1 }, { message }], exception, "MandatoryError")).toBe(message)
+})
+
+it("uses the alert when it is the only message and there is no exception", () => {
+  expect(response([{ ...notice, alert: 1 }])).toBe(notice.message)
+})
