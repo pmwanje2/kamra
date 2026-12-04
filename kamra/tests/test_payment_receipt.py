@@ -73,7 +73,7 @@ class TestPaymentReceipt(AuditTestCase):
 			doc.payments[0].transferred_to = "FOLIO-2"
 			self.assertEqual(receipts.payment_receipt(self.folio, self.a)["header"]["status"], "void")
 			doc.payments[0].transferred_to = None
-			doc.append("payments", {"reversal_of": self.a})
+			doc.append("payments", {"reversal_of": self.a, "amount": -20})
 			self.assertEqual(receipts.payment_receipt(self.folio, self.a)["header"]["status"], "void")
 
 	def test_access(self):
@@ -134,6 +134,8 @@ class TestPaymentReceipt(AuditTestCase):
 				return pe
 			return get_doc(dt, *args, **kw)
 		def lookup(doctype, filters=None, *args, **kw):
+			if doctype == "Payment Entry" and filters == pe.name and kw.get("as_dict"):
+				return frappe._dict({field: pe.get(field) for field in args[0]})
 			if doctype == "Payment Entry" and isinstance(filters, dict):
 				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
 			return get_value(doctype, filters, *args, **kw)
@@ -209,3 +211,74 @@ class TestPaymentReceipt(AuditTestCase):
 			keys = {row[0] for row in csv.reader(stream) if row}
 		self.assertTrue({"Choose gross or net for the fixed rate.", "Unknown salutation.",
 			"Group reservations must be Confirmed or Held.", "Enter a reason to reprint this receipt."} <= keys)
+
+	def test_partial_then_full_advance_refund(self):
+		def header():
+			return receipts.payment_receipt(self.folio, self.a)["header"]
+
+		self.assertEqual(header()["status"], "original")
+		api.refund_folio_payment(self.folio, 5, payment_row=self.a, reason="Return part of advance")
+		partial = header()
+		self.assertEqual(partial["status"], "original")
+		self.assertIsNone(partial["cancelled_on"])
+		self.assertEqual(receipts.record_receipt_print(self.folio, self.a)["status"], "original")
+		api.refund_folio_payment(self.folio, 15, payment_row=self.a, reason="Return remaining advance")
+		self.assertEqual(header()["status"], "void")
+		self.assertEqual(receipts.record_receipt_print(self.folio, self.a)["status"], "void")
+
+	def test_linked_refunds_use_home_currency_precision(self):
+		with self.bridge() as (row, pe, _):
+			doc = receipts._read_folio(self.folio)
+			doc.append("payments", {"refund_of": row.name, "amount": -5})
+			final = doc.append("payments", {"reversal_of": pe.name, "amount": -14.99})
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["header"]["status"], "original")
+			final.amount = -14.999999999
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["header"]["status"], "void")
+
+	def test_transfer_out_prints_have_their_own_history(self):
+		with self.bridge() as (row, pe, _):
+			doc = receipts._read_folio(self.folio)
+			out = doc.append("payments", {"name": "UT-OUT", "amount": -5, "transferred_to": "OTHER-FOLIO",
+				"payment_entry": pe.name, "mode": row.mode, "payment_kind": row.payment_kind})
+			self.assertEqual(receipts.record_receipt_print(self.folio, out.name)["status"], "void")
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["header"]["status"], "original")
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 1)
+			self.assertEqual(receipts.record_receipt_print(self.folio, out.name)["revision"], 2)
+
+	def assert_linked_source(self, row, pe):
+		doc = receipts.payment_receipt(self.folio, row.name)
+		self.assertEqual((doc["header"]["receipt_no"], doc["payment"]["mode"], doc["header"]["received_on"]),
+			(pe.name, pe.mode_of_payment, pe.creation))
+
+	def test_sales_order_deposit_uses_explicit_entry(self):
+		with self.bridge() as (row, pe, _):
+			pe.kamra_ref = None
+			pe.creation = "2026-03-01 10:11:12"
+			self.assert_linked_source(row, pe)
+
+	def test_transferred_in_receipt_uses_explicit_entry(self):
+		with self.bridge() as (row, pe, _):
+			row.transferred_from = pe.kamra_ref = "OTHER-FOLIO"
+			pe.creation = "2026-03-01 10:11:12"
+			self.assert_linked_source(row, pe)
+
+	def test_explicit_reversal_link_keeps_native_details_and_separate_history(self):
+		with self.bridge() as (row, pe, _):
+			pe.kamra_ref = None
+			doc = receipts._read_folio(self.folio)
+			out = doc.append("payments", {"name": "UT-REV", "reversal_of": pe.name,
+				"amount": -20, "mode": row.mode, "payment_kind": "Refund"})
+			self.assert_linked_source(out, pe)
+			self.assertEqual(receipts.record_receipt_print(self.folio, out.name)["revision"], 1)
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 1)
+
+	def test_existing_plain_reference_audit_survives_native_permission_change(self):
+		with self.bridge() as (row, pe, permission):
+			# The older printer used the PE number even when the sole link was a reference.
+			receipts.record_receipt_print(self.folio, row.name)
+			row.payment_entry = None
+			self.assert_linked_source(row, pe)
+			permission.return_value = False
+			preview = receipts.payment_receipt(self.folio, row.name)["header"]
+			self.assertEqual((preview["receipt_no"], preview["status"]), (f"{self.folio}/{row.idx}", "copy"))
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 2)
