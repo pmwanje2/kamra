@@ -803,6 +803,9 @@ def list_setting(property: str | None, key: str) -> list[str]:
 
 
 def _coerce(spec: S, val):
+	if spec.key in GATES.values():
+		# A malformed stored value must never waive a manager's approval.
+		return int(val not in (0, "0", "false"))
 	if spec.type == "number":
 		f = float(val)
 		return int(f) if f.is_integer() and not isinstance(spec.default, float) else f
@@ -1072,7 +1075,7 @@ def _validate_approval_limits(before, changes):
 
 def _validate(spec: S, val):
 	if spec.type == "check":
-		return 1 if val in (1, "1", True, "true") else 0
+		return _coerce(spec, val)
 	if spec.type == "number":
 		if val in (None, ""):
 			return spec.default

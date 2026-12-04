@@ -1,9 +1,9 @@
 """Property manager approval policy, evaluated after action-specific permission checks."""
 
+import math
 from dataclasses import dataclass
 
 import frappe
-from frappe.utils import cint
 
 from kamra import authz
 
@@ -34,16 +34,15 @@ def is_agent_origin() -> bool:
 	return bool(_is_agent() or frappe.flags.get("kamra_agent_origin"))
 
 
-def _when_off(property, control, amount_home, company, waive_when_off):
+def _waiver(property, control, amount_home, company):
 	if amount_home is not None:
+		amount_home = float(amount_home)
 		cap = authz.floor_override_max_amount(property, company)
 		if (authz.doa_floor_bridge_active() or cap is not None) and (
-			cap is None or cap <= 0 or amount_home > cap
+			cap is None or cap <= 0 or not math.isfinite(amount_home) or amount_home > cap
 		):
 			return Gate(control, True, False, None, "doa_cap")
-	if waive_when_off:
-		return Gate(control, False, True, POLICY_STATE, "policy_off")
-	return Gate(control, False, False, None, "not_needed")
+	return Gate(control, False, True, POLICY_STATE, "policy_off")
 
 
 def gate(property: str, control: str, *, legacy_required: bool,
@@ -55,9 +54,9 @@ def gate(property: str, control: str, *, legacy_required: bool,
 		return Gate(control, False, False, None, "not_needed")
 	if is_agent_origin():
 		return Gate(control, True, False, None, "agent_origin")
-	if cint(get_setting(property, key, 1)):
+	if get_setting(property, key, 1):
 		return Gate(control, True, False, None, "policy_on")
-	return _when_off(property, control, amount_home, company, True)
+	return _waiver(property, control, amount_home, company)
 
 
 def gate_existing(property: str, control: str, *, setting_on: bool, waive_when_off: bool = False,
@@ -66,7 +65,9 @@ def gate_existing(property: str, control: str, *, setting_on: bool, waive_when_o
 		return Gate(control, True, False, None, "agent_origin")
 	if setting_on:
 		return Gate(control, True, False, None, "policy_on")
-	return _when_off(property, control, amount_home, company, waive_when_off)
+	if not waive_when_off:
+		return Gate(control, False, False, None, "not_needed")
+	return _waiver(property, control, amount_home, company)
 
 
 def record_waiver(g: Gate, *, property, action, reference_doctype, reference_name,

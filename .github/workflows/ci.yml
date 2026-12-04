@@ -277,13 +277,19 @@ jobs:
         working-directory: frappe-bench
         run: |
           set -o pipefail
+          count=0
           for f in apps/kamra/kamra/tests/test_fdq_*.py; do
             [ -f "$f" ] || continue
+            count=$((count + 1))
             m=$(basename "$f" .py)
             bench --site test.localhost run-tests --module "kamra.tests.$m" 2>&1 | tee "$m.out"
             grep -qE "^OK($| [(])" "$m.out"
             if grep -q "^FAILED" "$m.out"; then exit 1; fi
           done
+          if [ "$count" -eq 0 ]; then
+            echo "No front desk approval test modules matched test_fdq_*.py" >&2
+            exit 1
+          fi
 
       - name: Run owner mobile, P7 early departure and R2 regressions in one process
         run: |
