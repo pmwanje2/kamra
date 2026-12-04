@@ -40,6 +40,10 @@ beforeEach(() => {
   })
 })
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals() })
+function overrideRateResponse(response: object) {
+  const original = rpc.getMockImplementation()!
+  rpc.mockImplementation((method, args) => method.endsWith("list_exchange_rates") ? Promise.resolve(response) : original(method, args))
+}
 async function openBill() {
   await act(async () => root.render(<MemoryRouter initialEntries={["/billing/FX"]}><Routes>
     <Route path="/billing/:name" element={<FolioView />} />
@@ -66,6 +70,17 @@ it("offers only tenderable foreign currencies in Show in", async () => {
   const select = [...host.querySelectorAll("select")].find(s => s.closest("label")?.textContent?.includes("Show in"))
   expect([...select!.options].map(option => option.value)).toEqual(["", "USD"])
   expect(select!.options[1].textContent).toContain("at today's settlement rate")
+})
+it("honors an empty settlement book even when the alias and desk have rows", async () => {
+  overrideRateResponse({ settlement_rates: [], tender_rates: [usd], rates: [{ ...usd, market_rate: 4262.604118 }] })
+  await openBill()
+  expect(usdButton().disabled).toBe(true)
+})
+it("accepts a rate-only alias row and discloses an open-ended validity period", async () => {
+  overrideRateResponse({ tender_rates: [{ ...usd, settlement_rate: undefined, valid_through: undefined }] })
+  await openBill()
+  await act(async () => usdButton().click())
+  expect(host.textContent).toMatch(/Book rate \(M\).*4,?198\.45.*valid from 2026-12-01(?! to)/)
 })
 it.each([["USD", usd.rate], ["EUR", 4451.67], ["GBP", 5202.35]] as const)(
   "settles rounded home balances for 1 through 1000 %s", (currency, rate) => {

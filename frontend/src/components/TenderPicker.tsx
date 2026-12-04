@@ -10,8 +10,16 @@ type Vocabulary = {
   tender_modes?: TenderMode[] | null
   fx_currencies?: string[]
 }
-type Rate = { currency: string; rate_date: string; buy_rate: number; settlement_rate?: number; market_rate?: number }
-type Rates = { business_date: string; rates: Rate[]; tender_rates?: Rate[] }
+type Rate = {
+  currency: string
+  rate_date: string
+  rate?: number
+  settlement_rate?: number
+  rate_type?: string
+  valid_through?: string | null
+  tenderable?: boolean
+}
+type Rates = { settlement_rates?: Rate[]; tender_rates?: Rate[] }
 type Choice = { mode: string; currency: string }
 type SettlementRates = Readonly<Record<string, number>>
 
@@ -38,12 +46,12 @@ export function useTenderRates(property: string, enabled = true) {
     return () => { active = false }
   }, [property, enabled])
   const data = state?.property === property ? state.data : undefined
+  const rates = (data?.settlement_rates ?? data?.tender_rates ?? [])
+    .filter((r) => r.tenderable !== false && Number(r.settlement_rate ?? r.rate) > 0)
   const today: SettlementRates = Object.fromEntries(
-    (data?.tender_rates ?? data?.rates ?? [])
-      .filter((r) => r.rate_date === data?.business_date && Number(r.settlement_rate || r.market_rate || r.buy_rate) > 0)
-      .map((r) => [r.currency, Number(r.settlement_rate || r.market_rate || r.buy_rate)]),
+    rates.map((r) => [r.currency, Number(r.settlement_rate ?? r.rate)]),
   )
-  return { today, rates: data?.rates ?? [] }
+  return { today, rates }
 }
 
 export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): TenderMode[] {
@@ -133,11 +141,12 @@ export function TenderInput({ currency, value, full, onChange, onFull }: {
 }
 
 export default function TenderPicker({
-  home, chosen, modes, rates = {}, onChange, fixedCurrency,
+  home, chosen, modes, rates = {}, rateDetails, onChange, fixedCurrency,
 }: {
   home: string
   chosen: Choice
   modes: TenderMode[]
+  rateDetails?: Rate[]
   rates?: SettlementRates
   onChange: (value: Choice) => void
   fixedCurrency?: string
@@ -145,6 +154,7 @@ export default function TenderPicker({
   const { t } = useT()
   const active = modes.find(({ mode }) => mode === chosen.mode)
   const codes = fixedCurrency ? [fixedCurrency] : active?.currencies ?? []
+  const selectedRate = chosen.currency !== home && rateDetails?.find(r => r.currency === chosen.currency)
   const homeOnly = !fixedCurrency && codes.length === 1 && codes[0] === home
   const foreignCurrencies = [...new Set(modes.flatMap(({ currencies }) => currencies.filter((c) => c !== home)))]
   const displayed = homeOnly ? [home, ...foreignCurrencies] : codes
@@ -194,6 +204,15 @@ export default function TenderPicker({
               )
             })}
           </div>
+          {selectedRate && selectedRate.rate_type && <p className="text-xs tabular-nums text-muted-ink">
+            {selectedRate.valid_through
+              ? t("Book rate ({type}) · {rate} · valid from {from} to {to}", {
+                type: selectedRate.rate_type, rate: rates[chosen.currency], from: selectedRate.rate_date, to: selectedRate.valid_through,
+              })
+              : t("Book rate ({type}) · {rate} · valid from {from}", {
+                type: selectedRate.rate_type, rate: rates[chosen.currency], from: selectedRate.rate_date,
+              })}
+          </p>}
           {homeOnly && foreignCurrencies.length > 0 && <p className="text-xs">
             {t("{mode} accepts {currency} only.", { mode: t(chosen.mode), currency: home })}
           </p>}
