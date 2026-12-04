@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 import unittest
 from unittest.mock import Mock
 
@@ -44,8 +45,64 @@ class PinScrubDiagnosticsTest(unittest.TestCase):
 		messages = json.dumps(self.site.local.message_log)
 		for detail in ("boom", "Traceback", "KeyError"):
 			self.assertNotIn(detail, client + messages)
-		for secret in ("4321", "9876", "5678", "3456", "7654", "private-property"):
+		for secret in ("4321", "9876", "5678", "3456", "7654"):
 			self.assertNotIn(secret, client + messages + json.dumps(log))
+
+		self.assertNotIn("private-property", client + messages)
+		if echo:
+			self.assertIn("private-property", log["message"])
+
+	def trigger_failure(self):
+		@self.authz.scrub_pin_arguments
+		def endpoint(pin, qty, code):
+			raise KeyError("boom")
+
+		with self.assertRaises(self.site.ValidationError):
+			endpoint(pin="4321", qty=1, code="e")
+		self.site.log_error.assert_called_once()
+		return self.site.log_error.call_args.kwargs
+
+	def test_error_log_is_deferred(self):
+		self.assertIs(self.trigger_failure().get("defer_insert"), True)
+
+	def test_logger_has_no_active_exception(self):
+		contexts = []
+		self.site.log_error.side_effect = lambda **kwargs: contexts.append(sys.exc_info())
+		self.trigger_failure()
+		self.assertEqual(contexts, [(None, None, None)])
+
+	def test_non_credentials_preserve_diagnostic_details(self):
+		log = self.trigger_failure()
+		self.assertTrue(log["title"].endswith(" KeyError"))
+		self.assertIn(f'File "{__file__}", line ', log["message"])
+		self.assertIn("KeyError: 'boom'", log["message"])
+		self.assertNotIn("4321", log["title"] + log["message"])
+
+	def test_normalized_pin_values_are_scrubbed(self):
+		@self.authz.scrub_pin_arguments
+		def endpoint(pin):
+			raise KeyError(f"boom {int(pin.reveal().strip())}")
+
+		for supplied, echoed in ((" 4321 ", "4321"), ("0123", "123")):
+			with self.subTest(supplied=supplied):
+				with self.assertRaises(self.site.ValidationError):
+					endpoint(supplied)
+				log = self.site.log_error.call_args.kwargs
+				self.assertNotIn(echoed, log["title"] + log["message"])
+
+	def test_form_only_and_named_pin_values_are_scrubbed(self):
+		form_secret = "75648"
+		self.site.local.form_dict["current_password"] = form_secret
+
+		@self.authz.scrub_pin_arguments
+		def endpoint(backup_pin):
+			raise ValueError(f"{form_secret} {backup_pin}")
+
+		with self.assertRaises(self.site.ValidationError):
+			endpoint(" 35176 ")
+		message = self.site.log_error.call_args.kwargs["message"]
+		self.assertNotIn(form_secret, message)
+		self.assertNotIn("35176", message)
 
 	def test_key_error_logs_one_matching_reference(self):
 		self.check_diagnostic(False)
