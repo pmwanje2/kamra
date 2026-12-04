@@ -65,28 +65,38 @@ export function SettlementPreview({
       </p>
     )
   const locale = moneyLocale()
-  const scale = 10 ** moneyDigits(q.home_currency)
-  const rest = (Math.round((balance ?? 0) * scale) - Math.round(q.home_amount * scale)) / scale
   const facts = [
     [t("Amount tendered"), currencyText(q.currency, amount, locale)],
     [t("Exchange rate"), `1 ${q.currency} = ${formatFxRate(q.rate, locale)} ${q.home_currency}`],
     [t("Effective rate date"), tariffDate(q.rate_date, locale)],
     [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale)],
   ]
-  const tone = rest === 0 ? "bg-success-subtle text-success-ink border-success-line"
-    : rest > 0 ? "bg-warning-subtle text-warning-ink border-warning-line" : "bg-info-subtle text-info-ink border-info-line"
   return <dl className="w-full rounded-xl border border-line bg-canvas/80 p-3.5 text-xs" aria-live="polite">
     {facts.map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 py-1">
       <dt>{label}</dt><dd className="text-right font-semibold tabular-nums">{value}</dd>
     </div>)}
-    {balance != null && balance > 0 && <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2.5">
-      <dt className={`rounded-full border px-2 py-1 font-medium ${tone}`}>
-        {rest === 0 ? t("Settled in full") : rest > 0 ? t("Remaining balance") : t("Credit on folio")}
-      </dt>
-      <dd className="font-bold tabular-nums">{currencyText(q.home_currency, Math.abs(rest), locale)}</dd>
-      {rest < 0 && <dd className="w-full text-info-ink">
-        {t("Full tender posts to the folio; do not hand out cash change.")}
-      </dd>}
-    </div>}
+    <SettlementBalance currency={q.home_currency} amount={q.home_amount} balance={balance} />
   </dl>
+}
+
+export function SettlementBalance({ currency, amount, balance, cash = false }: {
+  currency: string; amount: number; balance?: number | null; cash?: boolean
+}) {
+  if (balance == null || balance <= 0) return null
+  const scale = 10 ** moneyDigits(currency)
+  const rest = (Math.round(balance * scale) - Math.round(amount * scale)) / scale
+  const giveChange = cash && rest < 0
+  const formatted = currencyText(currency, Math.abs(rest), moneyLocale())
+  const tone = rest === 0 ? "bg-success-subtle text-success-ink border-success-line"
+    : rest > 0 ? "bg-warning-subtle text-warning-ink border-warning-line" : "bg-info-subtle text-info-ink border-info-line"
+  return <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2.5">
+    <dt className={`rounded-full border px-2 py-1 font-medium ${tone}`}>
+      {giveChange ? t("Change to give {amount}", { amount: formatted })
+        : rest === 0 ? t("Settled in full") : rest > 0 ? t("Remaining balance") : t("Credit on folio")}
+    </dt>
+    {!giveChange && <dd className="font-bold tabular-nums">{formatted}</dd>}
+    {rest < 0 && !giveChange && <dd className="w-full text-info-ink">
+      {t("Full tender posts to the folio; do not hand out cash change.")}
+    </dd>}
+  </div>
 }
