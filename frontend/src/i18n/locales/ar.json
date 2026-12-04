@@ -7517,5 +7517,6 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "يبقى حجز المجموعة مفتوحًا. سدّد فاتورة المجموعة أو رُدّ المبلغ المستحق ثم أغلق الفاتورة قبل إلغاء حجز المجموعة.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · سعر الصرف الدفتري ({type}) · سارٍ من {from} إلى {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · سعر الصرف الدفتري ({type}) · سارٍ من {from}",
-  "{currency} at today's settlement rate": "{currency} بسعر التسوية اليوم"
+  "{currency} at today's settlement rate": "{currency} بسعر التسوية اليوم",
+  "Change to give {amount}": "الباقي الواجب ردّه {amount}"
 }

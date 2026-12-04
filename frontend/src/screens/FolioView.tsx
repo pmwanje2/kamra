@@ -1,4 +1,4 @@
-import { SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
+import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
 import { currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
 import RowCorrection from "../components/RowCorrection"
@@ -647,6 +647,10 @@ export default function FolioView() {
     taxRows.length > 0
   const showLineTax = taxed && !taxUnavailable
   const displayedBalance = windowBalance({ ...data, balance: folio.balance })
+  const tendered = Number(payment.amount)
+  const homePayment = payment.kind === "Payment" && tender.currency === home
+  const homeCash = homePayment && tenderTypeOf(loc, tender.mode) === "Cash"
+  const paymentAmount = homeCash && displayedBalance > 0 ? Math.min(tendered, displayedBalance) : tendered
   const closeHint = displayedBalance !== 0 ? t("Settle the balance before closing this folio.")
     : (folio.folio_type || "Guest") === "Guest" && stay.status === "Checked In"
       ? t("This guest is still in house. Use Settle & continue stay.") : undefined
@@ -2225,6 +2229,9 @@ export default function FolioView() {
                   setPayment({ ...payment, reference: e.target.value })
                 }
               />
+              {homePayment && displayedBalance > 0 && tendered > 0 && <dl aria-live="polite">
+                <SettlementBalance currency={home} amount={tendered} balance={displayedBalance} cash={homeCash} />
+              </dl>}
               {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={displayedBalance} />}
               <Button className="min-h-11 sm:min-h-0"
                 disabled={busy || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
@@ -2236,7 +2243,7 @@ export default function FolioView() {
                       folio: folio.name,
                       mode: tender.mode,
                       kind: payment.kind,
-                      amount: Number(payment.amount),
+                      amount: paymentAmount,
                       reference: payment.reference || undefined,
                       currency: tender.currency, quote_id: quote?.quote?.quote_id,
                       idempotency_key: paymentKey,

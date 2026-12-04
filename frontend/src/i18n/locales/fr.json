@@ -7980,5 +7980,6 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "La réservation de groupe reste ouverte. Réglez la facture du groupe ou remboursez le solde créditeur, puis clôturez la facture avant d’annuler la réservation.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Cours comptable ({type}) · valable du {from} au {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Cours comptable ({type}) · valable à partir du {from}",
-  "{currency} at today's settlement rate": "{currency} au taux de règlement du jour"
+  "{currency} at today's settlement rate": "{currency} au taux de règlement du jour",
+  "Change to give {amount}": "Monnaie à rendre {amount}"
 }

@@ -1636,5 +1636,6 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Bukas pa ang booking ng grupo. Bayaran ang balanse o isauli ang sobrang bayad, at isara ang kuwenta ng grupo bago kanselahin ang booking.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from} hanggang {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from}",
-  "{currency} at today's settlement rate": "{currency} sa halaga ng palitan para sa pagbabayad ngayong araw"
+  "{currency} at today's settlement rate": "{currency} sa halaga ng palitan para sa pagbabayad ngayong araw",
+  "Change to give {amount}": "Sukling ibibigay {amount}"
 }
