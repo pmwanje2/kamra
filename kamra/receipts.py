@@ -113,10 +113,16 @@ def _payment(row, pe, native_key, home):
 		side = "paid" if outbound else "received"
 		currency = pe.get(account + "_account_currency") or home
 		value = pe.get(side + "_amount")
+		home_amount = value if currency == home else pe.get("base_" + side + "_amount")
+		# Each folio receipts its allocation of the voucher, including its own FX.
+		if row.get("transferred_from") or row.get("transferred_to") or abs(_money(row.amount)) != abs(_money(home_amount)):
+			result.update(mode=pe.mode_of_payment, amount=abs(row.amount), currency=home,
+				fx_amount=abs(row.fx_amount) if row.fx_amount is not None else None)
+			return result
 		result.update(mode=pe.mode_of_payment, amount=value, currency=currency,
 			fx_amount=None, fx_currency=None, exchange_rate=None, exchange_rate_date=None)
 		if currency != home:
-			result.update(amount=pe.get("base_" + side + "_amount"), currency=home, fx_amount=value,
+			result.update(amount=home_amount, currency=home, fx_amount=value,
 				fx_currency=currency, exchange_rate=pe.get("source_exchange_rate" if outbound else "target_exchange_rate"),
 				exchange_rate_date=pe.get("posting_date"))
 		else:
