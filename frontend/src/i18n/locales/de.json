@@ -933,5 +933,8 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Beglichen",
   "FX rate diff {amount}": "Kursdifferenz {amount}",
   "Override room discount": "Rabatt für dieses Zimmer ändern",
-  "A fixed rate replaces discounts and typed prices; use one.": "Ein Festpreis ersetzt Rabatte und manuell eingegebene Preise. Wählen Sie eine Option."
+  "A fixed rate replaces discounts and typed prices; use one.": "Ein Festpreis ersetzt Rabatte und manuell eingegebene Preise. Wählen Sie eine Option.",
+  "Apply to all rooms": "Auf alle Zimmer anwenden",
+  "The room discount changed. Review the booking and try again.": "Der Zimmerrabatt hat sich geändert. Prüfen Sie die Buchung und versuchen Sie es erneut.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Ein Gruppenrabatt von bis zu {0}% erfordert die Genehmigung der Leitung."
 }

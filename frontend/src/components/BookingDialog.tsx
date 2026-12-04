@@ -621,6 +621,7 @@ export function BookingDialog(props: {
   // plans and walk-ins included. Group rooms inherit the booking discount.
   const [discount, setDiscount] = useState<DiscountState>(emptyDiscount)
   const [firstRoomDiscount, setFirstRoomDiscount] = useState<DiscountState>()
+  const [applyToAllRooms, setApplyToAllRooms] = useState(true)
   const [discountSupervisor, setDiscountSupervisor] = useState("")
   const [discountPin, setDiscountPin] = useState("")
   const [beneficiary, setBeneficiary] = useState("")
@@ -631,7 +632,7 @@ export function BookingDialog(props: {
     setCompSupervisor("")
     setCompPin("")
   }, [form.rate_plan, form.company])
-  const canDiscount = !agreed.fixed_rate && !!options?.can_discount && otaTotal <= 0
+  const canDiscount = (!agreed.fixed_rate || moreRooms.length > 0) && !!options?.can_discount && otaTotal <= 0
   const discountPlan = form.rate_plan || quote?.rate_plan || ""
   const discountOk = discountEligible(options?.rate_plans, discountPlan)
   // OPERA's Fixed Rate: a Revenue Manager / Hotel Admin may fix the rate of a
@@ -690,21 +691,26 @@ export function BookingDialog(props: {
       return { ...prev, currency: stayBad ? undefined : prev.currency, nights: nextNights }
     })
   }, [rateCurrency, loc.currency])
-  const firstOverride = moreRooms.length > 0 && canDiscount && discountAllowed ? firstRoomDiscount : undefined
+  const firstOverride = !agreed.fixed_rate && moreRooms.length > 0 && canDiscount && discountAllowed ? firstRoomDiscount : undefined
   const groupDiscount = canDiscount && discountAllowed ? discountArgs(discount, stayNights, rateCurrency || undefined) : {}
-  const discountEntered = firstOverride ? discountArgs(firstOverride, stayNights, rateCurrency || undefined) : groupDiscount
+  const discountEntered = agreed.fixed_rate ? {} : firstOverride ? discountArgs(firstOverride, stayNights, rateCurrency || undefined) : groupDiscount
   const discountParam = discountOk || !(discountEntered.discount_type || discountEntered.night_discounts)
     ? discountEntered : { ...discountEntered, fixed_rate: 1 as const }
-  const roomDiscount = (row: ExtraRoom) => row.discount && options?.can_discount && otaTotal <= 0
-    ? discountArgs(row.discount, stayNights, options.rate_plans.find(p => p.name === (row.rate_plan || discountPlan))?.currency || undefined)
-    : groupDiscount
+  const roomDiscount = (row: ExtraRoom) => {
+    if (row.fixed_rate) return {}
+    if (row.discount && options?.can_discount && otaTotal <= 0) {
+      const plan = options.rate_plans.find(p => p.name === (row.rate_plan || discountPlan))
+      return discountArgs(row.discount, stayNights, plan?.currency || undefined)
+    }
+    return applyToAllRooms ? groupDiscount : {}
+  }
   // Key the extra-room previews by price inputs so approval and reason edits keep the signed quote.
   const extraQuoteKey = JSON.stringify(moreRooms.map(r => ({
     property: getCurrentProperty(), room_type: r.room_type, check_in_date: form.check_in_date, check_out_date: checkOut,
     adults: r.adults, children: r.children, meal_plan: r.meal_plan || undefined,
     rate_plan: r.rate_plan || form.rate_plan || undefined, company: form.company || undefined,
     travel_agent: form.travel_agent || undefined, ...fixedQuoteArgs(r.fixed_rate),
-    ...(!r.fixed_rate && roomDiscount(r)),
+    ...roomDiscount(r),
     ...(r.night_prices?.length && canSetPrice ? {night_prices:r.night_prices} : {}),
   })))
   const moreQuotes = extraQuoted?.key === extraQuoteKey ? extraQuoted.rows : []
@@ -998,14 +1004,14 @@ export function BookingDialog(props: {
             // the main room's own nights; each extra room carries its own below
             ...nightPricesParam,
             ...agreedArgs,
-            ...(firstOverride ? {discount_type: null, ...discountEntered, ...discountNote(firstOverride, discountEntered)} : {}),
+            ...(agreed.fixed_rate ? {discount_type: null} : firstOverride ? {discount_type: null, ...discountEntered, ...discountNote(firstOverride, discountEntered)} : {}),
             rate_plan: form.rate_plan || undefined,
           },
           ...moreRooms.map((r) => ({
             ...(r.room ? { room: r.room } : {}),
             ...(r.rate_plan ? { rate_plan: r.rate_plan } : {}),
             ...fixedArgs(r.fixed_rate),
-            ...(r.discount && otaTotal <= 0 && options?.can_discount ? {
+            ...(r.fixed_rate || (!applyToAllRooms && !r.discount) ? { discount_type: null } : r.discount && otaTotal <= 0 && options?.can_discount ? {
               discount_type: null, ...roomDiscount(r), ...discountNote(r.discount, roomDiscount(r)),
             } : {}),
             ...(r.fixed_rate ? {supervisor_user:r.supervisor_user,supervisor_pin:r.supervisor_pin} : {}),
@@ -1303,7 +1309,7 @@ export function BookingDialog(props: {
   const discountAsked = !!(discountParam.discount_type || discountParam.night_discounts)
   const rowDiscountProblem = moreRooms.map((row, i) => {
     const terms = roomDiscount(row)
-    if (row.discount && options?.can_discount && otaTotal <= 0) {
+    if (!row.fixed_rate && row.discount && options?.can_discount && otaTotal <= 0) {
       const preview = moreQuotes[i]
       const error = discountError(row.discount, preview ? discountNights(preview) : undefined, {
         rateCurrency: options.rate_plans.find(p => p.name === (row.rate_plan || discountPlan))?.currency,
@@ -1312,7 +1318,7 @@ export function BookingDialog(props: {
       if (error) return error
     }
     if (!terms.discount_type && !terms.night_discounts) return null
-    if (row.fixed_rate || row.night_prices?.length) return "A fixed rate replaces discounts and typed prices; use one."
+    if (row.night_prices?.length) return "A fixed rate replaces discounts and typed prices; use one."
     if (!discountEligible(options?.rate_plans, row.rate_plan || discountPlan)) return "This rate plan does not allow discounts."
     if (!terms.discount_reason) return "Pick a reason for the discount."
     if (!moreQuotes[i]) return "Select a room type and wait for a valid quote."
@@ -2364,6 +2370,13 @@ export function BookingDialog(props: {
                       nights={dayUse || !quote ? undefined : discountNights(quote)}
                       supervisor={discountSupervisor} pin={discountPin}
                       onSupervisor={setDiscountSupervisor} onPin={setDiscountPin} money={anyMoneyText}>
+                      {moreRooms.length > 0 && discountAllowed && (
+                        <label className="flex items-center gap-2 text-xs text-secondary-ink">
+                          <input type="checkbox" aria-label={t("Apply to all rooms")} checked={applyToAllRooms}
+                            onChange={e => setApplyToAllRooms(e.target.checked)} />
+                          {t("Apply to all rooms")}
+                        </label>
+                      )}
                       {canFixRate && (
                         <label className="flex items-center gap-2 text-xs text-secondary-ink">
                           <input type="checkbox" aria-label={t("Fixed rate override")} checked={fixedOverride}
@@ -2375,7 +2388,7 @@ export function BookingDialog(props: {
                   </div>
                 )}
 
-                {moreRooms.length > 0 && canDiscount && discountAllowed && <RoomDiscountOverride
+                {!agreed.fixed_rate && moreRooms.length > 0 && canDiscount && discountAllowed && <RoomDiscountOverride
                   roomLabel={t("Room {n}", { n: "1" })} active={!!firstOverride}
                   toggle={() => setFirstRoomDiscount(firstOverride ? undefined : emptyDiscount())}>
                   {firstOverride && <DiscountPanel value={firstOverride} onChange={setFirstRoomDiscount}
@@ -2530,9 +2543,6 @@ export function BookingDialog(props: {
                           supervisor={discountSupervisor} pin={discountPin} onSupervisor={setDiscountSupervisor} onPin={setDiscountPin} />}
                       </RoomDiscountOverride>
                     )}
-                    {r.fixed_rate && (groupDiscount.discount_type || groupDiscount.night_discounts) && <p role="alert" className="text-sm text-danger-text">
-                      {t("A fixed rate replaces discounts and typed prices; use one.")}
-                    </p>}
                     {r.fixed_rate && <CurrencyRateField
                       line={{id:i+1, fixed_rate:r.fixed_rate, supervisor:r.supervisor_user || "", pin:r.supervisor_pin || ""}}
                       home={loc.currency} currencies={priceCurrencies} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
