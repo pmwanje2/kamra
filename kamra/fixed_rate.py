@@ -72,10 +72,14 @@ def _entry(property, room_type, home_amount, basis, inclusive, places):
 	return pricing.entry_rate(value, 0, False, places)
 
 
+def _desk_tariff_lower(card, manager, cut, increase):
+	return bool(card.get("tariff") and not manager and cut > 0 and increase == 0)
+
+
 def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_date, *, amount,
                     currency, basis, adults, children, meal_plan, business_date=None,
                     company=None, group_booking=None, extra_beds=0, reason_code=None, **quote_options):
-	from kamra.api import _can_set_rate, desk_limit_pct
+	from kamra.api import _can_set_rate, desk_limit_pct, rate_plan_discount_eligible
 	from kamra.packages import meal_element_package, split_package_night
 
 	if approval_policy.is_agent_origin():
@@ -146,6 +150,8 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 		rows.append(dict(date=day, entry=float(entry), net=float(net), tax=float(tax), levy=float(levy),
 		                 levy_tax=float(levy_tax), meal_carved=float(carved), published=float(published)))
 	manager = _can_set_rate()
+	if _desk_tariff_lower(card, manager, cut, increase):
+		rate_plan_discount_eligible(card.get("rate_plan") or rate_plan, require=True)
 	reason_supervisor = not manager and reason_code and rate_reason(property, reason_code).get("requires_supervisor")
 	gate = approval_policy.gate(property, "rates", legacy_required=not manager and
 	                            (float(cut) > desk_limit_pct(property) + 0.005 or floor or reason_supervisor),
@@ -160,7 +166,7 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	                       fx_date=date, fx_source=source, home_currency=home, nightly=rows,
 	                       total_home=float(total), total_quote_currency=float(pricing.round_rate_amount(total / fx, 0, "Nearest", currency)),
 	                       cut_pct=float(cut), raise_pct=float(increase), needs_supervisor=gate.required,
-	                       approval_waived_by_policy=gate.waived, policy_state="waived" if gate.waived else gate.policy_state,
+	                       approval_waived_by_policy=gate.waived, policy_state=gate.policy_state,
 	                       raise_allowed=manager or float(increase) <= limit + 0.005, raise_limit_pct=limit)
 	return q, gate
 
@@ -241,23 +247,10 @@ def stamp(doc, plan, card, code, note, approver=None, supervisor=None, pin=None)
 	snapshot = {}
 	if card.get("tariff"):
 		snapshot = {"tariff": card["tariff"], "agreed_rate": card["published_agreed_rate"], "company": doc.company}
-	is_discount = (snapshot or doc.rate_plan) and not _can_set_rate() and plan["cut_pct"] and not plan["raise_pct"]
-	cut = plan["cut_pct"]
-	if is_discount:
-		base = sum(n["published"] for n in rows)
-		cut = round(100 * sum(n["published"] - n["entry"] for n in rows) / base, 2)
-	set_authority(doc, "booking_fixed_rate", cut, plan["raise_pct"],
-	              desk_limit_pct(doc.property), plan["raise_limit_pct"], approver, code)
-	if is_discount and not snapshot:
-		published = rows[0]["published"]
-		snapshot["agreed_rate"] = published
-		if any(n["published"] != published for n in rows):
-			snapshot["tariff"] = {"nights": [{"date": n["date"], "agreed_rate": n["published"]} for n in rows]}
-	snapshot["agreed_override"] = booking_terms(plan, code, note)
-	doc.contract_tariff = snapshot
-	doc.flags.kamra_agreed_rate_override = True
+	terms = booking_terms(plan, code, note)
 	doc.flags.kamra_channel_tariff = True
-	if is_discount:
+	if _desk_tariff_lower(card, _can_set_rate(), plan["cut_pct"], plan["raise_pct"]):
+		doc.contract_tariff = snapshot
 		doc.fixed_rate = 0
 		doc.agreed_rate = snapshot["agreed_rate"]
 		home = plan["home_currency"]
@@ -267,9 +260,14 @@ def stamp(doc, plan, card, code, note, approver=None, supervisor=None, pin=None)
 		                                   property=doc.property, rate_currency=currency)
 		_set_discount_inputs(doc, disc, code, 0, supervisor_user=supervisor, supervisor_pin=pin)
 		doc.flags.kamra_discount_context["rate_waiver"] = plan["approval_waived_by_policy"]
-		return
+		return terms
+	set_authority(doc, "booking_fixed_rate", plan["cut_pct"], plan["raise_pct"],
+	              desk_limit_pct(doc.property), plan["raise_limit_pct"], approver, code)
+	doc.contract_tariff = {**snapshot, "agreed_override": terms}
+	doc.flags.kamra_agreed_rate_override = True
 	doc.agreed_rate = rows[0]["entry"]
 	doc.auto_price = doc.fixed_rate = 1
+	return terms
 
 
 def booking_terms(plan, code, note):
@@ -281,10 +279,10 @@ def booking_terms(plan, code, note):
 	}
 
 
-def record_booking(doc, plan, gate, approver):
+def record_booking(doc, plan, gate, approver, terms):
 	from kamra.savings import log_action
 	before = {"nightly": [{"date": row["date"], "published": row["published"]} for row in plan["nightly"]]}
-	after = {**pricing.saved_contract_tariff(doc)["agreed_override"], "nightly": plan["nightly"]}
+	after = {**terms, "nightly": plan["nightly"]}
 	reference = dict(property=doc.property, reference_doctype="Reservation", reference_name=doc.name)
 	for night, row in zip(sorted(doc.night_rates, key=lambda n: str(n.stay_date)), plan["nightly"], strict=True):
 		if str(night.stay_date) != str(row["date"]):

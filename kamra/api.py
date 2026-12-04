@@ -9767,8 +9767,7 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	before = _discount_snapshot(doc)
 	# The fixed-rate preview mutates its document. Keep the booked gross and
 	# original version for the discount writer and its concurrent-save check.
-	discount_candidate = not _can_set_rate() and not doc.fixed_rate and (
-		doc.rate_plan or saved_contract_tariff(doc).get("tariff"))
+	discount_candidate = not _can_set_rate() and not doc.fixed_rate and saved_contract_tariff(doc).get("tariff")
 	repriced = deepcopy(doc) if discount_candidate else doc
 	plan = _rate_override_plan(repriced, agreed_rate, override_currency=override_currency)
 	as_discount = bool(discount_candidate and plan["reduction_pct"] > 0 and not plan["raise_pct"])
@@ -9776,7 +9775,7 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		discount = fixed_rate.plan_stay_discount(doc, plan, reason_code)
 		gate = approval_policy.gate(doc.property, "rates", legacy_required=discount["needs_supervisor"],
 		                            amount_home=discount["discount_total_home"])
-		plan.update(reduction_pct=discount["effective_pct"], needs_supervisor=gate.required or discount["comp"],
+		plan.update(reduction_pct=discount["max_pct"], needs_supervisor=gate.required or discount["comp"],
 		            policy_state=gate.policy_state,
 		            approval_waived_by_policy=gate.waived and not discount["comp"],
 		            override_discount_total_home=discount["discount_total_home"])
@@ -9787,6 +9786,9 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		if plan["raises"]:
 			_refuse_agent_rate(_("An AI agent can lower a stay's rate, not raise it."))
 		if plan["needs_supervisor"] or code.requires_supervisor:
+			if plan["reduction_pct"] <= plan["limit_pct"] + 0.005:
+				why_approval = _("A night under the rate floor") if plan["floor_breach"] else _("The reason")
+				_refuse_agent_rate(_("{0} needs a manager's sign-off.").format(why_approval))
 			_refuse_agent_rate(_("A cut of {0}% is over the front desk's limit of {1}%, "
 			                     "or the reason needs a manager.").format(
 				f"{plan['reduction_pct']:g}", f"{plan['limit_pct']:g}"))
@@ -9800,6 +9802,9 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 					frappe.throw(_("{0} is under the rate floor: a Hotel Admin or Finance user "
 					               "signs it off with their PIN.").format(", ".join(plan["floor_breach"])),
 					             frappe.PermissionError)
+				if plan["reduction_pct"] <= plan["limit_pct"] + 0.005:
+					frappe.throw(_("{0} needs a manager's sign-off: a Hotel Admin or Finance user signs "
+					               "it off with their PIN.").format(_("The reason")), frappe.PermissionError)
 				frappe.throw(_("A cut of {0}% is over the front desk's limit of {1}%, "
 				               "or the reason needs a manager: a Hotel Admin or Finance "
 				               "user signs it off with their PIN.").format(
@@ -9818,8 +9823,8 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		_require_price_confirmation(plan, confirm_price)
 		doc.flags.kamra_agreed_rate_override = True
 		doc.fixed_rate = 1
-	fixed_rate.set_authority(doc, "set_agreed_rate", plan["reduction_pct"], plan["raise_pct"],
-	                         plan["limit_pct"], plan["raise_limit_pct"], approver, reason_code)
+		fixed_rate.set_authority(doc, "set_agreed_rate", plan["reduction_pct"], plan["raise_pct"],
+		                         plan["limit_pct"], plan["raise_limit_pct"], approver, reason_code)
 	# the role and limit checks above are the permission; Revenue Manager
 	# has no write DocPerm on Reservation
 	doc.save(ignore_permissions=True)
@@ -9963,6 +9968,17 @@ def _discount_reason(reason_code, property: str) -> frappe._dict:
 	return code
 
 
+def rate_plan_discount_eligible(rate_plan, *, require=False):
+	flag = frappe.db.get_value("Rate Plan", rate_plan, "discount_eligible") if rate_plan else None
+	eligible = flag is None or bool(cint(flag))
+	if require and not eligible:
+		frappe.throw(_("The rate plan {0} can't be discounted at the desk. A Revenue Manager "
+		               "or Hotel Admin can fix the rate instead.").format(
+			frappe.db.get_value("Rate Plan", rate_plan, "rate_plan_name") or rate_plan),
+			title=_("Discount"))
+	return eligible
+
+
 def discount_governance(property: str, room_type: str | None, rate_plan: str | None,
                         nightly: list[dict], *, reason_code: str | None = None,
                         fixed_rate=0, check: bool = False,
@@ -10052,8 +10068,6 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	limit = desk_limit_pct(property)
 	agent = _is_agent()
 	manager = _can_set_rate() and not agent
-	flag = frappe.db.get_value("Rate Plan", rate_plan, "discount_eligible") if rate_plan else None
-	eligible = flag is None or bool(cint(flag))
 	fixed = bool(cint(fixed_rate)) or any(
 		cint((n.get("night_discount") or {}).get("fixed_rate")) for n in discounted)
 	codes, reason_ok = {}, True
@@ -10070,6 +10084,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	reason_sup = any(cint(c.requires_supervisor) for c in codes.values())
 	desk_needs = max_pct > limit + 0.005 or bool(floor_breach) or reason_sup
 	needs_supervisor = bool(discounted) and ((not manager and desk_needs) or comp)
+	eligible = rate_plan_discount_eligible(rate_plan, require=check and discounted and not (fixed or fixed_held))
 	out = {
 		"base_total": round(base_total, places), "discount_total": round(discount_total, places),
 		"discount_total_home": round(discount_total, places),
@@ -10097,11 +10112,6 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			_refuse_agent_rate(_("An AI agent can't fix a rate."))
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can fix a rate to discount it."),
 		             frappe.PermissionError)
-	if not eligible and not (fixed or fixed_held):
-		frappe.throw(_("The rate plan {0} can't be discounted at the desk. A Revenue Manager "
-		               "or Hotel Admin can fix the rate instead.").format(
-			frappe.db.get_value("Rate Plan", rate_plan, "rate_plan_name") or rate_plan),
-			title=_("Discount"))
 	if not needs_supervisor:
 		return out
 	# Only a rate writer that already granted a K0 waiver requests this.
@@ -12395,12 +12405,12 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 			if (salutation or "").strip():
 				frappe.db.set_value("Guest", guest, "salutation", salutation)
 			if plan:
-				stamp(doc, plan, quote, fixed_rate_reason_code, fixed_rate_note, fixed_approver,
-				      supervisor_user, supervisor_pin)
+				terms = stamp(doc, plan, quote, fixed_rate_reason_code, fixed_rate_note, fixed_approver,
+				              supervisor_user, supervisor_pin)
 			doc.insert(ignore_permissions=False)
 			if plan:
 				from kamra.fixed_rate import record_booking
-				record_booking(doc, plan, fixed_gate, fixed_approver)
+				record_booking(doc, plan, fixed_gate, fixed_approver, terms)
 			if gate_credit:
 				from kamra.credit import enforce_company_credit
 				try:
