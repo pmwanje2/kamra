@@ -4995,7 +4995,7 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 	(`kamra_ref == doc.name`), and follows `kamra_rebill_of` when a linked
 	invoice was cancelled or credited and replaced. Never imports accounting
 	internals. Returns `(current_si, source_si, state)` where `state` is one of
-	`"none"`, `"submitted"`, `"not_final"`, or `"unavailable"`.
+	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, or `"unavailable"`.
 	"""
 	si_name = doc.get("sales_invoice")
 	if not si_name:
@@ -5045,6 +5045,8 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents,
 		)
 		if doc.name not in active:
+			if doc.name in paths and si.docstatus == 2 and si.get("kamra_ref") == doc.name:
+				return None, None, "cancelled"
 			return None, None, "not_final" if doc.name in paths else "unavailable"
 		path = paths[doc.name]
 		if not _readable_invoice_names(path, filter_list=indexed).issuperset(path):
@@ -5713,7 +5715,7 @@ def folio_invoice(folio: str):
 	if acct_state == "submitted" and acct_si is not None:
 		settled = True
 		doc_number = acct_si.name
-	elif acct_state in ("unavailable", "not_final"):
+	elif acct_state in ("unavailable", "not_final", "cancelled"):
 		settled = False
 		doc_number = doc.name
 	else:
@@ -5827,6 +5829,12 @@ def folio_invoice(folio: str):
 	if "sales_invoice" in folio_dict:
 		folio_dict["sales_invoice"] = credit.get("sales_invoice")
 	billing_contract = active_billing_contract(res) if res else None
+	is_void = acct_state == "cancelled" or doc.docstatus == 2 or credit.get("credit_status") == "Credited"
+	if final and not doc.get("sales_invoice") and _money(doc.grand_total) > 0:
+		notes = frappe.get_all("Credit Note", filters={
+			"folio": doc.name, "original_invoice": number, "status": "Issued",
+		}, pluck="amount")
+		is_void = is_void or sum(map(_money, notes)) >= _money(doc.grand_total)
 	return {
 		"folio": folio_dict,
 		**credit,
@@ -5852,6 +5860,7 @@ def folio_invoice(folio: str):
 			"title": doc_title,
 			"title_local": (statutory or {}).get("title_ar"),
 			"is_final": final,
+			"is_void": is_void,
 			"number": number,
 			"internal_number": internal_number,
 			"reprint": None,

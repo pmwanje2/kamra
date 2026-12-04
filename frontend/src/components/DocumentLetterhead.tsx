@@ -25,7 +25,7 @@ export function DocumentLegend({ revision, isVoid, isDraft }: {
 export function DocumentLetterhead({ property }: { property: LetterheadProperty }) {
   const { t } = useT()
   return <header className="flex min-w-0 items-start gap-3 break-inside-avoid">
-    {property.logo_url && <img src={property.logo_url} alt="" className="size-12 shrink-0 object-contain" />}
+    {property.logo_url && <img src={property.logo_url} alt="" onError={event => { event.currentTarget.style.display = "none" }} className="size-12 shrink-0 object-contain" />}
     <div className="min-w-0 break-words text-sm text-muted-ink">
       <h2 className="text-xl font-semibold text-ink">{property.legal_name || property.name}</h2>
       {property.legal_name && property.name !== property.legal_name && <p>{property.name}</p>}

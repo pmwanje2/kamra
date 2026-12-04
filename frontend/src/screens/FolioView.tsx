@@ -1093,7 +1093,8 @@ export default function FolioView() {
                   {t("Place of supply")}: {property.place_of_supply}
                 </p>
               )}
-              <DocumentLegend revision={prints} isVoid={doc?.is_void} />
+              {doc?.is_final && <DocumentLegend revision={prints} isVoid={doc.is_void} />}
+              {!doc?.is_final && doc?.is_void && <Badge tone="rose">{t("VOID")}</Badge>}
               {data.fiscal ? (
                 <FiscalDocument fiscal={data.fiscal} verifiedInvoice={folio.sales_invoice ?? null} internalNumber={doc?.internal_number} />
               ) : !doc?.is_final && (

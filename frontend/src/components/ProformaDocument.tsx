@@ -1,7 +1,7 @@
 import { useT } from "../lib/i18n"
 import { fmtMoney, type MoneyContext } from "../lib/money"
 import { formatDate } from "../lib/utils"
-import { DocumentLegend, DocumentLetterhead, type LetterheadProperty } from "./DocumentLetterhead"
+import { DocumentLetterhead, type LetterheadProperty } from "./DocumentLetterhead"
 
 interface EstimateLine {
   posting_date: string
@@ -42,7 +42,6 @@ export function ProformaDocument({ payload }: { payload: Proforma }) {
     <header className="flex flex-wrap items-center gap-3 border-y border-line py-3">
       <h1 className="text-xl font-semibold">{t("Proforma")} · {payload.proforma}</h1>
       <span>{formatDate(payload.issued_on || payload.invoice.document?.date)}</span>
-      <DocumentLegend revision={payload.revision} isVoid={payload.is_void} />
     </header>
     <section>
       <p className="font-semibold">{guest.name}</p>

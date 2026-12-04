@@ -55,20 +55,15 @@ def _closing_reversal(doc, row, originals):
 	return None
 
 
-def _voucher(folio, row):
-	link = row.get("payment_entry") or row.get("reversal_of")
-	native_key, belongs = _native_link(folio, link, row.reference)
-	pe = None
-	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
-		pe = frappe.get_doc("Payment Entry", native_key)
-	return link, native_key, belongs, pe
-
-
 def _source(doc, payment):
 	row = next((r for r in doc.payments if r.name == payment and r.parent == doc.name), None)
 	if not row:
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
-	link, native_key, belongs, pe = _voucher(doc.name, row)
+	link = row.get("payment_entry") or row.get("reversal_of")
+	native_key, belongs = _native_link(doc.name, link, row.reference)
+	pe = None
+	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
+		pe = frappe.get_doc("Payment Entry", native_key)
 
 	outgoing = row.get("transferred_to") or row.get("reversal_of")
 	originals = {row.name}
@@ -97,7 +92,7 @@ def _history(folio, number):
 	return {"folio": folio, "reprint_of": "Payment Receipt", "internal_number": number}
 
 
-def _customer_reference(row, pe, native_key):
+def _payment(row, pe, native_key, home):
 	internal_refs = {native_key, row.name, row.parent, row.get("payment_entry"), row.get("reversal_of"),
 		row.get("idempotency_key"), pe and pe.get("reference_no")}
 	ref = row.reference
@@ -107,29 +102,6 @@ def _customer_reference(row, pe, native_key):
 		"Payment Entry", {"name": native_key, "reference_no": ref}
 	):
 		ref = None
-	return ref
-
-
-def document_payment_rows(folio, payments):
-	if not payments:
-		return []
-	doc = _read_folio(folio)
-	by_name = {row.name: row for row in doc.payments}
-	rows = []
-	for payment in payments:
-		row = by_name[payment["row"]]
-		_, native_key, _, pe = _voucher(doc.name, row)
-		rows.append({
-			**payment,
-			"receipt_no": pe.name if pe else f"{doc.name}/{row.idx}",
-			"mode_label": pe.mode_of_payment if pe else row.mode,
-			"reference": _customer_reference(row, pe, native_key),
-		})
-	return rows
-
-
-def _payment(row, pe, native_key, home):
-	ref = _customer_reference(row, pe, native_key)
 	owner = (pe and pe.owner) or row.owner
 	result = dict(mode=row.mode, amount=row.amount, currency=home if row.fx_amount else row.currency or home, reference=ref,
 		received_by=get_fullname(owner) if owner else None, exchange_rate=row.exchange_rate,
