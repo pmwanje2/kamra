@@ -1,0 +1,362 @@
+import { useEffect, useRef, useState } from "react"
+import type { BookingInitial } from "../AppShell"
+import { call, getCurrentProperty, newIdempotencyKey } from "../lib/api"
+import { useCashierAuth } from "../lib/cashierAuth"
+import { useT } from "../lib/i18n"
+import { useLocale, fmtMoney } from "../lib/money"
+import { shiftDate } from "../lib/stay"
+import {
+  bookingRequest,
+  validateStay,
+  handoff,
+  newStay,
+  preferFull,
+  quoteArgs,
+  rateProblem,
+  setPreferFull,
+  usePriceCurrencies,
+  type Options,
+  type QuickQuote,
+  type Stay,
+} from "../lib/quickReservation"
+import { currencyText } from "./ContractTariff"
+import { useSettlementQuote } from "./SettlementPreview"
+import DepositPanel, { type DepositState } from "./DepositPanel"
+import GuestQuickFields from "./quick/GuestQuickFields"
+import RoomLine from "./quick/RoomLine"
+import StayBar from "./quick/StayBar"
+import MoreDetailsDrawer from "./quick/MoreDetailsDrawer"
+
+export default function QuickReservationDialog({
+  initial,
+  viewer,
+  onClose,
+  onBooked,
+}: {
+  initial: BookingInitial
+  viewer: string
+  onClose: () => void
+  onBooked: () => void
+}) {
+  const { t } = useT()
+  const loc = useLocale()
+  const home = loc.currency
+  const property = getCurrentProperty()
+  const [s, set] = useState(() => newStay(initial))
+  const [options, setOptions] = useState<Options | null>(null)
+  const currencies = usePriceCurrencies(options, home)
+  const [more, setMore] = useState(false)
+  const [always, setAlways] = useState(() => preferFull(viewer))
+  const [error, setError] = useState("")
+  const [attempted, attempt] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [partial, setPartial] = useState("")
+  const [deposit, setDeposit] = useState<{ reservation: string; deposit: DepositState } | null>(null)
+  const [key] = useState(newIdempotencyKey)
+  const [result, setResult] = useState<{ key: string; rows: QuickQuote[]; error?: string }>()
+  const { status: pinStatus, ensureUnlocked } = useCashierAuth()
+  const dialog = useRef<HTMLDivElement>(null)
+  const nextId = useRef(2)
+  const change = (patch: Partial<Stay>) => set((prev) => ({ ...prev, ...patch }))
+  const foreign = s.mode === "Walk-in" && s.currency !== home ? s.currency : ""
+  const fx = useSettlementQuote(property, foreign, s.payment_amount)
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    dialog.current?.focus()
+    return () => opener?.focus()
+  }, [])
+  useEffect(() => {
+    let live = true
+    call<Options>("kamra.api.booking_options", { property })
+      .then((o) => {
+        if (!live) return
+        setOptions(o)
+        set((prev) => {
+          const date = initial.date || o.property?.local_datetime?.slice(0, 10) || prev.check_in_date
+          return {
+            ...prev,
+            check_in_date: date,
+            check_out_date: shiftDate(date, initial.nights || 1),
+            check_in_time: o.property?.checkin_time?.slice(0, 5) || "",
+            check_out_time: o.property?.checkout_time?.slice(0, 5) || "",
+            rooms: prev.rooms.map((r) => ({
+              ...r,
+              room_type: r.room_type || o.room_types?.[0]?.name || "",
+              rate_plan: o.default_rate_plan || o.default_plan || "",
+              meal_plan: o.meal_plans?.find((m) => m.is_default)?.name || "",
+            })),
+          }
+        })
+      })
+      .catch((e) => {
+        if (live) setError(String(e))
+      })
+    return () => {
+      live = false
+    }
+  }, [property, initial])
+  const request = JSON.stringify(s.rooms.map((r) => quoteArgs(property, s, r)))
+  useEffect(() => {
+    let live = true
+    const args = JSON.parse(request) as ReturnType<typeof quoteArgs>[]
+    if (args.some((a) => !a.room_type || a.check_in_date >= a.check_out_date || a.fixed_rate_amount === 0))
+      return
+    const timer = setTimeout(() => {
+      Promise.all(args.map((a) => call<QuickQuote>("kamra.api.get_quote", a)))
+        .then((rows) => {
+          if (live) setResult({ key: request, rows })
+        })
+        .catch((e) => {
+          if (live) setResult({ key: request, rows: [], error: String(e) })
+        })
+    }, 250)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [request])
+  const current = result?.key === request ? result : undefined
+  const rows = current?.rows ?? []
+  const blocked = s.rooms.map((r, i) => rateProblem(r, rows[i]?.fixed_rate)).find(Boolean)
+  const issues = validateStay(s, options)
+  if (
+    s.payment_amount < 0 ||
+    (s.mode === "Walk-in" &&
+      s.payment_amount > 0 &&
+      (!s.payment_mode || !s.currency || (foreign && !fx?.quote)))
+  )
+    issues.push(["", "Check payment details."])
+  const resize = (delta: number) =>
+    change({
+      rooms:
+        delta < 0
+          ? s.rooms.slice(0, -1)
+          : [
+              ...s.rooms,
+              {
+                ...s.rooms[0],
+                id: nextId.current++,
+                room: "",
+                fixed_rate: undefined,
+                supervisor: "",
+                pin: "",
+              },
+            ],
+    })
+  async function submit() {
+    attempt(true)
+    if (issues.length || blocked || busy || rows.length !== s.rooms.length) return
+    setBusy(true)
+    setError("")
+    try {
+      if (s.mode === "Walk-in" && s.payment_amount > 0 && pinStatus?.required) await ensureUnlocked()
+      const req = bookingRequest(property, { ...s, quote_id: fx?.quote?.quote_id || "" })
+      const out = await call<{ reservation: string; deposit?: DepositState; skipped?: { reason: string }[] }>(
+        req.method,
+        { ...req.args, idempotency_key: key },
+      )
+      onBooked()
+      let due = out.deposit
+      if (
+        !due &&
+        out.reservation &&
+        req.method === "kamra.api.create_booking" &&
+        options?.property?.deposit_pct
+      ) {
+        due = await call<{ deposit?: DepositState }>("kamra.api.reservation_detail", {
+          reservation: out.reservation,
+        })
+          .then((detail) => detail.deposit)
+          .catch(() => undefined)
+      }
+      if (due && out.reservation) setDeposit({ reservation: out.reservation, deposit: due })
+      else if (out.skipped?.length) {
+        setPartial(out.skipped.map((r) => r.reason).join(" · "))
+        return
+      } else onClose()
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-canvas/80 p-2">
+      <div
+        role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
+        aria-labelledby="quick-title"
+        ref={dialog}
+        className="quick-book flex max-h-full w-full max-w-6xl min-w-0 flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-surface p-4 text-sm text-ink shadow-xl"
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !busy) onClose()
+          if (e.key !== "Tab") return
+          const items = Array.from(
+            e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled"),
+          ).filter((el) => el.getClientRects().length)
+          const first = items[0],
+            last = items[items.length - 1]
+          if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {
+            e.preventDefault()
+            last?.focus()
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault()
+            first?.focus()
+          }
+        }}
+      >
+        <style>{`
+      .quick-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.5rem;align-items:end}
+      .quick-book label {display:block;min-width:0}
+      .quick-book :is(input:not([type=checkbox]),select) {display:block;border:1px solid var(--color-control);border-radius:.375rem;padding:.2rem .4rem;width:100%;min-width:0;background:var(--color-surface);height:2rem}
+      .quick-book select[autocomplete="tel-country-code"] {width:5rem}
+      .quick-book button {padding:.25rem .55rem;border-radius:.375rem}
+      .quick-book [aria-invalid=true], .quick-book input:user-invalid {border-color:var(--color-danger-line-strong)}
+      .quick-book button:disabled {opacity:.55}
+      @media(max-width:719px){.quick-grid{grid-template-columns:minmax(0,1fr)}}
+    `}</style>
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="quick-title" className="text-lg font-semibold">
+            {t("New booking")}
+          </h2>
+          {!deposit && (
+            <div
+              role="radiogroup"
+              aria-label={t("Reservation mode")}
+              className="flex rounded-lg border border-line"
+            >
+              {["Confirm", "Hold", "Walk-in"].map((mode) => (
+                <button
+                  key={mode}
+                  role="radio"
+                  aria-checked={s.mode === mode}
+                  disabled={mode === "Walk-in" && s.rooms.length > 1}
+                  className={s.mode === mode ? "bg-accent-subtle text-accent-ink" : ""}
+                  onClick={() => change({ mode })}
+                >
+                  {t(mode)}
+                </button>
+              ))}
+            </div>
+          )}
+        </header>
+        {partial ? (
+          <>
+            <p role="alert">
+              {t("Group booking result")} {partial}
+            </p>
+            <button onClick={onClose}>{t("Close")}</button>
+          </>
+        ) : deposit ? (
+          <>
+            <DepositPanel
+              {...deposit}
+              guestPhone={s.phone}
+              onChanged={(d) => setDeposit({ ...deposit, deposit: d })}
+            />
+            <button onClick={onClose}>{t("Close")}</button>
+          </>
+        ) : (
+          <>
+            <StayBar stay={s} {...{ options, change, resize }} />
+            {s.rooms.map((line, i) => (
+              <RoomLine
+                key={line.id}
+                {...{ line, options, currencies, home }}
+                stay={s}
+                quoted={!!rows[i]}
+                preview={rows[i]?.fixed_rate}
+                lastPreview={result?.rows[i]?.fixed_rate}
+                change={(patch) =>
+                  set((prev) => ({
+                    ...prev,
+                    rooms: prev.rooms.map((r) => (r.id === line.id ? { ...r, ...patch } : r)),
+                  }))
+                }
+                remove={() => change({ rooms: s.rooms.filter((r) => r.id !== line.id) })}
+              />
+            ))}
+            {s.mode !== "Walk-in" && (
+              <button className="self-start text-accent-ink" onClick={() => resize(1)}>
+                {t("+ Add room")}
+              </button>
+            )}
+            <GuestQuickFields stay={s} {...{ options, change }} invalid={attempted} />
+            {more && (
+              <MoreDetailsDrawer
+                stay={s}
+                previews={(current ?? result)?.rows.map((q) => q.fixed_rate) ?? []}
+                {...{ options, change }}
+              />
+            )}
+            {(error || current?.error || blocked) && (
+              <p role="alert" className="text-danger-ink">
+                {t(error || current?.error || blocked || "")}
+              </p>
+            )}
+            {attempted && issues.length > 0 && (
+              <section role="region" aria-label={t("Booking messages")} className="text-danger-ink">
+                {issues.map(([id, msg]) => (
+                  <button key={msg} onClick={() => document.getElementById(id)?.focus()}>
+                    {t(msg)}
+                  </button>
+                ))}
+              </section>
+            )}
+            <footer className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
+              <button disabled={busy} aria-expanded={more} onClick={() => setMore(!more)}>
+                {t("More details ▸")}
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent("kamra:open-booking", { detail: handoff(s) }))
+                }
+              >
+                {t("Open full booking form ↗")}
+              </button>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={always}
+                  onChange={(e) => {
+                    setAlways(e.target.checked)
+                    setPreferFull(viewer, e.target.checked)
+                  }}
+                />{" "}
+                {t("Always open the full form")}
+              </label>
+              <output aria-live="polite" className="ms-auto font-semibold">
+                {rows
+                  .map((q, i) => {
+                    const f = s.rooms[i].fixed_rate,
+                      p = q.fixed_rate
+                    if (f)
+                      return p?.total_quote_currency != null && p.total_home != null
+                        ? currencyText(f.currency, p.total_quote_currency, loc.locale) +
+                            " · " +
+                            currencyText(home, p.total_home, loc.locale)
+                        : ""
+                    return fmtMoney(q.amount_after_tax, home)
+                  })
+                  .join(" + ")}
+              </output>
+              <button disabled={busy} onClick={onClose}>
+                {t("Cancel")}
+              </button>
+              <button
+                className="bg-accent-fill text-on-solid"
+                disabled={busy || !!blocked || rows.length !== s.rooms.length}
+                aria-label={t(s.mode === "Confirm" ? "Confirm booking" : s.mode)}
+                onClick={submit}
+              >
+                {t(s.mode)}
+              </button>
+            </footer>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

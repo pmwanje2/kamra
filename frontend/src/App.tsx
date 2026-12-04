@@ -170,7 +170,7 @@ function CalendarScreen() {
     <CalendarView
       refreshKey={refreshKey}
       onPick={
-        canBook ? (room_type, date) => openBooking({ room_type, date }) : undefined
+        canBook ? (room_type, date, room?: string) => openBooking({ room_type, date, room }) : undefined
       }
     />
   )

@@ -110,10 +110,13 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<"discount" | "fixed">("discount")
   const [overrideCurrency, setOverrideCurrency] = useState<string>(() => (isForeign ? rateCur : homeCur))
-  const activeOverrideCurrency = isForeign ? (overrideCurrency || rateCur) : homeCur
+  const activeOverrideCurrency = overrideCurrency || (isForeign ? rateCur : homeCur)
   const rateStep = moneyStep(moneyDigits(activeOverrideCurrency || undefined))
   const [rate, setRate] = useState("")
   const [preview, setPreview] = useState<AgreedRatePreview | null>(null)
+  const currencyChoices = (preview?.allowed_currencies ?? preview?.price_currencies ?? [rateCur, homeCur])
+    .filter(c => typeof c === "string" || !c.status || c.status === "Available").map(c => typeof c === "string" ? c : c.currency)
+  const codesForRate = [...new Set(currencyChoices.filter(Boolean))]
   const [reasonCode, setReasonCode] = useState("")
   const [reason, setReason] = useState("")
   const [supervisor, setSupervisor] = useState("")
@@ -129,7 +132,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
       call<AgreedRatePreview>("kamra.api.rate_override_preview", {
         reservation,
         agreed_rate: Number(rate),
-        ...(isForeign ? { override_currency: activeOverrideCurrency } : {}),
+        ...(isForeign || activeOverrideCurrency !== homeCur ? { override_currency: activeOverrideCurrency } : {}),
       })
         .then((p) => {
           if (!live) return
@@ -276,7 +279,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
       await call("kamra.api.set_agreed_rate", {
         reservation,
         agreed_rate: Number(rate),
-        ...(isForeign ? { override_currency: activeOverrideCurrency } : {}),
+        ...(isForeign || activeOverrideCurrency !== homeCur ? { override_currency: activeOverrideCurrency } : {}),
         reason_code: reasonCode,
         reason: reason.trim(),
         confirm_price: preview.needs_confirmation ? 1 : 0,
@@ -459,9 +462,9 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
         <div className="text-xs font-medium uppercase tracking-wider text-muted-ink">
           {t("Agreed rate")}
         </div>
-        {isForeign && (
+        {codesForRate.length > 1 && (
           <div role="group" aria-label={t("Agreed rate currency")} className="inline-flex rounded-lg bg-subtle p-0.5">
-            {[rateCur, homeCur].map((code) => (
+            {codesForRate.map((code) => (
               <button key={code} type="button" aria-pressed={activeOverrideCurrency === code}
                 onClick={() => setOverrideCurrency(code)}
                 className={`px-2.5 py-1 text-xs font-medium ${activeOverrideCurrency === code
@@ -525,7 +528,8 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
               </tbody>
             </table>
           </div>
-          {!preview.can_set_rate && preview.raises && (
+          {(preview.raise_limit_pct ?? 0) > 0 && <p>{t("The desk may raise the rate up to {n}%.", { n: preview.raise_limit_pct ?? 0 })}</p>}
+          {!preview.can_set_rate && preview.raises && !preview.raise_allowed && (
             <p className="text-xs text-danger-text">
               {t("The front desk can lower a stay's rate, not raise it. Ask a Revenue Manager.")}
             </p>
