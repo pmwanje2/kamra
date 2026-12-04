@@ -20,6 +20,7 @@ const options = {
   rates_include_tax: true,
   desk_rate_raise_limit_pct: 10,
   fixed_rate_reason_codes: [
+    { name: "RATE-MGR", code: "RATE-MGR", description: "Manager agreement", requires_supervisor: 1 },
     { name: "PROMO", code: "PROMO", description: "Promotion", requires_supervisor: 1 },
   ],
   can_discount: true,
@@ -111,7 +112,6 @@ const responses = {
           total_home: 703001,
           approval_waived_by_policy: a.fixed_rate_amount !== 25,
           raise_allowed: a.fixed_rate_amount !== 999,
-          message: "Above desk limit",
           needs_supervisor: a.fixed_rate_amount === 25,
           supervisors: [{ user: "GM", full_name: "Manager" }],
         }
@@ -152,10 +152,7 @@ test("quotes the selected plan, renders server totals and governance, then hands
     await d.getByLabel("Tax basis").selectOption("net")
     await d.getByLabel("Manager PIN").waitFor()
     await d.getByText("−33.3%", { exact: true }).waitFor()
-    await d
-      .getByText(/2030-03-04/)
-      .first()
-      .waitFor()
+    await d.getByText("Locked rate: 1 USD = 4,000 UGX · 2030-03-04", { exact: true }).waitFor()
     await d.getByLabel("Manager", { exact: true }).selectOption("GM")
     await d.getByLabel("Manager PIN").fill("1234")
     expect(await d.locator("output").innerText()).toContain("USD 172.84 · UGX 703,001")
@@ -168,7 +165,7 @@ test("quotes the selected plan, renders server totals and governance, then hands
       ),
     ).toBe(true)
     await d.getByLabel("Nightly rate").fill("999")
-    await d.getByText("Above desk limit").waitFor()
+    await d.getByText("Rate exceeds the desk limit.").waitFor()
     await d.getByText("+33.3%", { exact: true }).waitFor()
     expect(await d.getByRole("button", { name: "Confirm booking" }).isDisabled()).toBe(true)
     await d.getByLabel("Guest name").fill("Jane")
@@ -301,7 +298,7 @@ test("books a group with each room's approved fixed rate and desk reason", async
           await d.getByLabel("Manager PIN").fill("1234")
         }
       }
-      expect(await d.locator("output").innerText()).toContain("UGX 1,406,002")
+      await d.locator("output").filter({ hasText: "UGX 1,406,002" }).waitFor()
       await d.getByRole("button", { name: "Confirm booking" }).click()
       await d.waitFor({ state: "detached" })
       expect(requests.find((r) => r.method === "kamra.api.create_group_booking")?.args).toMatchObject({
@@ -356,4 +353,47 @@ test("surfaces quote policy, empty supervisor lists and closed rates", async () 
       },
     },
   )
+}, 60000)
+
+test.each(["quick", "full"])("a within-limit RATE-MGR cut requires sign-off in the %s form", async (mode) => {
+  await withDesk(async (page: Page, requests: { method: string; args: Record<string, unknown> }[]) => {
+    page.setDefaultTimeout(15000)
+    await page.goto("/rooms")
+    await page.getByRole("button", { name: "New booking", exact: true }).waitFor()
+    const fixed = { amount: 90, currency: "USD", basis: "gross", reason_code: "RATE-MGR", note: "Matched contract" }
+    await open(page, {
+      mode, room_type: "STD", rate_plan: "CORP", guest_name: "Rate Guest", date: "2030-03-05",
+      ...(mode === "full" ? { fixed_rate: fixed } : {}),
+    })
+    const dialog = page.getByRole("dialog")
+    if (mode === "quick") {
+      await dialog.getByLabel("Currency", { exact: true }).selectOption("USD")
+      await dialog.getByRole("button", { name: "Edit nightly rate" }).click()
+      await dialog.getByLabel("Nightly rate").fill("90")
+      await dialog.getByLabel("Reason code").selectOption("RATE-MGR")
+      await dialog.getByLabel("Note", { exact: true }).fill(fixed.note)
+    } else {
+      await dialog.getByText("Active fixed rate", { exact: true }).waitFor()
+    }
+
+    const confirm = dialog.getByRole("button", { name: "Confirm booking", exact: true })
+    await dialog.getByLabel("Manager PIN").waitFor()
+    const quotes = () => requests.filter(r => r.method === "kamra.api.get_quote")
+    await expect.poll(() => quotes().some(r => r.args.fixed_rate_reason_code === "RATE-MGR"), {timeout: 15000}).toBe(true)
+    expect(quotes().every(r => !("fixed_rate_note" in r.args))).toBe(true)
+    expect(await confirm.isDisabled()).toBe(true)
+    await dialog.getByLabel("Manager", { exact: true }).selectOption("GM")
+    expect(await confirm.isDisabled()).toBe(true)
+    await dialog.getByLabel("Manager PIN").fill("1234")
+    await expect.poll(() => confirm.isEnabled()).toBe(true)
+  }, {
+    ...responses,
+    "kamra.api.get_quote": (args: Record<string, unknown>) => {
+      const quote = responses["kamra.api.get_quote"](args)
+      return { ...quote, fixed_rate: quote.fixed_rate && {
+        ...quote.fixed_rate, cut_pct: 10, needs_supervisor: false, approval_waived_by_policy: false,
+        nightly: [{ date: args.check_in_date, entry: 360000, published: 400000 }],
+      } }
+    },
+  })
 }, 60000)

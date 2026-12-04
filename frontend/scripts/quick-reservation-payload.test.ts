@@ -31,7 +31,10 @@ it("quotes dates, occupancy, selected plan and tax basis without guest details",
     fixed_rate_amount: 125,
     fixed_rate_currency: "USD",
     fixed_rate_basis: "gross",
+    fixed_rate_reason_code: "RATE",
   })
+  const withNewNote = { ...line, fixed_rate: { ...fixed, note: "Follow-up" } }
+  expect(quoteArgs("Hotel", stay, withNewNote)).toEqual(quoteArgs("Hotel", stay, line))
   expect(fixedArgs(fixed)).toMatchObject({
     fixed_rate_amount: 125,
     fixed_rate_currency: "USD",
@@ -63,7 +66,7 @@ it("requires a fresh preview and the mandatory policy reason", () => {
     ),
   ).toBeTruthy()
   expect(rateProblem(line, { needs_supervisor: true })).toBeTruthy()
-  expect(rateProblem(line, { raise_allowed: false, message: "Above desk limit" })).toBe("Above desk limit")
+  expect(rateProblem(line, { raise_allowed: false })).toBe("Rate exceeds the desk limit.")
 })
 it("hands pinned room, guest title and fixed rate to the full booking form", () => {
   expect(handoff({ ...stay, salutation: "Dr", rooms: [line] })).toMatchObject({
@@ -92,7 +95,7 @@ it("validates changed nights and the selected server reason", () => {
     expect(rateProblem(override("unlisted"), p, reasons)).toBeTruthy()
     expect(rateProblem(override("RATE"), p, reasons)).toBe("")
     expect(rateProblem(override("AUTH"), p, reasons)).toBeTruthy()
-    expect(rateProblem(override("AUTH", "Approved"), p, reasons)).toBe("")
+    expect(rateProblem(override("AUTH", "Approved"), { ...p, approval_waived_by_policy: true }, reasons)).toBe("")
   }
   expect(rateProblem({ ...line, fixed_rate: { ...fixed, amount: -1 } })).toMatch(
     /positive|greater than zero/i,
@@ -145,4 +148,18 @@ it("checks fixed-rate sign-off against the eligible manager list", () => {
     supervisor_user: "gm",
     supervisor_pin: "1234",
   })
+})
+
+it("guards a within-limit cut when RATE-MGR requires approval unless the policy waives it", () => {
+  const reasons = [{ name: "RATE-MGR", description: "Manager agreement", requires_supervisor: 1 }]
+  const preview = {
+    total_home: 90000, total_quote_currency: 90, cut_pct: 10, needs_supervisor: false,
+    supervisors: [{ user: "GM", full_name: "Manager" }],
+  }
+  const override = { ...line, fixed_rate: { ...fixed, reason_code: "RATE-MGR", note: "Matched contract" } }
+  expect(rateProblem(override, preview, reasons)).toBe("Manager sign-off required.")
+  expect(rateProblem({ ...override, supervisor: "GM" }, preview, reasons)).toBeTruthy()
+  expect(rateProblem({ ...override, supervisor: "Other", pin: "1234" }, preview, reasons)).toBeTruthy()
+  expect(rateProblem({ ...override, supervisor: "GM", pin: "1234" }, preview, reasons)).toBe("")
+  expect(rateProblem(override, { ...preview, approval_waived_by_policy: true }, reasons)).toBe("")
 })
