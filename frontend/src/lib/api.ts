@@ -153,8 +153,11 @@ export function serverError(e: unknown): string {
         for (const entry of entries) {
           try {
             const msg = typeof entry === "string" ? JSON.parse(entry) : entry
-            if (typeof msg?.message !== "string") continue
-            const text = htmlToText(msg.message).trim()
+            const message = msg?.message
+            if (typeof message !== "string" && !Array.isArray(message)) continue
+            const text = Array.isArray(message)
+              ? message.map(item => htmlToText(String(item)).trim()).filter(Boolean).join("; ")
+              : htmlToText(message).trim()
             if (!text || unsafe.test(text)) continue
             first ||= text
             if (msg.raise_exception) raising = text
@@ -169,9 +172,11 @@ export function serverError(e: unknown): string {
     }
     if (raising || flagged) return translate(raising || flagged)
     const exception = String(parsed.exception ?? "").trim()
-    const exc = htmlToText(exception.replace(/^[\w.]+(Error|Exception):\s*/, "")).trim()
+    if (first && (parsed.exc_type === "MandatoryError" || exception.startsWith("frappe.exceptions.MandatoryError:")))
+      return translate(first)
+    const exc = htmlToText(exception.replace(/^[\w.]*(?:Error|Exception)(?::\s*|$)/, "")).trim()
     if (exc && !/^[\w.]+$/.test(exc) && !unsafe.test(exc)) return translate(exc)
-    if (!exception && first) return translate(first)
+    if (!exc && first) return translate(first)
   }
   if (status === 403)
     return translate("You don't have permission for that, or your session ended - sign in again if this persists.")
