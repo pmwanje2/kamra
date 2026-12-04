@@ -13783,6 +13783,7 @@ def _booking_quotation(res) -> dict:
 	import hashlib
 	from decimal import Decimal
 
+	from kamra import tax_display
 	from kamra.localization import pack_for
 	from kamra.pricing import rates_include_tax, reservation_fx_policy, round_rate_amount, saved_contract_tariff
 	quote_snapshot = _booking_quote_snapshot(res)
@@ -13879,6 +13880,12 @@ def _booking_quotation(res) -> dict:
 			"nights": contract_nights,
 			"contract_totals": {key: reference(amount) for key, amount in q["totals"].items()},
 		}
+	display = tax_display.estimate(
+		q["totals"]["total"], res.property, inclusive=rates_include_tax(res.property),
+		currency=q["property"]["currency"],
+	)
+	if display is not None:
+		q["totals"]["tax_display"] = display
 	# what the guest is shown, so a resend of the same quotation is recognised
 	q["version"] = hashlib.sha1(json.dumps(q, sort_keys=True, default=str).encode()
 	                            ).hexdigest()[:12]  # nosec B324 -- change detector, not security
@@ -13953,6 +13960,9 @@ def _booking_quotation_html(q: dict) -> str:
 	lines = "".join(
 		f"<tr><td>{esc(x['description'])}</td><td {right}>{money(x['amount'])}</td></tr>"
 		for x in q["lines"])
+	display = t.get("tax_display")
+	tax_row = (f"<tr><td colspan='2' {right}>{esc(display['text'])}</td></tr>" if display else
+	           f"<tr><td>{esc(_(p['tax_label']))}</td><td {right}>{money(t['tax'])}</td></tr>")
 	body = (
 		f"<p>{esc(p['address'])}<br>{esc(' · '.join(x for x in (p.get('phone'), p.get('email')) if x))}</p>"
 		f"<p><b>{esc(_('Guest'))}:</b> {esc(b.get('guest_name') or '')}<br>"
@@ -13963,8 +13973,8 @@ def _booking_quotation_html(q: dict) -> str:
 		   f"{rate_header}</th></tr></thead><tbody>{nights}</tbody></table>"
 		   if nights else "")
 		+ f"<h2>{esc(_('Price'))}</h2><table><tbody>{lines}"
-		f"<tr><td>{esc(_(p['tax_label']))}</td><td {right}>{money(t['tax'])}</td></tr>"
-		f"<tr><td><b>{esc(_('Total'))}</b></td><td {right}><b>{money(t['total'])}</b></td></tr>"
+		+ tax_row
+		+ f"<tr><td><b>{esc(_('Total'))}</b></td><td {right}><b>{money(t['total'])}</b></td></tr>"
 		+ (f"<tr><td>{esc(_('Deposit to confirm'))}</td><td {right}>{money(t['deposit_due'])}</td></tr>"
 		   if t["deposit_due"] > 0 else "")
 		+ (f"<tr><td>{esc(_('Total in rate currency'))}</td>"
