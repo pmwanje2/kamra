@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, expect, it, vi } from "vitest"
+import EndOfDayWizard from "../src/screens/EndOfDayWizard"
+
+const { session, acknowledge, run } = vi.hoisted(() => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
+  return { session: vi.fn(), acknowledge: vi.fn(), run: vi.fn() }
+})
+vi.mock("../src/lib/eod", async (original) => ({
+  ...await original<typeof import("../src/lib/eod")>(),
+  eodSession: session, eodAcknowledge: acknowledge, eodProgress: vi.fn(), runNightAudit: run,
+}))
+vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
+
+expect.extend({
+  toBeDisabled(button: HTMLButtonElement) {
+    return { pass: button.matches(":disabled"), message: () => "Expected the audit action to be disabled" }
+  },
+})
+
+let root: ReturnType<typeof createRoot>
+const host = document.createElement("div")
+async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block") {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  const check = { key: "gl_control_tieout", title: "Accounting GL control tie-out", action: "Reconcile",
+    severity, count, items: [], can_override_gl_variance: canOverride }
+  const state = { business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
+  session.mockResolvedValue(state)
+  acknowledge.mockImplementation(async (_property, key, note) => {
+    session.mockResolvedValue({ ...state, acknowledgements: [{ key, note, by: "Finance", count, title: check.title }] })
+  })
+  run.mockResolvedValue({})
+  await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  return button(/^Close /)
+}
+
+function button(label: RegExp) {
+  const match = [...host.querySelectorAll("button")].find(b => label.test(b.textContent ?? ""))
+  if (!match) throw new Error(`Missing button ${label}`)
+  return match
+}
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.resetAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it("disables Close and identifies the override owner at the action for Front Desk", async () => {
+  const close = await renderWizard(1, false)
+  expect(close).toBeDisabled()
+  await act(async () => close.click())
+  expect(run).not.toHaveBeenCalled()
+  const guidance = document.getElementById(close.getAttribute("aria-describedby") ?? "")
+  expect(guidance?.textContent).toMatch(/Finance or Hotel Admin/)
+  expect(guidance!.closest("[hidden], details:not([open])")).toBeNull()
+  expect(getComputedStyle(guidance!).display).not.toBe("none")
+})
+
+it("allows Finance to record an override reason and close the day", async () => {
+  const close = await renderWizard(1, true)
+  const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')!
+  const note = "Finance reviewed the variance"
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, note)
+    reason.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => button(/Override with reason/).click())
+  expect(acknowledge).toHaveBeenCalledWith("", "gl_control_tieout", note)
+  await act(async () => close.click())
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ["balanced", "block"],
+  ["not enabled", "info"],
+] as const)("allows Front Desk to close when the GL check is %s", async (_state, severity) => {
+  const close = await renderWizard(0, false, severity)
+  expect(close).not.toBeDisabled()
+  expect(close.getAttribute("aria-describedby")).toBeNull()
+  expect(document.getElementById("audit-blocker-owner")).toBeNull()
+  await act(async () => close.click())
+  expect(run).toHaveBeenCalledOnce()
+})
