@@ -290,7 +290,8 @@ def record_booking(doc, plan, gate, approver, terms):
 			night.db_set("rate_code_amount", row["published"], update_modified=False)
 	log_action("fixed_rate_set", **reference, strict=True, approver=approver,
 	           before_snapshot=before, after_snapshot=after)
-	if gate.waived:
+	# A tariff discount records its waiver in Reservation.on_update.
+	if gate.waived and doc.fixed_rate:
 		approval_policy.record_waiver(gate, **reference, action="fixed_rate_set",
 			reason_code=after["reason_code"], reason=after["note"], before=before, after=after,
 			amount=sum(max(0, n["published"] - n["entry"]) for n in plan["nightly"]), currency=plan["home_currency"])
