@@ -4995,7 +4995,7 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 	(`kamra_ref == doc.name`), and follows `kamra_rebill_of` when a linked
 	invoice was cancelled or credited and replaced. Never imports accounting
 	internals. Returns `(current_si, source_si, state)` where `state` is one of
-	`"none"`, `"submitted"`, `"not_final"`, or `"unavailable"`.
+	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, or `"unavailable"`.
 	"""
 	si_name = doc.get("sales_invoice")
 	if not si_name:
@@ -5045,6 +5045,8 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents,
 		)
 		if doc.name not in active:
+			if doc.name in paths and si.docstatus == 2 and si.get("kamra_ref") == doc.name:
+				return None, None, "cancelled"
 			return None, None, "not_final" if doc.name in paths else "unavailable"
 		path = paths[doc.name]
 		if not _readable_invoice_names(path, filter_list=indexed).issuperset(path):
@@ -5713,7 +5715,7 @@ def folio_invoice(folio: str):
 	if acct_state == "submitted" and acct_si is not None:
 		settled = True
 		doc_number = acct_si.name
-	elif acct_state in ("unavailable", "not_final"):
+	elif acct_state in ("unavailable", "not_final", "cancelled"):
 		settled = False
 		doc_number = doc.name
 	else:
@@ -5827,6 +5829,12 @@ def folio_invoice(folio: str):
 	if "sales_invoice" in folio_dict:
 		folio_dict["sales_invoice"] = credit.get("sales_invoice")
 	billing_contract = active_billing_contract(res) if res else None
+	is_void = acct_state == "cancelled" or doc.docstatus == 2 or credit.get("credit_status") == "Credited"
+	if final and not doc.get("sales_invoice") and _money(doc.grand_total) > 0:
+		notes = frappe.get_all("Credit Note", filters={
+			"folio": doc.name, "original_invoice": number, "status": "Issued",
+		}, pluck="amount")
+		is_void = is_void or sum(map(_money, notes)) >= _money(doc.grand_total)
 	return {
 		"folio": folio_dict,
 		**credit,
@@ -5852,9 +5860,16 @@ def folio_invoice(folio: str):
 			"title": doc_title,
 			"title_local": (statutory or {}).get("title_ar"),
 			"is_final": final,
+			"is_void": is_void,
 			"number": number,
 			"internal_number": internal_number,
 			"reprint": None,
+			"prints": frappe.db.sql(
+				"""SELECT COUNT(*) FROM `tabFolio Reprint`
+				   WHERE folio=%s AND reprint_of='Guest Folio'
+				     AND COALESCE(NULLIF(internal_number, ''), folio)=%s""",
+				(doc.name, doc.invoice_number or doc.name),
+			)[0][0] if final else 0,
 			"date": str(doc.closed_on or "")[:10] or nowdate(),
 			"amount_in_words": loc.amount_in_words(pack, prop, folio_dict["grand_total"]),
 			"footer": doc_footer,
@@ -11602,7 +11617,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	checks a PIN: supervisor_user / supervisor_pin are accepted so a booking
 	screen can send one payload, and ignored."""
 	from kamra.booking_refs import resolve_meal_plan, resolve_rate_plan, resolve_room_type
-	from kamra.pricing import ContractRateRefused, quote_with_contract, resolve_booking_rate_plan, tax_basis
+	from kamra.pricing import ContractRateRefused, quote_display_fields, quote_with_contract, resolve_booking_rate_plan
 
 	# agents name things the way staff do ("Deluxe", "breakfast"); resolve
 	# to IDs at this property or refuse with the valid options
@@ -11665,7 +11680,12 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 	}
 	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan,
 	                                            staff_beneficiary=staff_beneficiary)
-	q["tax_basis"] = tax_basis(property)
+	prop = frappe.get_cached_doc("Property", property)
+	inclusive = bool(cint(prop.get("rates_include_tax")))
+	q.update(quote_display_fields(
+		prop, q["amount_after_tax"] if inclusive else q["amount_before_tax"], q["room_levy"],
+		currency=q["currency"], inclusive=inclusive, include_basis=True,
+	))
 	q["cancellation"] = cancellation_outlook(property, room_type, check_in_date, check_out_date)
 	return q
 
@@ -13629,11 +13649,16 @@ def group_price_preview(property: str, check_in_date: str, check_out_date: str,
                         blocks, company: str | None = None, rate_plan: str | None = None):
 	"""The price of a block before it is booked (New group booking)."""
 	from kamra.crs import assert_property_access
-	from kamra.pricing import resolve_group_rate_plan
+	from kamra.pricing import quote_display_fields, resolve_group_rate_plan
 	assert_property_access(property)
 	blocks = frappe.parse_json(blocks) if isinstance(blocks, str) else blocks
 	comp_plan = resolve_group_rate_plan(property, rate_plan=rate_plan, company=company)
-	return {**_block_prices(property, check_in_date, check_out_date, blocks, company=company, rate_plan=comp_plan),
+	prices = _block_prices(property, check_in_date, check_out_date, blocks, company=company, rate_plan=comp_plan)
+	prop = frappe.get_cached_doc("Property", property)
+	inclusive = bool(prices["rates_include_tax"])
+	amount = prices["total"] if inclusive else prices["total"] - prices["tax"]
+	prices.update(quote_display_fields(prop, amount, prices["levy"], currency=prop.currency, inclusive=inclusive))
+	return {**prices,
 	        "can_set_rate": _can_set_rate(),
 	        "comp_governance": comp_rate_governance(property, comp_plan)}
 

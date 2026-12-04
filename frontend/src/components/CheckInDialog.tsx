@@ -136,6 +136,8 @@ interface Flow {
     group_name: string | null
     stay_total: number
     advance_paid: number
+    credit: number
+    projection_unavailable: number
     balance_due: number
     options: string[]
     /** The hotel's own payer types (Payer Type master), as it describes them. */
@@ -308,12 +310,14 @@ function Choice(props: {
   )
 }
 
-function Row(props: { label: string; value: React.ReactNode; strong?: boolean }) {
+function Row(props: { label: string; value: React.ReactNode; strong?: boolean; tone?: "warning" | "success" }) {
   useUILanguage()
   return (
     <div className="flex items-baseline justify-between gap-3 py-1.5">
       <dt className="text-sm text-muted-ink">{translateUI(props.label)}</dt>
-      <dd className={cn("text-end text-sm tabular-nums", props.strong && "font-semibold text-ink")}>
+      <dd className={cn("text-end text-sm tabular-nums", props.strong && "font-semibold",
+        props.tone === "warning" && "text-warning-ink", props.tone === "success" && "text-success-ink",
+        props.strong && !props.tone && "text-ink")}>
         {props.value}
       </dd>
     </div>
@@ -934,13 +938,23 @@ export default function CheckInDialog(props: {
                   })}
               </div>
               <dl className="divide-y divide-line-subtle rounded-xl border border-line bg-surface px-4">
-                <Row label={t("Stay total")} value={fmtMoney(flow.billing.stay_total)} />
-                <Row label={t("Paid so far")} value={fmtMoney(flow.billing.advance_paid)} />
+                <Row label={t("Stay total (estimated)")} value={fmtMoney(flow.billing.stay_total)} />
+                <Row label={t("Deposits received")} value={fmtMoney(flow.billing.advance_paid)} />
                 {flow.deposit.security.held > 0 && (
                   <Row label={t("Security deposit held")} value={fmtMoney(flow.deposit.security.held)} />
                 )}
-                <Row label={t("Left to pay")} value={fmtMoney(flow.billing.balance_due)} strong />
+                {flow.billing.credit > 0 ? (
+                  <Row label={t("Credit on stay")} value={fmtMoney(flow.billing.credit)} strong tone="success" />
+                ) : (
+                  <Row label={t("Estimated balance due")} value={fmtMoney(flow.billing.balance_due)}
+                    strong tone={flow.billing.balance_due > 0 ? "warning" : undefined} />
+                )}
               </dl>
+              {!!flow.billing.projection_unavailable && (
+                <p role="status" className="rounded-xl border border-info-line bg-info-subtle px-4 py-3 text-sm text-info-ink">
+                  {t("Estimate uses the booked total; remaining nights could not be projected.")}
+                </p>
+              )}
               {payer === "Company" && flow.billing.billing_rules.length > 0 && (
                 <div className="rounded-xl border border-line bg-surface p-4 text-sm">
                   <p className="mb-1 font-semibold text-ink">{t("What the company pays")}</p>

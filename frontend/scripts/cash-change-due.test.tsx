@@ -22,7 +22,7 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals() })
 
-async function collect(balance: number, mode: string, amount: number, currency = "UGX") {
+async function collect(balance: number, mode: string, amount: number, currency = "UGX", reference = "") {
   rpc.mockReset().mockImplementation(async (method: string, args) => {
     if (method.endsWith("property_locale")) return { locale: "en", currency: "UGX",
       payment_modes: ["Cash", "Card", "Mobile Money", "Bank Transfer"], fx_currencies: ["USD"] }
@@ -46,11 +46,15 @@ async function collect(balance: number, mode: string, amount: number, currency =
   }
   await click(mode)
   if (currency !== "UGX") await click(currency)
-  const input = host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(amount))
-    input.dispatchEvent(new Event("input", { bubbles: true }))
-  })
+  const enter = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  await enter("Amount collected", String(amount))
+  if (reference) await enter("Reference", reference)
   const preview = host.textContent
   await click("Record")
   const payment = rpc.mock.calls.find(([method]) => method === "kamra.api.add_folio_payment")?.[1]
@@ -71,8 +75,8 @@ it("settles an exact home cash payment", async () => {
   expect(preview).not.toContain("Change to give")
 })
 
-it.each(["Card", "Mobile Money", "Bank Transfer"])("credits the full %s tender", async mode => {
-  const { preview, payment } = await collect(218319, mode, 250000)
+it.each([["Card", "CARD-001"], ["Mobile Money", ""], ["Bank Transfer", "BANK-001"]])("credits the full %s tender", async (mode, reference) => {
+  const { preview, payment } = await collect(218319, mode, 250000, "UGX", reference)
   expect(payment).toMatchObject({ amount: 250000, mode })
   expect(preview).toContain("Credit on folio")
   expect(preview).not.toContain("Change to give")

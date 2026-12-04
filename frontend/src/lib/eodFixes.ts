@@ -15,12 +15,17 @@ export interface CheckFix {
   why: string
   steps: FixStep[]
   /** what overriding with a reason lets through */
-  override: string
+  override?: string
   /** what to ask the Kamra Agent, given the check's count */
   ask: (count: number, date: string) => string
 }
 
 export const CHECK_FIXES: Record<string, CheckFix> = {
+  fx_expiry: {
+    why: "A tender currency has no usable book rate for the next business date.",
+    steps: [{ text: "Rates are read-only. Contact Finance to publish an approved rate.", to: "/cashier/fx" }],
+    ask: () => "Which currencies need a new settlement book rate?",
+  },
   arrivals_pending: {
     why: "Guests due today who never checked in. Tonight's audit applies your no-show policy to them.",
     steps: [

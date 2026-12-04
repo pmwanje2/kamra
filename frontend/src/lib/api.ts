@@ -319,6 +319,11 @@ export async function call<T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
 ): Promise<T> {
+  if (method === "kamra.payment_display.payment_display" || method === "kamra.stay_position.get_stay_position") {
+    const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))
+    const result = await frappeFetch<{ message: T }>(`/api/method/${method}?${query}`, { method: "GET" })
+    return result.message
+  }
   // These endpoints use names that Frappe masks before request hooks run.
   if (method === "kamra.api.set_cashier_pin") {
     params = {
@@ -637,7 +642,12 @@ export function isTaxUndetermined(basis?: TaxBasis | null): boolean {
   return basis != null && basis.determined !== undefined && !Number(basis.determined)
 }
 
-export interface Quote extends TariffReference {
+export interface QuoteDisplays {
+  tax_display?: { text: string } | null
+  levy_display?: { label: string; amount: number } | null
+}
+
+export interface Quote extends TariffReference, QuoteDisplays {
   room_levy_inclusive?: number
   room_levy_label?: string
   room_levy?: number

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -83,6 +84,15 @@ class UiLanguageLogicTest(unittest.TestCase):
 			labels = dict((row[0], row[1]) for row in csv.reader(file))
 		self.assertIn("minimale", labels["Minimum Stay Through"])
 		self.assertIn("maximale", labels["Maximum Stay Through"])
+
+	def test_chinese_payment_labels_distinguish_advance_and_credit(self):
+		labels = json.loads((ROOT / "frontend/src/i18n/locales/zh-CN.json").read_text())
+		self.assertNotEqual(labels["Deposit"], labels["Security deposit"])
+		self.assertNotEqual(labels["Credit"], "赊账")
+
+	def test_portuguese_advance_is_not_a_security_guarantee(self):
+		labels = json.loads((ROOT / "frontend/src/i18n/locales/pt.json").read_text())
+		self.assertNotIn("caução", labels["Deposit"].casefold())
 
 	def test_generic_pack_locale_never_hardcodes_en_us(self):
 		fake_frappe = ModuleType("frappe")
