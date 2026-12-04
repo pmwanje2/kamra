@@ -3254,3 +3254,4 @@ Quoted {0} {1} @ {2},Devis de {1} {0} au taux de {2}
 Enter a note for this fixed rate.,Saisissez une note pour ce tarif fixe.
 Unknown salutation.,Civilité inconnue.
 Salutation,Civilité
+Group reservations must be Confirmed or Held.,Les réservations de groupe doivent être confirmées ou mises en attente.

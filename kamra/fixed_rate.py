@@ -223,17 +223,50 @@ def record_booking(doc, plan, gate, approver):
 			amount=sum(max(0, n["published"] - n["entry"]) for n in plan["nightly"]), currency=plan["home_currency"])
 
 
+def price_currencies(property):
+	"""Posting currencies, including unavailable pairs so the desk can explain them."""
+	from kamra.ledger import list_exchange_rates
+	rates = list_exchange_rates(property)
+	home = dict(currency=pricing.property_currency(property), rate=1, status="Available", date=rates["business_date"])
+	return [home, *rates["posting_rates"]]
+
+
 def booking_options_for_rates(property):
 	from kamra.api import agreed_rate_reason_categories, desk_limit_pct
-	from kamra.ledger import ensure_default_reason_codes, list_exchange_rates
-	home = pricing.property_currency(property)
-	rates = list_exchange_rates(property)
+	from kamra.ledger import ensure_default_reason_codes
 	ensure_default_reason_codes()
 	return dict(salutations=frappe.get_all("Salutation", pluck="name", order_by="name asc"),
-	            price_currencies=[dict(currency=home, rate=1, status="Available", date=rates["business_date"]),
-	                              *rates["posting_rates"]],
+	            price_currencies=price_currencies(property),
 	            desk_limit_pct=desk_limit_pct(property), rates_include_tax=pricing.rates_include_tax(property),
 	            desk_rate_raise_limit_pct=get_setting(property, "desk_rate_raise_limit_pct", 0),
 	            fixed_rate_reason_codes=frappe.get_all("Reason Code",
 	                filters={"category": ["in", agreed_rate_reason_categories(property)], "disabled": 0},
 	                fields=["name", "code", "description", "requires_supervisor"], order_by="code asc"))
+
+
+def group_room_inputs(rooms):
+	"""Wrap room-level PINs before passing the rows through booking and pricing."""
+	from kamra.authz import _discard_request_query, _protect_pin, _scrub_pin_from_form_dict, _scrub_pin_request_body
+
+	rows = frappe.parse_json(rooms) if isinstance(rooms, str) else rooms
+	if not any("supervisor_pin" in row for row in rows):
+		return rows
+	protected = [{**row, "supervisor_pin": _protect_pin(row["supervisor_pin"])} if "supervisor_pin" in row else row
+	             for row in rows]
+	request = getattr(frappe.local, "request", None)
+	if request is not None:
+		# The normal PIN scrubber handles top-level RPC arguments. Rooms can also
+		# arrive as a JSON string inside a form, so remove the credential-bearing
+		# argument from the cached request used for diagnostics.
+		_scrub_pin_from_form_dict("rooms")
+		if request.is_json:
+			data = request.get_json(silent=True)
+			if isinstance(data, dict):
+				data.pop("rooms", None)
+		else:
+			request.form = type(request.form)((k, v) for k, v in request.form.items(multi=True) if k != "rooms")
+		_scrub_pin_request_body(request)
+		if "rooms" in request.args:
+			_discard_request_query(request)
+			frappe.throw(_("Send PINs and passwords in the request body."))
+	return protected

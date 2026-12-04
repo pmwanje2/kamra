@@ -9699,7 +9699,10 @@ def rate_override_preview(reservation: str, agreed_rate: float, override_currenc
 	supervisor has to sign it off. Nothing is written."""
 	res = frappe.get_doc("Reservation", reservation)
 	assert_property_access(res.property)
-	return _rate_override_plan(res, agreed_rate, override_currency=override_currency)
+	from kamra.fixed_rate import price_currencies
+	preview = _rate_override_plan(res, agreed_rate, override_currency=override_currency)
+	preview["price_currencies"] = price_currencies(res.property)
+	return preview
 
 
 @frappe.whitelist(methods=["POST"])
@@ -11472,6 +11475,7 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 		)
 	try:
 		if fixed_rate_amount is not None:
+			from kamra.authz import supervisors_for
 			from kamra.fixed_rate import plan_fixed_rate
 			q, _gate = plan_fixed_rate(
 				property, room_type, rate_plan, check_in_date, check_out_date, amount=fixed_rate_amount,
@@ -11479,6 +11483,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 				meal_plan=meal_plan, company=company, group_booking=group_booking, pets=int(pets or 0),
 				over_capacity_charge=float(over_capacity_charge or 0), check_in_time=check_in_time,
 				check_out_time=check_out_time, extra_beds=extra_beds)
+			q["fixed_rate"]["supervisors"] = [] if _can_set_rate() else supervisors_for(
+				property, exclude=frappe.session.user)
 		else:
 			q = quote_with_contract(property, room_type, check_in_date, check_out_date,
 			                        int(adults), int(children), meal_plan or None,
@@ -12520,12 +12526,16 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
                          master_pays: str | None = None,
                          comp_supervisor_user: str | None = None,
                          comp_supervisor_pin: str | None = None, travel_agent: str | None = None,
-                         fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None, supervisor_pin=None, supervisor=None):
+                         fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None, supervisor_pin=None, supervisor=None,
+                         status: str | None = None):
 	"""Create a Group Booking plus one reservation per requested room.
 	`rooms` = [{"room_type": <name>, "count": 2, "room": <optional>,
 	"guest_name": <optional>, "night_prices": <optional>}, ...] (JSON string
 	ok). A row's `night_prices` ([{date, price}], as in create_booking) price
-	that row's rooms night by night; every row keeps its own.
+	that row's rooms night by night; every row keeps its own. A room can
+	override the group rate plan, fixed-rate reason, note, supervisor and PIN.
+	Reservations default to Confirmed. Held reservations use an Open group header
+	when every room is held.
 
 	`master_index` picks the main room (the index of the room as expanded
 	by count, default the first): its guest pays what `master_pays` covers
@@ -12540,8 +12550,13 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 
 	A Complimentary or House Use plan is signed off once for every room:
 	comp_supervisor_user + comp_supervisor_pin (create_booking)."""
-	if isinstance(rooms, str):
-		rooms = json.loads(rooms)
+	from kamra.fixed_rate import group_room_inputs
+	rooms = group_room_inputs(rooms)
+	status = "Confirmed" if status is None else status
+	if status not in ("Confirmed", "Held") or any(
+		row.get("status", status) not in ("Confirmed", "Held") for row in rooms
+	):
+		frappe.throw(_("Group reservations must be Confirmed or Held."))
 	lines = [spec for spec in rooms for _n in range(int(spec.get("count", 1)))]
 	for spec in lines:
 		if spec.get("fixed_rate_amount") is not None:
@@ -12557,6 +12572,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 	_refuse_taken_ota_ref(property, ota_ref)  # before the group is made
 	from kamra.booking_refs import resolve_rate_plan
 	from kamra.pricing import resolve_group_rate_plan
+	if not rate_plan and lines and all(spec.get("rate_plan") for spec in lines):
+		rate_plan = lines[0]["rate_plan"]
 	rate_plan = resolve_rate_plan(property, rate_plan)
 	if not any(spec.get("night_prices") for spec in lines):
 		rate_plan = resolve_group_rate_plan(property, rate_plan=rate_plan, company=company, travel_agent=travel_agent)
@@ -12567,7 +12584,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			property, spec["room_type"], check_in_date, check_out_date,
 			adults=int(spec.get("adults", 2)),
 			children=int(spec.get("children", 0)),
-			meal_plan=spec.get("meal_plan") or meal_plan, rate_plan=rate_plan,
+			meal_plan=spec.get("meal_plan") or meal_plan, rate_plan=spec.get("rate_plan") or rate_plan,
 			company=company).get("amount_after_tax") or 0) for spec in lines]
 		if not sum(weights):
 			weights = [1.0] * len(lines)
@@ -12587,7 +12604,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			rt = resolve_room_type(property, spec["room_type"])
 			typed = _check_night_prices(
 				property, rt, check_in_date, check_out_date,
-				spec["night_prices"], rate_plan=rate_plan, company=company,
+				spec["night_prices"], rate_plan=spec.get("rate_plan") or rate_plan, company=company,
 				ota_total=total, travel_agent=travel_agent)
 			price_quote(property, rt, check_in_date, check_out_date,
 			            int(spec.get("adults", 2)), int(spec.get("children", 0)),
@@ -12605,7 +12622,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 		"group_type": group_type or None,
 		"check_in_date": check_in_date,
 		"check_out_date": check_out_date,
-		"status": "Confirmed",
+		"status": "Open" if lines and all(spec.get("status", status) == "Held" for spec in lines) else "Confirmed",
 	}).insert(ignore_permissions=False)
 
 	created, skipped = [], []
@@ -12626,7 +12643,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				adults=int(spec.get("adults", 2)),
 				children=int(spec.get("children", 0)),
 				meal_plan=spec.get("meal_plan") or meal_plan,
-				rate_plan=rate_plan,
+				rate_plan=spec.get("rate_plan") or rate_plan, status=spec.get("status", status),
 				booking_type=booking_type or ("Corporate" if company else "Group"),
 				company=company, travel_agent=travel_agent,
 				group_booking=group.name,
@@ -12636,10 +12653,11 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				ota_commission_pct=ota_commission_pct,
 				night_prices=spec.get("night_prices"), fixed_rate_amount=spec.get("fixed_rate_amount"),
 				fixed_rate_currency=spec.get("fixed_rate_currency"), fixed_rate_basis=spec.get("fixed_rate_basis"),
-				fixed_rate_reason_code=fixed_rate_reason_code, fixed_rate_note=fixed_rate_note,
+				fixed_rate_reason_code=spec.get("fixed_rate_reason_code", fixed_rate_reason_code),
+				fixed_rate_note=spec.get("fixed_rate_note", fixed_rate_note),
 				salutation=salutation if same_guest else None,
-				supervisor_pin=supervisor_pin if fixed_row else None,
-				supervisor_user=supervisor if fixed_row else None,
+				supervisor_pin=spec.get("supervisor_pin", supervisor_pin) if fixed_row else None,
+				supervisor_user=spec.get("supervisor_user", supervisor) if fixed_row else None,
 				comp_supervisor_user=comp_supervisor_user,
 				comp_supervisor_pin=comp_supervisor_pin,
 			)
