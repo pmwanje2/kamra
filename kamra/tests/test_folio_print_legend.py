@@ -70,15 +70,44 @@ class TestFolioPrintLegend(AuditTestCase):
 		self.assertEqual(result["invoice"]["tax_display"], basis)
 
 	def test_tax_basis_configuration_error(self):
-		frappe.get_doc({
-			"doctype": "Server Script", "name": "UT Proforma Tax Basis",
-			"script_type": "API", "api_method": "hospitality_kamra.tax_basis",
-			"script": 'frappe.throw("HSP-TAX-002: Missing invoice tax basis")',
-		}).insert(ignore_permissions=True)
-		frappe.msgprint("PRE-EXISTING WARNING")
-		before = list(frappe.local.message_log)
-		self.assertIsNone(ledger.generate_proforma(self.folio)["invoice"]["tax_display"])
-		self.assertEqual(frappe.local.message_log, before)
+		with (
+			patch.dict(frappe.conf, server_script_enabled=1),
+			patch.object(frappe, "get_common_site_config", return_value={**frappe.get_common_site_config(), "server_script_enabled": 1}),
+		):
+			frappe.get_doc({
+				"doctype": "Server Script", "name": "UT Proforma Tax Basis",
+				"script_type": "API", "api_method": "hospitality_kamra.tax_basis",
+				"script": 'frappe.throw("HSP-TAX-002: Missing invoice tax basis")',
+			}).insert(ignore_permissions=True)
+			from kamra import tax_display
+
+			with self.assertRaisesRegex(frappe.ValidationError, "HSP-TAX-002"):
+				tax_display.estimate(100, PROP_A)
+			frappe.msgprint("PRE-EXISTING WARNING")
+			before = list(frappe.local.message_log)
+			self.assertIsNone(ledger.generate_proforma(self.folio)["invoice"]["tax_display"])
+			self.assertEqual(frappe.local.message_log, before)
+
+	def test_tax_basis_validation_error_without_server_script(self):
+		with patch("kamra.tax_display.estimate", side_effect=frappe.ValidationError("HSP-TAX-002: Missing invoice tax basis")) as estimate:
+			invoice = ledger.generate_proforma(self.folio)["invoice"]
+		estimate.assert_called_once()
+		self.assertIsNone(invoice["tax_display"])
+
+	def test_proforma_hides_system_payment_references(self):
+		doc = frappe.get_doc("Folio", self.folio)
+		references = ["deposit:RES-2026-00001", "folio:FOLIO-X", "ACC-PAY-00001", "MM-800K-DAY1"]
+		for reference in references:
+			doc.append("payments", {"mode": "Cash", "payment_kind": "Advance", "amount": 100,
+				"posting_date": now_datetime().date(), "reference": reference})
+		doc.save()
+		# Standalone sites have no ERP bridge custom fields. Supply the voucher
+		# metadata at the same projection boundary used on bridged sites.
+		invoice = api.folio_invoice(self.folio)
+		invoice["folio"]["payments"][2]["erpnext_voucher"] = references[2]
+		with patch.object(api, "folio_invoice", return_value=invoice):
+			rows = ledger.generate_proforma(self.folio)["invoice"]["payments"]
+		self.assertEqual([row["reference"] or None for row in rows], [None, None, None, references[3]])
 
 	def test_tax_basis_permission_warning_survives(self):
 		def deny(property):
@@ -213,6 +242,28 @@ class TestClosedFolioPrintLegend(fiscal_fixtures.FiscalStayFixture):
 		self.assertTrue(first["document"]["is_final"])
 		self.assertEqual((first["revision"], first["legend"]), (1, "ORIGINAL"))
 		self.assertEqual((second["revision"], second["legend"]), (2, "COPY 1"))
+
+	def test_interim_print_on_pending_closed_fiscal_folio(self):
+		self.settle()
+		with fiscal_fixtures.fiscal_reader({"state": "pending", "sales_invoice": None}):
+			with self.assertRaises(frappe.ValidationError):
+				ledger.record_folio_reprint(self.folio, "Guest Folio")
+			filters = {"folio": self.folio, "reprint_of": "Guest Folio"}
+			before = frappe.db.count("Folio Reprint", filters)
+			result = ledger.record_folio_reprint(self.folio, document="Interim Folio")
+			self.assertEqual(result["legend"], "ORIGINAL")
+			self.assertEqual(frappe.db.count("Folio Reprint", filters), before)
+
+	def test_cancelled_bridge_invoice_is_void(self):
+		self.settle()
+		with patch.object(api, "_resolve_accounting_invoice", return_value=(None, None, "cancelled")):
+			self.assertTrue(api.folio_invoice(self.folio)["document"]["is_void"])
+
+	def test_credited_bridge_status_is_void_without_local_notes(self):
+		self.settle()
+		self.assertFalse(frappe.db.exists("Credit Note", {"folio": self.folio}))
+		with patch("kamra.folio._credit_projections", return_value=[({"credit_status": "Credited"}, None)]):
+			self.assertTrue(api.folio_invoice(self.folio)["document"]["is_void"])
 
 	def test_fully_credited_invoice_is_void(self):
 		self.settle()
