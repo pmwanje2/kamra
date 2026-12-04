@@ -174,15 +174,44 @@ describe("BookingDialog group discounts", () => {
     })
   })
 
-  it("prevents a booking discount from being submitted over an extra room's fixed rate", async () => {
+  it("switches the extra room's inherited discount off and on", async () => {
+    await open()
+    await press("Add another room")
+    await typeInto(byLabel<HTMLInputElement>("Discount value")!, "10")
+    await choose(byLabel<HTMLSelectElement>("Discount reason")!, "RATE-PROMO")
+    const toggle = byLabel<HTMLInputElement>("Apply to all rooms")
+    expect(toggle?.checked).toBe(true)
+    for (const enabled of [false, true]) {
+      const before = quoteCalls().length
+      await act(async () => toggle!.click())
+      expect(toggle!.checked).toBe(enabled)
+      await vi.waitFor(() => {
+        expect(quoteCalls().length).toBeGreaterThan(before)
+        expect(quoteCalls().at(-1)?.discount_type ?? null).toBe(enabled ? "Percent" : null)
+      })
+    }
+  })
+
+  it("books an inherited discount alongside an extra room's fixed rate", async () => {
+    optionsOver = { fixed_rate_reason_codes: REASONS }
+    quoteOver = p => p.fixed_rate_amount ? { fixed_rate: {
+      total_home: 1900, total_quote_currency: 1900, cut_pct: 5, needs_supervisor: false,
+      nightly: [], currency: "KES",
+    } } : {}
     await open([{ room_type: "STD", adults: 2, children: 0, count: 1, guest_name: "", meal_plan: "",
       fixed_rate: { amount: 950, note: "", currency: "KES", basis: "gross", reason_code: "RATE-PROMO" } }])
     expect(host.textContent).not.toContain("Override room discount")
     await typeInto(byLabel<HTMLInputElement>("Discount value")!, "10")
     await choose(byLabel<HTMLSelectElement>("Discount reason")!, "RATE-PROMO")
     await typeInto(host.querySelector<HTMLInputElement>("#booking-guest")!, "Ada Guest")
+    await vi.waitFor(async () => {
+      await settle()
+      expect(quoteCalls().some(p => p.discount_reason === "RATE-PROMO")).toBe(true)
+      expect(quoteCalls().some(p => p.fixed_rate_amount === 950)).toBe(true)
+    })
     await press("Confirm booking")
-    expect(host.textContent).toMatch(/fixed rate.*discount|discount.*fixed rate/i)
-    expect(rpc.mock.calls.some(([m]) => m === "kamra.api.create_group_booking")).toBe(false)
+    expect(rpc.mock.calls.find(([m]) => m === "kamra.api.create_group_booking")?.[1]).toMatchObject({
+      discount_type: "Percent", rooms: [{room_type: "STD"}, {discount_type: null, fixed_rate_amount: 950}],
+    })
   })
 })

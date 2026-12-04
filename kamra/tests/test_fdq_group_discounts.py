@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 
 from kamra import api
@@ -74,3 +76,26 @@ class TestGroupDiscounts(AuditTestCase):
 		frappe.db.set_value("Rate Plan", self.plan, "discount_eligible", 0)
 		with self.assertRaisesRegex(frappe.ValidationError, "discount"):
 			self.book()
+
+	def test_group_waiver_cap(self):
+		set_setting(self.prop, "approval_pin_rates", 0)
+		with patch("kamra.authz.floor_override_max_amount", return_value=1000):
+			with self.assertRaises(frappe.PermissionError):
+				self.book(25)
+		self.assertFalse(frappe.db.exists("Group Booking", {"property": self.prop}))
+
+	def test_group_verifies_total_once(self):
+		with patch.object(api, "_verify_discount_supervisor", wraps=api._verify_discount_supervisor) as verify:
+			result = self.book(25, supervisor=GM, supervisor_pin="4321")
+		self.assertEqual([call.kwargs["amount_home"] for call in verify.call_args_list], [1500])
+		for name in result["created"]:
+			self.assertTrue(frappe.db.exists("Agent Action Log", {
+				"action_type": "reservation_discount", "reference_name": name, "approver": GM,
+			}))
+
+	def test_discount_pin_does_not_authorize_fixed_rate(self):
+		self.rooms[1].update(discount_type=None, fixed_rate_amount=500,
+		                     fixed_rate_reason_code="RATE-PROMO")
+		with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+			self.book(25, supervisor=GM, supervisor_pin="4321")
+		self.assertFalse(frappe.db.exists("Group Booking", {"property": self.prop}))
