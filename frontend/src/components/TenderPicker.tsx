@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react"
 import { call } from "../lib/api"
 import { useT } from "../lib/i18n"
-import { moneyDigits, moneyStep, roundMoney, type TenderMode } from "../lib/money"
+import { formatFxRate, tariffDate } from "./ContractTariff"
+import { formatDate } from "../lib/utils"
+import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, type TenderMode } from "../lib/money"
 
 type Vocabulary = {
   payment_modes: string[]
@@ -140,6 +142,11 @@ export function TenderInput({ currency, value, full, onChange, onFull }: {
   </div>
 }
 
+function bookRateDate(date: string, locale: string) {
+  const formatted = formatDate(date)
+  return formatted === date ? tariffDate(date, locale) : formatted
+}
+
 export default function TenderPicker({
   home, chosen, modes, rates = {}, rateDetails, onChange, fixedCurrency,
 }: {
@@ -155,6 +162,11 @@ export default function TenderPicker({
   const active = modes.find(({ mode }) => mode === chosen.mode)
   const codes = fixedCurrency ? [fixedCurrency] : active?.currencies ?? []
   const selectedRate = chosen.currency !== home && rateDetails?.find(r => r.currency === chosen.currency)
+  const locale = activeMoneyLocale()
+  const disclosure = selectedRate && selectedRate.rate_type && {
+    currency: selectedRate.currency, home, rate: formatFxRate(rates[selectedRate.currency], locale),
+    type: selectedRate.rate_type, from: bookRateDate(selectedRate.rate_date, locale),
+  }
   const homeOnly = !fixedCurrency && codes.length === 1 && codes[0] === home
   const foreignCurrencies = [...new Set(modes.flatMap(({ currencies }) => currencies.filter((c) => c !== home)))]
   const displayed = homeOnly ? [home, ...foreignCurrencies] : codes
@@ -204,14 +216,12 @@ export default function TenderPicker({
               )
             })}
           </div>
-          {selectedRate && selectedRate.rate_type && <p className="text-xs tabular-nums text-muted-ink">
+          {disclosure && <p className="text-xs tabular-nums text-muted-ink">
             {selectedRate.valid_through
-              ? t("Book rate ({type}) · {rate} · valid from {from} to {to}", {
-                type: selectedRate.rate_type, rate: rates[chosen.currency], from: selectedRate.rate_date, to: selectedRate.valid_through,
+              ? t("{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}", {
+                ...disclosure, to: bookRateDate(selectedRate.valid_through, locale),
               })
-              : t("Book rate ({type}) · {rate} · valid from {from}", {
-                type: selectedRate.rate_type, rate: rates[chosen.currency], from: selectedRate.rate_date,
-              })}
+              : t("{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}", disclosure)}
           </p>}
           {homeOnly && foreignCurrencies.length > 0 && <p className="text-xs">
             {t("{mode} accepts {currency} only.", { mode: t(chosen.mode), currency: home })}

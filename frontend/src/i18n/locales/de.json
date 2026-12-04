@@ -923,5 +923,8 @@
   "Cleaning fee": "Reinigungsgebühr",
   "Cleaning fee per room": "Reinigungsgebühr pro Zimmer",
   "{tax} on cleaning fee": "{tax} auf die Reinigungsgebühr",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Die Gruppenbuchung bleibt offen. Begleichen Sie die Gruppenrechnung oder erstatten Sie das Guthaben. Schließen Sie die Rechnung, bevor Sie die Gruppenbuchung stornieren."
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Die Gruppenbuchung bleibt offen. Begleichen Sie die Gruppenrechnung oder erstatten Sie das Guthaben. Schließen Sie die Rechnung, bevor Sie die Gruppenbuchung stornieren.",
+  "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig vom {from} bis {to}",
+  "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig ab {from}",
+  "{currency} at today's settlement rate": "{currency} zum heutigen Abrechnungskurs"
 }
