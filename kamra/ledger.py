@@ -2443,6 +2443,63 @@ def _advance_bill_locked(reservation, nights, pin):
 
 # ── Proforma + Credit Note ───────────────────────────────────────────────────
 
+def _proforma_payments(folio, payments):
+	from kamra.folio import _security_deposit_row_ids
+
+	if not payments:
+		return []
+	doc = frappe.get_doc("Folio", folio["name"])
+	security = {doc.payments[i].name for i in _security_deposit_row_ids(doc)}
+	visible = {p.name: p for p in folio["payments"]}
+	# Older bridge rows may carry the voucher or retry key as free text,
+	# even when there is no visible Payment Entry link on the row.
+	references = {p.get("reference_no") or p.reference for p in visible.values()} - {None, ""}
+	internal = set()
+	if references and frappe.db.exists("DocType", "Payment Entry"):
+		for field in ("name", "kamra_idempotency_key"):
+			if field == "name" or frappe.get_meta("Payment Entry").has_field(field):
+				internal.update(frappe.get_all("Payment Entry", filters={field: ("in", list(references))},
+					pluck=field, limit=0))
+	rows = []
+	for payment in payments:
+		if payment["row"] in security:
+			continue
+		p = visible[payment["row"]]
+		reference = p.get("reference_no") or p.reference
+		if reference and (reference.startswith(("deposit:", "folio:")) or reference in internal or
+			reference in (p.get("internal_number"), p.get("payment_entry"),
+				p.get("idempotency_key"), p.get("kamra_idempotency_key"))):
+			reference = None
+		rows.append({
+			**payment, "mode_label": p.mode, "reference": reference,
+			"receipt_no": p.get("receipt_no") or p.get("payment_entry") or f"{doc.name}/{p.idx}",
+		})
+	if security:
+		# Withheld deposits applied to the stay and historical allocations count
+		# toward Less received. Only the unapplied security liability is excluded.
+		applied = _money(folio["payments_total"]) - sum((_money(row["amount"]) for row in rows), Decimal(0))
+		if applied:
+			rows.append({"row": "deposit-allocation", "mode_label": frappe._("Deposit allocation"), "amount": float(applied)})
+	return rows
+
+
+def _proforma_tax(amount, property):
+	from kamra.tax_display import estimate
+
+	# A bridge can clear its messages internally. Give the estimate its own
+	# message log and restore the caller's warnings on every exit path.
+	previous = getattr(frappe.local, "message_log", None)
+	if isinstance(previous, list):
+		frappe.local.message_log = []
+	try:
+		return estimate(amount, property)
+	except (frappe.ValidationError, frappe.PermissionError):
+		return None
+	finally:
+		if isinstance(previous, list) and isinstance(getattr(frappe.local, "message_log", None), list):
+			frappe.local.message_log = previous
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Kamra Agent")
 def generate_proforma(folio: str, notes: str | None = None,
@@ -2459,51 +2516,52 @@ def generate_proforma(folio: str, notes: str | None = None,
 	settlement = _money(inv.get("settlement_balance", f.get("balance")))
 	ledger_balance = _money(f.get("balance"))
 	adjustment = settlement - ledger_balance
-	if cint(include_projected):
-		inv["projected_lines"] = _projected_lines(f)
-		places = max(_currency_places(f.get("property")), 2)
-		posted_dec = _money(f.get("grand_total"))
-		ahead_dec = sum((_money(l["total"]) for l in inv["projected_lines"]), Decimal(0))
+	inv["projected_lines"] = _projected_lines(f) if cint(include_projected) else []
+	places = max(_currency_places(f.get("property")), 2)
+	posted_dec = _money(f.get("grand_total"))
+	ahead_dec = sum((_money(l["total"]) for l in inv["projected_lines"]), Decimal(0))
+	est_grand_dec = posted_dec + ahead_dec
+	if inv["projected_lines"] and f.get("property") and (f.get("charges") or not posted_dec):
+		# Document-level rounding across posted + projected lines so the proforma
+		# estimate agrees with the quote and the final check-out folio.
+		from kamra.pricing import property_currency, round_rate_amount
+		all_lines = [*(f.get("charges") or []), *inv["projected_lines"]]
+		raw_base = sum((_money(l.get("amount")) for l in all_lines), Decimal(0))
+		raw_tax = sum((_money(l.get("gst_amount")) for l in all_lines), Decimal(0))
+		currency = property_currency(f.get("property"))
+		rounded_ledger_estimate = (
+			round_rate_amount(raw_base + raw_tax, 0, "Nearest", currency)
+			if raw_tax
+			else raw_base
+		)
+		# The printed total may already be the replacement invoice. Only the
+		# incremental, unposted charges belong on top of that invoice.
+		posted_ledger = ledger_balance + _money(f["payments_total"]) if "payments_total" in f else posted_dec
+		ahead_dec = rounded_ledger_estimate - posted_ledger
 		est_grand_dec = posted_dec + ahead_dec
-		if inv["projected_lines"] and f.get("property") and (f.get("charges") or not posted_dec):
-			# Document-level rounding across posted + projected lines so the proforma
-			# estimate agrees with the quote and the final check-out folio.
-			from kamra.pricing import property_currency, round_rate_amount
-			all_lines = [*(f.get("charges") or []), *inv["projected_lines"]]
-			raw_base = sum((_money(l.get("amount")) for l in all_lines), Decimal(0))
-			raw_tax = sum((_money(l.get("gst_amount")) for l in all_lines), Decimal(0))
-			currency = property_currency(f.get("property"))
-			rounded_ledger_estimate = (
-				round_rate_amount(raw_base + raw_tax, 0, "Nearest", currency)
-				if raw_tax
-				else raw_base
-			)
-			# The printed total may already be the replacement invoice. Only the
-			# incremental, unposted charges belong on top of that invoice.
-			posted_ledger = ledger_balance + _money(f["payments_total"]) if "payments_total" in f else posted_dec
-			ahead_dec = rounded_ledger_estimate - posted_ledger
-			est_grand_dec = posted_dec + ahead_dec
-		est_balance_dec = settlement + ahead_dec
-		inv["estimate"] = {
-			"posted_total": _round_currency(posted_dec, places),
-			"projected_total": _round_currency(ahead_dec, places),
-			"grand_total": _round_currency(est_grand_dec, places),
-			"balance": _round_currency(est_balance_dec, places),
-		}
-		stay = inv.get("stay") or {}
-		if stay.get("reservation") and stay.get("reference_currency"):
-			# the estimate in the contract currency, the projected nights at the rate they would post at
-			from kamra.folio import reference_currency
-			stay["reference_currency"] = reference_currency(
-				frappe.get_doc("Reservation", stay["reservation"]), grand_total=inv["estimate"]["grand_total"],
-				balance=est_balance_dec - adjustment, adjustment=adjustment,
-				charges=[*(f.get("charges") or []), *inv["projected_lines"]],
-				payments=f.get("payments") or [])
-	from kamra.tax_display import estimate
-	from kamra.receipts import document_payment_rows
-
-	inv["payments"] = document_payment_rows(folio, inv.get("payments", []))
-	inv["tax_display"] = estimate((inv.get("estimate") or {}).get("grand_total", f.get("grand_total")), f.get("property"))
+	est_balance_dec = settlement + ahead_dec
+	tax = _proforma_tax(est_grand_dec, f.get("property"))
+	inv["tax_display"] = tax
+	if tax and not tax.get("inclusive"):
+		extra = _money(tax.get("tax_amount", tax.get("amount")))
+		est_grand_dec += extra
+		est_balance_dec += extra
+	inv["estimate"] = {
+		"posted_total": _round_currency(posted_dec, places),
+		"projected_total": _round_currency(ahead_dec, places),
+		"grand_total": _round_currency(est_grand_dec, places),
+		"balance": _round_currency(est_balance_dec, places),
+	}
+	stay = inv.get("stay") or {}
+	if cint(include_projected) and stay.get("reservation") and stay.get("reference_currency"):
+		# the estimate in the contract currency, the projected nights at the rate they would post at
+		from kamra.folio import reference_currency
+		stay["reference_currency"] = reference_currency(
+			frappe.get_doc("Reservation", stay["reservation"]), grand_total=inv["estimate"]["grand_total"],
+			balance=est_balance_dec - adjustment, adjustment=adjustment,
+			charges=[*(f.get("charges") or []), *inv["projected_lines"]],
+			payments=f.get("payments") or [])
+	inv["payments"] = _proforma_payments(f, inv.get("payments", []))
 	doc = frappe.get_doc({
 		"doctype": "Proforma Folio",
 		"property": f.get("property"),
@@ -2511,8 +2569,8 @@ def generate_proforma(folio: str, notes: str | None = None,
 		"reservation": f.get("reservation"),
 		"generated_on": now_datetime(),
 		"generated_by": frappe.session.user,
-		"grand_total": f.get("grand_total"),
-		"balance": inv.get("settlement_balance", f.get("balance")),
+		"grand_total": inv["estimate"]["grand_total"],
+		"balance": inv["estimate"]["balance"],
 		"payload": json.dumps(inv, default=str),
 		"notes": notes,
 	})

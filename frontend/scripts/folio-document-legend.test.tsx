@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
+import CheckOutDialog from "../src/components/CheckOutDialog"
 import FolioView from "../src/screens/FolioView"
 
 const { rpc } = vi.hoisted(() => {
@@ -15,12 +16,12 @@ vi.mock("../src/lib/api", async original => ({
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Finance"] }) }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-async function openBill(currency: string, balance: number, status: string, prints = 0) {
+async function openBill(currency: string, balance: number, status: string, prints = 0, isVoid = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const folio = { name: "R11", property: "Hotel", status: status === "Confirmed" ? "Open" : "Closed", folio_type: "Guest", balance: 0,
     window_no: 1, charges: [], payments: [], charges_total: 99, grand_total: 99, payments_total: 99, tax_total: 0 }
-  const invoice = { folio, document: { title: "Invoice", number: "INV", is_final: status !== "Confirmed", prints }, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
-    property: { name: "Hotel", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
+  const invoice = { folio, document: { title: "Invoice", number: "INV", is_final: status !== "Confirmed", prints, is_void: isVoid }, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
+    property: { name: "Hotel", logo_url: "/broken.svg", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
   rpc.mockImplementation(async (method: string) => {
     if (method.endsWith("folio_invoice")) return invoice
@@ -74,6 +75,38 @@ it.each([[0, "Print invoice", "ORIGINAL"], [1, "Reprint invoice", "ORIGINAL"], [
   })
 
 it("labels the closed invoice action at checkout", async () => {
-  const source = await import("../src/components/CheckOutDialog.tsx?raw")
-  expect(source.default).toMatch(/f.status === "Closed"[\s\S]*?<Printer[^>]+>[\s\S]*?\{t\("Print invoice"\)\}/)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  rpc.mockImplementation(async (method: string) => method.endsWith("checkout_context") ? {
+    reservation: { name: "S1", status: "Checked Out" }, currency: "UGX",
+    folios: [{ folio: "R11", folio_type: "Guest", status: "Closed", invoice_number: "INV" }],
+    groups: {}, totals: {}, billing: { rules: [] }, actions: {}, sop: { steps: [] },
+    collect: [], refunds: [], notices: [], pending_bills: [], blockers: [], companions: [],
+    city_ledger: [], payment_modes: [], settled: true, till: { open: true },
+  } : null)
+  const root = createRoot(document.body.appendChild(document.createElement("div")))
+  try {
+    await act(async () => root.render(<MemoryRouter><CheckOutDialog reservation="S1"
+      onDone={() => {}} onClose={() => {}} /></MemoryRouter>))
+    const link = [...document.querySelectorAll("a")].find(a => a.textContent === "Print invoice")
+    expect(link?.href).toContain("R11")
+  } finally { await act(async () => root.unmount()) }
+})
+
+it("omits the legend on an interim bill after multiple prints", async () => {
+  const view = await openBill("UGX", 0, "Confirmed", 2)
+  try { expect(view.host.textContent).not.toMatch(/ORIGINAL|COPY \d+/) } finally { await view.close() }
+})
+
+it("prints VOID for a void final invoice", async () => {
+  const view = await openBill("UGX", 0, "Checked Out", 2, true)
+  try { expect(view.host.textContent).toContain("VOID") } finally { await view.close() }
+})
+
+it("hides a letterhead logo that fails to load", async () => {
+  const view = await openBill("UGX", 0, "Checked Out")
+  try {
+    const logo = view.host.querySelector<HTMLImageElement>('img[src="/broken.svg"]')!
+    await act(async () => logo.dispatchEvent(new Event("error")))
+    expect(getComputedStyle(logo).display).toBe("none")
+  } finally { await view.close() }
 })

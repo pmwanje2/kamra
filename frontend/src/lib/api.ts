@@ -642,7 +642,12 @@ export function isTaxUndetermined(basis?: TaxBasis | null): boolean {
   return basis != null && basis.determined !== undefined && !Number(basis.determined)
 }
 
-export interface Quote extends TariffReference {
+export interface QuoteDisplays {
+  tax_display?: { text: string } | null
+  levy_display?: { label: string; amount: number } | null
+}
+
+export interface Quote extends TariffReference, QuoteDisplays {
   room_levy_inclusive?: number
   room_levy_label?: string
   room_levy?: number

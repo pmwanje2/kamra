@@ -311,9 +311,11 @@ describe("FolioView bridge reprint & correction labels", () => {
     await act(async () => root.unmount())
   })
 
-  it("offers the first print for fiscalised invoices and shows Credit & Rebill when credit_and_rebill is installed", async () => {
+  it.each([[0, "Print invoice", "ORIGINAL"], [2, "Reprint invoice", "COPY 1"]] as const)(
+    "offers the fiscal invoice action after %i prints", async (prints, action, legend) => {
     authState.roles = ["Finance"]
     const payload = bridgePayload({
+      document: { ...bridgePayload().document, prints },
       bridge_credit_and_rebill: true,
       fiscal: {
         state: "fiscalised", sales_invoice: "ACC-SINV-2026-0001",
@@ -339,7 +341,8 @@ describe("FolioView bridge reprint & correction labels", () => {
     })
     await flush()
     const labels = [...host.querySelectorAll("button")].map((b) => b.textContent?.trim())
-    expect(labels).toContain("Print invoice")
+    expect(labels).toContain(action)
+    expect(host.textContent).toContain(legend)
     expect(labels.filter((label) => label === "Credit & Rebill")).toHaveLength(1)
     expect(labels).not.toContain("Credit note")
     expect(labels).not.toContain("Cancel invoice")

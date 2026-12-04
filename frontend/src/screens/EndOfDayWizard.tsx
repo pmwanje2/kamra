@@ -346,7 +346,7 @@ function FixHelp({ check, date, canOverride }: { check: Check; date: string; can
         </Button>
         <span className="text-xs text-muted-ink">{t("It opens the agent with this check described. You approve what it changes.")}</span>
       </div>}
-      {canOverride && <p className="mt-3 text-xs text-muted-ink">
+      {canOverride && fix.override && <p className="mt-3 text-xs text-muted-ink">
         <span className="font-medium text-secondary-ink">{t("If you override:")}</span> {t(fix.override)}
       </p>}
     </div>
@@ -394,7 +394,7 @@ function CheckBlock({
           </AppLink>
         )}
       </div>
-      {needsAttention && <p className="text-xs text-muted-ink">
+      {needsAttention && (check.key !== "fx_expiry" || check.unverified) && <p className="text-xs text-muted-ink">
         {hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.") : t(check.action)}
       </p>}
       {needsAttention && !hasOutletTills && !state.ran && check.severity !== "info" && (
@@ -579,6 +579,19 @@ export default function EndOfDayWizard() {
   const body = (c: Check): ReactNode => {
     const items = c.items ?? []
     switch (c.key) {
+      case "fx_expiry":
+        if (!items.length) return null
+        return <StepTable rows={items} cols={[
+          { key: "currency", label: "Currency", render: row =>
+            <AppLink className="text-accent-ink underline" to={"/cashier/fx?currency=" + encodeURIComponent(String(row.currency))}>
+              {String(row.currency)}
+            </AppLink> },
+          { key: "valid_through", label: "Valid until", kind: "date" },
+          { key: "message", label: "Action", render: row =>
+            t("Finance must approve a new {currency}→{home} book rate before {date}", {
+              currency: String(row.currency), home: String(row.home_currency), date: String(row.next_business_date),
+            }) },
+        ]} />
       case "missing_posting_fx":
         return <StepTable cols={[{ key: "reservation", label: "Reservation" }, { key: "currency", label: "Currency",
           render: r => <AppLink className="text-accent-ink underline" to={"/cashier/fx?currency=" + encodeURIComponent(String(r.currency))}>{String(r.currency)}</AppLink> },

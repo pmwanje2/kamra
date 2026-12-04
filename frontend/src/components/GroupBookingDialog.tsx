@@ -7,6 +7,7 @@ import {
   call,
   getCurrentProperty,
   type BookingOptions,
+  type QuoteDisplays,
 } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { fmtMoney, moneyStep, roundMoney } from "../lib/money"
@@ -38,7 +39,7 @@ interface Guest {
   check_in_date?: string
   check_out_date?: string
 }
-interface Prices {
+interface Prices extends QuoteDisplays {
   rates_include_tax?: number
   room_levy_inclusive?: number
   cleaning_fee?: number
@@ -626,7 +627,10 @@ export default function GroupBookingDialog(props: {
                 {" · "}{t("{n} room(s)", { n: String(total) })}
                 {prices && (
                   <span className="block font-medium text-ink">
-                    {prices.cleaning_fee ? money(prices.total) : prices.room_levy_inclusive ? <>
+                    {prices.tax_display ? <>
+                      {money(prices.total)} · {prices.tax_display.text}
+                      {prices.levy_display && <> · {prices.levy_display.label} ({money(prices.levy_display.amount)})</>}
+                    </> : prices.cleaning_fee ? money(prices.total) : prices.room_levy_inclusive && (prices.levy_display || prices.levy > 0) ? <>
                       {money(prices.total)} · {t(prices.rates_include_tax ? "Includes {tax} ({amount}) and {label} ({levy})"
                         : "Includes {label} ({levy}) + {tax} ({amount})", {
                         tax: t("Tax"), amount: money(prices.tax),

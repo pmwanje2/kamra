@@ -1,7 +1,7 @@
 import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
 import { usePostedReceipt } from "../components/DepositPanel"
-import { SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
+import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
 import { currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
 import RowCorrection from "../components/RowCorrection"
@@ -683,6 +683,10 @@ export default function FolioView() {
   const fullBalance = fillStay && showStayFill ? stayDue : displayedBalance
   const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates)
   const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates)
+  const tendered = Number(payment.amount)
+  const homePayment = payment.kind === "Payment" && tender.currency === home
+  const homeCash = homePayment && tenderTypeOf(loc, tender.mode) === "Cash"
+  const paymentAmount = homeCash && fullBalance > 0 ? Math.min(tendered, fullBalance) : tendered
   const closeHint = displayedBalance !== 0 ? t("Settle the balance before closing this folio.")
     : (folio.folio_type || "Guest") === "Guest" && stay.status === "Checked In"
       ? t("This guest is still in house. Use Settle & continue stay.") : undefined
@@ -1132,7 +1136,8 @@ export default function FolioView() {
                   {t("Place of supply")}: {property.place_of_supply}
                 </p>
               )}
-              <DocumentLegend revision={prints} isVoid={doc?.is_void} />
+              {doc?.is_final && <DocumentLegend revision={prints} isVoid={doc.is_void} />}
+              {!doc?.is_final && doc?.is_void && <Badge tone="rose">{t("VOID")}</Badge>}
               {data.fiscal ? (
                 <FiscalDocument fiscal={data.fiscal} verifiedInvoice={folio.sales_invoice ?? null} internalNumber={doc?.internal_number} />
               ) : !doc?.is_final && (
@@ -2241,8 +2246,11 @@ export default function FolioView() {
                   setPayment({ ...payment, reference: e.target.value })
                 }
               />
+              {homePayment && fullBalance > 0 && tendered > 0 && <dl aria-live="polite">
+                <SettlementBalance currency={home} amount={tendered} balance={fullBalance} cash={homeCash} />
+              </dl>}
               {missingReference && <span id="payment-reference-error" className="text-sm text-danger-text">{t("Enter the transaction reference")}</span>}
-              {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={displayedBalance} />}
+              {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={fullBalance} />}
               <Button className="min-h-11 sm:min-h-0"
                 disabled={busy || missingReference || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
                 onClick={() => {
@@ -2255,7 +2263,7 @@ export default function FolioView() {
                       folio: folio.name,
                       mode: tender.mode,
                       kind: payment.kind,
-                      amount: Number(payment.amount),
+                      amount: paymentAmount,
                       reference: payment.reference.trim() || undefined,
                       currency: tender.currency, quote_id: quote?.quote?.quote_id,
                       idempotency_key: paymentKey,
