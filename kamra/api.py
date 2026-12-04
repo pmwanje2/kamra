@@ -288,6 +288,8 @@ def owner_briefing(property: str, date: str | None = None):
 	An LLM turns this into prose; it never invents the figures."""
 	from frappe.utils import getdate
 
+	from kamra.dashboards import owner_exceptions
+
 	date = date or nowdate()
 	yesterday = add_days(date, -1)
 
@@ -359,6 +361,7 @@ def owner_briefing(property: str, date: str | None = None):
 		"arrivals_today": arrivals,
 		"departures_today": departures,
 		"yesterday": {
+			"exceptions": owner_exceptions(property, yesterday),
 			"room_revenue": room_revenue, "adr": adr, "revpar": revpar,
 			"rooms_by_category": figures["rooms_by_category"],
 			"night_audit": audit,
