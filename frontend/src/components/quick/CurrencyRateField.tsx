@@ -10,7 +10,7 @@ import {
   type PriceCurrency,
 } from "../../lib/quickReservation"
 import { useLocale } from "../../lib/money"
-import { formatFxRate } from "../ContractTariff"
+import { formatFxRate, tariffDate } from "../ContractTariff"
 import SupervisorSignOff from "../SupervisorSignOff"
 
 export type RateLine = Pick<Line, "fixed_rate" | "pin" | "supervisor" | "id">
@@ -23,11 +23,13 @@ export default function CurrencyRateField({
   preview,
   reasons = [],
   raiseLimit,
+  canSetRate,
 }: {
   line: RateLine
   currencies: PriceCurrency[]
   home: string
   change: (patch: Partial<RateLine>) => void
+  canSetRate?: boolean
   raiseLimit?: number
   inclusive?: boolean
   preview?: Preview
@@ -127,12 +129,12 @@ export default function CurrencyRateField({
                 currency,
                 rate: formatFxRate(preview.fx_rate, loc.locale),
                 home,
-                date: preview.fx_date,
+                date: tariffDate(preview.fx_date, loc.locale),
               })}
             </span>
           )}
           {needsRateReason(preview) && <RateReasonFields {...{ line, change, reasons }} required />}
-          <FixedRateSignOff {...{ line, preview, reasons, change }} />
+          <FixedRateSignOff {...{ line, preview, reasons, canSetRate, change }} />
         </>
       )}
     </div>
@@ -140,15 +142,16 @@ export default function CurrencyRateField({
 }
 
 export function FixedRateSignOff({
-  line, preview, reasons, change,
+  line, preview, reasons, canSetRate, change,
 }: {
   line: RateLine
   preview?: Preview
   reasons?: RateReason[]
+  canSetRate?: boolean
   change: (patch: Partial<RateLine>) => void
 }) {
   const reason = reasons?.find((r) => r.name === line.fixed_rate?.reason_code)
-  const approval = fixedRateApproval(preview, reason)
+  const approval = fixedRateApproval(preview, reason, canSetRate)
   if (!approval?.needs_supervisor) return null
   return (
     <SupervisorSignOff

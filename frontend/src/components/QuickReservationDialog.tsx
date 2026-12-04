@@ -157,13 +157,16 @@ export default function QuickReservationDialog({
         (s.rooms.length > 1 || !s.staff_beneficiary.trim())
       )
         return "A staff beneficiary is required."
-      return rateProblem(r, q?.fixed_rate, options?.fixed_rate_reason_codes)
+      return rateProblem(r, q?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)
     })
     .find(Boolean)
-  const totalHome = rows.reduce(
-    (sum, q, i) => sum + (s.rooms[i].fixed_rate ? (q.fixed_rate?.total_home ?? 0) : q.amount_after_tax),
-    0,
+  const homeAmounts = rows.map((quote, i) =>
+    s.rooms[i].fixed_rate ? quote.fixed_rate?.total_home : quote.amount_after_tax,
   )
+  const totalHome = homeAmounts.length === s.rooms.length &&
+    homeAmounts.every((amount): amount is number => amount != null && Number.isFinite(amount))
+    ? homeAmounts.reduce((sum, amount) => sum + amount, 0)
+    : undefined
   const foreignTotals = new Map<string, number>()
   for (const [i, q] of rows.entries()) {
     const code = s.rooms[i].fixed_rate?.currency
@@ -357,7 +360,7 @@ export default function QuickReservationDialog({
                 {...{ options, change }}
               />
             )}
-            {foreign && s.payment_amount > 0 && (
+            {foreign && s.payment_amount > 0 && totalHome != null && (
               <SettlementPreview result={fx} amount={s.payment_amount} balance={totalHome} />
             )}
             {(error || current?.error || blocked) && (
@@ -398,8 +401,7 @@ export default function QuickReservationDialog({
                 {t("Always open the full form")}
               </label>
               <output aria-live="polite" className="ms-auto font-semibold">
-                {rows.length > 0 &&
-                  !rows.some((q, i) => s.rooms[i].fixed_rate && q.fixed_rate?.total_home == null) &&
+                {totalHome != null &&
                   [
                     ...Array.from(foreignTotals, ([code, total]) => currencyText(code, total, loc.locale)),
                     currencyText(home, totalHome, loc.locale),

@@ -59,7 +59,7 @@ export type QuickQuote = Quote & {
   fixed_rate?: Preview
   discount_governance?: (NonNullable<Quote["discount_governance"]> & Approval) | null
   comp_governance?: (NonNullable<Quote["comp_governance"]> & Approval) | null
-  restriction?: NonNullable<Quote["restriction"]> & Approval
+  restriction?: NonNullable<Quote["restriction"]> & Approval & { can_override_restrictions?: boolean }
 }
 export interface Line {
   id: number
@@ -163,8 +163,10 @@ export function needsRateReason(p?: Preview) {
     (p?.cut_pct ?? 0) > 0 || (p?.raise_pct ?? 0) > 0 || !!p?.nightly?.some((n) => n.entry !== n.published)
   )
 }
-export function fixedRateApproval(preview: Preview | undefined, reason?: RateReason): Approval | undefined {
-  if (preview && reason?.requires_supervisor && !preview.approval_waived_by_policy) {
+export function fixedRateApproval(
+  preview: Preview | undefined, reason?: RateReason, canSetRate = false,
+): Approval | undefined {
+  if (preview && !canSetRate && reason?.requires_supervisor && !preview.approval_waived_by_policy) {
     return { ...preview, needs_supervisor: true }
   }
   return preview
@@ -179,6 +181,7 @@ export function rateProblem(
   line: Pick<Line, "fixed_rate" | "supervisor" | "pin">,
   p?: Preview,
   reasons: RateReason[] = [],
+  canSetRate = false,
 ) {
   const f = line.fixed_rate
   if (!f) return ""
@@ -186,7 +189,7 @@ export function rateProblem(
   if (!p || typeof p !== "object") return "Wait for the fixed rate quote."
   if (p.raise_allowed === false) return p.message || "Rate exceeds the desk limit."
   const reason = reasons.find((r) => r.name === f.reason_code)
-  if (signOffMissing(fixedRateApproval(p, reason), line.supervisor, line.pin)) return "Manager sign-off required."
+  if (signOffMissing(fixedRateApproval(p, reason, canSetRate), line.supervisor, line.pin)) return "Manager sign-off required."
   if (needsRateReason(p)) {
     if (!reason) return "Pick a reason code for the agreed rate."
     if (reason.requires_supervisor && !f.note.trim()) return "Enter a note for this fixed rate."
@@ -221,7 +224,7 @@ export function restrictionApprovalKey(
   line: Line,
   restriction?: QuickQuote["restriction"],
 ) {
-  return JSON.stringify([quoteArgs(property, stay, line), restriction?.violations])
+  return JSON.stringify([quoteArgs(property, stay, line), restriction])
 }
 export function bookingRequest(
   property: string,
@@ -279,8 +282,9 @@ export function bookingRequest(
     r.restrictionKey === restrictionApprovalKey(property, s, r, quotes[0].restriction)
       ? {
           restriction_override_reason: r.restrictionReason,
-          restriction_supervisor_user: r.restrictionUser,
-          restriction_supervisor_pin: r.restrictionPin,
+          ...(quotes[0].restriction.needs_supervisor !== false && !quotes[0].restriction.approval_waived_by_policy
+            ? { restriction_supervisor_user: r.restrictionUser, restriction_supervisor_pin: r.restrictionPin }
+            : {}),
           restriction_override_violations: quotes[0].restriction.violations,
         }
       : {}),

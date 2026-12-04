@@ -1257,10 +1257,10 @@ export function BookingDialog(props: {
   const extraNeedsReason =
     form.over_capacity_guests > 0 && !form.over_capacity_reason.trim()
 
-  const agreedProblem = fixedRateProblem(agreed, quote?.fixed_rate, options?.fixed_rate_reason_codes)
+  const agreedProblem = fixedRateProblem(agreed, quote?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)
     || moreRooms.map((r, i) => fixedRateProblem({
       fixed_rate: r.fixed_rate, supervisor: r.supervisor_user || "", pin: r.supervisor_pin || "",
-    }, moreQuotes[i]?.fixed_rate, options?.fixed_rate_reason_codes)).find(Boolean)
+    }, moreQuotes[i]?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)).find(Boolean)
   const problems: {field: string; severity: "error"; message: string}[] = []
   function requireField(blocked: boolean, field: string, message: string) {
     if (blocked) problems.push({field, severity: "error", message})
@@ -1507,9 +1507,9 @@ export function BookingDialog(props: {
         {!done && agreed.fixed_rate && <section className="shrink-0 rounded border border-line bg-surface p-2 text-sm">
           <strong>{t("Active fixed rate")}</strong> {currencyText(agreed.fixed_rate.currency,agreed.fixed_rate.amount,loc.locale)} · {t(agreed.fixed_rate.basis === "gross" ? "incl. tax" : "excl. tax")}
           {editingAgreed ? <CurrencyRateField line={agreed} home={loc.currency} currencies={priceCurrencies}
-            reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
+            canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
             change={changeAgreed}/> : <>
-              <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
+              <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
               <button type="button" className="px-2" onClick={()=>setEditingAgreed(true)}>{t("Edit nightly rate")}</button>
               <button type="button" onClick={()=>setAgreed({id:0,pin:"",supervisor:""})}>{t("Use published rate")}</button>
           </>}
@@ -2473,7 +2473,7 @@ export function BookingDialog(props: {
                     </label>
                     {r.fixed_rate && <CurrencyRateField
                       line={{id:i+1, fixed_rate:r.fixed_rate, supervisor:r.supervisor_user || "", pin:r.supervisor_pin || ""}}
-                      home={loc.currency} currencies={priceCurrencies} reasons={options?.fixed_rate_reason_codes}
+                      home={loc.currency} currencies={priceCurrencies} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
                       raiseLimit={options?.desk_rate_raise_limit_pct} preview={moreQuotes[i]?.fixed_rate}
                       change={patch => setMoreRooms(rs => rs.map((row, j) => j === i ? {
                         ...row, ...("fixed_rate" in patch ? {fixed_rate:patch.fixed_rate} : {}),

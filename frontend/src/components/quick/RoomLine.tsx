@@ -58,7 +58,9 @@ export default function RoomLine({
   const comp = quote?.comp_governance
   const restriction = quote?.restriction
   const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction)
-  const deskOverride = !!dated.data?.can_override_restrictions
+  const deskOverride = restriction?.can_override_restrictions ??
+    (restriction?.approval_waived_by_policy || dated.data?.can_override_restrictions)
+  const restrictionNeedsManager = restriction?.needs_supervisor ?? !deskOverride
   const restrictionManagers = restriction?.supervisors ?? dated.data?.restriction_supervisors ?? []
   const plan = dated.data?.plans?.find((p) => p.name === line.rate_plan)
   const [rooms, setRooms] = useState<{ name: string; room_number: string }[]>([])
@@ -190,6 +192,7 @@ export default function RoomLine({
         preview={preview ?? lastPreview}
         inclusive={options?.rates_include_tax ?? !!loc.tax_basis?.inclusive}
         raiseLimit={options?.desk_rate_raise_limit_pct ?? preview?.raise_limit_pct}
+        canSetRate={options?.can_set_rate}
         reasons={options?.fixed_rate_reason_codes}
       />
       {(comp?.approval_waived_by_policy ||
@@ -246,7 +249,7 @@ export default function RoomLine({
                     }
                   />
                 </label>
-                {(!deskOverride || restriction.needs_supervisor) && (
+                {restrictionNeedsManager && (
                   <SupervisorSignOff
                     supervisors={restrictionManagers}
                     supervisor={line.restrictionUser || ""}
@@ -258,7 +261,7 @@ export default function RoomLine({
                 <button
                   disabled={
                     !line.restrictionReason?.trim() ||
-                    ((!deskOverride || restriction.needs_supervisor) &&
+                    (restrictionNeedsManager &&
                       !(
                         line.restrictionPin?.trim() &&
                         restrictionManagers.some((m) => m.user === line.restrictionUser)
