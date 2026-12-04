@@ -2912,13 +2912,39 @@ def group_checkout(group: str, pin: str | None = None, reservations=None):
 
 # ── FX desk ──────────────────────────────────────────────────────────────────
 
-def _settlement_rate(row) -> float:
-	"""Book rate for settling a bill; buy and sell spreads belong to the FX desk."""
-	if row.get("source") == "Online" and flt(row.market_rate) > 0:
-		return flt(row.market_rate)
-	if flt(row.sell_rate) > 0:
-		return (flt(row.buy_rate) + flt(row.sell_rate)) / 2
-	return flt(row.buy_rate)
+def _settlement_terms(rate, effective, window):
+	from frappe.utils import add_days
+
+	return {"rate": float(rate), "rate_type": "M", "rate_source": "Currency Exchange",
+	        "rate_date": effective, "valid_through": str(add_days(effective, window - 1))}
+
+
+def settlement_rate(property: str, currency: str, day) -> dict:
+	"""The approved posting rate and its inclusive validity window."""
+	from frappe import _
+	from frappe.utils import add_days
+	from kamra.pricing import posting_fx_rate, workflow_state_field
+
+	quote = posting_fx_rate(property, currency, day)
+	window = _settlement_window()
+	if quote:
+		rate, effective = quote
+		return _settlement_terms(rate, effective, window)
+
+	home = home_currency(property)
+	# Pricing returns None for both missing and ambiguous rates. Diagnose the latter.
+	if frappe.db.exists("DocType", "Currency Exchange"):
+		as_of = min(getdate(day), getdate(get_business_date(property)))
+		filters = {"from_currency": currency, "to_currency": home, "for_selling": 1,
+		           "date": ["between", [str(add_days(as_of, 1 - window)), str(as_of)]]}
+		state = workflow_state_field("Currency Exchange")
+		if state:
+			filters[state] = "Approved"
+		rows = frappe.get_all("Currency Exchange", filters=filters, fields=["date"],
+		                      order_by="date desc", limit_page_length=2)
+		if len(rows) == 2 and rows[0].date == rows[1].date:
+			frappe.throw(_("KMR-FX-002 / HSP-CASHIER-FX-RATE: Multiple approved {0}→{1} book rates on {2}. Ask Finance.").format(currency, home, rows[0].date))
+	frappe.throw(_("KMR-FX-001 / HSP-CASHIER-FX-RATE: No approved {0}→{1} book rate valid on {2}; Finance publishes it in Currency Exchange.").format(currency, home, day))
 
 
 @frappe.whitelist()
@@ -2940,14 +2966,7 @@ def list_exchange_rates(property: str, currency: str | None = None):
 	# Keep latest per currency
 	seen = set()
 	latest = []
-	today_rows = {}
-	duplicates = set()
 	for r in rows:
-		r.settlement_rate = _settlement_rate(r)
-		if str(r.rate_date) == str(today):
-			if r.currency in today_rows:
-				duplicates.add(r.currency)
-			today_rows[r.currency] = r
 		if r.currency in seen:
 			continue
 		seen.add(r.currency)
@@ -2958,9 +2977,25 @@ def list_exchange_rates(property: str, currency: str | None = None):
 	currencies = {currency} if currency else _posting_currencies(property, home, today, seen)
 	pairs = sorted({c.upper() for c in currencies if c and len(c) == 3 and c.isascii() and c.isalpha()} - {home})
 	posting = [posting_fx_status(property, code, today) for code in pairs]
+	from kamra.cashier import cashier_allowed_modes
+	from kamra.localization import tender_modes
+	from kamra.settings import list_setting
+
+	matrix = tender_modes(property)
+	if matrix is None:
+		tenders = {code.upper() for code in list_setting(property, "fx_currencies")}
+	else:
+		allowed = cashier_allowed_modes(property)
+		tenders = {code for row in matrix if allowed is None or row["mode"] in allowed
+		           for code in row["currencies"]}
+	window = _settlement_window()
+	settlement = [
+		{**_settlement_terms(r["rate"], r["date"], window), "currency": r["currency"],
+		 "settlement_rate": r["rate"], "tenderable": r["currency"] in tenders}
+		for r in posting if r["status"] == "Available"
+	]
 	return {"business_date": today, "rates": latest, "posting_rates": posting,
-	        "tender_rates": [r for c, r in today_rows.items()
-	                         if c not in duplicates and r.settlement_rate > 0]}
+	        "settlement_rates": settlement, "tender_rates": settlement}
 
 
 def _posting_currencies(property, home, today, seen):
@@ -3004,11 +3039,11 @@ def validate_exchange_terms(commission, limit):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Hotel Admin")  # payments convert at this: no agent sets it
+@require_roles("Finance", "Hotel Admin")
 def upsert_exchange_rate(property: str, currency: str, buy_rate: float | None = None,
                          sell_rate: float | None = None, service_tax_pct: float | None = None,
                          max_exchange: float | None = None):
-	"""Set today's (business date) rate for one foreign currency. Rates are
+	"""Set the cash desk buy/sell rates for the business date. Rates are
 	home-currency units per 1 foreign unit. A rate typed in here is Manual
 	and wins over a fetched (Online) one for the same day: a later fetch
 	leaves it alone."""
@@ -3244,7 +3279,7 @@ def currency_calculator(property: str, currency: str, fx_amount: float | str,
 	if amount.quantize(Decimal(1).scaleb(-places)) != amount:
 		frappe.throw(f"FX amount in {currency} allows at most {places} decimal places.")
 	bd = get_business_date(property)
-	# today's rate only, like payment_rate: an old rate is refused, not reused
+	# Cash exchange requires a desk rate published for the business date.
 	rate_row = frappe.db.get_value(
 		"Exchange Rate",
 		{"property": property, "currency": currency, "rate_date": bd, "disabled": 0},
@@ -3420,30 +3455,28 @@ def payment_rate(property: str, currency: str, amount: float | None = None) -> d
 	if currency == home:
 		frappe.throw(f"{currency} is this hotel's own currency.")
 	bd = get_business_date(property)
+	terms = settlement_rate(property, currency, bd)
 	window = _settlement_window()
 	rows = frappe.get_all("Exchange Rate", filters={"property": property, "currency": currency,
 		"rate_date": ["between", [add_days(bd, 1-window), bd]], "disabled": 0},
-		fields=["rate_date", "buy_rate", "sell_rate", "market_rate", "source", "max_exchange"], order_by="rate_date desc", limit_page_length=2)
-	if len(rows) == 2 and rows[0].rate_date == rows[1].rate_date:
-		frappe.throw(f"KMR-FX-002 / HSP-CASHIER-FX-RATE: Multiple {currency} rates on {rows[0].rate_date}. Ask Finance.")
-	rate = _settlement_rate(rows[0]) if rows else 0
-	if rate <= 0:
-		frappe.throw(f"KMR-FX-001 / HSP-CASHIER-FX-RATE: No {currency} rate set for {bd} within {window} day(s). Ask Finance.")
-	row = rows[0]
-	out = {"currency": currency, "rate": rate, "rate_date": str(row.rate_date),
-	       "home_currency": home, "max_exchange": row.max_exchange, "window_days": window}
+		fields=["max_exchange"], order_by="rate_date desc, creation desc", limit_page_length=1)
+	max_exchange = rows[0].max_exchange if rows else 0
+	rate = terms["rate"]
+	out = {**terms, "currency": currency, "home_currency": home,
+	       "max_exchange": max_exchange, "window_days": window}
 	if amount is not None:
 		try:
 			fx_places = int(get_currency_precision(currency))
 		except (KeyError, TypeError, ValueError):
 			fx_places = 2
 		foreign = float(_money(amount).quantize(Decimal(1).scaleb(-fx_places), rounding=ROUND_HALF_UP))
-		if foreign <= 0 or (flt(row.max_exchange) > 0 and foreign > row.max_exchange):
+		if foreign <= 0 or (flt(max_exchange) > 0 and foreign > max_exchange):
 			frappe.throw("HSP-CASHIER-FX-LIMIT: Enter a positive amount within the published exchange limit.")
 		out["home_amount"] = fx_to_home(foreign, rate, get_currency_precision(home))
 		# An opaque confirmation ties the preview to the exact terms, including a Finance rate change.
 		out["quote_id"] = hashlib.sha256(json.dumps([property, bd, currency, foreign,
-			str(row.rate_date), rate, home, out["home_amount"]]).encode()).hexdigest()
+			terms["rate_date"], rate, home, out["home_amount"], terms["rate_type"],
+			terms["rate_source"], terms["valid_through"]]).encode()).hexdigest()
 	return out
 
 
