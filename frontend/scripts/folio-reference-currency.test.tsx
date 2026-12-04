@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Outlet } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import App from "../src/App"
+import { ensureDictionary } from "../src/lib/locales"
 
 // Property.reference_currency_calculation on the bill (Gap Record #8556): the contract
 // currency, the calculation (Actual or Current), its rate and date, and the bill in it.
@@ -122,6 +123,31 @@ describe("Folio reference currency", () => {
     await render({ currency: "USD", home_currency: "UGX", calculation: "ACTUAL", fx_rate: 3750, fx_date: "2026-11-22",
       posted_nights: 2, grand_total_reference: 253.07, balance_reference: 126.53 })
     expect(reference()!.textContent).toContain("Average of the rates 2 nights posted at")
+  })
+
+  it("shows actual USD tender and the advance at the locked contract rate", async () => {
+    await render({ currency: "USD", home_currency: "UGX", calculation: "ACTUAL", fx_rate: 4198.45,
+      fx_date: "2026-12-01", fx_lock_policy: "Fixed at Reservation", grand_total_reference: 38,
+      paid_reference: 48, balance_reference: -10 })
+    expect(reference()?.textContent).toContain(
+      "Total USD 38.00 @ 4,198.45 (Dec 1, 2026, Fixed at Reservation) · Paid USD 48.00 · Advance USD 10.00")
+  })
+
+  it("shows a settled mixed folio and itemizes rate drift", async () => {
+    await render({ currency: "USD", home_currency: "UGX", calculation: "ACTUAL", fx_rate: 4198.45,
+      fx_date: "2026-12-01", fx_lock_policy: "Fixed rate", grand_total_reference: 38,
+      paid_reference: 37.90, balance_reference: 0, fx_rate_diff_reference: 0.10 })
+    expect(reference()?.textContent).toContain(
+      "Total USD 38.00 @ 4,198.45 (Dec 1, 2026, Fixed rate) · Paid USD 37.90 · Settled · FX rate diff USD 0.10")
+  })
+
+  it("translates block policy and the whole-folio total in French", async () => {
+    await ensureDictionary("fr")
+    localStorage.setItem("kamra-lang", "fr")
+    await render({ currency: "USD", home_currency: "UGX", calculation: "ACTUAL", fx_rate: 4198.45,
+      fx_date: "2026-12-01", fx_lock_policy: "Fixed at Block", grand_total_reference: 42, paid_reference: 20,
+      balance_reference: 22 })
+    expect(reference()?.textContent).toMatch(/Total USD .*Fixé au bloc.*Payé USD .*Solde USD /)
   })
 
   it("shows nothing for a stay billed in the hotel currency", async () => {
