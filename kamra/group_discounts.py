@@ -1,5 +1,4 @@
-"""Resolve per-room discounts and authorize the group before creating reservations."""
-from dataclasses import dataclass
+"""Resolve per-room discounts and authorize the cuts on the inserted reservations."""
 from decimal import Decimal
 
 import frappe
@@ -42,54 +41,38 @@ def room_discounts(rooms, *, discount_type, discount_value, discount_reason, dis
 	return resolved
 
 
-@dataclass
-class RoomPlan:
-	amount_home: float
-	max_cut_pct: float
-	controls: dict[str, bool]
-
-
-def approve_discounts(property, lines, discounts, arrival, departure, rate_plan, meal_plan,
-                     company, travel_agent, supervisor, pin):
-	"""Price every discounted room before any reservation is written. Each control
-	sees the full booking amount, and a single supervisor signs for the group."""
+def approve_discounts(property, rooms, supervisor, pin):
+	"""Authorize all inserted rooms together before their savepoint is released."""
 	from kamra import approval_policy
-	from kamra.api import _verify_discount_supervisor, discount_governance
-	from kamra.booking_refs import resolve_meal_plan, resolve_rate_plan, resolve_room_type
-	from kamra.pricing import quote_with_contract, resolve_booking_rate_plan
+	from kamra.api import _log_discount, _refuse_agent_rate, _verify_discount_supervisor
 
-	plans = []
-	for row, terms in zip(lines, discounts, strict=True):
-		if not terms:
-			continue
-		rt = resolve_room_type(property, row["room_type"])
-		adults, children = int(row.get("adults", 2)), int(row.get("children", 0))
-		rp = resolve_booking_rate_plan(property, rt, arrival, departure,
-			rate_plan=resolve_rate_plan(property, row.get("rate_plan") or rate_plan),
-			company=company, travel_agent=travel_agent, adults=adults, children=children)
-		quote = quote_with_contract(property, rt, arrival, departure, adults, children,
-			resolve_meal_plan(property, row.get("meal_plan") or meal_plan), rp,
-			company=company, travel_agent=travel_agent, discount_type=terms["discount_type"],
-			discount_value=terms["discount_value"], discount_currency=terms["discount_currency"],
-			night_discounts=terms["night_discounts"])
-		plan = discount_governance(property, rt, rp, quote["nightly"], reason_code=terms["discount_reason"],
-		                           check=True, group_plan_only=True)
-		plans.append((terms, plan))
-
-	total = float(sum(Decimal(str(plan.amount_home)) for _, plan in plans))
-	max_pct = max(plan.max_cut_pct for _, plan in plans)
-	controls = {control for _, plan in plans for control in plan.controls}
+	plans = [doc.flags.kamra_discount_governance for doc, _, _ in rooms]
+	total = float(sum(Decimal(str(plan["amount_home"])) for plan in plans))
+	controls = {control for plan in plans for control in plan["controls"]}
 	gates = {control: approval_policy.gate(property, control, amount_home=total,
-		legacy_required=any(plan.controls.get(control) for _, plan in plans)) for control in controls}
+		legacy_required=any(plan["controls"].get(control) for plan in plans)) for control in controls}
+
+	agent = approval_policy.is_agent_origin()
+	if agent and (supervisor or pin):
+		_refuse_agent_rate(_("An AI agent can't use a supervisor's PIN."))
 	required = any(g.required for g in gates.values())
-	approver = None
-	if approval_policy.is_agent_origin() and (required or supervisor or pin):
-		frappe.throw(_("An AI agent can't use a supervisor's PIN."), frappe.PermissionError)
 	if required and not supervisor:
-		frappe.throw(_("A group discount of up to {0}% needs a manager's sign-off.").format(f"{max_pct:g}"),
-		             frappe.PermissionError)
+		deepest = max((plan for plan in plans if any(plan["controls"].values())),
+		              key=lambda plan: plan["max_pct"])
+		message = _("{0} needs a manager's sign-off.").format(deepest["signoff_reason"])
+		if agent:
+			_refuse_agent_rate(message)
+		frappe.throw(message, frappe.PermissionError)
+	approver = None
 	if required or supervisor or pin:
 		approver = _verify_discount_supervisor(property, supervisor, pin, amount_home=total,
 		                                       requester=frappe.session.user)
-	for terms, plan in plans:
-		terms["_group_approval"] = {"plan": plan, "gates": gates, "approver": approver}
+	for doc, channel, note in rooms:
+		plan = doc.flags.kamra_discount_governance
+		plan["approver"] = approver
+		for control in plan["controls"]:
+			if not approver and gates[control].waived:
+				approval_policy.record_waiver(gates[control], property=property, action="reservation_discount",
+					reference_doctype="Reservation", reference_name=doc.name, reason_code=plan["reason_code"],
+					reason=plan["dates"], amount=plan["amount_home"])
+		_log_discount(doc, plan, channel=channel, note_text=note, strict=True)

@@ -10028,7 +10028,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
                         fixed_rate=0, check: bool = False,
                         supervisor_user: str | None = None,
                         supervisor_pin: str | None = None,
-                        fixed_held: bool = False, group_plan_only: bool = False, group_approval=None):
+                        fixed_held: bool = False, group_plan_only: bool = False):
 	"""The rules for a reservation or walk-in discount, on the nights it
 	prices ({date, base_rate, discount_amount, rate, gst_rate} - a quote's
 	nights or a booking's locked rows).
@@ -10140,51 +10140,48 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	)):
 		controls["rates"] = bool(discounted and not manager and desk_needs)
 	eligible = rate_plan_discount_eligible(rate_plan, require=check and discounted and not (fixed or fixed_held))
-	if group_plan_only or group_approval is not None:
-		from kamra.group_discounts import RoomPlan
-		plan = RoomPlan(amount_home, round(max_pct, 6), controls)
-		if group_plan_only:
-			return plan
-		# A dynamic tariff can move between quote and insert. Never apply the
-		# booking sign-off to different cuts or approval requirements.
-		if plan != group_approval["plan"]:
-			frappe.throw(_("The room discount changed. Review the booking and try again."))
-		gates = [group_approval["gates"][control] for control in controls]
-	else:
-		gates = [approval_policy.gate(property, control, legacy_required=required, amount_home=amount_home)
-		         for control, required in controls.items()]
-	g = next((decision for decision in gates if decision.required), gates[0])
-	needs_supervisor = g.required
 	out = {
 		"base_total": round(base_total, places), "discount_total": round(discount_total, places),
 		"discount_total_home": round(discount_total, places),
 		"net_total": round(base_total - discount_total, places),
 		"effective_pct": round(100 * discount_total / base_total, 2) if base_total else 0.0,
 		"max_pct": round(max_pct, 2), "limit_pct": limit,
-		"needs_supervisor": needs_supervisor, "can_set_rate": manager, "agent": agent,
-		"approval_waived_by_policy": g.waived, "approval_control": g.control, "policy_state": g.policy_state,
+		"can_set_rate": manager, "agent": agent,
 		"eligible": eligible, "fixed_rate": int(fixed), "comp": comp,
 		"floor_breach": floor_breach, "reason_requires_supervisor": reason_sup,
 		"reason_ok": reason_ok,
-		# who can sign it off here (names only); nobody signs their own
-		"supervisors": supervisors_for(property, exclude=frappe.session.user)
-		if needs_supervisor and not agent else [],
 		"approver": None,
 	}
-	if not check or not discounted:
-		return out
-	if agent:
+	if check and discounted and agent:
 		if not set(AGREED_RATE_CALLER_ROLES) & set(frappe.get_roles()):
 			_refuse_agent_rate(_("An AI agent can't give a discount on its own."))
 		if (supervisor_user or "").strip() or (supervisor_pin or "").strip():
 			_refuse_agent_rate(_("An AI agent can't use a supervisor's PIN."))
-	if fixed and not manager and not fixed_held:
+	if check and discounted and fixed and not manager and not fixed_held:
 		if agent:
 			_refuse_agent_rate(_("An AI agent can't fix a rate."))
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can fix a rate to discount it."),
 		             frappe.PermissionError)
-	if group_approval is not None and group_approval["approver"]:
-		out.update(approver=group_approval["approver"], approval_waived_by_policy=False, policy_state=None)
+	why = (_("A night at no charge") if comp
+	       else _("A cut of {0}% is over the front desk's limit of {1}%").format(
+		f"{round(max_pct, 2):g}", f"{limit:g}") if max_pct > limit + 0.005 and not manager
+	       else _("A night under the rate floor") if floor_breach
+	       else _("The reason"))
+	if group_plan_only:
+		# The group owns a savepoint. Keep the actual insert's facts for its
+		# single decision after every room has finished pricing.
+		out.update(controls=controls, amount_home=amount_home, signoff_reason=why,
+		           reason_code=", ".join(codes), dates=", ".join(str(n["date"]) for n in discounted))
+		return out
+	gates = [approval_policy.gate(property, control, legacy_required=required, amount_home=amount_home)
+	         for control, required in controls.items()]
+	g = next((decision for decision in gates if decision.required), gates[0])
+	needs_supervisor = g.required
+	out.update(needs_supervisor=needs_supervisor, approval_waived_by_policy=g.waived,
+	           approval_control=g.control, policy_state=g.policy_state,
+	           supervisors=supervisors_for(property, exclude=frappe.session.user)
+	           if needs_supervisor and not agent else [])
+	if not check or not discounted:
 		return out
 	if not needs_supervisor:
 		if g.waived and (supervisor_user or supervisor_pin):
@@ -10200,11 +10197,6 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 				for decision in gates if decision.waived
 			]
 		return out
-	why = (_("A night at no charge") if comp
-	       else _("A cut of {0}% is over the front desk's limit of {1}%").format(
-		f"{round(max_pct, 2):g}", f"{limit:g}") if max_pct > limit + 0.005 and not manager
-	       else _("A night under the rate floor") if floor_breach
-	       else _("The reason"))
 	if agent:
 		_refuse_agent_rate(_("{0} needs a manager's sign-off.").format(why))
 	if not (supervisor_user or "").strip():
@@ -10359,7 +10351,7 @@ def govern_reservation_discount(doc) -> None:
 		reason_code=doc.get("discount_reason") or ctx.get("reason_code"),
 		fixed_rate=ctx.get("fixed_rate"), check=True,
 		supervisor_user=ctx.get("supervisor_user"), supervisor_pin=ctx.get("supervisor_pin"),
-		group_approval=ctx.get("group_approval"))
+		group_plan_only=ctx.get("group_plan_only", False))
 
 
 def _repriced_nights(doc, rows, dates) -> list[dict]:
@@ -10420,7 +10412,7 @@ def _discount_sign_off(doc, supervisor_user=None, supervisor_pin=None) -> None:
 
 
 def _set_discount_inputs(doc, disc: dict, reason_code, fixed_rate, *,
-                         charged=frozenset(), supervisor_user=None, supervisor_pin=None, group_approval=None) -> None:
+                         charged=frozenset(), supervisor_user=None, supervisor_pin=None, group_plan_only=False) -> None:
 	"""Put a discount the desk asked for on the booking, for the save that
 	prices and governs it: the stay's own fields, each Daily Details night on
 	its row (a night not listed follows the stay's discount) and the flags
@@ -10466,11 +10458,11 @@ def _set_discount_inputs(doc, disc: dict, reason_code, fixed_rate, *,
 	doc.flags.kamra_discount_context = {
 		"reason_code": doc.discount_reason, "fixed_rate": cint(fixed_rate),
 		"supervisor_user": supervisor_user, "supervisor_pin": supervisor_pin,
-		"charged": sorted(charged), "group_approval": group_approval}
+		"charged": sorted(charged), "group_plan_only": group_plan_only}
 
 
 def _log_discount(doc, gov: dict | None, before: dict | None = None,
-                  channel: str | None = None, note_text: str | None = None) -> None:
+                  channel: str | None = None, note_text: str | None = None, *, strict=False) -> None:
 	"""The hotel's audit trail for a discount: who gave it, why, what it
 	took off and who signed it off, each night's daily details before and
 	after (OPERA's Changes Log, SAP's pricing change document) and the
@@ -10491,7 +10483,7 @@ def _log_discount(doc, gov: dict | None, before: dict | None = None,
 	if (note_text or "").strip():
 		note += f" · {note_text.strip()[:140]}"
 	log_action("reservation_discount", "Reservation", doc.name, doc.property,
-	           rationale=note, approver=gov.get("approver"),
+	           rationale=note, approver=gov.get("approver"), strict=strict,
 	           before_snapshot=before,
 	           after_snapshot={**_discount_snapshot(doc),
 	                           "discount_total": gov["discount_total"],
@@ -12153,7 +12145,7 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
                    sellable_unit: str | None = None,
                restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
                restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
-                    *, _allow_walk_in_arrival: bool = False, _group_approval=None,
+                    *, _allow_walk_in_arrival: bool = False, _group_discounts=None,
                     fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
                     fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None):
 	from kamra.crs import assert_property_access
@@ -12430,7 +12422,8 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 		# carry a typed price (Reservation.guard_locked_nights)
 		doc.flags.kamra_night_prices_writer = True
 	# the discount the insert prices and governs (Reservation.validate)
-	discount_request = dict(supervisor_user=supervisor_user, supervisor_pin=supervisor_pin, group_approval=_group_approval)
+	discount_request = dict(supervisor_user=supervisor_user, supervisor_pin=supervisor_pin,
+	                        group_plan_only=_group_discounts is not None)
 	if disc:
 		_set_discount_inputs(doc, disc, discount_reason, fixed_rate, **discount_request)
 	# a Complimentary or House Use plan is signed off on the insert too
@@ -12550,7 +12543,7 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 					ota_ref or doc.ota_ref, existing))
 			raise
 		except frappe.QueryDeadlockError:
-			if frappe.flags.kamra_atomic_booking_cart:
+			if frappe.flags.kamra_atomic_booking_cart or _group_discounts is not None:
 				raise  # retrying a single insert would discard the rest of the cart
 			frappe.db.rollback()
 			if attempt == 3:
@@ -12587,9 +12580,12 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 	if typed:
 		_record_night_prices(doc, typed)
 	if disc:
-		_log_discount(doc, doc.flags.get("kamra_discount_governance"),
-		              channel=channel or ("API" if source == "AI Agent" else "Desk"),
-		              note_text=discount_note)
+		audit_channel = channel or ("API" if source == "AI Agent" else "Desk")
+		if _group_discounts is None:
+			_log_discount(doc, doc.flags.get("kamra_discount_governance"), channel=audit_channel,
+			              note_text=discount_note)
+		else:
+			_group_discounts.append((doc, audit_channel, discount_note))
 
 	from kamra.savings import log_action
 	log_action(
@@ -12732,7 +12728,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 		if spec.get("fixed_rate_amount") is not None:
 			from kamra.fixed_rate import check_inputs
 			check_inputs(property, {**spec, "ota_total": ota_total})
-	from kamra.folio import COMPANY_BILLING_DEFAULTS
+	from kamra.folio import COMPANY_BILLING_DEFAULTS, payment_savepoint
 	with_master = master_index is not None or bool(master_pays)
 	if master_pays and master_pays not in COMPANY_BILLING_DEFAULTS:
 		frappe.throw(_("master_pays must be one of: {0}").format(
@@ -12781,79 +12777,78 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			            company=company or None, night_prices=[
 			                {"date": d, "price": str(p)} for d, p in typed.items()])
 
-	if any(discounts):
-		approve_discounts(property, lines, discounts, check_in_date, check_out_date, rate_plan,
-		                 meal_plan, company, travel_agent, supervisor, supervisor_pin)
-	if any(discounts) or any(spec.get("fixed_rate_amount") is not None for spec in lines):
-		frappe.db.savepoint("kamra_group_fixed_rates")
-	group = frappe.get_doc({
-		"doctype": "Group Booking",
-		"property": property,
-		"group_name": group_name,
-		"company": company or None,
-		"rate_plan": rate_plan or None,
-		"group_type": group_type or None,
-		"check_in_date": check_in_date,
-		"check_out_date": check_out_date,
-		"status": "Open" if lines and all(spec.get("status", status) == "Held" for spec in lines) else "Confirmed",
-	}).insert(ignore_permissions=False)
+	group_discounts = [] if any(discounts) else None
+	atomic = group_discounts is not None or any(spec.get("fixed_rate_amount") is not None for spec in lines)
+	with payment_savepoint() if atomic else nullcontext():
+		group = frappe.get_doc({
+			"doctype": "Group Booking",
+			"property": property,
+			"group_name": group_name,
+			"company": company or None,
+			"rate_plan": rate_plan or None,
+			"group_type": group_type or None,
+			"check_in_date": check_in_date,
+			"check_out_date": check_out_date,
+			"status": "Open" if lines and all(spec.get("status", status) == "Held" for spec in lines) else "Confirmed",
+		}).insert(ignore_permissions=False)
 
-	created, skipped = [], []
-	main = None
-	for i, (spec, share) in enumerate(zip(lines, shares, strict=True)):
-		fixed_row = spec.get("fixed_rate_amount") is not None
-		row_name = spec.get("guest_name") or guest_name
-		row_phone = spec.get("phone") or phone
-		same_guest = row_name.strip().casefold() == guest_name.strip().casefold() and row_phone == phone
-		try:
-			res = _create_booking(
-				property=property,
-				room_type=spec["room_type"],
-				room=spec.get("room"),
-				check_in_date=check_in_date,
-				check_out_date=check_out_date,
-				guest_name=row_name, phone=row_phone,
-				adults=int(spec.get("adults", 2)),
-				children=int(spec.get("children", 0)),
-				meal_plan=spec.get("meal_plan") or meal_plan,
-				rate_plan=spec.get("rate_plan") or rate_plan, status=spec.get("status", status),
-				booking_type=booking_type or ("Corporate" if company else "Group"),
-				company=company, travel_agent=travel_agent,
-				group_booking=group.name,
-				booked_via=booked_via,
-				ota_ref=ota_ref,
-				ota_total=share,
-				ota_commission_pct=ota_commission_pct,
-				night_prices=spec.get("night_prices"), fixed_rate_amount=spec.get("fixed_rate_amount"),
-				fixed_rate_currency=spec.get("fixed_rate_currency"), fixed_rate_basis=spec.get("fixed_rate_basis"),
-				fixed_rate_reason_code=spec.get("fixed_rate_reason_code", fixed_rate_reason_code),
-				fixed_rate_note=spec.get("fixed_rate_note", fixed_rate_note),
-				salutation=salutation if same_guest else None,
-				**(dict(supervisor_pin=spec.get("supervisor_pin"),
-				        supervisor_user=spec.get("supervisor_user")) if fixed_row else discounts[i]),
-				comp_supervisor_user=comp_supervisor_user,
-				comp_supervisor_pin=comp_supervisor_pin,
-			)
-			created.append(res["reservation"])
-			if main is None and i >= int(master_index or 0):
-				main = res["reservation"]
-		except Exception as e:
-			if fixed_row or discounts[i]:
-				frappe.db.rollback(save_point="kamra_group_fixed_rates")
-				raise
-			skipped.append({"room_type": spec["room_type"], "reason": str(e)})
+		created, skipped = [], []
+		main = None
+		for i, (spec, share) in enumerate(zip(lines, shares, strict=True)):
+			fixed_row = spec.get("fixed_rate_amount") is not None
+			row_name = spec.get("guest_name") or guest_name
+			row_phone = spec.get("phone") or phone
+			same_guest = row_name.strip().casefold() == guest_name.strip().casefold() and row_phone == phone
+			try:
+				res = _create_booking(
+					property=property,
+					room_type=spec["room_type"],
+					room=spec.get("room"),
+					check_in_date=check_in_date,
+					check_out_date=check_out_date,
+					guest_name=row_name, phone=row_phone,
+					adults=int(spec.get("adults", 2)),
+					children=int(spec.get("children", 0)),
+					meal_plan=spec.get("meal_plan") or meal_plan,
+					rate_plan=spec.get("rate_plan") or rate_plan, status=spec.get("status", status),
+					booking_type=booking_type or ("Corporate" if company else "Group"),
+					company=company, travel_agent=travel_agent,
+					group_booking=group.name, _group_discounts=group_discounts,
+					booked_via=booked_via,
+					ota_ref=ota_ref,
+					ota_total=share,
+					ota_commission_pct=ota_commission_pct,
+					night_prices=spec.get("night_prices"), fixed_rate_amount=spec.get("fixed_rate_amount"),
+					fixed_rate_currency=spec.get("fixed_rate_currency"), fixed_rate_basis=spec.get("fixed_rate_basis"),
+					fixed_rate_reason_code=spec.get("fixed_rate_reason_code", fixed_rate_reason_code),
+					fixed_rate_note=spec.get("fixed_rate_note", fixed_rate_note),
+					salutation=salutation if same_guest else None,
+					**(dict(supervisor_pin=spec.get("supervisor_pin"),
+					        supervisor_user=spec.get("supervisor_user")) if fixed_row else discounts[i]),
+					comp_supervisor_user=comp_supervisor_user,
+					comp_supervisor_pin=comp_supervisor_pin,
+				)
+				created.append(res["reservation"])
+				if main is None and i >= int(master_index or 0):
+					main = res["reservation"]
+			except Exception as e:
+				if fixed_row or group_discounts is not None:
+					raise
+				skipped.append({"room_type": spec["room_type"], "reason": str(e)})
 
-	if not created:
-		# no room could be booked: leave no empty group behind
-		frappe.delete_doc("Group Booking", group.name, ignore_permissions=True, force=True)
-		frappe.clear_messages()
-		frappe.throw(_("No room could be booked, so the group was not created. {0}").format(
-			"; ".join(dict.fromkeys(s["reason"] for s in skipped))))
-	if with_master and created:
-		group.db_set({"master_reservation": main or created[0],
-		              "master_pays": master_pays or "Room only"})
-	return {"group_booking": group.name, "created": created, "skipped": skipped,
-	        "master_reservation": group.get("master_reservation")}
+		if not created:
+			# no room could be booked: leave no empty group behind
+			frappe.delete_doc("Group Booking", group.name, ignore_permissions=True, force=True)
+			frappe.clear_messages()
+			frappe.throw(_("No room could be booked, so the group was not created. {0}").format(
+				"; ".join(dict.fromkeys(s["reason"] for s in skipped))))
+		if group_discounts:
+			approve_discounts(property, group_discounts, supervisor, supervisor_pin)
+		if with_master and created:
+			group.db_set({"master_reservation": main or created[0],
+			              "master_pays": master_pays or "Room only"})
+		return {"group_booking": group.name, "created": created, "skipped": skipped,
+		        "master_reservation": group.get("master_reservation")}
 
 
 @frappe.whitelist(methods=["GET"])
