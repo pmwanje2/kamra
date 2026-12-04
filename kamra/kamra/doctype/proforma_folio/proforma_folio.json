@@ -79,7 +79,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-04 00:00:00",
+ "modified": "2026-12-04 17:00:00",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Proforma Folio",
@@ -141,6 +141,6 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "track_changes": 1,
- "autoname": "format:PF-{folio}-{##}",
- "naming_rule": "Expression"
+ "autoname": "PF-.{folio}.-.##",
+ "naming_rule": "Expression (old style)"
 }
