@@ -1698,6 +1698,26 @@ def tax_basis(property):
 	return bridge_call("hospitality_kamra.tax_basis", property=property)
 
 
+def _room_levy_label(prop):
+	return prop.get("room_levy_label") or getattr(pack_for(prop.name), "ROOM_LEVY_LABEL", None) or "Room levy"
+
+
+def quote_display_fields(prop, amount, levy, *, currency, inclusive):
+	"""Indicative amounts for the desk, independent of posted line tax."""
+	from kamra.tax_display import estimate
+
+	fields = {}
+	display = estimate(amount, prop.name, currency=currency, inclusive=inclusive)
+	if display is not None:
+		fields["tax_display"] = display
+	if flt(prop.get("room_levy_percent")) > 0 or flt(prop.get("room_levy_per_night")) > 0:
+		fields["levy_display"] = {
+			"label": _room_levy_label(prop),
+			"amount": float(levy),
+		}
+	return fields
+
+
 def saved_contract_tariff(reservation):
 	"""Return the original contract, never re-resolve it at today's rate."""
 	snapshot = reservation.get("contract_tariff")
@@ -3404,7 +3424,7 @@ def quote(
 				if prop.get("pet_charge_basis") == "Per night" else 0,
 		})
 	if levy:
-		levy_label = prop.get("room_levy_label") or getattr(pack_for(property), "ROOM_LEVY_LABEL", None) or "Room levy"
+		levy_label = _room_levy_label(prop)
 		line_items.append({
 			"component": "room_levy",
 			"description": levy_label,
@@ -3488,7 +3508,7 @@ def quote(
 		"room_levy": float(levy),
 		"room_levy_inclusive": levy_inclusive,
 		**({"tariff_net_total": float(tariff_net_total),
-		    "room_levy_label": prop.get("room_levy_label") or getattr(pack_for(property), "ROOM_LEVY_LABEL", None) or "Room levy"}
+		    "room_levy_label": _room_levy_label(prop)}
 		   if levy_inclusive else {}),
 		# every discount on the stay: the voucher plus the desk's discount
 		# (which is already inside room_total, the net accommodation)
@@ -3552,6 +3572,8 @@ def quote(
 		"is_holiday": stay_rules["is_holiday"],
 		"quoted_at": str(now_datetime()),
 	}
+	out.update(quote_display_fields(prop, total if inclusive else total_base, levy,
+	                               currency=currency, inclusive=inclusive))
 	if day_use_meta:
 		out["day_use_billing"] = {
 			"billing_basis": day_use_meta["billing_basis"],

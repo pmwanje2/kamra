@@ -23,7 +23,7 @@ import {
 } from "../lib/api"
 import { pickDefaultRoomType } from "../lib/bookingDefaults"
 import { Button } from "./ui/button"
-import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, useLocale } from "../lib/money"
+import { activeMoneyLocale, moneyDigits, moneyStep, useLocale } from "../lib/money"
 import { isPhoneComplete } from "../lib/phone"
 import { nightsBetween, parseDate, shiftDate } from "../lib/stay"
 import { onSettingsChanged, onTariffsChanged } from "../lib/tariffSync"
@@ -1359,29 +1359,8 @@ export function BookingDialog(props: {
     moreRooms.length === 0 &&
     addonsGross === 0,
   )
-  const fullAmount = (currency: string) => {
-    const curUp = currency.toUpperCase()
-    if (pureContractStay && contractSummary && contractSummary.currency.toUpperCase() === curUp) {
-      const cashierRate = settlementRates[curUp]
-      const contractFx = contractSummary.fx_rate
-      const fxMatches = !cashierRate || !contractFx || Math.abs(cashierRate - contractFx) / contractFx < 1e-4
-      if (fxMatches) {
-        return String(roundMoney(contractSummary.room_after_tax_total, curUp))
-      }
-    }
-    if (
-      quoteTariff &&
-      quote &&
-      quoteTariff.currency === currency &&
-      quote.agreed_rate != null &&
-      quote.agreed_rate * quote.nights === grandTotal &&
-      !(quote.reservation_discount_total ?? 0)
-    ) {
-      return String(roundMoney(quoteTariff.nightly * quote.nights, currency))
-    }
-    return tenderAmount(grandTotal, currency, loc.currency, settlementRates)
-  }
-  const suggestedAmount = quote && paymentReady ? fullAmount(payCurrency) : ""
+  const suggestedAmount = quote && paymentReady
+    ? tenderAmount(grandTotal, payCurrency, loc.currency, settlementRates) : ""
   const matchingManualPayment = manualPayment?.key === rateCurKey && manualPayment.currency === payCurrency
   const paymentInput = quote && matchingManualPayment ? manualPayment.amount : suggestedAmount
   const payAmount = Number(paymentInput) || 0
@@ -3105,14 +3084,17 @@ export function BookingDialog(props: {
                         </span>
                       </div>
                     )}
-                    {isTaxUndetermined(quoteTaxBasis) ? (
+                    {quote.tax_display ? <p className="text-xs text-secondary-ink">
+                      {quote.tax_display.text}
+                      {quote.levy_display && <> · {quote.levy_display.label} ({homeText(quote.levy_display.amount)})</>}
+                    </p> : isTaxUndetermined(quoteTaxBasis) ? (
                       <p
                         role="status"
                         className="rounded-lg border border-warning-line bg-warning-subtle px-2.5 py-2 text-xs text-warning-ink"
                       >
                         {t(TAX_NOT_SET_UP_MSG)}
                       </p>
-                    ) : quote.room_levy_inclusive ? <p className="text-xs text-secondary-ink">
+                    ) : quote.room_levy_inclusive && (quote.levy_display || (quote.room_levy ?? 0) > 0) ? <p className="text-xs text-secondary-ink">
                       {t(tariffIncludesTax ? "Includes {tax} ({amount}) and {label} ({levy})"
                         : "Includes {label} ({levy}) + {tax} ({amount})", {
                         tax: quoteTaxBasis?.label || [loc.tax_label,

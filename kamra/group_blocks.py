@@ -298,3 +298,18 @@ def release_expired_blocks() -> list[dict]:
 			frappe.db.rollback(save_point=sp)
 			frappe.log_error(title=f"Group block release failed: {gb.name}")
 	return released
+
+
+@frappe.whitelist()
+def group_price_preview(property: str, check_in_date: str, check_out_date: str,
+                        blocks, company: str | None = None, rate_plan: str | None = None):
+	"""Add desk displays after the standard preview has authorized and priced the block."""
+	from kamra.api import group_price_preview as price_block
+	from kamra.pricing import quote_display_fields
+
+	prices = price_block(property, check_in_date, check_out_date, blocks, company=company, rate_plan=rate_plan)
+	prop = frappe.get_cached_doc("Property", property)
+	inclusive = bool(prices["rates_include_tax"])
+	amount = prices["total"] if inclusive else prices["total"] - prices["tax"]
+	prices.update(quote_display_fields(prop, amount, prices["levy"], currency=prop.currency, inclusive=inclusive))
+	return prices

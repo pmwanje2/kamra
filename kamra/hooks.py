@@ -457,6 +457,7 @@ del _doctype, _events, _event, _current
 # Frappe's setup wizard writes settings and a System Manager user; on a Kamra
 # site only a System Manager may call it (see kamra.setup_guard).
 override_whitelisted_methods = {
+	"kamra.api.group_price_preview": "kamra.group_blocks.group_price_preview",
 	"kamra.pos.room_charge_credit": "kamra.pos_interface.room_charge_credit",
 	"frappe.desk.page.setup_wizard.setup_wizard.setup_complete":
 		"kamra.setup_guard.setup_complete",
