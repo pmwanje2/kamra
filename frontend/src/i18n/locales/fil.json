@@ -1637,6 +1637,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from} hanggang {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from}",
   "{currency} at today's settlement rate": "{currency} sa halaga ng palitan para sa pagbabayad ngayong araw",
+  "Change to give {amount}": "Sukling ibibigay {amount}",
   "Advance Deposit Receipt": "Resibo ng paunang bayad",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Natanggap ang paunang bayad para sa inyong pananatili. Hindi ito invoice para sa buwis. Ibibigay ang invoice sa pag-check out.",
   "COPY – reprint {n}": "KOPYA – muling pag-print {n}",
@@ -1677,5 +1678,10 @@
   "Deposits received": "Mga natanggap na paunang bayad",
   "Estimated balance due": "Tinatayang natitirang bayarin",
   "Credit on stay": "Kredito sa pananatili",
-  "Estimate uses the booked total; remaining nights could not be projected.": "Ginamit sa tantiya ang kabuuang halaga ng reserbasyon dahil hindi matantiya ang gastos sa mga natitirang gabi."
+  "Estimate uses the booked total; remaining nights could not be projected.": "Ginamit sa tantiya ang kabuuang halaga ng reserbasyon dahil hindi matantiya ang gastos sa mga natitirang gabi.",
+  "Override room discount": "Baguhin ang diskuwento sa kuwartong ito",
+  "A fixed rate replaces discounts and typed prices; use one.": "Pinapalitan ng nakapirming rate ang mga diskuwento at presyong manu-manong inilagay. Pumili lamang ng isa.",
+  "Apply to all rooms": "Ilapat sa lahat ng kuwarto",
+  "The room discount changed. Review the booking and try again.": "Nagbago ang diskuwento sa kuwarto. Suriin ang booking at subukang muli.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Kailangan ng pag-apruba ng manager para sa diskuwento ng grupo na hanggang {0}%."
 }
