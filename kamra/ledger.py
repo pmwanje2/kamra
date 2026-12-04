@@ -2451,13 +2451,27 @@ def _proforma_payments(folio, payments):
 	doc = frappe.get_doc("Folio", folio["name"])
 	security = {doc.payments[i].name for i in _security_deposit_row_ids(doc)}
 	visible = {p.name: p for p in folio["payments"]}
+	# Older bridge rows may carry the voucher or retry key as free text,
+	# even when there is no visible Payment Entry link on the row.
+	references = {p.get("reference_no") or p.reference for p in visible.values()} - {None, ""}
+	internal = set()
+	if references and frappe.db.exists("DocType", "Payment Entry"):
+		for field in ("name", "kamra_idempotency_key"):
+			if field == "name" or frappe.get_meta("Payment Entry").has_field(field):
+				internal.update(frappe.get_all("Payment Entry", filters={field: ("in", list(references))},
+					pluck=field, limit=0))
 	rows = []
 	for payment in payments:
 		if payment["row"] in security:
 			continue
 		p = visible[payment["row"]]
+		reference = p.get("reference_no") or p.reference
+		if reference and (reference.startswith(("deposit:", "folio:")) or reference in internal or
+			reference in (p.get("erpnext_voucher"), p.get("internal_number"), p.get("payment_entry"),
+				p.get("idempotency_key"), p.get("kamra_idempotency_key"))):
+			reference = None
 		rows.append({
-			**payment, "mode_label": p.mode, "reference": p.get("reference_no") or p.reference,
+			**payment, "mode_label": p.mode, "reference": reference,
 			"receipt_no": p.get("receipt_no") or p.get("payment_entry") or f"{doc.name}/{p.idx}",
 		})
 	if security:
@@ -2474,14 +2488,16 @@ def _proforma_tax(amount, property):
 
 	# A bridge can clear its messages internally. Give the estimate its own
 	# message log and restore the caller's warnings on every exit path.
-	previous = frappe.local.message_log
-	frappe.local.message_log = []
+	previous = getattr(frappe.local, "message_log", None)
+	if isinstance(previous, list):
+		frappe.local.message_log = []
 	try:
 		return estimate(amount, property)
 	except (frappe.ValidationError, frappe.PermissionError):
 		return None
 	finally:
-		frappe.local.message_log = previous
+		if isinstance(previous, list) and isinstance(getattr(frappe.local, "message_log", None), list):
+			frappe.local.message_log = previous
 
 
 @frappe.whitelist(methods=["POST"])
