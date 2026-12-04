@@ -600,7 +600,7 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 	items = []
 	for row in rows:
 		item = fixed_rate_detail(row, places, inclusive)
-		if item["variance_home"]:
+		if item is not None:
 			item["room"] = _room_no(row.room)
 			items.append(item)
 	items.sort(key=lambda i: abs(i["variance_home"]), reverse=True)

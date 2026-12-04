@@ -69,18 +69,28 @@ def fixed_rate_detail(row, places, inclusive):
 	before = _snapshot(row.before_snapshot)
 	after = _snapshot(row.after_snapshot)
 	fixed = entry_rate(row.fixed_rate_home, row.gst_rate, inclusive, places)
+	# Locking the net can lose half a unit at the night's precision. Gross up
+	# that error on the same basis as the rate to bound the round trip.
+	tolerance = 0
+	if inclusive and row.gst_rate:
+		half_net_unit = _dec("0.5").scaleb(-places)
+		tolerance = entry_rate(half_net_unit, row.gst_rate, inclusive, places)
 	# A meal-inclusive agreement records the whole quote. Include the locked meal
 	# only when the recorded agreement reconciles with this particular night.
 	if row.meal_amount and override.get("home_amount") is not None:
 		with_meal = fixed + _dec(row.meal_amount)
-		if with_meal == _dec(override["home_amount"]):
-			fixed = with_meal
+		agreed = _dec(override["home_amount"])
+		if abs(with_meal - agreed) <= tolerance:
+			fixed = agreed
 	diff = fixed - _dec(row.published_rate_home)
+	variance = _round_currency(diff, places)
+	if abs(_dec(variance)) <= tolerance:
+		return None
 	return {
 		"reservation": row.reservation, "room": row.room, "guest": row.guest,
 		"published_rate_home": flt(row.published_rate_home), "fixed_rate_home": float(fixed),
 		"quote_currency": override.get("currency"), "quote_amount": override.get("amount"),
-		"fx_rate": override.get("fx_rate"), "variance_home": _round_currency(diff, places),
+		"fx_rate": override.get("fx_rate"), "variance_home": variance,
 		"variance_pct": round(float(100 * diff / _dec(row.published_rate_home)), 2),
 		"user": override.get("set_by") or after.get("set_by") or row.actor or _("not recorded"),
 		"reason_code": override.get("reason_code") or after.get("reason_code") or row.discount_reason,
