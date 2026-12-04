@@ -371,6 +371,7 @@ def evaluate_stay_restrictions(
 		"allowed": not violations,
 		"violations": violations,
 		"summary": "; ".join(v["message"] for v in violations),
+		**restriction_authority(property),
 	}
 
 
@@ -381,15 +382,27 @@ def restriction_roles(property):
 
 
 def restriction_authority(property):
+	from kamra import approval_policy
 	from kamra.authz import supervisors_for
+
 	roles = restriction_roles(property)
-	may_override = bool(set(roles).intersection(frappe.get_roles()))
+	caller_roles = set(frappe.get_roles())
+	self_override = bool(caller_roles.intersection(roles)) and not approval_policy.is_agent_origin()
+	g = approval_policy.gate(property, "restrictions", legacy_required=not self_override)
+	# The booking path grants a policy waiver only to Front Desk.
+	waived = g.waived and "Front Desk" in caller_roles
+	required = not (self_override or waived)
+	supervisors = [
+		person for person in supervisors_for(property, roles, exclude=frappe.session.user)
+		if set(roles).intersection(frappe.get_roles(person["user"]))
+	] if required and roles else []
 	return {
-		"can_override_restrictions": may_override,
-		"restriction_supervisors": [] if may_override or not roles else [
-			person for person in supervisors_for(property, roles, exclude=frappe.session.user)
-			if set(roles).intersection(frappe.get_roles(person["user"]))
-		],
+		"can_override_restrictions": self_override or waived,
+		"restriction_supervisors": supervisors,
+		"needs_supervisor": required,
+		"supervisors": supervisors,
+		"approval_waived_by_policy": waived,
+		"policy_state": g.policy_state if waived else None,
 	}
 
 
