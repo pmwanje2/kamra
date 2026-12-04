@@ -346,3 +346,73 @@ class TestBookingFixedRate(AuditTestCase):
 				api.set_agreed_rate(name, 200000, "RATE-PROMO", confirm_price=1, supervisor=user, pin="0000")
 			result = api.set_agreed_rate(name, 200000, "RATE-PROMO", confirm_price=1, supervisor=user, pin="4321")
 			self.assertEqual(result["approver"], user)
+
+	def test_booking_preview_offers_same_eligible_supervisors_as_existing_stay(self):
+		approver = self.supervisor()
+		name = self.published_booking()
+		with patch.object(api, "_can_set_rate", return_value=False):
+			expected = api.rate_override_preview(name, 222000)["supervisors"]
+			quote = self.quote()
+		self.assertTrue(quote["needs_supervisor"])
+		self.assertIn(approver, [row["user"] for row in expected])
+		self.assertEqual(quote["supervisors"], expected)
+
+	def test_existing_stay_offers_same_posting_currencies_as_booking(self):
+		name = self.published_booking()
+		rates = [{"currency": "USD", "status": "Available", "rate": 3700, "date": d(0)},
+		         {"currency": "EUR", "status": "Stale", "rate": None, "date": d(-3)},
+		         {"currency": "GBP", "status": "Missing", "rate": None, "date": None}]
+		with patch("kamra.ledger.list_exchange_rates", return_value={"posting_rates": rates, "business_date": d(0)}):
+			expected = api.booking_options(PROP)["price_currencies"]
+			preview = api.rate_override_preview(name, 222000)
+		self.assertEqual(preview["price_currencies"], expected)
+		self.assertEqual(preview["price_currencies"][1:], rates)
+
+	def test_group_room_terms_and_signatures(self):
+		make_room(PROP, self.rt, "102")
+		plans = [frappe.get_doc({"doctype": "Rate Plan", "property": PROP, "code": code,
+		                         "rate_plan_name": code, "modifier_type": "Percent", "modifier_value": 0}
+		                        ).insert().name for code in ("GROUP", "ROOM")]
+		group_manager = self.supervisor()
+		room_manager = "ut.fixed.room@test.local"
+		ensure_user(room_manager, ["Hotel Admin"])
+		frappe.get_doc({"doctype": "Cashier PIN", "user": room_manager, "pin": "2857"}).insert()
+		row = dict(room_type=self.rt, fixed_rate_amount=200000)
+		rooms = [row, {**row, "rate_plan": plans[1], "fixed_rate_reason_code": "RATE-MGR",
+		               "fixed_rate_note": "Room terms", "supervisor_user": room_manager, "supervisor_pin": "2857"}]
+		with patch.object(api, "_can_set_rate", return_value=False):
+			out = api.create_group_booking(PROP, "Row terms", d(1), d(3), rooms, "Guest", rate_plan=plans[0],
+			                               fixed_rate_reason_code="RATE-PROMO", fixed_rate_note="Group terms",
+			                               supervisor=group_manager, supervisor_pin="4321")
+		docs = [frappe.get_doc("Reservation", name) for name in out["created"]]
+		self.assertEqual([doc.rate_plan for doc in docs], plans)
+		self.assertEqual([doc.status for doc in docs], ["Confirmed", "Confirmed"])
+		snaps = [pricing.saved_contract_tariff(doc)["agreed_override"] for doc in docs]
+		self.assertEqual([(s["reason_code"], s["note"]) for s in snaps],
+		                 [("RATE-PROMO", "Group terms"), ("RATE-MGR", "Room terms")])
+		self.assertEqual([frappe.db.get_value("Agent Action Log", {"reference_name": doc.name,
+		                  "action_type": "fixed_rate_set"}, "approver") for doc in docs],
+		                 [group_manager, room_manager])
+
+	def test_group_refuses_wrong_row_pin_even_with_valid_group_pin(self):
+		make_room(PROP, self.rt, "102")
+		manager = self.supervisor()
+		rooms = [{"room_type": self.rt}, {"room_type": self.rt, "fixed_rate_amount": 200000,
+		                                  "supervisor_user": manager, "supervisor_pin": "0000"}]
+		with patch.object(api, "_can_set_rate", return_value=False):
+			with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
+				api.create_group_booking(PROP, "Row refused", d(1), d(3), rooms, "Guest",
+				                         fixed_rate_reason_code="RATE-PROMO", supervisor=manager, supervisor_pin="4321")
+		self.assertFalse(frappe.db.exists("Group Booking", {"group_name": "Row refused"}))
+
+	def test_group_hold(self):
+		out = api.create_group_booking(PROP, "Group hold", d(1), d(3), [{"room_type": self.rt}], "Guest",
+		                               status="Held")
+		self.assertEqual(frappe.db.get_value("Reservation", out["created"][0], "status"), "Held")
+		self.assertEqual(frappe.db.get_value("Group Booking", out["group_booking"], "status"), "Open")
+
+	def test_group_refuses_invalid_status_before_writing(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Confirmed or Held"):
+			api.create_group_booking(PROP, "Invalid status", d(1), d(3), [{"room_type": self.rt}], "Guest",
+			                         status="Checked In")
+		self.assertFalse(frappe.db.exists("Group Booking", {"group_name": "Invalid status"}))
