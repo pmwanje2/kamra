@@ -7580,5 +7580,11 @@
   "A fixed rate replaces discounts and typed prices; use one.": "La tarifa fija sustituye los descuentos y los precios introducidos manualmente. Elija una sola opción.",
   "Apply to all rooms": "Aplicar a todas las habitaciones",
   "The room discount changed. Review the booking and try again.": "El descuento de la habitación ha cambiado. Revise la reserva y vuelva a intentarlo.",
-  "A group discount of up to {0}% needs a manager's sign-off.": "Un descuento de grupo de hasta el {0}% requiere la aprobación de un gerente."
+  "A group discount of up to {0}% needs a manager's sign-off.": "Un descuento de grupo de hasta el {0}% requiere la aprobación de un gerente.",
+  "Posted balance": "Saldo contabilizado",
+  "Estimated stay balance": "Saldo estimado de la estancia",
+  "Full stay": "Estancia completa",
+  "Enter the transaction reference": "Introduzca la referencia de la transacción",
+  "Payment kind": "Tipo de pago",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Los cargos por noche se contabilizan en la auditoría nocturna. Hasta entonces, el dinero cobrado queda como saldo a favor en el folio."
 }

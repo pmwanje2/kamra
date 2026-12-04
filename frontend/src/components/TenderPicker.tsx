@@ -126,8 +126,9 @@ export function tenderAmount(balance: number, currency: string, home: string, ra
   return String(Math.ceil(units - Number.EPSILON * units) / tenderScale)
 }
 
-export function TenderInput({ currency, value, full, onChange, onFull }: {
+export function TenderInput({ currency, value, full, onChange, onFull, fullLabel }: {
   currency: string; value: string; full: string; onChange: (amount: string) => void
+  fullLabel?: string
   onFull?: () => void
 }) {
   const { t } = useT()
@@ -138,7 +139,7 @@ export function TenderInput({ currency, value, full, onChange, onFull }: {
         className="w-24 min-w-0 text-right tabular-nums" value={value} onChange={e => onChange(e.target.value)} />
     </label>
     <button type="button" disabled={!full} className="rounded-full border px-2 py-1 text-xs disabled:opacity-50"
-      onClick={onFull ?? (() => onChange(full))}>{t("Full amount")}</button>
+      onClick={onFull ?? (() => onChange(full))}>{fullLabel ?? t("Full amount")}</button>
   </div>
 }
 

@@ -988,5 +988,11 @@
   "A fixed rate replaces discounts and typed prices; use one.": "Tarif tetap menggantikan diskon dan harga yang dimasukkan secara manual. Pilih salah satu.",
   "Apply to all rooms": "Terapkan ke semua kamar",
   "The room discount changed. Review the booking and try again.": "Diskon kamar berubah. Periksa pemesanan dan coba lagi.",
-  "A group discount of up to {0}% needs a manager's sign-off.": "Diskon grup hingga {0}% memerlukan persetujuan manajer."
+  "A group discount of up to {0}% needs a manager's sign-off.": "Diskon grup hingga {0}% memerlukan persetujuan manajer.",
+  "Posted balance": "Saldo terbukukan",
+  "Estimated stay balance": "Perkiraan saldo masa inap",
+  "Full stay": "Seluruh masa inap",
+  "Enter the transaction reference": "Masukkan referensi transaksi",
+  "Payment kind": "Jenis pembayaran",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Biaya malam dibukukan saat audit malam. Hingga saat itu, uang yang diterima menjadi kredit pada folio."
 }

@@ -988,5 +988,11 @@
   "A fixed rate replaces discounts and typed prices; use one.": "Ein Festpreis ersetzt Rabatte und manuell eingegebene Preise. Wählen Sie eine Option.",
   "Apply to all rooms": "Auf alle Zimmer anwenden",
   "The room discount changed. Review the booking and try again.": "Der Zimmerrabatt hat sich geändert. Prüfen Sie die Buchung und versuchen Sie es erneut.",
-  "A group discount of up to {0}% needs a manager's sign-off.": "Ein Gruppenrabatt von bis zu {0}% erfordert die Genehmigung der Leitung."
+  "A group discount of up to {0}% needs a manager's sign-off.": "Ein Gruppenrabatt von bis zu {0}% erfordert die Genehmigung der Leitung.",
+  "Posted balance": "Gebuchter Saldo",
+  "Estimated stay balance": "Voraussichtlicher Aufenthaltssaldo",
+  "Full stay": "Gesamter Aufenthalt",
+  "Enter the transaction reference": "Transaktionsreferenz eingeben",
+  "Payment kind": "Zahlungsart",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Die Übernachtungskosten werden beim Nachtabschluss gebucht. Bis dahin bleibt der jetzt vereinnahmte Betrag als Guthaben auf dem Gästekonto."
 }

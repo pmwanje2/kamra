@@ -1920,7 +1920,7 @@
   "Departures pending": "Saídas pendentes",
   "Departures still in house": "Saídas pendentes no hotel",
   "Departures still in house block the audit": "Saídas ainda no hotel bloqueiam a auditoria",
-  "Deposit": "Caução",
+  "Deposit": "Adiantamento",
   "Deposit & close-out": "Depósito e encerramento",
   "Deposit amount": "Valor do sinal / adiantamento",
   "Deposit and advance": "Depósito e adiantamento",
@@ -7437,5 +7437,11 @@
   "A fixed rate replaces discounts and typed prices; use one.": "A tarifa fixa substitui os descontos e os preços introduzidos manualmente. Escolha uma só opção.",
   "Apply to all rooms": "Aplicar a todos os quartos",
   "The room discount changed. Review the booking and try again.": "O desconto do quarto mudou. Revise a reserva e tente novamente.",
-  "A group discount of up to {0}% needs a manager's sign-off.": "Um desconto de grupo de até {0}% exige a aprovação de um gerente."
+  "A group discount of up to {0}% needs a manager's sign-off.": "Um desconto de grupo de até {0}% exige a aprovação de um gerente.",
+  "Posted balance": "Saldo lançado",
+  "Estimated stay balance": "Saldo estimado da estadia",
+  "Full stay": "Estadia completa",
+  "Enter the transaction reference": "Insira a referência da transação",
+  "Payment kind": "Tipo de pagamento",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "As diárias são lançadas na auditoria noturna. Até lá, o valor recebido fica como crédito na conta."
 }
