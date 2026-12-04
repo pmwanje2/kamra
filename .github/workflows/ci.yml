@@ -136,7 +136,7 @@ jobs:
         working-directory: frontend
 
       - name: Check bridged tax invoice VAT rendering
-        run: npx vitest run scripts/printed-invoice-vat.test.tsx
+        run: npx vitest run scripts/printed-invoice-vat.test.tsx scripts/inhouse-payment-card.test.tsx
         working-directory: frontend
 
   contract:

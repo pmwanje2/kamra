@@ -420,6 +420,10 @@ export default function FolioView() {
   const { receipt, prepare, posted } = usePostedReceipt(data?.folio.property || null)
   const home = data?.property.currency || loc.currency
   const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!data)
+  const currentRates = useRef({ property: folioProperty, rates: settlementRates })
+  useEffect(() => {
+    currentRates.current = { property: folioProperty, rates: settlementRates }
+  }, [folioProperty, settlementRates])
   const availableTenders = tenderModes(loc, home, true)
   const paymentTenders = payment.kind === "Security Deposit"
     ? availableTenders.filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => ({ mode, currencies: [home] }))
@@ -465,22 +469,24 @@ export default function FolioView() {
         if (request !== latestLoad.current) return
         const [labels, stayPosition] = await Promise.all([
           d.folio.payments.length ? call<typeof display>("kamra.payment_display.payment_display", { folio: name }).catch(() => ({})) : {},
-          d.stay.reservation && d.folio.status === "Open"
+          (d.folio.folio_type || "Guest") === "Guest" && d.stay.reservation && d.folio.status === "Open"
             ? call<StayPosition>("kamra.stay_position.get_stay_position", { reservation: d.stay.reservation }).catch(() => null)
             : null,
         ])
         if (request !== latestLoad.current) return
-        setFillStay(d.stay.status === "Checked In")
+        const useStayBalance = d.stay.status === "Checked In" && stayPosition?.estimated_balance_due != null
+        setFillStay(useStayBalance)
         setDisplay(labels)
         setPosition(stayPosition)
         setData(d)
         const arrival = d.stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(d.stay.status)
         const posted = windowBalance({ ...d, balance: d.folio.balance })
-        const initial = d.stay.status === "Checked In" ? stayPosition?.estimated_balance_due ?? posted : posted
+        const initial = useStayBalance ? stayPosition.estimated_balance_due : posted
+        const rates = currentRates.current.property === d.folio.property ? currentRates.current.rates : {}
         setPayment((p) => ({
           ...p,
           kind: arrival ? "Advance" : "Payment",
-          amount: p.currency && p.currency !== d.property.currency ? "" : tenderAmount(initial, d.property.currency, d.property.currency, {}),
+          amount: tenderAmount(initial, p.currency || d.property.currency, d.property.currency, rates),
         }))
         const [ov, sibs] = await Promise.all([
           call<{
@@ -672,9 +678,9 @@ export default function FolioView() {
   const showLineTax = taxed && !taxUnavailable
   const displayedBalance = windowBalance({ ...data, balance: folio.balance })
   const beforeArrival = !!(stay.reservation && stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status))
-  const showStayFill = !!(stay.status && stay.reservation)
+  const showStayFill = position?.estimated_balance_due != null && (folio.folio_type || "Guest") === "Guest"
   const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
-  const fullBalance = fillStay ? stayDue : displayedBalance
+  const fullBalance = fillStay && showStayFill ? stayDue : displayedBalance
   const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates)
   const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates)
   const closeHint = displayedBalance !== 0 ? t("Settle the balance before closing this folio.")
@@ -2227,7 +2233,7 @@ export default function FolioView() {
                 {t("Posted balance")}
               </button>}
               <input
-                required={needsReference} aria-invalid={missingReference} aria-describedby={missingReference ? "payment-reference-error" : undefined}
+                aria-label={t("Reference")} required={needsReference} aria-invalid={missingReference} aria-describedby={missingReference ? "payment-reference-error" : undefined}
                 className={`${inputCls} flex-1 aria-invalid:border-danger-text`}
                 placeholder={needsReference ? t("Reference") : t("Reference (optional)")}
                 value={payment.reference}
