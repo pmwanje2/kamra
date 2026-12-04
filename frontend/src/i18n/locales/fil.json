@@ -1641,5 +1641,7 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Balanse {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Paunang bayad {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Bayad na",
-  "FX rate diff {amount}": "Diperensiya sa palitan {amount}"
+  "FX rate diff {amount}": "Diperensiya sa palitan {amount}",
+  "Override room discount": "Baguhin ang diskuwento sa kuwartong ito",
+  "A fixed rate replaces discounts and typed prices; use one.": "Pinapalitan ng nakapirming rate ang mga diskuwento at presyong manu-manong inilagay. Pumili lamang ng isa."
 }

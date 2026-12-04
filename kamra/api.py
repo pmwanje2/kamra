@@ -12672,7 +12672,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
                          comp_supervisor_user: str | None = None,
                          comp_supervisor_pin: str | None = None, travel_agent: str | None = None,
                          fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None, supervisor_pin=None, supervisor=None,
-                         status: str | None = None):
+                         status: str | None = None, discount_type=None, discount_value=None,
+                         discount_reason=None, discount_currency=None, discount_note=None, night_discounts=None):
 	"""Create a Group Booking plus one reservation per requested room.
 	`rooms` = [{"room_type": <name>, "count": 2, "room": <optional>,
 	"guest_name": <optional>, "night_prices": <optional>}, ...] (JSON string
@@ -12703,6 +12704,11 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 	):
 		frappe.throw(_("Group reservations must be Confirmed or Held."))
 	lines = [spec for spec in rooms for _n in range(int(spec.get("count", 1)))]
+	from kamra.group_discounts import room_discounts
+	discounts = room_discounts(lines, discount_type=discount_type, discount_value=discount_value,
+	                           discount_reason=discount_reason, discount_currency=discount_currency,
+	                           discount_note=discount_note, night_discounts=night_discounts, ota_total=ota_total,
+	                           supervisor=supervisor, supervisor_pin=supervisor_pin)
 	for spec in lines:
 		if spec.get("fixed_rate_amount") is not None:
 			from kamra.fixed_rate import check_inputs
@@ -12756,7 +12762,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			            company=company or None, night_prices=[
 			                {"date": d, "price": str(p)} for d, p in typed.items()])
 
-	if any(spec.get("fixed_rate_amount") is not None for spec in lines):
+	if any(discounts) or any(spec.get("fixed_rate_amount") is not None for spec in lines):
 		frappe.db.savepoint("kamra_group_fixed_rates")
 	group = frappe.get_doc({
 		"doctype": "Group Booking",
@@ -12801,8 +12807,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				fixed_rate_reason_code=spec.get("fixed_rate_reason_code", fixed_rate_reason_code),
 				fixed_rate_note=spec.get("fixed_rate_note", fixed_rate_note),
 				salutation=salutation if same_guest else None,
-				supervisor_pin=spec.get("supervisor_pin", supervisor_pin) if fixed_row else None,
-				supervisor_user=spec.get("supervisor_user", supervisor) if fixed_row else None,
+				**(dict(supervisor_pin=spec.get("supervisor_pin", supervisor_pin),
+				        supervisor_user=spec.get("supervisor_user", supervisor)) if fixed_row else discounts[i]),
 				comp_supervisor_user=comp_supervisor_user,
 				comp_supervisor_pin=comp_supervisor_pin,
 			)
@@ -12810,7 +12816,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			if main is None and i >= int(master_index or 0):
 				main = res["reservation"]
 		except Exception as e:
-			if fixed_row:
+			if fixed_row or discounts[i]:
 				frappe.db.rollback(save_point="kamra_group_fixed_rates")
 				raise
 			skipped.append({"room_type": spec["room_type"], "reason": str(e)})

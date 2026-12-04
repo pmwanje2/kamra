@@ -7533,5 +7533,7 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Anticipo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Liquidado",
-  "FX rate diff {amount}": "Diferencia de cambio {amount}"
+  "FX rate diff {amount}": "Diferencia de cambio {amount}",
+  "Override room discount": "Ajustar el descuento de esta habitación",
+  "A fixed rate replaces discounts and typed prices; use one.": "La tarifa fija sustituye los descuentos y los precios introducidos manualmente. Elija una sola opción."
 }
