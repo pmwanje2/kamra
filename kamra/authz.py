@@ -622,6 +622,40 @@ def prepare_pin_request() -> None:
 	frappe.local.kamra_pin_arguments = (method, credentials)
 
 
+def _diagnostic_credentials(items):
+	"""Keep credential values opaque while the endpoint runs."""
+	seen = set()
+	pending = list(items)
+	while pending:
+		key, value = pending.pop()
+		if isinstance(value, _PinSecret):
+			yield value
+		elif isinstance(value, (dict, list, tuple, set, frozenset)):
+			if id(value) not in seen:
+				seen.add(id(value))
+				pending.extend(value.items() if isinstance(value, dict) else enumerate(value))
+		elif isinstance(key, str) and isinstance(value, (str, int)):
+			name = key.casefold()
+			if name in _PIN_FIELDS or "pin" in name.split("_"):
+				yield _PinSecret(str(value))
+
+
+def _scrub_pin_traceback(message, credentials):
+	literals = set()
+	for credential in credentials:
+		raw = credential.reveal()
+		if raw:
+			stripped = raw.strip()
+			literals.update((raw, stripped, repr(raw)[1:-1], repr(stripped)[1:-1]))
+			if stripped.startswith("0") and stripped.isdigit():
+				unpadded = stripped.lstrip("0")
+				if len(unpadded) >= 3:
+					literals.add(unpadded)
+	for literal in sorted(literals - {""}, key=len, reverse=True):
+		message = message.replace(literal, "<redacted>")
+	return message
+
+
 def scrub_pin_arguments(fn):
 	"""Keep raw credentials out of role, scope, type-check, and handler frames."""
 	if getattr(fn, "_kamra_pin_scrubbed", False):
@@ -633,6 +667,13 @@ def scrub_pin_arguments(fn):
 
 	@wraps(fn)
 	def scrubbed(*args, **kwargs):
+		# Capture aliases before form cleanup and HTTP parameter remapping.
+		diagnostic_pins = list(_diagnostic_credentials(zip(positional, args)))
+		diagnostic_pins.extend(_diagnostic_credentials(enumerate(args[len(positional):])))
+		diagnostic_pins.extend(_diagnostic_credentials(kwargs.items()))
+		form = getattr(frappe.local, "form_dict", None)
+		if isinstance(form, dict):
+			diagnostic_pins.extend(_diagnostic_credentials(form.items()))
 		args = tuple(_protect_pin(value) if i < len(positional) and positional[i] in _PIN_FIELDS else value
 		             for i, value in enumerate(args))
 		kwargs = {key: _protect_pin(value) if key in _PIN_FIELDS else value for key, value in kwargs.items()}
@@ -647,6 +688,7 @@ def scrub_pin_arguments(fn):
 		if staged and staged[0] == method:
 			frappe.local.kamra_pin_arguments = None
 			credentials = staged[1]
+			diagnostic_pins.extend(_diagnostic_credentials(credentials.items()))
 			keys = wire_fields if wire_fields is not None else credentials
 			for key in keys:
 				parameter = wire_fields[key] if wire_fields is not None else key
@@ -663,9 +705,24 @@ def scrub_pin_arguments(fn):
 			if (type(error).__module__ == "frappe.exceptions"
 			    or isinstance(error, (frappe.ValidationError, frappe.PermissionError))):
 				raise
-		# Raise outside the provider's exception context so Frappe cannot log its frames.
+			import traceback
+
+			# Alphabetic references cannot accidentally reproduce a numeric PIN.
+			ref = "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(8))
+
+			title = f"KMR-PIN-500 [{ref}] {type(error).__name__}"
+			message = _scrub_pin_traceback(traceback.format_exc(), diagnostic_pins)
+
+		# Frappe forwards the active exception to Sentry. Log only after leaving
+		# the handler, and defer insertion past the failed request's rollback.
+		try:
+			frappe.log_error(title=title, message=message, defer_insert=True)
+		except Exception:
+			# A broken Error Log must still leave the client credential-safe.
+			pass
 		frappe.clear_messages()
-		frappe.throw(frappe._("The PIN operation could not be completed. Try again."), frappe.ValidationError)
+		message = frappe._("The PIN operation could not be completed. Try again.")
+		frappe.throw(f"{message} KMR-PIN-500 [{ref}]", frappe.ValidationError)
 
 	# Frappe's whitelist wrapper validates before entering this decorator.
 	# Move non-secret type validation behind the credential boundary.
