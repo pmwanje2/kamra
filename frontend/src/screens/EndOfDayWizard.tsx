@@ -353,6 +353,10 @@ function FixHelp({ check, date, canOverride }: { check: Check; date: string; can
   )
 }
 
+function requiresFinanceOverride(check: Check) {
+  return check.key === "gl_control_tieout" || check.can_override_gl_variance !== undefined
+}
+
 function CheckBlock({
   check,
   children,
@@ -371,9 +375,9 @@ function CheckBlock({
   const ack = state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
   const hasOutletTills = check.key === "open_tills" && check.items?.some((row) => row.source === "outlet")
-  const glTieOut = check.key === "gl_control_tieout"
-  const canOverride = !glTieOut || (!check.unverified && check.can_override_gl_variance === true)
-  const minReasonLen = glTieOut ? 10 : 3
+  const financeOverride = requiresFinanceOverride(check)
+  const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true)
+  const minReasonLen = financeOverride ? 10 : 3
   const needsAttention = check.count > 0 || !!check.unverified
   return (
     <div className="space-y-2">
@@ -397,15 +401,6 @@ function CheckBlock({
         <FixHelp check={check} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
-      {blocking && !ack && !state.ran && !canOverride && (
-        <div className="rounded-lg border border-danger-line bg-danger-subtle/60 p-3">
-          <p className="text-xs text-danger-ink">
-            {check.unverified
-              ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
-              : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
-          </p>
-        </div>
-      )}
       {blocking && !ack && !state.ran && canOverride && (
         <div className="rounded-lg border border-danger-line bg-danger-subtle/60 p-3">
           <p className="text-xs text-danger-ink">
@@ -556,6 +551,7 @@ export default function EndOfDayWizard() {
   const acked = new Set(state.acknowledgements.map((a) => a.key))
   const open = (c: Check) => (c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key)
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
+  const ownerBlocker = blockers.find(c => requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
@@ -938,7 +934,8 @@ export default function EndOfDayWizard() {
             )}
           </Badge>
           {!state.ran && (
-            <Button className="min-h-11 md:min-h-9" disabled={!!busy || !canClose} onClick={runAudit}>
+            <Button className="min-h-11 md:min-h-9" disabled={!!busy || !canClose} onClick={runAudit}
+              aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
               {busy === "run" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
               {busy === "run" ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
@@ -946,6 +943,16 @@ export default function EndOfDayWizard() {
         </div>
       </div>
 
+      {!state.ran && ownerBlocker && (
+        <div id="audit-blocker-owner" className="print:hidden">
+          <Message tone="block">
+            <strong>{t(ownerBlocker.title)}</strong>{" — "}
+            {ownerBlocker.unverified
+              ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
+              : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
+          </Message>
+        </div>
+      )}
       {state.stuck_date && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink print:hidden">
           <p>
