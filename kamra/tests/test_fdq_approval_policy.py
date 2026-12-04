@@ -77,6 +77,43 @@ class ApprovalPolicyTests(AuditTestCase):
 			self.agent.return_value = agent
 			self.assertEqual(gate_existing(PROP_A, control, setting_on=on), expected)
 
+	def test_existing_setting_off_without_waiver_skips_floor(self):
+		from kamra.approval_policy import Gate, gate_existing
+
+		with patch.object(authz, "doa_floor_bridge_active", return_value=True), patch.object(
+			authz, "floor_override_max_amount", return_value=10
+		) as cap:
+			control = "complimentary_upgrade"
+			self.assertEqual(
+				gate_existing(PROP_A, control, setting_on=False, amount_home=11),
+				Gate(control, False, False, None, "not_needed"),
+			)
+			cap.assert_not_called()
+
+	def test_non_finite_amount_requires_approval(self):
+		from kamra.approval_policy import Gate, gate
+
+		settings.write_kv(PROP_A, "approval_pin_rates", 0)
+		with patch.object(authz, "doa_floor_bridge_active", return_value=True), patch.object(
+			authz, "floor_override_max_amount", return_value=10
+		):
+			for amount in (float("nan"), float("inf"), float("-inf")):
+				with self.subTest(amount=amount):
+					self.assertEqual(
+						gate(PROP_A, "rates", legacy_required=True, amount_home=amount),
+						Gate("rates", True, False, None, "doa_cap"),
+					)
+
+	def test_only_explicit_off_values_waive(self):
+		from kamra.approval_policy import gate
+
+		for raw, expected in (("bad value", True), ("2", True), ("0", False), ("false", False)):
+			with self.subTest(raw=raw):
+				settings.write_kv(PROP_A, "approval_pin_rates", raw)
+				self.assertEqual(gate(PROP_A, "rates", legacy_required=True).required, expected)
+				settings.save_settings(PROP_A, "finance", {"approval_pin_rates": raw})
+				self.assertEqual(gate(PROP_A, "rates", legacy_required=True).required, expected)
+
 	def test_waiver_log(self):
 		from kamra.approval_policy import gate, record_waiver
 		args = dict(property=PROP_A, action="discount", reference_doctype="Property",
@@ -108,7 +145,7 @@ class ApprovalPolicyTests(AuditTestCase):
 		self.assertEqual(keys, ["approval_pin_" + c for c in CONTROLS] + ["desk_rate_raise_limit_pct"])
 		for key in keys:
 			self.assertEqual(settings.SETTINGS[key][1].editors, ("Hotel Admin", "Finance"))
-		frappe.set_user(ensure_user("ut-fdq-desk@kamra.local", ["Front Desk"]))
+		frappe.set_user(ensure_user("ut-fdq-desk@kamra.local", ["Front Desk"]))  # nosemgrep: frappe-setuser -- test fixture
 		for key in keys:
 			with self.assertRaises(frappe.PermissionError):
 				settings.save_settings(PROP_A, "finance", {key: 3 if key == keys[-1] else 0})
@@ -130,6 +167,6 @@ class ApprovalPolicyTests(AuditTestCase):
 
 	def test_origin_flag_keeps_cashier_pin(self):
 		frappe.db.set_value("Property", PROP_A, "require_cashier_pin", 1)
-		frappe.set_user(ensure_user("ut-fdq-desk@kamra.local", ["Front Desk"]))
+		frappe.set_user(ensure_user("ut-fdq-desk@kamra.local", ["Front Desk"]))  # nosemgrep: frappe-setuser -- test fixture
 		with patch.dict(frappe.flags, kamra_agent_origin="eve"), self.assertRaisesRegex(frappe.ValidationError, "PIN_"):
 			authz.require_cashier_pin(PROP_A)
