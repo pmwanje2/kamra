@@ -70,6 +70,24 @@ it("shows posted credit, estimated due and full stay in the tender currency", as
   } finally { await close() }
 })
 
+it("returns home cash above the full-stay estimate as change when the posted folio is in credit", async () => {
+  const { host, button, close } = await openCard("Checked In", "Guest", -800000)
+  try {
+    await act(async () => button("Cash").click())
+    const amount = host.querySelector<HTMLInputElement>('[aria-label="Amount collected"]')!
+    expect(amount.value).toBe("45000")
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amount, "50000")
+      amount.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(host.textContent).toContain("Change to give UGX 5,000")
+    rpc.mockClear()
+    await act(async () => button("Record").click())
+    const payment = rpc.mock.calls.find(([method]) => method === "kamra.api.add_folio_payment")?.[1]
+    expect(payment).toMatchObject({ amount: 45000, mode: "Cash" })
+  } finally { await close() }
+})
+
 it.each(["Checked In", "Confirmed"])("offers phase-specific kinds for %s", async status => {
   const { button, close } = await openCard(status)
   try {
