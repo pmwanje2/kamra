@@ -371,7 +371,6 @@ def evaluate_stay_restrictions(
 		"allowed": not violations,
 		"violations": violations,
 		"summary": "; ".join(v["message"] for v in violations),
-		**restriction_authority(property),
 	}
 
 
@@ -381,7 +380,7 @@ def restriction_roles(property):
 	return tuple(role.strip() for role in value.splitlines() if role.strip())
 
 
-def restriction_authority(property):
+def restriction_authority(property, *, include_policy=False):
 	from kamra import approval_policy
 	from kamra.authz import supervisors_for
 
@@ -396,14 +395,16 @@ def restriction_authority(property):
 		person for person in supervisors_for(property, roles, exclude=frappe.session.user)
 		if set(roles).intersection(frappe.get_roles(person["user"]))
 	] if required and roles else []
-	return {
+	authority = {
 		"can_override_restrictions": self_override or waived,
 		"restriction_supervisors": supervisors,
-		"needs_supervisor": required,
-		"supervisors": supervisors,
-		"approval_waived_by_policy": waived,
-		"policy_state": g.policy_state if waived else None,
 	}
+	if include_policy:
+		authority.update(
+			needs_supervisor=required, supervisors=supervisors,
+			approval_waived_by_policy=waived, policy_state=g.policy_state if waived else None,
+		)
+	return authority
 
 
 def assert_stay_allowed(res) -> None:

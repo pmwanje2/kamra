@@ -148,6 +148,7 @@ class AllowanceWaivers(AuditTestCase):
 			"transitions": [{"state": "Pending", "action": "Approve", "next_state": "Approved",
 			                 "allowed": "System Manager", "allow_self_approval": 0}],
 		}).insert(ignore_permissions=True)
+		self.addCleanup(frappe.clear_cache, doctype="Allowance Request")
 		switch("allowances", 0)
 		folio = guest_folio(self.stay().name)
 		api.add_folio_charge(folio, "Laundry", "Laundry", 500, gst_rate=0)

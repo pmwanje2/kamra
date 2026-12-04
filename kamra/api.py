@@ -11611,8 +11611,11 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 			property, room_type, q.get("rate_plan"), q["nightly"],
 			reason_code=discount_reason, fixed_rate=fixed_rate)
 	# a Complimentary or House Use plan: who signs the booking off
-	from kamra.restrictions import evaluate_stay_restrictions
-	q["restriction"] = evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan)
+	from kamra.restrictions import evaluate_stay_restrictions, restriction_authority
+	q["restriction"] = {
+		**evaluate_stay_restrictions(property, room_type, check_in_date, check_out_date, rate_plan),
+		**restriction_authority(property, include_policy=True),
+	}
 	q["comp_governance"] = comp_rate_governance(property, q.get("rate_plan") or rate_plan,
 	                                            staff_beneficiary=staff_beneficiary)
 	q["tax_basis"] = tax_basis(property)
