@@ -1,0 +1,222 @@
+"""Approval switches at the desk entry points, including delegated human sessions."""
+from datetime import datetime
+from unittest.mock import patch
+
+import frappe
+
+from kamra import api, checkin, settings
+from kamra.tests import test_billing_approvals_split as billing
+from kamra.tests import test_charged_night_rates as charged
+from kamra.tests import test_payment_correction as payments
+from kamra.tests import test_p12_restrictions_matrix as restrictions
+from kamra.tests import test_p23_room_moves_upgrades as moves
+from kamra.tests import test_reservation_discounts as discounts
+from kamra.tests.audit_fixtures import PROP_A, TODAY, AuditTestCase, d, ensure_user, guest_folio, make_reservation
+
+
+def switch(control, value):
+	settings.write_kv(PROP_A, "approval_pin_" + control, value)
+	settings.clear_cache(PROP_A)
+
+
+def waivers(prop=PROP_A):
+	return frappe.db.count("Agent Action Log", {"property": prop, "action_type": "approval_waived_by_policy"})
+
+
+def eve():
+	return patch.dict(frappe.flags, kamra_agent_origin="eve")
+
+
+class DiscountWaivers(discounts.DiscountTestCase):
+	def check_cut(self, control, pct):
+		args = dict(discount_type="Percent", discount_value=pct, discount_reason="RATE-PROMO")
+		switch(control, 1)
+		with self.assertRaises(frappe.PermissionError):
+			self.book(**args)
+		switch(control, 0)
+		with eve(), self.assertRaises(frappe.PermissionError):
+			self.book(**args)
+		with self.assertRaises(frappe.ValidationError):
+			self.book(**{**args, "discount_reason": ""})
+		before = waivers()
+		self.book(**args)
+		self.assertGreater(waivers(), before)
+
+	def test_comp(self):
+		self.check_cut("comps", 100)
+
+	def test_over_limit(self):
+		self.check_cut("rates", 20)
+
+	def test_floor_cap(self):
+		switch("rates", 0)
+		with patch("kamra.authz.floor_override_max_amount", return_value=100), self.assertRaises(frappe.PermissionError):
+			self.book(discount_type="Percent", discount_value=20, discount_reason="RATE-PROMO")
+
+	def test_voluntary_supervisor(self):
+		switch("rates", 0)
+		args = dict(discount_type="Percent", discount_value=20, discount_reason="RATE-PROMO",
+		            supervisor_user=discounts.GM)
+		with self.assertRaises(frappe.ValidationError):
+			self.book(**args, supervisor_pin="0000")
+		name = self.book(**args, supervisor_pin="4321")["reservation"]
+		self.assertEqual(self.discount_logs(name)[0].approver, discounts.GM)
+
+	def test_eve_limit(self):
+		settings.write_kv(PROP_A, "rate_override_limit_pct", 100)
+		settings.write_kv(PROP_A, "rate_override_limits_by_role", "AI Assistant: 0")
+		settings.clear_cache(PROP_A)
+		with eve():
+			self.assertEqual(api.desk_limit_pct(PROP_A), 0)
+
+
+class AllowanceWaivers(billing.BillingApprovalsSplitTestCase):
+	def test_post_and_decision(self):
+		folio = guest_folio(self.stay().name)
+		api.add_folio_charge(folio, "Laundry", "Laundry", 500, gst_rate=0)
+		def post():
+			return api.post_allowance(folio, 20, "Guest recovery", reason_code="ADJ-COMP")
+		switch("allowances", 1)
+		self.assertTrue(post()["pending"])
+		switch("allowances", 0)
+		switch("manager_resign", 0)
+		with eve():
+			self.assertTrue(post()["pending"])
+		before = waivers()
+		self.assertTrue(post()["serial"])
+		self.assertEqual(waivers(), before + 1)
+		frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
+		request = post()["request"]
+		with self.assertRaises(frappe.PermissionError):
+			api.decide_allowance(request)
+		frappe.set_user(billing.FINANCE)  # nosemgrep: frappe-setuser -- test fixture
+		with eve(), self.assertRaises(frappe.PermissionError):
+			api.decide_allowance(request)
+		switch("manager_resign", 1)
+		with self.assertRaises(frappe.ValidationError):
+			api.decide_allowance(request)
+		switch("manager_resign", 0)
+		self.assertEqual(api.decide_allowance(request)["status"], "Approved")
+		self.assertEqual(waivers(), before + 2)
+
+
+	def test_platform_separation_of_duties(self):
+		from kamra import approval_policy, ledger, staff_benefits
+		for control in approval_policy.GATES:
+			switch(control, 0)
+		folio = guest_folio(self.stay().name)
+		api.add_folio_charge(folio, "Room", "Room night", 500, gst_rate=0)
+		with patch.object(staff_benefits, "folio_policy", return_value={"exclude_alcohol": False}), patch.object(
+			staff_benefits, "check_limit"
+		), patch.object(staff_benefits, "employee", return_value=frappe._dict(user_id=frappe.session.user)), patch.object(
+			api, "_discount_lines", return_value=[dict(amount=10, gst_rate=0)]
+		), patch.object(api, "_allocate_discount_minor_units", side_effect=lambda doc, lines, currency: lines):
+			with self.assertRaises(frappe.ValidationError):
+				api.post_discount(folio, value=10, reason="Staff", staff_beneficiary="E1")
+		req = frappe._dict(property=PROP_A, status="Pending", requested_by=frappe.session.user)
+		with patch.object(frappe, "get_doc", return_value=req), self.assertRaisesRegex(frappe.PermissionError, "another Finance"):
+			ledger.decide_city_ledger_payment("CPR-FDQ")
+
+
+class PaymentWaivers(AuditTestCase):
+
+	def setUp(self):
+		super().setUp()
+		from kamra import cashier
+		from kamra.tests.audit_fixtures import make_property, make_room, make_room_type
+		make_property(PROP_A, business_date=TODAY, require_cashier_pin=0)
+		rt = make_room_type(PROP_A)
+		res = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=make_room(PROP_A, rt, "101"))
+		self.folio = guest_folio(res.name)
+		cashier.open_session(PROP_A, 0)
+		self.row = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+
+	def test_reversal(self):
+		def submit():
+			return payments.CorrectionTests.submit(self, "reverse_payment", "REV-ERR", "fdq-reversal")
+		switch("corrections", 1)
+		with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+			submit()
+		switch("corrections", 0)
+		with eve(), self.assertRaises(frappe.PermissionError):
+			submit()
+		before = waivers()
+		opts = api.payment_correction_options(self.folio, self.row)
+		action = next(a for a in opts["actions"] if a["id"] == "reverse_payment")
+		self.assertEqual(action["requires"], [])
+		self.assertFalse(any(c["requires_approval"] for c in action["reason_codes"]))
+		self.assertTrue(submit()["ok"])
+		self.assertEqual(waivers(), before + 1)
+
+
+class ChargedWaivers(charged.ChargedNightRatesTestCase):
+	def test_resign(self):
+		self.policy("Correct back-dated rates")
+		_, stay = self.extend()
+		ensure_user(charged.FIN, ["Finance"])
+		switch("manager_resign", 1)
+		frappe.set_user(charged.FIN)  # nosemgrep: frappe-setuser -- test fixture
+		with self.assertRaises(frappe.ValidationError):
+			api.correct_charged_nights(stay.name, reason="Tariff")
+		switch("manager_resign", 0)
+		with eve(), self.assertRaises(frappe.PermissionError):
+			api.correct_charged_nights(stay.name, reason="Tariff")
+		with self.assertRaises(frappe.ValidationError):
+			api.correct_charged_nights(stay.name)
+		before = waivers()
+		api.correct_charged_nights(stay.name, reason="Tariff")
+		self.assertEqual(waivers(), before + 1)
+
+
+class ExistingWaivers(moves.TestP23RoomMovesUpgrades):
+	def test_comp_upgrade_policy(self):
+		stay = make_reservation(PROP_A, self.standard, TODAY, d(2), status="Checked In", room=self.source, auto_price=1)
+		def move():
+			return api.move_room(stay.name, self.destination, upgrade_type="Complimentary", reason="Guest recovery")
+		frappe.db.set_value("Property", PROP_A, "complimentary_upgrade_approval", 1)
+		with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+			move()
+		frappe.db.set_value("Property", PROP_A, "complimentary_upgrade_approval", 0)
+		with eve(), self.assertRaises(frappe.PermissionError):
+			move()
+		before = waivers()
+		move()
+		self.assertEqual(waivers(), before + 1)
+
+	def test_early_checkin_policy(self):
+		frappe.db.set_value("Property", PROP_A, dict(early_checkin_cutoff="08:00:00",
+			early_checkin_fee_type="Fixed", early_checkin_fee_value=5, checkin_time="14:00:00",
+			early_checkin_waiver_approval=1))
+		stay = make_reservation(PROP_A, self.standard, TODAY, d(1), room=self.source)
+		def waive():
+			return api.check_in(stay.name, waive_early_checkin_reason="Guest recovery")
+		with patch.object(checkin, "property_local_now", return_value=datetime(2031, 3, 12, 10)):
+			with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+				waive()
+			frappe.db.set_value("Property", PROP_A, "early_checkin_waiver_approval", 0)
+			with eve():
+				self.assertTrue(checkin.early_checkin_fee(stay)["waiver_approval_required"])
+				with self.assertRaises(frappe.PermissionError):
+					waive()
+			before = waivers()
+			waive()
+			self.assertEqual(waivers(), before + 1)
+
+
+class RestrictionWaivers(restrictions.RestrictionsMatrixTestCase):
+	def test_reviewed_override(self):
+		h = self._make_hotel()
+		day = restrictions.day
+		restrictions.bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1)
+		settings.write_kv(h.property, "approval_pin_restrictions", 0)
+		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
+		            rate_plan=h.rate_plan, guest_name="Authorized stay", phone="+12025550130",
+		            restriction_override_reason="Revenue release")
+		with self.assertRaises(restrictions.StayRestrictionError):
+			api.create_booking(**args)
+		args["restriction_override_violations"] = [{"code": "stop_sell", "date": day(4)}]
+		with eve(), self.assertRaises(frappe.PermissionError):
+			api.create_booking(**args)
+		before = waivers(h.property)
+		api.create_booking(**args)
+		self.assertEqual(waivers(h.property), before + 1)
