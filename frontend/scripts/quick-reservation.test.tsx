@@ -14,9 +14,11 @@ const options = {
   salutations: ["Dr"],
   price_currencies: currencies,
   rates_include_tax: true,
+  desk_rate_raise_limit_pct: 10,
+  fixed_rate_reason_codes:[{name:"PROMO",code:"PROMO",description:"Promotion",requires_supervisor:1}],
   can_discount: true,
   assign_room_on_booking: true,
-  property: { country: "Uganda", checkin_time: "14:00", checkout_time: "11:00" },
+  property: { local_datetime:"2030-03-05 02:00:00",business_date:"2030-03-04",country: "Uganda", checkin_time: "14:00", checkout_time: "11:00" },
 }
 const responses = {
   "kamra.api.booking_options": options,
@@ -60,12 +62,16 @@ const responses = {
     },
   ],
   "kamra.api.get_quote": (a: Record<string, unknown>) => ({
-    amount_after_tax: 400,
+    amount_after_tax: 400, nightly:[{date:a.check_in_date,rate:400}],room_total:400,nights:1,totals:{total:400},line_items:[],
+    tax_amount:0,meal_total:0,discount:0,
     fixed_rate: a.fixed_rate_amount
       ? {
+          basis:a.fixed_rate_basis, currency:a.fixed_rate_currency, amount:a.fixed_rate_amount,
+          fx_rate:4000,fx_date:"2030-03-04",home_currency:"UGX",cut_pct:33.333333333333336,raise_pct:0,
+          nightly:[{entry:100000,published:150000}],
           total_quote_currency: 172.84,
           total_home: 703001,
-          approval_waived_by_policy: true,
+          approval_waived_by_policy: a.fixed_rate_amount !== 25,
           raise_allowed: a.fixed_rate_amount !== 999,
           message: "Above desk limit",
           needs_supervisor: a.fixed_rate_amount === 25,
@@ -104,15 +110,18 @@ test("quotes the selected plan, renders server totals and governance, then hands
     await currency.selectOption("USD")
     await d.getByRole("button", { name: "Edit nightly rate" }).click()
     await d.getByLabel("Nightly rate").fill("25")
-    await d.getByLabel("Tax basis").selectOption("exclusive")
+    await d.getByLabel("Tax basis").selectOption("net")
     await d.getByLabel("Manager PIN").waitFor()
-    await d.getByText("Approved by policy").waitFor()
+    await d.getByText("−33.3%",{exact:true}).waitFor()
+    await d.getByText(/2030-03-04/).first().waitFor()
+    await d.getByLabel("Manager",{exact:true}).selectOption("GM")
+    await d.getByLabel("Manager PIN").fill("1234")
     expect(await d.locator("output").innerText()).toContain("USD 172.84 · UGX 703,001")
     expect(
       requests.some(
         (r) =>
           r.method === "kamra.api.get_quote" &&
-          r.args.fixed_rate_basis === "exclusive" &&
+          r.args.fixed_rate_basis === "net" &&
           r.args.rate_plan === "CORP",
       ),
     ).toBe(true)
@@ -122,7 +131,7 @@ test("quotes the selected plan, renders server totals and governance, then hands
     await d.getByLabel("Guest name").fill("Jane")
     await d.getByRole("button", { name: /Jane Doe/ }).click()
     expect(await d.getByLabel("Salutation").inputValue()).toBe("Dr")
-    expect(await d.getByLabel("Email", { exact: true }).inputValue()).toBe("jane@example.invalid")
+    expect(await d.getByLabel("Email", { exact: true }).count()).toBe(0)
     await d.getByText("VIP", { exact: true }).waitFor()
     const handoff = page.evaluate(
       () =>
@@ -137,9 +146,11 @@ test("quotes the selected plan, renders server totals and governance, then hands
       mode: "full",
       salutation: "Dr",
       phone: "+256772111222",
-      fixed_rate: { amount: 999, currency: "USD", basis: "exclusive" },
+      fixed_rate: { amount: 999, currency: "USD", basis: "net" },
     })
-    await d.getByRole("button", { name: /Open full booking form/ }).waitFor({ state: "detached" })
+    await d.getByLabel("Booking mode").waitFor({timeout:15000})
+    await d.getByText("Active fixed rate",{exact:true}).waitFor()
+    await d.getByRole("button",{name:"Use published rate"}).click()
   }, responses)
 }, 60000)
 
@@ -163,7 +174,7 @@ test("mobile room rows stack, multi-room hides discounts and the viewer can defa
     await d.getByLabel("Always open the full form").check()
     await d.getByRole("button", { name: "Cancel", exact: true }).click()
     await trigger.click()
-    await d.waitFor()
+    await d.getByLabel("Booking mode").waitFor({timeout:15000})
     expect(await d.getByLabel("Always open the full form").count()).toBe(0)
   }, responses)
 }, 60000)
@@ -178,6 +189,8 @@ test.each([true, false])(
         await open(page, { walkIn: true, guest_name: "Walk Guest", room_type: "STD", room: "ROOM-101" })
         const d = page.getByRole("dialog", { name: "New booking" })
         await d.getByRole("button", { name: /More details/ }).click()
+        expect(await d.getByLabel("Check-in date",{exact:true}).inputValue()).toBe("2030-03-04")
+        expect(await d.getByLabel("Check-in date",{exact:true}).isDisabled()).toBe(true)
         await d.getByLabel("Payment amount").fill("100")
         await d.getByRole("button", { name: "Walk-in", exact: true }).click()
         if (required) {
@@ -212,11 +225,16 @@ test("books a group with each room's approved fixed rate and desk reason", async
       for (const [i, amount] of [100, 120].entries()) {
         await d.getByRole("button", { name: "Edit nightly rate" }).first().click()
         await d.getByLabel("Nightly rate").nth(i).fill(String(amount))
-        await d.getByLabel("Reason code").nth(i).fill("PROMO")
+        await d.getByLabel("Reason code").nth(i).selectOption("PROMO")
         await d.getByLabel("Note", { exact: true }).nth(i).fill("Corporate agreement")
       }
+      expect(await d.locator("output").innerText()).toContain("UGX 1,406,002")
       await d.getByRole("button", { name: "Confirm booking" }).click()
       await d.waitFor({ state: "detached" })
+      expect(requests.find(r => r.method === "kamra.api.create_group_booking")?.args).toMatchObject({
+        status:"Confirmed",fixed_rate_reason_code:"PROMO",fixed_rate_note:"Corporate agreement",rooms:
+          [100,120].map(amount => ({fixed_rate_amount:amount,fixed_rate_basis:"gross",rate_plan:"CORP",fixed_rate_reason_code:"PROMO",fixed_rate_note:"Corporate agreement"}))
+      })
       expect(
         requests
           .find((r) => r.method === "kamra.api.create_group_booking")
@@ -229,3 +247,16 @@ test("books a group with each room's approved fixed rate and desk reason", async
     },
   )
 }, 60000)
+
+test("surfaces quote policy, empty supervisor lists and closed rates",async () => {
+ await withDesk(async (page:Page) => {
+   await page.goto("/rooms")
+   await page.getByRole("button",{name:"New booking",exact:true}).click()
+   const d=page.getByRole("dialog")
+   await d.getByText("Approval waived by property policy").waitFor()
+   await d.getByText("No manager with a cashier PIN can approve here yet.").waitFor()
+   await d.getByText("Closed to arrival",{exact:true}).first().waitFor()
+   expect(await d.getByRole("button",{name:"Confirm booking"}).isDisabled()).toBe(true)
+ },{...responses,"kamra.api.get_quote":{amount_after_tax:400,comp_governance:{needs_supervisor:true,supervisors:[]},
+    discount_governance:{approval_waived_by_policy:true},restriction:{allowed:false,summary:"Closed to arrival",violations:[]}}})
+},60000)
