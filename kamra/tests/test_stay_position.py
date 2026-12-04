@@ -1,6 +1,7 @@
 """Financial position through a two-night stay in Uganda shillings."""
 
 from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 
@@ -96,7 +97,9 @@ class TestStayPosition(AuditTestCase):
 		self.assertEqual(self.position(self.stay.name)["total_cost_of_stay"], 1259536)
 		self.assertEqual(frappe.db.count("Folio Charge"), count)
 		logs = frappe.db.count("Error Log")
-		with patch.object(folio, "post_remaining_nights", side_effect=RuntimeError("posting failed")):
+		# Checkout deduplicates logs by reservation, day and exception class.
+		posting_error = type(f"PostingError_{uuid4().hex}", (RuntimeError,), {})
+		with patch.object(folio, "post_remaining_nights", side_effect=posting_error("posting failed")):
 			position = self.position(self.stay.name)
 		self.assertEqual(position["projection_unavailable"], 1)
 		self.assertEqual(position["total_cost_of_stay"], 1259536)
@@ -116,3 +119,79 @@ class TestStayPosition(AuditTestCase):
 		frappe.clear_cache(user=user)
 		with act_as(user), self.assertRaises(frappe.PermissionError):
 			self.endpoint(self.stay.name)
+
+	def test_company_window_payment_excluded(self):
+		self.pay(800000, "Advance")
+		company = folio.split_folio(self.stay.name, "Company")
+		api.add_folio_payment(company, "Cash", 300000)
+		position = self.position(self.stay.name)
+		self.assertEqual(position["received"], 800000)
+		self.assertEqual(position["estimated_balance_due"], 459536)
+
+	def test_cancelled_with_deposit(self):
+		self.pay(800000, "Advance")
+		frappe.db.set_value("Reservation", self.stay.name, "status", "Cancelled")
+		position = self.position(self.stay.name)
+		self.assertEqual(position["phase"], "ended")
+		self.assertEqual(position["total_cost_of_stay"], 0)
+		self.assertEqual(position["credit"], 800000)
+		self.assertEqual(position["estimated_balance_due"], 0)
+
+	def test_no_show_with_posted_night(self):
+		self.pay(800000, "Advance")
+		folio.post_room_night(self.stay, TODAY)
+		frappe.db.set_value("Reservation", self.stay.name, "status", "No Show")
+		position = self.position(self.stay.name)
+		self.assertEqual(position["phase"], "ended")
+		self.assertEqual(position["posted_charges"], 629768)
+		self.assertEqual(position["total_cost_of_stay"], 629768)
+		self.assertEqual(position["credit"], 170232)
+		self.assertEqual(position["estimated_balance_due"], 0)
+
+	def test_booked_extra_in_estimate_and_projection_fallback(self):
+		self.pay(800000, "Advance")
+		self.stay.append("fixed_charges", {
+			"description": "Airport transfer", "frequency": "On Departure", "qty": 1,
+			"currency": "UGX", "unit_price": 100000, "booked_tax_rate": 0,
+			"booked_at_checkout": 1, "active": 1,
+		}).db_insert()
+		for status in ("Confirmed", "Checked In"):
+			frappe.db.set_value("Reservation", self.stay.name, "status", status)
+			with self.subTest(status=status), patch.object(folio, "post_remaining_nights", side_effect=ValueError):
+				position = self.position(self.stay.name)
+				self.assertEqual(position["total_cost_of_stay"], 1359536)
+				self.assertEqual(position["estimated_balance_due"], 559536)
+				self.assertEqual(position["projection_unavailable"], int(status == "Checked In"))
+
+	def test_projection_restores_logger_and_discards_callee_log(self):
+		self.check_in()
+		original = frappe.log_error
+		title = f"Stay projection test {uuid4().hex}"
+		def posting_failure(res):
+			frappe.log_error(title=title, message="Dry run failed", reference_doctype="Reservation",
+			                 reference_name=res.name)
+			raise ValueError("posting failed")
+
+		try:
+			with patch.object(folio, "post_remaining_nights", side_effect=posting_failure):
+				position = self.position(self.stay.name)
+			self.assertEqual(position["projection_unavailable"], 1)
+			self.assertIs(frappe.log_error, original)
+			self.assertFalse(frappe.db.exists("Error Log", {"method": title}))
+		finally:
+			frappe.db.delete("Error Log", {"method": title})
+
+	def test_departed_uses_credit_adjusted_guest_settlement(self):
+		self.pay(800000, "Advance")
+		self.check_in()
+		folio.post_remaining_nights(self.stay)
+		frappe.db.set_value("Reservation", self.stay.name, "status", "Checked Out")
+		# On a bridged site the guest sums apply credit notes to the signed due.
+		sums = api._guest_folio_sums([self.stay.name])
+		self.assertEqual(sums[self.stay.name].due, 459536)
+		sums[self.stay.name].due -= 500000
+		with patch.object(api, "_guest_folio_sums", return_value=sums):
+			position = self.position(self.stay.name)
+		self.assertEqual(position["posted_balance"], -40464)
+		self.assertEqual(position["credit"], 40464)
+		self.assertEqual(position["estimated_balance_due"], 0)
