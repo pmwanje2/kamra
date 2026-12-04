@@ -136,9 +136,17 @@ describe("Folio reference currency", () => {
   it("shows a settled mixed folio and itemizes rate drift", async () => {
     await render({ currency: "USD", home_currency: "UGX", calculation: "ACTUAL", fx_rate: 4198.45,
       fx_date: "2026-12-01", fx_lock_policy: "Fixed rate", grand_total_reference: 38,
-      paid_reference: 37.90, balance_reference: 0, fx_rate_diff_reference: 0.10 })
+      paid_reference: 37.90, balance_reference: 0, home_balance: -18, fx_rate_diff_reference: 0.10 })
     expect(reference()?.textContent).toContain(
       "Total USD 38.00 @ 4,198.45 (Dec 1, 2026, Fixed rate) · Paid USD 37.90 · Settled · FX rate diff USD 0.10")
+  })
+
+  it("keeps a positive home balance open when its reference amount rounds to zero", async () => {
+    await render({ currency: "USD", home_currency: "UGX", calculation: "ACTUAL", fx_rate: 4198.45,
+      fx_date: "2026-12-01", fx_lock_policy: "Current Date", grand_total_reference: 38,
+      paid_reference: 38, balance_reference: 0, home_balance: 1 })
+    expect(reference()?.textContent).toContain("Paid USD 38.00 · Balance USD 0.00")
+    expect(reference()?.textContent).not.toContain("Settled")
   })
 
   it("translates block policy and the whole-folio total in French", async () => {
