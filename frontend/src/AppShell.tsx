@@ -55,6 +55,8 @@ import { MyApprovalPinModal } from "./components/MyApprovalPinModal"
 
 // On-demand UI kept out of the entry chunk: the booking dialog opens on
 // request; the palette and help panel load right after the shell paints.
+import { preferFull, type FixedRate } from "./lib/quickReservation"
+const QuickReservationDialog = lazy(() => import("./components/QuickReservationDialog"))
 const BookingDialog = lazy(() =>
   import("./components/BookingDialog").then((m) => ({ default: m.BookingDialog })),
 )
@@ -64,6 +66,11 @@ const CommandPalette = lazy(() =>
 const HelpPanel = lazy(() => import("./components/HelpPanel"))
 
 export interface BookingInitial {
+  mode?: "full" | "quick"
+  salutation?: string
+  rate_plan?: string
+  meal_plan?: string
+  fixed_rate?: FixedRate
   room_type?: string
   /** a specific room (a vacant tape chart cell); used while room_type matches */
   room?: string
@@ -538,6 +545,10 @@ export default function AppShell() {
   const { on: kiosk } = useKiosk()
   const canBook = BOOKING_ROLES.some((r) => roles.includes(r))
 
+  function showBooking(initial: BookingInitial) {
+    setBooking({ ...initial, mode: initial.mode === "full" || preferFull(user || "") ? "full" : "quick" })
+  }
+
   // OPERA hotkey (Alt+N) and screen shortcuts dispatch kamra:open-booking to
   // open the single canonical BookingDialog owned by AppShell.
   useEffect(() => {
@@ -545,11 +556,11 @@ export default function AppShell() {
       if (!canBook) return
       e.preventDefault()
       const detail = (e as CustomEvent<BookingInitial | undefined>).detail
-      setBooking(detail && typeof detail === "object" ? detail : {})
+      showBooking(detail && typeof detail === "object" ? detail : {})
     }
     window.addEventListener("kamra:open-booking", onOpenBooking)
     return () => window.removeEventListener("kamra:open-booking", onOpenBooking)
-  }, [canBook])
+  }, [canBook, user])
 
   const items = (currentApp?.items ?? []).filter(
     (item) => !item.roles || item.roles.some((r) => roles.includes(r)),
@@ -806,7 +817,7 @@ export default function AppShell() {
             <LanguageToggle />
             {user ? <AccountMenu user={user} canManageApprovalPin={canManageApprovalPin} onSignOut={signOut} /> : null}
             {canBook && (
-              <Button onClick={() => setBooking({})} aria-label={t("New booking")}>
+              <Button onClick={() => showBooking({})} aria-label={t("New booking")}>
                 <Plus className="size-4" aria-hidden />
                 <span className="hidden sm:inline">{t("New booking")}</span>
               </Button>
@@ -836,7 +847,7 @@ export default function AppShell() {
                 canBook,
                 modules,
                 openBooking: (initial) => {
-                  if (canBook) setBooking(initial)
+                  if (canBook) showBooking(initial)
                 },
               } satisfies ShellContext
             }
@@ -855,11 +866,12 @@ export default function AppShell() {
 
       {booking && canBook && (
         <Suspense fallback={null}>
-          <BookingDialog
+          {booking.mode === "full" ? <BookingDialog
             initial={booking}
             onClose={() => setBooking(null)}
             onBooked={() => setRefreshKey((k) => k + 1)}
-          />
+          /> : <QuickReservationDialog initial={booking} viewer={user || ""} onClose={() => setBooking(null)}
+            onBooked={() => setRefreshKey(k => k + 1)}/>}
         </Suspense>
       )}
     </div>

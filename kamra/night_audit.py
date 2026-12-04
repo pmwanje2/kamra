@@ -510,6 +510,104 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		None, tolerance=tol)
 
 
+def _waiver_window(property, day):
+	"""Use actual rolls when known; otherwise convert the scheduled property cutoff to site time."""
+	from datetime import datetime, time, timedelta
+	from zoneinfo import ZoneInfo
+
+	from frappe.utils import get_system_timezone
+
+	prior = day - timedelta(days=1)
+	closed = dict(frappe.db.sql("""
+		SELECT business_date, MIN(finished_at) FROM `tabNight Audit Log`
+		WHERE property=%s AND status='Closed' AND business_date IN (%s, %s)
+		GROUP BY business_date""", (property, prior, day)))
+	# Direct runs also roll the business date, even without the scheduler's run log.
+	for closed_day, finished in frappe.db.sql("""
+		SELECT business_date, MIN(modified) FROM `tabNight Audit Run`
+		WHERE property=%s AND status IN ('Completed', 'Completed with Warnings')
+		  AND business_date IN (%s, %s)
+		GROUP BY business_date""", (property, prior, day)):
+		closed.setdefault(closed_day, finished)
+	site = ZoneInfo(get_system_timezone())
+	zone = ZoneInfo(frappe.db.get_value("Property", property, "timezone") or site.key)
+	at = time.fromisoformat(_setting(property, "night_audit_time") or "03:00")
+
+	def cutoff(date):
+		return datetime.combine(date, at, zone).astimezone(site).replace(tzinfo=None)
+
+	start = closed.get(prior) or cutoff(day)
+	end = closed.get(day) or cutoff(day + timedelta(days=1))
+	open_day = frappe.db.get_value("Property", property, "business_date")
+	if not closed.get(day) and open_day:
+		if day > getdate(open_day):
+			return start, start
+		if day == getdate(open_day):
+			end = max(end, now_datetime())
+	return start, end
+
+
+def approvals_waived(property: str, business_date: str) -> dict:
+	from kamra.audit_pack_details import waiver_detail
+	from kamra.pricing import property_currency
+
+	day = getdate(business_date)
+	start, end = _waiver_window(property, day)
+	rows = frappe.db.sql("""
+		SELECT actor, approver, creation, reference_doctype, reference_name, rationale,
+		       before_snapshot, after_snapshot
+		FROM `tabAgent Action Log`
+		WHERE property=%s AND action_type='approval_waived_by_policy'
+		  AND COALESCE(
+		      COALESCE(NULLIF(JSON_VALUE(after_snapshot, '$.business_date'), ''),
+		               NULLIF(JSON_VALUE(before_snapshot, '$.business_date'), '')) = %s,
+		      creation >= %s AND creation < %s)
+		ORDER BY creation DESC, name DESC""", (property, str(day), start, end), as_dict=True)
+	home = property_currency(property)
+	codes = sorted(frappe.get_all("Reason Code", pluck="name"), key=len, reverse=True) if rows else []
+	items = [waiver_detail(row, home, codes) for row in rows]
+	# A foreign waiver without a recorded conversion has an unknown home total.
+	known = all(i["amount"] is None or i["amount_home"] is not None for i in items)
+	total = _r(sum(flt(i["amount_home"]) for i in items), _places(property)) if known else None
+	return {"title": _("Approvals waived by property policy"), "items": items,
+	        "count": len(items), "total_amount_home": total}
+
+
+def fixed_rate_variance(property: str, business_date: str) -> dict:
+	from kamra.audit_pack_details import fixed_rate_detail
+	from kamra.pricing import rates_include_tax
+
+	rows = frappe.db.sql("""
+		SELECT r.name AS reservation, r.room, r.guest_name AS guest, r.contract_tariff,
+		       n.gst_rate, n.meal_amount, n.discount_reason,
+		       log.actor, log.before_snapshot, log.after_snapshot,
+		       n.rate AS fixed_rate_home, n.rate_code_amount AS published_rate_home
+		FROM `tabReservation Night Rate` n JOIN `tabReservation` r ON r.name=n.parent
+		LEFT JOIN `tabAgent Action Log` log ON log.name=(
+		    SELECT a.name FROM `tabAgent Action Log` a WHERE a.property=r.property
+		      AND a.reference_doctype='Reservation' AND a.reference_name=r.name
+		      AND a.action_type='fixed_rate_set' AND a.creation < DATE_ADD(%(d)s, INTERVAL 1 DAY)
+		    ORDER BY a.creation DESC, a.name DESC LIMIT 1)
+		WHERE r.property=%(p)s AND n.stay_date=%(d)s AND r.check_in_date <= %(d)s
+		  AND COALESCE(r.check_out_business_date, r.check_out_date) > %(d)s
+		  AND r.status IN ('Checked In', 'Checked Out')
+		  AND (n.fixed_rate=1 OR r.fixed_rate=1)
+		  AND n.rate_code_amount > 0 AND n.rate IS NOT NULL
+		ORDER BY r.name, n.idx""",
+		{"p": property, "d": business_date}, as_dict=True)
+	places = _places(property)
+	inclusive = rates_include_tax(property)
+	items = []
+	for row in rows:
+		item = fixed_rate_detail(row, places, inclusive)
+		if item is not None:
+			item["room"] = _room_no(row.room)
+			items.append(item)
+	items.sort(key=lambda i: abs(i["variance_home"]), reverse=True)
+	return {"title": _("Fixed-rate variance against published rate"), "items": items, "count": len(items),
+	        "total_variance_home": _r(sum(i["variance_home"] for i in items), places)}
+
+
 def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
 	from kamra.folio import STANDS_ON_ITS_DATE
 	rows = frappe.db.sql(
@@ -1230,12 +1328,12 @@ def night_audit_pack(audit: str):
 # the money in a saved pack: the front desk runs End of Day but sees no
 # revenue, ADR, RevPAR, collections or balances (kamra.dashboards.sees_figures);
 # it keeps movement, prechecks, its cashier sessions and the journal
-PACK_FIGURE_SECTIONS = ("statistics", "manager_flash", "audit_report",
+PACK_FIGURE_SECTIONS = ("approvals_waived", "fixed_rate_variance", "statistics", "manager_flash", "audit_report",
                         "revenue_by_transaction_code", "ledger_balances", "city_ledger",
                         "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
                         "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
                         "cashier_collections_by_mode", "cashier_collections_by_user")
-PACK_FIGURE_REPORTS = ("audit_report", "manager_flash", "city_ledger", "deposit_ledger",
+PACK_FIGURE_REPORTS = ("approvals_waived", "fixed_rate_variance", "audit_report", "manager_flash", "city_ledger", "deposit_ledger",
                        "trial_balance", "occupancy", "revenue_centres")
 
 
@@ -1822,6 +1920,8 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	_section(pack, "overdue_ar", lambda: check_overdue_ar(property))
 	_section(pack, "pos_room_postings", lambda: check_pos_room_postings(property, bd))
 	_section(pack, "rate_variance", lambda: check_rate_variance(property, bd))
+	_section(pack, "approvals_waived", lambda: approvals_waived(property, bd))
+	_section(pack, "fixed_rate_variance", lambda: fixed_rate_variance(property, bd))
 	_section(pack, "cashier_sessions", lambda: _cashier_sessions(property, bd, warnings=pack))
 	_section(pack, "journal", lambda: journal_by_cashier(property, bd))
 	_section(pack, "deposit_ledger", lambda: _deposit_ledger(property, bd))
@@ -1858,6 +1958,8 @@ REPORTS = (
 	("occupancy", "Occupancy & revenue"),
 	("no_shows", "No-shows and cancellations"),
 	("rate_variance", "Rate variance"),
+	("approvals_waived", "Approvals waived by property policy"),
+	("fixed_rate_variance", "Fixed-rate variance against published rate"),
 	("exceptions", "Pre-checks and exceptions"),
 )
 

@@ -25,6 +25,7 @@ const AuditPack = lazy(() => import("./screens/AuditPack"))
 const PublicBooking = lazy(() => import("./screens/PublicBooking"))
 const PublicListing = lazy(() => import("./screens/PublicListing"))
 const PublicCheckin = lazy(() => import("./screens/PublicCheckin"))
+const PaymentReceipt = lazy(() => import("./screens/PaymentReceipt"))
 const FolioView = lazy(() => import("./screens/FolioView"))
 const GuestJourney = lazy(() => import("./screens/GuestJourney"))
 const HkApp = lazy(() => import("./screens/HkApp"))
@@ -315,6 +316,7 @@ export default function App() {
           <Route path="end-of-day/pack/:audit" element={<AuditPack />} />
           <Route path="end-of-day/:property" element={<EndOfDayWizard />} />
           <Route path="night-audit" element={<Navigate to="/end-of-day" replace />} />
+          <Route path="receipt/:folio/:payment" element={<PaymentReceipt />} />
           <Route path="billing/:name" element={<FolioView />} />
           <Route path="cashier" element={<CashierTill />} />
           <Route path="cashier/sessions" element={<CashierSessions />} />

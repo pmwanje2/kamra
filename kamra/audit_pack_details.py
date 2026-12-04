@@ -1,11 +1,99 @@
 """Property-scoped operational detail saved with the End of Day reports."""
 
+import json
 from collections import defaultdict
 
 import frappe
+from frappe import _
 from frappe.utils import flt, getdate
 
 from kamra.folio import STANDS_ON_ITS_DATE, project_settlement_balances
+
+
+def _snapshot(value):
+	if isinstance(value, str):
+		try:
+			value = json.loads(value)
+		except ValueError:
+			return {}
+	return value if isinstance(value, dict) else {}
+
+
+def _changed_value(snapshot, key, metadata):
+	if key in snapshot:
+		return snapshot[key]
+	values = {k: v for k, v in snapshot.items() if k not in metadata}
+	if len(values) == 1:
+		return next(iter(values.values()))
+	return values or None
+
+
+def waiver_detail(row, home, codes):
+	before = _snapshot(row.before_snapshot)
+	after = _snapshot(row.after_snapshot)
+	action, _, explanation = (row.rationale or "").partition(": ")
+	code = after.get("reason_code") or before.get("reason_code")
+	if not code:
+		# Older logs only include the reason code as a prefix in the rationale.
+		code = next((c for c in codes if explanation == c or explanation.startswith(c + " ")), None)
+	reason = after.get("reason") or before.get("reason")
+	if not reason:
+		reason = explanation
+		if code and (reason == code or reason.startswith(code + " ")):
+			reason = reason[len(code):].lstrip()
+	amount = after.get("amount")
+	currency = after.get("currency") or home
+	# In a fixed-rate booking snapshot, home_amount is the agreed price for one night.
+	amount_home = amount if currency == home else after.get("amount_home")
+	if amount_home is None and amount is not None and flt(after.get("fx_rate")) > 0:
+		amount_home = flt(amount) * flt(after["fx_rate"])
+	return {
+		"user": row.actor or row.approver, "time": row.creation.strftime("%Y-%m-%d %H:%M"),
+		"action": action, "reference_doctype": row.reference_doctype, "reference_name": row.reference_name,
+		"amount": amount, "currency": currency, "amount_home": amount_home,
+		"reason_code": code,
+		"reason": reason, "control": before.get("control"), "policy_state": before.get("policy_state"),
+		"original_value": _changed_value(before, "original_value", {"control", "policy_state", "reason_code", "reason", "business_date"}),
+		"overridden_value": _changed_value(after, "overridden_value",
+		                                  {"amount", "currency", "amount_home", "home_amount", "fx_rate", "reason_code", "reason", "business_date"}),
+	}
+
+
+def fixed_rate_detail(row, places, inclusive):
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _dec, entry_rate
+
+	override = _snapshot(_snapshot(row.contract_tariff).get("agreed_override"))
+	before = _snapshot(row.before_snapshot)
+	after = _snapshot(row.after_snapshot)
+	fixed = entry_rate(row.fixed_rate_home, row.gst_rate, inclusive, places)
+	# Locking the net can lose half a unit at the night's precision. Gross up
+	# that error on the same basis as the rate to bound the round trip.
+	tolerance = 0
+	if inclusive and row.gst_rate:
+		half_net_unit = _dec("0.5").scaleb(-places)
+		tolerance = entry_rate(half_net_unit, row.gst_rate, inclusive, places)
+	# A meal-inclusive agreement records the whole quote. Include the locked meal
+	# only when the recorded agreement reconciles with this particular night.
+	if row.meal_amount and override.get("home_amount") is not None:
+		with_meal = fixed + _dec(row.meal_amount)
+		agreed = _dec(override["home_amount"])
+		if abs(with_meal - agreed) <= tolerance:
+			fixed = agreed
+	diff = fixed - _dec(row.published_rate_home)
+	variance = _round_currency(diff, places)
+	if abs(_dec(variance)) <= tolerance:
+		return None
+	return {
+		"reservation": row.reservation, "room": row.room, "guest": row.guest,
+		"published_rate_home": flt(row.published_rate_home), "fixed_rate_home": float(fixed),
+		"quote_currency": override.get("currency"), "quote_amount": override.get("amount"),
+		"fx_rate": override.get("fx_rate"), "variance_home": variance,
+		"variance_pct": round(float(100 * diff / _dec(row.published_rate_home)), 2),
+		"user": override.get("set_by") or after.get("set_by") or row.actor or _("not recorded"),
+		"reason_code": override.get("reason_code") or after.get("reason_code") or row.discount_reason,
+		"policy_state": override.get("policy_state") or after.get("policy_state") or before.get("policy_state"),
+	}
 
 
 def room_status(property, bd, stats, os_rooms):

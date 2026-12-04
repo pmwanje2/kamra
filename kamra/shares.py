@@ -175,7 +175,7 @@ def nightly_share(res, date, *, lock=False, advance_bill=False, folios=None, log
 
 
 def _price_night(res, date, members, carry, pending, lock, log_missing_fx):
-	from kamra.folio import _nightly_gst, _nightly_room_rate, current_date_contract_night
+	from kamra.folio import _nightly_gst, _nightly_room_rate, contract_posting_fx, current_date_contract_night
 
 	leader = members[0]
 	rate_source = res if leader.name == res.name else frappe.get_doc("Reservation", leader.name, for_update=lock)
@@ -190,11 +190,7 @@ def _price_night(res, date, members, carry, pending, lock, log_missing_fx):
 			rate = float(rate / (1 + Decimal(str(gst)) / 100))
 	else:
 		rate = current["rate"] if current else _nightly_room_rate(rate_source, date)
-	fx = {}
-	if current:
-		fx = {"contract_currency": current["currency"], "contract_fx_rate": current["fx_rate"],
-		      "contract_fx_date": str(current["fx_date"]) if current["fx_date"] else None,
-		      "contract_fx_stale": int(current["stale"])}
+	fx = {} if mode == "Custom" else contract_posting_fx(rate_source, current)
 	if carry.get("currency") != property_currency(res.property):
 		carry = {}
 	rates, taxes, levy, rounding = _night_charges(

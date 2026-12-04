@@ -412,6 +412,35 @@ def portfolio_dashboard(date: str | None = None):
 	        "outlet_warning": next((r["outlet_warning"] for r in rows if r.get("outlet_warning")), None)}
 
 
+def owner_exceptions(property, day, *, include_items=False):
+	from frappe.utils import flt
+
+	from kamra.night_audit import approvals_waived, fixed_rate_variance
+
+	def read(fn, total_key):
+		try:
+			return fn(property, day)
+		except Exception:
+			frappe.log_error(title=f"Owner exception report failed: {total_key}")
+			return {"count": None, total_key: None, "items": []}
+
+	waivers = read(approvals_waived, "total_amount_home")
+	rates = read(fixed_rate_variance, "total_variance_home")
+	out = {
+		"business_date": str(getdate(day)),
+		"approvals_waived": waivers["count"], "approvals_waived_amount_home": waivers["total_amount_home"],
+		"fixed_rate_variance_count": rates["count"], "fixed_rate_variance_home": rates["total_variance_home"],
+	}
+	if include_items:
+		items = [{"type": "approvals_waived", **r} for r in waivers["items"]]
+		items.extend({"type": "fixed_rate_variance", **r} for r in rates["items"])
+		items.sort(key=lambda r: (r["type"] == "approvals_waived" and r["amount"] is not None and r["amount_home"] is None,
+		                          abs(flt(r.get("variance_home") or r.get("amount_home"))),
+		                          r.get("time", "")), reverse=True)
+		out["items"] = items[:20]
+	return out
+
+
 @frappe.whitelist()
 @require_roles("Finance", "Revenue Manager", "Night Auditor", "Kamra Agent")
 def owner_snapshot(property: str, date: str | None = None, from_date: str | None = None,
@@ -451,6 +480,7 @@ def owner_snapshot(property: str, date: str | None = None, from_date: str | None
 	places = _currency_places(property)
 	return {
 		**flash,
+		"exceptions": owner_exceptions(property, date, include_items=True),
 		"pending_tariffs": _pending_tariffs(property),
 		"property": property,
 		"property_name": frappe.db.get_value("Property", property, "property_name"),

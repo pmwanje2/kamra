@@ -50,6 +50,10 @@ export interface AgreedRatePreview {
   limit_pct: number
   /** a Revenue Manager / Hotel Admin sets any positive rate */
   can_set_rate: boolean
+  raise_allowed?: boolean
+  raise_limit_pct?: number
+  allowed_currencies?: (string | {currency:string;status?:string})[]
+  price_currencies?: {currency:string;status:string}[]
   raises: boolean
   /** a desk cut over the property's limit: a supervisor signs it off */
   needs_supervisor: boolean
@@ -100,7 +104,7 @@ export function agreedRateReady(s: {
 }): boolean {
   const p = s.preview
   if (!p || !s.reasonCode) return false
-  if (!p.can_set_rate && p.raises) return false
+  if (!p.can_set_rate && p.raises && !(p.raise_allowed ?? false)) return false
   return agreedRateNeedsSupervisor(p, s.codeNeedsSupervisor) ? !!s.supervisor && !!s.pin.trim() : true
 }
 

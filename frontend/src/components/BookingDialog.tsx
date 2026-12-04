@@ -1,3 +1,8 @@
+import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
+import {
+  fixedArgs, fixedQuoteArgs, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
+  type FixedRate, type Options, type QuickQuote,
+} from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
@@ -12,7 +17,6 @@ import {
   getCurrentProperty,
   isTaxUndetermined,
   TAX_NOT_SET_UP_MSG,
-  type BookingOptions,
   type GuestAlert,
   type GuestHit,
   type Quote,
@@ -62,6 +66,11 @@ interface CompanyCredit {
 }
 
 interface ExtraRoom {
+  room?: string
+  rate_plan?: string
+  fixed_rate?: FixedRate
+  supervisor_user?: string
+  supervisor_pin?: string
   room_type: string
   adults: number
   children: number
@@ -131,19 +140,26 @@ function todayLocal() {
 }
 
 
-// Use the property clock captured with booking options. The submitted quote keeps
-// its arrival even if the drawer stays open through EOD or the 06:00 cutoff.
-function walkInArrival(options: BookingOptions | null) {
-  if (!options) return ""
-  const local = options.property?.local_datetime
-  if (!local) return todayLocal()
-  const today = local.slice(0, 10)
-  const open = options.property.business_date
-  return local.slice(11, 13) < "06" && open === shiftDate(today, -1) ? open : today
-}
-
 export function BookingDialog(props: {
   initial: {
+    email?: string
+    extra_rooms?: ExtraRoom[]
+    group_name?: string
+    check_in_time?: string
+    check_out_time?: string
+    company?: string
+    travel_agent?: string
+    market_segment?: string
+    salutation?: string
+    rate_plan?: string
+    meal_plan?: string
+    fixed_rate?: FixedRate
+    supervisor_user?: string
+    supervisor_pin?: string
+    status?: string
+    notes?: string
+    eta?: string
+    source?: string
     room_type?: string
     room?: string
     room_number?: string
@@ -164,8 +180,21 @@ export function BookingDialog(props: {
   onBooked: () => void
 }) {
   const { t, tn } = useT()
-  const [options, setOptions] = useState<BookingOptions | null>(null)
-  const [quoted, setQuoted] = useState<{ rateKey: string; quote: Quote } | null>(null)
+  const guestHandoff = {
+    ...(props.initial.salutation ? { salutation: props.initial.salutation } : {}),
+  }
+  const [options, setOptions] = useState<Options | null>(null)
+  const [quoted, setQuoted] = useState<{ rateKey: string; quote: QuickQuote } | null>(null)
+  const [agreed, setAgreed] = useState<RateLine>(() => ({
+    id: 0, fixed_rate: props.initial.fixed_rate,
+    supervisor: props.initial.supervisor_user || "", pin: props.initial.supervisor_pin || "",
+  }))
+  const changeAgreed = (patch: Partial<RateLine>) => setAgreed(previous => ({ ...previous, ...patch }))
+  const [editingAgreed, setEditingAgreed] = useState(false)
+  const agreedArgs = agreed.fixed_rate ? {
+    ...fixedArgs(agreed.fixed_rate), supervisor_user: agreed.supervisor || undefined, supervisor_pin: agreed.pin || undefined,
+  } : {}
+  const agreedKey = JSON.stringify(fixedQuoteArgs(agreed.fixed_rate))
   const [quoting, setQuoting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dialog = useRef<HTMLDivElement>(null)
@@ -212,18 +241,18 @@ export function BookingDialog(props: {
     nights: props.initial.nights ?? 1,
     adults: props.initial.adults ?? 2,
     children: props.initial.children ?? 0,
-    meal_plan: "",
+    meal_plan: props.initial.meal_plan || "",
     // "" = no plan picked: the company's negotiated plan applies, if any
-    rate_plan: "",
+    rate_plan: props.initial.rate_plan || "",
     voucher_code: "",
     over_capacity_reason: "",
     over_capacity_guests: 0,
     over_capacity_charge: 0,
     pets: 0,
-    company: "",
-    travel_agent: "",
+    company: props.initial.company || "",
+    travel_agent: props.initial.travel_agent || "",
     booking_type: "",
-    market_segment: "",
+    market_segment: props.initial.market_segment || "",
     booked_by_name: "",
     booked_by_phone: "",
     booker_relation: "",
@@ -231,7 +260,7 @@ export function BookingDialog(props: {
   })
   const earliestArrival = walkIn ? walkInArrival(options) : todayLocal()
   const form = walkIn ? { ...bookingForm, check_in_date: earliestArrival } : bookingForm
-  const rateCurKey = `${form.rate_plan}|${form.company}|${form.travel_agent}|${form.room_type}`
+  const rateCurKey = `${form.rate_plan}|${form.company}|${form.travel_agent}|${form.room_type}|${agreedKey}`
   const quote = quoted?.rateKey === rateCurKey ? quoted.quote : null
   // Booked via an OTA (keyed from its email): the site, its reference and
   // the price it charged (all rooms) and its commission %, prefilled from
@@ -257,15 +286,15 @@ export function BookingDialog(props: {
   const [slot, setSlot] = useState({ from: "10:00", to: "18:00" })
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>([])
-  const [groupName, setGroupName] = useState("")
-  const [moreQuotes, setMoreQuotes] = useState<(Quote | null)[]>([])
+  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>(props.initial.extra_rooms ?? [])
+  const [groupName, setGroupName] = useState(props.initial.group_name || "")
+  const [extraQuoted, setExtraQuoted] = useState<{ key: string; rows: (QuickQuote | null)[] }>()
   const [addonQty, setAddonQty] = useState<Record<string, number>>({})
   const [extra, setExtra] = useState({
-    special_requests: "",
+    special_requests: props.initial.notes || "",
     arrival_mode: "",
     arrival_ref: "",
-    arrival_datetime: "",
+    arrival_datetime: props.initial.eta ? bookingForm.check_in_date + "T" + props.initial.eta : "",
     purpose: "",
     guest_category: "",
     extra_beds: 0,
@@ -284,7 +313,7 @@ export function BookingDialog(props: {
           name: props.initial.guest,
           full_name: props.initial.guest_name ?? "",
           phone: props.initial.phone ?? null,
-          email: null,
+          email: props.initial.email || null,
           vip: 0,
           blacklisted: 0,
           stays: props.initial.stays ?? 0,
@@ -341,6 +370,7 @@ export function BookingDialog(props: {
   const navigate = useNavigate()
   // ID documents and ways to pay come from the property's country pack
   const loc = useLocale()
+  const priceCurrencies = usePriceCurrencies(options,loc.currency)
   const moneyLoc = activeMoneyLocale()
   const homeText = (amount: number) => currencyText(loc.currency, amount, moneyLoc)
   const anyMoneyText = (amount: number, currency?: string) =>
@@ -349,7 +379,7 @@ export function BookingDialog(props: {
   // Overnight stay: the arrival and departure time. They default to the
   // property's standard check-in / check-out time until the desk changes them,
   // and are kept on the reservation as planned times (display only, never price).
-  const [stayTimes, setStayTimes] = useState<{ from: string | null; to: string | null }>({ from: null, to: null })
+  const [stayTimes, setStayTimes] = useState<{ from: string | null; to: string | null }>({ from: props.initial.check_in_time || null, to: props.initial.check_out_time || null })
   const stayIn = stayTimes.from ?? (options?.property?.checkin_time ?? "").slice(0, 5)
   const stayOut = stayTimes.to ?? (options?.property?.checkout_time ?? "").slice(0, 5)
   // what is typed in the check-out box until it is a valid date after check-in;
@@ -365,7 +395,7 @@ export function BookingDialog(props: {
   const pinnedRoom = !!props.initial.room && !walkIn && form.room_type === props.initial.room_type
   const [freeRooms, setFreeRooms] = useState<FreeRoom[] | null>(null)
   const [walk, setWalk] = useState({
-    room: "",
+    room: props.initial.walkIn ? props.initial.room || "" : "",
     id_type: "",
     id_number: "",
     nationality: "",
@@ -454,7 +484,7 @@ export function BookingDialog(props: {
 
   useEffect(() => {
     let live = true
-    call<BookingOptions>("kamra.api.booking_options", { property: getCurrentProperty() }).then((o) => {
+    call<Options>("kamra.api.booking_options", { property: getCurrentProperty() }).then((o) => {
       if (!live) return
       setOptions(o)
       const isInitial = !optionsLoaded.current
@@ -599,7 +629,7 @@ export function BookingDialog(props: {
     setCompSupervisor("")
     setCompPin("")
   }, [form.rate_plan, form.company])
-  const canDiscount = !!options?.can_discount && otaTotal <= 0 && moreRooms.length === 0
+  const canDiscount = !agreed.fixed_rate && !!options?.can_discount && otaTotal <= 0 && moreRooms.length === 0
   const discountPlan = form.rate_plan || quote?.rate_plan || ""
   const discountOk = discountEligible(options?.rate_plans, discountPlan)
   // OPERA's Fixed Rate: a Revenue Manager / Hotel Admin may fix the rate of a
@@ -752,7 +782,7 @@ export function BookingDialog(props: {
     setQuoted(null)
     setQuoting(true)
     const t = setTimeout(() => {
-      call<Quote>("kamra.api.get_quote", {
+      call<QuickQuote>("kamra.api.get_quote", {
         property: getCurrentProperty(),
         room_type: form.room_type,
         check_in_date: form.check_in_date,
@@ -769,6 +799,7 @@ export function BookingDialog(props: {
         extra_beds: extra.extra_beds || undefined,
         ...slotArgs,
         ...nightPricesParam,
+        ...fixedQuoteArgs(agreed.fixed_rate),
         ...discountParam,
       })
         .then((q) => {
@@ -807,41 +838,34 @@ export function BookingDialog(props: {
     slot.to,
     checkOut,
     // a typed price re-quotes: the totals, tax and advance follow it
+    agreedKey,
     JSON.stringify(nightPricesArg),
     // so does the desk's discount: the walk-in's amount collected follows it
     JSON.stringify(discountParam),
     syncRev,
   ])
 
-  // quotes for the additional rooms
+  // Key the extra-room previews by price inputs so approval and reason edits keep the signed quote.
+  const extraQuoteKey = JSON.stringify(moreRooms.map(r => ({
+    property: getCurrentProperty(), room_type: r.room_type, check_in_date: form.check_in_date, check_out_date: checkOut,
+    adults: r.adults, children: r.children, meal_plan: r.meal_plan || undefined,
+    rate_plan: r.rate_plan || form.rate_plan || undefined, company: form.company || undefined,
+    travel_agent: form.travel_agent || undefined, ...fixedQuoteArgs(r.fixed_rate),
+    ...(r.night_prices?.length && canSetPrice ? {night_prices:r.night_prices} : {}),
+  })))
+  const moreQuotes = extraQuoted?.key === extraQuoteKey ? extraQuoted.rows : []
   useEffect(() => {
-    if (moreRooms.length === 0 || badDate) {
-      setMoreQuotes([])
-      return
-    }
-    const t = setTimeout(() => {
-      Promise.all(
-        moreRooms.map((r) =>
-          r.room_type
-            ? call<Quote>("kamra.api.get_quote", {
-                property: getCurrentProperty(),
-                room_type: r.room_type,
-                check_in_date: form.check_in_date,
-                check_out_date: checkOut,
-                adults: r.adults,
-                children: r.children,
-                meal_plan: r.meal_plan || undefined,
-                rate_plan: form.rate_plan || undefined,
-                company: form.company || undefined,
-                travel_agent: form.travel_agent || undefined,
-                ...(r.night_prices?.length && canSetPrice ? { night_prices: r.night_prices } : {}),
-              }).catch(() => null)
-            : Promise.resolve(null),
-        ),
-      ).then(setMoreQuotes)
+    const requests: {room_type: string}[] = JSON.parse(extraQuoteKey)
+    if (!requests.length || badDate) return
+    let live = true
+    const timer = setTimeout(() => {
+      Promise.all(requests.map(args => args.room_type
+        ? call<QuickQuote>("kamra.api.get_quote", args).catch(() => null)
+        : Promise.resolve(null)
+      )).then(rows => { if (live) setExtraQuoted({key:extraQuoteKey, rows}) })
     }, 300)
-    return () => clearTimeout(t)
-  }, [moreRooms, form.check_in_date, checkOut, form.rate_plan, form.company, form.travel_agent, canSetPrice, syncRev])
+    return () => { live = false; clearTimeout(timer) }
+  }, [extraQuoteKey, badDate, syncRev])
 
   // walk-in: the actual rooms free tonight, clean ones first
   useEffect(() => {
@@ -908,6 +932,7 @@ export function BookingDialog(props: {
   }
 
   async function submit(waitlist = false) {
+    if (agreedProblem) { setError(t(agreedProblem)); return }
     if (!waitlist) {
       setAttempted(true)
       setSubmitError("")
@@ -925,6 +950,7 @@ export function BookingDialog(props: {
             over_capacity_guests: form.over_capacity_guests || undefined,
             over_capacity_charge: extraCharge || undefined,
             guest_name: form.guest_name,
+        ...guestHandoff,
             phone: form.phone || undefined,
             guest: profile?.name,
             room_type: form.room_type,
@@ -941,6 +967,7 @@ export function BookingDialog(props: {
             booking_type: form.booking_type || (form.company ? "Corporate" : undefined),
             waitlist: 1,
             ...nightPricesParam,
+            ...agreedArgs,
             ...discountParam,
             ...discountSignOff,
             ...slotArgs,
@@ -960,10 +987,17 @@ export function BookingDialog(props: {
             adults: form.adults,
             children: form.children,
             meal_plan: form.meal_plan || undefined,
+            room: pinnedRoom ? props.initial.room : undefined,
             // the main room's own nights; each extra room carries its own below
             ...nightPricesParam,
+            ...agreedArgs,
+            rate_plan: form.rate_plan || undefined,
           },
           ...moreRooms.map((r) => ({
+            ...(r.room ? { room: r.room } : {}),
+            ...(r.rate_plan ? { rate_plan: r.rate_plan } : {}),
+            ...fixedArgs(r.fixed_rate),
+            ...(r.fixed_rate ? {supervisor_user:r.supervisor_user,supervisor_pin:r.supervisor_pin} : {}),
             room_type: r.room_type,
             count: r.count,
             adults: r.adults,
@@ -985,7 +1019,10 @@ export function BookingDialog(props: {
           check_in_date: form.check_in_date,
           check_out_date: checkOut,
           rooms,
+          ...sharedRateReason([agreed.fixed_rate, ...moreRooms.map(r => r.fixed_rate)]),
+          status: props.initial.status ? (props.initial.status === "Held" ? "Held" : "Confirmed") : undefined,
           guest_name: form.guest_name,
+        ...guestHandoff,
           phone: form.phone || undefined,
           company: form.company || undefined,
           travel_agent: form.travel_agent || undefined,
@@ -1014,6 +1051,7 @@ export function BookingDialog(props: {
           over_capacity_guests: form.over_capacity_guests || undefined,
           over_capacity_charge: extraCharge || undefined,
         guest_name: form.guest_name,
+        ...guestHandoff,
         phone: form.phone || undefined,
         guest: profile?.name,
         room_type: form.room_type,
@@ -1030,6 +1068,8 @@ export function BookingDialog(props: {
         travel_agent: form.travel_agent || undefined,
         booking_type: form.booking_type || (form.company ? "Corporate" : undefined),
         market_segment: form.market_segment || undefined,
+        source: props.initial.source || undefined,
+        status: props.initial.status || undefined,
         booked_by_name: onBehalf ? form.booked_by_name || undefined : undefined,
         booked_by_phone: onBehalf
           ? form.booked_by_phone || undefined
@@ -1068,6 +1108,7 @@ export function BookingDialog(props: {
         ...viaArgs,
         marketing_consent: offers ? 1 : undefined,
         ...nightPricesParam,
+        ...agreedArgs,
         ...discountParam,
         ...discountSignOff,
       })
@@ -1125,6 +1166,7 @@ export function BookingDialog(props: {
   )
 
   async function submitWalkIn() {
+    if (agreedProblem) { setError(t(agreedProblem)); return }
     // never reach the cashier PIN or the payment with a discount that
     // would be refused: the button is off, and this holds it too
     if (discountProblem) {
@@ -1145,6 +1187,7 @@ export function BookingDialog(props: {
         check_in_date: form.check_in_date,
         check_out_date: checkOut,
         guest_name: form.guest_name,
+        ...guestHandoff,
         phone: form.phone || undefined,
         guest: profile?.name,
         adults: form.adults,
@@ -1166,6 +1209,7 @@ export function BookingDialog(props: {
         blacklist_override_reason: blacklistOverride,
         ...viaArgs,
         ...nightPricesParam,
+        ...agreedArgs,
         ...discountParam,
         ...discountSignOff,
         // book, assign and take the money now; the guided check-in
@@ -1213,10 +1257,15 @@ export function BookingDialog(props: {
   const extraNeedsReason =
     form.over_capacity_guests > 0 && !form.over_capacity_reason.trim()
 
+  const agreedProblem = fixedRateProblem(agreed, quote?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)
+    || moreRooms.map((r, i) => fixedRateProblem({
+      fixed_rate: r.fixed_rate, supervisor: r.supervisor_user || "", pin: r.supervisor_pin || "",
+    }, moreQuotes[i]?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)).find(Boolean)
   const problems: {field: string; severity: "error"; message: string}[] = []
   function requireField(blocked: boolean, field: string, message: string) {
     if (blocked) problems.push({field, severity: "error", message})
   }
+  if (agreedProblem) requireField(true, "rate-plan", t(agreedProblem))
   requireField(!form.guest_name.trim(), "guest", t("Enter the guest name."))
   requireField(!form.room_type || !quote || quoting, "room", t("Select a room type and wait for a valid quote."))
   requireField(badDate, "arrival", pastCheckIn ? t("That date has already passed.") : t("Enter a valid check-in date."))
@@ -1341,7 +1390,7 @@ export function BookingDialog(props: {
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
   const tillClosed = walkIn && payAmount > 0 && !!till && !till.open
   const walkInBlocked =
-    !!rateProblem || blacklistBlocked ||
+    !!agreedProblem || !!rateProblem || blacklistBlocked ||
     // the same discount checks as a booking, before any money or PIN
     !!discountProblem ||
     compProblem ||
@@ -1455,6 +1504,17 @@ export function BookingDialog(props: {
           </Button>
         </header>
 
+        {!done && agreed.fixed_rate && <section className="shrink-0 rounded border border-line bg-surface p-2 text-sm">
+          <strong>{t("Active fixed rate")}</strong> {currencyText(agreed.fixed_rate.currency,agreed.fixed_rate.amount,loc.locale)} · {t(agreed.fixed_rate.basis === "gross" ? "incl. tax" : "excl. tax")}
+          {editingAgreed ? <CurrencyRateField line={agreed} home={loc.currency} currencies={priceCurrencies}
+            canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
+            change={changeAgreed}/> : <>
+              <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
+              <button type="button" className="px-2" onClick={()=>setEditingAgreed(true)}>{t("Edit nightly rate")}</button>
+              <button type="button" onClick={()=>setAgreed({id:0,pin:"",supervisor:""})}>{t("Use published rate")}</button>
+          </>}
+          {agreedProblem && <p role="status">{t(agreedProblem)}</p>}
+        </section>}
         {done ? (
           <div className="space-y-5 overflow-y-auto px-6 py-8 md:px-8">
             {done.walkIn ? (
@@ -2411,6 +2471,15 @@ export function BookingDialog(props: {
                         }
                       />
                     </label>
+                    {r.fixed_rate && <CurrencyRateField
+                      line={{id:i+1, fixed_rate:r.fixed_rate, supervisor:r.supervisor_user || "", pin:r.supervisor_pin || ""}}
+                      home={loc.currency} currencies={priceCurrencies} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
+                      raiseLimit={options?.desk_rate_raise_limit_pct} preview={moreQuotes[i]?.fixed_rate}
+                      change={patch => setMoreRooms(rs => rs.map((row, j) => j === i ? {
+                        ...row, ...("fixed_rate" in patch ? {fixed_rate:patch.fixed_rate} : {}),
+                        supervisor_user:patch.supervisor ?? row.supervisor_user, supervisor_pin:patch.pin ?? row.supervisor_pin,
+                      } : row))}
+                    />}
                     {r.count === 1 && (
                       <input
                         className={`${inputCls} !w-auto min-w-36 flex-1`}
@@ -3201,7 +3270,7 @@ export function BookingDialog(props: {
                 </div>}
                 <Button
                   className="w-full justify-center py-2.5 text-base"
-                  disabled={busy || quoting}
+                  disabled={busy || quoting || !!agreedProblem}
                   onClick={() => submit()}
                 >
                   {busy ? t("Booking…") : t("Confirm booking")}
