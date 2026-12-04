@@ -15,7 +15,7 @@ from kamra.tests.audit_fixtures import (
 )
 
 
-class TestPaymentReceipt(AuditTestCase):
+class ReceiptFixture(AuditTestCase):
 	properties = ("UT Receipt", "UT Other Receipt")
 
 	def setUp(self):
@@ -30,6 +30,38 @@ class TestPaymentReceipt(AuditTestCase):
 	def pay(self):
 		return api.add_folio_payment(self.folio, "Cash", 20, kind="Advance")["payments"][-1]["name"]
 
+	@contextmanager
+	def bridge(self):
+		"""Tankhill stores the retry key on the voucher, not on its folio child."""
+		doc = frappe.get_doc("Folio", self.folio)
+		row = doc.payments[0]
+		key = "2eb5a6e3-24fb-4704-929d-e73bec9ce2fa"
+		pe = frappe._dict(name="ACC-PAY-003", kamra_ref=doc.name, mode_of_payment="Mobile Money",
+			owner="Administrator", received_amount=38, paid_to_account_currency="USD",
+			docstatus=1, creation=row.creation, reference_no=key)
+		row.payment_entry = row.reference = pe.name
+		row.idempotency_key = None
+		get_doc, exists, get_value, get_meta = frappe.get_doc, frappe.db.exists, frappe.db.get_value, frappe.get_meta
+		def read(dt, *args, **kw):
+			if dt == "Payment Entry" and args == (pe.name,):
+				return pe
+			return get_doc(dt, *args, **kw)
+		def lookup(doctype, filters=None, *args, **kw):
+			if doctype == "Payment Entry" and filters == pe.name and kw.get("as_dict"):
+				return frappe._dict({field: pe.get(field) for field in args[0]})
+			if doctype == "Payment Entry" and isinstance(filters, dict):
+				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
+			return get_value(doctype, filters, *args, **kw)
+		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe, "get_doc", side_effect=read), \
+			patch.object(frappe.db, "exists", side_effect=lambda dt, name, *a, **k:
+				True if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry") else exists(dt, name, *a, **k)), \
+			patch.object(frappe.db, "get_value", side_effect=lookup), patch.object(frappe, "get_meta",
+				side_effect=lambda dt, *a, **k: frappe._dict(has_field=lambda f: f == "kamra_ref")
+				if dt == "Payment Entry" else get_meta(dt, *a, **k)), patch.object(frappe, "has_permission", return_value=True) as permission:
+			yield row, pe, permission
+
+
+class TestPaymentReceipt(ReceiptFixture):
 	def test_native_advance(self):
 		doc = frappe.get_doc("Folio", self.folio)
 		doc.payments[-1].payment_entry = "ACC-PAY-001"
@@ -51,7 +83,7 @@ class TestPaymentReceipt(AuditTestCase):
 			self.assertTrue(h["amount_in_words"])
 			self.assertEqual((result["payment"]["mode"], result["payment"]["amount"]), ("Mobile Money", 20))
 			r = result["running"]
-			self.assertEqual(r["balance_due"], r["stay_total"] - r["paid_to_date"])
+			self.assertEqual(r["balance_due"], max(0, r["stay_total"] - r["paid_to_date"]))
 			pe.docstatus = 2
 			self.assertEqual(receipts.payment_receipt(self.folio, self.a)["header"]["status"], "void")
 
@@ -116,36 +148,6 @@ class TestPaymentReceipt(AuditTestCase):
 		frappe.clear_cache(user=user.name)
 		with act_as(user.name), self.assertRaises(frappe.PermissionError):
 			receipts.payment_receipt(self.folio, self.a)
-
-	@contextmanager
-	def bridge(self):
-		"""Tankhill stores the retry key on the voucher, not on its folio child."""
-		doc = frappe.get_doc("Folio", self.folio)
-		row = doc.payments[0]
-		key = "2eb5a6e3-24fb-4704-929d-e73bec9ce2fa"
-		pe = frappe._dict(name="ACC-PAY-003", kamra_ref=doc.name, mode_of_payment="Mobile Money",
-			owner="Administrator", received_amount=38, paid_to_account_currency="USD",
-			docstatus=1, creation=row.creation, reference_no=key)
-		row.payment_entry = row.reference = pe.name
-		row.idempotency_key = None
-		get_doc, exists, get_value, get_meta = frappe.get_doc, frappe.db.exists, frappe.db.get_value, frappe.get_meta
-		def read(dt, *args, **kw):
-			if dt == "Payment Entry" and args == (pe.name,):
-				return pe
-			return get_doc(dt, *args, **kw)
-		def lookup(doctype, filters=None, *args, **kw):
-			if doctype == "Payment Entry" and filters == pe.name and kw.get("as_dict"):
-				return frappe._dict({field: pe.get(field) for field in args[0]})
-			if doctype == "Payment Entry" and isinstance(filters, dict):
-				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
-			return get_value(doctype, filters, *args, **kw)
-		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe, "get_doc", side_effect=read), \
-			patch.object(frappe.db, "exists", side_effect=lambda dt, name, *a, **k:
-				True if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry") else exists(dt, name, *a, **k)), \
-			patch.object(frappe.db, "get_value", side_effect=lookup), patch.object(frappe, "get_meta",
-				side_effect=lambda dt, *a, **k: frappe._dict(has_field=lambda f: f == "kamra_ref")
-				if dt == "Payment Entry" else get_meta(dt, *a, **k)), patch.object(frappe, "has_permission", return_value=True) as permission:
-			yield row, pe, permission
 
 	def test_bridge_posted_action_resolves_submitted_voucher(self):
 		with self.bridge() as (row, pe, _):

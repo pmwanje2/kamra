@@ -24,15 +24,15 @@ beforeEach(() => {
   vi.stubGlobal("localStorage", jsdom.window.localStorage)
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
-it.each([["original", "ORIGINAL"], ["copy", "COPY – reprint 2"], ["void", "VOID"]])("renders %s", async (status, label) => {
-  read.mockResolvedValue({ message: { header: {status, revision: 2, title: "Payment Receipt"},
+it.each([["original", 1, "ORIGINAL"], ["copy", 2, "COPY 1"], ["copy", 4, "COPY 3"], ["void", 3, "VOID"]])("renders %s", async (status, revision, label) => {
+  read.mockResolvedValue({ message: { header: {status, revision, title: "Payment Receipt"},
     property: {currency: "USD"}, party: {}, stay: {}, running: {}, payment: {} } })
   const node = document.createElement("div")
   const root = createRoot(node)
   try {
     await act(async () => root.render(<MemoryRouter initialEntries={["/receipt/F/A"]}><Routes>
       <Route path="/receipt/:folio/:payment" element={<PaymentReceipt />} /></Routes></MemoryRouter>))
-    expect(node.textContent).toContain(label)
+    expect(node.querySelector("strong[role=status]")?.textContent).toBe(label)
     expect(node.querySelector("button")?.closest('[class~="print:hidden"]')).toBeTruthy()
   } finally { await act(async () => root.unmount()) }
 })
@@ -123,7 +123,7 @@ it("prints the logged revision and requires a reason on the next print", async (
       method: "POST", body: JSON.stringify({folio: "F", payment: "A", reason: ""}), allowRetry: false,
     })
     expect(print).toHaveBeenCalledOnce()
-    expect(node.textContent).toContain("COPY – reprint 2")
+    expect(node.textContent).toContain("COPY 1")
     expect(node.querySelector("input")).toBeTruthy()
     expect(node.querySelector("button")!.disabled).toBe(true)
   } finally { await act(async () => root.unmount()) }
@@ -146,7 +146,7 @@ it("uses the desk date format and civil posting time", async () => {
 
 const dictionaries = import.meta.glob<Record<string, string>>("../src/i18n/locales/*.json", {eager: true, import: "default"})
 it.each(Object.entries(dictionaries))("ships receipt terms in %s", (_path, dict) => {
-  for (const key of ["ORIGINAL", "COPY – reprint {n}", "VOID", "Receipt No.", "Received on", "Stay dates",
+  for (const key of ["ORIGINAL", "COPY {n}", "VOID", "Receipt No.", "Received on", "Stay dates",
     "Foreign amount", "Method", "Reprint reason", "Received by {name}", "Cancelled on", "Transferred to",
     "Paid to date", "Print receipt", "Void reason", "Signature", "Print receipt after payment", "Receipt paper",
     "Require a receipt reprint reason", "Advance Deposit Receipt", "Payment Receipt", "Security Deposit Receipt", "Refund Voucher"]) {
