@@ -1,3 +1,5 @@
+import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
+import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
 import { usePostedReceipt } from "../components/DepositPanel"
 import { SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
@@ -191,6 +193,8 @@ interface InvoiceData {
     /** this folio's own number, when the ERP invoice is the tax invoice */
     internal_number?: string | null
     reprint?: number | null
+    prints?: number
+    is_void?: boolean
     date: string
     amount_in_words: string
     footer: string | null
@@ -358,14 +362,6 @@ function ChargeActions({ folio, row, correct, onMove, act }: {
       )}
     </div>
   )
-}
-
-interface Proforma {
-  proforma: string
-  invoice: InvoiceData & {
-    projected_lines: Array<{ posting_date: string; description: string; total: number }>
-    estimate: { posted_total: number; projected_total: number; grand_total: number; balance: number }
-  }
 }
 
 export default function FolioView() {
@@ -706,40 +702,43 @@ export default function FolioView() {
   }
 
   if (proforma && proforma.invoice.folio.name === name) {
-    const { invoice } = proforma
-    const { estimate } = invoice
-    const lines = [
-      ...(invoice.lines ?? invoice.folio.charges).map(line => ({ ...line, projected: false })),
-      ...invoice.projected_lines.map(line => ({ ...line, projected: true })),
-    ]
-    return <article className="space-y-4 rounded-lg bg-surface p-6 text-ink">
+    return <>
       <Button variant="outline" className="print:hidden" onClick={() => setProforma(null)}>{t("Back")}</Button>
-      <header>
-        <h1 className="text-xl font-semibold">{t("Proforma")} · {proforma.proforma}</h1>
-        <p>{invoice.property.legal_name || invoice.property.name} · {invoice.guest.name} · {invoice.folio.name}</p>
-      </header>
-      <table className="w-full text-start text-sm">
-        <thead><tr>
-          <th className="text-start">{t("Date")}</th><th className="text-start">{t("Description")}</th>
-          <th className="text-end">{t("Amount")}</th>
-        </tr></thead>
-        <tbody>{lines.map((line, index) => <tr key={index} className="border-t border-line">
-          <td>{formatDate(line.posting_date)}</td>
-          <td>{line.description}{line.projected && <small className="ms-2">{t("Projected")}</small>}</td>
-          <td className="text-end">{amount(line.total)}</td>
-        </tr>)}</tbody>
-      </table>
-      <dl className="ms-auto grid w-fit grid-cols-2 gap-x-6 text-end">
-        <dt>{t("Posted")}</dt><dd>{amount(estimate.posted_total)}</dd>
-        <dt>{t("Projected")}</dt><dd>{amount(estimate.projected_total)}</dd>
-        <dt>{t("Grand total")}</dt><dd>{amount(estimate.grand_total)}</dd>
-        <dt>{t("Balance due")}</dt><dd>{amount(estimate.balance)}</dd>
-      </dl>
-    </article>
+      <ProformaDocument payload={proforma} />
+    </>
   }
+
+  const preArrival = open && stay.reservation && stay.status &&
+    !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status) && folio.charges.length === 0
+  const prints = doc?.reprint ?? doc?.prints ?? 0
+  const printFolio = <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={async () => {
+    setBusy(true)
+    try {
+      if (isFinal) {
+        const printed = await call<InvoiceData>("kamra.api.reprint_fiscal_folio", { folio: folio.name })
+        flushSync(() => setData(printed))
+      } else {
+        const result = await call<{ revision: number }>("kamra.ledger.record_folio_reprint", {
+          folio: folio.name, document: "Interim Folio",
+        })
+        flushSync(() => setData({ ...data, document: { ...doc, reprint: result.revision } }))
+      }
+      window.print()
+    } catch (e) {
+      setError(serverError(e))
+    } finally {
+      setBusy(false)
+    }
+  }}>
+    <Printer className="size-4" aria-hidden />
+    {isFinal ? (prints > 0 ? t("Reprint invoice") : t("Print invoice")) : t("Print folio")}
+  </Button>
 
   return (
     <div>
+      {preArrival && <p role="status" className="mb-4 rounded-lg bg-info-subtle p-3 text-info-ink print:hidden">
+        {t("No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.")}
+      </p>}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Link
           to="/billing"
@@ -812,10 +811,13 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
-          <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={() =>
+          <Button className="min-h-11 sm:min-h-0" variant={preArrival ? "primary" : "outline"} disabled={busy} onClick={() =>
               act(async () => {
                 const result = await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name })
-                flushSync(() => setProforma(result))
+                const print = await call<{ revision: number }>("kamra.ledger.record_folio_reprint", {
+                  folio: folio.name, document: "Proforma", internal_number: result.proforma,
+                })
+                flushSync(() => setProforma({ ...result, revision: print.revision }))
                 try {
                   window.print()
                 } catch (error) {
@@ -824,7 +826,7 @@ export default function FolioView() {
                 }
               })
             }>
-            {t("Proforma")}
+            {preArrival ? t("Pro forma (stay estimate)") : t("Proforma")}
           </Button>
           {open && stay?.reservation ? (
             <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} id={ADVANCE_BILL_ACTION}
@@ -845,32 +847,10 @@ export default function FolioView() {
               {t("Credit & Rebill")}
             </Button>
           ) : null}
-          {data.fiscal ? (
-            // the tax invoice is the ERP fiscal document: reprint it (logged
-            // with its number) only once it is final
-            <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={() => {
-              if (!isFinal) return window.print()
-              void call<InvoiceData>("kamra.api.reprint_fiscal_folio", { folio: folio.name })
-                .then((d) => setData(d))
-                .then(() => window.setTimeout(() => window.print(), 0))
-                .catch((e) => setError(serverError(e)))
-            }}>
-              <Printer className="size-4" aria-hidden />
-              {isFinal
-                ? (data.fiscal.state === "fiscalised" ? t("Reprint fiscal invoice") : t("Reprint invoice"))
-                : t("Print folio")}
-            </Button>
-          ) : (
-            <Button className="min-h-11 sm:min-h-0" variant="outline" onClick={() => {
-              void call("kamra.ledger.record_folio_reprint", {
-                folio: folio.name,
-                document: isFinal ? "Guest Folio" : "Proforma",
-              }).finally(() => window.print())
-            }}>
-              <Printer className="size-4" aria-hidden />
-              {isFinal ? t("Print invoice") : t("Print folio")}
-            </Button>
-          )}
+          {preArrival ? <details className="relative">
+            <summary className="cursor-pointer rounded-lg border border-control px-3 py-1.5 text-sm">{t("More")}</summary>
+            <div className="absolute end-0 z-10 whitespace-nowrap rounded-lg bg-surface p-1 shadow">{printFolio}</div>
+          </details> : printFolio}
           {open &&
             displayedBalance === 0 &&
             folio.charges.length > 0 && (
@@ -1100,38 +1080,7 @@ export default function FolioView() {
             </span>
           </div>
           <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
-            <div className="flex items-start gap-3">
-              {property.logo_url && (
-                <img
-                  src={property.logo_url}
-                  alt=""
-                  className="h-12 w-12 shrink-0 rounded object-contain"
-                  onError={(e) => {
-                    ;(e.target as HTMLImageElement).style.display = "none"
-                  }}
-                />
-              )}
-              <div>
-                <h1 className="text-xl font-semibold">
-                  {property.legal_name || property.name}
-                </h1>
-                {property.legal_name &&
-                  property.legal_name !== property.name && (
-                    <p className="text-sm text-muted-ink">{property.name}</p>
-                  )}
-                <p className="text-sm text-muted-ink">{property.address}</p>
-                <p className="text-sm text-muted-ink">
-                  {property.gstin && (
-                    <>
-                      {translate(property.tax_id_label ?? "Tax ID")}:{" "}
-                      <span className="font-medium">{property.gstin}</span>{" "}
-                      ·{" "}
-                    </>
-                  )}
-                  {property.phone}
-                </p>
-              </div>
-            </div>
+            <DocumentLetterhead property={property} />
             <div className="text-end">
               <p className="font-mono text-lg font-semibold">
                 {doc?.number ?? folio.invoice_number ?? folio.name}
@@ -1144,11 +1093,7 @@ export default function FolioView() {
                   {t("Place of supply")}: {property.place_of_supply}
                 </p>
               )}
-              {doc?.reprint ? (
-                <p className="mt-1 text-xs font-semibold uppercase text-secondary-ink">
-                  {t("Copy - reprint {n}", { n: doc.reprint })}
-                </p>
-              ) : null}
+              <DocumentLegend revision={prints} isVoid={doc?.is_void} />
               {data.fiscal ? (
                 <FiscalDocument fiscal={data.fiscal} verifiedInvoice={folio.sales_invoice ?? null} internalNumber={doc?.internal_number} />
               ) : !doc?.is_final && (

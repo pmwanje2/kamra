@@ -5855,6 +5855,12 @@ def folio_invoice(folio: str):
 			"number": number,
 			"internal_number": internal_number,
 			"reprint": None,
+			"prints": frappe.db.sql(
+				"""SELECT COUNT(*) FROM `tabFolio Reprint`
+				   WHERE folio=%s AND reprint_of='Guest Folio'
+				     AND COALESCE(NULLIF(internal_number, ''), folio)=%s""",
+				(doc.name, doc.invoice_number or doc.name),
+			)[0][0] if final else 0,
 			"date": str(doc.closed_on or "")[:10] or nowdate(),
 			"amount_in_words": loc.amount_in_words(pack, prop, folio_dict["grand_total"]),
 			"footer": doc_footer,

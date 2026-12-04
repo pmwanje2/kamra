@@ -2499,6 +2499,11 @@ def generate_proforma(folio: str, notes: str | None = None,
 				balance=est_balance_dec - adjustment, adjustment=adjustment,
 				charges=[*(f.get("charges") or []), *inv["projected_lines"]],
 				payments=f.get("payments") or [])
+	from kamra.tax_display import estimate
+	from kamra.receipts import document_payment_rows
+
+	inv["payments"] = document_payment_rows(folio, inv.get("payments", []))
+	inv["tax_display"] = estimate((inv.get("estimate") or {}).get("grand_total", f.get("grand_total")), f.get("property"))
 	doc = frappe.get_doc({
 		"doctype": "Proforma Folio",
 		"property": f.get("property"),
@@ -2512,7 +2517,7 @@ def generate_proforma(folio: str, notes: str | None = None,
 		"notes": notes,
 	})
 	doc.insert(ignore_permissions=True)
-	return {"proforma": doc.name, "invoice": inv}
+	return {"proforma": doc.name, "issued_on": str(doc.generated_on)[:10], "invoice": inv}
 
 
 def _projected_lines(f) -> list[dict]:
@@ -2674,7 +2679,7 @@ def record_folio_reprint(folio: str, document: str = "Guest Folio",
 	fdoc = frappe.get_doc("Folio", folio)
 	fdoc.check_permission("read")
 	invoice = None
-	if fdoc.status == "Closed" and document != "Proforma":
+	if fdoc.status == "Closed" and document not in ("Proforma", "Interim Folio"):
 		from kamra.fiscal import assert_reprintable, fiscal_status, visible_fiscal_references
 		from kamra.folio import reconcile_credit_note_status
 

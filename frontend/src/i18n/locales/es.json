@@ -7557,5 +7557,17 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Anticipo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Liquidado",
-  "FX rate diff {amount}": "Diferencia de cambio {amount}"
+  "FX rate diff {amount}": "Diferencia de cambio {amount}",
+  "DRAFT": "BORRADOR",
+  "COPY {n}": "COPIA {n}",
+  "Pro forma (stay estimate)": "Proforma (estimación de la estancia)",
+  "No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.": "No se registran cargos antes de la llegada. Imprima la proforma para ver el coste estimado de la estancia o el recibo del depósito por el importe recibido.",
+  "Deposits and payments received": "Depósitos y pagos recibidos",
+  "Estimated total": "Total estimado",
+  "of which {tax} ≈": "de los cuales {tax} ≈",
+  "{tax} ≈": "{tax} ≈",
+  "Less received": "Menos lo recibido",
+  "Estimated balance due": "Saldo pendiente estimado",
+  "Credit on stay": "Saldo a favor de la estancia",
+  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Proforma – solo una estimación, no es una factura fiscal. La factura fiscal se emite a la salida."
 }

@@ -1672,5 +1672,19 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Balanse {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Paunang bayad {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Bayad na",
-  "FX rate diff {amount}": "Diperensiya sa palitan {amount}"
+  "FX rate diff {amount}": "Diperensiya sa palitan {amount}",
+  "DRAFT": "DRAFT",
+  "COPY {n}": "KOPYA {n}",
+  "Pro forma (stay estimate)": "Pro forma (tantiya sa pananatili)",
+  "No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.": "Walang sinisingil bago dumating ang bisita. I-print ang pro forma para sa tantiya ng gastos sa pananatili, o ang resibo ng deposito para sa halagang natanggap.",
+  "Deposits and payments received": "Mga natanggap na deposito at bayad",
+  "Estimated total": "Tinatayang kabuuan",
+  "of which {tax} ≈": "kasama rito ang {tax} ≈",
+  "{tax} ≈": "{tax} ≈",
+  "Less received": "Ibawas ang natanggap",
+  "Estimated balance due": "Tinatayang natitirang bayarin",
+  "Credit on stay": "Kredito sa pananatili",
+  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Pro forma – tantiya lamang ito at hindi isang invoice sa buwis. Ibinibigay ang invoice sa buwis sa pag-check out.",
+  "Tax ID": "Numero ng buwis",
+  "Nights": "Mga gabi"
 }
