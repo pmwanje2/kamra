@@ -3265,3 +3265,4 @@ KMR-FX-001 / HSP-CASHIER-FX-RATE: No approved {0}→{1} book rate valid on {2}; 
 Approvals waived by property policy,Approbations dispensées par la politique de l’établissement
 Fixed-rate variance against published rate,Écart entre le tarif fixe et le tarif publié
 not recorded,non renseigné
+Finance must approve a new {0}→{1} book rate before {2},Le service financier doit approuver un nouveau taux de change comptable {0}→{1} avant le {2}
