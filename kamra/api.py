@@ -9727,10 +9727,13 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	needs a supervisor (and any supervisor + pin it passes) is refused, for
 	a manager to approve on the hotel screen.
 	Call rate_override_preview first and pass confirm_price=1."""
+	from copy import deepcopy
+
+	from kamra import approval_policy, fixed_rate
 	from kamra.credit import _is_agent
 	from kamra.ledger import ensure_default_reason_codes
 	from kamra.localization import money_text
-	from kamra.pricing import property_currency
+	from kamra.pricing import property_currency, saved_contract_tariff
 	from kamra.savings import log_action
 
 	doc = frappe.get_doc("Reservation", reservation)
@@ -9762,7 +9765,23 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	old_nightly = _current_nightly(doc)
 	old_amount = flt(doc.amount_after_tax)
 	before = _discount_snapshot(doc)
-	plan = _rate_override_plan(doc, agreed_rate, override_currency=override_currency)
+	# The fixed-rate preview mutates its document. Keep the booked gross and
+	# original version for the discount writer and its concurrent-save check.
+	discount_candidate = not _can_set_rate() and not doc.fixed_rate and (
+		doc.rate_plan or saved_contract_tariff(doc).get("tariff"))
+	repriced = deepcopy(doc) if discount_candidate else doc
+	plan = _rate_override_plan(repriced, agreed_rate, override_currency=override_currency)
+	as_discount = bool(discount_candidate and plan["reduction_pct"] > 0 and not plan["raise_pct"])
+	if as_discount:
+		discount = fixed_rate.plan_stay_discount(doc, plan, reason_code)
+		gate = approval_policy.gate(doc.property, "rates", legacy_required=discount["needs_supervisor"],
+		                            amount_home=discount["discount_total_home"])
+		plan.update(reduction_pct=discount["effective_pct"], needs_supervisor=gate.required or discount["comp"],
+		            policy_state=gate.policy_state,
+		            approval_waived_by_policy=gate.waived and not discount["comp"],
+		            override_discount_total_home=discount["discount_total_home"])
+	else:
+		doc = repriced
 	approver = None
 	if agent:
 		if plan["raises"]:
@@ -9775,7 +9794,7 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		if not plan["raise_allowed"]:
 			frappe.throw(_("The front desk can lower a stay's rate, not raise it. "
 			               "Ask a Revenue Manager."), frappe.PermissionError)
-		if plan["needs_supervisor"] or code.requires_supervisor or (plan["approval_waived_by_policy"] and pin):
+		if plan["needs_supervisor"] or (code.requires_supervisor and not as_discount) or (plan["approval_waived_by_policy"] and pin):
 			if not (supervisor or "").strip():
 				if plan["floor_breach"] and plan["reduction_pct"] <= plan["limit_pct"] + 0.005:
 					frappe.throw(_("{0} is under the rate floor: a Hotel Admin or Finance user "
@@ -9791,16 +9810,22 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 				amount_home=plan.get("override_discount_total_home") or 0,
 				requester=frappe.session.user,
 			)
-	_require_price_confirmation(plan, confirm_price)
-	# the governed writer of the agreed rate (Reservation.guard_agreed_rate);
-	# the discount it replaces was cleared by _rate_override_plan
-	doc.flags.kamra_agreed_rate_override = True
-	# an agreed rate is a rate set by hand: OPERA's Fixed Rate
-	doc.fixed_rate = 1
+	if as_discount:
+		_require_price_confirmation(discount, confirm_price)
+		doc.flags.kamra_discount_context.update(supervisor_user=supervisor, supervisor_pin=pin,
+		                                        rate_waiver=plan["approval_waived_by_policy"])
+	else:
+		_require_price_confirmation(plan, confirm_price)
+		doc.flags.kamra_agreed_rate_override = True
+		doc.fixed_rate = 1
+	fixed_rate.set_authority(doc, "set_agreed_rate", plan["reduction_pct"], plan["raise_pct"],
+	                         plan["limit_pct"], plan["raise_limit_pct"], approver, reason_code)
 	# the role and limit checks above are the permission; Revenue Manager
 	# has no write DocPerm on Reservation
 	doc.save(ignore_permissions=True)
 	approver = approver or (doc.flags.get("kamra_discount_governance") or {}).get("approver")
+	if as_discount:
+		_log_discount(doc, doc.flags.kamra_discount_governance, before, note_text=reason)
 	home_cur = property_currency(doc.property)
 	ov_cur = plan.get("override_currency") or home_cur
 	ov_amt = flt(plan.get("override_amount") or plan["agreed_rate"])
@@ -9821,12 +9846,11 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	                           "override_currency": ov_cur, "override_amount": ov_amt,
 	                           "amount_after_tax": flt(doc.amount_after_tax)})
 	if plan["approval_waived_by_policy"]:
-		from kamra import approval_policy
 		gate = approval_policy.Gate("rates", False, True, plan["policy_state"], "policy_off")
 		approval_policy.record_waiver(gate, property=doc.property, action="rate_override",
 			reference_doctype="Reservation", reference_name=doc.name, reason_code=why, reason=reason,
 			amount=plan["override_discount_total_home"], currency=home_cur, before=before, after=_discount_snapshot(doc))
-	return {"ok": True, "reservation": doc.name, "room": doc.room,
+	return {"ok": True, "applied_as": "discount" if as_discount else "fixed_rate", "reservation": doc.name, "room": doc.room,
 	        "agreed_rate": flt(doc.agreed_rate),
 	        "override_currency": ov_cur,
 	        "override_amount": ov_amt,
@@ -9944,7 +9968,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
                         fixed_rate=0, check: bool = False,
                         supervisor_user: str | None = None,
                         supervisor_pin: str | None = None,
-                        fixed_held: bool = False) -> dict:
+                        fixed_held: bool = False, rate_waiver: bool = False) -> dict:
 	"""The rules for a reservation or walk-in discount, on the nights it
 	prices ({date, base_rate, discount_amount, rate, gst_rate} - a quote's
 	nights or a booking's locked rows).
@@ -10080,6 +10104,15 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			title=_("Discount"))
 	if not needs_supervisor:
 		return out
+	# Only a rate writer that already granted a K0 waiver requests this.
+	# Recheck the DoA cap against what validation actually priced.
+	if rate_waiver and not comp and not agent:
+		from kamra import approval_policy
+		gate = approval_policy.gate(property, "rates", legacy_required=True,
+		                            amount_home=out["discount_total_home"])
+		if gate.waived and not supervisor_pin:
+			out.update(needs_supervisor=False, approval_waived_by_policy=True)
+			return out
 	why = (_("A night at no charge") if comp
 	       else _("A cut of {0}% is over the front desk's limit of {1}%").format(
 		f"{round(max_pct, 2):g}", f"{limit:g}") if max_pct > limit + 0.005 and not manager
@@ -10221,7 +10254,7 @@ def govern_reservation_discount(doc) -> None:
 	doc.flags.kamra_discount_governance = discount_governance(
 		doc.property, doc.room_type, doc.rate_plan, nights,
 		reason_code=doc.get("discount_reason") or ctx.get("reason_code"),
-		fixed_rate=ctx.get("fixed_rate"), check=True,
+		fixed_rate=ctx.get("fixed_rate"), check=True, rate_waiver=ctx.get("rate_waiver", False),
 		supervisor_user=ctx.get("supervisor_user"), supervisor_pin=ctx.get("supervisor_pin"))
 
 
@@ -11418,7 +11451,7 @@ def _booking_property_policy(property: str) -> dict:
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Kamra Agent")
+@require_roles("Front Desk", "Revenue Manager", "Kamra Agent")
 def get_quote(property: str, room_type: str, check_in_date: str,
               check_out_date: str, adults: int = 2, children: int = 0,
               meal_plan: str | None = None, rate_plan: str | None = None,
@@ -11434,7 +11467,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
               fixed_rate: int = 0, supervisor_pin: str | None = None,
               supervisor_user: str | None = None, travel_agent: str | None = None,
               group_booking: str | None = None, reservation: str | None = None, staff_beneficiary: str | None = None,
-              fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None):
+              fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
+              fixed_rate_reason_code: str | None = None):
 	"""Price a stay. With a company and no rate plan, the company's
 	negotiated plan applies - the same plan create_booking stores.
 	check_in_time / check_out_time price an hourly or block day-use plan.
@@ -11479,12 +11513,14 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 			from kamra.fixed_rate import plan_fixed_rate
 			q, _gate = plan_fixed_rate(
 				property, room_type, rate_plan, check_in_date, check_out_date, amount=fixed_rate_amount,
-				currency=fixed_rate_currency, basis=fixed_rate_basis, adults=adults, children=children,
+				reason_code=fixed_rate_reason_code, currency=fixed_rate_currency, basis=fixed_rate_basis,
+				adults=adults, children=children,
 				meal_plan=meal_plan, company=company, group_booking=group_booking, pets=int(pets or 0),
 				over_capacity_charge=float(over_capacity_charge or 0), check_in_time=check_in_time,
 				check_out_time=check_out_time, extra_beds=extra_beds)
 			q["fixed_rate"]["supervisors"] = [] if _can_set_rate() else supervisors_for(
 				property, exclude=frappe.session.user)
+			q["fixed_rate_preview"] = q["fixed_rate"]
 		else:
 			q = quote_with_contract(property, room_type, check_in_date, check_out_date,
 			                        int(adults), int(children), meal_plan or None,
@@ -12128,7 +12164,7 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 		quote, fixed_gate = plan_fixed_rate(
 			property, room_type, rate_plan, check_in_date, check_out_date, amount=fixed_rate_amount,
 			currency=fixed_rate_currency, basis=fixed_rate_basis, adults=adults, children=children,
-			meal_plan=meal_plan, company=company, group_booking=group_booking, pets=int(pets or 0),
+			reason_code=fixed_rate_reason_code, meal_plan=meal_plan, company=company, group_booking=group_booking, pets=int(pets or 0),
 			over_capacity_charge=float(over_capacity_charge or 0), check_in_time=check_in_time,
 			check_out_time=check_out_time, extra_beds=extra_beds_count)
 		plan = quote["fixed_rate"]
@@ -12359,7 +12395,8 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 			if (salutation or "").strip():
 				frappe.db.set_value("Guest", guest, "salutation", salutation)
 			if plan:
-				stamp(doc, plan, quote, fixed_rate_reason_code, fixed_rate_note)
+				stamp(doc, plan, quote, fixed_rate_reason_code, fixed_rate_note, fixed_approver,
+				      supervisor_user, supervisor_pin)
 			doc.insert(ignore_permissions=False)
 			if plan:
 				from kamra.fixed_rate import record_booking
