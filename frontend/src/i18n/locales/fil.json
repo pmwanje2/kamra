@@ -1636,5 +1636,10 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Bukas pa ang booking ng grupo. Bayaran ang balanse o isauli ang sobrang bayad, at isara ang kuwenta ng grupo bago kanselahin ang booking.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from} hanggang {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Palitang ginagamit sa mga libro ({type}) · may bisa mula {from}",
-  "{currency} at today's settlement rate": "{currency} sa halaga ng palitan para sa pagbabayad ngayong araw"
+  "{currency} at today's settlement rate": "{currency} sa halaga ng palitan para sa pagbabayad ngayong araw",
+  "Stay total (estimated)": "Kabuuang halaga ng pananatili (tantiya)",
+  "Deposits received": "Mga natanggap na paunang bayad",
+  "Estimated balance due": "Tinatayang natitirang bayarin",
+  "Credit on stay": "Kredito sa pananatili",
+  "Estimate uses the booked total; remaining nights could not be projected.": "Ginamit sa tantiya ang kabuuang halaga ng reserbasyon dahil hindi matantiya ang gastos sa mga natitirang gabi."
 }

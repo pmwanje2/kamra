@@ -926,5 +926,10 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "Die Gruppenbuchung bleibt offen. Begleichen Sie die Gruppenrechnung oder erstatten Sie das Guthaben. Schließen Sie die Rechnung, bevor Sie die Gruppenbuchung stornieren.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig vom {from} bis {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig ab {from}",
-  "{currency} at today's settlement rate": "{currency} zum heutigen Abrechnungskurs"
+  "{currency} at today's settlement rate": "{currency} zum heutigen Abrechnungskurs",
+  "Stay total (estimated)": "Gesamtbetrag des Aufenthalts (geschätzt)",
+  "Deposits received": "Erhaltene Anzahlungen",
+  "Estimated balance due": "Voraussichtlich noch zu zahlen",
+  "Credit on stay": "Guthaben für den Aufenthalt",
+  "Estimate uses the booked total; remaining nights could not be projected.": "Die Schätzung basiert auf dem Buchungsbetrag, da die Kosten der verbleibenden Nächte nicht berechnet werden konnten."
 }

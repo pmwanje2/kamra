@@ -7517,5 +7517,10 @@
   "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "يبقى حجز المجموعة مفتوحًا. سدّد فاتورة المجموعة أو رُدّ المبلغ المستحق ثم أغلق الفاتورة قبل إلغاء حجز المجموعة.",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · سعر الصرف الدفتري ({type}) · سارٍ من {from} إلى {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · سعر الصرف الدفتري ({type}) · سارٍ من {from}",
-  "{currency} at today's settlement rate": "{currency} بسعر التسوية اليوم"
+  "{currency} at today's settlement rate": "{currency} بسعر التسوية اليوم",
+  "Stay total (estimated)": "إجمالي الإقامة (تقديري)",
+  "Deposits received": "الدفعات المقدمة المستلمة",
+  "Estimated balance due": "الرصيد المستحق التقديري",
+  "Credit on stay": "رصيد دائن للإقامة",
+  "Estimate uses the booked total; remaining nights could not be projected.": "يستند التقدير إلى إجمالي الحجز لتعذّر تقدير تكلفة الليالي المتبقية."
 }
