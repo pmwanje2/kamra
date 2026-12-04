@@ -7480,5 +7480,10 @@
   "Security Deposit Receipt": "押金收据",
   "Stay dates": "入住期间",
   "Transferred to": "已转至",
-  "VOID": "已作废"
+  "VOID": "已作废",
+  "Fixed at Block": "房量预留时锁定",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 余额 {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 预付款 {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "合计 {total}，汇率 {rate}（{date}，{policy}） · 已付 {paid} · 已结清",
+  "FX rate diff {amount}": "汇率差额 {amount}"
 }

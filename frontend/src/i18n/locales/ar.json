@@ -7541,5 +7541,10 @@
   "Security Deposit Receipt": "إيصال مبلغ التأمين",
   "Stay dates": "تواريخ الإقامة",
   "Transferred to": "حُوّل إلى",
-  "VOID": "ملغى"
+  "VOID": "ملغى",
+  "Fixed at Block": "ثابت عند حجز المجموعة",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · الرصيد {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · دفعة مقدمة {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "الإجمالي {total} بسعر {rate} ({date}، {policy}) · المدفوع {paid} · تمت التسوية",
+  "FX rate diff {amount}": "فرق سعر الصرف {amount}"
 }

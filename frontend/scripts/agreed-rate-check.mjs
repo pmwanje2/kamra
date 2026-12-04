@@ -65,6 +65,8 @@ assert.equal(agreedRateReady({ ...base, preview: { ...within, raises: true } }),
   "the front desk never raises a rate")
 assert.equal(agreedRateReady({ ...base, preview: { ...within, raises: true, can_set_rate: true } }), true,
   "a manager may raise it")
+assert.equal(agreedRateReady({ ...base, preview: { ...within, raises: true, raise_allowed: true } }), true, "desk may raise within its limit")
+assert.equal(agreedRateReady({ ...base, preview: { ...within, raises: true, raise_allowed: false } }), false, "desk cannot raise beyond its limit")
 
 // the panel calls the two endpoints and sends every argument set_agreed_rate takes
 const panel = read("components/AgreedRatePanel.tsx")

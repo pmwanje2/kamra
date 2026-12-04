@@ -1667,5 +1667,10 @@
   "Receipt": "Resibo",
   "Reference": "Sanggunian",
   "Signature": "Lagda",
-  "Void reason": "Dahilan ng pagkansela"
+  "Void reason": "Dahilan ng pagkansela",
+  "Fixed at Block": "Nakapirmi sa pagreserba ng bloke",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Balanse {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Paunang bayad {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Kabuuan {total} sa palitang {rate} ({date}, {policy}) · Binayaran {paid} · Bayad na",
+  "FX rate diff {amount}": "Diperensiya sa palitan {amount}"
 }

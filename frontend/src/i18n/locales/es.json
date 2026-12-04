@@ -7552,5 +7552,10 @@
   "Security Deposit Receipt": "Recibo de depósito de garantía",
   "Stay dates": "Fechas de estancia",
   "Transferred to": "Transferido a",
-  "VOID": "ANULADO"
+  "VOID": "ANULADO",
+  "Fixed at Block": "Fijo al bloquear el cupo",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Saldo {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Anticipo {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} a {rate} ({date}, {policy}) · Pagado {paid} · Liquidado",
+  "FX rate diff {amount}": "Diferencia de cambio {amount}"
 }

@@ -958,5 +958,10 @@
   "Receipt": "Beleg",
   "Reference": "Referenz",
   "Signature": "Unterschrift",
-  "Void reason": "Stornogrund"
+  "Void reason": "Stornogrund",
+  "Fixed at Block": "Bei Kontingentbuchung fixiert",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Saldo {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Guthaben {balance}",
+  "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Beglichen",
+  "FX rate diff {amount}": "Kursdifferenz {amount}"
 }

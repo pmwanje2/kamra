@@ -62,7 +62,8 @@ def _reservation_meta(reservation: str):
 	res = frappe.db.get_value(
 		"Reservation",
 		reservation,
-		["name", "property", "status", "check_in_date", "check_out_date", "rate_plan", "contract_tariff"],
+		["name", "property", "status", "check_in_date", "check_out_date", "rate_plan", "contract_tariff",
+		 "auto_price", "fixed_rate", "agreed_rate"],
 		as_dict=True,
 	)
 	if not res:
@@ -101,8 +102,7 @@ def list_fixed_charges(reservation: str) -> dict:
 		order_by="code asc",
 		limit_page_length=200,
 	)
-	snapshot = pricing.saved_contract_tariff(frappe.get_doc("Reservation", res.name))
-	tariff = snapshot.get("tariff") or snapshot
+	tariff = _billing_tariff(res)
 	from kamra.settings import list_setting
 	currencies = {code.upper() for code in list_setting(res.property, "fx_currencies")}
 	if tariff.get("currency"):
@@ -224,10 +224,10 @@ def _save_fixed_charge(reservation: str, row_data, *, booked_tax_rate=None) -> d
 
 	home = home_currency(res.property)
 	if active and unit_price and currency != home:
-		snapshot = pricing.saved_contract_tariff(res)
+		tariff = _billing_tariff(res)
 		charge = frappe._dict(payload)
 		for date in _expected_posting_dates(res, charge):
-			_posting_value(res, charge, home, snapshot.get("tariff") or snapshot, date)
+			_posting_value(res, charge, home, tariff, date)
 
 	if booked_tax_rate is not None and not row_name:
 		payload.update(booked_at_checkout=1, booked_tax_rate=booked_tax_rate)
@@ -420,6 +420,13 @@ def booked_charge_amount(row) -> tuple[Decimal, Decimal]:
 	return net, net * _dec(row.get("booked_tax_rate")) / 100
 
 
+def _billing_tariff(res):
+	from kamra.folio import active_billing_contract
+
+	snapshot = active_billing_contract(res)
+	return snapshot.get("tariff") or snapshot
+
+
 def _posting_value(res, row, home, tariff, business_date):
 	"""Compute one posting in home currency, retaining its source rate and FX evidence."""
 	currency = (row.get("currency") or "").strip().upper() or home
@@ -428,7 +435,7 @@ def _posting_value(res, row, home, tariff, business_date):
 	if currency != home and price > 0:
 		rate = None
 		if currency == tariff.get("currency") and pricing.reservation_fx_policy(res) in (
-			pricing.DEFAULT_FX_LOCK, "Fixed at Check In",
+			pricing.DEFAULT_FX_LOCK, "Fixed at Check In", "Fixed at Block",
 		):
 			locked_fx = _dec(tariff.get("fx_rate"))
 			if locked_fx.is_finite() and locked_fx > 0:
@@ -469,13 +476,13 @@ def booked_upsell_totals(reservations: list[str], *, warnings: dict[str, str] | 
 		return totals
 	stays = {res.name: res for res in frappe.get_all(
 		"Reservation", filters={"name": ("in", sorted({row.parent for row in rows}))},
-		fields=["name", "property", "rate_plan", "contract_tariff", "check_in_date", "check_out_date"],
+		fields=["name", "property", "rate_plan", "contract_tariff", "fixed_rate", "auto_price", "agreed_rate",
+		        "check_in_date", "check_out_date"],
 	)}
 	for row in rows:
 		res = stays[row.parent]
 		home = home_currency(res.property)
-		snapshot = pricing.saved_contract_tariff(res)
-		tariff = snapshot.get("tariff") or snapshot
+		tariff = _billing_tariff(res)
 		if warnings is not None and row.parent in warnings:
 			continue
 		try:
@@ -528,8 +535,7 @@ def post_fixed_charges_for_date(
 
 	home = home_currency(res.property)
 	unit = minor_unit(res.property)
-	snapshot = pricing.saved_contract_tariff(res)
-	tariff = snapshot.get("tariff") or snapshot
+	tariff = _billing_tariff(res)
 	if trigger in ("arrival", "departure"):
 		service_date = res.check_in_date if trigger == "arrival" else res.check_out_date
 		dates = {"posting_date": get_business_date(res.property), "stay_date": str(getdate(service_date))}
