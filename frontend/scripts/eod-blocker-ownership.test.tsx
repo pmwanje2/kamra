@@ -89,3 +89,22 @@ it.each([
   await act(async () => close.click())
   expect(run).toHaveBeenCalledOnce()
 })
+
+it("shows a Finance reminder and a currency-specific FX desk link without disabling Close", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  const message = "Finance must approve a new USD→UGX book rate before 2026-11-25"
+  session.mockResolvedValue({
+    business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    checks: [{ key: "fx_expiry", title: "Settlement book rates", severity: "warn", count: 1,
+      items: [{ currency: "USD", home_currency: "UGX", next_business_date: "2026-11-25",
+        valid_through: "2026-11-24", message }] }],
+    acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert",
+  })
+  await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  expect(host.querySelector('a[href="/cashier/fx?currency=USD"]')?.textContent).toBe("USD")
+  expect(host.textContent).toContain(message)
+  expect(host.textContent).toContain("How to clear this")
+  expect(button(/^Close /)).not.toBeDisabled()
+})
