@@ -21,7 +21,7 @@ for (const label of [
   "Local equivalent",
   "Settled in full",
   "Remaining balance",
-  "Change due",
+  "Credit on folio",
 ])
   assert.ok(preview.includes(label), label)
 assert.ok(preview.includes("tariffDate("))
