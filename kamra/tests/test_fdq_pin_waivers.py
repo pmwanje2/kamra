@@ -362,6 +362,13 @@ class RestrictionWaivers(AuditTestCase):
 		settings.write_kv(h.property, "approval_pin_restrictions", 1)
 		settings.clear_cache(h.property)
 		frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
+		with patch("kamra.authz.supervisors_for") as supervisors:
+			evaluation = restrictions.evaluate_stay_restrictions(*dates, rate_plan=h.rate_plan)
+		self.assertFalse(evaluation["allowed"])
+		with self.subTest("no supervisor query during stay evaluation"):
+			supervisors.assert_not_called()
+		with self.subTest("no supervisor data in stay evaluation"):
+			self.assertNotIn("supervisors", evaluation)
 		check(required=True, waived=False, can_override=False)
 		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		settings.write_kv(h.property, "approval_pin_restrictions", 0)
