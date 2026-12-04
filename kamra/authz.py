@@ -663,9 +663,49 @@ def scrub_pin_arguments(fn):
 			if (type(error).__module__ == "frappe.exceptions"
 			    or isinstance(error, (frappe.ValidationError, frappe.PermissionError))):
 				raise
+			import traceback
+
+			# Alphabetic references cannot accidentally reproduce a numeric PIN.
+			ref = "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(8))
+
+			def log_diagnostic():
+				pending = [*args, *kwargs.values()]
+				if staged and staged[0] == method:
+					pending.extend(staged[1].values())
+				literals = set()
+				seen = set()
+				while pending:
+					value = pending.pop()
+					if id(value) in seen:
+						continue
+					seen.add(id(value))
+					if isinstance(value, _PinSecret):
+						value = value.reveal()
+					if isinstance(value, dict):
+						pending.extend(value.keys())
+						pending.extend(value.values())
+					elif isinstance(value, (tuple, list, set, frozenset)):
+						pending.extend(value)
+					elif value is not None and str(value):
+						literals.add(str(value))
+						literals.add(repr(str(value))[1:-1])
+
+				message = traceback.format_exc()
+				name = type(error).__name__
+				for literal in sorted(literals, key=len, reverse=True):
+					message = message.replace(literal, "<redacted>")
+					name = name.replace(literal, "<redacted>")
+				frappe.log_error(title=f"KMR-PIN-500 [{ref}] {name}", message=message)
+
+			try:
+				log_diagnostic()
+			except Exception:
+				# A broken Error Log must still leave the client credential-safe.
+				pass
 		# Raise outside the provider's exception context so Frappe cannot log its frames.
 		frappe.clear_messages()
-		frappe.throw(frappe._("The PIN operation could not be completed. Try again."), frappe.ValidationError)
+		message = frappe._("The PIN operation could not be completed. Try again.")
+		frappe.throw(f"{message} KMR-PIN-500 [{ref}]", frappe.ValidationError)
 
 	# Frappe's whitelist wrapper validates before entering this decorator.
 	# Move non-secret type validation behind the credential boundary.
