@@ -3266,3 +3266,5 @@ Approvals waived by property policy,Approbations dispensées par la politique de
 Fixed-rate variance against published rate,Écart entre le tarif fixe et le tarif publié
 not recorded,non renseigné
 Finance must approve a new {0}→{1} book rate before {2},Le service financier doit approuver un nouveau taux de change comptable {0}→{1} avant le {2}
+Settlement book rates,Taux de change comptables de règlement
+Settlement book rates could not be verified.,Impossible de vérifier les taux de change comptables de règlement.

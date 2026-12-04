@@ -931,5 +931,10 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Uang muka {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Lunas",
-  "FX rate diff {amount}": "Selisih kurs {amount}"
+  "FX rate diff {amount}": "Selisih kurs {amount}",
+  "Settlement book rates": "Kurs pembukuan untuk penyelesaian pembayaran",
+  "Settlement book rates could not be verified.": "Kurs pembukuan untuk penyelesaian pembayaran tidak dapat diverifikasi.",
+  "Finance must approve a new {currency}→{home} book rate before {date}": "Bagian keuangan harus menyetujui kurs pembukuan baru dari {currency} ke {home} sebelum {date}",
+  "A tender currency has no usable book rate for the next business date.": "Salah satu mata uang pembayaran tidak memiliki kurs pembukuan yang berlaku untuk tanggal operasional berikutnya.",
+  "Which currencies need a new settlement book rate?": "Mata uang mana yang membutuhkan kurs pembukuan baru untuk penyelesaian pembayaran?"
 }
