@@ -21,16 +21,16 @@ vi.mock("../src/lib/money", async original => {
     payment_tender_types: { Wallet: "Instant" }, fx_currencies: ["USD"], tender_modes: null }) }
 })
 
-async function openCard(status = "Checked In") {
+async function openCard(status = "Checked In", folioType = "Guest", posted = -170232, hasPosition = true) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-  const folio = { name: "R11", property: "Hotel", status: "Open", folio_type: "Guest", balance: 0,
+  const folio = { name: "R11", property: "Hotel", status: "Open", folio_type: folioType, balance: posted,
     window_no: 1, charges: [], payments: ["A", "B"].map(name => ({ name, amount: 25, mode: "Legacy", payment_kind: "Advance", reference: "folio:private", posting_date: "2031-01-02" })), charges_total: 99, grand_total: 99, payments_total: 99, tax_total: 0 }
-  const invoice = { folio, document: { title: "Invoice", number: "INV", is_final: status !== "Confirmed", prints: 0 }, settlement_balance: -170232, net_collectible_balance: 0,
+  const invoice = { folio, document: { title: "Invoice", number: "INV", is_final: status !== "Confirmed", prints: 0 }, settlement_balance: posted, net_collectible_balance: Math.max(0, posted),
     property: { name: "Hotel", currency: "UGX" }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
   rpc.mockImplementation(async (method: string) => {
     if (method.endsWith("folio_invoice")) return invoice
-    if (method.endsWith("get_stay_position")) return { estimated_balance_due: 45000, credit: 0, posted_charges: 0, total_cost_of_stay: 215232 }
+    if (method.endsWith("get_stay_position")) return hasPosition ? { unposted_nights: 1, estimated_balance_due: 45000, credit: 0, posted_charges: 0, total_cost_of_stay: 215232 } : null
     if (method.endsWith("payment_display")) return {
       A: { mode_label: "Mobile wallet", display_kind: "Deposit", reference: "customer-7" },
       B: { mode_label: "Desk cash", display_kind: "Payment", reference: null },
@@ -87,6 +87,7 @@ it.each(["Wallet", "Card", "Bank Transfer", "Cash", "Foreign Cash"])("validates 
     const required = ["Wallet", "Card", "Bank Transfer"].includes(mode)
     expect(host.textContent!.includes("Enter the transaction reference")).toBe(required)
     const input = host.querySelector<HTMLInputElement>('input[placeholder*="Reference"]')!
+    expect(input.getAttribute("aria-label")).toBe("Reference")
     expect(input.required).toBe(required)
     if (required) {
       expect(input.getAttribute("aria-invalid")).toBe("true")
@@ -112,4 +113,35 @@ it("moves advance posting into More and renders customer payment details", async
     expect(ordinary.textContent).not.toContain("Payment")
     expect(host.textContent).not.toContain("folio:private")
   } finally { await close() }
+})
+
+it.each(["Extra", "Company", "Guest"])("uses the posted balance for %s without an applicable stay estimate", async type => {
+  const { host, button, close } = await openCard("Checked In", type, 20000, type !== "Guest")
+  try {
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Amount collected"]')!
+    expect(input.value).toBe("20000")
+    expect(button("Full stay")).toBeUndefined()
+    await act(async () => button("Foreign Cash").click())
+    expect(input.value).toBe("5.34")
+  } finally { await close() }
+})
+
+it("shows an error when the settlement quote has no rate or quote ID", async () => {
+  const { host, button, close } = await openCard()
+  try {
+    await act(async () => button("Foreign Cash").click())
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("rate")
+    expect(host.textContent).not.toContain("Enter the currency and amount to preview")
+  } finally { await close() }
+})
+
+it.each([
+  ["kamra.payment_display.payment_display", "folio"],
+  ["kamra.stay_position.get_stay_position", "reservation"],
+])("requests %s by GET with an encoded identifier", async (method, key) => {
+  const { call } = await vi.importActual<typeof import("../src/lib/api")>("../src/lib/api")
+  const fetch = vi.fn().mockResolvedValue(Response.json({ message: { ok: true } }))
+  vi.stubGlobal("fetch", fetch)
+  expect(await call(method, { [key]: "A & B" })).toEqual({ ok: true })
+  expect(fetch).toHaveBeenCalledWith(`/api/method/${method}?${key}=A+%26+B`, expect.objectContaining({ method: "GET" }))
 })

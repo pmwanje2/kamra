@@ -16,13 +16,16 @@ class TestPaymentDisplay(IntegrationTestCase):
 			check_permission=Mock())
 		self.pe = frappe._dict(name="PE", mode_of_payment="Bank", kamra_tender="Wallet",
 			kamra_idempotency_key="pe-key", reference_no="AUTH-4")
-		self.methods = [frappe._dict(code="Wire", description="Bank wire", mode_of_payment="Bank")]
+		self.methods = [frappe._dict(code="Wallet", description="Bank wire", mode_of_payment="Bank")]
 		self.enterContext(patch.object(frappe, "get_roles", return_value=["Finance"]))
 		self.enterContext(patch.object(frappe, "get_doc", side_effect=lambda dt, *a: self.doc if dt == "Folio" else self.pe))
-		self.enterContext(patch.object(frappe.db, "get_value", return_value="2030-01-02"))
+		self.stay = frappe._dict(status="Checked In", check_in_date="2030-01-02")
+		self.enterContext(patch.object(frappe.db, "get_value", side_effect=lambda dt, key, fields, **kw:
+			self.stay.get(fields) if isinstance(fields, str) else self.stay))
 		self.enterContext(patch.object(frappe.db, "exists", return_value=True))
 		self.allowed = self.enterContext(patch.object(frappe, "has_permission", return_value=True))
-		self.enterContext(patch.object(display, "effective_payment_methods", return_value=self.methods))
+		self.enterContext(patch.object(display, "effective_payment_methods", side_effect=lambda prop, enabled_only: [
+			method for method in self.methods if not (enabled_only and method.disabled)]))
 
 	def resolve(self):
 		# No fixture writes are needed. Reject every SQL statement other than reads.
@@ -66,9 +69,31 @@ class TestPaymentDisplay(IntegrationTestCase):
 
 	def test_unreadable_entry(self):
 		def denied(*args, **kwargs):
-			frappe.local.message_log.append({"message": "bridge"})
-			return False
+			frappe.local.message_log = [{"message": "bridge"}]
+			raise frappe.PermissionError
 		self.allowed.side_effect = denied
+		self.enterContext(patch.object(frappe.local, "message_log", [{"message": "Earlier warning"}]))
 		prior = list(frappe.local.message_log)
 		self.assertEqual(self.resolve(), {"mode_label": "Cash", "reference": None, "display_kind": "Deposit"})
 		self.assertEqual(frappe.local.message_log, prior)
+
+	def test_unique_enabled_method_and_mismatched_tender(self):
+		self.methods.append(frappe._dict(code="Legacy", mode_of_payment="Bank", disabled=1))
+		self.methods.append(frappe._dict(code="Card", mode_of_payment="Credit Card"))
+		self.pe.kamra_tender = "Card"
+		self.assertEqual(self.resolve()["mode_label"], "Bank wire")
+		self.pe.kamra_tender = None
+		self.assertEqual(self.resolve()["mode_label"], "Bank wire")
+
+	def test_stays_without_check_in(self):
+		for status in ("Pending", "Confirmed", "Late Arrival", "Cancelled", "No Show"):
+			with self.subTest(status=status):
+				self.stay.status = status
+				self.assertEqual(self.resolve()["display_kind"], "Deposit")
+
+	def test_arrival_day_payment_time(self):
+		self.stay.checked_in_at = "2030-01-02 15:00:00"
+		self.pe.creation = "2030-01-02 09:00:00"
+		self.assertEqual(self.resolve()["display_kind"], "Deposit")
+		self.pe.creation = "2030-01-02 16:00:00"
+		self.assertEqual(self.resolve()["display_kind"], "Payment")
