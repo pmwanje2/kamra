@@ -5,8 +5,6 @@ from decimal import ROUND_HALF_UP, Decimal
 import frappe
 
 from kamra import erp_bridge, pricing
-from kamra.localization import _minor_unit_for_currency
-from kamra.sop import format_money
 
 
 def estimate(
@@ -17,7 +15,8 @@ def estimate(
 	currency: str | None = None,
 	basis: dict | None = None,
 ) -> dict | None:
-	if not erp_bridge.is_bridge_active():
+	is_bridge_active = getattr(erp_bridge, "is_bridge_active", None)
+	if is_bridge_active is None or not is_bridge_active():
 		return None
 	if basis is None:
 		try:
@@ -32,6 +31,9 @@ def estimate(
 	value = Decimal(str(amount or 0))
 	if rate <= 0 or value <= 0:
 		return None
+
+	from kamra.localization import _minor_unit_for_currency
+	from kamra.sop import format_money
 
 	is_inclusive = bool(basis.get("inclusive") if inclusive is None else inclusive)
 	currency = currency or pricing.property_currency(property)
