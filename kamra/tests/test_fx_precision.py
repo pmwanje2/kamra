@@ -94,4 +94,5 @@ class TenderRatePickerTest(AuditTestCase):
 			available = ledger.list_exchange_rates(prop)
 		self.assertEqual([(r.currency, str(r.rate_date)) for r in available["rates"]],
 		                 [("EUR", day), ("GBP", "2031-03-10"), ("USD", "2031-03-12")])
-		self.assertEqual([(r.currency, r.settlement_rate) for r in available["tender_rates"]], [("USD", 4048)])
+		self.assertEqual(available["tender_rates"], [])
+		self.assertEqual(available["settlement_rates"], [])

@@ -3260,3 +3260,5 @@ Enter a note for this fixed rate.,Saisissez une note pour ce tarif fixe.
 Unknown salutation.,Civilité inconnue.
 Salutation,Civilité
 Group reservations must be Confirmed or Held.,Les réservations de groupe doivent être confirmées ou mises en attente.
+KMR-FX-002 / HSP-CASHIER-FX-RATE: Multiple approved {0}→{1} book rates on {2}. Ask Finance.,KMR-FX-002 / HSP-CASHIER-FX-RATE : Plusieurs taux comptables {0}→{1} approuvés au {2}. Contactez le service financier.
+KMR-FX-001 / HSP-CASHIER-FX-RATE: No approved {0}→{1} book rate valid on {2}; Finance publishes it in Currency Exchange.,KMR-FX-001 / HSP-CASHIER-FX-RATE : Aucun taux comptable {0}→{1} approuvé valable au {2}. Le service financier le publie dans Currency Exchange.
