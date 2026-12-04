@@ -3243,3 +3243,6 @@ Select a Meal Plan or Holiday Package.,Sélectionnez une formule de repas ou un 
 Default,Par défaut
 The group remains open. Settle or refund the group bill and close it before cancelling the group.,"La réservation de groupe reste ouverte. Réglez la facture du groupe ou remboursez le solde créditeur, puis clôturez la facture avant d’annuler la réservation."
 Outlet verification unavailable. Figures shown are partial.,Les données des points de vente n’ont pas pu être vérifiées. Les chiffres affichés sont partiels.
+"Add an 'AI Assistant: 0' line first, so AI agents keep their own limit.",Ajoutez d’abord une ligne « AI Assistant: 0 » pour que les agents IA conservent leur propre limite.
+Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
+Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.

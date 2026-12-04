@@ -15,12 +15,20 @@ logs every change to the Activity log. Nothing else should write these.
 """
 
 import json
+import math
 from dataclasses import dataclass, field
 
 import frappe
 from frappe import _
 
+from kamra.approval_policy import GATES
 from kamra.authz import ADMIN, assert_property_access, require_roles
+
+MANAGER_APPROVAL_HINT = (
+	"Off: staff who may do this act without a second person's PIN. A reason is still required, "
+	"the action is logged as approved by property policy, and it appears in the Night Audit and "
+	"the owner's exceptions. AI agents always need approval."
+)
 
 CACHE_KEY = "kamra_settings"
 # write_kv saves the Property Setting document, so its events, a site's own
@@ -566,8 +574,8 @@ MODULES: tuple[Module, ...] = (
 				S("rate_override_limit_pct", "Front desk may lower a stay's rate by up to", "number", 0,
 				  min=0, max=100, unit="%",
 				  hint="An agreed rate for one stay (Agreed rate on the reservation), with a reason. A bigger "
-				       "cut needs a Hotel Admin or Finance PIN; the desk never raises a rate. Revenue "
-				       "Managers and Hotel Admins set any rate. 0 sends every cut by the desk to a manager."),
+				       "cut follows the manager approval policy. The desk rate raise limit sets increases. Revenue "
+				       "Managers and Hotel Admins set any rate. At 0, every desk cut is over the limit."),
 				S("rate_override_limits_by_role", "Limits by role", "textarea", "",
 				  hint="One role a line with its own limit, for example Front Desk: 5 and Duty Manager: 15. "
 				       "A person takes the highest limit among their roles; anyone with none of them takes "
@@ -581,6 +589,22 @@ MODULES: tuple[Module, ...] = (
 				  "Rate Change",
 				  hint="One Reason Code category a line. An agreed rate (or a custom rate on a room move) "
 				       "takes the active reason codes of these categories."),
+			)),
+			Section("manager_approvals", "Manager approvals", "", (
+				S("approval_pin_rates", "Manager PIN for discounts and agreed rates over the desk limit or below the floor", "check", 1,
+				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
+				S("approval_pin_comps", "Manager PIN for a night given away free (100% off)", "check", 1,
+				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
+				S("approval_pin_allowances", "Manager PIN for allowances on a reason that needs a manager", "check", 1,
+				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
+				S("approval_pin_corrections", "Manager PIN for payment reversals, partial refunds and repeat corrections", "check", 1,
+				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
+				S("approval_pin_restrictions", "Manager PIN to book through a stay restriction", "check", 1,
+				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
+				S("approval_pin_manager_resign", "Managers re-enter their PIN when approving or correcting charged nights", "check", 1,
+				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
+				S("desk_rate_raise_limit_pct", "Front desk may raise a stay's rate by up to", "number", 0,
+				  min=0, max=500, unit="%", editors=("Hotel Admin", "Finance")),
 			)),
 			Section("fx", "Exchange rates",
 			        "A guest paying in foreign money needs today's rate: typed in on the Currency Desk, "
@@ -779,6 +803,9 @@ def list_setting(property: str | None, key: str) -> list[str]:
 
 
 def _coerce(spec: S, val):
+	if spec.key in GATES.values():
+		# A malformed stored value must never waive a manager's approval.
+		return int(val not in (0, "0", "false"))
 	if spec.type == "number":
 		f = float(val)
 		return int(f) if f.is_integer() and not isinstance(spec.default, float) else f
@@ -1028,9 +1055,27 @@ def _adapter_options():
 	return tuple(registered_adapters())
 
 
+def _validate_approval_limits(before, changes):
+	pins = set(GATES.values())
+	if not changes.keys() & (pins | {"rate_override_limit_pct", "rate_override_limits_by_role"}):
+		return
+	effective = before | changes
+	if effective["rate_override_limit_pct"] <= 0 or all(effective[key] for key in pins):
+		return
+	for line in str(effective["rate_override_limits_by_role"] or "").splitlines():
+		role, sep, pct = line.rpartition(":")
+		if sep and role.strip().casefold() == "ai assistant":
+			try:
+				if math.isfinite(float(pct)):
+					return
+			except ValueError:
+				continue
+	frappe.throw(_("Add an 'AI Assistant: 0' line first, so AI agents keep their own limit."))
+
+
 def _validate(spec: S, val):
 	if spec.type == "check":
-		return 1 if val in (1, "1", True, "true") else 0
+		return _coerce(spec, val)
 	if spec.type == "number":
 		if val in (None, ""):
 			return spec.default
@@ -1120,6 +1165,8 @@ def save_settings(property: str, module: str, changes, password: str | None = No
 		if clean[key] != before_all.get(key) and not can_edit_setting(owner[1], roles):
 			frappe.throw(_("Your role can't change {0}.").format(_(owner[1].label)),
 			             frappe.PermissionError)
+	if module == "finance":
+		_validate_approval_limits(before_all, clean)
 	if password:
 		from frappe.utils.password import set_encrypted_password
 		set_encrypted_password("Property", property, password.reveal(), fieldname="door_lock_secret")
