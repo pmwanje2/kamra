@@ -61,7 +61,7 @@ BLOCKABLE = {
 }
 
 ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
-         "missing_posting_fx", "rate_variance", "zero_rate", "pos_room_postings", "high_balance",
+         "missing_posting_fx", "fx_expiry", "rate_variance", "zero_rate", "pos_room_postings", "high_balance",
          "departed_balances", "credit_limit", "overdue_ar", "gl_control_tieout",
          "room_status", "vacant_rooms")
 
@@ -76,7 +76,7 @@ STEPS = (
 	("folios", "Open folios and high balances",
 	 ("high_balance", "departed_balances", "credit_limit", "overdue_ar", "gl_control_tieout")),
 	("outlets", "Outlets and room postings", ("open_pos_bills", "pos_room_postings")),
-	("rates", "Rate check", ("missing_posting_fx", "rate_variance", "zero_rate")),
+	("rates", "Rate check", ("missing_posting_fx", "fx_expiry", "rate_variance", "zero_rate")),
 	("rooms", "Room status", ("room_status", "vacant_rooms")),
 	("cashiers", "Cashier closure", ("open_tills",)),
 	("notes", "Notes", ()),
@@ -1141,6 +1141,70 @@ def check_vacant_rooms(property: str) -> dict:
 		"/housekeeping-board")
 
 
+def _fx_expiry_items(property: str, bd: str) -> list[dict]:
+	from frappe.utils import add_days
+	from kamra.ledger import _settlement_terms, _settlement_window, home_currency
+	from kamra.localization import tender_modes
+	from kamra.pricing import workflow_state_field
+	from kamra.settings import list_setting
+
+	if not frappe.db.exists("DocType", "Currency Exchange"):
+		return []
+
+	home = home_currency(property)
+	matrix = tender_modes(property)
+	if matrix is None:
+		currencies = {code.upper() for code in list_setting(property, "fx_currencies")}
+	else:
+		currencies = {code for row in matrix for code in row["currencies"]}
+
+	next_date = getdate(add_days(bd, 1))
+	window = _settlement_window()
+	filters = {"to_currency": home, "for_selling": 1, "date": ["<=", next_date]}
+	state = workflow_state_field("Currency Exchange")
+	if state:
+		filters[state] = "Approved"
+
+	items = []
+	for currency in sorted(currencies - {home}):
+		# Posting is capped at today's business date. For rollover, inspect the
+		# same selling book through tomorrow, including pre-approved renewals.
+		rows = frappe.get_all("Currency Exchange", filters={**filters, "from_currency": currency},
+		                      fields=["date", "exchange_rate"], order_by="date desc", limit_page_length=2)
+		expiry = None
+		if rows and (len(rows) == 1 or rows[0].date != rows[1].date) and flt(rows[0].exchange_rate) > 0:
+			expiry = _settlement_terms(rows[0].exchange_rate, rows[0].date, window)["valid_through"]
+			if expiry is None or getdate(expiry) >= next_date:
+				continue
+		items.append({"currency": currency, "home_currency": home, "next_business_date": str(next_date),
+		              "valid_through": expiry,
+		              "message": _("Finance must approve a new {0}→{1} book rate before {2}").format(
+		                  currency, home, next_date)})
+	return items
+
+
+def check_fx_expiry(property: str, bd: str) -> dict:
+	from urllib.parse import urlencode
+
+	title = _("Settlement book rates")
+	before_log = len(getattr(frappe.local, "message_log", None) or ())
+	try:
+		items = _fx_expiry_items(property, bd)
+	except Exception:
+		# Discard messages from the optional lookup, preserving earlier checks.
+		log = getattr(frappe.local, "message_log", None)
+		if isinstance(log, list):
+			del log[before_log:]
+		return _check("fx_expiry", title, "info", [], _("Settlement book rates could not be verified."),
+		              unverified=True)
+
+	resolve = "/cashier/fx"
+	if len(items) == 1:
+		resolve += "?" + urlencode({"currency": items[0]["currency"]})
+	return _check("fx_expiry", title, "warn", items,
+	              _("Check the approved exchange rate and its effective date."), resolve)
+
+
 def run_checks(property: str, business_date: str | None = None,
                run_at=None) -> list[dict]:
 	"""Every pre-check for the business date, in checklist order."""
@@ -1152,6 +1216,7 @@ def run_checks(property: str, business_date: str | None = None,
 		check_departures_due(property, bd),
 		check_arrivals_pending(property, bd, run_at),
 		check_missing_posting_fx(property, bd),
+		check_fx_expiry(property, bd),
 		check_rate_variance(property, bd),
 		check_zero_rate(property, bd),
 		check_pos_room_postings(property, bd),
