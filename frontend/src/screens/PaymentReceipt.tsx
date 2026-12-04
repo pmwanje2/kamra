@@ -17,12 +17,17 @@ interface Receipt {
   stay: { reservation: string; room_label: string; check_in: string; check_out: string }
   payment: { amount: number; currency: string; mode: string; reference?: string; received_by: string;
     fx_currency?: string; fx_amount?: number; exchange_rate?: number; exchange_rate_date?: string }
-  running: { stay_total: number; paid_to_date: number; balance_due: number }
+  running: { stay_total: number; paid_to_date: number; balance_due: number; credit?: number }
   legal_note: string
 }
 
 function dateTime(value?: string) {
   return value && `${formatDate(value.slice(0, 10))} ${value.slice(11, 16)}`.trim()
+}
+
+function receiptLegend(header: Receipt["header"], t: ReturnType<typeof useT>["t"]) {
+  if (header.status === "void") return t("VOID")
+  return header.revision > 1 ? t("COPY {n}", { n: header.revision - 1 }) : t("ORIGINAL")
 }
 
 export default function PaymentReceipt() {
@@ -49,10 +54,9 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
   const { header, property, party, stay, running, payment: tender } = doc
   const money = (amount: number, currency = property.currency) => new Intl.NumberFormat(property.locale || undefined,
     { style: "currency", currency, currencyDisplay: "code" }).format(amount)
-  const needsReason = header.revision >= 1 && !!header.reprint_reason_required
+  const needsReason = header.revision > 1 && !!header.reprint_reason_required
   const thermal = header.paper === "80mm"
-  const status = header.status === "void" ? t("VOID") : header.status === "copy"
-    ? t("COPY – reprint {n}", {n: header.revision}) : t("ORIGINAL")
+  const status = receiptLegend(header, t)
   const facts = [
     [t("Receipt No."), header.receipt_no], [t("Business date"), header.business_date && formatDate(header.business_date)],
     [t("Received on"), dateTime(header.received_on)], [t("Guest"), party.guest_name],
@@ -109,7 +113,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       <section className="border-y border-line py-3"><strong className="text-2xl tabular-nums">{money(tender.amount, tender.currency)}</strong>
         <p>{header.amount_in_words}</p></section>
       <dl>{[[t("Stay total"), running.stay_total], [t("Paid to date"), running.paid_to_date],
-        [t("Balance due"), running.balance_due]].map(([label, value]) =>
+        [t("Balance due"), running.balance_due], ...(running.credit ? [[t("Credit"), running.credit]] : [])].map(([label, value]) =>
         <div key={label} className="flex justify-between gap-2"><dt>{label}</dt><dd>{money(Number(value))}</dd></div>)}</dl>
       <p>{header.kind === "refund" ? t("Refund paid by {mode}.", {mode: tender.mode}) : doc.legal_note && t(doc.legal_note)}</p>
       <footer><p>{t("Received by {name}", { name: tender.received_by })}</p>

@@ -963,5 +963,6 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Uang muka {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Lunas",
-  "FX rate diff {amount}": "Selisih kurs {amount}"
+  "FX rate diff {amount}": "Selisih kurs {amount}",
+  "COPY {n}": "SALINAN {n}"
 }

@@ -8008,5 +8008,6 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} au taux de {rate} ({date}, {policy}) · Payé {paid} · Solde {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} au taux de {rate} ({date}, {policy}) · Payé {paid} · Avance {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} au taux de {rate} ({date}, {policy}) · Payé {paid} · Soldé",
-  "FX rate diff {amount}": "Écart de change {amount}"
+  "FX rate diff {amount}": "Écart de change {amount}",
+  "COPY {n}": "COPIE {n}"
 }
