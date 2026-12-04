@@ -93,7 +93,10 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	places = pricing.night_rate_places(property)
 	inclusive = pricing.rates_include_tax(property)
 	basis = basis or ("gross" if inclusive else "net")
-	value = pricing.round_rate_amount(amount * fx, 0, "Nearest", home) if currency != home else amount
+	value = amount
+	if currency != home:
+		amount = pricing.round_rate_amount(amount, 0, "Nearest", currency)
+		value = pricing.round_rate_amount(amount * fx, 0, "Nearest", home)
 	entry = _entry(property, room_type, value, basis, inclusive, places)
 	if entry <= 0:
 		frappe.throw(_("Enter the new nightly rate."))
@@ -109,7 +112,11 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	cut = increase = difference = Decimal(0)
 	floor = False
 	rows = []
-	for n, ref in zip(q["nightly"], card["nightly"], strict=True):
+	# Use the same taxable rate and rounding remainder that apply_quote locks on insert.
+	stay = frappe.get_doc(dict(doctype="Reservation", property=property, meal_plan=meal_plan,
+	                           adults=int(adults), children=int(children)))
+	locked_rows = stay.quote_night_rows(q)
+	for n, ref, locked in zip(q["nightly"], card["nightly"], locked_rows, strict=True):
 		day = n["date"]
 		gst = Decimal(str(n.get("room_gst_rate", n["gst_rate"])))
 		published = Decimal(str(ref["sold_room_gross"])) if inclusive and "sold_room_gross" in ref else pricing.entry_rate(
@@ -123,16 +130,19 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 		levy, levy_tax = (Decimal(str(n.get(k, 0))) for k in ("levy_net", "levy_tax"))
 		accommodation = entry - levy - (levy_tax if inclusive else 0)
 		carved = Decimal(0)
+		net = Decimal(str(n.get("room_net", locked["rate"])))
+		tax = Decimal(str(n["room_tax"])) if "room_tax" in n else (
+			accommodation - net if inclusive else pricing.entry_rate(net * gst / 100, 0, False, places))
 		if meal:
-			split = split_package_night(party, meal, accommodation, day, gst_rate=gst,
+			split = split_package_night(party, meal, net, day, gst_rate=gst,
 			                            sold_gross=accommodation if inclusive else None)
 			carved = sum((item.get("gross", item["amount"]) for item in split["elements"]
 			              if item["included_in_rate"]), Decimal(0))
 			if carved >= accommodation:
 				frappe.throw(_("The fixed rate {0} is below the breakfast/package included in it ({1}). Raise the rate or choose a room-only plan.").format(entry, carved))
-		room = accommodation - carved
-		net = pricing.entry_rate(room / (1 + gst / 100) if inclusive else room, 0, False, places)
-		tax = room - net if inclusive else pricing.entry_rate(net * gst / 100, 0, False, places)
+			if carved:
+				net = split["room_net"]
+				tax = accommodation - carved - net if inclusive else pricing.round_rate_amount(net * gst / 100, 0, "Nearest", home)
 		rows.append(dict(date=day, entry=float(entry), net=float(net), tax=float(tax), levy=float(levy),
 		                 levy_tax=float(levy_tax), meal_carved=float(carved), published=float(published)))
 	manager = _can_set_rate()
@@ -143,7 +153,8 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	total = Decimal(str(q["amount_after_tax"]))
 	if card.get("tariff"):
 		q["tariff"] = card["tariff"]
-		q["agreed_rate"] = card["agreed_rate"]
+		q["published_agreed_rate"] = card["agreed_rate"]
+	q["agreed_rate"] = float(entry)
 	q["fixed_rate"] = dict(currency=currency, amount=float(amount), basis=basis, fx_rate=float(fx),
 	                       fx_date=date, fx_source=source, home_currency=home, nightly=rows,
 	                       total_home=float(total), total_quote_currency=float(pricing.round_rate_amount(total / fx, 0, "Nearest", currency)),
@@ -153,12 +164,13 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	return q, gate
 
 
-def authorize(property, plan, reason_code, note, supervisor, pin):
-	from kamra.api import _verify_discount_supervisor, agreed_rate_reason_categories
+def authorize(property, plan, gate, reason_code, note, supervisor, pin):
+	from kamra.api import _can_set_rate, _verify_discount_supervisor, agreed_rate_reason_categories
 	from kamra.ledger import ensure_default_reason_codes
 	if not plan["raise_allowed"]:
 		frappe.throw(_("The front desk can lower a stay's rate, not raise it. Ask a Revenue Manager."), frappe.PermissionError)
-	if any(n["published"] != n["entry"] for n in plan["nightly"]):
+	difference = sum(max(0, n["published"] - n["entry"]) for n in plan["nightly"])
+	if reason_code or any(n["published"] != n["entry"] for n in plan["nightly"]):
 		ensure_default_reason_codes()
 		cats = agreed_rate_reason_categories(property)
 		code = frappe.db.get_value("Reason Code", {"name": reason_code or "", "disabled": 0,
@@ -167,10 +179,14 @@ def authorize(property, plan, reason_code, note, supervisor, pin):
 			frappe.throw(_("Pick a {0} reason code for the agreed rate.").format(", ".join(cats)))
 		if code.requires_supervisor and not (note or "").strip():
 			frappe.throw(_("Enter a note for this fixed rate."))
-	if plan["needs_supervisor"]:
-		return _verify_discount_supervisor(property, supervisor, pin,
-			amount_home=sum(max(0, n["published"] - n["entry"]) for n in plan["nightly"]),
-			requester=frappe.session.user)
+		if code.requires_supervisor and not _can_set_rate():
+			gate = approval_policy.gate(property, "rates", legacy_required=True, amount_home=difference)
+			plan["policy_state"] = gate.policy_state
+	approver = None
+	if gate.required or (gate.waived and pin):
+		approver = _verify_discount_supervisor(property, supervisor, pin,
+			amount_home=difference, requester=frappe.session.user)
+	return gate, approver
 
 
 def stamp(doc, plan, card, code, note):
@@ -180,7 +196,7 @@ def stamp(doc, plan, card, code, note):
 	doc.flags.kamra_agreed_rate_override = True
 	# This insert carries its own governed tariff snapshot.
 	doc.flags.kamra_channel_tariff = True
-	snapshot = {"tariff": card["tariff"], "agreed_rate": card["agreed_rate"], "company": doc.company} if card.get("tariff") else {}
+	snapshot = {"tariff": card["tariff"], "agreed_rate": card["published_agreed_rate"], "company": doc.company} if card.get("tariff") else {}
 	snapshot["agreed_override"] = {
 		**{key: plan[key] for key in ("currency", "amount", "basis", "fx_rate", "fx_date", "fx_source", "policy_state")},
 		"home_amount": doc.agreed_rate, "published_home": sum(n["published"] for n in rows) / len(rows),
@@ -192,7 +208,7 @@ def stamp(doc, plan, card, code, note):
 def record_booking(doc, plan, gate, approver):
 	from kamra.savings import log_action
 	before = {"nightly": [{"date": row["date"], "published": row["published"]} for row in plan["nightly"]]}
-	after = pricing.saved_contract_tariff(doc)["agreed_override"]
+	after = {**pricing.saved_contract_tariff(doc)["agreed_override"], "nightly": plan["nightly"]}
 	reference = dict(property=doc.property, reference_doctype="Reservation", reference_name=doc.name)
 	for night, row in zip(sorted(doc.night_rates, key=lambda n: str(n.stay_date)), plan["nightly"], strict=True):
 		if str(night.stay_date) != str(row["date"]):

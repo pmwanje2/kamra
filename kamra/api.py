@@ -9534,7 +9534,7 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 	a Revenue Manager's or Hotel Admin's own right to set any rate is theirs
 	at the hotel screen, not the agent's."""
 	from decimal import Decimal
-	from kamra.credit import _is_agent
+	from kamra import approval_policy
 	from kamra.folio import charged_nights
 	from kamra.pricing import (
 		billing_room_type,
@@ -9595,7 +9595,7 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 			                      "home_amount": raw_rate, "fx_rate": 1}}
 	current = _current_nightly(res)
 	limit = desk_limit_pct(res.property)
-	agent = _is_agent()
+	agent = approval_policy.is_agent_origin()
 	manager = _can_set_rate() and not agent
 	cleared = _clear_desk_discount(res)
 	res.flags.kamra_repriced_rows = None
@@ -9627,20 +9627,21 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 		if rail and flt(rail.floor_price) and net < flt(rail.floor_price) - money_eps:
 			floor.append(day)
 	cut = round(max(cut, 0.0), 2)
-	from kamra import approval_policy
 	from kamra.settings import get_setting
 	raise_limit = float(get_setting(res.property, "desk_rate_raise_limit_pct", 0) or 0)
 	gate = approval_policy.gate(res.property, "rates", legacy_required=not manager and (cut > limit + 0.005 or bool(floor)),
 	                            amount_home=override_discount_home)
+	raises = home_agreed > current + money_eps
+	raise_allowed = increase <= raise_limit + 0.005 if raise_limit > 0 else not raises
 	pv.update(current_nightly=current, agreed_rate=home_agreed,
 	          override_currency=ov_cur, override_amount=ov_amount,
 	          **({"fx_rate": float(fx_used)} if fx_used else {}),
 	          override_discount_total_home=round(override_discount_home, places),
 	          reduction_pct=cut, limit_pct=limit, can_set_rate=manager,
 	          agent=agent, floor_breach=floor, replaces_discount=bool(cleared),
-	          raises=home_agreed > current + money_eps,
+	          raises=raises,
 	          raise_pct=increase, raise_limit_pct=raise_limit,
-	          raise_allowed=manager or (increase <= raise_limit + 0.005 and (raise_limit > 0 or home_agreed <= current + money_eps)),
+	          raise_allowed=manager or (not frappe.flags.get("kamra_agent_origin") and raise_allowed and not (agent and raises)),
 	          approval_waived_by_policy=gate.waived, approval_control=gate.control, policy_state=gate.policy_state,
 	          needs_supervisor=gate.required)
 	# who can sign a desk cut off here: the people verify_supervisor accepts
@@ -9771,7 +9772,7 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		if not plan["raise_allowed"]:
 			frappe.throw(_("The front desk can lower a stay's rate, not raise it. "
 			               "Ask a Revenue Manager."), frappe.PermissionError)
-		if plan["needs_supervisor"] or code.requires_supervisor:
+		if plan["needs_supervisor"] or code.requires_supervisor or (plan["approval_waived_by_policy"] and pin):
 			if not (supervisor or "").strip():
 				if plan["floor_breach"] and plan["reduction_pct"] <= plan["limit_pct"] + 0.005:
 					frappe.throw(_("{0} is under the rate floor: a Hotel Admin or Finance user "
@@ -12125,7 +12126,7 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 			over_capacity_charge=float(over_capacity_charge or 0), check_in_time=check_in_time,
 			check_out_time=check_out_time, extra_beds=extra_beds_count)
 		plan = quote["fixed_rate"]
-		fixed_approver = authorize(property, plan, fixed_rate_reason_code, fixed_rate_note, supervisor_user, supervisor_pin)
+		fixed_gate, fixed_approver = authorize(property, plan, fixed_gate, fixed_rate_reason_code, fixed_rate_note, supervisor_user, supervisor_pin)
 
 	guest_created = False
 	if guest:
@@ -12519,7 +12520,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
                          master_pays: str | None = None,
                          comp_supervisor_user: str | None = None,
                          comp_supervisor_pin: str | None = None, travel_agent: str | None = None,
-                         fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None):
+                         fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None, supervisor_pin=None, supervisor=None):
 	"""Create a Group Booking plus one reservation per requested room.
 	`rooms` = [{"room_type": <name>, "count": 2, "room": <optional>,
 	"guest_name": <optional>, "night_prices": <optional>}, ...] (JSON string
@@ -12593,6 +12594,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			            company=company or None, night_prices=[
 			                {"date": d, "price": str(p)} for d, p in typed.items()])
 
+	if any(spec.get("fixed_rate_amount") is not None for spec in lines):
+		frappe.db.savepoint("kamra_group_fixed_rates")
 	group = frappe.get_doc({
 		"doctype": "Group Booking",
 		"property": property,
@@ -12609,8 +12612,9 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 	main = None
 	for i, (spec, share) in enumerate(zip(lines, shares, strict=True)):
 		fixed_row = spec.get("fixed_rate_amount") is not None
-		if fixed_row:
-			frappe.db.savepoint("kamra_fixed_group_row")
+		row_name = spec.get("guest_name") or guest_name
+		row_phone = spec.get("phone") or phone
+		same_guest = row_name.strip().casefold() == guest_name.strip().casefold() and row_phone == phone
 		try:
 			res = create_booking(
 				property=property,
@@ -12618,8 +12622,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				room=spec.get("room"),
 				check_in_date=check_in_date,
 				check_out_date=check_out_date,
-				guest_name=spec.get("guest_name") or guest_name,
-				phone=spec.get("phone") or phone,
+				guest_name=row_name, phone=row_phone,
 				adults=int(spec.get("adults", 2)),
 				children=int(spec.get("children", 0)),
 				meal_plan=spec.get("meal_plan") or meal_plan,
@@ -12633,7 +12636,10 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				ota_commission_pct=ota_commission_pct,
 				night_prices=spec.get("night_prices"), fixed_rate_amount=spec.get("fixed_rate_amount"),
 				fixed_rate_currency=spec.get("fixed_rate_currency"), fixed_rate_basis=spec.get("fixed_rate_basis"),
-				fixed_rate_reason_code=fixed_rate_reason_code, fixed_rate_note=fixed_rate_note, salutation=salutation,
+				fixed_rate_reason_code=fixed_rate_reason_code, fixed_rate_note=fixed_rate_note,
+				salutation=salutation if same_guest else None,
+				supervisor_pin=supervisor_pin if fixed_row else None,
+				supervisor_user=supervisor if fixed_row else None,
 				comp_supervisor_user=comp_supervisor_user,
 				comp_supervisor_pin=comp_supervisor_pin,
 			)
@@ -12642,7 +12648,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 				main = res["reservation"]
 		except Exception as e:
 			if fixed_row:
-				frappe.db.rollback(save_point="kamra_fixed_group_row")
+				frappe.db.rollback(save_point="kamra_group_fixed_rates")
+				raise
 			skipped.append({"room_type": spec["room_type"], "reason": str(e)})
 
 	if not created:
