@@ -3246,3 +3246,5 @@ Outlet verification unavailable. Figures shown are partial.,Les données des poi
 "Add an 'AI Assistant: 0' line first, so AI agents keep their own limit.",Ajoutez d’abord une ligne « AI Assistant: 0 » pour que les agents IA conservent leur propre limite.
 Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
 Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.
+Approvals waived by property policy,Approbations dispensées par la politique de l’établissement
+Fixed-rate variance against published rate,Écart entre le tarif fixe et le tarif publié

@@ -984,6 +984,57 @@ function NoShows({ p }: { p: Pack }) {
   )
 }
 
+function WaivedApprovals({ p }: { p: Pack }) {
+  const { t } = useT()
+  const { money } = usePackMoney()
+  const section = p.approvals_waived
+  return <div className="space-y-3">
+    <div className="grid grid-cols-2 gap-2">
+      <Stat label="Exceptions" value={section.count}/>
+      <Stat label="Total" value={section.total_amount_home == null ? t("Unknown") : money(section.total_amount_home)}/>
+    </div>
+    <DataTable rows={section.items} dense cols={[
+      { key: "time", label: "Time" }, { key: "user", label: "User" },
+      { key: "action", label: "Action" }, { key: "reference_doctype", label: "Document type" },
+      { key: "reference_name", label: "Reference" }, { key: "amount", label: "Amount", kind: "num" },
+      { key: "currency", label: "Currency" },
+    ]}/>
+    {section.items.map((row: Period, index: number) => <div key={index} className="break-inside-avoid border-t border-line pt-2 text-sm">
+      <strong>{row.reference_name} · {row.action}</strong>
+      <p>{row.reason_code} · {row.reason}</p>
+      <p>{t("Control")}: {row.control} · {t("Policy state")}: {row.policy_state}</p>
+      <p>{t("Before")}: {JSON.stringify(row.original_value)} · {t("After")}: {JSON.stringify(row.overridden_value)}</p>
+    </div>)}
+  </div>
+}
+
+function FixedRateVariance({ p }: { p: Pack }) {
+  const { t } = useT()
+  const { money } = usePackMoney()
+  const section = p.fixed_rate_variance
+  return <div className="space-y-3">
+    <div className="grid grid-cols-2 gap-2">
+      <Stat label="Exceptions" value={section.count}/>
+      <Stat label="Variance" value={money(section.total_variance_home)}/>
+    </div>
+    <DataTable rows={section.items} dense cols={[
+      { key: "reservation", label: "Confirmation" }, { key: "room", label: "Room" },
+      { key: "guest", label: "Guest" }, amountCol("published_rate_home", "Published rate"),
+      amountCol("fixed_rate_home", "Fixed rate"), amountCol("variance_home", "Variance"),
+      countCol("variance_pct", "Var %"),
+    ]}/>
+    {section.items.length > 0 && <>
+      <Sub>{t("Details")}</Sub>
+      <DataTable rows={section.items} dense cols={[
+        { key: "reservation", label: "Confirmation" }, { key: "quote_currency", label: "Currency" },
+        { key: "quote_amount", label: "Quoted amount", kind: "num" }, countCol("fx_rate", "Exchange rate"),
+        { key: "user", label: "User" }, { key: "reason_code", label: "Reason code" },
+        { key: "policy_state", label: "Policy state" },
+      ]}/>
+    </>}
+  </div>
+}
+
 function RateVariance({ p }: { p: Pack }) {
   const { t } = useT()
   const rv = p.rate_variance?.items || []
@@ -1163,6 +1214,8 @@ const sheets: { key: string; title: string; Body: (props: { p: Pack }) => ReactN
   { key: "occupancy", title: "Occupancy & revenue", Body: Occupancy },
   { key: "no_shows", title: "No-shows and cancellations", Body: NoShows },
   { key: "rate_variance", title: "Rate variance", Body: RateVariance },
+  { key: "approvals_waived", title: "Approvals waived by property policy", Body: WaivedApprovals },
+  { key: "fixed_rate_variance", title: "Fixed-rate variance against published rate", Body: FixedRateVariance },
   { key: "exceptions", title: "Pre-checks and exceptions", Body: Exceptions },
 ]
 
@@ -1170,7 +1223,7 @@ const reportGroups = [
   ["Executive & Revenue", ["audit_report","manager_flash","revenue_centres","occupancy"]],
   ["Cashiering & Audit Trail", ["journal","cashier_summary"]],
   ["Ledgers & Financial Control", ["trial_balance","guest_ledger","city_ledger","deposit_ledger"]],
-  ["Exceptions & Compliance", ["rate_variance","no_shows","exceptions"]],
+  ["Exceptions & Compliance", ["rate_variance","approvals_waived","fixed_rate_variance","no_shows","exceptions"]],
 ] as const
 
 export const REPORTS = reportGroups.flatMap(([, keys]) => keys.map(key => sheets.find(sheet => sheet.key === key)!))
@@ -1273,7 +1326,7 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   const p = data.pack
   // the server leaves the money reports out of the pack for the front desk
   const reports = REPORTS.filter(r => (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
-    && (r.key !== "revenue_centres" || p.revenue_centres))
+    && (!["revenue_centres", "approvals_waived", "fixed_rate_variance"].includes(r.key) || p[r.key]))
   const current = reports.some((r) => r.key === active) ? active : reports[0]?.key
   const shown = all ? reports : reports.filter((r) => r.key === current)
   return (
