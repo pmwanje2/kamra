@@ -54,6 +54,55 @@ class NightAuditExceptionTests(AuditTestCase):
 			                "parentfield": "night_rates", **filters, **fields}).db_insert()
 		return doc
 
+	def fixed_booking_waiver(self, published):
+		from kamra.settings import clear_cache, write_kv
+
+		self.addCleanup(clear_cache, PROP_A)
+
+		make_property(PROP_A, country="Uganda", currency="UGX", business_date=self.day,
+		              rates_include_tax=1, gst_rate_low=18, gst_rate_high=18)
+		room_type = make_room_type(PROP_A, base_price=published)
+		make_room(PROP_A, room_type, "101")
+		write_kv(PROP_A, "approval_pin_rates", 0)
+		write_kv(PROP_A, "desk_rate_raise_limit_pct", 20)
+		clear_cache(PROP_A)
+		with patch.object(api, "_can_set_rate", return_value=False), patch(
+			"kamra.pricing.posting_fx_rate", return_value=(3700, self.day)
+		):
+			booking = api.create_booking(
+				property=PROP_A, room_type=room_type, guest_name="Fixed Desk Guest",
+				check_in_date=add_days(self.day, 1), check_out_date=add_days(self.day, 4),
+				fixed_rate_amount=60, fixed_rate_currency="USD", fixed_rate_basis="gross",
+				fixed_rate_reason_code="RATE-MGR", fixed_rate_note="Desk quote",
+			)
+		filters = {"reference_name": booking["reservation"], "action_type": "approval_waived_by_policy"}
+		name = frappe.db.get_value("Agent Action Log", filters)
+		frappe.db.set_value("Agent Action Log", name, "creation", f"{self.day} 12:00:00")
+		after = json.loads(frappe.db.get_value("Agent Action Log", name, "after_snapshot"))
+		self.assertEqual((after["home_amount"], after["currency"], after["fx_rate"]), (222000, "UGX", 3700))
+		report = night_audit.approvals_waived(PROP_A, self.day)
+		row, = report["items"]
+		return row, report["total_amount_home"]
+
+	def test_fixed_booking_waiver_reports_three_night_discount(self):
+		row, total = self.fixed_booking_waiver(250000)
+		self.assertEqual(row["amount"], 84000)
+		self.assertEqual(row["amount_home"], 84000)
+		self.assertEqual(total, 84000)
+
+	def test_fixed_booking_raise_has_zero_waived_amount(self):
+		row, total = self.fixed_booking_waiver(200000)
+		self.assertEqual(row["amount"], 0)
+		self.assertEqual(row["amount_home"], 0)
+		self.assertEqual(total, 0)
+
+	def test_foreign_waiver_uses_recorded_conversion_or_waiver_fx_rate(self):
+		self.waiver(currency="USD", amount=12.5, after={"fx_rate": 82.4, "home_amount": 222000})
+		self.waiver(currency="USD", amount=12.5, after={"fx_rate": 82.4, "amount_home": 1029.99})
+		report = night_audit.approvals_waived(PROP_A, self.day)
+		self.assertCountEqual([row["amount_home"] for row in report["items"]], [1030, 1029.99])
+		self.assertEqual(report["total_amount_home"], 2059.99)
+
 	def test_waiver_scope_and_evidence(self):
 		make_property(PROP_B)
 		self.waiver(PROP_B)
