@@ -56,6 +56,7 @@ class ContractPostingTest(ContractStayHarness):
 
 		stamp(self.res, dict(currency=currency, amount=38, basis="net", fx_rate=4210.5,
 		                     fx_date="2026-12-02", fx_source="USD-UGX-2026-12-02", policy_state="Required",
+		                     cut_pct=0, raise_pct=100 * (159999 - 159541) / 159541, raise_limit_pct=0,
 		                     nightly=[dict(entry=159999, published=159541)]),
 		      dict(tariff=self.tariff, published_agreed_rate=159541), "RATE", "Agreed with guest")
 		self.res.night_rates[0].rate = self.res.agreed_rate
