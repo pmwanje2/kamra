@@ -333,6 +333,48 @@ class ExistingWaivers(AuditTestCase):
 class RestrictionWaivers(AuditTestCase):
 	_make_hotel = restrictions.RestrictionsMatrixTestCase._make_hotel
 
+	def test_restriction_previews_follow_pin_policy(self):
+		from kamra import rates
+
+		h = self._make_hotel()
+		dates = (h.property, h.std, restrictions.day(4), restrictions.day(5))
+		restrictions.bulk_set_restrictions(h.property, dates[2], dates[2], stop_sell=1)
+		manager = ensure_user("fdq.revenue@test.local", ["Revenue Manager", "Front Desk"])
+		clerk = ensure_user("fdq.desk@test.local", ["Front Desk"])
+		billing.set_pin(manager)
+
+		def check(required, waived, can_override):
+			quote = api.get_quote(*dates, rate_plan=h.rate_plan)["restriction"]
+			self.assertFalse(quote["allowed"])
+			options = rates.rate_options(*dates)
+			for source, preview in (("quote", quote), ("rate options", options)):
+				with self.subTest(source=source, user=frappe.session.user, required=required, waived=waived):
+					self.assertIs(preview.get("needs_supervisor"), required)
+					self.assertIs(preview["can_override_restrictions"], can_override)
+					self.assertIs(preview["approval_waived_by_policy"], waived)
+					self.assertEqual(preview["policy_state"], "pin_bypassed_by_property_policy" if waived else None)
+					self.assertEqual(preview["supervisors"], preview["restriction_supervisors"])
+					if required and frappe.session.user != manager:
+						self.assertIn(manager, [person["user"] for person in preview["supervisors"]])
+					elif not required:
+						self.assertEqual(preview["supervisors"], [])
+
+		settings.write_kv(h.property, "approval_pin_restrictions", 1)
+		settings.clear_cache(h.property)
+		frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
+		check(required=True, waived=False, can_override=False)
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		settings.write_kv(h.property, "approval_pin_restrictions", 0)
+		settings.clear_cache(h.property)
+		frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
+		check(required=False, waived=True, can_override=True)
+		with eve():
+			check(required=True, waived=False, can_override=False)
+		frappe.set_user(manager)  # nosemgrep: frappe-setuser -- test fixture
+		check(required=False, waived=False, can_override=True)
+		with eve():
+			check(required=True, waived=False, can_override=False)
+
 	def test_reviewed_override(self):
 		h = self._make_hotel()
 		day = restrictions.day
