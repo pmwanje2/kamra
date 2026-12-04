@@ -81,7 +81,7 @@ def options(doc, name):
 
 	out["supervisors"] = (
 		supervisors_for(doc.property, exclude=frappe.session.user, include_pin_status=True)
-		if any(a["requires"] or any(c.requires_supervisor for c in a["reason_codes"]) for a in out["actions"])
+		if any(a["requires"] or any(c.requires_approval for c in a["reason_codes"]) for a in out["actions"])
 		else []
 	)
 	return out
@@ -99,13 +99,8 @@ def _open_original_session(doc, entry, *, lock=False):
 		return entry.session
 
 
-def _options(doc, row, charge, entry, session):
-	from kamra.folio import settlement_balance
-	from kamra.payment_transfers import _remaining_transferable
-
-	balance = settlement_balance(doc)
-	blocked = _block(doc, row, charge, entry)
-	prior = str(row.posting_date) < str(get_business_date(doc.property)) or frappe.db.exists(
+def _prior_posting(doc, row):
+	return str(row.posting_date) < str(get_business_date(doc.property)) or frappe.db.exists(
 		"Night Audit Run",
 		{
 			"property": doc.property,
@@ -113,11 +108,22 @@ def _options(doc, row, charge, entry, session):
 			"status": ["in", ["Completed", "Completed with Warnings"]],
 		},
 	)
+
+
+def _options(doc, row, charge, entry, session, refund_amount=None):
+	from kamra import approval_policy
+	from kamra.folio import settlement_balance
+	from kamra.payment_transfers import _remaining_transferable
+
+	balance = settlement_balance(doc)
+	blocked = _block(doc, row, charge, entry)
+	prior = _prior_posting(doc, row)
 	places = max(_currency_places(doc.property), 2)
 	eps = 0.5 * (10 ** -places)
 	residual = 0 if charge else float(_remaining_transferable(doc, row, places))
 	if not charge and not blocked and residual <= eps:
 		blocked = "This payment is already reversed in full."
+	refund_cap = _round_currency(min(_money(residual), max(Decimal(0), -_money(balance))), places)
 	actions, denied = [], []
 	for action in ["void_charge"] if charge else ["reverse_payment", "reclassify_tender", "partial_refund"]:
 		why = blocked or (
@@ -136,11 +142,20 @@ def _options(doc, row, charge, entry, session):
 		else:
 			category = "Void" if charge else "Refund" if action == "partial_refund" else "Payment Reversal"
 			codes = list_reason_codes(category)
+			amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else residual
+			if action == "partial_refund":
+				amount_home = refund_cap if refund_amount is None else refund_amount
+			always = not charge or prior
+			g = approval_policy.gate(doc.property, "corrections",
+				legacy_required=bool(always or any(c.requires_supervisor for c in codes)), amount_home=amount_home)
+			for c in codes:
+				c.requires_approval = bool(g.required and (always or c.requires_supervisor))
 			actions.append(
 				dict(
 					id=action,
 					label=LABELS[action],
-					requires=[] if charge and not prior else ["supervisor_user", "supervisor_pin"],
+					requires=["supervisor_user", "supervisor_pin"] if always and g.required else [],
+					approval_waived_by_policy=g.waived, approval_control=g.control, policy_state=g.policy_state,
 					reason_codes=codes,
 				)
 			)
@@ -154,7 +169,9 @@ def _options(doc, row, charge, entry, session):
 		requires_supervisor=any(a["requires"] for a in actions),
 		blocked_reason=blocked or (denied[0]["reason"] if denied and not actions else ""),
 		residual=residual,
-		refund_cap=_round_currency(min(_money(residual), max(Decimal(0), -_money(balance))), places),
+		refund_cap=refund_cap, approval_control="corrections",
+		approval_waived_by_policy=any(a["approval_waived_by_policy"] for a in actions),
+		policy_state=next((a["policy_state"] for a in actions if a["policy_state"]), None),
 	)
 
 
@@ -195,7 +212,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 		return result
 	entry = None if charge else _original_entry(doc, row)
 	session = _open_original_session(doc, entry, lock=True)
-	opts = _options(doc, row, charge, entry, session)
+	opts = _options(doc, row, charge, entry, session, refund_amount=amount)
 	allowed = next((a for a in opts["actions"] if a["id"] == action), None)
 	if not allowed:
 		frappe.throw(
@@ -207,17 +224,31 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	reason = next((c for c in allowed["reason_codes"] if c.name == code), None)
 	if not reason:
 		frappe.throw("Choose an enabled reason for this action.")
+	from kamra import approval_policy
+	amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else amount or opts["residual"]
+	g = approval_policy.gate(doc.property, "corrections",
+		legacy_required=bool(not charge or reason.requires_supervisor or _prior_posting(doc, row)),
+		amount_home=amount_home)
+	if g.reason == "agent_origin" or ((supervisor_user or supervisor_pin) and approval_policy.is_agent_origin()):
+		frappe.throw(frappe._("This needs a manager at the hotel screen."), frappe.PermissionError)
+	if action == "partial_refund" and _money(amount) > _money(opts["refund_cap"]):
+		frappe.throw("Amount exceeds the remaining refundable balance.")
 	approved = None
-	if allowed["requires"] or reason.requires_supervisor:
+	if g.required or supervisor_user or supervisor_pin:
 		approved = verify_supervisor(
-			doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user
+			doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user, amount=amount_home
 		)
+	if g.waived:
+		if reason.requires_supervisor and not approved:
+			from kamra.ledger import require_reason
+			require_reason(reason.category, code, note, supervisor_pin=pin, property=doc.property)
+		approval_policy.record_waiver(g, property=doc.property, action=action, reference_doctype="Folio",
+			reference_name=doc.name, reason_code=code, reason=note, amount=amount_home,
+			after={"row": name, "approver": approved})
 	metadata = dict(idempotency_key=key, correction_signature=signature, correction_approved_by=approved)
 	why = f"{code}: {note.strip()}"
 	if charge:
 		return void_charge(folio, name, why, correction=metadata)
-	if action == "partial_refund" and _money(amount) > _money(opts["refund_cap"]):
-		frappe.throw("Amount exceeds the remaining refundable balance.")
 	amount = amount or opts["residual"]
 	repost = action == "reclassify_tender"
 	from kamra.masters import default_mode_for_tender, payment_tender_type

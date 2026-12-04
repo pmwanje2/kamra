@@ -9,7 +9,6 @@ from kamra.tests import test_billing_approvals_split as billing
 from kamra.tests import test_charged_night_rates as charged
 from kamra.tests import test_payment_correction as payments
 from kamra.tests import test_p12_restrictions_matrix as restrictions
-from kamra.tests import test_p23_room_moves_upgrades as moves
 from kamra.tests import test_reservation_discounts as discounts
 from kamra.tests.audit_fixtures import PROP_A, TODAY, AuditTestCase, d, ensure_user, guest_folio, make_reservation
 
@@ -66,11 +65,26 @@ class DiscountWaivers(discounts.DiscountTestCase):
 		settings.write_kv(PROP_A, "rate_override_limit_pct", 100)
 		settings.write_kv(PROP_A, "rate_override_limits_by_role", "AI Assistant: 0")
 		settings.clear_cache(PROP_A)
+		frappe.set_user(discounts.DESK)  # nosemgrep: frappe-setuser -- test fixture
+		self.assertEqual(api.desk_limit_pct(PROP_A), 100)
 		with eve():
 			self.assertEqual(api.desk_limit_pct(PROP_A), 0)
 
 
-class AllowanceWaivers(billing.BillingApprovalsSplitTestCase):
+class AllowanceWaivers(AuditTestCase):
+	def setUp(self):
+		super().setUp()
+		from kamra.tests.audit_fixtures import make_property, make_room, make_room_type
+		make_property(PROP_A, business_date=TODAY)
+		self.rt = make_room_type(PROP_A, "STD", base_price=1000)
+		self.room = make_room(PROP_A, self.rt, "101")
+		ensure_user(billing.DESK, ["Front Desk"])
+		ensure_user(billing.FINANCE, ["Finance"])
+		billing.set_setting(PROP_A, "use_cashier_tills", 0)
+		billing.set_setting(PROP_A, "allowance_approval", "Off")
+
+	stay = billing.BillingApprovalsSplitTestCase.stay
+
 	def test_post_and_decision(self):
 		folio = guest_folio(self.stay().name)
 		api.add_folio_charge(folio, "Laundry", "Laundry", 500, gst_rate=0)
@@ -145,7 +159,11 @@ class PaymentWaivers(AuditTestCase):
 		action = next(a for a in opts["actions"] if a["id"] == "reverse_payment")
 		self.assertEqual(action["requires"], [])
 		self.assertFalse(any(c["requires_approval"] for c in action["reason_codes"]))
+		with self.assertRaises(frappe.ValidationError):
+			api.correct_folio_payment(self.folio, self.row, action_type="reverse_payment", reason_code="REV-ERR",
+			                          reason_note="", idempotency_key="fdq-reversal")
 		self.assertTrue(submit()["ok"])
+		self.assertTrue(submit()["idempotent_replay"])
 		self.assertEqual(waivers(), before + 1)
 
 
@@ -168,7 +186,17 @@ class ChargedWaivers(charged.ChargedNightRatesTestCase):
 		self.assertEqual(waivers(), before + 1)
 
 
-class ExistingWaivers(moves.TestP23RoomMovesUpgrades):
+class ExistingWaivers(AuditTestCase):
+	def setUp(self):
+		super().setUp()
+		from kamra.tests.audit_fixtures import make_property, make_room, make_room_type
+		self.at(TODAY, "kamra.api", "kamra.folio", "kamra.business_date")
+		make_property(PROP_A, business_date=TODAY, currency="KWD")
+		self.standard = make_room_type(PROP_A, "STD", base_price=100)
+		suite = make_room_type(PROP_A, "STE", base_price=160)
+		self.source = make_room(PROP_A, self.standard, "101")
+		self.destination = make_room(PROP_A, suite, "201")
+
 	def test_comp_upgrade_policy(self):
 		stay = make_reservation(PROP_A, self.standard, TODAY, d(2), status="Checked In", room=self.source, auto_price=1)
 		def move():
@@ -203,18 +231,29 @@ class ExistingWaivers(moves.TestP23RoomMovesUpgrades):
 			self.assertEqual(waivers(), before + 1)
 
 
-class RestrictionWaivers(restrictions.RestrictionsMatrixTestCase):
+class RestrictionWaivers(AuditTestCase):
+	_make_hotel = restrictions.RestrictionsMatrixTestCase._make_hotel
+
 	def test_reviewed_override(self):
 		h = self._make_hotel()
 		day = restrictions.day
 		restrictions.bulk_set_restrictions(h.property, day(4), day(4), stop_sell=1)
-		settings.write_kv(h.property, "approval_pin_restrictions", 0)
 		args = dict(property=h.property, room_type=h.std, check_in_date=day(4), check_out_date=day(5),
 		            rate_plan=h.rate_plan, guest_name="Authorized stay", phone="+12025550130",
 		            restriction_override_reason="Revenue release")
 		with self.assertRaises(restrictions.StayRestrictionError):
 			api.create_booking(**args)
 		args["restriction_override_violations"] = [{"code": "stop_sell", "date": day(4)}]
+		clerk = ensure_user("fdq.restrictions@test.local", ["Front Desk"])
+		for setting in (1, 0):
+			settings.write_kv(h.property, "approval_pin_restrictions", setting)
+			settings.clear_cache(h.property)
+			frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
+			with self.assertRaises(frappe.PermissionError):
+				api.create_booking(**args)
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		with self.assertRaises(restrictions.StayRestrictionError):
+			api.create_booking(**{**args, "restriction_override_reason": ""})
 		with eve(), self.assertRaises(frappe.PermissionError):
 			api.create_booking(**args)
 		before = waivers(h.property)

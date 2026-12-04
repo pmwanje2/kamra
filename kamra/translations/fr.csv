@@ -205,7 +205,6 @@ an agreed rate,un tarif convenu
 "An agreed rate is set with Agreed rate on the reservation: a Rate Change reason, the desk's limit and a supervisor's sign-off when it needs one.","Un tarif convenu se définit via Tarif convenu sur la réservation : un motif de changement de tarif, le plafond de la réception et la validation d'un superviseur si nécessaire."
 "An AI agent can lower a stay's rate, not raise it.","Un agent IA peut baisser le tarif d'un séjour, pas l'augmenter."
 An AI agent can't agree a rate on its own.,Un agent IA ne peut pas convenir d'un tarif seul.
-An AI agent can't approve or reject an allowance. Ask a manager.,Un agent IA ne peut ni approuver ni refuser un dégrèvement. Demandez à un responsable.
 An AI agent can't confirm a company payment. Ask Finance.,Un agent IA ne peut pas confirmer un paiement société. Demandez à la Finance.
 An AI agent can't fix a rate.,Un agent IA ne peut pas fixer un tarif.
 An AI agent can't give a discount on its own.,Un agent IA ne peut pas accorder une remise seul.
@@ -2691,7 +2690,6 @@ ZATCA response,Réponse ZATCA
 {0} must be a number.,{0} doit être un nombre.
 {0} must be a time like 14:00.,{0} doit être une heure comme 14:00.
 "{0} must be on {1}, where the manifest is.","{0} doit se trouver sur {1}, où est hébergé le manifeste."
-{0} needs a manager's sign-off.,{0} nécessite la validation d'un responsable.
 {0} needs a manager's sign-off: a Hotel Admin or Finance user signs it off with their PIN.,{0} nécessite la validation d'un responsable : un Administrateur hôtel ou utilisateur Finance le valide avec son code PIN.
 {0} needs a manager's sign-off: a {1} user signs it off with their PIN.,{0} nécessite la validation d'un responsable : un utilisateur {1} le valide avec son code PIN.
 {0} needs a stay of at least {1} nights.,{0} exige un séjour d'au moins {1} nuits.
@@ -3246,3 +3244,4 @@ Outlet verification unavailable. Figures shown are partial.,Les données des poi
 "Add an 'AI Assistant: 0' line first, so AI agents keep their own limit.",Ajoutez d’abord une ligne « AI Assistant: 0 » pour que les agents IA conservent leur propre limite.
 Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
 Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.
+This needs a manager at the hotel screen.,Un responsable doit approuver cette opération sur l’écran de l’hôtel.

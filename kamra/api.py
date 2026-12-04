@@ -4084,11 +4084,23 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			)
 		return serial
 
-	from kamra.credit import _is_agent
-	if pending or _is_agent() or _allowance_needs_approval(doc.property, amount, reason_code):
+	from kamra import approval_policy
+	agent = approval_policy.is_agent_origin()
+	amount_home = discount[2] if discount and discount[0] == doc.property else amount
+	threshold = _allowance_needs_approval(doc.property, amount_home, None)
+	reason_needs = bool(reason_code and not threshold and _allowance_needs_approval(doc.property, amount_home, reason_code))
+	g = approval_policy.gate(doc.property, "allowances", legacy_required=reason_needs,
+	                         amount_home=amount_home)
+	def audit(approver):
+		if g.waived:
+			approval_policy.record_waiver(g, property=doc.property, action="post_allowance",
+				reference_doctype="Folio", reference_name=doc.name, reason_code=reason_code,
+				reason=text, amount=amount_home, after={"approver": approver})
+
+	if pending or agent or threshold or reason_needs:
 		sup_user = (supervisor or "").strip()
 		sup_pin = (supervisor_pin or "").strip()
-		if not pending and not _is_agent() and (sup_user or sup_pin):
+		if not pending and not agent and (sup_user or sup_pin):
 			from kamra.authz import (
 				doa_floor_bridge_active,
 				floor_override_max_amount,
@@ -4096,7 +4108,7 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			)
 			if not doa_floor_bridge_active():
 				floor_max = floor_override_max_amount(doc.property)
-				if floor_max is not None and (floor_max <= 0 or amount > floor_max):
+				if floor_max is not None and (floor_max <= 0 or amount_home > floor_max):
 					frappe.throw(
 						_("[SITEOPS-DOA-LIMIT] Amount exceeds the floor PIN limit; "
 						  "route this request through Approvals Inbox.")
@@ -4108,14 +4120,20 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 				roles=_allowance_approver_roles(doc.property),
 				requester=frappe.session.user,
 				document_owner=frappe.session.user,
-				amount=amount,
+				amount=amount_home,
 				reference_doctype="Folio",
 				reference_name=doc.name,
 				reason=text,
 			)
 			serial = _record_and_post(approver)
+			audit(approver)
 			return {"ok": True, "folio": folio, "approved_by": approver,
 			        "serial": serial}
+		if not pending and g.waived and _may_approve_allowance(doc.property):
+			approver = signatory or frappe.session.user
+			serial = _record_and_post(approver)
+			audit(approver)
+			return {"ok": True, "folio": folio, "approved_by": approver, "serial": serial}
 		req = _record_request(now_datetime())
 		from kamra.webhooks import emit_approval
 		emit_approval("approval.requested", req)
@@ -4622,11 +4640,10 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		doa_floor_bridge_active,
 		verify_supervisor,
 	)
-	from kamra.credit import _is_agent
+	from kamra import approval_policy
 	from kamra.localization import money_text
-	if _is_agent():
-		frappe.throw(_("An AI agent can't approve or reject an allowance. "
-		               "Ask a manager."), frappe.PermissionError)
+	if approval_policy.is_agent_origin():
+		frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
 	req = frappe.get_doc("Allowance Request", allowance_request, for_update=True)
 	if req.status != "Pending":
 		frappe.throw(_("This allowance was already {0}.").format(
@@ -4674,6 +4691,14 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		frappe.throw(_("This folio is settled now. Reject this request and "
 		               "pass the allowance on the guest's open folio."))
 
+	g = approval_policy.gate(req.property, "manager_resign", legacy_required=bool(cint(approve)) and not has_workflow,
+	                         amount_home=flt(req.amount))
+	def audit_decision():
+		if g.waived:
+			approval_policy.record_waiver(g, property=req.property, action="decide_allowance",
+				reference_doctype="Allowance Request", reference_name=req.name, reason_code=req.reason_code,
+				reason=note or req.reason, amount=req.amount, after={"approver": approver})
+
 	if has_workflow:
 		try:
 			if supervisor:
@@ -4689,8 +4714,8 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 					reference_name=req.name,
 					reason=req.reason,
 				)
-			elif pin:
-				_check_user_pin(approver, pin, req.property)
+			elif pin or supervisor_pin:
+				_check_user_pin(approver, pin or supervisor_pin, req.property)
 		finally:
 			_scrub_pin_from_form_dict()
 
@@ -4704,6 +4729,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 		else:
 			apply_workflow(req, action)
 
+		audit_decision()
 		decided_by = req.get("decided_by") or approver
 		if cint(approve):
 			if not req.get("serial"):
@@ -4752,7 +4778,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 			reference_name=req.name,
 			reason=req.reason,
 		)
-	elif cint(approve):
+	elif cint(approve) and (g.required or pin or supervisor_pin):
 		# an approval is signed with the manager's own PIN every time, even
 		# when they are the one signed in and the property's cashier PIN is off
 		if doa_active and approver.casefold() == str(frappe.session.user or "").casefold():
@@ -4762,8 +4788,9 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 				_scrub_pin_from_form_dict()
 		else:
 			verify_supervisor(req.property, approver, pin or supervisor_pin)
-	else:
+	elif not cint(approve):
 		_pin_guard(req.folio, pin)
+	audit_decision()
 	if cint(approve):
 		_post_allowance(req.folio, flt(req.amount), req.reason, req.gst_rate,
 		                approver, requested_by=req.requested_by, req=req)
@@ -7314,12 +7341,21 @@ def check_in(reservation: str, room: str | None = None,
 	waiver = (waive_early_checkin_reason or "").strip()
 	approver = None
 	if fee["amount"] and waiver:
-		if fee["waiver_approval_required"]:
+		from kamra import approval_policy
+		g = approval_policy.gate_existing(doc.property, "early_checkin_waiver",
+			setting_on=fee["waiver_approval_required"], waive_when_off=True, amount_home=fee["amount"])
+		if g.reason == "agent_origin":
+			frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
+		if g.required or supervisor_user or supervisor_pin:
 			from kamra.authz import verify_supervisor
 			approver = verify_supervisor(
 				doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user, amount=fee["amount"],
 				currency=fee["currency"], action="early_checkin_fee_waiver",
 				reference_doctype="Reservation", reference_name=doc.name, reason=waiver)
+		if g.waived:
+			approval_policy.record_waiver(g, property=doc.property, action="early_checkin_fee_waiver",
+				reference_doctype="Reservation", reference_name=doc.name, reason_code=None, reason=waiver,
+				amount=fee["amount"], currency=fee["currency"], after={"approver": approver})
 		doc.early_checkin_waived_reason = waiver
 		doc.flags.kamra_room_move_audit = True
 	if doc.status == "Confirmed":
@@ -9129,7 +9165,13 @@ def _move_option(doc, target_type, upgrade_type, rate_mode):
 
 
 def _move_approval_required(property):
-	return bool(frappe.db.get_value("Property", property, "complimentary_upgrade_approval"))
+	return _move_approval_gate(property).required
+
+
+def _move_approval_gate(property):
+	from kamra.approval_policy import gate_existing
+	return gate_existing(property, "complimentary_upgrade", waive_when_off=True,
+		setting_on=bool(frappe.db.get_value("Property", property, "complimentary_upgrade_approval")))
 
 
 def _swap_rooms(reservation, new_room, swap_reservation, reason):
@@ -9248,16 +9290,23 @@ def _move_reservation(reservation, new_room, reason, confirm_price, rate_mode,
 	upgrade_approver = None
 	reason = (reason or "").strip()
 	if classification == "Complimentary":
-		if not reason and (upgrade_type is not None or doc.status == "Checked In"
-		                   or _move_approval_required(doc.property)):
+		if not reason:
 			frappe.throw(_("Enter a reason for the complimentary upgrade."))
 		upgrade_approver = frappe.session.user
-		if _move_approval_required(doc.property):
+		g = _move_approval_gate(doc.property)
+		if g.reason == "agent_origin":
+			frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
+		if g.required or supervisor_user or supervisor_pin:
 			from kamra.authz import verify_supervisor
 			upgrade_approver = verify_supervisor(
 				doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user,
 				action="complimentary_upgrade",
 				reference_doctype="Reservation", reference_name=doc.name, reason=reason)
+		if g.waived:
+			from kamra.approval_policy import record_waiver
+			record_waiver(g, property=doc.property, action="complimentary_upgrade",
+				reference_doctype="Reservation", reference_name=doc.name, reason_code=None,
+				reason=reason, after={"approver": upgrade_approver, "room": new_room})
 	else:
 		_discount_sign_off(doc, supervisor_user, supervisor_pin)
 	from kamra.folio import room_assignment_start
@@ -9849,7 +9898,7 @@ def desk_limit_pct(property: str) -> float:
 	line (AGENT_ROLE) whoever it acts for, and with none the lowest limit
 	the property sets, so it never gives more than anyone at the desk.
 	Revenue Managers and Hotel Admins are not held to it (_can_set_rate)."""
-	from kamra.credit import _is_agent
+	from kamra.approval_policy import is_agent_origin
 	from kamra.install import AGENT_ROLE
 	from kamra.settings import get_setting
 	base = flt(get_setting(property, "rate_override_limit_pct"))
@@ -9866,7 +9915,7 @@ def desk_limit_pct(property: str) -> float:
 			tiers[key] = min(max(value, 0.0), 100.0)
 	if not tiers:
 		return base
-	if _is_agent():
+	if is_agent_origin():
 		return tiers.get(AGENT_ROLE, min(base, *tiers.values()))
 	mine = [pct for role, pct in tiers.items() if role in set(frappe.get_roles())]
 	return max(mine) if mine else base
@@ -9954,7 +10003,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	refused and no PIN is checked. check=True enforces it and returns the
 	approver."""
 	from kamra.authz import supervisors_for, verify_supervisor
-	from kamra.credit import _is_agent
+	from kamra import approval_policy
 	from kamra.pricing import entry_rate, night_rate_places, rail_for_day, rates_include_tax
 
 	inclusive = rates_include_tax(property)
@@ -10003,7 +10052,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			if rail and flt(rail.floor_price) and entry(n) < flt(rail.floor_price) - 0.5 * (10 ** -max(places, 2)):
 				floor_breach.append(str(n["date"]))
 	limit = desk_limit_pct(property)
-	agent = _is_agent()
+	agent = approval_policy.is_agent_origin()
 	manager = _can_set_rate() and not agent
 	flag = frappe.db.get_value("Rate Plan", rate_plan, "discount_eligible") if rate_plan else None
 	eligible = flag is None or bool(cint(flag))
@@ -10022,7 +10071,21 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			reason_ok = False
 	reason_sup = any(cint(c.requires_supervisor) for c in codes.values())
 	desk_needs = max_pct > limit + 0.005 or bool(floor_breach) or reason_sup
-	needs_supervisor = bool(discounted) and ((not manager and desk_needs) or comp)
+	amount_home = round(sum(max(flt(n.get("discount_amount")), flt(n.get("rate_code_amount")) - entry(n))
+	                        for n in discounted), places)
+	gates = []
+	if comp:
+		gates.append(approval_policy.gate(property, "comps", legacy_required=True, amount_home=amount_home))
+	remaining = [n for n in discounted if flt(n.get("rate")) > 0]
+	if not comp or (not manager and any(
+		cut(n) > limit + 0.005 or str(n["date"]) in floor_breach
+		or cint((codes.get(n.get("discount_reason") or reason_code) or {}).get("requires_supervisor"))
+		for n in remaining
+	)):
+		gates.append(approval_policy.gate(property, "rates",
+			legacy_required=bool(discounted and not manager and desk_needs), amount_home=amount_home))
+	g = next((decision for decision in gates if decision.required), gates[0])
+	needs_supervisor = g.required
 	out = {
 		"base_total": round(base_total, places), "discount_total": round(discount_total, places),
 		"discount_total_home": round(discount_total, places),
@@ -10030,6 +10093,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		"effective_pct": round(100 * discount_total / base_total, 2) if base_total else 0.0,
 		"max_pct": round(max_pct, 2), "limit_pct": limit,
 		"needs_supervisor": needs_supervisor, "can_set_rate": manager, "agent": agent,
+		"approval_waived_by_policy": g.waived, "approval_control": g.control, "policy_state": g.policy_state,
 		"eligible": eligible, "fixed_rate": int(fixed), "comp": comp,
 		"floor_breach": floor_breach, "reason_requires_supervisor": reason_sup,
 		"reason_ok": reason_ok,
@@ -10055,7 +10119,18 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		               "or Hotel Admin can fix the rate instead.").format(
 			frappe.db.get_value("Rate Plan", rate_plan, "rate_plan_name") or rate_plan),
 			title=_("Discount"))
+	def audit_waivers():
+		for decision in gates:
+			if decision.waived:
+				approval_policy.record_waiver(decision, property=property, action="reservation_discount",
+					reference_doctype="Property", reference_name=property, reason_code=", ".join(codes),
+					reason=", ".join(str(n["date"]) for n in discounted), amount=amount_home,
+					after={"approver": out["approver"]})
 	if not needs_supervisor:
+		if g.waived and (supervisor_user or supervisor_pin):
+			out["approver"] = _verify_discount_supervisor(property, supervisor_user, supervisor_pin,
+				amount_home=amount_home, requester=frappe.session.user)
+		audit_waivers()
 		return out
 	why = (_("A night at no charge") if comp
 	       else _("A cut of {0}% is over the front desk's limit of {1}%").format(
@@ -10063,22 +10138,23 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	       else _("A night under the rate floor") if floor_breach
 	       else _("The reason"))
 	if agent:
-		_refuse_agent_rate(_("{0} needs a manager's sign-off.").format(why))
+		frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
 	if not (supervisor_user or "").strip():
 		frappe.throw(_("{0} needs a manager's sign-off: a Hotel Admin or Finance user signs "
 		               "it off with their PIN.").format(why), frappe.PermissionError)
 	out["approver"] = _verify_discount_supervisor(
 		property, supervisor_user, supervisor_pin,
-		amount_home=round(discount_total, places),
+		amount_home=amount_home,
 		requester=frappe.session.user,
 	)
+	audit_waivers()
 	return out
 
 
 def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = False,
                          supervisor_user: str | None = None,
                          supervisor_pin: str | None = None, booked_category: str | None = None,
-                         staff_beneficiary: str | None = None) -> dict:
+                         staff_beneficiary: str | None = None, reservation=None) -> dict:
 	"""A rate plan whose category needs a sign-off (Rate Plan.rate_category
 	and the property's rate_categories: OPERA's Complimentary and House Use
 	by default) is signed off by another supervisor with their PIN whoever
@@ -10094,31 +10170,50 @@ def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = 
 	approver (Reservation.govern_rate_category).
 	{rate_category, needs_supervisor, agent, supervisors, approver}"""
 	from kamra.authz import supervisors_for, verify_supervisor
-	from kamra.credit import _is_agent
+	from kamra import approval_policy
 	from kamra.room_statistics import category_rules, rate_category
 	rules = category_rules(property)
 	category = booked_category or rate_category(property, rate_plan)
 	staff = category in rules.require_employee_beneficiary
 	roles = ("Hotel Admin", "Finance") if staff else rules.approvers
-	needs = category in rules.sign_off
-	agent = _is_agent()
+	legacy = category in rules.sign_off
+	agent = approval_policy.is_agent_origin()
+	# Employee benefits retain their independent maker/checker rule.
+	if staff:
+		g = approval_policy.gate_existing(property, "comps", setting_on=True)
+	elif not legacy and category in ("Complimentary", "House Use"):
+		g = approval_policy.gate_existing(property, "comps", setting_on=False, waive_when_off=True)
+	else:
+		g = approval_policy.gate(property, "comps", legacy_required=legacy)
+	needs = g.required
 	# the booker, and whoever set the plan's category
 	makers = [frappe.session.user,
 	          frappe.db.get_value("Rate Plan", rate_plan, "rate_category_set_by")
-	          if rate_plan and needs else None]
+	          if rate_plan and (needs or g.waived) else None]
 	if staff and staff_beneficiary:
 		from kamra.staff_benefits import employee
 		makers.append(employee(staff_beneficiary).user_id)
-	out = {"require_employee_beneficiary": staff, "rate_category": category, "needs_supervisor": needs, "agent": agent,
+	out = {"approval_waived_by_policy": g.waived, "policy_state": g.policy_state, "approval_control": g.control,
+	       "require_employee_beneficiary": staff, "rate_category": category, "needs_supervisor": needs, "agent": agent,
 	       # who can sign it off here (names only); nobody signs their own
 	       "supervisors": supervisors_for(property, roles=roles, exclude=makers)
 	       if needs and not agent else [],
 	       "approver": None}
-	if not check or not needs:
+	if not check:
+		return out
+	if g.waived and reservation is not None:
+		reservation.flags.kamra_comp_waiver = g
+	def audit_unattached(approver):
+		if g.waived and reservation is None:
+			approval_policy.record_waiver(g, property=property, action="comp_rate_sign_off",
+				reference_doctype="Rate Plan", reference_name=rate_plan, reason_code=category,
+				reason=rate_plan, after={"approver": approver})
+	if not (needs or (g.waived and (supervisor_user or supervisor_pin))):
+		audit_unattached(None)
 		return out
 	why = _("A {0} rate plan").format(_(category))
 	if agent:
-		_refuse_agent_rate(_("{0} needs a manager's sign-off.").format(why))
+		frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
 	if not (supervisor_user or "").strip():
 		frappe.throw(_("{0} needs a manager's sign-off: a {1} user signs it off with their "
 		               "PIN.").format(why, _(" or ").join(_(r) for r in roles)),
@@ -10128,6 +10223,7 @@ def comp_rate_governance(property: str, rate_plan: str | None, *, check: bool = 
 		require_staff_supervisor(supervisor_user)
 	out["approver"] = verify_supervisor(property, supervisor_user, supervisor_pin,
 	                                    roles=roles, requester=makers)
+	audit_unattached(out["approver"])
 	return out
 
 
@@ -11185,7 +11281,19 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	if not (reason or "").strip():
 		frappe.throw(_("A correction needs a reason. It goes on the record."))
 	from kamra.authz import verify_supervisor
-	approver = verify_supervisor(doc.property, supervisor or frappe.session.user, pin)
+	from kamra import approval_policy
+	deltas = {}
+	for line in hold["lines"]:
+		gross = flt(line["amount"]) * (1 + flt(line["gst_rate"]) / 100)
+		deltas[line["night"]] = deltas.get(line["night"], 0) + gross
+	from kamra.ledger import _currency_places
+	amount_home = round(sum(map(abs, deltas.values())), _currency_places(doc.property))
+	g = approval_policy.gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount_home)
+	if g.reason == "agent_origin":
+		frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
+	approver = frappe.session.user
+	if g.required or supervisor or pin:
+		approver = verify_supervisor(doc.property, supervisor or approver, pin, amount=amount_home)
 	# a folio correction: Finance or Hotel Admin only, whatever other roles
 	# a supervisor list may grow to (the POS's F&B Manager, say)
 	if not {"Finance", "Hotel Admin"} & set(frappe.get_roles(approver)):
@@ -11195,7 +11303,11 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	# the re-quote takes a discounted stay's discount rules again on the
 	# nights still to come: the correction's approver signs them off, never
 	# the person correcting (maker-checker, as amend_stay / move_reservation)
-	_discount_sign_off(doc, approver, pin)
+	if g.waived:
+		approval_policy.record_waiver(g, property=doc.property, action="correct_charged_nights",
+			reference_doctype="Reservation", reference_name=doc.name, reason_code=None, reason=reason,
+			amount=amount_home, after={"approver": approver})
+	_discount_sign_off(doc, approver if pin else None, pin)
 	doc.flags.correct_charged_nights = True
 	doc.rate_lock_key = None  # re-quote, so the save runs the correction
 	# Finance has no write on Reservation; the gate is this endpoint

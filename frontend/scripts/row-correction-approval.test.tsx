@@ -55,7 +55,7 @@ describe("Effective correction approval", () => {
             reason_codes: [{
               name: "DUPLICATE",
               description: "Duplicate payment",
-              requires_supervisor: 1,
+              requires_supervisor: Number(!requiresApproval),
               requires_approval: requiresApproval,
             }],
           }],

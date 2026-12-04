@@ -1300,9 +1300,13 @@ def early_checkin_fee(res, *, checking_in=False) -> dict:
 		"early_checkin_cutoff", "early_checkin_fee_type", "early_checkin_fee_value",
 		"early_checkin_waiver_approval",
 	], as_dict=True)
+	from kamra.approval_policy import gate_existing
+	def approval(amount):
+		return gate_existing(res.property, "early_checkin_waiver", setting_on=bool(prop.early_checkin_waiver_approval),
+		                     waive_when_off=True, amount_home=amount)
 	places = _currency_places(res.property)
 	out = {"amount": 0, "currency": property_currency(res.property), "places": places,
-	       "waiver_approval_required": bool(prop.early_checkin_waiver_approval)}
+	       "waiver_approval_required": approval(None).required}
 	if ((res.status != "Confirmed" and not checking_in)
 			or prop.early_checkin_fee_type not in ("Fixed", "Percentage")
 			or not flt(prop.early_checkin_fee_value)):
@@ -1317,6 +1321,9 @@ def early_checkin_fee(res, *, checking_in=False) -> dict:
 	if prop.early_checkin_fee_type == "Percentage":
 		value *= Decimal(str(_nightly_room_rate(res, res.check_in_date))) / 100
 	out["amount"] = _round_currency(value, places)
+	g = approval(out["amount"])
+	out.update(waiver_approval_required=g.required, approval_waived_by_policy=g.waived,
+	           approval_control=g.control, policy_state=g.policy_state)
 	if out["amount"] and out["waiver_approval_required"] and not checking_in:
 		from kamra.authz import supervisors_for
 		out["supervisors"] = supervisors_for(res.property, exclude=frappe.session.user)

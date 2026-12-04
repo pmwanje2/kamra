@@ -1045,11 +1045,11 @@ class Reservation(Document):
 		from kamra.api import comp_rate_governance
 		sign = (self.flags.get("kamra_comp_supervisor")
 		        or self.flags.get("kamra_discount_supervisor") or {})
-		gov = comp_rate_governance(self.property, self.rate_plan, check=True, booked_category=self.rate_category,
+		gov = comp_rate_governance(self.property, self.rate_plan, check=True, booked_category=self.rate_category, reservation=self,
 		                           staff_beneficiary=self.get("staff_beneficiary"),
 		                           supervisor_user=sign.get("user"),
 		                           supervisor_pin=sign.get("pin"))
-		if gov.get("approver"):
+		if gov.get("approver") or gov["approval_waived_by_policy"]:
 			self.flags.kamra_comp_governance = gov
 
 	def log_comp_sign_off(self):
@@ -1060,11 +1060,18 @@ class Reservation(Document):
 		if not gov:
 			return
 		self.flags.kamra_comp_approver = gov["approver"]
+		if gov["approval_waived_by_policy"]:
+			from kamra.approval_policy import record_waiver
+			g = self.flags.pop("kamra_comp_waiver")
+			record_waiver(g, property=self.property, action="comp_rate_sign_off",
+				reference_doctype="Reservation", reference_name=self.name, reason_code=self.rate_category,
+				reason=self.rate_plan, after={"approver": gov["approver"]})
 		from kamra.savings import log_action
-		log_action("comp_rate_sign_off", "Reservation", self.name, self.property,
+		action = "comp_rate_sign_off" if gov["approver"] else "rate_category_assignment"
+		log_action(action, "Reservation", self.name, self.property,
 		           rationale=f"{gov['rate_category']} rate plan {self.rate_plan}: "
-		                     f"signed off by {gov['approver']}",
-		           approver=gov["approver"])
+		                     f"{gov['approver'] or gov['policy_state'] or 'category sign-off disabled'}",
+		           approver=gov["approver"], after_snapshot={"policy_state": gov["policy_state"]})
 
 	def capture_contract_tariff(self):
 		"""Freeze the read resolver's reference at booking, not on later reads.
