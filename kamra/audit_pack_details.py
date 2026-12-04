@@ -43,12 +43,10 @@ def waiver_detail(row, home, codes):
 			reason = reason[len(code):].lstrip()
 	amount = after.get("amount")
 	currency = after.get("currency") or home
-	amount_home = after.get("amount_home", after.get("home_amount"))
-	if amount_home is None and amount is not None:
-		if currency == home:
-			amount_home = amount
-		elif flt(after.get("fx_rate")) > 0:
-			amount_home = flt(amount) * flt(after["fx_rate"])
+	# In a fixed-rate booking snapshot, home_amount is the agreed price for one night.
+	amount_home = amount if currency == home else after.get("amount_home")
+	if amount_home is None and amount is not None and flt(after.get("fx_rate")) > 0:
+		amount_home = flt(amount) * flt(after["fx_rate"])
 	return {
 		"user": row.actor or row.approver, "time": row.creation.strftime("%Y-%m-%d %H:%M"),
 		"action": action, "reference_doctype": row.reference_doctype, "reference_name": row.reference_name,
