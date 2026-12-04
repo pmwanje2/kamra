@@ -1,6 +1,6 @@
-import CurrencyRateField, { type RateLine } from "./quick/CurrencyRateField"
+import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
 import {
-  fixedArgs, fixedPrice, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
+  fixedArgs, fixedQuoteArgs, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
@@ -189,11 +189,12 @@ export function BookingDialog(props: {
     id: 0, fixed_rate: props.initial.fixed_rate,
     supervisor: props.initial.supervisor_user || "", pin: props.initial.supervisor_pin || "",
   }))
+  const changeAgreed = (patch: Partial<RateLine>) => setAgreed(previous => ({ ...previous, ...patch }))
   const [editingAgreed, setEditingAgreed] = useState(false)
   const agreedArgs = agreed.fixed_rate ? {
     ...fixedArgs(agreed.fixed_rate), supervisor_user: agreed.supervisor || undefined, supervisor_pin: agreed.pin || undefined,
   } : {}
-  const agreedKey = JSON.stringify(fixedPrice(agreed.fixed_rate))
+  const agreedKey = JSON.stringify(fixedQuoteArgs(agreed.fixed_rate))
   const [quoting, setQuoting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dialog = useRef<HTMLDivElement>(null)
@@ -798,7 +799,7 @@ export function BookingDialog(props: {
         extra_beds: extra.extra_beds || undefined,
         ...slotArgs,
         ...nightPricesParam,
-        ...fixedPrice(agreed.fixed_rate),
+        ...fixedQuoteArgs(agreed.fixed_rate),
         ...discountParam,
       })
         .then((q) => {
@@ -849,7 +850,7 @@ export function BookingDialog(props: {
     property: getCurrentProperty(), room_type: r.room_type, check_in_date: form.check_in_date, check_out_date: checkOut,
     adults: r.adults, children: r.children, meal_plan: r.meal_plan || undefined,
     rate_plan: r.rate_plan || form.rate_plan || undefined, company: form.company || undefined,
-    travel_agent: form.travel_agent || undefined, ...fixedPrice(r.fixed_rate),
+    travel_agent: form.travel_agent || undefined, ...fixedQuoteArgs(r.fixed_rate),
     ...(r.night_prices?.length && canSetPrice ? {night_prices:r.night_prices} : {}),
   })))
   const moreQuotes = extraQuoted?.key === extraQuoteKey ? extraQuoted.rows : []
@@ -1507,7 +1508,8 @@ export function BookingDialog(props: {
           <strong>{t("Active fixed rate")}</strong> {currencyText(agreed.fixed_rate.currency,agreed.fixed_rate.amount,loc.locale)} · {t(agreed.fixed_rate.basis === "gross" ? "incl. tax" : "excl. tax")}
           {editingAgreed ? <CurrencyRateField line={agreed} home={loc.currency} currencies={priceCurrencies}
             reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
-            change={patch=>setAgreed(prev=>({...prev,...patch}))}/> : <>
+            change={changeAgreed}/> : <>
+              <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
               <button type="button" className="px-2" onClick={()=>setEditingAgreed(true)}>{t("Edit nightly rate")}</button>
               <button type="button" onClick={()=>setAgreed({id:0,pin:"",supervisor:""})}>{t("Use published rate")}</button>
           </>}

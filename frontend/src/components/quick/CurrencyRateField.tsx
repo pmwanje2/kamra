@@ -2,12 +2,15 @@ import { useState } from "react"
 import { Pencil } from "lucide-react"
 import { useT } from "../../lib/i18n"
 import {
+  fixedRateApproval,
   needsRateReason,
   type Line,
   type Preview,
   type RateReason,
   type PriceCurrency,
 } from "../../lib/quickReservation"
+import { useLocale } from "../../lib/money"
+import { formatFxRate } from "../ContractTariff"
 import SupervisorSignOff from "../SupervisorSignOff"
 
 export type RateLine = Pick<Line, "fixed_rate" | "pin" | "supervisor" | "id">
@@ -31,6 +34,7 @@ export default function CurrencyRateField({
   reasons?: RateReason[]
 }) {
   const { t } = useT()
+  const loc = useLocale()
   const [selected, select] = useState(home)
   const f = line.fixed_rate
   const currency =
@@ -121,25 +125,39 @@ export default function CurrencyRateField({
             <span>
               {t("Locked rate: 1 {currency} = {rate} {home} · {date}", {
                 currency,
-                rate: preview.fx_rate,
+                rate: formatFxRate(preview.fx_rate, loc.locale),
                 home,
                 date: preview.fx_date,
               })}
             </span>
           )}
           {needsRateReason(preview) && <RateReasonFields {...{ line, change, reasons }} required />}
-          {(preview?.needs_supervisor || preview?.requires_supervisor) && (
-            <SupervisorSignOff
-              supervisors={preview.supervisors ?? []}
-              supervisor={line.supervisor}
-              pin={line.pin}
-              onSupervisor={(supervisor) => change({ supervisor })}
-              onPin={(pin) => change({ pin })}
-            />
-          )}
+          <FixedRateSignOff {...{ line, preview, reasons, change }} />
         </>
       )}
     </div>
+  )
+}
+
+export function FixedRateSignOff({
+  line, preview, reasons, change,
+}: {
+  line: RateLine
+  preview?: Preview
+  reasons?: RateReason[]
+  change: (patch: Partial<RateLine>) => void
+}) {
+  const reason = reasons?.find((r) => r.name === line.fixed_rate?.reason_code)
+  const approval = fixedRateApproval(preview, reason)
+  if (!approval?.needs_supervisor) return null
+  return (
+    <SupervisorSignOff
+      supervisors={approval.supervisors ?? []}
+      supervisor={line.supervisor}
+      pin={line.pin}
+      onSupervisor={(supervisor) => change({ supervisor })}
+      onPin={(pin) => change({ pin })}
+    />
   )
 }
 

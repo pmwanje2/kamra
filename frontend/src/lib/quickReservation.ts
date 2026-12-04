@@ -37,7 +37,6 @@ export interface RateReason {
 }
 export interface Approval {
   needs_supervisor?: boolean
-  requires_supervisor?: boolean
   approval_waived_by_policy?: boolean
   supervisors?: { user: string; full_name: string }[]
 }
@@ -131,20 +130,20 @@ export function usePriceCurrencies(options: Options | null, home: string) {
     [options, home],
   )
 }
-export function fixedPrice(f?: FixedRate) {
+export function fixedQuoteArgs(f?: FixedRate) {
   return f
     ? {
         fixed_rate_amount: f.amount,
         fixed_rate_currency: f.currency,
         fixed_rate_basis: f.basis,
+        fixed_rate_reason_code: f.reason_code || undefined,
       }
     : {}
 }
 export function fixedArgs(f?: FixedRate) {
   return f
     ? {
-        ...fixedPrice(f),
-        fixed_rate_reason_code: f.reason_code || undefined,
+        ...fixedQuoteArgs(f),
         fixed_rate_note: f.note || undefined,
       }
     : {}
@@ -164,9 +163,15 @@ export function needsRateReason(p?: Preview) {
     (p?.cut_pct ?? 0) > 0 || (p?.raise_pct ?? 0) > 0 || !!p?.nightly?.some((n) => n.entry !== n.published)
   )
 }
+export function fixedRateApproval(preview: Preview | undefined, reason?: RateReason): Approval | undefined {
+  if (preview && reason?.requires_supervisor && !preview.approval_waived_by_policy) {
+    return { ...preview, needs_supervisor: true }
+  }
+  return preview
+}
 export function signOffMissing(g: Approval | null | undefined, user: string, pin: string) {
   return (
-    !!(g?.needs_supervisor || g?.requires_supervisor) &&
+    !!g?.needs_supervisor &&
     !(pin.trim() && g.supervisors?.some((s) => s.user === user))
   )
 }
@@ -180,9 +185,9 @@ export function rateProblem(
   if (!(f.amount > 0) || !Number.isFinite(f.amount)) return "Enter a positive nightly rate."
   if (!p || typeof p !== "object") return "Wait for the fixed rate quote."
   if (p.raise_allowed === false) return p.message || "Rate exceeds the desk limit."
-  if (signOffMissing(p, line.supervisor, line.pin)) return "Manager sign-off required."
+  const reason = reasons.find((r) => r.name === f.reason_code)
+  if (signOffMissing(fixedRateApproval(p, reason), line.supervisor, line.pin)) return "Manager sign-off required."
   if (needsRateReason(p)) {
-    const reason = reasons.find((r) => r.name === f.reason_code)
     if (!reason) return "Pick a reason code for the agreed rate."
     if (reason.requires_supervisor && !f.note.trim()) return "Enter a note for this fixed rate."
   }
@@ -204,7 +209,7 @@ export function quoteArgs(property: string, s: Stay, r: Line) {
     children: r.children,
     meal_plan: r.meal_plan || undefined,
     rate_plan: r.rate_plan || undefined,
-    ...fixedPrice(r.fixed_rate),
+    ...fixedQuoteArgs(r.fixed_rate),
     ...(s.rooms.length === 1 && !r.fixed_rate && s.discount_value
       ? { discount_type: "Percent", discount_value: s.discount_value, discount_reason: s.discount_reason }
       : {}),
