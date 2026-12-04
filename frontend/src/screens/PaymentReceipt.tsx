@@ -3,11 +3,12 @@ import { flushSync } from "react-dom"
 import { useParams } from "react-router-dom"
 import { frappeFetch, serverError } from "../lib/api"
 import { serverLang, useT } from "../lib/i18n"
+import { formatDate } from "../lib/utils"
 import { Button } from "../components/ui/button"
 
 type Status = "original" | "copy" | "void"
 interface Receipt {
-  header: { title: string; receipt_no: string; business_date: string; received_on: string; printed_on: string;
+  header: { kind: string; title: string; receipt_no: string; business_date: string; received_on: string; printed_on: string;
     status: Status; revision: number; paper: string; amount_in_words: string; reprint_reason_required: number;
     void_reason?: string; cancelled_on?: string; transferred_to?: string }
   property: { name: string; legal_name: string; address: string; phone: string; email: string; gstin: string;
@@ -18,6 +19,10 @@ interface Receipt {
     fx_currency?: string; fx_amount?: number; exchange_rate?: number; exchange_rate_date?: string }
   running: { stay_total: number; paid_to_date: number; balance_due: number }
   legal_note: string
+}
+
+function dateTime(value?: string) {
+  return value && `${formatDate(value.slice(0, 10))} ${value.slice(11, 16)}`.trim()
 }
 
 export default function PaymentReceipt() {
@@ -49,14 +54,14 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
   const status = header.status === "void" ? t("VOID") : header.status === "copy"
     ? t("COPY – reprint {n}", {n: header.revision}) : t("ORIGINAL")
   const facts = [
-    [t("Receipt No."), header.receipt_no], [t("Business date"), header.business_date],
-    [t("Received on"), header.received_on], [t("Guest"), party.guest_name],
+    [t("Receipt No."), header.receipt_no], [t("Business date"), header.business_date && formatDate(header.business_date)],
+    [t("Received on"), dateTime(header.received_on)], [t("Guest"), party.guest_name],
     [t("Bill to"), party.bill_to !== party.guest_name && party.bill_to], [t("Stay"), stay.reservation],
-    [t("Room"), stay.room_label], [t("Stay dates"), [stay.check_in, stay.check_out].filter(Boolean).join(" – ")],
+    [t("Room"), stay.room_label], [t("Stay dates"), [stay.check_in, stay.check_out].filter(Boolean).map(formatDate).join(" – ")],
     [t("Method"), tender.mode], [t("Reference"), tender.reference],
     [t("Foreign amount"), tender.fx_currency && money(tender.fx_amount!, tender.fx_currency)],
-    [t("Exchange rate"), tender.fx_currency && [tender.exchange_rate, tender.exchange_rate_date].filter(Boolean).join(" · ")],
-    [t("Void reason"), header.void_reason], [t("Cancelled on"), header.cancelled_on], [t("Transferred to"), header.transferred_to],
+    [t("Exchange rate"), tender.fx_currency && [tender.exchange_rate, tender.exchange_rate_date && formatDate(tender.exchange_rate_date)].filter(Boolean).join(" · ")],
+    [t("Void reason"), header.void_reason], [t("Cancelled on"), dateTime(header.cancelled_on)], [t("Transferred to"), header.transferred_to],
   ]
   async function print() {
     setBusy(true)
@@ -69,6 +74,8 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       flushSync(() => setDoc(prev => prev && ({ ...prev, header: { ...prev.header, ...message } })))
       setReason("")
       window.print()
+      setDoc(prev => prev && ({ ...prev, header: { ...prev.header,
+        status: message.status === "void" ? "void" : "copy", revision: message.revision + 1 } }))
     } catch (e) {
       setError(serverError(e))
       setRefresh(count => count + 1)
@@ -104,7 +111,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       <dl>{[[t("Stay total"), running.stay_total], [t("Paid to date"), running.paid_to_date],
         [t("Balance due"), running.balance_due]].map(([label, value]) =>
         <div key={label} className="flex justify-between gap-2"><dt>{label}</dt><dd>{money(Number(value))}</dd></div>)}</dl>
-      <p>{doc.legal_note && t(doc.legal_note)}</p>
+      <p>{header.kind === "refund" ? t("Refund paid by {mode}.", {mode: tender.mode}) : doc.legal_note && t(doc.legal_note)}</p>
       <footer><p>{t("Received by {name}", { name: tender.received_by })}</p>
         <p className="mt-10 max-w-64 border-t border-control text-sm text-muted-ink">{t("Signature")}</p></footer>
     </article>

@@ -2232,10 +2232,11 @@ export default function FolioView() {
               <Button className="min-h-11 sm:min-h-0"
                 disabled={busy || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
                 onClick={() => {
-                  const pending = prepare()
+                  let pending: Window | null = null
                   void act(async () => {
                     if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
                     if (foreign && !quote?.quote) throw new Error(quote?.error || t("Wait for the settlement preview."))
+                    pending = prepare()
                     await call("kamra.api.add_folio_payment", withPin({
                       folio: folio.name,
                       mode: tender.mode,
@@ -2246,7 +2247,7 @@ export default function FolioView() {
                       idempotency_key: paymentKey,
                     }))
                     setPaymentKey(newIdempotencyKey())
-                    await posted(folio.name, paymentKey, pending).catch(e => { pending?.close(); setError(serverError(e)) })
+                    await posted(folio.name, paymentKey, pending)
                   }, message => { pending?.close(); setError(message) })
                 }}
               >

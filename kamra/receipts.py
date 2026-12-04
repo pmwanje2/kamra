@@ -18,6 +18,7 @@ class ReceiptSource(NamedTuple):
 	row: Document
 	entry: Document | None
 	number: str
+	history_key: str
 	void: bool
 	reversal: Document | None
 	native_key: str | None
@@ -37,11 +38,34 @@ def _source(doc, payment):
 	pe = None
 	exists = key and frappe.db.exists("DocType", "Payment Entry") and frappe.db.exists("Payment Entry", key)
 	if exists and frappe.has_permission("Payment Entry", "read", key):
-		pe = frappe.get_doc("Payment Entry", key)
-	reversal = next((r for r in doc.payments if r.get("reversal_of") and r.reversal_of in (key, row.name)), None)
+		candidate = frappe.get_doc("Payment Entry", key)
+		if candidate.get("kamra_ref") == doc.name:
+			pe = candidate
+	originals = {row.name}
+	if row.get("payment_entry"):
+		originals.add(row.payment_entry)
+	if pe:
+		originals.add(pe.name)
+	reversal = next((r for r in doc.payments if r.get("reversal_of") in originals or r.get("refund_of") in originals), None)
 	void = bool((pe and pe.docstatus == 2) or reversal or row.get("transferred_to") or row.get("reversal_of"))
-	number = pe.name if pe else f"{doc.name}/{row.idx}"
-	return ReceiptSource(row, pe, number, void, reversal, key if exists else None)
+	fallback = f"{doc.name}/{row.idx}"
+	return ReceiptSource(row, pe, pe.name if pe else fallback, row.get("payment_entry") or fallback,
+		void, reversal, key if exists else None)
+
+
+def _history_numbers(doc, source):
+	"""Include the display numbers used by older printers; new writes use only history_key."""
+	row = source.row
+	numbers = {source.history_key, f"{doc.name}/{row.idx}"}
+	# A legacy plain reference could be the only link. Match the old number
+	# only when it belongs to this folio and uniquely identifies this row.
+	if (not row.get("payment_entry") and source.native_key and row.reference == source.native_key
+			and not any(r.name != row.name and source.native_key in (r.get("payment_entry"), r.reference)
+				for r in doc.payments)
+			and frappe.get_meta("Payment Entry").has_field("kamra_ref")
+			and frappe.db.exists("Payment Entry", {"name": source.native_key, "kamra_ref": doc.name})):
+		numbers.add(source.native_key)
+	return sorted(numbers)
 
 
 def _history(folio, number):
@@ -50,9 +74,14 @@ def _history(folio, number):
 
 def _payment(row, pe, native_key, home):
 	internal_refs = {native_key, row.name, row.parent, row.get("payment_entry"), row.get("reversal_of"),
-		row.get("idempotency_key")}
-	ref = next((value for value in (row.reference, pe and pe.get("reference_no"))
-		if value and value not in internal_refs and not value.startswith("deposit:")), None)
+		row.get("idempotency_key"), pe and pe.get("reference_no")}
+	ref = row.reference
+	if not ref or ref in internal_refs or ref.startswith("deposit:"):
+		ref = None
+	elif not pe and native_key and frappe.get_meta("Payment Entry").has_field("kamra_ref") and frappe.db.exists(
+		"Payment Entry", {"name": native_key, "kamra_ref": row.parent, "reference_no": ref}
+	):
+		ref = None
 	owner = (pe and pe.owner) or row.owner
 	result = dict(mode=row.mode, amount=row.amount, currency=home if row.fx_amount else row.currency or home, reference=ref,
 		received_by=get_fullname(owner) if owner else None, exchange_rate=row.exchange_rate,
@@ -84,14 +113,18 @@ def _payment(row, pe, native_key, home):
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
 def payment_receipt(folio: str, payment: str) -> dict:
 	doc = _read_folio(folio)
-	row, pe, number, void, reversal, native_key = _source(doc, payment)
-	revision = frappe.db.get_value("Folio Reprint", _history(folio, number), "revision", order_by="revision desc")
+	source = _source(doc, payment)
+	row, pe, number, _canonical, void, reversal, native_key = source
+	prior_prints = frappe.db.count("Folio Reprint", _history(folio, ("in", _history_numbers(doc, source))))
 	prop = frappe.get_cached_doc("Property", doc.property)
 	pack = localization.pack_for(doc.property)
 	loc = pack.locale(prop)
 	home = loc.get("currency") or prop.currency
 	tender = _payment(row, pe, native_key, home)
 	if row.payment_kind == "Refund" or row.amount < 0:
+		tender["amount"] = abs(tender["amount"])
+		if tender["fx_amount"] is not None:
+			tender["fx_amount"] = abs(tender["fx_amount"])
 		kind, title, note = "refund", _("Refund Voucher"), _("Refund paid by {mode}.").format(mode=tender["mode"])
 	elif row.payment_kind == "Advance":
 		kind, title = "advance_deposit", _("Advance Deposit Receipt")
@@ -104,8 +137,8 @@ def payment_receipt(folio: str, payment: str) -> dict:
 	total = balance.get("total", doc.grand_total)
 	paid = balance.get("paid", doc.payments_total)
 	return {
-		"header": dict(kind=kind, title=title, receipt_no=number, revision=revision,
-			status="void" if void else "copy" if revision else "original",
+		"header": dict(kind=kind, title=title, receipt_no=number, revision=prior_prints + 1 if prior_prints else 0,
+			status="void" if void else "copy" if prior_prints else "original",
 			void_reason=row.get("void_reason") or (pe and pe.get("void_reason")) or (reversal and reversal.get("void_reason")),
 			cancelled_on=row.get("cancelled_on") or (pe and pe.docstatus == 2 and (pe.get("cancelled_on") or pe.modified))
 				or (reversal and reversal.creation),
@@ -132,19 +165,18 @@ def payment_receipt(folio: str, payment: str) -> dict:
 def record_receipt_print(folio: str, payment: str, reason: str | None = None) -> dict:
 	doc = _read_folio(folio, lock=True)
 	source = _source(doc, payment)
-	number = source.number
-	history = _history(folio, number)
+	history = _history(folio, source.history_key)
 	# Locking read sees the previous printer's commit even under repeatable read.
 	rows = frappe.qb.DocType("Folio Reprint")
 	existing = (frappe.qb.from_(rows).select(rows.name).where((rows.folio == folio)
-		& (rows.reprint_of == history["reprint_of"]) & (rows.internal_number == number)).for_update().run())
+		& (rows.reprint_of == history["reprint_of"]) & rows.internal_number.isin(_history_numbers(doc, source))).for_update().run())
 	revision = len(existing) + 1
 	reason = (reason or "").strip()
 	if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
 		frappe.throw(_("Enter a reason to reprint this receipt."))
-	frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=number,
+	frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
 		printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
-	return dict(receipt_no=number, revision=revision, status="void" if source.void else "original" if revision == 1 else "copy")
+	return dict(receipt_no=source.number, revision=revision, status="void" if source.void else "original" if revision == 1 else "copy")
 
 
 @frappe.whitelist()
@@ -153,6 +185,13 @@ def posted_receipt_action(folio: str, idempotency_key: str) -> dict:
 	"""Resolve the specific submission, including replay after a lost response."""
 	doc = _read_folio(folio)
 	row = next((r for r in doc.payments if idempotency_key and r.idempotency_key == idempotency_key), None)
+	if (not row and idempotency_key and any(r.get("payment_entry") for r in doc.payments)
+			and frappe.db.exists("DocType", "Payment Entry") and frappe.get_meta("Payment Entry").has_field("kamra_ref")):
+		entry = frappe.db.get_value("Payment Entry", {
+			"kamra_ref": doc.name, "reference_no": idempotency_key, "docstatus": 1,
+		}, "name")
+		if entry:
+			row = next((r for r in doc.payments if r.get("payment_entry") == entry), None)
 	return dict(payment=row.name if row else None, preference=get_setting(doc.property, "print_receipt_after_payment"))
 
 

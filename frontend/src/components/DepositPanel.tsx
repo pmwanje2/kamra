@@ -51,7 +51,11 @@ export function usePostedReceipt(property: string | null) {
   async function posted(folio: string, key: string, pending: Window | null) {
     setReceipt(null)
     const result = await call<{payment: string | null; preference: string}>("kamra.receipts.posted_receipt_action",
-      { folio, idempotency_key: key })
+      { folio, idempotency_key: key }).catch(() => null)
+    if (!result) {
+      pending?.close()
+      return
+    }
     if (result.preference !== "always" || !result.payment) pending?.close()
     if (!result.payment || result.preference === "never") return
     const href = toFullPath(`/receipt/${encodeURIComponent(folio)}/${encodeURIComponent(result.payment)}`)
@@ -107,13 +111,14 @@ export default function DepositPanel(props: {
   }
 
   async function record() {
-    const pending = prepare()
+    let pending: Window | null = null
     setBusy(true)
     setError(null)
     try {
       if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
       if (foreign && !fx?.quote) throw new Error(fx?.error || t("Wait for the settlement preview."))
       if (pinStatus?.required) await ensureUnlocked()
+      pending = prepare()
       const r = await call<{ folio: string; deposit: DepositState }>("kamra.api.record_advance", {
         reservation: props.reservation,
         amount: Number(amount),
