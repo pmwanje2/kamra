@@ -41,11 +41,14 @@ class TestBookingFixedRate(AuditTestCase):
 			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Breakfast",
 			"package_elements": [{"element_name": "Breakfast", "element_type": "Meal",
 			                      "transaction_code": "1400", "allowance_basis": "Per Adult Night",
-			                      "unit_allowance": 20000, "included_in_rate": 1}],
+			                      "unit_allowance": 20000, "included_in_rate": 1, "tax_inclusive": 1}],
 		}).insert().name
 
 	def test_tankhill(self):
-		quote = self.quote(meal_plan=self.breakfast())
+		plan = frappe.get_doc({"doctype": "Rate Plan", "property": PROP, "code": "BB",
+		                       "rate_plan_name": "Bed and breakfast", "modifier_type": "Percent",
+		                       "modifier_value": 0}).insert().name
+		quote = self.quote(meal_plan=self.breakfast(), rate_plan=plan)
 		self.assertEqual((quote["total_home"], quote["total_quote_currency"], quote["cut_pct"]),
 		                 (666000, 180, 11.2))
 		self.assertEqual(len(quote["nightly"]), 3)
@@ -63,7 +66,7 @@ class TestBookingFixedRate(AuditTestCase):
 
 	def test_inclusive_levy_leaves_cleaning_separate(self):
 		frappe.db.set_value("Property", PROP, {"room_levy_inclusive": 1, "room_levy_per_night": 1000,
-		                                      "cleaning_fee": 5000})
+		                                      "cleaning_fee": 5000, "cleaning_fee_taxable": 0})
 		frappe.clear_document_cache("Property", PROP)
 		q = api.get_quote(**self.stay, fixed_rate_amount=222000, fixed_rate_currency="UGX",
 		                  fixed_rate_basis="gross")
@@ -128,7 +131,7 @@ class TestBookingFixedRate(AuditTestCase):
 		options = api.booking_options(PROP)
 		self.assertTrue({"salutations", "price_currencies", "desk_limit_pct", "desk_rate_raise_limit_pct",
 		                 "rates_include_tax", "fixed_rate_reason_codes"} <= options.keys())
-		salutation = frappe.get_all("Salutation", pluck="name", limit=1)[0]
+		salutation = frappe.get_doc({"doctype": "Salutation", "salutation": "UT Dr"}).insert().name
 		doc = self.book(fixed_rate_reason_code="RATE-PROMO", salutation=salutation)
 		self.assertEqual(doc.salutation, salutation)
 		self.assertEqual(next(row.salutation for row in api.guest_search("Fixed Desk") if row.name == doc.guest),

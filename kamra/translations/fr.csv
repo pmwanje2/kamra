@@ -160,7 +160,6 @@ Agreed fee {0} for {1}. Confirm with the guest before posting.,Frais convenus de
 Agreed Nightly Rate,Tarif par nuit convenu
 Agreed Rate,Tarif convenu
 Agreed rate,Tarif convenu
-Agreed rate currency must be {0}.,La devise du tarif convenu doit être {0}.
 AI access (MCP),Accès IA (MCP)
 AI access over MCP,Accès IA via MCP
 "AI access over MCP is turned off for {0}. A hotel admin can turn it on under Settings, AI access (MCP).","L'accès IA via MCP est désactivé pour {0}. Un administrateur hôtel peut l'activer dans Paramètres, Accès IA (MCP)."
@@ -3246,3 +3245,12 @@ Outlet verification unavailable. Figures shown are partial.,Les données des poi
 "Add an 'AI Assistant: 0' line first, so AI agents keep their own limit.",Ajoutez d’abord une ligne « AI Assistant: 0 » pour que les agents IA conservent leur propre limite.
 Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
 Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.
+"No {0} exchange rate is available for {1}. Add an approved selling rate in Currency Exchange, or quote in {2}.",Aucun taux de change {0} n’est disponible pour le {1}. Ajoutez un taux de vente approuvé dans les cours de change ou établissez le devis en {2}.
+Choose gross or net for the fixed rate.,Choisissez TTC ou HT pour le tarif fixe.
+This net rate sits on a tax-slab boundary; enter the rate including tax.,Ce tarif net se situe au seuil d’une tranche de taxe. Saisissez le tarif TTC.
+The fixed rate {0} is below the breakfast/package included in it ({1}). Raise the rate or choose a room-only plan.,Le tarif fixe {0} est inférieur au petit-déjeuner ou au forfait inclus ({1}). Augmentez le tarif ou choisissez une formule chambre seule.
+A fixed rate replaces discounts and typed prices; use one.,Le tarif fixe remplace les remises et les prix saisis. Choisissez une seule option.
+Quoted {0} {1} @ {2},Devis de {1} {0} au taux de {2}
+Enter a note for this fixed rate.,Saisissez une note pour ce tarif fixe.
+Unknown salutation.,Civilité inconnue.
+Salutation,Civilité

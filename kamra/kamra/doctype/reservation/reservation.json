@@ -10,6 +10,7 @@
  "field_order": [
   "property",
   "guest",
+  "salutation",
   "guest_name",
   "column_break_a",
   "status",
@@ -183,6 +184,13 @@
   "relocation_recovery_reference"
  ],
  "fields": [
+  {
+   "fieldname": "salutation",
+   "fieldtype": "Data",
+   "label": "Salutation",
+   "fetch_from": "guest.salutation",
+   "read_only": 1
+  },
   {
    "fieldname": "share_group_id",
    "fieldtype": "Data",
