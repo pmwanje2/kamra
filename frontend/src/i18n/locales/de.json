@@ -927,6 +927,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig vom {from} bis {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Buchkurs ({type}) · gültig ab {from}",
   "{currency} at today's settlement rate": "{currency} zum heutigen Abrechnungskurs",
+  "Change to give {amount}": "Rückgeld {amount}",
   "Advance Deposit Receipt": "Anzahlungsbeleg",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Anzahlung für Ihren Aufenthalt erhalten. Dies ist keine Steuerrechnung. Die Steuerrechnung wird bei der Abreise ausgestellt.",
   "COPY – reprint {n}": "KOPIE – Nachdruck {n}",
@@ -963,5 +964,10 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Guthaben {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Gesamt {total} zum Kurs {rate} ({date}, {policy}) · Bezahlt {paid} · Beglichen",
-  "FX rate diff {amount}": "Kursdifferenz {amount}"
+  "FX rate diff {amount}": "Kursdifferenz {amount}",
+  "Override room discount": "Rabatt für dieses Zimmer ändern",
+  "A fixed rate replaces discounts and typed prices; use one.": "Ein Festpreis ersetzt Rabatte und manuell eingegebene Preise. Wählen Sie eine Option.",
+  "Apply to all rooms": "Auf alle Zimmer anwenden",
+  "The room discount changed. Review the booking and try again.": "Der Zimmerrabatt hat sich geändert. Prüfen Sie die Buchung und versuchen Sie es erneut.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Ein Gruppenrabatt von bis zu {0}% erfordert die Genehmigung der Leitung."
 }

@@ -312,8 +312,9 @@ class TestBookingFixedRate(AuditTestCase):
 				api.create_group_booking(PROP, "Denied group", d(1), d(3), rooms, "Guest",
 				                         fixed_rate_reason_code="RATE-PROMO")
 			self.assertFalse(frappe.db.exists("Group Booking", {"group_name": "Denied group"}))
+			rooms[1].update(supervisor_user=self.supervisor(), supervisor_pin="4321")
 			out = api.create_group_booking(PROP, "Signed group", d(1), d(3), rooms, "Guest",
-			                               fixed_rate_reason_code="RATE-PROMO", supervisor=self.supervisor(), supervisor_pin="4321")
+			                               fixed_rate_reason_code="RATE-PROMO")
 			self.assertEqual(len(out["created"]), 2)
 
 	def test_supervisor_reason_within_desk_limit(self):
@@ -378,12 +379,12 @@ class TestBookingFixedRate(AuditTestCase):
 		ensure_user(room_manager, ["Hotel Admin"])
 		frappe.get_doc({"doctype": "Cashier PIN", "user": room_manager, "pin": "2857"}).insert()
 		row = dict(room_type=self.rt, fixed_rate_amount=200000)
-		rooms = [row, {**row, "rate_plan": plans[1], "fixed_rate_reason_code": "RATE-MGR",
+		rooms = [{**row, "supervisor_user": group_manager, "supervisor_pin": "4321"},
+		         {**row, "rate_plan": plans[1], "fixed_rate_reason_code": "RATE-MGR",
 		               "fixed_rate_note": "Room terms", "supervisor_user": room_manager, "supervisor_pin": "2857"}]
 		with patch.object(api, "_can_set_rate", return_value=False):
 			out = api.create_group_booking(PROP, "Row terms", d(1), d(3), rooms, "Guest", rate_plan=plans[0],
-			                               fixed_rate_reason_code="RATE-PROMO", fixed_rate_note="Group terms",
-			                               supervisor=group_manager, supervisor_pin="4321")
+			                               fixed_rate_reason_code="RATE-PROMO", fixed_rate_note="Group terms")
 		docs = [frappe.get_doc("Reservation", name) for name in out["created"]]
 		self.assertEqual([doc.rate_plan for doc in docs], plans)
 		self.assertEqual([doc.status for doc in docs], ["Confirmed", "Confirmed"])

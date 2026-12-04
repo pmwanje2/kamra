@@ -45,7 +45,7 @@ interface Quote {
   nights: { date: string; rate: number; meal: number }[]
   /** room nights, then each inclusion, fee and discount: with tax, the total */
   lines: { component: string; description: string; amount: number }[]
-  totals: { before_tax: number; tax: number; discount: number; total: number; deposit_due: number }
+  totals: { before_tax: number; tax: number; discount: number; total: number; deposit_due: number; tax_display?: { text: string } | null }
   cancellation: { free_now: boolean; free_until: string | null; fee_label: string }
   /** written by the server for this booking, matching the lines */
   terms: string[]
@@ -198,7 +198,11 @@ export default function BookingQuotation() {
                 <td className="pt-2 text-end" colSpan={reference ? 2 : 1}>{money(line.amount)}</td>
               </tr>
             ))}
-            <tr><td className="text-end text-muted-ink">{translate(p.tax_label)}</td><td className="text-end" colSpan={reference ? 2 : 1}>{money(totals.tax)}</td></tr>
+            {totals.tax_display ? (
+              <tr><td className="text-end" colSpan={reference ? 3 : 2}>{totals.tax_display.text}</td></tr>
+            ) : (
+              <tr><td className="text-end text-muted-ink">{translate(p.tax_label)}</td><td className="text-end" colSpan={reference ? 2 : 1}>{money(totals.tax)}</td></tr>
+            )}
             <tr className="text-base font-semibold"><td className="pt-1 text-end">{translate("Total")}</td><td className="pt-1 text-end" colSpan={reference ? 2 : 1}>{money(totals.total)}</td></tr>
             {reference && <tr className="text-secondary-ink">
               <td className="pt-1 text-end">{translate("Total in rate currency")}</td>

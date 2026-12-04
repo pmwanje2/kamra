@@ -927,6 +927,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Kurs pembukuan ({type}) · berlaku dari {from} hingga {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Kurs pembukuan ({type}) · berlaku sejak {from}",
   "{currency} at today's settlement rate": "{currency} dengan kurs penyelesaian hari ini",
+  "Change to give {amount}": "Kembalian yang harus diberikan {amount}",
   "Advance Deposit Receipt": "Kuitansi uang muka",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Uang muka untuk masa inap Anda telah diterima. Kuitansi ini bukan faktur pajak. Faktur pajak diterbitkan saat check-out.",
   "COPY – reprint {n}": "SALINAN – cetak ulang {n}",
@@ -963,5 +964,10 @@
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Saldo {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Uang muka {balance}",
   "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled": "Total {total} dengan kurs {rate} ({date}, {policy}) · Dibayar {paid} · Lunas",
-  "FX rate diff {amount}": "Selisih kurs {amount}"
+  "FX rate diff {amount}": "Selisih kurs {amount}",
+  "Override room discount": "Ubah diskon kamar ini",
+  "A fixed rate replaces discounts and typed prices; use one.": "Tarif tetap menggantikan diskon dan harga yang dimasukkan secara manual. Pilih salah satu.",
+  "Apply to all rooms": "Terapkan ke semua kamar",
+  "The room discount changed. Review the booking and try again.": "Diskon kamar berubah. Periksa pemesanan dan coba lagi.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Diskon grup hingga {0}% memerlukan persetujuan manajer."
 }
