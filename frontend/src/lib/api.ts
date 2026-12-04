@@ -144,6 +144,7 @@ export function serverError(e: unknown): string {
   // 5xx is an unhandled crash (frappe.throw answers 4xx): the text is internals
   if (!status || status < 500) {
     let first = ""
+    let alertFallback = ""
     let flagged = ""
     let raising = ""
     const unsafe = /Traceback|File ".*", line \d+/
@@ -159,8 +160,12 @@ export function serverError(e: unknown): string {
               ? message.map(item => htmlToText(String(item)).trim()).filter(Boolean).join("; ")
               : htmlToText(message).trim()
             if (!text || unsafe.test(text)) continue
-            first ||= text
             if (msg.raise_exception) raising = text
+            if (msg.alert) {
+              alertFallback ||= text
+              continue
+            }
+            first ||= text
             if (msg.indicator === "red" || msg.indicator === "error") flagged ||= text
           } catch {
             // A malformed entry can precede a valid refusal.
@@ -177,6 +182,7 @@ export function serverError(e: unknown): string {
     const exc = htmlToText(exception.replace(/^[\w.]*(?:Error|Exception)(?::\s*|$)/, "")).trim()
     if (exc && !/^[\w.]+$/.test(exc) && !unsafe.test(exc)) return translate(exc)
     if (!exc && first) return translate(first)
+    if (!exception && !parsed.exc_type && alertFallback) return translate(alertFallback)
   }
   if (status === 403)
     return translate("You don't have permission for that, or your session ended - sign in again if this persists.")
