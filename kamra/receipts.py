@@ -100,8 +100,6 @@ def _prior_issues(folio, source, lock=False):
 
 	rows = frappe.qb.DocType("Folio Reprint")
 	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
-	if native:
-		scope |= rows.internal_number == native
 	history = frappe.qb.from_(rows).select(rows.name).where((rows.reprint_of == "Payment Receipt") & scope)
 	prior = len((history.for_update() if lock else history).run())
 	if native and frappe.db.table_exists("Comment"):
@@ -235,15 +233,22 @@ def payment_receipt(folio: str, payment: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
 def record_receipt_print(folio: str, payment: str, reason: str | None = None) -> dict:
-	doc = _read_folio(folio, lock=True)
-	source = _source(doc, payment)
-	history = _history(folio, source.history_numbers[0])
-	revision = _prior_issues(folio, source, lock=True) + 1
-	reason = (reason or "").strip()
-	if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
-		frappe.throw(_("Enter a reason to reprint this receipt."))
-	frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
-		printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
+	try:
+		doc = _read_folio(folio, lock=True)
+		source = _source(doc, payment)
+		history = _history(folio, source.history_numbers[0])
+		revision = _prior_issues(folio, source, lock=True) + 1
+		reason = (reason or "").strip()
+		if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
+			frappe.throw(_("Enter a reason to reprint this receipt."))
+		frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
+			printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
+	except Exception as exc:
+		from kamra.api import _is_snapshot_conflict
+
+		if not _is_snapshot_conflict(exc):
+			raise
+		frappe.throw(_("The print station could not print.") + " " + _("Try again"))
 	return dict(receipt_no=source.number, revision=revision, legend="VOID" if source.void else copy_legend(revision),
 		status="void" if source.void else "original" if revision == 1 else "copy")
 
