@@ -13,9 +13,10 @@ it.each([[80, "Estimated balance due"], [-15, "Credit on stay"]] as const)("prin
     estimate: { grand_total: 100, balance }, tax_display: { inclusive: true, amount: 15, label: "VAT" },
   }
   const html = renderToStaticMarkup(<ProformaDocument payload={{ proforma: "PF-FOLIO-2026-00003-01", invoice, issued_on: "2026-12-01" }} />)
-  for (const value of ["Hotel Ltd", "Hill Road", "TIN123", "PF-FOLIO-2026-00003-01", "ORIGINAL", "Suite night",
+  for (const value of ["Hotel Ltd", "Hill Road", "TIN123", "PF-FOLIO-2026-00003-01", "Suite night",
     "Deposits and payments received", "Transfer", "CUSTOMER123", "PE-7", "Estimated total", "of which VAT ≈",
     "Less received", label, "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out."]) expect(html).toContain(value)
+  expect(html).not.toMatch(/ORIGINAL|COPY \d+/)
   expect(html).not.toContain("VAT UGX 0")
   expect(html).not.toContain("-15")
 })

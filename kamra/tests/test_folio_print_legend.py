@@ -69,6 +69,55 @@ class TestFolioPrintLegend(AuditTestCase):
 		self.assertIn("payments", result["invoice"])
 		self.assertEqual(result["invoice"]["tax_display"], basis)
 
+	def test_tax_basis_configuration_error(self):
+		frappe.get_doc({
+			"doctype": "Server Script", "name": "UT Proforma Tax Basis",
+			"script_type": "API", "api_method": "hospitality_kamra.tax_basis",
+			"script": 'frappe.throw("HSP-TAX-002: Missing invoice tax basis")',
+		}).insert(ignore_permissions=True)
+		frappe.msgprint("PRE-EXISTING WARNING")
+		before = list(frappe.local.message_log)
+		self.assertIsNone(ledger.generate_proforma(self.folio)["invoice"]["tax_display"])
+		self.assertEqual(frappe.local.message_log, before)
+
+	def test_tax_basis_permission_warning_survives(self):
+		def deny(property):
+			frappe.throw("Denied", frappe.PermissionError)
+
+		frappe.msgprint("PRE-EXISTING WARNING")
+		before = list(frappe.local.message_log)
+		with patch("kamra.erp_bridge.is_bridge_active", return_value=True), patch("kamra.pricing.tax_basis", deny):
+			self.assertIsNone(ledger.generate_proforma(self.folio)["invoice"]["tax_display"])
+		self.assertEqual(frappe.local.message_log, before)
+
+	def test_stay_payments_reconcile_with_security_deposit(self):
+		doc = frappe.get_doc("Folio", self.folio)
+		for kind, amount in (("Advance", 800000), ("Security Deposit", 100000)):
+			doc.append("payments", {"mode": "Cash", "payment_kind": kind, "amount": amount,
+				"posting_date": now_datetime().date(), "reference": "Guest transfer"})
+		from kamra.folio import _recalculate
+
+		_recalculate(doc)
+		doc.save()
+		self.assertEqual(doc.payments_total, 800000)
+		invoice = ledger.generate_proforma(self.folio)["invoice"]
+		payments = invoice["payments"]
+		self.assertEqual(sum(p["amount"] for p in payments), invoice["folio"]["payments_total"])
+		self.assertEqual([(p["amount"], p["mode_label"], p["receipt_no"], p["reference"]) for p in payments],
+			[(800000, "Cash", f"{self.folio}/1", "Guest transfer")])
+
+	def test_estimate_adds_exclusive_tax_only(self):
+		frappe.db.set_value("Folio", self.folio, {
+			"grand_total": 1259536, "payments_total": 800000, "balance": 459536,
+		})
+		for inclusive, total in ((True, 1259536), (False, 1486252)):
+			with self.subTest(inclusive=inclusive), patch("kamra.tax_display.estimate", return_value={
+				"inclusive": inclusive, "amount": 192133 if inclusive else 226716, "label": "VAT",
+			}):
+				estimate = ledger.generate_proforma(self.folio)["invoice"]["estimate"]
+				self.assertEqual(estimate["grand_total"], total)
+				self.assertEqual(estimate["balance"], total - 800000)
+
 	def test_proforma_names(self):
 		names = [
 			frappe.get_doc({
@@ -149,9 +198,26 @@ class TestClosedFolioPrintLegend(fiscal_fixtures.FiscalStayFixture):
 			ledger.record_folio_reprint(self.folio, document)
 		self.settle()
 		with fiscal_fixtures.FiscalFolioTests.owned_fiscal_reader(self, fiscal_fixtures.FISCALISED):
+			def prints():
+				return api.folio_invoice(self.folio)["document"]["prints"]
+
+			self.assertEqual(prints(), 0)
+			for _ in range(2):
+				ledger.record_folio_reprint(self.folio, "Interim Folio")
+			self.assertEqual(prints(), 0)
 			first = api.reprint_fiscal_folio(self.folio)
+			self.assertEqual(prints(), 1)
 			second = api.reprint_fiscal_folio(self.folio)
+			self.assertEqual(prints(), 2)
 		self.assertEqual(first["document"]["number"], fiscal_fixtures.INVOICE)
 		self.assertTrue(first["document"]["is_final"])
 		self.assertEqual((first["revision"], first["legend"]), (1, "ORIGINAL"))
 		self.assertEqual((second["revision"], second["legend"]), (2, "COPY 1"))
+
+	def test_fully_credited_invoice_is_void(self):
+		self.settle()
+		gross = frappe.db.get_value("Folio", self.folio, "grand_total")
+		ledger.issue_credit_note(self.folio, gross / 2, "Partial adjustment")
+		self.assertFalse(api.folio_invoice(self.folio)["document"]["is_void"])
+		ledger.issue_credit_note(self.folio, gross / 2, "Reverse remaining charges")
+		self.assertTrue(api.folio_invoice(self.folio)["document"]["is_void"])
