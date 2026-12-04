@@ -16,6 +16,7 @@ from unittest.mock import patch
 import frappe
 
 from kamra import api, checkin, localization
+from kamra.tests.test_payment_rate_window import BookRateFixture
 from kamra.tests.audit_fixtures import (
 	PROP_A,
 	PROP_B,
@@ -69,7 +70,7 @@ def add_code(doctype: str, code: str, **fields) -> str:
 	                       **fields}).insert(ignore_permissions=True).name
 
 
-class ConfigurableMastersTestCase(AuditTestCase):
+class ConfigurableMastersTestCase(BookRateFixture, AuditTestCase):
 	properties = (PROP_A, PROP_B)
 
 	def setUp(self):
@@ -415,7 +416,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 		self.assertEqual(pm_b, f"{PROP_B}::UT Patch Airtel")
 
 	def test_standalone_fx_payment_gates_on_tender_type_and_locale_exposes_tender_types(self):
-		from kamra import cashier, ledger
+		from kamra import cashier
 		from kamra.folio import open_folio
 
 		make_property(PROP_A, country="Uganda", currency="UGX", business_date=TODAY)
@@ -436,7 +437,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 			self.assertNotIn(code, loc_b["payment_tender_types"])
 
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
-		ledger.upsert_exchange_rate(PROP_A, "USD", 3700, 3750)
+		self.publish(TODAY, 3725, "USD")
 		res = self.booking()
 		folio_name = open_folio(res)
 		cashier.open_session(PROP_A, opening_float=0)
@@ -551,7 +552,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 	# ── PR #47 R2: OPERA/SAP cashier, FX drawers, permissions, POS, groups ─
 
 	def test_custom_cash_fx_posts_to_foreign_drawer_not_expected_cash(self):
-		from kamra import cashier, ledger
+		from kamra import cashier
 		from kamra.folio import open_folio
 
 		make_property(PROP_A, country="Uganda", currency="UGX", business_date=TODAY)
@@ -560,8 +561,8 @@ class ConfigurableMastersTestCase(AuditTestCase):
 		         tender_type="Cash", mode_of_payment="Front Desk UGX Till")
 		add_code("Payment Method", "UT USD Box", property=PROP_A,
 		         tender_type="Foreign Cash", mode_of_payment="Front Desk USD Box")
-		ledger.upsert_exchange_rate(PROP_A, "USD", 3700, 3700)
-		ledger.upsert_exchange_rate(PROP_A, "EUR", 4000, 4000)
+		self.publish(TODAY, 3700, "USD")
+		self.publish(TODAY, 4000, "EUR")
 
 		res = self.booking()
 		folio_name = open_folio(res)
@@ -627,14 +628,14 @@ class ConfigurableMastersTestCase(AuditTestCase):
 		self.assertEqual(rev_by_ccy["USD"]["variance_fx"], -1.0)
 
 	def test_refund_of_foreign_cash_type_keeps_right_tender_and_currency(self):
-		from kamra import cashier, ledger
+		from kamra import cashier
 		from kamra.folio import open_folio
 
 		make_property(PROP_A, country="Uganda", currency="UGX", business_date=TODAY)
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
 		add_code("Payment Method", "UT USD Box", property=PROP_A,
 		         tender_type="Foreign Cash", mode_of_payment="Front Desk USD Box")
-		ledger.upsert_exchange_rate(PROP_A, "USD", 3700, 3700)
+		self.publish(TODAY, 3700, "USD")
 
 		res = self.booking()
 		folio_name = open_folio(res)
@@ -684,7 +685,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 		self.assertEqual(usd["expected_fx"], 5.0)
 
 	def test_reclassify_custom_cash_fx_to_foreign_cash_keeps_drawers_balanced(self):
-		from kamra import cashier, ledger
+		from kamra import cashier
 		from kamra.folio import open_folio
 		from kamra.tests.audit_fixtures import ensure_user
 
@@ -694,7 +695,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 		         tender_type="Cash", mode_of_payment="Front Desk UGX Till")
 		add_code("Payment Method", "UT USD Box", property=PROP_A,
 		         tender_type="Foreign Cash", mode_of_payment="Front Desk USD Box")
-		ledger.upsert_exchange_rate(PROP_A, "USD", 3700, 3700)
+		self.publish(TODAY, 3700, "USD")
 
 		sup = ensure_user("ut.r2.sup@test.local", ["Finance"])
 		if not frappe.db.exists("Cashier PIN", sup):
@@ -781,14 +782,14 @@ class ConfigurableMastersTestCase(AuditTestCase):
 			pos.pay_order(order_b, "Mobile Money")
 
 	def test_night_audit_check_open_tills_uses_tender_type_and_separates_fx(self):
-		from kamra import cashier, ledger, night_audit
+		from kamra import cashier, night_audit
 		from kamra.folio import open_folio
 
 		make_property(PROP_A, country="Uganda", currency="UGX", business_date=TODAY)
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
 		add_code("Payment Method", "UT Front Desk Till", property=PROP_A,
 		         tender_type="Cash", mode_of_payment="Front Desk UGX Till")
-		ledger.upsert_exchange_rate(PROP_A, "USD", 3700, 3700)
+		self.publish(TODAY, 3700, "USD")
 
 		res = self.booking()
 		folio_name = open_folio(res)
@@ -922,7 +923,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 			frappe.clear_cache(user=fin_user)
 
 	def test_historical_cashier_txns_and_backfill_patch_leave_closed_shifts_untouched(self):
-		from kamra import cashier, ledger
+		from kamra import cashier
 		from kamra.folio import open_folio
 		from kamra.patches.v48 import backfill_open_cashier_txn_currency
 
@@ -930,7 +931,7 @@ class ConfigurableMastersTestCase(AuditTestCase):
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
 		add_code("Payment Method", "UT Front Desk Till", property=PROP_A,
 		         tender_type="Cash", mode_of_payment="Front Desk UGX Till")
-		ledger.upsert_exchange_rate(PROP_A, "USD", 3700, 3700)
+		self.publish(TODAY, 3700, "USD")
 
 		res = self.booking()
 		folio_name = open_folio(res)

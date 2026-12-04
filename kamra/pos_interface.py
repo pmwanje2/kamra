@@ -306,10 +306,9 @@ def _currency_precision(currency: str | None) -> int:
 
 def _convert_to_home(property: str, amount: float | None, currency: str | None) -> tuple[float | None, str, str | None]:
 	from babel.numbers import get_currency_precision
-	from frappe.utils import add_days
 
 	from kamra.business_date import get_business_date
-	from kamra.ledger import _settlement_rate, _settlement_window, fx_to_home, home_currency
+	from kamra.ledger import fx_to_home, home_currency, round_cents, settlement_rate
 
 	home = home_currency(property)
 	if amount is None:
@@ -319,25 +318,12 @@ def _convert_to_home(property: str, amount: float | None, currency: str | None) 
 		return flt(amount), home, None
 
 	bd = get_business_date(property)
-	window = _settlement_window()
-	rows = frappe.get_all(
-		"Exchange Rate",
-		filters={
-			"property": property,
-			"currency": cur,
-			"rate_date": ["between", [add_days(bd, 1 - window), bd]],
-			"disabled": 0,
-		},
-		fields=["rate_date", "buy_rate", "sell_rate", "market_rate", "source"],
-		order_by="rate_date desc",
-		limit=2,
-	)
-	if len(rows) == 2 and rows[0].rate_date == rows[1].rate_date:
-		return None, home, f"POS-RC-CURRENCY: Multiple exchange rates found for {cur}. Ask Finance."
-	rate = _settlement_rate(rows[0]) if rows else 0
-	if rate <= 0:
-		return None, home, f"POS-RC-CURRENCY: No exchange rate is configured from {cur} to {home}."
-	return fx_to_home(flt(amount), rate, get_currency_precision(home)), home, None
+	try:
+		rate = settlement_rate(property, cur, bd)["rate"]
+	except frappe.ValidationError as exc:
+		return None, home, f"POS-RC-CURRENCY: {exc}"
+	foreign = round_cents(amount, get_currency_precision(cur))
+	return fx_to_home(foreign, rate, get_currency_precision(home)), home, None
 
 
 def _quote_routing(res, charge_type, amount, description, is_alcohol, tax_rate, code):

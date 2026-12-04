@@ -17,13 +17,49 @@ from kamra.tests.audit_fixtures import (
 )
 
 
-class SettlementRateTests(AuditTestCase):
+class BookRateFixture:
+	"""ERPNext-shaped rows for the standalone Frappe test site."""
+
+	def setUp(self):
+		super().setUp()
+		from kamra.tests.rate_matrix_harness import RateMatrixHarness
+
+		self.book_rows = []
+		get_all, exists = frappe.get_all, frappe.db.exists
+
+		def select(doctype, *args, **kwargs):
+			if doctype != "Currency Exchange":
+				return get_all(doctype, *args, **kwargs)
+			filters = dict(kwargs.get("filters", {}))
+			date = filters.get("date")
+			rows = self.book_rows
+			if date and date[0] == "<=":
+				filters.pop("date")
+				rows = [r for r in rows if r.date <= date[1]]
+			rows = sorted((r for r in rows if RateMatrixHarness.matches(r, filters)),
+			              key=lambda r: r.date, reverse=True)
+			if kwargs.get("pluck"):
+				return [r[kwargs["pluck"]] for r in rows]
+			return rows[:kwargs.get("limit_page_length", kwargs.get("limit"))]
+
+		self.enterContext(patch.object(frappe, "get_all", side_effect=select))
+		self.enterContext(patch.object(frappe.db, "exists", side_effect=lambda *a, **k:
+			a == ("DocType", "Currency Exchange") or exists(*a, **k)))
+		self.enterContext(patch("kamra.pricing.workflow_state_field", return_value="workflow_state"))
+		self.enterContext(patch("kamra.pricing._fx_stale_window", side_effect=lambda: ledger._settlement_window()))
+
+	def publish(self, date, rate, currency="EUR", state="Approved", *, property=PROP_A):
+		self.book_rows.append(frappe._dict(date=date, from_currency=currency, to_currency=ledger.home_currency(property),
+		                                   for_selling=1, workflow_state=state, exchange_rate=rate))
+
+
+class SettlementRateTests(BookRateFixture, AuditTestCase):
 	def setUp(self):
 		super().setUp()
 		make_property(PROP_A, business_date=TODAY, currency="UGX", require_cashier_pin=0)
 		frappe.db.delete("Exchange Rate", {"property": PROP_A})
 
-	def rate(self, date, buy, disabled=0, currency="EUR", **fields):
+	def desk_rate(self, date, buy, disabled=0, currency="EUR", **fields):
 		frappe.get_doc(
 			dict(
 				doctype="Exchange Rate",
@@ -38,35 +74,36 @@ class SettlementRateTests(AuditTestCase):
 		).insert()
 
 	def test_latest_unique_enabled_within_window(self):
-		self.rate(YESTERDAY, 4100)
-		self.rate(TODAY, 4200, disabled=1)
-		self.rate(d(1), 4300)
+		self.publish(YESTERDAY, 4100)
+		self.publish(TODAY, 4200, state="Draft")
+		self.publish(d(1), 4300)
 		with patch.object(ledger, "_settlement_window", return_value=2, create=True):
 			r = ledger.payment_rate(PROP_A, "eur")
+			self.assertEqual(r["valid_through"], TODAY)
 			self.assertEqual((r["rate_date"], r["rate"], r["window_days"]), (YESTERDAY, 4100, 2))
-			self.rate(TODAY, 4201)
+			self.publish(TODAY, 4201)
 			self.assertEqual(ledger.payment_rate(PROP_A, "EUR")["rate"], 4201)
-			self.rate(TODAY, 4202)
+			self.publish(TODAY, 4202)
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-FX-002.*HSP-CASHIER-FX-RATE"):
 				ledger.payment_rate(PROP_A, "EUR")
 
 	def test_no_settings_defaults_one_day_and_refuses_missing_or_stale(self):
 		for date in (None, YESTERDAY):
 			if date:
-				self.rate(date, 4100)
+				self.publish(date, 4100)
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-FX-001.*HSP-CASHIER-FX-RATE"):
 				ledger.payment_rate(PROP_A, "EUR")
 
 	def test_advance_and_receipt_remember_effective_date(self):
 		from kamra import cashier
 
-		self.rate(YESTERDAY, 4100)
+		self.publish(YESTERDAY, 4100)
 		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
 		cashier.open_session(PROP_A, 0)
 		with patch.object(ledger, "_settlement_window", return_value=2, create=True):
 			out = api.record_advance(res.name, 2, currency="EUR")
 		self.assertEqual(frappe.db.get_value("Reservation", res.name, "advance_paid"), 8200)
-		self.rate(TODAY, 4200)
+		self.publish(TODAY, 4200)
 		p = api.folio_invoice(out["folio"])["payments"][0]
 		self.assertEqual(
 			(p["exchange_rate"], str(p["exchange_rate_date"]), p["amount"]), (4100, YESTERDAY, 8200)
@@ -91,12 +128,12 @@ class SettlementRateTests(AuditTestCase):
 			meta.return_value.has_field.return_value = True
 			self.assertEqual(ledger._settlement_window(), 3)
 			value.assert_called_once_with("Accounts Settings", "stale_days")
-		self.rate(TODAY, 4100)
+		self.publish(TODAY, 4100)
 		q = ledger.payment_rate(PROP_A, "EUR", 2)
 		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
 		folio = open_folio(res)
 		cashier.open_session(PROP_A, 0)
-		ledger.upsert_exchange_rate(PROP_A, "EUR", 4200, 4201)
+		self.book_rows[0].exchange_rate = 4200
 		with self.assertRaisesRegex(frappe.ValidationError, "published rate changed"):
 			api.add_folio_payment(folio, "Cash", 2, currency="EUR", quote_id=q["quote_id"])
 		self.assertFalse(frappe.get_doc("Folio", folio).payments)
@@ -108,7 +145,7 @@ class SettlementRateTests(AuditTestCase):
 
 		rt = make_room_type(PROP_A)
 		room = make_room(PROP_A, rt, "103")
-		self.rate(TODAY, 4100)
+		self.publish(TODAY, 4100)
 		cashier.open_session(PROP_A, 0)
 		r = api.walk_in(
 			PROP_A,
@@ -126,27 +163,29 @@ class SettlementRateTests(AuditTestCase):
 	def test_online_settlement_and_bureau_transactions(self):
 		from kamra import cashier
 
-		self.rate(TODAY, 3920, currency="USD", sell_rate=4080, source="Online", market_rate=4000)
-		self.assertEqual(ledger.payment_rate(PROP_A, "USD")["rate"], 4000)
-		for rows in ("rates", "tender_rates"):
-			row = ledger.list_exchange_rates(PROP_A)[rows][0]
-			self.assertEqual((row.settlement_rate, row.buy_rate, row.sell_rate), (4000, 3920, 4080))
+		self.desk_rate(TODAY, 3920, currency="USD", sell_rate=4080, source="Online", market_rate=4000)
+		self.publish(TODAY, 4198.45, currency="USD")
+		self.assertEqual(ledger.payment_rate(PROP_A, "USD")["rate"], 4198.45)
+		listed = ledger.list_exchange_rates(PROP_A, "USD")
+		row = listed["rates"][0]
+		self.assertEqual((row.buy_rate, row.sell_rate), (3920, 4080))
+		self.assertEqual(listed["tender_rates"][0]["settlement_rate"], 4198.45)
 		cashier.open_session(PROP_A, 20000)
 		for direction, rate in (("Buy", 3920), ("Sell", 4080)):
 			self.assertEqual(ledger.post_exchange(PROP_A, "USD", 1, direction)["exchange_rate"], rate)
 
-	def test_manual_midpoint_or_flat_rate(self):
-		for sell, expected in ((4100, 4100), (4200, 4150)):
+	def test_manual_spread_leaves_book_rate_intact(self):
+		self.publish(TODAY, 4180)
+		for sell in (4100, 4200):
 			ledger.upsert_exchange_rate(PROP_A, "EUR", 4100, sell)
-			self.assertEqual(ledger.payment_rate(PROP_A, "EUR")["rate"], expected)
+			self.assertEqual(ledger.payment_rate(PROP_A, "EUR")["rate"], 4180)
 
 	def test_walk_in_contract_amount_settles_in_whole_shillings(self):
 		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(TODAY + "T01:30")))
 		from kamra import cashier
 		from kamra.tests.audit_fixtures import make_room
 
-		self.rate(TODAY, 3951.612903226, currency="USD", sell_rate=4112.903225806,
-		          market_rate=4032.258064516, source="Online")
+		self.publish(TODAY, 4032.258064516, currency="USD")
 		make_property(PROP_A, business_date=TODAY, country="Uganda", currency="UGX", rates_include_tax=1)
 		rt = make_room_type(PROP_A, "FX-CONTRACT", base_price=410619, tax_percent=0)
 		plan = frappe.get_doc({"doctype": "Rate Plan", "property": PROP_A, "rate_plan_name": "USD contract",
