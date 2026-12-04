@@ -99,10 +99,10 @@ try {
             stay: { reservation:null, check_in:businessDate, check_out:"2031-03-12" },
             property: { name:"P", currency:"UGX" }, gst_summary:[],
           },
-          list_exchange_rates: { business_date:businessDate, rates:[
-            { currency:"USD", rate_date:hasToday ? businessDate : "2031-03-10", buy_rate:settlementRate * 0.98, settlement_rate:settlementRate },
-            { currency:"EUR", rate_date:businessDate, buy_rate:4000 },
-          ] },
+          list_exchange_rates: { business_date:businessDate, settlement_rates:hasToday ? [
+            { currency:"USD", rate_date:businessDate, settlement_rate:settlementRate, rate_type:"M", tenderable:true },
+            { currency:"EUR", rate_date:businessDate, rate:4000, rate_type:"M", tenderable:false },
+          ] : [] },
           payment_rate: { currency:"USD", rate:settlementRate, rate_date:businessDate, home_currency:"UGX",
             home_amount: Math.round(Number(payload.amount) * settlementRate), quote_id:"test-quote" },
           add_folio_payment: {},

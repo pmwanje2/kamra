@@ -3,6 +3,7 @@ from unittest.mock import patch
 import frappe
 
 from kamra import api, cashier
+from kamra.tests.test_payment_rate_window import BookRateFixture
 from kamra.tests.audit_fixtures import (
 	stocked_room_type,
 	PROP_A,
@@ -17,7 +18,7 @@ from kamra.tests.audit_fixtures import (
 )
 
 
-class CorrectionTests(AuditTestCase):
+class CorrectionTests(BookRateFixture, AuditTestCase):
 	def setUp(self):
 		super().setUp()
 		make_property(PROP_A, business_date=TODAY, require_cashier_pin=0)
@@ -119,9 +120,7 @@ class CorrectionTests(AuditTestCase):
 			self.submit("reverse_payment", "REV-ERR", "no")
 
 	def test_foreign_drawer_reclassification_moves_original_home_value(self):
-		from kamra import ledger
-
-		ledger.upsert_exchange_rate(PROP_A, "EUR", 42, 44)
+		self.publish(TODAY, 43, "EUR")
 		p = api.add_folio_payment(self.folio, "Cash", 3, currency="EUR")["payments"][-1]
 		self.row = p["name"]
 		self.submit(
@@ -190,7 +189,7 @@ class CorrectionTests(AuditTestCase):
 	def test_foreign_to_domestic_repost_carries_home_tender(self):
 		from kamra import ledger
 
-		ledger.upsert_exchange_rate(PROP_A, "EUR", 42, 44)
+		self.publish(TODAY, 43, "EUR")
 		self.row = api.add_folio_payment(self.folio, "Cash", 3, currency="EUR")["payments"][-1]["name"]
 		self.submit(
 			"reclassify_tender",
@@ -263,9 +262,7 @@ class CorrectionTests(AuditTestCase):
 		self.assertEqual(str(frappe.get_doc("Folio", self.folio).charges[-1].posting_date), d(1))
 
 	def test_foreign_wire_to_foreign_cash_preserves_notes(self):
-		from kamra import ledger
-
-		ledger.upsert_exchange_rate(PROP_A, "EUR", 42, 44)
+		self.publish(TODAY, 43, "EUR")
 		self.row = api.add_folio_payment(self.folio, "Bank Transfer", 3, currency="EUR")["payments"][-1][
 			"name"
 		]

@@ -9,6 +9,7 @@ import frappe
 from kamra import audit_report, pos
 from kamra import folio as folio_mod
 from kamra.tests import test_folio_leaks as leaks
+from kamra.tests.test_payment_rate_window import BookRateFixture
 from kamra.tests.audit_fixtures import (
 	PROP_A,
 	TODAY,
@@ -21,7 +22,7 @@ from kamra.tests.audit_fixtures import (
 )
 
 
-class AuditReportTestCase(AuditTestCase):
+class AuditReportTestCase(BookRateFixture, AuditTestCase):
 	properties = (PROP_A,)
 	outlet = leaks.FolioLeaksTestCase.outlet
 
@@ -113,11 +114,11 @@ class AuditReportTestCase(AuditTestCase):
 		self.assertEqual(day["other"], 0)
 		# a Revenue Manager can read it (the ledger step has a narrower gate)
 		ensure_user("ut-rm-audit@kamra.local", ["Revenue Manager"])
-		frappe.set_user("ut-rm-audit@kamra.local")  # nosemgrep: frappe-setuser -- the role
+		frappe.set_user("ut-rm-audit@kamra.local")  # nosemgrep: frappe-setuser -- test fixture
 		try:
 			self.assertTrue(audit_report.night_audit_report(PROP_A, TODAY)["balances"])
 		finally:
-			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 
 	def test_departments_list_minor_departments_apart(self):
 		from kamra import api
@@ -154,11 +155,11 @@ class AuditReportTestCase(AuditTestCase):
 			"status": "Completed", "report_pack": json.dumps(pack),
 		}).insert(ignore_permissions=True).name
 		ensure_user("ut-desk-pack@kamra.local", ["Front Desk"])
-		frappe.set_user("ut-desk-pack@kamra.local")  # nosemgrep: frappe-setuser -- the desk
+		frappe.set_user("ut-desk-pack@kamra.local")  # nosemgrep: frappe-setuser -- test fixture
 		try:
 			out = night_audit.night_audit_pack(run)["pack"]
 		finally:
-			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		self.assertTrue(out["figures_hidden"])
 		self.assertNotIn("audit_report", out)
 		self.assertNotIn("manager_flash", out)
@@ -314,6 +315,7 @@ class AuditReportTestCase(AuditTestCase):
 			"disabled": 0,
 		}).insert(ignore_permissions=True)
 
+		self.publish(TODAY, 3.25, "KWD", property=prop_usd)
 		rt_usd = make_room_type(prop_usd, "USTD-FX", base_price=100.0)
 		room_usd = make_room(prop_usd, rt_usd, "U-50")
 		res_usd = make_reservation(prop_usd, rt_usd, TODAY, d(2), status="Checked In", room=room_usd)

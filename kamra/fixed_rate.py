@@ -259,7 +259,6 @@ def stamp(doc, plan, card, code, note, approver=None, supervisor=None, pin=None)
 		disc = pricing.normalize_discounts(None, 0, nights, doc.check_in_date, doc.check_out_date,
 		                                   property=doc.property, rate_currency=currency)
 		_set_discount_inputs(doc, disc, code, 0, supervisor_user=supervisor, supervisor_pin=pin)
-		doc.flags.kamra_discount_context["rate_waiver"] = plan["approval_waived_by_policy"]
 		return terms
 	set_authority(doc, "booking_fixed_rate", plan["cut_pct"], plan["raise_pct"],
 	              desk_limit_pct(doc.property), plan["raise_limit_pct"], approver, code)
