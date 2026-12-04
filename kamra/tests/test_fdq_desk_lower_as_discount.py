@@ -89,7 +89,7 @@ class TestDeskTariffLower(AuditTestCase):
 			out = api.set_agreed_rate(doc.name, 900, "RATE-PROMO", confirm_price=1)
 		self.check_discount(doc.reload())
 		self.assertEqual(out["applied_as"], "discount")
-		self.assertEqual(flags, [self.authority("set_agreed_rate")])
+		self.assertEqual(flags, [None])
 
 	def test_over_limit_needs_verified_supervisor(self):
 		doc = self.existing()
@@ -98,8 +98,9 @@ class TestDeskTariffLower(AuditTestCase):
 		with self.acting(DESK) as flags:
 			with self.assertRaises(frappe.PermissionError):
 				api.set_agreed_rate(doc.name, 700, "RATE-PROMO", confirm_price=1)
-			api.set_agreed_rate(doc.name, 700, "RATE-PROMO", confirm_price=1, supervisor=GM, pin="4321")
-		self.assertEqual(flags, [self.authority("set_agreed_rate", pct=30, approver=GM)])
+			out = api.set_agreed_rate(doc.name, 700, "RATE-PROMO", confirm_price=1, supervisor=GM, pin="4321")
+		self.assertEqual(out["approver"], GM)
+		self.assertEqual(flags, [None])
 		self.assertEqual(doc.reload().agreed_rate, 1000)
 
 	def test_manager_fixed_rate(self):
@@ -122,7 +123,7 @@ class TestDeskTariffLower(AuditTestCase):
 			out = api.create_booking(**self.stay, guest_name="Desk guest", fixed_rate_amount=900,
 				fixed_rate_reason_code="RATE-PROMO")
 		self.check_discount(frappe.get_doc("Reservation", out["reservation"]))
-		self.assertEqual(flags, [self.authority("booking_fixed_rate")])
+		self.assertEqual(flags, [None])
 
 	def test_quote_reason_gate_and_waiver(self):
 		from kamra.ledger import ensure_default_reason_codes
@@ -142,7 +143,7 @@ class TestDeskTariffLower(AuditTestCase):
 		self.assertEqual(out["applied_as"], "discount")
 		self.assertEqual((doc.reload().agreed_rate, doc.fixed_rate), (1000, 0))
 		self.assertEqual([(n.rate, n.discount_amount) for n in doc.night_rates], [(700, 300)] * 2)
-		self.assertEqual(flags, [self.authority("set_agreed_rate", pct=30)])
+		self.assertEqual(flags, [None])
 		self.assertTrue(frappe.db.exists("Agent Action Log", dict(
 			action_type="approval_waived_by_policy", reference_name=doc.name)))
 
@@ -162,4 +163,61 @@ class TestDeskTariffLower(AuditTestCase):
 				if required:
 					self.assertIn(GM, [row["user"] for row in preview["supervisors"]])
 				if waived:
-					self.assertEqual(preview["policy_state"], "waived")
+					self.assertEqual(preview["policy_state"], "pin_bypassed_by_property_policy")
+
+	def test_plain_bar_booking_is_fixed(self):
+		with patch.object(pricing, "contract_rate", return_value=None), self.acting(DESK) as flags:
+			out = api.create_booking(**self.stay, guest_name="Plain BAR", fixed_rate_amount=900,
+				fixed_rate_reason_code="RATE-PROMO")
+		doc = frappe.get_doc("Reservation", out["reservation"])
+		self.assertEqual((doc.fixed_rate, doc.agreed_rate), (1, 900))
+		self.assertEqual(flags, [self.authority("booking_fixed_rate")])
+
+	def test_plain_bar_existing_stay_is_fixed(self):
+		with patch.object(pricing, "contract_rate", return_value=None):
+			doc = self.existing()
+			with self.acting(DESK) as flags:
+				out = api.set_agreed_rate(doc.name, 900, "RATE-PROMO", confirm_price=1)
+		self.assertEqual(out["applied_as"], "fixed_rate")
+		self.assertEqual((doc.reload().fixed_rate, doc.agreed_rate), (1, 900))
+		self.assertEqual(flags, [self.authority("set_agreed_rate")])
+
+	def test_booking_discount_detail_preserves_tariff_and_audit(self):
+		with self.acting(DESK):
+			out = api.create_booking(**self.stay, guest_name="Tariff audit", fixed_rate_amount=900,
+				fixed_rate_reason_code="RATE-PROMO", fixed_rate_note="Repeat guest")
+			detail = api.reservation_detail(out["reservation"])
+		self.assertNotEqual(detail.get("pricing_basis"), "fixed_home")
+		self.assertNotIn("agreed_override", detail)
+		doc = frappe.get_doc("Reservation", out["reservation"])
+		snapshot = pricing.saved_contract_tariff(doc)
+		self.assertNotIn("agreed_override", snapshot)
+		self.assertEqual(snapshot["tariff"]["nightly"], 1000)
+		after = frappe.parse_json(frappe.db.get_value("Agent Action Log", dict(
+			action_type="fixed_rate_set", reference_name=doc.name), "after_snapshot"))
+		self.assertEqual((after["home_amount"], after["reason_code"], after["note"]),
+		                 (900, "RATE-PROMO", "Repeat guest"))
+
+	def test_quote_refuses_ineligible_tariff_discount(self):
+		frappe.db.set_value("Rate Plan", self.plan, "discount_eligible", 0)
+		with self.acting(DESK), self.assertRaisesRegex(frappe.ValidationError, "can't be discounted at the desk"):
+			api.get_quote(**self.stay, fixed_rate_amount=900, fixed_rate_reason_code="RATE-PROMO")
+		with self.acting(REVENUE):
+			preview = api.get_quote(**self.stay, fixed_rate_amount=900)["fixed_rate_preview"]
+		self.assertFalse(preview["needs_supervisor"])
+
+	def test_over_limit_refusal_names_largest_nightly_cut(self):
+		nights = [dict(date=d(2), nightly=1000, agreed_rate=1000),
+		          dict(date=d(3), nightly=1200, agreed_rate=1200)]
+		tariff = dict(currency="INR", fx_rate=1, nightly=1000, agreed_rate=1000, nights=nights)
+		with patch.object(pricing, "contract_rate", return_value=(1000, tariff)):
+			doc = self.existing()
+			self.assertEqual([n.rate for n in doc.night_rates], [1000, 1200])
+			with self.acting(DESK), self.assertRaisesRegex(frappe.PermissionError, "cut of 25%"):
+				api.set_agreed_rate(doc.name, 900, "RATE-PROMO", confirm_price=1)
+
+	def test_within_limit_reason_refusal_does_not_claim_cut_exceeds_limit(self):
+		doc = self.existing()
+		with self.acting(DESK), self.assertRaises(frappe.PermissionError) as refused:
+			api.set_agreed_rate(doc.name, 900, "RATE-MGR", confirm_price=1)
+		self.assertNotIn("over the front desk's limit", str(refused.exception))
