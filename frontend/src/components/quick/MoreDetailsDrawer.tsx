@@ -47,27 +47,31 @@ export default function MoreDetailsDrawer({
           ))}
         </select>
       </label>
-      {(["group_name", "notes", "eta"] as const).map((k, i) => (
-        <label key={k}>
-          {t(["Group", "Notes", "ETA"][i])}
-          <input
-            type={k === "eta" ? "time" : "text"}
-            value={stay[k]}
-            onChange={(e) => change({ [k]: e.target.value })}
-          />
+      {(stay.rooms.length > 1 ? (["group_name"] as const) : walk ? [] : (["notes", "eta"] as const)).map(
+        (k) => (
+          <label key={k}>
+            {k === "group_name" ? t("Group") : k === "eta" ? t("ETA") : t("Notes")}
+            <input
+              type={k === "eta" ? "time" : "text"}
+              value={stay[k]}
+              onChange={(e) => change({ [k]: e.target.value })}
+            />
+          </label>
+        ),
+      )}
+      {!walk && stay.rooms.length === 1 && (
+        <label>
+          {t("Market segment")}
+          <select value={stay.market_segment} onChange={(e) => change({ market_segment: e.target.value })}>
+            <option />
+            {loc.market_codes?.map((c) => (
+              <option key={c.value} value={c.value}>
+                {t(c.label)}
+              </option>
+            ))}
+          </select>
         </label>
-      ))}
-      <label>
-        {t("Market segment")}
-        <select value={stay.market_segment} onChange={(e) => change({ market_segment: e.target.value })}>
-          <option />
-          {loc.market_codes?.map((c) => (
-            <option key={c.value} value={c.value}>
-              {t(c.label)}
-            </option>
-          ))}
-        </select>
-      </label>
+      )}
       {options?.can_discount && stay.rooms.length === 1 && !stay.rooms[0].fixed_rate && (
         <>
           <label>
@@ -104,7 +108,7 @@ export default function MoreDetailsDrawer({
             <RateReasonFields
               key={line.id}
               line={line}
-              reasons={options?.discount_reasons ?? []}
+              reasons={options?.fixed_rate_reason_codes ?? []}
               change={(patch) =>
                 change({ rooms: stay.rooms.map((r) => (r.id === line.id ? { ...r, ...patch } : r)) })
               }

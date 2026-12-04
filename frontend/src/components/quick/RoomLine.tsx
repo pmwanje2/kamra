@@ -1,10 +1,19 @@
 import { useEffect, useState } from "react"
 import { call, getCurrentProperty } from "../../lib/api"
 import { useT } from "../../lib/i18n"
-import type { Line, Stay, Options, Preview, PriceCurrency } from "../../lib/quickReservation"
+import {
+  restrictionApprovalKey,
+  type Line,
+  type Stay,
+  type Options,
+  type Preview,
+  type PriceCurrency,
+  type QuickQuote,
+} from "../../lib/quickReservation"
 import { useLocale } from "../../lib/money"
 import { useRateOptions } from "../RateOptions"
 import { TariffNight, formatFxRate } from "../ContractTariff"
+import SupervisorSignOff from "../SupervisorSignOff"
 import CurrencyRateField from "./CurrencyRateField"
 export default function RoomLine({
   line,
@@ -14,7 +23,8 @@ export default function RoomLine({
   home,
   change,
   remove,
-  preview,
+  quote,
+  changeStay,
   quoted,
   lastPreview,
 }: {
@@ -25,7 +35,8 @@ export default function RoomLine({
   home: string
   change: (patch: Partial<Line>) => void
   remove: () => void
-  preview?: Preview
+  quote?: QuickQuote
+  changeStay: (patch: Partial<Stay>) => void
   quoted: boolean
   lastPreview?: Preview
 }) {
@@ -42,6 +53,13 @@ export default function RoomLine({
     company: stay.company,
     travelAgent: stay.travel_agent,
   })
+  const preview = quote?.fixed_rate
+  const discount = quote?.discount_governance
+  const comp = quote?.comp_governance
+  const restriction = quote?.restriction
+  const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction)
+  const deskOverride = !!dated.data?.can_override_restrictions
+  const restrictionManagers = restriction?.supervisors ?? dated.data?.restriction_supervisors ?? []
   const plan = dated.data?.plans?.find((p) => p.name === line.rate_plan)
   const [rooms, setRooms] = useState<{ name: string; room_number: string }[]>([])
   useEffect(() => {
@@ -171,8 +189,89 @@ export default function RoomLine({
         {...{ line, currencies, home, change }}
         preview={preview ?? lastPreview}
         inclusive={options?.rates_include_tax ?? !!loc.tax_basis?.inclusive}
-        reasons={options?.discount_reasons}
+        raiseLimit={options?.desk_rate_raise_limit_pct ?? preview?.raise_limit_pct}
+        reasons={options?.fixed_rate_reason_codes}
       />
+      {(comp?.approval_waived_by_policy ||
+        discount?.approval_waived_by_policy ||
+        restriction?.approval_waived_by_policy) && (
+        <span className="rounded bg-success-subtle px-2 text-success-ink">
+          {t("Approval waived by property policy")}
+        </span>
+      )}
+      {comp?.require_employee_beneficiary && stay.rooms.length === 1 && (
+        <label>
+          {t("Staff beneficiary")}
+          <input
+            value={stay.staff_beneficiary}
+            onChange={(e) => changeStay({ staff_beneficiary: e.target.value })}
+          />
+        </label>
+      )}
+      {comp?.needs_supervisor && (
+        <SupervisorSignOff
+          reason={t("Complimentary rate approval")}
+          supervisors={comp.supervisors ?? []}
+          supervisor={stay.compSupervisor}
+          pin={stay.compPin}
+          onSupervisor={(compSupervisor) => changeStay({ compSupervisor })}
+          onPin={(compPin) => changeStay({ compPin })}
+        />
+      )}
+      {discount?.needs_supervisor && (
+        <SupervisorSignOff
+          reason={t("Discount approval")}
+          supervisors={discount.supervisors ?? []}
+          supervisor={line.supervisor}
+          pin={line.pin}
+          onSupervisor={(supervisor) => change({ supervisor })}
+          onPin={(pin) => change({ pin })}
+        />
+      )}
+      {restriction && !restriction.allowed && (
+        <div>
+          <p className="text-warning-ink">{t(restriction.summary)}</p>
+          {stay.rooms.length === 1 &&
+            (deskOverride || restrictionManagers.length > 0 || restriction.needs_supervisor) && (
+              <>
+                <label>
+                  {t("Restriction override reason")}
+                  <input
+                    value={line.restrictionReason || ""}
+                    onChange={(e) =>
+                      change({
+                        restrictionReason: e.target.value,
+                        restrictionKey: undefined,
+                      })
+                    }
+                  />
+                </label>
+                {(!deskOverride || restriction.needs_supervisor) && (
+                  <SupervisorSignOff
+                    supervisors={restrictionManagers}
+                    supervisor={line.restrictionUser || ""}
+                    pin={line.restrictionPin || ""}
+                    onSupervisor={(restrictionUser) => change({ restrictionUser, restrictionKey: undefined })}
+                    onPin={(restrictionPin) => change({ restrictionPin, restrictionKey: undefined })}
+                  />
+                )}
+                <button
+                  disabled={
+                    !line.restrictionReason?.trim() ||
+                    ((!deskOverride || restriction.needs_supervisor) &&
+                      !(
+                        line.restrictionPin?.trim() &&
+                        restrictionManagers.some((m) => m.user === line.restrictionUser)
+                      ))
+                  }
+                  onClick={() => change({ restrictionKey: approvalKey })}
+                >
+                  {t("Approve restriction override")}
+                </button>
+              </>
+            )}
+        </div>
+      )}
       {stay.rooms.length > 1 && <button onClick={remove}>{t("Remove room")}</button>}
     </section>
   )

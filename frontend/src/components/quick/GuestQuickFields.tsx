@@ -86,7 +86,6 @@ export default function GuestQuickFields({
                 guest: h.name,
                 guest_name: h.full_name,
                 phone: h.phone || "",
-                email: h.email || "",
                 salutation: h.salutation || "",
                 vip: !!h.vip,
               })
@@ -106,15 +105,7 @@ export default function GuestQuickFields({
           onChange={(phone) => change({ phone })}
         />
       </div>
-      <label>
-        {t("Email")}
-        <input
-          id="booking-email"
-          type="email"
-          value={stay.email}
-          onChange={(e) => change({ email: e.target.value })}
-        />
-      </label>
+
       {!!alert?.blacklisted && (
         <p role="alert">
           {t("Blacklisted guest")} {alert.blacklist_reason}

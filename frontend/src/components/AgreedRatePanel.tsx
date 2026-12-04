@@ -114,7 +114,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
   const rateStep = moneyStep(moneyDigits(activeOverrideCurrency || undefined))
   const [rate, setRate] = useState("")
   const [preview, setPreview] = useState<AgreedRatePreview | null>(null)
-  const currencyChoices = (preview?.allowed_currencies ?? preview?.price_currencies ?? [rateCur, homeCur])
+  const currencyChoices = (preview?.price_currencies ?? preview?.allowed_currencies ?? [rateCur, homeCur])
     .filter(c => typeof c === "string" || !c.status || c.status === "Available").map(c => typeof c === "string" ? c : c.currency)
   const codesForRate = [...new Set(currencyChoices.filter(Boolean))]
   const [reasonCode, setReasonCode] = useState("")

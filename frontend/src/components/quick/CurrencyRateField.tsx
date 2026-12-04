@@ -1,9 +1,16 @@
 import { useState } from "react"
 import { Pencil } from "lucide-react"
 import { useT } from "../../lib/i18n"
-import { needsRateReason, type Line, type Preview, type PriceCurrency } from "../../lib/quickReservation"
+import {
+  needsRateReason,
+  type Line,
+  type Preview,
+  type RateReason,
+  type PriceCurrency,
+} from "../../lib/quickReservation"
 import SupervisorSignOff from "../SupervisorSignOff"
 
+export type RateLine = Pick<Line, "fixed_rate" | "pin" | "supervisor" | "id">
 export default function CurrencyRateField({
   line,
   currencies,
@@ -12,14 +19,16 @@ export default function CurrencyRateField({
   inclusive,
   preview,
   reasons = [],
+  raiseLimit,
 }: {
-  line: Line
+  line: RateLine
   currencies: PriceCurrency[]
   home: string
-  change: (patch: Partial<Line>) => void
+  change: (patch: Partial<RateLine>) => void
+  raiseLimit?: number
   inclusive?: boolean
   preview?: Preview
-  reasons?: { name: string; description: string }[]
+  reasons?: RateReason[]
 }) {
   const { t } = useT()
   const [selected, select] = useState(home)
@@ -64,7 +73,7 @@ export default function CurrencyRateField({
               fixed_rate: {
                 amount: 0,
                 currency,
-                basis: inclusive ? "inclusive" : "exclusive",
+                basis: inclusive ? "gross" : "net",
                 reason_code: "",
                 note: "",
               },
@@ -93,26 +102,33 @@ export default function CurrencyRateField({
               value={f.basis}
               onChange={(e) =>
                 change({
-                  fixed_rate: { ...f, basis: e.target.value === "inclusive" ? "inclusive" : "exclusive" },
+                  fixed_rate: { ...f, basis: e.target.value === "gross" ? "gross" : "net" },
                 })
               }
             >
-              <option value="inclusive">{t("incl. tax")}</option>
-              <option value="exclusive">{t("excl. tax")}</option>
+              <option value="gross">{t("incl. tax")}</option>
+              <option value="net">{t("excl. tax")}</option>
             </select>
           </label>
           <button onClick={() => change({ fixed_rate: undefined, supervisor: "", pin: "" })}>
             {t("Use published rate")}
           </button>
-          {preview?.approval_waived_by_policy && <span>{t("Approved by policy")}</span>}
-          {!!(preview?.raise_pct || preview?.reduction_pct) && (
+          {preview?.approval_waived_by_policy && <span>{t("Approval waived by property policy")}</span>}
+          {!!preview?.cut_pct && <span>{t("−{n}%", { n: Number(preview.cut_pct.toFixed(1)) })}</span>}
+          {!!preview?.raise_pct && <span>{t("+{n}%", { n: Number(preview.raise_pct.toFixed(1)) })}</span>}
+          {raiseLimit != null && <span>{t("Desk raise limit: {n}%", { n: raiseLimit })}</span>}
+          {preview?.fx_rate != null && preview.fx_date && (
             <span>
-              {preview?.raise_pct ? "+" : "−"}
-              {preview?.raise_pct || preview?.reduction_pct}%
+              {t("Locked rate: 1 {currency} = {rate} {home} · {date}", {
+                currency,
+                rate: preview.fx_rate,
+                home,
+                date: preview.fx_date,
+              })}
             </span>
           )}
           {needsRateReason(preview) && <RateReasonFields {...{ line, change, reasons }} required />}
-          {preview?.needs_supervisor && (
+          {(preview?.needs_supervisor || preview?.requires_supervisor) && (
             <SupervisorSignOff
               supervisors={preview.supervisors ?? []}
               supervisor={line.supervisor}
@@ -133,9 +149,9 @@ export function RateReasonFields({
   reasons,
   required = false,
 }: {
-  line: Line
-  change: (patch: Partial<Line>) => void
-  reasons: { name: string; description: string }[]
+  line: RateLine
+  change: (patch: Partial<RateLine>) => void
+  reasons: RateReason[]
   required?: boolean
 }) {
   const { t } = useT()
@@ -145,24 +161,24 @@ export function RateReasonFields({
     <>
       <label>
         {t("Reason code")}
-        <input
-          list={"rate-reasons-" + line.id}
+        <select
+          aria-label={t("Reason code")}
           required={required}
           value={f.reason_code}
           onChange={(e) => change({ fixed_rate: { ...f, reason_code: e.target.value } })}
-        />
-        <datalist id={"rate-reasons-" + line.id}>
+        >
+          <option value="">{t("Select")}</option>
           {reasons.map((r) => (
             <option key={r.name} value={r.name}>
-              {t(r.description)}
+              {t(r.description || r.code || r.name)}
             </option>
           ))}
-        </datalist>
+        </select>
       </label>
       <label>
         {t("Note")}
         <input
-          required={required}
+          required={!!reasons.find((r) => r.name === f.reason_code)?.requires_supervisor}
           value={f.note}
           onChange={(e) => change({ fixed_rate: { ...f, note: e.target.value } })}
         />

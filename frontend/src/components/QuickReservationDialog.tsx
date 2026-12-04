@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import type { BookingInitial } from "../AppShell"
-import { call, getCurrentProperty, newIdempotencyKey } from "../lib/api"
+import { call, getCurrentProperty, newIdempotencyKey, serverError } from "../lib/api"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { useT } from "../lib/i18n"
-import { useLocale, fmtMoney } from "../lib/money"
-import { shiftDate } from "../lib/stay"
+import { useLocale } from "../lib/money"
+import { shiftDate, nightsBetween } from "../lib/stay"
 import {
   bookingRequest,
   validateStay,
@@ -13,14 +13,17 @@ import {
   preferFull,
   quoteArgs,
   rateProblem,
+  restrictionApprovalKey,
   setPreferFull,
   usePriceCurrencies,
+  walkInArrival,
+  signOffMissing,
   type Options,
   type QuickQuote,
   type Stay,
 } from "../lib/quickReservation"
 import { currencyText } from "./ContractTariff"
-import { useSettlementQuote } from "./SettlementPreview"
+import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
 import DepositPanel, { type DepositState } from "./DepositPanel"
 import GuestQuickFields from "./quick/GuestQuickFields"
 import RoomLine from "./quick/RoomLine"
@@ -72,7 +75,10 @@ export default function QuickReservationDialog({
         if (!live) return
         setOptions(o)
         set((prev) => {
-          const date = initial.date || o.property?.local_datetime?.slice(0, 10) || prev.check_in_date
+          const date =
+            prev.mode === "Walk-in"
+              ? walkInArrival(o)
+              : initial.date || o.property?.local_datetime?.slice(0, 10) || prev.check_in_date
           return {
             ...prev,
             check_in_date: date,
@@ -89,7 +95,7 @@ export default function QuickReservationDialog({
         })
       })
       .catch((e) => {
-        if (live) setError(String(e))
+        if (live) setError(serverError(e))
       })
     return () => {
       live = false
@@ -99,7 +105,14 @@ export default function QuickReservationDialog({
   useEffect(() => {
     let live = true
     const args = JSON.parse(request) as ReturnType<typeof quoteArgs>[]
-    if (args.some((a) => !a.room_type || a.check_in_date >= a.check_out_date || a.fixed_rate_amount === 0))
+    if (
+      args.some(
+        (a) =>
+          !a.room_type ||
+          a.check_in_date >= a.check_out_date ||
+          (a.fixed_rate_amount != null && a.fixed_rate_amount <= 0),
+      )
+    )
       return
     const timer = setTimeout(() => {
       Promise.all(args.map((a) => call<QuickQuote>("kamra.api.get_quote", a)))
@@ -107,7 +120,7 @@ export default function QuickReservationDialog({
           if (live) setResult({ key: request, rows })
         })
         .catch((e) => {
-          if (live) setResult({ key: request, rows: [], error: String(e) })
+          if (live) setResult({ key: request, rows: [], error: serverError(e) })
         })
     }, 250)
     return () => {
@@ -117,10 +130,49 @@ export default function QuickReservationDialog({
   }, [request])
   const current = result?.key === request ? result : undefined
   const rows = current?.rows ?? []
-  const blocked = s.rooms.map((r, i) => rateProblem(r, rows[i]?.fixed_rate)).find(Boolean)
+  const blocked = s.rooms
+    .map((r, i) => {
+      const q = rows[i]
+      if (
+        q?.restriction?.allowed === false &&
+        (s.rooms.length > 1 ||
+          !r.restrictionReason?.trim() ||
+          r.restrictionKey !== restrictionApprovalKey(property, s, r, q.restriction))
+      )
+        return q.restriction.summary || "This rate is restricted."
+      if (
+        s.rooms.length === 1 &&
+        s.discount_value &&
+        !r.fixed_rate &&
+        q?.discount_governance?.eligible === false
+      )
+        return "This rate plan does not allow discounts."
+      if (
+        signOffMissing(q?.discount_governance, r.supervisor, r.pin) ||
+        signOffMissing(q?.comp_governance, s.compSupervisor, s.compPin)
+      )
+        return "Manager sign-off required."
+      if (
+        q?.comp_governance?.require_employee_beneficiary &&
+        (s.rooms.length > 1 || !s.staff_beneficiary.trim())
+      )
+        return "A staff beneficiary is required."
+      return rateProblem(r, q?.fixed_rate, options?.fixed_rate_reason_codes)
+    })
+    .find(Boolean)
+  const totalHome = rows.reduce(
+    (sum, q, i) => sum + (s.rooms[i].fixed_rate ? (q.fixed_rate?.total_home ?? 0) : q.amount_after_tax),
+    0,
+  )
+  const foreignTotals = new Map<string, number>()
+  for (const [i, q] of rows.entries()) {
+    const code = s.rooms[i].fixed_rate?.currency
+    if (code && code !== home && q.fixed_rate?.total_quote_currency != null)
+      foreignTotals.set(code, (foreignTotals.get(code) ?? 0) + q.fixed_rate.total_quote_currency)
+  }
   const issues = validateStay(s, options)
   if (
-    s.payment_amount < 0 ||
+    (s.mode === "Walk-in" && s.payment_amount < 0) ||
     (s.mode === "Walk-in" &&
       s.payment_amount > 0 &&
       (!s.payment_mode || !s.currency || (foreign && !fx?.quote)))
@@ -150,10 +202,10 @@ export default function QuickReservationDialog({
     setError("")
     try {
       if (s.mode === "Walk-in" && s.payment_amount > 0 && pinStatus?.required) await ensureUnlocked()
-      const req = bookingRequest(property, { ...s, quote_id: fx?.quote?.quote_id || "" })
+      const req = bookingRequest(property, { ...s, quote_id: fx?.quote?.quote_id || "" }, key, rows)
       const out = await call<{ reservation: string; deposit?: DepositState; skipped?: { reason: string }[] }>(
         req.method,
-        { ...req.args, idempotency_key: key },
+        req.args,
       )
       onBooked()
       let due = out.deposit
@@ -175,7 +227,7 @@ export default function QuickReservationDialog({
         return
       } else onClose()
     } catch (e) {
-      setError(String(e))
+      setError(serverError(e))
     } finally {
       setBusy(false)
     }
@@ -233,7 +285,21 @@ export default function QuickReservationDialog({
                   aria-checked={s.mode === mode}
                   disabled={mode === "Walk-in" && s.rooms.length > 1}
                   className={s.mode === mode ? "bg-accent-subtle text-accent-ink" : ""}
-                  onClick={() => change({ mode })}
+                  onClick={() => {
+                    if (mode !== "Walk-in" || !options) {
+                      change({ mode })
+                      return
+                    }
+                    const date = walkInArrival(options)
+                    change({
+                      mode,
+                      check_in_date: date,
+                      check_out_date: shiftDate(
+                        date,
+                        Math.max(1, nightsBetween(s.check_in_date, s.check_out_date)),
+                      ),
+                    })
+                  }}
                 >
                   {t(mode)}
                 </button>
@@ -266,7 +332,8 @@ export default function QuickReservationDialog({
                 {...{ line, options, currencies, home }}
                 stay={s}
                 quoted={!!rows[i]}
-                preview={rows[i]?.fixed_rate}
+                quote={rows[i]}
+                changeStay={change}
                 lastPreview={result?.rows[i]?.fixed_rate}
                 change={(patch) =>
                   set((prev) => ({
@@ -289,6 +356,9 @@ export default function QuickReservationDialog({
                 previews={(current ?? result)?.rows.map((q) => q.fixed_rate) ?? []}
                 {...{ options, change }}
               />
+            )}
+            {foreign && s.payment_amount > 0 && (
+              <SettlementPreview result={fx} amount={s.payment_amount} balance={totalHome} />
             )}
             {(error || current?.error || blocked) && (
               <p role="alert" className="text-danger-ink">
@@ -328,19 +398,12 @@ export default function QuickReservationDialog({
                 {t("Always open the full form")}
               </label>
               <output aria-live="polite" className="ms-auto font-semibold">
-                {rows
-                  .map((q, i) => {
-                    const f = s.rooms[i].fixed_rate,
-                      p = q.fixed_rate
-                    if (f)
-                      return p?.total_quote_currency != null && p.total_home != null
-                        ? currencyText(f.currency, p.total_quote_currency, loc.locale) +
-                            " · " +
-                            currencyText(home, p.total_home, loc.locale)
-                        : ""
-                    return fmtMoney(q.amount_after_tax, home)
-                  })
-                  .join(" + ")}
+                {rows.length > 0 &&
+                  !rows.some((q, i) => s.rooms[i].fixed_rate && q.fixed_rate?.total_home == null) &&
+                  [
+                    ...Array.from(foreignTotals, ([code, total]) => currencyText(code, total, loc.locale)),
+                    currencyText(home, totalHome, loc.locale),
+                  ].join(" · ")}
               </output>
               <button disabled={busy} onClick={onClose}>
                 {t("Cancel")}

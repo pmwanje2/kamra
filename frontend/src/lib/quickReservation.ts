@@ -8,7 +8,7 @@ import { nightsBetween, shiftDate, todayPlus } from "./stay"
 export interface FixedRate {
   amount: number
   currency: string
-  basis: "inclusive" | "exclusive"
+  basis: "gross" | "net"
   reason_code: string
   note: string
 }
@@ -24,25 +24,44 @@ export interface Options extends BookingOptions {
   reservation_statuses?: (Choice | string)[]
   statuses?: string[]
   sources?: (Choice | string)[]
+  fixed_rate_reason_codes?: RateReason[]
+  desk_rate_raise_limit_pct?: number
   rates_include_tax?: boolean
   assign_room_on_booking?: boolean
 }
-export interface Preview {
+export interface RateReason {
+  name: string
+  code?: string
+  description: string
+  requires_supervisor?: number | boolean
+}
+export interface Approval {
+  needs_supervisor?: boolean
+  requires_supervisor?: boolean
+  approval_waived_by_policy?: boolean
+  supervisors?: { user: string; full_name: string }[]
+}
+export interface Preview extends Approval {
   total_quote_currency?: number
   total_home?: number
-  reduction_pct?: number
+  cut_pct?: number
+  nightly?: { entry: number; published: number }[]
+  fx_rate?: number
+  fx_date?: string | null
+  raise_limit_pct?: number
   raise_pct?: number
-  needs_supervisor?: boolean
-  supervisors?: { user: string; full_name: string }[]
-  approval_waived_by_policy?: boolean
   raise_allowed?: boolean
   message?: string
-  difference?: number
 }
 export function choices(rows?: (Choice | string)[]): Choice[] {
   return (rows ?? []).map((row) => (typeof row === "string" ? { value: row, label: row } : row))
 }
-export type QuickQuote = Omit<Quote, "fixed_rate"> & { fixed_rate?: Preview }
+export type QuickQuote = Quote & {
+  fixed_rate?: Preview
+  discount_governance?: (NonNullable<Quote["discount_governance"]> & Approval) | null
+  comp_governance?: (NonNullable<Quote["comp_governance"]> & Approval) | null
+  restriction?: NonNullable<Quote["restriction"]> & Approval
+}
 export interface Line {
   id: number
   room_type: string
@@ -54,6 +73,10 @@ export interface Line {
   fixed_rate?: FixedRate
   supervisor: string
   pin: string
+  restrictionReason?: string
+  restrictionUser?: string
+  restrictionPin?: string
+  restrictionKey?: string
 }
 export function newStay(initial: BookingInitial) {
   const date = initial.date || todayPlus(0)
@@ -81,7 +104,9 @@ export function newStay(initial: BookingInitial) {
     guest_name: initial.guest_name || "",
     salutation: initial.salutation || "",
     phone: initial.phone || "",
-    email: "",
+    compSupervisor: "",
+    compPin: "",
+    staff_beneficiary: "",
     vip: false,
     company: "",
     travel_agent: "",
@@ -106,33 +131,61 @@ export function usePriceCurrencies(options: Options | null, home: string) {
     [options, home],
   )
 }
-export function fixedArgs(f?: FixedRate) {
+export function fixedPrice(f?: FixedRate) {
   return f
     ? {
         fixed_rate_amount: f.amount,
         fixed_rate_currency: f.currency,
         fixed_rate_basis: f.basis,
+      }
+    : {}
+}
+export function fixedArgs(f?: FixedRate) {
+  return f
+    ? {
+        ...fixedPrice(f),
         fixed_rate_reason_code: f.reason_code || undefined,
         fixed_rate_note: f.note || undefined,
       }
     : {}
 }
+export function sharedRateReason(rates: (FixedRate | undefined)[]) {
+  const first = rates[0]
+  if (!first) return {}
+  return {
+    fixed_rate_reason_code: rates.every((f) => f?.reason_code === first.reason_code)
+      ? first.reason_code || undefined
+      : undefined,
+    fixed_rate_note: rates.every((f) => f?.note === first.note) ? first.note || undefined : undefined,
+  }
+}
 export function needsRateReason(p?: Preview) {
-  return !!(
-    p?.approval_waived_by_policy ||
-    p?.difference ||
-    p?.reduction_pct ||
-    p?.raise_pct ||
-    p?.needs_supervisor
+  return (
+    (p?.cut_pct ?? 0) > 0 || (p?.raise_pct ?? 0) > 0 || !!p?.nightly?.some((n) => n.entry !== n.published)
   )
 }
-export function rateProblem(line: Line, p?: Preview) {
-  if (!line.fixed_rate) return ""
-  if (!p || typeof p !== "object" || !(line.fixed_rate.amount > 0)) return "Wait for the fixed rate quote."
+export function signOffMissing(g: Approval | null | undefined, user: string, pin: string) {
+  return (
+    !!(g?.needs_supervisor || g?.requires_supervisor) &&
+    !(pin.trim() && g.supervisors?.some((s) => s.user === user))
+  )
+}
+export function rateProblem(
+  line: Pick<Line, "fixed_rate" | "supervisor" | "pin">,
+  p?: Preview,
+  reasons: RateReason[] = [],
+) {
+  const f = line.fixed_rate
+  if (!f) return ""
+  if (!(f.amount > 0) || !Number.isFinite(f.amount)) return "Enter a positive nightly rate."
+  if (!p || typeof p !== "object") return "Wait for the fixed rate quote."
   if (p.raise_allowed === false) return p.message || "Rate exceeds the desk limit."
-  if (p.needs_supervisor && !(line.supervisor && line.pin.trim())) return "Manager sign-off required."
-  if (needsRateReason(p) && !(line.fixed_rate.reason_code && line.fixed_rate.note.trim()))
-    return "Enter a rate reason and note."
+  if (signOffMissing(p, line.supervisor, line.pin)) return "Manager sign-off required."
+  if (needsRateReason(p)) {
+    const reason = reasons.find((r) => r.name === f.reason_code)
+    if (!reason) return "Pick a reason code for the agreed rate."
+    if (reason.requires_supervisor && !f.note.trim()) return "Enter a note for this fixed rate."
+  }
   if (!Number.isFinite(p.total_home) || !Number.isFinite(p.total_quote_currency))
     return "Wait for the fixed rate quote."
   return ""
@@ -142,8 +195,8 @@ export function quoteArgs(property: string, s: Stay, r: Line) {
     property,
     check_in_date: s.check_in_date,
     check_out_date: s.check_out_date,
-    check_in_time: s.check_in_time || undefined,
-    check_out_time: s.check_out_time || undefined,
+    check_in_time: s.rooms.length === 1 ? s.check_in_time || undefined : undefined,
+    check_out_time: s.rooms.length === 1 ? s.check_out_time || undefined : undefined,
     company: s.company || undefined,
     travel_agent: s.travel_agent || undefined,
     room_type: r.room_type,
@@ -151,13 +204,26 @@ export function quoteArgs(property: string, s: Stay, r: Line) {
     children: r.children,
     meal_plan: r.meal_plan || undefined,
     rate_plan: r.rate_plan || undefined,
-    ...fixedArgs(r.fixed_rate),
+    ...fixedPrice(r.fixed_rate),
     ...(s.rooms.length === 1 && !r.fixed_rate && s.discount_value
       ? { discount_type: "Percent", discount_value: s.discount_value, discount_reason: s.discount_reason }
       : {}),
   }
 }
-export function bookingRequest(property: string, s: Stay) {
+export function restrictionApprovalKey(
+  property: string,
+  stay: Stay,
+  line: Line,
+  restriction?: QuickQuote["restriction"],
+) {
+  return JSON.stringify([quoteArgs(property, stay, line), restriction?.violations])
+}
+export function bookingRequest(
+  property: string,
+  s: Stay,
+  idempotencyKey?: string,
+  quotes: QuickQuote[] = [],
+) {
   const rooms = s.rooms.map((r) => ({
     room_type: r.room_type,
     room: r.room || undefined,
@@ -172,14 +238,13 @@ export function bookingRequest(property: string, s: Stay) {
   }))
   const guest = {
     guest_name: s.guest_name.trim(),
-    guest: s.guest || undefined,
     phone: s.phone || undefined,
     salutation: s.salutation || undefined,
-    email: s.email || undefined,
-    source: s.source || undefined,
-    market_segment: s.market_segment || undefined,
-    instructions: s.notes ? [{ department: "Front Desk", instruction: s.notes }] : undefined,
-    stay_details: s.eta ? { arrival_datetime: s.check_in_date + " " + s.eta } : undefined,
+    company: s.company || undefined,
+    travel_agent: s.travel_agent || undefined,
+    ...(quotes.some((q) => q.comp_governance?.needs_supervisor)
+      ? { comp_supervisor_user: s.compSupervisor, comp_supervisor_pin: s.compPin }
+      : {}),
   }
   if (rooms.length > 1)
     return {
@@ -189,9 +254,8 @@ export function bookingRequest(property: string, s: Stay) {
         ...guest,
         group_name: s.group_name || guest.guest_name,
         rate_plan: rooms[0].rate_plan,
-        status: s.mode === "Hold" ? "Held" : s.status,
-        company: s.company || undefined,
-        travel_agent: s.travel_agent || undefined,
+        status: s.mode === "Hold" ? "Held" : "Confirmed",
+        ...sharedRateReason(s.rooms.map((r) => r.fixed_rate)),
         check_in_date: s.check_in_date,
         check_out_date: s.check_out_date,
         rooms,
@@ -200,6 +264,21 @@ export function bookingRequest(property: string, s: Stay) {
   const r = s.rooms[0]
   const args = {
     ...quoteArgs(property, s, r),
+    ...fixedArgs(r.fixed_rate),
+    guest: s.guest || undefined,
+    idempotency_key: idempotencyKey,
+    ...(quotes[0]?.comp_governance?.require_employee_beneficiary
+      ? { staff_beneficiary: s.staff_beneficiary }
+      : {}),
+    ...(quotes[0]?.restriction?.allowed === false &&
+    r.restrictionKey === restrictionApprovalKey(property, s, r, quotes[0].restriction)
+      ? {
+          restriction_override_reason: r.restrictionReason,
+          restriction_supervisor_user: r.restrictionUser,
+          restriction_supervisor_pin: r.restrictionPin,
+          restriction_override_violations: quotes[0].restriction.violations,
+        }
+      : {}),
     ...guest,
     room: r.room || undefined,
     supervisor_user: r.supervisor || undefined,
@@ -220,7 +299,14 @@ export function bookingRequest(property: string, s: Stay) {
     }
   return {
     method: "kamra.api.create_booking",
-    args: { ...args, status: s.mode === "Hold" ? "Held" : s.status },
+    args: {
+      ...args,
+      source: s.source || undefined,
+      market_segment: s.market_segment || undefined,
+      instructions: s.notes ? [{ department: "Front Desk", instruction: s.notes }] : undefined,
+      stay_details: s.eta ? { arrival_datetime: s.check_in_date + " " + s.eta } : undefined,
+      status: s.mode === "Hold" ? "Held" : s.status,
+    },
   }
 }
 export function handoff(s: Stay) {
@@ -245,13 +331,20 @@ export function handoff(s: Stay) {
       rate_plan: line.rate_plan,
       meal_plan: line.meal_plan,
       fixed_rate: line.fixed_rate,
+      supervisor_user: line.supervisor,
+      supervisor_pin: line.pin,
       guest_name: "",
       count: 1,
     })),
-    email: s.email,
+    supervisor_user: r.supervisor,
+    supervisor_pin: r.pin,
     check_in_time: s.check_in_time,
     check_out_time: s.check_out_time,
     mode: "full",
+    status: s.mode === "Hold" ? "Held" : s.status,
+    source: s.source,
+    notes: s.notes,
+    eta: s.eta,
     date: s.check_in_date,
     nights: nightsBetween(s.check_in_date, s.check_out_date),
     walkIn: s.mode === "Walk-in",
@@ -296,7 +389,14 @@ export function validateStay(s: Stay, options: Options | null) {
     (s.discount_value < 0 || s.discount_value > 100 || !s.discount_reason)
   )
     issues.push(["", "Check the discount and reason."])
-  if (s.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.email.trim()))
-    issues.push(["booking-email", "Enter a valid email address."])
   return issues
+}
+
+export function walkInArrival(options: BookingOptions | null) {
+  if (!options) return ""
+  const local = options.property?.local_datetime
+  if (!local) return todayPlus(0)
+  const today = local.slice(0, 10)
+  const open = options.property.business_date
+  return local.slice(11, 13) < "06" && open === shiftDate(today, -1) ? open : today
 }
