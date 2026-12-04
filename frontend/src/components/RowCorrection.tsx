@@ -13,6 +13,7 @@ type Action = {
   reason_codes: {
     name: string
     description: string
+    requires_approval?: boolean
     requires_supervisor: number
   }[]
 }
@@ -58,9 +59,10 @@ export default function RowCorrection({
     [key, setKey] = useState(newIdempotencyKey)
   const supervisor = options?.supervisors.find((s) => s.user === user)
   const action = options?.actions.find((a) => a.id === id),
+    selectedReason = action?.reason_codes.find((c) => c.name === code),
     approvals =
       action?.requires.includes("supervisor_user") ||
-      action?.reason_codes.find((c) => c.name === code)?.requires_supervisor
+      (selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
   // Reposting to an FX tender (Foreign Cash or Bank Transfer tender_type) retains
   // the original rate. Other tenders repost the original home value.
   const resolvedTypes = tenderTypes ?? loc.payment_tender_types

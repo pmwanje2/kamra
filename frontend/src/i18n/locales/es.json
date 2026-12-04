@@ -7525,5 +7525,8 @@
   "Group cancelled.": "Reserva de grupo cancelada.",
   "Cleaning fee per room": "Cargo de limpieza por habitación",
   "{tax} on cleaning fee": "{tax} sobre el cargo de limpieza",
-  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "La reserva de grupo sigue abierta. Liquide la cuenta del grupo o reembolse el saldo y cierre la cuenta antes de cancelar la reserva."
+  "The group remains open. Settle or refund the group bill and close it before cancelling the group.": "La reserva de grupo sigue abierta. Liquide la cuenta del grupo o reembolse el saldo y cierre la cuenta antes de cancelar la reserva.",
+  "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Tipo contable ({type}) · válido del {from} al {to}",
+  "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Tipo contable ({type}) · válido desde el {from}",
+  "{currency} at today's settlement rate": "{currency} al tipo de liquidación de hoy"
 }

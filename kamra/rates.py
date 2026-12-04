@@ -1410,7 +1410,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 	default = next((p["name"] for p in plans if p["name"] == automatic and p["sellable"]
 	                and rules.of(p["rate_category"]) not in rules.sign_off), None)
 	return {"stay_type": "Overnight" if nights else "Day Use",
-	        **restriction_authority(property),
+	        **restriction_authority(property, include_policy=True),
 	        "closed_count": sum(bool(p.get("restricted")) for p in plans), "pricing_plan": pricing_plan,
 	        "nights": night_rows, "plans": plans, "voucher": voucher,
 	        "plain": {k: plain[k] for k in ("room_total", "amount_after_tax", "discount")},
