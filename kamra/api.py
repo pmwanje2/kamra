@@ -7336,14 +7336,14 @@ def check_in(reservation: str, room: str | None = None,
 	if fee["amount"] and waiver:
 		from kamra import approval_policy
 		g = approval_policy.gate_existing(doc.property, "early_checkin_waiver",
-			setting_on=fee["waiver_approval_required"], waive_when_off=True, amount_home=fee["amount"])
+			setting_on=fee["waiver_approval_required"], waive_when_off=True)
 		if g.reason == "agent_origin":
 			frappe.throw(_("Waiving the early check-in fee needs a manager at the hotel screen."), frappe.PermissionError)
 		if g.required or supervisor_user or supervisor_pin:
 			from kamra.authz import verify_supervisor
 			approver = verify_supervisor(
 				doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user,
-				currency=fee["currency"], action="early_checkin_fee_waiver",
+				amount=fee["amount"], currency=fee["currency"], action="early_checkin_fee_waiver",
 				reference_doctype="Reservation", reference_name=doc.name, reason=waiver)
 		if g.waived and not approver:
 			approval_policy.record_waiver(g, property=doc.property, action="early_checkin_fee_waiver",

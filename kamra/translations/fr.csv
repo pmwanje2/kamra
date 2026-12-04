@@ -3245,7 +3245,7 @@ Outlet verification unavailable. Figures shown are partial.,Les données des poi
 Approval records can't be changed or deleted.,Les enregistrements d’approbation ne peuvent être ni modifiés ni supprimés.
 Approval records must be created by the approval workflow.,Les enregistrements d’approbation doivent être créés par le processus d’approbation.
 {0} needs a manager's sign-off.,{0} nécessite la validation d'un responsable.
-An allowance decision needs a manager at the hotel screen.,Un responsable doit approuver la décision sur la remise depuis l’écran de l’hôtel.
+An allowance decision needs a manager at the hotel screen.,Un responsable doit approuver la décision sur le dégrèvement depuis l’écran de l’hôtel.
 Waiving the early check-in fee needs a manager at the hotel screen.,Un responsable doit approuver l’exonération des frais d’arrivée anticipée depuis l’écran de l’hôtel.
 Correcting charged nights needs a manager at the hotel screen.,Un responsable doit approuver la correction des nuitées facturées depuis l’écran de l’hôtel.
 A complimentary upgrade needs a manager at the hotel screen.,Un responsable doit approuver le surclassement gratuit depuis l’écran de l’hôtel.
