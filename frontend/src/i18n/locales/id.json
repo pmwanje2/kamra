@@ -977,5 +977,11 @@
   "Credit on stay": "Saldo kredit untuk masa inap",
   "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Proforma – hanya estimasi, bukan faktur pajak. Faktur pajak diterbitkan saat check-out.",
   "More": "Lainnya",
-  "Tax ID": "Nomor pajak"
+  "Tax ID": "Nomor pajak",
+  "Posted balance": "Saldo terbukukan",
+  "Estimated stay balance": "Perkiraan saldo masa inap",
+  "Full stay": "Seluruh masa inap",
+  "Enter the transaction reference": "Masukkan referensi transaksi",
+  "Payment kind": "Jenis pembayaran",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Biaya malam dibukukan saat audit malam. Hingga saat itu, uang yang diterima menjadi kredit pada folio."
 }

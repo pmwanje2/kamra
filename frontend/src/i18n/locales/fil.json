@@ -1686,5 +1686,11 @@
   "Credit on stay": "Kredito sa pananatili",
   "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Pro forma – tantiya lamang ito at hindi isang invoice sa buwis. Ibinibigay ang invoice sa buwis sa pag-check out.",
   "Tax ID": "Numero ng buwis",
-  "Nights": "Mga gabi"
+  "Nights": "Mga gabi",
+  "Posted balance": "Naitalang balanse",
+  "Estimated stay balance": "Tinatayang balanse ng pananatili",
+  "Full stay": "Buong pananatili",
+  "Enter the transaction reference": "Ilagay ang sanggunian ng transaksyon",
+  "Payment kind": "Uri ng bayad",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Itinatala ang singil sa gabi sa night audit. Hanggang noon, mananatiling kredito sa folio ang perang tinanggap ngayon."
 }

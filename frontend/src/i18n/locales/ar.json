@@ -7558,5 +7558,11 @@
   "Less received": "ناقص المبالغ المستلمة",
   "Estimated balance due": "الرصيد التقديري المستحق",
   "Credit on stay": "رصيد دائن للإقامة",
-  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "فاتورة أولية – تقدير فقط وليست فاتورة ضريبية. تُصدر الفاتورة الضريبية عند المغادرة."
+  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "فاتورة أولية – تقدير فقط وليست فاتورة ضريبية. تُصدر الفاتورة الضريبية عند المغادرة.",
+  "Posted balance": "الرصيد المرحّل",
+  "Estimated stay balance": "الرصيد التقديري للإقامة",
+  "Full stay": "الإقامة كاملة",
+  "Enter the transaction reference": "أدخل مرجع المعاملة",
+  "Payment kind": "نوع الدفعة",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "تُرحّل رسوم الليالي عند التدقيق الليلي. ويبقى المبلغ المحصّل الآن رصيدًا دائنًا في حساب النزيل حتى ذلك الحين."
 }

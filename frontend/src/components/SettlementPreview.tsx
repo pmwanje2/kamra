@@ -30,7 +30,7 @@ export function useSettlementQuote(
     let active = true
     call<Quote>("kamra.ledger.payment_rate", { property, currency, amount })
       .then((quote) => {
-        if (active) setResult({ key, quote })
+        if (active && quote?.quote_id && quote.rate > 0) setResult({ key, quote })
       })
       .catch((e) => {
         if (active) setResult({ key, error: serverError(e) })

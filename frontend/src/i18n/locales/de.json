@@ -977,5 +977,11 @@
   "Credit on stay": "Guthaben für den Aufenthalt",
   "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Pro forma – nur eine Schätzung, keine Steuerrechnung. Die Steuerrechnung wird bei der Abreise ausgestellt.",
   "More": "Mehr",
-  "Tax ID": "Steuernummer"
+  "Tax ID": "Steuernummer",
+  "Posted balance": "Gebuchter Saldo",
+  "Estimated stay balance": "Voraussichtlicher Aufenthaltssaldo",
+  "Full stay": "Gesamter Aufenthalt",
+  "Enter the transaction reference": "Transaktionsreferenz eingeben",
+  "Payment kind": "Zahlungsart",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Die Übernachtungskosten werden beim Nachtabschluss gebucht. Bis dahin bleibt der jetzt vereinnahmte Betrag als Guthaben auf dem Gästekonto."
 }

@@ -7497,5 +7497,11 @@
   "Less received": "减已收款",
   "Estimated balance due": "预计应付余额",
   "Credit on stay": "住宿贷方余额",
-  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "形式发票仅作估算用途，并非税务发票。税务发票将在退房时开具。"
+  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "形式发票仅作估算用途，并非税务发票。税务发票将在退房时开具。",
+  "Posted balance": "已入账余额",
+  "Estimated stay balance": "预计住宿余额",
+  "Full stay": "整个住宿期间",
+  "Enter the transaction reference": "请输入交易参考号",
+  "Payment kind": "付款类型",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "房费在夜审时入账。在此之前，当前收取的款项将作为贷方余额保留在账单上。"
 }

@@ -7569,5 +7569,11 @@
   "Less received": "Menos lo recibido",
   "Estimated balance due": "Saldo pendiente estimado",
   "Credit on stay": "Saldo a favor de la estancia",
-  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Proforma – solo una estimación, no es una factura fiscal. La factura fiscal se emite a la salida."
+  "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.": "Proforma – solo una estimación, no es una factura fiscal. La factura fiscal se emite a la salida.",
+  "Posted balance": "Saldo contabilizado",
+  "Estimated stay balance": "Saldo estimado de la estancia",
+  "Full stay": "Estancia completa",
+  "Enter the transaction reference": "Introduzca la referencia de la transacción",
+  "Payment kind": "Tipo de pago",
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Los cargos por noche se contabilizan en la auditoría nocturna. Hasta entonces, el dinero cobrado queda como saldo a favor en el folio."
 }
