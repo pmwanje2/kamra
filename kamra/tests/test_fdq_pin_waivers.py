@@ -286,11 +286,14 @@ class ExistingWaivers(AuditTestCase):
 		move()
 		self.assertEqual(waivers(), before + 1)
 
-	def test_early_checkin_policy(self):
+	def early_arrival(self, waiver_approval):
 		frappe.db.set_value("Property", PROP_A, dict(early_checkin_cutoff="08:00:00",
 			early_checkin_fee_type="Fixed", early_checkin_fee_value=5, checkin_time="14:00:00",
-			early_checkin_waiver_approval=1))
-		stay = make_reservation(PROP_A, self.standard, TODAY, d(1), room=self.source)
+			early_checkin_waiver_approval=waiver_approval))
+		return make_reservation(PROP_A, self.standard, TODAY, d(1), room=self.source)
+
+	def test_early_checkin_policy(self):
+		stay = self.early_arrival(waiver_approval=1)
 		def waive():
 			return api.check_in(stay.name, waive_early_checkin_reason="Guest recovery")
 		with patch.object(checkin, "property_local_now", return_value=datetime(2031, 3, 12, 10)):
@@ -298,7 +301,7 @@ class ExistingWaivers(AuditTestCase):
 			with patch("kamra.authz.verify_supervisor", wraps=verify_supervisor) as verify:
 				with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
 					waive()
-			self.assertEqual(verify.call_args.kwargs.get("amount", 0), 0)
+			self.assertEqual(verify.call_args.kwargs.get("amount"), 5.0)
 			frappe.db.set_value("Property", PROP_A, "early_checkin_waiver_approval", 0)
 			with eve():
 				self.assertTrue(checkin.early_checkin_fee(stay)["waiver_approval_required"])
@@ -307,6 +310,24 @@ class ExistingWaivers(AuditTestCase):
 			before = waivers()
 			waive()
 			self.assertEqual(waivers(), before + 1)
+
+	def test_front_desk_waives_early_fee_above_floor_cap_when_approval_is_off(self):
+		stay = self.early_arrival(waiver_approval=0)
+		clerk = ensure_user("fdq.checkin@test.local", ["Front Desk"])
+		frappe.set_user(clerk)  # nosemgrep: frappe-setuser -- test fixture
+		with (
+			patch.object(checkin, "property_local_now", return_value=datetime(2031, 3, 12, 10)),
+			patch("kamra.authz.floor_override_max_amount", return_value=1),
+		):
+			with self.subTest("fee preview"):
+				fee = checkin.early_checkin_fee(stay)
+				self.assertEqual(fee["amount"], 5.0)
+				self.assertFalse(fee["waiver_approval_required"])
+			with self.subTest("check-in"):
+				before = waivers()
+				api.check_in(stay.name, waive_early_checkin_reason="Guest recovery")
+				self.assertEqual(stay.reload().status, "Checked In")
+				self.assertEqual(waivers(), before + 1)
 
 
 class RestrictionWaivers(AuditTestCase):
