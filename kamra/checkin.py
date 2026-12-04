@@ -213,19 +213,8 @@ def _billing(res) -> dict:
 		payer = "OTA, guest pays here" if res.get("is_pay_at_hotel") else "OTA prepaid"
 	else:
 		payer = "Guest"
-	total = flt(res.amount_after_tax)
-	paid = flt(res.advance_paid)
-	folio = frappe.db.get_value(
-		"Folio", {"reservation": res.name, "folio_type": "Guest"},
-		["name", "balance"], as_dict=True)
-	if folio:
-		from kamra.folio import project_settlement_balances
-		project_settlement_balances([folio], res.property)
-		balance = flt(folio.balance)
-	elif payer == "OTA prepaid":
-		balance = 0.0
-	else:
-		balance = max(0.0, round(total - paid, 2))
+	from kamra.stay_position import stay_position
+	position = stay_position(res.name)
 	labels = {
 		"OTA prepaid": _("{0} has collected the room. Extras are paid by the guest.").format(
 			res.get("channel") or _("The OTA")),
@@ -248,7 +237,9 @@ def _billing(res) -> dict:
 		"billing_rules": rules or [],
 		"group_booking": res.get("group_booking"), "group_name": group_name,
 		"group_master_folio": master,
-		"stay_total": total, "advance_paid": paid, "balance_due": balance,
+		"stay_total": position["total_cost_of_stay"], "advance_paid": position["deposits_received"],
+		"balance_due": 0.0 if payer == "OTA prepaid" else position["estimated_balance_due"],
+		"credit": position["credit"], "projection_unavailable": position["projection_unavailable"],
 		"options": payers(),
 	}
 
