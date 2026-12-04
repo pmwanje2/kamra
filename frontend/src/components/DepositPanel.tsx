@@ -5,7 +5,8 @@ import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, te
     guest folio as an Advance, so the balance at check-in is right. Used in
     the reservation drawer and on the booking-confirmed screen. */
 
-import { useState } from "react"
+import { toFullPath } from "../lib/routing"
+import { useEffect, useState } from "react"
 import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
@@ -32,6 +33,41 @@ const inputCls =
   "w-full rounded-lg border border-control bg-surface px-3 py-2 text-sm " +
   "focus:outline-2 focus:outline-offset-1 focus:outline-focus"
 
+export function usePostedReceipt(property: string | null) {
+  const [autoOpen, setAutoOpen] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    if (property) call<string>("kamra.receipts.receipt_print_preference", { property })
+      .then(value => { if (active) setAutoOpen(value === "always" ? property : null) })
+      .catch(() => { if (active) setAutoOpen(null) })
+    return () => { active = false }
+  }, [property])
+  function prepare() {
+    const tab = property && autoOpen === property ? window.open("about:blank", "_blank") : null
+    if (tab) tab.opener = null
+    return tab
+  }
+  const [receipt, setReceipt] = useState<{folio: string; href: string} | null>(null)
+  async function posted(folio: string, key: string, pending: Window | null) {
+    setReceipt(null)
+    const result = await call<{payment: string | null; preference: string}>("kamra.receipts.posted_receipt_action",
+      { folio, idempotency_key: key }).catch(() => null)
+    if (!result) {
+      pending?.close()
+      return
+    }
+    if (result.preference !== "always" || !result.payment) pending?.close()
+    if (!result.payment || result.preference === "never") return
+    const href = toFullPath(`/receipt/${encodeURIComponent(folio)}/${encodeURIComponent(result.payment)}`)
+    if (result.preference === "always") {
+      const tab = pending || window.open("about:blank", "_blank")
+      if (tab) { tab.opener = null; tab.location.replace(href); return }
+    }
+    setReceipt({ folio, href })
+  }
+  return { receipt, prepare, posted, clear: () => setReceipt(null) }
+}
+
 export default function DepositPanel(props: {
   reservation: string
   deposit: DepositState
@@ -46,6 +82,7 @@ export default function DepositPanel(props: {
   const [amount, setAmount] = useState(String(deposit.due || ""))
   const [requested, setRequested] = useState({ mode: "", currency: "" })
   const property = getCurrentProperty()
+  const { receipt, prepare, posted, clear } = usePostedReceipt(property)
   const { today: settlementRates, rates: rateDetails } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
@@ -66,6 +103,7 @@ export default function DepositPanel(props: {
   if (!deposit.can_take && !deposit.paid) return null
 
   function open(m: "record" | "link") {
+    clear()
     setRequested({ mode: "", currency: "" })
     setMode(m)
     setError(null)
@@ -73,13 +111,15 @@ export default function DepositPanel(props: {
   }
 
   async function record() {
+    let pending: Window | null = null
     setBusy(true)
     setError(null)
     try {
       if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
       if (foreign && !fx?.quote) throw new Error(fx?.error || t("Wait for the settlement preview."))
       if (pinStatus?.required) await ensureUnlocked()
-      const r = await call<{ deposit: DepositState }>("kamra.api.record_advance", {
+      pending = prepare()
+      const r = await call<{ folio: string; deposit: DepositState }>("kamra.api.record_advance", {
         reservation: props.reservation,
         amount: Number(amount),
         mode: tender.mode, currency: foreign ? payCurrency : undefined, quote_id: fx?.quote?.quote_id,
@@ -90,7 +130,9 @@ export default function DepositPanel(props: {
       props.onChanged(r.deposit)
       setMode(null)
       setReference("")
+      await posted(r.folio, advKey, pending)
     } catch (e) {
+      pending?.close()
       setError(serverError(e))
     } finally {
       setBusy(false)
@@ -188,6 +230,8 @@ export default function DepositPanel(props: {
       <p className="mt-2 text-xs text-muted-ink">
         {t("Carried to the guest folio - at check-in it counts against the bill.")}
       </p>
+
+      {receipt && <a className="inline-block rounded bg-accent-subtle px-3 py-2 font-semibold text-accent-ink print:hidden" href={receipt.href}>{t("Print receipt")}</a>}
 
       {deposit.link_url && !link && (
         <p className="mt-2 flex items-center gap-1.5 truncate text-xs text-muted-ink">
