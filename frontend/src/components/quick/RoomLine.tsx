@@ -1,0 +1,281 @@
+import { useEffect, useState } from "react"
+import { call, getCurrentProperty } from "../../lib/api"
+import { useT } from "../../lib/i18n"
+import {
+  restrictionApprovalKey,
+  type Line,
+  type Stay,
+  type Options,
+  type Preview,
+  type PriceCurrency,
+  type QuickQuote,
+} from "../../lib/quickReservation"
+import { useLocale } from "../../lib/money"
+import { useRateOptions } from "../RateOptions"
+import { TariffNight, formatFxRate } from "../ContractTariff"
+import SupervisorSignOff from "../SupervisorSignOff"
+import CurrencyRateField from "./CurrencyRateField"
+export default function RoomLine({
+  line,
+  stay,
+  options,
+  currencies,
+  home,
+  change,
+  remove,
+  quote,
+  changeStay,
+  quoted,
+  lastPreview,
+}: {
+  line: Line
+  stay: Stay
+  options: Options | null
+  currencies: PriceCurrency[]
+  home: string
+  change: (patch: Partial<Line>) => void
+  remove: () => void
+  quote?: QuickQuote
+  changeStay: (patch: Partial<Stay>) => void
+  quoted: boolean
+  lastPreview?: Preview
+}) {
+  const { t } = useT()
+  const loc = useLocale()
+  const dated = useRateOptions({
+    roomType: line.room_type,
+    checkIn: stay.check_in_date,
+    checkOut: stay.check_out_date,
+    adults: line.adults,
+    children: line.children,
+    mealPlan: line.meal_plan,
+    ratePlan: line.rate_plan,
+    company: stay.company,
+    travelAgent: stay.travel_agent,
+  })
+  const preview = quote?.fixed_rate
+  const discount = quote?.discount_governance
+  const comp = quote?.comp_governance
+  const restriction = quote?.restriction
+  const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction)
+  const deskOverride = restriction?.can_override_restrictions ??
+    (restriction?.approval_waived_by_policy || dated.data?.can_override_restrictions)
+  const restrictionNeedsManager = restriction?.needs_supervisor ?? !deskOverride
+  const restrictionManagers = restriction?.supervisors ?? dated.data?.restriction_supervisors ?? []
+  const plan = dated.data?.plans?.find((p) => p.name === line.rate_plan)
+  const [rooms, setRooms] = useState<{ name: string; room_number: string }[]>([])
+  useEffect(() => {
+    let live = true
+    setRooms([])
+    if (line.room_type)
+      call<typeof rooms>("kamra.api.available_rooms", {
+        property: getCurrentProperty(),
+        room_type: line.room_type,
+        ready_now: stay.mode === "Walk-in" ? 1 : undefined,
+        for_assignment: 1,
+        check_in_date: stay.check_in_date,
+        check_out_date: stay.check_out_date,
+      })
+        .then((list) => {
+          if (live) setRooms(list ?? [])
+        })
+        .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [line.room_type, stay.check_in_date, stay.check_out_date, stay.mode])
+  return (
+    <section className="rounded-lg border border-line p-2">
+      <div className="quick-grid">
+        <label>
+          {t("Room type")}
+          <select
+            aria-label={t("Room type")}
+            value={line.room_type}
+            onChange={(e) => change({ room_type: e.target.value, room: "" })}
+          >
+            {options?.room_types?.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.room_type_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>{t("Rate plan")}</span>
+          <select
+            aria-label={t("Rate plan")}
+            value={line.rate_plan}
+            onChange={(e) => change({ rate_plan: e.target.value })}
+          >
+            <option />
+            {options?.rate_plans?.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.rate_plan_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t("Meal plan")}
+          <select
+            aria-label={t("Meal plan")}
+            value={line.meal_plan}
+            onChange={(e) => change({ meal_plan: e.target.value })}
+          >
+            <option />
+            {options?.meal_plans?.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {(stay.mode === "Walk-in" || line.room || options?.assign_room_on_booking) && (
+          <label>
+            {t("Room")}
+            <select
+              aria-label={t("Room")}
+              value={line.room}
+              onChange={(e) => change({ room: e.target.value })}
+            >
+              <option />
+              {line.room && !rooms.some((r) => r.name === line.room) && (
+                <option value={line.room}>{line.room}</option>
+              )}
+              {rooms.map((r) => (
+                <option key={r.name} value={r.name}>
+                  {r.room_number}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {(["adults", "children"] as const).map((k) => (
+          <label key={k}>
+            {t(k === "adults" ? "Adults" : "Children")}
+            <input
+              type="number"
+              min={k === "adults" ? 1 : 0}
+              value={line[k]}
+              onChange={(e) => change({ [k]: Number(e.target.value) })}
+            />
+          </label>
+        ))}
+      </div>
+      {quoted && plan?.tariff && !line.fixed_rate && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span>{t("Rates for these dates")}</span>
+          {dated.data?.plans
+            .filter((p) => p.available && p.tariff)
+            .map((p) => (
+              <button
+                key={p.name}
+                aria-pressed={p.name === line.rate_plan}
+                onClick={() => change({ rate_plan: p.name })}
+              >
+                {p.label} <TariffNight tariff={p.tariff} agreed_rate={p.agreed_rate} />
+              </button>
+            ))}
+          <span>
+            {t("Published rate: 1 {foreign} = {rate} {home}", {
+              foreign: plan.tariff.currency,
+              rate: formatFxRate(plan.tariff.fx_rate, loc.locale),
+              home,
+            })}
+          </span>
+          {loc.tax_basis?.inclusive ? <span>{t("Includes {tax}", { tax: loc.tax_basis.label })}</span> : null}
+        </div>
+      )}
+      <CurrencyRateField
+        {...{ line, currencies, home, change }}
+        preview={preview ?? lastPreview}
+        inclusive={options?.rates_include_tax ?? !!loc.tax_basis?.inclusive}
+        raiseLimit={options?.desk_rate_raise_limit_pct ?? preview?.raise_limit_pct}
+        canSetRate={options?.can_set_rate}
+        reasons={options?.fixed_rate_reason_codes}
+      />
+      {(comp?.approval_waived_by_policy ||
+        discount?.approval_waived_by_policy ||
+        restriction?.approval_waived_by_policy) && (
+        <span className="rounded bg-success-subtle px-2 text-success-ink">
+          {t("Approval waived by property policy")}
+        </span>
+      )}
+      {comp?.require_employee_beneficiary && stay.rooms.length === 1 && (
+        <label>
+          {t("Staff beneficiary")}
+          <input
+            value={stay.staff_beneficiary}
+            onChange={(e) => changeStay({ staff_beneficiary: e.target.value })}
+          />
+        </label>
+      )}
+      {comp?.needs_supervisor && (
+        <SupervisorSignOff
+          reason={t("Complimentary rate approval")}
+          supervisors={comp.supervisors ?? []}
+          supervisor={stay.compSupervisor}
+          pin={stay.compPin}
+          onSupervisor={(compSupervisor) => changeStay({ compSupervisor })}
+          onPin={(compPin) => changeStay({ compPin })}
+        />
+      )}
+      {discount?.needs_supervisor && (
+        <SupervisorSignOff
+          reason={t("Discount approval")}
+          supervisors={discount.supervisors ?? []}
+          supervisor={line.supervisor}
+          pin={line.pin}
+          onSupervisor={(supervisor) => change({ supervisor })}
+          onPin={(pin) => change({ pin })}
+        />
+      )}
+      {restriction && !restriction.allowed && (
+        <div>
+          <p className="text-warning-ink">{t(restriction.summary)}</p>
+          {stay.rooms.length === 1 &&
+            (deskOverride || restrictionManagers.length > 0 || restriction.needs_supervisor) && (
+              <>
+                <label>
+                  {t("Restriction override reason")}
+                  <input
+                    value={line.restrictionReason || ""}
+                    onChange={(e) =>
+                      change({
+                        restrictionReason: e.target.value,
+                        restrictionKey: undefined,
+                      })
+                    }
+                  />
+                </label>
+                {restrictionNeedsManager && (
+                  <SupervisorSignOff
+                    supervisors={restrictionManagers}
+                    supervisor={line.restrictionUser || ""}
+                    pin={line.restrictionPin || ""}
+                    onSupervisor={(restrictionUser) => change({ restrictionUser, restrictionKey: undefined })}
+                    onPin={(restrictionPin) => change({ restrictionPin, restrictionKey: undefined })}
+                  />
+                )}
+                <button
+                  disabled={
+                    !line.restrictionReason?.trim() ||
+                    (restrictionNeedsManager &&
+                      !(
+                        line.restrictionPin?.trim() &&
+                        restrictionManagers.some((m) => m.user === line.restrictionUser)
+                      ))
+                  }
+                  onClick={() => change({ restrictionKey: approvalKey })}
+                >
+                  {t("Approve restriction override")}
+                </button>
+              </>
+            )}
+        </div>
+      )}
+      {stay.rooms.length > 1 && <button onClick={remove}>{t("Remove room")}</button>}
+    </section>
+  )
+}

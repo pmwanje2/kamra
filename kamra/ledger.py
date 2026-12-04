@@ -2670,7 +2670,7 @@ def credited_total(folio: str, for_update: bool = False) -> Decimal:
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Kamra Agent")
 def record_folio_reprint(folio: str, document: str = "Guest Folio",
-                         reason: str | None = None):
+                         reason: str | None = None, internal_number: str | None = None):
 	fdoc = frappe.get_doc("Folio", folio)
 	fdoc.check_permission("read")
 	invoice = None
@@ -2682,25 +2682,72 @@ def record_folio_reprint(folio: str, document: str = "Guest Folio",
 		assert_reprintable(fiscal)
 		if fiscal:
 			invoice = visible_fiscal_references(fiscal, reconcile_credit_note_status(fdoc))["sales_invoice"]
-	return _insert_folio_reprint(fdoc.name, fdoc.property, fdoc.invoice_number, invoice, document, reason)
+	number = fdoc.invoice_number
+	if internal_number and document in ("Proforma", "Credit Note"):
+		doctype, field = ("Proforma Folio", "name") if document == "Proforma" else ("Credit Note", "credit_note_number")
+		number = frappe.db.get_value(
+			doctype, {"folio": fdoc.name, "property": fdoc.property, field: internal_number}, field
+		)
+		if not number:
+			frappe.throw(frappe._("Unknown document."))
+	return _insert_folio_reprint(fdoc.name, fdoc.property, number, invoice, document, reason)
+
+
+def copy_legend(revision: int) -> str:
+	return "ORIGINAL" if revision <= 1 else f"COPY {revision - 1}"
+
+
+def _lock_print_history(folio):
+	"""Ensure the transaction sees the latest prints without locking gaps in the audit table."""
+	parent = frappe.db.sql("SELECT name FROM `tabFolio` WHERE name = %s FOR UPDATE", (folio,))
+	if not parent:
+		frappe.throw(frappe._("Folio not found."))
+	key = "folio-print-" + hashlib.sha256(parent[0][0].encode()).hexdigest()
+	# The version and the count use the same snapshot. A concurrent commit
+	# either fails this compare-and-swap or raises a MariaDB snapshot conflict.
+	seen = frappe.db.sql("SELECT current FROM `tabSeries` WHERE name = %s", (key,))
+	if not seen:
+		frappe.db.sql(
+			"""INSERT INTO `tabSeries` (name, current) VALUES (%s, 0)
+			   ON DUPLICATE KEY UPDATE name = VALUES(name)""", (key,),
+		)
+	frappe.db.sql(
+		"UPDATE `tabSeries` SET current = current + 1 WHERE name = %s AND current = %s",
+		(key, seen[0][0] if seen else 0),
+	)
+	if not frappe.db.sql("SELECT ROW_COUNT()")[0][0]:
+		raise frappe.TimestampMismatchError
 
 
 def _insert_folio_reprint(folio, property, internal_number, verified_invoice, document, reason):
 	internal_number = internal_number or folio
-	revision = frappe.db.count("Folio Reprint", {"folio": folio}) + 1
-	doc = frappe.get_doc({
-		"doctype": "Folio Reprint",
-		"property": property,
-		"folio": folio,
-		"internal_number": internal_number,
-		"invoice_number": verified_invoice or internal_number,
-		"reprint_of": document,
-		"printed_on": now_datetime(),
-		"printed_by": frappe.session.user,
-		"reason": reason,
-		"revision": revision,
-	}).insert(ignore_permissions=True)
-	return {"reprint": doc.name, "revision": revision}
+	try:
+		_lock_print_history(folio)
+		revision = 1 + frappe.db.sql(
+			"""SELECT COUNT(*) FROM `tabFolio Reprint`
+			   WHERE folio = %s AND reprint_of = %s
+			     AND COALESCE(NULLIF(internal_number, ''), folio) = %s""",
+			(folio, document, internal_number),
+		)[0][0]
+		doc = frappe.get_doc({
+			"doctype": "Folio Reprint",
+			"property": property,
+			"folio": folio,
+			"internal_number": internal_number,
+			"invoice_number": verified_invoice or internal_number,
+			"reprint_of": document,
+			"printed_on": now_datetime(),
+			"printed_by": frappe.session.user,
+			"reason": reason,
+			"revision": revision,
+		}).insert(ignore_permissions=True)
+	except Exception as exc:
+		from kamra.api import _is_snapshot_conflict
+
+		if not _is_snapshot_conflict(exc):
+			raise
+		frappe.throw(frappe._("The print station could not print.") + " " + frappe._("Try again"))
+	return {"reprint": doc.name, "revision": revision, "legend": copy_legend(revision)}
 
 
 @frappe.whitelist()
@@ -2796,10 +2843,19 @@ def folio_history(property: str, query: str | None = None,
 			"locale": loc.get("locale"),
 			"decimals": _currency_places(property),
 		}
+	# Older rows used one revision sequence across every document on a folio.
+	# Each distinct guest invoice has one original, regardless of its stored revision.
+	reprints = dict(frappe.db.sql(
+		"""SELECT folio, COUNT(*) - COUNT(DISTINCT COALESCE(NULLIF(internal_number, ''), folio))
+		   FROM `tabFolio Reprint`
+		   WHERE folio IN %s AND reprint_of = 'Guest Folio'
+		   GROUP BY folio""",
+		([row.name for row in rows],),
+	)) if rows else {}
 	for r in rows:
 		r["money"] = money
 		r["fx_payments"] = by_folio.get(r.name, [])
-		r["reprints"] = frappe.db.count("Folio Reprint", {"folio": r.name})
+		r["reprints"] = reprints.get(r.name, 0)
 	return {"folios": rows}
 
 
