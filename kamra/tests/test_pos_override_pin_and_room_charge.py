@@ -15,6 +15,7 @@ from frappe.utils import flt
 from kamra import authz, hooks
 from kamra import pos_interface as pi
 from kamra.pos import RoomChargesBlocked
+from kamra.tests.test_payment_rate_window import BookRateFixture
 from kamra.tests.audit_fixtures import (
 	PROP_A,
 	PROP_B,
@@ -115,7 +116,7 @@ class POSOverridePinHookTestCase(AuditTestCase):
 		hook_target = getattr(hooks, "pos_override_pin_verifier", None)
 		self.assertEqual(hook_target, "kamra.authz.verify_pos_override_pin")
 		fn = frappe.get_attr(hook_target)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		res = fn(SUP_A, "4321", property=PROP_A, requester=POS_USER)
 		self.assertEqual(res.get("ok"), True)
 		self.assertEqual(res.get("name"), "Amina Duty")
@@ -124,7 +125,7 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_self_approval_refused(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(SUP_A)  # nosemgrep: frappe-setuser -- supervisor persona
+		frappe.set_user(SUP_A)  # nosemgrep: frappe-setuser -- test fixture
 		res = fn(SUP_A, "4321", property=PROP_A, requester=SUP_A)
 		self.assertFalse(res.get("ok"))
 		self.assertIsNone(res.get("name"))
@@ -132,7 +133,7 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_wrong_property_supervisor_refused(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		res = fn(SUP_B, "5678", property=PROP_A, requester=POS_USER)
 		self.assertFalse(res.get("ok"))
 		self.assertIsNone(res.get("name"))
@@ -140,7 +141,7 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_non_supervisor_and_administrator_refused(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		clerk_res = fn(CLK_A, "1111", property=PROP_A, requester=POS_USER)
 		self.assertFalse(clerk_res.get("ok"))
 		self.assertEqual(clerk_res.get("code"), "POS-AUTH-NOT-ELIGIBLE")
@@ -150,14 +151,14 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_no_pin_returns_no_pin_code(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		res = fn(SUP_NOPIN, "9999", property=PROP_A, requester=POS_USER)
 		self.assertFalse(res.get("ok"))
 		self.assertEqual(res.get("code"), "POS-AUTH-NO-PIN")
 
 	def test_lockout_shared_with_verify_supervisor_and_survives_rollback(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		for _ in range(authz.PIN_MAX_ATTEMPTS):
 			res = fn(SUP_A, "0000", property=PROP_A, requester=POS_USER)
 			self.assertFalse(res.get("ok"))
@@ -170,7 +171,7 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_agent_session_refused(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		frappe.flags.kamra_agent_call = True
 		try:
 			res = fn(SUP_A, "4321", property=PROP_A, requester=POS_USER)
@@ -181,7 +182,7 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_form_dict_pin_scrubbed(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		frappe.local.form_dict = frappe._dict({"pin": "4321"})
 		res = fn(SUP_A, "4321", property=PROP_A, requester=POS_USER)
 		self.assertTrue(res.get("ok"))
@@ -189,12 +190,12 @@ class POSOverridePinHookTestCase(AuditTestCase):
 
 	def test_must_reset_and_disabled_user_never_record_lockout_strikes_and_db_lockout_respected(self):
 		fn = frappe.get_attr(hooks.pos_override_pin_verifier)
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		_set_pin(SUP_A, "4321", must_reset=1)
 		attempt = authz._pin_attempt_name(SUP_A, "pin")
 
 		# Non-PIN must_reset state must NEVER record lockout strikes even after PIN_MAX_ATTEMPTS + 1 calls!
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		for _ in range(authz.PIN_MAX_ATTEMPTS + 1):
 			res = fn(SUP_A, "4321", property=PROP_A, requester=POS_USER)
 			self.assertFalse(res.get("ok"))
@@ -202,26 +203,26 @@ class POSOverridePinHookTestCase(AuditTestCase):
 		self.assertFalse(frappe.db.exists("Cashier PIN Attempt", attempt))
 
 		# Disabled user returns POS-AUTH-NOT-ELIGIBLE with zero strikes
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		_set_pin(SUP_A, "4321", must_reset=0)
 		frappe.db.set_value("User", SUP_A, "enabled", 0)
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		dis = fn(SUP_A, "4321", property=PROP_A, requester=POS_USER)
 		self.assertFalse(dis.get("ok"))
 		self.assertEqual(dis.get("code"), "POS-AUTH-NOT-ELIGIBLE")
 		self.assertFalse(frappe.db.exists("Cashier PIN Attempt", attempt))
 
 		# DB-locked Cashier PIN (locked_until in future) returns POS-AUTH-LOCKED
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		frappe.db.set_value("User", SUP_A, "enabled", 1)
 		frappe.db.set_value("Cashier PIN", SUP_A, "locked_until", frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=10))
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 		locked = fn(SUP_A, "4321", property=PROP_A, requester=POS_USER)
 		self.assertFalse(locked.get("ok"))
 		self.assertEqual(locked.get("code"), "POS-AUTH-LOCKED")
 
 
-class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
+class RoomChargeVerifyAndOverrideTestCase(BookRateFixture, AuditTestCase):
 	"""`verify_room_charge` neutral read-only exposure + duty-manager override
 	on over-limit / No Post + adversarial scenarios."""
 
@@ -271,7 +272,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		super().tearDown()
 
 	def as_pos(self):
-		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(POS_USER)  # nosemgrep: frappe-setuser -- test fixture
 
 	# -- verify_room_charge neutral read-only shape -------------------------
 
@@ -311,7 +312,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		self.assertEqual(over["reason_code"], "POS-RC-OVER-LIMIT")
 		self.assertTrue(over["reason"])
 
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		frappe.db.set_value("Reservation", self.res_a.name, "room_charges_allowed", 0)
 		self.as_pos()
 		np = pi.verify_room_charge(property=PROP_A, room="101", amount=200)
@@ -323,7 +324,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		self.assertTrue(np["reason"])
 
 	def test_verify_is_permission_checked_and_blocks_wrong_property(self):
-		frappe.set_user(ensure_user("ut.b5c.hk@test.local", ["Housekeeping"]))  # nosemgrep: frappe-setuser -- persona
+		frappe.set_user(ensure_user("ut.b5c.hk@test.local", ["Housekeeping"]))  # nosemgrep: frappe-setuser -- test fixture
 		with self.assertRaises(frappe.PermissionError):
 			pi.verify_room_charge(property=PROP_A, room="101")
 		self.as_pos()
@@ -361,7 +362,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		)
 		self.assertTrue(out["ok"])
 		self.assertEqual(out["override_approved_by"], SUP_A)
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- inspect audit
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		logs = frappe.get_all(
 			"Agent Action Log",
 			filters={"property": PROP_A, "action_type": "pos_room_charge_override", "approver": SUP_A},
@@ -382,7 +383,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		)
 		self.assertTrue(out["ok"])
 		self.assertEqual(out["override_approved_by"], SUP_A)
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- inspect audit
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		self.assertTrue(frappe.db.exists(
 			"Agent Action Log",
 			{"property": PROP_A, "action_type": "pos_room_charge_override", "approver": SUP_A},
@@ -396,7 +397,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		self.assertTrue(check["posting_allowed"])
 
 		# Guest checks out before the till posts
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- simulate checkout
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		frappe.db.set_value("Reservation", self.res_a.name, "status", "Checked Out")
 
 		self.as_pos()
@@ -464,7 +465,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		self.assertAlmostEqual(flt(check["balance"]), 650.0, places=2)
 
 		# Group master reservation marked No Post blocks routing to the group master
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		frappe.db.set_value("Reservation", self.res_a.name, "room_charges_allowed", 0)
 		self.as_pos()
 		blocked = pi.verify_room_charge(property=PROP_A, room="102", amount=200)
@@ -502,16 +503,9 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 				PROP_A, "T-FX-1", 50, "Dinner", room="101", currency="USD",
 			)
 
-		# With an official Exchange Rate (1 USD = 100 UGX -> 50 USD = 5000 UGX > 1000 limit)
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
-		frappe.get_doc({
-			"doctype": "Exchange Rate",
-			"property": PROP_A,
-			"currency": "USD",
-			"rate_date": TODAY,
-			"buy_rate": 100,
-			"sell_rate": 100,
-		}).insert(ignore_permissions=True)
+		# With an approved Currency Exchange rate (1 USD = 100 UGX -> 50 USD = 5000 UGX > 1000 limit)
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		self.publish(TODAY, 100, "USD")
 		self.as_pos()
 		converted = pi.verify_room_charge(property=PROP_A, room="101", amount=50, currency="USD")
 		self.assertFalse(converted["posting_allowed"])
@@ -519,7 +513,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		self.assertEqual(converted["reason_code"], "POS-RC-OVER-LIMIT")
 
 	def test_three_decimal_kwd_property_enforces_fils_precision_on_room_charge_limit(self):
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		frappe.db.set_value("Property", PROP_A, "currency", "KWD")
 		_set_prop_setting(PROP_A, "pos_room_charge_limit", 100)
 		self.as_pos()
@@ -583,7 +577,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 			guest=make_guest("PureHouse", last_name="Account"),
 		)
 		# Remove any auto-created Guest folio and attach ONLY an Open Account folio (exact R1 repro)
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		for fname in frappe.get_all("Folio", filters={"reservation": house_res.name}, pluck="name"):
 			frappe.delete_doc("Folio", fname, force=True, ignore_permissions=True)
 		acct_folio = frappe.get_doc({
@@ -616,15 +610,8 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 	def test_direct_override_token_path1_matches_canonical_claim_with_room_currency_reason_and_fx(self):
 		"""Hydrogen R1 #2 & FX: verify_room_charge exposes property-currency charge_amount,
 		and Path 1 override_token builds canonical {reservation, room, amount, currency, reason} claim."""
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
-		frappe.get_doc({
-			"doctype": "Exchange Rate",
-			"property": PROP_A,
-			"currency": "USD",
-			"rate_date": TODAY,
-			"buy_rate": 100,
-			"sell_rate": 100,
-		}).insert(ignore_permissions=True)
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		self.publish(TODAY, 100, "USD")
 		self.as_pos()
 
 		fx_check = pi.verify_room_charge(property=PROP_A, room="101", amount=20, currency="USD")
@@ -686,7 +673,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		resolve_property_for_pos_profile resolves deterministically from caller's single allowed
 		Property User Permission (failing closed when ambiguous), and both native POS Cashier
 		and hook-registered outlet roles (without POS Integrator) can verify and post room charges."""
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		for role_name in ("POS Cashier", "URY Cashier"):
 			if not frappe.db.exists("Role", role_name):
 				frappe.get_doc({"doctype": "Role", "role_name": role_name}).insert(ignore_permissions=True)
@@ -699,7 +686,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		self.assertIsNone(authz.resolve_property_for_pos_profile("Nonexistent External Till"))
 
 		# Native POS Cashier works without any external role hook
-		frappe.set_user(native_cashier)  # nosemgrep: frappe-setuser -- native cashier persona
+		frappe.set_user(native_cashier)  # nosemgrep: frappe-setuser -- test fixture
 		native_check = pi.verify_room_charge(pos_profile="Some Hotel Bar Till", room="101", amount=400)
 		self.assertTrue(native_check["ok"])
 		self.assertTrue(native_check["posting_allowed"])
@@ -712,7 +699,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 				return ["URY Cashier"]
 			return orig_get_hooks(hook, *args, **kwargs)
 
-		frappe.set_user(cashier_a)  # nosemgrep: frappe-setuser -- cashier persona
+		frappe.set_user(cashier_a)  # nosemgrep: frappe-setuser -- test fixture
 		self.assertEqual(authz.resolve_property_for_pos_profile("Some Hotel Bar Till"), PROP_A)
 
 		with patch("frappe.get_hooks", side_effect=outlet_role_hooks):
@@ -740,7 +727,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 
 		# Unauthorized role (Housekeeping) STILL gets PermissionError with neutral white-label wording (no "URY"!)
 		hk_user = ensure_user("ut.b5c.hk2@test.local", ["Housekeeping"])
-		frappe.set_user(hk_user)  # nosemgrep: frappe-setuser -- unauthorized persona
+		frappe.set_user(hk_user)  # nosemgrep: frappe-setuser -- test fixture
 		with self.assertRaises(frappe.PermissionError) as caught:
 			pi.verify_room_charge(property=PROP_A, room="101", amount=100)
 		self.assertNotIn("ury", str(caught.exception).lower())
@@ -752,7 +739,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		from kamra import folio as folio_mod
 		from kamra import ledger as ledger_mod
 
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		ledger_mod.ensure_default_transaction_codes()
 		_set_prop_setting(PROP_A, "pos_room_charge_limit", 0)
 		_set_prop_setting(PROP_A, "pos_room_charge_credit_check", 1)
@@ -791,7 +778,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 			)
 
 		# 2. Corporate stay with explicit Company Billing Rule for transaction_code 2010 (alcohol)
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		comp = frappe.get_doc({
 			"doctype": "Corporate Account",
 			"company_name": "UT K1 Alcohol Corp",
@@ -827,7 +814,7 @@ class RoomChargeVerifyAndOverrideTestCase(AuditTestCase):
 		from kamra import ledger as ledger_mod
 		from kamra import settings
 
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		ledger_mod.ensure_default_transaction_codes()
 		make_property(PROP_A, business_date=TODAY, country="Kuwait", currency="KWD",
 		              gst_rate_low=0, gst_rate_high=0)
@@ -906,7 +893,7 @@ class RoomChargeConcurrencyTestCase(frappe.tests.IntegrationTestCase):
 		suffix = frappe.generate_hash(length=6)
 		prop_name = f"UT Race {suffix}"
 		site = frappe.local.site
-		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- race fixture setup
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		make_property(prop_name, business_date=TODAY, currency="UGX")
 		_set_prop_setting(prop_name, "pos_room_charge_limit", 0)
 		_set_prop_setting(prop_name, "pos_room_charge_credit_check", 1)
@@ -931,7 +918,7 @@ class RoomChargeConcurrencyTestCase(frappe.tests.IntegrationTestCase):
 			frappe.init(site=site)
 			frappe.connect()
 			try:
-				frappe.set_user(pos_user)  # nosemgrep: frappe-setuser -- worker persona
+				frappe.set_user(pos_user)  # nosemgrep: frappe-setuser -- test fixture
 				# Force BOTH transactions to open their REPEATABLE READ snapshot
 				# BEFORE either acquires row locks or posts.
 				frappe.db.sql("SELECT balance FROM `tabFolio` WHERE name=%s", (folio_name,))
@@ -970,7 +957,7 @@ class RoomChargeConcurrencyTestCase(frappe.tests.IntegrationTestCase):
 			self.assertLessEqual(final_balance, 1000.0)
 			self.assertAlmostEqual(final_balance, 600.0, places=2)
 		finally:
-			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- cleanup
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 			for dt in ("External POS Charge", "Agent Action Log", "Folio Ledger Entry",
 			           "Folio", "Reservation", "Room", "Room Type", "Property Setting"):
 				for name in frappe.get_all(dt, filters={"property": prop_name}, pluck="name"):

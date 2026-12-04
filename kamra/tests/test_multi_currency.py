@@ -26,7 +26,10 @@ from kamra.tests.audit_fixtures import (
 )
 
 
-class MultiCurrencyTestCase(AuditTestCase):
+from kamra.tests.test_payment_rate_window import BookRateFixture
+
+
+class MultiCurrencyTestCase(BookRateFixture, AuditTestCase):
 	properties = (PROP_A,)
 
 	def setUp(self):
@@ -41,6 +44,8 @@ class MultiCurrencyTestCase(AuditTestCase):
 		self.sess = cashier.open_session(PROP_A, 500)["name"]
 
 	def rate(self, buy=83.105, sell=None, currency="USD"):
+		self.book_rows.clear()
+		self.publish(TODAY, buy, currency.upper())
 		return ledger.upsert_exchange_rate(PROP_A, currency, buy, buy if sell is None else sell)
 
 	def test_rounding_rules(self):
@@ -112,7 +117,7 @@ class MultiCurrencyTestCase(AuditTestCase):
 		frappe.get_doc({"doctype": "Exchange Rate", "property": PROP_A,
 		                "currency": "USD", "rate_date": YESTERDAY,
 		                "buy_rate": 80, "sell_rate": 81}).insert()
-		with self.assertRaisesRegex(frappe.ValidationError, "No USD rate"):
+		with self.assertRaisesRegex(frappe.ValidationError, "No approved USD"):
 			api.add_folio_payment(self.folio, "Cash", 100, currency="USD")
 		self.rate()
 		with self.assertRaises(frappe.ValidationError):
@@ -197,7 +202,7 @@ def _fake_api(rates=None, fail=None):
 	return MagicMock(side_effect=fail) if fail else MagicMock(return_value=resp)
 
 
-class OnlineRatesTestCase(AuditTestCase):
+class OnlineRatesTestCase(BookRateFixture, AuditTestCase):
 	properties = (PROP_A,)
 
 	def setUp(self):
@@ -236,8 +241,9 @@ class OnlineRatesTestCase(AuditTestCase):
 		usd = self.row("USD")
 		self.assertEqual((usd.market_rate, usd.buy_rate, usd.sell_rate), (80.0, 78.4, 81.6))
 		self.assertEqual((usd.source, usd.set_by), ("Online", frappe.session.user))
-		# a payment now converts at the published market rate
-		self.assertEqual(ledger.payment_rate(PROP_A, "USD")["rate"], 80.0)
+		# An online desk refresh cannot publish a settlement rate.
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-FX-001"):
+			ledger.payment_rate(PROP_A, "USD")
 		# fetching again updates the online row, never a second one
 		self.fetch(_fake_api({"INR": 100}))
 		self.assertEqual(self.row("USD").buy_rate, 98.0)
