@@ -551,6 +551,9 @@ MODULES: tuple[Module, ...] = (
 				       "their PIN, whatever this is set to."),
 			)),
 			Section("cashier", "Cashier controls", "", (
+				S("print_receipt_after_payment", "Print receipt after payment", "select", "ask", options=("ask", "always", "never")),
+				S("receipt_paper", "Receipt paper", "select", "a4", options=("a4", "80mm")),
+				S("receipt_reprint_reason_required", "Require a receipt reprint reason", "check", 0),
 				S("use_cashier_tills", "Take money through cashier tills", "check", 1,
 				  hint="On: staff open their till (with an opening float) before taking or giving back "
 				       "money, and close it with a cash count. Off, for a small place with no cash drawer: "
