@@ -62,6 +62,13 @@ class TestFolioPrintLegend(AuditTestCase):
 		result = self.print_document("Interim Folio")
 		self.assertEqual(frappe.db.get_value("Folio Reprint", result["reprint"], "reprint_of"), "Interim Folio")
 
+	def test_proforma_includes_payments_and_estimated_tax(self):
+		basis = {"amount": 18, "label": "VAT", "inclusive": True}
+		with patch("kamra.tax_display.estimate", return_value=basis):
+			result = ledger.generate_proforma(self.folio)
+		self.assertIn("payments", result["invoice"])
+		self.assertEqual(result["invoice"]["tax_display"], basis)
+
 	def test_proforma_names(self):
 		names = [
 			frappe.get_doc({
