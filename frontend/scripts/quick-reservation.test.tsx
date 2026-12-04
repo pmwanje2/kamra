@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { withDesk } from "./tariff-test-fixture.mjs"
-import type { Page } from "playwright"
+import type { Page, Route } from "playwright"
 
 const currencies = ["Available", "Missing", "Stale", "Unapproved", "Available"].map((status, i) => ({
   currency: ["USD", "EUR", "KES", "CAD", "UGX"][i],
@@ -24,6 +24,7 @@ const options = {
     { name: "PROMO", code: "PROMO", description: "Promotion", requires_supervisor: 1 },
   ],
   can_discount: true,
+  can_set_rate: false,
   assign_room_on_booking: true,
   property: {
     local_datetime: "2030-03-05 02:00:00",
@@ -152,7 +153,7 @@ test("quotes the selected plan, renders server totals and governance, then hands
     await d.getByLabel("Tax basis").selectOption("net")
     await d.getByLabel("Manager PIN").waitFor()
     await d.getByText("−33.3%", { exact: true }).waitFor()
-    await d.getByText("Locked rate: 1 USD = 4,000 UGX · 2030-03-04", { exact: true }).waitFor()
+    await d.getByText("Locked rate: 1 USD = 4,000 UGX · 4 Mar 2030", { exact: true }).waitFor()
     await d.getByLabel("Manager", { exact: true }).selectOption("GM")
     await d.getByLabel("Manager PIN").fill("1234")
     expect(await d.locator("output").innerText()).toContain("USD 172.84 · UGX 703,001")
@@ -239,8 +240,21 @@ test.each([true, false])(
           await d.getByRole("group", { name: "Tender currency" }).getByRole("button", { name: "USD" }).click()
         await d.getByLabel("Payment amount").fill("100")
         if (!required) {
-          await d.getByText("Local equivalent", { exact: true }).waitFor()
-          await d.getByText("UGX 399,900", { exact: true }).waitFor()
+          const equivalent = d.getByText("Local equivalent", { exact: true }).locator("..").locator("dd")
+          await expect.poll(() => equivalent.textContent()).toBe("UGX 399,900")
+
+          // Keep the new stay quote in flight after the FX quote has arrived.
+          const pending = Promise.withResolvers<Route>()
+          await page.route("**/api/method/kamra.api.get_quote", route => pending.resolve(route), { times: 1 })
+          await d.getByLabel("Adults", { exact: true }).fill("3")
+          const route = await pending.promise
+          try {
+            expect(await d.getByText("Change due", { exact: true }).count()).toBe(0)
+            expect(await d.getByText("Credit on folio", { exact: true }).count()).toBe(0)
+          } finally {
+            await route.fulfill({ json: { message: { amount_after_tax: 400000 } } })
+          }
+          await d.getByText("Remaining balance", { exact: true }).waitFor()
         }
         await d.getByRole("button", { name: "Walk-in", exact: true }).click()
         if (required) {
@@ -355,7 +369,10 @@ test("surfaces quote policy, empty supervisor lists and closed rates", async () 
   )
 }, 60000)
 
-test.each(["quick", "full"])("a within-limit RATE-MGR cut requires sign-off in the %s form", async (mode) => {
+test.each([
+  { mode: "quick", canSetRate: false }, { mode: "full", canSetRate: false },
+  { mode: "quick", canSetRate: true }, { mode: "full", canSetRate: true },
+])("within-limit RATE-MGR approval in $mode with can_set_rate=$canSetRate", async ({ mode, canSetRate }) => {
   await withDesk(async (page: Page, requests: { method: string; args: Record<string, unknown> }[]) => {
     page.setDefaultTimeout(15000)
     await page.goto("/rooms")
@@ -377,10 +394,17 @@ test.each(["quick", "full"])("a within-limit RATE-MGR cut requires sign-off in t
     }
 
     const confirm = dialog.getByRole("button", { name: "Confirm booking", exact: true })
-    await dialog.getByLabel("Manager PIN").waitFor()
     const quotes = () => requests.filter(r => r.method === "kamra.api.get_quote")
     await expect.poll(() => quotes().some(r => r.args.fixed_rate_reason_code === "RATE-MGR"), {timeout: 15000}).toBe(true)
     expect(quotes().every(r => !("fixed_rate_note" in r.args))).toBe(true)
+    if (canSetRate) {
+      await expect.poll(() => confirm.isEnabled()).toBe(true)
+      if (mode === "full") await dialog.getByRole("button", { name: "Edit nightly rate" }).click()
+      expect(await dialog.getByLabel("Manager PIN").count()).toBe(0)
+      expect(await dialog.getByText("No manager with a cashier PIN can approve here yet.").count()).toBe(0)
+      return
+    }
+    await dialog.getByLabel("Manager PIN").waitFor()
     expect(await confirm.isDisabled()).toBe(true)
     await dialog.getByLabel("Manager", { exact: true }).selectOption("GM")
     expect(await confirm.isDisabled()).toBe(true)
@@ -388,12 +412,66 @@ test.each(["quick", "full"])("a within-limit RATE-MGR cut requires sign-off in t
     await expect.poll(() => confirm.isEnabled()).toBe(true)
   }, {
     ...responses,
+    "kamra.api.booking_options": { ...options, can_set_rate: canSetRate },
+    "kamra.api.whoami": { user: "desk@example.invalid", full_name: "Desk user", roles: [canSetRate ? "Hotel Admin" : "Front Desk"] },
     "kamra.api.get_quote": (args: Record<string, unknown>) => {
       const quote = responses["kamra.api.get_quote"](args)
       return { ...quote, fixed_rate: quote.fixed_rate && {
         ...quote.fixed_rate, cut_pct: 10, needs_supervisor: false, approval_waived_by_policy: false,
+        supervisors: canSetRate ? [] : quote.fixed_rate.supervisors,
         nightly: [{ date: args.check_in_date, entry: 360000, published: 400000 }],
       } }
     },
+  })
+}, 60000)
+
+test.each([true, false])("front desk restriction override with policy waiver=%s", async (waived) => {
+  const violations = [{
+    code: "cta", date: "2030-03-05", scope: "property", message: "Closed to arrival on 2030-03-05.",
+  }]
+  const managers = waived ? [] : [{ user: "GM", full_name: "Manager" }]
+  const reason = "Existing corporate commitment"
+  await withDesk(async (page: Page, requests: { method: string; args: Record<string, unknown> }[]) => {
+    page.setDefaultTimeout(15000)
+    await page.goto("/rooms")
+    await page.getByRole("button", { name: "New booking", exact: true }).waitFor()
+    await open(page, { guest_name: "Corporate guest", room_type: "STD", date: "2030-03-05" })
+    const dialog = page.getByRole("dialog")
+    const confirm = dialog.getByRole("button", { name: "Confirm booking", exact: true })
+    const approve = dialog.getByRole("button", { name: "Approve restriction override" })
+    await dialog.getByLabel("Restriction override reason").fill(reason)
+    expect(await confirm.isDisabled()).toBe(true)
+    if (waived) {
+      await dialog.getByText("Approval waived by property policy").waitFor()
+      expect(await dialog.getByLabel("Manager PIN").count()).toBe(0)
+    } else {
+      expect(await approve.isDisabled()).toBe(true)
+      await dialog.getByLabel("Manager", { exact: true }).selectOption("GM")
+      expect(await approve.isDisabled()).toBe(true)
+      await dialog.getByLabel("Manager PIN").fill("1234")
+    }
+    await approve.click()
+    await confirm.click()
+    await dialog.waitFor({ state: "detached" })
+    const args = requests.find(r => r.method === "kamra.api.create_booking")?.args
+    expect(args).toMatchObject({ restriction_override_reason: reason, restriction_override_violations: violations })
+    if (waived) {
+      expect(args).not.toHaveProperty("restriction_supervisor_user")
+      expect(args).not.toHaveProperty("restriction_supervisor_pin")
+    } else {
+      expect(args).toMatchObject({ restriction_supervisor_user: "GM", restriction_supervisor_pin: "1234" })
+    }
+  }, {
+    ...responses,
+    "kamra.api.whoami": { user: "desk@example.invalid", full_name: "Desk user", roles: ["Front Desk"] },
+    "kamra.api.get_quote": {
+      amount_after_tax: 400, restriction: {
+        allowed: false, violations, summary: violations[0].message,
+        can_override_restrictions: waived, restriction_supervisors: managers,
+        needs_supervisor: !waived, supervisors: managers, approval_waived_by_policy: waived,
+        policy_state: waived ? "pin_bypassed_by_property_policy" : null,
+      },
+    },
+    "kamra.api.create_booking": { reservation: "RES-CTA" },
   })
 }, 60000)

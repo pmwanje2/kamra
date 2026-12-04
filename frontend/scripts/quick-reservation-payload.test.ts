@@ -163,3 +163,11 @@ it("guards a within-limit cut when RATE-MGR requires approval unless the policy 
   expect(rateProblem({ ...override, supervisor: "GM", pin: "1234" }, preview, reasons)).toBe("")
   expect(rateProblem(override, { ...preview, approval_waived_by_policy: true }, reasons)).toBe("")
 })
+
+it("lets rate setters use RATE-MGR without a second manager while respecting an explicit quote gate", () => {
+  const reasons = [{ name: "RATE-MGR", description: "Manager agreement", requires_supervisor: 1 }]
+  const override = { ...line, fixed_rate: { ...fixed, reason_code: "RATE-MGR", note: "Matched contract" } }
+  const preview = { total_home: 90000, total_quote_currency: 90, cut_pct: 10, needs_supervisor: false, supervisors: [] }
+  expect(rateProblem(override, preview, reasons, true)).toBe("")
+  expect(rateProblem(override, { ...preview, needs_supervisor: true }, reasons, true)).toBeTruthy()
+})
