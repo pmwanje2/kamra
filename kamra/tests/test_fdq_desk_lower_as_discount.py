@@ -221,3 +221,14 @@ class TestDeskTariffLower(AuditTestCase):
 		with self.acting(DESK), self.assertRaises(frappe.PermissionError) as refused:
 			api.set_agreed_rate(doc.name, 900, "RATE-MGR", confirm_price=1)
 		self.assertNotIn("over the front desk's limit", str(refused.exception))
+
+	def test_booking_tariff_lower_records_only_discount_waiver(self):
+		set_setting(PROP, "approval_pin_rates", 0)
+		with self.acting(DESK, fence=True):
+			out = api.create_booking(**self.stay, guest_name="Waived desk discount",
+				fixed_rate_amount=700, fixed_rate_reason_code="RATE-PROMO")
+		waivers = frappe.get_all("Agent Action Log", filters={
+			"action_type": "approval_waived_by_policy", "reference_doctype": "Reservation",
+			"reference_name": out["reservation"],
+		}, pluck="rationale")
+		self.assertEqual(waivers, [f"reservation_discount: RATE-PROMO {d(2)}, {d(3)}"])
