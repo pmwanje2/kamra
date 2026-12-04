@@ -8,6 +8,7 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "salutation",
   "first_name",
   "last_name",
   "full_name",
@@ -42,6 +43,12 @@
   "loyalty_tier"
  ],
  "fields": [
+  {
+   "fieldname": "salutation",
+   "fieldtype": "Link",
+   "label": "Salutation",
+   "options": "Salutation"
+  },
   {
    "fieldname": "first_name",
    "fieldtype": "Data",

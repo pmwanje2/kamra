@@ -1,0 +1,272 @@
+"""Booking-time fixed nightly prices on the property's posting and tax basis."""
+
+from decimal import Decimal, InvalidOperation
+
+import frappe
+from frappe import _
+from frappe.utils import getdate, now_datetime
+
+from kamra import approval_policy, pricing
+from kamra.business_date import get_business_date
+from kamra.settings import get_setting
+
+
+def format_fixed_rate_memo(contract_tariff, home_currency):
+	terms = (frappe.parse_json(contract_tariff) or {}).get("agreed_override") or {}
+	currency = terms.get("currency")
+	if not currency or currency == home_currency or not terms.get("fx_rate"):
+		return None
+	fx = format(Decimal(str(terms["fx_rate"])), ",f")
+	if "." in fx:
+		fx = fx.rstrip("0").rstrip(".")
+	amount = pricing.round_rate_amount(terms["amount"], 0, "Nearest", currency)
+	return _("Quoted {0} {1} @ {2}").format(currency, format(amount, ",f"), fx)
+
+
+def check_inputs(property, inputs):
+	from kamra.group_blocks import group_rate
+
+	if approval_policy.is_agent_origin():
+		frappe.throw(_("An AI agent can't agree a rate on its own."), frappe.PermissionError)
+	group = inputs.get("group_booking")
+	if (any(inputs.get(key) not in (None, "", 0, "0", [], {}, "[]", "{}") for key in
+	        ("night_prices", "voucher_code", "ota_total", "discount_type", "discount_value",
+	         "discount_currency", "discount_reason", "discount_note", "night_discounts", "fixed_rate"))
+	    or (group and group_rate(group, inputs["room_type"]))):
+		frappe.throw(_("A fixed rate replaces discounts and typed prices; use one."))
+
+
+def posting_terms(property, currency, day, home):
+	if currency == home:
+		return Decimal(1), str(day), None
+	quote = pricing.posting_fx_rate(property, currency, day)
+	if not quote:
+		frappe.throw(_("No {0} exchange rate is available for {1}. Add an approved selling rate in Currency Exchange, or quote in {2}.").format(currency, day, home))
+	fx, date = quote
+	source = None
+	if frappe.db.exists("DocType", "Currency Exchange"):
+		filters = dict(from_currency=currency, to_currency=home, for_selling=1, date=date, exchange_rate=fx)
+		state = pricing.workflow_state_field("Currency Exchange")
+		if state:
+			filters[state] = "Approved"
+		source = frappe.db.get_value("Currency Exchange", filters, "name")
+	return Decimal(str(fx)), date, source
+
+
+def _entry(property, room_type, home_amount, basis, inclusive, places):
+	if basis not in ("gross", "net"):
+		frappe.throw(_("Choose gross or net for the fixed rate."))
+	value = home_amount
+	if (basis == "gross") != inclusive:
+		rt = frappe.get_cached_doc("Room Type", room_type)
+		slab = pricing.room_gst_rate(property, rt, value)
+		for _attempt in range(2):
+			factor = 1 + Decimal(str(slab)) / 100
+			value = home_amount * factor if inclusive else home_amount / factor
+			next_slab = pricing.room_gst_rate(property, rt, value)
+			if slab == next_slab:
+				break
+			slab = next_slab
+		else:
+			frappe.throw(_("This net rate sits on a tax-slab boundary; enter the rate including tax."))
+	return pricing.entry_rate(value, 0, False, places)
+
+
+def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_date, *, amount,
+                    currency, basis, adults, children, meal_plan, business_date=None,
+                    company=None, group_booking=None, extra_beds=0, **quote_options):
+	from kamra.api import _can_set_rate, desk_limit_pct
+	from kamra.packages import meal_element_package, split_package_night
+
+	if approval_policy.is_agent_origin():
+		frappe.throw(_("An AI agent can't agree a rate on its own."), frappe.PermissionError)
+	try:
+		amount = Decimal(str(amount))
+	except InvalidOperation:
+		amount = Decimal(0)
+	if not amount.is_finite() or amount <= 0:
+		frappe.throw(_("Enter the new nightly rate."))
+	home = pricing.property_currency(property)
+	day = business_date or get_business_date(property)
+	currency = (currency or home).strip().upper()
+	fx, date, source = posting_terms(property, currency, day, home)
+	places = pricing.night_rate_places(property)
+	inclusive = pricing.rates_include_tax(property)
+	basis = basis or ("gross" if inclusive else "net")
+	value = amount
+	if currency != home:
+		amount = pricing.round_rate_amount(amount, 0, "Nearest", currency)
+		value = pricing.round_rate_amount(amount * fx, 0, "Nearest", home)
+	entry = _entry(property, room_type, value, basis, inclusive, places)
+	if entry <= 0:
+		frappe.throw(_("Enter the new nightly rate."))
+	args = (property, room_type, check_in_date, check_out_date, int(adults), int(children), meal_plan, rate_plan)
+	q = pricing.quote(*args, agreed_rate=float(entry), company=company, **quote_options)
+	card = pricing.quote_with_contract(*args, company=company, group_booking=group_booking,
+	                                   extra_beds=extra_beds, **quote_options)
+	meal = meal_element_package(frappe.get_doc("Meal Plan", meal_plan), property) if meal_plan else None
+	party = frappe._dict(property=property, check_in_date=check_in_date, check_out_date=check_out_date,
+	                     adults=int(adults), children=int(children))
+	rails = frappe.get_all("Rate Guardrail", filters={"property": property, "disabled": 0},
+	                       fields=["room_type", "floor_price", "days_of_week"])
+	cut = increase = difference = Decimal(0)
+	floor = False
+	rows = []
+	# Use the same taxable rate and rounding remainder that apply_quote locks on insert.
+	stay = frappe.get_doc(dict(doctype="Reservation", property=property, meal_plan=meal_plan,
+	                           adults=int(adults), children=int(children)))
+	locked_rows = stay.quote_night_rows(q)
+	for n, ref, locked in zip(q["nightly"], card["nightly"], locked_rows, strict=True):
+		day = n["date"]
+		gst = Decimal(str(n.get("room_gst_rate", n["gst_rate"])))
+		published = Decimal(str(ref["sold_room_gross"])) if inclusive and "sold_room_gross" in ref else pricing.entry_rate(
+			ref.get("planned_rate", ref.get("quoted_base_rate", ref["rate"])), ref["gst_rate"], inclusive, places)
+		if published > 0:
+			pct = 100 * (published - entry) / published
+			cut, increase = max(cut, pct), max(increase, -pct)
+		difference += max(0, published - entry)
+		rail = pricing.rail_for_day(rails, room_type, getdate(day).strftime("%a").lower())
+		floor |= bool(rail and rail.floor_price and entry < Decimal(str(rail.floor_price)))
+		levy, levy_tax = (Decimal(str(n.get(k, 0))) for k in ("levy_net", "levy_tax"))
+		accommodation = entry - levy - (levy_tax if inclusive else 0)
+		carved = Decimal(0)
+		net = Decimal(str(n.get("room_net", locked["rate"])))
+		tax = Decimal(str(n["room_tax"])) if "room_tax" in n else (
+			accommodation - net if inclusive else pricing.entry_rate(net * gst / 100, 0, False, places))
+		if meal:
+			split = split_package_night(party, meal, net, day, gst_rate=gst,
+			                            sold_gross=accommodation if inclusive else None)
+			carved = sum((item.get("gross", item["amount"]) for item in split["elements"]
+			              if item["included_in_rate"]), Decimal(0))
+			if carved >= accommodation:
+				frappe.throw(_("The fixed rate {0} is below the breakfast/package included in it ({1}). Raise the rate or choose a room-only plan.").format(entry, carved))
+			if carved:
+				net = split["room_net"]
+				tax = accommodation - carved - net if inclusive else pricing.round_rate_amount(net * gst / 100, 0, "Nearest", home)
+		rows.append(dict(date=day, entry=float(entry), net=float(net), tax=float(tax), levy=float(levy),
+		                 levy_tax=float(levy_tax), meal_carved=float(carved), published=float(published)))
+	manager = _can_set_rate()
+	gate = approval_policy.gate(property, "rates", legacy_required=not manager and
+	                            (float(cut) > desk_limit_pct(property) + 0.005 or floor),
+	                            amount_home=float(difference))
+	limit = float(get_setting(property, "desk_rate_raise_limit_pct", 0) or 0)
+	total = Decimal(str(q["amount_after_tax"]))
+	if card.get("tariff"):
+		q["tariff"] = card["tariff"]
+		q["published_agreed_rate"] = card["agreed_rate"]
+	q["agreed_rate"] = float(entry)
+	q["fixed_rate"] = dict(currency=currency, amount=float(amount), basis=basis, fx_rate=float(fx),
+	                       fx_date=date, fx_source=source, home_currency=home, nightly=rows,
+	                       total_home=float(total), total_quote_currency=float(pricing.round_rate_amount(total / fx, 0, "Nearest", currency)),
+	                       cut_pct=float(cut), raise_pct=float(increase), needs_supervisor=gate.required,
+	                       approval_waived_by_policy=gate.waived, policy_state=gate.policy_state,
+	                       raise_allowed=manager or float(increase) <= limit + 0.005, raise_limit_pct=limit)
+	return q, gate
+
+
+def authorize(property, plan, gate, reason_code, note, supervisor, pin):
+	from kamra.api import _can_set_rate, _verify_discount_supervisor, agreed_rate_reason_categories
+	from kamra.ledger import ensure_default_reason_codes
+	if not plan["raise_allowed"]:
+		frappe.throw(_("The front desk can lower a stay's rate, not raise it. Ask a Revenue Manager."), frappe.PermissionError)
+	difference = sum(max(0, n["published"] - n["entry"]) for n in plan["nightly"])
+	if reason_code or any(n["published"] != n["entry"] for n in plan["nightly"]):
+		ensure_default_reason_codes()
+		cats = agreed_rate_reason_categories(property)
+		code = frappe.db.get_value("Reason Code", {"name": reason_code or "", "disabled": 0,
+		                           "category": ["in", cats]}, ["requires_supervisor"], as_dict=True)
+		if not code:
+			frappe.throw(_("Pick a {0} reason code for the agreed rate.").format(", ".join(cats)))
+		if code.requires_supervisor and not (note or "").strip():
+			frappe.throw(_("Enter a note for this fixed rate."))
+		if code.requires_supervisor and not _can_set_rate():
+			gate = approval_policy.gate(property, "rates", legacy_required=True, amount_home=difference)
+			plan["policy_state"] = gate.policy_state
+	approver = None
+	if gate.required or (gate.waived and pin):
+		approver = _verify_discount_supervisor(property, supervisor, pin,
+			amount_home=difference, requester=frappe.session.user)
+	return gate, approver
+
+
+def stamp(doc, plan, card, code, note):
+	rows = plan["nightly"]
+	doc.agreed_rate = rows[0]["entry"]
+	doc.auto_price = doc.fixed_rate = 1
+	doc.flags.kamra_agreed_rate_override = True
+	# This insert carries its own governed tariff snapshot.
+	doc.flags.kamra_channel_tariff = True
+	snapshot = {"tariff": card["tariff"], "agreed_rate": card["published_agreed_rate"], "company": doc.company} if card.get("tariff") else {}
+	snapshot["agreed_override"] = {
+		**{key: plan[key] for key in ("currency", "amount", "basis", "fx_rate", "fx_date", "fx_source", "policy_state")},
+		"home_amount": doc.agreed_rate, "published_home": sum(n["published"] for n in rows) / len(rows),
+		"reason_code": code, "note": note, "set_by": frappe.session.user, "set_at": str(now_datetime()),
+	}
+	doc.contract_tariff = snapshot
+
+
+def record_booking(doc, plan, gate, approver):
+	from kamra.savings import log_action
+	before = {"nightly": [{"date": row["date"], "published": row["published"]} for row in plan["nightly"]]}
+	after = {**pricing.saved_contract_tariff(doc)["agreed_override"], "nightly": plan["nightly"]}
+	reference = dict(property=doc.property, reference_doctype="Reservation", reference_name=doc.name)
+	for night, row in zip(sorted(doc.night_rates, key=lambda n: str(n.stay_date)), plan["nightly"], strict=True):
+		if str(night.stay_date) != str(row["date"]):
+			raise ValueError("Booked night differs from fixed rate quote")
+		if night.rate_code_amount != row["published"]:
+			night.db_set("rate_code_amount", row["published"], update_modified=False)
+	log_action("fixed_rate_set", **reference, strict=True, approver=approver,
+	           before_snapshot=before, after_snapshot=after)
+	if gate.waived:
+		approval_policy.record_waiver(gate, **reference, action="fixed_rate_set",
+			reason_code=after["reason_code"], reason=after["note"], before=before, after=after,
+			amount=sum(max(0, n["published"] - n["entry"]) for n in plan["nightly"]), currency=plan["home_currency"])
+
+
+def price_currencies(property):
+	"""Posting currencies, including unavailable pairs so the desk can explain them."""
+	from kamra.ledger import list_exchange_rates
+	rates = list_exchange_rates(property)
+	home = dict(currency=pricing.property_currency(property), rate=1, status="Available", date=rates["business_date"])
+	return [home, *rates["posting_rates"]]
+
+
+def booking_options_for_rates(property):
+	from kamra.api import agreed_rate_reason_categories, desk_limit_pct
+	from kamra.ledger import ensure_default_reason_codes
+	ensure_default_reason_codes()
+	return dict(salutations=frappe.get_all("Salutation", pluck="name", order_by="name asc"),
+	            price_currencies=price_currencies(property),
+	            desk_limit_pct=desk_limit_pct(property), rates_include_tax=pricing.rates_include_tax(property),
+	            desk_rate_raise_limit_pct=get_setting(property, "desk_rate_raise_limit_pct", 0),
+	            fixed_rate_reason_codes=frappe.get_all("Reason Code",
+	                filters={"category": ["in", agreed_rate_reason_categories(property)], "disabled": 0},
+	                fields=["name", "code", "description", "requires_supervisor"], order_by="code asc"))
+
+
+def group_room_inputs(rooms):
+	"""Wrap room-level PINs before passing the rows through booking and pricing."""
+	from kamra.authz import _discard_request_query, _protect_pin, _scrub_pin_from_form_dict, _scrub_pin_request_body
+
+	rows = frappe.parse_json(rooms) if isinstance(rooms, str) else rooms
+	if not any("supervisor_pin" in row for row in rows):
+		return rows
+	protected = [{**row, "supervisor_pin": _protect_pin(row["supervisor_pin"])} if "supervisor_pin" in row else row
+	             for row in rows]
+	request = getattr(frappe.local, "request", None)
+	if request is not None:
+		# The normal PIN scrubber handles top-level RPC arguments. Rooms can also
+		# arrive as a JSON string inside a form, so remove the credential-bearing
+		# argument from the cached request used for diagnostics.
+		_scrub_pin_from_form_dict("rooms")
+		if request.is_json:
+			data = request.get_json(silent=True)
+			if isinstance(data, dict):
+				data.pop("rooms", None)
+		else:
+			request.form = type(request.form)((k, v) for k, v in request.form.items(multi=True) if k != "rooms")
+		_scrub_pin_request_body(request)
+		if "rooms" in request.args:
+			_discard_request_query(request)
+			frappe.throw(_("Send PINs and passwords in the request body."))
+	return protected
