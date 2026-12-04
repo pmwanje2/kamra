@@ -7981,6 +7981,7 @@
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}": "{currency} 1 = {home} {rate} · Cours comptable ({type}) · valable du {from} au {to}",
   "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}": "{currency} 1 = {home} {rate} · Cours comptable ({type}) · valable à partir du {from}",
   "{currency} at today's settlement rate": "{currency} au taux de règlement du jour",
+  "Change to give {amount}": "Monnaie à rendre {amount}",
   "Advance Deposit Receipt": "Reçu d’acompte",
   "Advance received against your stay. Not a tax invoice; the tax invoice is issued at check-out.": "Acompte reçu pour votre séjour. Ce reçu ne vaut pas facture fiscale. La facture fiscale sera émise au départ.",
   "COPY – reprint {n}": "COPIE – réimpression {n}",
@@ -8013,5 +8014,10 @@
   "Settlement book rates could not be verified.": "Impossible de vérifier les taux de change comptables de règlement.",
   "Finance must approve a new {currency}→{home} book rate before {date}": "Le service financier doit approuver un nouveau taux de change comptable {currency}→{home} avant le {date}",
   "A tender currency has no usable book rate for the next business date.": "Une devise de paiement n’a aucun taux de change comptable valable pour la prochaine date d’exploitation.",
-  "Which currencies need a new settlement book rate?": "Quelles devises nécessitent un nouveau taux de change comptable de règlement ?"
+  "Which currencies need a new settlement book rate?": "Quelles devises nécessitent un nouveau taux de change comptable de règlement ?",
+  "Override room discount": "Modifier la remise de cette chambre",
+  "A fixed rate replaces discounts and typed prices; use one.": "Le tarif fixe remplace les remises et les prix saisis. Choisissez une seule option.",
+  "Apply to all rooms": "Appliquer à toutes les chambres",
+  "The room discount changed. Review the booking and try again.": "La remise de la chambre a changé. Vérifiez la réservation et réessayez.",
+  "A group discount of up to {0}% needs a manager's sign-off.": "Une remise de groupe allant jusqu’à {0}% nécessite l’accord d’un responsable."
 }
