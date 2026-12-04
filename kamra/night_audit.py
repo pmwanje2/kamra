@@ -510,21 +510,62 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		None, tolerance=tol)
 
 
+def _waiver_window(property, day):
+	"""Use actual rolls when known; otherwise convert the scheduled property cutoff to site time."""
+	from datetime import datetime, time, timedelta
+	from zoneinfo import ZoneInfo
+
+	from frappe.utils import get_system_timezone
+
+	prior = day - timedelta(days=1)
+	closed = dict(frappe.db.sql("""
+		SELECT business_date, MIN(finished_at) FROM `tabNight Audit Log`
+		WHERE property=%s AND status='Closed' AND business_date IN (%s, %s)
+		GROUP BY business_date""", (property, prior, day)))
+	# Direct runs also roll the business date, even without the scheduler's run log.
+	for closed_day, finished in frappe.db.sql("""
+		SELECT business_date, MIN(modified) FROM `tabNight Audit Run`
+		WHERE property=%s AND status IN ('Completed', 'Completed with Warnings')
+		  AND business_date IN (%s, %s)
+		GROUP BY business_date""", (property, prior, day)):
+		closed.setdefault(closed_day, finished)
+	site = ZoneInfo(get_system_timezone())
+	zone = ZoneInfo(frappe.db.get_value("Property", property, "timezone") or site.key)
+	at = time.fromisoformat(_setting(property, "night_audit_time") or "03:00")
+
+	def cutoff(date):
+		return datetime.combine(date, at, zone).astimezone(site).replace(tzinfo=None)
+
+	start = closed.get(prior) or cutoff(day)
+	end = closed.get(day) or cutoff(day + timedelta(days=1))
+	open_day = frappe.db.get_value("Property", property, "business_date")
+	if not closed.get(day) and open_day:
+		if day > getdate(open_day):
+			return start, start
+		if day == getdate(open_day):
+			end = max(end, now_datetime())
+	return start, end
+
+
 def approvals_waived(property: str, business_date: str) -> dict:
-	from frappe.utils import add_days
 	from kamra.audit_pack_details import waiver_detail
 	from kamra.pricing import property_currency
 
 	day = getdate(business_date)
+	start, end = _waiver_window(property, day)
 	rows = frappe.db.sql("""
 		SELECT actor, approver, creation, reference_doctype, reference_name, rationale,
 		       before_snapshot, after_snapshot
 		FROM `tabAgent Action Log`
 		WHERE property=%s AND action_type='approval_waived_by_policy'
-		  AND creation >= %s AND creation < %s
-		ORDER BY creation DESC, name DESC""", (property, day, add_days(day, 1)), as_dict=True)
+		  AND COALESCE(
+		      COALESCE(NULLIF(JSON_VALUE(after_snapshot, '$.business_date'), ''),
+		               NULLIF(JSON_VALUE(before_snapshot, '$.business_date'), '')) = %s,
+		      creation >= %s AND creation < %s)
+		ORDER BY creation DESC, name DESC""", (property, str(day), start, end), as_dict=True)
 	home = property_currency(property)
-	items = [waiver_detail(row, home) for row in rows]
+	codes = sorted(frappe.get_all("Reason Code", pluck="name"), key=len, reverse=True) if rows else []
+	items = [waiver_detail(row, home, codes) for row in rows]
 	# A foreign waiver without a recorded conversion has an unknown home total.
 	known = all(i["amount"] is None or i["amount_home"] is not None for i in items)
 	total = _r(sum(flt(i["amount_home"]) for i in items), _places(property)) if known else None
@@ -534,10 +575,11 @@ def approvals_waived(property: str, business_date: str) -> dict:
 
 def fixed_rate_variance(property: str, business_date: str) -> dict:
 	from kamra.audit_pack_details import fixed_rate_detail
+	from kamra.pricing import rates_include_tax
 
 	rows = frappe.db.sql("""
 		SELECT r.name AS reservation, r.room, r.guest_name AS guest, r.contract_tariff,
-		       COALESCE(n.modified_by, r.modified_by) AS modified_by, n.discount_reason,
+		       n.gst_rate, n.meal_amount, n.discount_reason,
 		       log.actor, log.before_snapshot, log.after_snapshot,
 		       n.rate AS fixed_rate_home, n.rate_code_amount AS published_rate_home
 		FROM `tabReservation Night Rate` n JOIN `tabReservation` r ON r.name=n.parent
@@ -550,11 +592,18 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 		  AND COALESCE(r.check_out_business_date, r.check_out_date) > %(d)s
 		  AND r.status IN ('Checked In', 'Checked Out')
 		  AND (n.fixed_rate=1 OR r.fixed_rate=1)
-		  AND n.rate_code_amount > 0 AND n.rate <> n.rate_code_amount
-		ORDER BY ABS(n.rate - n.rate_code_amount) DESC, r.name, n.idx""",
+		  AND n.rate_code_amount > 0 AND n.rate IS NOT NULL
+		ORDER BY r.name, n.idx""",
 		{"p": property, "d": business_date}, as_dict=True)
 	places = _places(property)
-	items = [fixed_rate_detail(row, places) for row in rows]
+	inclusive = rates_include_tax(property)
+	items = []
+	for row in rows:
+		item = fixed_rate_detail(row, places, inclusive)
+		if item["variance_home"]:
+			item["room"] = _room_no(row.room)
+			items.append(item)
+	items.sort(key=lambda i: abs(i["variance_home"]), reverse=True)
 	return {"title": _("Fixed-rate variance against published rate"), "items": items, "count": len(items),
 	        "total_variance_home": _r(sum(i["variance_home"] for i in items), places)}
 

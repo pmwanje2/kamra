@@ -987,7 +987,7 @@ function NoShows({ p }: { p: Pack }) {
 function WaivedApprovals({ p }: { p: Pack }) {
   const { t } = useT()
   const { money } = usePackMoney()
-  const section = p.approvals_waived
+  const section = p.approvals_waived ?? { count: 0, items: [], total_amount_home: 0 }
   return <div className="space-y-3">
     <div className="grid grid-cols-2 gap-2">
       <Stat label="Exceptions" value={section.count}/>
@@ -1011,7 +1011,7 @@ function WaivedApprovals({ p }: { p: Pack }) {
 function FixedRateVariance({ p }: { p: Pack }) {
   const { t } = useT()
   const { money } = usePackMoney()
-  const section = p.fixed_rate_variance
+  const section = p.fixed_rate_variance ?? { count: 0, items: [], total_variance_home: 0 }
   return <div className="space-y-3">
     <div className="grid grid-cols-2 gap-2">
       <Stat label="Exceptions" value={section.count}/>

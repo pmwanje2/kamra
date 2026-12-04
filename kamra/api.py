@@ -287,6 +287,7 @@ def owner_briefing(property: str, date: str | None = None):
 	"""Deterministic numbers for the owner's morning briefing (PRD FR-70).
 	An LLM turns this into prose; it never invents the figures."""
 	from frappe.utils import getdate
+
 	from kamra.dashboards import owner_exceptions
 
 	date = date or nowdate()
@@ -355,12 +356,12 @@ def owner_briefing(property: str, date: str | None = None):
 	return {
 		"date": str(getdate(date)),
 		"occupancy_pct": occupancy_pct,
-		**owner_exceptions(property, yesterday),
 		"rooms_occupied": occupied,
 		"rooms_total": rooms_total,
 		"arrivals_today": arrivals,
 		"departures_today": departures,
 		"yesterday": {
+			"exceptions": owner_exceptions(property, yesterday),
 			"room_revenue": room_revenue, "adr": adr, "revpar": revpar,
 			"rooms_by_category": figures["rooms_by_category"],
 			"night_audit": audit,

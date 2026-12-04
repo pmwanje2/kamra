@@ -4,6 +4,7 @@ import json
 from collections import defaultdict
 
 import frappe
+from frappe import _
 from frappe.utils import flt, getdate
 
 from kamra.folio import STANDS_ON_ITS_DATE, project_settlement_balances
@@ -27,11 +28,19 @@ def _changed_value(snapshot, key, metadata):
 	return values or None
 
 
-def waiver_detail(row, home):
+def waiver_detail(row, home, codes):
 	before = _snapshot(row.before_snapshot)
 	after = _snapshot(row.after_snapshot)
 	action, _, explanation = (row.rationale or "").partition(": ")
-	code = explanation.partition(" ")[0]
+	code = after.get("reason_code") or before.get("reason_code")
+	if not code:
+		# Older logs only include the reason code as a prefix in the rationale.
+		code = next((c for c in codes if explanation == c or explanation.startswith(c + " ")), None)
+	reason = after.get("reason") or before.get("reason")
+	if not reason:
+		reason = explanation
+		if code and (reason == code or reason.startswith(code + " ")):
+			reason = reason[len(code):].lstrip()
 	amount = after.get("amount")
 	currency = after.get("currency") or home
 	amount_home = after.get("amount_home", after.get("home_amount"))
@@ -41,31 +50,39 @@ def waiver_detail(row, home):
 		elif flt(after.get("fx_rate")) > 0:
 			amount_home = flt(amount) * flt(after["fx_rate"])
 	return {
-		"user": row.actor or row.approver, "time": str(row.creation),
+		"user": row.actor or row.approver, "time": row.creation.strftime("%Y-%m-%d %H:%M"),
 		"action": action, "reference_doctype": row.reference_doctype, "reference_name": row.reference_name,
 		"amount": amount, "currency": currency, "amount_home": amount_home,
-		"reason_code": after.get("reason_code") or before.get("reason_code") or code or None,
-		"reason": row.rationale, "control": before.get("control"), "policy_state": before.get("policy_state"),
-		"original_value": _changed_value(before, "original_value", {"control", "policy_state", "reason_code"}),
+		"reason_code": code,
+		"reason": reason, "control": before.get("control"), "policy_state": before.get("policy_state"),
+		"original_value": _changed_value(before, "original_value", {"control", "policy_state", "reason_code", "reason", "business_date"}),
 		"overridden_value": _changed_value(after, "overridden_value",
-		                                  {"amount", "currency", "amount_home", "home_amount", "fx_rate", "reason_code"}),
+		                                  {"amount", "currency", "amount_home", "home_amount", "fx_rate", "reason_code", "reason", "business_date"}),
 	}
 
 
-def fixed_rate_detail(row, places):
+def fixed_rate_detail(row, places, inclusive):
 	from kamra.ledger import _round_currency
+	from kamra.pricing import _dec, entry_rate
 
 	override = _snapshot(_snapshot(row.contract_tariff).get("agreed_override"))
 	before = _snapshot(row.before_snapshot)
 	after = _snapshot(row.after_snapshot)
-	diff = row.fixed_rate_home - row.published_rate_home
+	fixed = entry_rate(row.fixed_rate_home, row.gst_rate, inclusive, places)
+	# A meal-inclusive agreement records the whole quote. Include the locked meal
+	# only when the recorded agreement reconciles with this particular night.
+	if row.meal_amount and override.get("home_amount") is not None:
+		with_meal = fixed + _dec(row.meal_amount)
+		if with_meal == _dec(override["home_amount"]):
+			fixed = with_meal
+	diff = fixed - _dec(row.published_rate_home)
 	return {
 		"reservation": row.reservation, "room": row.room, "guest": row.guest,
-		"published_rate_home": flt(row.published_rate_home), "fixed_rate_home": flt(row.fixed_rate_home),
+		"published_rate_home": flt(row.published_rate_home), "fixed_rate_home": float(fixed),
 		"quote_currency": override.get("currency"), "quote_amount": override.get("amount"),
 		"fx_rate": override.get("fx_rate"), "variance_home": _round_currency(diff, places),
-		"variance_pct": round(float(100 * diff / row.published_rate_home), 2),
-		"user": override.get("set_by") or after.get("set_by") or row.actor or row.modified_by,
+		"variance_pct": round(float(100 * diff / _dec(row.published_rate_home)), 2),
+		"user": override.get("set_by") or after.get("set_by") or row.actor or _("not recorded"),
 		"reason_code": override.get("reason_code") or after.get("reason_code") or row.discount_reason,
 		"policy_state": override.get("policy_state") or after.get("policy_state") or before.get("policy_state"),
 	}
