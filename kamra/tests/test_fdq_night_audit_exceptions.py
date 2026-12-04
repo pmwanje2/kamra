@@ -105,6 +105,30 @@ class NightAuditExceptionTests(AuditTestCase):
 		self.assertEqual(item["fixed_rate_home"], item["quote_amount"] * item["fx_rate"])
 		self.assertEqual((item["published_rate_home"], item["variance_pct"]), (250000, -11.2))
 
+	def rounded_ugx_night(self, published, meal=0):
+		make_property(PROP_A, business_date=self.day, currency="UGX", rates_include_tax=1)
+		stay = self.night("R3", 1, 0, 101694.92)
+		frappe.db.set_value("Reservation Night Rate", {"parent": stay.name}, {
+			"gst_rate": 18, "meal_amount": meal, "rate_code_amount": published,
+		})
+		return stay
+
+	def test_rounded_meal_agreement_uses_exact_agreed_home_amount(self):
+		stay = self.rounded_ugx_night(250000, meal=40000)
+		frappe.db.set_value("Reservation", stay.name, "contract_tariff", json.dumps({
+			"agreed_override": {"home_amount": 160000, "currency": "USD", "amount": 40, "fx_rate": 4000},
+		}))
+		report = night_audit.fixed_rate_variance(PROP_A, self.day)
+		row, = report["items"]
+		self.assertEqual((row["fixed_rate_home"], row["variance_home"], row["variance_pct"]),
+		                 (160000, -90000, -36.0))
+
+	def test_tax_round_trip_alone_does_not_create_variance(self):
+		stay = self.rounded_ugx_night(120000)
+		frappe.db.set_value("Reservation", stay.name, "contract_tariff", None)
+		report = night_audit.fixed_rate_variance(PROP_A, self.day)
+		self.assertEqual((report["count"], report["items"], report["total_variance_home"]), (0, [], 0))
+
 	def test_absent_and_invalid_override_and_excluded_statuses(self):
 		from kamra.audit_pack_details import _snapshot
 
@@ -120,7 +144,11 @@ class NightAuditExceptionTests(AuditTestCase):
 			self.assertIsNone(item["quote_amount"])
 
 	def test_multiword_waiver_reason(self):
-		self.waiver(code="LONG STAY")
+		frappe.get_doc({"doctype": "Reason Code", "code": "LONG STAY", "description": "Extended stay",
+		                "category": "Rate Change"}).insert(ignore_permissions=True, ignore_if_duplicate=True)
+		log = frappe.get_doc("Agent Action Log", self.waiver(code="LONG STAY", after={}))
+		self.assertNotIn("reason_code", json.loads(log.after_snapshot))
+		self.assertEqual(log.rationale, "discount: LONG STAY spring")
 		row, = night_audit.approvals_waived(PROP_A, self.day)["items"]
 		self.assertEqual((row["reason_code"], row["reason"]), ("LONG STAY", "spring"))
 
