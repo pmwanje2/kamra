@@ -456,11 +456,12 @@ def assert_stay_allowed(res) -> None:
 		             StayRestrictionError)
 	roles = restriction_roles(res.property)
 	from kamra import approval_policy
-	g = approval_policy.gate(res.property, "restrictions", legacy_required=True)
-	if g.reason == "agent_origin":
-		frappe.throw(_("This needs a manager at the hotel screen."), frappe.PermissionError)
+	if approval_policy.is_agent_origin():
+		frappe.throw(_("Overriding a stay restriction needs a manager at the hotel screen."), frappe.PermissionError)
+	caller_roles = set(frappe.get_roles())
+	g = approval_policy.gate(res.property, "restrictions", legacy_required=not caller_roles.intersection(roles))
 	approver = frappe.session.user
-	if not set(roles).intersection(frappe.get_roles()) or sign.get("user") or sign.get("pin"):
+	if g.required or sign.get("user") or sign.get("pin") or (g.waived and "Front Desk" not in caller_roles):
 		from kamra.authz import verify_supervisor
 		if not sign.get("user") or not set(roles).intersection(frappe.get_roles(sign["user"])):
 			frappe.throw(_("Choose a supervisor authorized to override stay restrictions."), frappe.PermissionError)
@@ -469,7 +470,7 @@ def assert_stay_allowed(res) -> None:
 			                             requester=frappe.session.user, reason=reason)
 		except frappe.ValidationError as exc:
 			frappe.throw(str(exc), frappe.PermissionError)
-	if g.waived:
+	elif g.waived:
 		approval_policy.record_waiver(g, property=res.property, action="stay_restriction_override",
 			reference_doctype="Property" if res.is_new() else "Reservation",
 			reference_name=res.property if res.is_new() else res.name, reason_code=None, reason=reason,

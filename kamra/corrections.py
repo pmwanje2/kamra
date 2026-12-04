@@ -230,16 +230,16 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 		legacy_required=bool(not charge or reason.requires_supervisor or _prior_posting(doc, row)),
 		amount_home=amount_home)
 	if g.reason == "agent_origin" or ((supervisor_user or supervisor_pin) and approval_policy.is_agent_origin()):
-		frappe.throw(frappe._("This needs a manager at the hotel screen."), frappe.PermissionError)
+		frappe.throw(frappe._("This folio correction needs a manager at the hotel screen."), frappe.PermissionError)
 	if action == "partial_refund" and _money(amount) > _money(opts["refund_cap"]):
 		frappe.throw("Amount exceeds the remaining refundable balance.")
 	approved = None
 	if g.required or supervisor_user or supervisor_pin:
 		approved = verify_supervisor(
-			doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user, amount=amount_home
+			doc.property, supervisor_user, supervisor_pin, requester=frappe.session.user
 		)
-	if g.waived:
-		if reason.requires_supervisor and not approved:
+	elif g.waived:
+		if reason.requires_supervisor:
 			from kamra.ledger import require_reason
 			require_reason(reason.category, code, note, supervisor_pin=pin, property=doc.property)
 		approval_policy.record_waiver(g, property=doc.property, action=action, reference_doctype="Folio",

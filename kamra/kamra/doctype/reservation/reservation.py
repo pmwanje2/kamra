@@ -1053,15 +1053,18 @@ class Reservation(Document):
 			self.flags.kamra_comp_governance = gov
 
 	def log_comp_sign_off(self):
-		"""The audit row for a Complimentary or House Use plan's sign-off:
-		who booked it, the plan and who approved it. The approver stays in
+		"""Write pending discount waivers and the rate category audit after the stay has a name. The approver stays in
 		flags.kamra_comp_approver for the action's own row (amend_stay)."""
+		from kamra.approval_policy import record_waiver
+		discount = self.flags.get("kamra_discount_governance") or {}
+		for decision, details in discount.pop("_pending_waivers", ()):
+			record_waiver(decision, property=self.property, action="reservation_discount",
+				reference_doctype="Reservation", reference_name=self.name, **details)
 		gov = self.flags.pop("kamra_comp_governance", None)
 		if not gov:
 			return
 		self.flags.kamra_comp_approver = gov["approver"]
 		if gov["approval_waived_by_policy"]:
-			from kamra.approval_policy import record_waiver
 			g = self.flags.pop("kamra_comp_waiver")
 			record_waiver(g, property=self.property, action="comp_rate_sign_off",
 				reference_doctype="Reservation", reference_name=self.name, reason_code=self.rate_category,
