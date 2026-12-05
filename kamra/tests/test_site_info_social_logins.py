@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from urllib.parse import parse_qsl, urlsplit
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -36,12 +37,13 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			dt == "Social Login Key" and filters == {"name": "one", "enable_social_login": 1}
 		)
 		self.authorize = Mock()
+		self.frappe.db.get_value.return_value = None
 		self.enterContext(
 			patch.dict(
 				sys.modules,
 				{
 					"frappe": self.frappe,
-					"frappe.utils": Mock(),
+					"frappe.utils": Mock(get_url=lambda path: "https://hotel.example" + path),
 					"frappe.utils.oauth": module("oauth", get_oauth2_authorize_url=self.authorize),
 					"frappe.rate_limiter": module("rate_limiter", rate_limit=rate_limit),
 					**{
@@ -106,7 +108,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		for white_label, mount in ((0, "/kamra"), (1, "/hotel")):
 			self.frappe.conf["kamra_white_label"] = white_label
 			self.authorize.return_value = f"https://id.example/start?state={white_label}"
-			self.assertEqual(self.start("one"), {"auth_url": self.authorize.return_value})
+			self.assertEqual(self.start("one"), {"auth_url": self.authorize.return_value + "&prompt=login"})
 			self.authorize.assert_called_with("one", redirect_to=mount)
 		self.assertEqual(self.authorize.call_count, 2)
 		self.assertEqual(self.guest_methods[self.api.start_social_login], ["POST"])
@@ -135,8 +137,31 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		for url in ("http://localhost:9000/start", "http://127.0.0.1/start", "/authorize"):
 			with self.subTest(url=url):
 				self.authorize.return_value = url
-				self.assertEqual(self.start("one"), {"auth_url": url})
+				self.assertEqual(self.start("one"), {"auth_url": url + "?prompt=login"})
 
 	def test_unavailable_configuration_leaves_local_login_available(self):
 		self.frappe.get_all.side_effect = RuntimeError("configuration unavailable")
 		self.assertEqual(self.api.site_info()["social_logins"], [])
+
+	def test_start_replaces_all_existing_prompts(self):
+		self.authorize.return_value = "/auth?prompt=none&state=a%2Bb&prompt=login&scope=x&scope=y#end"
+		url = urlsplit(self.start("one")["auth_url"])
+		self.assertCountEqual(parse_qsl(url.query), [
+			("prompt", "login"), ("state", "a+b"), ("scope", "x"), ("scope", "y")
+		])
+		self.assertEqual(url.fragment, "end")
+
+	def test_staff_logout_url_uses_only_enabled_maximus_key(self):
+		self.frappe.session.user = "employee"
+		for enabled in (False, True):
+			with self.subTest(enabled=enabled):
+				def get_value(doctype, filters, fields, **kwargs):
+					self.assertEqual(doctype, "Social Login Key")
+					self.assertEqual(filters, {"name": "maximus", "enable_social_login": 1})
+					return ("https://id.example/realms/staff/", "hotel & spa") if enabled else None
+
+				self.frappe.db.get_value.side_effect = get_value
+				self.assertEqual(self.api.site_info()["idp_logout_url"], (
+					"https://id.example/realms/staff/protocol/openid-connect/logout"
+					"?client_id=hotel+%26+spa&post_logout_redirect_uri=https%3A%2F%2Fhotel.example%2Fhotel"
+				) if enabled else None)

@@ -70,7 +70,7 @@ it.each(["javascript:alert(1)", "//outside.example", "/\\outside.example", "http
     await act(async () => button("Sign in with Hotel one")!.click())
     expect(assign).not.toHaveBeenCalled()
     expect(host.textContent).toContain("Sign-in failed")
-    expect(button("Forgot password?")).toBeDefined()
+    expect(button("Forgot password?")).toBeUndefined()
     expect(button("Sign in with Hotel one")?.disabled).toBe(false)
   },
 )
@@ -93,8 +93,8 @@ it("keeps local login working with absent provider metadata", async () => {
   expect(success).toHaveBeenCalledOnce()
 })
 
-it("keeps SSO out of the password reset flow", async () => {
-  await render(["0"])
+it("keeps password reset available for a local-only site", async () => {
+  await render([])
   await fill("input[type=text]", "guest")
   await act(async () => button("Forgot password?")!.click())
   expect(host.textContent).not.toContain(divider)
@@ -102,7 +102,7 @@ it("keeps SSO out of the password reset flow", async () => {
   await act(async () => button("Send reset link")!.click())
   expect(requestPasswordReset).toHaveBeenCalledWith("guest")
   await act(async () => button("Back to sign in")!.click())
-  expect(button("Sign in with Hotel 0")).toBeDefined()
+  expect(button("Forgot password?")).toBeDefined()
 })
 
 it("explains local paired-station credentials and central SSO when providers are absent", async () => {
@@ -110,4 +110,9 @@ it("explains local paired-station credentials and central SSO when providers are
   expect(host.textContent).toMatch(/paired station/i)
   expect(host.textContent).toMatch(/central sign-in/i)
   expect(callGuest).not.toHaveBeenCalled()
+})
+
+it("hides password reset when central sign-in is offered", async () => {
+  await render(["maximus"])
+  expect(button("Forgot password?")).toBeUndefined()
 })
