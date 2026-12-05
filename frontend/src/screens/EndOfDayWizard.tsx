@@ -609,9 +609,11 @@ export default function EndOfDayWizard() {
   const acked = new Set(state.acknowledgements.map((a) => a.key))
   const open = (c: Check) => (c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key)
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
-  const ownerBlocker = blockers.find(c => requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c.summary)))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
-  const needsFinanceToClose = isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
+  const cutoffCloseBlocked = isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
+  const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(c =>
+    requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c.summary)),
+  )
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
       ? glTieOutCheck.summary
@@ -624,7 +626,7 @@ export default function EndOfDayWizard() {
   const clear = counted_.filter((c) => c.count === 0 && !c.unverified)
   const fyi = state.checks.filter((c) => c.count > 0 && (c.severity === "info" || acked.has(c.key)))
   const ahead = state.business_date > state.server_date
-  const canClose = !state.ran && !ahead && !state.stuck_date && !needsFinanceToClose && blockers.length === 0
+  const canClose = !state.ran && !ahead && !state.stuck_date && !cutoffCloseBlocked && blockers.length === 0
   const wizardCurrency = state.currency || loc.currency || undefined
   const wizardSymbol =
     state.currency_symbol !== undefined
@@ -1010,7 +1012,7 @@ export default function EndOfDayWizard() {
           </Badge>
           {!state.ran && (
             <Button className="min-h-11 md:min-h-9" disabled={!!busy || !canClose} onClick={runAudit}
-              aria-describedby={needsFinanceToClose || ownerBlocker ? "audit-blocker-owner" : undefined}>
+              aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
               {busy === "run" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
               {busy === "run" ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
@@ -1018,10 +1020,10 @@ export default function EndOfDayWizard() {
         </div>
       </div>
 
-      {!state.ran && (needsFinanceToClose || ownerBlocker) && (
+      {!state.ran && ownerBlocker && (
         <div id="audit-blocker-owner" className="print:hidden">
           <Message tone="block">
-            {needsFinanceToClose ? t("Finance or Hotel Admin must close") : ownerBlocker && <>
+            {cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role ? t("Finance or Hotel Admin must close") : <>
               <strong>{t(ownerBlocker.title)}</strong>{" — "}
               {ownerBlocker.unverified
                 ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")

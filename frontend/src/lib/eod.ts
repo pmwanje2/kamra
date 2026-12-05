@@ -66,6 +66,7 @@ export interface Check {
   acknowledgement?: Acknowledgement | null
   exception?: boolean
   unverified?: boolean
+  has_cutoff_close_role?: boolean | null
   can_override_gl_variance?: boolean
   total?: number | null
   summary?: ControlTieOutSummary | null

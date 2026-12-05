@@ -979,21 +979,23 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 			"control accounts and verify balances before closing.",
 			"/end-of-day", unverified=True, summary=result, can_override_gl_variance=False)
 	can_override = _tieout_permits_override(result) and can_override_gl_variance(property)
-	if can_override and is_cutoff_timing(result):
+	has_cutoff_close_role = None
+	if is_cutoff_timing(result):
 		# The POS close gate requires an assigned role even for Administrator.
-		can_override = bool(frappe.db.exists("Has Role", {
+		has_cutoff_close_role = bool(frappe.db.exists("Has Role", {
 			"parenttype": "User", "parent": frappe.session.user, "role": ("in", tuple(GL_VARIANCE_OVERRIDE_ROLES)),
 		}))
+		can_override = can_override and has_cutoff_close_role
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		"/end-of-day", unverified=False, summary=result,
-		can_override_gl_variance=can_override)
+		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role)
 
 
 def _ack_metadata(ack: dict) -> dict:
-	return {key: ack[key] for key in ("code", "key", "title", "count", "by", "at", "note") if key in ack}
+	return {key: ack[key] for key in ("code", "key", "title", "count", "by", "by_name", "at", "note") if key in ack}
 
 
 def _visible_acknowledgements(acks: list[dict]) -> list[dict]:
