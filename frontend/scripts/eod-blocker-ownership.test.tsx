@@ -125,3 +125,36 @@ it("sends the saved cutoff acknowledgement to the final close gate", async () =>
   await act(async () => close.click())
   expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout"], note })
 })
+
+it.each([
+  { canOverride: false, tillSeverity: "warn", disabled: true },
+  { canOverride: true, tillSeverity: "warn", disabled: false },
+  { canOverride: true, tillSeverity: "block", disabled: true },
+])("checks closing authority and open till policy for a saved cutoff ($canOverride, $tillSeverity)", async test => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  const note = "Finance verified the posting date"
+  session.mockResolvedValue({
+    business_date: "2026-11-24", server_date: "2026-11-25", property_now: "2026-11-25 02:00",
+    checks: [
+      { key: "gl_control_tieout", title: "GL tie-out", action: "Reconcile", severity: "block", count: 1,
+        items: [], can_override_gl_variance: test.canOverride, summary: { status: "Variance", variance_kind: "timing",
+          reconciling_items: [{ reason: "later_posting_date_unconsolidated", till: "Register 1" }] } },
+      { key: "open_tills", title: "Open tills", action: "Review", severity: test.tillSeverity, count: 1, items: [] },
+    ],
+    acknowledgements: [{ key: "gl_control_tieout", note, by: "Finance", count: 1, title: "GL tie-out" }],
+    sessions: [], auto_audit_with_blockers: "Hold and alert",
+  })
+  run.mockResolvedValue({})
+  await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  const close = button(/^Close /)
+  expect(close.disabled).toBe(test.disabled)
+  if (!test.canOverride) {
+    expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent)
+      .toContain("Finance or Hotel Admin must close")
+  }
+  await act(async () => close.click())
+  if (test.disabled) expect(run).not.toHaveBeenCalled()
+  else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
+})

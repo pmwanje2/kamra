@@ -83,14 +83,14 @@ class UiLanguageLogicTest(unittest.TestCase):
 		for locale in (ROOT / "kamra" / "translations").glob("*.csv"):
 			with self.subTest(locale=locale.stem), locale.open(encoding="utf-8", newline="") as handle:
 				messages = {row[0]: row[1] for row in csv.reader(handle)}
-				for message in ("Select a property.", "Unknown property.", "Reconcile the variance before closing."):
+				for message in ("Select a property.", "Unknown property.", "Reconcile the variance before closing.", "Finance or Hotel Admin must close"):
 					self.assertTrue(messages.get(message))
 
 	def test_night_audit_timing_messages_cover_every_locale(self):
 		directory = ROOT / "frontend" / "src" / "i18n"
 		with (directory / "catalog.csv").open(encoding="utf-8-sig", newline="") as handle:
 			catalog = {row["key"] for row in csv.DictReader(handle)}
-		for message in ("Timing variance", "Unexplained variance", "Wait for the POS merge", "Retry the POS merge", "Reconcile the variance before closing."):
+		for message in ("Timing variance", "Unexplained variance", "Wait for the POS merge", "Retry the POS merge", "Reconcile the variance before closing.", "Finance or Hotel Admin must close"):
 			self.assertIn(message, catalog)
 			for locale in (directory / "locales").glob("*.json"):
 				with self.subTest(locale=locale.stem, message=message):

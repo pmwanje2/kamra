@@ -189,6 +189,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def test_cutoff_acknowledgement_survives_only_while_every_item_is_cutoff(self):
 		self.roles = ["Finance"]
+		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
 		self.set_override_policy(1)
 		note = "Reviewed the following day's consolidated invoice"
 		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
@@ -297,6 +298,62 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					with self.assertRaisesRegex((ValidationError, self.frappe.PermissionError), "GL control tie-out"):
 						self.folio.run_night_audit("USD Hotel", mode="manual",
 							acknowledge=[] if drafted else [key], note=reason)
+
+	def test_saved_finance_cutoff_ack_requires_authorized_closing_user(self):
+		self.set_override_policy(1)
+		self.roles = ["Front Desk"]
+		key = "gl_control_tieout"
+		note = "Reviewed the following day's cutoff"
+		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": True}
+		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=json.dumps([ack]))
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
+			override_allowed=False, reconciling_items=[{"reason": "consolidated_after_as_of_date",
+			"pos_invoice": "POS-17", "sales_invoice": "SI-42", "consolidated_posting_date": "2026-11-25"}])
+
+		def get_value(doctype, name, *args, **kwargs):
+			if doctype == "Night Audit Run" and isinstance(name, dict) and name["status"] == "Draft":
+				return draft.name
+			return self.get_value(doctype, name, *args, **kwargs)
+
+		def before_posting(doctype, *args, **kwargs):
+			if doctype == "Reservation":
+				self.fail("Cutoff close reached posting with a Front Desk session")
+			return self.get_all(doctype, *args, **kwargs)
+
+		with (
+			patch.object(self.frappe, "get_all", side_effect=before_posting),
+			patch.object(self.frappe, "get_roles", side_effect=lambda user=None: ["Finance"] if user == ack["by"] else self.roles),
+			patch.object(self.frappe.db, "get_value", side_effect=get_value),
+			patch.object(self.night_audit, "run_checks", side_effect=self.live_gl_checks),
+			patch.object(self.night_audit, "auto_extend_departures"),
+			patch.object(self.folio, "audit_clock"),
+			patch.object(self.folio, "nowdate", return_value="2026-11-24"),
+		):
+			with self.assertRaisesRegex(self.frappe.PermissionError, "^Finance or Hotel Admin must close$"):
+				self.folio.run_night_audit("USD Hotel", mode="manual", acknowledge=[key], note=note)
+
+	def test_finished_timing_acknowledgements_respect_figure_visibility(self):
+		safe = {"key": "gl_control_tieout_timing", "title": "POS clearing timing variance", "count": 1,
+		        "by": "finance@example.test", "at": "2026-11-25 02:00", "note": "Reviewed after cutoff"}
+		full = dict(safe, timing_variance=42, currency="USD", sales_invoices=["SI-1"],
+		            pos_invoices=["POS-1"], tills=["Pool"], extra_amount=42)
+		pack = {"acknowledgements": [full], "prechecks": [
+			{"key": "gl_control_tieout", "items": [], "count": 0, "severity": "block", "acknowledgement": full}]}
+		self.add("Night Audit Run", "AUDIT", property="USD Hotel", status="Completed with Warnings",
+		         business_date="2026-11-24", acknowledgements=json.dumps([full]), report_pack=json.dumps(pack))
+		for figures in (False, True):
+			expected = full if figures else safe
+			self.can_see_figures = figures
+			with self.subTest(figures=figures, response="pack"):
+				view = self.night_audit._strip_figures(copy.deepcopy(pack))
+				self.assertEqual(view["acknowledgements"], [expected])
+				self.assertEqual(view["prechecks"][0]["acknowledgement"], expected)
+			with self.subTest(figures=figures, response="session"), (
+				patch.object(self.night_audit, "stuck_business_date", return_value=None)
+			):
+				view = self.night_audit._eod_state("USD Hotel", "AUDIT")
+				self.assertEqual(view["acknowledgements"], [expected])
+				self.assertEqual(view["checks"][0]["acknowledgement"], expected)
 
 	def test_order_steps_and_pack_figure_sections_include_gl_control_tieout(self):
 		self.assertIn("gl_control_tieout", self.night_audit.ORDER)
