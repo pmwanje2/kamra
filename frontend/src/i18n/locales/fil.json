@@ -11,6 +11,8 @@
   "Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.": "Nakatala na sa folio ng bisita ang mga singil ng outlet sa kuwarto bago maitala sa general ledger ang pinagsamang entry para sa araw na ito.",
   "Reconcile the variance before closing.": "Itugma ang diperensya bago magsara.",
   "Close till": "Isara ang kaha",
+  "{n} night": "{n} gabi",
+  "{n} nights": "{n} gabi",
   "Close in outlet POS": "Isara sa POS ng outlet",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "Isara ang mga kaha ng outlet sa POS ng outlet. Bilangin ang laman ng mga lokal na kaha at isara ang mga ito rito.",
   "Enter the manager's PIN.": "Ilagay ang PIN ng manager.",

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
-import { fmtMoney, loadLocale, locale, sellsAlcohol, useLocale } from "../lib/money"
+import { fmtMoney, locale, sellsAlcohol, useLocale } from "../lib/money"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { useT, t as translate } from "../lib/i18n"
 import { cn } from "../lib/utils"
@@ -252,7 +252,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [rates, setRates] = useState<number[]>(locale().tax_rates)
+  const rates = loc.tax_rates
   const [charge, setCharge] = useState({
     charge_type: "Food & Beverage",
     description: "",
@@ -263,10 +263,6 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
   const [pay, setPay] = useState({ folio: "", mode: locale().payment_modes[0] ?? "Cash", amount: "", reference: "" })
   // one key per Collect press: a retry after a lost response replays (#550)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
-
-  useEffect(() => {
-    loadLocale().then((l) => setRates(l.tax_rates))
-  }, [])
 
   const load = useCallback(() => {
     Promise.all([

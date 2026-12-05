@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
 import { expect, it, vi } from "vitest"
 import { StayBilling } from "../src/components/RoomStayPanels"
-import { call } from "../src/lib/api"
+import { call, setCurrentProperty } from "../src/lib/api"
 import type { RoomDetail } from "../src/lib/rooms"
 
 vi.mock("../src/lib/api", async (original) => ({
@@ -24,6 +24,7 @@ it.each([
     ]
     return null
   })
+  setCurrentProperty("Fixture Hotel", { confirmed: true })
   const host = document.createElement("div")
   const root = createRoot(host)
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)

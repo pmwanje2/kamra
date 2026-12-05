@@ -213,7 +213,7 @@ function StayCard({ reservation }: { reservation: string }) {
 
 /** A quote the agent priced; Book opens the normal booking dialog with it. */
 function QuoteCard({ card }: { card: Extract<AgentCard, { type: "quote" }> }) {
-  const { t } = useT()
+  const { t, tn } = useT()
   const shell = useOutletContext<ShellContext | undefined>()
   return (
     <div className="rounded-xl border border-line bg-surface p-3 shadow-sm">
@@ -222,7 +222,7 @@ function QuoteCard({ card }: { card: Extract<AgentCard, { type: "quote" }> }) {
           <div className="text-sm font-semibold text-ink">{card.room_type}</div>
           <div className="mt-0.5 text-xs text-muted-ink">
             {day(card.check_in_date)} - {day(card.check_out_date)}
-            {card.nights ? ` · ${t("{n} nights", { n: card.nights })}` : ""}
+            {card.nights ? ` · ${tn(card.nights, "{n} night", "{n} nights")}` : ""}
             {card.adults ? ` · ${t("{n} adults", { n: card.adults })}` : ""}
             {card.children ? ` · ${t("{n} children", { n: card.children })}` : ""}
           </div>
