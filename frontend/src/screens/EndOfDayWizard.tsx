@@ -572,7 +572,7 @@ export default function EndOfDayWizard() {
   }
 
   async function runAudit() {
-    if (!state) return
+    if (!state || !canClose) return
     setBusy("run")
     setErr(null)
     try {
@@ -582,12 +582,13 @@ export default function EndOfDayWizard() {
       const cutoffAck = isCutoffTiming(gl?.summary)
         ? state.acknowledgements.find(ack => ack.key === "gl_control_tieout")
         : undefined
-      const out = await runNightAudit(property, cutoffAck && {
-        acknowledge: state.acknowledgements
-          .map(ack => ack.key)
-          .filter(key => key === "gl_control_tieout" || (key === "open_tills" && gl?.summary?.reconciling_items?.some(item => item.till))),
-        note: cutoffAck.note,
-      })
+      const acknowledge = ["gl_control_tieout"]
+      const openTills = state.checks.find(check => check.key === "open_tills")
+      if (gl?.summary?.reconciling_items?.some(item => item.till) &&
+          (openTills?.severity === "warn" || state.acknowledgements.some(ack => ack.key === "open_tills"))) {
+        acknowledge.push("open_tills")
+      }
+      const out = await runNightAudit(property, cutoffAck && { acknowledge, note: cutoffAck.note })
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
         setParams({ audit: out.audit })
@@ -610,6 +611,7 @@ export default function EndOfDayWizard() {
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
   const ownerBlocker = blockers.find(c => requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c.summary)))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
+  const needsFinanceToClose = isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
       ? glTieOutCheck.summary
@@ -622,7 +624,7 @@ export default function EndOfDayWizard() {
   const clear = counted_.filter((c) => c.count === 0 && !c.unverified)
   const fyi = state.checks.filter((c) => c.count > 0 && (c.severity === "info" || acked.has(c.key)))
   const ahead = state.business_date > state.server_date
-  const canClose = !state.ran && !ahead && !state.stuck_date && blockers.length === 0
+  const canClose = !state.ran && !ahead && !state.stuck_date && !needsFinanceToClose && blockers.length === 0
   const wizardCurrency = state.currency || loc.currency || undefined
   const wizardSymbol =
     state.currency_symbol !== undefined
@@ -1008,7 +1010,7 @@ export default function EndOfDayWizard() {
           </Badge>
           {!state.ran && (
             <Button className="min-h-11 md:min-h-9" disabled={!!busy || !canClose} onClick={runAudit}
-              aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
+              aria-describedby={needsFinanceToClose || ownerBlocker ? "audit-blocker-owner" : undefined}>
               {busy === "run" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
               {busy === "run" ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
@@ -1016,15 +1018,17 @@ export default function EndOfDayWizard() {
         </div>
       </div>
 
-      {!state.ran && ownerBlocker && (
+      {!state.ran && (needsFinanceToClose || ownerBlocker) && (
         <div id="audit-blocker-owner" className="print:hidden">
           <Message tone="block">
-            <strong>{t(ownerBlocker.title)}</strong>{" — "}
-            {ownerBlocker.unverified
-              ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
-              : !tieOutPermitsOverride(ownerBlocker.summary)
-                ? t("Reconcile the variance before closing.")
-                : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
+            {needsFinanceToClose ? t("Finance or Hotel Admin must close") : ownerBlocker && <>
+              <strong>{t(ownerBlocker.title)}</strong>{" — "}
+              {ownerBlocker.unverified
+                ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
+                : !tieOutPermitsOverride(ownerBlocker.summary)
+                  ? t("Reconcile the variance before closing.")
+                  : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
+            </>}
           </Message>
         </div>
       )}
