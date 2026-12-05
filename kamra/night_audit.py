@@ -929,7 +929,13 @@ def can_override_gl_variance(property: str, user: str | None = None) -> bool:
 def _tieout_permits_override(summary: dict) -> bool:
 	if not any(key in summary for key in ("variance_kind", "timing_variance", "override_allowed")):
 		return True  # Bridges before v8 only supplied control totals.
-	return summary.get("override_allowed") is True and summary.get("variance_kind") in ("unexplained", "mixed")
+	if summary.get("variance_kind") == "timing":
+		items = summary.get("reconciling_items")
+		cutoff_reasons = ("consolidated_after_as_of_date", "later_posting_date_unconsolidated")
+		return isinstance(items, list) and bool(items) and all(
+			isinstance(item, dict) and item.get("reason") in cutoff_reasons for item in items
+		)
+	return summary.get("override_allowed") is True and summary.get("variance_kind") == "unexplained"
 
 
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
@@ -987,7 +993,18 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 	for check in checks:
 		row = dict(check)
 		if row.get("key") == "gl_control_tieout":
+			summary = row.get("summary") or {}
 			row["summary"] = None
+			if summary.get("status") == "Variance" and summary.get("variance_kind"):
+				row["summary"] = {
+					"status": "Variance",
+					"variance_kind": summary["variance_kind"],
+					"override_allowed": _tieout_permits_override(summary),
+					"reconciling_items": [
+						{k: item[k] for k in ("till", "outlet", "reason") if isinstance(item.get(k), str)}
+						for item in summary.get("reconciling_items") or [] if isinstance(item, dict)
+					],
+				}
 			row["items"] = [
 				{k: v for k, v in item.items() if k not in _TIEOUT_MONEY_KEYS}
 				if isinstance(item, dict) else item

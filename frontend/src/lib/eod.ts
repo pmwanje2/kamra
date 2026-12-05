@@ -22,9 +22,9 @@ export interface ControlTieOutRow {
 }
 
 export interface ControlTieOutSummary {
-  ok: boolean
+  ok?: boolean
   status: "Balanced" | "Variance" | "Unverified" | string
-  in_balance: boolean
+  in_balance?: boolean
   property?: string
   company?: string
   currency?: string
@@ -36,7 +36,8 @@ export interface ControlTieOutSummary {
   unexplained_variance?: number
   override_allowed?: boolean
   reconciling_items?: {
-    pos_invoice: string
+    outlet?: string
+    pos_invoice?: string
     till?: string | null
     pos_closing_entry?: string | null
     sales_invoice?: string | null
@@ -45,7 +46,7 @@ export interface ControlTieOutSummary {
   total_variance?: number
   error_code?: string
   reason?: string
-  controls: ControlTieOutRow[]
+  controls?: ControlTieOutRow[]
 }
 
 export interface Check {
@@ -231,7 +232,7 @@ function businessDateChanged<T>(result: T): T {
   return result
 }
 
-export const runNightAudit = (property: string) =>
+export const runNightAudit = (property: string, cutoff?: { acknowledge: string[]; note: string }) =>
   call<{
     audit?: string
     already_ran?: boolean
@@ -246,7 +247,7 @@ export const runNightAudit = (property: string) =>
     amount_posted?: number
     no_shows_flagged?: number
     next_business_date?: string
-  }>("kamra.api.run_night_audit", { property }).then(businessDateChanged)
+  }>("kamra.api.run_night_audit", { property, ...cutoff }).then(businessDateChanged)
 
 export const auditHistory = (property: string, limit = 60, from_date?: string, to_date?: string) =>
   call<RunRow[]>("kamra.night_audit.night_audit_history", {

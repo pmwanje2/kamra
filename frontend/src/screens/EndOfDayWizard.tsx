@@ -359,9 +359,15 @@ function requiresFinanceOverride(check: Check) {
   return check.key === "gl_control_tieout" || check.can_override_gl_variance !== undefined
 }
 
+function isCutoffTiming(summary?: ControlTieOutSummary | null) {
+  const items = summary?.reconciling_items
+  return summary?.variance_kind === "timing" && Array.isArray(items) && items.length > 0 &&
+    items.every(item => item?.reason === "consolidated_after_as_of_date" || item?.reason === "later_posting_date_unconsolidated")
+}
+
 function tieOutPermitsOverride(summary?: ControlTieOutSummary | null) {
   if (!summary || (summary.variance_kind == null && summary.timing_variance == null && summary.override_allowed === undefined)) return true // pre-v8
-  return summary.override_allowed === true && ["mixed", "unexplained"].includes(summary.variance_kind ?? "")
+  return isCutoffTiming(summary) || (summary.override_allowed === true && summary.variance_kind === "unexplained")
 }
 
 function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
@@ -382,7 +388,7 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
       </dl>
       {timing && <p>{t("Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.")}</p>}
       <ul className="mt-2 space-y-1">
-        {items.map(item => {
+        {items.map((item, index) => {
           const open = item.reason === "open_till" || item.reason === "later_posting_date_unconsolidated"
           let action
           if (open) action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
@@ -390,7 +396,7 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
           else if (item.reason === "merge_failed") action = t("Retry the POS merge")
           else if (item.reason === "consolidated_after_as_of_date") action = t("Review the invoice posted after cutoff")
           else action = t("Check POS consolidation")
-          return <li key={item.pos_invoice}>{[item.till, item.pos_closing_entry, item.pos_invoice, item.sales_invoice].filter(Boolean).join(" · ")} — {action}</li>
+          return <li key={item.pos_invoice ?? index}>{[item.outlet, item.till, item.pos_closing_entry, item.pos_invoice, item.sales_invoice].filter(Boolean).join(" · ")} — {action}</li>
         })}
       </ul>
     </Message>
@@ -566,11 +572,22 @@ export default function EndOfDayWizard() {
   }
 
   async function runAudit() {
+    if (!state) return
     setBusy("run")
     setErr(null)
     try {
       await eodProgress(property, { notes })
-      const out = await runNightAudit(property)
+      // The outlet close gate reads cutoff acknowledgements from this request.
+      const gl = state.checks.find(check => check.key === "gl_control_tieout")
+      const cutoffAck = isCutoffTiming(gl?.summary)
+        ? state.acknowledgements.find(ack => ack.key === "gl_control_tieout")
+        : undefined
+      const out = await runNightAudit(property, cutoffAck && {
+        acknowledge: state.acknowledgements
+          .map(ack => ack.key)
+          .filter(key => key === "gl_control_tieout" || (key === "open_tills" && gl?.summary?.reconciling_items?.some(item => item.till))),
+        note: cutoffAck.note,
+      })
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
         setParams({ audit: out.audit })

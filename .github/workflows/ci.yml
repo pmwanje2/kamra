@@ -303,7 +303,7 @@ jobs:
 
       - name: Run rate matrix follow-up unit tests (no site)
         working-directory: apps/kamra
-        run: python3 -m unittest kamra.tests.test_rate_matrix_followup kamra.tests.test_p2_share_r12_standalone kamra.tests.test_staff_benefits kamra.tests.test_contract_fx_stamp_all_policies
+        run: python3 -m unittest kamra.tests.test_p40_night_audit_gl_tieout kamra.tests.test_rate_matrix_followup kamra.tests.test_p2_share_r12_standalone kamra.tests.test_staff_benefits kamra.tests.test_contract_fx_stamp_all_policies
 
       - name: Run front-desk persona journey
         run: |
