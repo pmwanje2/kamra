@@ -102,6 +102,16 @@ class UiLanguageLogicTest(unittest.TestCase):
 		self.assertIn("minimale", labels["Minimum Stay Through"])
 		self.assertIn("maximale", labels["Maximum Stay Through"])
 
+	def test_chinese_cutoff_message_refers_to_day_close(self):
+		key = "Finance or Hotel Admin must close"
+		ui = ROOT / "frontend/src/i18n"
+		label = json.loads((ui / "locales/zh-CN.json").read_text(encoding="utf-8"))[key]
+		self.assertIn("日结", label)
+		with (ui / "catalog.csv").open(encoding="utf-8-sig", newline="") as file:
+			self.assertEqual(next(row["chinese"] for row in csv.DictReader(file) if row["key"] == key), label)
+		with (ROOT / "kamra/translations/zh.csv").open(encoding="utf-8", newline="") as file:
+			self.assertEqual(next(row[1] for row in csv.reader(file) if row[0] == key), label)
+
 	def test_chinese_payment_labels_distinguish_advance_and_credit(self):
 		labels = json.loads((ROOT / "frontend/src/i18n/locales/zh-CN.json").read_text())
 		self.assertNotEqual(labels["Deposit"], labels["Security deposit"])

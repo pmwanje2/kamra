@@ -302,6 +302,23 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def test_saved_finance_cutoff_ack_requires_authorized_closing_user(self):
 		self.set_override_policy(1)
 		self.roles = ["Front Desk"]
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+
+	def test_cutoff_close_requires_assigned_finance_role_even_for_administrator(self):
+		self.set_override_policy(1)
+		self.frappe.session.user = "Administrator"
+		self.roles = ["Administrator", "Finance"]
+		self.records["Has Role"] = []
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+
+	def test_cutoff_close_explains_disabled_policy_to_assigned_finance_user(self):
+		self.set_override_policy(0)
+		self.roles = ["Finance"]
+		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
+		self._assert_cutoff_close_refused("Overriding an accounting GL control tie-out variance requires "
+		                                  "Finance or Hotel Admin access and an enabled property policy.")
+
+	def _assert_cutoff_close_refused(self, expected):
 		key = "gl_control_tieout"
 		note = "Reviewed the following day's cutoff"
 		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": True}
@@ -317,7 +334,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 		def before_posting(doctype, *args, **kwargs):
 			if doctype == "Reservation":
-				self.fail("Cutoff close reached posting with a Front Desk session")
+				self.fail("Cutoff close reached posting despite a denied override")
 			return self.get_all(doctype, *args, **kwargs)
 
 		with (
@@ -329,12 +346,14 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 			patch.object(self.folio, "audit_clock"),
 			patch.object(self.folio, "nowdate", return_value="2026-11-24"),
 		):
-			with self.assertRaisesRegex(self.frappe.PermissionError, "^Finance or Hotel Admin must close$"):
+			check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+			self.assertIs(check["can_override_gl_variance"], False)
+			with self.assertRaisesRegex(self.frappe.PermissionError, "^" + re.escape(expected) + "$"):
 				self.folio.run_night_audit("USD Hotel", mode="manual", acknowledge=[key], note=note)
 
 	def test_finished_timing_acknowledgements_respect_figure_visibility(self):
 		safe = {"key": "gl_control_tieout_timing", "title": "POS clearing timing variance", "count": 1,
-		        "by": "finance@example.test", "at": "2026-11-25 02:00", "note": "Reviewed after cutoff"}
+		        "by": "finance@example.test", "by_name": "Ari Chen", "at": "2026-11-25 02:00", "note": "Reviewed after cutoff"}
 		full = dict(safe, timing_variance=42, currency="USD", sales_invoices=["SI-1"],
 		            pos_invoices=["POS-1"], tills=["Pool"], extra_amount=42)
 		pack = {"acknowledgements": [full], "prechecks": [
