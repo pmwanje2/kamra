@@ -457,6 +457,8 @@ export default function AppShell() {
       if (!live) return
       setProperties(props)
       if (props.length === 0) {
+        setCurrentProperty("")
+        setProperty("")
         // Fresh install: force setup wizard when no property exists yet.
         if (
           !whiteLabel() && location.pathname !== "/setup" &&
@@ -486,8 +488,10 @@ export default function AppShell() {
   useLocale()
   // currency symbol + number locale follow the property's country pack
   useEffect(() => {
+    if (!activeProperty?.name || activeProperty.name !== getCurrentProperty()) return
+    setCurrentProperty(activeProperty.name, { confirmed: true })
     loadLocale().then(() => setRefreshKey((k) => k + 1))
-  }, [property])
+  }, [activeProperty?.name])
 
   function switchProperty(name: string) {
     setCurrentProperty(name)

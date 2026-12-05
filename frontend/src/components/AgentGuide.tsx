@@ -22,7 +22,7 @@ import {
 } from "lucide-react"
 
 import type { BookingOptions, ReservationRow, Snapshot } from "../lib/api"
-import { t as translate } from "../lib/i18n"
+import { t as translate, tn } from "../lib/i18n"
 import { fmtMoney, locale } from "../lib/money"
 import type { BookingInitial } from "../AppShell"
 import type { AgentCard } from "./AgentCards"
@@ -208,7 +208,7 @@ const inHouse = (s: Snapshot) =>
 
 const arriving = (s: Snapshot) =>
   s.arrivals.map((r) =>
-    guestChoice(r, [roomOf(r, s), translate("{n} nights", { n: r.nights }), r.name].join(" · ")))
+    guestChoice(r, [roomOf(r, s), tn(r.nights, "{n} night", "{n} nights"), r.name].join(" · ")))
 
 /** the whole booking form at once, for someone who'd rather fill it in one go */
 const oneForm = (walkIn: boolean): Choice => ({
@@ -276,7 +276,7 @@ function newStay(a: Answers, ai: boolean, walkIn: boolean): Outcome {
     a.guest.value,
     a.phone?.value || null,
     translate("{n} adults", { n: a.adults.value }),
-    translate("{n} nights", { n: a.nights.value }),
+    tn(Number(a.nights.value), "{n} night", "{n} nights"),
     a.room_type.label,
     when,
   ].filter(Boolean).join(" · ")

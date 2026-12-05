@@ -265,7 +265,7 @@ export default function Setup() {
       }
       const res = await call<{ property: string }>("kamra.api.setup_property", { payload })
       setCreatedProperty(res.property)
-      setCurrentProperty(res.property)
+      setCurrentProperty(res.property, { confirmed: true })
       // currency symbol and tax words now come from the chosen pack
       await loadLocale()
       setStep(importStep)
@@ -295,7 +295,7 @@ export default function Setup() {
           },
         },
       })
-      setCurrentProperty(res.property)
+      setCurrentProperty(res.property, { confirmed: true })
       await loadLocale()
       // a full load so the shell picks up the new property
       window.location.assign(toFullPath("/finish-setup"))

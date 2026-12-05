@@ -28,7 +28,6 @@ import {
   fmtAmount,
   fmtMoney,
   type MoneyContext,
-  loadLocale,
   locale,
   moneyDigits,
   roundMoney,
@@ -577,14 +576,12 @@ export default function FolioView() {
       .catch(() => setToCorrect([]))
   }, [canCorrect, stayRes, grand])
 
-  const [rates, setRates] = useState<number[]>(taxRates())
+  const rates = loc.tax_rates
+  const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)
   useEffect(() => {
-    loadLocale().then((l) => {
-      setRates(l.tax_rates)
-      if (!taxPicked.current)
-        setCharge((c) => ({ ...c, gst_rate: defaultChargeTaxRate(l.tax_rates, l.services_tax_rate) }))
-    })
-  }, [])
+    if (!taxPicked.current)
+      setCharge((c) => ({ ...c, gst_rate: defaultRate }))
+  }, [defaultRate])
   const noTax = rates.length === 1 && Number(rates[0]) === 0
   const effectiveCodes = (txnCodes.length ? txnCodes : FALLBACK_CODES).filter(
     (c) => sellsAlcohol() || !c.is_alcohol,
