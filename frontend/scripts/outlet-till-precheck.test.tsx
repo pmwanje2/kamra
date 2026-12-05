@@ -40,6 +40,8 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
         <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
       </MemoryRouter>,
     ))
+    expect(host.textContent).not.toContain("Timing difference")
+    expect(host.textContent).not.toContain("Timing variance")
     const [outlet, local] = host.querySelectorAll("tbody tr")
     expect(local.textContent).toContain("Desk cashier")
     const input = local.querySelector<HTMLInputElement>('input[aria-label="Counted cash"]')!
@@ -99,20 +101,34 @@ it("shows unverified room postings and a cashier warning when outlet verificatio
   }
 })
 
-it.each(["summary", "outlet"])("explains the %s timing difference and links to the outlet POS", async (source) => {
+const cases = [
+  { reason: "open_till", url: "/outlet/register", link: true, instruction: "Close till", kind: "timing", allowed: false },
+  { reason: "open_till", url: "", link: false, instruction: "Close till", kind: "timing", allowed: true },
+  { reason: "later_posting_date_unconsolidated", url: "/app/pos", link: false, instruction: "Close till", kind: "timing", allowed: false },
+  { reason: "merge_queued", url: "/outlet/register", link: false, instruction: "Wait for the POS merge", kind: "mixed", allowed: false },
+  { reason: "merge_failed", url: "/outlet/register", link: false, instruction: "Retry the POS merge", kind: "timing", allowed: false },
+  { reason: "", url: "", link: false, instruction: "", kind: "unexplained", allowed: false },
+  { reason: "", url: "", link: false, instruction: "", kind: "unexplained", allowed: true },
+]
+it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $allowed)", async test => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
-  window.kamra_erp_pos_url = "/outlet/register"
+  window.kamra_erp_pos_url = test.url
   const host = document.createElement("div")
   const root = createRoot(host)
-  const checks = source === "summary"
-    ? [{ key: "gl_control_tieout", summary: { status: "Balanced", in_balance: true, timing_variance: true, total_variance: 0,
-        controls: [{ key: "guest", label: "Guest", status: "Balanced", subledger_balance: 0, gl_balance: 0, variance: 0 }] }, items: [], count: 0 }]
-    : [{ key: "open_tills", items: [{ session: "Pool", source: "outlet" }], count: 1 }]
+  const timing = test.reason ? -42 : 0
+  const unexplained = test.kind === "timing" ? 0 : 7
+  const control = { key: "guest_ledger_clearing", label: "Guest Ledger Clearing", status: "Variance",
+    subledger_balance: 100 + timing + unexplained, gl_balance: 100, variance: timing + unexplained }
+  const summary = { ok: true, status: "Variance", in_balance: false, currency: "USD", precision: 2,
+    total_variance: Math.abs(control.variance), variance_kind: test.kind, timing_variance: timing,
+    unexplained_variance: unexplained, override_allowed: test.allowed, controls: [control],
+    reconciling_items: test.reason ? [{ till: "Pool Bar 12", pos_invoice: "POS-1", reason: test.reason, amount: 42 }] : [] }
   rpc.mockResolvedValue({
     property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-25",
     property_now: "2026-11-25 01:00:00", auto_audit_with_blockers: "Hold and alert",
     reports: [], acknowledgements: [], steps: [], sessions: [],
-    checks: checks.map(check => ({ ...check, severity: "warn", title: "Check", action: "" })),
+    checks: [{ key: "gl_control_tieout", summary, severity: "block", title: "GL tie-out",
+      action: "Reconcile", items: [control], count: 1, can_override_gl_variance: true }],
   })
   try {
     await act(async () => root.render(
@@ -120,8 +136,16 @@ it.each(["summary", "outlet"])("explains the %s timing difference and links to t
         <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
       </MemoryRouter>,
     ))
-    expect(host.textContent).toMatch(/after midnight/i)
-    expect(host.querySelector('a[href="/outlet/register"]')?.textContent).toBe("Close till")
+    if (timing) {
+      expect(host.textContent).toMatch(/Timing variance[^0-9]*42/)
+      expect(host.textContent).toMatch(/guest folio/i)
+      expect(host.textContent).toContain("Pool Bar 12")
+      expect(host.textContent).toContain(test.instruction)
+    }
+    expect(host.textContent).toMatch(new RegExp("Unexplained variance[^0-9]*" + unexplained))
+    const closeTill = [...host.querySelectorAll("a")].find(a => a.textContent === "Close till")
+    expect(closeTill?.getAttribute("href")).toBe(test.link ? test.url : undefined)
+    expect(host.textContent?.includes("Override with reason")).toBe(test.kind === "unexplained" && test.allowed)
   } finally {
     await act(async () => root.unmount())
     delete window.kamra_erp_pos_url

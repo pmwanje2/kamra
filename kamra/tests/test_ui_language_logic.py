@@ -79,6 +79,23 @@ class UiLanguageLogicTest(unittest.TestCase):
 					leaks.append(f"fr.csv:{lineno}: {row[1]}")
 		self.assertEqual(leaks, [], f"Vendor leaks in fr.csv: {leaks[:10]}")
 
+	def test_backend_checklist_messages_cover_every_locale(self):
+		for locale in (ROOT / "kamra" / "translations").glob("*.csv"):
+			with self.subTest(locale=locale.stem), locale.open(encoding="utf-8", newline="") as handle:
+				messages = {row[0]: row[1] for row in csv.reader(handle)}
+				for message in ("Select a property.", "Unknown property."):
+					self.assertTrue(messages.get(message))
+
+	def test_night_audit_timing_messages_cover_every_locale(self):
+		directory = ROOT / "frontend" / "src" / "i18n"
+		with (directory / "catalog.csv").open(encoding="utf-8-sig", newline="") as handle:
+			catalog = {row["key"] for row in csv.DictReader(handle)}
+		for message in ("Timing variance", "Unexplained variance", "Wait for the POS merge", "Retry the POS merge"):
+			self.assertIn(message, catalog)
+			for locale in (directory / "locales").glob("*.json"):
+				with self.subTest(locale=locale.stem, message=message):
+					self.assertTrue(json.loads(locale.read_text(encoding="utf-8")).get(message))
+
 	def test_french_rate_controls_distinguish_minimum_and_maximum(self):
 		with (ROOT / "kamra/translations/fr.csv").open(newline="", encoding="utf-8") as file:
 			labels = dict((row[0], row[1]) for row in csv.reader(file))

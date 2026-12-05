@@ -175,6 +175,18 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
 
+	def test_v8_timing_and_provider_veto_block_finance_override(self):
+		self.set_override_policy(1)
+		for kind, allowed in (("timing", True), ("mixed", False), ("unexplained", False)):
+			with self.subTest(kind=kind):
+				self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42),
+					variance_kind=kind, timing_variance=0 if kind == "unexplained" else 42,
+					unexplained_variance=0 if kind == "timing" else 7, override_allowed=allowed)
+				check = self.live_gl_checks("USD Hotel", "2026-11-24")[0]
+				self.assertFalse(check["can_override_gl_variance"])
+				with self.assertRaises(self.frappe.PermissionError):
+					self.night_audit.validate_gl_variance_override("USD Hotel", check, "Controller reviewed")
+
 	def test_eod_gl_variance_override_requires_policy_and_role(self):
 		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=0.05)
 		reason = "Controller approved pending reconciliation"
