@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { ListChecks, X } from "lucide-react"
-import { call, getCurrentProperty } from "../lib/api"
+import { call } from "../lib/api"
 import { useAuth } from "../lib/auth"
 import { useT } from "../lib/i18n"
 import type { Checklist } from "../screens/FinishSetup"
@@ -12,11 +12,10 @@ const key = (p: string) => `kamra.setupnag.${p}`
 
 /** A slim bar until the property's setup list is done. Admins only; the
  *  X hides it for a week on this browser. */
-export default function SetupNag() {
+export default function SetupNag({ property }: { property: string }) {
   const { t } = useT()
   const { roles, status } = useAuth()
   const [list, setList] = useState<Checklist | null>(null)
-  const property = getCurrentProperty()
   const isAdmin = ADMIN_ROLES.some((r) => roles.includes(r))
 
   useEffect(() => {

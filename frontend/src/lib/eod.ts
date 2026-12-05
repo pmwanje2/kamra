@@ -31,6 +31,7 @@ export interface ControlTieOutSummary {
   precision?: number
   tolerance?: number
   business_date?: string
+  timing_variance?: boolean | number
   total_variance?: number
   error_code?: string
   reason?: string
@@ -56,6 +57,7 @@ export interface Check {
   unverified?: boolean
   can_override_gl_variance?: boolean
   total?: number | null
+  timing_variance?: boolean | number
   summary?: ControlTieOutSummary | null
 }
 

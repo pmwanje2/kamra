@@ -37,6 +37,7 @@ import {
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { CHECK_FIXES } from "../lib/eodFixes"
+import { erpPosUrl } from "../lib/erpBooks"
 import AppLink from "../components/AppLink"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
@@ -553,6 +554,10 @@ export default function EndOfDayWizard() {
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
   const ownerBlocker = blockers.find(c => requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
+  const outletTimingVariance = state.checks.some(c =>
+    c.timing_variance || c.summary?.timing_variance ||
+    (c.key === "open_tills" && c.items.some(row => row.source === "outlet")),
+  )
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
       ? glTieOutCheck.summary
@@ -1054,6 +1059,18 @@ export default function EndOfDayWizard() {
               <h2 className="text-sm font-semibold text-ink">{t("Needs you")}</h2>
               {needs.map(checkCard)}
             </section>
+          )}
+
+          {outletTimingVariance && (
+            <Message tone="warn">
+              <strong>{t("All revenue centres · Timing difference")}</strong>
+              <p>{t("An outlet till left open after midnight can record payments on a different business date from the sales. Close the till and check the totals again.")}</p>
+              {!state.ran && (
+                <AppLink to={erpPosUrl() ? "/pos" : "/cashier"} className="font-medium underline">
+                  {t("Close till")}
+                </AppLink>
+              )}
+            </Message>
           )}
 
           {balancedGlTieOut && (

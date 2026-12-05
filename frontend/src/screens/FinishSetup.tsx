@@ -2,9 +2,10 @@
  *  with a link to do each and one to its guide. Reached from Quick setup
  *  and from the banner until everything is done. */
 import { useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useOutletContext } from "react-router-dom"
 import { Check, Circle } from "lucide-react"
-import { call, getCurrentProperty } from "../lib/api"
+import type { ShellContext } from "../AppShell"
+import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { InfoTip } from "../components/InfoTip"
@@ -29,15 +30,21 @@ export interface Checklist {
 }
 
 export default function FinishSetup() {
+  const { property } = useOutletContext<ShellContext>()
+  return <PropertyChecklist key={property} property={property} />
+}
+
+function PropertyChecklist({ property }: { property?: string }) {
   const { t } = useT()
   const [data, setData] = useState<Checklist | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
-    call<Checklist>("kamra.onboarding.setup_checklist", { property: getCurrentProperty() })
+    if (!property) return
+    call<Checklist>("kamra.onboarding.setup_checklist", { property })
       .then(setData)
       .catch((e) => setErr(serverError(e)))
-  }, [])
+  }, [property])
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
