@@ -34,7 +34,7 @@ def load_site_info(frappe):
 	path = KAMRA / "public_api.py"
 	tree = ast.parse(path.read_text(encoding="utf-8"))
 	selected = [node for node in tree.body if (
-		isinstance(node, ast.FunctionDef) and node.name in {"site_info", "_brand", "_social_logins"}
+		isinstance(node, ast.FunctionDef) and node.name in {"site_info", "_brand", "_social_logins", "_idp_logout_url"}
 	) or (isinstance(node, ast.ImportFrom) and node.module == "kamra.branding")]
 	namespace = {"frappe": frappe}
 	exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), namespace)
@@ -207,6 +207,7 @@ class WhiteLabelTest(unittest.TestCase):
 		frappe.conf = CONFIG.copy()
 		frappe.db = SimpleNamespace(
 			get_default=lambda _: None,
+			get_value=lambda *_: None,
 			get_single_value=lambda *_: "/files/hotel-logo.svg",
 		)
 		frappe.get_website_settings = {"app_name": "Fixture Hotel", "favicon": "/files/favicon.png"}.get
