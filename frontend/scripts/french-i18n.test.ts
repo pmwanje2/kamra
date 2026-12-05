@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process"
+import { tmpdir } from "node:os"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -300,4 +302,240 @@ describe("P58 en-US hardcoded locale-lock removal & Cashier/Banquet dynamic prec
       new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(12.345),
     )
   })
+})
+
+describe("December front-desk catalogue", () => {
+  const keys = [
+    "+ Add room",
+    "+{n}%",
+    "A staff beneficiary is required.",
+    "Active fixed rate",
+    "Add room",
+    "After",
+    "Always open the full form",
+    "Amount",
+    "An agreed rate for one stay (Agreed rate on the reservation), with a reason. A bigger cut follows the manager approval policy. The desk rate raise limit sets increases. Revenue Managers and Hotel Admins set any rate. At 0, every desk cut is over the limit.",
+    "Apply to all rooms",
+    "Approval waived by property policy",
+    "Approve restriction override",
+    "Balance due",
+    "Before",
+    "Bill to",
+    "Blacklisted guest",
+    "Booking messages",
+    "Business date",
+    "Business source",
+    "COPY 1",
+    "COPY {n}",
+    "Cancel",
+    "Cancelled on",
+    "Change to give {amount}",
+    "Check payment details.",
+    "Check room details.",
+    "Check the discount and reason.",
+    "Check-in time",
+    "Check-out must follow check-in.",
+    "Check-out time",
+    "Close",
+    "Company",
+    "Complimentary rate approval",
+    "Confirm booking",
+    "Control",
+    "Credit",
+    "Credit on folio",
+    "Credit on stay",
+    "Currency",
+    "Current Date",
+    "DRAFT",
+    "Date",
+    "Deposit",
+    "Deposit: {n}%",
+    "Deposits and payments received",
+    "Deposits received",
+    "Description",
+    "Desk raise limit: {n}%",
+    "Details",
+    "Discount",
+    "Discount (%)",
+    "Discount approval",
+    "Discount reason",
+    "ETA",
+    "Edit nightly rate",
+    "Enter a note for this fixed rate.",
+    "Enter a positive nightly rate.",
+    "Enter a valid guest phone.",
+    "Enter the guest name.",
+    "Enter the transaction reference",
+    "Estimate uses the booked total; remaining nights could not be projected.",
+    "Estimated balance due",
+    "Estimated stay balance",
+    "Estimated total",
+    "Exchange rate",
+    "FX rate diff {amount}",
+    "Finance must approve a new {currency}→{home} book rate before {date}",
+    "Fixed at Block",
+    "Fixed at Check In",
+    "Fixed at Reservation",
+    "Fixed rate",
+    "Foreign amount",
+    "Front desk may raise a stay's rate by up to",
+    "Full stay",
+    "Full tender posts to the folio; do not hand out cash change.",
+    "Group",
+    "Group booking result",
+    "Guest",
+    "Guest name",
+    "ID number",
+    "ID type",
+    "Includes {tax}",
+    "Less received",
+    "Loading…",
+    "Locked rate: 1 {currency} = {rate} {home} · {date}",
+    "Manager PIN for a night given away free (100% off)",
+    "Manager PIN for allowances on a reason that needs a manager",
+    "Manager PIN for discounts and agreed rates over the desk limit or below the floor",
+    "Manager PIN for payment reversals, partial refunds and repeat corrections",
+    "Manager PIN to book through a stay restriction",
+    "Manager approvals",
+    "Manager sign-off required.",
+    "Managers re-enter their PIN when approving or correcting charged nights",
+    "Market segment",
+    "Meal plan",
+    "Method",
+    "Mobile",
+    "More",
+    "More details ▸",
+    "New booking",
+    "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.",
+    "Nightly rate",
+    "Nights",
+    "No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.",
+    "Note",
+    "Notes",
+    "ORIGINAL",
+    "Off: staff who may do this act without a second person's PIN. A reason is still required, the action is logged as approved by property policy, and it appears in the Night Audit and the owner's exceptions. AI agents always need approval.",
+    "Open full booking form",
+    "Open full booking form ↗",
+    "Override room discount",
+    "Paid to date",
+    "Payment",
+    "Payment amount",
+    "Payment kind",
+    "Pick a reason code for the agreed rate.",
+    "Policy state",
+    "Posted balance",
+    "Print",
+    "Print invoice",
+    "Print receipt",
+    "Pro forma (stay estimate)",
+    "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.",
+    "Proforma",
+    "Projected",
+    "Published rate: 1 {foreign} = {rate} {home}",
+    "Quick reservation",
+    "Rate exceeds the desk limit.",
+    "Rate plan",
+    "Rates for these dates",
+    "Reason code",
+    "Receipt",
+    "Receipt No.",
+    "Received by {name}",
+    "Received on",
+    "Reference",
+    "Refund paid by {mode}.",
+    "Remove room",
+    "Reprint reason",
+    "Reservation mode",
+    "Reservation type",
+    "Restriction override reason",
+    "Room",
+    "Room type",
+    "Rooms",
+    "Salutation",
+    "Security deposit",
+    "Select",
+    "Select a room.",
+    "Signature",
+    "Staff beneficiary",
+    "Stay",
+    "Stay dates",
+    "Stay total",
+    "Stay total (estimated)",
+    "Tax basis",
+    "The desk may raise the rate up to {n}%.",
+    "The stay currency exchange rate is unavailable.",
+    "This rate is restricted.",
+    "This rate plan does not allow discounts.",
+    "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Advance {balance}",
+    "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Balance {balance}",
+    "Total {total} @ {rate} ({date}, {policy}) · Paid {paid} · Settled",
+    "Transferred to",
+    "Travel agent",
+    "Unknown",
+    "Use published rate",
+    "VIP",
+    "VOID",
+    "Void reason",
+    "Wait for the fixed rate quote.",
+    "excl. tax",
+    "incl. tax",
+    "of which {tax} ≈",
+    "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}",
+    "{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from} to {to}",
+    "{currency} at today's settlement rate",
+    "{n} nights",
+    "{tax} ≈",
+    "−{n}%",
+  ]
+  const [header, ...records] = parseCsv(fs.readFileSync(catalogPath, "utf8"))
+  const catalog = new Map(records.map(row => [row[0], row]))
+  it.each([
+    ["ar", "arabic", "استخدام السعر المنشور"],
+    ["es", "spanish", "Usar la tarifa publicada"],
+    ["pt", "portuguese", "Usar a tarifa publicada"],
+    ["zh-CN", "chinese", "使用公布房价"],
+    ["fr", "french", "Utiliser le tarif publié"],
+  ])("ships each front-desk key with its catalogue translation in %s", (code, column, roomTariff) => {
+    const dictionary = JSON.parse(fs.readFileSync(path.join(root, "src/i18n/locales", code + ".json"), "utf8"))
+    const invalid = keys.filter(key => {
+      const value = dictionary[key]
+      return !value?.trim() || catalog.get(key)?.[header.indexOf(column)] !== value ||
+        placeholders(key).join(",") !== placeholders(value).join(",")
+    })
+    expect(invalid).toEqual([])
+    expect(dictionary["Use published rate"]).toBe(roomTariff)
+    expect([...catalog.keys(), ...Object.keys(dictionary)].filter(key => key.startsWith("approval_pin_"))).toEqual([])
+    if (code === "fr") expect(dictionary["Wait for the fixed rate quote."]).toBe("Attendez le calcul du tarif fixe.")
+    if (code === "ar") {
+      expect(dictionary.Control).toBe("عنصر الرقابة")
+      for (const key of keys.filter(key => key.includes("%"))) expect(dictionary[key]).toContain("%")
+    }
+  })
+})
+
+it("extracts approval labels and the shared hint from settings without shipping setting IDs", () => {
+  const temp = fs.mkdtempSync(path.join(tmpdir(), "approval-catalog-"))
+  try {
+    const frontend = path.join(temp, "frontend")
+    const script = path.join(frontend, "scripts/i18n-extract.mjs")
+    const catalog = path.join(frontend, "src/i18n/catalog.csv")
+    fs.mkdirSync(path.dirname(script), { recursive: true })
+    fs.mkdirSync(path.dirname(catalog), { recursive: true })
+    fs.mkdirSync(path.join(temp, "kamra"))
+    fs.copyFileSync(extractPath, script)
+    fs.writeFileSync(path.join(temp, "kamra/onboarding.py"), "")
+    fs.writeFileSync(path.join(temp, "kamra/settings.py"), [
+      "MANAGER_APPROVAL_HINT = (",
+      '    "A shared "',
+      '    "approval hint."',
+      ")",
+      'S("approval_pin_example", "Example approval label", "check", 1, hint=MANAGER_APPROVAL_HINT)',
+    ].join("\n"))
+    execFileSync(process.execPath, [script])
+    const [header, ...records] = parseCsv(fs.readFileSync(catalog, "utf8"))
+    expect(records.map(row => row[0]).sort()).toEqual(["A shared approval hint.", "Example approval label"])
+    for (const row of records) expect(row[header.indexOf("sources")]).toBe("../../kamra/settings.py")
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
 })
