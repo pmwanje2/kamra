@@ -107,8 +107,7 @@ for (const match of settingsSource.matchAll(menuDefaults)) {
 }
 
 // The settings screen receives approval field labels and the shared hint from Python.
-for (const [, id, label] of settingsSource.matchAll(/\bS\("(approval_pin_\w+)",\s*"([^"]+)"/g)) {
-  add(id, settingsFile)
+for (const [, label] of settingsSource.matchAll(/\bS\("approval_pin_\w+",\s*"([^"]+)"/g)) {
   add(label, settingsFile)
 }
 const approvalHint = settingsSource.match(/\bMANAGER_APPROVAL_HINT\s*=\s*\(((?:\s*"(?:\\.|[^"\\])*"\s*)+)\)/)
