@@ -5,6 +5,7 @@
 // The served boot page injects the session's CSRF token as window.csrf_token
 // (see kamra/www/kamra.py). Frappe enforces it on POSTs from a logged-in
 // session; guests and the dev server (ignore_csrf) don't need it.
+import { safeAuthUrl } from "./safeAuthUrl"
 import { getSiteInfo } from "./siteInfo"
 import { htmlToText } from "./utils"
 import { t as translate } from "./i18n"
@@ -210,7 +211,7 @@ export async function logout() {
   await doFetch("/api/method/logout", { method: "POST" })
   confirmedProperty = ""
   announceSessionChange()
-  if (!idp_logout_url) return false
+  if (!safeAuthUrl(idp_logout_url)) return false
   window.location.assign(idp_logout_url)
   return true
 }

@@ -18,7 +18,7 @@ from frappe.utils import add_days, cint, date_diff
 
 from kamra.authz import act_as
 from kamra.booking_slugs import resolve_public_slug, slugify
-from kamra.branding import app_path, brand_context, brand_logo, product_name, white_label
+from kamra.branding import WHITE_LABEL_MOUNT, app_path, brand_context, brand_logo, product_name, white_label
 from kamra.install import AGENT_EMAIL
 from kamra.labels import room_type_label
 from kamra.precheckin_links import active as _precheckin_link_active
@@ -314,7 +314,7 @@ def _safe_authorization_url(url: str) -> bool:
 	if url.startswith("/"):
 		return not url.startswith("//")
 	parsed = urlsplit(url)
-	return bool(parsed.hostname) and (
+	return parsed.username is None and parsed.password is None and bool(parsed.hostname) and (
 		parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})
 	)
 
@@ -332,6 +332,8 @@ def start_social_login(provider: str):
 		):
 			url = get_oauth2_authorize_url(provider, redirect_to=app_path())
 			if _safe_authorization_url(url):
+				if provider != "maximus":
+					return {"auth_url": url}
 				parts = urlsplit(url)
 				query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "prompt"]
 				query.append(("prompt", "login"))
@@ -377,16 +379,25 @@ def site_info():
 def _idp_logout_url() -> str | None:
 	from frappe.utils import get_url
 
-	key = frappe.db.get_value(
-		"Social Login Key", {"name": "maximus", "enable_social_login": 1}, ["base_url", "client_id"]
-	)
-	if not key:
+	user = frappe.session.user
+	if user in ("Guest", "Administrator"):
 		return None
-	base, client_id = key
-	if not base or not client_id or not _safe_authorization_url(base) or not urlsplit(base).hostname:
+	try:
+		if not frappe.db.exists("User Social Login", {"parent": user, "provider": "maximus"}):
+			return None
+		key = frappe.db.get_value(
+			"Social Login Key", {"name": "maximus", "enable_social_login": 1}, ["base_url", "client_id"]
+		)
+		if not key:
+			return None
+		base, client_id = key
+		if not base or not client_id or not _safe_authorization_url(base) or not urlsplit(base).hostname:
+			return None
+		query = urlencode({"client_id": client_id, "post_logout_redirect_uri": get_url(WHITE_LABEL_MOUNT)})
+		return f"{base.rstrip('/')}/protocol/openid-connect/logout?{query}"
+	except Exception:
+		frappe.logger().warning("Failed to resolve the central logout URL", exc_info=True)
 		return None
-	query = urlencode({"client_id": client_id, "post_logout_redirect_uri": get_url("/hotel")})
-	return f"{base.rstrip('/')}/protocol/openid-connect/logout?{query}"
 
 
 def _brand() -> dict:
