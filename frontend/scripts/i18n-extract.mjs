@@ -98,11 +98,22 @@ for (const match of fs.readFileSync(checklistFile, "utf8").matchAll(serverCall))
 
 // These server defaults are displayed as menu categories, courses, stations and tags.
 const settingsFile = path.join(root, "../kamra/settings.py")
+const settingsSource = fs.readFileSync(settingsFile, "utf8")
 const menuDefaults = /\bS\("menu_(?:categories|courses|prep_stations|allergen_tags)",\s*"[^"\n]*",\s*"textarea",\s*"((?:\\.|[^"\\])*)"/g
-for (const match of fs.readFileSync(settingsFile, "utf8").matchAll(menuDefaults)) {
+for (const match of settingsSource.matchAll(menuDefaults)) {
   for (const option of match[1].replace(/\\n/g, "\n").split("\n")) {
     add(option.trim(), settingsFile)
   }
+}
+
+// The settings screen receives approval field labels and the shared hint from Python.
+for (const [, label] of settingsSource.matchAll(/\bS\("approval_pin_\w+",\s*"([^"]+)"/g)) {
+  add(label, settingsFile)
+}
+const approvalHint = settingsSource.match(/\bMANAGER_APPROVAL_HINT\s*=\s*\(((?:\s*"(?:\\.|[^"\\])*"\s*)+)\)/)
+if (approvalHint) {
+  const parts = approvalHint[1].match(/"(?:\\.|[^"\\])*"/g)
+  add(parts.map(part => JSON.parse(part)).join(""), settingsFile)
 }
 
 // Menu labels, statuses and saved reports can call t(variable). Keep their
