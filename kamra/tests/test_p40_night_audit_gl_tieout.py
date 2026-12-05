@@ -17,9 +17,11 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import kamra
 from kamra.tests.rate_matrix_harness import Doc, RateMatrixHarness, ValidationError
 
 FORBIDDEN_VENDOR_RE = re.compile(r"(?<![a-z0-9])(?:Kamra|Frappe|ERPNext|URY|Tridz|BuildSuite)(?![a-z0-9])", re.I)
@@ -350,6 +352,18 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 			self.assertIs(check["can_override_gl_variance"], False)
 			with self.assertRaisesRegex(self.frappe.PermissionError, "^" + re.escape(expected) + "$"):
 				self.folio.run_night_audit("USD Hotel", mode="manual", acknowledge=[key], note=note)
+
+	def test_harness_restores_no_show_package_attribute_after_eod_state(self):
+		previous_no_show = getattr(kamra, "no_show", None)
+		sys.modules.pop("kamra.no_show", None)  # Exercise a fresh import inside the harness.
+		self.add("Night Audit Run", "AUDIT", property="USD Hotel", status="Completed",
+		         business_date="2026-11-24")
+		with patch.object(self.night_audit, "stuck_business_date", return_value=None):
+			self.night_audit._eod_state("USD Hotel", "AUDIT")
+		self.assertIs(kamra.no_show.frappe, self.frappe)
+
+		self.doCleanups()
+		self.assertIs(getattr(kamra, "no_show", None), previous_no_show)
 
 	def test_finished_timing_acknowledgements_respect_figure_visibility(self):
 		safe = {"key": "gl_control_tieout_timing", "title": "POS clearing timing variance", "count": 1,
