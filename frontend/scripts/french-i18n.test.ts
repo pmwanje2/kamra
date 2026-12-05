@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process"
+import { tmpdir } from "node:os"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -475,12 +477,6 @@ describe("December front-desk catalogue", () => {
     "VOID",
     "Void reason",
     "Wait for the fixed rate quote.",
-    "approval_pin_allowances",
-    "approval_pin_comps",
-    "approval_pin_corrections",
-    "approval_pin_manager_resign",
-    "approval_pin_rates",
-    "approval_pin_restrictions",
     "excl. tax",
     "incl. tax",
     "of which {tax} ≈",
@@ -494,9 +490,12 @@ describe("December front-desk catalogue", () => {
   const [header, ...records] = parseCsv(fs.readFileSync(catalogPath, "utf8"))
   const catalog = new Map(records.map(row => [row[0], row]))
   it.each([
-    ["ar", "arabic"], ["es", "spanish"], ["pt", "portuguese"],
-    ["zh-CN", "chinese"], ["fr", "french"],
-  ])("ships each front-desk key with its catalogue translation in %s", (code, column) => {
+    ["ar", "arabic", "استخدام السعر المنشور"],
+    ["es", "spanish", "Usar la tarifa publicada"],
+    ["pt", "portuguese", "Usar a tarifa publicada"],
+    ["zh-CN", "chinese", "使用公布房价"],
+    ["fr", "french", "Utiliser le tarif publié"],
+  ])("ships each front-desk key with its catalogue translation in %s", (code, column, roomTariff) => {
     const dictionary = JSON.parse(fs.readFileSync(path.join(root, "src/i18n/locales", code + ".json"), "utf8"))
     const invalid = keys.filter(key => {
       const value = dictionary[key]
@@ -504,5 +503,39 @@ describe("December front-desk catalogue", () => {
         placeholders(key).join(",") !== placeholders(value).join(",")
     })
     expect(invalid).toEqual([])
+    expect(dictionary["Use published rate"]).toBe(roomTariff)
+    expect([...catalog.keys(), ...Object.keys(dictionary)].filter(key => key.startsWith("approval_pin_"))).toEqual([])
+    if (code === "fr") expect(dictionary["Wait for the fixed rate quote."]).toBe("Attendez le calcul du tarif fixe.")
+    if (code === "ar") {
+      expect(dictionary.Control).toBe("عنصر الرقابة")
+      for (const key of keys.filter(key => key.includes("%"))) expect(dictionary[key]).toContain("%")
+    }
   })
+})
+
+it("extracts approval labels and the shared hint from settings without shipping setting IDs", () => {
+  const temp = fs.mkdtempSync(path.join(tmpdir(), "approval-catalog-"))
+  try {
+    const frontend = path.join(temp, "frontend")
+    const script = path.join(frontend, "scripts/i18n-extract.mjs")
+    const catalog = path.join(frontend, "src/i18n/catalog.csv")
+    fs.mkdirSync(path.dirname(script), { recursive: true })
+    fs.mkdirSync(path.dirname(catalog), { recursive: true })
+    fs.mkdirSync(path.join(temp, "kamra"))
+    fs.copyFileSync(extractPath, script)
+    fs.writeFileSync(path.join(temp, "kamra/onboarding.py"), "")
+    fs.writeFileSync(path.join(temp, "kamra/settings.py"), [
+      "MANAGER_APPROVAL_HINT = (",
+      '    "A shared "',
+      '    "approval hint."',
+      ")",
+      'S("approval_pin_example", "Example approval label", "check", 1, hint=MANAGER_APPROVAL_HINT)',
+    ].join("\n"))
+    execFileSync(process.execPath, [script])
+    const [header, ...records] = parseCsv(fs.readFileSync(catalog, "utf8"))
+    expect(records.map(row => row[0]).sort()).toEqual(["A shared approval hint.", "Example approval label"])
+    for (const row of records) expect(row[header.indexOf("sources")]).toBe("../../kamra/settings.py")
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true })
+  }
 })
