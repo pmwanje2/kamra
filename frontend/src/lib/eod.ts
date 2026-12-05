@@ -31,7 +31,17 @@ export interface ControlTieOutSummary {
   precision?: number
   tolerance?: number
   business_date?: string
-  timing_variance?: boolean | number
+  variance_kind?: string | null
+  timing_variance?: number
+  unexplained_variance?: number
+  override_allowed?: boolean
+  reconciling_items?: {
+    pos_invoice: string
+    till?: string | null
+    pos_closing_entry?: string | null
+    sales_invoice?: string | null
+    reason: string
+  }[]
   total_variance?: number
   error_code?: string
   reason?: string
@@ -57,7 +67,6 @@ export interface Check {
   unverified?: boolean
   can_override_gl_variance?: boolean
   total?: number | null
-  timing_variance?: boolean | number
   summary?: ControlTieOutSummary | null
 }
 

@@ -66,7 +66,8 @@ ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
          "room_status", "vacant_rooms")
 
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
-_TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance")
+_TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance",
+                      "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items")
 
 # The End of Day wizard, in Opera's order: (key, title, the checks it shows)
 STEPS = (
@@ -925,6 +926,12 @@ def can_override_gl_variance(property: str, user: str | None = None) -> bool:
 	)
 
 
+def _tieout_permits_override(summary: dict) -> bool:
+	if not any(key in summary for key in ("variance_kind", "timing_variance", "override_allowed")):
+		return True  # Bridges before v8 only supplied control totals.
+	return summary.get("override_allowed") is True and summary.get("variance_kind") in ("unexplained", "mixed")
+
+
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
 	if not can_override_gl_variance(property):
 		frappe.throw(
@@ -933,6 +940,8 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 		)
 	if check.get("unverified"):
 		frappe.throw(_("Accounting GL control tie-out is unverified and cannot be overridden."))
+	if not _tieout_permits_override(check.get("summary") or {}):
+		frappe.throw(_("Reconcile the variance before closing."), frappe.PermissionError)
 	if len(reason) < 10:
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
@@ -964,7 +973,7 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		"/end-of-day", unverified=False, summary=result,
-		can_override_gl_variance=can_override_gl_variance(property))
+		can_override_gl_variance=_tieout_permits_override(result) and can_override_gl_variance(property))
 
 
 def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
@@ -1275,7 +1284,8 @@ def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]
 	"""Return draft acknowledgements that still apply to the live checks."""
 	verified_variance = any(
 		c["key"] == "gl_control_tieout" and c["severity"] == "block"
-		and c["count"] and not c.get("unverified") for c in checks
+		and c["count"] and not c.get("unverified") and _tieout_permits_override(c.get("summary") or {})
+		for c in checks
 	)
 	return [
 		row for row in _loads(raw, [])
@@ -2262,9 +2272,10 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		"Night Audit Run", draft,
 		["eod_step", "eod_state", "auditor_notes", "acknowledgements"],
 		as_dict=True)
-	checks = _redact_check_figures(run_checks(property, bd))
+	checks = run_checks(property, bd)
 	state = _loads(run.eod_state, {})
 	acks = draft_acknowledgements(property, checks, run.acknowledgements)
+	checks = _redact_check_figures(checks)
 	sessions = _cashier_sessions(property, bd, warnings=base)
 	return {**base, "business_date": bd, "audit": draft, "ran": False,
 	        "status": "Draft", "current_step": cint(run.eod_step) or 1,

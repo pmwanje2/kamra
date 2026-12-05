@@ -1,4 +1,13 @@
 {
+  "Select a property.": "请选择酒店。",
+  "Timing variance": "时间性差异",
+  "Unexplained variance": "未解释差异",
+  "Wait for the POS merge": "等待销售点发票合并",
+  "Retry the POS merge": "重新合并销售点发票",
+  "Review the invoice posted after cutoff": "核查截止时间后过账的发票",
+  "Check POS consolidation": "检查销售点发票合并情况",
+  "Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.": "营业点挂房账的费用已记入客账，但该营业日的合并分录尚未记入总账。",
+  "Reconcile the variance before closing.": "请在结账前核对并处理差异。",
   "Close in outlet POS": "在营业点的收银系统中结账",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "请在各营业点的收银系统中关闭其钱箱。在此清点并关闭本地钱箱。",
   "Enter the manager's PIN.": "输入经理的 PIN。",

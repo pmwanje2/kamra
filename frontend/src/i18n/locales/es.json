@@ -1,4 +1,13 @@
 {
+  "Select a property.": "Seleccione un establecimiento.",
+  "Timing variance": "Diferencia temporal",
+  "Unexplained variance": "Diferencia sin explicar",
+  "Wait for the POS merge": "Espere a que se consoliden las facturas del punto de venta",
+  "Retry the POS merge": "Reintente la consolidación de las facturas del punto de venta",
+  "Review the invoice posted after cutoff": "Revise la factura contabilizada después del cierre",
+  "Check POS consolidation": "Revise la consolidación del punto de venta",
+  "Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.": "Los cargos del punto de venta imputados a la habitación figuran en el folio del huésped antes de su asiento consolidado en el libro mayor de esta fecha operativa.",
+  "Reconcile the variance before closing.": "Concilie la diferencia antes del cierre.",
   "Close in outlet POS": "Cerrar en el TPV del punto de venta",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "Cierre las cajas de cada punto de venta en su TPV. Cuente y cierre aquí las cajas locales.",
   "Enter the manager's PIN.": "Introduzca el PIN del gerente.",

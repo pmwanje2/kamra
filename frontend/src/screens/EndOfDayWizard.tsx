@@ -33,6 +33,7 @@ import {
   type Check,
   type CheckItem,
   type EodState,
+  type ControlTieOutSummary,
 } from "../lib/eod"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -358,6 +359,44 @@ function requiresFinanceOverride(check: Check) {
   return check.key === "gl_control_tieout" || check.can_override_gl_variance !== undefined
 }
 
+function tieOutPermitsOverride(summary?: ControlTieOutSummary | null) {
+  if (!summary || (summary.variance_kind == null && summary.timing_variance == null && summary.override_allowed === undefined)) return true // pre-v8
+  return summary.override_allowed === true && ["mixed", "unexplained"].includes(summary.variance_kind ?? "")
+}
+
+function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
+  const { t } = useT()
+  if (summary.status !== "Variance") return null
+  const items = summary.reconciling_items ?? []
+  const timing = !!summary.timing_variance || ["timing", "mixed"].includes(summary.variance_kind ?? "") || items.length > 0
+  if (!timing && summary.unexplained_variance == null) return null
+  const pos = erpPosUrl()
+  // The bridge validates a site-local POS path. Desk routes cannot close outlet tills.
+  const closeUrl = pos && !/^\/app(?:\/|$)/i.test(new URL(pos, window.location.origin).pathname) ? pos : null
+  const amount = (value: number) => [summary.currency, fmtAmount(value, summary.currency, summary.precision)].filter(Boolean).join(" ")
+  return (
+    <Message tone="warn">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 font-medium tabular-nums">
+        {timing && <><dt>{t("Timing variance")}</dt><dd>{summary.timing_variance == null ? "—" : amount(summary.timing_variance)}</dd></>}
+        {summary.unexplained_variance != null && <><dt>{t("Unexplained variance")}</dt><dd>{amount(summary.unexplained_variance)}</dd></>}
+      </dl>
+      {timing && <p>{t("Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.")}</p>}
+      <ul className="mt-2 space-y-1">
+        {items.map(item => {
+          const open = item.reason === "open_till" || item.reason === "later_posting_date_unconsolidated"
+          let action
+          if (open) action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
+          else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
+          else if (item.reason === "merge_failed") action = t("Retry the POS merge")
+          else if (item.reason === "consolidated_after_as_of_date") action = t("Review the invoice posted after cutoff")
+          else action = t("Check POS consolidation")
+          return <li key={item.pos_invoice}>{[item.till, item.pos_closing_entry, item.pos_invoice, item.sales_invoice].filter(Boolean).join(" · ")} — {action}</li>
+        })}
+      </ul>
+    </Message>
+  )
+}
+
 function CheckBlock({
   check,
   children,
@@ -377,7 +416,7 @@ function CheckBlock({
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
   const hasOutletTills = check.key === "open_tills" && check.items?.some((row) => row.source === "outlet")
   const financeOverride = requiresFinanceOverride(check)
-  const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true)
+  const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
   const minReasonLen = financeOverride ? 10 : 3
   const needsAttention = check.count > 0 || !!check.unverified
   return (
@@ -552,12 +591,8 @@ export default function EndOfDayWizard() {
   const acked = new Set(state.acknowledgements.map((a) => a.key))
   const open = (c: Check) => (c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key)
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
-  const ownerBlocker = blockers.find(c => requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true))
+  const ownerBlocker = blockers.find(c => requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c.summary)))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
-  const outletTimingVariance = state.checks.some(c =>
-    c.timing_variance || c.summary?.timing_variance ||
-    (c.key === "open_tills" && c.items.some(row => row.source === "outlet")),
-  )
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
       ? glTieOutCheck.summary
@@ -734,7 +769,10 @@ export default function EndOfDayWizard() {
           return <Message tone="block">{t("Control Tie-Out: Not verified")} — {t(c.action)}</Message>
         }
         return c.severity !== "info" && (
-          <ControlTieOutCard tieout={c.summary ?? null} currency={wizardCurrency} symbol={wizardSymbol} />
+          <>
+            <ControlTieOutCard tieout={c.summary ?? null} currency={wizardCurrency} symbol={wizardSymbol} />
+            {c.summary && <VarianceDetails summary={c.summary} />}
+          </>
         )
       case "open_pos_bills":
         return <StepTable currency={wizardCurrency} cols={POS_COLS} rows={items} empty={translate("Every outlet bill is settled.")} />
@@ -967,7 +1005,9 @@ export default function EndOfDayWizard() {
             <strong>{t(ownerBlocker.title)}</strong>{" — "}
             {ownerBlocker.unverified
               ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
-              : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
+              : !tieOutPermitsOverride(ownerBlocker.summary)
+                ? t("Reconcile the variance before closing.")
+                : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
           </Message>
         </div>
       )}
@@ -1059,18 +1099,6 @@ export default function EndOfDayWizard() {
               <h2 className="text-sm font-semibold text-ink">{t("Needs you")}</h2>
               {needs.map(checkCard)}
             </section>
-          )}
-
-          {outletTimingVariance && (
-            <Message tone="warn">
-              <strong>{t("All revenue centres · Timing difference")}</strong>
-              <p>{t("An outlet till left open after midnight can record payments on a different business date from the sales. Close the till and check the totals again.")}</p>
-              {!state.ran && (
-                <AppLink to={erpPosUrl() ? "/pos" : "/cashier"} className="font-medium underline">
-                  {t("Close till")}
-                </AppLink>
-              )}
-            </Message>
           )}
 
           {balancedGlTieOut && (

@@ -1,4 +1,13 @@
 {
+  "Select a property.": "اختر منشأة.",
+  "Timing variance": "فرق التوقيت",
+  "Unexplained variance": "فرق غير مفسر",
+  "Wait for the POS merge": "انتظر دمج فواتير نقطة البيع",
+  "Retry the POS merge": "أعد محاولة دمج فواتير نقطة البيع",
+  "Review the invoice posted after cutoff": "راجع الفاتورة المرحّلة بعد موعد الإقفال",
+  "Check POS consolidation": "تحقق من دمج فواتير نقطة البيع",
+  "Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.": "تظهر مشتريات نقاط البيع المحمّلة على الغرفة في حساب النزيل قبل ترحيل قيدها المجمّع إلى دفتر الأستاذ لهذا اليوم التشغيلي.",
+  "Reconcile the variance before closing.": "سوِّ الفرق قبل الإقفال.",
   "Close in outlet POS": "أغلق الدرج في نظام نقطة بيع المنفذ",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "أغلق أدراج منافذ البيع في نظام نقطة البيع الخاص بكل منفذ. عُدّ النقد وأغلق الأدراج المحلية هنا.",
   "Enter the manager's PIN.": "أدخل رمز PIN الخاص بالمدير.",
