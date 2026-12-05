@@ -19,6 +19,18 @@ class OnboardingTestCase(AuditTestCase):
 		if frappe.db.exists("Property", NAME):
 			frappe.delete_doc("Property", NAME, force=True, ignore_permissions=True)
 
+	def test_checklist_requires_a_selected_property(self):
+		with self.assertRaises(frappe.ValidationError):
+			onboarding.setup_checklist()
+
+	def test_checklist_rejects_empty_property(self):
+		with self.assertRaises(frappe.ValidationError):
+			onboarding.setup_checklist("")
+
+	def test_checklist_rejects_missing_property_record(self):
+		with self.assertRaises(frappe.ValidationError):
+			onboarding.setup_checklist(NAME)
+
 	def setup(self, **extra):
 		return api.setup_property({"property": {"property_name": NAME, "country": "India",
 		                                        "city": "Pune"}, **extra})

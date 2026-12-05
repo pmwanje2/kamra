@@ -87,6 +87,7 @@ it("shows unverified room postings and a cashier warning when outlet verificatio
         <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
       </MemoryRouter>,
     ))
+    expect(host.textContent).not.toContain("Close till")
     expect(host.textContent).toContain(posting)
     expect(host.textContent).toContain("Not verified")
     expect(host.textContent).not.toContain("No outlet bills were posted to rooms today.")
@@ -94,6 +95,36 @@ it("shows unverified room postings and a cashier warning when outlet verificatio
     expect(statuses).toContain("Unverified " + cashier)
   } finally {
     await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(["summary", "outlet"])("explains the %s timing difference and links to the outlet POS", async (source) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  window.kamra_erp_pos_url = "/outlet/register"
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const checks = source === "summary"
+    ? [{ key: "gl_control_tieout", summary: { status: "Balanced", in_balance: true, timing_variance: true, total_variance: 0,
+        controls: [{ key: "guest", label: "Guest", status: "Balanced", subledger_balance: 0, gl_balance: 0, variance: 0 }] }, items: [], count: 0 }]
+    : [{ key: "open_tills", items: [{ session: "Pool", source: "outlet" }], count: 1 }]
+  rpc.mockResolvedValue({
+    property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-25",
+    property_now: "2026-11-25 01:00:00", auto_audit_with_blockers: "Hold and alert",
+    reports: [], acknowledgements: [], steps: [], sessions: [],
+    checks: checks.map(check => ({ ...check, severity: "warn", title: "Check", action: "" })),
+  })
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
+        <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
+      </MemoryRouter>,
+    ))
+    expect(host.textContent).toMatch(/after midnight/i)
+    expect(host.querySelector('a[href="/outlet/register"]')?.textContent).toBe("Close till")
+  } finally {
+    await act(async () => root.unmount())
+    delete window.kamra_erp_pos_url
     vi.unstubAllGlobals()
   }
 })
