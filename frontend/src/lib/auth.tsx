@@ -94,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh, status])
 
   const signOut = useCallback(async () => {
-    await logout().catch(() => undefined)
+    if (await logout().catch(() => false)) return
     setStatus("anon")
     setUser(null)
     setCanManageApprovalPin(false)

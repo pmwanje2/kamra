@@ -10,7 +10,7 @@ import re
 from decimal import Decimal
 from hmac import compare_digest
 from io import BytesIO
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import frappe
 from frappe.rate_limiter import rate_limit
@@ -18,7 +18,7 @@ from frappe.utils import add_days, cint, date_diff
 
 from kamra.authz import act_as
 from kamra.booking_slugs import resolve_public_slug, slugify
-from kamra.branding import app_path, brand_context, brand_logo, product_name, white_label
+from kamra.branding import WHITE_LABEL_MOUNT, app_path, brand_context, brand_logo, product_name, white_label
 from kamra.install import AGENT_EMAIL
 from kamra.labels import room_type_label
 from kamra.precheckin_links import active as _precheckin_link_active
@@ -314,7 +314,7 @@ def _safe_authorization_url(url: str) -> bool:
 	if url.startswith("/"):
 		return not url.startswith("//")
 	parsed = urlsplit(url)
-	return bool(parsed.hostname) and (
+	return parsed.username is None and parsed.password is None and bool(parsed.hostname) and (
 		parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"})
 	)
 
@@ -332,7 +332,12 @@ def start_social_login(provider: str):
 		):
 			url = get_oauth2_authorize_url(provider, redirect_to=app_path())
 			if _safe_authorization_url(url):
-				return {"auth_url": url}
+				if provider != "maximus":
+					return {"auth_url": url}
+				parts = urlsplit(url)
+				query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "prompt"]
+				query.append(("prompt", "login"))
+				return {"auth_url": parts._replace(query=urlencode(query)).geturl()}
 	except Exception:
 		# frappe.throw queues messages for the HTTP response before raising.
 		if messages := getattr(frappe.local, "message_log", None):
@@ -353,6 +358,7 @@ def site_info():
 	info = {
 		"demo_mode": frappe.db.get_default("kamra_demo_mode") == "1",
 		"social_logins": _social_logins(),
+		"idp_logout_url": _idp_logout_url(),
 		**_brand(),
 	}
 	info["brand"] = brand_context(info["brand_logo"])
@@ -368,6 +374,30 @@ def site_info():
 		"channel": (frappe.conf.get("kamra_channel") or "")[:20] or None,
 		"build": (frappe.conf.get("kamra_build") or "")[:12] or None,
 	}
+
+
+def _idp_logout_url() -> str | None:
+	from frappe.utils import get_url
+
+	user = frappe.session.user
+	if user in ("Guest", "Administrator"):
+		return None
+	try:
+		if not frappe.db.exists("User Social Login", {"parent": user, "provider": "maximus"}):
+			return None
+		key = frappe.db.get_value(
+			"Social Login Key", {"name": "maximus", "enable_social_login": 1}, ["base_url", "client_id"]
+		)
+		if not key:
+			return None
+		base, client_id = key
+		if not base or not client_id or not _safe_authorization_url(base) or not urlsplit(base).hostname:
+			return None
+		query = urlencode({"client_id": client_id, "post_logout_redirect_uri": get_url(WHITE_LABEL_MOUNT)})
+		return f"{base.rstrip('/')}/protocol/openid-connect/logout?{query}"
+	except Exception:
+		frappe.logger().warning("Failed to resolve the central logout URL", exc_info=True)
+		return None
 
 
 def _brand() -> dict:

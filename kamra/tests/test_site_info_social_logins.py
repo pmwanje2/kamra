@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from urllib.parse import parse_qsl, urlsplit
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -33,15 +34,19 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		self.frappe.local = SimpleNamespace(message_log=[])
 		self.frappe.session = SimpleNamespace(user="Guest")
 		self.frappe.db.exists.side_effect = lambda dt, filters: (
-			dt == "Social Login Key" and filters == {"name": "one", "enable_social_login": 1}
+			(dt == "Social Login Key" and filters in (
+				{"name": "maximus", "enable_social_login": 1},
+				{"name": "google", "enable_social_login": 1},
+			)) or (dt == "User Social Login" and filters == {"parent": "employee", "provider": "maximus"})
 		)
 		self.authorize = Mock()
+		self.frappe.db.get_value.return_value = None
 		self.enterContext(
 			patch.dict(
 				sys.modules,
 				{
 					"frappe": self.frappe,
-					"frappe.utils": Mock(),
+					"frappe.utils": Mock(get_url=lambda path: "https://hotel.example" + path),
 					"frappe.utils.oauth": module("oauth", get_oauth2_authorize_url=self.authorize),
 					"frappe.rate_limiter": module("rate_limiter", rate_limit=rate_limit),
 					**{
@@ -106,8 +111,8 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		for white_label, mount in ((0, "/kamra"), (1, "/hotel")):
 			self.frappe.conf["kamra_white_label"] = white_label
 			self.authorize.return_value = f"https://id.example/start?state={white_label}"
-			self.assertEqual(self.start("one"), {"auth_url": self.authorize.return_value})
-			self.authorize.assert_called_with("one", redirect_to=mount)
+			self.assertEqual(self.start("maximus"), {"auth_url": self.authorize.return_value + "&prompt=login"})
+			self.authorize.assert_called_with("maximus", redirect_to=mount)
 		self.assertEqual(self.authorize.call_count, 2)
 		self.assertEqual(self.guest_methods[self.api.start_social_login], ["POST"])
 		self.assertIn(self.api.start_social_login, self.limited)
@@ -123,7 +128,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 
 		self.frappe.local.message_log.append("existing public message")
 		self.authorize.side_effect = throw_with_message
-		self.assertFalse(self.start("one").get("auth_url"))
+		self.assertFalse(self.start("maximus").get("auth_url"))
 		self.assertEqual(self.frappe.local.message_log, ["existing public message"])
 		self.frappe.logger.return_value.warning.assert_called_once()
 
@@ -131,12 +136,78 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		for url in ("http://id.example", "//id.example", "javascript:void(0)", "http://localhost.evil"):
 			with self.subTest(url=url):
 				self.authorize.return_value = url
-				self.assertFalse(self.start("one").get("auth_url"))
+				self.assertFalse(self.start("maximus").get("auth_url"))
 		for url in ("http://localhost:9000/start", "http://127.0.0.1/start", "/authorize"):
 			with self.subTest(url=url):
 				self.authorize.return_value = url
-				self.assertEqual(self.start("one"), {"auth_url": url})
+				self.assertEqual(self.start("maximus"), {"auth_url": url + "?prompt=login"})
 
 	def test_unavailable_configuration_leaves_local_login_available(self):
 		self.frappe.get_all.side_effect = RuntimeError("configuration unavailable")
 		self.assertEqual(self.api.site_info()["social_logins"], [])
+
+	def test_start_replaces_all_existing_prompts(self):
+		self.authorize.return_value = "/auth?prompt=none&state=a%2Bb&prompt=login&scope=x&scope=y#end"
+		url = urlsplit(self.start("maximus")["auth_url"])
+		self.assertCountEqual(parse_qsl(url.query), [
+			("prompt", "login"), ("state", "a+b"), ("scope", "x"), ("scope", "y")
+		])
+		self.assertEqual(url.fragment, "end")
+
+	def test_staff_logout_url_uses_only_enabled_maximus_key(self):
+		self.frappe.session.user = "employee"
+		for enabled in (False, True):
+			with self.subTest(enabled=enabled):
+				def get_value(doctype, filters, fields, **kwargs):
+					self.assertEqual(doctype, "Social Login Key")
+					self.assertEqual(filters, {"name": "maximus", "enable_social_login": 1})
+					return ("https://id.example/realms/staff/", "hotel & spa") if enabled else None
+
+				self.frappe.db.get_value.side_effect = get_value
+				self.assertEqual(self.api.site_info()["idp_logout_url"], (
+					"https://id.example/realms/staff/protocol/openid-connect/logout"
+					"?client_id=hotel+%26+spa&post_logout_redirect_uri=https%3A%2F%2Fhotel.example%2Fhotel"
+				) if enabled else None)
+
+	def test_google_authorization_url_is_preserved(self):
+		for query in ("state=a%20b", "state=x&prompt=select_account"):
+			with self.subTest(query=query):
+				self.authorize.return_value = "https://id.example/start?" + query
+				self.assertEqual(self.start("google")["auth_url"], self.authorize.return_value)
+
+	def test_logout_url_is_absent_for_guest_admin_and_unlinked_user(self):
+		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
+		self.frappe.get_all.return_value = []
+		for user in ("Guest", "Administrator", "local"):
+			with self.subTest(user=user):
+				self.frappe.session.user = user
+				self.assertIsNone(self.api.site_info()["idp_logout_url"])
+				if user != "local":
+					self.frappe.db.exists.assert_not_called()
+
+	def test_logout_metadata_failure_preserves_site_info(self):
+		self.frappe.session.user = "employee"
+		for lookup in ("exists", "get_value"):
+			with self.subTest(lookup=lookup), patch.object(
+				self.frappe.db, lookup, side_effect=RuntimeError("lookup unavailable")
+			):
+				self.frappe.logger.return_value.warning.reset_mock()
+				info = self.api.site_info()
+				self.assertIsNone(info["idp_logout_url"])
+				self.assertIn("version", info)
+				self.assertIn("brand", info)
+				self.frappe.logger.return_value.warning.assert_called_once()
+
+	def test_logout_return_uri_follows_white_label_mount(self):
+		self.frappe.session.user = "employee"
+		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
+		with patch.object(self.api, "WHITE_LABEL_MOUNT", "/alternate", create=True):
+			query = urlsplit(self.api.site_info()["idp_logout_url"]).query
+		self.assertIn(("post_logout_redirect_uri", "https://hotel.example/alternate"), parse_qsl(query))
+
+	def test_unsafe_realm_base_omits_logout_endpoint(self):
+		self.frappe.session.user = "employee"
+		for base in ("https://user@id.example", "https://:password@id.example", r"https://id.example\realm"):
+			with self.subTest(base=base):
+				self.frappe.db.get_value.return_value = (base, "hotel")
+				self.assertIsNone(self.api.site_info()["idp_logout_url"])

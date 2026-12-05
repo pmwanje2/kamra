@@ -203,7 +203,7 @@ export default function Login(props: { onSuccess: () => void }) {
           <label className="block">
             <span className="mb-1 flex items-center justify-between text-xs font-medium text-secondary-ink">
               <span>{t("Password")}</span>
-              <button
+              {providers?.length === 0 && <button
                 type="button"
                 disabled={busy}
                 className="font-medium text-accent-ink hover:underline"
@@ -214,7 +214,7 @@ export default function Login(props: { onSuccess: () => void }) {
                 }}
               >
                 {t("Forgot password?")}
-              </button>
+              </button>}
             </span>
             <input
               className={inputCls}
