@@ -132,12 +132,13 @@ function remember(property?: string) {
 }
 
 export function loadLocale(): Promise<Locale> {
-  const property = getCurrentProperty()
+  const property = getCurrentProperty({ confirmedOnly: true })
+  if (!property) return Promise.resolve(cache)
   return call<Locale>("kamra.api.property_locale", {
     property,
   })
     .then((l) => {
-      if (property !== getCurrentProperty()) return cache
+      if (property !== getCurrentProperty({ confirmedOnly: true })) return cache
       const nextSymbol =
         l.currency_symbol !== undefined
           ? l.currency_symbol

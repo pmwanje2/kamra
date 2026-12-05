@@ -12,7 +12,7 @@ export default function StayBar({
   change: (patch: Partial<Stay>) => void
   resize: (delta: number) => void
 }) {
-  const { t } = useT()
+  const { t, tn } = useT()
   const allowed =
     stay.mode === "Confirm"
       ? stay.rooms.length > 1
@@ -35,7 +35,7 @@ export default function StayBar({
             </label>
           ),
       )}
-      <span>{t("{n} nights", { n: nightsBetween(stay.check_in_date, stay.check_out_date) })}</span>
+      <span>{tn(nightsBetween(stay.check_in_date, stay.check_out_date), "{n} night", "{n} nights")}</span>
       <div>
         {t("Rooms")}
         <div className="flex items-center gap-2">

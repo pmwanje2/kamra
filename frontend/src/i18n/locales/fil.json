@@ -1,4 +1,6 @@
 {
+  "{n} night": "{n} gabi",
+  "{n} nights": "{n} gabi",
   "Close in outlet POS": "Isara sa POS ng outlet",
   "Close outlet tills in the outlet POS. Count and close local tills here.": "Isara ang mga kaha ng outlet sa POS ng outlet. Bilangin ang laman ng mga lokal na kaha at isara ang mga ito rito.",
   "Enter the manager's PIN.": "Ilagay ang PIN ng manager.",

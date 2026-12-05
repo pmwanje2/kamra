@@ -200,11 +200,13 @@ export async function login(usr: string, pwd: string) {
     method: "POST",
     body: JSON.stringify({ usr, pwd }),
   })
+  confirmedProperty = ""
   announceSessionChange()
 }
 
 export async function logout() {
   await doFetch("/api/method/logout", { method: "POST" })
+  confirmedProperty = ""
   announceSessionChange()
 }
 
@@ -736,11 +738,16 @@ let currentProperty =
   (typeof localStorage !== "undefined" ? localStorage.getItem("kamra_property") : null) ||
   (whiteLabel() ? "" : DEMO_PROPERTY)
 
-export function getCurrentProperty() {
-  return currentProperty
+// A stored selection (or demo default) is only a hint until hydration.
+let confirmedProperty = ""
+
+export function getCurrentProperty(options?: { confirmedOnly: boolean }) {
+  return options?.confirmedOnly && currentProperty !== confirmedProperty ? "" : currentProperty
 }
 
-export function setCurrentProperty(p: string) {
+export function setCurrentProperty(p: string, options?: { confirmed: boolean }) {
+  if (options?.confirmed) confirmedProperty = p.trim() ? p : ""
+  else if (p !== currentProperty) confirmedProperty = ""
   currentProperty = p
   if (typeof localStorage !== "undefined") localStorage.setItem("kamra_property", p)
 }

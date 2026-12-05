@@ -11338,19 +11338,25 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
 	from kamra.settings import get_setting
+	ineligible = None
 	if get_setting(doc.property, "charged_night_rate_change") != "Correct back-dated rates":
-		frappe.throw(_("Correcting charged nights is off. Choose Correct back-dated "
-		               "rates under Settings, Stay policies, Rate changes in house."))
-	if not doc.get("auto_price") or not doc.room_type:
-		frappe.throw(_("This stay is priced by hand; its rates are not re-quoted."))
-	if doc.status not in ("Checked In", "Checked Out"):
-		frappe.throw(_("Only a stay with charged nights can be corrected."))
+		ineligible = _("Correcting charged nights is off. Choose Correct back-dated "
+		               "rates under Settings, Stay policies, Rate changes in house.")
+	elif not doc.get("auto_price") or not doc.room_type:
+		ineligible = _("This stay is priced by hand; its rates are not re-quoted.")
+	elif doc.status not in ("Checked In", "Checked Out"):
+		ineligible = _("Only a stay with charged nights can be corrected.")
+	if ineligible:
+		if cint(dry_run):
+			return {"eligible": False, "nights": [], "lines": 0,
+			        "current_amount": float(doc.amount_after_tax or 0)}
+		frappe.throw(ineligible)
 	hold = doc.hold_charged_nights(doc.quote_night_rows(doc.requote()), correct=True)
 	corrected = [n for n in hold["nights"] if n["action"] == "corrected"]
 	summary = {"nights": corrected, "lines": len(hold["lines"]),
 	           "current_amount": float(doc.amount_after_tax or 0)}
 	if cint(dry_run):
-		return summary
+		return {**summary, "eligible": bool(corrected)}
 	if not corrected:
 		frappe.throw(_("Every charged night already has the current rate."))
 	if not (reason or "").strip():
@@ -14876,11 +14882,13 @@ def linked_records(doctype: str, name: str):
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Revenue Manager", "Housekeeping", "Kamra Agent",
                "F&B Manager")
-def property_locale(property: str):
+def property_locale(property: str | None = None):
 	"""Currency, number locale and tax vocabulary for this property, from its
 	localization pack. Drives the frontend's money formatting and tax dropdowns
 	so no screen hardcodes ₹ or GST %. `integrations` says which country
 	integrations (gateways, tax return, ID checks) this property has."""
+	if not property or not property.strip():
+		frappe.throw(_("Property is required."), frappe.ValidationError)
 	from kamra.erp_bridge import erp_determines_tax
 	from kamra.localization import front_desk_vocabulary, integrations, pack_for, services_tax_rate, tender_modes
 	from kamra.masters import desk_vocabulary
