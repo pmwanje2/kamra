@@ -36,7 +36,7 @@ test("history shows the booked KWD net amount to three places", async () => {
     })
     await settled(page, "/hotel/cashier/fx")
     const row = page.getByRole("row").filter({ hasText: "1 USD" })
-    expect(await row.locator("td").last().innerText()).toBe("2.180")
+    await expect.poll(() => row.locator("td").last().innerText(), { timeout: 10000 }).toBe("2.180")
     await page.context().close()
   })
 }, 90000)
