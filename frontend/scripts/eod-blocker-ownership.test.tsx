@@ -23,12 +23,12 @@ expect.extend({
 
 let root: ReturnType<typeof createRoot>
 const host = document.createElement("div")
-async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block") {
+async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block", summary?: object) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   document.body.append(host)
   root = createRoot(host)
   const check = { key: "gl_control_tieout", title: "Accounting GL control tie-out", action: "Reconcile",
-    severity, count, items: [], can_override_gl_variance: canOverride }
+    severity, count, summary, items: [], can_override_gl_variance: canOverride }
   const state = { business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
   session.mockResolvedValue(state)
@@ -107,4 +107,55 @@ it("shows a Finance reminder and a currency-specific FX desk link without disabl
   expect(host.textContent).toContain(message)
   expect(host.textContent).toContain("How to clear this")
   expect(button(/^Close /)).not.toBeDisabled()
+})
+
+it("sends the saved cutoff acknowledgement to the final close gate", async () => {
+  const close = await renderWizard(1, true, "block", {
+    status: "Variance", variance_kind: "timing", override_allowed: false,
+    reconciling_items: [{ reason: "consolidated_after_as_of_date", pos_invoice: "POS-1", sales_invoice: "SI-1" }],
+  })
+  const note = "Finance verified the invoice posted after cutoff"
+  const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')
+  expect(reason).toBeTruthy()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, note)
+    reason!.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => button(/Override with reason/).click())
+  await act(async () => close.click())
+  expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout"], note })
+})
+
+it.each([
+  { canOverride: false, hasRole: false, tillSeverity: "warn", disabled: true },
+  { canOverride: false, hasRole: true, tillSeverity: "warn", disabled: true },
+  { canOverride: true, hasRole: true, tillSeverity: "warn", disabled: false },
+  { canOverride: true, hasRole: true, tillSeverity: "block", disabled: true },
+])("checks closing authority and open till policy for a saved cutoff ($canOverride, assigned role $hasRole, $tillSeverity)", async test => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  const note = "Finance verified the posting date"
+  session.mockResolvedValue({
+    business_date: "2026-11-24", server_date: "2026-11-25", property_now: "2026-11-25 02:00",
+    checks: [
+      { key: "gl_control_tieout", title: "GL tie-out", action: "Reconcile", severity: "block", count: 1,
+        items: [], can_override_gl_variance: test.canOverride, has_cutoff_close_role: test.hasRole, summary: { status: "Variance", variance_kind: "timing",
+          reconciling_items: [{ reason: "later_posting_date_unconsolidated", till: "Register 1" }] } },
+      { key: "open_tills", title: "Open tills", action: "Review", severity: test.tillSeverity, count: 1, items: [] },
+    ],
+    acknowledgements: [{ key: "gl_control_tieout", note, by: "Finance", count: 1, title: "GL tie-out" }],
+    sessions: [], auto_audit_with_blockers: "Hold and alert",
+  })
+  run.mockResolvedValue({})
+  await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  const close = button(/^Close /)
+  expect(close.disabled).toBe(test.disabled)
+  if (!test.canOverride) {
+    expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent)
+      .toContain(test.hasRole ? "only when property policy allows it" : "Finance or Hotel Admin must close")
+  }
+  await act(async () => close.click())
+  if (test.disabled) expect(run).not.toHaveBeenCalled()
+  else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
 })

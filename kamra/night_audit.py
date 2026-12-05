@@ -66,7 +66,8 @@ ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
          "room_status", "vacant_rooms")
 
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
-_TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance")
+_TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance",
+                      "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items")
 
 # The End of Day wizard, in Opera's order: (key, title, the checks it shows)
 STEPS = (
@@ -925,6 +926,22 @@ def can_override_gl_variance(property: str, user: str | None = None) -> bool:
 	)
 
 
+def is_cutoff_timing(summary: dict) -> bool:
+	items = summary.get("reconciling_items")
+	cutoff_reasons = ("consolidated_after_as_of_date", "later_posting_date_unconsolidated")
+	return summary.get("variance_kind") == "timing" and isinstance(items, list) and bool(items) and all(
+		isinstance(item, dict) and item.get("reason") in cutoff_reasons for item in items
+	)
+
+
+def _tieout_permits_override(summary: dict) -> bool:
+	if not any(key in summary for key in ("variance_kind", "timing_variance", "override_allowed")):
+		return True  # Bridges before v8 only supplied control totals.
+	return is_cutoff_timing(summary) or (
+		summary.get("override_allowed") is True and summary.get("variance_kind") == "unexplained"
+	)
+
+
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
 	if not can_override_gl_variance(property):
 		frappe.throw(
@@ -933,6 +950,8 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 		)
 	if check.get("unverified"):
 		frappe.throw(_("Accounting GL control tie-out is unverified and cannot be overridden."))
+	if not _tieout_permits_override(check.get("summary") or {}):
+		frappe.throw(_("Reconcile the variance before closing."), frappe.PermissionError)
 	if len(reason) < 10:
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
@@ -959,12 +978,29 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 			"Accounting GL control tie-out could not be verified. Configure "
 			"control accounts and verify balances before closing.",
 			"/end-of-day", unverified=True, summary=result, can_override_gl_variance=False)
+	can_override = _tieout_permits_override(result) and can_override_gl_variance(property)
+	has_cutoff_close_role = None
+	if is_cutoff_timing(result):
+		# The POS close gate requires an assigned role even for Administrator.
+		has_cutoff_close_role = bool(frappe.db.exists("Has Role", {
+			"parenttype": "User", "parent": frappe.session.user, "role": ("in", tuple(GL_VARIANCE_OVERRIDE_ROLES)),
+		}))
+		can_override = can_override and has_cutoff_close_role
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		"/end-of-day", unverified=False, summary=result,
-		can_override_gl_variance=can_override_gl_variance(property))
+		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role)
+
+
+def _ack_metadata(ack: dict) -> dict:
+	return {key: ack[key] for key in ("code", "key", "title", "count", "by", "by_name", "at", "note") if key in ack}
+
+
+def _visible_acknowledgements(acks: list[dict]) -> list[dict]:
+	from kamra.dashboards import sees_figures
+	return acks if sees_figures() else [_ack_metadata(ack) for ack in acks]
 
 
 def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
@@ -977,8 +1013,21 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 	out = []
 	for check in checks:
 		row = dict(check)
+		if isinstance(row.get("acknowledgement"), dict):
+			row["acknowledgement"] = _ack_metadata(row["acknowledgement"])
 		if row.get("key") == "gl_control_tieout":
+			summary = row.get("summary") or {}
 			row["summary"] = None
+			if summary.get("status") == "Variance" and summary.get("variance_kind"):
+				row["summary"] = {
+					"status": "Variance",
+					"variance_kind": summary["variance_kind"],
+					"override_allowed": _tieout_permits_override(summary),
+					"reconciling_items": [
+						{k: item[k] for k in ("till", "outlet", "reason") if isinstance(item.get(k), str)}
+						for item in summary.get("reconciling_items") or [] if isinstance(item, dict)
+					],
+				}
 			row["items"] = [
 				{k: v for k, v in item.items() if k not in _TIEOUT_MONEY_KEYS}
 				if isinstance(item, dict) else item
@@ -1275,7 +1324,8 @@ def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]
 	"""Return draft acknowledgements that still apply to the live checks."""
 	verified_variance = any(
 		c["key"] == "gl_control_tieout" and c["severity"] == "block"
-		and c["count"] and not c.get("unverified") for c in checks
+		and c["count"] and not c.get("unverified") and _tieout_permits_override(c.get("summary") or {})
+		for c in checks
 	)
 	return [
 		row for row in _loads(raw, [])
@@ -1414,6 +1464,8 @@ def _strip_figures(pack: dict) -> dict:
 		return pack
 	for key in PACK_FIGURE_SECTIONS:
 		pack.pop(key, None)
+	if "acknowledgements" in pack:
+		pack["acknowledgements"] = [_ack_metadata(ack) for ack in pack["acknowledgements"] or []]
 	if "prechecks" in pack:
 		pack["prechecks"] = _redact_check_figures(pack.get("prechecks"))
 	pack["reports"] = _visible_reports()
@@ -2242,7 +2294,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		if run.status != "Draft":
 			pack = _loads(run.report_pack, {})
 			state = _loads(run.eod_state, {})
-			acks = _loads(run.acknowledgements, [])
+			acks = _visible_acknowledgements(_loads(run.acknowledgements, []))
 			checks = _redact_check_figures(pack.get("prechecks") or [])
 			return {**base, "business_date": _iso(run.business_date),
 			        "audit": run.name, "ran": True, "status": run.status,
@@ -2262,9 +2314,10 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		"Night Audit Run", draft,
 		["eod_step", "eod_state", "auditor_notes", "acknowledgements"],
 		as_dict=True)
-	checks = _redact_check_figures(run_checks(property, bd))
+	checks = run_checks(property, bd)
 	state = _loads(run.eod_state, {})
 	acks = draft_acknowledgements(property, checks, run.acknowledgements)
+	checks = _redact_check_figures(checks)
 	sessions = _cashier_sessions(property, bd, warnings=base)
 	return {**base, "business_date": bd, "audit": draft, "ran": False,
 	        "status": "Draft", "current_step": cint(run.eod_step) or 1,

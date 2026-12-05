@@ -89,6 +89,7 @@ export interface BookingInitial {
 }
 
 export interface ShellContext {
+  property?: string
   refreshKey: number
   canBook: boolean
   openBooking: (initial: BookingInitial) => void
@@ -727,7 +728,7 @@ export default function AppShell() {
         </div>
       )}
       {!whiteLabel() && !kiosk && !demoMode && <UpdateNag />}
-      {!whiteLabel() && !kiosk && !demoMode && <SetupNag />}
+      {!whiteLabel() && !kiosk && !demoMode && activeProperty && <SetupNag key={activeProperty.name} property={activeProperty.name} />}
       <div className="flex min-h-0 flex-1">
       {!kiosk && (
       <aside className="hidden print:hidden w-56 shrink-0 flex-col border-e border-line bg-surface px-3 py-5 sm:sticky sm:top-0 sm:flex sm:h-screen sm:overflow-y-auto sm:overscroll-contain">
@@ -847,6 +848,7 @@ export default function AppShell() {
           <Outlet
             context={
               {
+                property: activeProperty?.name,
                 refreshKey,
                 canBook,
                 modules,

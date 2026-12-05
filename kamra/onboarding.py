@@ -76,14 +76,18 @@ def _modules(property: str) -> set[str]:
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Hotel Admin", "Kamra Agent")
-def setup_checklist(property: str) -> dict:
+def setup_checklist(property: str | None = None) -> dict:
 	"""What is set up and what is still to do, for the Finish setup screen.
 	Only items that matter for the modules this property runs."""
+	if not property:
+		frappe.throw(_("Select a property."))
 	assert_property_access(property)
 	prop = frappe.db.get_value(
 		"Property", property,
 		["country", "currency", "gstin", "property_kind", "booking_engine_enabled", "setup_wants"],
 		as_dict=True)
+	if prop is None:
+		frappe.throw(_("Unknown property."))
 	mods = _modules(property)
 	wants = set((prop.setup_wants or "").split(","))
 	n = lambda dt, **f: frappe.db.count(dt, {"property": property, **f})  # noqa: E731

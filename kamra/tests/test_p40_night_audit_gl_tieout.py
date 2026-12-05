@@ -17,9 +17,11 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import kamra
 from kamra.tests.rate_matrix_harness import Doc, RateMatrixHarness, ValidationError
 
 FORBIDDEN_VENDOR_RE = re.compile(r"(?<![a-z0-9])(?:Kamra|Frappe|ERPNext|URY|Tridz|BuildSuite)(?![a-z0-9])", re.I)
@@ -175,6 +177,63 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
 
+	def test_v8_timing_and_provider_veto_block_finance_override(self):
+		self.set_override_policy(1)
+		for kind, allowed in (("timing", True), ("mixed", False), ("unexplained", False)):
+			with self.subTest(kind=kind):
+				self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42),
+					variance_kind=kind, timing_variance=0 if kind == "unexplained" else 42,
+					unexplained_variance=0 if kind == "timing" else 7, override_allowed=allowed)
+				check = self.live_gl_checks("USD Hotel", "2026-11-24")[0]
+				self.assertFalse(check["can_override_gl_variance"])
+				with self.assertRaises(self.frappe.PermissionError):
+					self.night_audit.validate_gl_variance_override("USD Hotel", check, "Controller reviewed")
+
+	def test_cutoff_acknowledgement_survives_only_while_every_item_is_cutoff(self):
+		self.roles = ["Finance"]
+		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
+		self.set_override_policy(1)
+		note = "Reviewed the following day's consolidated invoice"
+		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
+		items = [{"reason": "consolidated_after_as_of_date", "pos_invoice": "POS-1", "sales_invoice": "SI-1",
+		          "consolidated_posting_date": "2026-11-25"},
+		         {"reason": "later_posting_date_unconsolidated", "till": "Pool", "pos_invoice": "POS-2"}]
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
+			timing_variance=42, unexplained_variance=0, override_allowed=False, reconciling_items=items)
+		checks = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertTrue(checks[0]["can_override_gl_variance"])
+		with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
+			self.night_audit, "run_checks", return_value=checks
+		):
+			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note)
+		def saved():
+			return self.night_audit.draft_acknowledgements("USD Hotel", checks, draft.acknowledgements)
+		self.assertEqual(saved(), result["acknowledgements"])
+		for reason in ("open_till", "merge_queued", "merge_failed"):
+			with self.subTest(reason=reason):
+				items.append({"reason": reason, "till": "Bar"})
+				self.assertEqual(saved(), [])
+				with self.assertRaises(self.frappe.PermissionError):
+					self.night_audit.validate_gl_variance_override("USD Hotel", checks[0], note)
+				items.pop()
+
+	def test_front_desk_receives_till_guidance_and_effective_override_without_figures(self):
+		self.roles = ["Front Desk"]
+		self.can_see_figures = False
+		for reason, eligible in (("open_till", False), ("merge_queued", False),
+		                         ("consolidated_after_as_of_date", True)):
+			with self.subTest(reason=reason):
+				item = {"till": "Pool", "outlet": "Bar", "reason": reason, "amount": 42,
+				        "pos_invoice": "INV-17", "receipt_breakdown": {"cash": 42}}
+				self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
+					timing_variance=42, unexplained_variance=0, override_allowed=False, reconciling_items=[item])
+				check, = self.night_audit._redact_check_figures(self.live_gl_checks("USD Hotel", "2026-11-24"))
+				self.assertFalse(check["can_override_gl_variance"])
+				self.assertEqual(check["summary"], {
+					"status": "Variance", "variance_kind": "timing", "override_allowed": eligible,
+					"reconciling_items": [{"till": "Pool", "outlet": "Bar", "reason": reason}],
+				})
+
 	def test_eod_gl_variance_override_requires_policy_and_role(self):
 		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=0.05)
 		reason = "Controller approved pending reconciliation"
@@ -241,6 +300,93 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					with self.assertRaisesRegex((ValidationError, self.frappe.PermissionError), "GL control tie-out"):
 						self.folio.run_night_audit("USD Hotel", mode="manual",
 							acknowledge=[] if drafted else [key], note=reason)
+
+	def test_saved_finance_cutoff_ack_requires_authorized_closing_user(self):
+		self.set_override_policy(1)
+		self.roles = ["Front Desk"]
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+
+	def test_cutoff_close_requires_assigned_finance_role_even_for_administrator(self):
+		self.set_override_policy(1)
+		self.frappe.session.user = "Administrator"
+		self.roles = ["Administrator", "Finance"]
+		self.records["Has Role"] = []
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+
+	def test_cutoff_close_explains_disabled_policy_to_assigned_finance_user(self):
+		self.set_override_policy(0)
+		self.roles = ["Finance"]
+		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
+		self._assert_cutoff_close_refused("Overriding an accounting GL control tie-out variance requires "
+		                                  "Finance or Hotel Admin access and an enabled property policy.")
+
+	def _assert_cutoff_close_refused(self, expected):
+		key = "gl_control_tieout"
+		note = "Reviewed the following day's cutoff"
+		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": True}
+		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=json.dumps([ack]))
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
+			override_allowed=False, reconciling_items=[{"reason": "consolidated_after_as_of_date",
+			"pos_invoice": "POS-17", "sales_invoice": "SI-42", "consolidated_posting_date": "2026-11-25"}])
+
+		def get_value(doctype, name, *args, **kwargs):
+			if doctype == "Night Audit Run" and isinstance(name, dict) and name["status"] == "Draft":
+				return draft.name
+			return self.get_value(doctype, name, *args, **kwargs)
+
+		def before_posting(doctype, *args, **kwargs):
+			if doctype == "Reservation":
+				self.fail("Cutoff close reached posting despite a denied override")
+			return self.get_all(doctype, *args, **kwargs)
+
+		with (
+			patch.object(self.frappe, "get_all", side_effect=before_posting),
+			patch.object(self.frappe, "get_roles", side_effect=lambda user=None: ["Finance"] if user == ack["by"] else self.roles),
+			patch.object(self.frappe.db, "get_value", side_effect=get_value),
+			patch.object(self.night_audit, "run_checks", side_effect=self.live_gl_checks),
+			patch.object(self.night_audit, "auto_extend_departures"),
+			patch.object(self.folio, "audit_clock"),
+			patch.object(self.folio, "nowdate", return_value="2026-11-24"),
+		):
+			check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+			self.assertIs(check["can_override_gl_variance"], False)
+			with self.assertRaisesRegex(self.frappe.PermissionError, "^" + re.escape(expected) + "$"):
+				self.folio.run_night_audit("USD Hotel", mode="manual", acknowledge=[key], note=note)
+
+	def test_harness_restores_no_show_package_attribute_after_eod_state(self):
+		previous_no_show = getattr(kamra, "no_show", None)
+		sys.modules.pop("kamra.no_show", None)  # Exercise a fresh import inside the harness.
+		self.add("Night Audit Run", "AUDIT", property="USD Hotel", status="Completed",
+		         business_date="2026-11-24")
+		with patch.object(self.night_audit, "stuck_business_date", return_value=None):
+			self.night_audit._eod_state("USD Hotel", "AUDIT")
+		self.assertIs(kamra.no_show.frappe, self.frappe)
+
+		self.doCleanups()
+		self.assertIs(getattr(kamra, "no_show", None), previous_no_show)
+
+	def test_finished_timing_acknowledgements_respect_figure_visibility(self):
+		safe = {"key": "gl_control_tieout_timing", "title": "POS clearing timing variance", "count": 1,
+		        "by": "finance@example.test", "by_name": "Ari Chen", "at": "2026-11-25 02:00", "note": "Reviewed after cutoff"}
+		full = dict(safe, timing_variance=42, currency="USD", sales_invoices=["SI-1"],
+		            pos_invoices=["POS-1"], tills=["Pool"], extra_amount=42)
+		pack = {"acknowledgements": [full], "prechecks": [
+			{"key": "gl_control_tieout", "items": [], "count": 0, "severity": "block", "acknowledgement": full}]}
+		self.add("Night Audit Run", "AUDIT", property="USD Hotel", status="Completed with Warnings",
+		         business_date="2026-11-24", acknowledgements=json.dumps([full]), report_pack=json.dumps(pack))
+		for figures in (False, True):
+			expected = full if figures else safe
+			self.can_see_figures = figures
+			with self.subTest(figures=figures, response="pack"):
+				view = self.night_audit._strip_figures(copy.deepcopy(pack))
+				self.assertEqual(view["acknowledgements"], [expected])
+				self.assertEqual(view["prechecks"][0]["acknowledgement"], expected)
+			with self.subTest(figures=figures, response="session"), (
+				patch.object(self.night_audit, "stuck_business_date", return_value=None)
+			):
+				view = self.night_audit._eod_state("USD Hotel", "AUDIT")
+				self.assertEqual(view["acknowledgements"], [expected])
+				self.assertEqual(view["checks"][0]["acknowledgement"], expected)
 
 	def test_order_steps_and_pack_figure_sections_include_gl_control_tieout(self):
 		self.assertIn("gl_control_tieout", self.night_audit.ORDER)

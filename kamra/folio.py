@@ -3983,6 +3983,14 @@ def run_night_audit(property: str, business_date: str | None = None,
 	gl_blocker = next((c for c in blockers if c["key"] == "gl_control_tieout"), None)
 	acks: list[dict] = []
 	if mode == "manual":
+		if (gl_blocker and na.is_cutoff_timing(gl_blocker.get("summary") or {})
+		        and not gl_blocker.get("can_override_gl_variance")):
+			if gl_blocker.get("has_cutoff_close_role"):
+				frappe.throw(
+					frappe._("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy."),
+					frappe.PermissionError,
+				)
+			frappe.throw(frappe._("Finance or Hotel Admin must close"), frappe.PermissionError)
 		# acknowledged in the End of Day wizard (each with its own reason)
 		raw_acks = (frappe.db.get_value("Night Audit Run", draft_name, "acknowledgements")
 		            if draft_name else None)

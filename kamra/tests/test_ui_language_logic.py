@@ -79,11 +79,38 @@ class UiLanguageLogicTest(unittest.TestCase):
 					leaks.append(f"fr.csv:{lineno}: {row[1]}")
 		self.assertEqual(leaks, [], f"Vendor leaks in fr.csv: {leaks[:10]}")
 
+	def test_backend_checklist_messages_cover_every_locale(self):
+		for locale in (ROOT / "kamra" / "translations").glob("*.csv"):
+			with self.subTest(locale=locale.stem), locale.open(encoding="utf-8", newline="") as handle:
+				messages = {row[0]: row[1] for row in csv.reader(handle)}
+				for message in ("Select a property.", "Unknown property.", "Reconcile the variance before closing.", "Finance or Hotel Admin must close"):
+					self.assertTrue(messages.get(message))
+
+	def test_night_audit_timing_messages_cover_every_locale(self):
+		directory = ROOT / "frontend" / "src" / "i18n"
+		with (directory / "catalog.csv").open(encoding="utf-8-sig", newline="") as handle:
+			catalog = {row["key"] for row in csv.DictReader(handle)}
+		for message in ("Timing variance", "Unexplained variance", "Wait for the POS merge", "Retry the POS merge", "Reconcile the variance before closing.", "Finance or Hotel Admin must close"):
+			self.assertIn(message, catalog)
+			for locale in (directory / "locales").glob("*.json"):
+				with self.subTest(locale=locale.stem, message=message):
+					self.assertTrue(json.loads(locale.read_text(encoding="utf-8")).get(message))
+
 	def test_french_rate_controls_distinguish_minimum_and_maximum(self):
 		with (ROOT / "kamra/translations/fr.csv").open(newline="", encoding="utf-8") as file:
 			labels = dict((row[0], row[1]) for row in csv.reader(file))
 		self.assertIn("minimale", labels["Minimum Stay Through"])
 		self.assertIn("maximale", labels["Maximum Stay Through"])
+
+	def test_chinese_cutoff_message_refers_to_day_close(self):
+		key = "Finance or Hotel Admin must close"
+		ui = ROOT / "frontend/src/i18n"
+		label = json.loads((ui / "locales/zh-CN.json").read_text(encoding="utf-8"))[key]
+		self.assertIn("日结", label)
+		with (ui / "catalog.csv").open(encoding="utf-8-sig", newline="") as file:
+			self.assertEqual(next(row["chinese"] for row in csv.DictReader(file) if row["key"] == key), label)
+		with (ROOT / "kamra/translations/zh.csv").open(encoding="utf-8", newline="") as file:
+			self.assertEqual(next(row[1] for row in csv.reader(file) if row[0] == key), label)
 
 	def test_chinese_payment_labels_distinguish_advance_and_credit(self):
 		labels = json.loads((ROOT / "frontend/src/i18n/locales/zh-CN.json").read_text())

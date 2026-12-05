@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import kamra
+
 TODAY = date(2026, 11, 23)
 PRECISION = {"UGX": 0, "JPY": 0, "KWD": 3}
 
@@ -144,6 +146,10 @@ class RateMatrixHarness(unittest.TestCase):
 		modules = patch.dict(sys.modules, stubs)
 		modules.start()
 		self.addCleanup(modules.stop)
+		# Submodule imports also set attributes on their parent package.
+		pkg_attrs = patch.dict(vars(kamra))
+		pkg_attrs.start()
+		self.addCleanup(pkg_attrs.stop)
 		self.load("kamra.branding")
 		self.load("kamra.business_date")
 		for name in self.modules:
