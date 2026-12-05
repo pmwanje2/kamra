@@ -23,12 +23,12 @@ expect.extend({
 
 let root: ReturnType<typeof createRoot>
 const host = document.createElement("div")
-async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block") {
+async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block", summary?: object) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   document.body.append(host)
   root = createRoot(host)
   const check = { key: "gl_control_tieout", title: "Accounting GL control tie-out", action: "Reconcile",
-    severity, count, items: [], can_override_gl_variance: canOverride }
+    severity, count, summary, items: [], can_override_gl_variance: canOverride }
   const state = { business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
   session.mockResolvedValue(state)
@@ -107,4 +107,21 @@ it("shows a Finance reminder and a currency-specific FX desk link without disabl
   expect(host.textContent).toContain(message)
   expect(host.textContent).toContain("How to clear this")
   expect(button(/^Close /)).not.toBeDisabled()
+})
+
+it("sends the saved cutoff acknowledgement to the final close gate", async () => {
+  const close = await renderWizard(1, true, "block", {
+    status: "Variance", variance_kind: "timing", override_allowed: false,
+    reconciling_items: [{ reason: "consolidated_after_as_of_date", pos_invoice: "POS-1", sales_invoice: "SI-1" }],
+  })
+  const note = "Finance verified the invoice posted after cutoff"
+  const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')
+  expect(reason).toBeTruthy()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, note)
+    reason!.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => button(/Override with reason/).click())
+  await act(async () => close.click())
+  expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout"], note })
 })

@@ -187,6 +187,50 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				with self.assertRaises(self.frappe.PermissionError):
 					self.night_audit.validate_gl_variance_override("USD Hotel", check, "Controller reviewed")
 
+	def test_cutoff_acknowledgement_survives_only_while_every_item_is_cutoff(self):
+		self.roles = ["Finance"]
+		self.set_override_policy(1)
+		note = "Reviewed the following day's consolidated invoice"
+		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
+		items = [{"reason": "consolidated_after_as_of_date", "pos_invoice": "POS-1", "sales_invoice": "SI-1",
+		          "consolidated_posting_date": "2026-11-25"},
+		         {"reason": "later_posting_date_unconsolidated", "till": "Pool", "pos_invoice": "POS-2"}]
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
+			timing_variance=42, unexplained_variance=0, override_allowed=False, reconciling_items=items)
+		checks = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertTrue(checks[0]["can_override_gl_variance"])
+		with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
+			self.night_audit, "run_checks", return_value=checks
+		):
+			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note)
+		def saved():
+			return self.night_audit.draft_acknowledgements("USD Hotel", checks, draft.acknowledgements)
+		self.assertEqual(saved(), result["acknowledgements"])
+		for reason in ("open_till", "merge_queued", "merge_failed"):
+			with self.subTest(reason=reason):
+				items.append({"reason": reason, "till": "Bar"})
+				self.assertEqual(saved(), [])
+				with self.assertRaises(self.frappe.PermissionError):
+					self.night_audit.validate_gl_variance_override("USD Hotel", checks[0], note)
+				items.pop()
+
+	def test_front_desk_receives_till_guidance_and_effective_override_without_figures(self):
+		self.roles = ["Front Desk"]
+		self.can_see_figures = False
+		for reason, eligible in (("open_till", False), ("merge_queued", False),
+		                         ("consolidated_after_as_of_date", True)):
+			with self.subTest(reason=reason):
+				item = {"till": "Pool", "outlet": "Bar", "reason": reason, "amount": 42,
+				        "pos_invoice": "INV-17", "receipt_breakdown": {"cash": 42}}
+				self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
+					timing_variance=42, unexplained_variance=0, override_allowed=False, reconciling_items=[item])
+				check, = self.night_audit._redact_check_figures(self.live_gl_checks("USD Hotel", "2026-11-24"))
+				self.assertFalse(check["can_override_gl_variance"])
+				self.assertEqual(check["summary"], {
+					"status": "Variance", "variance_kind": "timing", "override_allowed": eligible,
+					"reconciling_items": [{"till": "Pool", "outlet": "Bar", "reason": reason}],
+				})
+
 	def test_eod_gl_variance_override_requires_policy_and_role(self):
 		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=0.05)
 		reason = "Controller approved pending reconciliation"
