@@ -4,10 +4,10 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import Login from "../src/screens/Login"
 import { getSiteInfo } from "../src/lib/siteInfo"
-import { callGuest, login, requestPasswordReset } from "../src/lib/api"
+import { call, callGuest, login, requestPasswordReset } from "../src/lib/api"
 
 vi.mock("../src/lib/siteInfo", () => ({ getSiteInfo: vi.fn(), versionLabel: () => null }))
-vi.mock("../src/lib/api", () => ({ callGuest: vi.fn(), login: vi.fn(), requestPasswordReset: vi.fn() }))
+vi.mock("../src/lib/api", () => ({ call: vi.fn(), callGuest: vi.fn(), login: vi.fn(), requestPasswordReset: vi.fn() }))
 
 let host: HTMLDivElement
 let root: Root
@@ -146,3 +146,27 @@ it.each(["cold", "session ended", "paired station", "start failed"])(
     }
   },
 )
+
+it("shows a loading status while waiting for login policy", async () => {
+  vi.mocked(getSiteInfo).mockReturnValueOnce(new Promise(() => {}))
+  await act(async () => root.render(<Login onSuccess={success} />))
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Loading sign-in options…")
+  expect(host.querySelectorAll("input, form, button, a")).toHaveLength(0)
+})
+
+it("keeps local credentials hidden after a metadata request failure and retries discovery", async () => {
+  const siteInfo = await vi.importActual<typeof import("../src/lib/siteInfo")>("../src/lib/siteInfo")
+  vi.mocked(getSiteInfo).mockImplementation(siteInfo.getSiteInfo)
+  vi.mocked(call).mockRejectedValueOnce(new Error("network unavailable")).mockResolvedValueOnce({
+    central_login: true, demo_mode: false, social_logins: [{ name: "maximus", provider_name: "Hotel" }],
+  })
+  await act(async () => root.render(<Login onSuccess={success} />))
+  expect(host.querySelectorAll("input, form, a")).toHaveLength(0)
+  expect(host.textContent).not.toMatch(/forgot password|paired station|demo accounts/i)
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Unable to load sign-in options.")
+  expect(Array.from(host.querySelectorAll("button"), el => el.textContent)).toEqual(["Retry"])
+  await act(async () => button("Retry")!.click())
+  expect(call).toHaveBeenCalledTimes(2)
+  expect(button("Sign in with MAX\\MUS")?.disabled).toBe(false)
+  expect(host.querySelectorAll("input, form")).toHaveLength(0)
+})

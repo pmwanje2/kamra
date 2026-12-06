@@ -228,3 +228,19 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			with self.subTest(base=base):
 				self.frappe.db.get_value.return_value = (base, "hotel")
 				self.assertIsNone(self.api.site_info()["idp_logout_url"])
+
+	def test_policy_lookup_error_preserves_staff_logout_and_hides_password_fallbacks(self):
+		self.frappe.db.get_single_value.side_effect = RuntimeError("settings unavailable")
+		self.frappe.session.user = "employee"
+		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
+		self.frappe.db.get_default.return_value = "1"
+		info = self.api.site_info()
+		self.assertTrue(info["idp_logout_url"].startswith("https://id.example/protocol/openid-connect/logout?"))
+		self.assertIs(info["login_policy_error"], True)
+		self.assertIs(info["demo_mode"], False)
+
+	def test_central_login_rejects_another_enabled_key_at_start(self):
+		self.frappe.db.get_single_value.return_value = 1
+		self.authorize.return_value = "/authorize/google"
+		self.assertFalse(self.start("google").get("auth_url"))
+		self.authorize.assert_not_called()
