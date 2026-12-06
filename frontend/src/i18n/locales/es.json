@@ -7672,5 +7672,9 @@
   "Published rate": "Tarifa publicada",
   "Quoted amount": "Importe cotizado",
   "Var %": "Variación (%)",
-  "Unapproved": "Sin aprobar"
+  "Unapproved": "Sin aprobar",
+  "Use your hotel account to continue.": "Usa tu cuenta del hotel para continuar.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "El inicio de sesión centralizado no está disponible. Contacta con el administrador de tu hotel.",
+  "Loading sign-in options…": "Cargando las opciones de inicio de sesión…",
+  "Unable to load sign-in options.": "No se pudieron cargar las opciones de inicio de sesión."
 }

@@ -292,6 +292,14 @@ def resolve_slug(slug: str):
 	return resolve_public_slug(slug)
 
 
+def _central_login_policy() -> bool | None:
+	try:
+		return frappe.db.get_single_value("System Settings", "disable_user_pass_login") in (1, "1")
+	except Exception:
+		frappe.logger().warning("Failed to read central login policy", exc_info=True)
+		return None
+
+
 def _social_logins(central_login: bool) -> list[dict]:
 	"""Public display names only; generate OAuth state when a guest selects one."""
 	if frappe.session.user != "Guest":
@@ -330,6 +338,9 @@ def start_social_login(provider: str):
 	try:
 		from frappe.utils.oauth import get_oauth2_authorize_url
 
+		central_login = _central_login_policy()
+		if central_login is None or (central_login and provider != "maximus"):
+			return {"auth_url": None}
 		if isinstance(provider, str) and provider and frappe.db.exists(
 			"Social Login Key", {"name": provider, "enable_social_login": 1}
 		):
@@ -358,11 +369,12 @@ def site_info():
 	what a bug report and the login screen quote.
 	"""
 	from kamra import __version__
-	central_login = frappe.db.get_single_value("System Settings", "disable_user_pass_login") in (1, "1")
+	central_login = _central_login_policy()
 	info = {
-		"central_login": central_login,
-		"demo_mode": not central_login and frappe.db.get_default("kamra_demo_mode") == "1",
-		"social_logins": _social_logins(central_login),
+		"login_policy_error": central_login is None,
+		"central_login": central_login is not False,
+		"demo_mode": central_login is False and frappe.db.get_default("kamra_demo_mode") == "1",
+		"social_logins": [] if central_login is None else _social_logins(central_login),
 		"idp_logout_url": _idp_logout_url(),
 		**_brand(),
 	}

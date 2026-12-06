@@ -7531,5 +7531,9 @@
   "Var %": "Variação (%)",
   "Check-in date": "Data de entrada",
   "Check-out date": "Data de saída",
-  "Unapproved": "Sem aprovação"
+  "Unapproved": "Sem aprovação",
+  "Use your hotel account to continue.": "Use sua conta do hotel para continuar.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "O login centralizado está indisponível. Entre em contato com o administrador do hotel.",
+  "Loading sign-in options…": "Carregando as opções de login…",
+  "Unable to load sign-in options.": "Não foi possível carregar as opções de login."
 }

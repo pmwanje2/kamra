@@ -8121,5 +8121,9 @@
   "Fixed-rate variance against published rate": "Écart entre le tarif fixe et le tarif publié",
   "Published rate": "Tarif publié",
   "Quoted amount": "Montant du devis",
-  "Var %": "Écart (%)"
+  "Var %": "Écart (%)",
+  "Use your hotel account to continue.": "Utilisez votre compte hôtel pour continuer.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "La connexion centralisée est indisponible. Contactez l’administrateur de votre hôtel.",
+  "Loading sign-in options…": "Chargement des options de connexion…",
+  "Unable to load sign-in options.": "Impossible de charger les options de connexion."
 }
