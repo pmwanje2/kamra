@@ -1650,7 +1650,10 @@ def _floor_pin_key(pin: str) -> bytes:
 
 def _require_local_password_login() -> None:
 	try:
-		disabled = frappe.db.get_single_value("System Settings", "disable_user_pass_login")
+		# The singleton API casts missing or malformed Check values to zero.
+		disabled = frappe.db.get_value(
+			"Singles", {"doctype": "System Settings", "field": "disable_user_pass_login"}, "value", order_by=None,
+		)
 	except Exception:
 		disabled = None
 	if type(disabled) not in (int, bool, str) or disabled not in (0, "0"):

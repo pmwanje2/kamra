@@ -31,6 +31,7 @@ class ManagerPinSelfServiceTest(unittest.TestCase):
 	def setUp(self):
 		self.site = _FakeFrappe(user=USER, tables={
 			"User": [{"name": user, "enabled": 1} for user in (USER, OTHER, "Guest", "Administrator")],
+			"Singles": [{"doctype": "System Settings", "field": "disable_user_pass_login", "value": "0"}],
 			"Cashier PIN": [],
 			"Cashier PIN Attempt": [],
 			"DefaultValue": [],
@@ -47,12 +48,6 @@ class ManagerPinSelfServiceTest(unittest.TestCase):
 			return original_get_doc(value, name, **kwargs)
 
 		self.site.get_doc = get_doc
-		def get_single_value(doctype, field):
-			if (doctype, field) == ("System Settings", "disable_user_pass_login"):
-				return 0
-			return self.site.db.get_value(doctype, doctype, field)
-
-		self.site.db.get_single_value = get_single_value
 		self.site.db.commit = Mock()
 		self.site.db.close = Mock()
 		self.site.db.delete = lambda doctype, filters: self.site.tables[doctype].__setitem__(
