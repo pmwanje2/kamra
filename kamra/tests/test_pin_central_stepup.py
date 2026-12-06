@@ -2,34 +2,52 @@
 
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from kamra.tests.test_p53_doa_floor_pin import _FakeFrappe, _load_module
 
 
 class PinCentralStepupTest(unittest.TestCase):
+	def start_patch(self, patcher):
+		result = patcher.start()
+		self.addCleanup(patcher.stop)
+		return result
+
 	def setUp(self):
 		self.site = _FakeFrappe()
 		self.user = self.site.session.user
 		self.authz, modules = _load_module("kamra.authz", "authz.py", self.site)
-		self.enterContext(patch.dict(sys.modules, modules))
+		self.start_patch(patch.dict(sys.modules, modules))
 		self.settings = {("System Settings", "disable_user_pass_login"): 1}
 		self.site.db.get_single_value = lambda doctype, field: self.settings[doctype, field]
-		self.store = self.enterContext(patch.object(self.authz, "approval_pin_enrollment_store",
+		self.store = self.start_patch(patch.object(self.authz, "approval_pin_enrollment_store",
 		                                          return_value="horizontal"))
-		self.verify = self.enterContext(patch.object(self.authz, "verify_pin_account_password"))
-		self.write_local = self.enterContext(patch.object(self.authz, "write_cashier_pin"))
-		self.setter = self.enterContext(patch.object(self.authz, "_call_floor_pin_script"))
+		self.verify = self.start_patch(patch.object(self.authz, "verify_pin_account_password"))
+		self.write_local = self.start_patch(patch.object(self.authz, "write_cashier_pin"))
+		self.setter = self.start_patch(patch.object(self.authz, "_call_floor_pin_script"))
 
 	def test_password_refused_before_any_verification_or_write(self):
 		for store in ("horizontal", "local"):
 			with self.subTest(store=store):
 				self.store.return_value = store
-				with self.assertRaisesRegex(self.site.ValidationError, r"\[KMR-PIN-STEPUP-REQUIRED\]"):
-					self.authz.enroll_approval_pin(self.user, "4067", "account-password")
-				self.verify.assert_not_called()
-				self.setter.assert_not_called()
-				self.write_local.assert_not_called()
+				self.assert_password_stepup_required()
+
+	def assert_password_stepup_required(self):
+		with self.assertRaisesRegex(self.site.ValidationError, r"\[KMR-PIN-STEPUP-REQUIRED\]"):
+			self.authz.enroll_approval_pin(self.user, "4067", "account-password")
+		self.verify.assert_not_called()
+		self.setter.assert_not_called()
+		self.write_local.assert_not_called()
+
+	def test_indeterminate_setting_refuses_password(self):
+		for value in (None, "", 0.0, "00"):
+			with self.subTest(value=value):
+				self.settings["System Settings", "disable_user_pass_login"] = value
+				self.assert_password_stepup_required()
+
+	def test_setting_lookup_failure_refuses_password(self):
+		with patch.object(self.site.db, "get_single_value", side_effect=RuntimeError("lookup failed")):
+			self.assert_password_stepup_required()
 
 	def test_local_store_cannot_request_a_password_in_central_mode(self):
 		self.store.return_value = "local"
@@ -59,8 +77,12 @@ class PinCentralStepupTest(unittest.TestCase):
 		self.write_local.assert_not_called()
 
 	def test_password_enrollment_with_local_login_enabled(self):
-		self.settings["System Settings", "disable_user_pass_login"] = 0
 		self.store.return_value = "local"
-		self.authz.enroll_approval_pin(self.user, "4067", "account-password")
-		self.verify.assert_called_once_with(self.user, "account-password")
-		self.write_local.assert_called_once_with(self.user, "4067")
+		for value in (0, "0", False):
+			with self.subTest(value=value):
+				self.settings["System Settings", "disable_user_pass_login"] = value
+				self.authz.enroll_approval_pin(self.user, "4067", "account-password")
+				self.verify.assert_called_once_with(self.user, "account-password")
+				self.write_local.assert_called_once_with(self.user, "4067")
+				self.verify.reset_mock()
+				self.write_local.reset_mock()
