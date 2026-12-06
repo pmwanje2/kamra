@@ -7605,5 +7605,9 @@
   "Var %": "差异率",
   "Check-in date": "入住日期",
   "Check-out date": "离店日期",
-  "Unapproved": "未批准"
+  "Unapproved": "未批准",
+  "Use your hotel account to continue.": "请使用酒店账号继续。",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "集中登录暂不可用。请联系酒店管理员。",
+  "Loading sign-in options…": "正在加载登录选项…",
+  "Unable to load sign-in options.": "无法加载登录选项。"
 }

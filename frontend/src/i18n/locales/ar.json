@@ -7660,5 +7660,9 @@
   "Fixed-rate variance against published rate": "الفرق بين السعر الثابت والسعر المنشور",
   "Published rate": "السعر المنشور",
   "Quoted amount": "المبلغ المعروض",
-  "Var %": "نسبة الانحراف"
+  "Var %": "نسبة الانحراف",
+  "Use your hotel account to continue.": "استخدم حساب الفندق للمتابعة.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "تسجيل الدخول المركزي غير متاح. تواصل مع مسؤول النظام في فندقك.",
+  "Loading sign-in options…": "جارٍ تحميل خيارات تسجيل الدخول…",
+  "Unable to load sign-in options.": "تعذّر تحميل خيارات تسجيل الدخول."
 }

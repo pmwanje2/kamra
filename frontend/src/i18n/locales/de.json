@@ -1010,5 +1010,10 @@
   "Full stay": "Gesamter Aufenthalt",
   "Enter the transaction reference": "Transaktionsreferenz eingeben",
   "Payment kind": "Zahlungsart",
-  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Die Übernachtungskosten werden beim Nachtabschluss gebucht. Bis dahin bleibt der jetzt vereinnahmte Betrag als Guthaben auf dem Gästekonto."
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Die Übernachtungskosten werden beim Nachtabschluss gebucht. Bis dahin bleibt der jetzt vereinnahmte Betrag als Guthaben auf dem Gästekonto.",
+  "Use your hotel account to continue.": "Melden Sie sich mit Ihrem Hotelkonto an, um fortzufahren.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "Die zentrale Anmeldung ist nicht verfügbar. Wenden Sie sich an die Administration Ihres Hotels.",
+  "Loading sign-in options…": "Anmeldeoptionen werden geladen…",
+  "Unable to load sign-in options.": "Die Anmeldeoptionen konnten nicht geladen werden.",
+  "Sign-in failed": "Anmeldung fehlgeschlagen"
 }

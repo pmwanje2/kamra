@@ -1010,5 +1010,10 @@
   "Full stay": "Seluruh masa inap",
   "Enter the transaction reference": "Masukkan referensi transaksi",
   "Payment kind": "Jenis pembayaran",
-  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Biaya malam dibukukan saat audit malam. Hingga saat itu, uang yang diterima menjadi kredit pada folio."
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Biaya malam dibukukan saat audit malam. Hingga saat itu, uang yang diterima menjadi kredit pada folio.",
+  "Use your hotel account to continue.": "Gunakan akun hotel Anda untuk melanjutkan.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "Login terpusat tidak tersedia. Hubungi administrator hotel Anda.",
+  "Loading sign-in options…": "Memuat opsi login…",
+  "Unable to load sign-in options.": "Opsi login tidak dapat dimuat.",
+  "Sign-in failed": "Login gagal"
 }

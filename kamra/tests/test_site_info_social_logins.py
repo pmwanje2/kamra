@@ -31,6 +31,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			return decorate
 
 		self.frappe = Mock(conf={}, whitelist=whitelist)
+		self.frappe.db.get_single_value.return_value = 0
 		self.frappe.local = SimpleNamespace(message_log=[])
 		self.frappe.session = SimpleNamespace(user="Guest")
 		self.frappe.db.exists.side_effect = lambda dt, filters: (
@@ -95,6 +96,32 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			],
 		)
 		self.authorize.assert_not_called()
+
+	def test_central_login_limits_seeded_guest_site_to_enabled_maximus(self):
+		self.frappe.db.get_default.return_value = "1"
+		for setting, central in (("0", False), ("1", True)):
+			with self.subTest(setting=setting):
+				self.frappe.db.get_single_value.return_value = setting
+				self.frappe.get_all.side_effect = lambda dt, filters, **kw: [
+					SimpleNamespace(name=name, provider_name=name)
+					for name in ("google", "maximus") if filters.get("name", name) == name
+				]
+				info = self.api.site_info()
+				self.frappe.db.get_single_value.assert_called_with("System Settings", "disable_user_pass_login")
+				self.assertIs(info["central_login"], central)
+				self.assertIs(info["demo_mode"], True)
+				self.assertEqual([p["name"] for p in info["social_logins"]],
+				                 ["maximus"] if central else ["google", "maximus"])
+
+	def test_authenticated_shell_receives_seeded_site_flag_under_central_login(self):
+		self.frappe.session.user = "employee"
+		self.frappe.db.get_single_value.return_value = 1
+		for seeded in ("0", "1"):
+			with self.subTest(seeded=seeded):
+				self.frappe.db.get_default.return_value = seeded
+				info = self.api.site_info()
+				self.assertIs(info["central_login"], True)
+				self.assertIs(info["demo_mode"], seeded == "1")
 
 	def test_staff_metadata_never_queries_providers(self):
 		self.frappe.session.user = "employee"
@@ -211,3 +238,19 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			with self.subTest(base=base):
 				self.frappe.db.get_value.return_value = (base, "hotel")
 				self.assertIsNone(self.api.site_info()["idp_logout_url"])
+
+	def test_policy_lookup_error_preserves_staff_logout_and_hides_password_fallbacks(self):
+		self.frappe.db.get_single_value.side_effect = RuntimeError("settings unavailable")
+		self.frappe.session.user = "employee"
+		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
+		self.frappe.db.get_default.return_value = "1"
+		info = self.api.site_info()
+		self.assertTrue(info["idp_logout_url"].startswith("https://id.example/protocol/openid-connect/logout?"))
+		self.assertIs(info["login_policy_error"], True)
+		self.assertIs(info["demo_mode"], True)
+
+	def test_central_login_rejects_another_enabled_key_at_start(self):
+		self.frappe.db.get_single_value.return_value = 1
+		self.authorize.return_value = "/authorize/google"
+		self.assertFalse(self.start("google").get("auth_url"))
+		self.authorize.assert_not_called()

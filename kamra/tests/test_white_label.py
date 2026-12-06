@@ -34,7 +34,7 @@ def load_site_info(frappe):
 	path = KAMRA / "public_api.py"
 	tree = ast.parse(path.read_text(encoding="utf-8"))
 	selected = [node for node in tree.body if (
-		isinstance(node, ast.FunctionDef) and node.name in {"site_info", "_brand", "_social_logins", "_idp_logout_url"}
+		isinstance(node, ast.FunctionDef) and node.name in {"site_info", "_brand", "_social_logins", "_central_login_policy", "_idp_logout_url"}
 	) or (isinstance(node, ast.ImportFrom) and node.module == "kamra.branding")]
 	namespace = {"frappe": frappe}
 	exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), namespace)

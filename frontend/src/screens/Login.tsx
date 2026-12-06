@@ -4,7 +4,7 @@ import { callGuest, login, requestPasswordReset, serverError } from "../lib/api"
 import BrandMark from "../components/BrandMark"
 import { product, whiteLabel } from "../lib/brand"
 import { Button } from "../components/ui/button"
-import { getSiteInfo, versionLabel, type SocialLogin } from "../lib/siteInfo"
+import { getSiteInfo, versionLabel, type SiteInfo } from "../lib/siteInfo"
 import { getLang, setLang, type Lang } from "../lib/dir"
 import { useOfferedLanguages, useT, t as translate } from "../lib/i18n"
 
@@ -44,10 +44,8 @@ export default function Login(props: { onSuccess: () => void }) {
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<"sign-in" | "forgot">("sign-in")
   const [resetSent, setResetSent] = useState(false)
-  const [providers, setProviders] = useState<SocialLogin[] | null>(null)
-  // Demo accounts only exist on the seeded demo site; hide them elsewhere.
-  const [demoMode, setDemoMode] = useState(false)
-  const [version, setVersion] = useState<string | null>(null)
+  const [info, setInfo] = useState<SiteInfo | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [langState, setLangState] = useState<Lang>(lang || getLang())
 
   useEffect(() => {
@@ -56,12 +54,12 @@ export default function Login(props: { onSuccess: () => void }) {
 
   useEffect(() => {
     // Refresh guest metadata when returning from an authenticated session.
-    getSiteInfo(true).then((info) => {
-      setProviders(info.social_logins ?? [])
-      setDemoMode(Boolean(info.demo_mode))
-      setVersion(versionLabel(info))
+    let active = true
+    getSiteInfo(true).then(result => {
+      if (active) setInfo(result)
     })
-  }, [])
+    return () => { active = false }
+  }, [attempt])
 
   async function startSocialLogin(provider: string) {
     setBusy(true)
@@ -110,6 +108,43 @@ export default function Login(props: { onSuccess: () => void }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  // Wait for site policy before showing any local credentials.
+  if (!info || info.login_policy_error || typeof info.central_login !== "boolean") {
+    return (
+      <main className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-canvas px-4">
+        <p role="status" className="text-sm text-secondary-ink">
+          {info ? t("Unable to load sign-in options.") : t("Loading sign-in options…")}
+        </p>
+        {info && <Button type="button" onClick={() => {
+          setInfo(null)
+          setAttempt(n => n + 1)
+        }}>{t("Retry")}</Button>}
+      </main>
+    )
+  }
+
+  const providers = info.social_logins ?? []
+  const version = versionLabel(info)
+
+  if (info.central_login) {
+    const provider = providers.find(p => p.name === "maximus")
+    return (
+      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-canvas px-4">
+        <div className="w-full max-w-sm space-y-4 rounded-lg border border-control bg-surface p-6 text-center">
+          <p role="status" className="text-sm text-secondary-ink">
+            {error ? translate(error) : provider
+              ? t("Use your hotel account to continue.")
+              : t("Central sign-in is unavailable. Contact your hotel administrator.")}
+          </p>
+          <Button type="button" className="min-h-12 w-full justify-center text-base"
+            disabled={busy || !provider} onClick={() => provider && startSocialLogin(provider.name)}>
+            {t("Sign in with {provider_name}", { provider_name: "MAX\\MUS" })}
+          </Button>
+        </div>
+      </main>
+    )
   }
 
   const sessionEnded = sessionStorage.getItem("kamra_session_ended") === "1"
@@ -166,12 +201,12 @@ export default function Login(props: { onSuccess: () => void }) {
             submit()
           }}
         >
-          {providers?.length === 0 && (
+          {providers.length === 0 && (
             <p className="text-sm text-muted-ink">
               {t("On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.")}
             </p>
           )}
-          {providers && providers.length > 0 && (
+          {providers.length > 0 && (
             <>
               {providers.map(provider => (
                 <Button key={provider.name} type="button" className="w-full justify-center"
@@ -203,7 +238,7 @@ export default function Login(props: { onSuccess: () => void }) {
           <label className="block">
             <span className="mb-1 flex items-center justify-between text-xs font-medium text-secondary-ink">
               <span>{t("Password")}</span>
-              {providers?.length === 0 && <button
+              {providers.length === 0 && <button
                 type="button"
                 disabled={busy}
                 className="font-medium text-accent-ink hover:underline"
@@ -301,7 +336,7 @@ export default function Login(props: { onSuccess: () => void }) {
         </form>
         )}
 
-        {!whiteLabel() && demoMode && mode === "sign-in" && (
+        {!whiteLabel() && info.demo_mode && mode === "sign-in" && (
         <div className="mt-4 rounded border border-dashed border-control p-4">
           <p className="mb-3 rounded bg-warning-subtle px-3 py-2 text-center text-xs leading-relaxed text-warning-ink">
             {t("Shared playground, not a live hotel. Play data is wiped every night and the sample hotel is seeded again. Don't put real guests, payments or API keys here.")}

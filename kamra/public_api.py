@@ -292,14 +292,25 @@ def resolve_slug(slug: str):
 	return resolve_public_slug(slug)
 
 
-def _social_logins() -> list[dict]:
+def _central_login_policy() -> bool | None:
+	try:
+		return frappe.db.get_single_value("System Settings", "disable_user_pass_login") in (1, "1")
+	except Exception:
+		frappe.logger().warning("Failed to read central login policy", exc_info=True)
+		return None
+
+
+def _social_logins(central_login: bool) -> list[dict]:
 	"""Public display names only; generate OAuth state when a guest selects one."""
 	if frappe.session.user != "Guest":
 		return []
 	try:
+		filters = {"enable_social_login": 1}
+		if central_login:
+			filters["name"] = "maximus"
 		keys = frappe.get_all(
 			"Social Login Key",
-			filters={"enable_social_login": 1},
+			filters=filters,
 			fields=["name", "provider_name"],
 			order_by="name asc",
 		)
@@ -327,6 +338,9 @@ def start_social_login(provider: str):
 	try:
 		from frappe.utils.oauth import get_oauth2_authorize_url
 
+		central_login = _central_login_policy()
+		if central_login is None or (central_login and provider != "maximus"):
+			return {"auth_url": None}
 		if isinstance(provider, str) and provider and frappe.db.exists(
 			"Social Login Key", {"name": provider, "enable_social_login": 1}
 		):
@@ -350,14 +364,17 @@ def start_social_login(provider: str):
 def site_info():
 	"""Public site metadata for the login/boot screen.
 
-	demo_mode is true only on the seeded demo site, where the login screen
-	can offer demonstration accounts. The running version is public on purpose: it is
-	what a bug report and the login screen quote.
+	demo_mode identifies the seeded playground for the authenticated shell.
+	Local demo sign-in also requires the site to allow password login.
+	The login screen and bug reports use the public version.
 	"""
 	from kamra import __version__
+	central_login = _central_login_policy()
 	info = {
+		"login_policy_error": central_login is None,
+		"central_login": central_login is not False,
 		"demo_mode": frappe.db.get_default("kamra_demo_mode") == "1",
-		"social_logins": _social_logins(),
+		"social_logins": [] if central_login is None else _social_logins(central_login),
 		"idp_logout_url": _idp_logout_url(),
 		**_brand(),
 	}

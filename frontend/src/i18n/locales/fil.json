@@ -1721,5 +1721,10 @@
   "Full stay": "Buong pananatili",
   "Enter the transaction reference": "Ilagay ang sanggunian ng transaksyon",
   "Payment kind": "Uri ng bayad",
-  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Itinatala ang singil sa gabi sa night audit. Hanggang noon, mananatiling kredito sa folio ang perang tinanggap ngayon."
+  "Night charges post at the night audit. Money taken now stays on the folio as a credit until then.": "Itinatala ang singil sa gabi sa night audit. Hanggang noon, mananatiling kredito sa folio ang perang tinanggap ngayon.",
+  "Use your hotel account to continue.": "Gamitin ang iyong account sa hotel para magpatuloy.",
+  "Central sign-in is unavailable. Contact your hotel administrator.": "Hindi magagamit ang sentral na pag-sign in. Makipag-ugnayan sa administrator ng iyong hotel.",
+  "Loading sign-in options…": "Nilo-load ang mga opsyon sa pag-sign in…",
+  "Unable to load sign-in options.": "Hindi ma-load ang mga opsyon sa pag-sign in.",
+  "Sign-in failed": "Hindi matagumpay ang pag-sign in"
 }

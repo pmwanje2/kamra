@@ -3,6 +3,8 @@ import { call } from "./api"
 export type SocialLogin = { name: string; provider_name: string }
 
 export type SiteInfo = {
+  login_policy_error?: boolean
+  central_login?: boolean
   idp_logout_url?: string | null
   social_logins?: SocialLogin[]
   demo_mode: boolean
@@ -22,6 +24,7 @@ let cached: Promise<SiteInfo> | null = null
 export function getSiteInfo(fresh = false): Promise<SiteInfo> {
   if (fresh || !cached) {
     cached = call<SiteInfo>("kamra.public_api.site_info").catch(() => ({
+      login_policy_error: true,
       demo_mode: false,
     }))
   }
