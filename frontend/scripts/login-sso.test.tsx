@@ -116,3 +116,33 @@ it("hides password reset when central sign-in is offered", async () => {
   await render(["maximus"])
   expect(button("Forgot password?")).toBeUndefined()
 })
+
+it.each(["cold", "session ended", "paired station", "start failed"])(
+  "offers a single central login action on %s", async state => {
+    const paired = state === "paired station"
+    const info = {
+      central_login: true,
+      demo_mode: true,
+      social_logins: paired ? [] : [{ name: "maximus", provider_name: "Hotel identity" }],
+    }
+    vi.mocked(getSiteInfo).mockResolvedValue(info)
+    if (state === "session ended") sessionStorage.setItem("kamra_session_ended", "1")
+    try {
+      await act(async () => root.render(<Login onSuccess={success} />))
+      const label = "Sign in with MAX\\MUS"
+      if (state === "start failed") {
+        vi.mocked(callGuest).mockRejectedValueOnce(new Error("unavailable"))
+        await act(async () => button(label)?.click())
+        expect(callGuest).toHaveBeenCalledExactlyOnceWith("kamra.public_api.start_social_login", { provider: "maximus" })
+        expect(host.textContent).toContain("Sign-in failed")
+      }
+      expect(host.querySelectorAll("input, form, a, select")).toHaveLength(0)
+      expect(host.textContent).not.toMatch(/forgot password|email and password|local username|demo accounts|system admin/i)
+      expect(Array.from(host.querySelectorAll("button"), el => el.textContent)).toEqual([label])
+      expect(button(label)?.disabled).toBe(paired)
+      expect(host.querySelectorAll("p")).toHaveLength(1)
+    } finally {
+      sessionStorage.removeItem("kamra_session_ended")
+    }
+  },
+)

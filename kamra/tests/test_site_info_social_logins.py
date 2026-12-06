@@ -31,6 +31,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			return decorate
 
 		self.frappe = Mock(conf={}, whitelist=whitelist)
+		self.frappe.db.get_single_value.return_value = 0
 		self.frappe.local = SimpleNamespace(message_log=[])
 		self.frappe.session = SimpleNamespace(user="Guest")
 		self.frappe.db.exists.side_effect = lambda dt, filters: (
@@ -95,6 +96,22 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 			],
 		)
 		self.authorize.assert_not_called()
+
+	def test_central_login_limits_seeded_guest_site_to_enabled_maximus(self):
+		self.frappe.db.get_default.return_value = "1"
+		for setting, central in (("0", False), ("1", True)):
+			with self.subTest(setting=setting):
+				self.frappe.db.get_single_value.return_value = setting
+				self.frappe.get_all.side_effect = lambda dt, filters, **kw: [
+					SimpleNamespace(name=name, provider_name=name)
+					for name in ("google", "maximus") if filters.get("name", name) == name
+				]
+				info = self.api.site_info()
+				self.frappe.db.get_single_value.assert_called_with("System Settings", "disable_user_pass_login")
+				self.assertIs(info["central_login"], central)
+				self.assertIs(info["demo_mode"], not central)
+				self.assertEqual([p["name"] for p in info["social_logins"]],
+				                 ["maximus"] if central else ["google", "maximus"])
 
 	def test_staff_metadata_never_queries_providers(self):
 		self.frappe.session.user = "employee"
