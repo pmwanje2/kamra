@@ -31,6 +31,7 @@ class ManagerPinSelfServiceTest(unittest.TestCase):
 	def setUp(self):
 		self.site = _FakeFrappe(user=USER, tables={
 			"User": [{"name": user, "enabled": 1} for user in (USER, OTHER, "Guest", "Administrator")],
+			"Singles": [{"doctype": "System Settings", "field": "disable_user_pass_login", "value": "0"}],
 			"Cashier PIN": [],
 			"Cashier PIN Attempt": [],
 			"DefaultValue": [],
