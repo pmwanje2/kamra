@@ -1,10 +1,12 @@
 """Approval PIN enrollment at the Kamra / SiteOps proof-consumption boundary."""
 
+import runpy
 import sys
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
-from kamra.tests.test_p53_doa_floor_pin import _FakeFrappe, _load_module
+from kamra.tests.test_p53_doa_floor_pin import KAMRA, _FakeFrappe, _load_module
 
 
 class PinCentralStepupTest(unittest.TestCase):
@@ -86,3 +88,34 @@ class PinCentralStepupTest(unittest.TestCase):
 				self.write_local.assert_called_once_with(self.user, "4067")
 				self.verify.reset_mock()
 				self.write_local.reset_mock()
+
+
+class CashierPinDocumentStepupTest(unittest.TestCase):
+	def test_request_save_requires_stepup_before_password_check_or_hash_assignment(self):
+		site = _FakeFrappe()
+		user = site.session.user
+		authz, modules = _load_module("kamra.authz", "authz.py", site)
+		modules["kamra.authz"] = authz
+		modules["frappe.model.document"] = SimpleNamespace(Document=SimpleNamespace)
+		passwords = modules["frappe.utils.password"]
+		passwords.check_password = Mock()
+		passwords.remove_encrypted_password = Mock()
+		site.local.request = SimpleNamespace(path="/api/resource/Cashier PIN")
+		site.db.get_single_value = Mock()
+		with (
+			patch.dict(sys.modules, modules),
+			patch.object(authz, "require_pin_identity", return_value=user),
+			patch.object(authz, "pin_password_locked_until", return_value=None),
+			patch.object(authz, "_record_pin_attempt"),
+			patch.object(authz, "_revoke_horizontal_floor_pin"),
+		):
+			controller = runpy.run_path(str(KAMRA / "kamra/doctype/cashier_pin/cashier_pin.py"))["CashierPIN"]
+			for value in (1, None):
+				with self.subTest(setting=value):
+					site.db.get_single_value.return_value = value
+					site.local.form_dict.update(current_password="account-password")
+					doc = controller(user=user, pin="4067", pin_hash="existing-hash", is_new=lambda: True)
+					with self.assertRaisesRegex(site.ValidationError, r"\[KMR-PIN-STEPUP-REQUIRED\]"):
+						doc.validate()
+					passwords.check_password.assert_not_called()
+					self.assertEqual(doc.pin_hash, "existing-hash")
