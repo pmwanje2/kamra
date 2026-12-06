@@ -109,9 +109,19 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 				info = self.api.site_info()
 				self.frappe.db.get_single_value.assert_called_with("System Settings", "disable_user_pass_login")
 				self.assertIs(info["central_login"], central)
-				self.assertIs(info["demo_mode"], not central)
+				self.assertIs(info["demo_mode"], True)
 				self.assertEqual([p["name"] for p in info["social_logins"]],
 				                 ["maximus"] if central else ["google", "maximus"])
+
+	def test_authenticated_shell_receives_seeded_site_flag_under_central_login(self):
+		self.frappe.session.user = "employee"
+		self.frappe.db.get_single_value.return_value = 1
+		for seeded in ("0", "1"):
+			with self.subTest(seeded=seeded):
+				self.frappe.db.get_default.return_value = seeded
+				info = self.api.site_info()
+				self.assertIs(info["central_login"], True)
+				self.assertIs(info["demo_mode"], seeded == "1")
 
 	def test_staff_metadata_never_queries_providers(self):
 		self.frappe.session.user = "employee"
@@ -237,7 +247,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		info = self.api.site_info()
 		self.assertTrue(info["idp_logout_url"].startswith("https://id.example/protocol/openid-connect/logout?"))
 		self.assertIs(info["login_policy_error"], True)
-		self.assertIs(info["demo_mode"], False)
+		self.assertIs(info["demo_mode"], True)
 
 	def test_central_login_rejects_another_enabled_key_at_start(self):
 		self.frappe.db.get_single_value.return_value = 1

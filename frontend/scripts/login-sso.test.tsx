@@ -30,7 +30,7 @@ afterEach(async () => {
 
 async function render(names?: string[]) {
   const social_logins = names?.map(name => ({ name, provider_name: "Hotel " + name }))
-  vi.mocked(getSiteInfo).mockResolvedValue({ demo_mode: false, social_logins })
+  vi.mocked(getSiteInfo).mockResolvedValue({ central_login: false, demo_mode: false, social_logins })
   await act(async () => root.render(<Login onSuccess={success} />))
 }
 
@@ -169,4 +169,18 @@ it("keeps local credentials hidden after a metadata request failure and retries 
   expect(call).toHaveBeenCalledTimes(2)
   expect(button("Sign in with MAX\\MUS")?.disabled).toBe(false)
   expect(host.querySelectorAll("input, form")).toHaveLength(0)
+})
+
+it("retries missing policy and keeps demo credentials hidden when central login is confirmed", async () => {
+  const demo = { demo_mode: true, social_logins: [{ name: "maximus", provider_name: "Hotel" }] }
+  vi.mocked(getSiteInfo).mockResolvedValueOnce(demo).mockResolvedValueOnce({ ...demo, central_login: true })
+  await act(async () => root.render(<Login onSuccess={success} />))
+  expect(host.querySelectorAll("input, form")).toHaveLength(0)
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("Unable to load sign-in options.")
+  expect(Array.from(host.querySelectorAll("button"), el => el.textContent)).toEqual(["Retry"])
+
+  await act(async () => button("Retry")!.click())
+  expect(host.querySelectorAll("input, form")).toHaveLength(0)
+  expect(Array.from(host.querySelectorAll("button"), el => el.textContent)).toEqual(["Sign in with MAX\\MUS"])
+  expect(host.textContent).not.toMatch(/demo accounts/i)
 })
