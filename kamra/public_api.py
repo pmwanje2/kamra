@@ -364,16 +364,16 @@ def start_social_login(provider: str):
 def site_info():
 	"""Public site metadata for the login/boot screen.
 
-	demo_mode is true only on the seeded demo site, where the login screen
-	can offer demonstration accounts. The running version is public on purpose: it is
-	what a bug report and the login screen quote.
+	demo_mode identifies the seeded playground for the authenticated shell.
+	Local demo sign-in also requires the site to allow password login.
+	The login screen and bug reports use the public version.
 	"""
 	from kamra import __version__
 	central_login = _central_login_policy()
 	info = {
 		"login_policy_error": central_login is None,
 		"central_login": central_login is not False,
-		"demo_mode": central_login is False and frappe.db.get_default("kamra_demo_mode") == "1",
+		"demo_mode": frappe.db.get_default("kamra_demo_mode") == "1",
 		"social_logins": [] if central_login is None else _social_logins(central_login),
 		"idp_logout_url": _idp_logout_url(),
 		**_brand(),

@@ -111,7 +111,7 @@ export default function Login(props: { onSuccess: () => void }) {
   }
 
   // Wait for site policy before showing any local credentials.
-  if (!info || info.login_policy_error) {
+  if (!info || info.login_policy_error || typeof info.central_login !== "boolean") {
     return (
       <main className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-canvas px-4">
         <p role="status" className="text-sm text-secondary-ink">
