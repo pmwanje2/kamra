@@ -9,6 +9,19 @@ from unittest.mock import Mock, patch
 from kamra.tests.test_p53_doa_floor_pin import KAMRA, _FakeFrappe, _load_module
 
 
+LOGIN_SETTING = {"doctype": "System Settings", "field": "disable_user_pass_login"}
+
+
+def set_login_setting(site, raw):
+	site.tables["Singles"] = [] if raw is None else [{**LOGIN_SETTING, "value": raw}]
+	# Frappe casts Check fields on the singleton API, including missing/malformed values.
+	try:
+		cast_value = int(raw)
+	except (TypeError, ValueError):
+		cast_value = 0
+	site.db.get_single_value = Mock(return_value=cast_value)
+
+
 class PinCentralStepupTest(unittest.TestCase):
 	def start_patch(self, patcher):
 		result = patcher.start()
@@ -20,8 +33,7 @@ class PinCentralStepupTest(unittest.TestCase):
 		self.user = self.site.session.user
 		self.authz, modules = _load_module("kamra.authz", "authz.py", self.site)
 		self.start_patch(patch.dict(sys.modules, modules))
-		self.settings = {("System Settings", "disable_user_pass_login"): 1}
-		self.site.db.get_single_value = lambda doctype, field: self.settings[doctype, field]
+		set_login_setting(self.site, 1)
 		self.store = self.start_patch(patch.object(self.authz, "approval_pin_enrollment_store",
 		                                          return_value="horizontal"))
 		self.verify = self.start_patch(patch.object(self.authz, "verify_pin_account_password"))
@@ -35,6 +47,9 @@ class PinCentralStepupTest(unittest.TestCase):
 				self.assert_password_stepup_required()
 
 	def assert_password_stepup_required(self):
+		self.verify.reset_mock()
+		self.setter.reset_mock()
+		self.write_local.reset_mock()
 		with self.assertRaisesRegex(self.site.ValidationError, r"\[KMR-PIN-STEPUP-REQUIRED\]"):
 			self.authz.enroll_approval_pin(self.user, "4067", "account-password")
 		self.verify.assert_not_called()
@@ -42,13 +57,14 @@ class PinCentralStepupTest(unittest.TestCase):
 		self.write_local.assert_not_called()
 
 	def test_indeterminate_setting_refuses_password(self):
-		for value in (None, "", 0.0, "00"):
+		for value in (None, "", 0.0, "00", "bad", "1", True):
 			with self.subTest(value=value):
-				self.settings["System Settings", "disable_user_pass_login"] = value
+				set_login_setting(self.site, value)
 				self.assert_password_stepup_required()
 
 	def test_setting_lookup_failure_refuses_password(self):
-		with patch.object(self.site.db, "get_single_value", side_effect=RuntimeError("lookup failed")):
+		set_login_setting(self.site, "0")
+		with patch.object(self.site.db, "get_value", side_effect=RuntimeError("lookup failed")):
 			self.assert_password_stepup_required()
 
 	def test_local_store_cannot_request_a_password_in_central_mode(self):
@@ -82,7 +98,7 @@ class PinCentralStepupTest(unittest.TestCase):
 		self.store.return_value = "local"
 		for value in (0, "0", False):
 			with self.subTest(value=value):
-				self.settings["System Settings", "disable_user_pass_login"] = value
+				set_login_setting(self.site, value)
 				self.authz.enroll_approval_pin(self.user, "4067", "account-password")
 				self.verify.assert_called_once_with(self.user, "account-password")
 				self.write_local.assert_called_once_with(self.user, "4067")
@@ -101,7 +117,6 @@ class CashierPinDocumentStepupTest(unittest.TestCase):
 		passwords.check_password = Mock()
 		passwords.remove_encrypted_password = Mock()
 		site.local.request = SimpleNamespace(path="/api/resource/Cashier PIN")
-		site.db.get_single_value = Mock()
 		with (
 			patch.dict(sys.modules, modules),
 			patch.object(authz, "require_pin_identity", return_value=user),
@@ -110,12 +125,13 @@ class CashierPinDocumentStepupTest(unittest.TestCase):
 			patch.object(authz, "_revoke_horizontal_floor_pin"),
 		):
 			controller = runpy.run_path(str(KAMRA / "kamra/doctype/cashier_pin/cashier_pin.py"))["CashierPIN"]
-			for value in (1, None):
+			for value in (1, None, "bad"):
 				with self.subTest(setting=value):
-					site.db.get_single_value.return_value = value
+					set_login_setting(site, value)
 					site.local.form_dict.update(current_password="account-password")
 					doc = controller(user=user, pin="4067", pin_hash="existing-hash", is_new=lambda: True)
 					with self.assertRaisesRegex(site.ValidationError, r"\[KMR-PIN-STEPUP-REQUIRED\]"):
 						doc.validate()
 					passwords.check_password.assert_not_called()
 					self.assertEqual(doc.pin_hash, "existing-hash")
+					site.db.get_single_value.assert_not_called()
