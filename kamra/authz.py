@@ -1648,23 +1648,24 @@ def _floor_pin_key(pin: str) -> bytes:
 	return hashlib.sha256(b"siteops_floor_pin_v2|" + pin.encode()).digest()
 
 
-def _local_password_login_enabled() -> bool:
+def _require_local_password_login() -> None:
 	try:
 		disabled = frappe.db.get_single_value("System Settings", "disable_user_pass_login")
 	except Exception:
-		return False
-	return type(disabled) in (int, bool, str) and disabled in (0, "0")
+		disabled = None
+	if type(disabled) not in (int, bool, str) or disabled not in (0, "0"):
+		frappe.throw(
+			frappe._("[KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN."),
+			frappe.ValidationError,
+		)
 
 
 def enroll_approval_pin(user: str, pin, current_password: str | None, *, preverified: bool = False) -> None:
 	"""Only a password or the horizontal setter's single-use proof authorizes enrollment."""
 	pin, current_password = _protect_pin(pin), _protect_pin(current_password)
 	store = approval_pin_enrollment_store()
-	if (current_password or store == "local") and not _local_password_login_enabled():
-		frappe.throw(
-			frappe._("[KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN."),
-			frappe.ValidationError,
-		)
+	if current_password or store == "local":
+		_require_local_password_login()
 	if store == "unavailable":
 		frappe.throw(frappe._("Approval PIN enrollment is unavailable on this site."), frappe.ValidationError)
 	if current_password:
@@ -1750,6 +1751,7 @@ def verify_pin_account_password(user: str, password: str | None) -> None:
 	"""Verify without logging the user in again or resetting the login tracker."""
 	from frappe.utils.password import check_password
 
+	_require_local_password_login()
 	password = _protect_pin(password)
 	if pin_password_locked_until(user, fresh=True):
 		frappe.throw(frappe._("Too many incorrect passwords. Try again later."))
