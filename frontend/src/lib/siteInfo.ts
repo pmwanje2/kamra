@@ -3,6 +3,7 @@ import { call } from "./api"
 export type SocialLogin = { name: string; provider_name: string }
 
 export type SiteInfo = {
+  central_login?: boolean
   idp_logout_url?: string | null
   social_logins?: SocialLogin[]
   demo_mode: boolean

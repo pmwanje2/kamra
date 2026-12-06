@@ -292,14 +292,17 @@ def resolve_slug(slug: str):
 	return resolve_public_slug(slug)
 
 
-def _social_logins() -> list[dict]:
+def _social_logins(central_login: bool) -> list[dict]:
 	"""Public display names only; generate OAuth state when a guest selects one."""
 	if frappe.session.user != "Guest":
 		return []
 	try:
+		filters = {"enable_social_login": 1}
+		if central_login:
+			filters["name"] = "maximus"
 		keys = frappe.get_all(
 			"Social Login Key",
-			filters={"enable_social_login": 1},
+			filters=filters,
 			fields=["name", "provider_name"],
 			order_by="name asc",
 		)
@@ -355,9 +358,11 @@ def site_info():
 	what a bug report and the login screen quote.
 	"""
 	from kamra import __version__
+	central_login = frappe.db.get_single_value("System Settings", "disable_user_pass_login") in (1, "1")
 	info = {
-		"demo_mode": frappe.db.get_default("kamra_demo_mode") == "1",
-		"social_logins": _social_logins(),
+		"central_login": central_login,
+		"demo_mode": not central_login and frappe.db.get_default("kamra_demo_mode") == "1",
+		"social_logins": _social_logins(central_login),
 		"idp_logout_url": _idp_logout_url(),
 		**_brand(),
 	}

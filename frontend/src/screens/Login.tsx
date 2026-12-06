@@ -45,6 +45,7 @@ export default function Login(props: { onSuccess: () => void }) {
   const [mode, setMode] = useState<"sign-in" | "forgot">("sign-in")
   const [resetSent, setResetSent] = useState(false)
   const [providers, setProviders] = useState<SocialLogin[] | null>(null)
+  const [centralLogin, setCentralLogin] = useState(false)
   // Demo accounts only exist on the seeded demo site; hide them elsewhere.
   const [demoMode, setDemoMode] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -57,6 +58,7 @@ export default function Login(props: { onSuccess: () => void }) {
   useEffect(() => {
     // Refresh guest metadata when returning from an authenticated session.
     getSiteInfo(true).then((info) => {
+      setCentralLogin(info.central_login === true)
       setProviders(info.social_logins ?? [])
       setDemoMode(Boolean(info.demo_mode))
       setVersion(versionLabel(info))
@@ -110,6 +112,28 @@ export default function Login(props: { onSuccess: () => void }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  // Wait for site policy before showing any local credentials.
+  if (!providers) return null
+
+  if (centralLogin) {
+    const provider = providers.find(p => p.name === "maximus")
+    return (
+      <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-canvas px-4">
+        <div className="w-full max-w-sm space-y-4 rounded-lg border border-control bg-surface p-6 text-center">
+          <p role="status" className="text-sm text-secondary-ink">
+            {error ? translate(error) : provider
+              ? t("Use your hotel account to continue.")
+              : t("Central sign-in is unavailable. Contact your hotel administrator.")}
+          </p>
+          <Button type="button" className="min-h-12 w-full justify-center text-base"
+            disabled={busy || !provider} onClick={() => provider && startSocialLogin(provider.name)}>
+            {t("Sign in with {provider_name}", { provider_name: "MAX\\MUS" })}
+          </Button>
+        </div>
+      </main>
+    )
   }
 
   const sessionEnded = sessionStorage.getItem("kamra_session_ended") === "1"
