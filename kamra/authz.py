@@ -1652,6 +1652,13 @@ def enroll_approval_pin(user: str, pin, current_password: str | None, *, preveri
 	"""Only a password or the horizontal setter's single-use proof authorizes enrollment."""
 	pin, current_password = _protect_pin(pin), _protect_pin(current_password)
 	store = approval_pin_enrollment_store()
+	if (current_password or store == "local") and cint(
+		frappe.db.get_single_value("System Settings", "disable_user_pass_login")
+	):
+		frappe.throw(
+			frappe._("[KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN."),
+			frappe.ValidationError,
+		)
 	if store == "unavailable":
 		frappe.throw(frappe._("Approval PIN enrollment is unavailable on this site."), frappe.ValidationError)
 	if current_password:

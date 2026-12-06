@@ -47,6 +47,7 @@ class ManagerPinSelfServiceTest(unittest.TestCase):
 			return original_get_doc(value, name, **kwargs)
 
 		self.site.get_doc = get_doc
+		self.site.db.get_single_value = Mock(return_value=0)
 		self.site.db.commit = Mock()
 		self.site.db.close = Mock()
 		self.site.db.delete = lambda doctype, filters: self.site.tables[doctype].__setitem__(
