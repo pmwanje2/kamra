@@ -1648,13 +1648,19 @@ def _floor_pin_key(pin: str) -> bytes:
 	return hashlib.sha256(b"siteops_floor_pin_v2|" + pin.encode()).digest()
 
 
+def _local_password_login_enabled() -> bool:
+	try:
+		disabled = frappe.db.get_single_value("System Settings", "disable_user_pass_login")
+	except Exception:
+		return False
+	return type(disabled) in (int, bool, str) and disabled in (0, "0")
+
+
 def enroll_approval_pin(user: str, pin, current_password: str | None, *, preverified: bool = False) -> None:
 	"""Only a password or the horizontal setter's single-use proof authorizes enrollment."""
 	pin, current_password = _protect_pin(pin), _protect_pin(current_password)
 	store = approval_pin_enrollment_store()
-	if (current_password or store == "local") and cint(
-		frappe.db.get_single_value("System Settings", "disable_user_pass_login")
-	):
+	if (current_password or store == "local") and not _local_password_login_enabled():
 		frappe.throw(
 			frappe._("[KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN."),
 			frappe.ValidationError,
