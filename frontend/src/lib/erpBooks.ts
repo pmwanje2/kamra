@@ -40,6 +40,26 @@ export function erpPosUrl(): string | undefined {
   return (typeof window === "undefined" ? undefined : window.kamra_erp_pos_url) || undefined
 }
 
+export function outletTillUrl(session?: string | null): string | undefined {
+  const base = erpPosUrl()?.trim()
+  if (!base || base.startsWith("//") || base.includes("\\") || !/^(?:\/|https?:\/\/)/i.test(base)) return undefined
+
+  try {
+    const url = new URL(base, window.location.origin)
+    if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) return undefined
+    // A returned pathname must remain site-relative. Desk screens cannot close tills.
+    if (url.pathname.startsWith("//") || /^\/app(?:\/|$)/i.test(decodeURIComponent(url.pathname))) return undefined
+
+    url.pathname = url.pathname.replace(/\/+$/, "") + "/open-entries"
+    const trimmed = session?.trim()
+    if (trimmed) url.searchParams.set("entry", trimmed)
+    else url.searchParams.delete("entry")
+    return url.pathname + url.search
+  } catch {
+    return undefined
+  }
+}
+
 /** Where an in-app route lives when this app no longer does the job: the ERP
  *  screen that keeps a books route, or the outlet point of sale for /pos. */
 export function externalRoute(path: string): string | undefined {

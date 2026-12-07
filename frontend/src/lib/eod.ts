@@ -55,6 +55,7 @@ export interface Check {
   severity: Severity
   count: number
   items: CheckItem[]
+  front_desk_count?: number
   truncated?: boolean
   action: string
   resolve?: string | null

@@ -8126,5 +8126,9 @@
   "Use your hotel account to continue.": "Utilisez votre compte hôtel pour continuer.",
   "Central sign-in is unavailable. Contact your hotel administrator.": "La connexion centralisée est indisponible. Contactez l’administrateur de votre hôtel.",
   "Loading sign-in options…": "Chargement des options de connexion…",
-  "Unable to load sign-in options.": "Impossible de charger les options de connexion."
+  "Unable to load sign-in options.": "Impossible de charger les options de connexion.",
+  "Close outlet tills in the outlet POS.": "Clôturez les caisses des points de vente dans leur logiciel de caisse.",
+  "How to close front-desk tills": "Comment clôturer les caisses de réception",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Examinez les caisses de réception ouvertes le {date} (nombre : {n}). Indiquez qui détient chaque caisse, son solde attendu et qui doit la compter et la clôturer.",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "Examinez les caisses de réception ouvertes le {date}. Indiquez qui détient chaque caisse, son solde attendu et qui doit la compter et la clôturer."
 }

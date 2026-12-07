@@ -7665,5 +7665,10 @@
   "Use your hotel account to continue.": "استخدم حساب الفندق للمتابعة.",
   "Central sign-in is unavailable. Contact your hotel administrator.": "تسجيل الدخول المركزي غير متاح. تواصل مع مسؤول النظام في فندقك.",
   "Loading sign-in options…": "جارٍ تحميل خيارات تسجيل الدخول…",
-  "Unable to load sign-in options.": "تعذّر تحميل خيارات تسجيل الدخول."
+  "Unable to load sign-in options.": "تعذّر تحميل خيارات تسجيل الدخول.",
+  "Close each till under Finance → Cashier: count the cash and record the variance.": "أغلق كل درج من «المالية ← أمين الصندوق»: عُدّ النقد وسجّل الفرق.",
+  "Close outlet tills in the outlet POS.": "أغلق أدراج منافذ البيع في نظام نقطة البيع الخاص بكل منفذ.",
+  "How to close front-desk tills": "كيفية إغلاق أدراج الاستقبال",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "راجع أدراج الاستقبال المفتوحة ليوم {date} (العدد: {n}). بيّن من يتولى كل درج ورصيده المتوقع ومن عليه عدّ النقد وإغلاق الدرج.",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "راجع أدراج الاستقبال المفتوحة ليوم {date}. بيّن من يتولى كل درج ورصيده المتوقع ومن عليه عدّ النقد وإغلاق الدرج."
 }
