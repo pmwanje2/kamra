@@ -670,3 +670,62 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		# Exactly six months remains in USALI inventory. One additional day removes
 		# the second room. Neither blocked room is sellable on the reporting date.
 		self.assertEqual((room["room_nights"], room["available_usali"], room["available_sellable"]), (3, 2, 1))
+
+	def test_missing_charge_posting_explains_guest_variance(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		with patch("kamra.ledger.record_charge_ledger", side_effect=RuntimeError("ledger unavailable")):
+			api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		self.assertEqual(float(frappe.db.get_value("Folio Charge", {"parent": folio}, "total")), 105)
+		for p in audit_report.build(PROP_A, TODAY)["periods"]:
+			row = next(r for r in p["ledger_continuity"] if r["ledger"] == "Guest")
+			self.assertEqual(row["components"], [{"key": "charges_posted", "amount": 105}])
+			self.assertEqual((row["closing"], row["unexplained"], row["status"]), (0, -105, "Out of Balance"))
+
+	def test_missing_payment_posting_explains_guest_variance(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		api.add_folio_payment(folio, "Cash", 20)
+		frappe.db.delete("Folio Ledger Entry", {"folio": folio, "source_doctype": "Folio Payment"})
+		row = self._guest_proof()
+		self.assertIn({"key": "folio_payment_credit", "amount": -20}, row["components"])
+		self.assertEqual((row["closing"], row["unexplained"], row["status"]), (105, 20, "Out of Balance"))
+
+	def test_new_room_only_contributes_from_its_business_date(self):
+		from kamra.business_date import advance_business_date
+
+		def inventory(day):
+			report = audit_report.build(PROP_A, day)
+			return report["total_rooms"], [
+				tuple(p["room_summary"][key] for key in ("room_nights", "available_usali", "available_sellable"))
+				for p in report["periods"]]
+
+		before = inventory(TODAY)
+		self.assertEqual((before[0], before[1][0]), (2, (2, 2, 2)))
+		advance_business_date(PROP_A)
+		make_room(PROP_A, self.rt, "201")
+		self.assertEqual(inventory(TODAY), before)
+		count, (day, mtd, ytd) = inventory(d(1))
+		self.assertEqual((count, day), (3, (3, 3, 3)))
+		for current, previous in zip((mtd, ytd), before[1][1:]):
+			self.assertEqual(current, tuple(n + 3 for n in previous))
+
+	def test_later_cancellation_preserves_room_sales_type(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		stay = make_reservation(PROP_A, self.rt, TODAY, d(2))
+		folio = folio_mod.open_window(stay.name, window_no=2)
+		api.add_folio_charge(folio, "Room", "Night", 100, gst_rate=0)
+
+		def sales():
+			return [{r["type"]: r["net"] for r in p["pms_sales_by_type"]}
+			        for p in audit_report.build(PROP_A, TODAY)["periods"]]
+
+		before = sales()
+		self.assertEqual(before, [{"room": 100}] * 3)
+		advance_business_date(PROP_A)
+		api.cancel_reservation(stay.name, waive_fee=1)
+		self.assertEqual(sales(), before)
+		rows = audit_pack_details.pms_sales_by_type(PROP_A, TODAY, d(1))
+		self.assertEqual({r["type"]: r["net"] for r in rows}, {"room": 100})
