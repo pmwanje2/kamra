@@ -280,6 +280,37 @@ class TripAdvanceTestCase(_TripBase):
 					self.assertNotIn("UT USD Notes", modes)
 			self.assertEqual(localization.postable_modes(PROP_A, "USD", ["Card", "UT USD Notes"]), ["UT USD Notes"])
 
+	def test_kwd_preview_allocates_every_fil(self):
+		trip = self.book()
+		for leg in trip["legs"]:
+			leg.update(currency="KWD", deposit_due=0.501, amount_after_tax=1, advance_paid=0)
+		with patch.object(crs, "get_itinerary", return_value=trip):
+			plan = crs.trip_advance_preview(trip["name"], 1.001)
+		self.assertEqual(plan["amount"], 1.001)
+		self.assertEqual([leg["share"] for leg in plan["legs"]], [0.501, 0.500])
+
+	def test_cashier_approvals_are_independent_and_reset_together(self):
+		from kamra import authz
+
+		ensure_user(USER, ["Front Desk"])
+		for prop in (PROP_A, PROP_B):
+			frappe.db.set_value("Property", prop, "require_cashier_pin", 1)
+		authz.write_cashier_pin(USER, "8394")
+		with authz.act_as(USER):
+			authz.unlock_cashier_session(PROP_A, "8394")
+			self.assertTrue(authz.cashier_unlock_status(PROP_A)["unlocked"])
+			self.assertFalse(authz.cashier_unlock_status(PROP_B)["unlocked"])
+			with self.assertRaises(frappe.ValidationError):
+				authz.require_cashier_pin(PROP_B)
+			authz.unlock_cashier_session(PROP_B, "8394")
+			for prop in (PROP_A, PROP_B):
+				authz.require_cashier_pin(prop)
+		authz.write_cashier_pin(USER, None)
+		authz.write_cashier_pin(USER, "4962")
+		with authz.act_as(USER):
+			for prop in (PROP_A, PROP_B):
+				self.assertFalse(authz.cashier_unlock_status(prop)["unlocked"])
+
 	def test_allocation_rule(self):
 		rows = [{"due": 100, "open": 400}, {"due": 300, "open": 300}]
 		self.assertEqual(crs.allocate_trip_advance(rows, 250), [100, 150])

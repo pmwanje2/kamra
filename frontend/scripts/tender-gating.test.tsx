@@ -542,7 +542,7 @@ it("edits a KWD folio window with its own methods and preserves its stored billi
   } finally { restore() }
 })
 
-it("waits for every distinct receiving till before recording a trip advance", async () => {
+it.each(["confirm", "edit", "close", "unmount"])("honors %s while waiting for the trip advance tills", async action => {
   const trip = { name: "ITN-1", status: "Confirmed", guest_name: "Musa", total: 100,
     legs: [{ reservation: "R", property: "A", status: "Confirmed" }] }
   const legs = [["B", 25], ["A", 0], ["B", 25], ["C", 50]].map(([property, share], i) => ({
@@ -566,8 +566,23 @@ it("waits for every distinct receiving till before recording a trip advance", as
     await act(async () => button(/^Take UGX/).click())
     expect(unlock.mock.calls).toEqual([["B"], ["C"]])
     expect(call).not.toHaveBeenCalledWith("kamra.crs.record_trip_advance", expect.anything())
+    if (action === "edit") {
+      const field = host.querySelector<HTMLInputElement>('input[aria-label="Amount"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "50")
+        field.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+    } else if (action === "close") {
+      await act(async () => [...host.querySelectorAll("button")].reverse().find(b => b.textContent === "Close")!.click())
+    } else if (action === "unmount") {
+      await render(null)
+    }
     await act(async () => release())
-    expect(call).toHaveBeenCalledWith("kamra.crs.record_trip_advance", expect.objectContaining({ amount: 100 }))
+    if (action === "confirm") {
+      expect(call).toHaveBeenCalledWith("kamra.crs.record_trip_advance", expect.objectContaining({ amount: 100 }))
+    } else {
+      expect(call).not.toHaveBeenCalledWith("kamra.crs.record_trip_advance", expect.anything())
+    }
   } finally {
     release()
     unlock.mockReset()

@@ -94,6 +94,36 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-FX-001.*HSP-CASHIER-FX-RATE"):
 				ledger.payment_rate(PROP_A, "EUR")
 
+	def test_folio_quote_and_foreign_receipt_use_the_same_units(self):
+		from kamra import cashier
+		from kamra.folio import open_folio
+
+		cashier.open_session(PROP_A, 0)
+		rt = stocked_room_type(PROP_A, inventory=4)
+		for currency in ("USD", "KWD"):
+			self.publish(TODAY, 10, currency)
+		for balance, code, tender, home in (
+			(100, "USD", 10.01, 100), (100, "KWD", 10.001, 100),
+			(100.25, "KWD", 10.025, 100.25), (100.25, "USD", 10.03, 100.30),
+		):
+			with self.subTest(balance=balance, currency=code):
+				folio = open_folio(make_reservation(PROP_A, rt, TODAY, d(2)))
+				api.add_folio_charge(folio, "Misc", "Historical charge", 100)
+				line = frappe.get_doc("Folio", folio).charges[-1]
+				frappe.db.set_value("Folio Charge", line.name, {"amount": balance, "total": balance})
+				frappe.db.set_value("Folio", folio, {"charges_total": balance, "grand_total": balance, "balance": balance})
+				quote = ledger.payment_rate(PROP_A, code, tender, folio=folio)
+				self.assertEqual((quote["fx_amount"], quote["home_amount"]), (tender, home))
+				out = api.add_folio_payment(folio, "Cash", tender, currency=code, quote_id=quote["quote_id"])
+				row = out["payments"][-1]
+				self.assertEqual((row["fx_amount"], row["amount"]), (tender, home))
+				self.assertAlmostEqual(out["balance"], balance - home)
+
+	def test_quote_reports_the_postable_usd_amount(self):
+		self.publish(TODAY, 10, "USD")
+		quote = ledger.payment_rate(PROP_A, "USD", 10.025)
+		self.assertEqual((quote["fx_amount"], quote["home_amount"]), (10.03, 100))
+
 	def test_advance_and_receipt_remember_effective_date(self):
 		from kamra import cashier
 

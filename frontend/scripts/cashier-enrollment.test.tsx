@@ -116,7 +116,7 @@ async function withHistoricalFolio(run: (host: HTMLElement, click: (label: strin
     if (method.endsWith(".property_locale")) return { currency: "UGX", decimals: 0,
       currency_decimals: { UGX: 0, USD: 3 }, payment_modes: ["Cash"],
       tender_modes: [{ mode: "Cash", currencies: ["UGX", "USD"] }] }
-    if (method.endsWith(".list_exchange_rates")) return { tender_rates: [{ currency: "USD", rate: 10, rate_date: "2026-01-01" }] }
+    if (method.endsWith(".list_exchange_rates")) return { tender_rates: [{ currency: "USD", rate: 10, currency_decimals: 2, rate_date: "2026-01-01" }] }
     if (method.endsWith(".cashier_pin_status")) {
       if (args.property === "Stay Hotel") {
         await statusReady
@@ -171,7 +171,10 @@ it("uses folio settlement and scoped FX precision for payment fills and input st
     await click("Full amount")
     expect.soft(input.value).toBe("100.25")
     await click("USD")
-    expect.soft([input.value, input.step]).toEqual(["10.025", "0.001"])
+    expect.soft([input.value, input.step]).toEqual(["10.03", "0.01"])
+    expect(rpc).toHaveBeenCalledWith("kamra.ledger.payment_rate", {
+      property: "Stay Hotel", currency: "USD", amount: 10.03, folio: "BILL",
+    })
     await click("UGX")
     expect([input.value, input.step]).toEqual(["100.25", "0.01"])
   })

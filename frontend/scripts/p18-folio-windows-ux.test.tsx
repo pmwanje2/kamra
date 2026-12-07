@@ -390,6 +390,27 @@ describe("P18 Interactive 8-Window & Routing UI, Qty Split & Hygiene", () => {
     }))
   })
 
+  it("keeps the selected window when another window's payee save finishes late", async () => {
+    setupDefaultMocks()
+    const original = rpc.getMockImplementation()!
+    let save!: () => void, loadSecond!: () => void
+    rpc.mockImplementation(async (method: string, args?: { folio?: string }) => {
+      if (method.endsWith(".update_folio_window")) await new Promise<void>(resolve => { save = resolve })
+      if (method.endsWith(".folio_invoice") && args?.folio === "FOLIO-W2") {
+        await new Promise<void>(resolve => { loadSecond = resolve })
+      }
+      return original(method, args)
+    })
+    await renderFolio()
+    const clickTestId = (id: string) => act(async () => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click())
+    await clickTestId("edit-window-payee-btn")
+    await clickTestId("save-window-payee-btn")
+    await act(async () => host.querySelector<HTMLAnchorElement>('[role="tab"][href="/billing/FOLIO-W2"]')!.click())
+    await act(async () => save())
+    await act(async () => loadSecond())
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("W2")
+  })
+
   it("removes deprecated is_alcohol checkbox from Post a Charge and supports Transaction Code 2010", async () => {
     setupDefaultMocks()
     await renderFolio()

@@ -93,6 +93,19 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			0,
 		)
 
+	def test_refund_preserves_historical_fractional_cap_and_replays(self):
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		api.add_folio_charge(self.folio, "Misc", "Booked charge", 100)
+		charge = frappe.get_doc("Folio", self.folio).charges[-1]
+		frappe.db.set_value("Folio Charge", charge.name, {"amount": 99.75, "total": 99.75})
+		frappe.db.set_value("Folio", self.folio, {"grand_total": 99.75, "charges_total": 99.75, "balance": -0.25})
+		self.assertEqual(self.options()["refund_cap"], 0.25)
+		args = dict(refund_amount=0.25, supervisor_user=self.supervisor(), supervisor_pin="8394")
+		first = self.submit("partial_refund", "REF-OVER", "historic", **args)
+		replay = self.submit("partial_refund", "REF-OVER", "historic", **args)
+		self.assertEqual(first["refund"], replay["refund"])
+		self.assertEqual(frappe.get_doc("Folio", self.folio).balance, 0)
+
 	def test_refund_cap_and_named_approval(self):
 		args = dict(refund_amount=25, supervisor_user="Administrator", supervisor_pin="1234")
 		with self.assertRaisesRegex(frappe.PermissionError, "SUPERVISOR_SELF_APPROVAL"):
