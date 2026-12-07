@@ -1,3 +1,4 @@
+import { homeTenderModeNames } from "../components/TenderPicker"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { Search, BedDouble, MapPin, Loader2, Plus, X, Printer, ExternalLink } from "lucide-react"
@@ -496,11 +497,14 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const loc = useLocale()
+  const modes = homeTenderModeNames(loc, loc.currency)
   // the hotel's Cancellation Reason codes; the first is the default
   const reasons = loc.cancellation_reasons ?? []
   const reason = picked || reasons[0]?.value || ""
   const { ensureUnlocked } = useCashierAuth()
   const [adv, setAdv] = useState<{ amount: string; mode: string; plan: AdvancePlan | null; key: string } | null>(null)
+
+  const advanceMode = adv && modes.includes(adv.mode) ? adv.mode : modes[0] ?? ""
 
   const load = () => call<Itinerary>("kamra.crs.get_itinerary", { itinerary: name })
     .then(setD).catch((e) => setError(serverError(e)))
@@ -528,7 +532,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
     try {
       const plan = await call<AdvancePlan>("kamra.crs.trip_advance_preview", {
         itinerary: name, ...(amount ? { amount: Number(amount) } : {}) })
-      setAdv({ amount: amount ?? String(plan.amount), mode: adv?.mode ?? loc.payment_modes[0] ?? "Cash", plan,
+      setAdv({ amount: amount ?? String(plan.amount), mode: advanceMode, plan,
         // one key per "Take advance": a retry after a lost response replays
         key: adv?.key ?? newIdempotencyKey() })
     } catch (e) {
@@ -544,7 +548,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
       // money action: the till's cashier PIN, as on a single booking's deposit
       await ensureUnlocked()
       setD(await call<Itinerary>("kamra.crs.record_trip_advance", {
-        itinerary: name, amount: adv.plan.amount, mode: adv.mode, idempotency_key: adv.key }))
+        itinerary: name, amount: adv.plan.amount, mode: advanceMode, idempotency_key: adv.key }))
       setAdv(null)
       onChanged()
     } catch (e) { setError(serverError(e)) } finally { setBusy(false) }
@@ -627,9 +631,9 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
                 <input className={inputCls} type="number" min={0} step={moneyStep()} inputMode="decimal" aria-label={t("Amount")}
                   value={adv.amount} onChange={(e) => setAdv({ ...adv, amount: e.target.value })}
                   onBlur={() => adv.amount && planAdvance(adv.amount)} />
-                <select className={inputCls} aria-label={t("Payment mode")} value={adv.mode}
+                <select className={inputCls} aria-label={t("Payment mode")} value={advanceMode}
                   onChange={(e) => setAdv({ ...adv, mode: e.target.value })}>
-                  {loc.payment_modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
+                  {modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
                 </select>
                 <Button variant="outline" onClick={() => planAdvance(adv.amount)}>{t("Show split")}</Button>
               </div>
@@ -649,7 +653,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
               )}
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setAdv(null)}>{t("Close")}</Button>
-                <Button disabled={busy || !adv.plan || Number(adv.amount) !== adv.plan.amount} onClick={takeAdvance}>
+                <Button disabled={busy || !advanceMode || !adv.plan || Number(adv.amount) !== adv.plan.amount} onClick={takeAdvance}>
                   {adv.plan ? t("Take {amount}", { amount: `${adv.plan.currency_symbol}${inr(adv.plan.amount)}` }) : t("Take advance")}
                 </Button>
               </div>

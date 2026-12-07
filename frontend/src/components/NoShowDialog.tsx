@@ -5,6 +5,7 @@
     as a forfeited deposit (settle_no_show_credit). "Decide later" leaves
     it on the audit pack's list for the morning. */
 
+import { homeTenderModeNames } from "./TenderPicker"
 import { useEffect, useState } from "react"
 import { X } from "lucide-react"
 import { call } from "../lib/api"
@@ -38,13 +39,15 @@ export default function NoShowDialog(props: {
 }) {
   const { t } = useT()
   const { withPin } = useCashierAuth()
-  const { payment_modes } = useLocale()
+  const loc = useLocale()
+  const modes = homeTenderModeNames(loc, loc.currency)
   const [pre, setPre] = useState<Preview | null>(null)
   const [reason, setReason] = useState("")
   const [credit, setCredit] = useState(0)
   const [action, setAction] = useState<CreditAction>("Refund")
   const [creditReason, setCreditReason] = useState("")
-  const [mode, setMode] = useState("Cash")
+  const [requestedMode, setMode] = useState("")
+  const mode = modes.includes(requestedMode) ? requestedMode : modes[0] ?? ""
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -139,7 +142,7 @@ export default function NoShowDialog(props: {
                 <label className="block">
                   <span className="mb-1 block text-muted-ink">{t("Refund by")}</span>
                   <select className={inputCls} value={mode} onChange={(e) => setMode(e.target.value)}>
-                    {(payment_modes.length ? payment_modes : ["Cash"]).map((m) => (
+                    {modes.map((m) => (
                       <option key={m} value={m}>{t(m)}</option>
                     ))}
                   </select>
@@ -175,7 +178,7 @@ export default function NoShowDialog(props: {
           {credit > 0 ? (
             <>
               <Button variant="outline" disabled={busy} onClick={props.onDone}>{t("Decide later")}</Button>
-              <Button disabled={busy || !creditReason.trim()} onClick={() => void settle()}>
+              <Button disabled={busy || !creditReason.trim() || (action === "Refund" && !mode)} onClick={() => void settle()}>
                 {action === "Refund"
                   ? t("Refund {amount}", { amount: fmtMoney(credit) })
                   : t("Keep {amount}", { amount: fmtMoney(credit) })}

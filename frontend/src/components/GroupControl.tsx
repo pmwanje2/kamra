@@ -1,3 +1,4 @@
+import { homeTenderModeNames } from "./TenderPicker"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
@@ -189,6 +190,9 @@ export default function GroupControl({
   // rooms checked in by the group button that still have steps to finish
   const [unfinished, setUnfinished] = useState<Set<string>>(new Set())
   const loc = useLocale()
+  const modes = homeTenderModeNames(loc, loc.currency)
+  const depositMode = deposit && modes.includes(deposit.mode) ? deposit.mode : modes[0] ?? ""
+  const settleMode = settle && modes.includes(settle.mode) ? settle.mode : modes[0] ?? ""
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const [names, setNames] = useState<Record<string, { guest_name: string; phone: string }>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -355,7 +359,7 @@ export default function GroupControl({
     setTab("bill")
     const due = roundMoney(groupBillDue)
     setSettle({
-      mode: loc.payment_modes[0] ?? "Cash",
+      mode: modes[0] ?? "",
       amount: due > eps ? due.toFixed(moneyDigits()) : "",
       cityLedger: !!g.company,
     })
@@ -365,7 +369,7 @@ export default function GroupControl({
     const rem = roundMoney(Math.max(0, d.money.deposit_due - d.money.deposits))
     setDeposit({
       amount: rem > 0 ? String(rem) : "",
-      mode: loc.payment_modes[0] ?? "Cash",
+      mode: modes[0] ?? "",
     })
   }
 
@@ -1065,11 +1069,11 @@ export default function GroupControl({
                   <>
                     <input type="number" min={0} step={step} inputMode="decimal" aria-label={translate("Deposit amount")} className={`${inputSm} w-28`}
                       value={deposit.amount} onChange={(e) => setDeposit({ ...deposit, amount: e.target.value })} />
-                    <select aria-label={translate("Payment mode")} className={inputSm} value={deposit.mode}
+                    <select aria-label={translate("Payment mode")} className={inputSm} value={depositMode}
                       onChange={(e) => setDeposit({ ...deposit, mode: e.target.value })}>
-                      {loc.payment_modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+                      {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                     </select>
-                    <Button disabled={busy || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), deposit.mode)}>
+                    <Button disabled={busy || !depositMode || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), depositMode)}>
                       {translate("Receive")}
                     </Button>
                     <Button variant="outline" onClick={() => setDeposit(null)}>{translate("Cancel")}</Button>
@@ -1108,22 +1112,22 @@ export default function GroupControl({
                   <div className="flex flex-wrap items-center gap-2">
                     {!settle.cityLedger && (
                       <>
-                        <select className={inputSm} value={settle.mode} onChange={(e) => setSettle({ ...settle, mode: e.target.value })}>
-                          {loc.payment_modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+                        <select className={inputSm} value={settleMode} onChange={(e) => setSettle({ ...settle, mode: e.target.value })}>
+                          {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                         </select>
                         <input type="number" min={0} step={step} inputMode="decimal" className={`${inputSm} w-32`} value={settle.amount}
                           onChange={(e) => setSettle({ ...settle, amount: e.target.value })} />
                       </>
                     )}
                     <Button
-                      disabled={busy}
+                      disabled={busy || (!settle.cityLedger && !settleMode)}
                       onClick={() =>
                         act(async () => {
                           const out = await call<{ closed: boolean; invoice_number?: string; warning?: string }>(
                             "kamra.api.settle_group_bill",
                             {
                               group_booking: name,
-                              mode: settle.cityLedger ? null : settle.mode,
+                              mode: settle.cityLedger ? null : settleMode,
                               amount: settle.cityLedger ? null : Number(settle.amount) || null,
                               to_city_ledger: settle.cityLedger ? 1 : 0,
                             },

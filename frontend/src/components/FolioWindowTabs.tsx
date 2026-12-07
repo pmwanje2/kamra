@@ -1,3 +1,4 @@
+import { homeTenderModeNames } from "./TenderPicker"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { Lock, Pencil, Plus, Route as RouteIcon, X } from "lucide-react"
@@ -61,6 +62,7 @@ export default function FolioWindowTabs({
   const { t } = useT()
   const moneyContext = money ?? { currency }
   const loc = useLocale()
+  const modes = homeTenderModeNames(loc, currency)
   const [popover, setPopover] = useState<"add" | "edit" | null>(null)
   const [companies, setCompanies] = useState<CompanyOption[]>([])
   const [agents, setAgents] = useState<AgentOption[]>([])
@@ -76,7 +78,8 @@ export default function FolioWindowTabs({
   const [payeeType, setPayeeType] = useState<"Guest" | "Company" | "Travel Agent">("Guest")
   const [payeeCompany, setPayeeCompany] = useState("")
   const [payeeAgent, setPayeeAgent] = useState("")
-  const [paymentMethod, setPaymentMethod] = useState("")
+  const [requestedMethod, setPaymentMethod] = useState("")
+  const paymentMethod = modes.includes(requestedMethod) ? requestedMethod : ""
   const [billToName, setBillToName] = useState("")
 
   useEffect(() => {
@@ -124,10 +127,6 @@ export default function FolioWindowTabs({
   }
 
   const totalRoutingRules = windows.reduce((acc, w) => acc + (w.routed_rule_count ?? 0), 0)
-  const paymentMethods = loc.payment_modes.length
-    ? Array.from(new Set([...loc.payment_modes, "Company Credit"]))
-    : ["Cash", "Card", "Bank Transfer", "Company Credit"]
-
   const payeeInvalid =
     (payeeType === "Company" && !payeeCompany) ||
     (payeeType === "Travel Agent" && !payeeAgent)
@@ -372,7 +371,7 @@ export default function FolioWindowTabs({
                 onChange={(e) => setPaymentMethod(e.target.value)}
               >
                 <option value="">{t("Default")}</option>
-                {paymentMethods.map((m) => (
+                {modes.map((m) => (
                   <option key={m} value={m}>
                     {t(m)}
                   </option>

@@ -96,6 +96,10 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
     .filter(({ currencies }) => currencies.length > 0)
 }
 
+export function homeTenderModeNames(loc: Vocabulary, home: string): string[] {
+  return tenderModes(loc, home).filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => mode)
+}
+
 export function resolveTender(modes: TenderMode[], home: string, requested: Choice): Choice {
   const item = modes.find(({ mode }) => mode === requested.mode) ??
     modes.find(({ currencies }) => currencies.includes(home)) ?? modes[0]

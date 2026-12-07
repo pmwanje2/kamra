@@ -168,15 +168,19 @@ class SnapshotLost(Exception):
 
 def _modes(property: str) -> list[str]:
 	from kamra.cashier import filter_allowed_modes
-	from kamra.localization import pack_for, payment_modes
-	return filter_allowed_modes(property, payment_modes(pack_for(property), property))
+	from kamra.ledger import home_currency
+	from kamra.localization import pack_for, payment_modes, postable_modes
+	modes = filter_allowed_modes(property, payment_modes(pack_for(property), property))
+	return postable_modes(property, home_currency(property), modes)
 
 
 def _outlet_modes(property: str) -> list[str]:
 	"""What pos.pay_order accepts here."""
 	from kamra.cashier import filter_allowed_modes
-	from kamra.localization import outlet_payment_modes, pack_for
-	return filter_allowed_modes(property, outlet_payment_modes(pack_for(property), property))
+	from kamra.ledger import home_currency
+	from kamra.localization import outlet_payment_modes, pack_for, postable_modes
+	modes = filter_allowed_modes(property, outlet_payment_modes(pack_for(property), property))
+	return postable_modes(property, home_currency(property), modes)
 
 
 def _main_mode(payments, modes: list[str]) -> str | None:
@@ -190,8 +194,8 @@ def _main_mode(payments, modes: list[str]) -> str | None:
 	return max(by_mode, key=by_mode.get) if by_mode else None
 
 
-def _fallback_mode(modes: list[str]) -> str:
-	return "Cash" if "Cash" in modes else (modes[0] if modes else "Cash")
+def _fallback_mode(modes: list[str]) -> str | None:
+	return "Cash" if "Cash" in modes else (modes[0] if modes else None)
 
 
 def _till(property: str) -> dict:

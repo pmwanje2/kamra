@@ -4,6 +4,7 @@
     until captured for damage or released at check-out. Every action is one
     server call; cashier PIN is checked where money or holds move. */
 
+import { homeTenderModeNames } from "./TenderPicker"
 import { useState } from "react"
 import { CreditCard, ShieldCheck } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -133,6 +134,7 @@ export default function SecurityDepositPanel(props: {
 }) {
   const { t } = useT()
   const loc = useLocale()
+  const modes = homeTenderModeNames(loc, loc.currency)
   const { roles } = useAuth()
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const d = props.deposit
@@ -144,7 +146,8 @@ export default function SecurityDepositPanel(props: {
 
   const [mode, setMode] = useState<Mode | null>(null)
   const [amount, setAmount] = useState("")
-  const [payMode, setPayMode] = useState(loc.payment_modes[0] ?? "Cash")
+  const [requestedMode, setPayMode] = useState("")
+  const payMode = modes.includes(requestedMode) ? requestedMode : modes[0] ?? ""
   const [text, setText] = useState("")
   const [gatewayRef, setGatewayRef] = useState("")
   const [cardBrand, setCardBrand] = useState("")
@@ -191,7 +194,7 @@ export default function SecurityDepositPanel(props: {
     if (m === "withhold") setAmount("")
     if (m === "refund") {
       setAmount(String(Math.min(d.held, d.folio_credit) || ""))
-      if (last && loc.payment_modes.includes(last)) setPayMode(last)
+      if (last && modes.includes(last)) setPayMode(last)
     }
   }
 
@@ -274,7 +277,7 @@ export default function SecurityDepositPanel(props: {
   const amt = Number(amount) || 0
   const maxCapture = remainingHold > eps ? remainingHold : authorizedAmt
   const ready =
-    !pciBlocked &&
+    !pciBlocked && ((mode !== "collect" && mode !== "refund") || !!payMode) &&
     (mode === "waive"
       ? text.trim().length > 0
       : mode === "withhold"
@@ -578,7 +581,7 @@ export default function SecurityDepositPanel(props: {
 
           {(mode === "collect" || mode === "refund") && (
             <div role="radiogroup" aria-label={t("Payment mode")} className="flex flex-wrap gap-2">
-              {loc.payment_modes.map((m) => (
+              {modes.map((m) => (
                 <button
                   key={m}
                   type="button"
