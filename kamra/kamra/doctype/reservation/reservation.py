@@ -993,7 +993,19 @@ class Reservation(Document):
 				required=enforce,
 			)
 
-	def govern_rate_category(self):
+	def keeps_employee_benefit(self, old, rows) -> bool:
+		"""Whether the existing employee-benefit sign-off covers this stay and its nightly rates."""
+		def dated_rates(nights):
+			return [(getdate(n.get("stay_date")), n.get("rate")) for n in nights]
+
+		return (
+			bool(old.get("staff_beneficiary"))
+			and all(getdate(self.get(k)) == getdate(old.get(k)) for k in ("check_in_date", "check_out_date"))
+			and all(self.get(k) == old.get(k) for k in ("adults", "children", "room_type", "staff_beneficiary"))
+			and dated_rates(rows) == dated_rates(old.night_rates)
+		)
+
+	def govern_rate_category(self, old=None):
 		"""The stay's rate category is its plan's when the stay is put on the
 		plan (booked, or moved to it), and stays as it was booked: a plan's
 		category changed later re-classifies no stay (OPERA: a rate code
@@ -1010,11 +1022,12 @@ class Reservation(Document):
 		({user, pin}), else the discount's flags.kamra_discount_supervisor:
 		one manager whose roles cover both signs both. Frappe never fills
 		doc.flags from a REST payload, so a plain save or PUT that puts a stay
-		on such a plan is refused. A save that keeps the stay's plan asks
-		nothing again. The approver is logged by on_update."""
+		on such a plan is refused. An employee-benefit stay needs fresh
+		approval if its benefit changes. The approver is logged by on_update."""
 		from kamra.room_statistics import category_rules, rate_category
 		from kamra.staff_benefits import record_room_benefit, release_room_benefit
-		old = None if self.is_new() else self.get_doc_before_save()
+		if old is None and not self.is_new():
+			old = self.get_doc_before_save()
 		if old is not None and (old.get("rate_plan") or "") == (self.get("rate_plan") or ""):
 			if (self.get("rate_category") or "") != (old.get("rate_category") or ""):
 				frappe.throw(_("A stay's rate category is its rate plan's when it was booked. It "
@@ -1025,11 +1038,7 @@ class Reservation(Document):
 				self.staff_beneficiary = None
 				self.staff_benefit_amount = 0
 				return
-			dates_match = all(getdate(self.get(k)) == getdate(old.get(k)) for k in ("check_in_date", "check_out_date"))
-			keys = ("adults", "children", "room_type", "staff_beneficiary")
-			if old.get("staff_beneficiary") and dates_match and all(self.get(k) == old.get(k) for k in keys) and [
-				(getdate(n.stay_date), n.rate) for n in self.night_rates
-			] == [(getdate(n.stay_date), n.rate) for n in old.night_rates]:
+			if self.keeps_employee_benefit(old, self.night_rates):
 				self.staff_benefit_amount = old.get("staff_benefit_amount")
 				return
 		else:

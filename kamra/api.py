@@ -5544,7 +5544,13 @@ def folio_invoice(folio: str):
 	doc = frappe.get_doc("Folio", folio)
 	prop = frappe.get_doc("Property", doc.property)
 	# an Account folio (raised on a company's AR account) has no stay
-	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else None
+	try:
+		res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else None
+	except frappe.DoesNotExistError:
+		res = None
+	# require_roles checks property access for the folio. Only use a stay in that same scope.
+	if res and res.property != doc.property:
+		res = None
 	pack = loc.pack_for(doc.property)
 	_loc_ctx = pack.invoice_context(prop)
 
@@ -5852,6 +5858,12 @@ def folio_invoice(folio: str):
 		"statutory": statutory,
 		"fiscal": fiscal,
 		"bridge_credit_and_rebill": bool(get_bridge_script(CREDIT_AND_REBILL)),
+		"charged_night_correction": bool(
+			doc.status == "Open" and not is_void and res and res.status == "Checked In"
+			and _can_approve_charged_nights(frappe.session.user)
+			and _charged_night_correction_block(res) is None
+			and _can_self_approve_charged_nights(res)
+		),
 		"tax_source": acct_tax["tax_source"],
 		"document": {
 			# a bill before settlement is provisional and must say so - the
@@ -10010,11 +10022,12 @@ def discount_options(property: str) -> dict:
 	}
 
 
-def _discount_reason(reason_code, property: str) -> frappe._dict:
+def _discount_reason(reason_code, property: str, *, seed_defaults: bool = True) -> frappe._dict:
 	"""The discount's reason code, or a refusal: it must be an active code of
 	a category the property's discounts take (SAP's mandatory order reason)."""
 	from kamra.ledger import ensure_default_reason_codes
-	ensure_default_reason_codes()
+	if seed_defaults:
+		ensure_default_reason_codes()
 	code = None
 	if isinstance(reason_code, str) and reason_code.strip():
 		code = frappe.db.get_value(
@@ -10043,7 +10056,8 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
                         fixed_rate=0, check: bool = False,
                         supervisor_user: str | None = None,
                         supervisor_pin: str | None = None,
-                        fixed_held: bool = False, group_plan_only: bool = False):
+                        fixed_held: bool = False, group_plan_only: bool = False,
+                        capability_only: bool = False, correction_requires_pin: bool = True):
 	"""The rules for a reservation or walk-in discount, on the nights it
 	prices ({date, base_rate, discount_amount, rate, gst_rate} - a quote's
 	nights or a booking's locked rows).
@@ -10135,7 +10149,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		if why in codes:
 			continue
 		try:
-			codes[why] = _discount_reason(why, property)
+			codes[why] = _discount_reason(why, property, seed_defaults=not capability_only)
 		except frappe.ValidationError:
 			if check:
 				raise
@@ -10154,7 +10168,9 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		for n in remaining
 	)):
 		controls["rates"] = bool(discounted and not manager and desk_needs)
-	eligible = rate_plan_discount_eligible(rate_plan, require=check and discounted and not (fixed or fixed_held))
+	requires_eligible_plan = bool(discounted) and not (fixed or fixed_held)
+	eligible = rate_plan_discount_eligible(rate_plan, require=check and requires_eligible_plan)
+	fixed_rate_denied = bool(discounted) and fixed and not (manager or fixed_held)
 	out = {
 		"base_total": round(base_total, places), "discount_total": round(discount_total, places),
 		"discount_total_home": round(discount_total, places),
@@ -10172,7 +10188,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			_refuse_agent_rate(_("An AI agent can't give a discount on its own."))
 		if (supervisor_user or "").strip() or (supervisor_pin or "").strip():
 			_refuse_agent_rate(_("An AI agent can't use a supervisor's PIN."))
-	if check and discounted and fixed and not manager and not fixed_held:
+	if check and fixed_rate_denied:
 		if agent:
 			_refuse_agent_rate(_("An AI agent can't fix a rate."))
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can fix a rate to discount it."),
@@ -10195,7 +10211,14 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	out.update(needs_supervisor=needs_supervisor, approval_waived_by_policy=g.waived,
 	           approval_control=g.control, policy_state=g.policy_state,
 	           supervisors=supervisors_for(property, exclude=frappe.session.user)
-	           if needs_supervisor and not agent else [])
+	           if needs_supervisor and not agent and not capability_only else [])
+	if capability_only:
+		# A waived discount still checks a separate approver if the correction
+		# supplies the caller's PIN.
+		out["can_self_approve"] = (
+			not agent and reason_ok and (eligible or not requires_eligible_plan)
+			and not fixed_rate_denied and not needs_supervisor and not (g.waived and correction_requires_pin)
+		)
 	if not check or not discounted:
 		return out
 	if not needs_supervisor:
@@ -11316,6 +11339,93 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	        "amount_after_tax": doc.amount_after_tax}
 
 
+def _can_approve_charged_nights(user: str) -> bool:
+	return bool({"Finance", "Hotel Admin"}.intersection(frappe.get_roles(user)))
+
+
+def _charged_night_correction_amount(property, lines):
+	deltas = {}
+	for line in lines:
+		gross = flt(line["amount"]) * (1 + flt(line["gst_rate"]) / 100)
+		deltas[line["night"]] = deltas.get(line["night"], 0) + gross
+	from kamra.ledger import _currency_places
+	return round(sum(map(abs, deltas.values())), _currency_places(property))
+
+
+def _can_sign_charged_nights_with_pin(property: str) -> bool:
+	from kamra.authz import _pin_scope_allows, _property_company, approval_pin_state, doa_floor_bridge_active
+
+	user = frappe.session.user
+	if doa_floor_bridge_active() or not _pin_scope_allows(user, property, _property_company(property)):
+		return False
+	if not frappe.db.get_value("User", user, "enabled"):
+		return False
+	# Local supervisor verification requires a Cashier PIN row even when
+	# the configured PIN store supplies the lock and enrollment status.
+	state = approval_pin_state(user, bridge_active=False)
+	return bool(state["has_pin"] and not state["must_reset"] and not state["locked"]
+	            and frappe.db.exists("Cashier PIN", user))
+
+
+def _can_self_approve_charged_nights(doc) -> bool:
+	"""Can FolioView submit the correction with just the caller's credentials?"""
+	from copy import deepcopy
+	from kamra.approval_policy import gate, is_agent_origin
+	from kamra.erp_bridge import UnexpectedResponseType
+	from kamra.room_statistics import category_rules
+
+	try:
+		if is_agent_origin():
+			return False
+		employee_category = doc.get("rate_category") in category_rules(doc.property).require_employee_beneficiary
+		discounted = doc.has_discount()
+		if not employee_category and not discounted and gate(doc.property, "manager_resign", legacy_required=True).required:
+			# The property always requires a PIN. No rate preview is needed here.
+			return _can_sign_charged_nights_with_pin(doc.property)
+		# Compare the rates the save would write, including posted nights for an
+		# employee benefit. Requoting sets flags, so work on a copy.
+		preview = deepcopy(doc)
+		preview.flags.correct_charged_nights = True
+		quote = preview.requote()
+		rows = preview.quote_night_rows(quote)
+		hold = preview.hold_charged_nights(rows, correct=True)
+		amount = _charged_night_correction_amount(doc.property, hold["lines"])
+		requires_pin = gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount).required
+		if requires_pin and not _can_sign_charged_nights_with_pin(doc.property):
+			return False
+		if employee_category and not preview.keeps_employee_benefit(doc, rows):
+			if preview.get("rate_plan"):
+				return False  # the changed benefit needs fresh plan sign-off
+			# Validate the blank-plan benefit against the nights and room total the save uses.
+			preview.set("night_rates", rows)
+			preview.quote_snapshot = frappe.as_json(quote)
+			preview.govern_rate_category(old=doc)
+		if not discounted or preview.flags.get("kamra_room_pinned"):
+			return True
+		nights = _repriced_nights(preview, rows, preview.judged_nights(doc, rows))
+		if not nights:
+			return True
+		gov = discount_governance(doc.property, doc.room_type, doc.rate_plan, nights,
+		                          reason_code=doc.get("discount_reason"),
+		                          fixed_held=doc.holds_manager_fixed_rate(), capability_only=True,
+		                          correction_requires_pin=requires_pin)
+	except (frappe.ValidationError, frappe.PermissionError, UnexpectedResponseType):
+		return False
+	return gov["can_self_approve"]
+
+
+def _charged_night_correction_block(doc) -> str | None:
+	from kamra.settings import get_setting
+	if get_setting(doc.property, "charged_night_rate_change") != "Correct back-dated rates":
+		return _("Correcting charged nights is off. Choose Correct back-dated "
+		         "rates under Settings, Stay policies, Rate changes in house.")
+	if not doc.get("auto_price") or not doc.room_type:
+		return _("This stay is priced by hand; its rates are not re-quoted.")
+	if doc.status not in ("Checked In", "Checked Out"):
+		return _("Only a stay with charged nights can be corrected.")
+	return None
+
+
 @frappe.whitelist(methods=["POST"])
 @scrub_pin_arguments
 @require_roles("Finance", "Hotel Admin")
@@ -11328,8 +11438,8 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	date, the night named in the description, each taxed at its own rate);
 	nights still to come take the rate directly. Posted lines are never
 	edited. Only when the property's rate-change policy is Correct
-	back-dated rates; needs a reason and the PIN of the Finance / Hotel
-	Admin user approving it (supervisor, default the caller). On a
+	back-dated rates; needs a reason and, when policy requires it, the PIN of the
+	Finance / Hotel Admin approver (supervisor, default the caller). On a
 	discounted stay the re-quote takes the discount rules again, and that
 	approver signs them off too - a person other than the caller (an
 	over-limit cut by a Finance user, any night at no charge). dry_run=1
@@ -11337,39 +11447,27 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	doc = frappe.get_doc("Reservation", reservation)
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
-	from kamra.settings import get_setting
-	ineligible = None
-	if get_setting(doc.property, "charged_night_rate_change") != "Correct back-dated rates":
-		ineligible = _("Correcting charged nights is off. Choose Correct back-dated "
-		               "rates under Settings, Stay policies, Rate changes in house.")
-	elif not doc.get("auto_price") or not doc.room_type:
-		ineligible = _("This stay is priced by hand; its rates are not re-quoted.")
-	elif doc.status not in ("Checked In", "Checked Out"):
-		ineligible = _("Only a stay with charged nights can be corrected.")
+	ineligible = _charged_night_correction_block(doc)
 	if ineligible:
 		if cint(dry_run):
-			return {"eligible": False, "nights": [], "lines": 0,
+			return {"eligible": False, "requires_pin": True, "nights": [], "lines": 0,
 			        "current_amount": float(doc.amount_after_tax or 0)}
 		frappe.throw(ineligible)
+	doc.flags.correct_charged_nights = True
 	hold = doc.hold_charged_nights(doc.quote_night_rows(doc.requote()), correct=True)
 	corrected = [n for n in hold["nights"] if n["action"] == "corrected"]
 	summary = {"nights": corrected, "lines": len(hold["lines"]),
 	           "current_amount": float(doc.amount_after_tax or 0)}
+	from kamra import approval_policy
+	amount_home = _charged_night_correction_amount(doc.property, hold["lines"])
+	g = approval_policy.gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount_home)
 	if cint(dry_run):
-		return {**summary, "eligible": bool(corrected)}
+		return {**summary, "eligible": bool(corrected), "requires_pin": g.required}
 	if not corrected:
 		frappe.throw(_("Every charged night already has the current rate."))
 	if not (reason or "").strip():
 		frappe.throw(_("A correction needs a reason. It goes on the record."))
 	from kamra.authz import verify_supervisor
-	from kamra import approval_policy
-	deltas = {}
-	for line in hold["lines"]:
-		gross = flt(line["amount"]) * (1 + flt(line["gst_rate"]) / 100)
-		deltas[line["night"]] = deltas.get(line["night"], 0) + gross
-	from kamra.ledger import _currency_places
-	amount_home = round(sum(map(abs, deltas.values())), _currency_places(doc.property))
-	g = approval_policy.gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount_home)
 	if g.reason == "agent_origin":
 		frappe.throw(_("Correcting charged nights needs a manager at the hotel screen."), frappe.PermissionError)
 	approver = frappe.session.user
@@ -11377,7 +11475,7 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 		approver = verify_supervisor(doc.property, supervisor or approver, pin)
 	# a folio correction: Finance or Hotel Admin only, whatever other roles
 	# a supervisor list may grow to (the POS's F&B Manager, say)
-	if not {"Finance", "Hotel Admin"} & set(frappe.get_roles(approver)):
+	if not _can_approve_charged_nights(approver):
 		frappe.throw(_("{0} cannot approve this. A rate correction needs a "
 		               "Finance or Hotel Admin user.").format(approver),
 		             frappe.PermissionError)
@@ -11389,7 +11487,6 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 			reference_doctype="Reservation", reference_name=doc.name, reason_code=None, reason=reason,
 			amount=amount_home, after={"approver": approver})
 	_discount_sign_off(doc, approver if pin else None, pin)
-	doc.flags.correct_charged_nights = True
 	doc.rate_lock_key = None  # re-quote, so the save runs the correction
 	# Finance has no write on Reservation; the gate is this endpoint
 	doc.save(ignore_permissions=True)
