@@ -26,13 +26,13 @@ import { downloadCsv } from "../lib/csv"
 
 const amount = (n: unknown) => fmtAmount(n ?? 0)
 
-function Count({ label, n, warn }: { label: string; n: number; warn?: boolean }) {
+function Count({ label, n, warn, unverified }: { label: string; n: number; warn?: boolean; unverified?: boolean }) {
   const { t } = useT()
   return (
     <div className="rounded-lg border border-line px-3 py-2">
       <div className="text-[11px] uppercase tracking-wider text-muted-ink">{t(label)}</div>
-      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${n && warn ? "text-danger-text" : "text-ink"}`}>
-        {n}
+      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${(unverified || n > 0) && warn ? "text-danger-text" : "text-ink"}`}>
+        {unverified ? (n > 0 ? t("{n} (partial)", { n }) : t("Not verified")) : n}
       </div>
     </div>
   )
@@ -175,8 +175,10 @@ export default function EndOfDay() {
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <Count label={translate("Arrivals pending")} n={r.arrivals_pending} />
                 <Count label={translate("Departures pending")} n={r.departures_pending} warn />
-                <Count label={translate("Open cashiers")} n={r.open_cashiers} warn />
-                <Count label={translate("Open POS bills")} n={r.open_pos_bills} warn />
+                <Count label={translate("Open cashiers")} n={r.open_cashiers} warn
+                  unverified={r.unverified_checks?.some(c => c.key === "open_tills")} />
+                <Count label={translate("Open POS bills")} n={r.open_pos_bills} warn
+                  unverified={r.unverified_checks?.some(c => c.key === "open_pos_bills")} />
               </div>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-ink">

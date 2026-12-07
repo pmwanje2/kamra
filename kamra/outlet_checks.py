@@ -46,25 +46,37 @@ def outlet_warning(reason):
 	        "message": frappe._("Outlet verification unavailable. Figures shown are partial.")}
 
 
-def read_outlet_report(reader, *args, optional=False):
-	"""Keep partial reports available when the optional provider cannot verify figures."""
+class InvalidOutletResponse(ValueError):
+	"""An installed provider returned invalid open checks or tills."""
+
+
+def read_outlet_report(reader, *args, optional=False, for_close=False):
+	"""Keep partial reports available. A close must reject malformed open items."""
 	import frappe
 	from kamra.erp_bridge import UnexpectedResponseType
 
 	# The pack uses these snapshots in both legacy sections and the daily reconciliation.
 	cache = getattr(frappe.local, "audit_outlet_cache", None)
-	key = (getattr(getattr(frappe, "session", None), "user", None), reader, *args)
+	key = (getattr(getattr(frappe, "session", None), "user", None), reader, for_close, *args)
 	if cache is not None and key in cache:
 		return cache[key]
 	message_count = len(frappe.local.message_log)
 	try:
 		result = reader(*args), None
 	except Exception as exc:
-		if not optional and not isinstance(exc, (frappe.PermissionError, PermissionError, frappe.ValidationError, ValueError, UnexpectedResponseType)):
+		if isinstance(exc, (frappe.PermissionError, PermissionError)):
+			warning = outlet_warning("outlet_permission_denied")
+		elif for_close:
+			if isinstance(exc, (InvalidOutletResponse, UnexpectedResponseType)):
+				raise
+			warning = outlet_warning("outlet_read_failed")
+			warning["message"] = str(exc) or warning["message"]
+		elif optional or isinstance(exc, (frappe.ValidationError, ValueError, UnexpectedResponseType)):
+			warning = outlet_warning("outlet_provider_failed")
+		else:
 			raise
 		del frappe.local.message_log[message_count:]
-		reason = "outlet_permission_denied" if isinstance(exc, (frappe.PermissionError, PermissionError)) else "outlet_provider_failed"
-		result = None, outlet_warning(reason)
+		result = None, warning
 	if cache is not None:
 		cache[key] = result
 	return result
@@ -96,28 +108,33 @@ def open_outlet_checks(property: str, *, reservation: str | None = None,
 		return None
 	rows = result.get("checks") if isinstance(result, dict) else None
 	if not isinstance(rows, list):
-		raise ValueError("Invalid outlet check response.")
+		raise InvalidOutletResponse("Invalid outlet check response.")
 	places = _places(property)
 	return [_check(row, places=places) for row in rows]
 
 
 def _check(row, *, places: int = 2) -> dict:
 	if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
-		raise ValueError("Invalid outlet check response.")
+		raise InvalidOutletResponse("Invalid outlet check response.")
 	amount = row.get("amount")
-	if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not math.isfinite(float(amount)):
-		raise ValueError("Invalid outlet check response.")
+	if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+		raise InvalidOutletResponse("Invalid outlet check response.")
 	from kamra.ledger import _round_currency
 	out = {"name": row["name"]}
 	for key in _TEXT:
 		value = row.get(key)
 		if value is not None and not isinstance(value, str):
-			raise ValueError("Invalid outlet check response.")
+			raise InvalidOutletResponse("Invalid outlet check response.")
 		out[key] = value or None
-	out["amount"] = _round_currency(amount, places)
+	try:
+		if not math.isfinite(amount):
+			raise InvalidOutletResponse("Invalid outlet check response.")
+		out["amount"] = _round_currency(amount, places)
+	except ArithmeticError as exc:
+		raise InvalidOutletResponse("Invalid outlet check response.") from exc
 	billed = row.get("billed", False)
 	if not isinstance(billed, (bool, int)) or billed not in (0, 1):
-		raise ValueError("Invalid outlet check response.")
+		raise InvalidOutletResponse("Invalid outlet check response.")
 	out["billed"] = bool(billed)
 	return out
 
@@ -132,16 +149,16 @@ def open_outlet_tills(property: str, *, business_date: str | None = None) -> lis
 	try:
 		result = erp_bridge.bridge_call(OPEN_TILLS, response_types=(dict, list), **form)
 	except erp_bridge.UnexpectedResponseType as exc:
-		raise ValueError("Invalid outlet till response.") from exc
+		raise InvalidOutletResponse("Invalid outlet till response.") from exc
 	if result is None:
 		return None
 	rows = result.get("tills") if isinstance(result, dict) else None
 	if not isinstance(rows, list):
-		raise ValueError("Invalid outlet till response.")
+		raise InvalidOutletResponse("Invalid outlet till response.")
 	places = _places(property)
 	tills = [_till(row, places) for row in rows]
 	if len({till["session"] for till in tills}) != len(tills):
-		raise ValueError("Invalid outlet till response.")
+		raise InvalidOutletResponse("Invalid outlet till response.")
 	return tills
 
 
@@ -149,29 +166,29 @@ def _till(row, places: int) -> dict:
 	from kamra.ledger import _round_currency
 
 	if not isinstance(row, dict) or not isinstance(row.get("session"), str) or not row["session"].strip():
-		raise ValueError("Invalid outlet till response.")
+		raise InvalidOutletResponse("Invalid outlet till response.")
 	transactions = row.get("transactions")
 	if type(transactions) is not int or transactions < 0:
-		raise ValueError("Invalid outlet till response.")
+		raise InvalidOutletResponse("Invalid outlet till response.")
 	roll = row.get("will_roll_forward", False)
 	if not isinstance(roll, (bool, int)) or roll not in (0, 1):
-		raise ValueError("Invalid outlet till response.")
+		raise InvalidOutletResponse("Invalid outlet till response.")
 	out = {"session": row["session"].strip(), "transactions": transactions}
 	for key in ("outlet", "user", "user_name", "business_date", "opened_at"):
 		value = row.get(key)
 		if value is not None and not isinstance(value, str):
-			raise ValueError("Invalid outlet till response.")
+			raise InvalidOutletResponse("Invalid outlet till response.")
 		out[key] = value or None
 	for key in ("opening_float", "cash_taken"):
 		value = row.get(key, 0.0)
 		if isinstance(value, bool) or not isinstance(value, (int, float)):
-			raise ValueError("Invalid outlet till response.")
+			raise InvalidOutletResponse("Invalid outlet till response.")
 		try:
 			if value < 0 or not math.isfinite(value):
-				raise ValueError("Invalid outlet till response.")
+				raise InvalidOutletResponse("Invalid outlet till response.")
 			out[key] = _round_currency(value, places)
 		except ArithmeticError as exc:
-			raise ValueError("Invalid outlet till response.") from exc
+			raise InvalidOutletResponse("Invalid outlet till response.") from exc
 	# Check the raw cash amount: rounding for display can hide a nonzero taking.
 	out["will_roll_forward"] = bool(roll) and transactions == 0 and row.get("cash_taken", 0) == 0
 	return out

@@ -37,6 +37,7 @@ Money and the date roll still go only through `kamra.folio.run_night_audit`.
 from __future__ import annotations
 
 import inspect
+from html import escape
 import json
 import re
 
@@ -187,6 +188,19 @@ def _stay_cols(res, bd: str | None = None) -> dict:
 
 # --- the checks ------------------------------------------------------------------
 
+def _read_open_outlets(reader, property: str, bd: str):
+	"""Convert only failures from the optional outlet read into checklist warnings."""
+	from kamra.outlet_checks import read_outlet_report
+
+	return read_outlet_report(lambda: reader(property, business_date=bd), for_close=True)
+
+
+def _outlet_check_result(check, warning):
+	if warning:
+		check.update(severity="block", unverified=True, action=warning["message"], outlet_warning=warning)
+	return check
+
+
 def check_open_tills(property: str, bd: str) -> dict:
 	rows = frappe.db.sql(
 		"""
@@ -240,7 +254,8 @@ def check_open_tills(property: str, bd: str) -> dict:
 		"cash_taken": flt(cash_by_sess.get(r.name, 0.0)),
 		"foreign_drawers": drawers_by_sess.get(r.name, []),
 	} for r in rows]
-	for till in open_outlet_tills(property, business_date=bd) or []:
+	tills, warning = _read_open_outlets(open_outlet_tills, property, bd)
+	for till in tills or []:
 		if till["will_roll_forward"]:
 			continue
 		items.append({
@@ -251,15 +266,16 @@ def check_open_tills(property: str, bd: str) -> dict:
 			"source": "outlet", "outlet": till["outlet"],
 		})
 	severity = _severity(property, "open_tills")
-	if not tills_required(property) and not any(i["transactions"] or i.get("source") == "outlet" for i in items):
+	if not warning and not tills_required(property) and not any(i["transactions"] or i.get("source") == "outlet" for i in items):
 		# tills are off here: an empty till holds no money to count. One that
 		# took money still blocks, so none is dropped from the count.
 		severity = "warn"
-	return _check(
+	check = _check(
 		"open_tills", "Open cashier tills", severity,
 		items, "Close each till under Finance → Cashier: count the cash and "
 		       "record the variance.", "/cashier/sessions" if rows else None,
 		front_desk_count=len(rows))
+	return _outlet_check_result(check, warning)
 
 
 def _local_pos_bills(property: str, bd: str) -> list[dict]:
@@ -312,7 +328,8 @@ def check_open_pos_bills(property: str, bd: str) -> dict:
 	# checks still open at outlets another point of sale runs
 	# (kamra.outlet_checks); na_block_open_pos decides them the same way
 	from kamra.outlet_checks import open_outlet_checks
-	for c in open_outlet_checks(property, business_date=bd) or []:
+	checks, warning = _read_open_outlets(open_outlet_checks, property, bd)
+	for c in checks or []:
 		items.append({
 			"order": c["name"], "bill_no": c["name"], "kot_no": None,
 			"outlet": c["outlet"], "outlet_id": None, "table_no": c["table"],
@@ -322,12 +339,13 @@ def check_open_pos_bills(property: str, bd: str) -> dict:
 			"opened_at": c["opened_at"],
 		})
 	places = _places(property)
-	return _check(
+	check = _check(
 		"open_pos_bills", "Open restaurant bills",
 		_severity(property, "open_pos_bills"), items,
 		"Settle each bill at its outlet: take payment, charge it to an "
 		"in-house room, mark it NC or cancel it.", "/pos",
 		amount=_r(sum(i["amount"] for i in items), places))
+	return _outlet_check_result(check, warning)
 
 
 def check_departures_due(property: str, bd: str) -> dict:
@@ -947,15 +965,15 @@ def _tieout_permits_override(summary: dict) -> bool:
 
 
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
+	action = _(check["action"])
 	if not can_override_gl_variance(property):
-		frappe.throw(
-			_("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy."),
-			frappe.PermissionError,
-		)
+		message = _("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy.")
+		frappe.throw(f"{message} {action}", frappe.PermissionError)
 	if check.get("unverified"):
-		frappe.throw(_("Accounting GL control tie-out is unverified and cannot be overridden."))
-	if not _tieout_permits_override(check.get("summary") or {}):
-		frappe.throw(_("Reconcile the variance before closing."), frappe.PermissionError)
+		message = _("Accounting GL control tie-out is unverified and cannot be overridden.")
+		frappe.throw(f"{message} {action}")
+	if check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
+		frappe.throw(action, frappe.PermissionError)
 	if len(reason) < 10:
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
@@ -1303,8 +1321,25 @@ def parse_keys(value) -> list[str]:
 	return [str(v).strip() for v in value if str(v).strip()]
 
 
+def _unverified_outlet(check):
+	return check["key"] in ("open_tills", "open_pos_bills") and check.get("unverified")
+
+
+def blocker_requires_resolution(check: dict) -> bool:
+	if check["key"] == "gl_control_tieout":
+		return bool(check.get("unverified") or not check.get("can_override_gl_variance"))
+	return bool(_unverified_outlet(check))
+
+
+def blocker_summary(blockers: list[dict]) -> str:
+	return "; ".join(f"{c['title']}: {c['action'] if blocker_requires_resolution(c) else c['count']}" for c in blockers)
+
+
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
                          by: str | None = None, auto: bool = False) -> list[dict]:
+	for check in blockers:
+		if check["key"] in keys and _unverified_outlet(check):
+			frappe.throw(check["action"])
 	at = str(now_datetime())
 	by = by or frappe.session.user
 	return [{
@@ -1326,13 +1361,14 @@ def _loads(raw, default):
 
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
 	"""Return draft acknowledgements that still apply to the live checks."""
+	unverified_outlets = {c["key"] for c in checks if _unverified_outlet(c)}
 	verified_variance = any(
 		c["key"] == "gl_control_tieout" and c["severity"] == "block"
 		and c["count"] and not c.get("unverified") and _tieout_permits_override(c.get("summary") or {})
 		for c in checks
 	)
 	return [
-		row for row in _loads(raw, [])
+		row for row in _loads(raw, []) if row["key"] not in unverified_outlets
 		if row["key"] != "gl_control_tieout" or (
 			verified_variance and row.get("gl_variance_override") is True
 			and not row.get("auto") and row.get("by")
@@ -1791,10 +1827,11 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	"""Scheduled run on "Hold and alert": leave the business date, write an
 	Activity log row and message Hotel Admin and Finance."""
 	from kamra.savings import log_action
-	summary = "; ".join(f"{c['title']}: {c['count']}" for c in blockers)
-	msg = (f"Night audit for {bd} was held - {summary}. The business date was "
-	       f"not rolled. Resolve or acknowledge the checks and run the audit "
-	       f"from End of Day.")
+	summary = blocker_summary(blockers)
+	guidance = ("Resolve the checks and run the audit from End of Day."
+	            if any(blocker_requires_resolution(c) for c in blockers)
+	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
+	msg = f"Night audit for {bd} was held - {summary}. The business date was not rolled. {guidance}"
 	log_action("night_audit_held", "Property", property, property,
 	           rationale=msg, agent_name="Night Audit", autonomy="Full",
 	           channel="API",
@@ -1804,7 +1841,7 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	try:
 		name = frappe.db.get_value("Property", property, "property_name") or property
 		alert_staff(property, ("Hotel Admin", "Finance"),
-		            f"Night audit held - {name}", f"{name}: {msg}")
+		            f"Night audit held - {name}", escape(f"{name}: {msg}"))
 	except Exception:
 		frappe.log_error(title=f"Night audit hold alert failed: {property}")
 	return {"held": True, "business_date": bd,
@@ -2420,7 +2457,9 @@ def eod_acknowledge(property: str, key: str, reason: str):
 	check = next((c for c in run_checks(property, bd) if c["key"] == key), None)
 	if not check:
 		frappe.throw(_("Unknown check: {0}").format(key))
-	if key == "gl_control_tieout":
+	if _unverified_outlet(check):
+		frappe.throw(check["action"])
+	if key == "gl_control_tieout" and (check.get("unverified") or check["count"]):
 		validate_gl_variance_override(property, check, reason)
 	if check["severity"] != "block" or not check["count"]:
 		frappe.throw(_("{0} is not blocking the audit - nothing to "
@@ -2609,7 +2648,10 @@ def eod_overview():
 			as_dict=True, order_by="business_date desc")
 		stuck = stuck_business_date(p.name)
 		held = _last_hold(p.name)
+		unverified = [{k: c[k] for k in ("key", "title", "severity", "unverified", "action", "outlet_warning")}
+		              for c in (tills, pos) if _unverified_outlet(c)]
 		out.append({
+			**({"unverified_checks": unverified} if unverified else {}),
 			"property": p.name, "property_name": p.property_name or p.name,
 			"business_date": bd, "property_now": str(now)[:16],
 			"next_auto_run": next_auto_run(p.name, bd, now),

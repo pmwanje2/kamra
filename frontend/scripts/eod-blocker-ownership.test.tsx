@@ -3,14 +3,16 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
+import EndOfDay from "../src/screens/EndOfDay"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 
-const { session, acknowledge, run } = vi.hoisted(() => {
+const { overview, session, acknowledge, run } = vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
-  return { session: vi.fn(), acknowledge: vi.fn(), run: vi.fn() }
+  return { overview: vi.fn(), session: vi.fn(), acknowledge: vi.fn(), run: vi.fn() }
 })
 vi.mock("../src/lib/eod", async (original) => ({
   ...await original<typeof import("../src/lib/eod")>(),
+  eodOverview: overview, auditHistory: vi.fn(async () => []),
   eodSession: session, eodAcknowledge: acknowledge, eodProgress: vi.fn(), runNightAudit: run,
 }))
 vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
@@ -158,4 +160,46 @@ it.each([
   await act(async () => close.click())
   if (test.disabled) expect(run).not.toHaveBeenCalled()
   else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
+})
+
+it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  const warning = "Outlet verification unavailable. Figures shown are partial."
+  session.mockResolvedValue({
+    business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    checks: [{ key, title: key, severity: "block", count: 0, items: [], unverified: true, action: warning }],
+    acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert",
+  })
+  await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  const needs = [...host.querySelectorAll("h2")].find(h => h.textContent === "Needs you")?.closest("section")
+  expect(needs?.textContent).toContain(warning)
+  expect(needs?.textContent).not.toContain("Override with reason")
+  expect(needs?.textContent).not.toMatch(/Every till is closed|Every outlet bill is settled/)
+  const summary = [...host.querySelectorAll("span")].find(el => el.textContent === "0 of 1 checks clear")?.parentElement
+  expect(summary?.textContent).not.toMatch(/override/i)
+  expect(summary?.textContent).toMatch(/restore outlet verification/i)
+  expect(host.textContent).not.toContain("Everything is clear")
+  expect(button(/^Close /)).toBeDisabled()
+})
+
+it.each([
+  ["open_tills", 0, "Not verified", "0"],
+  ["open_pos_bills", 0, "0", "Not verified"],
+  ["open_tills", 3, "3 (partial)", "3"],
+  ["open_pos_bills", 3, "3", "3 (partial)"],
+])("marks only the unverified %s count when the local count is %i", async (key, count, cashiers, bills) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  overview.mockResolvedValue([{
+    property: "Hotel", property_name: "Hotel", business_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    arrivals_pending: 0, departures_pending: 0, open_cashiers: count, open_pos_bills: count, blockers: 1,
+    unverified_checks: [{ key, unverified: true, severity: "block", action: "Outlet offline" }],
+  }])
+  await act(async () => root.render(<MemoryRouter><EndOfDay /></MemoryRouter>))
+  const value = (label: string) => [...host.querySelectorAll("div")].find(el => el.textContent === label)?.nextElementSibling?.textContent
+  expect(value("Open cashiers")).toBe(cashiers)
+  expect(value("Open POS bills")).toBe(bills)
 })
