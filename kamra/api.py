@@ -10057,7 +10057,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
                         supervisor_user: str | None = None,
                         supervisor_pin: str | None = None,
                         fixed_held: bool = False, group_plan_only: bool = False,
-                        capability_only: bool = False):
+                        capability_only: bool = False, correction_requires_pin: bool = True):
 	"""The rules for a reservation or walk-in discount, on the nights it
 	prices ({date, base_rate, discount_amount, rate, gst_rate} - a quote's
 	nights or a booking's locked rows).
@@ -10213,11 +10213,11 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	           supervisors=supervisors_for(property, exclude=frappe.session.user)
 	           if needs_supervisor and not agent and not capability_only else [])
 	if capability_only:
-		# FolioView always supplies the caller's PIN. Even a waived gate checks
-		# a separate approver when a PIN is supplied for a governed discount.
+		# A waived discount still checks a separate approver if the correction
+		# supplies the caller's PIN.
 		out["can_self_approve"] = (
 			not agent and reason_ok and (eligible or not requires_eligible_plan)
-			and not fixed_rate_denied and not (needs_supervisor or g.waived)
+			and not fixed_rate_denied and not needs_supervisor and not (g.waived and correction_requires_pin)
 		)
 	if not check or not discounted:
 		return out
@@ -11352,17 +11352,11 @@ def _charged_night_correction_amount(property, lines):
 	return round(sum(map(abs, deltas.values())), _currency_places(property))
 
 
-def _can_self_approve_charged_nights(doc) -> bool:
-	"""FolioView supplies the caller's PIN, with no second approver."""
-	from copy import deepcopy
-	from kamra.approval_policy import gate, is_agent_origin
+def _can_sign_charged_nights_with_pin(property: str) -> bool:
 	from kamra.authz import _pin_scope_allows, _property_company, approval_pin_state, doa_floor_bridge_active
-	from kamra.room_statistics import category_rules
 
-	if is_agent_origin() or doa_floor_bridge_active():
-		return False
 	user = frappe.session.user
-	if not _pin_scope_allows(user, doc.property, _property_company(doc.property)):
+	if doa_floor_bridge_active() or not _pin_scope_allows(user, property, _property_company(property)):
 		return False
 	if not frappe.db.get_value("User", user, "enabled"):
 		return False
@@ -11372,14 +11366,23 @@ def _can_self_approve_charged_nights(doc) -> bool:
 		state = approval_pin_state(user, bridge_active=False)
 	except (frappe.PermissionError, frappe.ValidationError):
 		return False
-	pin_ready = (state["has_pin"] and not state["must_reset"] and not state["locked"]
-	             and frappe.db.exists("Cashier PIN", user))
-	if not pin_ready and gate(doc.property, "manager_resign", legacy_required=True).required:
+	return bool(state["has_pin"] and not state["must_reset"] and not state["locked"]
+	            and frappe.db.exists("Cashier PIN", user))
+
+
+def _can_self_approve_charged_nights(doc) -> bool:
+	"""Can FolioView submit the correction with just the caller's credentials?"""
+	from copy import deepcopy
+	from kamra.approval_policy import gate, is_agent_origin
+	from kamra.room_statistics import category_rules
+
+	if is_agent_origin():
 		return False
 	employee_category = doc.get("rate_category") in category_rules(doc.property).require_employee_beneficiary
 	discounted = doc.has_discount()
-	if pin_ready and not employee_category and not discounted:
-		return True
+	if not employee_category and not discounted and gate(doc.property, "manager_resign", legacy_required=True).required:
+		# The property always requires a PIN. No rate preview is needed here.
+		return _can_sign_charged_nights_with_pin(doc.property)
 	# Compare the rates the save would write, including posted nights for an
 	# employee benefit. Requoting sets flags, so work on a copy.
 	preview = deepcopy(doc)
@@ -11387,11 +11390,10 @@ def _can_self_approve_charged_nights(doc) -> bool:
 	try:
 		rows = preview.quote_night_rows(preview.requote())
 		hold = preview.hold_charged_nights(rows, correct=True)
-		if not pin_ready:
-			# A property waiver can still require a PIN above its amount limit.
-			amount = _charged_night_correction_amount(doc.property, hold["lines"])
-			if gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount).required:
-				return False
+		amount = _charged_night_correction_amount(doc.property, hold["lines"])
+		requires_pin = gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount).required
+		if requires_pin and not _can_sign_charged_nights_with_pin(doc.property):
+			return False
 		if employee_category and not preview.keeps_employee_benefit(doc, rows):
 			return False
 		if not discounted or preview.flags.get("kamra_room_pinned"):
@@ -11401,7 +11403,8 @@ def _can_self_approve_charged_nights(doc) -> bool:
 			return True
 		gov = discount_governance(doc.property, doc.room_type, doc.rate_plan, nights,
 		                          reason_code=doc.get("discount_reason"),
-		                          fixed_held=doc.holds_manager_fixed_rate(), capability_only=True)
+		                          fixed_held=doc.holds_manager_fixed_rate(), capability_only=True,
+		                          correction_requires_pin=requires_pin)
 	except (frappe.ValidationError, frappe.PermissionError):
 		return False
 	return gov["can_self_approve"]
