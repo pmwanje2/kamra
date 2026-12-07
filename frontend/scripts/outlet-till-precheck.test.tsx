@@ -40,7 +40,42 @@ it.each([
 })
 
 const dictionaries = import.meta.glob<Record<string, string>>("../src/i18n/locales/*.json", { eager: true, import: "default" })
-const tillKeys = [
+const tillDrillDownKeys = [
+  // Till table and shared table controls
+  "Cashier",
+  "Business date",
+  "Opened",
+  "Float",
+  "Transactions",
+  "Cash taken",
+  "Every till is closed.",
+  "Search",
+  "{n} of {m}",
+  // Check status and acknowledgement
+  "Not verified",
+  "Reason",
+  "Override with reason",
+  "Acknowledged by {who} at {when}: {why}",
+  "This blocks the audit. Fix it above, or override it with a reason - your name and the time are recorded on the audit.",
+  "This blocks the audit. Reconcile the variance above, or override with an explanatory note of at least 10 characters if policy permits.",
+  // Variance details and reconciliation actions
+  "Timing variance",
+  "Unexplained variance",
+  "Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.",
+  "Close till",
+  "Wait for the POS merge",
+  "Retry the POS merge",
+  "Review the invoice posted after cutoff",
+  "Check POS consolidation",
+  "Accounting GL control tie-out",
+  "Reconcile the control account variance in Accounting before closing the business date.",
+  // GL variance FixHelp
+  "How to clear this",
+  "One or more hotel subledger control buckets do not match the posted general ledger balances within currency tolerance.",
+  "Review the five control buckets below to identify which account has a variance.",
+  "Verify any unposted invoices, unsubmitted payment entries, or manual journal entries posted to control accounts.",
+  "Reconcile the ledger variance in Accounting and reload End of Day to confirm Control Tie-Out: Balanced.",
+  "Only Finance or Hotel Admin may override a verified variance when property policy permits it, with an explanatory note of at least 10 characters. Unverified tie-outs cannot be overridden.",
   "Resolve",
   "Close each till under Finance → Cashier: count the cash and record the variance.",
   "Close outlet tills in the outlet POS.",
@@ -63,9 +98,9 @@ const tillKeys = [
   "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it."
 ]
 
-it.each(["ar", "de", "es", "fil", "fr", "id", "pt", "zh-CN"])("translates till actions and guidance in %s", lang => {
+it.each(["ar", "de", "es", "fil", "fr", "id", "pt", "zh-CN"])("translates the till table, FixHelp, and variance details in %s", lang => {
   const dictionary = dictionaries[`../src/i18n/locales/${lang}.json`]
-  expect(tillKeys.filter(key => !dictionary[key]?.trim())).toEqual([])
+  expect(tillDrillDownKeys.filter(key => !dictionary[key]?.trim())).toEqual([])
 })
 
 function AssistantPrompt() {
