@@ -192,11 +192,7 @@ def _read_open_outlets(reader, property: str, bd: str):
 	"""Convert only failures from the optional outlet read into checklist warnings."""
 	from kamra.outlet_checks import read_outlet_report
 
-	try:
-		return read_outlet_report(lambda: reader(property, business_date=bd))
-	except Exception as exc:
-		return None, {"status": "Unverified", "reason": "outlet_read_failed",
-		              "message": str(exc) or _("Outlet verification unavailable. Figures shown are partial.")}
+	return read_outlet_report(lambda: reader(property, business_date=bd), for_close=True)
 
 
 def _outlet_check_result(check, warning):
