@@ -119,6 +119,29 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 				self.assertEqual((row["fx_amount"], row["amount"]), (tender, home))
 				self.assertAlmostEqual(out["balance"], balance - home)
 
+	def test_reservation_advance_quote_uses_its_guest_folio(self):
+		from kamra import cashier
+		from kamra.folio import open_folio
+
+		self.publish(TODAY, 10, "USD")
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
+		cashier.open_session(PROP_A, 0)
+		# Quoting before a folio exists must leave the booking untouched.
+		first = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertEqual(first["home_amount"], 100)
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+
+		folio = open_folio(res)
+		api.add_folio_charge(folio, "Misc", "Historical charge", 100)
+		line = frappe.get_doc("Folio", folio).charges[-1]
+		frappe.db.set_value("Folio Charge", line.name, {"amount": 100.25, "total": 100.25})
+		frappe.db.set_value("Folio", folio, {"charges_total": 100.25, "grand_total": 100.25, "balance": 100.25})
+		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertEqual(preview["home_amount"], 100.30)
+		posted = api.record_advance(res.name, 10.03, "Cash", currency="USD", quote_id=preview["quote_id"])
+		self.assertEqual((posted["folio"], posted["paid"]), (folio, preview["home_amount"]))
+		self.assertAlmostEqual(frappe.get_doc("Folio", folio).balance, -0.05)
+
 	def test_quote_reports_the_postable_usd_amount(self):
 		self.publish(TODAY, 10, "USD")
 		quote = ledger.payment_rate(PROP_A, "USD", 10.025)

@@ -588,3 +588,21 @@ it.each(["confirm", "edit", "close", "unmount"])("honors %s while waiting for th
     unlock.mockReset()
   }
 })
+
+it("formats the trip and leg advance in KWD when workspace money is USD", async () => {
+  const money = await vi.importActual<typeof import("../src/lib/money")>("../src/lib/money")
+  const workspace = money.locale()
+  const previous = workspace.currency
+  workspace.currency = "USD"
+  try {
+    const trip = { name: "ITN-1", status: "Confirmed", guest_name: "Musa", total: 10.01, advance_due: 1.001,
+      legs: [{ reservation: "R", property: "Hotel", status: "Confirmed", currency: "KWD", currency_symbol: "KD ",
+        amount_after_tax: 10.01, advance_percent: 10, deposit_due: 1.001 }] }
+    vi.mocked(call).mockImplementation(async method => method.endsWith(".list_itineraries") ? [trip]
+      : method.endsWith(".get_itinerary") ? trip : null)
+    await render(<CRS />)
+    await act(async () => button(/ITN-1/).click())
+    expect.soft(host.textContent).toContain("advance due KD 1.001")
+    expect(host.querySelector("ol")?.textContent).toContain("Advance due KD 1.001 (10%)")
+  } finally { workspace.currency = previous }
+})

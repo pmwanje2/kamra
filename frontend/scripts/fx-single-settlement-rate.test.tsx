@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import DepositPanel from "../src/components/DepositPanel"
 import FolioView from "../src/screens/FolioView"
 import { SettlementPreview } from "../src/components/SettlementPreview"
 import { tenderAmount } from "../src/components/TenderPicker"
@@ -97,3 +98,28 @@ it.each([["USD", usd.rate], ["EUR", 4451.67], ["GBP", 5202.35]] as const)(
       expect(preview).not.toContain("Change due")
     }
   })
+
+it("fills the lower USD cent when its exact half-shilling posts in full", () => {
+  expect(Number(tenderAmount(6912, "USD", "UGX", { USD: 3005 }))).toBe(2.30)
+})
+
+it("requests and displays the reservation's historical FX settlement quote", async () => {
+  const original = rpc.getMockImplementation()!
+  rpc.mockImplementation(async (method, args) => {
+    if (method.endsWith("list_exchange_rates")) return { settlement_rates: [{ ...usd, settlement_rate: 10 }] }
+    if (method.endsWith("payment_rate")) return { ...usd, rate: 10, home_currency: "UGX",
+      home_decimals: 2, home_amount: 100.30, quote_id: "advance-quote" }
+    return original(method, args)
+  })
+  const click = (label: string) => act(async () => {
+    const button = [...host.querySelectorAll("button")].find(b => b.textContent === label)
+    expect(button, label).toBeDefined()
+    button!.click()
+  })
+  await act(async () => root.render(<DepositPanel reservation="RES" property="Hotel" onChanged={vi.fn()}
+    deposit={{ pct: 10, due: 100.30, expected: 100.30, paid: 0, can_take: true, link_url: null, link_amount: null }} />))
+  await click("Record payment")
+  await click("USD")
+  expect(rpc).toHaveBeenCalledWith("kamra.ledger.payment_rate", { property: "Hotel", reservation: "RES", currency: "USD", amount: 10.03 })
+  expect(host.textContent).toContain("UGX 100.30")
+})

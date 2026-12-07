@@ -245,6 +245,18 @@ class TripAdvanceTestCase(_TripBase):
 		                "end_date": d(5), "adjustment_type": "Percent",
 		                "adjustment_value": 0, "advance_percent": 100}).insert()
 
+	def test_default_advance_matches_sum_of_currency_rounded_leg_dues(self):
+		trip = self.book()
+		for prop in self.properties:
+			make_property(prop, currency="UGX", country="Uganda", deposit_pct=10)
+		for leg in trip["legs"]:
+			frappe.db.set_value("Reservation", leg["reservation"], {"amount_after_tax": 1005, "quote_snapshot": None})
+		summary = crs.get_itinerary(trip["name"])
+		plan = crs.trip_advance_preview(trip["name"])
+		self.assertEqual([leg["share"] for leg in plan["legs"]], [101, 101])
+		self.assertEqual(summary["advance_due"], plan["amount"])
+		self.assertEqual([leg["deposit_due"] for leg in summary["legs"]], [101, 101])
+
 	def test_preview_modes_cover_only_positive_share_properties(self):
 		itn = self.book()
 		currency = itn["legs"][0]["currency"]
@@ -288,6 +300,29 @@ class TripAdvanceTestCase(_TripBase):
 			plan = crs.trip_advance_preview(trip["name"], 1.001)
 		self.assertEqual(plan["amount"], 1.001)
 		self.assertEqual([leg["share"] for leg in plan["legs"]], [0.501, 0.500])
+
+	def test_disabling_another_cashier_keeps_managers_approvals(self):
+		from frappe.auth import LoginManager
+		from kamra import authz
+
+		target = "disabled-cashier@example.test"
+		ensure_user(USER, ["Finance"])
+		ensure_user(target, ["Front Desk"])
+		manager = object.__new__(LoginManager)
+		manager.user = USER
+		keys = [f"kamra_cashier_unlock:{user}" for user in (USER, target)]
+		for key in keys:
+			frappe.cache.set_value(key, "approval-namespace", expires_in_sec=60)
+		try:
+			with authz.act_as(USER), patch.object(frappe.local, "login_manager", manager, create=True):
+				doc = frappe.get_doc("User", target)
+				doc.enabled = 0
+				doc.save(ignore_permissions=True)
+			self.assertIsNone(frappe.cache.get_value(keys[1], use_local_cache=False))
+			self.assertEqual(frappe.cache.get_value(keys[0], use_local_cache=False), "approval-namespace")
+		finally:
+			for key in keys:
+				frappe.cache.delete_value(key)
 
 	def test_cashier_approvals_are_independent_and_reset_together(self):
 		from kamra import authz

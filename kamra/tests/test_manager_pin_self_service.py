@@ -91,6 +91,15 @@ class ManagerPinSelfServiceTest(unittest.TestCase):
 		self.site.tables["Cashier PIN"].append(row)
 		return row
 
+	def test_logout_revokes_the_target_cashier_only(self):
+		for user in (USER, OTHER):
+			self.site.cache.set_value(f"kamra_cashier_unlock:{user}", "namespace-" + user)
+		self.authz.revoke_logout_approvals(SimpleNamespace(user=OTHER))
+		self.assertIsNone(self.site.cache.get_value(f"kamra_cashier_unlock:{OTHER}"))
+		self.assertEqual(self.site.cache.get_value(f"kamra_cashier_unlock:{USER}"), "namespace-" + USER)
+		self.authz.revoke_logout_approvals()
+		self.assertIsNone(self.site.cache.get_value(f"kamra_cashier_unlock:{USER}"))
+
 	def test_named_roles_can_read_property_free_status(self):
 		for role in ROLES:
 			with self.subTest(role=role):
