@@ -116,3 +116,8 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 	def test_floor_authority_requires_a_different_approver(self):
 		with patch.object(self.authz, "_doa_floor_script", return_value="siteops_doa.verify_floor_authority"):
 			self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)
+
+	def test_agent_with_finance_role_cannot_correct_charged_nights(self):
+		self.roles = ["Finance", "Kamra Agent"]
+		invoice = self.api.folio_invoice(self.bill.name)
+		self.assertIs(invoice["charged_night_correction"], False)
