@@ -18,7 +18,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react"
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, matchRoutes, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { call, getCurrentProperty, setCurrentProperty } from "../lib/api"
 import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
@@ -38,7 +38,7 @@ import {
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { CHECK_FIXES } from "../lib/eodFixes"
-import { erpPosUrl } from "../lib/erpBooks"
+import { outletTillUrl } from "../lib/erpBooks"
 import AppLink from "../components/AppLink"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
@@ -66,12 +66,14 @@ interface Column {
 function StepTable({
   cols,
   rows,
+  guidance,
   actions,
   empty,
   currency: propCurrency,
 }: {
   cols: Column[]
   rows: CheckItem[]
+  guidance?: (shown: CheckItem[]) => ReactNode
   actions?: (row: CheckItem) => ReactNode
   empty?: string
   currency?: string
@@ -107,6 +109,7 @@ function StepTable({
   const right = (c: Column) => (c.kind === "money" || c.kind === "num" ? "text-end tabular-nums" : "")
   return (
     <div className="rounded-lg border border-line">
+      {guidance?.(shown)}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle px-3 py-2">
         <label className="relative min-w-0 flex-1 sm:flex-none">
           <Search className="pointer-events-none absolute start-2.5 top-3.5 size-4 text-muted-ink sm:top-2.5" aria-hidden />
@@ -315,15 +318,20 @@ function Message({ tone, children }: { tone: "info" | "warn" | "block" | "ok"; c
 }
 
 /** What to do about a check: usual fixes, ask the agent, or override. */
-function FixHelp({ check, date, canOverride }: { check: Check; date: string; canOverride: boolean }) {
+function FixHelp({ check, count, date, canOverride }: { check: Check; count: number | null; date: string; canOverride: boolean }) {
   const property = decodeURIComponent(useParams().property ?? "")
   const { t } = useT()
   const navigate = useNavigate()
   const fix = CHECK_FIXES[check.key]
   if (!fix) return null
+  const prompt = count === null
+    ? t("For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.", { date })
+    : t(fix.ask(count, date), { n: count, date })
   return (
     <div className="rounded-lg border border-line bg-surface p-3 text-sm">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-ink">{t("How to clear this")}</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-ink">
+        {check.key === "open_tills" ? t("How to close front-desk tills") : t("How to clear this")}
+      </p>
       <p className="mt-1 text-secondary-ink">{t(fix.why)}</p>
       <ol className="mt-2 list-decimal space-y-1 ps-5 text-secondary-ink">
         {fix.steps.map((st) => (
@@ -341,7 +349,7 @@ function FixHelp({ check, date, canOverride }: { check: Check; date: string; can
         <Button
           variant="outline"
           className="min-h-11 px-3 text-xs md:min-h-8"
-          onClick={() => navigate("/assistant", { state: { prompt: translate(fix.ask(check.count, date)), property } })}
+          onClick={() => navigate("/assistant", { state: { prompt, property } })}
         >
           <Sparkles className="me-1.5 size-3.5" aria-hidden />
           {t("Ask {assistant} to help")}
@@ -376,9 +384,6 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
   const items = summary.reconciling_items ?? []
   const timing = !!summary.timing_variance || ["timing", "mixed"].includes(summary.variance_kind ?? "") || items.length > 0
   if (!timing && summary.unexplained_variance == null) return null
-  const pos = erpPosUrl()
-  // The bridge validates a site-local POS path. Desk routes cannot close outlet tills.
-  const closeUrl = pos && !/^\/app(?:\/|$)/i.test(new URL(pos, window.location.origin).pathname) ? pos : null
   const amount = (value: number) => [summary.currency, fmtAmount(value, summary.currency, summary.precision)].filter(Boolean).join(" ")
   return (
     <Message tone="warn">
@@ -391,8 +396,10 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
         {items.map((item, index) => {
           const open = item.reason === "open_till" || item.reason === "later_posting_date_unconsolidated"
           let action
-          if (open) action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
-          else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
+          if (open) {
+            const closeUrl = outletTillUrl(item.till)
+            action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
+          } else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
           else if (item.reason === "merge_failed") action = t("Retry the POS merge")
           else if (item.reason === "consolidated_after_as_of_date") action = t("Review the invoice posted after cutoff")
           else action = t("Check POS consolidation")
@@ -401,6 +408,14 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
       </ul>
     </Message>
   )
+}
+
+function isHubOrSelf(to: string) {
+  return matchRoutes([{ path: "/end-of-day/:property?" }], to) !== null
+}
+
+function frontDeskTillCount(check: Check) {
+  return check.front_desk_count ?? check.items.filter((row) => row.source !== "outlet").length
 }
 
 function CheckBlock({
@@ -420,7 +435,10 @@ function CheckBlock({
   if (!check) return null
   const ack = state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
-  const hasOutletTills = check.key === "open_tills" && check.items?.some((row) => row.source === "outlet")
+  const isTillCheck = check.key === "open_tills"
+  const localTillCount = isTillCheck ? frontDeskTillCount(check) : undefined
+  const unknownTillBreakdown = isTillCheck && check.truncated && check.front_desk_count == null
+  const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
   const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
   const minReasonLen = financeOverride ? 10 : 3
@@ -434,17 +452,17 @@ function CheckBlock({
             {check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
-        {check.resolve && needsAttention && !hasOutletTills && (
+        {check.resolve && needsAttention && !isHubOrSelf(check.resolve) && !cashierLinkWithoutLocalTills && (
           <AppLink to={check.resolve} className="text-xs text-accent-ink hover:underline">
             {t("Resolve")} →
           </AppLink>
         )}
       </div>
-      {needsAttention && (check.key !== "fx_expiry" || check.unverified) && <p className="text-xs text-muted-ink">
-        {hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.") : t(check.action)}
-      </p>}
-      {needsAttention && !hasOutletTills && !state.ran && check.severity !== "info" && (
-        <FixHelp check={check} date={state.business_date} canOverride={canOverride} />
+      {needsAttention && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
+        <p className="text-xs text-muted-ink">{t(check.action)}</p>
+      )}
+      {needsAttention && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
+        <FixHelp check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
       {blocking && !ack && !state.ran && canOverride && (
@@ -869,9 +887,29 @@ export default function EndOfDayWizard() {
         )
       case "open_tills": {
         const blind = !!state.blind_count
+        const localCount = frontDeskTillCount(c)
+        const mayHaveOutletTills = c.front_desk_count == null
+          ? c.truncated || items.some(row => row.source === "outlet")
+          : c.count > localCount
+        const instruction = !mayHaveOutletTills ? t(c.action) : localCount === 0
+          ? t("Close outlet tills in the outlet POS.")
+          : t("Close outlet tills in the outlet POS. Count and close local tills here.")
         return (
           <StepTable
             currency={wizardCurrency}
+            guidance={(shown) => {
+              const listUrl = mayHaveOutletTills && !shown.some(row => row.source === "outlet") && outletTillUrl()
+              return (
+                <p className="px-3 pt-2 text-xs text-muted-ink">
+                  {instruction}
+                  {listUrl && (
+                    <a href={listUrl} className="ms-2 text-accent-ink underline">
+                      {t("Close in outlet POS")} <span aria-hidden="true">↗</span>
+                    </a>
+                  )}
+                </p>
+              )
+            }}
             cols={[
               { key: "cashier_id", label: "Cashier", render: (r) => String(r.cashier_id || r.user_name || r.user || r.outlet || r.terminal || r.session || "") },
               { key: "business_date", label: "Business date", kind: "date" },
@@ -884,7 +922,12 @@ export default function EndOfDayWizard() {
             empty={translate("Every till is closed.")}
             actions={(r) => {
               if (state.ran) return null
-              if (r.source === "outlet") return <span className="text-xs text-muted-ink">{t("Close in outlet POS")}</span>
+              if (r.source === "outlet") {
+                const url = outletTillUrl(typeof r.session === "string" ? r.session : undefined)
+                return url
+                  ? <a href={url} className="text-xs text-accent-ink underline">{t("Close in outlet POS")} <span aria-hidden="true">↗</span></a>
+                  : <span className="text-xs text-muted-ink">{t("Close in outlet POS")}</span>
+              }
               return (
                 <div className="flex flex-wrap items-center justify-end gap-1.5 md:gap-1">
                   <input

@@ -7676,5 +7676,18 @@
   "Use your hotel account to continue.": "Usa tu cuenta del hotel para continuar.",
   "Central sign-in is unavailable. Contact your hotel administrator.": "El inicio de sesión centralizado no está disponible. Contacta con el administrador de tu hotel.",
   "Loading sign-in options…": "Cargando las opciones de inicio de sesión…",
-  "Unable to load sign-in options.": "No se pudieron cargar las opciones de inicio de sesión."
+  "Unable to load sign-in options.": "No se pudieron cargar las opciones de inicio de sesión.",
+  "Close each till under Finance → Cashier: count the cash and record the variance.": "Cierre cada caja en Finanzas → Caja: cuente el efectivo y registre la diferencia.",
+  "Close outlet tills in the outlet POS.": "Cierre las cajas de cada punto de venta en su TPV.",
+  "How to close front-desk tills": "Cómo cerrar las cajas de recepción",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Revise las cajas de recepción abiertas el {date} (total: {n}). Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla.",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "Revise las cajas de recepción abiertas el {date}. Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla.",
+  "This blocks the audit. Reconcile the variance above, or override with an explanatory note of at least 10 characters if policy permits.": "Esta diferencia impide cerrar la auditoría. Concíliela o, si la política lo permite, autorice una excepción con una justificación de al menos 10 caracteres.",
+  "Accounting GL control tie-out": "Conciliación de las cuentas de control del libro mayor",
+  "Reconcile the control account variance in Accounting before closing the business date.": "Concilie la diferencia de la cuenta de control en Contabilidad antes de cerrar la fecha operativa.",
+  "One or more hotel subledger control buckets do not match the posted general ledger balances within currency tolerance.": "La diferencia entre uno o más grupos de control de los auxiliares del hotel y los saldos contabilizados en el libro mayor supera la tolerancia de la moneda.",
+  "Review the five control buckets below to identify which account has a variance.": "Revise los cinco grupos de control siguientes para identificar la cuenta que presenta una diferencia.",
+  "Verify any unposted invoices, unsubmitted payment entries, or manual journal entries posted to control accounts.": "Revise las facturas sin contabilizar, los registros de pago pendientes de envío y los asientos manuales contabilizados en las cuentas de control.",
+  "Reconcile the ledger variance in Accounting and reload End of Day to confirm Control Tie-Out: Balanced.": "Concilie la diferencia en Contabilidad y vuelva a cargar el cierre del día para confirmar que las cuentas de control cuadran.",
+  "Only Finance or Hotel Admin may override a verified variance when property policy permits it, with an explanatory note of at least 10 characters. Unverified tie-outs cannot be overridden.": "Solo Finanzas o el administrador del hotel pueden autorizar una excepción por una diferencia verificada si la política del establecimiento lo permite. Se requiere una justificación de al menos 10 caracteres. No se admiten excepciones para conciliaciones sin verificar."
 }

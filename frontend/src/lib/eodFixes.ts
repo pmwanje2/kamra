@@ -64,7 +64,7 @@ export const CHECK_FIXES: Record<string, CheckFix> = {
       { text: "See every till and who holds it.", to: "/cashier/board", cta: "All tills" },
     ],
     override: "The till stays open and rolls into tomorrow with its float and takings. Variance is not recorded for tonight.",
-    ask: (n, d) => `${n} cashier tills are still open for ${d}. Tell me who holds each, what it should contain, and who to chase to count and close it.`,
+    ask: () => "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.",
   },
   rate_variance: {
     why: "Room nights posted at a different rate from the one booked.",

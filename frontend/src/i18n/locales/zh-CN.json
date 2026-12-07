@@ -7609,5 +7609,18 @@
   "Use your hotel account to continue.": "请使用酒店账号继续。",
   "Central sign-in is unavailable. Contact your hotel administrator.": "集中登录暂不可用。请联系酒店管理员。",
   "Loading sign-in options…": "正在加载登录选项…",
-  "Unable to load sign-in options.": "无法加载登录选项。"
+  "Unable to load sign-in options.": "无法加载登录选项。",
+  "Close outlet tills in the outlet POS.": "请在各营业点的收银系统中关闭其钱箱。",
+  "Count and close": "清点并关闭",
+  "How to close front-desk tills": "如何关闭前台钱箱",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "请核查 {date} 尚未关闭的前台钱箱（共 {n} 个）。列出每个钱箱的负责人、预计余额，以及应负责清点和关闭钱箱的人员。",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "请核查 {date} 尚未关闭的前台钱箱。列出每个钱箱的负责人、预计余额，以及应负责清点和关闭钱箱的人员。",
+  "This blocks the audit. Reconcile the variance above, or override with an explanatory note of at least 10 characters if policy permits.": "此差异会阻止夜审。请先核对并处理上述差异。如果酒店政策允许，也可填写至少 10 个字符的说明后特批放行。",
+  "Accounting GL control tie-out": "总账控制账户核对",
+  "Reconcile the control account variance in Accounting before closing the business date.": "请先在会计模块中核对并处理控制账户差异，再关闭营业日。",
+  "One or more hotel subledger control buckets do not match the posted general ledger balances within currency tolerance.": "酒店明细账中至少有一组控制账户的余额与总账已过账余额之差超出了该币种的容差。",
+  "Review the five control buckets below to identify which account has a variance.": "请检查下方五组控制账户，找出存在差异的账户。",
+  "Verify any unposted invoices, unsubmitted payment entries, or manual journal entries posted to control accounts.": "请核查尚未过账的发票、尚未提交的收付款凭证，以及手工记入控制账户的日记账分录。",
+  "Reconcile the ledger variance in Accounting and reload End of Day to confirm Control Tie-Out: Balanced.": "请在会计模块中核对并处理账簿差异，再重新加载日结页面，确认控制账户核对结果为平衡。",
+  "Only Finance or Hotel Admin may override a verified variance when property policy permits it, with an explanatory note of at least 10 characters. Unverified tie-outs cannot be overridden.": "仅在酒店政策允许时，财务人员或酒店管理员才可对已核实的差异特批放行，并须填写至少 10 个字符的说明。尚未核实的对账结果不可特批放行。"
 }
