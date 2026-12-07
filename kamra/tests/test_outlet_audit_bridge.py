@@ -731,3 +731,85 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		row, = rows
 		self.assertEqual((row["mode"], row["direct_tenders"], row["expected"], row["difference"]), ("Cash", 10, 10, 0))
 		self.assertTrue(row["mode_breakdown_unverified"])
+
+	def _cash_menu(self, label, price):
+		outlet = frappe.get_doc({"doctype": "POS Outlet", "property": PROP_A, "outlet_name": label,
+		                         "outlet_type": "Restaurant", "gst_rate": 0}).insert().name
+		item = frappe.get_doc({"doctype": "Menu Item", "property": PROP_A, "outlet": outlet,
+		                       "item_name": label + " lunch", "category": "Food", "price": price,
+		                       "available": 1, "prep_station": "Kitchen"}).insert().name
+		return outlet, item
+
+	def _sell_lunch(self, menu):
+		from kamra import pos
+		outlet, item = menu
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
+		pos.pay_order(order, "Cash")
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_grill_till_serves_only_cafe(self):
+		grill, _ = self._cash_menu("Grill", 15)
+		cafe = self._cash_menu("Café", 20)
+		terminal = cashier.save_terminal(PROP_A, "Grill till", outlet=grill)["name"]
+		session = cashier.open_session(PROP_A, cashier_terminal=terminal)["name"]
+		self._sell_lunch(cafe)
+		cashier.close_session(session, counted_cash=20)
+
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Balanced")
+		row, = audit["till_reconciliation"]
+		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (cafe[0], 20, 20, 0))
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_shared_till_compares_each_session_once(self):
+		grill = self._cash_menu("Grill", 15)
+		cafe = self._cash_menu("Café", 20)
+		terminal = cashier.save_terminal(PROP_A, "Grill till", outlet=grill[0])["name"]
+
+		def close_shift():
+			session = cashier.open_session(PROP_A, cashier_terminal=terminal)["name"]
+			self._sell_lunch(cafe)
+			self._sell_lunch(grill)
+			cashier.close_session(session, counted_cash=35)
+			return session
+
+		first = close_shift()
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Balanced")
+		row, = audit["till_reconciliation"]
+		self.assertEqual((row["session"], row["direct_tenders"], row["expected"], row["difference"]), (first, 35, 35, 0))
+		self.assertCountEqual([(t["outlet"], t["amount"]) for t in audit["payments_by_mode"]], [(cafe[0], 20), (grill[0], 15)])
+
+		frappe.db.set_value("Cashier Session", first, "system_cash", 40)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Out of Balance")
+		row, = audit["till_variance"]
+		self.assertEqual((row["session"], row["difference"]), (first, -5))
+
+		# Equal and opposite session discrepancies must both remain visible.
+		second = close_shift()
+		frappe.db.set_value("Cashier Session", second, "system_cash", 30)
+		variances = self.pack()["pos_audit"]["till_variance"]
+		self.assertCountEqual([(r["session"], r["difference"]) for r in variances], [(first, -5), (second, 5)])
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_cash_sale_without_tills(self):
+		from kamra import settings
+		from kamra.tests.test_billing_approvals_split import set_setting
+
+		self.addCleanup(settings.clear_cache, PROP_A)
+		set_setting(PROP_A, "use_cashier_tills", 0)
+		cafe = self._cash_menu("Café", 20)
+		self._sell_lunch(cafe)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Balanced")
+		self.assertFalse(audit["till_reconciliation_applicable"])
+		self.assertEqual(audit["till_variance"], [])
+		row, = audit["till_reconciliation"]
+		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (cafe[0], 20, None, None))
+
+		set_setting(PROP_A, "use_cashier_tills", 1)
+		audit = self.pack()["pos_audit"]
+		self.assertTrue(audit["till_reconciliation_applicable"])
+		self.assertEqual(audit["status"], "Out of Balance")
+		self.assertEqual([r["difference"] for r in audit["till_variance"]], [20])
