@@ -283,6 +283,9 @@ class CorrectionSignOffTests(RoundFourTestCase):
 		self.finance()
 		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
 		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+		invoice = self.as_user(FIN, api.folio_invoice, folio)
+		self.assertIs(invoice["charged_night_correction"], False)
 		# the person correcting never signs their own discount off
 		with self.assertRaises(frappe.PermissionError) as raised:
 			self.correct(FIN, pin="2468")
@@ -298,6 +301,9 @@ class CorrectionSignOffTests(RoundFourTestCase):
 			 "discount_reason": "ADJ-RATE"}], supervisor_user=GM, supervisor_pin="4321")
 		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
 		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+		invoice = self.as_user(GM, api.folio_invoice, folio)
+		self.assertIs(invoice["charged_night_correction"], False)
 		with self.assertRaises(frappe.PermissionError) as raised:
 			self.correct(GM, pin="4321")
 		self.assertIn("SUPERVISOR_SELF_APPROVAL", str(raised.exception))

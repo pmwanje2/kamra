@@ -65,6 +65,7 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 		super().setUp()
 		self.authz.restricted_properties = lambda user=None: None
 		stay = self.stay = self.add("Reservation", "RES", property="Test Hotel", room_type="STD", auto_price=1, status="Checked In")
+		stay.has_discount = lambda: False
 		folio = self.bill = self.add("Folio", "FOL", property=stay.property, folio_type="Guest", status="Open",
 		                 reservation=stay.name, charges=[], payments=[])
 		folio.as_dict = lambda: {k: v for k, v in folio.items() if not callable(v)}
@@ -111,3 +112,7 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 		self.authz.restricted_properties = lambda user=None: {self.bill.property}
 		self.stay.property = "Other Hotel"
 		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)
+
+	def test_floor_authority_requires_a_different_approver(self):
+		with patch.object(self.authz, "_doa_floor_script", return_value="siteops_doa.verify_floor_authority"):
+			self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)

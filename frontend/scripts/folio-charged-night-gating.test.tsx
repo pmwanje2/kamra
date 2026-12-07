@@ -13,6 +13,9 @@ vi.mock("../src/lib/api", async original => ({
   ...await original<typeof import("../src/lib/api")>(), call: rpc, getCurrentProperty: () => "Hotel",
 }))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => auth }))
+vi.mock("../src/components/AllowanceRequests", () => ({
+  default: ({ onChanged }: { onChanged: () => void }) => <button data-testid="reload" onClick={onChanged}>Reload</button>,
+}))
 afterEach(() => vi.unstubAllGlobals())
 
 function invoiceFor(name: string, enabled: boolean) {
@@ -99,4 +102,73 @@ it.each(["pending", "edited"])("discards the %s correction on navigation", async
     await act(async () => root.unmount())
     router.dispose()
   }
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+async function openFolioA(invoice: (name: string) => unknown, preview: () => unknown) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  auth.roles = ["Finance"]
+  rpc.mockReset().mockImplementation(async (method, args) => {
+    if (method === "kamra.api.folio_invoice") return invoice(args.folio)
+    if (method === "kamra.api.correct_charged_nights") return preview()
+    if (method.endsWith("linked_records")) return { folios: [], reservations: [] }
+    if (method.endsWith("folio_windows_overview")) return { windows: [] }
+    return []
+  })
+  const router = createMemoryRouter([{ path: "/billing/:name", element: <FolioView /> }], {
+    initialEntries: ["/billing/A"],
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  await act(async () => root.render(<RouterProvider router={router} />))
+  return { host, router, close: async () => {
+    await act(async () => root.unmount())
+    router.dispose()
+  } }
+}
+
+it("waits for the new invoice when returning to A before B loads", async () => {
+  const b = deferred<ReturnType<typeof invoiceFor>>()
+  const freshA = deferred<ReturnType<typeof invoiceFor>>()
+  const invoice = vi.fn().mockReturnValueOnce(invoiceFor("A", true))
+    .mockReturnValueOnce(b.promise).mockReturnValueOnce(freshA.promise)
+  const preview = vi.fn(() => ({ nights: [{ date: "2030-01-01", charged: 20, new: 10 }] }))
+  const { host, router, close } = await openFolioA(invoice, preview)
+  try {
+    expect(host.textContent).toContain("Correct charged nights")
+    await act(async () => router.navigate("/billing/B"))
+    await act(async () => router.navigate("/billing/A"))
+    expect(invoice.mock.calls).toEqual([["A"], ["B"], ["A"]])
+    expect.soft(preview).toHaveBeenCalledTimes(1)
+    expect.soft(host.textContent).not.toContain("Correct charged nights")
+    await act(async () => {
+      b.resolve(invoiceFor("B", true))
+      freshA.resolve(invoiceFor("A", false))
+    })
+    expect(preview).toHaveBeenCalledTimes(1)
+    expect(host.textContent).not.toContain("Correct charged nights")
+  } finally { await close() }
+})
+
+it.each(["failed", "pending"])("refreshes a %s preview after an unchanged invoice reload", async phase => {
+  const old = deferred<{ nights: { date: string; charged: number; new: number }[] }>()
+  const invoice = vi.fn(() => invoiceFor("A", true))
+  const preview = vi.fn().mockResolvedValue({ nights: [{ date: "2030-02-02", charged: 20, new: 15 }] })
+  if (phase === "failed") preview.mockRejectedValueOnce(new Error("Service unavailable"))
+  else preview.mockReturnValueOnce(old.promise)
+  const { host, close } = await openFolioA(invoice, preview)
+  try {
+    expect(preview).toHaveBeenCalledTimes(1)
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="reload"]')!.click())
+    expect(invoice).toHaveBeenCalledTimes(2)
+    expect.soft(preview).toHaveBeenCalledTimes(2)
+    await act(async () => old.resolve({ nights: [{ date: "2030-01-01", charged: 20, new: 10 }] }))
+    expect.soft(host.textContent).not.toContain("2030-01-01")
+    expect(host.textContent).toContain("2030-02-02")
+  } finally { await close() }
 })
