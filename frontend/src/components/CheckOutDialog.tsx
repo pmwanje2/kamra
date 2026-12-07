@@ -630,9 +630,16 @@ export default function CheckOutDialog(props: {
     }, false)
   }
 
+  function outletMode(b: PendingBill) {
+    const selected = outletModes[b.name]
+    return b.pay_modes.includes(selected) ? selected : b.pay_modes[0]
+  }
+
   function payAtOutlet(b: PendingBill) {
+    const mode = outletMode(b)
+    if (!mode) return
     return run(async () => {
-      await call("kamra.pos.pay_order", { order: b.name, mode: outletModes[b.name] || b.pay_modes[0] })
+      await call("kamra.pos.pay_order", { order: b.name, mode })
     })
   }
 
@@ -1019,7 +1026,7 @@ export default function CheckOutDialog(props: {
                                 <select
                                   aria-label={t("Payment mode")}
                                   className="rounded-lg border border-control bg-surface px-2 py-1.5 text-sm"
-                                  value={outletModes[b.name] || b.pay_modes[0]}
+                                  value={outletMode(b)}
                                   onChange={(e) => setOutletModes((m) => ({ ...m, [b.name]: e.target.value }))}
                                 >
                                   {b.pay_modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}

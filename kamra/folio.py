@@ -3876,11 +3876,15 @@ def settle_no_show_credit(res, action: str, reason: str, mode: str | None = None
 	from kamra.business_date import get_business_date
 	from kamra.ledger import transfer_advances_to_guest
 	bd = str(get_business_date(res.property))
+	if action == "Refund":
+		from kamra.localization import assert_payment_mode
+		mode = mode or "Cash"
+		assert_payment_mode(res.property, mode)
 	transfer_advances_to_guest(res.name, business_date=bd)
 	if action == "Refund":
 		from kamra.api import _refund_folio_payment
-		_refund_folio_payment(folio, credit, mode or "Cash",
-		                      f"No-show credit refund: {reason.strip()}", pin=pin)
+		_refund_folio_payment(folio, credit, mode,
+		                      f"No-show credit refund: {reason.strip()}", pin=pin, tender_validated=True)
 	else:
 		from kamra.api import _pin_guard, _post_folio_charge
 		_pin_guard(folio, pin)

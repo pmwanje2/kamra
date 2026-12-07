@@ -503,6 +503,34 @@ def tender_modes(property: str) -> list[dict] | None:
 	return [{"mode": row["mode"], "currencies": row["currencies"]} for row in rows]
 
 
+def _enabled_tender_matrix(property: str) -> list[dict] | None:
+	"""Intersect the posting matrix with the property's effective payment methods."""
+	from kamra.masters import SYSTEM_TENDER_TYPES, disabled_payment_methods
+
+	matrix = tender_modes(property)
+	if not matrix:
+		return matrix
+	enabled = set(SYSTEM_TENDER_TYPES).difference(disabled_payment_methods(property))
+	enabled.update(payment_modes(pack_for(property), property))
+	return [row for row in matrix if row["mode"] in enabled]
+
+
+def tender_choices(property: str) -> list[dict] | None:
+	"""An absent bridge uses pack defaults; an invalid installed bridge offers nothing."""
+	from kamra.erp_bridge import UnexpectedResponseType
+
+	try:
+		return _enabled_tender_matrix(property)
+	except (ValueError, UnexpectedResponseType):
+		return []
+
+
+def _currency_allows(tender_type, code, home) -> bool:
+	if code == home:
+		return tender_type != "Foreign Cash"
+	return tender_type in FOREIGN_CURRENCY_TENDER_TYPES
+
+
 def assert_payment_mode(property: str, mode: str | None, currency: str | None = None,
                         *, pack_only: bool = False) -> None:
 	"""Validate a new folio tender against the property mapping, when installed."""
@@ -514,12 +542,12 @@ def assert_payment_mode(property: str, mode: str | None, currency: str | None = 
 	)
 
 	tender = payment_tender_type(mode, property)
-	mapped = tender_modes(property)
+	mapped = _enabled_tender_matrix(property)
+	if mode and mode in disabled_payment_methods(property):
+		modes = payment_modes(pack_for(property), property)
+		frappe.throw(frappe._("{0} is not a payment mode here. Pick one of: {1}.")
+		             .format(mode, ", ".join(modes)))
 	if mapped is None:
-		if mode and mode in disabled_payment_methods(property):
-			modes = payment_modes(pack_for(property), property)
-			frappe.throw(frappe._("{0} is not a payment mode here. Pick one of: {1}.")
-			             .format(mode, ", ".join(modes)))
 		if pack_only:
 			modes = payment_modes(pack_for(property), property)
 			if mode not in modes and not (tender == "Foreign Cash" and currency):
@@ -530,9 +558,9 @@ def assert_payment_mode(property: str, mode: str | None, currency: str | None = 
 			from kamra.ledger import home_currency
 			home = home_currency(property)
 			code = (currency or "").strip().upper() or home
-			if code == home and tender == "Foreign Cash":
-				frappe.throw(frappe._("Foreign Cash needs the currency of the notes received."))
-			if code != home and tender not in FOREIGN_CURRENCY_TENDER_TYPES:
+			if not _currency_allows(tender, code, home):
+				if code == home:
+					frappe.throw(frappe._("Foreign Cash needs the currency of the notes received."))
 				frappe.throw(frappe._("{0} is not available for payments in {1}.").format(mode, code))
 		return
 	from kamra.ledger import home_currency
@@ -548,39 +576,30 @@ def assert_payment_mode(property: str, mode: str | None, currency: str | None = 
 def _matrix_allows(matrix, mode, currency, tender_type, *, property, home) -> bool:
 	from kamra.masters import default_mode_for_tender, is_system_payment_method
 
-	if currency == home and tender_type == "Foreign Cash":
+	if not _currency_allows(tender_type, currency, home):
 		return False
-	if currency != home:
-		if tender_type not in FOREIGN_CURRENCY_TENDER_TYPES:
-			return False
-		if tender_type in ("Cash", "Foreign Cash") and is_system_payment_method(mode, property):
-			# Some bridges report the posted mode; others group all notes under Cash.
-			fx_cash = default_mode_for_tender(property, "Foreign Cash")
-			mode = (fx_cash if any(row["mode"] == fx_cash for row in matrix)
-			        else default_mode_for_tender(property, "Cash"))
+	if currency != home and tender_type in ("Cash", "Foreign Cash") and is_system_payment_method(mode, property):
+		# Some bridges report the posted mode; others group all notes under Cash.
+		fx_cash = default_mode_for_tender(property, "Foreign Cash")
+		mode = (fx_cash if any(row["mode"] == fx_cash for row in matrix)
+		        else default_mode_for_tender(property, "Cash"))
 	return any(row["mode"] == mode and currency in row["currencies"] for row in matrix)
 
 
 def postable_modes(property: str, currency: str, modes: list[str], *,
                    include_mapped_system: bool = False) -> list[str]:
 	"""Keep the candidates that can post in this currency, in caller order."""
-	from kamra.erp_bridge import UnexpectedResponseType
 	from kamra.ledger import home_currency
-	from kamra.masters import SYSTEM_TENDER_TYPES, disabled_payment_methods, payment_tender_type
+	from kamra.masters import SYSTEM_TENDER_TYPES, payment_tender_type
 
-	try:
-		matrix = tender_modes(property)
-	except (ValueError, UnexpectedResponseType):
-		return []
-	if matrix is None:
-		return modes
-	if include_mapped_system:
-		disabled = disabled_payment_methods(property)
-		mapped_system = (row["mode"] for row in matrix
-		                 if row["mode"] in SYSTEM_TENDER_TYPES and row["mode"] not in disabled)
-		modes = list(dict.fromkeys([*modes, *mapped_system]))
+	matrix = tender_choices(property)
 	home = home_currency(property)
 	code = (currency or "").strip().upper() or home
+	if matrix is None:
+		return [mode for mode in modes if _currency_allows(payment_tender_type(mode, property), code, home)]
+	if include_mapped_system:
+		mapped_system = (row["mode"] for row in matrix if row["mode"] in SYSTEM_TENDER_TYPES)
+		modes = list(dict.fromkeys([*modes, *mapped_system]))
 	return [
 		mode for mode in modes
 		if _matrix_allows(matrix, mode, code, payment_tender_type(mode, property), property=property, home=home)

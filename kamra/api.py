@@ -14896,7 +14896,7 @@ def property_locale(property: str | None = None):
 	if not property or not property.strip():
 		frappe.throw(_("Property is required."), frappe.ValidationError)
 	from kamra.erp_bridge import erp_determines_tax
-	from kamra.localization import front_desk_vocabulary, integrations, pack_for, services_tax_rate, tender_modes
+	from kamra.localization import front_desk_vocabulary, integrations, pack_for, services_tax_rate, tender_choices
 	from kamra.masters import desk_vocabulary
 	from kamra.pricing import tax_basis
 	from kamra.settings import get_setting, list_setting
@@ -14915,7 +14915,7 @@ def property_locale(property: str | None = None):
 			date_fmt = ""
 	from kamra.cashier import cashier_allowed_modes
 	vocab = front_desk_vocabulary(pack, property)
-	t_modes = tender_modes(property)
+	t_modes = tender_choices(property)
 	allowed = cashier_allowed_modes(property)
 	if allowed is not None:
 		allowed_set = set(allowed)
