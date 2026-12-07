@@ -157,6 +157,14 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
     expect(host.textContent).not.toContain(action)
     expect(host.textContent).toContain("close the session on its row below")
     expect.soft(host.textContent).toContain("How to close front-desk tills")
+    expect(host.querySelector('a[href="/pos/open-entries"]')).toBeNull()
+    const search = host.querySelector<HTMLInputElement>('input[placeholder="Search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Desk cashier")
+      search.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(host.querySelector("tbody tr a")).toBeNull()
+    expect(host.querySelector('a[href="/pos/open-entries"]')?.textContent).toContain("Close in outlet POS")
     const ask = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Ask "))
     await act(async () => ask!.click())
     expect(host.textContent).toContain("open front-desk tills (count: 1)")
@@ -168,11 +176,14 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
 })
 
 it.each([
-  { frontDeskCount: undefined, outletGuidance: true },
-  { frontDeskCount: 500, outletGuidance: true },
-  { frontDeskCount: 501, outletGuidance: false },
-])("handles a truncated till list with front_desk_count=$frontDeskCount", async ({ frontDeskCount, outletGuidance }) => {
+  { frontDeskCount: undefined, pos: "/pos", outletGuidance: true, listLink: true },
+  { frontDeskCount: 500, pos: "/pos", outletGuidance: true, listLink: true },
+  { frontDeskCount: 501, pos: "/pos", outletGuidance: false, listLink: false },
+  { frontDeskCount: 500, pos: null, outletGuidance: true, listLink: false },
+  { frontDeskCount: 500, pos: "/app/pos", outletGuidance: true, listLink: false },
+])("handles a truncated till list with front_desk_count=$frontDeskCount and POS $pos", async ({ frontDeskCount, pos, outletGuidance, listLink }) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("kamra_erp_pos_url", pos)
   const host = document.createElement("div")
   const root = createRoot(host)
   const items = Array.from({ length: 500 }, (_, i) => ({ session: `DESK-${i}` }))
@@ -182,7 +193,7 @@ it.each([
     reports: [], acknowledgements: [], steps: [], sessions: [],
     checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 501, truncated: true,
       items, action: "Close each till under Finance → Cashier: count the cash and record the variance.",
-      resolve: "/cashier/sessions", ...(frontDeskCount === undefined ? {} : { front_desk_count: frontDeskCount }) }],
+      resolve: "/cashier/sessions", ...(frontDeskCount === undefined ? {} : { front_desk_count: frontDeskCount, outlet_count: 501 - frontDeskCount }) }],
   })
   try {
     await act(async () => root.render(
@@ -193,7 +204,15 @@ it.each([
         </Routes>
       </MemoryRouter>,
     ))
-    expect.soft(host.textContent?.includes("Close outlet tills in the outlet POS.")).toBe(outletGuidance)
+    const guidance = [...host.querySelectorAll("p")].find(p => p.textContent?.includes("Close outlet tills in the outlet POS."))
+    expect(Boolean(guidance)).toBe(outletGuidance)
+    expect(host.querySelector('a[href="/cashier/sessions"]')?.textContent).toContain("Resolve")
+    if (listLink) {
+      expect(guidance?.querySelector('a[href="/pos/open-entries"]')?.textContent).toContain("Close in outlet POS")
+    } else {
+      expect(guidance?.querySelector("a")).toBeFalsy()
+      expect(host.querySelector('a[href*="/open-entries"]')).toBeNull()
+    }
     const ask = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Ask "))
     await act(async () => ask!.click())
     if (frontDeskCount === undefined) {
