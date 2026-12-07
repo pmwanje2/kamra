@@ -4,6 +4,7 @@
 """Go-live import parsing, role gates, opening fees and balance reconciliation."""
 
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 
 import frappe
@@ -291,7 +292,7 @@ class TestOpeningFees(AuditTestCase):
 		folio.open_folio(self.stay)
 		self.assertEqual((guest.reload().balance, extra.reload().balance), (before + 24, 0))
 
-	def _legacy_grooming_transfer(self):
+	def _legacy_grooming_transfer(self, currency="INR"):
 		from kamra import fixed_charges
 		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
 
@@ -301,7 +302,8 @@ class TestOpeningFees(AuditTestCase):
 		self.stay.db_set("pets", 0)
 		code = _ensure_txn_code("8131", "Grooming", "Pet Charge", PROP_A)
 		fixed_charges.save_fixed_charge(self.stay.name, {
-			"transaction_code": code, "unit_price": 5, "frequency": "On Arrival", "window_no": 2,
+			"transaction_code": code, "currency": currency, "unit_price": 5,
+			"frequency": "On Arrival", "window_no": 2,
 		})
 		guest = frappe.get_doc("Folio", folio.open_folio(self.stay))
 		extra = frappe.get_doc("Folio", {"reservation": self.stay.name, "window_no": 2})
@@ -354,3 +356,26 @@ class TestOpeningFees(AuditTestCase):
 		self.assertEqual(self._quote_new_pet(), 24)
 		folio.open_folio(self.stay)
 		self.assertEqual((guest.reload().balance, extra.reload().balance, target.balance), (24, 0, 5))
+
+	def test_backfill_recovers_transferred_foreign_grooming_without_versions(self):
+		from kamra.patches.v48.backfill_fixed_charge_key import execute
+
+		with patch("kamra.pricing.posting_fx_rate", return_value=(Decimal("2"), TODAY)):
+			guest, extra, key = self._legacy_grooming_transfer(currency="EUR")
+		row = guest.charges[0]
+		self.assertEqual((row.contract_currency, row.contract_fx_rate, row.rate, guest.balance),
+		                 ("EUR", 2, 10, 10))
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [extra.name, guest.name])})
+		# Inconsistent FX evidence cannot identify the original posting.
+		frappe.db.set_value("Folio Charge", row.name, "contract_fx_rate", 3)
+		execute()
+		self.assertFalse(guest.reload().charges[0].fixed_charge_key)
+		frappe.db.set_value("Folio Charge", row.name, "contract_fx_rate", 2)
+
+		execute()
+		execute()
+		row = guest.reload().charges[0]
+		self.assertEqual((row.fixed_charge_key, row.idempotency_key), (key, "grooming-to-guest"))
+		self.assertEqual(self._quote_new_pet(), 34)
+		folio.open_folio(self.stay)
+		self.assertEqual((guest.reload().balance, extra.reload().balance), (34, 0))
