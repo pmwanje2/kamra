@@ -1473,6 +1473,33 @@ class NightAuditChecklistTestCase(AuditTestCase):
 	def test_internal_run_refuses_unverified_outlet_bills(self):
 		self.assert_internal_run_refuses_outlet_failure("open_outlet_checks")
 
+	def test_internal_run_reports_gl_and_both_unverified_outlets(self):
+		gl = {"key": "gl_control_tieout", "severity": "block", "count": 1}
+		with patch.object(na_mod, "check_gl_control_tieout", return_value=gl), patch(
+			"kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")
+		), patch("kamra.outlet_checks.open_outlet_checks", side_effect=RuntimeError("Bill reader offline")):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				folio_mod.run_night_audit(PROP_A)
+		for message in ("Accounting GL control tie-out must be cleared", "Till reader offline", "Bill reader offline"):
+			self.assertIn(message, str(caught.exception))
+		self.assertEqual(self.bd(), YESTERDAY)
+
+	def test_manual_rejection_explains_unverified_outlet(self):
+		with patch("kamra.outlet_checks.open_outlet_checks", side_effect=RuntimeError("Bill reader offline")):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				self.run_manual()
+		self.assertIn("Bill reader offline", str(caught.exception))
+		self.assertNotIn("acknowledge", str(caught.exception).lower())
+
+	def test_hold_alert_explains_unverified_outlet(self):
+		self.setting("na_auto_audit_with_blockers", "Hold and alert")
+		with patch("kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")):
+			held = folio_mod.run_night_audit(PROP_A, mode="scheduled")
+		self.assertTrue(held["held"])
+		for message in (held["message"], self.alerts.call_args.args[-1]):
+			self.assertIn("Till reader offline", message)
+			self.assertNotIn("acknowledge", message.lower())
+
 	def test_verified_outlet_checks_keep_the_normal_payload(self):
 		with patch("kamra.outlet_checks.open_outlet_tills", return_value=[]), patch(
 			"kamra.outlet_checks.open_outlet_checks", return_value=[]
