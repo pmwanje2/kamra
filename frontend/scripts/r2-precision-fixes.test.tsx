@@ -166,7 +166,7 @@ describe("Blocker 2: GroupControl precision pre-fill, money steps, and moneyEps 
         return Promise.resolve({
           business_date: "2026-12-05",
           group: {
-            name: "GRP-105", group_name: "Kuwait Royal Delegation", company: opts.company ?? null,
+            name: "GRP-105", property: "Test Hotel", group_name: "Kuwait Royal Delegation", company: opts.company ?? null,
             status: "Confirmed", check_in_date: "2026-12-01", check_out_date: "2026-12-03",
             cutoff_date: null, notes: null, group_type: "Corporate",
             master_reservation: "RES-1", master_pays: "Room & Tax", in_house: opts.guestStatus === "Checked In" ? 1 : 0,

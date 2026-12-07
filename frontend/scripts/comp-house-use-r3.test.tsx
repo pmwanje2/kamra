@@ -236,7 +236,7 @@ describe("GroupControl: comp pickup requires and sends supervisor sign-off", () 
           return Promise.resolve({
             business_date: "2031-03-12",
             group: {
-              name: "GRP-1", group_name: "Comp Corp Retreat", company: "CO-COMP",
+              name: "GRP-1", property: "Test Hotel", group_name: "Comp Corp Retreat", company: "CO-COMP",
               status: "Confirmed", check_in_date: "2031-03-17", check_out_date: "2031-03-19",
               cutoff_date: "2031-03-15", notes: null, group_type: "Corporate",
               master_reservation: null, master_pays: null, in_house: 0, rooms_total: 3,

@@ -924,17 +924,20 @@ class WhiteLabelTest(unittest.TestCase):
 		)
 		self.frappe.get_all = lambda dt, **kw: currencies if dt == "Currency" else []
 		self.frappe.get_cached_value = lambda dt, name, field: prop_currencies.get(name) if dt == "Property" else None
+		tender_types = {mode: mode for mode in ("Cash", "Card", "Bank Transfer", "Foreign Cash")}
 		stubs = {
 			"babel": module("babel"),
 			"babel.numbers": module("babel.numbers", get_currency_precision=lambda c: precision.get(c, 2)),
 			"kamra.pricing": module("kamra.pricing", _minor_unit=lambda c: precision.get(c, 2)),
 			"kamra.masters": module(
 				"kamra.masters",
-				payment_tender_types=lambda prop=None: {},
+				payment_tender_types=lambda prop=None: tender_types,
+				is_system_payment_method=lambda mode, prop=None: mode in tender_types,
+				default_mode_for_tender=lambda prop, tender: tender,
 				client_payment_methods=lambda *a, **kw: [],
 				disabled_payment_methods=lambda prop=None: set(),
-				SYSTEM_TENDER_TYPES={"Cash": "Cash", "Card": "Card", "Bank Transfer": "Bank Transfer"},
-				payment_tender_type=lambda m, prop=None: "Cash",
+				SYSTEM_TENDER_TYPES=tender_types,
+				payment_tender_type=lambda m, prop=None: tender_types.get(m),
 			),
 			"kamra.settings": module("kamra.settings", list_setting=lambda prop, key: ["USD", "EUR", "KWD"]),
 		}

@@ -51,7 +51,7 @@ beforeEach(() => {
     if (method.endsWith(".eod_mark_no_show")) return { credit: 100 }
     if (method.endsWith(".reservation_folios")) return []
     if (method.endsWith(".group_detail")) return {
-      group: { name: "G", status: "Confirmed", group_name: "Conference", rooms_total: 1 },
+      group: { name: "G", property: "Group Hotel", status: "Confirmed", group_name: "Conference", rooms_total: 1 },
       pickup: [], money: { due: 100 }, attrition: {}, room_types: [], rooming_list: [],
       master_folio: "F", master_folio_status: "Open", master_folio_balance: 100,
     }
@@ -127,6 +127,61 @@ async function showCheckout(getModes: () => string[]) {
   await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
   await act(async () => button(/Payment/).click())
 }
+
+it.each(["pending", "failed"])("withholds every checkout tender while the stay locale is %s", async state => {
+  const realMoney = await vi.importActual<typeof money>("../src/lib/money")
+  const scoped = vi.spyOn(money, "useLocale").mockImplementation(realMoney.useLocale)
+  let resolve!: (locale: object) => void
+  const pending = new Promise<object>(done => { resolve = done })
+  const ctx = { ...checkout(["Cash"]), pending_bills: [
+    { kind: "pos", name: "MEAL", label: "Restaurant", pay_modes: ["Cash"], status: "Open", hint: "", can_act: true },
+  ] }
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".checkout_context")) return ctx
+    if (method.endsWith(".property_locale")) {
+      if (state === "failed") throw new Error("Locale unavailable")
+      return pending
+    }
+    return null
+  })
+  try {
+    await render(<CheckOutDialog property="Stay Hotel" reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+    expect.soft(host.querySelector('[data-testid="pending-bill"] select')).toBeNull()
+    await act(async () => button(/Payment/).click())
+    const collect = button(/^Collect UGX/)
+    const refund = button(/^Refund UGX/)
+    expect.soft(collect.disabled).toBe(true)
+    expect.soft(refund.disabled).toBe(true)
+    await act(async () => { collect.click(); refund.click() })
+    expect(call).not.toHaveBeenCalledWith("kamra.api.add_folio_payments", expect.anything())
+    expect(call).not.toHaveBeenCalledWith("kamra.api.refund_security_deposit", expect.anything())
+    if (state === "pending") {
+      await act(async () => resolve({ currency: "UGX", payment_modes: ["Cash"] }))
+      expect(button(/^Collect UGX/).disabled).toBe(false)
+      expect(button(/^Refund UGX/).disabled).toBe(false)
+    }
+  } finally { scoped.mockRestore() }
+})
+
+it("posts the historical fractional UGX balance across checkout folios", async () => {
+  const ctx = { ...checkout(["Cash"]), currency_decimals: 2, collect: [
+    { folio: "F", folio_type: "Guest", amount: 100 }, { folio: "G", folio_type: "Guest", amount: 0.25 },
+  ] }
+  vi.mocked(call).mockImplementation(async method => method.endsWith(".checkout_context") ? ctx : null)
+  await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+  await act(async () => button(/Payment/).click())
+  await act(async () => button(/^Collect UGX/).click())
+  expect(call).toHaveBeenCalledWith("kamra.api.add_folio_payments", { payments: [
+    expect.objectContaining({ folio: "F", amount: 100 }), expect.objectContaining({ folio: "G", amount: 0.25 }),
+  ] })
+})
+
+it("offers standalone Payment Link only when it is an enabled property method", () => {
+  const loc = { currency: "UGX", tender_modes: null, payment_modes: ["Cash"], payment_tender_types: { Cash: "Cash" } }
+  expect(tenderModes(loc, "UGX", true).map(m => m.mode)).not.toContain("Payment Link")
+  expect(tenderModes({ ...loc, payment_tender_types: { ...loc.payment_tender_types, "Payment Link": "Payment Link" } },
+    "UGX", true).map(m => m.mode)).toContain("Payment Link")
+})
 
 it("blocks a deposit refund without a selectable tender", async () => {
   await showCheckout(() => [])
