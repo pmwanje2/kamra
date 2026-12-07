@@ -12,24 +12,28 @@ import { call } from "../src/lib/api"
 
 import CheckOutDialog from "../src/components/CheckOutDialog"
 import FolioWindowTabs from "../src/components/FolioWindowTabs"
+import POS from "../src/screens/POS"
+import { OrderView } from "../src/screens/pos/PosSidePanel"
 import CRS from "../src/screens/CRS"
 
 const offered = ["Cash", "Card", "MTN MOMO", "AIRTEL MONEY"]
 let mapped = offered
 vi.mock("../src/lib/money", async (original) => {
   const money = await original<typeof import("../src/lib/money")>()
-  return { ...money, useLocale: () => ({
+  const locale = () => ({
     ...money.locale(), currency: "UGX",
+    outlet_payment_modes: ["Cash", "Card", "Mobile Money"],
     payment_modes: ["Bank Transfer", "Cash", "Card", "Mobile Money"],
     tender_modes: [...mapped.map(mode => ({ mode, currencies: ["UGX"] })),
       { mode: "Foreign Cash", currencies: ["USD"] }],
-  }) }
+  })
+  return { ...money, locale, useLocale: locale }
 })
 vi.mock("../src/lib/api", async (original) => ({
   ...await original<typeof import("../src/lib/api")>(), call: vi.fn(),
 }))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Hotel Admin"] }) }))
-vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
+vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({ ensureUnlocked: async () => {} }) }))
 
 let host: HTMLDivElement
 let root: Root
@@ -219,4 +223,66 @@ it("settles an outlet bill using the displayed mode after checkout refresh", asy
   expect(picker.value).toBe("Cash")
   await click("Settle separately")
   expect(call).toHaveBeenCalledWith("kamra.pos.pay_order", { order: "MEAL", mode: "Cash" })
+})
+
+function posBill(state: "open" | "paid") {
+  const bill = { name: "MEAL", label: "Lunch", order_type: "Takeaway", state, status: "Confirmed",
+    payment_mode: state === "paid" ? "Mobile Money" : "", creation: "2031-03-12 10:00:00",
+    items: [], order_total: 100 }
+  vi.mocked(call).mockImplementation(async method => {
+    switch (method) {
+      case "kamra.pos.outlets": return [{ name: "CAFE", outlet_name: "Cafe", gst_rate: 0 }]
+      case "kamra.pos.open_orders": return [bill]
+      case "kamra.pos.order_detail": return bill
+      case "kamra.pos.table_map": return { tables: [] }
+      case "kamra.pos.pos_menu": return { categories: [] }
+      case "kamra.printing.print_bill": return { unrouted: false }
+      default: return []
+    }
+  })
+}
+
+it("revalidates a pending POS settlement against the current home-currency methods", async () => {
+  posBill("open")
+  mapped = ["Cash", "Card", "Bank Transfer"]
+  await render(<POS />)
+  for (const key of ["F3", "F4"]) {
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key })) })
+  }
+  await click("Card")
+  mapped = []
+  await act(async () => button(/^Confirm Card/).click())
+  expect(call).not.toHaveBeenCalledWith("kamra.pos.pay_order", expect.anything())
+  await render(<POS />)
+  const sheet = host.querySelector('[role="dialog"]')!
+  expect(sheet.textContent).toContain(noModes)
+  expect(sheet.textContent).not.toContain("Confirm Card")
+  mapped = ["Cash", "Bank Transfer"]
+  await render(<POS />)
+  const labels = [...sheet.querySelectorAll("button")].map(b => b.textContent)
+  expect(labels).toContain("Cash")
+  for (const mode of ["Card", "Bank Transfer", "Mobile Money"]) expect(labels).not.toContain(mode)
+  await act(async () => button(/^Confirm Cash/).click())
+  expect(call).toHaveBeenCalledWith("kamra.pos.pay_order", { order: "MEAL", mode: "Cash" })
+})
+
+it("rechecks the outlet correction buttons before changing a paid bill's mode", async () => {
+  posBill("paid")
+  mapped = ["Cash", "Card", "Bank Transfer"]
+  const view = () => <OrderView name="MEAL" onBack={vi.fn()} onOpenBill={vi.fn()} />
+  await render(view())
+  await click("Wrong payment mode? Change it")
+  // The cache can refresh between rendering a button and handling its click.
+  mapped = []
+  await click("Card")
+  expect(call).not.toHaveBeenCalledWith("kamra.pos.change_payment_mode", expect.anything())
+  await render(view())
+  expect(host.textContent).toContain(noModes)
+  mapped = ["Cash", "Bank Transfer"]
+  await render(view())
+  const labels = [...host.querySelectorAll("button")].map(b => b.textContent)
+  expect(labels).not.toContain("Card")
+  expect(labels).not.toContain("Bank Transfer")
+  await click("Cash")
+  expect(call).toHaveBeenCalledWith("kamra.pos.change_payment_mode", { order: "MEAL", mode: "Cash", reason: "" })
 })

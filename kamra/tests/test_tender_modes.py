@@ -107,6 +107,21 @@ class TenderModesTest(unittest.TestCase):
 			with self.assertRaises(frappe.ValidationError):
 				localization.assert_payment_mode("P", "Cash", "USD")
 
+	def test_foreign_cash_alias_cannot_post_to_a_disabled_method(self):
+		matrix = [
+			{"mode": "Cash", "currencies": ["UGX", "USD"]},
+			{"mode": "Foreign Cash", "currencies": ["EUR"]},
+		]
+		with self.bridge(matrix), patch("kamra.masters.disabled_payment_methods", return_value={"Foreign Cash"}):
+			with self.subTest(path="writer"), self.assertRaises(frappe.ValidationError):
+				localization.assert_payment_mode("P", "Cash", "USD")
+			with self.subTest(path="choices"):
+				self.assertEqual(localization.postable_modes("P", "USD", ["Cash"]), [])
+			with self.subTest(path="locale"):
+				self.assertEqual(unwrap(api.property_locale)("P")["tender_modes"],
+				                 [{"mode": "Cash", "currencies": ["UGX"]}])
+			localization.assert_payment_mode("P", "Cash", "UGX")
+
 	def test_empty_mapping_does_not_fall_back_to_pack_modes(self):
 		with self.bridge([]):
 			self.assertEqual(unwrap(api.property_locale)("P")["tender_modes"], [])
