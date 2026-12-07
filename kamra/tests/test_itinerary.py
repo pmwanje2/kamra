@@ -245,6 +245,17 @@ class TripAdvanceTestCase(_TripBase):
 		                "end_date": d(5), "adjustment_type": "Percent",
 		                "adjustment_value": 0, "advance_percent": 100}).insert()
 
+	def test_booking_and_default_advance_use_a_single_rounding(self):
+		make_property(PROP_A, currency="UGX", country="Uganda", rates_include_tax=1, deposit_pct=5.86)
+		frappe.db.set_value("Room Type", self.rt_a, "base_price", 1186)
+		legs = [self.legs(a=(1, 2))[1]]
+		quote = crs.quote_itinerary(legs)
+		self.assertEqual((quote["total"], quote["advance_due"]), (1186, 69))
+		trip = crs.create_itinerary(legs=legs, guest_name="UT Traveller", phone="+15550004111")
+		plan = crs.trip_advance_preview(trip["name"])
+		self.assertEqual((trip["advance_required"], trip["advance_due"], plan["amount"], plan["legs"][0]["share"]),
+		                 (69, 69, 69, 69))
+
 	def test_default_advance_matches_sum_of_currency_rounded_leg_dues(self):
 		trip = self.book()
 		for prop in self.properties:

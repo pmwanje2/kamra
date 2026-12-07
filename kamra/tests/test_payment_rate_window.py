@@ -142,6 +142,24 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 		self.assertEqual((posted["folio"], posted["paid"]), (folio, preview["home_amount"]))
 		self.assertAlmostEqual(frappe.get_doc("Folio", folio).balance, -0.05)
 
+	def test_advance_quote_includes_unposted_addon(self):
+		from kamra import cashier
+
+		self.publish(TODAY, 10, "USD")
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
+		tour = frappe.get_doc({"doctype": "Experience", "property": PROP_A, "experience_name": "Tour"}).insert()
+		res.append("addons", {"experience": tour.name, "qty": 1, "rate": 100.25, "amount": 100.25, "gst_rate": 0})
+		res.save()
+		cashier.open_session(PROP_A, 0)
+		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+		self.assertFalse(frappe.db.get_value("Stay Addon", res.addons[0].name, "posted"))
+		self.assertEqual((preview["home_decimals"], preview["home_amount"]), (2, 100.30))
+		posted = api.record_advance(res.name, 10.03, "Cash", currency="USD", quote_id=preview["quote_id"])
+		folio = frappe.get_doc("Folio", posted["folio"])
+		self.assertEqual((folio.grand_total, posted["paid"]), (100.25, 100.30))
+		self.assertAlmostEqual(folio.balance, -0.05)
+
 	def test_quote_reports_the_postable_usd_amount(self):
 		self.publish(TODAY, 10, "USD")
 		quote = ledger.payment_rate(PROP_A, "USD", 10.025)

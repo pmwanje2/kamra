@@ -103,7 +103,7 @@ it("fills the lower USD cent when its exact half-shilling posts in full", () => 
   expect(Number(tenderAmount(6912, "USD", "UGX", { USD: 3005 }))).toBe(2.30)
 })
 
-it("requests and displays the reservation's historical FX settlement quote", async () => {
+async function openHistoricalAdvance(due: number) {
   const original = rpc.getMockImplementation()!
   rpc.mockImplementation(async (method, args) => {
     if (method.endsWith("list_exchange_rates")) return { settlement_rates: [{ ...usd, settlement_rate: 10 }] }
@@ -117,9 +117,20 @@ it("requests and displays the reservation's historical FX settlement quote", asy
     button!.click()
   })
   await act(async () => root.render(<DepositPanel reservation="RES" property="Hotel" onChanged={vi.fn()}
-    deposit={{ pct: 10, due: 100.30, expected: 100.30, paid: 0, can_take: true, link_url: null, link_amount: null }} />))
+    deposit={{ pct: 10, due, expected: due, paid: 0, can_take: true, link_url: null, link_amount: null }} />))
   await click("Record payment")
   await click("USD")
+  return click
+}
+
+it("requests and displays the reservation's historical FX settlement quote", async () => {
+  await openHistoricalAdvance(100.30)
   expect(rpc).toHaveBeenCalledWith("kamra.ledger.payment_rate", { property: "Hotel", reservation: "RES", currency: "USD", amount: 10.03 })
   expect(host.textContent).toContain("UGX 100.30")
+})
+
+it("fills the full advance using the quoted home settlement precision", async () => {
+  const click = await openHistoricalAdvance(100.25)
+  await click("Full amount")
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')?.value).toBe("10.03")
 })
