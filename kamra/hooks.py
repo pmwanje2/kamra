@@ -310,6 +310,7 @@ permission_query_conditions = {
 	"Guest": "kamra.authz.guest_query_conditions",
 	"Itinerary": "kamra.authz.itinerary_query_conditions",
 	**{dt: "kamra.authz.property_query_conditions" for dt in _PROPERTY_SCOPED},
+	"Night Audit Run": ["kamra.authz.property_query_conditions", "kamra.audit_run_access.query_conditions"],
 	**{dt: "kamra.authz.connection_query_conditions" for dt in _CONNECTION_SCOPED},
 	**{dt: "kamra.erp_books.payables_query_conditions" for dt in ("Vendor", "Vendor Bill")},
 }
@@ -318,6 +319,7 @@ has_permission = {
 	"Guest": "kamra.authz.guest_has_permission",
 	"Itinerary": "kamra.authz.itinerary_has_permission",
 	**{dt: "kamra.authz.property_has_permission" for dt in _PROPERTY_SCOPED},
+	"Night Audit Run": ["kamra.authz.property_has_permission", "kamra.audit_run_access.has_permission"],
 	**{dt: "kamra.authz.connection_has_permission" for dt in _CONNECTION_SCOPED},
 	**{dt: "kamra.erp_books.payables_has_permission" for dt in ("Vendor", "Vendor Bill")},
 }

@@ -174,15 +174,15 @@ def _local_outlets(property, start, end):
 	# folio: a void at the desk reverses the line (a transfer keeps the order
 	# number in it) but leaves the order Delivered, so it counted as sold
 	to_room = [r.bill for r in rows if not r.paid]
-	room_tax = dict(frappe.db.sql("""
-		SELECT REGEXP_SUBSTR(fc.description, %(order_pattern)s) AS bill, SUM(fc.gst_amount)
+	room_settlements = {row.bill: row for row in frappe.db.sql("""
+		SELECT REGEXP_SUBSTR(fc.description, %(order_pattern)s) AS bill, SUM(fc.gst_amount) AS tax, SUM(fc.amount) AS principal
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
 		WHERE f.property = %(p)s AND fc.parenttype = 'Folio'
 		  AND fc.posting_date >= %(start)s AND fc.posting_date <= %(end)s AND IFNULL(fc.reversal_of,'')=''
 		  AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v WHERE v.parent=fc.parent
 		                  AND v.reversal_of=fc.name AND v.posting_date <= %(end)s)
 		GROUP BY bill HAVING bill IN %(b)s""",
-		{"b": tuple(to_room), "p": property, "start": start, "end": end, "order_pattern": _ORDER_PATTERN})) if to_room else {}
+		{"b": tuple(to_room), "p": property, "start": start, "end": end, "order_pattern": _ORDER_PATTERN}, as_dict=True)} if to_room else {}
 	# A native cashier receipt stores what the till actually collected, including tax.
 	receipts = dict(frappe.db.sql("""
 		SELECT pos_order, SUM(amount) FROM `tabCashier Transaction`
@@ -198,7 +198,7 @@ def _local_outlets(property, start, end):
 		fields=["name", "outlet_name", "outlet_type", "gst_rate"], limit_page_length=0)}
 	out: dict[str, dict] = {}
 	for r in rows:
-		if not r.paid and r.bill not in room_tax:
+		if not r.paid and r.bill not in room_settlements:
 			continue
 		gross = flt(r.food) + flt(r.bev)
 		keep = 1 - (flt(r.discount_amount) / gross) if gross else 0
@@ -208,7 +208,7 @@ def _local_outlets(property, start, end):
 		                              "usali_department": "Food & Beverage"})
 		net = flt(r.order_total)
 		if not r.paid:
-			tax = flt(room_tax.get(r.bill))
+			tax = flt(room_settlements[r.bill].tax)
 		elif r.bill in receipts:
 			tax = flt(receipts[r.bill]) - net
 		else:
@@ -221,7 +221,8 @@ def _local_outlets(property, start, end):
 		key = (r.outlet, mode, not r.paid)
 		payment = payments.setdefault(key, {"outlet": r.outlet, "mode": mode, "txns": 0, "amount": 0.0,
 		                                    "is_room_charge": not r.paid, "is_direct_bill": direct_bill})
-		payment["amount"] += net + tax
+		settled = net + tax if r.paid else flt(room_settlements[r.bill].principal) + tax
+		payment["amount"] += settled
 		payment["txns"] += 1
 		o["tax"] += tax
 		if direct_bill:
@@ -236,8 +237,8 @@ def _local_outlets(property, start, end):
 		o["food"] += flt(r.food) * keep
 		o["beverage"] += flt(r.bev) * keep
 		if not r.paid:
-			o["to_rooms"] += gross * keep
-			o["room_postings"] = o.get("room_postings", 0) + net + tax
+			o["to_rooms"] += flt(room_settlements[r.bill].principal)
+			o["room_postings"] = o.get("room_postings", 0) + settled
 	for o in out.values():
 		meta = config.get(o["outlet"]) or {}
 		o["name"] = meta.get("outlet_name") or o["outlet"]

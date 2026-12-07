@@ -4297,9 +4297,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 	}
 	if draft_name:
 		# the wizard's draft becomes the run: its notes and progress stay
-		audit = frappe.get_doc("Night Audit Run", draft_name)
+		audit = na.audit_run_access.load_for_operation(draft_name)
 		audit.update(values)
-		audit.save(ignore_permissions=True)
+		na.audit_run_access.save_for_operation(audit)
 	else:
 		audit = frappe.get_doc({"doctype": "Night Audit Run",
 		                        "property": property,
@@ -4352,7 +4352,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		"amount_posted": float(amount_posted), "no_shows_flagged": no_shows,
 		"exceptions": len(blockers)})
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persists the completed operation before returning to an external/public caller; reviewed as intentional
-	return {
+	return na.visible_close_result({
 		"audit": audit.name,
 		"status": audit.status,
 		"exceptions": len(blockers),
@@ -4373,7 +4373,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		"folios_opened": folios_opened,
 		"business_date": business_date,
 		"next_business_date": new_bd,
-	}
+	})
 
 
 # The scheduler closes at most this many overdue days on its own (the
