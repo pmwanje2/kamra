@@ -11362,10 +11362,7 @@ def _can_sign_charged_nights_with_pin(property: str) -> bool:
 		return False
 	# Local supervisor verification requires a Cashier PIN row even when
 	# the configured PIN store supplies the lock and enrollment status.
-	try:
-		state = approval_pin_state(user, bridge_active=False)
-	except (frappe.PermissionError, frappe.ValidationError):
-		return False
+	state = approval_pin_state(user, bridge_active=False)
 	return bool(state["has_pin"] and not state["must_reset"] and not state["locked"]
 	            and frappe.db.exists("Cashier PIN", user))
 
@@ -11374,20 +11371,21 @@ def _can_self_approve_charged_nights(doc) -> bool:
 	"""Can FolioView submit the correction with just the caller's credentials?"""
 	from copy import deepcopy
 	from kamra.approval_policy import gate, is_agent_origin
+	from kamra.erp_bridge import UnexpectedResponseType
 	from kamra.room_statistics import category_rules
 
-	if is_agent_origin():
-		return False
-	employee_category = doc.get("rate_category") in category_rules(doc.property).require_employee_beneficiary
-	discounted = doc.has_discount()
-	if not employee_category and not discounted and gate(doc.property, "manager_resign", legacy_required=True).required:
-		# The property always requires a PIN. No rate preview is needed here.
-		return _can_sign_charged_nights_with_pin(doc.property)
-	# Compare the rates the save would write, including posted nights for an
-	# employee benefit. Requoting sets flags, so work on a copy.
-	preview = deepcopy(doc)
-	preview.flags.correct_charged_nights = True
 	try:
+		if is_agent_origin():
+			return False
+		employee_category = doc.get("rate_category") in category_rules(doc.property).require_employee_beneficiary
+		discounted = doc.has_discount()
+		if not employee_category and not discounted and gate(doc.property, "manager_resign", legacy_required=True).required:
+			# The property always requires a PIN. No rate preview is needed here.
+			return _can_sign_charged_nights_with_pin(doc.property)
+		# Compare the rates the save would write, including posted nights for an
+		# employee benefit. Requoting sets flags, so work on a copy.
+		preview = deepcopy(doc)
+		preview.flags.correct_charged_nights = True
 		quote = preview.requote()
 		rows = preview.quote_night_rows(quote)
 		hold = preview.hold_charged_nights(rows, correct=True)
@@ -11411,7 +11409,7 @@ def _can_self_approve_charged_nights(doc) -> bool:
 		                          reason_code=doc.get("discount_reason"),
 		                          fixed_held=doc.holds_manager_fixed_rate(), capability_only=True,
 		                          correction_requires_pin=requires_pin)
-	except (frappe.ValidationError, frappe.PermissionError):
+	except (frappe.ValidationError, frappe.PermissionError, UnexpectedResponseType):
 		return False
 	return gov["can_self_approve"]
 
