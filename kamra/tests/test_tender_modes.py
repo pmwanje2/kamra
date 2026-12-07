@@ -122,6 +122,35 @@ class TenderModesTest(unittest.TestCase):
 				                 [{"mode": "Cash", "currencies": ["UGX"]}])
 			localization.assert_payment_mode("P", "Cash", "UGX")
 
+	def test_cashier_must_be_allowed_the_resolved_foreign_notes_method(self):
+		def throw(msg, exc=frappe.ValidationError):
+			raise exc(msg)
+
+		matrix = [
+			{"mode": "Cash", "currencies": ["UGX"]},
+			{"mode": "Foreign Cash", "currencies": ["USD"]},
+			{"mode": "Bank Transfer", "currencies": ["UGX", "USD"]},
+		]
+		folio = Mock(property="P", status="Open")
+		folio.append.side_effect = AssertionError("restricted tender reached the payment row")
+		with (
+			self.bridge(matrix),
+			patch("kamra.cashier.cashier_allowed_modes", return_value=["Cash", "Bank Transfer"]),
+			patch("kamra.cashier._agent_bypass", return_value=False),
+			patch("kamra.traces.assert_no_blocking_alerts"),
+			patch("kamra.business_date.get_business_date", return_value="2031-03-12"),
+			patch("kamra.ledger.payment_rate", return_value={
+				"currency": "USD", "rate": 3700, "rate_date": "2031-03-12", "home_amount": 3700,
+			}),
+			patch("frappe.throw", side_effect=throw),
+		):
+			with self.subTest(path="locale"):
+				loc = unwrap(api.property_locale)("P")
+				self.assertEqual(loc["tender_modes"], [matrix[0], matrix[2]])
+			with self.subTest(path="writer"), self.assertRaises(frappe.PermissionError):
+				api._post_folio_payment(folio, "Cash", 1, None, "Payment", "USD", None, None, None)
+		folio.save.assert_not_called()
+
 	def test_empty_mapping_does_not_fall_back_to_pack_modes(self):
 		with self.bridge([]):
 			self.assertEqual(unwrap(api.property_locale)("P")["tender_modes"], [])

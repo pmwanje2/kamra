@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { MemoryRouter } from "react-router-dom"
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import SecurityDepositPanel, { type SecurityDepositState } from "../src/components/SecurityDepositPanel"
 import GroupControl from "../src/components/GroupControl"
 import { StayBilling } from "../src/components/RoomStayPanels"
 import NoShowDialog from "../src/components/NoShowDialog"
 import type { RoomDetail } from "../src/lib/rooms"
-import { call } from "../src/lib/api"
+import { call, getCurrentProperty, setCurrentProperty } from "../src/lib/api"
 
 import TenderPicker, { tenderModes } from "../src/components/TenderPicker"
 import CheckOutDialog from "../src/components/CheckOutDialog"
 import FolioWindowTabs from "../src/components/FolioWindowTabs"
+import * as money from "../src/lib/money"
+import FolioView from "../src/screens/FolioView"
 import POS from "../src/screens/POS"
 import { OrderView } from "../src/screens/pos/PosSidePanel"
 import CRS from "../src/screens/CRS"
@@ -315,4 +317,55 @@ it("hides POS correction when Cash is the only eligible mode on a Cash bill", as
   await render(view())
   expect(host.textContent).toContain(noModes)
   expect(host.textContent).not.toContain("Wrong payment mode? Change it")
+})
+
+it("collects in the folio property's currency and ignores a late locale from the previous folio", async () => {
+  const realMoney = await vi.importActual<typeof money>("../src/lib/money")
+  const useLocale = vi.spyOn(money, "useLocale").mockImplementation(realMoney.useLocale)
+  const previous = getCurrentProperty()
+  const confirmed = getCurrentProperty({ confirmedOnly: true })
+  setCurrentProperty("UGX Hotel", { confirmed: true })
+  const propertyLocale = (currency: string, mode: string) => ({
+    currency, payment_modes: [mode], tender_modes: [{ mode, currencies: [currency] }],
+  })
+  let resolveFirst!: (value: ReturnType<typeof propertyLocale>) => void
+  const lateLocale = new Promise<ReturnType<typeof propertyLocale>>(resolve => { resolveFirst = resolve })
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".property_locale")) {
+      if (args?.property === "First Hotel") return lateLocale
+      if (args?.property === "KWD Hotel") return propertyLocale("KWD", "Cash")
+      return propertyLocale("UGX", "Card")
+    }
+    if (method.endsWith(".folio_invoice")) {
+      const first = args?.folio === "FIRST"
+      return {
+        folio: { name: args?.folio, property: first ? "First Hotel" : "KWD Hotel", status: "Open",
+          charges: [], payments: [], balance: 12.375, charges_total: 12.375,
+          grand_total: 12.375, tax_total: 0, payments_total: 0 },
+        property: { name: first ? "First Hotel" : "KWD Hotel", currency: "KWD" }, stay: {}, gst_summary: [],
+      }
+    }
+    return []
+  })
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={["/billing/FIRST"]}>
+      <Link to="/billing/SECOND">Next folio</Link>
+      <Routes><Route path="/billing/:name" element={<FolioView />} /></Routes>
+    </MemoryRouter>))
+    expect(call).toHaveBeenCalledWith("kamra.api.property_locale", { property: "First Hotel" })
+    expect(button(/^Record$/).disabled).toBe(true)
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/billing/SECOND"]')!.click())
+    expect(call).toHaveBeenCalledWith("kamra.api.property_locale", { property: "KWD Hotel" })
+    expect(call).toHaveBeenCalledWith("kamra.ledger.list_exchange_rates", { property: "KWD Hotel" })
+    await act(async () => resolveFirst(propertyLocale("KWD", "Card")))
+    const selected = (label: string) =>
+      host.querySelector(`[aria-label="${label}"] [aria-pressed="true"]`)?.textContent
+    expect(selected("Payment mode")).toBe("Cash")
+    expect(selected("Tender currency")).toBe("KWD")
+    expect(button(/^Record$/).disabled).toBe(false)
+    expect(getCurrentProperty()).toBe("UGX Hotel")
+  } finally {
+    useLocale.mockRestore()
+    setCurrentProperty(previous, { confirmed: previous === confirmed })
+  }
 })
