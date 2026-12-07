@@ -157,6 +157,10 @@ function halfUp(numerator: bigint, denominator: bigint) {
   return (2n * numerator + denominator) / (2n * denominator)
 }
 
+function ceilDiv(numerator: bigint, denominator: bigint) {
+  return (numerator + denominator - 1n) / denominator
+}
+
 export function tenderAmount(balance: number, currency: string, home: string, rates: SettlementRates,
   decimals?: Readonly<Record<string, number>>) {
   if (!(balance > 0) || !currency) return ""
@@ -171,9 +175,13 @@ export function tenderAmount(balance: number, currency: string, home: string, ra
   const homeScale = 10n ** BigInt(moneyDigits(home, decimals?.[home]))
   const [due, dueScale] = decimalRatio(balance)
   const [price, priceScale] = decimalRatio(rate)
-  const lower = due * priceScale * scale / (dueScale * price)
-  const posted = halfUp(lower * price * homeScale, scale * priceScale)
-  const units = posted >= halfUp(due * homeScale, dueScale) ? lower : lower + 1n
+  let units = due * priceScale * scale / (dueScale * price)
+  const posted = halfUp(units * price * homeScale, scale * priceScale)
+  if (posted * dueScale < due * homeScale) {
+    const requiredHomeUnits = ceilDiv(due * homeScale, dueScale)
+    // Half-up first reaches this receipt at (requiredHomeUnits - 1/2) home minor units.
+    units = ceilDiv((2n * requiredHomeUnits - 1n) * scale * priceScale, 2n * price * homeScale)
+  }
   const fraction = String(units % scale).padStart(places, "0").replace(/0+$/, "")
   return String(units / scale) + (fraction ? "." + fraction : "")
 }

@@ -841,6 +841,7 @@ def _deposit_state(res, *, for_payment=True) -> dict:
 	"""What the booking should have secured it with (its advance %, the
 	figure the quote promised), what has come in before arrival, and any
 	link already out with the guest."""
+	from kamra.fixed_charges import MissingFixedChargeRate
 	from kamra.folio import existing_guest_window, reservation_advance_balance
 	from kamra.ledger import _money, _round_currency, _settlement_places
 	from kamra.pricing import _minor_unit, booking_advance_amount, property_currency
@@ -853,15 +854,22 @@ def _deposit_state(res, *, for_payment=True) -> dict:
 	places = _settlement_places(native_places, paid)
 	window = existing_guest_window(res.name)
 	can_take = res.status in _DEPOSIT_STATUSES
-	return {
+	state = {
 		"pct": pct, "expected": expected, "paid": paid,
 		"due": max(0.0, _round_currency(_money(expected) - _money(paid), places)),
 		"link_url": window.payment_link_url if window else None,
 		"link_amount": float(window.payment_link_amount) if window and window.payment_link_amount else None,
 		"can_take": can_take,
-		**({"home_decimals": _settlement_places(native_places, reservation_advance_balance(res, window))}
-		   if for_payment and can_take else {}),
 	}
+	if for_payment and can_take:
+		try:
+			balance = reservation_advance_balance(res, window)
+		except MissingFixedChargeRate:
+			# The drawer can show the booking while Finance refreshes the arrival rate.
+			state["home_decimals"] = native_places
+		else:
+			state["home_decimals"] = _settlement_places(native_places, balance)
+	return state
 
 
 def _security_deposit_state(res) -> dict | None:
