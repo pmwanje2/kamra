@@ -6,6 +6,7 @@ import {
   Keyboard, LayoutGrid, BedDouble, ListOrdered, UserRound, MoreVertical, History,
 } from "lucide-react"
 import PosSidePanel from "./pos/PosSidePanel"
+import { outletTenderModeNames } from "../components/TenderPicker"
 import SettleSheet from "./pos/SettleSheet"
 import OpenBillsPopup from "./pos/OpenBillsPopup"
 import OrderHistory from "./pos/OrderHistory"
@@ -22,7 +23,7 @@ import { printThermal, kotHtml, billHtml, PRINT_DIALOG_EVENT, type BillData, typ
 import { useFloorFullscreen } from "../lib/kiosk"
 import { Button } from "../components/ui/button"
 import { cn } from "../lib/utils"
-import { cur, fmtAmount, useLocale } from "../lib/money"
+import { cur, fmtAmount, locale, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { docsUrl } from "../components/InfoTip"
 
@@ -202,7 +203,7 @@ export default function POS() {
   const { ensureUnlocked } = useCashierAuth()
   // pay_order settles Cash, Card and the country's instant modes
   const loc = useLocale()
-  const posModes = loc.outlet_payment_modes
+  const posModes = outletTenderModeNames(loc)
   const rootRef = useRef<HTMLDivElement>(null)
   const [outlets, setOutlets] = useState<Outlet[]>([])
   const [outlet, setOutlet] = useState("")
@@ -604,6 +605,7 @@ export default function POS() {
     const order = selected
     await act(async () => {
       await ensureUnlocked()
+      if (!outletTenderModeNames(locale()).includes(mode)) return
       await call("kamra.pos.pay_order", { order, mode })
       await sendBill(order)
       newOrder()
@@ -1816,6 +1818,7 @@ export default function POS() {
           grandLabel={`${cur()}${inr2(grand)}`}
           zeroLabel={`${cur()}0`}
           modes={posModes}
+          currency={loc.currency}
           busy={busy}
           nc={!!detail.nc}
           room={detail.room}

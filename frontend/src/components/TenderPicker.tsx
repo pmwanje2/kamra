@@ -8,6 +8,7 @@ import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, type TenderMode 
 type Vocabulary = {
   payment_modes: string[]
   payment_tender_types?: Record<string, string>
+  cash_fx_posting_mode?: string | null
   cashier_allowed_modes?: string[] | null
   tender_modes?: TenderMode[] | null
   fx_currencies?: string[]
@@ -64,11 +65,10 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
   const mapped = loc.tender_modes ?? [
     ...loc.payment_modes.map((mode) => {
       const tt = tenderTypeOf(loc, mode)
+      const takesForeign = tt === "Bank Transfer" || (tt === "Cash" && (mode !== "Cash" || loc.cash_fx_posting_mode !== null))
       const currencies = tt === "Foreign Cash"
         ? foreign
-        : tt === "Cash" || tt === "Bank Transfer"
-          ? codes
-          : [home]
+        : takesForeign ? codes : [home]
       return { mode, currencies }
     }),
     ...(paymentLink ? [{ mode: "Payment Link", currencies: [home] }] : []),
@@ -88,7 +88,10 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
           : currencies.filter((c) => c === home)
     byMode.set(mode, [...(byMode.get(mode) ?? []), ...allowed])
   }
-  if (!gotForeignCash && cashCodes.length) byMode.set("Foreign Cash", cashCodes)
+  const standardNotes = loc.cash_fx_posting_mode === undefined || loc.cash_fx_posting_mode === "Foreign Cash"
+  if (!gotForeignCash && cashCodes.length && standardNotes) {
+    byMode.set("Foreign Cash", cashCodes)
+  }
   const allowedSet = Array.isArray(loc.cashier_allowed_modes) ? new Set(loc.cashier_allowed_modes) : null
   return [...byMode]
     .filter(([mode]) => !allowedSet || allowedSet.has(mode))
@@ -105,6 +108,11 @@ export function NoPaymentMethods({ currency }: { currency?: string }) {
 
 export function homeTenderModeNames(loc: Vocabulary, home: string): string[] {
   return tenderModes(loc, home).filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => mode)
+}
+
+export function outletTenderModeNames(loc: Vocabulary & { currency: string; outlet_payment_modes: string[] }): string[] {
+  const homeModes = homeTenderModeNames(loc, loc.currency)
+  return loc.outlet_payment_modes.filter(mode => homeModes.includes(mode))
 }
 
 export function resolveTender(modes: TenderMode[], home: string, requested: Choice): Choice {

@@ -38,6 +38,8 @@ interface Locale {
   payment_modes: string[]
   /** Resolved Payment Method.tender_type keyed by mode code for this property. */
   payment_tender_types?: Record<string, string>
+  /** Posting method for foreign notes received as Cash, or null when disabled. */
+  cash_fx_posting_mode?: string | null
   /** Explicit Cashier.allowed_modes allowlist for the signed-in user, or null if unrestricted. */
   cashier_allowed_modes?: string[] | null
   tender_modes?: TenderMode[] | null
@@ -148,6 +150,7 @@ export function loadLocale(): Promise<Locale> {
       cache = {
         ...cache,
         payment_tender_types: {},
+        cash_fx_posting_mode: undefined,
         cashier_allowed_modes: null,
         tender_modes: null,
         fx_currencies: [],
