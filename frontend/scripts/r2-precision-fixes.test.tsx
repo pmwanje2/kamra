@@ -166,7 +166,7 @@ describe("Blocker 2: GroupControl precision pre-fill, money steps, and moneyEps 
         return Promise.resolve({
           business_date: "2026-12-05",
           group: {
-            name: "GRP-105", group_name: "Kuwait Royal Delegation", company: opts.company ?? null,
+            name: "GRP-105", property: "Test Hotel", group_name: "Kuwait Royal Delegation", company: opts.company ?? null,
             status: "Confirmed", check_in_date: "2026-12-01", check_out_date: "2026-12-03",
             cutoff_date: null, notes: null, group_type: "Corporate",
             master_reservation: "RES-1", master_pays: "Room & Tax", in_house: opts.guestStatus === "Checked In" ? 1 : 0,
@@ -300,6 +300,13 @@ describe("Blocker 3: agreedRateRows preserves dynamic currency precision", () =>
 describe("Blocker 4: splitPayment & CheckOutDialog dynamic 0/2/3dp precision", () => {
   const line = (amount: string, mode = "Cash", reference = "", key = "k1"): PayLine => ({
     id: key, key, mode, amount, reference,
+  })
+
+  it("validates the amounts that can be posted on each historical UGX split line", () => {
+    const lines = [line("50.124"), line("50.124", "Cash", "", "k2")]
+    expect(splitProblem(lines, 100.25, s => s, "UGX", 2)).not.toBeNull()
+    expect(splitTotals(lines, 100.25, "UGX", 2)).toEqual({ entered: 100.24, left: 0.01 })
+    expect(splitProblem([line("50.12"), line("50.13")], 100.25, s => s, "UGX", 2)).toBeNull()
   })
 
   it("preserves KWD 3dp in splitTotals, splitProblem, and allocate without overpaying 5 fils", () => {

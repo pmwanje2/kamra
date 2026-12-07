@@ -64,6 +64,8 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 
 	def setUp(self):
 		super().setUp()
+		# Bench may already have loaded the package attribute used by folio_invoice.
+		self.enterContext(patch.object(sys.modules["kamra"], "localization", sys.modules["kamra.localization"], create=True))
 		# Exercise the real transport's response validation with the in-memory Frappe site.
 		del sys.modules["kamra.erp_bridge"]
 		self.bridge = importlib.import_module("kamra.erp_bridge")

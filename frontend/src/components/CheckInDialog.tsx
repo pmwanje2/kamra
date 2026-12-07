@@ -17,7 +17,7 @@ import { ruleKey, ruleLabel, type BillingRuleRow } from "../lib/billingRules"
 import { toFullPath } from "../lib/routing"
 import SupervisorSignOff from "./SupervisorSignOff"
 import { formatMoveDelta } from "../lib/pmsOperations"
-import { fmtMoney } from "../lib/money"
+import { fmtMoney, moneyStep, useLocale } from "../lib/money"
 import { useT, t as translateUI, useUILanguage } from "../lib/i18n"
 import { cn } from "../lib/utils"
 import { Button } from "./ui/button"
@@ -326,10 +326,13 @@ function Row(props: { label: string; value: React.ReactNode; strong?: boolean; t
 
 export default function CheckInDialog(props: {
   reservation: string
+  property?: string
   onDone: () => void
   onClose: () => void
 }) {
   const { t } = useT()
+  const loc = useLocale(props.property)
+  const fmt = (amount: number) => props.property && !loc.currency ? "—" : fmtMoney(amount, loc)
   const [flow, setFlow] = useState<Flow | null>(null)
   const [busy, setBusy] = useState(false)
   const [waiveFee, setWaiveFee] = useState(false)
@@ -938,15 +941,15 @@ export default function CheckInDialog(props: {
                   })}
               </div>
               <dl className="divide-y divide-line-subtle rounded-xl border border-line bg-surface px-4">
-                <Row label={t("Stay total (estimated)")} value={fmtMoney(flow.billing.stay_total)} />
-                <Row label={t("Deposits received")} value={fmtMoney(flow.billing.advance_paid)} />
+                <Row label={t("Stay total (estimated)")} value={fmt(flow.billing.stay_total)} />
+                <Row label={t("Deposits received")} value={fmt(flow.billing.advance_paid)} />
                 {flow.deposit.security.held > 0 && (
-                  <Row label={t("Security deposit held")} value={fmtMoney(flow.deposit.security.held)} />
+                  <Row label={t("Security deposit held")} value={fmt(flow.deposit.security.held)} />
                 )}
                 {flow.billing.credit > 0 ? (
-                  <Row label={t("Credit on stay")} value={fmtMoney(flow.billing.credit)} strong tone="success" />
+                  <Row label={t("Credit on stay")} value={fmt(flow.billing.credit)} strong tone="success" />
                 ) : (
-                  <Row label={t("Estimated balance due")} value={fmtMoney(flow.billing.balance_due)}
+                  <Row label={t("Estimated balance due")} value={fmt(flow.billing.balance_due)}
                     strong tone={flow.billing.balance_due > 0 ? "warning" : undefined} />
                 )}
               </dl>
@@ -1062,11 +1065,12 @@ export default function CheckInDialog(props: {
           {nav.current === "security_deposit" && (
             <div className="space-y-4">
               {!flow.deposit.satisfied && (
-                <TillCard till={flow.till} onOpened={load} purpose={t("to take the deposit")} />
+                <TillCard till={flow.till} amountStep={moneyStep(loc.currency, loc.decimals)} onOpened={load} purpose={t("to take the deposit")} />
               )}
               {flow.deposit.security.status !== "None" && (
                 <SecurityDepositPanel
                   reservation={r.name}
+                  property={props.property}
                   deposit={flow.deposit.security}
                   canStart
                   onChanged={load}
@@ -1075,6 +1079,7 @@ export default function CheckInDialog(props: {
               {flow.deposit.advance_due > 0 && (
                 <DepositPanel
                   reservation={r.name}
+                  property={props.property}
                   deposit={flow.deposit.advance}
                   guestPhone={flow.guest.phone}
                   onChanged={() => load()}

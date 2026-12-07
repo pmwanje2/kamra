@@ -134,7 +134,7 @@ def cash_forecast(property: str, days: int = 5, opening: float | None = None):
 			         "check_in_date": ("between", [today, end])},
 			fields=["name", "property", "status", "guest_name", "check_in_date",
 			        "amount_after_tax", "advance_paid"]):
-		due = flt(_deposit_state(res)["due"])
+		due = flt(_deposit_state(res, for_payment=False)["due"])
 		deposits[res.name] = due
 		add("deposits", res.check_in_date, f"{res.guest_name} {res.name}", due, res.name)
 

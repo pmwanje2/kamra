@@ -38,6 +38,10 @@ CLA_JSON = ROOT / "kamra/kamra/doctype/city_ledger_account/city_ledger_account.j
 CLE_JSON = ROOT / "kamra/kamra/doctype/city_ledger_entry/city_ledger_entry.json"
 
 
+def _unrestricted_posting_mode(property, mode, *, foreign):
+	return "Foreign Cash" if foreign and mode == "Cash" else mode
+
+
 class LegacyReopenThenPayBalanceTest(QuotePatches, RateMatrixHarness):
 	"""P2-1: Legacy fractional folio reopened by cancel_invoice then paid stays in balance."""
 
@@ -62,6 +66,7 @@ class LegacyReopenThenPayBalanceTest(QuotePatches, RateMatrixHarness):
 				"kamra.cashier",
 				require_open_session=lambda prop: None,
 				assert_cashier_mode_allowed=lambda prop, mode: None,
+				authorized_posting_mode=_unrestricted_posting_mode,
 				record_cashier_txn=lambda *a, **kw: None,
 			),
 			"kamra.masters": stub_module(
@@ -1105,6 +1110,7 @@ class KwdRefundCorrectionCheckoutReceivablesTest(QuotePatches, RateMatrixHarness
 				"kamra.cashier",
 				require_open_session=lambda prop: "SESS-1",
 				assert_cashier_mode_allowed=lambda prop, mode: None,
+				authorized_posting_mode=_unrestricted_posting_mode,
 				record_cashier_txn=lambda *a, **kw: None,
 			),
 			"kamra.masters": stub_module(
@@ -1619,12 +1625,14 @@ class R4HydrogenFollowupPrecisionTest(QuotePatches, RateMatrixHarness):
 				"kamra.cashier",
 				require_open_session=lambda prop: "SESS-1",
 				assert_cashier_mode_allowed=lambda prop, mode: None,
+				authorized_posting_mode=_unrestricted_posting_mode,
 				record_cashier_txn=lambda *a, **kw: None,
 				filter_allowed_modes=lambda prop, modes: list(modes),
 				till_state=lambda prop: {"open": True, "can_open": True, "who_can_open": []},
 			),
 			"kamra.masters": stub_module(
 				"kamra.masters",
+				SYSTEM_TENDER_TYPES={"Cash": "Cash", "Card": "Card", "Bank Transfer": "Bank Transfer"},
 				default_mode_for_tender=lambda prop, tender="Cash": tender,
 				is_system_payment_method=lambda mode, prop=None: True,
 				payment_tender_type=lambda mode, prop=None: mode,
@@ -1676,6 +1684,7 @@ class R4HydrogenFollowupPrecisionTest(QuotePatches, RateMatrixHarness):
 			)
 
 		self.localization.pack_for = _pack_for
+		self.localization.tender_choices = lambda prop: None
 		self.localization.on_invoice_issued = lambda *a, **kw: None
 		self.localization.assert_payment_mode = lambda *a, **kw: None
 		self.localization.payment_modes = lambda pack, prop=None: ["Cash", "Card", "Bank Transfer"]

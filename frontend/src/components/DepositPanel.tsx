@@ -11,12 +11,13 @@ import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
-import { cur, useLocale, fmtAmount } from "../lib/money"
+import { fmtMoney, moneyDigits, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { Button } from "./ui/button"
 
 
 export interface DepositState {
+  home_decimals?: number
   pct: number
   expected: number
   paid: number
@@ -26,12 +27,14 @@ export interface DepositState {
   can_take: boolean
 }
 
-const fmt = (n: number) =>
-  `${cur()}${fmtAmount(n || 0)}`
-
 const inputCls =
   "w-full rounded-lg border border-control bg-surface px-3 py-2 text-sm " +
   "focus:outline-2 focus:outline-offset-1 focus:outline-focus"
+
+function fractionalPlaces(amount: number) {
+  const [mantissa, exponent = "0"] = String(amount).split("e")
+  return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent))
+}
 
 export function usePostedReceipt(property: string | null) {
   const [autoOpen, setAutoOpen] = useState<string | null>(null)
@@ -70,26 +73,35 @@ export function usePostedReceipt(property: string | null) {
 
 export default function DepositPanel(props: {
   reservation: string
+  property?: string
   deposit: DepositState
   guestPhone?: string | null
   onChanged: (d: DepositState) => void
 }) {
   const { t } = useT()
-  const loc = useLocale()
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const loc = useLocale(props.property)
+  const { ensureUnlocked } = useCashierAuth(props.property)
   const { deposit } = props
   const [mode, setMode] = useState<"record" | "link" | null>(null)
   const [amount, setAmount] = useState(String(deposit.due || ""))
   const [requested, setRequested] = useState({ mode: "", currency: "" })
-  const property = getCurrentProperty()
+  const property = props.property ?? getCurrentProperty()
   const { receipt, prepare, posted, clear } = usePostedReceipt(property)
-  const { today: settlementRates, rates: rateDetails } = useTenderRates(property, mode === "record")
+  const { today: settlementRates, rates: rateDetails, decimals: fxDecimals } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
+  const decimals = { ...loc.currency_decimals, ...fxDecimals }
   const payCurrency = tender.currency
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
-  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount))
+  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount), { reservation: props.reservation })
+  const settlementDecimals = fx?.quote?.home_decimals ?? deposit.home_decimals
+  const homeDecimals = Math.max(
+    moneyDigits(loc.currency, settlementDecimals ?? loc.decimals ?? decimals[loc.currency]),
+    ...[deposit.expected, deposit.paid, deposit.due, deposit.link_amount ?? 0].map(fractionalPlaces),
+  )
+  decimals[loc.currency] = homeDecimals
+  const fmt = (n: number) => props.property && !loc.currency ? "—" : fmtMoney(n || 0, loc, homeDecimals)
   const [reference, setReference] = useState("")
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)
@@ -110,6 +122,13 @@ export default function DepositPanel(props: {
     setAmount(String(deposit.due || ""))
   }
 
+  function fullAmount(currency: string) {
+    // FX coverage uses the ledger's rounding even if an earlier payment has more digits.
+    const places = currency === loc.currency || settlementDecimals === undefined
+      ? decimals : { ...decimals, [loc.currency]: settlementDecimals }
+    return tenderAmount(deposit.due, currency, loc.currency, settlementRates, places)
+  }
+
   async function record() {
     let pending: Window | null = null
     setBusy(true)
@@ -117,7 +136,7 @@ export default function DepositPanel(props: {
     try {
       if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
       if (foreign && !fx?.quote) throw new Error(fx?.error || t("Wait for the settlement preview."))
-      if (pinStatus?.required) await ensureUnlocked()
+      await ensureUnlocked()
       pending = prepare()
       const r = await call<{ folio: string; deposit: DepositState }>("kamra.api.record_advance", {
         reservation: props.reservation,
@@ -263,10 +282,11 @@ export default function DepositPanel(props: {
           {mode === "record" && <TenderPicker home={loc.currency} chosen={tender} modes={modes} rates={settlementRates} rateDetails={rateDetails}
             onChange={(choice) => {
               setRequested(choice)
-              if (choice.currency !== payCurrency) setAmount(tenderAmount(deposit.due, choice.currency, loc.currency, settlementRates))
+              if (choice.currency !== payCurrency) setAmount(fullAmount(choice.currency))
             }} />}
           <TenderInput currency={mode === "record" ? payCurrency : loc.currency} value={amount}
-            full={tenderAmount(deposit.due, mode === "record" ? payCurrency : loc.currency, loc.currency, settlementRates)}
+            decimals={decimals[mode === "record" ? payCurrency : loc.currency]}
+            full={fullAmount(mode === "record" ? payCurrency : loc.currency)}
             onChange={setAmount} />
 
           {mode === "record" && (
@@ -279,7 +299,7 @@ export default function DepositPanel(props: {
                   onChange={(e) => setReference(e.target.value)}
                 />
               )}
-              {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} />}
+              {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} decimals={decimals} />}
               <div className="flex gap-2">
                 <Button disabled={busy || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
                   {busy ? t("Saving…") : t("Record {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}
@@ -293,7 +313,7 @@ export default function DepositPanel(props: {
 
           {mode === "link" && !link && (
             <div className="flex gap-2">
-              <Button disabled={busy || !(Number(amount) > 0)} onClick={sendLink}>
+              <Button disabled={busy || !loc.currency || !(Number(amount) > 0)} onClick={sendLink}>
                 {busy ? t("Creating…") : t("Create link for {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}
               </Button>
               <Button variant="ghost" onClick={() => setMode(null)}>

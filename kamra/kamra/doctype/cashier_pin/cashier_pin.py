@@ -24,6 +24,7 @@ class CashierPIN(Document):
 			normalize_approval_pin,
 			pin_password_locked_until,
 			require_pin_identity,
+			revoke_cashier_approvals,
 			verify_pin_account_password,
 		)
 
@@ -49,7 +50,7 @@ class CashierPIN(Document):
 			pin = normalize_approval_pin(pin)
 			_revoke_horizontal_floor_pin(actor)
 			_record_pin_attempt(actor, "pin", matched=True, limit=PIN_MAX_ATTEMPTS, minutes=PIN_LOCK_MINUTES)
-			frappe.cache.delete_value(f"kamra_cashier_unlock:{actor}")
+		revoke_cashier_approvals(self.user)
 		self.pin_hash = hash_cashier_pin(pin)
 		self.pin = None
 		if not self.is_new():

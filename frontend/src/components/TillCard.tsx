@@ -45,13 +45,14 @@ export function useTill(property?: string, enabled = true) {
    desk. A role that may not open a till is told who can. */
 export default function TillCard(props: {
   till: TillState | null
+  amountStep?: string
   /** called once the till is open: reload whatever the sheet shows */
   onOpened: () => void
   /** what the money is for, e.g. "to take the deposit" */
   purpose?: string
 }) {
   const { t } = useT()
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked } = useCashierAuth(props.till?.property)
   const [float, setFloat] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -63,7 +64,7 @@ export default function TillCard(props: {
     setBusy(true)
     setError(null)
     try {
-      if (pinStatus?.required) await ensureUnlocked()
+      await ensureUnlocked()
       await call("kamra.cashier.open_session", {
         property: till.property,
         opening_float: Number(float || 0),
@@ -99,7 +100,7 @@ export default function TillCard(props: {
                 className="w-32 rounded-lg border border-warning-line-strong bg-surface px-3 py-2 text-sm"
                 type="number"
                 min="0"
-                step={moneyStep()}
+                step={props.amountStep ?? moneyStep()}
                 inputMode="decimal"
                 placeholder="0"
                 value={float}

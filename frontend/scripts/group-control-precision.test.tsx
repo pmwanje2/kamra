@@ -47,6 +47,7 @@ function makeGroupDetail(overrides: Record<string, unknown> = {}) {
     business_date: "2031-03-14",
     group: {
       name: "GRP-KWD-1",
+      property: "Kuwait Grand Hotel",
       group_name: "Kuwait Summit",
       company: null,
       status: "Confirmed",
@@ -127,6 +128,33 @@ describe("KWD 3dp precision in GroupControl and FolioView", () => {
     host.remove()
     localStorage.clear()
     vi.unstubAllGlobals()
+  })
+
+  it("uses the deep-linked group's property for its deposit and settlement pickers", async () => {
+    const detail = makeGroupDetail()
+    detail.group.property = "Group Hotel"
+    rpc.mockImplementation(async (method, args) => {
+      if (method.endsWith(".group_detail")) return detail
+      if (method.endsWith(".property_locale")) {
+        const mode = args.property === "Group Hotel" ? "Cash" : "Card"
+        return { ...KWD_LOCALE, payment_modes: [mode] }
+      }
+      return { folios: [], reservations: [] }
+    })
+    await act(async () => root.render(<MemoryRouter initialEntries={["/groups?open=GRP-KWD-1"]}>
+      <GroupControl row={{ name: "GRP-KWD-1" }} reload={() => {}} />
+    </MemoryRouter>))
+    const click = async (label: string) => {
+      const btn = [...host.querySelectorAll("button")].find(b => b.textContent === label)
+      expect(btn, label).toBeDefined()
+      await act(async () => btn!.click())
+    }
+    await click("Settle group bill")
+    await click("Take deposit")
+    const choices = [...host.querySelectorAll("select")].map(s => [...s.options].map(opt => opt.textContent))
+      .filter(opts => opts.includes("Cash") || opts.includes("Card"))
+    expect(choices).toEqual([["Cash"], ["Cash"]])
+    expect(rpc).toHaveBeenCalledWith("kamra.api.property_locale", { property: "Group Hotel" })
   })
 
   it("lets the desk cancel an eligible empty group", async () => {

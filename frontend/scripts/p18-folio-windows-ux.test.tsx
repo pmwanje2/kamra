@@ -249,9 +249,12 @@ describe("P18 Interactive 8-Window & Routing UI, Qty Split & Hygiene", () => {
     overview?: typeof WINDOWS_OVERVIEW
     taxReturn?: boolean
   } = {}) {
-    const overview = opts.overview ?? WINDOWS_OVERVIEW
-    rpc.mockReset().mockImplementation((method: string) => {
-      if (method === "kamra.api.folio_invoice") return Promise.resolve(kwdFolioPayload(opts.folioOverrides))
+    const overview = structuredClone(opts.overview ?? WINDOWS_OVERVIEW)
+    rpc.mockReset().mockImplementation((method: string, args?: { folio?: string }) => {
+      if (method === "kamra.api.folio_invoice") {
+        const window = overview.windows.find(w => w.folio === args?.folio)!
+        return Promise.resolve(kwdFolioPayload({ ...window, name: window.folio, ...opts.folioOverrides }))
+      }
       if (method === "kamra.payment_transfers.folio_windows_overview") return Promise.resolve(overview)
       if (method === "kamra.api.reservation_folios") {
         return Promise.resolve(
@@ -319,7 +322,12 @@ describe("P18 Interactive 8-Window & Routing UI, Qty Split & Hygiene", () => {
           travel_agents: [{ name: "TA-1", agent_name: "Horizon Tours" }],
         })
       }
-      if (method === "kamra.api.open_folio_window") return Promise.resolve({ folio: "FOLIO-W4", window_no: 4 })
+      if (method === "kamra.api.open_folio_window") {
+        const created = { ...overview.windows[0], folio: "FOLIO-W4", window_no: 4, folio_type: "Extra",
+          charges_total: 0, grand_total: 0, balance: 0 }
+        overview.windows.push(created)
+        return Promise.resolve({ folio: created.folio, window_no: created.window_no })
+      }
       if (method === "kamra.payment_transfers.update_folio_window") return Promise.resolve({ ok: true })
       if (method === "kamra.routing.save_routing_instruction") return Promise.resolve({ name: "RI-00002" })
       if (method === "kamra.routing.delete_routing_instruction") return Promise.resolve({ name: "RI-00001", action: "deleted" })
@@ -371,14 +379,36 @@ describe("P18 Interactive 8-Window & Routing UI, Qty Split & Hygiene", () => {
       reservation: "RES-P18-1",
     }))
 
-    // Edit Payee / Method popover on open uninvoiced window
+    // Opening the new window navigates to it. Edits must target that folio.
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("W4")
     const editPayeeBtn = host.querySelector<HTMLButtonElement>('[data-testid="edit-window-payee-btn"]')!
     await act(async () => editPayeeBtn.click())
     const savePayeeBtn = host.querySelector<HTMLButtonElement>('[data-testid="save-window-payee-btn"]')!
     await act(async () => savePayeeBtn.click())
     expect(rpc).toHaveBeenCalledWith("kamra.payment_transfers.update_folio_window", expect.objectContaining({
-      folio: "FOLIO-W1",
+      folio: "FOLIO-W4",
     }))
+  })
+
+  it("keeps the selected window when another window's payee save finishes late", async () => {
+    setupDefaultMocks()
+    const original = rpc.getMockImplementation()!
+    let save!: () => void, loadSecond!: () => void
+    rpc.mockImplementation(async (method: string, args?: { folio?: string }) => {
+      if (method.endsWith(".update_folio_window")) await new Promise<void>(resolve => { save = resolve })
+      if (method.endsWith(".folio_invoice") && args?.folio === "FOLIO-W2") {
+        await new Promise<void>(resolve => { loadSecond = resolve })
+      }
+      return original(method, args)
+    })
+    await renderFolio()
+    const clickTestId = (id: string) => act(async () => host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click())
+    await clickTestId("edit-window-payee-btn")
+    await clickTestId("save-window-payee-btn")
+    await act(async () => host.querySelector<HTMLAnchorElement>('[role="tab"][href="/billing/FOLIO-W2"]')!.click())
+    await act(async () => save())
+    await act(async () => loadSecond())
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("W2")
   })
 
   it("removes deprecated is_alcohol checkbox from Post a Charge and supports Transaction Code 2010", async () => {

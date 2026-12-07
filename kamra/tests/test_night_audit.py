@@ -1745,6 +1745,24 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		listed = {r["reservation"]: r for r in night_audit.no_show_credits(PROP_A)}
 		self.assertAlmostEqual(listed[due.name]["credit"], out["credit"], places=2)
 
+	def test_no_show_refund_uses_mapped_home_tender(self):
+		from kamra import api, night_audit
+
+		make_property(PROP_A, country="Uganda", currency="UGX", business_date=YESTERDAY)
+		self.open_till()
+		due = make_reservation(PROP_A, self.rt, YESTERDAY, d(1))
+		api.record_advance(due.name, 2500, "Cash")
+		night_audit.eod_mark_no_show(due.name)
+		with patch("kamra.localization.tender_modes", return_value=[{"mode": "UPI", "currencies": ["UGX"]}]):
+			with self.subTest(mode="Card"), patch("kamra.ledger.transfer_advances_to_guest",
+			                                     side_effect=AssertionError("Unmapped tender reached transfer")) as transfer:
+				with self.assertRaises(frappe.ValidationError):
+					night_audit.settle_no_show_credit(due.name, "Refund", "Guest called", mode="Card")
+				transfer.assert_not_called()
+			done = night_audit.settle_no_show_credit(due.name, "Refund", "Guest called", mode="UPI")
+		self.assertEqual(done["credit"], 0)
+		self.assertEqual(frappe.get_doc("Folio", guest_folio(due.name)).payments[-1].mode, "UPI")
+
 	def test_no_show_credit_refund_and_keep_settle_the_folio(self):
 		from kamra import api, night_audit
 		self.open_till()

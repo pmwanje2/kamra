@@ -21,6 +21,8 @@ which splits the payment across the legs and books each share through
 record_advance on that leg - the itinerary itself never holds money.
 """
 
+from decimal import Decimal
+
 import frappe
 from frappe import _
 from frappe.utils import cint, date_diff, getdate
@@ -49,11 +51,14 @@ def crs_search(check_in_date: str, check_out_date: str,
 	"""Find a room across the chain: for every property the user can access,
 	the room types with space for these dates and their all-in rate."""
 	from kamra.api import available_rooms
-	from kamra.pricing import quote
+	from kamra.ledger import _money, _round_currency
+	from kamra.pricing import _minor_unit, quote
 
 	nights = max(1, date_diff(check_out_date, check_in_date))
 	results = []
 	for prop in sorted(permitted_properties()):
+		locale = _locale(prop)
+		places = _minor_unit(locale["currency"])
 		rts = frappe.get_all(
 			"Room Type",
 			filters={"property": prop, "disabled": 0},
@@ -80,8 +85,8 @@ def crs_search(check_in_date: str, check_out_date: str,
 				"available": len(free),
 				"adults_capacity": rt.adults_capacity,
 				"children_capacity": rt.children_capacity,
-				"total": round(total, 0),
-				"per_night": round(total / nights, 0) if nights else total,
+				"total": _round_currency(total, places),
+				"per_night": _round_currency(_money(total) / nights, places),
 			})
 		if room_types:
 			p = frappe.db.get_value(
@@ -89,6 +94,7 @@ def crs_search(check_in_date: str, check_out_date: str,
 			results.append({
 				"property": prop,
 				"property_name": p.property_name,
+				**locale,
 				"city": p.city,
 				"available_rooms": sum(r["available"] for r in room_types),
 				"from_rate": min(r["per_night"] for r in room_types),
@@ -192,7 +198,11 @@ def _sum(rows: list[dict], key: str):
 	currencies don't add up to one number."""
 	if len({r["currency"] for r in rows}) > 1:
 		return None
-	return round(sum(float(r.get(key) or 0) for r in rows), 2)
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _minor_unit
+
+	return _round_currency(sum(Decimal(str(r.get(key) or 0)) for r in rows),
+	                       _minor_unit(rows[0]["currency"])) if rows else 0
 
 
 @frappe.whitelist()
@@ -217,8 +227,9 @@ def quote_itinerary(legs, adults: int = 2, children: int = 0,
 		              meal_plan=leg.get("meal_plan"),
 		              rate_plan=leg.get("rate_plan"), company=company)
 		rt = resolve_room_type(prop, leg["room_type"])
+		locale = _locale(prop)
 		out.append({
-			**leg, **_locale(prop),
+			**leg, **locale,
 			"room_type": rt,
 			"property_name": frappe.db.get_value(
 				"Property", prop, "property_name"),
@@ -416,6 +427,7 @@ def get_itinerary(itinerary: str):
 	status, price, advance paid and deposit still due, plus the combined
 	total (live legs) - what the combined confirmation prints."""
 	from kamra.api import _deposit_state
+	from kamra.ledger import round_cents
 	from kamra.reservation_state import LIVE_STATUSES
 
 	itn = _itinerary(itinerary)
@@ -431,10 +443,10 @@ def get_itinerary(itinerary: str):
 		dep = _deposit_state(frappe._dict(
 			name=leg["reservation"], property=leg["property"],
 			amount_after_tax=leg["amount_after_tax"],
-			advance_paid=leg["advance_paid"], status=leg["status"]))
+			advance_paid=leg["advance_paid"], status=leg["status"]), for_payment=False)
 		leg["advance_percent"] = dep["pct"]
 		leg["advance_required"] = dep["expected"] if dep["can_take"] else 0.0
-		leg["deposit_due"] = dep["due"] if dep["can_take"] else 0.0
+		leg["deposit_due"] = round_cents(dep["due"], currency=leg["currency"]) if dep["can_take"] else 0.0
 	live = [leg for leg in legs if leg["status"] in LIVE_STATUSES]
 	guest = frappe.db.get_value("Guest", itn.guest,
 	                            ["full_name", "phone", "email"], as_dict=True)
@@ -536,7 +548,7 @@ def cancel_itinerary(itinerary: str, reason: str = "Guest request",
 
 # ── one advance for the whole trip ───────────────────────────────────────
 
-def allocate_trip_advance(rows: list[dict], amount: float) -> list[float]:
+def allocate_trip_advance(rows: list[dict], amount: float, places: int = 2) -> list[float]:
 	"""Split one trip payment across its legs (rows in date order, each
 	{due, open}: advance still due, and the bill not yet paid).
 
@@ -546,19 +558,21 @@ def allocate_trip_advance(rows: list[dict], amount: float) -> list[float]:
 	unpaid bill, then the next: one leg is never paid more than it costs,
 	so no hotel ends the stay holding money it has to refund. A payment
 	larger than the whole trip's unpaid total is refused by the caller."""
-	shares = [0.0] * len(rows)
-	left = round(float(amount), 2)
+	scale = 10 ** places
+	shares = [0] * len(rows)
+	left = round(Decimal(str(amount)) * scale)
 	for key in ("due", "open"):
-		for i, r in enumerate(rows):
-			room = round(float(r[key]) - shares[i], 2)
-			take = min(left, max(room, 0.0))
-			shares[i] = round(shares[i] + take, 2)
-			left = round(left - take, 2)
-	return shares
+		for i, row in enumerate(rows):
+			limit = round(Decimal(str(min(row[key], row["open"]))) * scale)
+			take = min(left, max(limit - shares[i], 0))
+			shares[i] += take
+			left -= take
+	return [share / scale for share in shares]
 
 
 def _trip_advance(itinerary: str, amount=None) -> dict:
 	from kamra.api import _DEPOSIT_STATUSES
+	from kamra.localization import folio_payment_modes
 
 	trip = get_itinerary(itinerary)
 	legs = [leg for leg in trip["legs"] if leg["status"] in _DEPOSIT_STATUSES]
@@ -568,26 +582,33 @@ def _trip_advance(itinerary: str, amount=None) -> dict:
 	if len({leg["currency"] for leg in legs}) > 1:
 		frappe.throw(_("The stays on this trip are in different currencies. "
 		               "Take the advance on each stay instead."))
-	rows = [{"due": float(leg["deposit_due"] or 0),
-	         "open": max(0.0, round(float(leg["amount_after_tax"] or 0)
-	                                - float(leg["advance_paid"] or 0), 2))}
+	from kamra.ledger import _money, _round_currency
+	from kamra.pricing import _minor_unit
+	places = _minor_unit(legs[0]["currency"])
+	rows = [{"due": leg["deposit_due"],
+	         "open": max(0, _round_currency(_money(leg["amount_after_tax"]) - _money(leg["advance_paid"]), places))}
 	        for leg in legs]
-	due = round(sum(r["due"] for r in rows), 2)
-	unpaid = round(sum(r["open"] for r in rows), 2)
-	amount = round(float(amount), 2) if amount not in (None, "") else due
-	if amount <= 0:
+	due = _round_currency(sum(_money(r["due"]) for r in rows), places)
+	unpaid = _round_currency(sum(_money(r["open"]) for r in rows), places)
+	amount = float(amount) if amount not in (None, "") else due
+	if not _money(amount).is_finite() or amount <= 0 or amount != _round_currency(amount, places):
 		frappe.throw(_("Enter the advance amount."))
-	if amount > unpaid + 0.005:
+	if amount > unpaid:
 		frappe.throw(_("{0} is more than the trip still owes ({1}).").format(
-			f"{amount:,.2f}", f"{unpaid:,.2f}"))
-	shares = allocate_trip_advance(rows, amount)
+			f"{amount:,.{places}f}", f"{unpaid:,.{places}f}"))
+	shares = allocate_trip_advance(rows, amount, places)
+	paying_properties = dict.fromkeys(leg["property"] for leg, share in zip(legs, shares) if share > 0)
+	common_modes = None
+	for prop in paying_properties:
+		modes = folio_payment_modes(prop, legs[0]["currency"])
+		common_modes = modes if common_modes is None else [m for m in common_modes if m in modes]
 	return {
 		"itinerary": trip["name"], "amount": amount,
 		"currency": legs[0]["currency"],
 		"currency_symbol": legs[0]["currency_symbol"],
 		"advance_required": trip["advance_required"],
 		"advance_paid": trip["advance_paid"],
-		"advance_due": due, "unpaid": unpaid,
+		"currency_decimals": places, "advance_due": due, "unpaid": unpaid, "payment_modes": common_modes or [],
 		"legs": [{"reservation": leg["reservation"],
 		          "property": leg["property"],
 		          "property_name": leg["property_name"],
@@ -625,7 +646,6 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 	from kamra.api import _paid_with_key, record_advance
 	from kamra.authz import require_cashier_pin
 	from kamra.cashier import require_open_session
-	from kamra.localization import pack_for, payment_modes
 
 	itn = _itinerary(itinerary)
 	# one trip advance at a time: lock the trip, then its legs (name order,
@@ -641,10 +661,9 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 	plan = _trip_advance(itn.name, amount)
 	paying = [leg for leg in plan["legs"] if leg["share"] > 0]
 	# every money guard of every hotel before the first write
+	if mode not in plan["payment_modes"]:
+		frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(plan["payment_modes"])))
 	for prop in dict.fromkeys(leg["property"] for leg in paying):
-		modes = payment_modes(pack_for(prop), prop)
-		if mode not in modes:
-			frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(modes)))
 		require_cashier_pin(prop, pin)
 		require_open_session(prop)
 	ref = reference or f"trip:{plan['itinerary']}"
@@ -655,7 +674,7 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 	from kamra.savings import log_action
 	log_action("record_trip_advance", "Itinerary", plan["itinerary"],
 	           paying[0]["property"],
-	           rationale=f"{mode} trip advance {plan['amount']:,.2f}: " + ", ".join(
-	               f"{leg['reservation']} {leg['share']:,.2f}" for leg in paying))
+	           rationale=f"{mode} trip advance {plan['amount']:,.{plan['currency_decimals']}f}: " + ", ".join(
+	               f"{leg['reservation']} {leg['share']:,.{plan['currency_decimals']}f}" for leg in paying))
 	return {"allocation": plan["legs"], "amount": plan["amount"],
 	        **get_itinerary(plan["itinerary"])}

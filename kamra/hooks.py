@@ -326,6 +326,8 @@ has_permission = {
 # ---------------
 # Hook on document methods and events
 
+on_logout = "kamra.authz.revoke_logout_approvals"
+
 doc_events = {
 	doctype: {
 		"on_update": "kamra.realtime.notify",
@@ -336,6 +338,8 @@ doc_events = {
 	                "Venue Booking", "Group Booking", "POS Order",
 	                "Service Ticket", "Laundry Order", "Agent Action Log")
 }
+
+doc_events["User"] = {"on_update": "kamra.authz.revoke_disabled_cashier_approvals"}
 
 doc_events["Comment"] = {
 	"validate": "kamra.kamra.doctype.reason_code.reason_code.protect_audit_comment",
@@ -447,9 +451,7 @@ del _doctype, _events, _event, _current
 # ------------------------------
 #
 # Specify custom mixins to extend the standard doctype controller.
-# extend_doctype_class = {
-# 	"Task": "kamra.custom.task.CustomTaskMixin"
-# }
+extend_doctype_class = {"User": ["kamra.authz.CashierLogoutTargetMixin"]}
 
 # Overriding Methods
 # ------------------------------

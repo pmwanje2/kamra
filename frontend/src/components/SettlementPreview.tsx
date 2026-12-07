@@ -4,8 +4,11 @@ import { serverError } from "../lib/resource"
 import { currencyText, formatFxRate, tariffDate } from "./ContractTariff"
 import { t } from "../lib/i18n"
 import { moneyDigits, moneyLocale } from "../lib/money"
+import { decimalRatio } from "../lib/decimalRatio"
 
 type Quote = {
+  home_decimals?: number
+  fx_amount?: number
   rate: number
   rate_date: string
   currency: string
@@ -18,8 +21,9 @@ export function useSettlementQuote(
   property: string,
   currency: string,
   amount: number,
+  { folio, reservation }: { folio?: string; reservation?: string } = {},
 ) {
-  const key = JSON.stringify([property, currency, amount])
+  const key = JSON.stringify([property, currency, amount, folio, reservation])
   const [result, setResult] = useState<{
     key: string
     quote?: Quote
@@ -28,7 +32,7 @@ export function useSettlementQuote(
   useEffect(() => {
     if (!currency || !property || !(amount > 0)) return
     let active = true
-    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount })
+    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount, ...(folio && { folio }), ...(reservation && { reservation }) })
       .then((quote) => {
         if (!active) return
         if (!quote?.quote_id || !Number.isFinite(quote.rate) || quote.rate <= 0 ||
@@ -44,7 +48,7 @@ export function useSettlementQuote(
     return () => {
       active = false
     }
-  }, [property, currency, amount, key])
+  }, [property, currency, amount, folio, reservation, key])
   return result?.key === key ? result : undefined
 }
 
@@ -52,7 +56,9 @@ export function SettlementPreview({
   result,
   amount,
   balance,
+  decimals,
 }: {
+  decimals?: Readonly<Record<string, number>>
   result: ReturnType<typeof useSettlementQuote>
   amount: number
   balance?: number | null
@@ -71,37 +77,54 @@ export function SettlementPreview({
       </p>
     )
   const locale = moneyLocale()
+  const homeDigits = q.home_decimals ?? decimals?.[q.home_currency]
   const facts = [
-    [t("Amount tendered"), currencyText(q.currency, amount, locale)],
+    [t("Amount tendered"), currencyText(q.currency, q.fx_amount ?? amount, locale, decimals?.[q.currency])],
     [t("Exchange rate"), `1 ${q.currency} = ${formatFxRate(q.rate, locale)} ${q.home_currency}`],
     [t("Effective rate date"), tariffDate(q.rate_date, locale)],
-    [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale)],
+    [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale, homeDigits)],
   ]
   return <dl className="w-full rounded-xl border border-line bg-canvas/80 p-3.5 text-xs" aria-live="polite">
     {facts.map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 py-1">
       <dt>{label}</dt><dd className="text-right font-semibold tabular-nums">{value}</dd>
     </div>)}
-    <SettlementBalance currency={q.home_currency} amount={q.home_amount} balance={balance} />
+    <SettlementBalance currency={q.home_currency} decimals={homeDigits} amount={q.home_amount} balance={balance} />
   </dl>
 }
 
-export function SettlementBalance({ currency, amount, balance, cash = false }: {
-  currency: string; amount: number; balance?: number | null; cash?: boolean
+function formatBalance(currency: string, units: bigint, scale: bigint, decimals?: number) {
+  const locale = moneyLocale()
+  const places = scale.toString().length - 1
+  const fraction = (units % scale).toString().padStart(places, "0").replace(/0+$/, "")
+    .padEnd(moneyDigits(currency, decimals), "0")
+  // Let Intl group the whole units and place the separator without converting the balance to a float.
+  const parts = new Intl.NumberFormat(locale, { minimumFractionDigits: fraction ? 1 : 0 })
+    .formatToParts(units / scale)
+  const amount = parts.map(part => part.type === "fraction"
+    ? fraction.replace(/\d/g, digit => Number(digit).toLocaleString(locale)) : part.value).join("")
+  return `${currency} ${amount}`
+}
+
+export function SettlementBalance({ currency, amount, balance, cash = false, decimals }: {
+  currency: string; amount: number; balance?: number | null; cash?: boolean; decimals?: number
 }) {
-  if (balance == null || balance <= 0) return null
-  const scale = 10 ** moneyDigits(currency)
-  const rest = (Math.round(balance * scale) - Math.round(amount * scale)) / scale
-  const giveChange = cash && rest < 0
-  const formatted = currencyText(currency, Math.abs(rest), moneyLocale())
-  const tone = rest === 0 ? "bg-success-subtle text-success-ink border-success-line"
-    : rest > 0 ? "bg-warning-subtle text-warning-ink border-warning-line" : "bg-info-subtle text-info-ink border-info-line"
+  if (balance == null || !Number.isFinite(balance) || balance <= 0 || !Number.isFinite(amount)) return null
+  const [due, dueScale] = decimalRatio(balance)
+  const [received, receiptScale] = decimalRatio(amount)
+  const scale = dueScale > receiptScale ? dueScale : receiptScale
+  const rest = due * (scale / dueScale) - received * (scale / receiptScale)
+  const giveChange = cash && rest < 0n
+
+  const formatted = formatBalance(currency, rest < 0n ? -rest : rest, scale, decimals)
+  const tone = rest === 0n ? "bg-success-subtle text-success-ink border-success-line"
+    : rest > 0n ? "bg-warning-subtle text-warning-ink border-warning-line" : "bg-info-subtle text-info-ink border-info-line"
   return <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-2.5">
     <dt className={`rounded-full border px-2 py-1 font-medium ${tone}`}>
       {giveChange ? t("Change to give {amount}", { amount: formatted })
-        : rest === 0 ? t("Settled in full") : rest > 0 ? t("Remaining balance") : t("Credit on folio")}
+        : rest === 0n ? t("Settled in full") : rest > 0n ? t("Remaining balance") : t("Credit on folio")}
     </dt>
     {!giveChange && <dd className="font-bold tabular-nums">{formatted}</dd>}
-    {rest < 0 && !giveChange && <dd className="w-full text-info-ink">
+    {rest < 0n && !giveChange && <dd className="w-full text-info-ink">
       {t("Full tender posts to the folio; do not hand out cash change.")}
     </dd>}
   </div>

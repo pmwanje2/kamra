@@ -4,15 +4,20 @@ import { useT } from "../lib/i18n"
 import { formatFxRate, tariffDate } from "./ContractTariff"
 import { formatDate } from "../lib/utils"
 import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, type TenderMode } from "../lib/money"
+import { decimalRatio } from "../lib/decimalRatio"
 
 type Vocabulary = {
+  currency?: string
   payment_modes: string[]
   payment_tender_types?: Record<string, string>
+  foreign_cash_mode?: string | null
+  cash_fx_posting_mode?: string | null
   cashier_allowed_modes?: string[] | null
   tender_modes?: TenderMode[] | null
   fx_currencies?: string[]
 }
 type Rate = {
+  currency_decimals?: number
   currency: string
   rate_date: string
   rate?: number
@@ -22,6 +27,7 @@ type Rate = {
   tenderable?: boolean
 }
 type Rates = { settlement_rates?: Rate[]; tender_rates?: Rate[] }
+type PickerMode = TenderMode & { useForeignCash?: boolean }
 type Choice = { mode: string; currency: string }
 type SettlementRates = Readonly<Record<string, number>>
 
@@ -53,25 +59,29 @@ export function useTenderRates(property: string, enabled = true) {
   const today: SettlementRates = Object.fromEntries(
     rates.map((r) => [r.currency, Number(r.settlement_rate ?? r.rate)]),
   )
-  return { today, rates }
+  const decimals: Record<string, number> = {}
+  for (const rate of rates) {
+    if (rate.currency_decimals != null) decimals[rate.currency] = rate.currency_decimals
+  }
+  return { today, rates, decimals }
 }
 
-export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): TenderMode[] {
-  if (!home) return []
+export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): PickerMode[] {
+  if (!home || (loc.tender_modes && loc.currency && loc.currency !== home)) return []
   const foreign = [...new Set((loc.fx_currencies ?? [])
     .map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c) && c !== home))]
   const codes = [home, ...foreign]
+  const standalone = loc.tender_modes == null
   const mapped = loc.tender_modes ?? [
     ...loc.payment_modes.map((mode) => {
       const tt = tenderTypeOf(loc, mode)
+      const takesForeign = tt === "Bank Transfer" || (tt === "Cash" && (mode !== "Cash" || loc.cash_fx_posting_mode !== null))
       const currencies = tt === "Foreign Cash"
         ? foreign
-        : tt === "Cash" || tt === "Bank Transfer"
-          ? codes
-          : [home]
+        : takesForeign ? codes : [home]
       return { mode, currencies }
     }),
-    ...(paymentLink ? [{ mode: "Payment Link", currencies: [home] }] : []),
+    ...(paymentLink && loc.payment_tender_types?.["Payment Link"] ? [{ mode: "Payment Link", currencies: [home] }] : []),
   ]
   const gotForeignCash = mapped.some(({ mode }) => mode === "Foreign Cash")
   const cashCodes = mapped.filter(({ mode }) => mode === (gotForeignCash ? "Foreign Cash" : "Cash"))
@@ -79,7 +89,7 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
   const byMode = new Map<string, string[]>()
   for (const { mode, currencies } of mapped) {
     const tt = tenderTypeOf(loc, mode)
-    const allowed = mode === "Cash" && tt === "Cash"
+    const allowed = standalone && mode === "Cash" && tt === "Cash" && loc.cash_fx_posting_mode !== null
       ? [...currencies.filter((c) => c === home), ...cashCodes]
       : tt === "Foreign Cash"
         ? currencies.filter((c) => c !== home)
@@ -88,12 +98,37 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
           : currencies.filter((c) => c === home)
     byMode.set(mode, [...(byMode.get(mode) ?? []), ...allowed])
   }
-  if (!gotForeignCash && cashCodes.length) byMode.set("Foreign Cash", cashCodes)
+  const legacyNotesMode = loc.cash_fx_posting_mode === undefined ? "Foreign Cash" : loc.cash_fx_posting_mode
+  const notesMode = loc.foreign_cash_mode === undefined ? legacyNotesMode : loc.foreign_cash_mode
+  if (standalone && notesMode && notesMode !== "Cash" && !byMode.has(notesMode) && foreign.length) {
+    byMode.set(notesMode, foreign)
+  }
+  const cashUsesForeignNotes = loc.cash_fx_posting_mode === undefined || loc.cash_fx_posting_mode === "Foreign Cash"
   const allowedSet = Array.isArray(loc.cashier_allowed_modes) ? new Set(loc.cashier_allowed_modes) : null
   return [...byMode]
     .filter(([mode]) => !allowedSet || allowedSet.has(mode))
-    .map(([mode, allowed]) => ({ mode, currencies: codes.filter((c) => allowed.includes(c)) }))
+    .map(([mode, allowed]) => ({
+      mode,
+      currencies: standalone ? codes.filter(c => allowed.includes(c)) : [...new Set(allowed)],
+      ...(standalone && mode === "Cash" && cashUsesForeignNotes && byMode.has("Foreign Cash") ? { useForeignCash: true } : {}),
+    }))
     .filter(({ currencies }) => currencies.length > 0)
+}
+
+export function NoPaymentMethods({ currency }: { currency?: string }) {
+  const { t } = useT()
+  return <p role="status" className="text-sm text-muted-ink">
+    {currency ? t("No payment methods are available for {currency}", { currency }) : t("No payment methods are available.")}
+  </p>
+}
+
+export function homeTenderModeNames(loc: Vocabulary, home: string): string[] {
+  return tenderModes(loc, home).filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => mode)
+}
+
+export function outletTenderModeNames(loc: Vocabulary & { currency: string; outlet_payment_modes: string[] }): string[] {
+  const homeModes = homeTenderModeNames(loc, loc.currency)
+  return loc.outlet_payment_modes.filter(mode => homeModes.includes(mode))
 }
 
 export function resolveTender(modes: TenderMode[], home: string, requested: Choice): Choice {
@@ -110,23 +145,41 @@ export function tenderReady({ mode, currency }: Choice, home: string, rates: Set
   return !!(mode && currency && (currency === home || rates[currency] > 0))
 }
 
-export function tenderAmount(balance: number, currency: string, home: string, rates: SettlementRates) {
+function halfUp(numerator: bigint, denominator: bigint) {
+  return (2n * numerator + denominator) / (2n * denominator)
+}
+
+function ceilDiv(numerator: bigint, denominator: bigint) {
+  return (numerator + denominator - 1n) / denominator
+}
+
+export function tenderAmount(balance: number, currency: string, home: string, rates: SettlementRates,
+  decimals?: Readonly<Record<string, number>>) {
   if (!(balance > 0) || !currency) return ""
   if (currency === home) {
-    const rounded = roundMoney(balance, currency)
+    const rounded = roundMoney(balance, currency, decimals?.[currency])
     return rounded > 0 ? String(rounded) : ""
   }
   const rate = rates[currency]
-  if (!(rate > 0)) return ""
-  const tenderScale = 10 ** moneyDigits(currency)
-  const units = (balance / rate) * tenderScale
-  const lower = Math.floor(units + Number.EPSILON * units) / tenderScale
-  const homeScale = 10 ** moneyDigits(home)
-  if (Math.round(lower * rate * homeScale) >= Math.round(balance * homeScale)) return String(lower)
-  return String(Math.ceil(units - Number.EPSILON * units) / tenderScale)
+  if (!(rate > 0) || !Number.isFinite(rate) || !Number.isFinite(balance)) return ""
+  const places = moneyDigits(currency, decimals?.[currency])
+  const scale = 10n ** BigInt(places)
+  const homeScale = 10n ** BigInt(moneyDigits(home, decimals?.[home]))
+  const [due, dueScale] = decimalRatio(balance)
+  const [price, priceScale] = decimalRatio(rate)
+  let units = due * priceScale * scale / (dueScale * price)
+  const posted = halfUp(units * price * homeScale, scale * priceScale)
+  if (posted * dueScale < due * homeScale) {
+    const requiredHomeUnits = ceilDiv(due * homeScale, dueScale)
+    // Half-up first reaches this receipt at (requiredHomeUnits - 1/2) home minor units.
+    units = ceilDiv((2n * requiredHomeUnits - 1n) * scale * priceScale, 2n * price * homeScale)
+  }
+  const fraction = String(units % scale).padStart(places, "0").replace(/0+$/, "")
+  return String(units / scale) + (fraction ? "." + fraction : "")
 }
 
-export function TenderInput({ currency, value, full, onChange, onFull, fullLabel }: {
+export function TenderInput({ currency, decimals, value, full, onChange, onFull, fullLabel }: {
+  decimals?: number
   currency: string; value: string; full: string; onChange: (amount: string) => void
   fullLabel?: string
   onFull?: () => void
@@ -135,7 +188,7 @@ export function TenderInput({ currency, value, full, onChange, onFull, fullLabel
   return <div className="flex items-center gap-2">
     <label className="flex min-w-0 items-center gap-2 rounded-lg border border-control bg-surface px-2.5 py-1.5">
       <span className="text-xs font-medium text-muted-ink">{currency}</span>
-      <input type="number" min="0" step={moneyStep(currency)} inputMode="decimal" aria-label={t("Amount collected")}
+      <input type="number" min="0" step={moneyStep(currency, decimals)} inputMode="decimal" aria-label={t("Amount collected")}
         className="w-24 min-w-0 text-right tabular-nums" value={value} onChange={e => onChange(e.target.value)} />
     </label>
     <button type="button" disabled={!full} className="rounded-full border px-2 py-1 text-xs disabled:opacity-50"
@@ -153,7 +206,7 @@ export default function TenderPicker({
 }: {
   home: string
   chosen: Choice
-  modes: TenderMode[]
+  modes: PickerMode[]
   rateDetails?: Rate[]
   rates?: SettlementRates
   onChange: (value: Choice) => void
@@ -207,7 +260,8 @@ export default function TenderPicker({
                     if (code !== chosen.currency)
                       onChange({
                         currency: code,
-                        mode: chosen.mode === "Cash" && code !== home && modes.some((m) => m.mode === "Foreign Cash")
+                        mode: active?.useForeignCash && code !== home
+                          && modes.some((m) => m.mode === "Foreign Cash" && m.currencies.includes(code))
                           ? "Foreign Cash"
                           : chosen.mode,
                       })

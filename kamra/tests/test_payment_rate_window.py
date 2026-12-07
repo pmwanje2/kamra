@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from unittest.mock import patch
 
@@ -93,6 +94,140 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 				self.publish(date, 4100)
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-FX-001.*HSP-CASHIER-FX-RATE"):
 				ledger.payment_rate(PROP_A, "EUR")
+
+	def test_folio_quote_and_foreign_receipt_use_the_same_units(self):
+		from kamra import cashier
+		from kamra.folio import open_folio
+
+		cashier.open_session(PROP_A, 0)
+		rt = stocked_room_type(PROP_A, inventory=4)
+		for currency in ("USD", "KWD"):
+			self.publish(TODAY, 10, currency)
+		for balance, code, tender, home in (
+			(100, "USD", 10.01, 100), (100, "KWD", 10.001, 100),
+			(100.25, "KWD", 10.025, 100.25), (100.25, "USD", 10.03, 100.30),
+		):
+			with self.subTest(balance=balance, currency=code):
+				folio = open_folio(make_reservation(PROP_A, rt, TODAY, d(2)))
+				api.add_folio_charge(folio, "Misc", "Historical charge", 100)
+				line = frappe.get_doc("Folio", folio).charges[-1]
+				frappe.db.set_value("Folio Charge", line.name, {"amount": balance, "total": balance})
+				frappe.db.set_value("Folio", folio, {"charges_total": balance, "grand_total": balance, "balance": balance})
+				quote = ledger.payment_rate(PROP_A, code, tender, folio=folio)
+				self.assertEqual((quote["fx_amount"], quote["home_amount"]), (tender, home))
+				out = api.add_folio_payment(folio, "Cash", tender, currency=code, quote_id=quote["quote_id"])
+				row = out["payments"][-1]
+				self.assertEqual((row["fx_amount"], row["amount"]), (tender, home))
+				self.assertAlmostEqual(out["balance"], balance - home)
+
+	def test_reservation_advance_quote_uses_its_guest_folio(self):
+		from kamra import cashier
+		from kamra.folio import open_folio
+
+		self.publish(TODAY, 10, "USD")
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
+		cashier.open_session(PROP_A, 0)
+		# Quoting before a folio exists must leave the booking untouched.
+		first = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertEqual(first["home_amount"], 100)
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+
+		folio = open_folio(res)
+		api.add_folio_charge(folio, "Misc", "Historical charge", 100)
+		line = frappe.get_doc("Folio", folio).charges[-1]
+		frappe.db.set_value("Folio Charge", line.name, {"amount": 100.25, "total": 100.25})
+		frappe.db.set_value("Folio", folio, {"charges_total": 100.25, "grand_total": 100.25, "balance": 100.25})
+		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertEqual(preview["home_amount"], 100.30)
+		posted = api.record_advance(res.name, 10.03, "Cash", currency="USD", quote_id=preview["quote_id"])
+		self.assertEqual((posted["folio"], posted["paid"]), (folio, preview["home_amount"]))
+		self.assertAlmostEqual(frappe.get_doc("Folio", folio).balance, -0.05)
+
+	def _reservation_with_fractional_addon(self):
+		self.publish(TODAY, 10, "USD")
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
+		tour = frappe.get_doc({"doctype": "Experience", "property": PROP_A, "experience_name": "Tour"}).insert()
+		res.append("addons", {"experience": tour.name, "qty": 1, "rate": 100.25, "amount": 100.25, "gst_rate": 0})
+		res.save()
+		return res
+
+	def test_advance_quote_includes_unposted_addon(self):
+		from kamra import cashier
+
+		res = self._reservation_with_fractional_addon()
+		cashier.open_session(PROP_A, 0)
+		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+		self.assertFalse(frappe.db.get_value("Stay Addon", res.addons[0].name, "posted"))
+		self.assertEqual((preview["home_decimals"], preview["home_amount"]), (2, 100.30))
+		posted = api.record_advance(res.name, 10.03, "Cash", currency="USD", quote_id=preview["quote_id"])
+		folio = frappe.get_doc("Folio", posted["folio"])
+		self.assertEqual((folio.grand_total, posted["paid"]), (100.25, 100.30))
+		self.assertAlmostEqual(folio.balance, -0.05)
+
+	def _assert_opening_quote(self, res, total, decimals, paid):
+		from kamra import cashier
+
+		cashier.open_session(PROP_A, 0)
+		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+		self.assertFalse(frappe.db.get_value("Stay Addon", res.addons[0].name, "posted"))
+		receipt = api.record_advance(res.name, 10.03, currency="USD", quote_id=preview["quote_id"])
+		folio = frappe.get_doc("Folio", receipt["folio"])
+		self.assertEqual(folio.grand_total, total)
+		self.assertEqual((preview["home_decimals"], preview["home_amount"], receipt["paid"]), (decimals, paid, paid))
+		self.assertAlmostEqual(folio.balance, total - paid)
+
+	def test_advance_quote_includes_taxable_cleaning_fee(self):
+		res = self._reservation_with_fractional_addon()
+		frappe.db.set_value("Reservation", res.name, "quote_snapshot", json.dumps({
+			"line_items": [{"component": "cleaning_fee", "amount": 100, "tax_amount": 18}],
+		}))
+		self._assert_opening_quote(res, 218, 0, 100)
+
+	def _taxable_fixed_charge(self, res, window, currency=None):
+		from kamra.fixed_charges import save_fixed_charge
+		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
+
+		code = _ensure_txn_code("UT-FX-FEE", "Arrival", "Misc", PROP_A)
+		frappe.db.set_value("Transaction Code", code, "default_tax_rate", 18)
+		save_fixed_charge(res.name, {"transaction_code": code, "unit_price": 100, "qty": 1, "currency": currency,
+			"frequency": "On Arrival", "start_date": TODAY, "end_date": d(2), "window_no": window})
+
+	def test_drawer_opens_when_arrival_charge_rate_expires(self):
+		from kamra import cashier
+		from kamra.fixed_charges import MissingFixedChargeRate
+
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2), status="Confirmed")
+		self.publish(TODAY, 10, "USD")
+		self._taxable_fixed_charge(res, 1, "USD")
+		self.book_rows[0].date = YESTERDAY
+		# The tender itself has a valid rate. Only the arrival charge is unpriceable.
+		self.publish(TODAY, 12, "EUR")
+		detail = api.reservation_detail(res.name)
+		self.assertEqual((detail["name"], detail["deposit"]["due"], detail["deposit"]["home_decimals"]),
+		                 (res.name, 0, 0))
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+		with self.assertRaises(MissingFixedChargeRate):
+			ledger.payment_rate(PROP_A, "EUR", 1, reservation=res.name)
+		cashier.open_session(PROP_A, 0)
+		with self.assertRaises(MissingFixedChargeRate):
+			api.record_advance(res.name, 1, currency="EUR")
+
+	def test_advance_quote_includes_arrival_fee_on_guest_window(self):
+		res = self._reservation_with_fractional_addon()
+		self._taxable_fixed_charge(res, 1)
+		self._assert_opening_quote(res, 218, 0, 100)
+
+	def test_advance_quote_excludes_arrival_fee_on_extra_window(self):
+		res = self._reservation_with_fractional_addon()
+		self._taxable_fixed_charge(res, 2)
+		self._assert_opening_quote(res, 100.25, 2, 100.30)
+
+	def test_quote_reports_the_postable_usd_amount(self):
+		self.publish(TODAY, 10, "USD")
+		quote = ledger.payment_rate(PROP_A, "USD", 10.025)
+		self.assertEqual((quote["fx_amount"], quote["home_amount"]), (10.03, 100))
 
 	def test_advance_and_receipt_remember_effective_date(self):
 		from kamra import cashier

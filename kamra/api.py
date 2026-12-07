@@ -837,26 +837,39 @@ def booking_advance_percent(res) -> float:
 	                                     "deposit_pct") or 0)
 
 
-def _deposit_state(res) -> dict:
+def _deposit_state(res, *, for_payment=True) -> dict:
 	"""What the booking should have secured it with (its advance %, the
 	figure the quote promised), what has come in before arrival, and any
 	link already out with the guest."""
-	from kamra.ledger import _currency_places, _money, _round_currency
-	places = max(_currency_places(res.property), 2)
-	total = float(res.amount_after_tax or 0)
+	from kamra.fixed_charges import MissingFixedChargeRate
+	from kamra.folio import existing_guest_window, reservation_advance_balance
+	from kamra.ledger import _money, _round_currency, _settlement_places
+	from kamra.pricing import _minor_unit, booking_advance_amount, property_currency
+
+	currency = property_currency(res.property)
 	pct = booking_advance_percent(res)
-	expected = _round_currency(_money(total) * _money(pct) / 100, places)
+	expected = booking_advance_amount(res.amount_after_tax, pct, currency)
 	paid = float(res.advance_paid or 0)
-	link = frappe.db.get_value(
-		"Folio", {"reservation": res.name, "folio_type": "Guest"},
-		["payment_link_url", "payment_link_amount"], as_dict=True) or {}
-	return {
+	native_places = _minor_unit(currency)
+	places = _settlement_places(native_places, paid)
+	window = existing_guest_window(res.name)
+	can_take = res.status in _DEPOSIT_STATUSES
+	state = {
 		"pct": pct, "expected": expected, "paid": paid,
 		"due": max(0.0, _round_currency(_money(expected) - _money(paid), places)),
-		"link_url": link.get("payment_link_url"),
-		"link_amount": float(link.get("payment_link_amount") or 0) or None,
-		"can_take": res.status in _DEPOSIT_STATUSES,
+		"link_url": window.payment_link_url if window else None,
+		"link_amount": float(window.payment_link_amount) if window and window.payment_link_amount else None,
+		"can_take": can_take,
 	}
+	if for_payment and can_take:
+		try:
+			balance = reservation_advance_balance(res, window)
+		except MissingFixedChargeRate:
+			# The drawer can show the booking while Finance refreshes the arrival rate.
+			state["home_decimals"] = native_places
+		else:
+			state["home_decimals"] = _settlement_places(native_places, balance)
+	return state
 
 
 def _security_deposit_state(res) -> dict | None:
@@ -900,7 +913,7 @@ def record_advance(reservation: str, amount: float, mode: str = "Cash",
                    quote_id: str | None = None):
 	"""Take a deposit / advance on a booking before arrival (#114). Opens
 	the guest folio early so the money sits on the stay from day one and
-	the balance at check-in is right; recorded through add_folio_payment,
+	the balance at check-in is right; recorded through the shared receipt writer,
 	so the till, cashier PIN and ledger see it like any other payment.
 	A Held / Pending Payment booking is confirmed by it.
 
@@ -933,6 +946,8 @@ def record_advance(reservation: str, amount: float, mode: str = "Cash",
 	_confirm_status(res)
 	from kamra.folio import open_folio
 	folio = open_folio(res)
+	if frappe.db.get_value("Folio", folio, "property") != res.property:
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	posted = add_folio_payment(folio, mode, amount,
 	                  reference=reference or f"deposit:{res.name}", pin=pin,
 	                  kind="Advance", idempotency_key=key, currency=currency, quote_id=quote_id)
@@ -1801,19 +1816,19 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		"Cashier", doc.property, reservation=doc.reservation, guest=doc.guest
 	)
 	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode
-	from kamra.masters import default_mode_for_tender, is_system_payment_method, payment_tender_type
+	from kamra.masters import payment_tender_type
 	assert_payment_mode(doc.property, mode, currency)
 	from kamra.business_date import get_business_date
-	from kamra.cashier import assert_cashier_mode_allowed, record_cashier_txn
-	from kamra.ledger import _round_currency, home_currency, payment_rate
+	from kamra.cashier import authorized_posting_mode, record_cashier_txn
+	from kamra.ledger import home_currency, payment_rate
 	from kamra.pricing import _minor_unit
-	assert_cashier_mode_allowed(doc.property, mode)
 	bd = get_business_date(doc.property)
 	# Property currency — never leave Folio Payment on the INR schema default (#341)
 	currency_home = home_currency(doc.property)
 	fx = None
 	currency = (currency or "").strip().upper()
 	foreign = bool(currency and currency != currency_home)
+	mode = authorized_posting_mode(doc.property, mode, foreign=foreign)
 	tender = payment_tender_type(mode, doc.property)
 	if tender == "Foreign Cash":
 		if not foreign:
@@ -1825,21 +1840,15 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
-		r = payment_rate(doc.property, currency, amount)
+		r = payment_rate(doc.property, currency, amount, folio=doc.name)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
-		fx_places = _minor_unit(r["currency"])
-		fx = {"currency": r["currency"], "fx_amount": _round_currency(amount, fx_places),
+		fx = {"currency": r["currency"], "fx_amount": r["fx_amount"],
 		      "exchange_rate": r["rate"], "exchange_rate_date": r["rate_date"]}
 		amount = r["home_amount"]
 		if amount <= 0:
 			frappe.throw("Amount must be positive.")
 	currency = currency_home
-	if fx and tender == "Cash" and is_system_payment_method(mode, doc.property):
-		# system Cash + foreign currency maps to the Foreign Cash tender code;
-		# custom Cash-type tenders keep their own mode and stay out of home cash
-		# via currency/fx_amount on Cashier Transaction.
-		mode = default_mode_for_tender(doc.property, "Foreign Cash")
 	doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": kind,
@@ -2019,6 +2028,12 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 			approver = verify_supervisor(doc.property, supervisor_user, supervisor_pin,
 			                             roles=SUPERVISOR_ROLES, requester=frappe.session.user)
 		action = action_type or action
+		if action == "reclassify_tender" and destination_mode:
+			from kamra.cashier import authorized_posting_mode
+			from kamra.corrections import _row
+
+			row, _charge = _row(doc, payment_row)
+			destination_mode = authorized_posting_mode(doc.property, destination_mode, foreign=bool(row.get("fx_amount")))
 		result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row,
 			action=action, reason_code=reason_code, reason_text=reason_note or reason,
 			new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
@@ -2072,7 +2087,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		home_currency,
 		payment_rate,
 	)
-	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, money_text
+	from kamra.cashier import authorized_posting_mode
+	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode, money_text
 	from kamra.masters import default_mode_for_tender, payment_tender_type
 	from kamra.pricing import _minor_unit
 
@@ -2101,6 +2117,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 				pay.mode if pay_tender in FOREIGN_CURRENCY_TENDER_TYPES
 				else default_mode_for_tender(doc.property, "Foreign Cash")
 			)
+			mode = authorized_posting_mode(doc.property, mode, foreign=True)
 			if payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES:
 				frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 			if amount in (None, ""):
@@ -2149,6 +2166,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	elif foreign:
 		if amount in (None, "") or not mode:
 			frappe.throw(_("Give the amount and the mode to refund."))
+		assert_payment_mode(doc.property, mode, req_ccy)
+		mode = authorized_posting_mode(doc.property, mode, foreign=True)
 		if payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES:
 			frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 		fx_places = _minor_unit(req_ccy)
@@ -2166,6 +2185,11 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		frappe.throw(_("Give the amount and the mode to refund."))
 	if not foreign and payment_tender_type(mode, doc.property) == "Foreign Cash":
 		frappe.throw(_("Foreign Cash refund needs the foreign currency of the notes returned."))
+	# A fresh home-currency payout (including checkout) uses today's posting
+	# matrix. A return linked to a historical payment retains its own rules.
+	validate_home_mode = not payment_row and not foreign
+	if validate_home_mode:
+		assert_payment_mode(doc.property, mode, home)
 	from kamra.folio import _security_deposit_row_ids, payment_savepoint
 	# Only security-bearing Guest windows can shift a settled sibling's allocation.
 	protect_allocation = doc.get("folio_type") == "Guest" and doc.reservation and _security_deposit_row_ids(doc)
@@ -2174,7 +2198,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		                             reason_code=reason_code,
 		                             supervisor_pin=supervisor_pin,
 		                             refund_of=payment_row, idempotency_key=key,
-		                             fx=fx_meta, locked_doc=doc)
+		                             fx=fx_meta, locked_doc=doc, tender_validated=validate_home_mode)
 
 
 def _home_refund_amount(doc, amount, currency_places, *, legacy_credit=True):
@@ -2203,7 +2227,8 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
                           bookkeeping_action: str | None = None, session: str | None = None,
                           allow_closed: bool = False,
                           fx: dict | None = None, reconcile_advance: bool = True, *,
-                          security_deposit_refund: bool = False, locked_doc=None):
+                          security_deposit_refund: bool = False, locked_doc=None, tender_validated: bool = False,
+                          refund_places: int | None = None):
 	"""The one refund writer (folio row, till, ledger). Not whitelisted:
 	ledger lets a security-deposit refund release the Deposit ledger -
 	callers that pass it have already checked the deposit's balance.
@@ -2234,7 +2259,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 		require_reason,
 	)
 	from kamra.pricing import _minor_unit
-	raw_places = _currency_places(doc.property)
+	raw_places = max(_currency_places(doc.property), refund_places or 0)
 	places = max(raw_places, 2)
 	if bookkeeping_action is None:
 		amount_dec = _home_refund_amount(doc, amount, raw_places, legacy_credit=not ledger and not fx)
@@ -2326,7 +2351,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 		record_cashier_txn(
 			doc.property, "Refund", mode, -float(amount),
 			folio=doc.name, reference=str(reason_text)[:140], notes=fx_note,
-			session=sess, tender_validated=bool(fx or correction),
+			session=sess, tender_validated=tender_validated or bool(fx or correction),
 			currency=pay.get("currency"), fx_amount=fx_amt_val)
 	try:
 		from kamra import ledger as _ledger_mod
@@ -5539,7 +5564,7 @@ def folio_invoice(folio: str):
 
 	from kamra import localization as loc
 	from kamra.folio import _credit_projections, active_billing_contract, reference_currency
-	from kamra.ledger import _currency_places, _money, _round_currency, credited_total
+	from kamra.ledger import _currency_places, _money, _round_currency, _settlement_places, credited_total
 
 	doc = frappe.get_doc("Folio", folio)
 	prop = frappe.get_doc("Property", doc.property)
@@ -5844,6 +5869,7 @@ def folio_invoice(folio: str):
 	return {
 		"folio": folio_dict,
 		**credit,
+		"currency_decimals": _settlement_places(raw_places, credit.get("settlement_balance", doc.balance)),
 		"lines": lines,
 		"payments": payments,
 		"statement": _folio_statement(lines, payments, places=places),
@@ -13457,7 +13483,7 @@ def release_room_block(name: str):
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Night Auditor", "Revenue Manager", "Housekeeping",
                "F&B Manager")
-def cashier_pin_status(property: str):
+def cashier_pin_status(property: str | None = None):
 	"""Does this property demand a PIN on money actions, and does the
 	signed-in user have one set yet? Includes unlock / lockout state."""
 	from kamra.authz import cashier_unlock_status
@@ -13542,7 +13568,7 @@ def reset_cashier_pin(user: str, property: str | None = None):
 @scrub_pin_arguments
 @require_roles("Finance", "Front Desk", "Night Auditor", "Revenue Manager", "Housekeeping",
                "F&B Manager")
-def verify_cashier_pin(property: str, pin: str):
+def verify_cashier_pin(property: str | None = None, pin: str | None = None):
 	"""Validate the PIN and open a 15-minute sliding unlock window.
 
 	HTTP callers send `property` and `pin_secret` in the POST body.
@@ -14369,7 +14395,7 @@ def group_detail(group_booking: str):
 		"comp_governance": comp_rate_governance(gb.property, comp_plan),
 		"group": {
 			"rooms_total": rooms_total,
-			"name": gb.name, "group_name": gb.group_name,
+			"name": gb.name, "group_name": gb.group_name, "property": gb.property,
 			"company": gb.company, "status": gb.status,
 			"group_type": gb.get("group_type"),
 			"master_reservation": gb.get("master_reservation"),
@@ -14987,7 +15013,7 @@ def property_locale(property: str | None = None):
 	if not property or not property.strip():
 		frappe.throw(_("Property is required."), frappe.ValidationError)
 	from kamra.erp_bridge import erp_determines_tax
-	from kamra.localization import front_desk_vocabulary, integrations, pack_for, services_tax_rate, tender_modes
+	from kamra.localization import front_desk_vocabulary, integrations, pack_for, services_tax_rate, tender_choices
 	from kamra.masters import desk_vocabulary
 	from kamra.pricing import tax_basis
 	from kamra.settings import get_setting, list_setting
@@ -15004,10 +15030,15 @@ def property_locale(property: str | None = None):
 			date_fmt = candidate if isinstance(candidate, str) else ""
 		except Exception:
 			date_fmt = ""
-	from kamra.cashier import cashier_allowed_modes
+	from kamra.cashier import cashier_allowed_modes, cashier_mode_is_allowed
 	vocab = front_desk_vocabulary(pack, property)
-	t_modes = tender_modes(property)
 	allowed = cashier_allowed_modes(property)
+	cash_fx_allowed = cashier_mode_is_allowed(vocab["cash_fx_posting_mode"], allowed)
+	if not cashier_mode_is_allowed(vocab["foreign_cash_mode"], allowed):
+		vocab["foreign_cash_mode"] = None
+	if not cash_fx_allowed:
+		vocab["cash_fx_posting_mode"] = None
+	t_modes = tender_choices(property, cash_fx_allowed=cash_fx_allowed)
 	if allowed is not None:
 		allowed_set = set(allowed)
 		vocab["payment_modes"] = [m for m in vocab["payment_modes"] if m in allowed_set]

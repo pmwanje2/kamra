@@ -1,4 +1,5 @@
 {
+  "No payment methods are available for {currency}": "Nenhuma forma de pagamento está disponível para {currency}",
   "Finance or Hotel Admin must close": "O financeiro ou o administrador do hotel deve fechar o dia",
   "Select a property.": "Selecione um estabelecimento.",
   "Timing variance": "Diferença temporal",

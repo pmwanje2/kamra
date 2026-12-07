@@ -240,6 +240,27 @@ describe("R4 P2: RowCorrection and Receivables currency-aware minor-unit precisi
     expect(host.querySelector('[role="alert"]')).toBeNull()
   })
 
+  it("accepts fractional UGX when the refundable credit has historical cents", async () => {
+    activeLocale = makeLocale("UGX", "UGX ", [0])
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation((method, ...args) => method.endsWith(".payment_correction_options")
+      ? Promise.resolve({ actions: [{ id: "partial_refund", label: "Refund", requires: [],
+        reason_codes: [{ name: "REF-OVER" }] }], supervisors: [], blocked: [], refund_cap: 0.25 })
+      : original(method, ...args))
+    await act(async () => root.render(<RowCorrection folio="F" row="P" home="UGX" modes={[]}
+      act={async fn => { await fn() }} />))
+    const button = (label: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.includes(label))!
+    await act(async () => button("Correct").click())
+    const amount = host.querySelector<HTMLInputElement>('[aria-label="Refund amount"]')!
+    expect(amount.step).toBe("0.01")
+    await act(async () => {
+      setValue(amount, "0.25")
+      setValue(host.querySelector<HTMLInputElement>('[aria-label="Reason note"]')!, "Return guest credit")
+    })
+    await act(async () => button("Confirm correction").click())
+    expect(rpc).toHaveBeenCalledWith("kamra.api.correct_folio_payment", expect.objectContaining({ refund_amount: 0.25 }))
+  })
+
   it("RowCorrection uses step=1 for 0dp UGX (rejects 0.5, accepts 1) and step=0.01 for 2dp USD (rejects 0.001, accepts 0.01)", async () => {
     // UGX 0dp
     activeLocale = makeLocale("UGX", "UGX ", [0, 18])

@@ -46,6 +46,7 @@ class GroupRoomingFlowTestCase(IntegrationTestCase):
 		self.assertEqual(gb.status, "Confirmed")
 		self.assertEqual(gb.master_reservation, out["created"][0])
 		detail = group_detail(gb.name)
+		self.assertEqual(detail["group"].get("property"), self.property)
 		self.assertEqual(len(detail["rooming_list"]), 2)
 		pick = next(p for p in detail["pickup"] if p["room_type"] == self.room_type)
 		self.assertEqual((pick["picked_up"], pick["remaining"]), (2, 2))

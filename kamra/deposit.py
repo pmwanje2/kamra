@@ -594,10 +594,8 @@ def collect_deposit(reservation: str, amount: float, *, mode: str = "Cash",
 		frappe.throw(_("This deposit was waived."))
 	if existing and existing.status == "Refunded":
 		frappe.throw(_("This deposit has already been refunded."))
-	from kamra.localization import pack_for, payment_modes
-	modes = payment_modes(pack_for(res.property), res.property)
-	if mode not in modes:
-		frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(modes)))
+	from kamra.localization import assert_payment_mode
+	assert_payment_mode(res.property, mode, pack_only=True)
 
 	folio = _guest_folio(res, create=True)
 	from kamra.api import add_folio_payment
@@ -1105,7 +1103,7 @@ def refund_deposit(reservation: str, amount: float | None = None,
 		guest_security_windows, lock_guest_deposit_windows, refundable_security_on_folio,
 	)
 	from kamra.ledger import _fmt_currency, _money, _parse_currency_amount, _round_currency
-	from kamra.localization import pack_for, payment_modes
+	from kamra.localization import assert_payment_mode
 	from kamra.savings import log_action
 
 	res = _reservation(reservation, for_update=True)
@@ -1153,7 +1151,6 @@ def refund_deposit(reservation: str, amount: float | None = None,
 	if remaining:
 		frappe.throw(_("Only {0} of the deposit is still held.").format(_fmt_currency(amt - remaining, display)))
 
-	modes = payment_modes(pack_for(res.property), res.property)
 	text = f"{REFUND_REASON} {dep.name}"
 	if (note or "").strip():
 		text += f": {note.strip()}"
@@ -1163,8 +1160,7 @@ def refund_deposit(reservation: str, amount: float | None = None,
 	try:
 		for name, part in allocations:
 			tender = mode or _last_mode(name) or "Cash"
-			if tender not in modes:
-				frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(modes)))
+			assert_payment_mode(res.property, tender, pack_only=True)
 			# The post-ledger allocation must see this leg in the stay total.
 			# The savepoint rolls both writes back if cash posting fails.
 			dep.refunded_amount = _round_currency(_money(dep.refunded_amount) + part, rplaces)
@@ -1174,7 +1170,8 @@ def refund_deposit(reservation: str, amount: float | None = None,
 			_settle_status(dep, res)
 			dep.save(ignore_permissions=True)
 			_refund_folio_payment(name, float(part), tender, text[:140], pin=pin,
-			                      ledger="Deposit", allow_closed=True, security_deposit_refund=True)
+			                      ledger="Deposit", allow_closed=True, security_deposit_refund=True,
+			                      tender_validated=True)
 			details.append(f"{tender} deposit refund {_fmt_currency(part, display)}")
 		log_action("refund_security_deposit", "Reservation", res.name, res.property,
 		           rationale=", ".join(details))
