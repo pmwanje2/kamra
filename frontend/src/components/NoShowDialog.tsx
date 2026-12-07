@@ -34,12 +34,14 @@ const inputCls =
 
 export default function NoShowDialog(props: {
   reservation: string
+  property?: string
   onClose: () => void
   onDone: () => void
 }) {
   const { t } = useT()
   const { withPin } = useCashierAuth()
-  const loc = useLocale()
+  const loc = useLocale(props.property)
+  const fmt = (amount: number) => props.property && !loc.currency ? "—" : fmtMoney(amount, loc)
   const modes = homeTenderModeNames(loc, loc.currency)
   const [pre, setPre] = useState<Preview | null>(null)
   const [reason, setReason] = useState("")
@@ -84,6 +86,7 @@ export default function NoShowDialog(props: {
 
   const settle = () =>
     run(async () => {
+      if (action === "Refund" && !mode) return
       await withPin((pin) =>
         call("kamra.night_audit.settle_no_show_credit", {
           reservation: props.reservation,
@@ -100,7 +103,7 @@ export default function NoShowDialog(props: {
     ? ""
     : pre.fee === "charge"
       ? t("No-show fee ({basis}): {amount} with tax, posted to the folio.", {
-          basis: t(pre.fee_basis), amount: fmtMoney(pre.fee_total),
+          basis: t(pre.fee_basis), amount: fmt(pre.fee_total),
         })
       : pre.fee === "waived"
         ? t("No fee: waived for this booking ({why}).", { why: pre.fee_reason })
@@ -127,7 +130,7 @@ export default function NoShowDialog(props: {
           {credit > 0 ? (
             <>
               <p className="text-secondary-ink">
-                {t("{amount} paid beyond the no-show fee is still on the folio.", { amount: fmtMoney(credit) })}
+                {t("{amount} paid beyond the no-show fee is still on the folio.", { amount: fmt(credit) })}
               </p>
               <div role="radiogroup" aria-label={t("What to do with it")} className="space-y-1.5">
                 {(["Refund", "Keep as forfeited deposit"] as const).map((a) => (
@@ -160,9 +163,9 @@ export default function NoShowDialog(props: {
                 {pre.paid > 0
                   ? pre.credit_after > 0
                     ? t("Paid {paid}. The fee comes out of it; {left} stays as credit, to refund or keep next.", {
-                        paid: fmtMoney(pre.paid), left: fmtMoney(pre.credit_after),
+                        paid: fmt(pre.paid), left: fmt(pre.credit_after),
                       })
-                    : t("Paid {paid}. It goes against the fee.", { paid: fmtMoney(pre.paid) })
+                    : t("Paid {paid}. It goes against the fee.", { paid: fmt(pre.paid) })
                   : t("Nothing paid in advance.")}
               </p>
               <p className="text-muted-ink">{t("The room goes back on sale now, here and on the channels.")}</p>
@@ -181,14 +184,14 @@ export default function NoShowDialog(props: {
               <Button variant="outline" disabled={busy} onClick={props.onDone}>{t("Decide later")}</Button>
               <Button disabled={busy || !creditReason.trim() || (action === "Refund" && !mode)} onClick={() => void settle()}>
                 {action === "Refund"
-                  ? t("Refund {amount}", { amount: fmtMoney(credit) })
-                  : t("Keep {amount}", { amount: fmtMoney(credit) })}
+                  ? t("Refund {amount}", { amount: fmt(credit) })
+                  : t("Keep {amount}", { amount: fmt(credit) })}
               </Button>
             </>
           ) : (
             <>
               <Button variant="outline" disabled={busy} onClick={props.onClose}>{t("Back")}</Button>
-              <Button variant="danger" disabled={busy || !pre} onClick={() => void mark()}>
+              <Button variant="danger" disabled={busy || !pre || (!!props.property && !loc.currency)} onClick={() => void mark()}>
                 {t("Mark no-show")}
               </Button>
             </>

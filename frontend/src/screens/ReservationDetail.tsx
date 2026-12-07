@@ -64,16 +64,6 @@ import { t as translate, useUILanguage } from "../lib/i18n"
 
 const FixedChargesPanel = lazy(() => import("../components/FixedChargesPanel"))
 
-const fmtReservationMoney = (n: number) => fmtMoney(Number(n || 0))
-
-/** One amount, or the lowest to the highest when the nights differ. */
-const rangeOf = (values: number[], currency?: string) => {
-  const fmt = (v: number) => (currency ? fmtMoney(v, currency) : fmtReservationMoney(v))
-  return new Set(values).size === 1
-    ? fmt(values[0])
-    : `${fmt(Math.min(...values))}-${fmt(Math.max(...values))}`
-}
-
 /** Whole nights from `a` to `b` (YYYY-MM-DD). */
 const nightsBetween = (a: string, b: string) =>
   Math.round((new Date(b).getTime() - new Date(a).getTime()) / 86_400_000)
@@ -223,9 +213,18 @@ export default function ReservationDetail({
   onClose: () => void
 }) {
   useUILanguage()
-  useLocale()
   const name = String(row.name)
   const [d, setD] = useState<Detail | null>(null)
+  const loc = useLocale(d?.property ?? "")
+  const fmtReservationMoney = (n: number) => fmtMoney(Number(n || 0), loc.currency ? loc : d?.property_currency)
+
+  /** One amount, or the lowest to the highest when the nights differ. */
+  const rangeOf = (values: number[], currency?: string) => {
+    const fmt = (v: number) => (currency ? fmtMoney(v, currency) : fmtReservationMoney(v))
+    return new Set(values).size === 1
+      ? fmt(values[0])
+      : `${fmt(Math.min(...values))}-${fmt(Math.max(...values))}`
+  }
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reinstated, setReinstated] = useState<string[]>([])
@@ -262,7 +261,7 @@ export default function ReservationDetail({
   // (the socket may be down, e.g. behind the dev proxy) and re-check when
   // the tab regains focus - the guest often pays while staff wait.
   const linkPending =
-    !!d?.deposit?.link_url && (d?.deposit?.due ?? 0) > moneyEps()
+    !!d?.deposit?.link_url && (d?.deposit?.due ?? 0) > moneyEps(d?.property_currency, loc.decimals)
   useEffect(() => {
     if (!linkPending) return
     const timer = setInterval(() => {
@@ -410,7 +409,7 @@ export default function ReservationDetail({
 
   const datesChanged = ci !== d.check_in_date || co !== d.check_out_date || planDiffers
   const money = d.money
-  const homeCurrency = (d.property_currency || d.tariff?.property_currency || "").toUpperCase()
+  const homeCurrency = (d.property_currency || d.tariff?.property_currency || loc.currency || "").toUpperCase()
   const rateCurrency = (d.rate_currency || d.tariff?.currency || homeCurrency).toUpperCase()
   const isForeignStay = Boolean(rateCurrency && homeCurrency && rateCurrency !== homeCurrency)
   const stayFxRate = d.discount?.fx_rate ?? d.tariff?.fx_rate ?? null
@@ -442,7 +441,7 @@ export default function ReservationDetail({
 
   return (
     <div className="space-y-4">
-            <LinkedRecords doctype="Reservation" name={String(row.name)} />
+            <LinkedRecords doctype="Reservation" name={String(row.name)} currency={loc.currency} currencySymbol={loc.currency_symbol} numberLocale={loc.locale} />
       {/* status + provenance */}
       <div className="flex flex-wrap items-center gap-2">
         <span
@@ -637,6 +636,7 @@ export default function ReservationDetail({
 
       {d.deposit && (d.deposit.can_take || d.deposit.paid > 0) && (
         <DepositPanel
+          property={d.property}
           reservation={d.name}
           deposit={d.deposit}
           guestPhone={d.guest?.phone}
@@ -646,6 +646,7 @@ export default function ReservationDetail({
 
       {d.security_deposit && (
         <SecurityDepositPanel
+          property={d.property}
           reservation={d.name}
           deposit={d.security_deposit}
           canStart={["Confirmed", "Checked In"].includes(d.status)}
@@ -1169,6 +1170,7 @@ export default function ReservationDetail({
       {/* cancel flow (self-guards to Confirmed) */}
       {d.actions.can_cancel && (
         <CancelPanel
+          property={d.property}
           row={row}
           reload={() => {
             refresh()
@@ -1178,6 +1180,7 @@ export default function ReservationDetail({
       )}
       {markingNoShow && (
         <NoShowDialog
+          property={d.property}
           reservation={name}
           onClose={() => setMarkingNoShow(false)}
           onDone={() => {
@@ -1189,6 +1192,7 @@ export default function ReservationDetail({
       )}
       {checkingIn && (
         <CheckInDialog
+          property={d.property}
           reservation={name}
           onClose={() => {
             setCheckingIn(false)
@@ -1203,6 +1207,7 @@ export default function ReservationDetail({
       )}
       {checkingOut && (
         <CheckOutDialog
+          property={d.property}
           reservation={name}
           onClose={() => setCheckingOut(false)}
           onDone={() => {

@@ -667,6 +667,7 @@ def front_desk_vocabulary(pack, property: str | None = None) -> dict:
 			home = ""
 	home = (home or default_currency(pack)).upper()
 	decimals_map = currency_precision_map(property, home_currency=home, pack=pack)
+	foreign_notes = foreign_cash_posting_mode(property)
 	return {
 		"decimals": decimals_map.get(home, _minor_unit_for_currency(home)),
 		"currency_decimals": decimals_map,
@@ -675,8 +676,8 @@ def front_desk_vocabulary(pack, property: str | None = None) -> dict:
 		"id_type_hints": dict(getattr(pack, "ID_TYPE_HINTS", None) or {}),
 		"payment_modes": payment_modes(pack, property),
 		"payment_tender_types": payment_tender_types(property),
-		"cash_fx_posting_mode": (foreign_cash_posting_mode(property)
-		                         if is_system_payment_method("Cash", property) else "Cash"),
+		"foreign_cash_mode": foreign_notes,
+		"cash_fx_posting_mode": foreign_notes if is_system_payment_method("Cash", property) else "Cash",
 		"instant_payment_modes": instant_payment_modes(pack, property),
 		"outlet_payment_modes": outlet_payment_modes(pack, property),
 		"default_nationality": getattr(pack, "DEFAULT_NATIONALITY", "") or "",

@@ -52,8 +52,6 @@ const inputCls =
   "rounded-lg border border-control bg-surface px-3 py-1.5 text-sm " +
   "focus:outline-2 focus:outline-offset-1 focus:outline-focus"
 
-const money = (n: number, currency?: string) => fmtMoney(n || 0, currency)
-const signed = (n: number, currency?: string) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n), currency)}`
 
 /** kamra.api.discount_preview: the rules plus what saving would do. */
 interface DiscountPlan extends DiscountGovernance {
@@ -105,6 +103,8 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
 }) {
   const { t } = useT()
   const homeCur = (homeCurrency || "").trim().toUpperCase()
+  const money = (n: number, currency = homeCur) => fmtMoney(n || 0, currency)
+  const signed = (n: number, currency?: string) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n), currency)}`
   const rateCur = (rateCurrency || "").trim().toUpperCase()
   const isForeign = Boolean(rateCur && homeCur && rateCur !== homeCur)
   const [open, setOpen] = useState(false)
@@ -437,7 +437,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
                   </tbody>
                 </table>
               </div>
-              {Math.abs(plan.difference) >= moneyEps() && (
+              {Math.abs(plan.difference) >= moneyEps(homeCur) && (
                 <p className="flex flex-wrap items-baseline justify-between gap-2 text-xs tabular-nums text-secondary-ink">
                   <span>{t("Change from current booking")}</span>
                   <span className="font-medium text-ink">
@@ -487,7 +487,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
             </span>
           )}
           <input className={`${inputCls} w-full min-w-0`} type="number" min="0" step={rateStep} inputMode="decimal"
-            placeholder={isForeign ? activeOverrideCurrency : cur()} value={rate} onChange={(e) => setRate(e.target.value)} />
+            placeholder={isForeign ? activeOverrideCurrency : homeCur || cur()} value={rate} onChange={(e) => setRate(e.target.value)} />
         </div>
       </label>
       {isForeign && activeOverrideCurrency === rateCur && Number(rate) > 0 && Number(fxRate || 0) > 0 && (

@@ -9,6 +9,7 @@ type Vocabulary = {
   currency?: string
   payment_modes: string[]
   payment_tender_types?: Record<string, string>
+  foreign_cash_mode?: string | null
   cash_fx_posting_mode?: string | null
   cashier_allowed_modes?: string[] | null
   tender_modes?: TenderMode[] | null
@@ -91,17 +92,19 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
           : currencies.filter((c) => c === home)
     byMode.set(mode, [...(byMode.get(mode) ?? []), ...allowed])
   }
-  const notesMode = loc.cash_fx_posting_mode === undefined ? "Foreign Cash" : loc.cash_fx_posting_mode
+  const legacyNotesMode = loc.cash_fx_posting_mode === undefined ? "Foreign Cash" : loc.cash_fx_posting_mode
+  const notesMode = loc.foreign_cash_mode === undefined ? legacyNotesMode : loc.foreign_cash_mode
   if (standalone && notesMode && notesMode !== "Cash" && !byMode.has(notesMode) && foreign.length) {
     byMode.set(notesMode, foreign)
   }
+  const cashUsesForeignNotes = loc.cash_fx_posting_mode === undefined || loc.cash_fx_posting_mode === "Foreign Cash"
   const allowedSet = Array.isArray(loc.cashier_allowed_modes) ? new Set(loc.cashier_allowed_modes) : null
   return [...byMode]
     .filter(([mode]) => !allowedSet || allowedSet.has(mode))
     .map(([mode, allowed]) => ({
       mode,
       currencies: standalone ? codes.filter(c => allowed.includes(c)) : [...new Set(allowed)],
-      ...(standalone && mode === "Cash" && byMode.has("Foreign Cash") ? { useForeignCash: true } : {}),
+      ...(standalone && mode === "Cash" && cashUsesForeignNotes && byMode.has("Foreign Cash") ? { useForeignCash: true } : {}),
     }))
     .filter(({ currencies }) => currencies.length > 0)
 }
@@ -136,23 +139,25 @@ export function tenderReady({ mode, currency }: Choice, home: string, rates: Set
   return !!(mode && currency && (currency === home || rates[currency] > 0))
 }
 
-export function tenderAmount(balance: number, currency: string, home: string, rates: SettlementRates) {
+export function tenderAmount(balance: number, currency: string, home: string, rates: SettlementRates,
+  decimals?: Readonly<Record<string, number>>) {
   if (!(balance > 0) || !currency) return ""
   if (currency === home) {
-    const rounded = roundMoney(balance, currency)
+    const rounded = roundMoney(balance, currency, decimals?.[currency])
     return rounded > 0 ? String(rounded) : ""
   }
   const rate = rates[currency]
   if (!(rate > 0)) return ""
-  const tenderScale = 10 ** moneyDigits(currency)
+  const tenderScale = 10 ** moneyDigits(currency, decimals?.[currency])
   const units = (balance / rate) * tenderScale
   const lower = Math.floor(units + Number.EPSILON * units) / tenderScale
-  const homeScale = 10 ** moneyDigits(home)
+  const homeScale = 10 ** moneyDigits(home, decimals?.[home])
   if (Math.round(lower * rate * homeScale) >= Math.round(balance * homeScale)) return String(lower)
   return String(Math.ceil(units - Number.EPSILON * units) / tenderScale)
 }
 
-export function TenderInput({ currency, value, full, onChange, onFull, fullLabel }: {
+export function TenderInput({ currency, decimals, value, full, onChange, onFull, fullLabel }: {
+  decimals?: number
   currency: string; value: string; full: string; onChange: (amount: string) => void
   fullLabel?: string
   onFull?: () => void
@@ -161,7 +166,7 @@ export function TenderInput({ currency, value, full, onChange, onFull, fullLabel
   return <div className="flex items-center gap-2">
     <label className="flex min-w-0 items-center gap-2 rounded-lg border border-control bg-surface px-2.5 py-1.5">
       <span className="text-xs font-medium text-muted-ink">{currency}</span>
-      <input type="number" min="0" step={moneyStep(currency)} inputMode="decimal" aria-label={t("Amount collected")}
+      <input type="number" min="0" step={moneyStep(currency, decimals)} inputMode="decimal" aria-label={t("Amount collected")}
         className="w-24 min-w-0 text-right tabular-nums" value={value} onChange={e => onChange(e.target.value)} />
     </label>
     <button type="button" disabled={!full} className="rounded-full border px-2 py-1 text-xs disabled:opacity-50"

@@ -14921,6 +14921,8 @@ def property_locale(property: str | None = None):
 	vocab = front_desk_vocabulary(pack, property)
 	allowed = cashier_allowed_modes(property)
 	cash_fx_allowed = cashier_mode_is_allowed(vocab["cash_fx_posting_mode"], allowed)
+	if not cashier_mode_is_allowed(vocab["foreign_cash_mode"], allowed):
+		vocab["foreign_cash_mode"] = None
 	if not cash_fx_allowed:
 		vocab["cash_fx_posting_mode"] = None
 	t_modes = tender_choices(property, cash_fx_allowed=cash_fx_allowed)

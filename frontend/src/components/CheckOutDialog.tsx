@@ -169,6 +169,7 @@ export interface CheckoutContext {
     check_out_date: string
   }
   currency?: string
+  currency_decimals?: number
   currency_symbol: string
   payment_modes: string[]
   pin_required: boolean
@@ -290,6 +291,7 @@ import RevocationWarnings, { outstandingWarnings, type RevocationWarning } from 
 
 export default function CheckOutDialog(props: {
   reservation: string
+  property?: string
   /** After a check-out: the desk is done (also called on close once checked out). */
   onDone: () => void
   onClose: () => void
@@ -298,7 +300,7 @@ export default function CheckOutDialog(props: {
 }) {
   const [revocations, setRevocations] = useState<RevocationWarning[]>([])
   const { t } = useT()
-  const loc = useLocale()
+  const loc = useLocale(props.property)
   const { ensureUnlocked } = useCashierAuth()
   const [ctx, setCtx] = useState<CheckoutContext | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -354,7 +356,7 @@ export default function CheckOutDialog(props: {
     if (!ctx) return
     // one line for the whole balance until the cashier splits it; a single
     // line follows the balance if it changes (a discount, a late charge)
-    const due = roundMoney(ctx.collect.reduce((sum, c) => sum + c.amount, 0), ctx.currency)
+    const due = roundMoney(ctx.collect.reduce((sum, c) => sum + c.amount, 0), ctx.currency, ctx.currency_decimals)
     setPayLines((ls) => {
       if (!ctx.collect.length || !ctx.payment_modes.length) return []
       if (ls.length === 0) {
@@ -383,10 +385,10 @@ export default function CheckOutDialog(props: {
   }, [ctx, t])
 
   const sym = ctx?.currency_symbol ?? ""
-  const eps = moneyEps(ctx?.currency)
-  const step = moneyStep(ctx?.currency)
+  const eps = moneyEps(ctx?.currency, ctx?.currency_decimals)
+  const step = moneyStep(ctx?.currency, ctx?.currency_decimals)
   const fmt = (n: number) =>
-    `${sym}${fmtAmount(n || 0, ctx?.currency)}`
+    `${sym}${fmtAmount(n || 0, ctx?.currency, ctx?.currency_decimals, loc.locale)}`
   const folioLink = (f: string) => toFullPath(`/billing/${encodeURIComponent(f)}`)
   const blockersFor = (step: StepKey) => (ctx?.blockers ?? []).filter((b) => b.step === step &&
     !["owed", "refund"].includes(b.code))
@@ -646,7 +648,7 @@ export default function CheckOutDialog(props: {
   /** Open charge-bearing folios ready to close (zero balance, not group). */
   function readyToInvoice(c: CheckoutContext | null | undefined) {
     if (!c) return [] as FolioRow[]
-    const tol = moneyEps(c.currency)
+    const tol = moneyEps(c.currency, c.currency_decimals)
     return c.folios.filter((f) =>
       f.side !== "group" && f.status === "Open" && f.has_charges && Math.abs(f.balance) <= tol)
   }
@@ -1320,7 +1322,7 @@ export default function CheckOutDialog(props: {
               <Problems items={settleProblems.filter((b) => !(b.code === "till_closed" && ctx.till.can_open))}
                 folioLink={folioLink} />
               {(ctx.collect.length > 0 || ctx.refunds.length > 0) && (
-                <TillCard till={ctx.till} onOpened={() => void load()}
+                <TillCard till={ctx.till} amountStep={step} onOpened={() => void load()}
                   purpose={ctx.refunds.length && !ctx.collect.length
                     ? t("to give the money back") : t("to take the payment")} />
               )}
@@ -1619,7 +1621,7 @@ export default function CheckOutDialog(props: {
                 return (
                   <>
                   {readyInvoices.length > 0 && (
-                    <TillCard till={ctx.till} onOpened={() => void load()}
+                    <TillCard till={ctx.till} amountStep={step} onOpened={() => void load()}
                       purpose={t("to issue the invoice")} />
                   )}
                   <Section title={t("Invoices")}>

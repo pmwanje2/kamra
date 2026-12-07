@@ -11,7 +11,7 @@ import { call, newIdempotencyKey } from "../lib/api"
 import { useAuth } from "../lib/auth"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
-import { cur, fmtAmount, moneyDigits, moneyEps, moneyStep, useLocale } from "../lib/money"
+import { fmtMoney, moneyDigits, moneyEps, moneyStep, useLocale } from "../lib/money"
 import { t as translate, useT } from "../lib/i18n"
 import { Button } from "./ui/button"
 
@@ -127,22 +127,23 @@ const TONE: Record<string, string> = {
 
 export default function SecurityDepositPanel(props: {
   reservation: string
+  property?: string
   deposit: SecurityDepositState
   /** only an in-house or upcoming stay offers to take one when none is set */
   canStart: boolean
   onChanged: () => void
 }) {
   const { t } = useT()
-  const loc = useLocale()
+  const loc = useLocale(props.property)
   const modes = homeTenderModeNames(loc, loc.currency)
   const { roles } = useAuth()
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const d = props.deposit
   const currency = loc.currency || undefined
-  const digits = moneyDigits(currency)
-  const step = moneyStep(currency)
-  const eps = moneyEps(currency)
-  const fmt = (n: number) => `${cur()}${fmtAmount(n || 0, currency, digits)}`
+  const digits = moneyDigits(currency, loc.decimals)
+  const step = moneyStep(digits)
+  const eps = moneyEps(digits)
+  const fmt = (n: number) => props.property && !currency ? "—" : fmtMoney(n || 0, loc, digits)
 
   const [mode, setMode] = useState<Mode | null>(null)
   const [amount, setAmount] = useState("")
@@ -209,7 +210,7 @@ export default function SecurityDepositPanel(props: {
     hasPciViolation(evidence)
 
   async function submit() {
-    if (!mode || busy || pciBlocked || (mode === "capture" && pendingCapture)) return
+    if (!mode || busy || !ready) return
     setBusy(true)
     setError(null)
     try {
@@ -277,7 +278,7 @@ export default function SecurityDepositPanel(props: {
   const amt = Number(amount) || 0
   const maxCapture = remainingHold > eps ? remainingHold : authorizedAmt
   const ready =
-    !pciBlocked && ((mode !== "collect" && mode !== "refund") || !!payMode) &&
+    (!props.property || !!currency) && !pciBlocked && ((mode !== "collect" && mode !== "refund") || !!payMode) &&
     (mode === "waive"
       ? text.trim().length > 0
       : mode === "withhold"

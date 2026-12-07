@@ -11,7 +11,7 @@ import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
-import { cur, useLocale, fmtAmount } from "../lib/money"
+import { fmtMoney, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { Button } from "./ui/button"
 
@@ -25,9 +25,6 @@ export interface DepositState {
   link_amount: number | null
   can_take: boolean
 }
-
-const fmt = (n: number) =>
-  `${cur()}${fmtAmount(n || 0)}`
 
 const inputCls =
   "w-full rounded-lg border border-control bg-surface px-3 py-2 text-sm " +
@@ -70,22 +67,26 @@ export function usePostedReceipt(property: string | null) {
 
 export default function DepositPanel(props: {
   reservation: string
+  property?: string
   deposit: DepositState
   guestPhone?: string | null
   onChanged: (d: DepositState) => void
 }) {
   const { t } = useT()
-  const loc = useLocale()
+  const loc = useLocale(props.property)
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const { deposit } = props
   const [mode, setMode] = useState<"record" | "link" | null>(null)
   const [amount, setAmount] = useState(String(deposit.due || ""))
   const [requested, setRequested] = useState({ mode: "", currency: "" })
-  const property = getCurrentProperty()
+  const property = props.property ?? getCurrentProperty()
+  const fmt = (n: number) => props.property && !loc.currency ? "—" : fmtMoney(n || 0, loc)
   const { receipt, prepare, posted, clear } = usePostedReceipt(property)
   const { today: settlementRates, rates: rateDetails } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
+  const decimals = { ...loc.currency_decimals }
+  if (loc.decimals !== undefined) decimals[loc.currency] = loc.decimals
   const payCurrency = tender.currency
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
@@ -263,10 +264,11 @@ export default function DepositPanel(props: {
           {mode === "record" && <TenderPicker home={loc.currency} chosen={tender} modes={modes} rates={settlementRates} rateDetails={rateDetails}
             onChange={(choice) => {
               setRequested(choice)
-              if (choice.currency !== payCurrency) setAmount(tenderAmount(deposit.due, choice.currency, loc.currency, settlementRates))
+              if (choice.currency !== payCurrency) setAmount(tenderAmount(deposit.due, choice.currency, loc.currency, settlementRates, decimals))
             }} />}
           <TenderInput currency={mode === "record" ? payCurrency : loc.currency} value={amount}
-            full={tenderAmount(deposit.due, mode === "record" ? payCurrency : loc.currency, loc.currency, settlementRates)}
+            decimals={decimals[mode === "record" ? payCurrency : loc.currency]}
+            full={tenderAmount(deposit.due, mode === "record" ? payCurrency : loc.currency, loc.currency, settlementRates, decimals)}
             onChange={setAmount} />
 
           {mode === "record" && (
@@ -293,7 +295,7 @@ export default function DepositPanel(props: {
 
           {mode === "link" && !link && (
             <div className="flex gap-2">
-              <Button disabled={busy || !(Number(amount) > 0)} onClick={sendLink}>
+              <Button disabled={busy || !loc.currency || !(Number(amount) > 0)} onClick={sendLink}>
                 {busy ? t("Creating…") : t("Create link for {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}
               </Button>
               <Button variant="ghost" onClick={() => setMode(null)}>
