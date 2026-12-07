@@ -116,6 +116,8 @@ export interface AppDef {
 
 const DESK = import.meta.env.PROD ? "" : "http://localhost:8000"
 
+const FRONT_DESK_ROLES = ["Front Desk", "Hotel Admin", "System Manager", "Administrator"]
+
 export const APPS: AppDef[] = [
   {
     id: "front-desk",
@@ -127,24 +129,31 @@ export const APPS: AppDef[] = [
     items: [
       { to: "/", label: "Today", icon: Home },
       { to: "/assistant", label: "{assistant}", icon: Sparkles, featured: true,
-        keywords: ["AI", "Assistant", "Copilot", "Ask"] },
+        keywords: ["AI", "Assistant", "Copilot", "Ask"],
+        roles: FRONT_DESK_ROLES },
       { to: "/in-house", label: "In House", icon: BedDouble,
         keywords: ["Arrivals", "Departures", "In-house guests", "Who is in", "Due out"] },
       { to: "/reservations", label: "Reservations", icon: ClipboardList },
-      { to: "/tape", label: "Tape Chart", icon: LayoutGrid },
+      { to: "/tape", label: "Tape Chart", icon: LayoutGrid,
+        roles: FRONT_DESK_ROLES },
       { to: "/room-board", label: "Room Board", icon: DoorOpen,
         keywords: ["Rooms", "Room status", "Out of order", "Room history"] },
       { to: "/guests", label: "Guest History", icon: Users,
-        keywords: ["Guests", "Guest profiles", "Past guests"] },
+        keywords: ["Guests", "Guest profiles", "Past guests"],
+        roles: FRONT_DESK_ROLES },
       { to: "/billing", label: "Billing", icon: Receipt,
         keywords: ["Folios", "Bills", "Invoices"] },
       { to: "/end-of-day", label: "Night Audit", icon: MoonStar,
         keywords: EOD_KEYWORDS },
-      { to: "/calendar", label: "Calendar", icon: CalendarDays },
-      { to: "/crs", label: "Central Reservations", icon: Search },
-      { to: "/room-blocks", label: "Room Blocks", icon: Lock },
+      { to: "/calendar", label: "Calendar", icon: CalendarDays,
+        roles: FRONT_DESK_ROLES },
+      { to: "/crs", label: "Central Reservations", icon: Search,
+        roles: FRONT_DESK_ROLES },
+      { to: "/room-blocks", label: "Room Blocks", icon: Lock,
+        roles: FRONT_DESK_ROLES },
       { to: "/groups", label: "Group Booking", icon: Users,
-        keywords: ["Groups", "Group bookings", "Rooming list", "Blocks"] },
+        keywords: ["Groups", "Group bookings", "Rooming list", "Blocks"],
+        roles: FRONT_DESK_ROLES },
       { to: "/reports", label: "Reports", icon: ChartLine },
       { to: "/settings/front-desk", label: "Settings", icon: SettingsIcon,
         roles: ["Hotel Admin", "System Manager", "Administrator"] },
@@ -310,10 +319,12 @@ export const APPS: AppDef[] = [
       { to: "/billing", label: "Billing", icon: Receipt, group: "Billing" },
       { to: "/folio-history", label: "Folio History", icon: History, group: "Billing" },
       { to: "/allowances", label: "Allowances to approve", icon: ListChecks, group: "Billing",
-        keywords: ["Allowance approval", "Write-off", "Manager approval"] },
+        keywords: ["Allowance approval", "Write-off", "Manager approval"],
+        roles: ["Finance", ...FRONT_DESK_ROLES] },
       // Books
       { to: "/receivables", label: "Receivables", icon: Building2, group: "Books",
-        keywords: ["AR", "Accounts receivable", "City ledger", "Direct bill", "Company invoice"] },
+        keywords: ["AR", "Accounts receivable", "City ledger", "Direct bill", "Company invoice"],
+        roles: ["Finance", ...FRONT_DESK_ROLES] },
       { to: "/ledgers", label: "Books check", icon: BookOpen, group: "Books",
         keywords: ["Ledgers", "Trial balance", "Journal", "Reconciliation"] },
       { to: "/payables", label: "Payables", icon: HandCoins, group: "Books",
@@ -332,7 +343,8 @@ export const APPS: AppDef[] = [
         keywords: ["Void reason", "Refund reason", "Allowance"],
         roles: ["Finance", "Hotel Admin", "System Manager", "Administrator"] },
       { to: "/reports", label: "Reports", icon: ChartLine, group: "Books" },
-      { to: "/accounting-export", label: "Accounting Export", icon: FileSpreadsheet, group: "Books" },
+      { to: "/accounting-export", label: "Accounting Export", icon: FileSpreadsheet, group: "Books",
+        roles: ["Finance", "Hotel Admin", "System Manager", "Administrator"] },
       { to: "/settings/finance", label: "Settings", icon: SettingsIcon, group: "Books",
         roles: ["Finance", "Hotel Admin", "System Manager", "Administrator"] },
     ],
@@ -465,7 +477,10 @@ export function visibleApps(roles: string[], modules?: string[]): AppDef[] {
   } : app).map((app) => ({
     ...app,
     // books the site's ERP keeps (lib/erpBooks) are opened there
-    items: app.items.filter(({ to }) => !to || (!keptInErp(to) && (to === "/pos" || !upstreamOnly(to)))),
+    items: app.items.filter(({ to, roles: itemRoles }) =>
+      (!itemRoles || itemRoles.some(role => roles.includes(role))) &&
+      (!to || (!keptInErp(to) && (to === "/pos" || !upstreamOnly(to)))),
+    ),
   }))
 }
 
