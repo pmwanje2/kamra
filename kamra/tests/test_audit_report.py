@@ -557,3 +557,116 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		                          day_use=1, reservations_confirmed=1, reservations_unconfirmed=1,
 		                          adults=4, children=2, avg_guests_per_room=3, trevpar=100).items():
 			self.assertEqual(room[key], expected, key)
+
+	def _guest_proof(self, day=TODAY, refs=()):
+		return next(r for r in audit_report._balances(PROP_A, day, day, refs=refs) if r["ledger"] == "Guest")
+
+	def test_source_charge_amount_explains_ledger(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		charge = {"folio": folio, "source_doctype": "Folio Charge"}
+		self.assertEqual(float(frappe.db.get_value("Folio Ledger Entry", charge, "debit")), 105)
+		frappe.db.set_value("Folio Ledger Entry", charge, "debit", 112)
+		row = self._guest_proof()
+		self.assertEqual(row["components"], [{"key": "charges_posted", "amount": 105}])
+		self.assertEqual((row["closing"], row["unexplained"], row["status"]), (112, 7, "Out of Balance"))
+
+	def test_source_payment_amount_explains_ledger(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		api.add_folio_payment(folio, "Cash", 20)
+		frappe.db.set_value("Folio Ledger Entry", {"folio": folio, "source_doctype": "Folio Payment"}, "credit", 25)
+		row = self._guest_proof()
+		self.assertEqual((row["closing"], row["unexplained"], row["status"]), (80, -5, "Out of Balance"))
+
+	def test_transfer_next_day_preserves_posting_proof(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		res, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Room", "Night", 35, gst_rate=0)
+		before = self._guest_proof()
+		advance_business_date(PROP_A)
+		charge = frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Night"})
+		window = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charge(folio, charge, window)
+		self.assertEqual(self._guest_proof(), before)
+		self.assertEqual(self._guest_proof(d(1))["unexplained"], 0)
+
+	def test_cancellation_after_report_end_preserves_counts(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		stay = make_reservation(PROP_A, self.rt, TODAY, d(2))
+		def counts():
+			return [p["room_summary"]["reservations_confirmed"] for p in audit_report.build(PROP_A, TODAY)["periods"]]
+		self.assertEqual(counts(), [1, 1, 1])
+		advance_business_date(PROP_A)
+		api.cancel_reservation(stay.name, waive_fee=1)
+		self.assertEqual(counts(), [1, 1, 1])
+
+	def test_undated_ooo_survives_business_date_roll(self):
+		from kamra.business_date import advance_business_date
+		frappe.db.set_value("Room", self.room, "housekeeping_status", "Out of Order")
+		def inventory():
+			return [(p["room_summary"]["ooo_nights"], p["room_summary"]["available_sellable"])
+			        for p in audit_report.build(PROP_A, TODAY)["periods"]]
+		before = inventory()
+		self.assertEqual(before[0], (1, 1))
+		advance_business_date(PROP_A)
+		frappe.db.set_value("Room", self.room, "housekeeping_status", "Clean")
+		self.assertEqual(inventory(), before)
+
+	def test_desk_cannot_read_run_amount_or_pos_postings(self):
+		import json
+		from kamra import night_audit
+		from kamra.tests.audit_fixtures import ensure_user
+		pack = {"run": {"amount_posted": 100}, "pos_room_postings": [{"amount": 105}]}
+		run = frappe.get_doc({"doctype": "Night Audit Run", "property": PROP_A, "business_date": TODAY,
+		                      "status": "Completed", "amount_posted": 100, "report_pack": json.dumps(pack)}
+		                     ).insert(ignore_permissions=True)
+		ensure_user("ut-desk-pack@kamra.local", ["Front Desk"])
+		frappe.set_user("ut-desk-pack@kamra.local")  # nosemgrep: frappe-setuser -- test fixture
+		try:
+			answer = night_audit.night_audit_pack(run.name)
+			self.assertEqual(("amount_posted" in answer["run"], "amount_posted" in answer["pack"]["run"],
+			                  "pos_room_postings" in answer["pack"]), (False, False, False))
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+		self.assertEqual(night_audit.night_audit_pack(run.name)["run"]["amount_posted"], 100)
+
+	def test_pos_charge_void_stays_in_pos_component(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		charge = frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Dinner"})
+		frappe.db.set_value("Folio Charge", charge, "source_ref", "R1-POS")
+		folio_mod.void_charge(folio, charge, "Incorrect bill")
+		self.assertEqual(self._guest_proof(refs=("R1-POS",))["components"], [{"key": "pos_transfers", "amount": 0}])
+
+	def test_outlet_difference_one_minor_unit(self):
+		from kamra.manager_period import outlet_reconciliation
+		for places, cash in ((2, 99.99), (0, 99), (3, 99.999)):
+			with self.subTest(places=places):
+				row, = outlet_reconciliation([dict(outlet="S", gross_total=100, direct_payments=cash, to_rooms=0)], places)
+				self.assertEqual((row["difference"], row["status"]), (10**-places, "Out of Balance"))
+
+	def test_default_category_counts_in_room_summary(self):
+		from kamra import api
+		from kamra.settings import write_kv
+		write_kv(PROP_A, "rate_categories", "Invited: complimentary, no ADR\nInternal: house use, no ADR")
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Room", "Night", 100, gst_rate=0)
+		room = audit_report._period(PROP_A, "Day", TODAY, TODAY, 2)["room_summary"]
+		self.assertEqual((room["sold"], room["complimentary"]), (1, 1))
+
+	def test_usali_six_month_maintenance_boundary(self):
+		from frappe.utils import add_months
+		for offset, room in ((0, self.room), (1, make_room(PROP_A, self.rt, "103"))):
+			end = str(frappe.utils.add_days(add_months(TODAY, 6), offset))
+			frappe.get_doc({"doctype": "Room Block", "room": room, "property": PROP_A,
+			                "reason": "Maintenance", "block_status": "Active", "from_date": TODAY, "to_date": end}).db_insert()
+		room = audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)["room_summary"]
+		# Exactly six months remains in USALI inventory. One additional day removes
+		# the second room. Neither blocked room is sellable on the reporting date.
+		self.assertEqual((room["room_nights"], room["available_usali"], room["available_sellable"]), (3, 2, 1))
