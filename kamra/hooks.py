@@ -451,9 +451,7 @@ del _doctype, _events, _event, _current
 # ------------------------------
 #
 # Specify custom mixins to extend the standard doctype controller.
-# extend_doctype_class = {
-# 	"Task": "kamra.custom.task.CustomTaskMixin"
-# }
+extend_doctype_class = {"User": ["kamra.authz.CashierLogoutTargetMixin"]}
 
 # Overriding Methods
 # ------------------------------

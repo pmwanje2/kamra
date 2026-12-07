@@ -687,15 +687,20 @@ def _line_tax(c, amount: Decimal) -> Decimal:
 	return amount * Decimal(str(c.get("gst_rate") or 0)) / 100
 
 
+def existing_guest_window(reservation: str, *, for_update=False):
+	"""Find the guest window used by advances without opening it or posting charges."""
+	return frappe.db.get_value(
+		"Folio", {"reservation": reservation, "folio_type": "Guest"},
+		["name", "share_prearrival"], as_dict=True,
+		for_update=for_update,
+		order_by="window_no asc, status desc, creation desc",
+	)
+
+
 def open_folio(reservation, *, prearrival: bool = False) -> str:
 	"""Open (or return) a guest folio. Prearrival shares defer arrival charges."""
 	in_arrival_fc = reservation.name in (getattr(frappe.flags, "_kamra_arrival_fc_res", None) or ())
-	existing = frappe.db.get_value(
-		"Folio", {"reservation": reservation.name, "folio_type": "Guest"},
-		["name", "share_prearrival"], as_dict=True,
-		for_update=prearrival or bool(reservation.get("share_group_id")),
-		order_by="window_no asc, status desc, creation desc",
-	)
+	existing = existing_guest_window(reservation.name, for_update=prearrival or bool(reservation.get("share_group_id")))
 	if existing and (in_arrival_fc or prearrival):
 		return existing.name
 	if existing:

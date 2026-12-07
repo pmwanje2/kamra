@@ -10,6 +10,7 @@ import json
 import math
 import secrets
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 from functools import wraps
 from urllib.parse import parse_qsl, unquote_plus, urlencode
@@ -763,8 +764,32 @@ def _approval_session_key(user: str, property: str, *, create=False):
 	return f"kamra_cashier_property_unlock:{namespace}:{property}"
 
 
-def revoke_logout_approvals(login_manager):
-	revoke_cashier_approvals(frappe.session.user)
+# Frappe 16's User controller calls logout(user=target) during disable/delete,
+# but sends only the acting LoginManager to on_logout.
+_user_logout_target = ContextVar("kamra_user_logout_target", default=None)
+
+
+class CashierLogoutTargetMixin:
+	def check_enable_disable(self):
+		if cint(self.enabled):
+			return super().check_enable_disable()
+		token = _user_logout_target.set(self.name)
+		try:
+			return super().check_enable_disable()
+		finally:
+			_user_logout_target.reset(token)
+
+	def on_trash(self):
+		token = _user_logout_target.set(self.name)
+		try:
+			return super().on_trash()
+		finally:
+			_user_logout_target.reset(token)
+
+
+def revoke_logout_approvals(login_manager=None):
+	target = _user_logout_target.get() or getattr(login_manager, "user", None) or frappe.session.user
+	revoke_cashier_approvals(target)
 
 
 def revoke_disabled_cashier_approvals(doc, method=None):

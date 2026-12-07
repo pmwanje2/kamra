@@ -144,6 +144,19 @@ export function tenderReady({ mode, currency }: Choice, home: string, rates: Set
   return !!(mode && currency && (currency === home || rates[currency] > 0))
 }
 
+// Use the decimal spelling sent over JSON, just as the ledger uses Decimal(str(value)).
+function decimalRatio(value: number): [bigint, bigint] {
+  const [mantissa, exponent = "0"] = String(value).split("e")
+  const [whole, fraction = ""] = mantissa.split(".")
+  const digits = BigInt(whole + fraction)
+  const places = fraction.length - Number(exponent)
+  return places < 0 ? [digits * 10n ** BigInt(-places), 1n] : [digits, 10n ** BigInt(places)]
+}
+
+function halfUp(numerator: bigint, denominator: bigint) {
+  return (2n * numerator + denominator) / (2n * denominator)
+}
+
 export function tenderAmount(balance: number, currency: string, home: string, rates: SettlementRates,
   decimals?: Readonly<Record<string, number>>) {
   if (!(balance > 0) || !currency) return ""
@@ -152,13 +165,17 @@ export function tenderAmount(balance: number, currency: string, home: string, ra
     return rounded > 0 ? String(rounded) : ""
   }
   const rate = rates[currency]
-  if (!(rate > 0)) return ""
-  const tenderScale = 10 ** moneyDigits(currency, decimals?.[currency])
-  const units = (balance / rate) * tenderScale
-  const lower = Math.floor(units + Number.EPSILON * units) / tenderScale
-  const homeScale = 10 ** moneyDigits(home, decimals?.[home])
-  if (Math.round(lower * rate * homeScale) >= Math.round(balance * homeScale)) return String(lower)
-  return String(Math.ceil(units - Number.EPSILON * units) / tenderScale)
+  if (!(rate > 0) || !Number.isFinite(rate) || !Number.isFinite(balance)) return ""
+  const places = moneyDigits(currency, decimals?.[currency])
+  const scale = 10n ** BigInt(places)
+  const homeScale = 10n ** BigInt(moneyDigits(home, decimals?.[home]))
+  const [due, dueScale] = decimalRatio(balance)
+  const [price, priceScale] = decimalRatio(rate)
+  const lower = due * priceScale * scale / (dueScale * price)
+  const posted = halfUp(lower * price * homeScale, scale * priceScale)
+  const units = posted >= halfUp(due * homeScale, dueScale) ? lower : lower + 1n
+  const fraction = String(units % scale).padStart(places, "0").replace(/0+$/, "")
+  return String(units / scale) + (fraction ? "." + fraction : "")
 }
 
 export function TenderInput({ currency, decimals, value, full, onChange, onFull, fullLabel }: {

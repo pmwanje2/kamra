@@ -82,15 +82,15 @@ export default function DepositPanel(props: {
   const property = props.property ?? getCurrentProperty()
   const fmt = (n: number) => props.property && !loc.currency ? "—" : fmtMoney(n || 0, loc)
   const { receipt, prepare, posted, clear } = usePostedReceipt(property)
-  const { today: settlementRates, rates: rateDetails } = useTenderRates(property, mode === "record")
+  const { today: settlementRates, rates: rateDetails, decimals: fxDecimals } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
-  const decimals = { ...loc.currency_decimals }
+  const decimals = { ...loc.currency_decimals, ...fxDecimals }
   if (loc.decimals !== undefined) decimals[loc.currency] = loc.decimals
   const payCurrency = tender.currency
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
-  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount))
+  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount), { reservation: props.reservation })
   const [reference, setReference] = useState("")
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)
@@ -281,7 +281,7 @@ export default function DepositPanel(props: {
                   onChange={(e) => setReference(e.target.value)}
                 />
               )}
-              {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} />}
+              {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} decimals={decimals} />}
               <div className="flex gap-2">
                 <Button disabled={busy || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
                   {busy ? t("Saving…") : t("Record {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}

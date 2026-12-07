@@ -3565,7 +3565,8 @@ def _settlement_window() -> int:
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
-def payment_rate(property: str, currency: str, amount: float | None = None, folio: str | None = None) -> dict:
+def payment_rate(property: str, currency: str, amount: float | None = None,
+                 folio: str | None = None, reservation: str | None = None) -> dict:
 	"""Resolve the Finance-published settlement rate for this property's open business day."""
 	from babel.numbers import get_currency_precision
 	from frappe.utils import add_days
@@ -3593,12 +3594,19 @@ def payment_rate(property: str, currency: str, amount: float | None = None, foli
 		if foreign <= 0 or (flt(max_exchange) > 0 and foreign > max_exchange):
 			frappe.throw("HSP-CASHIER-FX-LIMIT: Enter a positive amount within the published exchange limit.")
 		home_places = get_currency_precision(home)
+		if reservation:
+			from kamra.folio import existing_guest_window
+			if folio or frappe.db.get_value("Reservation", reservation, "property") != property:
+				frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
+			window = existing_guest_window(reservation)
+			folio = window.name if window else None
 		if folio:
 			from kamra.folio import settlement_balance
 			doc = frappe.get_doc("Folio", folio)
 			if doc.property != property:
 				frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
 			home_places = _settlement_places(home_places, settlement_balance(doc))
+		out["home_decimals"] = home_places
 		out["fx_amount"] = foreign
 		out["home_amount"] = fx_to_home(foreign, rate, home_places)
 		# An opaque confirmation ties the preview to the exact terms, including a Finance rate change.

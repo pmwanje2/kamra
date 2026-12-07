@@ -450,7 +450,7 @@ export default function FolioView() {
     grand_total: number; balance: number
   } | null>(null)
   const quote = useSettlementQuote(folioProperty, foreign && paymentReady ? tender.currency : "",
-    Number(payment.amount), data?.currency_decimals != null ? name : undefined)
+    Number(payment.amount), { folio: data?.currency_decimals != null ? name : undefined })
   const [showCreditRebill, setShowCreditRebill] = useState(false)
   const [showRouting, setShowRouting] = useState(false)
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)

@@ -6,6 +6,7 @@ import { t } from "../lib/i18n"
 import { moneyDigits, moneyLocale } from "../lib/money"
 
 type Quote = {
+  home_decimals?: number
   fx_amount?: number
   rate: number
   rate_date: string
@@ -19,9 +20,9 @@ export function useSettlementQuote(
   property: string,
   currency: string,
   amount: number,
-  folio?: string,
+  { folio, reservation }: { folio?: string; reservation?: string } = {},
 ) {
-  const key = JSON.stringify([property, currency, amount, folio])
+  const key = JSON.stringify([property, currency, amount, folio, reservation])
   const [result, setResult] = useState<{
     key: string
     quote?: Quote
@@ -30,7 +31,7 @@ export function useSettlementQuote(
   useEffect(() => {
     if (!currency || !property || !(amount > 0)) return
     let active = true
-    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount, ...(folio && { folio }) })
+    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount, ...(folio && { folio }), ...(reservation && { reservation }) })
       .then((quote) => {
         if (!active) return
         if (!quote?.quote_id || !Number.isFinite(quote.rate) || quote.rate <= 0 ||
@@ -46,7 +47,7 @@ export function useSettlementQuote(
     return () => {
       active = false
     }
-  }, [property, currency, amount, folio, key])
+  }, [property, currency, amount, folio, reservation, key])
   return result?.key === key ? result : undefined
 }
 
@@ -75,17 +76,18 @@ export function SettlementPreview({
       </p>
     )
   const locale = moneyLocale()
+  const homeDigits = q.home_decimals ?? decimals?.[q.home_currency]
   const facts = [
     [t("Amount tendered"), currencyText(q.currency, q.fx_amount ?? amount, locale, decimals?.[q.currency])],
     [t("Exchange rate"), `1 ${q.currency} = ${formatFxRate(q.rate, locale)} ${q.home_currency}`],
     [t("Effective rate date"), tariffDate(q.rate_date, locale)],
-    [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale, decimals?.[q.home_currency])],
+    [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale, homeDigits)],
   ]
   return <dl className="w-full rounded-xl border border-line bg-canvas/80 p-3.5 text-xs" aria-live="polite">
     {facts.map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 py-1">
       <dt>{label}</dt><dd className="text-right font-semibold tabular-nums">{value}</dd>
     </div>)}
-    <SettlementBalance currency={q.home_currency} decimals={decimals?.[q.home_currency]} amount={q.home_amount} balance={balance} />
+    <SettlementBalance currency={q.home_currency} decimals={homeDigits} amount={q.home_amount} balance={balance} />
   </dl>
 }
 

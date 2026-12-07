@@ -51,11 +51,14 @@ def crs_search(check_in_date: str, check_out_date: str,
 	"""Find a room across the chain: for every property the user can access,
 	the room types with space for these dates and their all-in rate."""
 	from kamra.api import available_rooms
-	from kamra.pricing import quote
+	from kamra.ledger import _money, _round_currency
+	from kamra.pricing import _minor_unit, quote
 
 	nights = max(1, date_diff(check_out_date, check_in_date))
 	results = []
 	for prop in sorted(permitted_properties()):
+		locale = _locale(prop)
+		places = _minor_unit(locale["currency"])
 		rts = frappe.get_all(
 			"Room Type",
 			filters={"property": prop, "disabled": 0},
@@ -82,8 +85,8 @@ def crs_search(check_in_date: str, check_out_date: str,
 				"available": len(free),
 				"adults_capacity": rt.adults_capacity,
 				"children_capacity": rt.children_capacity,
-				"total": round(total, 0),
-				"per_night": round(total / nights, 0) if nights else total,
+				"total": _round_currency(total, places),
+				"per_night": _round_currency(_money(total) / nights, places),
 			})
 		if room_types:
 			p = frappe.db.get_value(
@@ -91,6 +94,7 @@ def crs_search(check_in_date: str, check_out_date: str,
 			results.append({
 				"property": prop,
 				"property_name": p.property_name,
+				**locale,
 				"city": p.city,
 				"available_rooms": sum(r["available"] for r in room_types),
 				"from_rate": min(r["per_night"] for r in room_types),
@@ -211,6 +215,7 @@ def quote_itinerary(legs, adults: int = 2, children: int = 0,
 	check_out_date, adults?, children?, meal_plan?, rate_plan?}]."""
 	from kamra.api import available_rooms, get_quote
 	from kamra.booking_refs import resolve_room_type
+	from kamra.ledger import round_cents
 
 	out = []
 	for leg in _parse_legs(legs):
@@ -223,8 +228,9 @@ def quote_itinerary(legs, adults: int = 2, children: int = 0,
 		              meal_plan=leg.get("meal_plan"),
 		              rate_plan=leg.get("rate_plan"), company=company)
 		rt = resolve_room_type(prop, leg["room_type"])
+		locale = _locale(prop)
 		out.append({
-			**leg, **_locale(prop),
+			**leg, **locale,
 			"room_type": rt,
 			"property_name": frappe.db.get_value(
 				"Property", prop, "property_name"),
@@ -236,7 +242,7 @@ def quote_itinerary(legs, adults: int = 2, children: int = 0,
 			"amount_after_tax": q.get("amount_after_tax"),
 			# the advance this leg's dates ask for at its property
 			"advance_percent": q["advance"]["percent"],
-			"advance_due": q["advance"]["amount"],
+			"advance_due": round_cents(q["advance"]["amount"], currency=locale["currency"]),
 			"cancellation": q.get("cancellation"),
 		})
 	return {"legs": out, "total": _sum(out, "amount_after_tax"),
@@ -422,6 +428,7 @@ def get_itinerary(itinerary: str):
 	status, price, advance paid and deposit still due, plus the combined
 	total (live legs) - what the combined confirmation prints."""
 	from kamra.api import _deposit_state
+	from kamra.ledger import round_cents
 	from kamra.reservation_state import LIVE_STATUSES
 
 	itn = _itinerary(itinerary)
@@ -439,8 +446,8 @@ def get_itinerary(itinerary: str):
 			amount_after_tax=leg["amount_after_tax"],
 			advance_paid=leg["advance_paid"], status=leg["status"]))
 		leg["advance_percent"] = dep["pct"]
-		leg["advance_required"] = dep["expected"] if dep["can_take"] else 0.0
-		leg["deposit_due"] = dep["due"] if dep["can_take"] else 0.0
+		leg["advance_required"] = round_cents(dep["expected"], currency=leg["currency"]) if dep["can_take"] else 0.0
+		leg["deposit_due"] = round_cents(dep["due"], currency=leg["currency"]) if dep["can_take"] else 0.0
 	live = [leg for leg in legs if leg["status"] in LIVE_STATUSES]
 	guest = frappe.db.get_value("Guest", itn.guest,
 	                            ["full_name", "phone", "email"], as_dict=True)
@@ -579,7 +586,7 @@ def _trip_advance(itinerary: str, amount=None) -> dict:
 	from kamra.ledger import _money, _round_currency
 	from kamra.pricing import _minor_unit
 	places = _minor_unit(legs[0]["currency"])
-	rows = [{"due": _round_currency(leg["deposit_due"], places),
+	rows = [{"due": leg["deposit_due"],
 	         "open": max(0, _round_currency(_money(leg["amount_after_tax"]) - _money(leg["advance_paid"]), places))}
 	        for leg in legs]
 	due = _round_currency(sum(_money(r["due"]) for r in rows), places)

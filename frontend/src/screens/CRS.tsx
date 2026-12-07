@@ -15,7 +15,14 @@ import { useCashierAuth } from "../lib/cashierAuth"
 import { shiftDate } from "../lib/stay"
 
 
-const inr = (n: unknown) => fmtAmount(n ?? 0)
+interface TripCurrency {
+  currency: string
+  currency_symbol: string
+}
+
+function tripMoney(amount: number | null, unit?: TripCurrency) {
+  return (unit?.currency_symbol ?? cur()) + fmtAmount(amount, unit?.currency)
+}
 
 const inputCls =
   "w-full rounded-lg border border-control bg-surface px-3 py-2 text-sm " +
@@ -29,7 +36,7 @@ interface RoomTypeAvail {
   total: number
   per_night: number
 }
-interface PropAvail {
+interface PropAvail extends TripCurrency {
   property: string
   property_name: string
   city: string
@@ -56,11 +63,10 @@ interface TripLeg {
   check_in_date: string
   check_out_date: string
 }
-interface QuotedLeg extends TripLeg {
+interface QuotedLeg extends TripLeg, TripCurrency {
   nights: number
   available: number
   amount_after_tax: number
-  currency_symbol: string
   advance_percent: number
   advance_due: number
 }
@@ -109,7 +115,7 @@ interface TripRow {
   legs: { reservation: string; property: string; check_in_date: string; check_out_date: string; status: string }[]
 }
 interface CancelPreview {
-  legs: { reservation: string; property: string; estimated_fee: number; fee_basis: string; currency_symbol: string }[]
+  legs: { reservation: string; property: string; estimated_fee: number; fee_basis: string; currency: string; currency_symbol: string }[]
   not_cancellable: { reservation: string; status: string }[]
   total_fee: number | null
 }
@@ -144,7 +150,7 @@ export default function CRS() {
   const [data, setData] = useState<Results | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [booking, setBooking] = useState<{
+  const [booking, setBooking] = useState<TripCurrency & {
     property: string
     property_name: string
     rt: RoomTypeAvail
@@ -318,7 +324,7 @@ export default function CRS() {
                     <span className="font-medium">{leg.property_name}</span>
                     <span className="text-muted-ink">{leg.room_type_name} · {leg.check_in_date} → {leg.check_out_date}</span>
                     {q && q.available < 1 && <Badge tone="rose">{t("No room free")}</Badge>}
-                    <span className="ml-auto font-medium">{q ? `${q.currency_symbol}${inr(q.amount_after_tax)}` : "…"}</span>
+                    <span className="ml-auto font-medium">{q ? tripMoney(q.amount_after_tax, q) : "…"}</span>
                     <Button variant="ghost" aria-label={t("Remove stay")}
                       onClick={() => setTrip(trip.filter((_, j) => j !== i))}>
                       <X className="size-4" />
@@ -331,7 +337,7 @@ export default function CRS() {
               <span>{t("Trip total, taxes in")}</span>
               <span>
                 {tripQuote?.total != null
-                  ? `${tripQuote.legs[0]?.currency_symbol ?? ""}${inr(tripQuote.total)}`
+                  ? tripMoney(tripQuote.total, tripQuote.legs[0])
                   : tripQuote ? t("Each stay is billed in its own currency") : "…"}
               </span>
             </div>
@@ -339,7 +345,7 @@ export default function CRS() {
               <div className="flex justify-between text-sm text-secondary-ink">
                 <span>{t("Advance due at booking ({pcts})", {
                   pcts: tripQuote!.legs.map((l) => `${l.advance_percent}%`).join(", ") })}</span>
-                <span>{`${tripQuote!.legs[0]?.currency_symbol ?? ""}${inr(tripQuote!.advance_due)}`}</span>
+                <span>{tripMoney(tripQuote!.advance_due, tripQuote!.legs[0])}</span>
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-3">
@@ -383,7 +389,7 @@ export default function CRS() {
                   <span className="text-xs text-muted-ink">
                     {t("{n} rooms · from {rate}/night", {
                       n: p.available_rooms,
-                      rate: `${cur()}${inr(p.from_rate)}`,
+                      rate: tripMoney(p.from_rate, p),
                     })}
                   </span>
                 </div>
@@ -397,16 +403,16 @@ export default function CRS() {
                           {t("{avail} left · sleeps {cap} · {rate}/night", {
                             avail: rt.available,
                             cap: rt.adults_capacity,
-                            rate: `${cur()}${inr(rt.per_night)}`,
+                            rate: tripMoney(rt.per_night, p),
                           })}
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="text-sm font-semibold">{cur()}{inr(rt.total)}</div>
+                        <div className="text-sm font-semibold">{tripMoney(rt.total, p)}</div>
                         <div className="text-[11px] text-muted-ink">{t("total, taxes in")}</div>
                       </div>
                       <Button variant="outline"
-                        onClick={() => { setBooking({ property: p.property, property_name: p.property_name, rt }); setGuest({ name: "", phone: "" }) }}>
+                        onClick={() => { setBooking({ ...p, rt }); setGuest({ name: "", phone: "" }) }}>
                         {t("Book")}
                       </Button>
                       <Button variant="ghost" title={t("Add this stay to a trip across properties")}
@@ -459,7 +465,7 @@ export default function CRS() {
       {booking && (
         <Sheet
           title={t("Book {type}", { type: booking.rt.room_type_name })}
-          description={(`${booking.property_name} · ${checkIn} → ${checkOut} · ${cur()}${inr(booking.rt.total)} ${t("total")}`)}
+          description={(`${booking.property_name} · ${checkIn} → ${checkOut} · ${tripMoney(booking.rt.total, booking)} ${t("total")}`)}
           onClose={() => setBooking(null)}
           footer={
             <div className="flex justify-end gap-2">
@@ -572,7 +578,8 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
     } catch (e) { setError(serverError(e)) } finally { setBusy(false) }
   }
 
-  const sym = d?.legs[0]?.currency_symbol ?? ""
+  const liveLeg = d?.legs.find(l => ["Confirmed", "Checked In", "Held", "Pending Payment"].includes(l.status)) ?? d?.legs[0]
+  const cancelledLeg = d?.legs.find(l => l.status === "Cancelled")
   const canAdvance = d?.legs.some((l) => ["Confirmed", "Pending Payment", "Held"].includes(l.status))
   const cancellable = d?.legs.some((l) => l.status === "Confirmed")
   return (
@@ -604,15 +611,15 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
             {d.total != null && (
               <span className="text-sm text-secondary-ink">
                 {t("Total {amount} · advance paid {paid}", {
-                  amount: `${sym}${inr(d.total)}`, paid: `${sym}${inr(d.advance_paid ?? 0)}` })}
+                  amount: tripMoney(d.total, liveLeg), paid: tripMoney(d.advance_paid, liveLeg) })}
                 {(d.advance_due ?? 0) > 0 && (
                   <span className="text-warning-ink">
-                    {" · "}{t("advance due {amount}", { amount: `${sym}${inr(d.advance_due)}` })}
+                    {" · "}{t("advance due {amount}", { amount: tripMoney(d.advance_due, liveLeg) })}
                   </span>
                 )}
                 {(d.advance_held_cancelled ?? 0) > 0 && (
                   <span>
-                    {" · "}{t("still held on cancelled stays {amount}", { amount: `${sym}${inr(d.advance_held_cancelled)}` })}
+                    {" · "}{t("still held on cancelled stays {amount}", { amount: tripMoney(d.advance_held_cancelled, cancelledLeg) })}
                   </span>
                 )}
               </span>
@@ -630,9 +637,9 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
                 <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-secondary-ink">
                   <span>{l.check_in_date} → {l.check_out_date}</span>
                   <span>{l.room_type_name}{l.room ? ` · ${l.room}` : ""}</span>
-                  <span>{l.currency_symbol}{inr(l.amount_after_tax)}</span>
-                  {l.advance_paid > 0 && <span>{t("Paid {amount}", { amount: `${l.currency_symbol}${inr(l.advance_paid)}` })}</span>}
-                  {l.deposit_due > 0 && <span className="text-warning-ink">{t("Advance due {amount} ({pct}%)", { amount: `${l.currency_symbol}${inr(l.deposit_due)}`, pct: String(l.advance_percent) })}</span>}
+                  <span>{tripMoney(l.amount_after_tax, l)}</span>
+                  {l.advance_paid > 0 && <span>{t("Paid {amount}", { amount: tripMoney(l.advance_paid, l) })}</span>}
+                  {l.deposit_due > 0 && <span className="text-warning-ink">{t("Advance due {amount} ({pct}%)", { amount: tripMoney(l.deposit_due, l), pct: String(l.advance_percent) })}</span>}
                   {l.cancellation_number && <span>{l.cancellation_number}</span>}
                 </div>
                 <button className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-accent-ink hover:underline"
@@ -687,7 +694,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
               {preview.legs.map((l) => (
                 <div key={l.reservation} className="flex justify-between">
                   <span>{l.property} · {l.reservation}</span>
-                  <span>{l.estimated_fee > 0 ? `${l.currency_symbol}${inr(l.estimated_fee)}` : t("No fee")}</span>
+                  <span>{l.estimated_fee > 0 ? tripMoney(l.estimated_fee, l) : t("No fee")}</span>
                 </div>
               ))}
               {preview.not_cancellable.length > 0 && (
@@ -703,7 +710,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
                 <Button variant="outline" onClick={() => setPreview(null)}>{t("Keep trip")}</Button>
                 <Button disabled={busy} onClick={cancelTrip}>
                   {preview.total_fee
-                    ? t("Cancel trip, fees {amount}", { amount: `${preview.legs[0]?.currency_symbol ?? ""}${inr(preview.total_fee)}` })
+                    ? t("Cancel trip, fees {amount}", { amount: tripMoney(preview.total_fee, preview.legs[0]) })
                     : t("Cancel trip")}
                 </Button>
               </div>
