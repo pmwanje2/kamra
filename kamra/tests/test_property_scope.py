@@ -459,6 +459,17 @@ class SharedMasterScopeTestCase(IntegrationTestCase):
 		self.switch(user)
 		return user
 
+	def test_explicit_blank_dashboard_properties(self):
+		from kamra.api import front_desk_snapshot
+		from kamra.dashboards import property_dashboard
+		for properties in ([HOME], [HOME, OTHER]):
+			self.persona(properties, "Night Auditor")
+			for endpoint in (front_desk_snapshot, property_dashboard):
+				for blank in ("", "   "):
+					with self.subTest(properties=properties, endpoint=endpoint.__name__, blank=blank):
+						with self.assertRaisesRegex(frappe.ValidationError, "Property is required"):
+							endpoint(property=blank)
+
 	def full_scope(self):
 		return self.persona(frappe.get_all("Property", pluck="name"))
 

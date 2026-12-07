@@ -123,3 +123,17 @@ class TestPaymentDisplay(IntegrationTestCase):
 				for reference in ("CHQ-88412-STANBIC", "CARD-AUTH-88412", "MPESA-9921", "ACC-PAY-2026-00014", "123456789012"):
 					self.pe.reference_no = reference
 					self.assertEqual(self.resolve()["reference"], reference)
+
+	def test_distinct_hex_bank_reference(self):
+		self.pe.kamra_idempotency_key = "retry-123"
+		self.pe.reference_no = "A123456789B"
+		self.assertEqual(self.resolve()["reference"], "A123456789B")
+
+	def test_folio_and_receipt_show_legacy_cheque_reference(self):
+		from kamra.receipts import _payment
+		self.row.reference = "01234567-89ab-cdef-0123-456789abcdef"
+		self.pe.kamra_idempotency_key = None
+		self.pe.reference_no = "CHQ-88412-STANBIC"
+		self.row.amount = self.pe.received_amount = 10
+		self.assertEqual(self.resolve()["reference"], self.pe.reference_no)
+		self.assertEqual(_payment(self.row, self.pe, "PE", "USD")["reference"], self.pe.reference_no)

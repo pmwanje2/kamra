@@ -83,3 +83,16 @@ it.each([
   await act(async () => resolveProperties([hotel]))
   expect([...new Set(requests.filter(r => r.method === method).map(r => r.property))]).toEqual([hotel.name])
 })
+
+it.each(["", "Former Hotel"])("waits for confirmation on Today with cached property %j", async cached => {
+  if (cached) setCurrentProperty(cached)
+  await render("/")
+  expect(requests.filter(r => "property" in r)).toEqual([])
+  await act(async () => resolveProperties([hotel]))
+  const scoped = requests.filter(r => "property" in r)
+  expect(scoped.map(r => r.method)).toEqual(expect.arrayContaining([
+    "kamra.today_layout.get_today_layout", "kamra.notifications.bell",
+    "kamra.api.front_desk_snapshot", "kamra.dashboards.property_dashboard",
+  ]))
+  expect([...new Set(scoped.map(r => r.property))]).toEqual([hotel.name])
+})

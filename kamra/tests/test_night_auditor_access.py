@@ -27,10 +27,17 @@ class TestNightAuditorAccess(IntegrationTestCase):
 	def test_other_property_reads_denied(self):
 		home = _property("TEST Auditor H1")
 		other = _property("TEST Auditor H2")
-		reservation = _stay(_guest("AuditorScope"), other)
+		other_guest = _guest("AuditorScope")
+		reservation = _stay(other_guest, other)
 		home_guest = _guest("AuditorHome")
 		home_stay = _stay(home_guest, home)
-		folio = _record("Folio", other)
+		home_folio = _record("Folio", home)
+		frappe.db.set_value("Folio", home_folio, "guest", home_guest)
+		for _ in range(5):
+			stay = _stay(home_guest, other)
+			frappe.db.set_value("Reservation", stay, "check_in_date", "2099-12-01")
+			folio = _record("Folio", other)
+			frappe.db.set_value("Folio", folio, "guest", home_guest)
 		user = frappe.get_doc({
 			"doctype": "User", "email": "night.auditor.scope@test.local",
 			"first_name": "Auditor", "send_welcome_email": 0,
@@ -51,3 +58,10 @@ class TestNightAuditorAccess(IntegrationTestCase):
 		self.assertEqual(api.linked_records("Reservation", home_stay)["guest"], home_guest)
 		with self.assertRaisesRegex(frappe.PermissionError, f"don't have access to {other}"):
 			api.linked_records("Reservation", reservation)
+
+		with self.subTest(guest=other_guest):
+			with self.assertRaisesRegex(frappe.PermissionError, "don't have access to this guest"):
+				api.linked_records("Guest", other_guest)
+		links = api.linked_records("Guest", home_guest)
+		self.assertEqual([r.name for r in links["reservations"]], [home_stay])
+		self.assertEqual([f.name for f in links["folios"]], [home_folio])
