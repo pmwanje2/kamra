@@ -11337,9 +11337,10 @@ def _can_approve_charged_nights(user: str) -> bool:
 def _can_self_approve_charged_nights(doc) -> bool:
 	"""FolioView supplies the caller's PIN, with no second approver."""
 	from copy import deepcopy
+	from kamra.approval_policy import is_agent_origin
 	from kamra.authz import doa_floor_bridge_active
 
-	if doa_floor_bridge_active():
+	if is_agent_origin() or doa_floor_bridge_active():
 		return False
 	if not doc.has_discount():
 		return True
