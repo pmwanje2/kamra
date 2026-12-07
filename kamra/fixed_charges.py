@@ -49,7 +49,7 @@ def _charge_key_standing(idempotency_key: str) -> bool:
 		frappe.db.sql(
 			"""
 			SELECT 1 FROM `tabFolio Charge` fc
-			WHERE fc.idempotency_key = %(key)s
+			WHERE fc.fixed_charge_key = %(key)s
 			  AND """ + STANDS_ON_ITS_DATE + """
 			LIMIT 1
 			""",
@@ -570,6 +570,7 @@ def planned_fixed_charges(res, business_date, trigger, *, window_no=None):
 			"charge_type": charge_type,
 			"transaction_code": row.transaction_code,
 			"idempotency_key": idem_key,
+			"fixed_charge_key": idem_key,
 			"reservation": res.name,
 			"description": desc[:140 - len(fx_note)] + fx_note,
 			"qty": float(qty),

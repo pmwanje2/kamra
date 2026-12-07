@@ -859,11 +859,14 @@ def _append_stay_fee(reservation, doc, component: str,
 	if amount <= 0:
 		return
 	if any(c.charge_type == charge_type and c.auto_posted
+	       and not (c.fixed_charge_key or c.reversal_of or c.split_of)
 	       and (c.reservation or doc.reservation) == reservation.name for c in doc.charges):
 		return
 	if frappe.db.sql(
 		"""SELECT 1 FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
 		   WHERE fc.charge_type = %s AND fc.auto_posted = 1
+		     AND IFNULL(fc.fixed_charge_key, '') = ''
+		     AND IFNULL(fc.reversal_of, '') = '' AND IFNULL(fc.split_of, '') = ''
 		     AND COALESCE(NULLIF(fc.reservation, ''), f.reservation) = %s
 		   LIMIT 1""", (charge_type, reservation.name),
 	):
@@ -2753,8 +2756,8 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			frappe.throw(frappe._("An outlet charge moves only between bills of its own "
 			                      "stay or group. Correct the room at the outlet."))
 		charge_reservation = reservation or row.get("reservation")
-		if row.auto_posted and row.charge_type in ("Cleaning Fee", "Pet Charge"):
-			# A transfer changes the payer. Legacy stay fees take their origin from the source window.
+		if row.auto_posted and row.charge_type in ("Cleaning Fee", "Pet Charge", "Opening Balance"):
+			# A transfer changes the payer. Legacy charges take their origin from the source window.
 			charge_reservation = row.get("reservation") or src.reservation or reservation
 		dst.append("charges", {
 			"posting_date": row.posting_date,
@@ -2784,6 +2787,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			"tax_as_posted": row.get("tax_as_posted"),
 			"gst_amount": row.gst_amount,
 			"idempotency_key": key,
+			"fixed_charge_key": row.fixed_charge_key,
 		})
 		moved.append(dst.charges[-1])
 		src.charges.remove(row)
@@ -2996,6 +3000,7 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		"transaction_code": row.get("transaction_code"),
 		"gl_code": row.get("gl_code"),
 		"split_of": row.name,
+		"fixed_charge_key": row.fixed_charge_key,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 	}
 	names = ", ".join(dict.fromkeys(f.name for f, _p, _u in cuts if f is not src))
