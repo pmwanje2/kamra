@@ -5852,6 +5852,10 @@ def folio_invoice(folio: str):
 		"statutory": statutory,
 		"fiscal": fiscal,
 		"bridge_credit_and_rebill": bool(get_bridge_script(CREDIT_AND_REBILL)),
+		"charged_night_correction": bool(
+			res and correct_charged_nights._kamra_roles.intersection(frappe.get_roles())
+			and _charged_night_correction_block(res) is None
+		),
 		"tax_source": acct_tax["tax_source"],
 		"document": {
 			# a bill before settlement is provisional and must say so - the
@@ -11316,6 +11320,18 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	        "amount_after_tax": doc.amount_after_tax}
 
 
+def _charged_night_correction_block(doc) -> str | None:
+	from kamra.settings import get_setting
+	if get_setting(doc.property, "charged_night_rate_change") != "Correct back-dated rates":
+		return _("Correcting charged nights is off. Choose Correct back-dated "
+		         "rates under Settings, Stay policies, Rate changes in house.")
+	if not doc.get("auto_price") or not doc.room_type:
+		return _("This stay is priced by hand; its rates are not re-quoted.")
+	if doc.status not in ("Checked In", "Checked Out"):
+		return _("Only a stay with charged nights can be corrected.")
+	return None
+
+
 @frappe.whitelist(methods=["POST"])
 @scrub_pin_arguments
 @require_roles("Finance", "Hotel Admin")
@@ -11337,15 +11353,7 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	doc = frappe.get_doc("Reservation", reservation)
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
-	from kamra.settings import get_setting
-	ineligible = None
-	if get_setting(doc.property, "charged_night_rate_change") != "Correct back-dated rates":
-		ineligible = _("Correcting charged nights is off. Choose Correct back-dated "
-		               "rates under Settings, Stay policies, Rate changes in house.")
-	elif not doc.get("auto_price") or not doc.room_type:
-		ineligible = _("This stay is priced by hand; its rates are not re-quoted.")
-	elif doc.status not in ("Checked In", "Checked Out"):
-		ineligible = _("Only a stay with charged nights can be corrected.")
+	ineligible = _charged_night_correction_block(doc)
 	if ineligible:
 		if cint(dry_run):
 			return {"eligible": False, "nights": [], "lines": 0,

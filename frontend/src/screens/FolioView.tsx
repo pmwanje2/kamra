@@ -183,6 +183,7 @@ interface InvoiceData {
    *  folio and its fiscal identifiers (null on an open folio or without it). */
   fiscal?: Fiscal | null
   /** true when hospitality_kamra.credit_and_rebill is installed on this bridge site */
+  charged_night_correction?: boolean
   bridge_credit_and_rebill?: boolean
   document: {
     title: string
@@ -569,12 +570,15 @@ export default function FolioView() {
 
   const grand = data?.folio.grand_total
   useEffect(() => {
-    if (!canCorrect || !stayRes) return
+    if (!stayRes || !data?.charged_night_correction) return
+    let active = true
+    setToCorrect([])
     call<{ nights: { date: string; charged: number; new: number }[] }>(
       "kamra.api.correct_charged_nights", { reservation: stayRes, dry_run: 1 })
-      .then((r) => setToCorrect(Array.isArray(r?.nights) ? r.nights : []))
-      .catch(() => setToCorrect([]))
-  }, [canCorrect, stayRes, grand])
+      .then((r) => { if (active) setToCorrect(Array.isArray(r?.nights) ? r.nights : []) })
+      .catch(() => { if (active) setToCorrect([]) })
+    return () => { active = false }
+  }, [data?.charged_night_correction, stayRes, grand])
 
   const rates = loc.tax_rates
   const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)
@@ -2130,7 +2134,7 @@ export default function FolioView() {
                     refreshKey={allowanceKey} onChanged={load} />
                 </div>
               </div>
-              {toCorrect.length > 0 && folio.status !== "Closed" && (
+              {data.charged_night_correction && toCorrect.length > 0 && folio.status !== "Closed" && (
                 <div className="mt-1 w-full border-t border-line-subtle pt-3">
                   <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-ink">
                     {t("Correct charged nights")}
