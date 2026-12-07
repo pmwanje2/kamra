@@ -162,6 +162,7 @@ export interface OverviewRow {
   arrivals_pending: number
   departures_pending: number
   open_cashiers: number
+  unverified_checks?: Pick<Check, "key" | "title" | "severity" | "action" | "unverified">[]
   open_pos_bills: number
   blockers: number
   blocker_keys: string[]

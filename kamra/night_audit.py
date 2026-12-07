@@ -37,6 +37,7 @@ Money and the date roll still go only through `kamra.folio.run_night_audit`.
 from __future__ import annotations
 
 import inspect
+from html import escape
 import json
 import re
 
@@ -1327,6 +1328,10 @@ def _unverified_outlet(check):
 	return check["key"] in ("open_tills", "open_pos_bills") and check.get("unverified")
 
 
+def blocker_summary(blockers: list[dict]) -> str:
+	return "; ".join(f"{c['title']}: {c['action'] if _unverified_outlet(c) else c['count']}" for c in blockers)
+
+
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
                          by: str | None = None, auto: bool = False) -> list[dict]:
 	for check in blockers:
@@ -1813,10 +1818,11 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	"""Scheduled run on "Hold and alert": leave the business date, write an
 	Activity log row and message Hotel Admin and Finance."""
 	from kamra.savings import log_action
-	summary = "; ".join(f"{c['title']}: {c['count']}" for c in blockers)
-	msg = (f"Night audit for {bd} was held - {summary}. The business date was "
-	       f"not rolled. Resolve or acknowledge the checks and run the audit "
-	       f"from End of Day.")
+	summary = blocker_summary(blockers)
+	guidance = ("Resolve the checks and run the audit from End of Day."
+	            if any(_unverified_outlet(c) for c in blockers)
+	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
+	msg = f"Night audit for {bd} was held - {summary}. The business date was not rolled. {guidance}"
 	log_action("night_audit_held", "Property", property, property,
 	           rationale=msg, agent_name="Night Audit", autonomy="Full",
 	           channel="API",
@@ -1826,7 +1832,7 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	try:
 		name = frappe.db.get_value("Property", property, "property_name") or property
 		alert_staff(property, ("Hotel Admin", "Finance"),
-		            f"Night audit held - {name}", f"{name}: {msg}")
+		            f"Night audit held - {name}", escape(f"{name}: {msg}"))
 	except Exception:
 		frappe.log_error(title=f"Night audit hold alert failed: {property}")
 	return {"held": True, "business_date": bd,

@@ -3981,8 +3981,12 @@ def run_night_audit(property: str, business_date: str | None = None,
 	checks = na.run_checks(property, business_date, run_at)
 	blockers = na.open_blockers(checks)
 	gl_blocker = next((c for c in blockers if c["key"] == "gl_control_tieout"), None)
+	outlet_actions = [c["action"] for c in blockers if na._unverified_outlet(c)]
 	acks: list[dict] = []
 	if mode == "manual":
+		if outlet_actions:
+			frappe.throw(frappe._("Night audit is blocked: {0}").format(na.blocker_summary(blockers)),
+			             title=frappe._("Night audit pre-checks"))
 		if (gl_blocker and na.is_cutoff_timing(gl_blocker.get("summary") or {})
 		        and not gl_blocker.get("can_override_gl_variance")):
 			if gl_blocker.get("has_cutoff_close_role"):
@@ -4022,12 +4026,13 @@ def run_night_audit(property: str, business_date: str | None = None,
 			blockers, [c["key"] for c in blockers],
 			"Scheduled audit: run and reported as exceptions", by="Administrator",
 			auto=True)
-	elif gl_blocker:
-		frappe.throw(frappe._("Accounting GL control tie-out must be cleared before closing."))
 	else:
-		for blocker in blockers:
-			if na._unverified_outlet(blocker):
-				frappe.throw(blocker["action"])
+		messages = []
+		if gl_blocker:
+			messages.append(frappe._("Accounting GL control tie-out must be cleared before closing."))
+		messages.extend(outlet_actions)
+		if messages:
+			frappe.throw("\n".join(messages))
 
 	log_lines = []
 	folios_opened = charges_posted = no_shows = 0
