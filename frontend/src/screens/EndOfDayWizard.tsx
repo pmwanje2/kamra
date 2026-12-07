@@ -363,6 +363,10 @@ function FixHelp({ check, count, date, canOverride }: { check: Check; count: num
   )
 }
 
+function unverifiedOutlet(check: Check) {
+  return check.unverified && (check.key === "open_tills" || check.key === "open_pos_bills")
+}
+
 function requiresFinanceOverride(check: Check) {
   return check.key === "gl_control_tieout" || check.can_override_gl_variance !== undefined
 }
@@ -433,14 +437,15 @@ function CheckBlock({
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState(false)
   if (!check) return null
-  const ack = state.acknowledgements.find((a) => a.key === check.key)
+  const outletUnavailable = unverifiedOutlet(check)
+  const ack = !outletUnavailable && state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
   const isTillCheck = check.key === "open_tills"
   const localTillCount = isTillCheck ? frontDeskTillCount(check) : undefined
   const unknownTillBreakdown = isTillCheck && check.truncated && check.front_desk_count == null
   const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
-  const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
+  const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary)))
   const minReasonLen = financeOverride ? 10 : 3
   const needsAttention = check.count > 0 || !!check.unverified
   return (
@@ -458,10 +463,11 @@ function CheckBlock({
           </AppLink>
         )}
       </div>
-      {needsAttention && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
+      {outletUnavailable && <Message tone="block">{t(check.action)}</Message>}
+      {needsAttention && !outletUnavailable && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
         <p className="text-xs text-muted-ink">{t(check.action)}</p>
       )}
-      {needsAttention && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
+      {needsAttention && !outletUnavailable && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
         <FixHelp check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
@@ -625,6 +631,9 @@ export default function EndOfDayWizard() {
   if (!state) return <p className="text-sm text-muted-ink">{t("Preparing the night audit…")}</p>
 
   const acked = new Set(state.acknowledgements.map((a) => a.key))
+  for (const check of state.checks) {
+    if (unverifiedOutlet(check)) acked.delete(check.key)
+  }
   const open = (c: Check) => (c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key)
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
@@ -657,6 +666,7 @@ export default function EndOfDayWizard() {
   /* each check's list and its buttons, under the check's heading */
   const body = (c: Check): ReactNode => {
     const items = c.items ?? []
+    if (unverifiedOutlet(c) && !items.length) return null
     switch (c.key) {
       case "fx_expiry":
         if (!items.length) return null
@@ -814,7 +824,7 @@ export default function EndOfDayWizard() {
           </>
         )
       case "open_pos_bills":
-        return <StepTable currency={wizardCurrency} cols={POS_COLS} rows={items} empty={translate("Every outlet bill is settled.")} />
+        return <StepTable currency={wizardCurrency} cols={POS_COLS} rows={items} empty={c.unverified ? undefined : translate("Every outlet bill is settled.")} />
       case "pos_room_postings":
         if (c.unverified) return null // CheckBlock displays the provider warning.
         return (
@@ -898,6 +908,7 @@ export default function EndOfDayWizard() {
           <StepTable
             currency={wizardCurrency}
             guidance={(shown) => {
+              if (c.unverified) return null
               const listUrl = mayHaveOutletTills && !shown.some(row => row.source === "outlet") && outletTillUrl()
               return (
                 <p className="px-3 pt-2 text-xs text-muted-ink">
@@ -919,7 +930,7 @@ export default function EndOfDayWizard() {
               ...(blind ? [] : [{ key: "cash_taken", label: "Cash taken", kind: "money" as const }]),
             ]}
             rows={items}
-            empty={translate("Every till is closed.")}
+            empty={c.unverified ? undefined : translate("Every till is closed.")}
             actions={(r) => {
               if (state.ran) return null
               if (r.source === "outlet") {

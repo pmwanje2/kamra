@@ -186,6 +186,23 @@ def _stay_cols(res, bd: str | None = None) -> dict:
 
 # --- the checks ------------------------------------------------------------------
 
+def _read_open_outlets(reader, property: str, bd: str):
+	"""Convert only failures from the optional outlet read into checklist warnings."""
+	from kamra.outlet_checks import read_outlet_report
+
+	try:
+		return read_outlet_report(lambda: reader(property, business_date=bd))
+	except Exception as exc:
+		return None, {"status": "Unverified", "reason": "outlet_read_failed",
+		              "message": str(exc) or _("Outlet verification unavailable. Figures shown are partial.")}
+
+
+def _outlet_check_result(check, warning):
+	if warning:
+		check.update(severity="block", unverified=True, action=warning["message"], outlet_warning=warning)
+	return check
+
+
 def check_open_tills(property: str, bd: str) -> dict:
 	rows = frappe.db.sql(
 		"""
@@ -239,7 +256,8 @@ def check_open_tills(property: str, bd: str) -> dict:
 		"cash_taken": flt(cash_by_sess.get(r.name, 0.0)),
 		"foreign_drawers": drawers_by_sess.get(r.name, []),
 	} for r in rows]
-	for till in open_outlet_tills(property, business_date=bd) or []:
+	tills, warning = _read_open_outlets(open_outlet_tills, property, bd)
+	for till in tills or []:
 		if till["will_roll_forward"]:
 			continue
 		items.append({
@@ -250,15 +268,16 @@ def check_open_tills(property: str, bd: str) -> dict:
 			"source": "outlet", "outlet": till["outlet"],
 		})
 	severity = _severity(property, "open_tills")
-	if not tills_required(property) and not any(i["transactions"] or i.get("source") == "outlet" for i in items):
+	if not warning and not tills_required(property) and not any(i["transactions"] or i.get("source") == "outlet" for i in items):
 		# tills are off here: an empty till holds no money to count. One that
 		# took money still blocks, so none is dropped from the count.
 		severity = "warn"
-	return _check(
+	check = _check(
 		"open_tills", "Open cashier tills", severity,
 		items, "Close each till under Finance → Cashier: count the cash and "
 		       "record the variance.", "/cashier/sessions" if rows else None,
 		front_desk_count=len(rows))
+	return _outlet_check_result(check, warning)
 
 
 def _local_pos_bills(property: str, bd: str) -> list[dict]:
@@ -311,7 +330,8 @@ def check_open_pos_bills(property: str, bd: str) -> dict:
 	# checks still open at outlets another point of sale runs
 	# (kamra.outlet_checks); na_block_open_pos decides them the same way
 	from kamra.outlet_checks import open_outlet_checks
-	for c in open_outlet_checks(property, business_date=bd) or []:
+	checks, warning = _read_open_outlets(open_outlet_checks, property, bd)
+	for c in checks or []:
 		items.append({
 			"order": c["name"], "bill_no": c["name"], "kot_no": None,
 			"outlet": c["outlet"], "outlet_id": None, "table_no": c["table"],
@@ -321,12 +341,13 @@ def check_open_pos_bills(property: str, bd: str) -> dict:
 			"opened_at": c["opened_at"],
 		})
 	places = _places(property)
-	return _check(
+	check = _check(
 		"open_pos_bills", "Open restaurant bills",
 		_severity(property, "open_pos_bills"), items,
 		"Settle each bill at its outlet: take payment, charge it to an "
 		"in-house room, mark it NC or cancel it.", "/pos",
 		amount=_r(sum(i["amount"] for i in items), places))
+	return _outlet_check_result(check, warning)
 
 
 def check_departures_due(property: str, bd: str) -> dict:
@@ -1302,8 +1323,15 @@ def parse_keys(value) -> list[str]:
 	return [str(v).strip() for v in value if str(v).strip()]
 
 
+def _unverified_outlet(check):
+	return check["key"] in ("open_tills", "open_pos_bills") and check.get("unverified")
+
+
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
                          by: str | None = None, auto: bool = False) -> list[dict]:
+	for check in blockers:
+		if check["key"] in keys and _unverified_outlet(check):
+			frappe.throw(check["action"])
 	at = str(now_datetime())
 	by = by or frappe.session.user
 	return [{
@@ -1325,13 +1353,14 @@ def _loads(raw, default):
 
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
 	"""Return draft acknowledgements that still apply to the live checks."""
+	unverified_outlets = {c["key"] for c in checks if _unverified_outlet(c)}
 	verified_variance = any(
 		c["key"] == "gl_control_tieout" and c["severity"] == "block"
 		and c["count"] and not c.get("unverified") and _tieout_permits_override(c.get("summary") or {})
 		for c in checks
 	)
 	return [
-		row for row in _loads(raw, [])
+		row for row in _loads(raw, []) if row["key"] not in unverified_outlets
 		if row["key"] != "gl_control_tieout" or (
 			verified_variance and row.get("gl_variance_override") is True
 			and not row.get("auto") and row.get("by")
@@ -2595,7 +2624,10 @@ def eod_overview():
 			as_dict=True, order_by="business_date desc")
 		stuck = stuck_business_date(p.name)
 		held = _last_hold(p.name)
+		unverified = [{k: c[k] for k in ("key", "title", "severity", "unverified", "action", "outlet_warning")}
+		              for c in (tills, pos) if _unverified_outlet(c)]
 		out.append({
+			**({"unverified_checks": unverified} if unverified else {}),
 			"property": p.name, "property_name": p.property_name or p.name,
 			"business_date": bd, "property_now": str(now)[:16],
 			"next_auto_run": next_auto_run(p.name, bd, now),
