@@ -59,6 +59,7 @@ const tillKeys = [
   "Ask {assistant} to help",
   "It opens the agent with this check described. You approve what it changes.",
   "If you override:",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.",
   "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it."
 ]
 
@@ -127,6 +128,47 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { frontDeskCount: undefined, outletGuidance: true },
+  { frontDeskCount: 500, outletGuidance: true },
+  { frontDeskCount: 501, outletGuidance: false },
+])("handles a truncated till list with front_desk_count=$frontDeskCount", async ({ frontDeskCount, outletGuidance }) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  const items = Array.from({ length: 500 }, (_, i) => ({ session: `DESK-${i}` }))
+  rpc.mockResolvedValue({
+    property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-24",
+    property_now: "2026-11-24 23:00:00", auto_audit_with_blockers: "Hold and alert",
+    reports: [], acknowledgements: [], steps: [], sessions: [],
+    checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 501, truncated: true,
+      items, action: "Close each till under Finance → Cashier: count the cash and record the variance.",
+      resolve: "/cashier/sessions", ...(frontDeskCount === undefined ? {} : { front_desk_count: frontDeskCount }) }],
+  })
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
+        <Routes>
+          <Route path="/end-of-day/:property" element={<EndOfDayWizard />} />
+          <Route path="/assistant" element={<AssistantPrompt />} />
+        </Routes>
+      </MemoryRouter>,
+    ))
+    expect.soft(host.textContent?.includes("Close outlet tills in the outlet POS.")).toBe(outletGuidance)
+    const ask = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Ask "))
+    await act(async () => ask!.click())
+    if (frontDeskCount === undefined) {
+      expect(host.textContent).toContain("For 2026-11-24, review the open front-desk tills.")
+      expect(host.textContent).not.toMatch(/500|501|count:/)
+    } else {
+      expect(host.textContent).toContain(`open front-desk tills (count: ${frontDeskCount})`)
+    }
+  } finally {
+    await act(async () => root.unmount())
     vi.unstubAllGlobals()
   }
 })
