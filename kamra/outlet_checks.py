@@ -19,6 +19,7 @@ A site with no such script gets None, and every caller behaves as before.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import math
 from decimal import Decimal
 
@@ -27,18 +28,46 @@ OPEN_TILLS = "hospitality_kamra.open_outlet_tills"
 _TEXT = ("outlet", "table", "room", "reservation", "opened_at")
 
 
-def read_outlet_report(reader, *args):
-	"""Return a partial-report warning only when the optional provider denies access."""
+@contextmanager
+def pack_outlet_cache():
+	"""Give scheduled closes the same cache lifetime as an interactive pack."""
 	import frappe
+	previous = getattr(frappe.local, "audit_outlet_cache", None)
+	frappe.local.audit_outlet_cache = {}
+	try:
+		yield
+	finally:
+		frappe.local.audit_outlet_cache = previous
 
+
+def outlet_warning(reason):
+	import frappe
+	return {"status": "Unverified", "reason": reason,
+	        "message": frappe._("Outlet verification unavailable. Figures shown are partial.")}
+
+
+def read_outlet_report(reader, *args, optional=False):
+	"""Keep partial reports available when the optional provider cannot verify figures."""
+	import frappe
+	from kamra.erp_bridge import UnexpectedResponseType
+
+	# The pack uses these snapshots in both legacy sections and the daily reconciliation.
+	cache = getattr(frappe.local, "audit_outlet_cache", None)
+	key = (reader, *args)
+	if cache is not None and key in cache:
+		return cache[key]
 	message_count = len(frappe.local.message_log)
 	try:
-		return reader(*args), None
-	except frappe.PermissionError:
-		if len(frappe.local.message_log) > message_count:
-			frappe.clear_last_message()
-		return None, {"status": "Unverified", "reason": "outlet_permission_denied",
-		              "message": frappe._("Outlet verification unavailable. Figures shown are partial.")}
+		result = reader(*args), None
+	except Exception as exc:
+		if not optional and not isinstance(exc, (frappe.PermissionError, frappe.ValidationError, ValueError, UnexpectedResponseType)):
+			raise
+		del frappe.local.message_log[message_count:]
+		reason = "outlet_permission_denied" if isinstance(exc, frappe.PermissionError) else "outlet_provider_failed"
+		result = None, outlet_warning(reason)
+	if cache is not None:
+		cache[key] = result
+	return result
 
 
 def _places(property: str | None) -> int:
@@ -261,7 +290,7 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 		out["gross_total"] = (_amount(row, "gross_total", places) if "gross_total" in row else
 		                      _round_currency(sum(out[k] for k in ("total", "tax", "service_charge", "tips", "round_off")), places))
 		outlets.append(out)
-	return {
+	summary = {
 		"outlets": sorted(outlets, key=lambda o: o["name"]), "folio_source_refs": refs,
 		"payments_by_mode": _lines(result, "payments_by_mode", places, text=("outlet", "outlet_name", "mode"),
 		                          amounts=("amount",), counts=("txns",), flags=("is_room_charge", "is_direct_bill")),
@@ -270,6 +299,33 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 		"direct_postings": _lines(result, "direct_postings", places, text=("outlet", "outlet_name", "posting_type", "reference"),
 		                         nullable=("party", "room", "folio"), amounts=("amount",)),
 	}
+
+	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"]):
+		if "customer_group" in raw:
+			posting["customer_group"] = _text_value(raw, "customer_group", nullable=True)
+	return summary
+
+
+def _optional_lines(method, key, property, start, end, text, amounts):
+	def read():
+		payload = _report("hospitality_kamra." + method, key, property,
+		                  from_date=str(start), to_date=str(end))
+		if payload is None:
+			return None
+		list(_records(payload[key], "reference"))
+		return {key: _lines(payload, key, _places(property), text=text, amounts=amounts)}
+	result, warning = read_outlet_report(read, optional=True)
+	return warning or result
+
+
+def outlet_controls(property, from_date, to_date):
+	return _optional_lines("outlet_controls", "controls", property, from_date, to_date,
+	                       ("reference", "outlet", "control"), ("amount",))
+
+
+def receivables_movement(property, from_date, to_date):
+	return _optional_lines("receivables_movement", "movements", property, from_date, to_date,
+	                       ("reference", "party", "customer_group"), ("amount",))
 
 
 def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
@@ -334,7 +390,7 @@ def _posting_rows(result, property):
 		out["amount"] = _amount(row, "amount", places)
 		if type(row.get("mismatch")) is not bool:
 			raise ValueError("Invalid room mismatch flag.")
-		for k in ("outlet_name", "guest_name"):
+		for k in ("outlet_name", "guest_name", "source_ref"):
 			if k in row:
 				out[k] = _text_value(row, k, nullable=True)
 		for k in ("net_amount", "tax_amount", "allowance_applied"):
