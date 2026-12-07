@@ -98,7 +98,7 @@ interface AdvancePlan {
   currency_symbol: string
   advance_due: number
   unpaid: number
-  legs: { reservation: string; property_name: string; check_in_date: string;
+  legs: { reservation: string; property: string; property_name: string; check_in_date: string;
     advance_percent: number; advance_due: number; share: number }[]
 }
 interface TripRow {
@@ -502,7 +502,8 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   // the hotel's Cancellation Reason codes; the first is the default
   const reasons = loc.cancellation_reasons ?? []
   const reason = picked || reasons[0]?.value || ""
-  const { ensureUnlocked } = useCashierAuth()
+  // Each paying leg supplies its own till when the cashier confirms the advance.
+  const { ensureUnlocked } = useCashierAuth("")
   const [adv, setAdv] = useState<{ amount: string; mode: string; plan: AdvancePlan | null; key: string } | null>(null)
 
   const latestPlan = useRef(0)
@@ -556,8 +557,9 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
     setBusy(true)
     setError(null)
     try {
-      // money action: the till's cashier PIN, as on a single booking's deposit
-      await ensureUnlocked()
+      const properties = new Set(adv.plan.legs.filter(leg => leg.share > 0).map(leg => leg.property))
+      if (!properties.size || [...properties].some(property => !property)) throw new Error(t("Select a property."))
+      for (const property of properties) await ensureUnlocked(property)
       setD(await call<Itinerary>("kamra.crs.record_trip_advance", {
         itinerary: name, amount: adv.plan.amount, mode: advanceMode, idempotency_key: adv.key }))
       setAdv(null)

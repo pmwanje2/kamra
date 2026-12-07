@@ -27,7 +27,7 @@ type CashierAuth = {
   status: PinStatus | null
   refresh: () => Promise<void>
   /** Ensure unlock window; opens PinPad if needed. Resolves when ready. */
-  ensureUnlocked: () => Promise<void>
+  ensureUnlocked: (transactionProperty?: string) => Promise<void>
   /** Legacy helper: returns pin string only when still needed per-call. */
   withPin: <T>(fn: (pin?: string) => Promise<T>) => Promise<T>
 }
@@ -171,10 +171,10 @@ export function useCashierAuth(transactionProperty?: string): CashierAuth {
   useEffect(() => {
     if (ctx?.authenticated) void refresh()
   }, [ctx?.authenticated, refresh])
-  const ensureUnlocked = useCallback(async () => {
+  const ensureUnlocked = useCallback(async (targetProperty = property) => {
     if (!unlock) return
-    if (!property) throw new Error(translate("Select a property."))
-    await unlock(property)
+    if (!targetProperty) throw new Error(translate("Select a property."))
+    await unlock(targetProperty)
   }, [property, unlock])
   const withPin = useCallback(async <T,>(fn: (pin?: string) => Promise<T>) => {
     await ensureUnlocked()

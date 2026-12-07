@@ -17,6 +17,7 @@ import { serverError } from "../../lib/resource"
 import { cur, locale, useLocale, moneyLocale, fmtAmount } from "../../lib/money"
 import { useT, t as translate, uiDateLocale } from "../../lib/i18n"
 import { cn } from "../../lib/utils"
+import { useCashierAuth } from "../../lib/cashierAuth"
 import { NoPaymentMethods, outletTenderModeNames } from "../../components/TenderPicker"
 import { Button } from "../../components/ui/button"
 import { billHtml, printThermal, type BillData } from "../../lib/thermal"
@@ -68,6 +69,7 @@ interface ViewItem {
   picked_up_at?: string | null
 }
 interface ViewDetail {
+  property: string
   name: string
   state: ListState
   status: string
@@ -525,6 +527,7 @@ export function OrderView({ name, onBack, onOpenBill }: {
   const { t } = useT()
   const loc = useLocale()
   const [d, setD] = useState<ViewDetail | null>(null)
+  const { ensureUnlocked } = useCashierAuth(d?.name === name ? d.property : "")
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     call<ViewDetail>("kamra.pos.order_detail", { order: name })
@@ -535,9 +538,11 @@ export function OrderView({ name, onBack, onOpenBill }: {
   const eligibleModes = outletTenderModeNames(loc)
   const alternatives = eligibleModes.filter(mode => mode !== d?.payment_mode)
   async function changeMode(mode: string) {
-    if (mode === d?.payment_mode || !outletTenderModeNames(locale()).includes(mode)) return
+    if (d?.name !== name || !d.property || mode === d.payment_mode || !outletTenderModeNames(locale()).includes(mode)) return
     setBusy(true)
     try {
+      await ensureUnlocked()
+      if (!outletTenderModeNames(locale()).includes(mode)) return
       await call("kamra.pos.change_payment_mode", { order: name, mode, reason: "" })
       setD(await call<ViewDetail>("kamra.pos.order_detail", { order: name }))
       setChanging(false); setErr(null)

@@ -11,13 +11,14 @@ export const MAX_LINES = 20
 // Cash is the only mode that can be taken without a reference.
 export const isCash = (mode: string): boolean => mode === "Cash"
 
-export const lineAmount = (l: PayLine): number => {
-  const n = Number(l.amount)
-  return Number.isFinite(n) ? n : 0
+export const lineAmount = (line: PayLine, currency?: string, decimals?: number): number => {
+  const value = Number(line.amount)
+  return Number.isFinite(value) ? roundMoney(value, currency, decimals) : 0
 }
 
 export function splitTotals(lines: PayLine[], due: number, currency?: string, decimals?: number) {
-  const entered = roundMoney(lines.reduce((s, l) => s + lineAmount(l), 0), currency, decimals)
+  const total = lines.reduce((sum, line) => sum + lineAmount(line, currency, decimals), 0)
+  const entered = roundMoney(total, currency, decimals)
   return { entered, left: roundMoney(due - entered, currency, decimals) }
 }
 
@@ -33,7 +34,7 @@ export function splitProblem(
   if (lines.length === 0) return msg("Add a payment line.")
   for (const l of lines) {
     if (!l.mode) return msg("Choose a payment mode on every line.")
-    if (!(lineAmount(l) > 0)) return msg("Every line needs an amount above zero.")
+    if (!(lineAmount(l, currency, decimals) > 0)) return msg("Every line needs an amount above zero.")
     if (!isCash(l.mode) && !l.reference.trim()) return msg("Enter a reference on every non-cash line.")
   }
   const eps = moneyEps(currency, decimals)
@@ -66,7 +67,7 @@ export function allocate(
   const need = owed.map((o) => ({ folio: o.folio, left: roundMoney(o.amount, currency, decimals) }))
   let f = 0
   for (const line of lines) {
-    let todo = roundMoney(lineAmount(line), currency, decimals)
+    let todo = lineAmount(line, currency, decimals)
     while (todo > eps && f < need.length) {
       const take = roundMoney(Math.min(todo, need[f].left), currency, decimals)
       if (take > 0) {

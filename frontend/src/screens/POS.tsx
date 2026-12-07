@@ -131,6 +131,7 @@ interface KotTicket {
   items: KotLine[]
 }
 interface Detail {
+  property: string
   name: string
   status: string
   table_no: string | null
@@ -200,7 +201,6 @@ const OUTLET_KEY = "kamra_pos_outlet"
 
 export default function POS() {
   const { t } = useT()
-  const { ensureUnlocked } = useCashierAuth()
   // pay_order settles Cash, Card and the country's instant modes
   const loc = useLocale()
   const posModes = outletTenderModeNames(loc)
@@ -225,6 +225,7 @@ export default function POS() {
   const [ncNote, setNcNote] = useState("")
   const [selected, setSelected] = useState<string | null>(null) // null = new bill
   const [detail, setDetail] = useState<Detail | null>(null)
+  const { ensureUnlocked } = useCashierAuth(detail?.name === selected ? detail.property : "")
   const [orderType, setOrderType] = useState<OrderType>("Dine In")
   const [room, setRoom] = useState("")
   const [postRoom, setPostRoom] = useState("") // settle sheet: charge a running bill to a room
@@ -601,7 +602,7 @@ export default function POS() {
     }
   }
   async function settle(mode: string) {
-    if (!selected) return
+    if (!selected || detail?.name !== selected || !detail.property) return
     const order = selected
     await act(async () => {
       await ensureUnlocked()

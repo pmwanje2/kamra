@@ -5549,7 +5549,7 @@ def folio_invoice(folio: str):
 
 	from kamra import localization as loc
 	from kamra.folio import _credit_projections, active_billing_contract, reference_currency
-	from kamra.ledger import _currency_places, _money, _round_currency, credited_total
+	from kamra.ledger import _currency_places, _money, _round_currency, _settlement_places, credited_total
 
 	doc = frappe.get_doc("Folio", folio)
 	prop = frappe.get_doc("Property", doc.property)
@@ -5848,6 +5848,7 @@ def folio_invoice(folio: str):
 	return {
 		"folio": folio_dict,
 		**credit,
+		"currency_decimals": _settlement_places(raw_places, credit.get("settlement_balance", doc.balance)),
 		"lines": lines,
 		"payments": payments,
 		"statement": _folio_statement(lines, payments, places=places),

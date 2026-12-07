@@ -13,6 +13,7 @@ const inputCls =
 
 export default function ReceiptTransferDialog({
   folio,
+  property,
   currency,
   money,
   payment,
@@ -22,6 +23,7 @@ export default function ReceiptTransferDialog({
   onClose,
   onDone,
 }: {
+  property?: string
   folio: string
   currency: string
   money?: MoneyContext
@@ -40,7 +42,7 @@ export default function ReceiptTransferDialog({
 }) {
   const { t } = useT()
   const moneyContext = money ?? { currency }
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked, status: pinStatus } = useCashierAuth(property)
   const digits = moneyDigits(currency, money?.decimals ?? undefined)
   const step = moneyStep(currency, money?.decimals ?? undefined)
   const cap = roundMoney(maxAmount, digits)
@@ -67,7 +69,7 @@ export default function ReceiptTransferDialog({
     setBusy(true)
     setError(null)
     try {
-      if (pinStatus?.required && !pinStatus?.unlocked && !pin.trim()) {
+      if (!pin.trim()) {
         await ensureUnlocked()
       }
       await call("kamra.payment_transfers.transfer_folio_payment", {

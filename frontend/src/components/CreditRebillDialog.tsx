@@ -15,6 +15,7 @@ const inputCls =
 
 export default function CreditRebillDialog({
   folio,
+  property,
   currency,
   money,
   fiscalScheme,
@@ -24,6 +25,7 @@ export default function CreditRebillDialog({
   onClose,
   onDone,
 }: {
+  property?: string
   folio: {
     name: string
     invoice_number: string | null
@@ -42,7 +44,7 @@ export default function CreditRebillDialog({
 }) {
   const { t } = useT()
   const moneyContext = money ?? { currency }
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked, status: pinStatus } = useCashierAuth(property)
   const digits = moneyDigits(currency, money?.decimals ?? undefined)
   const step = moneyStep(digits)
   const hasTaxReturn = fiscalScheme === "efris"
@@ -76,7 +78,7 @@ export default function CreditRebillDialog({
     setBusy(true)
     setError(null)
     try {
-      if (pinStatus?.required && !pinStatus?.unlocked && !pin.trim()) {
+      if (!pin.trim()) {
         await ensureUnlocked()
       }
       const args = {

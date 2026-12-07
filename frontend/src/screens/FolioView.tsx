@@ -52,6 +52,7 @@ import {
 } from "../components/ui/card"
 
 interface InvoiceData {
+  currency_decimals?: number
   folio: {
     name: string
     property?: string
@@ -363,6 +364,15 @@ function ChargeActions({ folio, row, correct, onMove, act }: {
   )
 }
 
+function settlementPrecision(invoice: InvoiceData, locale?: ReturnType<typeof useLocale>) {
+  const home = invoice.property.currency
+  return {
+    ...locale?.currency_decimals,
+    [home]: moneyDigits(home, invoice.currency_decimals ?? invoice.property.decimals
+      ?? locale?.currency_decimals?.[home] ?? locale?.decimals),
+  }
+}
+
 export default function FolioView() {
   const { t } = useT()
   const { name } = useParams()
@@ -420,10 +430,10 @@ export default function FolioView() {
   const { receipt, prepare, posted } = usePostedReceipt(data?.folio.property || null)
   const home = data?.property.currency || tenderLocale.currency
   const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!folioProperty)
-  const currentRates = useRef({ property: folioProperty, rates: settlementRates })
+  const currentTender = useRef({ property: folioProperty, rates: settlementRates, locale: tenderLocale })
   useEffect(() => {
-    currentRates.current = { property: folioProperty, rates: settlementRates }
-  }, [folioProperty, settlementRates])
+    currentTender.current = { property: folioProperty, rates: settlementRates, locale: tenderLocale }
+  }, [folioProperty, settlementRates, tenderLocale])
   const availableTenders = tenderModes(tenderLocale, home, true)
   const paymentTenders = payment.kind === "Security Deposit"
     ? availableTenders.filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => ({ mode, currencies: [home] }))
@@ -449,7 +459,7 @@ export default function FolioView() {
   const [allowancePin, setAllowancePin] = useState<string | null>(null)
   const [panel, setPanel] = useState<"company" | "share" | null>(null)
   const [shares, setShares] = useState<Record<string, string>>({})
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked, status: pinStatus } = useCashierAuth(folioProperty)
   const { roles } = useAuth()
   const canRequestCorrection = roles.some(r => ["Front Desk", "Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const canCorrect = roles.some((r) =>
@@ -482,11 +492,13 @@ export default function FolioView() {
         const arrival = d.stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(d.stay.status)
         const posted = windowBalance({ ...d, balance: d.folio.balance })
         const initial = useStayBalance ? stayPosition.estimated_balance_due : posted
-        const rates = currentRates.current.property === d.folio.property ? currentRates.current.rates : {}
+        const scoped = currentTender.current.property === (d.folio.property || d.property.name)
+          ? currentTender.current : undefined
+        const decimals = settlementPrecision(d, scoped?.locale)
         setPayment((p) => ({
           ...p,
           kind: arrival ? "Advance" : "Payment",
-          amount: tenderAmount(initial, p.currency || d.property.currency, d.property.currency, rates),
+          amount: tenderAmount(initial, p.currency || d.property.currency, d.property.currency, scoped?.rates ?? {}, decimals),
         }))
         const [ov, sibs] = await Promise.all([
           call<{
@@ -598,12 +610,14 @@ export default function FolioView() {
   const withPin = (params: Record<string, unknown>) => params
 
   async function act(fn: () => Promise<unknown>, onError: (message: string) => void = setError) {
+    const request = latestLoad.current
     setBusy(true)
     setError(null)
     try {
-      if (pinStatus?.required) await ensureUnlocked()
+      await ensureUnlocked()
+      if (request !== latestLoad.current) return
       await fn()
-      load()
+      if (request === latestLoad.current) load()
     } catch (e) {
       onError(serverError(e))
     } finally {
@@ -661,7 +675,8 @@ export default function FolioView() {
         ? `${property.currency} `
         : cur()
   const docLocale = property.locale || loc.locale
-  const money: MoneyContext = { currency: docCurrency, currency_symbol: docSymbol, locale: docLocale, decimals: property.decimals }
+  const decimals = settlementPrecision(data, tenderLocale)
+  const money: MoneyContext = { currency: docCurrency, currency_symbol: docSymbol, locale: docLocale, decimals: decimals[docCurrency] }
   const fmt = (n: unknown) => fmtAmount(n ?? 0, docCurrency, money.decimals, docLocale)
   const amount = (n: unknown) => <span dir="ltr" className="inline-block tabular-nums">{fmtMoney(n, money)}</span>
   const taxName = property.tax_label || taxLabel()
@@ -679,8 +694,8 @@ export default function FolioView() {
   const showStayFill = position?.estimated_balance_due != null && (folio.folio_type || "Guest") === "Guest"
   const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
   const fullBalance = fillStay && showStayFill ? stayDue : displayedBalance
-  const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates)
-  const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates)
+  const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates, decimals)
+  const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates, decimals)
   const tendered = Number(payment.amount)
   const homePayment = payment.kind === "Payment" && tender.currency === home
   const homeCash = homePayment && tenderTypeOf(tenderLocale, tender.mode) === "Cash"
@@ -968,6 +983,7 @@ export default function FolioView() {
 
       {transferPayment && open && !invoiced && (
         <ReceiptTransferDialog
+          property={folioProperty}
           folio={folio.name}
           currency={home}
           money={money}
@@ -985,6 +1001,7 @@ export default function FolioView() {
 
       {showCreditRebill && !open && invoiced && (
         <CreditRebillDialog
+          property={folioProperty}
           folio={folio}
           currency={home}
           money={money}
@@ -2221,9 +2238,9 @@ export default function FolioView() {
               <TenderPicker home={home} chosen={tender} modes={paymentTenders} rates={settlementRates} rateDetails={fxRates}
                 onChange={(choice) => setPayment({
                   ...payment, ...choice,
-                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(fullBalance, choice.currency, home, settlementRates),
+                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(fullBalance, choice.currency, home, settlementRates, decimals),
                 })} />
-              <TenderInput currency={tender.currency} value={payment.amount}
+              <TenderInput currency={tender.currency} decimals={decimals[tender.currency]} value={payment.amount}
                 fullLabel={showStayFill ? t("Full stay") : undefined}
                 full={fullTender}
                 onFull={() => {
@@ -2249,10 +2266,10 @@ export default function FolioView() {
                 }
               />
               {homePayment && fullBalance > 0 && tendered > 0 && <dl aria-live="polite">
-                <SettlementBalance currency={home} amount={tendered} balance={fullBalance} cash={homeCash} />
+                <SettlementBalance currency={home} decimals={decimals[home]} amount={tendered} balance={fullBalance} cash={homeCash} />
               </dl>}
               {missingReference && <span id="payment-reference-error" className="text-sm text-danger-text">{t("Enter the transaction reference")}</span>}
-              {foreign && <SettlementPreview result={quote} amount={Number(payment.amount)} balance={fullBalance} />}
+              {foreign && <SettlementPreview result={quote} decimals={decimals} amount={Number(payment.amount)} balance={fullBalance} />}
               <Button className="min-h-11 sm:min-h-0"
                 disabled={busy || missingReference || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
                 onClick={() => {

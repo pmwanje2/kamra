@@ -740,6 +740,7 @@ def order_detail(order: str):
 	doc = frappe.get_doc("POS Order", order)
 	return {
 		"state": _order_list_state(doc),
+		"property": doc.property,
 		"creation": str(doc.creation), "guest": doc.guest,
 		"reservation": doc.reservation, "allergy_note": doc.allergy_note,
 		"posted_to_folio": doc.posted_to_folio,
