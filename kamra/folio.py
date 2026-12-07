@@ -836,7 +836,7 @@ def _append_stay_fee(reservation, doc, component: str,
                      charge_type: str, description: str, fallback: float):
 	"""Post a one-time stay fee at the amount and tax in the booking's quote
 	snapshot, so a later price change never re-bills the guest. Without a
-	snapshot line it posts `fallback` untaxed. Idempotent per folio."""
+	snapshot line it posts `fallback` untaxed. Idempotent across the stay's billing windows."""
 	amount = 0.0
 	tax_rate = 0.0
 	snap = getattr(reservation, "quote_snapshot", None)
@@ -858,13 +858,22 @@ def _append_stay_fee(reservation, doc, component: str,
 		amount = float(round_rate_amount(amount, 0, "Nearest", property_currency(reservation.property)))
 	if amount <= 0:
 		return
-	if any(c.charge_type == charge_type and c.auto_posted for c in doc.charges):
+	if any(c.charge_type == charge_type and c.auto_posted
+	       and (c.reservation or doc.reservation) == reservation.name for c in doc.charges):
+		return
+	if frappe.db.sql(
+		"""SELECT 1 FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
+		   WHERE fc.charge_type = %s AND fc.auto_posted = 1
+		     AND COALESCE(NULLIF(fc.reservation, ''), f.reservation) = %s
+		   LIMIT 1""", (charge_type, reservation.name),
+	):
 		return
 	doc.append(
 		"charges",
 		{
 			**_arrival_charge_dates(reservation),
 			"charge_type": charge_type,
+			"reservation": reservation.name,
 			"description": description,
 			"qty": 1,
 			"rate": amount,
@@ -2743,11 +2752,15 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		if row.get("source_ref") and not _same_stay_or_group(src, dst):
 			frappe.throw(frappe._("An outlet charge moves only between bills of its own "
 			                      "stay or group. Correct the room at the outlet."))
+		charge_reservation = reservation or row.get("reservation")
+		if row.auto_posted and row.charge_type in ("Cleaning Fee", "Pet Charge"):
+			# A transfer changes the payer. Legacy stay fees take their origin from the source window.
+			charge_reservation = row.get("reservation") or src.reservation or reservation
 		dst.append("charges", {
 			"posting_date": row.posting_date,
 			"stay_date": row.get("stay_date"),
 			"charge_type": row.charge_type,
-			"reservation": reservation or row.get("reservation"),
+			"reservation": charge_reservation,
 			"rate_category": row.get("rate_category"),
 			"description": row.description,
 			"qty": row.qty,

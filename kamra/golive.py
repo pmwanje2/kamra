@@ -510,11 +510,13 @@ def in_house_opening_balances(*, reservation: str | None = None, property: str |
 		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
 		   JOIN `tabReservation` r ON r.name = COALESCE(NULLIF(fc.reservation, ''), f.reservation)
 		   WHERE fc.charge_type = 'Opening Balance'
-		     AND IFNULL(r.idempotency_key, '') NOT LIKE %(ar_keys)s
+		     AND NOT (IFNULL(r.channel, '') = %(ar_channel)s
+		              AND IFNULL(r.idempotency_key, '') REGEXP BINARY %(ar_key_pattern)s)
 		     AND (%(reservation)s IS NULL OR r.name = %(reservation)s)
 		     AND (%(property)s IS NULL OR f.property = %(property)s)
 		   GROUP BY r.name""",
-		{"reservation": reservation, "property": property, "ar_keys": AR_KEY + "%"}, as_dict=True)
+		{"reservation": reservation, "property": property, "ar_channel": CHANNEL,
+		 "ar_key_pattern": "^" + AR_KEY + "[0-9a-f]{20}$"}, as_dict=True)
 
 
 def _summary(items: list, issues: list) -> list[dict]:
