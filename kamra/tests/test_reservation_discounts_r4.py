@@ -292,6 +292,43 @@ class CorrectionSignOffTests(RoundFourTestCase):
 		self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
 		return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
 
+	def assert_reason_only_correction(self, new_rate, waiver_limit):
+		self.finance()
+		frappe.db.set_value("Room Type", self.rt, "base_price", new_rate)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+
+		def capable():
+			return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+
+		set_setting(PROP_A, "approval_pin_manager_resign", 0)
+		with patch("kamra.authz.floor_override_max_amount", return_value=1):
+			self.assertIs(self.correct(FIN, dry_run=1)["requires_pin"], True)
+			self.assertIs(capable(), False)
+		with patch("kamra.authz.floor_override_max_amount", return_value=waiver_limit):
+			# Even when the discount is waived, an explicit correction PIN
+			# still invokes the separate-approver checks.
+			set_setting(PROP_A, "approval_pin_manager_resign", 1)
+			self.assertIs(self.correct(FIN, dry_run=1)["requires_pin"], True)
+			self.assertIs(capable(), False)
+			set_setting(PROP_A, "approval_pin_manager_resign", 0)
+			preview = self.correct(FIN, dry_run=1)
+			self.assertTrue(preview["eligible"])
+			self.assertIs(preview["requires_pin"], False)
+			visible = capable()
+			self.assertTrue(self.correct(FIN)["ok"])
+			self.assertIs(visible, True)
+
+	def test_waived_discount_permits_reason_only_correction(self):
+		self.discount(self.res.name, discount_type="Percent", discount_value=30,
+		              supervisor_user=GM, supervisor_pin="4321", **PROMO)
+		set_setting(PROP_A, "approval_pin_rates", 0)
+		self.assert_reason_only_correction(new_rate=1200, waiver_limit=2000)
+
+	def test_floor_bridge_permits_reason_only_correction(self):
+		with patch("kamra.authz._doa_floor_script", return_value="siteops_doa.verify_floor_authority"):
+			self.assert_reason_only_correction(new_rate=1025, waiver_limit=100)
+
 	def test_folio_correction_requires_an_enrolled_finance_approver(self):
 		ensure_user(FIN, ["Finance"])
 		frappe.db.delete("Cashier PIN", {"name": FIN})
