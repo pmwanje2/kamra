@@ -398,6 +398,24 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     await vi.waitFor(() => expect(host.textContent).toContain("Accounting GL control tie-out"))
   }
 
+  it.each(["/end-of-day", "/end-of-day/Grand%20Plaza"])("suppresses legacy Resolve to %s", async resolve => {
+    await renderVarianceCheck({ resolve })
+    expect([...host.querySelectorAll("a")].some(a => a.textContent?.includes("Resolve"))).toBe(false)
+  })
+
+  it.each([
+    ["POS-OPE-2026-00016", "/pos/open-entries?entry=POS-OPE-2026-00016"],
+    [null, "/pos/open-entries"],
+  ])("links a timing variance for till %s to %s", async (till, expected) => {
+    vi.stubGlobal("kamra_erp_pos_url", "/pos")
+    await renderVarianceCheck({ summary: {
+      status: "Variance", variance_kind: "timing",
+      reconciling_items: [{ reason: "open_till", till }],
+    } })
+    const link = [...host.querySelectorAll("a")].find(a => a.textContent === "Close till")
+    expect(link?.getAttribute("href")).toBe(expected)
+  })
+
   it.each([
     ["Finance", "property policy disables overrides"],
     ["Night Auditor", "role is ineligible"],

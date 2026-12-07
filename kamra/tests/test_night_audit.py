@@ -1424,6 +1424,30 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			return None
 		return patch("kamra.erp_bridge.bridge_call", side_effect=provider)
 
+	def test_gl_control_tieout_never_self_resolves(self):
+		for status in ("Balanced", "Unverified", "Variance"):
+			result = {"status": status, "in_balance": status == "Balanced",
+			          "controls": [{"status": status}], "override_allowed": False}
+			with self.subTest(status=status), patch.object(na_mod, "_fetch_gl_control_tieout", return_value=result):
+				self.assertIsNone(na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)["resolve"])
+
+	def test_open_tills_resolve_only_for_front_desk_rows(self):
+		with self.outlet_tills({"tills": [{"session": "external", "transactions": 0}]}):
+			outlet_only = na_mod.check_open_tills(PROP_A, YESTERDAY)
+			self.assertEqual(outlet_only["count"], 1)
+			self.assertIsNone(outlet_only["resolve"])
+			self.open_till()
+			mixed = na_mod.check_open_tills(PROP_A, YESTERDAY)
+			self.assertEqual(mixed["count"], 2)
+			self.assertEqual(mixed["resolve"], "/cashier/sessions")
+
+	def test_pos_room_postings_resolves_to_outlet_pos_when_external(self):
+		for url, target in (("/pos", "/pos"), (None, "/pos-dashboard")):
+			with self.subTest(url=url), patch("kamra.erp_books.erp_pos_url", return_value=url), patch.object(
+				na_mod, "_room_posting_items", return_value=([], 0, None)
+			):
+				self.assertEqual(na_mod.check_pos_room_postings(PROP_A, YESTERDAY)["resolve"], target)
+
 	def test_outlet_tills_merge_with_local_sessions(self):
 		local = self.open_till()
 		self.setting("use_cashier_tills", 0)

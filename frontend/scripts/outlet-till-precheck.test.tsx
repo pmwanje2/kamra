@@ -24,9 +24,10 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
   const host = document.createElement("div")
   document.body.appendChild(host)
   const root = createRoot(host)
+  vi.stubGlobal("kamra_erp_pos_url", "/pos")
   const action = "Close each till under Finance → Cashier: count the cash and record the variance."
   const items = [
-    { session: "S1", source: "outlet", outlet: "Pool Bar", cashier_id: null, user_name: null, user: null },
+    { session: "POS-OPE-2026-00016", source: "outlet", outlet: "Pool Bar", cashier_id: null, user_name: null, user: null },
     { session: "LOCAL", cashier_id: "Desk cashier" },
   ]
   rpc.mockImplementation(async (method: string) => method === "kamra.night_audit.eod_session" ? {
@@ -60,12 +61,38 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
     expect(outlet.textContent).not.toContain("null")
     expect(outlet.textContent).toContain("Pool Bar")
     expect(outlet.textContent).toContain("Close in outlet POS")
-    expect(host.querySelector('a[href="/cashier/sessions"]')).toBeNull()
+    expect.soft(outlet.querySelector("a")?.getAttribute("href")).toBe("/pos/open-entries?entry=POS-OPE-2026-00016")
+    expect.soft([...host.querySelectorAll('a[href="/cashier/sessions"]')].some(a => a.textContent?.includes("Resolve"))).toBe(true)
     expect(host.textContent).not.toContain(action)
-    expect(host.textContent).not.toContain("close the session on its row below")
+    expect(host.textContent).toContain("close the session on its row below")
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it("omits cashier navigation for an outlet-only check", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  rpc.mockResolvedValue({
+    property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-24",
+    property_now: "2026-11-24 23:00:00", auto_audit_with_blockers: "Hold and alert",
+    reports: [], acknowledgements: [], steps: [], sessions: [],
+    checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 1,
+      items: [{ session: "S1", source: "outlet" }], resolve: null }],
+  })
+  try {
+    await act(async () => root.render(
+      <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
+        <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
+      </MemoryRouter>,
+    ))
+    expect(host.textContent).toContain("Close in outlet POS")
+    expect(host.querySelector('a[href="/cashier/sessions"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
     vi.unstubAllGlobals()
   }
 })
@@ -159,7 +186,7 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
       expect(host.textContent).toMatch(new RegExp("Unexplained variance[^0-9]*" + unexplained))
     }
     const closeTill = [...host.querySelectorAll("a")].find(a => a.textContent === "Close till")
-    expect(closeTill?.getAttribute("href")).toBe(test.link ? test.url : undefined)
+    expect(closeTill?.getAttribute("href")).toBe(test.link ? test.url + "/open-entries?entry=Pool%20Bar%2012" : undefined)
     expect(host.textContent?.includes("Override with reason")).toBe(
       test.kind === "unexplained" && test.allowed ||
       !test.extraReason && (test.reason === cutoff || test.reason === "later_posting_date_unconsolidated"),
