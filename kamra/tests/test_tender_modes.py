@@ -217,3 +217,10 @@ class TenderModesTest(unittest.TestCase):
 		for response in (None, 42):
 			with self.subTest(response=response), self.bridge(response):
 				self.assertEqual(localization.postable_modes("P", "UGX", ["Cash"]), [])
+
+	def test_locale_fails_closed_for_an_installed_malformed_bridge(self):
+		for reply in (42, None, {"tender_modes": "invalid"}):
+			with self.subTest(reply=reply), self.bridge(reply):
+				self.assertEqual(unwrap(api.property_locale)("P")["tender_modes"], [])
+		with patch.object(erp_bridge, "get_bridge_script", return_value=None), patch("frappe.local", SimpleNamespace()):
+			self.assertIsNone(unwrap(api.property_locale)("P")["tender_modes"])

@@ -261,6 +261,25 @@ class TripAdvanceTestCase(_TripBase):
 			with self.assertRaises(frappe.ValidationError):
 				crs.record_trip_advance(itn["name"], both["amount"], mode="Card")
 
+	def test_no_bridge_foreign_notes_are_excluded_from_home_currency_choices(self):
+		from kamra import checkout, localization
+		from kamra.tests.test_configurable_masters import add_code
+
+		add_code("Payment Method", "UT USD Notes", property=PROP_A, tender_type="Foreign Cash")
+		itn = self.book()
+		currency = itn["legs"][0]["currency"]
+		with patch("kamra.localization.tender_modes", return_value=None):
+			with self.assertRaises(frappe.ValidationError):
+				localization.assert_payment_mode(PROP_A, "UT USD Notes", currency)
+			for name, modes in (
+				("checkout", checkout._modes(PROP_A)),
+				("trip", crs.trip_advance_preview(itn["name"], amount=1)["payment_modes"]),
+			):
+				with self.subTest(picker=name):
+					self.assertIn("Cash", modes)
+					self.assertNotIn("UT USD Notes", modes)
+			self.assertEqual(localization.postable_modes(PROP_A, "USD", ["Card", "UT USD Notes"]), ["UT USD Notes"])
+
 	def test_allocation_rule(self):
 		rows = [{"due": 100, "open": 400}, {"due": 300, "open": 300}]
 		self.assertEqual(crs.allocate_trip_advance(rows, 250), [100, 150])

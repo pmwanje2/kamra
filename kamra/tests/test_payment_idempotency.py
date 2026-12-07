@@ -76,3 +76,17 @@ class TestPaymentIdempotency(AuditTestCase):
 			api.refund_security_deposit(self.res.name, 200, mode="Cheque", note="Returned at checkout")
 		rows = frappe.get_doc("Folio", self.folio).payments
 		self.assertEqual([(row.mode, row.amount) for row in rows], [("Cheque", 200), ("Cheque", -200)])
+
+	def test_disabled_mapped_method_is_unavailable_for_new_deposit_movements(self):
+		from kamra.tests.test_configurable_masters import add_code
+
+		api.collect_security_deposit(self.res.name, 200, mode="Cash")
+		add_code("Payment Method", "Cheque", property=PROP_A, tender_type="Cheque", disabled=1)
+		matrix = [{"mode": code, "currencies": ["INR"]} for code in ("Cheque", "Cash")]
+		with patch("kamra.localization.tender_modes", return_value=matrix):
+			with self.subTest(path="locale"):
+				self.assertEqual(api.property_locale(PROP_A)["tender_modes"], [matrix[1]])
+			for write in (api.collect_security_deposit, api.refund_security_deposit):
+				with self.subTest(writer=write.__name__), self.assertRaises(frappe.ValidationError):
+					write(self.res.name, 200, mode="Cheque")
+		self.assertEqual(self._payment_count(self.folio), 1)

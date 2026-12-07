@@ -197,3 +197,26 @@ it("uses the paying legs' common tenders after every CRS replan", async () => {
   expect(button(/^Take UGX/).disabled).toBe(true)
   expect(host.textContent).toContain(noModes)
 })
+
+it("settles an outlet bill using the displayed mode after checkout refresh", async () => {
+  let payModes = ["Cash", "Card"]
+  vi.mocked(call).mockImplementation(async method => method.endsWith(".checkout_context") ? {
+    ...checkout(["Cash"]),
+    pending_bills: [
+      { kind: "pos", name: "MEAL", label: "Restaurant", status: "Open", hint: "", pay_modes: payModes, can_act: true, amount: 100 },
+      { kind: "laundry", name: "BAG", label: "Laundry", status: "In Process", hint: "", pay_modes: [], can_act: true, can_mark_ready: true },
+    ],
+  } : null)
+  await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+  const picker = host.querySelector<HTMLSelectElement>('[data-testid="pending-bill"] select')!
+  await act(async () => {
+    picker.value = "Card"
+    picker.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  expect(picker.value).toBe("Card")
+  payModes = ["Cash"]
+  await click("Bag is back: mark ready")
+  expect(picker.value).toBe("Cash")
+  await click("Settle separately")
+  expect(call).toHaveBeenCalledWith("kamra.pos.pay_order", { order: "MEAL", mode: "Cash" })
+})
