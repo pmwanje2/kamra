@@ -4014,8 +4014,12 @@ def run_night_audit(property: str, business_date: str | None = None,
 	checks = na.run_checks(property, business_date, run_at)
 	blockers = na.open_blockers(checks)
 	gl_blocker = next((c for c in blockers if c["key"] == "gl_control_tieout"), None)
+	outlet_actions = [c["action"] for c in blockers if na._unverified_outlet(c)]
 	acks: list[dict] = []
 	if mode == "manual":
+		if outlet_actions:
+			frappe.throw(frappe._("Night audit is blocked: {0}").format(na.blocker_summary(blockers)),
+			             title=frappe._("Night audit pre-checks"))
 		if (gl_blocker and na.is_cutoff_timing(gl_blocker.get("summary") or {})
 		        and not gl_blocker.get("can_override_gl_variance")):
 			if gl_blocker.get("has_cutoff_close_role"):
@@ -4034,11 +4038,13 @@ def run_night_audit(property: str, business_date: str | None = None,
 		missing = [c for c in blockers
 		           if c["key"] not in keys and c["key"] not in drafted]
 		if missing:
-			frappe.throw(
-				frappe._("Night audit is blocked: {0}. Resolve them, or acknowledge "
-				         "each with a reason to run anyway.").format(
-					"; ".join(f"{c['title']} ({c['count']})" for c in missing)),
-				title=frappe._("Night audit pre-checks"))
+			if any(na.blocker_requires_resolution(c) for c in missing):
+				message = frappe._("Night audit is blocked: {0}").format(na.blocker_summary(missing))
+			else:
+				message = frappe._("Night audit is blocked: {0}. Resolve them, or acknowledge "
+				                   "each with a reason to run anyway.").format(
+					"; ".join(f"{c['title']} ({c['count']})" for c in missing))
+			frappe.throw(message, title=frappe._("Night audit pre-checks"))
 		fresh = [c for c in blockers if c["key"] not in drafted]
 		if fresh and len((note or "").strip()) < 3:
 			frappe.throw(frappe._("Give a reason for acknowledging the blocking "
@@ -4047,7 +4053,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 			na.acknowledgement_rows(fresh, keys, (note or "").strip())
 	elif mode == "scheduled" and blockers:
 		from kamra.settings import get_setting
-		if gl_blocker or get_setting(property, "na_auto_audit_with_blockers") == na.HOLD_AND_ALERT:
+		if gl_blocker or outlet_actions or get_setting(property, "na_auto_audit_with_blockers") == na.HOLD_AND_ALERT:
 			out = na.hold_and_alert(property, business_date, blockers)
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- scheduler job persists the hold alert per property; reviewed as intentional
 			return out
@@ -4055,8 +4061,13 @@ def run_night_audit(property: str, business_date: str | None = None,
 			blockers, [c["key"] for c in blockers],
 			"Scheduled audit: run and reported as exceptions", by="Administrator",
 			auto=True)
-	elif gl_blocker:
-		frappe.throw(frappe._("Accounting GL control tie-out must be cleared before closing."))
+	else:
+		messages = []
+		if gl_blocker:
+			messages.append(frappe._("Accounting GL control tie-out must be cleared before closing."))
+		messages.extend(outlet_actions)
+		if messages:
+			frappe.throw("\n".join(messages))
 
 	log_lines = []
 	folios_opened = charges_posted = no_shows = 0

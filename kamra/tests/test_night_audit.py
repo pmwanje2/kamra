@@ -1266,7 +1266,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		c = self.checks()["open_tills"]
 		self.assertEqual((c["severity"], c["count"]), ("block", 1))
 		self.assertEqual(c["items"][0]["session"], session)
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaisesRegex(frappe.ValidationError, "acknowledge"):
 			self.run_manual()
 		with self.assertRaises(frappe.ValidationError):
 			self.run_manual(acknowledge=["open_tills"], note="")
@@ -1440,6 +1440,206 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			with self.subTest(status=status), patch.object(na_mod, "_fetch_gl_control_tieout", return_value=result):
 				self.assertIsNone(na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)["resolve"])
 
+	def test_malformed_outlet_responses_refuse_overview_and_close(self):
+		from kamra.outlet_checks import OPEN_CHECKS, OPEN_TILLS
+
+		for method, payload in (
+			(OPEN_CHECKS, None),
+			(OPEN_CHECKS, {"checks": [{"name": "check", "amount": 1, "billed": "false"}]}),
+			(OPEN_TILLS, {"tills": [{"session": "shift", "transactions": "0"}]}),
+		):
+			script = frappe._dict(execute_method=lambda: frappe.response.update(message=payload))
+			with patch("kamra.erp_bridge.get_bridge_script", side_effect={method: script}.get):
+				for endpoint, args in ((na_mod.eod_overview, ()), (folio_mod.run_night_audit, (PROP_A,))):
+					with self.subTest(method=method, payload=payload, endpoint=endpoint.__name__):
+						with self.assertRaises((TypeError, ValueError)):
+							endpoint(*args)
+						self.assertEqual(self.bd(), YESTERDAY)
+						self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "business_date": YESTERDAY}))
+
+	def test_outlet_script_execution_errors_remain_unverified(self):
+		from kamra.outlet_checks import OPEN_CHECKS, OPEN_TILLS
+
+		for method, key in ((OPEN_CHECKS, "open_pos_bills"), (OPEN_TILLS, "open_tills")):
+			for error in (TypeError, ValueError):
+				def unavailable():
+					raise error("Outlet reader unavailable")
+
+				script = frappe._dict(execute_method=unavailable)
+				with self.subTest(method=method, error=error), patch(
+					"kamra.erp_bridge.get_bridge_script", side_effect={method: script}.get
+				):
+					check = self.checks()[key]
+					self.assertEqual((check["severity"], check["unverified"], check["action"]),
+					                 ("block", True, "Outlet reader unavailable"))
+
+	def test_front_desk_overview_returns_unverified_outlet_checks(self):
+		self.setting("use_cashier_tills", 0)
+		self.setting("na_block_open_pos", 0)
+		user = ensure_user("ut.eod.desk@test.local", ["Front Desk"])
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise the Front Desk boundary
+		message = frappe._("Outlet verification unavailable. Figures shown are partial.")
+		for reader, key in (("open_outlet_tills", "open_tills"), ("open_outlet_checks", "open_pos_bills")):
+			with self.subTest(key=key), patch("kamra.outlet_checks." + reader, side_effect=frappe.PermissionError):
+				row = next(r for r in na_mod.eod_overview() if r["property"] == PROP_A)
+				self.assertIn(key, row["blocker_keys"])
+				check, = row["unverified_checks"]
+				self.assertEqual((check["key"], check["unverified"], check["severity"], check["action"]),
+				                 (key, True, "block", message))
+				self.assertEqual(self.checks()[key]["action"], message)
+
+	def test_unverified_outlet_blocks_close_even_with_acknowledgement(self):
+		for reader, key in (("open_outlet_tills", "open_tills"), ("open_outlet_checks", "open_pos_bills")):
+			with self.subTest(key=key), patch("kamra.outlet_checks." + reader, side_effect=RuntimeError("Outlet offline")):
+				check = self.checks()[key]
+				self.assertTrue(check["unverified"])
+				self.assertEqual(check["action"], "Outlet offline")
+				self.assertEqual(na_mod.draft_acknowledgements(PROP_A, [check], frappe.as_json([{"key": key}])), [])
+				with self.assertRaises(frappe.ValidationError):
+					self.run_manual()
+				with self.assertRaisesRegex(frappe.ValidationError, "Outlet offline"):
+					self.run_manual(acknowledge=[key], note="Reviewed earlier")
+				self.assertEqual(self.bd(), YESTERDAY)
+
+	def assert_internal_run_refuses_outlet_failure(self, reader):
+		message = f"{reader} is unavailable"
+		with patch("kamra.outlet_checks." + reader, side_effect=RuntimeError(message)):
+			with self.assertRaisesRegex(frappe.ValidationError, message):
+				folio_mod.run_night_audit(PROP_A)
+		self.assertEqual(self.bd(), YESTERDAY)
+		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "business_date": YESTERDAY}))
+
+	def test_internal_run_refuses_unverified_outlet_tills(self):
+		self.assert_internal_run_refuses_outlet_failure("open_outlet_tills")
+
+	def test_internal_run_refuses_unverified_outlet_bills(self):
+		self.assert_internal_run_refuses_outlet_failure("open_outlet_checks")
+
+	def test_internal_run_reports_gl_and_both_unverified_outlets(self):
+		gl = {"key": "gl_control_tieout", "severity": "block", "count": 1}
+		with patch.object(na_mod, "check_gl_control_tieout", return_value=gl), patch(
+			"kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")
+		), patch("kamra.outlet_checks.open_outlet_checks", side_effect=RuntimeError("Bill reader offline")):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				folio_mod.run_night_audit(PROP_A)
+		for message in ("Accounting GL control tie-out must be cleared", "Till reader offline", "Bill reader offline"):
+			self.assertIn(message, str(caught.exception))
+		self.assertEqual(self.bd(), YESTERDAY)
+
+	def test_manual_rejection_explains_unverified_outlet(self):
+		with patch("kamra.outlet_checks.open_outlet_checks", side_effect=RuntimeError("Bill reader offline")):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				self.run_manual()
+		self.assertIn("Bill reader offline", str(caught.exception))
+		self.assertNotIn("acknowledge", str(caught.exception).lower())
+
+	def test_report_exceptions_policy_holds_both_unverified_outlets(self):
+		self.setting("na_auto_audit_with_blockers", na_mod.RUN_AND_REPORT)
+		with patch("kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")), patch(
+			"kamra.outlet_checks.open_outlet_checks", side_effect=RuntimeError("Bill reader offline")
+		):
+			held = na_mod.record_run(PROP_A, "Scheduled", lambda: folio_mod.run_night_audit(PROP_A, mode="scheduled"))
+		self.assertTrue(held["held"])
+		self.assertEqual(self.bd(), YESTERDAY)
+		log, = frappe.get_all("Night Audit Log", filters={"property": PROP_A, "run_trigger": "Scheduled"},
+		                      fields=["status", "message"])
+		self.assertEqual(log.status, "Held")
+		self.alerts.assert_called_once()
+		self.assertEqual(set(self.alerts.call_args.args[1]), {"Finance", "Hotel Admin"})
+		for message in (held["message"], log.message, self.alerts.call_args.args[-1]):
+			self.assertIn("Till reader offline", message)
+			self.assertIn("Bill reader offline", message)
+
+	def test_unverified_gl_action_in_manual_rejection(self):
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
+			action = self.checks()["gl_control_tieout"]["action"]
+			with self.assertRaises(frappe.ValidationError) as caught:
+				self.run_manual()
+		self.assertIn(action, str(caught.exception))
+		self.assertNotIn("acknowledge", str(caught.exception).lower())
+
+	def test_saved_cutoff_acknowledgement_returns_live_unverified_gl_action(self):
+		self.setting("allow_na_gl_variance_override", 1)
+		user = ensure_user("ut.eod.finance@test.local", ["Finance"])
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise the Finance override
+		key = "gl_control_tieout"
+		note = "Verified the following day's consolidation"
+		cutoff = {"status": "Variance", "controls": [{"status": "Variance"}], "variance_kind": "timing",
+		          "reconciling_items": [{"reason": "consolidated_after_as_of_date"}]}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=cutoff) as provider:
+			saved = na_mod.eod_acknowledge(PROP_A, key, note)
+			self.assertTrue(saved["acknowledgement"]["gl_variance_override"])
+			provider.return_value = {"status": "Unverified"}
+			action = self.checks()[key]["action"]
+			with self.assertRaises(frappe.ValidationError) as caught:
+				self.run_manual(acknowledge=[key], note=note)
+			self.assertIn(action, str(caught.exception))
+		self.assertEqual(self.bd(), YESTERDAY)
+
+	def test_eod_acknowledge_returns_live_gl_action(self):
+		self.setting("allow_na_gl_variance_override", 1)
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
+			check = self.checks()["gl_control_tieout"]
+			with self.assertRaises(frappe.ValidationError) as caught:
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+		self.assertIn(check["action"], str(caught.exception))
+
+	def test_eod_acknowledge_returns_action_for_gl_variance_with_override_disabled(self):
+		self.setting("allow_na_gl_variance_override", 0)
+		variance = {"status": "Variance", "controls": [{"status": "Variance"}]}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=variance):
+			check = self.checks()["gl_control_tieout"]
+			with self.assertRaises(frappe.PermissionError) as caught:
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+		self.assertIn(check["action"], str(caught.exception))
+
+	def test_eod_acknowledge_returns_live_outlet_action_after_reader_goes_offline(self):
+		for key, reader, answer in (
+			("open_tills", "open_outlet_tills", {"tills": [{"session": "external", "transactions": 1}]}),
+			("open_pos_bills", "open_outlet_checks", {"checks": [{"name": "external", "amount": 10}]}),
+		):
+			with self.subTest(key=key):
+				with patch("kamra.erp_bridge.bridge_call", side_effect=lambda method, **kw: (
+					answer if method == "hospitality_kamra." + reader else None
+				)):
+					self.assertEqual(self.checks()[key]["count"], 1)
+				action = f"{reader} is offline"
+				with patch("kamra.outlet_checks." + reader, side_effect=RuntimeError(action)):
+					with self.assertRaises(frappe.ValidationError) as caught:
+						na_mod.eod_acknowledge(PROP_A, key, "Reviewed before outage")
+				self.assertIn(action, str(caught.exception))
+		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "status": "Draft"}))
+
+	def test_unverified_gl_action_in_scheduled_hold(self):
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
+			action = self.checks()["gl_control_tieout"]["action"]
+			held = folio_mod.run_night_audit(PROP_A, mode="scheduled")
+		self.assertTrue(held["held"])
+		for message in (held["message"], self.alerts.call_args.args[-1]):
+			self.assertIn(action, message)
+			self.assertNotIn("acknowledge", message.lower())
+
+	def test_hold_alert_explains_unverified_outlet(self):
+		self.setting("na_auto_audit_with_blockers", "Hold and alert")
+		with patch("kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")):
+			held = folio_mod.run_night_audit(PROP_A, mode="scheduled")
+		self.assertTrue(held["held"])
+		for message in (held["message"], self.alerts.call_args.args[-1]):
+			self.assertIn("Till reader offline", message)
+			self.assertNotIn("acknowledge", message.lower())
+
+	def test_verified_outlet_checks_keep_the_normal_payload(self):
+		with patch("kamra.outlet_checks.open_outlet_tills", return_value=[]), patch(
+			"kamra.outlet_checks.open_outlet_checks", return_value=[]
+		):
+			row = next(r for r in na_mod.eod_overview() if r["property"] == PROP_A)
+			self.assertNotIn("unverified_checks", row)
+			checks = self.checks()
+			for key in ("open_tills", "open_pos_bills"):
+				self.assertNotIn("unverified", checks[key])
+				self.assertNotIn("outlet_warning", checks[key])
+				self.assertEqual(checks[key]["items"], [])
+
 	def test_open_tills_resolve_only_for_front_desk_rows(self):
 		with self.outlet_tills({"tills": [{"session": "external", "transactions": 0}]}):
 			outlet_only = na_mod.check_open_tills(PROP_A, YESTERDAY)
@@ -1528,12 +1728,15 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		for key, expected in {"session": "S1", **dict.fromkeys(keys)}.items():
 			with self.subTest(key=key):
 				self.assertEqual(item[key], expected)
+		from kamra.outlet_checks import open_outlet_tills
 		with self.outlet_tills({"tills": [row, {**row, "session": "S1"}]}), self.assertRaisesRegex(
 			ValueError, "Invalid outlet till response"
 		):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 
-	def test_outlet_till_precheck_propagates_provider_errors(self):
+	def test_outlet_till_reader_propagates_provider_errors(self):
+		from kamra.outlet_checks import open_outlet_tills
+
 		row = {"session": "shift", "transactions": 0}
 		bad = [[], {}, {"tills": {}}, {"tills": ["shift"]}, {"tills": [{"transactions": 0}]},
 		       {"tills": [{"session": "shift"}]}]
@@ -1549,16 +1752,16 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			with self.subTest(answer=answer), self.outlet_tills(answer), self.assertRaisesRegex(
 				ValueError, r"^Invalid outlet till response\.$"
 			):
-				na_mod.check_open_tills(PROP_A, YESTERDAY)
+				open_outlet_tills(PROP_A, business_date=YESTERDAY)
 		with self.outlet_tills(RuntimeError("offline")), self.assertRaisesRegex(RuntimeError, "offline"):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 
 		with patch("kamra.erp_bridge.get_bridge_script", return_value=object()), patch(
 			"kamra.erp_bridge.run_bridge_script", return_value="invalid"
 		), self.assertRaisesRegex(ValueError, "Invalid outlet till response"):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 		with self.outlet_tills(TypeError("provider bug")), self.assertRaisesRegex(TypeError, "provider bug"):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 
 	def test_scheduled_run_reports_blockers_by_default(self):
 		self.open_till()
@@ -1575,6 +1778,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.setting("na_auto_audit_with_blockers", "Hold and alert")
 		out = folio_mod.run_night_audit(PROP_A, mode="scheduled")
 		self.assertTrue(out["held"])
+		self.assertIn("acknowledge", out["message"])
 		self.assertEqual(self.bd(), YESTERDAY)
 		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A}))
 		self.assertTrue(frappe.db.exists("Agent Action Log", {
