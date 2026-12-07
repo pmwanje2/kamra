@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import frappe
 
-from kamra import api, erp_bridge, hooks, localization
+from kamra import api, checkout, erp_bridge, hooks, localization
 
 MAPPED = [
 	{"mode": "Cash", "currencies": ["UGX", "USD"]},
@@ -135,3 +135,69 @@ class TenderModesTest(unittest.TestCase):
 			with self.assertRaises(frappe.ValidationError):
 				unwrap(api.add_folio_payment)("F", "Bank Transfer", 10, currency="UGX")
 		folio.append.assert_not_called()
+
+	@contextmanager
+	def checkout_modes(self):
+		postable = ["Cash", "Card", "MTN MOMO", "AIRTEL MONEY"]
+		candidates = ["Bank Transfer", *postable, "Mobile Money"]
+		with (
+			self.bridge([{"mode": m, "currencies": ["UGX"]} for m in postable]),
+			patch.object(localization, "payment_modes", return_value=candidates),
+			patch.object(localization, "outlet_payment_modes", return_value=candidates),
+			patch("kamra.cashier.cashier_allowed_modes", return_value=None),
+		):
+			yield postable
+
+	def test_checkout_context_offers_only_postable_modes(self):
+		res = frappe._dict(name="R", property="P", status="Confirmed")
+		position = {"folios": [], "owed": 0, "refund_due": 0, "to_city_ledger": []}
+		with (
+			self.checkout_modes() as expected,
+			patch("frappe.get_doc", return_value=res),
+			patch("frappe.get_all", return_value=[]),
+			patch("kamra.authz.assert_property_access"),
+			patch.object(checkout, "_", side_effect=lambda message: message),
+			patch.object(checkout, "_places", return_value=0),
+			patch.object(checkout, "_NoTrace", return_value=nullcontext()),
+			patch.object(checkout, "settlement_position", return_value=position),
+			patch.object(checkout, "_late_checkout", return_value=None),
+			patch.object(checkout, "_till", return_value={"open": True}),
+			patch.object(checkout, "_can_check_out", return_value=True),
+			patch("kamra.deposit.deposit_state", return_value={}),
+			patch("kamra.traces.check_point_alerts", return_value=[]),
+		):
+			self.assertEqual(checkout.checkout_context("R")["payment_modes"], expected)
+			self.assertEqual(checkout._outlet_modes("P"), expected)
+
+	def test_checkout_refund_modes_are_postable(self):
+		with self.checkout_modes(), patch("kamra.deposit._last_mode", return_value="Mobile Money"):
+			modes = checkout._modes("P")
+			payments = [frappe._dict(mode=m, amount=a) for m, a in [("Bank Transfer", 100), ("Card", 10)]]
+			self.assertEqual(checkout._main_mode(payments, modes), "Card")
+			self.assertIsNone(checkout._deposit_mode("F", modes))
+			self.assertEqual(checkout._fallback_mode(modes), "Cash")
+			self.assertIsNone(checkout._fallback_mode([]))
+
+	def test_ui_filter_and_fence_agree(self):
+		candidates = ["Card", "Foreign Cash", "Bank Transfer", "Cash", "Mobile Money"]
+		for matrix in (MAPPED, [*MAPPED, {"mode": "Foreign Cash", "currencies": ["EUR"]}], []):
+			with self.bridge(matrix):
+				for currency in ("UGX", "USD", "EUR"):
+					with self.subTest(matrix=matrix, currency=currency):
+						allowed = []
+						for mode in candidates:
+							try:
+								localization.assert_payment_mode("P", mode, currency)
+							except frappe.ValidationError:
+								continue
+							allowed.append(mode)
+						self.assertEqual(localization.postable_modes("P", currency, candidates), allowed)
+
+	def test_without_bridge_pack_modes_unchanged(self):
+		modes = ["Bank Transfer", "Cash", "Mobile Money"]
+		with patch.object(erp_bridge, "get_bridge_script", return_value=None):
+			self.assertEqual(localization.postable_modes("P", "UGX", modes), modes)
+
+	def test_invalid_matrix_offers_no_modes(self):
+		with self.bridge([{"mode": "Cash", "currencies": "UGX"}]):
+			self.assertEqual(localization.postable_modes("P", "UGX", ["Cash"]), [])
