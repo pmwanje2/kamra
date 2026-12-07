@@ -968,15 +968,15 @@ def _tieout_permits_override(summary: dict) -> bool:
 
 
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
+	action = _(check["action"])
 	if not can_override_gl_variance(property):
-		frappe.throw(
-			_("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy."),
-			frappe.PermissionError,
-		)
+		message = _("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy.")
+		frappe.throw(f"{message} {action}", frappe.PermissionError)
 	if check.get("unverified"):
-		frappe.throw(_("Accounting GL control tie-out is unverified and cannot be overridden."))
-	if not _tieout_permits_override(check.get("summary") or {}):
-		frappe.throw(_("Reconcile the variance before closing."), frappe.PermissionError)
+		message = _("Accounting GL control tie-out is unverified and cannot be overridden.")
+		frappe.throw(f"{message} {action}")
+	if check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
+		frappe.throw(action, frappe.PermissionError)
 	if len(reason) < 10:
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
@@ -2447,7 +2447,9 @@ def eod_acknowledge(property: str, key: str, reason: str):
 	check = next((c for c in run_checks(property, bd) if c["key"] == key), None)
 	if not check:
 		frappe.throw(_("Unknown check: {0}").format(key))
-	if key == "gl_control_tieout":
+	if _unverified_outlet(check):
+		frappe.throw(check["action"])
+	if key == "gl_control_tieout" and (check.get("unverified") or check["count"]):
 		validate_gl_variance_override(property, check, reason)
 	if check["severity"] != "block" or not check["count"]:
 		frappe.throw(_("{0} is not blocking the audit - nothing to "
