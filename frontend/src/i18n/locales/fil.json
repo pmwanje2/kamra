@@ -1743,5 +1743,6 @@
   "Ask {assistant} to help": "Humingi ng tulong kay {assistant}",
   "It opens the agent with this check described. You approve what it changes.": "Magbubukas ang assistant na may paglalarawan ng pagsusuring ito. Ikaw ang mag-aapruba sa mga pagbabago.",
   "If you override:": "Kung papayagan ang eksepsiyon:",
-  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Suriin ang mga bukas na kaha sa resepsiyon para sa {date} (bilang: {n}). Ipakita kung sino ang may hawak ng bawat kaha, ang inaasahang laman nito, at kung sino ang dapat magbilang at magsara nito."
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Suriin ang mga bukas na kaha sa resepsiyon para sa {date} (bilang: {n}). Ipakita kung sino ang may hawak ng bawat kaha, ang inaasahang laman nito, at kung sino ang dapat magbilang at magsara nito.",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "Suriin ang mga bukas na kaha sa resepsiyon para sa {date}. Ipakita kung sino ang may hawak ng bawat kaha, ang inaasahang laman nito, at kung sino ang dapat magbilang at magsara nito."
 }

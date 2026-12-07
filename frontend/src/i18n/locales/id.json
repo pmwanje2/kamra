@@ -1032,5 +1032,6 @@
   "Ask {assistant} to help": "Minta bantuan {assistant}",
   "It opens the agent with this check described. You approve what it changes.": "Asisten akan terbuka dengan uraian pemeriksaan ini. Anda menyetujui setiap perubahan yang dibuat.",
   "If you override:": "Jika Anda mengizinkan pengecualian:",
-  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Periksa laci kas resepsionis yang terbuka untuk {date} (jumlah: {n}). Tampilkan penanggung jawab setiap laci, saldo yang seharusnya, serta siapa yang perlu menghitung dan menutupnya."
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Periksa laci kas resepsionis yang terbuka untuk {date} (jumlah: {n}). Tampilkan penanggung jawab setiap laci, saldo yang seharusnya, serta siapa yang perlu menghitung dan menutupnya.",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "Periksa laci kas resepsionis yang terbuka untuk {date}. Tampilkan penanggung jawab setiap laci, saldo yang seharusnya, serta siapa yang perlu menghitung dan menutupnya."
 }

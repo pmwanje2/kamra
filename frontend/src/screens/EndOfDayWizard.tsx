@@ -315,12 +315,15 @@ function Message({ tone, children }: { tone: "info" | "warn" | "block" | "ok"; c
 }
 
 /** What to do about a check: usual fixes, ask the agent, or override. */
-function FixHelp({ check, count, date, canOverride }: { check: Check; count: number; date: string; canOverride: boolean }) {
+function FixHelp({ check, count, date, canOverride }: { check: Check; count: number | null; date: string; canOverride: boolean }) {
   const property = decodeURIComponent(useParams().property ?? "")
   const { t } = useT()
   const navigate = useNavigate()
   const fix = CHECK_FIXES[check.key]
   if (!fix) return null
+  const prompt = count === null
+    ? t("For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.", { date })
+    : t(fix.ask(count, date), { n: count, date })
   return (
     <div className="rounded-lg border border-line bg-surface p-3 text-sm">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-ink">
@@ -343,7 +346,7 @@ function FixHelp({ check, count, date, canOverride }: { check: Check; count: num
         <Button
           variant="outline"
           className="min-h-11 px-3 text-xs md:min-h-8"
-          onClick={() => navigate("/assistant", { state: { prompt: t(fix.ask(count, date), { n: count, date }), property } })}
+          onClick={() => navigate("/assistant", { state: { prompt, property } })}
         >
           <Sparkles className="me-1.5 size-3.5" aria-hidden />
           {t("Ask {assistant} to help")}
@@ -429,10 +432,11 @@ function CheckBlock({
   const localTillCount = isTillCheck
     ? check.front_desk_count ?? check.items.filter((row) => row.source !== "outlet").length
     : undefined
-  const hasOutletTills = isTillCheck && (check.front_desk_count == null
-    ? check.items.some((row) => row.source === "outlet")
+  const unknownTillBreakdown = isTillCheck && check.truncated && check.front_desk_count == null
+  const mayHaveOutletTills = isTillCheck && (check.front_desk_count == null
+    ? check.truncated || check.items.some((row) => row.source === "outlet")
     : check.count > check.front_desk_count)
-  const outletOnly = hasOutletTills && localTillCount === 0
+  const outletOnly = mayHaveOutletTills && localTillCount === 0
   const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
   const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
@@ -455,11 +459,11 @@ function CheckBlock({
       </div>
       {needsAttention && (check.key !== "fx_expiry" || check.unverified) && <p className="text-xs text-muted-ink">
         {outletOnly ? t("Close outlet tills in the outlet POS.")
-          : hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.")
+          : mayHaveOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.")
           : t(check.action)}
       </p>}
       {needsAttention && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
-        <FixHelp check={check} count={localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
+        <FixHelp check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
       {blocking && !ack && !state.ran && canOverride && (

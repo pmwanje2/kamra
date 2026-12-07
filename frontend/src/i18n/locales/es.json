@@ -7680,5 +7680,6 @@
   "Close each till under Finance → Cashier: count the cash and record the variance.": "Cierre cada caja en Finanzas → Caja: cuente el efectivo y registre la diferencia.",
   "Close outlet tills in the outlet POS.": "Cierre las cajas de cada punto de venta en su TPV.",
   "How to close front-desk tills": "Cómo cerrar las cajas de recepción",
-  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Revise las cajas de recepción abiertas el {date} (total: {n}). Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla."
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Revise las cajas de recepción abiertas el {date} (total: {n}). Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla.",
+  "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.": "Revise las cajas de recepción abiertas el {date}. Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla."
 }
