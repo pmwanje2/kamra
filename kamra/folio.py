@@ -2067,7 +2067,7 @@ def _legacy_source_assignment(reservation, source, target, effective, date):
 	return False
 
 
-def _night_room_description(reservation, date):
+def _night_room_assignment(reservation, date):
 	"""Replay physical assignments backwards. Rates can belong to a different type."""
 	room, room_type = reservation.room, reservation.room_type
 	changes = frappe.get_all("Agent Action Log", filters={"action_type": "room_move",
@@ -2097,6 +2097,11 @@ def _night_room_description(reservation, date):
 		room = None
 		# A billing type can differ from the physical assignment after a comp.
 		room_type = None
+	return room, room_type
+
+
+def _night_room_description(reservation, date, *, assignment=None):
+	room, room_type = assignment or _night_room_assignment(reservation, date)
 	number = frappe.db.get_value("Room", {"name": room, "property": reservation.property}, "room_number") if room else None
 	return (f"Room {number}" if number else "Room") + (f" · {room_type_label(room_type, reservation.property)}" if room_type else "")
 
@@ -2199,7 +2204,8 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 	# has not already been sold and posted in full.
 	holiday_split = pkg_doc is not None and pkg_doc.get("doctype") != "Meal Plan"
 	if holiday_split or not _charge_posted(reservation.name, "Room", date, **lock_options):
-		room_label = _night_room_description(reservation, date)
+		assignment = _night_room_assignment(reservation, date)
+		room_label = _night_room_description(reservation, date, assignment=assignment)
 		day_use = _day_use_room_charge(reservation, date)
 		current = None
 		share = None
@@ -2327,6 +2333,15 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			if share:
 				components["share"] = share
 			_post_room_levy(folios, reservation, dates, night_rate, gst_rate, **components)
+
+		# A historical occupied night is evidence the assigned room was already
+		# in service. Record it while the physical room of this posting is known.
+		if (room_gst is not None and reservation.status == "Checked In" and not advance_bill
+				and prop.business_date and getdate(date) < getdate(prop.business_date)):
+			room = share["room"] if share else assignment[0]
+			frappe.db.sql("""UPDATE `tabRoom` SET inventory_from_date=%s
+				WHERE property=%s AND name=%s AND inventory_from_date>%s""",
+				(date, reservation.property, room, date))
 
 	# Its own charge type, not the shared Misc bucket: dedupe is by type and
 	# date, so a sundry the desk had already typed as Misc that day would
@@ -2727,6 +2742,7 @@ def _contract_fx_trail(row) -> dict:
 	return {field: row.get(field) for field in CONTRACT_FX_FIELDS}
 
 
+@payment_savepoint()
 def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
                  key: str | None = None, routing_instruction: str | None = None):
 	"""Take charge lines off one open folio and put them on another, ledger
@@ -2760,6 +2776,8 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		if row.auto_posted and row.charge_type in ("Cleaning Fee", "Pet Charge", "Opening Balance"):
 			# A transfer changes the payer. Legacy charges take their origin from the source window.
 			charge_reservation = row.get("reservation") or src.reservation or reservation
+		reversal = reverse_ledger_for_charge(src.property, src.name, row.name, f"to {dst.name}",
+		                                     prefix="TRANSFER", require_posting=bool(row.total or row.amount))
 		dst.append("charges", {
 			"posting_date": row.posting_date,
 			"stay_date": row.get("stay_date"),
@@ -2793,8 +2811,6 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		moved.append(dst.charges[-1])
 		src.charges.remove(row)
 		# the line leaves this folio's ledger and joins the target's
-		reversal = reverse_ledger_for_charge(src.property, src.name, row.name,
-		                                     f"to {dst.name}", prefix="TRANSFER")
 		if reversal:
 			transfer_records.append((reversal, moved[-1], row))
 	_recalculate(src)

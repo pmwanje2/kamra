@@ -66,3 +66,4 @@ kamra.patches.v48.reconcile_reposted_legacy_deposits
 kamra.patches.v48.backfill_allowance_consumption_date
 kamra.patches.v48.backfill_allowance_consumption_date # Preserve open legacy windows on sites running the first K2 backfill
 kamra.patches.v48.backfill_fixed_charge_key # Recover pre-upgrade transfers including foreign currency
+kamra.patches.v48.backfill_room_inventory_date

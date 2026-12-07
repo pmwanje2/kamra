@@ -3289,3 +3289,4 @@ Audit Status History,Historique des statuts pour l’audit
 Transferred Charge,Frais transférés
 Transferred Source Reference,Référence de l’écriture d’origine transférée
 Transferred Source Total,Total de l’écriture d’origine transférée
+Reconcile the missing ledger posting before transferring this charge.,Rapprochez l’écriture comptable manquante avant de transférer ces frais.

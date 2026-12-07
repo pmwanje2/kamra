@@ -274,7 +274,7 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation'
 		  WHEN fc.charge_type IN ('Room','Rate Adjustment','Room Levy') THEN
 		    CASE """ + status_as_of_sql("COALESCE(orig.posting_date,fc.posting_date)") + """
-		      WHEN 'No Show' THEN 'no_show' WHEN 'Cancelled' THEN 'cancellation'
+		      WHEN 'No Show' THEN 'no_show'
 		      ELSE IF(r.is_day_use=1,'day_use','room') END
 		  ELSE 'incidental' END AS type,
 		  SUM(IF(fc.charge_type='Room Levy',0,fc.amount)) AS net,

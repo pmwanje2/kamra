@@ -2410,3 +2410,4 @@ Audit Status History,审计状态历史记录
 Transferred Charge,已转移费用
 Transferred Source Reference,已转移原始入账参考号
 Transferred Source Total,已转移原始入账总额
+Reconcile the missing ledger posting before transferring this charge.,请先核对缺失的分类账分录，再转移此项费用。

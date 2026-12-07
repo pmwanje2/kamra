@@ -77,3 +77,4 @@ Audit Status History,Statusverlauf für die Prüfung
 Transferred Charge,Übertragene Belastung
 Transferred Source Reference,Referenz der übertragenen Ursprungsbuchung
 Transferred Source Total,Gesamtbetrag der übertragenen Ursprungsbuchung
+Reconcile the missing ledger posting before transferring this charge.,"Gleichen Sie die fehlende Hauptbuchbuchung ab, bevor Sie diese Belastung übertragen."

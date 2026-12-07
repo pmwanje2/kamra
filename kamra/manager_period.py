@@ -26,10 +26,12 @@ def outlet_reconciliation(outlets, places):
 def _maintenance_spans(property, end):
 	"""Union contiguous maintenance intervals per room. A release ends its interval."""
 	blocks = frappe.db.sql("""
-		SELECT room, from_date, IF(block_status='Released' AND DATE(released_on)<=%s,
-		       LEAST(to_date, DATE(released_on)), to_date)
-		FROM `tabRoom Block` WHERE property=%s AND reason='Maintenance' AND from_date <= %s
-		ORDER BY room, from_date""", (end, property, end))
+		SELECT b.room, GREATEST(b.from_date, COALESCE(r.inventory_from_date, DATE(r.creation))),
+		       IF(b.block_status='Released' AND DATE(b.released_on)<=%s,
+		          LEAST(b.to_date, DATE(b.released_on)), b.to_date)
+		FROM `tabRoom Block` b JOIN `tabRoom` r ON r.name=b.room AND r.property=b.property
+		WHERE b.property=%s AND b.reason='Maintenance' AND b.from_date<=%s
+		ORDER BY b.room, b.from_date""", (end, property, end))
 	spans = []
 	for room, lo, hi in blocks:
 		if hi is None or hi <= lo:
@@ -59,13 +61,18 @@ def status_as_of_sql(day):
 		     THEN 'Confirmed' ELSE r.status END)"""
 
 
-def room_summary(property, start, end, room_nights, available, rooms, rules, figures, trevpar, spans):
+def room_summary(property, start, end, room_nights, available, rooms, rules, total, spans, places):
+	from kamra.room_statistics import room_figures
 	start, end = getdate(start), getdate(end)
 	sold = rooms["rooms_sold"]
-	data = dict(room_nights=room_nights, available_usali=max(0, room_nights - _excluded_nights(spans, start, end, long_term=True)),
+	usali = max(0, room_nights - _excluded_nights(spans, start, end, long_term=True))
+	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=sold,
+	                       by_category=rooms["by_category"], occupancy_rooms=usali, currency_places=places)
+	data = dict(room_nights=room_nights, available_usali=usali,
 	            available_sellable=available, ooo_nights=room_nights - available, sold=sold,
 	            complimentary=0, house_use=0, adults=0, children=0, no_shows=0, day_use=0,
-	            reservations_confirmed=0, reservations_unconfirmed=0, walk_ins=0, trevpar=trevpar)
+	            reservations_confirmed=0, reservations_unconfirmed=0, walk_ins=0,
+	            trevpar=_round_currency(total / usali, places) if usali else 0)
 	for category, posting in rooms["by_category"].items():
 		group = rules.report_groups.get(category)
 		if group:

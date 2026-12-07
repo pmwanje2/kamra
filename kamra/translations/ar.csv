@@ -3231,3 +3231,4 @@ Audit Status History,سجل حالات التدقيق
 Transferred Charge,الرسم المحوّل
 Transferred Source Reference,مرجع القيد الأصلي المحوّل
 Transferred Source Total,إجمالي القيد الأصلي المحوّل
+Reconcile the missing ledger posting before transferring this charge.,سوِّ القيد المفقود في دفتر الأستاذ قبل تحويل هذه الرسوم.

@@ -73,7 +73,8 @@
    "fieldname": "amount_posted",
    "fieldtype": "Currency",
    "label": "Amount Posted",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "no_shows_flagged",
@@ -137,7 +138,8 @@
    "fieldtype": "Long Text",
    "label": "Acknowledgements (JSON)",
    "read_only": 1,
-   "description": "Blocking checks acknowledged for this run: key, count, reason, who and when."
+   "description": "Blocking checks acknowledged for this run: key, count, reason, who and when.",
+   "permlevel": 1
   },
   {
    "fieldname": "sb_eod",
@@ -176,7 +178,8 @@
    "fieldname": "log",
    "fieldtype": "Small Text",
    "label": "Log",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "sb_pack",
@@ -189,7 +192,8 @@
    "fieldtype": "Long Text",
    "label": "Report Pack (JSON)",
    "read_only": 1,
-   "description": "The saved audit pack - open it from Finance → End of Day → Audit history."
+   "description": "The saved audit pack - open it from Finance → End of Day → Audit history.",
+   "permlevel": 1
   }
  ],
  "grid_page_length": 50,
@@ -251,6 +255,38 @@
    "report": 1,
    "print": 1,
    "role": "Night Auditor"
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Hotel Admin",
+   "permlevel": 1,
+   "read": 1,
+   "write": 1
+  },
+  {
+   "role": "Finance",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Kamra Agent",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Night Auditor",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Revenue Manager",
+   "permlevel": 1,
+   "read": 1
   }
  ],
  "row_format": "Dynamic",

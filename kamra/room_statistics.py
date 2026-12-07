@@ -166,7 +166,7 @@ def counted_occupied(rules: CategoryRules, occupied, by_category: dict | None) -
 
 
 def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=None,
-                 rooms_occupied=None, occupancy_rooms=0, revpar_rooms=None) -> dict:
+                 rooms_occupied=None, occupancy_rooms=0, revpar_rooms=None, currency_places=None) -> dict:
 	"""ADR, RevPAR, occupancy and rooms by category from a period's room
 	revenue and rooms.
 
@@ -190,15 +190,22 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 	occupied = counted_occupied(rules, rooms_sold if rooms_occupied is None else rooms_occupied,
 	                            occupied_by_category(by))
 	revpar_rooms = occupancy_rooms if revpar_rooms is None else revpar_rooms
+
+	def rate(amount, count):
+		if not count:
+			return 0
+		if currency_places is None:
+			return round(amount / count, 0)
+		from kamra.ledger import _money, _round_currency
+		return _round_currency(_money(amount) / _money(count), currency_places)
 	return {
 		# each category's rooms occupied: the nights posted, or the house in
 		# house on an open date (with_occupied)
 		"rooms_by_category": {c: int(occupied_by_category(by).get(c, 0))
 		                      for c in rules.categories if c != rules.default},
 		"occupancy_pct": occupancy_pct(occupied, occupancy_rooms),
-		"adr": round(adr_revenue / paid, 0) if paid > 0 else 0,
-		"revpar": round((room_revenue - left_out("revpar", "revenue")) / revpar_rooms, 0)
-		if revpar_rooms else 0,
+		"adr": rate(adr_revenue, paid) if paid > 0 else 0,
+		"revpar": rate(room_revenue - left_out("revpar", "revenue"), revpar_rooms),
 	}
 
 

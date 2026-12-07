@@ -531,7 +531,7 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		None, tolerance=tol)
 
 
-def _waiver_window(property, day):
+def audit_day_window(property, day):
 	"""Use actual rolls when known; otherwise convert the scheduled property cutoff to site time."""
 	from datetime import datetime, time, timedelta
 	from zoneinfo import ZoneInfo
@@ -573,7 +573,7 @@ def approvals_waived(property: str, business_date: str) -> dict:
 	from kamra.pricing import property_currency
 
 	day = getdate(business_date)
-	start, end = _waiver_window(property, day)
+	start, end = audit_day_window(property, day)
 	rows = frappe.db.sql("""
 		SELECT actor, approver, creation, reference_doctype, reference_name, rationale,
 		       before_snapshot, after_snapshot
@@ -1669,9 +1669,11 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 	args = {"p": property, "n": limit,
 	        "f": getdate(from_date) if from_date else None,
 	        "t": getdate(to_date) if to_date else None}
+	from kamra.dashboards import sees_figures
+	amount_column = "amount_posted," if sees_figures() else ""
 	rows = frappe.db.sql(
-		"""
-		SELECT name, business_date, status, room_charges_posted, amount_posted,
+		f"""
+		SELECT name, business_date, status, room_charges_posted, {amount_column}
 		       no_shows_flagged, late_arrivals_held, folios_opened, run_trigger,
 		       run_by, exceptions, creation,
 		       (IFNULL(report_pack, '') != '') AS has_pack

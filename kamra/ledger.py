@@ -786,16 +786,17 @@ def _original_charge_entry(folio: str, charge_row_name: str):
 
 def reverse_ledger_for_charge(property: str, folio: str, charge_row_name: str,
                               reason: str = "", amount: float | None = None,
-                              prefix: str = "VOID") -> str | None:
+                              prefix: str = "VOID", *, require_posting: bool = False) -> str | None:
 	"""Post a reversal against a charge's ledger entry. By default it
 	reverses what is still on the ledger for the line (a line partly split
 	away only reverses its remainder); `amount` reverses part of it (a
 	split). Returns None when there is nothing left to reverse."""
 	orig = _original_charge_entry(folio, charge_row_name)
+	net = _charge_ledger_net(folio, charge_row_name) if orig else 0
+	if require_posting and not net:
+		frappe.throw(frappe._("Reconcile the missing ledger posting before transferring this charge."))
 	if not orig:
-		# Soft fallback: no original entry (pre-ledger data)
 		return None
-	net = _charge_ledger_net(folio, charge_row_name)
 	if amount is not None:
 		# a part of a debit line (or of a credit line, sign kept)
 		net = abs(float(amount)) if net >= 0 else -abs(float(amount))
