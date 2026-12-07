@@ -66,12 +66,14 @@ interface Column {
 function StepTable({
   cols,
   rows,
+  guidance,
   actions,
   empty,
   currency: propCurrency,
 }: {
   cols: Column[]
   rows: CheckItem[]
+  guidance?: (shown: CheckItem[]) => ReactNode
   actions?: (row: CheckItem) => ReactNode
   empty?: string
   currency?: string
@@ -107,6 +109,7 @@ function StepTable({
   const right = (c: Column) => (c.kind === "money" || c.kind === "num" ? "text-end tabular-nums" : "")
   return (
     <div className="rounded-lg border border-line">
+      {guidance?.(shown)}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle px-3 py-2">
         <label className="relative min-w-0 flex-1 sm:flex-none">
           <Search className="pointer-events-none absolute start-2.5 top-3.5 size-4 text-muted-ink sm:top-2.5" aria-hidden />
@@ -411,6 +414,10 @@ function isHubOrSelf(to: string) {
   return matchRoutes([{ path: "/end-of-day/:property?" }], to) !== null
 }
 
+function frontDeskTillCount(check: Check) {
+  return check.front_desk_count ?? check.items.filter((row) => row.source !== "outlet").length
+}
+
 function CheckBlock({
   check,
   children,
@@ -429,14 +436,8 @@ function CheckBlock({
   const ack = state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
   const isTillCheck = check.key === "open_tills"
-  const localTillCount = isTillCheck
-    ? check.front_desk_count ?? check.items.filter((row) => row.source !== "outlet").length
-    : undefined
+  const localTillCount = isTillCheck ? frontDeskTillCount(check) : undefined
   const unknownTillBreakdown = isTillCheck && check.truncated && check.front_desk_count == null
-  const mayHaveOutletTills = isTillCheck && (check.front_desk_count == null
-    ? check.truncated || check.items.some((row) => row.source === "outlet")
-    : check.count > check.front_desk_count)
-  const outletOnly = mayHaveOutletTills && localTillCount === 0
   const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
   const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
@@ -457,11 +458,9 @@ function CheckBlock({
           </AppLink>
         )}
       </div>
-      {needsAttention && (check.key !== "fx_expiry" || check.unverified) && <p className="text-xs text-muted-ink">
-        {outletOnly ? t("Close outlet tills in the outlet POS.")
-          : mayHaveOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.")
-          : t(check.action)}
-      </p>}
+      {needsAttention && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
+        <p className="text-xs text-muted-ink">{t(check.action)}</p>
+      )}
       {needsAttention && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
         <FixHelp check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
       )}
@@ -888,9 +887,29 @@ export default function EndOfDayWizard() {
         )
       case "open_tills": {
         const blind = !!state.blind_count
+        const localCount = frontDeskTillCount(c)
+        const mayHaveOutletTills = c.front_desk_count == null
+          ? c.truncated || items.some(row => row.source === "outlet")
+          : c.count > localCount
+        const instruction = !mayHaveOutletTills ? t(c.action) : localCount === 0
+          ? t("Close outlet tills in the outlet POS.")
+          : t("Close outlet tills in the outlet POS. Count and close local tills here.")
         return (
           <StepTable
             currency={wizardCurrency}
+            guidance={(shown) => {
+              const listUrl = mayHaveOutletTills && !shown.some(row => row.source === "outlet") && outletTillUrl()
+              return (
+                <p className="px-3 pt-2 text-xs text-muted-ink">
+                  {instruction}
+                  {listUrl && (
+                    <a href={listUrl} className="ms-2 text-accent-ink underline">
+                      {t("Close in outlet POS")} <span aria-hidden="true">↗</span>
+                    </a>
+                  )}
+                </p>
+              )
+            }}
             cols={[
               { key: "cashier_id", label: "Cashier", render: (r) => String(r.cashier_id || r.user_name || r.user || r.outlet || r.terminal || r.session || "") },
               { key: "business_date", label: "Business date", kind: "date" },
