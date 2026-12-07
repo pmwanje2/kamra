@@ -1028,9 +1028,28 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		pos.deliver_order(order)
 		charge, = frappe.get_doc("Folio", folio).charges
 		frappe.db.set_value("Folio Charge", charge.name, "description", "Lunch")
-		row, = audit_report.build(PROP_A, TODAY)["periods"][0]["outlet_reconciliation"]
-		self.assertEqual((row["gross"], row["room_postings"], row["difference"], row["status"]),
-		                 (200, 0, 200, "Out of Balance"))
+		for period in audit_report.build(PROP_A, TODAY)["periods"]:
+			with self.subTest(period=period["label"]):
+				row, = period["outlet_reconciliation"]
+				self.assertEqual((row["gross"], row["room_postings"], row["difference"], row["status"]),
+				                 (200, 0, 200, "Out of Balance"))
+				revenue = period["revenue_summary"]
+				self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (0, 200, 200))
+				self.assertEqual(sum(r["net"] for r in period["usali_departments"]), 200)
+				self.assertFalse(period["pms_sales_by_type"])
+
+	def test_upgrade_recovers_native_origin_from_posted_ledger(self):
+		from kamra.patches.v48.backfill_native_pos_order import execute
+		outlet, item, _ = self.outlet()
+		_, folio = self._daily_folio()
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], room=self.room, order_type="Room Service")["order"]
+		pos.deliver_order(order)
+		charge, = frappe.get_doc("Folio", folio).charges
+		frappe.db.set_value("Folio Charge", charge.name, {"description": "Lunch", "native_pos_order": None})
+		execute()
+		self.assertEqual(frappe.db.get_value("Folio Charge", charge.name, "native_pos_order"), order)
+		period = audit_report.build(PROP_A, TODAY)["periods"][0]
+		self.assertEqual(period["revenue_summary"]["property_net"], 200)
 
 	def test_kwd_checkout_precision(self):
 		from kamra import cashier
@@ -1072,6 +1091,20 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		run.db_set("report_pack", json.dumps({"run": {"amount_posted": run.amount_posted}}))
 		summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
 		self.assertEqual([summary[k] for k in fields], [105, 25, 7])
+
+	def test_rebuild_uses_persisted_close_totals_for_json_null(self):
+		import json
+		from kamra import night_audit
+
+		run = self._r4_run()
+		recorded = {"fixed_charges_amount": 105, "package_elements_amount": 25, "package_breakage_total": 7}
+		run.db_set({"close_totals_recorded": 1, **recorded})
+		for saved, expected in ((dict.fromkeys(recorded), recorded),
+		                        (dict.fromkeys(recorded, 0), dict.fromkeys(recorded, 0))):
+			with self.subTest(saved=saved):
+				run.db_set("report_pack", json.dumps({"run": saved}))
+				summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
+				self.assertEqual({key: summary[key] for key in recorded}, expected)
 
 	def test_preupgrade_missing_close_totals_are_unknown(self):
 		from kamra import night_audit
