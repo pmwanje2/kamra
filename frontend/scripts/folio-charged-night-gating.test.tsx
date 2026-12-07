@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
+import AllowanceRequests from "../src/components/AllowanceRequests"
 import FolioView from "../src/screens/FolioView"
 
 const { rpc, auth } = vi.hoisted(() => {
@@ -14,7 +15,7 @@ vi.mock("../src/lib/api", async original => ({
 }))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => auth }))
 vi.mock("../src/components/AllowanceRequests", () => ({
-  default: ({ onChanged }: { onChanged: () => void }) => <button data-testid="reload" onClick={onChanged}>Reload</button>,
+  default: vi.fn(({ onChanged }: { onChanged: () => void }) => <button data-testid="reload" onClick={onChanged}>Reload</button>),
 }))
 afterEach(() => vi.unstubAllGlobals())
 
@@ -170,5 +171,23 @@ it.each(["failed", "pending"])("refreshes a %s preview after an unchanged invoic
     await act(async () => old.resolve({ nights: [{ date: "2030-01-01", charged: 20, new: 10 }] }))
     expect.soft(host.textContent).not.toContain("2030-01-01")
     expect(host.textContent).toContain("2030-02-02")
+  } finally { await close() }
+})
+
+it("ignores A's late allowance callback while loading and after accepting B", async () => {
+  const b = deferred<ReturnType<typeof invoiceFor>>()
+  const invoice = vi.fn((name: string) => name === "B" ? b.promise : invoiceFor(name, true))
+  const preview = vi.fn(() => ({ nights: [{ date: "2030-02-02", charged: 20, new: 15 }] }))
+  const { host, router, close } = await openFolioA(invoice, preview)
+  try {
+    const reloadA = vi.mocked(AllowanceRequests).mock.lastCall![0].onChanged!
+    await act(async () => router.navigate("/billing/B"))
+    await act(async () => reloadA())
+    await act(async () => b.resolve(invoiceFor("B", true)))
+    expect.soft(rpc).toHaveBeenCalledWith("kamra.api.correct_charged_nights", { reservation: "RES-B", dry_run: 1 })
+    await act(async () => reloadA())
+    expect.soft(invoice.mock.calls).toEqual([["A"], ["B"]])
+    expect.soft(preview).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain("Correct charged nights")
   } finally { await close() }
 })

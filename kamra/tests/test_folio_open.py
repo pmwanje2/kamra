@@ -64,6 +64,7 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 	def setUp(self):
 		super().setUp()
 		self.authz.restricted_properties = lambda user=None: None
+		self.company_scope = self.enterContext(patch.object(self.authz, "_pin_company_scope", return_value=None))
 		stay = self.stay = self.add("Reservation", "RES", property="Test Hotel", room_type="STD", auto_price=1, status="Checked In")
 		stay.has_discount = lambda: False
 		folio = self.bill = self.add("Folio", "FOL", property=stay.property, folio_type="Guest", status="Open",
@@ -121,3 +122,11 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 		self.roles = ["Finance", "Kamra Agent"]
 		invoice = self.api.folio_invoice(self.bill.name)
 		self.assertIs(invoice["charged_night_correction"], False)
+
+	def test_correction_requires_pin_scope_for_the_property_company(self):
+		self.docs["Property", self.bill.property].company = "Hotel Company"
+		self.authz.restricted_properties = lambda user=None: {self.bill.property}
+		self.company_scope.return_value = {"Hotel Company"}
+		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], True)
+		self.company_scope.return_value = {"Other Company"}
+		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)

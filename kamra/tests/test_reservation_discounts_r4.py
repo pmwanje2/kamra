@@ -277,6 +277,16 @@ class CorrectionSignOffTests(RoundFourTestCase):
 		return self.as_user(user, api.correct_charged_nights, self.res.name,
 		                    reason="Wrong tariff", **kw)
 
+	def test_disabled_discount_reason_blocks_folio_correction(self):
+		self.discount(self.res.name, discount_type="Percent", discount_value=5, **PROMO)
+		self.finance()
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+		self.assertIs(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"], True)
+		frappe.db.set_value("Reason Code", PROMO["reason_code"], "disabled", 1)
+		self.assertIs(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"], False)
+
 	def test_a_finance_correction_of_an_over_limit_stay_is_signed_off_by_another_supervisor(self):
 		self.discount(self.res.name, discount_type="Percent", discount_value=30,
 		              supervisor_user=GM, supervisor_pin="4321", **PROMO)
