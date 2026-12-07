@@ -28,7 +28,7 @@ def _entry(folio, row):
 
 
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-_FRAPPE_HASH = re.compile(r"[a-z0-9]{10,}")
+_FRAPPE_HASH = re.compile(r"[0-9a-fA-F]{10,}")
 
 
 def _reference(row, pe, key):
