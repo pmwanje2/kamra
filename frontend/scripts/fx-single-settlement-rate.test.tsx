@@ -99,6 +99,19 @@ it.each([["USD", usd.rate], ["EUR", 4451.67], ["GBP", 5202.35]] as const)(
     }
   })
 
+it.each([
+  { balance: 100.25, amount: 10, rate: 10, received: 100, label: "Remaining balance", value: "UGX 0.25" },
+  { balance: 100.25, amount: 10.05, rate: 10, received: 101, label: "Credit on folio", value: "UGX 0.75" },
+  { balance: 6912, amount: 2.30, rate: 3005, received: 6912, label: "Settled in full", value: "UGX 0" },
+  { balance: 100, amount: 5, rate: 10, received: 50, label: "Remaining balance", value: "UGX 50" },
+])("shows $label of $value for USD $amount against UGX $balance", async ({ balance, amount, rate, received, label, value }) => {
+  const quote = { ...usd, rate, home_currency: "UGX", home_decimals: 0, home_amount: received, quote_id: "Q" }
+  await act(async () => root.render(<SettlementPreview result={{ key: "Q", quote }} amount={amount} balance={balance} />))
+  const status = host.querySelector("dl > div:last-child")!
+  expect(status.querySelector("dt")?.textContent).toBe(label)
+  expect(status.querySelector("dd")?.textContent).toBe(value)
+})
+
 it("fills the lower USD cent when its exact half-shilling posts in full", () => {
   expect(Number(tenderAmount(6912, "USD", "UGX", { USD: 3005 }))).toBe(2.30)
 })
