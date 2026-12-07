@@ -3730,7 +3730,7 @@ def billing_folios(property: str, limit: int = 100, start: int = 0) -> list[dict
 
 
 @frappe.whitelist()
-@require_roles("Finance", "Front Desk", "Kamra Agent")
+@require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent")
 def reservation_folios(reservation: str):
 	"""All folios of a stay (guest + splits) with balances - plus the
 	group master folio when the stay belongs to a group, so charges can
@@ -5499,7 +5499,7 @@ def _tax_summary_has_vat(tax_summary: list[dict] | None, tax_label: str) -> bool
 
 
 @frappe.whitelist()
-@require_roles("Finance", "Front Desk", "Kamra Agent")
+@require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent")
 def folio_invoice(folio: str):
 	"""Everything the bill needs to print itself.
 
@@ -6893,7 +6893,7 @@ def _detail_rate_plans(res) -> list[dict]:
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Kamra Agent", "Finance", "Revenue Manager")
+@require_roles("Front Desk", "Night Auditor", "Kamra Agent", "Finance", "Revenue Manager")
 def reservation_detail(reservation: str):
 	"""Everything about one booking in a single call - stay, money, guest,
 	booker and the actions currently available. Powers the reservation drawer."""
@@ -13455,7 +13455,7 @@ def release_room_block(name: str):
 
 
 @frappe.whitelist()
-@require_roles("Finance", "Front Desk", "Revenue Manager", "Housekeeping",
+@require_roles("Finance", "Front Desk", "Night Auditor", "Revenue Manager", "Housekeeping",
                "F&B Manager")
 def cashier_pin_status(property: str):
 	"""Does this property demand a PIN on money actions, and does the
@@ -13540,7 +13540,7 @@ def reset_cashier_pin(user: str, property: str | None = None):
 
 @frappe.whitelist(methods=["POST"])
 @scrub_pin_arguments
-@require_roles("Finance", "Front Desk", "Revenue Manager", "Housekeeping",
+@require_roles("Finance", "Front Desk", "Night Auditor", "Revenue Manager", "Housekeeping",
                "F&B Manager")
 def verify_cashier_pin(property: str, pin: str):
 	"""Validate the PIN and open a 15-minute sliding unlock window.
@@ -14977,7 +14977,7 @@ def linked_records(doctype: str, name: str):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Revenue Manager", "Housekeeping", "Kamra Agent",
+@require_roles("Front Desk", "Night Auditor", "Finance", "Revenue Manager", "Housekeeping", "Kamra Agent",
                "F&B Manager")
 def property_locale(property: str | None = None):
 	"""Currency, number locale and tax vocabulary for this property, from its
