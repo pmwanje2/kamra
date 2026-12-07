@@ -382,6 +382,16 @@ it("offers standalone foreign notes to a cashier who cannot take domestic Cash",
   expect(onChange).toHaveBeenCalledWith({ mode: "Foreign Cash", currency: "USD" })
 })
 
+it("keeps standalone notes independent of a property override for domestic Cash", () => {
+  const loc = { currency: "UGX", tender_modes: null, payment_modes: [], fx_currencies: ["USD"],
+    cash_fx_posting_mode: null, foreign_cash_mode: "Foreign Cash", cashier_allowed_modes: ["Foreign Cash"] }
+  expect(tenderModes(loc, "UGX")).toEqual([{ mode: "Foreign Cash", currencies: ["USD"] }])
+  expect(tenderModes({ ...loc, payment_modes: ["Cash"], cashier_allowed_modes: ["Cash", "Foreign Cash"],
+    cash_fx_posting_mode: "Cash" }, "UGX")).toEqual([
+    { mode: "Cash", currencies: ["UGX", "USD"] }, { mode: "Foreign Cash", currencies: ["USD"] },
+  ])
+})
+
 async function openRefundFolio({ failLocale = false } = {}) {
   const realMoney = await vi.importActual<typeof money>("../src/lib/money")
   const useLocale = vi.spyOn(money, "useLocale").mockImplementation(realMoney.useLocale)

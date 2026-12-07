@@ -76,6 +76,23 @@ class TenderModesTest(unittest.TestCase):
 			self.assertEqual(pack.fnb_tax_rate("P"), 0)
 			localization.assert_payment_mode("P", "Mobile Money", "UGX")
 
+	def test_standalone_notes_are_independent_of_domestic_cash_override(self):
+		from kamra.cashier import authorized_posting_mode
+
+		with (
+			patch.object(erp_bridge, "get_bridge_script", return_value=None),
+			patch("kamra.masters.is_system_payment_method", side_effect=lambda mode, property=None: mode != "Cash"),
+			patch("kamra.cashier._agent_bypass", return_value=False),
+			patch("kamra.cashier.cashier_allowed_modes", return_value=["Foreign Cash"]),
+		):
+			localization.assert_payment_mode("P", "Foreign Cash", "USD")
+			self.assertEqual(authorized_posting_mode("P", "Foreign Cash", foreign=True), "Foreign Cash")
+			locale = unwrap(api.property_locale)("P")
+			self.assertEqual(locale["payment_modes"], [])
+			self.assertIsNone(locale["cash_fx_posting_mode"])
+			self.assertEqual(locale.get("foreign_cash_mode"), "Foreign Cash")
+			self.assertIn("USD", locale["fx_currencies"])
+
 	def test_locale_exposes_only_the_mapped_pairs(self):
 		with self.bridge(MAPPED):
 			locale = unwrap(api.property_locale)("P")
