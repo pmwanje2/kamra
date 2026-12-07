@@ -10,7 +10,7 @@ from kamra.receipts import _native_link, customer_reference
 
 def _entry(folio, row):
 	link = row.get("payment_entry") or row.get("reversal_of")
-	key = link
+	key = None
 	messages = frappe.local.message_log
 	saved = list(messages)
 	try:
@@ -22,7 +22,7 @@ def _entry(folio, row):
 	finally:
 		messages[:] = saved
 		frappe.local.message_log = messages
-	return key or link, None
+	return key, None
 
 
 def _in_house_payment(stay, row, pe):

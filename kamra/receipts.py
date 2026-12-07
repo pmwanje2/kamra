@@ -142,27 +142,25 @@ _FRAPPE_HASH = re.compile(r"[0-9a-fA-F]{10,}")
 
 
 def customer_reference(row, pe, key):
-	retry_key = pe and pe.get("kamra_idempotency_key")
+	retry_key = ((pe and pe.get("kamra_idempotency_key")) or "").strip()
 	internal = {key, retry_key, row.name, row.parent, row.get("payment_entry"),
 		row.get("reversal_of"), row.get("idempotency_key")}
-	for value in (row.reference, pe and pe.get("reference_no")):
-		value = (value or "").strip()
-		# Numeric bank reference numbers can be as long as a document hash.
-		if not (retry_key or "").strip() and (
-			_UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit())
-		):
+	# Only a voucher with a separate retry key identifies its own reference
+	# as customer data. A legacy folio row can still contain a retry token.
+	for candidate, check_format in ((row.reference, True), (pe and pe.get("reference_no"), not retry_key)):
+		value = (candidate or "").strip()
+		if not value or value in internal or value.startswith(("deposit:", "folio:")):
 			continue
-		if value and value not in internal and not value.startswith(("deposit:", "folio:")):
-			return value
+		if check_format and (_UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit())):
+			continue
+		if not pe and key and frappe.db.exists("Payment Entry", {"name": key, "reference_no": value}):
+			return None
+		return value
 	return None
 
 
 def _payment(row, pe, native_key, home):
 	ref = customer_reference(row, pe, native_key)
-	if ref and not pe and native_key and frappe.db.exists(
-		"Payment Entry", {"name": native_key, "reference_no": ref}
-	):
-		ref = None
 	owner = (pe and pe.owner) or row.owner
 	result = dict(mode=row.mode, amount=row.amount, currency=home if row.fx_amount else row.currency or home, reference=ref,
 		received_by=get_fullname(owner) if owner else None, exchange_rate=row.exchange_rate,
