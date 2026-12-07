@@ -332,6 +332,26 @@ class CorrectionSignOffTests(RoundFourTestCase):
 			self.assertTrue(self.correct(FIN, supervisor=GM, pin="4321")["ok"])
 			self.assertIs(capable, False)
 
+	def test_employee_category_without_a_plan_requires_a_beneficiary_for_correction(self):
+		self.finance()
+		stay = self.doc(self.res.name)
+		self.assertFalse(stay.rate_plan)
+		self.assertEqual(stay.rate_category, "Standard")
+		self.assertFalse(stay.staff_beneficiary)
+		self.assertFalse(stay.has_discount())
+		set_setting(PROP_A, "rate_categories", "Standard: employee")
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+
+		folio = frappe.db.get_value("Folio", {"reservation": stay.name, "status": "Open"}, "name")
+		capable = self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+		dry = self.as_user(FIN, api.correct_charged_nights, stay.name, dry_run=1)
+		self.assertEqual([(n["date"], n["charged"], n["new"]) for n in dry["nights"]],
+		                 [(d(-2), 1000, 1200), (d(-1), 1000, 1200)])
+		with self.assertRaisesRegex(frappe.ValidationError, "Staff discount policy refused this benefit"):
+			self.correct(FIN, pin="2468")
+		self.assertIs(capable, False)
+
 	def test_disabled_discount_reason_blocks_folio_correction(self):
 		self.discount(self.res.name, discount_type="Percent", discount_value=5, **PROMO)
 		self.finance()
