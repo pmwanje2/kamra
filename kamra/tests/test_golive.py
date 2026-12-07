@@ -290,3 +290,67 @@ class TestOpeningFees(AuditTestCase):
 		self.assertEqual(folio.reservation_advance_balance(self.stay, window), before + 24)
 		folio.open_folio(self.stay)
 		self.assertEqual((guest.reload().balance, extra.reload().balance), (before + 24, 0))
+
+	def _legacy_grooming_transfer(self):
+		from kamra import fixed_charges
+		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
+
+		frappe.db.set_value("Property", PROP_A, "cleaning_fee", 0)
+		frappe.clear_document_cache("Property", PROP_A)
+		self.stay.quote_snapshot = {"line_items": []}
+		self.stay.db_set("pets", 0)
+		code = _ensure_txn_code("8131", "Grooming", "Pet Charge", PROP_A)
+		fixed_charges.save_fixed_charge(self.stay.name, {
+			"transaction_code": code, "unit_price": 5, "frequency": "On Arrival", "window_no": 2,
+		})
+		guest = frappe.get_doc("Folio", folio.open_folio(self.stay))
+		extra = frappe.get_doc("Folio", {"reservation": self.stay.name, "window_no": 2})
+		charge = extra.charges[0]
+		key = charge.idempotency_key
+		self.assertTrue(key.startswith("fc:"))
+		# From here on only the pre-upgrade transfer evidence is available.
+		frappe.db.set_value("Folio Charge", charge.name, "fixed_charge_key", None)
+		api.transfer_folio_charges(extra.name, [charge.name], to_folio=guest.name,
+		                          idempotency_key="grooming-to-guest")
+		moved = guest.reload().charges[0]
+		self.assertFalse(moved.fixed_charge_key)
+		self.assertEqual(moved.idempotency_key, "grooming-to-guest")
+		return guest, extra, key
+
+	def _quote_new_pet(self):
+		self.stay.db_set("pets", 1)
+		self.stay.quote_snapshot = {"line_items": [{"component": "pet_charge", "amount": 20, "tax_amount": 4}]}
+		return folio.reservation_advance_balance(self.stay, folio.existing_guest_window(self.stay.name))
+
+	def test_backfill_recovers_grooming_transfer_before_upgrade(self):
+		from kamra.patches.v48.backfill_fixed_charge_key import execute
+
+		guest, extra, key = self._legacy_grooming_transfer()
+		execute()
+		execute()
+		row = guest.reload().charges[0]
+		self.assertEqual((row.fixed_charge_key, row.idempotency_key), (key, "grooming-to-guest"))
+		self.assertEqual(self._quote_new_pet(), 29)
+		folio.open_folio(self.stay)
+		self.assertEqual((guest.reload().balance, extra.reload().balance), (29, 0))
+
+	def test_backfill_follows_grooming_transfer_to_another_stay(self):
+		from kamra.patches.v48.backfill_fixed_charge_key import execute
+
+		guest, extra, key = self._legacy_grooming_transfer()
+		room = make_room(PROP_A, self.stay.room_type, "102")
+		payer = make_reservation(PROP_A, self.stay.room_type, TODAY, d(2), room=room, status="Checked In")
+		ids = [guest.charges[0].name]
+		args = {"to_reservation": payer.name, "reason": "Second room pays for grooming",
+		        "idempotency_key": "grooming-to-payer"}
+		result = api.transfer_folio_charges(guest.name, ids, **args)
+		target = frappe.get_doc("Folio", result["to_folio"])
+		self.assertFalse(target.charges[0].fixed_charge_key)
+		execute()
+		execute()
+		row = target.reload().charges[0]
+		self.assertEqual((row.fixed_charge_key, row.idempotency_key), (key, "grooming-to-payer"))
+		self.assertTrue(api.transfer_folio_charges(guest.name, ids, **args)["idempotent_replay"])
+		self.assertEqual(self._quote_new_pet(), 24)
+		folio.open_folio(self.stay)
+		self.assertEqual((guest.reload().balance, extra.reload().balance, target.balance), (24, 0, 5))
