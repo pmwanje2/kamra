@@ -83,8 +83,7 @@ def ensure_staff_roles():
 
 
 def ensure_audit_accounts_reads():
-	"""Install standard reads only for accounts roles supplied by another app.
-	Existing Custom DocPerm matrices retain precedence over these defaults."""
+	"""Grant optional accounts roles read access in the active permission matrix."""
 	roles = frappe.get_all("Role", filters={"name": ("in", ("Accounts Manager", "Accounts User"))}, pluck="name")
 	if not roles:
 		return
@@ -94,7 +93,12 @@ def ensure_audit_accounts_reads():
 	missing = set(roles) - existing
 	for role in sorted(missing):
 		meta.append("permissions", {"role": role, "read": 1}).db_insert()
-	if missing:
+	custom = frappe.get_all("Custom DocPerm", filters={"parent": doctype}, fields=["role", "permlevel", "read"])
+	custom_missing = set(roles) - {p.role for p in custom if p.permlevel == 0 and p.read} if custom else set()
+	for role in sorted(custom_missing):
+		frappe.get_doc({"doctype": "Custom DocPerm", "parent": doctype, "parenttype": "DocType",
+		                "parentfield": "permissions", "role": role, "permlevel": 0, "read": 1}).db_insert()
+	if missing or custom_missing:
 		frappe.clear_cache(doctype=doctype)
 
 

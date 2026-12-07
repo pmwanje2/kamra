@@ -14,6 +14,10 @@
   "column_break_a",
   "room_charges_posted",
   "amount_posted",
+  "fixed_charges_amount",
+  "package_elements_amount",
+  "package_breakage_total",
+  "close_totals_recorded",
   "no_shows_flagged",
   "late_arrivals_held",
   "no_show_fees_waived",
@@ -73,6 +77,34 @@
    "fieldname": "amount_posted",
    "fieldtype": "Currency",
    "label": "Amount Posted",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fixed_charges_amount",
+   "fieldtype": "Currency",
+   "hidden": 1,
+   "label": "Fixed Charges Amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "package_elements_amount",
+   "fieldtype": "Currency",
+   "hidden": 1,
+   "label": "Package Elements Amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "package_breakage_total",
+   "fieldtype": "Currency",
+   "hidden": 1,
+   "label": "Package Breakage Total",
+   "read_only": 1
+  },
+  {
+   "fieldname": "close_totals_recorded",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Close Totals Recorded",
    "read_only": 1
   },
   {

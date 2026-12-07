@@ -198,3 +198,7 @@ Transferred Charge,Cobrança transferida
 Transferred Source Reference,Referência do lançamento original transferido
 Transferred Source Total,Total do lançamento original transferido
 Reconcile the missing ledger posting before transferring this charge.,Concilie o lançamento em falta no razão antes de transferir esta cobrança.
+Fixed Charges Amount,Valor dos encargos fixos
+Package Elements Amount,Valor dos componentes do pacote
+Package Breakage Total,Valor total das prestações do pacote não utilizadas
+Close Totals Recorded,Totais de fecho registados

@@ -72,8 +72,10 @@ class POSOrder(Document):
 		self.settled_bill_gross = previous.settled_bill_gross if previous else 0
 		self.non_till_payment = previous.non_till_payment if previous and self.paid else 0
 		if self.paid and self.status == "Delivered" and not (previous and previous.paid):
+			from kamra.ledger import _currency_places, _round_currency
 			from kamra.pos import _bill_tax
-			self.settled_bill_gross = round(self.order_total + _bill_tax(self)[1], 2)
+			places = _currency_places(self.property)
+			self.settled_bill_gross = _round_currency(self.order_total + _bill_tax(self, places)[1], places)
 		self.guard_room_posting()
 		self.guard_bill_close()
 		self.stamp_cashier()
@@ -307,7 +309,11 @@ class POSOrder(Document):
 		for fdoc in folios.values():
 			_recalculate(fdoc)
 			save_folio(fdoc)
-		self.db_set("posted_to_folio", 1, update_modified=False)
+		from kamra.ledger import _currency_places, _round_currency
+		tax = sum(float(folios[target].charges[idx].gst_amount or 0) for target, idx in appended)
+		self.db_set({"posted_to_folio": 1,
+		             "settled_bill_gross": _round_currency(self.order_total + tax, _currency_places(self.property))},
+		            update_modified=False)
 		from kamra.webhooks import emit_folio_posted
 		from kamra.whatsapp import queue_room_charge_alert
 		for target, idx in appended:

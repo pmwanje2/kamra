@@ -262,7 +262,7 @@ def cashier_breakdown(property, bd, sessions, collections):
 def pms_sales_by_type(property, start, end, *, refs=None):
 	"""Net includes signed discounts and adjustments. Levy and VAT are separate."""
 	from kamra import audit_report
-	from kamra.manager_period import status_as_of_sql
+	from kamra.manager_period import STATUS_AT_POSTING
 
 	if refs is None:
 		refs = audit_report._outlet_data(property, start, end)["folio_source_refs"]
@@ -273,7 +273,7 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation'
 		  WHEN fc.charge_type IN ('Room','Rate Adjustment','Room Levy') THEN
-		    CASE """ + status_as_of_sql("COALESCE(orig.posting_date,fc.posting_date)") + """
+		    CASE """ + STATUS_AT_POSTING + """
 		      WHEN 'No Show' THEN 'no_show'
 		      ELSE IF(r.is_day_use=1,'day_use','room') END
 		  ELSE 'incidental' END AS type,

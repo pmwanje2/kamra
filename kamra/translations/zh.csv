@@ -2411,3 +2411,7 @@ Transferred Charge,已转移费用
 Transferred Source Reference,已转移原始入账参考号
 Transferred Source Total,已转移原始入账总额
 Reconcile the missing ledger posting before transferring this charge.,请先核对缺失的分类账分录，再转移此项费用。
+Fixed Charges Amount,固定费用金额
+Package Elements Amount,套餐项目金额
+Package Breakage Total,未使用套餐权益总额
+Close Totals Recorded,已记录结账合计

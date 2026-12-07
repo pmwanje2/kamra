@@ -147,3 +147,7 @@ Transferred Charge,Inilipat na singil
 Transferred Source Reference,Sanggunian ng orihinal na singil
 Transferred Source Total,Kabuuan ng orihinal na singil
 Reconcile the missing ledger posting before transferring this charge.,Itugma muna ang nawawalang tala sa ledger bago ilipat ang singil na ito.
+Fixed Charges Amount,Halaga ng mga nakapirming singil
+Package Elements Amount,Halaga ng mga bahagi ng pakete
+Package Breakage Total,Kabuuang halaga ng hindi nagamit sa pakete
+Close Totals Recorded,Naitala ang mga kabuuan sa pagsasara

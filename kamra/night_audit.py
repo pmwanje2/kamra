@@ -39,7 +39,6 @@ from __future__ import annotations
 import inspect
 from html import escape
 import json
-import re
 
 import frappe
 from frappe import _
@@ -97,7 +96,6 @@ RUN_STEP = STEP_KEYS.index("run") + 1  # 1-based
 MAX_ITEMS = 500
 
 OPEN_POS = ("Placed", "Confirmed", "Preparing")
-_ORDER_REF = re.compile(r"\(([^()]+)\)\s*$")
 
 
 # --- small helpers -------------------------------------------------------------
@@ -632,54 +630,31 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 
 
 def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
-	from kamra.folio import STANDS_ON_ITS_DATE
-	rows = frappe.db.sql(
-		"""
-		SELECT fc.name AS row_name, fc.parent AS folio, fc.description,
-		       fc.amount, fc.total, fc.posting_date, fc.gst_amount,
-		       COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
-		       COALESCE(r.guest_name, f.guest_name) AS guest_name, r.room AS room
-		FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON fc.parent = f.name
-		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation) AND r.property=f.property
-		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(d)s AND %(end)s
-		  AND fc.charge_type = 'Food & Beverage' AND fc.description LIKE '%%(%%)'
-		  AND """ + STANDS_ON_ITS_DATE + """
-		ORDER BY fc.creation
-		""", {"p": property, "d": bd, "end": end or bd}, as_dict=True)
-	refs = {}
-	for r in rows:
-		m = _ORDER_REF.search(r.description or "")
-		if m:
-			refs[r.row_name] = m.group(1)
-	if not refs:
-		return [], 0
-	orders = {o.name: o for o in frappe.get_all(
-		"POS Order", filters={"property": property, "name": ("in", list(set(refs.values())) or [""])},
-		fields=["name", "outlet", "room", "reservation", "kot_no", "table_no",
-		        "order_total"])}
-	outlet_names = dict(frappe.get_all("POS Outlet", filters={"property": property},
-	                                   fields=["name", "outlet_name"], as_list=True, limit_page_length=0))
-	items = []
-	mismatches = 0
-	for r in rows:
-		o = orders.get(refs.get(r.row_name))
-		if not o:
-			continue
-		wrong = bool(o.room and r.room and o.room != r.room)
-		mismatches += wrong
-		items.append({
-			"bill_no": o.name, "order": o.name, "kot_no": o.kot_no,
-			"outlet": outlet_names.get(o.outlet) or o.outlet, "outlet_id": o.outlet,
-			"table_no": o.table_no,
-			"room": _room_no(r.room), "bill_room": _room_no(o.room),
-			"reservation": r.reservation,
-			"guest_name": r.guest_name,
-			"folio": r.folio, "amount": flt(r.amount), "total": flt(r.total),
-			"room_mismatch": wrong, "posted_at": str(r.posting_date),
-			"net_amount": flt(r.amount), "tax_amount": flt(r.gst_amount),
-		})
-	return items, mismatches
+	from kamra.audit_report import _NATIVE_POSTING_JOINS, _NATIVE_POSTING_PERIOD, _ORDER_PATTERN
+	rows = frappe.db.sql("""
+		SELECT bill.name AS bill_no, bill.name AS `order`, bill.kot_no, bill.table_no,
+		       bill.outlet AS outlet_id, COALESCE(outlet.outlet_name, bill.outlet) AS outlet,
+		       fc.parent AS folio, fc.amount, fc.amount AS net_amount, IFNULL(fc.gst_amount,0) AS tax_amount,
+		       fc.amount + IFNULL(fc.gst_amount,0) AS total, fc.posting_date AS posted_at,
+		       COALESCE(NULLIF(fc.reservation,''), f.reservation) AS reservation,
+		       COALESCE(r.guest_name,f.guest_name) AS guest_name,
+		       COALESCE(room.room_number,SUBSTRING_INDEX(r.room,'-',-1)) AS room,
+		       COALESCE(ordered.room_number,SUBSTRING_INDEX(bill.room,'-',-1)) AS bill_room,
+		       (IFNULL(bill.room,'') != '' AND IFNULL(r.room,'') != '' AND bill.room != r.room) AS room_mismatch
+		""" + _NATIVE_POSTING_JOINS + """
+		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation) AND r.property=f.property
+		LEFT JOIN `tabRoom` room ON room.name=r.room AND room.property=f.property
+		LEFT JOIN `tabRoom` ordered ON ordered.name=bill.room AND ordered.property=f.property
+		LEFT JOIN `tabPOS Outlet` outlet ON outlet.name=bill.outlet AND outlet.property=f.property
+		""" + _NATIVE_POSTING_PERIOD + """
+		ORDER BY fc.posting_date, fc.creation, fc.name""",
+		{"p": property, "start": bd, "end": end or bd, "order_pattern": _ORDER_PATTERN}, as_dict=True)
+	for row in rows:
+		for field in ("amount", "net_amount", "tax_amount", "total"):
+			row[field] = flt(row[field])
+		row.posted_at = str(row.posted_at)
+		row.room_mismatch = bool(row.room_mismatch)
+	return rows, sum(row.room_mismatch for row in rows)
 
 
 def _outlet_posting_item(row):
@@ -1581,8 +1556,12 @@ def _strip_figures(pack: dict) -> dict:
 	return view
 
 
+_CLOSE_TOTAL_FIELDS = ("fixed_charges_amount", "package_elements_amount", "package_breakage_total")
+
+
 def _pack_summary_from_run(run) -> dict:
 	return {
+		**{field: flt(run.get(field)) if run.close_totals_recorded else None for field in _CLOSE_TOTAL_FIELDS},
 		"audit": run.name,
 		"status": run.status,
 		"room_charges_posted": cint(run.room_charges_posted),
@@ -1734,18 +1713,15 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 	        "f": getdate(from_date) if from_date else None,
 	        "t": getdate(to_date) if to_date else None}
 	from kamra.dashboards import sees_figures
-	# Only financial readers need the monetary totals captured at close. Older
-	# packs may omit these values or contain invalid JSON.
-	summary_fields = ("fixed_charges_amount", "package_elements_amount", "package_breakage_total")
-	figure_columns = ""
-	if sees_figures():
-		figure_columns = "amount_posted, " + ", ".join(
-			f"JSON_EXTRACT(IF(JSON_VALID(report_pack), report_pack, NULL), '$.run.{field}') AS {field}"
-			for field in summary_fields
-		) + ","
+	args["figures"] = sees_figures()
 	rows = frappe.db.sql(
-		f"""
-		SELECT name, business_date, status, room_charges_posted, {figure_columns}
+		"""
+		SELECT name, business_date, status, room_charges_posted,
+		       CASE WHEN %(figures)s THEN amount_posted END AS amount_posted,
+		       CASE WHEN %(figures)s AND close_totals_recorded THEN fixed_charges_amount END AS fixed_charges_amount,
+		       CASE WHEN %(figures)s AND close_totals_recorded THEN package_elements_amount END AS package_elements_amount,
+		       CASE WHEN %(figures)s AND close_totals_recorded THEN package_breakage_total END AS package_breakage_total,
+		       CASE WHEN %(figures)s AND JSON_VALID(report_pack) THEN JSON_EXTRACT(report_pack,'$.run') END AS saved_summary,
 		       no_shows_flagged, late_arrivals_held, folios_opened, run_trigger,
 		       run_by, exceptions, creation,
 		       (IFNULL(report_pack, '') != '') AS has_pack
@@ -1760,11 +1736,13 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 		r["business_date"] = _iso(r.business_date)
 		r["creation"] = _iso(r.creation)
 		r["has_pack"] = bool(cint(r.has_pack))
-		if figure_columns:
-			for field in summary_fields:
-				value = r.pop(field)
-				if value is not None:
-					r[field] = flt(value)
+		prior = _loads(r.pop("saved_summary"), {})
+		if args["figures"] and isinstance(prior, dict):
+			for field in _CLOSE_TOTAL_FIELDS:
+				if prior.get(field) is not None:
+					r[field] = flt(prior[field])
+	if not args["figures"]:
+		return [frappe._dict(_operational_fields(r, (*_DESK_RUN_FIELDS, "has_pack"))) for r in rows]
 	return rows
 
 

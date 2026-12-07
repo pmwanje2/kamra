@@ -78,3 +78,7 @@ Transferred Charge,Biaya yang dipindahkan
 Transferred Source Reference,Referensi transaksi asal yang dipindahkan
 Transferred Source Total,Total transaksi asal yang dipindahkan
 Reconcile the missing ledger posting before transferring this charge.,Rekonsiliasikan pencatatan buku besar yang hilang sebelum memindahkan biaya ini.
+Fixed Charges Amount,Jumlah biaya tetap
+Package Elements Amount,Jumlah komponen paket
+Package Breakage Total,Total nilai paket yang tidak digunakan
+Close Totals Recorded,Total penutupan tercatat

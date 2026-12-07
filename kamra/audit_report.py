@@ -152,6 +152,20 @@ def _outlet_data(property, start, end):
 	return summary
 
 
+# Both the reconciliation and its posting detail read these signed folio rows.
+_NATIVE_POSTING_JOINS = """
+	FROM `tabFolio Charge` fc
+	JOIN `tabFolio` f ON f.name = fc.parent AND f.property = %(p)s
+	LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of AND orig.parent = fc.parent
+	JOIN `tabPOS Order` bill ON bill.property = f.property AND bill.status = 'Delivered'
+	  AND bill.nc = 0 AND bill.paid = 0
+	  AND bill.name = REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(order_pattern)s)
+"""
+_NATIVE_POSTING_PERIOD = """
+	WHERE fc.parenttype = 'Folio' AND fc.posting_date >= %(start)s AND fc.posting_date <= %(end)s
+"""
+
+
 def _local_outlets(property, start, end):
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(property)
@@ -162,22 +176,21 @@ def _local_outlets(property, start, end):
 	rows = frappe.db.sql(
 		"""
 		WITH room_movements AS (
-		    SELECT REGEXP_SUBSTR(COALESCE(orig.description, fc.description), %(order_pattern)s) AS bill, SUM(fc.gst_amount) AS tax,
+		    SELECT bill.name AS bill, SUM(fc.gst_amount) AS tax,
 		           SUM(fc.amount) AS principal,
 		           SUM(CASE WHEN orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name
 		                     AND IFNULL(orig.is_alcohol, 0) = 0 THEN fc.amount ELSE 0 END) AS food_voids,
 		           SUM(CASE WHEN orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name
-		                     AND orig.is_alcohol = 1 THEN fc.amount ELSE 0 END) AS beverage_voids
-		    FROM `tabFolio Charge` fc
-		    JOIN `tabFolio` f ON f.name = fc.parent AND f.property = %(p)s
-		    LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of AND orig.parent = fc.parent
-		    WHERE fc.parenttype = 'Folio' AND fc.posting_date >= %(start)s AND fc.posting_date <= %(end)s
-		    GROUP BY bill HAVING bill != ''
+		                     AND orig.is_alcohol = 1 THEN fc.amount ELSE 0 END) AS beverage_voids,
+		           SUM(CASE WHEN orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name
+		                      THEN fc.gst_amount ELSE 0 END) AS void_tax
+		    """ + _NATIVE_POSTING_JOINS + _NATIVE_POSTING_PERIOD + """
+		    GROUP BY bill.name
 		)
 		SELECT o.outlet, o.name AS bill, o.discount_amount, o.paid, o.payment_mode, o.guests,
 		       o.order_total, o.settled_bill_gross, o.non_till_payment, o.customer_name, o.room,
 		       COALESCE(o.business_date, DATE(o.creation)) BETWEEN %(start)s AND %(end)s AS sold,
-		       m.principal, m.tax, m.food_voids, m.beverage_voids,
+		       m.principal, m.tax, m.void_tax, m.food_voids, m.beverage_voids,
 		       COALESCE(SUM(CASE WHEN mi.is_alcohol = 1 OR IFNULL(tc.is_alcohol, 0) = 1 THEN i.amount END), 0) AS bev,
 		       COALESCE(SUM(CASE WHEN IFNULL(mi.is_alcohol, 0) = 0 AND IFNULL(tc.is_alcohol, 0) = 0 THEN i.amount END), 0) AS food
 		FROM `tabPOS Order` o
@@ -186,8 +199,7 @@ def _local_outlets(property, start, end):
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = mi.transaction_code
 		LEFT JOIN room_movements m ON m.bill = o.name AND o.paid = 0
 		WHERE o.property = %(p)s AND o.status = 'Delivered' AND o.nc = 0
-		  AND (m.bill IS NOT NULL OR (o.paid = 1 AND
-		       COALESCE(o.business_date, DATE(o.creation)) BETWEEN %(start)s AND %(end)s))
+		  AND (m.bill IS NOT NULL OR COALESCE(o.business_date, DATE(o.creation)) BETWEEN %(start)s AND %(end)s)
 		GROUP BY o.name
 		""", {"p": property, "start": start, "end": end, "order_pattern": _ORDER_PATTERN}, as_dict=True)
 	if not rows:
@@ -221,15 +233,20 @@ def _local_outlets(property, start, end):
 			else:
 				# Older bills lack a frozen gross. Use their printable tax basis.
 				from kamra.pos import _bill_tax_at_rate
-				tax = _bill_tax_at_rate(net, (config.get(r.outlet) or {}).get("gst_rate"))[1]
+				tax = _bill_tax_at_rate(net, (config.get(r.outlet) or {}).get("gst_rate"), places=places)[1]
 				o["tax_basis"] = "Printed bill"
 				# Before checkout snapshots, the paid order was the only
 				# payment record for sales accepted without a cashier session.
 				if r.bill not in receipts:
 					settled = net + tax
 		else:
-			tax = flt(r.tax)
-			settled = flt(r.principal) + tax
+			settled = flt(r.principal) + flt(r.tax)
+			if r.settled_bill_gross:
+				sale_tax = flt(r.settled_bill_gross) - net if r.sold else 0
+				tax = sale_tax + flt(r.void_tax)
+			else:
+				# Older room orders only retained the posted line taxes.
+				tax = flt(r.tax)
 		mode = r.payment_mode if r.paid else "Room Charge"
 		direct_bill = bool(r.paid and mode in direct_bill_modes)
 		key = (r.outlet, mode, not r.paid)

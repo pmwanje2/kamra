@@ -3232,3 +3232,7 @@ Transferred Charge,Cargo transferido
 Transferred Source Reference,Referencia del cargo original transferido
 Transferred Source Total,Total del cargo original transferido
 Reconcile the missing ledger posting before transferring this charge.,Concilie el asiento contable faltante antes de transferir este cargo.
+Fixed Charges Amount,Importe de los cargos fijos
+Package Elements Amount,Importe de los elementos del paquete
+Package Breakage Total,Total de prestaciones del paquete no utilizadas
+Close Totals Recorded,Totales de cierre registrados

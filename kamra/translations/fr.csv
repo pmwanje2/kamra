@@ -3290,3 +3290,7 @@ Transferred Charge,Frais transférés
 Transferred Source Reference,Référence de l’écriture d’origine transférée
 Transferred Source Total,Total de l’écriture d’origine transférée
 Reconcile the missing ledger posting before transferring this charge.,Rapprochez l’écriture comptable manquante avant de transférer ces frais.
+Fixed Charges Amount,Montant des frais fixes
+Package Elements Amount,Montant des éléments du forfait
+Package Breakage Total,Valeur totale des prestations de forfait non consommées
+Close Totals Recorded,Totaux de clôture enregistrés
