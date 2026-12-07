@@ -1459,6 +1459,20 @@ class NightAuditChecklistTestCase(AuditTestCase):
 					self.run_manual(acknowledge=[key], note="Reviewed earlier")
 				self.assertEqual(self.bd(), YESTERDAY)
 
+	def assert_internal_run_refuses_outlet_failure(self, reader):
+		message = f"{reader} is unavailable"
+		with patch("kamra.outlet_checks." + reader, side_effect=RuntimeError(message)):
+			with self.assertRaisesRegex(frappe.ValidationError, message):
+				folio_mod.run_night_audit(PROP_A)
+		self.assertEqual(self.bd(), YESTERDAY)
+		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "business_date": YESTERDAY}))
+
+	def test_internal_run_refuses_unverified_outlet_tills(self):
+		self.assert_internal_run_refuses_outlet_failure("open_outlet_tills")
+
+	def test_internal_run_refuses_unverified_outlet_bills(self):
+		self.assert_internal_run_refuses_outlet_failure("open_outlet_checks")
+
 	def test_verified_outlet_checks_keep_the_normal_payload(self):
 		with patch("kamra.outlet_checks.open_outlet_tills", return_value=[]), patch(
 			"kamra.outlet_checks.open_outlet_checks", return_value=[]

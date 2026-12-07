@@ -175,6 +175,9 @@ it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs yo
   expect(needs?.textContent).toContain(warning)
   expect(needs?.textContent).not.toContain("Override with reason")
   expect(needs?.textContent).not.toMatch(/Every till is closed|Every outlet bill is settled/)
+  const summary = [...host.querySelectorAll("span")].find(el => el.textContent === "0 of 1 checks clear")?.parentElement
+  expect(summary?.textContent).not.toMatch(/override/i)
+  expect(summary?.textContent).toMatch(/restore outlet verification/i)
   expect(host.textContent).not.toContain("Everything is clear")
   expect(button(/^Close /)).toBeDisabled()
 })
