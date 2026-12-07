@@ -97,3 +97,14 @@ class TestPaymentDisplay(IntegrationTestCase):
 		self.assertEqual(self.resolve()["display_kind"], "Deposit")
 		self.pe.creation = "2030-01-02 16:00:00"
 		self.assertEqual(self.resolve()["display_kind"], "Payment")
+
+	def test_unreadable_entry_reference(self):
+		self.allowed.return_value = False
+		for reference in ("01234567-89AB-CDEF-0123-456789ABCDEF", "0e9fb7a5cd", "q7n4t2kb9w"):
+			with self.subTest(reference=reference):
+				self.row.reference = reference
+				self.assertIsNone(self.resolve()["reference"])
+		for reference in ("CHQ-00123", "WIRE-2026-01", "123456789012", "QJK8Z4ABC3"):
+			with self.subTest(reference=reference):
+				self.row.reference = reference
+				self.assertEqual(self.resolve()["reference"], reference)
