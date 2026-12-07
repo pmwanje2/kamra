@@ -5,6 +5,8 @@ folios bill once every night is posted."""
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 
 from kamra import api, settings
@@ -20,6 +22,8 @@ from kamra.tests.audit_fixtures import (
 	make_room,
 	make_room_type,
 )
+
+from kamra.tests.test_reservation_discounts import set_setting
 
 FIN = "ut-charged-fin@kamra.local"
 DESK = "ut-charged-desk@kamra.local"
@@ -176,6 +180,50 @@ class ChargedNightRatesTestCase(AuditTestCase):
 			"Folio Charge", filters={"reservation": res.name, "charge_type": "Room"},
 			pluck="amount")), [1000, 1000])
 		self.assert_booking_matches_folio(res)
+
+	def test_paid_move_correction_quotes_charged_nights_on_both_sides(self):
+		self.policy("Correct back-dated rates")
+		suite = make_room_type(PROP_A, "STE", base_price=1500)
+		destination = make_room(PROP_A, suite, "201")
+		api.move_reservation(self.res.name, destination, upgrade_type="Paid", confirm_price=1)
+		self.res.reload()
+		self.assertEqual(str(self.res.room_move_rate_cutoff), TODAY)
+		self.assertTrue(folio_mod.post_room_night(self.res, TODAY))
+		for room_type, price in ((self.rt, 1100), (suite, 1510)):
+			frappe.db.set_value("Room Type", room_type, "base_price", price)
+			frappe.clear_document_cache("Room Type", room_type)
+
+		ensure_user(FIN, ["Finance"])
+		frappe.db.delete("Cashier PIN", {"name": FIN})
+		set_setting(PROP_A, "approval_pin_manager_resign", 0)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"})
+		expected = [(d(-2), 1000, 1100), (d(-1), 1000, 1100), (TODAY, 1500, 1510)]
+		with patch("kamra.authz.floor_override_max_amount", return_value=50):
+			frappe.set_user(FIN)  # nosemgrep: frappe-setuser -- test persona
+			try:
+				writes = frappe.db.transaction_writes
+				preview = api.correct_charged_nights(self.res.name, dry_run=1)
+				self.assertEqual(frappe.db.transaction_writes, writes)
+				self.assertEqual([(n["date"], n["charged"], n["new"]) for n in preview["nights"]],
+				                 expected)
+				self.assertTrue(preview["requires_pin"])
+				self.assertFalse(api.folio_invoice(folio)["charged_night_correction"])
+				with self.assertRaisesRegex(frappe.ValidationError, "PIN_NOT_SET"):
+					api.correct_charged_nights(self.res.name, reason="Wrong tariff")
+			finally:
+				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture setup
+			self.assertFalse(self.adjustments())
+			frappe.get_doc({"doctype": "Cashier PIN", "user": FIN, "pin": "1234",
+			                "must_reset": 0}).insert(ignore_permissions=True)
+			frappe.set_user(FIN)  # nosemgrep: frappe-setuser -- test persona
+			try:
+				self.assertTrue(api.folio_invoice(folio)["charged_night_correction"])
+				result = api.correct_charged_nights(self.res.name, reason="Wrong tariff", pin="1234")
+			finally:
+				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- fixture cleanup
+		self.assertEqual(result["nights"], preview["nights"])
+		self.assertEqual([(str(a.stay_date), a.amount) for a in self.adjustments()],
+		                 [(day, amount) for day, old, new in expected for amount in (-old, new)])
 
 	def test_correction_needs_a_finance_or_admin_approver(self):
 		# a supervisor by another role (System Manager here; the POS's F&B
