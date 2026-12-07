@@ -11348,22 +11348,28 @@ def _can_self_approve_charged_nights(doc) -> bool:
 	from copy import deepcopy
 	from kamra.approval_policy import is_agent_origin
 	from kamra.authz import _pin_scope_allows, _property_company, doa_floor_bridge_active
+	from kamra.room_statistics import category_rules
 
 	if is_agent_origin() or doa_floor_bridge_active():
 		return False
 	if not _pin_scope_allows(frappe.session.user, doc.property, _property_company(doc.property)):
 		return False
-	if not doc.has_discount():
+	employee_plan = (doc.get("rate_plan") and doc.get("rate_category")
+	                 in category_rules(doc.property).require_employee_beneficiary)
+	discounted = doc.has_discount()
+	if not employee_plan and not discounted:
 		return True
-	# Judge the same changed, unposted nights as the correction save. Requoting
-	# sets flags on the reservation, so keep its preview separate from the bill.
+	# Compare the rates the save would write, including posted nights for an
+	# employee benefit. Requoting sets flags, so work on a copy.
 	preview = deepcopy(doc)
 	preview.flags.correct_charged_nights = True
 	try:
 		rows = preview.quote_night_rows(preview.requote())
-		if preview.flags.get("kamra_room_pinned"):
-			return True
 		preview.hold_charged_nights(rows, correct=True)
+		if employee_plan and not preview.keeps_employee_benefit(doc, rows):
+			return False
+		if not discounted or preview.flags.get("kamra_room_pinned"):
+			return True
 		nights = _repriced_nights(preview, rows, preview.judged_nights(doc, rows))
 		if not nights:
 			return True
