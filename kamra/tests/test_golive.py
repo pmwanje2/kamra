@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import frappe
 
-from kamra import folio, golive, migrate
+from kamra import api, folio, golive, migrate
 from kamra.tests.audit_fixtures import (
 	PROP_A, TODAY, AuditTestCase, d, make_property, make_reservation, make_room, make_room_type,
 )
@@ -133,6 +133,39 @@ class TestOpeningFees(AuditTestCase):
 		self.assertEqual(doc.balance, 12600)
 		self.assertEqual(frappe.get_all("Folio Ledger Entry",
 			filters={"folio": doc.name, "ledger": "Guest"}, pluck="debit"), [12600])
+
+	def test_transferred_opening_balance_still_identifies_carried_forward_stay(self):
+		make_room(PROP_A, self.stay.room_type, "102")
+		bookings = ("Reservation No,Guest Name,Phone,Room Type,Room,Check In,Check Out,Total Amount,Status\n"
+		            f"OLD-2,Window Transfer,+917000022802,{self.stay.room_type},102,{d(-1)},{d(2)},15000,In House\n")
+		imported = migrate.run_import(PROP_A, bookings)
+		self.assertEqual(imported["errors"], [])
+		stay = frappe.get_doc("Reservation", imported["reservations"][0])
+		stay.db_set("pets", 1)  # The bookings CSV has no pet-count column.
+		opening = "Type,Reservation No,Amount\nIn-house,OLD-2,12600\n"
+		self.assertEqual(golive.run_opening(PROP_A, opening)["posted"]["in_house"], 1)
+		window = folio.existing_guest_window(stay.name)
+		guest = frappe.get_doc("Folio", window.name)
+		self.assertEqual([(c.charge_type, c.amount) for c in guest.charges], [("Opening Balance", 12600)])
+		extra = frappe.get_doc("Folio", folio.open_window(reservation=stay.name, window_no=2))
+		self.assertEqual(extra.folio_type, "Extra")
+		api.transfer_folio_charge(guest.name, guest.charges[0].name, extra.name)
+
+		preview = folio.reservation_advance_balance(stay, window)
+		folio.open_folio(stay)
+		guest.reload()
+		extra.reload()
+		self.assertEqual((preview, guest.balance, guest.balance + extra.balance), (0, 0, 12600))
+		self.assertEqual(guest.charges, [])
+		self.assertTrue(golive.reconcile(PROP_A, opening_csv=opening)["ready"])
+		self.assertEqual(golive.run_opening(PROP_A, opening)["already_posted"], 1)
+
+		# Voiding the amount on a later day does not change the original cutover date.
+		frappe.db.set_value("Property", PROP_A, "business_date", d(1))
+		folio.void_charge(extra.name, extra.charges[0].name, "Correct legacy balance")
+		self.assertEqual(str(folio.carried_forward_until(stay.name)), TODAY)
+		self.assertEqual(folio.reservation_advance_balance(stay, window), 0)
+		self.assertEqual(golive.run_opening(PROP_A, opening)["already_posted"], 1)
 
 	def test_regular_arrival_previews_and_posts_both_quoted_fees_once(self):
 		self.stay.quote_snapshot = {"line_items": [
