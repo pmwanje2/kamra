@@ -167,6 +167,45 @@ class TestOpeningFees(AuditTestCase):
 		self.assertEqual(folio.reservation_advance_balance(stay, window), 0)
 		self.assertEqual(golive.run_opening(PROP_A, opening)["already_posted"], 1)
 
+	def test_caller_ar_key_does_not_duplicate_room_matched_opening_balance(self):
+		self.stay.idempotency_key = "opening-ar:partner-4711"
+		self.stay.flags.carried_forward = True
+		self.stay.status = "Checked In"
+		self.stay.save()
+		opening = "Type,Room,Amount\nIn-house,101,12600\n"
+		first = golive.run_opening(PROP_A, opening)
+		self.assertEqual(first["errors"], [])
+		self.assertEqual(first["posted"]["in_house"], 1)
+		retry = golive.run_opening(PROP_A, opening)
+		doc = frappe.get_doc("Folio", folio.existing_guest_window(self.stay.name).name)
+		self.assertEqual((retry["already_posted"], retry["posted"]["in_house"], doc.balance), (1, 0, 12600))
+		self.assertTrue(golive.reconcile(PROP_A, opening_csv=opening)["ready"])
+
+		# Neither an AR-shaped key nor the import channel alone identifies a synthetic invoice.
+		self.stay.db_set("idempotency_key", "opening-ar:" + "a" * 20)
+		self.assertEqual(golive.run_opening(PROP_A, opening)["already_posted"], 1)
+		self.stay.db_set({"idempotency_key": "opening-ar:partner-4711", "channel": golive.CHANNEL})
+		self.assertEqual(golive.run_opening(PROP_A, opening)["already_posted"], 1)
+
+	def test_moved_pet_fee_is_not_posted_again_on_guest_window(self):
+		self.stay.quote_snapshot = {"line_items": [
+			{"component": "cleaning_fee", "amount": 10, "tax_amount": 2},
+			{"component": "pet_charge", "amount": 20, "tax_amount": 4},
+		]}
+		guest = frappe.get_doc("Folio", folio.open_folio(self.stay))
+		self.assertEqual(guest.balance, 36)
+		pet = next(c for c in guest.charges if c.charge_type == "Pet Charge")
+		# Older automatic fees may identify their stay only through their source folio.
+		frappe.db.set_value("Folio Charge", pet.name, "reservation", None)
+		extra = frappe.get_doc("Folio", folio.open_window(reservation=self.stay.name, window_no=2))
+		api.transfer_folio_charge(guest.name, pet.name, extra.name)
+		extra.reload()
+		self.assertEqual((guest.reload().balance, extra.balance), (12, 24))
+		preview = folio.reservation_advance_balance(self.stay, folio.existing_guest_window(self.stay.name))
+		folio.open_folio(self.stay)
+		self.assertEqual((preview, guest.reload().balance + extra.balance), (12, 36))
+		self.assertEqual(extra.charges[0].reservation, self.stay.name)
+
 	def test_regular_arrival_previews_and_posts_both_quoted_fees_once(self):
 		self.stay.quote_snapshot = {"line_items": [
 			{"component": "cleaning_fee", "amount": 10, "tax_amount": 2},
