@@ -66,6 +66,7 @@ class CategoryRules:
 	out_of: dict = field(default_factory=dict)
 	approvers: tuple = ()
 	require_employee_beneficiary: frozenset = frozenset()
+	report_groups: dict = field(default_factory=dict)
 
 	@property
 	def default(self) -> str:
@@ -103,6 +104,7 @@ def parse_rules(raw, approvers=None) -> CategoryRules:
 	from kamra.settings import parse_list
 	if raw is None or not str(raw).strip():
 		raw = _seeded("rate_categories")
+	report_groups = {}
 	categories, seen, sign_off, employees = [], set(), set(), set()
 	out_of: dict[str, set] = {f: set() for f in FIGURES}
 	for line in str(raw).splitlines():
@@ -112,6 +114,11 @@ def parse_rules(raw, approvers=None) -> CategoryRules:
 			continue
 		seen.add(name.casefold())
 		categories.append(name)
+		# Legacy seeded labels also work without explicit report-group flags.
+		for token in (name, *rules.split(",")):
+			group = token.strip().casefold()
+			if group in ("complimentary", "house use"):
+				report_groups[name] = group.replace(" ", "_")
 		for word in rules.split(","):
 			if word.strip().casefold() == "employee":
 				employees.add(name)
@@ -127,7 +134,7 @@ def parse_rules(raw, approvers=None) -> CategoryRules:
 	if approvers is None or not str(approvers).strip():
 		approvers = _seeded("rate_category_approvers")
 	return CategoryRules(tuple(categories), frozenset(sign_off),
-	                     {f: frozenset(v) for f, v in out_of.items()}, tuple(parse_list(approvers)), frozenset(employees))
+	                     {f: frozenset(v) for f, v in out_of.items()}, tuple(parse_list(approvers)), frozenset(employees), report_groups)
 
 
 def category_rules(property: str | None) -> CategoryRules:
@@ -220,7 +227,7 @@ def sum_categories(rows) -> dict:
 	return out
 
 
-def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, *, exclude_source_refs=()) -> dict:
+def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, *, exclude_source_refs=(), audit_origin=False) -> dict:
 	"""Rooms sold and room revenue posted from start to end (inclusive), in
 	total and by rate category, in one query. On a closed date a room sold is
 	a room occupied, so each category's "occupied" is its rooms."""
@@ -239,6 +246,14 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 	                  ELSE GREATEST(COALESCE(fc.stay_date, fc.posting_date), fc.posting_date) END"""
 	# The integration owns this optional custom field only on bridged sites.
 	exclude = " AND IFNULL(fc.source_ref, '') NOT IN %(refs)s " if exclude_source_refs else ""
+	params = {"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES,
+	          "refs": tuple(exclude_source_refs)}
+	original_join = ""
+	if audit_origin:
+		from kamra.audit_report import _FOLIO_REVENUE_ORIGIN, _ORDER_PATTERN, _exclude_refs
+		original_join = " LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of "
+		exclude = _FOLIO_REVENUE_ORIGIN + _exclude_refs(exclude_source_refs) + " AND fc.posting_date <= %(e)s "
+		params["order_pattern"] = _ORDER_PATTERN
 	by: dict = {}
 	for category, rooms, revenue, adr_revenue in frappe.db.sql(
 			"""
@@ -252,12 +267,13 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
+			""" + original_join + """
 			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
 			       OR fc.stay_date BETWEEN %(s)s AND %(e)s)
 			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 			""" + exclude + """ GROUP BY """ + POSTED_CATEGORY + """
 			""",
-			{"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES, "refs": tuple(exclude_source_refs)}):
+			params):
 		add_rooms(by, rules.of(category), rooms, revenue, rooms, adr_revenue=adr_revenue)
 	return {"rooms_sold": sum(v["rooms"] for v in by.values()),
 	        "room_revenue": sum(v["revenue"] for v in by.values()),
