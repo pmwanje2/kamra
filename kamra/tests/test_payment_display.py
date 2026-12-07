@@ -100,11 +100,14 @@ class TestPaymentDisplay(IntegrationTestCase):
 
 	def test_unreadable_entry_reference(self):
 		self.allowed.return_value = False
-		for reference in ("01234567-89AB-CDEF-0123-456789ABCDEF", "0e9fb7a5cd", "q7n4t2kb9w"):
+		for reference in ("01234567-89AB-CDEF-0123-456789ABCDEF", "0e9fb7a5cd", "0E9Fb7A5CD", "0E9FB7A5CD"):
 			with self.subTest(reference=reference):
 				self.row.reference = reference
 				self.assertIsNone(self.resolve()["reference"])
-		for reference in ("CHQ-00123", "WIRE-2026-01", "123456789012", "QJK8Z4ABC3"):
+		for reference in (
+			"CHQ-00123", "WIRE-2026-01", "123456789012", "QJK8Z4ABC3",
+			"bankwire12345", "q7n4t2kb9w", "1234567890", "2026120701",
+		):
 			with self.subTest(reference=reference):
 				self.row.reference = reference
 				self.assertEqual(self.resolve()["reference"], reference)
