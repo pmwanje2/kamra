@@ -1005,7 +1005,7 @@ class Reservation(Document):
 			and dated_rates(rows) == dated_rates(old.night_rates)
 		)
 
-	def govern_rate_category(self):
+	def govern_rate_category(self, old=None):
 		"""The stay's rate category is its plan's when the stay is put on the
 		plan (booked, or moved to it), and stays as it was booked: a plan's
 		category changed later re-classifies no stay (OPERA: a rate code
@@ -1026,7 +1026,8 @@ class Reservation(Document):
 		approval if its benefit changes. The approver is logged by on_update."""
 		from kamra.room_statistics import category_rules, rate_category
 		from kamra.staff_benefits import record_room_benefit, release_room_benefit
-		old = None if self.is_new() else self.get_doc_before_save()
+		if old is None and not self.is_new():
+			old = self.get_doc_before_save()
 		if old is not None and (old.get("rate_plan") or "") == (self.get("rate_plan") or ""):
 			if (self.get("rate_category") or "") != (old.get("rate_category") or ""):
 				frappe.throw(_("A stay's rate category is its rate plan's when it was booked. It "

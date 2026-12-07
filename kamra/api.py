@@ -11388,14 +11388,20 @@ def _can_self_approve_charged_nights(doc) -> bool:
 	preview = deepcopy(doc)
 	preview.flags.correct_charged_nights = True
 	try:
-		rows = preview.quote_night_rows(preview.requote())
+		quote = preview.requote()
+		rows = preview.quote_night_rows(quote)
 		hold = preview.hold_charged_nights(rows, correct=True)
 		amount = _charged_night_correction_amount(doc.property, hold["lines"])
 		requires_pin = gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount).required
 		if requires_pin and not _can_sign_charged_nights_with_pin(doc.property):
 			return False
 		if employee_category and not preview.keeps_employee_benefit(doc, rows):
-			return False
+			if preview.get("rate_plan"):
+				return False  # the changed benefit needs fresh plan sign-off
+			# Validate the blank-plan benefit against the nights and room total the save uses.
+			preview.set("night_rates", rows)
+			preview.quote_snapshot = frappe.as_json(quote)
+			preview.govern_rate_category(old=doc)
 		if not discounted or preview.flags.get("kamra_room_pinned"):
 			return True
 		nights = _repriced_nights(preview, rows, preview.judged_nights(doc, rows))
