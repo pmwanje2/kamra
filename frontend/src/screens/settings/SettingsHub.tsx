@@ -1,3 +1,4 @@
+import { erpPosUrl } from "../../lib/erpBooks"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
@@ -529,8 +530,12 @@ export default function SettingsHub() {
             {mod.id === "finance" && <CashierLimitsCard property={property} />}
             {mod.id === "housekeeping" && <LaundryRatesCard property={property} />}
             {mod.id === "revenue" && <HurdleRatesCard property={property} />}
-            {mod.id === "fnb" && mod.enabled && <KitchenPrintersCard property={property} />}
-            {mod.id === "fnb" && mod.enabled && <SpeedCheckCard property={property} />}
+            {mod.id === "fnb" && mod.enabled && !erpPosUrl() && (
+              <>
+                <KitchenPrintersCard property={property} />
+                <SpeedCheckCard property={property} />
+              </>
+            )}
           </ModulePage>
           </>
         ) : (

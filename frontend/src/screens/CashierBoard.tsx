@@ -2,9 +2,11 @@
  *  that closed over or short, and the terminals themselves (name, outlet,
  *  which printer prints its bills). */
 import { useCallback, useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useOutletContext } from "react-router-dom"
 import { Landmark, Lock, Plus, Unlock } from "lucide-react"
 import { call, getCurrentProperty } from "../lib/api"
+import type { ShellContext } from "../AppShell"
+import { erpPosUrl } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { useAuth } from "../lib/auth"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -86,8 +88,10 @@ export default function CashierBoard() {
   const { currency } = useLocale()
   const { roles } = useAuth()
   const { withPin } = useCashierAuth()
-  const canEdit = roles.some((r) => WRITE_ROLES.includes(r))
-  const property = getCurrentProperty()
+  const localPos = !erpPosUrl()
+  const shell = useOutletContext<ShellContext | undefined>()
+  const property = shell ? shell.property : getCurrentProperty({ confirmedOnly: true })
+  const canEdit = !!property && roles.some((r) => WRITE_ROLES.includes(r))
   const [board, setBoard] = useState<Board | null>(null)
   const [terminals, setTerminals] = useState<TerminalRow[]>([])
   const [printers, setPrinters] = useState<Printer[]>([])
@@ -95,27 +99,37 @@ export default function CashierBoard() {
   const [form, setForm] = useState<Draft | null>(null)
   const [bankAmt, setBankAmt] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
+  const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
 
   const termName = (id: string | null) =>
     id ? (terminals.find((x) => x.name === id)?.terminal_name ?? id) : t("Default")
 
   const load = useCallback(async () => {
+    if (!property) return
     try {
-      const [b, tl, pr, ol] = await Promise.all([
+      const [b, tl] = await Promise.all([
         call<Board>("kamra.cashier.tills_board", { property }),
         call<TerminalRow[]>("kamra.cashier.terminals", { property, include_disabled: 1 }),
-        call<Printer[]>("kamra.printing.printers", { property }),
-        call<Outlet[]>("kamra.pos.outlets", { property }),
       ])
       setBoard(b)
       setTerminals(tl)
-      setPrinters(pr)
-      setOutlets(ol)
+      setErr(null)
+      if (localPos) {
+        const [pr, ol] = await Promise.allSettled([
+          call<Printer[]>("kamra.printing.printers", { property }),
+          call<Outlet[]>("kamra.pos.outlets", { property }),
+        ])
+        setPrinters(pr.status === "fulfilled" ? pr.value : [])
+        setOutlets(ol.status === "fulfilled" ? ol.value : [])
+        setNotice([pr, ol].flatMap(result =>
+          result.status === "rejected" ? [serverError(result.reason)] : [],
+        ).join(" "))
+      }
     } catch (e) {
       setErr(serverError(e))
     }
-  }, [property])
+  }, [localPos, property])
 
   useEffect(() => {
     void load()
@@ -200,6 +214,7 @@ export default function CashierBoard() {
         </Link>
       </div>
 
+      {notice && <p role="status" className="text-sm text-muted-ink">{notice}</p>}
       {err ? (
         <div className="rounded-lg border border-danger-line bg-danger-subtle px-4 py-2 text-sm text-danger-ink">
           {translate(err)}
@@ -213,7 +228,7 @@ export default function CashierBoard() {
               <CardTitle className="flex items-center justify-between gap-2 text-base">
                 <span className="flex items-center gap-2">
                   {tl.kind === "Cash Office" ? <Landmark className="size-4" /> : null}
-                  {tl.terminal_name}
+                  {tl.terminal_name || tl.name || t("Default")}
                 </span>
                 <span
                   className={
@@ -381,9 +396,9 @@ export default function CashierBoard() {
         <CardHeader className="flex flex-row items-center justify-between gap-3 pb-2">
           <div>
             <CardTitle className="text-base">{t("Terminals")}</CardTitle>
-            <p className="text-sm font-normal text-muted-ink">
+            {localPos && <p className="text-sm font-normal text-muted-ink">
               {t("Name each till, tie it to an outlet, and choose the printer that prints its bills. Without terminals everyone uses the Default till.")}
-            </p>
+            </p>}
           </div>
           {canEdit ? (
             <Button onClick={() => setForm(blank())}>
@@ -400,7 +415,7 @@ export default function CashierBoard() {
                   <th className="py-2 pe-3">{t("Name")}</th>
                   <th className="py-2 pe-3">{t("Kind")}</th>
                   <th className="py-2 pe-3">{t("Outlet")}</th>
-                  <th className="py-2 pe-3">{t("Bill printer")}</th>
+                  {localPos && <th className="py-2 pe-3">{t("Bill printer")}</th>}
                   <th className="py-2" />
                 </tr>
               </thead>
@@ -408,18 +423,18 @@ export default function CashierBoard() {
                 {terminals.map((x) => (
                   <tr key={x.name} className="border-t border-line-subtle">
                     <td className="py-2 pe-3">
-                      {x.terminal_name}
+                      {x.terminal_name || x.name}
                       {x.disabled ? (
                         <span className="ms-2 text-xs text-muted-ink">{t("Disabled")}</span>
                       ) : null}
                     </td>
                     <td className="py-2 pe-3">{translate(x.kind)}</td>
                     <td className="py-2 pe-3 text-muted-ink">
-                      {outlets.find((o) => o.name === x.outlet)?.outlet_name ?? "-"}
+                      {outlets.find((o) => o.name === x.outlet)?.outlet_name ?? x.outlet ?? "-"}
                     </td>
-                    <td className="py-2 pe-3 text-muted-ink">
+                    {localPos && <td className="py-2 pe-3 text-muted-ink">
                       {printers.find((p) => p.name === x.bill_printer)?.printer_name ?? t("This device")}
-                    </td>
+                    </td>}
                     <td className="py-2 text-end">
                       {canEdit ? (
                         <Button variant="ghost" onClick={() => setForm({ ...x, default_float: String(x.default_float ?? "") })}>
@@ -462,7 +477,7 @@ export default function CashierBoard() {
                 </label>
                 <label className="block text-sm">
                   <span className="mb-1 block text-secondary-ink">{t("Outlet")}</span>
-                  <select
+                  {localPos ? <select
                     className="w-full rounded-lg border border-control px-3 py-2 text-sm"
                     value={form.outlet || ""}
                     onChange={(e) => setForm({ ...form, outlet: e.target.value || null })}
@@ -473,9 +488,9 @@ export default function CashierBoard() {
                         {o.outlet_name}
                       </option>
                     ))}
-                  </select>
+                  </select> : <span>{form.outlet || t("None")}</span>}
                 </label>
-                <label className="block text-sm">
+                {localPos && <label className="block text-sm">
                   <span className="mb-1 block text-secondary-ink">{t("Bill printer")}</span>
                   <select
                     className="w-full rounded-lg border border-control px-3 py-2 text-sm"
@@ -495,7 +510,7 @@ export default function CashierBoard() {
                       {t("Printers")}
                     </Link>
                   </span>
-                </label>
+                </label>}
                 <label className="block text-sm">
                   <span className="mb-1 block text-secondary-ink">{t("Default opening float")} ({currency})</span>
                   <input
