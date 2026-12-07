@@ -1,3 +1,4 @@
+import { erpPosUrl } from "../lib/erpBooks"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -993,12 +994,12 @@ export default function CheckOutDialog(props: {
                                 {t("Bag is back: mark ready")}
                               </Button>
                             )}
-                            {b.can_post_to_room && (
+                            {b.can_post_to_room && (b.kind !== "pos" || !erpPosUrl()) && (
                               <Button variant="outline" disabled={busy} onClick={() => void postToRoom(b)}>
                                 {b.kind === "laundry" ? t("Hand back and post to room") : t("Post to room")}
                               </Button>
                             )}
-                            {b.pay_modes.length > 0 && (
+                            {b.pay_modes.length > 0 && !erpPosUrl() && (
                               <>
                                 <select
                                   aria-label={t("Payment mode")}

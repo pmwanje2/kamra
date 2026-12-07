@@ -124,6 +124,7 @@ export default function Owner() {
     myProperties().then(setProps).catch(() => setProps([]))
   }, [])
 
+  const activeProperty = getCurrentProperty({ confirmedOnly: true })
   const load = useCallback(() => {
     setError(null)
     if (scope === "all") {
@@ -133,10 +134,11 @@ export default function Owner() {
       return
     }
     // the server counts the period from the property's business date, never the phone's clock
-    call<Snapshot>("kamra.dashboards.owner_snapshot", { property: getCurrentProperty(), period })
+    if (!activeProperty) return
+    call<Snapshot>("kamra.dashboards.owner_snapshot", { property: activeProperty, period })
       .then(setSnap)
       .catch((e) => setError(serverError(e)))
-  }, [period, scope])
+  }, [activeProperty, period, scope])
   useEffect(load, [load])
   useRealtime(load)
 

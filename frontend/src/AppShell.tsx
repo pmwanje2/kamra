@@ -469,10 +469,9 @@ export default function AppShell() {
         }
         return
       }
-      if (!props.some((p) => p.name === getCurrentProperty())) {
-        setCurrentProperty(props[0].name)
-        setProperty(props[0].name)
-      }
+      const selected = props.find(p => p.name === getCurrentProperty()) ?? props[0]
+      setCurrentProperty(selected.name, { confirmed: true })
+      setProperty(selected.name)
     })
     return () => { live = false }
   }, [location.pathname, navigate, property, businessRevision])
@@ -509,15 +508,21 @@ export default function AppShell() {
   // answers, so nothing flashes in and then disappears
   const [modules, setModules] = useState<string[] | undefined>(undefined)
   useEffect(() => {
+    let live = true
+    setModules(undefined)
+    if (!activeProperty?.name) return
     const load = () =>
       enabledModules()
-        .then(setModules)
-        .catch(() => setModules(undefined))
+        .then(result => { if (live) setModules(result) })
+        .catch(() => { if (live) setModules(undefined) })
     load()
     // Settings → Modules switches one on or off without a reload
     window.addEventListener("kamra:modules-changed", load)
-    return () => window.removeEventListener("kamra:modules-changed", load)
-  }, [property])
+    return () => {
+      live = false
+      window.removeEventListener("kamra:modules-changed", load)
+    }
+  }, [activeProperty?.name])
 
   const apps = visibleApps(roles, modules)
   // the app the desk was last in, kept across reloads of a shared page
@@ -865,7 +870,7 @@ export default function AppShell() {
       {/* Never float over the till / kitchen pass in focus mode. */}
       {!kiosk && (
         <Suspense fallback={null}>
-          {!assistantDisabled() && <HelpPanel />}
+          {activeProperty && !assistantDisabled() && <HelpPanel key={activeProperty.name} />}
           <CommandPalette />
         </Suspense>
       )}
