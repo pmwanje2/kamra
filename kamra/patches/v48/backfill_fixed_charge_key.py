@@ -3,6 +3,7 @@
 
 import re
 from collections import Counter, defaultdict
+from decimal import Decimal
 
 import frappe
 
@@ -69,7 +70,7 @@ def _original_key(move, charge):
 
 def _matching_schedule_key(move, charge):
 	from kamra.fixed_charges import _matches_trigger
-	from kamra.pricing import property_currency
+	from kamra.pricing import property_currency, round_rate_amount
 
 	# The ledger has no schedule key. Equal postings on the same day cannot distinguish
 	# a scheduled charge from a second charge with the same code, description and amount.
@@ -82,10 +83,15 @@ def _matching_schedule_key(move, charge):
 	if not source or not source.reservation or not charge.stay_date:
 		return None
 	res = frappe.get_doc("Reservation", source.reservation)
+	home = property_currency(source.property)
+	currency = charge.contract_currency or home
+	fx = Decimal(str(charge.contract_fx_rate or 0)) if currency != home else Decimal(1)
+	if fx <= 0:
+		return None
 	schedules = frappe.get_all("Reservation Fixed Charge", filters={"parent": res.name,
 		"window_no": source.window_no or 1, "post_count": (">", 0), "charge_type": charge.charge_type,
-		"transaction_code": move.transaction_code, "qty": charge.qty, "unit_price": charge.rate,
-		"currency": property_currency(source.property), "creation": ("<=", move.posted_at)}, fields=["*"])
+		"transaction_code": move.transaction_code, "qty": charge.qty,
+		"currency": currency, "creation": ("<=", move.posted_at)}, fields=["*"])
 	keys = []
 	for row in schedules:
 		if row.post_count == 1 and row.last_posted_business_date != charge.posting_date:
@@ -93,7 +99,17 @@ def _matching_schedule_key(move, charge):
 		description = (row.description or row.charge_type).strip()
 		if row.supplement:
 			description += " · " + row.supplement.strip()
-		if description[:140] != charge.description:
+		# Reproduce the original writer's unit price, line amount and FX note at the booked rate.
+		price = round_rate_amount(row.unit_price, 0, currency=currency)
+		if round_rate_amount(price * fx, 0, currency=home) != Decimal(str(charge.rate)):
+			continue
+		fx_note = ""
+		if currency != home:
+			amount = round_rate_amount(Decimal(str(row.qty)) * price * fx, 0, currency=home)
+			if amount != Decimal(str(charge.amount)):
+				continue
+			fx_note = f" ({currency} {price:,f} @ {fx.normalize():,f})"
+		if description[:140 - len(fx_note)] + fx_note != charge.description:
 			continue
 		if row.frequency == "On Arrival" and charge.stay_date == res.check_in_date:
 			suffix = "arrival"
@@ -119,7 +135,7 @@ def _recover_transfers():
 	recovered = defaultdict(list)
 	for name in predecessors.keys() - destinations.keys():
 		charge = frappe.db.get_value("Folio Charge", name, ["auto_posted", "fixed_charge_key", "stay_date",
-			"charge_type", "qty", "rate", "description", "posting_date"], as_dict=True)
+			"charge_type", "qty", "rate", "amount", "description", "posting_date", "contract_currency", "contract_fx_rate"], as_dict=True)
 		if not charge or not charge.auto_posted or charge.fixed_charge_key:
 			continue
 		row = name
