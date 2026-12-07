@@ -134,3 +134,11 @@ it("fills the full advance using the quoted home settlement precision", async ()
   await click("Full amount")
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')?.value).toBe("10.03")
 })
+
+it.each([2, undefined])("shows the fractional advance received and still due (settlement precision %s)", async home_decimals => {
+  await act(async () => root.render(<DepositPanel reservation="RES" property="Hotel" onChanged={vi.fn()}
+    deposit={{ pct: 10, expected: 201, paid: 100.75, due: 100.25, home_decimals,
+      can_take: true, link_url: null, link_amount: null }} />))
+  const figures = [...host.querySelectorAll("dl dd")].map(el => el.textContent)
+  expect(figures).toEqual([expect.stringContaining("201.00"), expect.stringContaining("100.75"), expect.stringContaining("100.25")])
+})

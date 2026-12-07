@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from unittest.mock import patch
 
@@ -142,14 +143,18 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 		self.assertEqual((posted["folio"], posted["paid"]), (folio, preview["home_amount"]))
 		self.assertAlmostEqual(frappe.get_doc("Folio", folio).balance, -0.05)
 
-	def test_advance_quote_includes_unposted_addon(self):
-		from kamra import cashier
-
+	def _reservation_with_fractional_addon(self):
 		self.publish(TODAY, 10, "USD")
 		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2))
 		tour = frappe.get_doc({"doctype": "Experience", "property": PROP_A, "experience_name": "Tour"}).insert()
 		res.append("addons", {"experience": tour.name, "qty": 1, "rate": 100.25, "amount": 100.25, "gst_rate": 0})
 		res.save()
+		return res
+
+	def test_advance_quote_includes_unposted_addon(self):
+		from kamra import cashier
+
+		res = self._reservation_with_fractional_addon()
 		cashier.open_session(PROP_A, 0)
 		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
 		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
@@ -159,6 +164,45 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 		folio = frappe.get_doc("Folio", posted["folio"])
 		self.assertEqual((folio.grand_total, posted["paid"]), (100.25, 100.30))
 		self.assertAlmostEqual(folio.balance, -0.05)
+
+	def _assert_opening_quote(self, res, total, decimals, paid):
+		from kamra import cashier
+
+		cashier.open_session(PROP_A, 0)
+		preview = ledger.payment_rate(PROP_A, "USD", 10.03, reservation=res.name)
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+		self.assertFalse(frappe.db.get_value("Stay Addon", res.addons[0].name, "posted"))
+		receipt = api.record_advance(res.name, 10.03, currency="USD", quote_id=preview["quote_id"])
+		folio = frappe.get_doc("Folio", receipt["folio"])
+		self.assertEqual(folio.grand_total, total)
+		self.assertEqual((preview["home_decimals"], preview["home_amount"], receipt["paid"]), (decimals, paid, paid))
+		self.assertAlmostEqual(folio.balance, total - paid)
+
+	def test_advance_quote_includes_taxable_cleaning_fee(self):
+		res = self._reservation_with_fractional_addon()
+		frappe.db.set_value("Reservation", res.name, "quote_snapshot", json.dumps({
+			"line_items": [{"component": "cleaning_fee", "amount": 100, "tax_amount": 18}],
+		}))
+		self._assert_opening_quote(res, 218, 0, 100)
+
+	def _taxable_fixed_charge(self, res, window):
+		from kamra.fixed_charges import save_fixed_charge
+		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
+
+		code = _ensure_txn_code("UT-FX-FEE", "Arrival", "Misc", PROP_A)
+		frappe.db.set_value("Transaction Code", code, "default_tax_rate", 18)
+		save_fixed_charge(res.name, {"transaction_code": code, "unit_price": 100, "qty": 1,
+			"frequency": "On Arrival", "start_date": TODAY, "end_date": d(2), "window_no": window})
+
+	def test_advance_quote_includes_arrival_fee_on_guest_window(self):
+		res = self._reservation_with_fractional_addon()
+		self._taxable_fixed_charge(res, 1)
+		self._assert_opening_quote(res, 218, 0, 100)
+
+	def test_advance_quote_excludes_arrival_fee_on_extra_window(self):
+		res = self._reservation_with_fractional_addon()
+		self._taxable_fixed_charge(res, 2)
+		self._assert_opening_quote(res, 100.25, 2, 100.30)
 
 	def test_quote_reports_the_postable_usd_amount(self):
 		self.publish(TODAY, 10, "USD")
