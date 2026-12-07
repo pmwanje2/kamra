@@ -454,3 +454,106 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.assertEqual(cash_row["receipts"], 12.345)
 		self.assertEqual(cash_row["system"], 12.345)
 		self.assertEqual(cash_row["variance"], -0.001)
+
+	def test_no_double_count(self):
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		self._daily_folio()
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                         room=self.room, order_type="Room Service")
+		pos.deliver_order(order["order"])
+		day = audit_report.build(PROP_A, TODAY)["periods"][0]
+		revenue = day["revenue_summary"]
+		self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["banquet_net"]), (0, 200, 0))
+		self.assertEqual((day["transfers"]["pos_to_pms"], revenue["property_net"]), (200, 200))
+		self.assertEqual(sum(r["net"] for r in day["usali_departments"]), revenue["property_net"])
+
+	def test_outlet_identity(self):
+		row = dict(outlet="S", name="S", usali_department="Food & Beverage", food=120,
+		           beverage=0, other=0, total=120, tax=10, gross_total=130,
+		           direct_payments=50, to_rooms=60, direct_bill=20, package_allowance_applied=40)
+		for cash, expected in ((50, "Balanced"), (49, "Out of Balance")):
+			summary = {"outlets": [dict(row, direct_payments=cash)], "folio_source_refs": []}
+			period = audit_report._period(PROP_A, "Day", TODAY, TODAY, 2, outlet_data=summary)
+			rec, = period["outlet_reconciliation"]
+			self.assertEqual(rec["status"], expected)
+			self.assertEqual(rec["difference"], rec["gross"] + rec["allowance"] - rec["direct_tenders"]
+			                 - rec["room_postings"] - rec["house_postings"])
+			self.assertEqual(rec["difference"], 50 - cash)
+
+	def test_ledger_continuity_each_period(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		gross = float(frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Dinner"}, "total"))
+		for period in audit_report.build(PROP_A, TODAY)["periods"]:
+			rows = {r["ledger"]: r for r in period["ledger_continuity"]}
+			self.assertEqual(set(rows), {"Guest", "Deposit", "City", "Package"})
+			for row in rows.values():
+				self.assertEqual((row["unexplained"], row["status"]), (0, "Balanced"))
+				self.assertEqual(row["opening"] + sum(c["amount"] for c in row["components"]), row["closing"])
+			self.assertEqual(rows["Guest"]["closing"], gross)
+		# Break the charge link. The control balance still contains its debit.
+		frappe.db.set_value("Folio Ledger Entry", {"folio": folio, "source_doctype": "Folio Charge"},
+		                    "source_name", "missing-charge")
+		for period in audit_report.build(PROP_A, TODAY)["periods"]:
+			guest = next(r for r in period["ledger_continuity"] if r["ledger"] == "Guest")
+			self.assertEqual((guest["status"], guest["unexplained"]), ("Out of Balance", gross))
+		from types import SimpleNamespace
+		src = SimpleNamespace(in_erp=True, unavailable=False, rows=[])
+		with patch("kamra.erp_books.receivables_source", return_value=src):
+			for payload in ({"movements": [{"reference": "Invoice", "amount": 12}]}, None, RuntimeError()):
+				with patch("kamra.outlet_checks.receivables_movement", side_effect=[payload]) as provider:
+					day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 2)
+					city = next(r for r in day["ledger_continuity"] if r["ledger"] == "City")
+					provider.assert_called_once()
+					self.assertEqual(city["source"], "erp")
+					if isinstance(payload, dict):
+						self.assertEqual(sum(c["amount"] for c in city["components"]), 12)
+					else:
+						self.assertEqual((city["status"], city["closing"]), ("Unverified", None))
+
+	def test_period_nesting(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		for date, equal in (("2031-04-01", 3), ("2031-03-01", 2), (TODAY, 1)):
+			periods = audit_report.build(PROP_A, date)["periods"]
+			for p in periods[:equal]:
+				self.assertEqual({k: v for k, v in p.items() if k != "label"},
+				                 {k: v for k, v in periods[0].items() if k != "label"})
+			nets = [p["revenue_summary"]["property_net"] for p in periods]
+			self.assertEqual(nets, sorted(nets))
+
+	def test_historical_rerun_is_deterministic(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Dinner", 100, gst_rate=0)
+		before = audit_report.build(PROP_A, TODAY)
+		self.assertEqual(before["periods"][0]["revenue_summary"]["property_net"], 100)
+		self.at(d(1), "kamra.folio", "kamra.business_date", "kamra.ledger")
+		frappe.db.set_value("Property", PROP_A, "business_date", d(1))
+		api.add_folio_charge(folio, "Misc", "Breakfast", 50, gst_rate=0)
+		self.assertEqual(audit_report.build(PROP_A, TODAY), before)
+
+	def test_room_summary_usali(self):
+		from kamra import api
+		from kamra.settings import write_kv
+		from kamra.tests.audit_fixtures import guest_folio
+		write_kv(PROP_A, "rate_categories", "Standard\nInvited: complimentary, no ADR\nInternal: house use, no ADR")
+		for room, category in ((self.room, "Invited"), (make_room(PROP_A, self.rt, "103"), "Internal")):
+			res = make_reservation(PROP_A, self.rt, TODAY, d(1), status="Checked In", room=room)
+			frappe.db.set_value("Reservation", res.name, {"source": "Walk-in", "children": 1, "rate_category": category})
+			api.add_folio_charge(guest_folio(res.name), "Room", "Night", 100, gst_rate=0)
+		for i, status in enumerate(("No Show", "Confirmed", "Held")):
+			res = make_reservation(PROP_A, self.rt, d(5+i), d(6+i))
+			frappe.db.set_value("Reservation", res.name, {"status": status, "check_in_date": TODAY,
+			                    "check_out_date": d(1), "is_day_use": int(status == "Confirmed")})
+		with patch.object(audit_report, "_available_room_nights", return_value=2):
+			day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)
+		room = day["room_summary"]
+		for key, expected in dict(room_nights=3, ooo_nights=1, available_usali=3, available_sellable=2,
+		                          sold=2, complimentary=1, house_use=1, walk_ins=2, no_shows=1,
+		                          day_use=1, reservations_confirmed=1, reservations_unconfirmed=1,
+		                          adults=4, children=2, avg_guests_per_room=3, trevpar=100).items():
+			self.assertEqual(room[key], expected, key)
