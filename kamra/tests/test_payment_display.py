@@ -22,7 +22,11 @@ class TestPaymentDisplay(IntegrationTestCase):
 		self.stay = frappe._dict(status="Checked In", check_in_date="2030-01-02")
 		self.enterContext(patch.object(frappe.db, "get_value", side_effect=lambda dt, key, fields, **kw:
 			self.stay.get(fields) if isinstance(fields, str) else self.stay))
-		self.enterContext(patch.object(frappe.db, "exists", return_value=True))
+		def exists(doctype, filters):
+			if doctype == "Payment Entry" and isinstance(filters, dict):
+				return filters == {"name": self.pe.name, "reference_no": self.pe.reference_no}
+			return True
+		self.enterContext(patch.object(frappe.db, "exists", side_effect=exists))
 		self.allowed = self.enterContext(patch.object(frappe, "has_permission", return_value=True))
 		self.enterContext(patch.object(display, "effective_payment_methods", side_effect=lambda prop, enabled_only: [
 			method for method in self.methods if not (enabled_only and method.disabled)]))
@@ -111,3 +115,29 @@ class TestPaymentDisplay(IntegrationTestCase):
 			with self.subTest(reference=reference):
 				self.row.reference = reference
 				self.assertEqual(self.resolve()["reference"], reference)
+
+	def test_readable_legacy_entry_reference(self):
+		self.pe.kamra_idempotency_key = None
+		for token in ("01234567-89ab-cdef-0123-456789abcdef", "0e9fb7a5cd"):
+			with self.subTest(token=token):
+				self.row.reference = "PE"
+				self.pe.reference_no = token
+				self.assertIsNone(self.resolve()["reference"])
+				self.row.reference = token
+				for reference in ("CHQ-88412-STANBIC", "CARD-AUTH-88412", "MPESA-9921", "ACC-PAY-2026-00014", "123456789012"):
+					self.pe.reference_no = reference
+					self.assertEqual(self.resolve()["reference"], reference)
+
+	def test_distinct_hex_bank_reference(self):
+		self.pe.kamra_idempotency_key = "retry-123"
+		self.pe.reference_no = "A123456789B"
+		self.assertEqual(self.resolve()["reference"], "A123456789B")
+
+	def test_folio_and_receipt_show_legacy_cheque_reference(self):
+		from kamra.receipts import _payment
+		self.row.reference = "01234567-89ab-cdef-0123-456789abcdef"
+		self.pe.kamra_idempotency_key = None
+		self.pe.reference_no = "CHQ-88412-STANBIC"
+		self.row.amount = self.pe.received_amount = 10
+		self.assertEqual(self.resolve()["reference"], self.pe.reference_no)
+		self.assertEqual(_payment(self.row, self.pe, "PE", "USD")["reference"], self.pe.reference_no)

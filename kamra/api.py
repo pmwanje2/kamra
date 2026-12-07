@@ -6671,13 +6671,13 @@ def _stay_balance(reservation: str) -> dict:
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Night Auditor", "Kamra Agent", "Finance", "Revenue Manager")
+@require_roles("Front Desk", "Night Auditor", "Kamra Agent", "Finance", "Revenue Manager", reject_blank_property=True)
 def front_desk_snapshot(property: str | None = None, date: str | None = None):
 	"""Everything the front desk needs for one day, in one call."""
 	from kamra.authz import assert_property_access
 	from kamra.business_date import get_business_date
 	from kamra.movements import completed_on, departure_state
-	if not property:
+	if property is None:
 		props = my_properties()
 		if len(props) != 1:
 			frappe.throw(_("Select a property to view its business day."))
@@ -14918,13 +14918,15 @@ def my_connector_credentials(property: str):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Revenue Manager", "Housekeeping")
+@require_roles("Front Desk", "Finance", "Revenue Manager", "Housekeeping", "Night Auditor")
 def linked_records(doctype: str, name: str):
 	"""The connective tissue: for any record, everything it's attached to -
 	guest, reservation(s), folio(s), company, group, event - so every screen
 	can offer one-tap paths to billing and editing. One endpoint, all types."""
-	from kamra.authz import assert_record_access
-	if frappe.db.exists("DocType", doctype):
+	from kamra.authz import assert_guest_access, assert_record_access, restricted_properties
+	if doctype == "Guest":
+		assert_guest_access(name)
+	elif frappe.db.exists("DocType", doctype):
 		assert_record_access(doctype, name)
 	out = {"guest": None, "guest_name": None, "reservations": [],
 	       "folios": [], "company": None, "group_booking": None,
@@ -14989,13 +14991,17 @@ def linked_records(doctype: str, name: str):
 		out["folios"] = folios_for(
 			{"group_booking": name, "folio_type": "Group"})
 	elif doctype == "Guest":
+		filters = {"guest": name}
+		allowed = restricted_properties()
+		if allowed is not None:
+			filters["property"] = ("in", sorted(allowed))
 		out["guest"] = name
 		out["guest_name"] = frappe.db.get_value("Guest", name, "full_name")
 		out["reservations"] = frappe.get_all("Reservation",
-			filters={"guest": name},
+			filters=filters,
 			fields=["name", "status", "check_in_date"],
 			order_by="check_in_date desc", limit=5)
-		out["folios"] = folios_for({"guest": name})[-5:]
+		out["folios"] = folios_for(filters)[-5:]
 	if out["group_booking"] and not out.get("group_name"):
 		out["group_name"] = frappe.db.get_value(
 			"Group Booking", out["group_booking"], "group_name")
