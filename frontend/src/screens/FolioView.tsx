@@ -182,8 +182,9 @@ interface InvoiceData {
   /** Under the ERP accounting bridge: the Sales Invoice behind a settled
    *  folio and its fiscal identifiers (null on an open folio or without it). */
   fiscal?: Fiscal | null
-  /** true when hospitality_kamra.credit_and_rebill is installed on this bridge site */
+  /** The signed-in user can preview and approve charged-night corrections on this folio. */
   charged_night_correction?: boolean
+  /** true when hospitality_kamra.credit_and_rebill is installed on this bridge site */
   bridge_credit_and_rebill?: boolean
   document: {
     title: string
@@ -568,17 +569,19 @@ export default function FolioView() {
     return () => { active = false }
   }, [displayCurrency, name, balanceNow])
 
+  const correctionReservation = data?.folio.name === name && data?.charged_night_correction ? stayRes : undefined
   const grand = data?.folio.grand_total
   useEffect(() => {
-    if (!stayRes || !data?.charged_night_correction) return
-    let active = true
     setToCorrect([])
+    setCorrection({ reason: "", pin: "" })
+    if (!correctionReservation) return
+    let active = true
     call<{ nights: { date: string; charged: number; new: number }[] }>(
-      "kamra.api.correct_charged_nights", { reservation: stayRes, dry_run: 1 })
+      "kamra.api.correct_charged_nights", { reservation: correctionReservation, dry_run: 1 })
       .then((r) => { if (active) setToCorrect(Array.isArray(r?.nights) ? r.nights : []) })
       .catch(() => { if (active) setToCorrect([]) })
     return () => { active = false }
-  }, [data?.charged_night_correction, stayRes, grand])
+  }, [name, correctionReservation, grand])
 
   const rates = loc.tax_rates
   const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)
@@ -2134,7 +2137,7 @@ export default function FolioView() {
                     refreshKey={allowanceKey} onChanged={load} />
                 </div>
               </div>
-              {data.charged_night_correction && toCorrect.length > 0 && folio.status !== "Closed" && (
+              {correctionReservation && toCorrect.length > 0 && folio.status !== "Closed" && (
                 <div className="mt-1 w-full border-t border-line-subtle pt-3">
                   <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-ink">
                     {t("Correct charged nights")}
@@ -2173,7 +2176,7 @@ export default function FolioView() {
                       onClick={() =>
                         act(async () => {
                           await call("kamra.api.correct_charged_nights", {
-                            reservation: stay.reservation,
+                            reservation: correctionReservation,
                             reason: correction.reason.trim(),
                             pin: correction.pin.trim(),
                           })

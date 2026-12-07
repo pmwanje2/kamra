@@ -5544,7 +5544,13 @@ def folio_invoice(folio: str):
 	doc = frappe.get_doc("Folio", folio)
 	prop = frappe.get_doc("Property", doc.property)
 	# an Account folio (raised on a company's AR account) has no stay
-	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else None
+	try:
+		res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else None
+	except frappe.DoesNotExistError:
+		res = None
+	# require_roles checks property access for the folio. Only use a stay in that same scope.
+	if res and res.property != doc.property:
+		res = None
 	pack = loc.pack_for(doc.property)
 	_loc_ctx = pack.invoice_context(prop)
 
@@ -5853,7 +5859,8 @@ def folio_invoice(folio: str):
 		"fiscal": fiscal,
 		"bridge_credit_and_rebill": bool(get_bridge_script(CREDIT_AND_REBILL)),
 		"charged_night_correction": bool(
-			res and correct_charged_nights._kamra_roles.intersection(frappe.get_roles())
+			doc.status == "Open" and not is_void and res and res.status == "Checked In"
+			and _can_approve_charged_nights(frappe.session.user)
 			and _charged_night_correction_block(res) is None
 		),
 		"tax_source": acct_tax["tax_source"],
@@ -11320,6 +11327,10 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	        "amount_after_tax": doc.amount_after_tax}
 
 
+def _can_approve_charged_nights(user: str) -> bool:
+	return bool({"Finance", "Hotel Admin"}.intersection(frappe.get_roles(user)))
+
+
 def _charged_night_correction_block(doc) -> str | None:
 	from kamra.settings import get_setting
 	if get_setting(doc.property, "charged_night_rate_change") != "Correct back-dated rates":
@@ -11385,7 +11396,7 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 		approver = verify_supervisor(doc.property, supervisor or approver, pin)
 	# a folio correction: Finance or Hotel Admin only, whatever other roles
 	# a supervisor list may grow to (the POS's F&B Manager, say)
-	if not {"Finance", "Hotel Admin"} & set(frappe.get_roles(approver)):
+	if not _can_approve_charged_nights(approver):
 		frappe.throw(_("{0} cannot approve this. A rate correction needs a "
 		               "Finance or Hotel Admin user.").format(approver),
 		             frappe.PermissionError)
