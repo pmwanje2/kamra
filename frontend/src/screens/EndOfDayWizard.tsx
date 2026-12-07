@@ -38,7 +38,7 @@ import {
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { CHECK_FIXES } from "../lib/eodFixes"
-import { erpPosUrl } from "../lib/erpBooks"
+import { erpPosUrl, outletTillUrl } from "../lib/erpBooks"
 import AppLink from "../components/AppLink"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
@@ -378,7 +378,7 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
   if (!timing && summary.unexplained_variance == null) return null
   const pos = erpPosUrl()
   // The bridge validates a site-local POS path. Desk routes cannot close outlet tills.
-  const closeUrl = pos && !/^\/app(?:\/|$)/i.test(new URL(pos, window.location.origin).pathname) ? pos : null
+  const canCloseInPos = pos && !/^\/app(?:\/|$)/i.test(new URL(pos, window.location.origin).pathname)
   const amount = (value: number) => [summary.currency, fmtAmount(value, summary.currency, summary.precision)].filter(Boolean).join(" ")
   return (
     <Message tone="warn">
@@ -391,8 +391,10 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
         {items.map((item, index) => {
           const open = item.reason === "open_till" || item.reason === "later_posting_date_unconsolidated"
           let action
-          if (open) action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
-          else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
+          if (open) {
+            const closeUrl = canCloseInPos && outletTillUrl(item.till)
+            action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
+          } else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
           else if (item.reason === "merge_failed") action = t("Retry the POS merge")
           else if (item.reason === "consolidated_after_as_of_date") action = t("Review the invoice posted after cutoff")
           else action = t("Check POS consolidation")
@@ -401,6 +403,10 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
       </ul>
     </Message>
   )
+}
+
+function isHubOrSelf(to: string) {
+  return /^\/end-of-day(?:\/[^/?#]+)?\/?(?:[?#]|$)/i.test(to)
 }
 
 function CheckBlock({
@@ -421,6 +427,7 @@ function CheckBlock({
   const ack = state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
   const hasOutletTills = check.key === "open_tills" && check.items?.some((row) => row.source === "outlet")
+  const showFixHelp = !hasOutletTills || check.items.some((row) => row.source !== "outlet")
   const financeOverride = requiresFinanceOverride(check)
   const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
   const minReasonLen = financeOverride ? 10 : 3
@@ -434,7 +441,7 @@ function CheckBlock({
             {check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
-        {check.resolve && needsAttention && !hasOutletTills && (
+        {check.resolve && needsAttention && !isHubOrSelf(check.resolve) && (
           <AppLink to={check.resolve} className="text-xs text-accent-ink hover:underline">
             {t("Resolve")} →
           </AppLink>
@@ -443,7 +450,7 @@ function CheckBlock({
       {needsAttention && (check.key !== "fx_expiry" || check.unverified) && <p className="text-xs text-muted-ink">
         {hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.") : t(check.action)}
       </p>}
-      {needsAttention && !hasOutletTills && !state.ran && check.severity !== "info" && (
+      {needsAttention && showFixHelp && !state.ran && check.severity !== "info" && (
         <FixHelp check={check} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
@@ -884,7 +891,12 @@ export default function EndOfDayWizard() {
             empty={translate("Every till is closed.")}
             actions={(r) => {
               if (state.ran) return null
-              if (r.source === "outlet") return <span className="text-xs text-muted-ink">{t("Close in outlet POS")}</span>
+              if (r.source === "outlet") {
+                const url = outletTillUrl(typeof r.session === "string" ? r.session : undefined)
+                return url
+                  ? <a href={url} className="text-xs text-accent-ink underline">{t("Close in outlet POS")} <span aria-hidden="true">↗</span></a>
+                  : <span className="text-xs text-muted-ink">{t("Close in outlet POS")}</span>
+              }
               return (
                 <div className="flex flex-wrap items-center justify-end gap-1.5 md:gap-1">
                   <input

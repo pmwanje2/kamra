@@ -257,7 +257,7 @@ def check_open_tills(property: str, bd: str) -> dict:
 	return _check(
 		"open_tills", "Open cashier tills", severity,
 		items, "Close each till under Finance → Cashier: count the cash and "
-		       "record the variance.", "/cashier/sessions")
+		       "record the variance.", "/cashier/sessions" if rows else None)
 
 
 def _local_pos_bills(property: str, bd: str) -> list[dict]:
@@ -666,10 +666,8 @@ def _outlet_posting_item(row):
 	        "total": row["amount"], "room_mismatch": row["mismatch"]}
 
 
-def _room_posting_items(property: str, bd: str):
-	from kamra.erp_books import erp_pos_url
-
-	if erp_pos_url():
+def _room_posting_items(property: str, bd: str, pos_url: str | None):
+	if pos_url:
 		from kamra.outlet_checks import outlet_room_postings, read_outlet_report
 		rows, warning = read_outlet_report(outlet_room_postings, property, bd)
 		items = [_outlet_posting_item(r) for r in rows or []]
@@ -681,7 +679,10 @@ def _room_posting_items(property: str, bd: str):
 
 
 def check_pos_room_postings(property: str, bd: str) -> dict:
-	items, mismatches, warning = _room_posting_items(property, bd)
+	from kamra.erp_books import erp_pos_url
+
+	pos_url = erp_pos_url()
+	items, mismatches, warning = _room_posting_items(property, bd, pos_url)
 	if warning:
 		return _check("pos_room_postings", "Outlet bills charged to rooms", "warn", [], warning["message"],
 		              unverified=True, outlet_warning=warning, mismatches=None, amount=None)
@@ -690,7 +691,7 @@ def check_pos_room_postings(property: str, bd: str) -> dict:
 		"pos_room_postings", "Outlet bills charged to rooms",
 		"warn" if mismatches else "info", items,
 		"Eyeball each bill against the room and guest. A bill on the wrong "
-		"room is moved with a folio transfer, not re-posted.", "/pos-dashboard",
+		"room is moved with a folio transfer, not re-posted.", "/pos" if pos_url else "/pos-dashboard",
 		mismatches=mismatches,
 		amount=_r(sum(i["total"] for i in items), places))
 
@@ -970,14 +971,14 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
 			"All five accounting GL control buckets agree within currency tolerance.",
-			"/end-of-day", unverified=False, summary=result, can_override_gl_variance=False)
+			None, unverified=False, summary=result, can_override_gl_variance=False)
 	variances = [row for row in controls if row.get("status") != "Balanced"]
 	if status == "Unverified" or not variances:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
 			"Accounting GL control tie-out could not be verified. Configure "
 			"control accounts and verify balances before closing.",
-			"/end-of-day", unverified=True, summary=result, can_override_gl_variance=False)
+			None, unverified=True, summary=result, can_override_gl_variance=False)
 	can_override = _tieout_permits_override(result) and can_override_gl_variance(property)
 	has_cutoff_close_role = None
 	if is_cutoff_timing(result):
@@ -990,7 +991,7 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
-		"/end-of-day", unverified=False, summary=result,
+		None, unverified=False, summary=result,
 		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role)
 
 
@@ -1911,12 +1912,13 @@ def _revenue_centres(property, bd, periods):
 	keys = ("outlets", "payments_by_mode", "taxes_by_account", "direct_postings")
 	result = {label: {"outlet_warning": period.get("outlet_warning"), **{k: period[k] for k in keys}} for label, period in (("day", day), ("mtd", mtd))}
 	from kamra.erp_books import erp_pos_url
-	if not erp_pos_url():
+	pos_url = erp_pos_url()
+	if not pos_url:
 		rows, _ = _local_room_postings(property, mtd["from_date"], bd)
 		result["day"]["room_postings"] = [r for r in rows if r["posted_at"] == bd]
 		result["mtd"]["room_postings"] = rows
 		return result
-	day_items, _, warning = _room_posting_items(property, bd)
+	day_items, _, warning = _room_posting_items(property, bd, pos_url)
 	result["day"]["postings_warning"] = warning
 	result["day"]["room_postings"] = day_items
 	if mtd["from_date"] == bd:

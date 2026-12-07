@@ -40,6 +40,13 @@ export function erpPosUrl(): string | undefined {
   return (typeof window === "undefined" ? undefined : window.kamra_erp_pos_url) || undefined
 }
 
+export function outletTillUrl(session?: string | null): string | undefined {
+  const pos = erpPosUrl()
+  if (!pos) return undefined
+  const entries = pos.replace(/\/+$/, "") + "/open-entries"
+  return session?.trim() ? entries + "?entry=" + encodeURIComponent(session) : entries
+}
+
 /** Where an in-app route lives when this app no longer does the job: the ERP
  *  screen that keeps a books route, or the outlet point of sale for /pos. */
 export function externalRoute(path: string): string | undefined {
