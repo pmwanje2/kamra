@@ -159,3 +159,22 @@ it.each([
   if (test.disabled) expect(run).not.toHaveBeenCalled()
   else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
 })
+
+it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  const warning = "Outlet verification unavailable. Figures shown are partial."
+  session.mockResolvedValue({
+    business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    checks: [{ key, title: key, severity: "block", count: 0, items: [], unverified: true, action: warning }],
+    acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert",
+  })
+  await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  const needs = [...host.querySelectorAll("h2")].find(h => h.textContent === "Needs you")?.closest("section")
+  expect(needs?.textContent).toContain(warning)
+  expect(needs?.textContent).not.toContain("Override with reason")
+  expect(needs?.textContent).not.toMatch(/Every till is closed|Every outlet bill is settled/)
+  expect(host.textContent).not.toContain("Everything is clear")
+  expect(button(/^Close /)).toBeDisabled()
+})

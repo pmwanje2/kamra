@@ -1431,6 +1431,46 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			with self.subTest(status=status), patch.object(na_mod, "_fetch_gl_control_tieout", return_value=result):
 				self.assertIsNone(na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)["resolve"])
 
+	def test_front_desk_overview_returns_unverified_outlet_checks(self):
+		self.setting("use_cashier_tills", 0)
+		self.setting("na_block_open_pos", 0)
+		user = ensure_user("ut.eod.desk@test.local", ["Front Desk"])
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise the Front Desk boundary
+		message = frappe._("Outlet verification unavailable. Figures shown are partial.")
+		for reader, key in (("open_outlet_tills", "open_tills"), ("open_outlet_checks", "open_pos_bills")):
+			with self.subTest(key=key), patch("kamra.outlet_checks." + reader, side_effect=frappe.PermissionError):
+				row = next(r for r in na_mod.eod_overview() if r["property"] == PROP_A)
+				self.assertIn(key, row["blocker_keys"])
+				check, = row["unverified_checks"]
+				self.assertEqual((check["key"], check["unverified"], check["severity"], check["action"]),
+				                 (key, True, "block", message))
+				self.assertEqual(self.checks()[key]["action"], message)
+
+	def test_unverified_outlet_blocks_close_even_with_acknowledgement(self):
+		for reader, key in (("open_outlet_tills", "open_tills"), ("open_outlet_checks", "open_pos_bills")):
+			with self.subTest(key=key), patch("kamra.outlet_checks." + reader, side_effect=RuntimeError("Outlet offline")):
+				check = self.checks()[key]
+				self.assertTrue(check["unverified"])
+				self.assertEqual(check["action"], "Outlet offline")
+				self.assertEqual(na_mod.draft_acknowledgements(PROP_A, [check], frappe.as_json([{"key": key}])), [])
+				with self.assertRaises(frappe.ValidationError):
+					self.run_manual()
+				with self.assertRaisesRegex(frappe.ValidationError, "Outlet offline"):
+					self.run_manual(acknowledge=[key], note="Reviewed earlier")
+				self.assertEqual(self.bd(), YESTERDAY)
+
+	def test_verified_outlet_checks_keep_the_normal_payload(self):
+		with patch("kamra.outlet_checks.open_outlet_tills", return_value=[]), patch(
+			"kamra.outlet_checks.open_outlet_checks", return_value=[]
+		):
+			row = next(r for r in na_mod.eod_overview() if r["property"] == PROP_A)
+			self.assertNotIn("unverified_checks", row)
+			checks = self.checks()
+			for key in ("open_tills", "open_pos_bills"):
+				self.assertNotIn("unverified", checks[key])
+				self.assertNotIn("outlet_warning", checks[key])
+				self.assertEqual(checks[key]["items"], [])
+
 	def test_open_tills_resolve_only_for_front_desk_rows(self):
 		with self.outlet_tills({"tills": [{"session": "external", "transactions": 0}]}):
 			outlet_only = na_mod.check_open_tills(PROP_A, YESTERDAY)
@@ -1519,12 +1559,15 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		for key, expected in {"session": "S1", **dict.fromkeys(keys)}.items():
 			with self.subTest(key=key):
 				self.assertEqual(item[key], expected)
+		from kamra.outlet_checks import open_outlet_tills
 		with self.outlet_tills({"tills": [row, {**row, "session": "S1"}]}), self.assertRaisesRegex(
 			ValueError, "Invalid outlet till response"
 		):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 
-	def test_outlet_till_precheck_propagates_provider_errors(self):
+	def test_outlet_till_reader_propagates_provider_errors(self):
+		from kamra.outlet_checks import open_outlet_tills
+
 		row = {"session": "shift", "transactions": 0}
 		bad = [[], {}, {"tills": {}}, {"tills": ["shift"]}, {"tills": [{"transactions": 0}]},
 		       {"tills": [{"session": "shift"}]}]
@@ -1540,16 +1583,16 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			with self.subTest(answer=answer), self.outlet_tills(answer), self.assertRaisesRegex(
 				ValueError, r"^Invalid outlet till response\.$"
 			):
-				na_mod.check_open_tills(PROP_A, YESTERDAY)
+				open_outlet_tills(PROP_A, business_date=YESTERDAY)
 		with self.outlet_tills(RuntimeError("offline")), self.assertRaisesRegex(RuntimeError, "offline"):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 
 		with patch("kamra.erp_bridge.get_bridge_script", return_value=object()), patch(
 			"kamra.erp_bridge.run_bridge_script", return_value="invalid"
 		), self.assertRaisesRegex(ValueError, "Invalid outlet till response"):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 		with self.outlet_tills(TypeError("provider bug")), self.assertRaisesRegex(TypeError, "provider bug"):
-			na_mod.check_open_tills(PROP_A, YESTERDAY)
+			open_outlet_tills(PROP_A, business_date=YESTERDAY)
 
 	def test_scheduled_run_reports_blockers_by_default(self):
 		self.open_till()
