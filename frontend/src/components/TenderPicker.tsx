@@ -82,7 +82,7 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
   const byMode = new Map<string, string[]>()
   for (const { mode, currencies } of mapped) {
     const tt = tenderTypeOf(loc, mode)
-    const allowed = standalone && mode === "Cash" && tt === "Cash"
+    const allowed = standalone && mode === "Cash" && tt === "Cash" && loc.cash_fx_posting_mode !== null
       ? [...currencies.filter((c) => c === home), ...cashCodes]
       : tt === "Foreign Cash"
         ? currencies.filter((c) => c !== home)

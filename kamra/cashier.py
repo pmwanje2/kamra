@@ -84,13 +84,17 @@ def filter_allowed_modes(property: str, modes: list[str], user: str | None = Non
 	return [m for m in modes if m in allowed_set]
 
 
+def cashier_mode_is_allowed(mode: str | None, allowed: list[str] | None) -> bool:
+	return allowed is None or mode in allowed
+
+
 def assert_cashier_mode_allowed(property: str, mode: str | None, user: str | None = None) -> None:
 	if not mode:
 		return
 	if user is None and _agent_bypass():
 		return
 	allowed = cashier_allowed_modes(property, user)
-	if allowed is not None and mode not in allowed:
+	if not cashier_mode_is_allowed(mode, allowed):
 		frappe.throw(
 			frappe._("Your cashier profile is not permitted to take {0}. Allowed modes: {1}.").format(
 				mode, ", ".join(allowed),

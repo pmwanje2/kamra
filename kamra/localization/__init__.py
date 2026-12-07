@@ -515,7 +515,7 @@ def _enabled_tender_matrix(property: str) -> list[dict] | None:
 	return [row for row in matrix if row["mode"] in enabled]
 
 
-def tender_choices(property: str) -> list[dict] | None:
+def tender_choices(property: str, *, cash_fx_allowed: bool = True) -> list[dict] | None:
 	"""An absent bridge uses pack defaults; an invalid installed bridge offers nothing."""
 	from kamra.erp_bridge import UnexpectedResponseType
 	from kamra.ledger import home_currency
@@ -530,7 +530,7 @@ def tender_choices(property: str) -> list[dict] | None:
 	cash = default_mode_for_tender(property, "Cash")
 	if not is_system_payment_method(cash, property) or not any(row["mode"] == cash for row in matrix):
 		return matrix
-	fx = _foreign_cash_mapping(property, matrix)
+	fx = _foreign_cash_mapping(property, matrix) if cash_fx_allowed else None
 	if fx == cash:
 		return matrix
 	home = home_currency(property)

@@ -415,21 +415,22 @@ export default function FolioView() {
   })
   // one key per Record press; reused on retry (#550)
   const [paymentKey, setPaymentKey] = useState(newIdempotencyKey)
-  const folioProperty = data?.folio.property || getCurrentProperty()
+  const folioProperty = data && data.folio.name === name ? data.folio.property || data.property.name : ""
+  const tenderLocale = useLocale(folioProperty)
   const { receipt, prepare, posted } = usePostedReceipt(data?.folio.property || null)
-  const home = data?.property.currency || loc.currency
-  const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!data)
+  const home = data?.property.currency || tenderLocale.currency
+  const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!folioProperty)
   const currentRates = useRef({ property: folioProperty, rates: settlementRates })
   useEffect(() => {
     currentRates.current = { property: folioProperty, rates: settlementRates }
   }, [folioProperty, settlementRates])
-  const availableTenders = tenderModes(loc, home, true)
+  const availableTenders = tenderModes(tenderLocale, home, true)
   const paymentTenders = payment.kind === "Security Deposit"
     ? availableTenders.filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => ({ mode, currencies: [home] }))
     : availableTenders
   const tender = resolveTender(paymentTenders, home, payment)
   const paymentReady = tenderReady(tender, home, settlementRates)
-  const needsReference = ["Instant", "Bank Transfer", "Card"].includes(tenderTypeOf(loc, tender.mode))
+  const needsReference = ["Instant", "Bank Transfer", "Card"].includes(tenderTypeOf(tenderLocale, tender.mode))
   const missingReference = needsReference && !payment.reference.trim()
   const foreign = !!tender.currency && tender.currency !== home
   const [showIn, setShowIn] = useState("")
@@ -682,7 +683,7 @@ export default function FolioView() {
   const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates)
   const tendered = Number(payment.amount)
   const homePayment = payment.kind === "Payment" && tender.currency === home
-  const homeCash = homePayment && tenderTypeOf(loc, tender.mode) === "Cash"
+  const homeCash = homePayment && tenderTypeOf(tenderLocale, tender.mode) === "Cash"
   const paymentAmount = homeCash && fullBalance > 0 ? Math.min(tendered, fullBalance) : tendered
   const closeHint = displayedBalance !== 0 ? t("Settle the balance before closing this folio.")
     : (folio.folio_type || "Guest") === "Guest" && stay.status === "Checked In"
@@ -787,7 +788,7 @@ export default function FolioView() {
           {t("Billing")}
         </Link>
         <div className="flex max-w-full flex-wrap gap-2">
-          {open && displayedBalance > 0 && loc.integrations.payment_gateways.length > 0 && (
+          {open && displayedBalance > 0 && tenderLocale.integrations.payment_gateways.length > 0 && (
             <Button className="min-h-11 sm:min-h-0"
               variant="outline"
               disabled={busy}
@@ -1874,8 +1875,8 @@ export default function FolioView() {
                         )}
                         {canRequestCorrection && <RowCorrection folio={folio.name} row={p.name}
                           home={home} currency={Number(p.fx_amount) > 0 ? p.currency || home : home}
-                          tenderTypes={loc.payment_tender_types}
-                          modes={availableTenders.filter(({ mode }) => mode !== p.mode && tenderTypeOf(loc, mode) !== "Payment Link")} act={act} />}
+                          tenderTypes={tenderLocale.payment_tender_types}
+                          modes={availableTenders.filter(({ mode }) => mode !== p.mode && tenderTypeOf(tenderLocale, mode) !== "Payment Link")} act={act} />}
                       </div>
                     </li>
                   )

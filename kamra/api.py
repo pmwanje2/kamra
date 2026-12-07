@@ -1825,6 +1825,9 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
+		if tender == "Cash" and is_system_payment_method(mode, doc.property):
+			mode = default_mode_for_tender(doc.property, "Foreign Cash")
+			assert_cashier_mode_allowed(doc.property, mode)
 		r = payment_rate(doc.property, currency, amount)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
@@ -1835,11 +1838,6 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if amount <= 0:
 			frappe.throw("Amount must be positive.")
 	currency = currency_home
-	if fx and tender == "Cash" and is_system_payment_method(mode, doc.property):
-		# system Cash + foreign currency maps to the Foreign Cash tender code;
-		# custom Cash-type tenders keep their own mode and stay out of home cash
-		# via currency/fx_amount on Cashier Transaction.
-		mode = default_mode_for_tender(doc.property, "Foreign Cash")
 	doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": kind,
@@ -14913,10 +14911,13 @@ def property_locale(property: str | None = None):
 			date_fmt = candidate if isinstance(candidate, str) else ""
 		except Exception:
 			date_fmt = ""
-	from kamra.cashier import cashier_allowed_modes
+	from kamra.cashier import cashier_allowed_modes, cashier_mode_is_allowed
 	vocab = front_desk_vocabulary(pack, property)
-	t_modes = tender_choices(property)
 	allowed = cashier_allowed_modes(property)
+	cash_fx_allowed = cashier_mode_is_allowed(vocab["cash_fx_posting_mode"], allowed)
+	if not cash_fx_allowed:
+		vocab["cash_fx_posting_mode"] = None
+	t_modes = tender_choices(property, cash_fx_allowed=cash_fx_allowed)
 	if allowed is not None:
 		allowed_set = set(allowed)
 		vocab["payment_modes"] = [m for m in vocab["payment_modes"] if m in allowed_set]
