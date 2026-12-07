@@ -10,6 +10,7 @@ import NoShowDialog from "../src/components/NoShowDialog"
 import type { RoomDetail } from "../src/lib/rooms"
 import { call } from "../src/lib/api"
 
+import TenderPicker, { tenderModes } from "../src/components/TenderPicker"
 import CheckOutDialog from "../src/components/CheckOutDialog"
 import FolioWindowTabs from "../src/components/FolioWindowTabs"
 import POS from "../src/screens/POS"
@@ -225,9 +226,9 @@ it("settles an outlet bill using the displayed mode after checkout refresh", asy
   expect(call).toHaveBeenCalledWith("kamra.pos.pay_order", { order: "MEAL", mode: "Cash" })
 })
 
-function posBill(state: "open" | "paid") {
+function posBill(state: "open" | "paid", paidMode = "Mobile Money") {
   const bill = { name: "MEAL", label: "Lunch", order_type: "Takeaway", state, status: "Confirmed",
-    payment_mode: state === "paid" ? "Mobile Money" : "", creation: "2031-03-12 10:00:00",
+    payment_mode: state === "paid" ? paidMode : "", creation: "2031-03-12 10:00:00",
     items: [], order_total: 100 }
   vi.mocked(call).mockImplementation(async method => {
     switch (method) {
@@ -285,4 +286,33 @@ it("rechecks the outlet correction buttons before changing a paid bill's mode", 
   expect(labels).not.toContain("Bank Transfer")
   await click("Cash")
   expect(call).toHaveBeenCalledWith("kamra.pos.change_payment_mode", { order: "MEAL", mode: "Cash", reason: "" })
+})
+
+it("keeps the Cash row's mapped currencies and selects USD under Cash", async () => {
+  const cash = { mode: "Cash", currencies: ["UGX", "USD"] }
+  const foreignCash = { mode: "Foreign Cash", currencies: ["EUR"] }
+  const loc = { payment_modes: ["Cash", "Foreign Cash"], fx_currencies: ["USD", "EUR"],
+    cash_fx_posting_mode: "Cash", tender_modes: [cash, foreignCash] }
+  const onChange = vi.fn()
+  await render(<TenderPicker home="UGX" chosen={{ mode: "Cash", currency: "UGX" }}
+    modes={tenderModes(loc, "UGX")} rates={{ USD: 3700, EUR: 4000 }} onChange={onChange} />)
+  const buttons = host.querySelectorAll('[aria-label="Tender currency"] button')
+  expect([...buttons].map(button => button.textContent)).toEqual(["UGX", "USD"])
+  await click("USD")
+  expect(onChange).toHaveBeenCalledWith({ mode: "Cash", currency: "USD" })
+  expect(tenderModes({ ...loc, tender_modes: [cash], cash_fx_posting_mode: "Foreign Cash" }, "UGX")).toEqual([cash])
+})
+
+it("hides POS correction when Cash is the only eligible mode on a Cash bill", async () => {
+  posBill("paid", "Cash")
+  const view = () => <OrderView name="MEAL" onBack={vi.fn()} onOpenBill={vi.fn()} />
+  mapped = ["Cash"]
+  await render(view())
+  expect(host.textContent).toContain("Paid by Cash")
+  expect(host.textContent).not.toContain("Wrong payment mode? Change it")
+  expect(host.textContent).not.toContain(noModes)
+  mapped = []
+  await render(view())
+  expect(host.textContent).toContain(noModes)
+  expect(host.textContent).not.toContain("Wrong payment mode? Change it")
 })
