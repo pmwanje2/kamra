@@ -398,9 +398,15 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     await vi.waitFor(() => expect(host.textContent).toContain("Accounting GL control tie-out"))
   }
 
-  it.each(["/end-of-day", "/end-of-day/Grand%20Plaza"])("suppresses legacy Resolve to %s", async resolve => {
+  it.each(["/end-of-day", "/end-of-day/Grand%20Plaza", "/%65nd-of-day/Hotel"])("suppresses legacy Resolve to %s", async resolve => {
     await renderVarianceCheck({ resolve })
     expect([...host.querySelectorAll("a")].some(a => a.textContent?.includes("Resolve"))).toBe(false)
+  })
+
+  it("preserves the separate audit-pack route", async () => {
+    const resolve = "/end-of-day/pack/AUD-1"
+    await renderVarianceCheck({ resolve })
+    expect(host.querySelector(`a[href="${resolve}"]`)?.textContent).toContain("Resolve")
   })
 
   it.each([

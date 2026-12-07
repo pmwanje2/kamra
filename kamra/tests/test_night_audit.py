@@ -1448,6 +1448,15 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			):
 				self.assertEqual(na_mod.check_pos_room_postings(PROP_A, YESTERDAY)["resolve"], target)
 
+	def test_unverified_external_room_postings_keep_pos_destination(self):
+		warning = {"message": "Outlet report unavailable"}
+		with patch("kamra.erp_books.erp_pos_url", return_value="/pos"), patch.object(
+			na_mod, "_room_posting_items", return_value=([], 0, warning)
+		):
+			check = na_mod.check_pos_room_postings(PROP_A, YESTERDAY)
+		self.assertTrue(check["unverified"])
+		self.assertEqual(check["resolve"], "/pos")
+
 	def test_outlet_tills_merge_with_local_sessions(self):
 		local = self.open_till()
 		self.setting("use_cashier_tills", 0)

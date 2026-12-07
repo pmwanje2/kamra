@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot } from "react-dom/client"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { expect, it, vi } from "vitest"
+import { outletTillUrl } from "../src/lib/erpBooks"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 
 const { rpc } = vi.hoisted(() => {
@@ -18,6 +19,57 @@ vi.mock("../src/lib/api", async (original) => ({
 vi.mock("../src/lib/cashierAuth", () => ({
   useCashierAuth: () => ({ withPin: (fn: (pin: string) => unknown) => fn("1234") }),
 }))
+
+it.each([
+  ["//elsewhere.test/pos", undefined],
+  [`//${window.location.host}/pos`, undefined],
+  [`${window.location.origin}//elsewhere.test`, undefined],
+  [`${window.location.origin}/pos`, "/pos/open-entries?entry=S1"],
+  ["javascript:alert(1)", undefined],
+  ["https://elsewhere.test/pos", undefined],
+  ["/pos?desk=1", "/pos/open-entries?desk=1&entry=S1"],
+  ["/pos#frag", "/pos/open-entries?entry=S1"],
+  ["/pos", "/pos/open-entries?entry=S1"],
+])("builds a same-origin till destination from %s", (base, expected) => {
+  vi.stubGlobal("kamra_erp_pos_url", base)
+  try {
+    expect(outletTillUrl(" S1 ")).toBe(expected)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+const dictionaries = import.meta.glob<Record<string, string>>("../src/i18n/locales/*.json", { eager: true, import: "default" })
+const tillKeys = [
+  "Resolve",
+  "Close each till under Finance → Cashier: count the cash and record the variance.",
+  "Close outlet tills in the outlet POS.",
+  "Close outlet tills in the outlet POS. Count and close local tills here.",
+  "Close in outlet POS",
+  "Count and close",
+  "Counted cash",
+  "Open cashier tills",
+  "How to close front-desk tills",
+  "A till that is still open has money in it nobody has counted. Every till should be counted and closed for the business date.",
+  "Count the drawer and close the session on its row below (it asks for the counted cash).",
+  "The cashier has gone home: a manager counts the drawer with the envelope and closes it.",
+  "See every till and who holds it.",
+  "All tills",
+  "The till stays open and rolls into tomorrow with its float and takings. Variance is not recorded for tonight.",
+  "Ask {assistant} to help",
+  "It opens the agent with this check described. You approve what it changes.",
+  "If you override:",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it."
+]
+
+it.each(["ar", "de", "es", "fil", "fr", "id", "pt", "zh-CN"])("translates till actions and guidance in %s", lang => {
+  const dictionary = dictionaries[`../src/i18n/locales/${lang}.json`]
+  expect(tillKeys.filter(key => !dictionary[key]?.trim())).toEqual([])
+})
+
+function AssistantPrompt() {
+  return <p>{useLocation().state?.prompt}</p>
+}
 
 it("routes outlet tills to their POS and only counts local tills in the wizard", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
@@ -38,7 +90,10 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
   try {
     await act(async () => root.render(
       <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
-        <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
+        <Routes>
+          <Route path="/end-of-day/:property" element={<EndOfDayWizard />} />
+          <Route path="/assistant" element={<AssistantPrompt />} />
+        </Routes>
       </MemoryRouter>,
     ))
     expect(host.textContent).not.toContain("Timing difference")
@@ -65,6 +120,10 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
     expect.soft([...host.querySelectorAll('a[href="/cashier/sessions"]')].some(a => a.textContent?.includes("Resolve"))).toBe(true)
     expect(host.textContent).not.toContain(action)
     expect(host.textContent).toContain("close the session on its row below")
+    expect.soft(host.textContent).toContain("How to close front-desk tills")
+    const ask = [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Ask "))
+    await act(async () => ask!.click())
+    expect(host.textContent).toContain("open front-desk tills (count: 1)")
   } finally {
     await act(async () => root.unmount())
     host.remove()
@@ -72,7 +131,8 @@ it("routes outlet tills to their POS and only counts local tills in the wizard",
   }
 })
 
-it("omits cashier navigation for an outlet-only check", async () => {
+it.each([null, "/cashier/sessions"])("omits cashier navigation for an outlet-only check with resolve %s", async resolve => {
+  vi.stubGlobal("kamra_erp_pos_url", "/app/pos")
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const host = document.createElement("div")
   const root = createRoot(host)
@@ -81,7 +141,7 @@ it("omits cashier navigation for an outlet-only check", async () => {
     property_now: "2026-11-24 23:00:00", auto_audit_with_blockers: "Hold and alert",
     reports: [], acknowledgements: [], steps: [], sessions: [],
     checks: [{ key: "open_tills", title: "Open cashier tills", severity: "block", count: 1,
-      items: [{ session: "S1", source: "outlet" }], resolve: null }],
+      items: [{ session: "S1", source: "outlet" }], resolve }],
   })
   try {
     await act(async () => root.render(
@@ -90,7 +150,10 @@ it("omits cashier navigation for an outlet-only check", async () => {
       </MemoryRouter>,
     ))
     expect(host.textContent).toContain("Close in outlet POS")
-    expect(host.querySelector('a[href="/cashier/sessions"]')).toBeNull()
+    expect.soft(host.querySelector("tbody tr a")).toBeNull()
+    expect.soft(host.textContent).not.toContain("Count and close local tills here")
+    expect.soft(host.textContent).not.toContain("How to close front-desk tills")
+    expect.soft(host.querySelector('a[href="/cashier/sessions"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     vi.unstubAllGlobals()
@@ -186,7 +249,7 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
       expect(host.textContent).toMatch(new RegExp("Unexplained variance[^0-9]*" + unexplained))
     }
     const closeTill = [...host.querySelectorAll("a")].find(a => a.textContent === "Close till")
-    expect(closeTill?.getAttribute("href")).toBe(test.link ? test.url + "/open-entries?entry=Pool%20Bar%2012" : undefined)
+    expect(closeTill?.getAttribute("href")).toBe(test.link ? test.url + "/open-entries?entry=Pool+Bar+12" : undefined)
     expect(host.textContent?.includes("Override with reason")).toBe(
       test.kind === "unexplained" && test.allowed ||
       !test.extraReason && (test.reason === cutoff || test.reason === "later_posting_date_unconsolidated"),
