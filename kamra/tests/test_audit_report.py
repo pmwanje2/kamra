@@ -96,8 +96,36 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		                    {"base_rate": 421005.90, "rate": 272300})
 		api.add_folio_charge(folio, "Room", "Night", 272300, gst_rate=0)
 		row, = audit_pack_details.room_charges(PROP_A, TODAY)
-		self.assertEqual(round(float(row["rack_variance_pct"]), 2), -35.32)
+		self.assertAlmostEqual(row["rack_variance_pct"], -0.3532, places=4)
 		self.assertEqual(row["posting_variance"], 0)
+
+		for rack, expected in ((100, -0.20), (0, None)):
+			frappe.db.set_value("Reservation Night Rate", {"parent": res.name, "stay_date": TODAY},
+			                    {"base_rate": rack, "rate": 80})
+			row, = audit_pack_details.room_charges(PROP_A, TODAY)
+			self.assertEqual(row["rack_variance_pct"], expected)
+
+	def test_voided_early_checkin_keeps_sales_type(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Early Check-In Fee", 10, gst_rate=0)
+		charge = frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Early Check-In Fee"})
+		api.void_folio_charge(folio, charge, reason="Waived")
+		rows = audit_pack_details.pms_sales_by_type(PROP_A, TODAY, TODAY)
+		self.assertEqual({row["type"]: row["net"] for row in rows}, {"early_checkin": 0})
+
+	def test_settlement_room_total_includes_adjustment(self):
+		from kamra import api
+		res, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Room", "Night", 100, gst_rate=0)
+		doc = frappe.get_doc("Folio", folio)
+		doc.append("charges", {"posting_date": TODAY, "stay_date": TODAY, "charge_type": "Rate Adjustment",
+		                       "reservation": res.name, "description": "Agreed rate", "qty": 1, "rate": 8, "amount": 8})
+		doc.save(ignore_permissions=True)
+		frappe.db.set_value("Reservation", res.name, {"status": "Checked Out", "check_out_business_date": TODAY})
+		row, = [r for r in audit_pack_details.checked_out_settlements(PROP_A, TODAY) if r.name == folio]
+		self.assertEqual(row.room_revenue, 108)
+		self.assertEqual((row.room_revenue_base, row.adjustment), (100, 8))
 
 	def test_the_day_split_by_source(self):
 		outlet, dosa, gin = self.outlet()
