@@ -43,6 +43,8 @@ class ReceiptFixture(AuditTestCase):
 		row.idempotency_key = None
 		get_doc, exists, get_value, get_meta = frappe.get_doc, frappe.db.exists, frappe.db.get_value, frappe.get_meta
 		def read(dt, *args, **kw):
+			if dt == "Folio" and args == (doc.name,):
+				return doc
 			if dt == "Payment Entry" and args == (pe.name,):
 				return pe
 			return get_doc(dt, *args, **kw)
@@ -52,9 +54,14 @@ class ReceiptFixture(AuditTestCase):
 			if doctype == "Payment Entry" and isinstance(filters, dict):
 				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
 			return get_value(doctype, filters, *args, **kw)
+		def voucher_exists(dt, name, *args, **kwargs):
+			if dt == "Payment Entry" and isinstance(name, dict):
+				return name == {"name": pe.name, "reference_no": pe.reference_no}
+			if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry"):
+				return True
+			return exists(dt, name, *args, **kwargs)
 		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe, "get_doc", side_effect=read), \
-			patch.object(frappe.db, "exists", side_effect=lambda dt, name, *a, **k:
-				True if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry") else exists(dt, name, *a, **k)), \
+			patch.object(frappe.db, "exists", side_effect=voucher_exists), \
 			patch.object(frappe.db, "get_value", side_effect=lookup), patch.object(frappe, "get_meta",
 				side_effect=lambda dt, *a, **k: frappe._dict(has_field=lambda f: f == "kamra_ref")
 				if dt == "Payment Entry" else get_meta(dt, *a, **k)), patch.object(frappe, "has_permission", return_value=True) as permission:
@@ -161,6 +168,26 @@ class TestPaymentReceipt(ReceiptFixture):
 				self.assertIsNone(receipts.payment_receipt(self.folio, row.name)["payment"]["reference"])
 			row.reference = "Card slip 987"
 			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["payment"]["reference"], row.reference)
+
+	def displayed_references(self, payment):
+		from kamra.payment_display import payment_display
+		return (payment_display(self.folio)[payment]["reference"],
+			receipts.payment_receipt(self.folio, payment)["payment"]["reference"])
+
+	def test_keyed_voucher_reference_after_stale_row_uuid(self):
+		with self.bridge() as (row, pe, _):
+			row.reference = "01234567-89ab-cdef-0123-456789abcdef"
+			pe.kamra_idempotency_key = "retry-123"
+			pe.reference_no = "A123456789B"
+			self.assertEqual(self.displayed_references(row.name), ("A123456789B", "A123456789B"))
+
+	def test_unreadable_voucher_reference_on_folio_row(self):
+		with self.bridge() as (row, pe, permission):
+			permission.side_effect = lambda doctype, *args, **kwargs: doctype != "Payment Entry"
+			row.reference = pe.reference_no = "CHQ-88412-STANBIC"
+			self.assertEqual(self.displayed_references(row.name), (None, None))
+			row.reference = "Card slip 987"
+			self.assertEqual(self.displayed_references(row.name), (row.reference, row.reference))
 
 	def test_native_source_requires_matching_folio(self):
 		with self.bridge() as (row, pe, _):

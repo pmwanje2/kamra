@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react"
-import { Link } from "react-router-dom"
+import { Link, useOutletContext } from "react-router-dom"
 import { useRealtime } from "../lib/realtime"
 import {
   BedDouble, LogIn, Users, Banknote, Wallet, Building2, Brush, Receipt,
   PieChart, TrendingUp, BarChart3,
 } from "lucide-react"
-import { call, getCurrentProperty } from "../lib/api"
+import type { ShellContext } from "../AppShell"
+import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { StatCard } from "../components/ui/stat-card"
@@ -115,6 +116,7 @@ function Tile({ icon: Icon, label, value, sub, tone }: {
 
 export default function Dashboard() {
   const { t } = useT()
+  const { property } = useOutletContext<ShellContext>()
   const [scope, setScope] = useState<"property" | "portfolio">("property")
   const [multi, setMulti] = useState(false)
   const [prop, setProp] = useState<PropDash | null>(null)
@@ -130,8 +132,9 @@ export default function Dashboard() {
   const load = useCallback(() => {
     setError(null)
     if (scope === "property") {
+      if (!property) return
       call<PropDash & { figures_hidden?: boolean }>("kamra.dashboards.property_dashboard", {
-        property: getCurrentProperty(),
+        property,
         with_comparison: 1,
       }).then((d) => d.figures_hidden
         ? setError(t("The revenue dashboard is for Finance, Revenue and managers."))
@@ -140,7 +143,7 @@ export default function Dashboard() {
       call<Portfolio>("kamra.dashboards.portfolio_dashboard", {})
         .then(setPort).catch((e) => setError(serverError(e)))
     }
-  }, [scope, t])
+  }, [property, scope, t])
   useEffect(load, [load])
   useRealtime(load)
 

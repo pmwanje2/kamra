@@ -1,5 +1,6 @@
 """Front-desk receipts and their per-document print history."""
 
+import re
 from typing import NamedTuple
 
 import frappe
@@ -136,18 +137,30 @@ def _is_legacy_stay_payment(pe, res):
 		res.get("check_in_date"), res.get("actual_check_in"), res.get("checked_in_at")))
 
 
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+_FRAPPE_HASH = re.compile(r"[0-9a-fA-F]{10,}")
+
+
+def customer_reference(row, pe, key):
+	retry_key = ((pe and pe.get("kamra_idempotency_key")) or "").strip()
+	internal = {key, retry_key, row.name, row.parent, row.get("payment_entry"),
+		row.get("reversal_of"), row.get("idempotency_key")}
+	# Only a voucher with a separate retry key identifies its own reference
+	# as customer data. A legacy folio row can still contain a retry token.
+	for candidate, check_format in ((row.reference, True), (pe and pe.get("reference_no"), not retry_key)):
+		value = (candidate or "").strip()
+		if not value or value in internal or value.startswith(("deposit:", "folio:")):
+			continue
+		if check_format and (_UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit())):
+			continue
+		if not pe and key and frappe.db.exists("Payment Entry", {"name": key, "reference_no": value}):
+			return None
+		return value
+	return None
+
+
 def _payment(row, pe, native_key, home):
-	internal_refs = {native_key, row.name, row.parent, row.get("payment_entry"), row.get("reversal_of"),
-		row.get("idempotency_key"), pe and (pe.get("kamra_idempotency_key") or pe.get("reference_no"))}
-	ref = row.reference
-	if pe and pe.get("kamra_idempotency_key") and pe.get("reference_no"):
-		ref = pe.reference_no
-	if not ref or ref in internal_refs or ref.startswith(("deposit:", "folio:")):
-		ref = None
-	elif not pe and native_key and frappe.db.exists(
-		"Payment Entry", {"name": native_key, "reference_no": ref}
-	):
-		ref = None
+	ref = customer_reference(row, pe, native_key)
 	owner = (pe and pe.owner) or row.owner
 	result = dict(mode=row.mode, amount=row.amount, currency=home if row.fx_amount else row.currency or home, reference=ref,
 		received_by=get_fullname(owner) if owner else None, exchange_rate=row.exchange_rate,

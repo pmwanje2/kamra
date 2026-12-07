@@ -407,17 +407,20 @@ def _values(value) -> list[str]:
 	return [value] if isinstance(value, str) else []
 
 
-def _enforce_property_scope(fn, args, kwargs, scope: dict):
-	"""Check every argument that names a property-scoped record. A no-op
-	for unrestricted users; unknown names are left for the endpoint's own
-	not-found handling."""
+def _enforce_property_scope(fn, args, kwargs, scope: dict, reject_blank_property: bool = False):
+	"""Validate explicit property input when requested, then check record access."""
 	allowed = restricted_properties()
-	if allowed is None:
+	if allowed is None and not reject_blank_property:
 		return
 	try:
 		bound = inspect.signature(fn).bind_partial(*args, **kwargs).arguments
 	except TypeError:
 		bound = kwargs
+	property_value = bound.get("property")
+	if reject_blank_property and isinstance(property_value, str) and not property_value.strip():
+		frappe.throw(frappe._("Property is required."), frappe.ValidationError)
+	if allowed is None:
+		return
 	for arg, value in bound.items():
 		if arg == "property":
 			assert_property_access(value if isinstance(value, str) else None)
@@ -439,7 +442,7 @@ def _enforce_property_scope(fn, args, kwargs, scope: dict):
 					break
 
 
-def require_roles(*roles, scope: dict | None = None):
+def require_roles(*roles, scope: dict | None = None, reject_blank_property: bool = False):
 	"""Allow the listed roles (plus admins). Usage - below the
 	whitelist decorator so the registered function is the guarded one:
 
@@ -467,7 +470,7 @@ def require_roles(*roles, scope: dict | None = None):
 					f"Not permitted - needs one of: {', '.join(role_label(role) for role in sorted(roles))}."
 					if roles else "Not permitted - needs Hotel Admin.",
 					frappe.PermissionError)
-			_enforce_property_scope(fn, args, kwargs, scope)
+			_enforce_property_scope(fn, args, kwargs, scope, reject_blank_property)
 			return fn(*args, **kwargs)
 		# introspectable RBAC: Kamra Agent filters its tool list by this
 		guarded._kamra_roles = allowed
