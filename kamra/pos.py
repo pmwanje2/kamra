@@ -1318,9 +1318,12 @@ def pay_order(order: str, mode: str, pin: str | None = None):
 	doc.save()
 	_flag_cleaning_if_freed(doc)
 	# the till takes what the guest paid: the bill with its tax
-	record_cashier_txn(
-		prop, "Payment", mode, round(float(doc.order_total or 0) + _bill_tax(doc)[1], 2),
+	posted_session = record_cashier_txn(
+		prop, "Payment", mode, doc.settled_bill_gross,
 		pos_order=doc.name, reference=f"POS {doc.name}", session=sess)
+	if not posted_session:
+		# The paid order itself is the payment record when this checkout uses no till.
+		doc.db_set("non_till_payment", doc.settled_bill_gross, update_modified=False)
 	# a paid outlet bill is a (simplified) tax invoice where the pack says so
 	from kamra import localization as loc
 	loc.on_pos_bill_paid(

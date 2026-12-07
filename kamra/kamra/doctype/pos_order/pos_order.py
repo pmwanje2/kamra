@@ -66,6 +66,14 @@ class POSOrder(Document):
 		if self.payment_mode:
 			from kamra.masters import assert_known_payment_method
 			assert_known_payment_method(self.property, self.payment_mode)
+		# Freeze the printed consideration at checkout, before any cashier entry.
+		# A later outlet rate change must not change the historical bill.
+		previous = self.get_doc_before_save()
+		self.settled_bill_gross = previous.settled_bill_gross if previous else 0
+		self.non_till_payment = previous.non_till_payment if previous and self.paid else 0
+		if self.paid and self.status == "Delivered" and not (previous and previous.paid):
+			from kamra.pos import _bill_tax
+			self.settled_bill_gross = round(self.order_total + _bill_tax(self)[1], 2)
 		self.guard_room_posting()
 		self.guard_bill_close()
 		self.stamp_cashier()

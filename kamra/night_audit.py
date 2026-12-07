@@ -1520,6 +1520,15 @@ def _operational_rows(rows, keys):
 	return [_operational_fields(row, keys) for row in rows or [] if isinstance(row, dict)]
 
 
+def _visible_cashier_sessions(sessions):
+	from kamra.dashboards import sees_figures
+	if sees_figures():
+		return sessions
+	return _operational_rows(sessions, (
+		"name", "session", "cashier", "cashier_id", "user", "user_name", "business_date",
+		"status", "terminal", "outlet", "opened_at", "closed_at"))
+
+
 def visible_close_result(result):
 	from kamra.dashboards import sees_figures
 	if not result or sees_figures():
@@ -1550,9 +1559,7 @@ def _strip_figures(pack: dict) -> dict:
 		if key in pack:
 			view[key] = _operational_rows(pack[key], _DESK_STAY_FIELDS)
 	if "cashier_sessions" in pack:
-		view["cashier_sessions"] = _operational_rows(pack["cashier_sessions"], (
-			"name", "session", "cashier", "cashier_id", "user", "user_name", "business_date",
-			"status", "terminal", "outlet", "opened_at", "closed_at"))
+		view["cashier_sessions"] = _visible_cashier_sessions(pack["cashier_sessions"])
 	if isinstance(pack.get("journal"), dict):
 		journal = pack["journal"]
 		view["journal"] = {"business_date": journal.get("business_date"), "lines": _operational_rows(
@@ -1647,6 +1654,8 @@ def rebuild_audit_pack(audit: str):
 				n=cint(run.late_arrivals_held)),
 		}]
 	summary = _pack_summary_from_run(run)
+	if isinstance((prior or {}).get("run"), dict):
+		summary.update(prior["run"])
 	pack = build_pack(
 		run.property, bd, checks=checks, acknowledgements=acks,
 		summary=summary, no_shows=_no_shows_for_pack(run.property, bd),
@@ -2427,7 +2436,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 			        "notes": run.auditor_notes, "acknowledgements": acks,
 			        "checks": checks, "has_pack": bool(pack),
 			        "steps": _step_rows(checks, state, acks, True),
-			        "sessions": pack.get("cashier_sessions") or [], "cashier_warning": pack.get("cashier_warning")}
+			        "sessions": _visible_cashier_sessions(pack.get("cashier_sessions") or []), "cashier_warning": pack.get("cashier_warning")}
 	bd = get_business_date(property)
 	done = frappe.db.get_value(
 		"Night Audit Run", {"property": property, "business_date": bd,
@@ -2451,7 +2460,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	        "blockers": [c["key"] for c in open_blockers(checks)
 	                     if c["key"] not in {a["key"] for a in acks}],
 	        "steps": _step_rows(checks, state, acks, False),
-	        "sessions": sessions}
+	        "sessions": _visible_cashier_sessions(sessions)}
 
 
 @frappe.whitelist(methods=["POST"])

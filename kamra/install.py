@@ -72,14 +72,30 @@ def ensure_mcp_roles():
 
 
 def ensure_staff_roles():
-	"""Roles only - their grants live on the endpoints (@require_roles)
-	and in the doctype JSON, never in custom DocPerms (see below)."""
+	"""Create Kamra staff roles and install grants for roles present on this site."""
 	for role in STAFF_ROLES:
 		if not frappe.db.exists("Role", role):
 			frappe.get_doc({
 				"doctype": "Role", "role_name": role, "desk_access": 0,
 			}).insert(ignore_permissions=True)
 	_mirror_custom_perms("Housekeeping", "Housekeeping Supervisor")
+	ensure_audit_accounts_reads()
+
+
+def ensure_audit_accounts_reads():
+	"""Install standard reads only for accounts roles supplied by another app.
+	Existing Custom DocPerm matrices retain precedence over these defaults."""
+	roles = frappe.get_all("Role", filters={"name": ("in", ("Accounts Manager", "Accounts User"))}, pluck="name")
+	if not roles:
+		return
+	doctype = "Night Audit Run"
+	meta = frappe.get_doc("DocType", doctype)
+	existing = {p.role for p in meta.permissions if not p.permlevel}
+	missing = set(roles) - existing
+	for role in sorted(missing):
+		meta.append("permissions", {"role": role, "read": 1}).db_insert()
+	if missing:
+		frappe.clear_cache(doctype=doctype)
 
 
 def _mirror_custom_perms(from_role: str, to_role: str):
