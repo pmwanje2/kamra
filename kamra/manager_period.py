@@ -19,37 +19,47 @@ def outlet_reconciliation(outlets, places):
 		diff = _round_currency(gross - coverage - room - direct - house, places)
 		rows.append({"outlet": outlet["outlet"], "gross": gross, "allowance": -coverage,
 		             "direct_tenders": direct, "room_postings": room, "house_postings": house,
-		             "difference": diff, "status": "Balanced" if abs(diff) <= 10 ** -places else "Out of Balance"})
+		             "difference": diff, "status": "Balanced" if diff == 0 else "Out of Balance"})
 	return rows
 
 
-def _long_term_ooo(property, start, end):
-	"""Count intersecting room nights once, merging overlapping maintenance blocks."""
+def _maintenance_spans(property, end):
+	"""Union contiguous maintenance intervals per room. A release ends its interval."""
 	blocks = frappe.db.sql("""
-		SELECT room, from_date, to_date FROM `tabRoom Block`
-		WHERE property=%s AND block_status='Active' AND reason='Maintenance' AND from_date <= %s
-		ORDER BY room, from_date""", (property, end))
+		SELECT room, from_date, IF(block_status='Released' AND DATE(released_on)<=%s,
+		       LEAST(to_date, DATE(released_on)), to_date)
+		FROM `tabRoom Block` WHERE property=%s AND reason='Maintenance' AND from_date <= %s
+		ORDER BY room, from_date""", (end, property, end))
 	spans = []
 	for room, lo, hi in blocks:
+		if hi is None or hi <= lo:
+			continue
 		if spans and spans[-1][0] == room and lo <= spans[-1][2]:
 			spans[-1][2] = max(spans[-1][2], hi)
 		else:
 			spans.append([room, lo, hi])
-	return sum(max(0, (min(hi, add_days(end, 1)) - max(lo, start)).days)
-	           for _, lo, hi in spans if hi > add_months(lo, 6))
+	return spans
 
 
-def room_summary(property, start, end, inventory, available, sold, rules, figures, trevpar):
+def _excluded_nights(spans, start, end, *, long_term=False):
+	"""USALI retains maintenance of up to six calendar months. Sellable excludes every blocked night."""
+	stop = add_days(end, 1)
+	return sum(max(0, (min(hi, stop) - max(lo, start)).days)
+	           for _, lo, hi in spans if not long_term or hi > add_months(lo, 6))
+
+
+def room_summary(property, start, end, inventory, available, rooms, rules, figures, trevpar, spans):
 	start, end = getdate(start), getdate(end)
+	sold = rooms["rooms_sold"]
 	room_nights = inventory * ((end - start).days + 1)
-	data = dict(room_nights=room_nights, available_usali=max(0, room_nights - _long_term_ooo(property, start, end)), available_sellable=available,
-	            ooo_nights=room_nights - available, sold=sold, complimentary=0, house_use=0, adults=0,
-	            children=0, no_shows=0, day_use=0, reservations_confirmed=0, reservations_unconfirmed=0,
-	            walk_ins=0, trevpar=trevpar)
-	for category, count in figures["rooms_by_category"].items():
+	data = dict(room_nights=room_nights, available_usali=max(0, room_nights - _excluded_nights(spans, start, end, long_term=True)),
+	            available_sellable=available, ooo_nights=room_nights - available, sold=sold,
+	            complimentary=0, house_use=0, adults=0, children=0, no_shows=0, day_use=0,
+	            reservations_confirmed=0, reservations_unconfirmed=0, walk_ins=0, trevpar=trevpar)
+	for category, posting in rooms["by_category"].items():
 		group = rules.report_groups.get(category)
 		if group:
-			data[group] += count
+			data[group] += posting["rooms"]
 	for key in ("occupancy_pct", "revpar", "adr"):
 		data[key] = figures[key]
 	rows = frappe.db.sql("""
@@ -58,13 +68,21 @@ def room_summary(property, start, end, inventory, available, sold, rules, figure
 		       SUM(is_day_use AND check_in_date >= %(s)s) AS day_use,
 		       SUM(source='Walk-in' AND check_in_date >= %(s)s) AS walk_ins,
 		       SUM(adults * nights) AS adults, SUM(children * nights) AS children
-		FROM (SELECT status, adults, children, is_day_use, source, check_in_date,
+		FROM (SELECT COALESCE(
+		                 (SELECT changes.prior FROM JSON_TABLE(COALESCE(NULLIF(r.audit_status_history,''),'[]'),
+		                     '$[*]' COLUMNS(day DATE PATH '$.day', prior VARCHAR(32) PATH '$.before')) changes
+		                  WHERE changes.day > %(e)s ORDER BY changes.day LIMIT 1),
+		                 CASE WHEN status='Cancelled' AND DATE(cancelled_on)>%(e)s
+		                           AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.audit_status_history,'$[last].after')),'')!='Cancelled'
+		                      THEN 'Confirmed' ELSE status END) AS status,
+		             adults, children, is_day_use, source, check_in_date,
 		             GREATEST(0, DATEDIFF(LEAST(DATE_ADD(%(e)s, INTERVAL 1 DAY),
 		                      COALESCE(check_out_business_date,check_out_date)),
 		                      GREATEST(check_in_date,%(s)s))) AS nights
-		      FROM `tabReservation` WHERE property=%(p)s AND check_in_date <= %(e)s
+		      FROM `tabReservation` r WHERE property=%(p)s AND check_in_date <= %(e)s
+		      AND (NULLIF(r.audit_status_history,'') IS NOT NULL OR DATE(r.creation) <= %(e)s)
 		      AND GREATEST(check_in_date,COALESCE(check_out_business_date,check_out_date)) >= %(s)s) stays
-		GROUP BY status""", {"p": property, "s": start, "e": end}, as_dict=True)
+		WHERE status!='' GROUP BY status""", {"p": property, "s": start, "e": end}, as_dict=True)
 	for row in rows:
 		if row.status != "Cancelled":
 			data["day_use"] += int(row.day_use or 0)

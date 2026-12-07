@@ -2737,6 +2737,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		frappe.throw("Both folios must be open to transfer charges.")
 	from kamra.ledger import ledger_charges, reverse_ledger_for_charge
 	moved = []
+	transfer_records = []
 	# a voided line and its reversal (a split's too) net to nothing and stay
 	# on the folio they were posted to, as the bridge's void fences need: a
 	# move of the whole bill leaves them, and moves what stands in their place
@@ -2792,12 +2793,21 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		moved.append(dst.charges[-1])
 		src.charges.remove(row)
 		# the line leaves this folio's ledger and joins the target's
-		reverse_ledger_for_charge(src.property, src.name, row.name,
-		                          f"to {dst.name}", prefix="TRANSFER")
+		reversal = reverse_ledger_for_charge(src.property, src.name, row.name,
+		                                     f"to {dst.name}", prefix="TRANSFER")
+		if reversal:
+			transfer_records.append((reversal, moved[-1], row))
 	_recalculate(src)
 	_recalculate(dst)
 	src.save(ignore_permissions=True)
 	dst.save(ignore_permissions=True)
+	for reversal, target, original in transfer_records:
+		# The source child is deleted on a window transfer. Retain its posted
+		# amount and identity on the reversal that links both window postings.
+		frappe.db.set_value("Folio Ledger Entry", reversal, {
+			"transfer_target_charge": target.name, "transfer_source_total": original.total or original.amount,
+			"transfer_source_ref": original.get("source_ref"),
+		}, update_modified=False)
 	ledger_charges(dst, moved)
 	import kamra.ledger as _ledger_mod
 	if hasattr(_ledger_mod, "sync_folio_rounding_ledger"):
@@ -3828,7 +3838,11 @@ def apply_no_show(res, pol, decision, business_date) -> dict:
 	the night audit and by the End of Day "Mark no-show" action, so both
 	charge the same way. Returns the audit pack's no-show row."""
 	before = res.status
-	frappe.db.set_value("Reservation", res.name, "status", "No Show")
+	from kamra.reservation_state import audit_status_change
+	history = res.get("audit_status_history")
+	frappe.db.set_value("Reservation", res.name, {
+		"status": "No Show", "audit_status_history": audit_status_change(history, business_date, before, "No Show"),
+	})
 	# a direct status write skips the Reservation doc events, so tell the
 	# webhook subscribers here
 	from kamra.webhooks import emit, reservation_payload

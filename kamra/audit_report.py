@@ -315,30 +315,17 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 	        line("Taxes & Levies", 0, levy)]
 
 
-def _available_room_nights(property, start, end, inventory):
+def _available_room_nights(property, start, end, inventory, spans):
 	from kamra.business_date import get_business_date
-	from kamra.reports import _out_of_order
-
-	if not inventory:
-		return 0
+	from kamra.manager_period import _excluded_nights
 	start, end = getdate(start), getdate(end)
+	excluded = _excluded_nights(spans, start, end)
 	business = getdate(get_business_date(property))
-	past_end = min(getdate(add_days(end, 1)), business)
-	blocks = frappe.db.sql("""
-		SELECT room, from_date, to_date FROM `tabRoom Block`
-		WHERE property=%s AND block_status='Active' AND reason='Maintenance'
-		  AND from_date < %s AND to_date > %s ORDER BY room, from_date""",
-		(property, past_end, start)) if start < past_end else []
-	excluded = 0
-	last_end = {}
-	for room, begins, ends in blocks:
-		lo = max(start, begins, last_end.get(room, start))
-		hi = min(past_end, ends)
-		excluded += max(0, (hi - lo).days)
-		last_end[room] = max(lo, hi)
-	open_days = max(0, (end - max(start, business)).days + 1)
-	if open_days:
-		excluded += open_days * _out_of_order(property, str(business), True)
+	if start <= business <= end:
+		blocked = {room for room, lo, hi in spans if lo <= business < hi}
+		live = frappe.get_all("Room", filters={"property": property, "housekeeping_status": "Out of Order"},
+		                      pluck="name", limit_page_length=0)
+		excluded += len(set(live) - blocked)
 	return max(0, inventory * ((end - start).days + 1) - excluded)
 
 
@@ -357,7 +344,9 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	food = sum(o["food"] for o in fnb) + f["food"]
 	bev = sum(o["beverage"] for o in fnb) + f["beverage"]
 	nights = rooms["rooms_sold"]
-	available = _available_room_nights(property, start, end, total_rooms)
+	from kamra.manager_period import _maintenance_spans
+	spans = _maintenance_spans(property, end)
+	available = _available_room_nights(property, start, end, total_rooms, spans)
 	# ADR, RevPAR and occupancy as every report counts them, by the
 	# property's rate categories (kamra.room_statistics)
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=nights,
@@ -404,7 +393,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		                    "property_gross": _round_currency(total + tax, places)},
 		"collections": {k: collections[k] for k in ("modes", "transfers", "grand_total")},
 		"outlet_reconciliation": reconciliation,
-		"room_summary": room_summary(property, start, end, total_rooms, available, nights, rules, figures, trevpar),
+		"room_summary": room_summary(property, start, end, total_rooms, available, rooms, rules, figures, trevpar, spans),
 		"ledger_continuity": continuity if continuity is not None else _balances(property, start, end, refs=refs),
 		"usali_departments": tree, "tax": _round_currency(tax, places),
 		"gross_revenue": _round_currency(total + tax, places), "pass_through": _round_currency(pass_through, places),
@@ -443,21 +432,62 @@ def _period_balances(property, start, end, refs):
 			WHERE property=%(p)s AND business_date """ + bound + " GROUP BY ledger", params))
 	opening = cumulative("< %(s)s")
 	closing = cumulative("<= %(e)s")
-	ref_condition = "fc.source_ref IN %(refs)s OR " if refs else ""
+	# A transfer reversal archives the removed charge and identifies the new
+	# child on the receiving window. Older moves have only the linked reversal.
+	ref_condition = ("COALESCE(NULLIF(orig.source_ref,''), NULLIF(fc.source_ref,''), "
+	                 "sent.transfer_source_ref, e.transfer_source_ref) IN %(refs)s OR ") if refs else ""
+	from kamra.ledger import ADVANCE_APPLIED
+	params["advance_applied"] = ADVANCE_APPLIED
 	movements = frappe.db.sql("""
 		SELECT e.ledger, CASE
-		    WHEN e.source_doctype='Folio Charge' AND (fc.name IS NULL
-		         OR (IFNULL(e.reversal_of,'')='' AND fc.posting_date != e.business_date)) THEN NULL
 		    WHEN e.source_doctype='Folio Charge' AND (""" + ref_condition + """ native.name IS NOT NULL)
 		         THEN 'pos_transfers'
 		    WHEN e.source_doctype='Folio Charge' THEN 'charges_posted'
 		    ELSE COALESCE(NULLIF(e.source_doctype,''),'ledger_entry') END AS kind,
-		    IF(e.credit != 0,'credit','debit') AS side, SUM(e.debit), SUM(e.credit)
+		    IF(e.credit != 0,'credit','debit') AS side, SUM(e.debit), SUM(e.credit),
+		    SUM(CASE
+		        WHEN e.source_doctype='Folio Charge' THEN CASE
+		            WHEN fc.name IS NOT NULL AND (fc.posting_date=e.business_date OR
+		                 IFNULL(e.reversal_of,'')!='' OR received.business_date=e.business_date OR
+		                 (fc.posting_date<e.business_date AND EXISTS (
+		                      SELECT 1 FROM `tabFolio Ledger Entry` legacy
+		                      WHERE legacy.property=e.property AND legacy.business_date=e.business_date
+		                        AND legacy.source_doctype='Folio Charge' AND legacy.ledger=e.ledger
+		                        AND NULLIF(legacy.transfer_target_charge,'') IS NULL
+		                        AND NULLIF(legacy.reversal_of,'') IS NOT NULL
+		                        AND legacy.description=CONCAT('TRANSFER: to ', e.folio)
+		                        AND legacy.credit-legacy.debit=COALESCE(NULLIF(fc.total,0),fc.amount))))
+		                THEN COALESCE(NULLIF(fc.total,0),fc.amount)
+		            WHEN NULLIF(sent.transfer_target_charge,'') IS NOT NULL THEN sent.transfer_source_total
+		            WHEN NULLIF(e.transfer_target_charge,'') IS NOT NULL THEN -e.transfer_source_total
+		            WHEN sent.name IS NOT NULL THEN sent.credit-sent.debit
+		            WHEN e.description LIKE 'TRANSFER: to %%' THEN prior.credit-prior.debit END
+		        WHEN e.source_doctype IN ('Folio Payment','Security Deposit Refund') THEN CASE
+		            WHEN fp.name IS NULL THEN NULL
+		            WHEN e.description=%(advance_applied)s THEN e.debit-e.credit
+		            WHEN IFNULL(fp.transfer_group_key,'')!='' AND partner.name IS NOT NULL
+		                 THEN -fp.amount - (partner.debit-partner.credit)
+		            ELSE -fp.amount END
+		        ELSE e.debit-e.credit END)
 		FROM `tabFolio Ledger Entry` e
 		LEFT JOIN `tabFolio Charge` fc ON e.source_doctype='Folio Charge'
 			AND fc.name=e.source_name AND fc.parent=e.folio
+		LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of AND orig.parent=fc.parent
+		LEFT JOIN `tabFolio Ledger Entry` sent ON e.source_doctype='Folio Charge'
+			AND sent.reversal_of=e.name AND sent.property=e.property AND sent.folio=e.folio
+			AND sent.source_name=e.source_name AND sent.description LIKE 'TRANSFER: to %%'
+		LEFT JOIN `tabFolio Ledger Entry` prior ON prior.name=e.reversal_of
+			AND prior.property=e.property AND prior.folio=e.folio AND prior.source_name=e.source_name
+		LEFT JOIN `tabFolio Ledger Entry` received ON received.property=e.property
+			AND received.transfer_target_charge=e.source_name AND e.source_doctype='Folio Charge'
+		LEFT JOIN `tabFolio Payment` fp ON fp.name=e.source_name AND fp.parent=e.folio
+			AND e.source_doctype IN ('Folio Payment','Security Deposit Refund')
+		LEFT JOIN `tabFolio Ledger Entry` partner ON IFNULL(fp.transfer_group_key,'')!=''
+			AND partner.property=e.property AND partner.folio=e.folio AND partner.source_name=fp.name
+			AND partner.source_doctype='Folio Payment' AND partner.ledger!=e.ledger
+			AND partner.business_date=e.business_date AND partner.description=e.description
 		LEFT JOIN `tabPOS Order` native ON native.property=e.property
-			AND native.name=REGEXP_SUBSTR(fc.description,%(pattern)s)
+			AND native.name=REGEXP_SUBSTR(COALESCE(orig.description,fc.description,prior.description,e.description),%(pattern)s)
 		WHERE e.property=%(p)s AND e.business_date BETWEEN %(s)s AND %(e)s AND e.ledger!='AR'
 		GROUP BY e.ledger, e.source_doctype, kind, side ORDER BY e.ledger, kind, side""", params)
 	src = receivables_source(property, strict=False)
@@ -468,19 +498,19 @@ def _period_balances(property, start, end, refs):
 		opening["AR"], closing["AR"] = before["balance"], after["balance"]
 		city_details = {k: after[k] for k in ("city_receipts", "write_offs")}
 		movements += frappe.db.sql("""
-			SELECT 'AR', kind, IF(credit != 0,'credit','debit') AS side, SUM(debit), SUM(credit)
+			SELECT 'AR', kind, IF(credit != 0,'credit','debit') AS side, SUM(debit), SUM(credit), SUM(debit-credit)
 			FROM `tabCity Ledger Entry` WHERE property=%(p)s AND posting_date BETWEEN %(s)s AND %(e)s
 			GROUP BY kind, side ORDER BY kind, side""", params)
 	components = defaultdict(lambda: defaultdict(float))
 	debits, credits = defaultdict(float), defaultdict(float)
-	for ledger, kind, side, debit, credit in movements:
+	for ledger, kind, side, debit, credit, explained in movements:
 		debits[ledger] += flt(debit)
 		credits[ledger] += flt(credit)
-		if kind is not None:
+		if explained is not None:
 			key = kind.lower().replace(" ", "_")
 			if kind not in ("charges_posted", "pos_transfers"):
 				key += "_" + side
-			components[ledger][key] += flt(debit) - flt(credit)
+			components[ledger][key] += flt(explained)
 	legacy, proof = [], []
 	for ledger, label in LEDGERS:
 		is_erp = ledger == "AR" and src.in_erp

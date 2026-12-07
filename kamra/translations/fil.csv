@@ -142,3 +142,7 @@ Property is required.,Kailangang pumili ng property.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Kumpirmahin ang iyong pagkakakilanlan gamit ang sentralisadong pag-login upang magtakda ng PIN.
 No foreign cash payment method is enabled at this property.,Walang pinaganang paraan ng pagbabayad gamit ang dayuhang salapi sa hotel na ito.
 Fixed Charge Posting Key,Susi sa pagtatala ng nakapirming singil
+Audit Status History,Kasaysayan ng katayuan para sa audit
+Transferred Charge,Inilipat na singil
+Transferred Source Reference,Sanggunian ng orihinal na singil
+Transferred Source Total,Kabuuan ng orihinal na singil

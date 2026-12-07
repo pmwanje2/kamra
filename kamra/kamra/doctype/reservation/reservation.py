@@ -727,6 +727,12 @@ class Reservation(Document):
 		# and cleared only through clear_channel_review (role check + audit log).
 		# Any insert with them set or save that changes them is refused.
 		prev_doc = None if self.is_new() else self.get_doc_before_save()
+		self.audit_status_history = prev_doc.get("audit_status_history") if prev_doc else None
+		if not prev_doc or self.status != prev_doc.status:
+			from kamra.business_date import get_business_date
+			from kamra.reservation_state import audit_status_change
+			self.audit_status_history = audit_status_change(self.audit_status_history, get_business_date(self.property),
+			                                               prev_doc.status if prev_doc else None, self.status)
 		# Arrival owns this snapshot, including during ordinary Desk/REST edits.
 		self.set("occupied_members", prev_doc.get("occupied_members") if prev_doc else [])
 		if prev_doc and prev_doc.status == "Checked In" and self.status == "Confirmed":

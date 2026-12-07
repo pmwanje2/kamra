@@ -3227,3 +3227,7 @@ Finance or Hotel Admin must close,Finanzas o el administrador del hotel deben ce
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Confirme su identidad mediante el inicio de sesión centralizado para configurar un PIN.
 No foreign cash payment method is enabled at this property.,No hay ningún método de pago en efectivo en moneda extranjera habilitado en este establecimiento.
 Fixed Charge Posting Key,Clave de contabilización del cargo fijo
+Audit Status History,Historial de estados de auditoría
+Transferred Charge,Cargo transferido
+Transferred Source Reference,Referencia del cargo original transferido
+Transferred Source Total,Total del cargo original transferido

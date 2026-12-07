@@ -1422,6 +1422,9 @@ def night_audit_pack(audit: str):
 		 "exceptions", "auditor_notes", "report_pack", "creation"], as_dict=True)
 	from kamra.crs import assert_property_access
 	assert_property_access(run.property)
+	from kamra.dashboards import sees_figures
+	if not sees_figures():
+		run.pop("amount_posted", None)
 	raw = run.pop("report_pack", None)
 	run["business_date"] = _iso(run.business_date)
 	run["creation"] = _iso(run.creation)
@@ -1452,7 +1455,7 @@ PACK_FIGURE_SECTIONS = ("approvals_waived", "fixed_rate_variance", "statistics",
                         "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
                         "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
                         "cashier_collections_by_mode", "cashier_collections_by_user",
-                        "pos_audit", "receipt_detail", "pms_sales_by_type")
+                        "pos_audit", "pos_room_postings", "receipt_detail", "pms_sales_by_type")
 PACK_FIGURE_REPORTS = ("approvals_waived", "fixed_rate_variance", "audit_report", "manager_flash", "city_ledger", "deposit_ledger",
                        "trial_balance", "occupancy", "revenue_centres", "daily_audit", "pos_audit", "manager_report")
 
@@ -1467,6 +1470,8 @@ def _strip_figures(pack: dict) -> dict:
 	from kamra.dashboards import sees_figures
 	if sees_figures():
 		return pack
+	if isinstance(pack.get("run"), dict):
+		pack["run"].pop("amount_posted", None)
 	for key in PACK_FIGURE_SECTIONS:
 		pack.pop(key, None)
 	if "acknowledgements" in pack:
