@@ -520,10 +520,13 @@ export default function Today() {
   )
   const [layoutInfo, setLayoutInfo] = useState<TodayLayoutInfo | null>(null)
   const [customizing, setCustomizing] = useState(false)
+  const property = getCurrentProperty({ confirmedOnly: true })
   useEffect(() => {
-    getTodayLayout()
+    if (!property) return
+    let live = true
+    getTodayLayout(property)
       .then((info) => {
-        if (info && info.layout) {
+        if (live && info && info.layout) {
           setLayoutInfo(info)
           setLayout(info.layout)
         }
@@ -531,9 +534,9 @@ export default function Today() {
       .catch(() => {
         /* keep the cached / built-in layout */
       })
-  }, [])
+    return () => { live = false }
+  }, [property])
 
-  const property = getCurrentProperty({ confirmedOnly: true })
   const refresh = useCallback(async () => {
     if (!property) return
     try {

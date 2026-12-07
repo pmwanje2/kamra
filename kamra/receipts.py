@@ -1,5 +1,6 @@
 """Front-desk receipts and their per-document print history."""
 
+import re
 from typing import NamedTuple
 
 import frappe
@@ -136,15 +137,29 @@ def _is_legacy_stay_payment(pe, res):
 		res.get("check_in_date"), res.get("actual_check_in"), res.get("checked_in_at")))
 
 
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+_FRAPPE_HASH = re.compile(r"[0-9a-fA-F]{10,}")
+
+
+def customer_reference(row, pe, key):
+	retry_key = pe and pe.get("kamra_idempotency_key")
+	internal = {key, retry_key, row.name, row.parent, row.get("payment_entry"),
+		row.get("reversal_of"), row.get("idempotency_key")}
+	for value in (row.reference, pe and pe.get("reference_no")):
+		value = (value or "").strip()
+		# Numeric bank reference numbers can be as long as a document hash.
+		if not (retry_key or "").strip() and (
+			_UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit())
+		):
+			continue
+		if value and value not in internal and not value.startswith(("deposit:", "folio:")):
+			return value
+	return None
+
+
 def _payment(row, pe, native_key, home):
-	internal_refs = {native_key, row.name, row.parent, row.get("payment_entry"), row.get("reversal_of"),
-		row.get("idempotency_key"), pe and (pe.get("kamra_idempotency_key") or pe.get("reference_no"))}
-	ref = row.reference
-	if pe and pe.get("kamra_idempotency_key") and pe.get("reference_no"):
-		ref = pe.reference_no
-	if not ref or ref in internal_refs or ref.startswith(("deposit:", "folio:")):
-		ref = None
-	elif not pe and native_key and frappe.db.exists(
+	ref = customer_reference(row, pe, native_key)
+	if ref and not pe and native_key and frappe.db.exists(
 		"Payment Entry", {"name": native_key, "reference_no": ref}
 	):
 		ref = None

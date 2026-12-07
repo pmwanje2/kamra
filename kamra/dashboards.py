@@ -259,7 +259,7 @@ def _pending_tariffs(property):
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Revenue Manager", "Night Auditor", "Hotel Admin",
-               "Kamra Agent")
+               "Kamra Agent", reject_blank_property=True)
 def property_dashboard(property: str, date: str | None = None, with_comparison: int = 0):
 	"""Everything one hotel's dashboard needs, by department. The year on
 	year comparison is heavy, so only the Dashboard screen asks for it."""

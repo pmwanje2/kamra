@@ -339,9 +339,9 @@ function remember(info: TodayLayoutInfo) {
   return info
 }
 
-export const getTodayLayout = () =>
+export const getTodayLayout = (property: string) =>
   call<TodayLayoutInfo>("kamra.today_layout.get_today_layout", {
-    property: getCurrentProperty(),
+    property,
   }).then(remember)
 
 export const saveTodayLayout = (layout: TodayLayout) =>

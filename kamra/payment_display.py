@@ -1,13 +1,11 @@
 """Read-only customer-facing labels for folio payments."""
 
-import re
-
 import frappe
 from frappe.utils import get_datetime, getdate
 
 from kamra.authz import require_roles
 from kamra.masters import effective_payment_methods
-from kamra.receipts import _native_link
+from kamra.receipts import _native_link, customer_reference
 
 
 def _entry(folio, row):
@@ -25,22 +23,6 @@ def _entry(folio, row):
 		messages[:] = saved
 		frappe.local.message_log = messages
 	return key or link, None
-
-
-_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
-_FRAPPE_HASH = re.compile(r"[0-9a-fA-F]{10,}")
-
-
-def _reference(row, pe, key):
-	internal = {key, row.get("idempotency_key"), pe and pe.get("kamra_idempotency_key")}
-	for value in (row.reference, pe and pe.get("reference_no")):
-		value = (value or "").strip()
-		# Numeric bank reference numbers can be as long as a document hash.
-		if _UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit()):
-			continue
-		if value and value not in internal and not value.startswith(("deposit:", "folio:")):
-			return value
-	return None
 
 
 def _in_house_payment(stay, row, pe):
@@ -87,5 +69,5 @@ def payment_display(folio: str) -> dict:
 		if kind == "Advance":
 			kind = "Payment" if _in_house_payment(stay, row, pe) else "Deposit"
 		result[row.name] = {"mode_label": tender or labels.get(mode) or mode or row.mode or "",
-			"display_kind": kind or "Payment", "reference": _reference(row, pe, key)}
+			"display_kind": kind or "Payment", "reference": customer_reference(row, pe, key)}
 	return result
