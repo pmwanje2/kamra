@@ -325,47 +325,45 @@ def _native_till_expectations(property, bd, sessions, transfers, category):
 	assigned_outlets = {s["session"]: s.get("outlet") for s in shifts if s.get("session")}
 	home = home_currency(property)
 	excluded = defaultdict(float)
+	sale_outlets = defaultdict(set)
 	pos = defaultdict(lambda: defaultdict(float))
 	activity = frappe.db.sql("""
 		SELECT t.session, COALESCE(NULLIF(o.outlet,''),t.outlet), t.mode, t.business_date=%(bd)s AS on_day,
 		       IFNULL(t.pos_order,'')!='' AS is_pos, t.kind, t.currency, IFNULL(t.fx_amount,0)!=0 AS fx,
-		       SUM(t.amount)
+		       o.status='Delivered' AND o.paid=1 AND o.nc=0 AND
+		       COALESCE(o.business_date,DATE(o.creation))=%(bd)s AS day_sale, SUM(t.amount)
 		FROM `tabCashier Transaction` t LEFT JOIN `tabPOS Order` o
 		  ON o.name=t.pos_order AND o.property=t.property
 		WHERE t.property=%(p)s AND t.session IN %(sessions)s AND t.kind IN ('Payment','Refund','Exchange')
-		GROUP BY t.session, COALESCE(NULLIF(o.outlet,''),t.outlet), t.mode, on_day, is_pos, t.kind, t.currency, fx
+		GROUP BY t.session, COALESCE(NULLIF(o.outlet,''),t.outlet), t.mode, on_day, is_pos, t.kind, t.currency, fx, day_sale
 		""", {"p": property, "bd": bd, "sessions": tuple(assigned_outlets)}) if assigned_outlets else []
-	for session, outlet, mode, on_day, is_pos, kind, currency, fx, amount in activity:
+	for session, outlet, mode, on_day, is_pos, kind, currency, fx, day_sale, amount in activity:
+		outlet = outlet or assigned_outlets[session] or "Unassigned"
+		if is_pos:
+			sale_outlets[session].add(outlet)
 		bucket = category(mode)
 		# Foreign cash is held in its own drawer, outside native system_cash.
 		if bucket == "Foreign Cash" or (bucket == "Cash" and kind != "Exchange" and (fx or currency not in (home, "", None))):
 			continue
-		outlet = outlet or assigned_outlets[session] or "Unassigned"
 		if is_pos and on_day and (outlet, mode) not in transfers:
-			pos[session, bucket][outlet] += flt(amount)
+			# Only receipts for sales in the day summary can be allocated from its direct tenders.
+			pos[session, bucket][outlet] += flt(amount) if day_sale else 0
 		else:
 			excluded[session, bucket] += flt(amount)
 
-	expected, shared = defaultdict(float), []
 	for shift in shifts:
 		session = shift.get("session")
 		assigned = shift.get("outlet")
-		known = {outlet for bucket in _TILL_BUCKETS.values() for outlet in pos.get((session, bucket), {})}
-		if not known and (not assigned or str(shift.get("business_date", bd)) != str(bd)):
+		if not any((session, bucket) in pos for bucket in _TILL_BUCKETS.values()) and (
+				not assigned or str(shift.get("business_date", bd)) != str(bd)):
 			continue
+		outlets = sale_outlets[session]
+		outlet = "Shared till" if len(outlets) > 1 else next(iter(outlets), assigned or "Unassigned")
 		for field, bucket in _TILL_BUCKETS.items():
 			amount = flt(shift.get(field)) - excluded[session, bucket]
 			movement = pos.get((session, bucket), {})
-			if not amount and not movement:
-				continue
-			outlets = movement.keys() or known
-			if len(outlets) > 1:
-				# This drawer total covers multiple sale outlets. Keep it with its shift.
-				shared.append((session, bucket, amount, movement))
-			else:
-				outlet = next(iter(outlets), assigned or "Unassigned")
-				expected[outlet, bucket] += amount
-	return expected, shared
+			if amount or movement:
+				yield session, outlet, bucket, amount, movement
 
 
 def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *, applicable=True):
@@ -394,7 +392,7 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *,
 			transfers.add((row["outlet"], row["mode"]))
 		else:
 			direct[group(row["outlet"], row["mode"])] += row["amount"]
-	shared_rows = []
+	session_rows = []
 	if integrated:
 		for shift in sessions:
 			outlet = shift["outlet"]
@@ -415,16 +413,15 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *,
 				if cash:
 					opening = max(0, opening - float_amount)
 	elif applicable:
-		expected, shared = _native_till_expectations(property, bd, sessions, transfers, category)
-		for session, mode, amount, movement in shared:
+		for session, outlet, mode, amount, movement in _native_till_expectations(property, bd, sessions, transfers, category):
 			collected = sum(movement.values())
-			shared_rows.append({"outlet": "Shared till", "session": session, "mode": mode,
+			session_rows.append({"outlet": outlet, "session": session, "mode": mode,
 			                    "mode_breakdown_unverified": True, "direct_tenders": _round_currency(collected, places),
 			                    "expected": _round_currency(amount, places),
 			                    "difference": _round_currency(collected - amount, places)})
-			# Preserve any remaining sales at an outlet that also used a dedicated till.
-			for outlet, value in movement.items():
-				key = (outlet, mode)
+			# Leave sales without a matching session in the outlet totals.
+			for source, value in movement.items():
+				key = (source, mode)
 				direct[key] -= value
 				if not _round_currency(direct[key], places):
 					del direct[key]
@@ -433,7 +430,7 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *,
 	         "expected": _round_currency(expected[outlet, mode], places) if applicable else None,
 	         "difference": _round_currency(direct[outlet, mode] - expected[outlet, mode], places) if applicable else None}
 	        for outlet, mode in sorted(direct.keys() | expected.keys())]
-	return rows + shared_rows
+	return rows + session_rows
 
 
 def _native_bill_differences(property, bd, postings, places):
