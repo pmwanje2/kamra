@@ -36,7 +36,7 @@ def _reference(row, pe, key):
 	for value in (row.reference, pe and pe.get("reference_no")):
 		value = (value or "").strip()
 		# Numeric bank reference numbers can be as long as a document hash.
-		if pe is None and (_UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit())):
+		if _UUID.fullmatch(value) or (_FRAPPE_HASH.fullmatch(value) and not value.isdigit()):
 			continue
 		if value and value not in internal and not value.startswith(("deposit:", "folio:")):
 			return value

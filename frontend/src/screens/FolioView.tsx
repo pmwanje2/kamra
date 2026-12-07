@@ -2235,7 +2235,7 @@ export default function FolioView() {
           </Card>
 
           <Card>
-            <CardHeader>
+            <CardHeader className="flex-wrap gap-3">
               <CardTitle>{t("Record a payment")}</CardTitle>
               <dl className="flex flex-wrap gap-6">
                 <div><dt className="text-sm">{t("Posted balance")}</dt>

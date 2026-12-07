@@ -533,12 +533,14 @@ export default function Today() {
       })
   }, [])
 
+  const property = getCurrentProperty({ confirmedOnly: true })
   const refresh = useCallback(async () => {
+    if (!property) return
     try {
       const [s, k] = await Promise.all([
         getSnapshot(),
         call("kamra.dashboards.property_dashboard", {
-          property: getCurrentProperty(),
+          property,
         }).catch(() => null),
       ])
       setSnap(s)
@@ -547,7 +549,7 @@ export default function Today() {
     } catch (e) {
       setError(serverError(e))
     }
-  }, [])
+  }, [property])
 
   useEffect(() => {
     refresh()

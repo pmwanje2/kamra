@@ -14918,7 +14918,7 @@ def my_connector_credentials(property: str):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Revenue Manager", "Housekeeping")
+@require_roles("Front Desk", "Finance", "Revenue Manager", "Housekeeping", "Night Auditor")
 def linked_records(doctype: str, name: str):
 	"""The connective tissue: for any record, everything it's attached to -
 	guest, reservation(s), folio(s), company, group, event - so every screen
