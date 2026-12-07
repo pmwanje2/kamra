@@ -11354,10 +11354,9 @@ def _can_self_approve_charged_nights(doc) -> bool:
 		return False
 	if not _pin_scope_allows(frappe.session.user, doc.property, _property_company(doc.property)):
 		return False
-	employee_plan = (doc.get("rate_plan") and doc.get("rate_category")
-	                 in category_rules(doc.property).require_employee_beneficiary)
+	employee_category = doc.get("rate_category") in category_rules(doc.property).require_employee_beneficiary
 	discounted = doc.has_discount()
-	if not employee_plan and not discounted:
+	if not employee_category and not discounted:
 		return True
 	# Compare the rates the save would write, including posted nights for an
 	# employee benefit. Requoting sets flags, so work on a copy.
@@ -11366,7 +11365,7 @@ def _can_self_approve_charged_nights(doc) -> bool:
 	try:
 		rows = preview.quote_night_rows(preview.requote())
 		preview.hold_charged_nights(rows, correct=True)
-		if employee_plan and not preview.keeps_employee_benefit(doc, rows):
+		if employee_category and not preview.keeps_employee_benefit(doc, rows):
 			return False
 		if not discounted or preview.flags.get("kamra_room_pinned"):
 			return True
