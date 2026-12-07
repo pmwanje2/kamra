@@ -1257,7 +1257,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		c = self.checks()["open_tills"]
 		self.assertEqual((c["severity"], c["count"]), ("block", 1))
 		self.assertEqual(c["items"][0]["session"], session)
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaisesRegex(frappe.ValidationError, "acknowledge"):
 			self.run_manual()
 		with self.assertRaises(frappe.ValidationError):
 			self.run_manual(acknowledge=["open_tills"], note="")
@@ -1491,6 +1491,40 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertIn("Bill reader offline", str(caught.exception))
 		self.assertNotIn("acknowledge", str(caught.exception).lower())
 
+	def test_report_exceptions_policy_holds_both_unverified_outlets(self):
+		self.setting("na_auto_audit_with_blockers", na_mod.RUN_AND_REPORT)
+		with patch("kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")), patch(
+			"kamra.outlet_checks.open_outlet_checks", side_effect=RuntimeError("Bill reader offline")
+		):
+			held = na_mod.record_run(PROP_A, "Scheduled", lambda: folio_mod.run_night_audit(PROP_A, mode="scheduled"))
+		self.assertTrue(held["held"])
+		self.assertEqual(self.bd(), YESTERDAY)
+		log, = frappe.get_all("Night Audit Log", filters={"property": PROP_A, "run_trigger": "Scheduled"},
+		                      fields=["status", "message"])
+		self.assertEqual(log.status, "Held")
+		self.alerts.assert_called_once()
+		self.assertEqual(set(self.alerts.call_args.args[1]), {"Finance", "Hotel Admin"})
+		for message in (held["message"], log.message, self.alerts.call_args.args[-1]):
+			self.assertIn("Till reader offline", message)
+			self.assertIn("Bill reader offline", message)
+
+	def test_unverified_gl_action_in_manual_rejection(self):
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
+			action = self.checks()["gl_control_tieout"]["action"]
+			with self.assertRaises(frappe.ValidationError) as caught:
+				self.run_manual()
+		self.assertIn(action, str(caught.exception))
+		self.assertNotIn("acknowledge", str(caught.exception).lower())
+
+	def test_unverified_gl_action_in_scheduled_hold(self):
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
+			action = self.checks()["gl_control_tieout"]["action"]
+			held = folio_mod.run_night_audit(PROP_A, mode="scheduled")
+		self.assertTrue(held["held"])
+		for message in (held["message"], self.alerts.call_args.args[-1]):
+			self.assertIn(action, message)
+			self.assertNotIn("acknowledge", message.lower())
+
 	def test_hold_alert_explains_unverified_outlet(self):
 		self.setting("na_auto_audit_with_blockers", "Hold and alert")
 		with patch("kamra.outlet_checks.open_outlet_tills", side_effect=RuntimeError("Till reader offline")):
@@ -1650,6 +1684,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.setting("na_auto_audit_with_blockers", "Hold and alert")
 		out = folio_mod.run_night_audit(PROP_A, mode="scheduled")
 		self.assertTrue(out["held"])
+		self.assertIn("acknowledge", out["message"])
 		self.assertEqual(self.bd(), YESTERDAY)
 		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A}))
 		self.assertTrue(frappe.db.exists("Agent Action Log", {
