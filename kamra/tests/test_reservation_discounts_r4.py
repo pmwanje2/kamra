@@ -311,6 +311,27 @@ class CorrectionSignOffTests(RoundFourTestCase):
 			self.correct(FIN, pin="2468")
 		self.assertIs(capable, False)
 
+	def test_staff_rate_correction_requires_fresh_supervisor_approval(self):
+		set_setting(PROP_A, "rate_categories", "Standard\nStaff: employee")
+		plan = self.plan("STAFF", rate_category="Staff")
+		self.finance()
+		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active", user_id=SELF)):
+			self.as_user(DESK, api.amend_stay, self.res.name, d(-2), d(2), confirm_price=1,
+			             rate_plan=plan, staff_beneficiary="UT-STAFF", comp_supervisor_user=GM,
+			             comp_supervisor_pin="4321")
+			self.assertFalse(self.doc(self.res.name).has_discount())
+			folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+			self.assertIs(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"], True)
+			frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+			frappe.clear_document_cache("Room Type", self.rt)
+			capable = self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+			dry = self.as_user(FIN, api.correct_charged_nights, self.res.name, dry_run=1)
+			self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
+			with self.assertRaisesRegex(frappe.PermissionError, "SUPERVISOR_SELF_APPROVAL"):
+				self.correct(FIN, pin="2468")
+			self.assertTrue(self.correct(FIN, supervisor=GM, pin="4321")["ok"])
+			self.assertIs(capable, False)
+
 	def test_disabled_discount_reason_blocks_folio_correction(self):
 		self.discount(self.res.name, discount_type="Percent", discount_value=5, **PROMO)
 		self.finance()
