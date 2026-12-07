@@ -12,7 +12,7 @@ import ReceiptTransferDialog from "../components/ReceiptTransferDialog"
 import CreditRebillDialog from "../components/CreditRebillDialog"
 import { ResponsiveList, Popin } from "../components/ui/responsive-list"
 import { flushSync } from "react-dom"
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeft, ArrowRightLeft, Printer } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
@@ -50,6 +50,11 @@ import {
   CardHeader,
   CardTitle,
 } from "../components/ui/card"
+
+interface ChargedNightPreview {
+  nights: { date: string; charged: number; new: number }[]
+  requires_pin?: boolean
+}
 
 interface InvoiceData {
   currency_decimals?: number
@@ -183,6 +188,8 @@ interface InvoiceData {
   /** Under the ERP accounting bridge: the Sales Invoice behind a settled
    *  folio and its fiscal identifiers (null on an open folio or without it). */
   fiscal?: Fiscal | null
+  /** The signed-in user can preview and approve charged-night corrections on this folio. */
+  charged_night_correction?: boolean
   /** true when hospitality_kamra.credit_and_rebill is installed on this bridge site */
   bridge_credit_and_rebill?: boolean
   document: {
@@ -468,14 +475,24 @@ export default function FolioView() {
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const canCreditInvoice = roles.some((r) =>
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
-  const [toCorrect, setToCorrect] = useState<
-    { date: string; charged: number; new: number }[]>([])
+  const [correctionPreview, setCorrectionPreview] = useState<ChargedNightPreview | null>(null)
+  const correctionRequiresPin = correctionPreview?.requires_pin !== false
   const [correction, setCorrection] = useState({ reason: "", pin: "" })
 
   const latestLoad = useRef(0)
+  const activeFolio = useRef(name)
+  useLayoutEffect(() => {
+    activeFolio.current = name
+    return () => {
+      activeFolio.current = undefined
+      latestLoad.current++
+    }
+  }, [name])
+  const [acceptedInvoiceLoadSeq, setAcceptedInvoiceLoadSeq] = useState<number | null>(null)
   const load = useCallback(() => {
-    if (!name) return
+    if (!name || name !== activeFolio.current) return
     const request = ++latestLoad.current
+    setAcceptedInvoiceLoadSeq(null)
     call<InvoiceData>("kamra.api.folio_invoice", { folio: name })
       .then(async (d) => {
         if (request !== latestLoad.current) return
@@ -491,6 +508,7 @@ export default function FolioView() {
         setDisplay(labels)
         setPosition(stayPosition)
         setData(d)
+        setAcceptedInvoiceLoadSeq(request)
         const arrival = d.stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(d.stay.status)
         const posted = windowBalance({ ...d, balance: d.folio.balance })
         const initial = useStayBalance ? stayPosition.estimated_balance_due : posted
@@ -582,14 +600,19 @@ export default function FolioView() {
     return () => { active = false }
   }, [displayCurrency, name, balanceNow])
 
-  const grand = data?.folio.grand_total
+  const correctionReservation = acceptedInvoiceLoadSeq !== null && data?.folio.name === name
+    && data?.charged_night_correction ? stayRes : undefined
   useEffect(() => {
-    if (!canCorrect || !stayRes) return
-    call<{ nights: { date: string; charged: number; new: number }[] }>(
-      "kamra.api.correct_charged_nights", { reservation: stayRes, dry_run: 1 })
-      .then((r) => setToCorrect(Array.isArray(r?.nights) ? r.nights : []))
-      .catch(() => setToCorrect([]))
-  }, [canCorrect, stayRes, grand])
+    setCorrectionPreview(null)
+    setCorrection({ reason: "", pin: "" })
+    if (!correctionReservation || acceptedInvoiceLoadSeq !== latestLoad.current) return
+    let active = true
+    call<ChargedNightPreview>(
+      "kamra.api.correct_charged_nights", { reservation: correctionReservation, dry_run: 1 })
+      .then((r) => { if (active) setCorrectionPreview(Array.isArray(r?.nights) ? r : null) })
+      .catch(() => { if (active) setCorrectionPreview(null) })
+    return () => { active = false }
+  }, [correctionReservation, acceptedInvoiceLoadSeq])
 
   const rates = loc.tax_rates
   const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)
@@ -2154,7 +2177,7 @@ export default function FolioView() {
                     refreshKey={allowanceKey} onChanged={load} />
                 </div>
               </div>
-              {toCorrect.length > 0 && folio.status !== "Closed" && (
+              {correctionReservation && correctionPreview && correctionPreview.nights.length > 0 && folio.status !== "Closed" && (
                 <div className="mt-1 w-full border-t border-line-subtle pt-3">
                   <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-ink">
                     {t("Correct charged nights")}
@@ -2163,7 +2186,7 @@ export default function FolioView() {
                     {t("Each night is reversed and posted again at the current rate, dated today.")}
                   </p>
                   <ul className="mb-2 space-y-0.5 text-xs text-secondary-ink">
-                    {toCorrect.map((n) => (
+                    {correctionPreview.nights.map((n) => (
                       <li key={n.date}>
                         {t("Night of {date}: {from} to {to}", {
                           date: n.date, from: fmt(n.charged), to: fmt(n.new),
@@ -2178,24 +2201,26 @@ export default function FolioView() {
                       value={correction.reason}
                       onChange={(e) => setCorrection({ ...correction, reason: e.target.value })}
                     />
-                    <input
-                      className={`${inputCls} w-28`}
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      placeholder={t("Your PIN")}
-                      value={correction.pin}
-                      onChange={(e) => setCorrection({ ...correction, pin: e.target.value })}
-                    />
+                    {correctionRequiresPin && (
+                      <input
+                        className={`${inputCls} w-28`}
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder={t("Your PIN")}
+                        value={correction.pin}
+                        onChange={(e) => setCorrection({ ...correction, pin: e.target.value })}
+                      />
+                    )}
                     <Button className="min-h-11 sm:min-h-0"
                       variant="outline"
-                      disabled={busy || !correction.reason.trim() || !correction.pin.trim()}
+                      disabled={busy || !correction.reason.trim() || (correctionRequiresPin && !correction.pin.trim())}
                       onClick={() =>
                         act(async () => {
                           await call("kamra.api.correct_charged_nights", {
-                            reservation: stay.reservation,
+                            reservation: correctionReservation,
                             reason: correction.reason.trim(),
-                            pin: correction.pin.trim(),
+                            ...(correctionRequiresPin ? { pin: correction.pin.trim() } : {}),
                           })
                           setCorrection({ reason: "", pin: "" })
                         })

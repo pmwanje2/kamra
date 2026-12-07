@@ -1,3 +1,4 @@
+import { erpPosUrl } from "../lib/erpBooks"
 /** Guided desk tasks. A tap on "Check in" asks who, lists
  *  today's arrivals to tap, and so on step by step, so nobody has to know
  *  what to type. Lists come straight from the desk's own endpoints; the
@@ -127,7 +128,7 @@ export interface Tile {
 
 /** Everything the agent can walk someone through, in desk order. */
 export function menuTiles(): Tile[] {
-  return [
+  const tiles: Tile[] = [
     { id: "walkin", icon: UserPlus, label: translate("Walk-in check-in"),
       hint: translate("A guest is at the desk with no booking") },
     { id: "checkin", icon: LogIn, label: translate("Check in"),
@@ -157,6 +158,7 @@ export function menuTiles(): Tile[] {
     { id: "audit", icon: Moon, label: translate("Night audit check"),
       hint: translate("What stops the day closing") },
   ]
+  return erpPosUrl() ? tiles.filter(tile => tile.id !== "order") : tiles
 }
 
 export const menuChoices = (): Choice[] =>

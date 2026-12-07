@@ -415,10 +415,10 @@ export const whoami = () => call<WhoAmI>("kamra.api.whoami")
 
 /** Which parts of Kamra this property runs. Empty on the server means
  *  "all of them", so an existing property is untouched. */
-export const enabledModules = () =>
-  call<string[]>("kamra.api.enabled_modules", {
-    property: getCurrentProperty(),
-  })
+export function enabledModules() {
+  const property = getCurrentProperty({ confirmedOnly: true })
+  return property ? call<string[]>("kamra.api.enabled_modules", { property }) : Promise.resolve(undefined)
+}
 
 export interface ReservationRow {
   room_number: string | null

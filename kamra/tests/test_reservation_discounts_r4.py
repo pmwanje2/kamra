@@ -277,12 +277,186 @@ class CorrectionSignOffTests(RoundFourTestCase):
 		return self.as_user(user, api.correct_charged_nights, self.res.name,
 		                    reason="Wrong tariff", **kw)
 
+	def retire_plan_discount(self, *, fixed_rate=False, night_discounts=None):
+		plan = self.plan("CORR", discount_eligible=1)
+		stay = self.res
+		self.as_user(GM, api.amend_stay, stay.name, d(-2), d(2), confirm_price=1, rate_plan=plan)
+		self.discount(stay.name, user=GM, discount_type="Percent", discount_value=5,
+		              fixed_rate=int(fixed_rate), night_discounts=night_discounts, **PROMO)
+		self.finance()
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		frappe.db.set_value("Rate Plan", plan, "discount_eligible", 0)
+		folio = frappe.db.get_value("Folio", {"reservation": stay.name, "status": "Open"}, "name")
+		dry = self.as_user(FIN, api.correct_charged_nights, stay.name, dry_run=1)
+		self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
+		return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+
+	def assert_reason_only_correction(self, new_rate, waiver_limit):
+		self.finance()
+		frappe.db.set_value("Room Type", self.rt, "base_price", new_rate)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+
+		def capable():
+			return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+
+		set_setting(PROP_A, "approval_pin_manager_resign", 0)
+		with patch("kamra.authz.floor_override_max_amount", return_value=1):
+			self.assertIs(self.correct(FIN, dry_run=1)["requires_pin"], True)
+			self.assertIs(capable(), False)
+		with patch("kamra.authz.floor_override_max_amount", return_value=waiver_limit):
+			# Even when the discount is waived, an explicit correction PIN
+			# still invokes the separate-approver checks.
+			set_setting(PROP_A, "approval_pin_manager_resign", 1)
+			self.assertIs(self.correct(FIN, dry_run=1)["requires_pin"], True)
+			self.assertIs(capable(), False)
+			set_setting(PROP_A, "approval_pin_manager_resign", 0)
+			preview = self.correct(FIN, dry_run=1)
+			self.assertTrue(preview["eligible"])
+			self.assertIs(preview["requires_pin"], False)
+			visible = capable()
+			self.assertTrue(self.correct(FIN)["ok"])
+			self.assertIs(visible, True)
+
+	def test_waived_discount_permits_reason_only_correction(self):
+		self.discount(self.res.name, discount_type="Percent", discount_value=30,
+		              supervisor_user=GM, supervisor_pin="4321", **PROMO)
+		set_setting(PROP_A, "approval_pin_rates", 0)
+		self.assert_reason_only_correction(new_rate=1200, waiver_limit=2000)
+
+	def test_floor_bridge_permits_reason_only_correction(self):
+		with patch("kamra.authz._doa_floor_script", return_value="siteops_doa.verify_floor_authority"):
+			self.assert_reason_only_correction(new_rate=1025, waiver_limit=100)
+
+	def test_folio_correction_requires_an_enrolled_finance_approver(self):
+		ensure_user(FIN, ["Finance"])
+		frappe.db.delete("Cashier PIN", {"name": FIN})
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+
+		def capable():
+			return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+
+		dry = self.correct(FIN, dry_run=1)
+		self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
+		self.assertIs(capable(), False)
+		set_setting(PROP_A, "approval_pin_manager_resign", 0)
+		self.assertIs(capable(), True)
+		with patch("kamra.authz.floor_override_max_amount", return_value=1):
+			self.assertIs(capable(), False)
+		set_setting(PROP_A, "approval_pin_manager_resign", 1)
+		self.finance()
+		self.assertIs(capable(), True)
+		frappe.db.set_value("Cashier PIN", FIN, "must_reset", 1)
+		self.assertIs(capable(), False)
+		frappe.db.delete("Cashier PIN", {"name": FIN})
+		self.assertTrue(self.correct(FIN, supervisor=GM, pin="4321")["ok"])
+
+	def test_repriced_discount_requires_an_eligible_plan(self):
+		capable = self.retire_plan_discount()
+		with self.assertRaisesRegex(frappe.ValidationError, "can't be discounted"):
+			self.correct(FIN, pin="2468")
+		self.assertIs(capable, False)
+
+	def test_held_manager_fixed_rate_allows_correction_on_ineligible_plan(self):
+		self.assertIs(self.retire_plan_discount(fixed_rate=True), True)
+		self.assertTrue(self.correct(FIN, pin="2468")["ok"])
+
+	def test_nightly_fixed_discount_requires_a_rate_manager(self):
+		capable = self.retire_plan_discount(night_discounts=[
+			{"date": d(1), "discount_type": "Percent", "discount_value": 5,
+			 "discount_reason": "RATE-PROMO", "fixed_rate": 1},
+		])
+		with self.assertRaisesRegex(frappe.PermissionError, "can fix a rate"):
+			self.correct(FIN, pin="2468")
+		self.assertIs(capable, False)
+
+	def test_staff_rate_correction_requires_fresh_supervisor_approval(self):
+		set_setting(PROP_A, "rate_categories", "Standard\nStaff: employee")
+		plan = self.plan("STAFF", rate_category="Staff")
+		self.finance()
+		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active", user_id=SELF)):
+			self.as_user(DESK, api.amend_stay, self.res.name, d(-2), d(2), confirm_price=1,
+			             rate_plan=plan, staff_beneficiary="UT-STAFF", comp_supervisor_user=GM,
+			             comp_supervisor_pin="4321")
+			self.assertFalse(self.doc(self.res.name).has_discount())
+			folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+			self.assertIs(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"], True)
+			frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+			frappe.clear_document_cache("Room Type", self.rt)
+			capable = self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+			dry = self.as_user(FIN, api.correct_charged_nights, self.res.name, dry_run=1)
+			self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
+			with self.assertRaisesRegex(frappe.PermissionError, "SUPERVISOR_SELF_APPROVAL"):
+				self.correct(FIN, pin="2468")
+			self.assertTrue(self.correct(FIN, supervisor=GM, pin="4321")["ok"])
+			self.assertIs(capable, False)
+
+	def test_employee_category_without_a_plan_requires_a_beneficiary_for_correction(self):
+		self.finance()
+		stay = self.doc(self.res.name)
+		self.assertFalse(stay.rate_plan)
+		self.assertEqual(stay.rate_category, "Standard")
+		self.assertFalse(stay.staff_beneficiary)
+		self.assertFalse(stay.has_discount())
+		set_setting(PROP_A, "rate_categories", "Standard: employee")
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+
+		folio = frappe.db.get_value("Folio", {"reservation": stay.name, "status": "Open"}, "name")
+		capable = self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+		dry = self.as_user(FIN, api.correct_charged_nights, stay.name, dry_run=1)
+		self.assertEqual([(n["date"], n["charged"], n["new"]) for n in dry["nights"]],
+		                 [(d(-2), 1000, 1200), (d(-1), 1000, 1200)])
+		with self.assertRaisesRegex(frappe.ValidationError, "Staff discount policy refused this benefit"):
+			self.correct(FIN, pin="2468")
+		self.assertIs(capable, False)
+
+	def test_blank_plan_employee_correction_follows_benefit_policy(self):
+		self.finance()
+		stay = self.doc(self.res.name)
+		self.assertFalse(stay.rate_plan)
+		self.assertEqual(stay.rate_category, "Standard")
+		set_setting(PROP_A, "rate_categories", "Standard: employee")
+		frappe.db.set_value("Reservation", stay.name, "staff_beneficiary", "UT-STAFF")
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": stay.name, "status": "Open"})
+		dry = self.correct(FIN, dry_run=1)
+		self.assertEqual([(n["date"], n["charged"], n["new"]) for n in dry["nights"]],
+		                 [(d(-2), 1000, 1200), (d(-1), 1000, 1200)])
+
+		# Employee is supplied by the optional HR app on a live installation.
+		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active", user_id=SELF)), \
+		     patch("kamra.staff_benefits.policy_results", return_value=[{"approved": False}]) as policy:
+			self.assertFalse(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"])
+			policy.return_value = [{"approved": True, "remaining_cap": 0}]
+			self.assertTrue(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"])
+			result = self.correct(FIN, pin="2468")
+		self.assertTrue(result["ok"])
+		self.assertEqual(result["nights"], dry["nights"])
+
+	def test_disabled_discount_reason_blocks_folio_correction(self):
+		self.discount(self.res.name, discount_type="Percent", discount_value=5, **PROMO)
+		self.finance()
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+		self.assertIs(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"], True)
+		frappe.db.set_value("Reason Code", PROMO["reason_code"], "disabled", 1)
+		self.assertIs(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"], False)
+
 	def test_a_finance_correction_of_an_over_limit_stay_is_signed_off_by_another_supervisor(self):
 		self.discount(self.res.name, discount_type="Percent", discount_value=30,
 		              supervisor_user=GM, supervisor_pin="4321", **PROMO)
 		self.finance()
 		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
 		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+		invoice = self.as_user(FIN, api.folio_invoice, folio)
+		self.assertIs(invoice["charged_night_correction"], False)
 		# the person correcting never signs their own discount off
 		with self.assertRaises(frappe.PermissionError) as raised:
 			self.correct(FIN, pin="2468")
@@ -298,6 +472,9 @@ class CorrectionSignOffTests(RoundFourTestCase):
 			 "discount_reason": "ADJ-RATE"}], supervisor_user=GM, supervisor_pin="4321")
 		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
 		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+		invoice = self.as_user(GM, api.folio_invoice, folio)
+		self.assertIs(invoice["charged_night_correction"], False)
 		with self.assertRaises(frappe.PermissionError) as raised:
 			self.correct(GM, pin="4321")
 		self.assertIn("SUPERVISOR_SELF_APPROVAL", str(raised.exception))
