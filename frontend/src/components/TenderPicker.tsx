@@ -4,6 +4,7 @@ import { useT } from "../lib/i18n"
 import { formatFxRate, tariffDate } from "./ContractTariff"
 import { formatDate } from "../lib/utils"
 import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, type TenderMode } from "../lib/money"
+import { decimalRatio } from "../lib/decimalRatio"
 
 type Vocabulary = {
   currency?: string
@@ -142,15 +143,6 @@ export function resolveTender(modes: TenderMode[], home: string, requested: Choi
 
 export function tenderReady({ mode, currency }: Choice, home: string, rates: SettlementRates) {
   return !!(mode && currency && (currency === home || rates[currency] > 0))
-}
-
-// Use the decimal spelling sent over JSON, just as the ledger uses Decimal(str(value)).
-function decimalRatio(value: number): [bigint, bigint] {
-  const [mantissa, exponent = "0"] = String(value).split("e")
-  const [whole, fraction = ""] = mantissa.split(".")
-  const digits = BigInt(whole + fraction)
-  const places = fraction.length - Number(exponent)
-  return places < 0 ? [digits * 10n ** BigInt(-places), 1n] : [digits, 10n ** BigInt(places)]
 }
 
 function halfUp(numerator: bigint, denominator: bigint) {
