@@ -51,6 +51,11 @@ import {
   CardTitle,
 } from "../components/ui/card"
 
+interface ChargedNightPreview {
+  nights: { date: string; charged: number; new: number }[]
+  requires_pin?: boolean
+}
+
 interface InvoiceData {
   folio: {
     name: string
@@ -457,8 +462,8 @@ export default function FolioView() {
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const canCreditInvoice = roles.some((r) =>
     ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
-  const [toCorrect, setToCorrect] = useState<
-    { date: string; charged: number; new: number }[]>([])
+  const [correctionPreview, setCorrectionPreview] = useState<ChargedNightPreview | null>(null)
+  const correctionRequiresPin = correctionPreview?.requires_pin !== false
   const [correction, setCorrection] = useState({ reason: "", pin: "" })
 
   const latestLoad = useRef(0)
@@ -583,14 +588,14 @@ export default function FolioView() {
   const correctionReservation = acceptedInvoiceLoadSeq !== null && data?.folio.name === name
     && data?.charged_night_correction ? stayRes : undefined
   useEffect(() => {
-    setToCorrect([])
+    setCorrectionPreview(null)
     setCorrection({ reason: "", pin: "" })
     if (!correctionReservation || acceptedInvoiceLoadSeq !== latestLoad.current) return
     let active = true
-    call<{ nights: { date: string; charged: number; new: number }[] }>(
+    call<ChargedNightPreview>(
       "kamra.api.correct_charged_nights", { reservation: correctionReservation, dry_run: 1 })
-      .then((r) => { if (active) setToCorrect(Array.isArray(r?.nights) ? r.nights : []) })
-      .catch(() => { if (active) setToCorrect([]) })
+      .then((r) => { if (active) setCorrectionPreview(Array.isArray(r?.nights) ? r : null) })
+      .catch(() => { if (active) setCorrectionPreview(null) })
     return () => { active = false }
   }, [correctionReservation, acceptedInvoiceLoadSeq])
 
@@ -2148,7 +2153,7 @@ export default function FolioView() {
                     refreshKey={allowanceKey} onChanged={load} />
                 </div>
               </div>
-              {correctionReservation && toCorrect.length > 0 && folio.status !== "Closed" && (
+              {correctionReservation && correctionPreview && correctionPreview.nights.length > 0 && folio.status !== "Closed" && (
                 <div className="mt-1 w-full border-t border-line-subtle pt-3">
                   <div className="mb-1 text-xs font-medium uppercase tracking-wider text-muted-ink">
                     {t("Correct charged nights")}
@@ -2157,7 +2162,7 @@ export default function FolioView() {
                     {t("Each night is reversed and posted again at the current rate, dated today.")}
                   </p>
                   <ul className="mb-2 space-y-0.5 text-xs text-secondary-ink">
-                    {toCorrect.map((n) => (
+                    {correctionPreview.nights.map((n) => (
                       <li key={n.date}>
                         {t("Night of {date}: {from} to {to}", {
                           date: n.date, from: fmt(n.charged), to: fmt(n.new),
@@ -2172,24 +2177,26 @@ export default function FolioView() {
                       value={correction.reason}
                       onChange={(e) => setCorrection({ ...correction, reason: e.target.value })}
                     />
-                    <input
-                      className={`${inputCls} w-28`}
-                      type="password"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      placeholder={t("Your PIN")}
-                      value={correction.pin}
-                      onChange={(e) => setCorrection({ ...correction, pin: e.target.value })}
-                    />
+                    {correctionRequiresPin && (
+                      <input
+                        className={`${inputCls} w-28`}
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder={t("Your PIN")}
+                        value={correction.pin}
+                        onChange={(e) => setCorrection({ ...correction, pin: e.target.value })}
+                      />
+                    )}
                     <Button className="min-h-11 sm:min-h-0"
                       variant="outline"
-                      disabled={busy || !correction.reason.trim() || !correction.pin.trim()}
+                      disabled={busy || !correction.reason.trim() || (correctionRequiresPin && !correction.pin.trim())}
                       onClick={() =>
                         act(async () => {
                           await call("kamra.api.correct_charged_nights", {
                             reservation: correctionReservation,
                             reason: correction.reason.trim(),
-                            pin: correction.pin.trim(),
+                            ...(correctionRequiresPin ? { pin: correction.pin.trim() } : {}),
                           })
                           setCorrection({ reason: "", pin: "" })
                         })

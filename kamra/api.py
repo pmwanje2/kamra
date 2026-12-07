@@ -11368,7 +11368,10 @@ def _can_self_approve_charged_nights(doc) -> bool:
 		return False
 	# Local supervisor verification requires a Cashier PIN row even when
 	# the configured PIN store supplies the lock and enrollment status.
-	state = approval_pin_state(user, bridge_active=False)
+	try:
+		state = approval_pin_state(user, bridge_active=False)
+	except (frappe.PermissionError, frappe.ValidationError):
+		return False
 	pin_ready = (state["has_pin"] and not state["must_reset"] and not state["locked"]
 	             and frappe.db.exists("Cashier PIN", user))
 	if not pin_ready and gate(doc.property, "manager_resign", legacy_required=True).required:
@@ -11428,8 +11431,8 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	date, the night named in the description, each taxed at its own rate);
 	nights still to come take the rate directly. Posted lines are never
 	edited. Only when the property's rate-change policy is Correct
-	back-dated rates; needs a reason and the PIN of the Finance / Hotel
-	Admin user approving it (supervisor, default the caller). On a
+	back-dated rates; needs a reason and, when policy requires it, the PIN of the
+	Finance / Hotel Admin approver (supervisor, default the caller). On a
 	discounted stay the re-quote takes the discount rules again, and that
 	approver signs them off too - a person other than the caller (an
 	over-limit cut by a Finance user, any night at no charge). dry_run=1
@@ -11440,23 +11443,23 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 	ineligible = _charged_night_correction_block(doc)
 	if ineligible:
 		if cint(dry_run):
-			return {"eligible": False, "nights": [], "lines": 0,
+			return {"eligible": False, "requires_pin": True, "nights": [], "lines": 0,
 			        "current_amount": float(doc.amount_after_tax or 0)}
 		frappe.throw(ineligible)
 	hold = doc.hold_charged_nights(doc.quote_night_rows(doc.requote()), correct=True)
 	corrected = [n for n in hold["nights"] if n["action"] == "corrected"]
 	summary = {"nights": corrected, "lines": len(hold["lines"]),
 	           "current_amount": float(doc.amount_after_tax or 0)}
+	from kamra import approval_policy
+	amount_home = _charged_night_correction_amount(doc.property, hold["lines"])
+	g = approval_policy.gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount_home)
 	if cint(dry_run):
-		return {**summary, "eligible": bool(corrected)}
+		return {**summary, "eligible": bool(corrected), "requires_pin": g.required}
 	if not corrected:
 		frappe.throw(_("Every charged night already has the current rate."))
 	if not (reason or "").strip():
 		frappe.throw(_("A correction needs a reason. It goes on the record."))
 	from kamra.authz import verify_supervisor
-	from kamra import approval_policy
-	amount_home = _charged_night_correction_amount(doc.property, hold["lines"])
-	g = approval_policy.gate(doc.property, "manager_resign", legacy_required=True, amount_home=amount_home)
 	if g.reason == "agent_origin":
 		frappe.throw(_("Correcting charged nights needs a manager at the hotel screen."), frappe.PermissionError)
 	approver = frappe.session.user
