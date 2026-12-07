@@ -1,4 +1,5 @@
 """Endpoint unit tests for the locale and rate preview used on folio open."""
+import importlib
 import sys
 import unittest
 from decimal import Decimal
@@ -63,6 +64,9 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 
 	def setUp(self):
 		super().setUp()
+		# Exercise the real transport's response validation with the in-memory Frappe site.
+		del sys.modules["kamra.erp_bridge"]
+		self.bridge = importlib.import_module("kamra.erp_bridge")
 		self.authz.restricted_properties = lambda user=None: None
 		self.company_scope = self.enterContext(patch.object(self.authz, "_pin_company_scope", return_value=None))
 		stay = self.stay = self.add("Reservation", "RES", property="Test Hotel", room_type="STD", auto_price=1, status="Checked In")
@@ -141,6 +145,15 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 				invoice = self.api.folio_invoice(self.bill.name)
 				self.assertEqual(invoice["folio"]["name"], self.bill.name)
 				self.assertIs(invoice["charged_night_correction"], False)
+
+	def test_malformed_siteops_pin_status_still_opens_the_folio(self):
+		status = Mock(script="", execute_method=Mock(side_effect=lambda: self.frappe.response.update(message=[])))
+		with patch.object(self.bridge, "get_bridge_script", side_effect=lambda method:
+		                  status if method == "siteops_doa.my_floor_pin_status" else None):
+			invoice = self.api.folio_invoice(self.bill.name)
+		status.execute_method.assert_called_once_with()
+		self.assertEqual(invoice["folio"]["name"], self.bill.name)
+		self.assertIs(invoice["charged_night_correction"], False)
 
 	def test_correction_preview_reports_pin_requirement_at_waiver_limit(self):
 		self.stay.requote = lambda: []
