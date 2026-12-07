@@ -1440,6 +1440,39 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			with self.subTest(status=status), patch.object(na_mod, "_fetch_gl_control_tieout", return_value=result):
 				self.assertIsNone(na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)["resolve"])
 
+	def test_malformed_outlet_responses_refuse_overview_and_close(self):
+		from kamra.outlet_checks import OPEN_CHECKS, OPEN_TILLS
+
+		for method, payload in (
+			(OPEN_CHECKS, None),
+			(OPEN_CHECKS, {"checks": [{"name": "check", "amount": 1, "billed": "false"}]}),
+			(OPEN_TILLS, {"tills": [{"session": "shift", "transactions": "0"}]}),
+		):
+			script = frappe._dict(execute_method=lambda: frappe.response.update(message=payload))
+			with patch("kamra.erp_bridge.get_bridge_script", side_effect={method: script}.get):
+				for endpoint, args in ((na_mod.eod_overview, ()), (folio_mod.run_night_audit, (PROP_A,))):
+					with self.subTest(method=method, payload=payload, endpoint=endpoint.__name__):
+						with self.assertRaises((TypeError, ValueError)):
+							endpoint(*args)
+						self.assertEqual(self.bd(), YESTERDAY)
+						self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "business_date": YESTERDAY}))
+
+	def test_outlet_script_execution_errors_remain_unverified(self):
+		from kamra.outlet_checks import OPEN_CHECKS, OPEN_TILLS
+
+		for method, key in ((OPEN_CHECKS, "open_pos_bills"), (OPEN_TILLS, "open_tills")):
+			for error in (TypeError, ValueError):
+				def unavailable():
+					raise error("Outlet reader unavailable")
+
+				script = frappe._dict(execute_method=unavailable)
+				with self.subTest(method=method, error=error), patch(
+					"kamra.erp_bridge.get_bridge_script", side_effect={method: script}.get
+				):
+					check = self.checks()[key]
+					self.assertEqual((check["severity"], check["unverified"], check["action"]),
+					                 ("block", True, "Outlet reader unavailable"))
+
 	def test_front_desk_overview_returns_unverified_outlet_checks(self):
 		self.setting("use_cashier_tills", 0)
 		self.setting("na_block_open_pos", 0)
