@@ -28,6 +28,8 @@ class TestNightAuditorAccess(IntegrationTestCase):
 		home = _property("TEST Auditor H1")
 		other = _property("TEST Auditor H2")
 		reservation = _stay(_guest("AuditorScope"), other)
+		home_guest = _guest("AuditorHome")
+		home_stay = _stay(home_guest, home)
 		folio = _record("Folio", other)
 		user = frappe.get_doc({
 			"doctype": "User", "email": "night.auditor.scope@test.local",
@@ -45,3 +47,7 @@ class TestNightAuditorAccess(IntegrationTestCase):
 			with self.subTest(endpoint=fn.__name__):
 				with self.assertRaisesRegex(frappe.PermissionError, f"don't have access to {other}"):
 					fn(record)
+
+		self.assertEqual(api.linked_records("Reservation", home_stay)["guest"], home_guest)
+		with self.assertRaisesRegex(frappe.PermissionError, f"don't have access to {other}"):
+			api.linked_records("Reservation", reservation)

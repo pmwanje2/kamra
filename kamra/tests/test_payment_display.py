@@ -111,3 +111,15 @@ class TestPaymentDisplay(IntegrationTestCase):
 			with self.subTest(reference=reference):
 				self.row.reference = reference
 				self.assertEqual(self.resolve()["reference"], reference)
+
+	def test_readable_legacy_entry_reference(self):
+		self.pe.kamra_idempotency_key = None
+		for token in ("01234567-89ab-cdef-0123-456789abcdef", "0e9fb7a5cd"):
+			with self.subTest(token=token):
+				self.row.reference = "PE"
+				self.pe.reference_no = token
+				self.assertIsNone(self.resolve()["reference"])
+				self.row.reference = token
+				for reference in ("CHQ-88412-STANBIC", "CARD-AUTH-88412", "MPESA-9921", "ACC-PAY-2026-00014", "123456789012"):
+					self.pe.reference_no = reference
+					self.assertEqual(self.resolve()["reference"], reference)

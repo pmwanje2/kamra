@@ -163,3 +163,13 @@ it.each([
   expect(await call(method, { [key]: "A & B" })).toEqual({ ok: true })
   expect(fetch).toHaveBeenCalledWith(`/api/method/${method}?${key}=A+%26+B`, expect.objectContaining({ method: "GET" }))
 })
+
+it("wraps the payment title and balance group with space between them", async () => {
+  const { host, close } = await openCard()
+  try {
+    const header = [...host.querySelectorAll("h2")].find(h => h.textContent === "Record a payment")!.parentElement!
+    expect(header.querySelector("dl")?.textContent).toContain("Estimated stay balance")
+    expect(header.classList.contains("flex-wrap")).toBe(true)
+    expect(header.className).toMatch(/\bgap-[1-9]/)
+  } finally { await close() }
+})

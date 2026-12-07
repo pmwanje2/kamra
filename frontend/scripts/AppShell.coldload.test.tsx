@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client"
 import { MemoryRouter, Routes, Route } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import AppShell from "../src/AppShell"
+import Today from "../src/screens/Today"
+import Dashboard from "../src/screens/Dashboard"
 import Owner from "../src/screens/Owner"
 import Setup from "../src/screens/Setup"
 import { setCurrentProperty, type PropertyRow } from "../src/lib/api"
@@ -28,6 +30,8 @@ beforeEach(() => {
     const method = url.split("/").pop()
     requests.push({ method, ...JSON.parse(String(init?.body || "{}")) })
     const message = method === "kamra.api.my_properties" ? await properties
+      : method === "kamra.dashboards.property_dashboard" ? { figures_hidden: true }
+      : method === "kamra.api.front_desk_snapshot" ? { arrivals: [], departures_due: [], in_house: [], departures_overdue: [], checked_out: [] }
       : method === "kamra.dashboards.owner_snapshot" ? null
       : ["kamra.api.enabled_modules", "kamra.api.localization_countries"].includes(method!) ? [] : {}
     return Response.json({ message })
@@ -44,6 +48,8 @@ afterEach(() => {
 async function render(path: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route element={<AppShell />}>
+      <Route index element={<Today />} />
+      <Route path="/dashboard" element={<Dashboard />} />
       <Route path="/owner" element={<Owner />} />
       <Route path="/setup" element={<Setup />} />
     </Route>
@@ -65,4 +71,15 @@ it("renders Setup when no property exists", async () => {
   await act(async () => resolveProperties([]))
   expect(host.textContent).toContain("Set up a new property")
   expect(requests.filter(r => r.property === "")).toEqual([])
+})
+
+it.each([
+  ["/", "kamra.api.front_desk_snapshot"],
+  ["/", "kamra.dashboards.property_dashboard"],
+  ["/dashboard", "kamra.dashboards.property_dashboard"],
+])("waits for the active property on %s before requesting %s", async (path, method) => {
+  await render(path)
+  expect(requests.filter(r => r.method === method)).toEqual([])
+  await act(async () => resolveProperties([hotel]))
+  expect([...new Set(requests.filter(r => r.method === method).map(r => r.property))]).toEqual([hotel.name])
 })
