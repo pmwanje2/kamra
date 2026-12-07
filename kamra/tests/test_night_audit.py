@@ -1516,6 +1516,58 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertIn(action, str(caught.exception))
 		self.assertNotIn("acknowledge", str(caught.exception).lower())
 
+	def test_saved_cutoff_acknowledgement_returns_live_unverified_gl_action(self):
+		self.setting("allow_na_gl_variance_override", 1)
+		user = ensure_user("ut.eod.finance@test.local", ["Finance"])
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise the Finance override
+		key = "gl_control_tieout"
+		note = "Verified the following day's consolidation"
+		cutoff = {"status": "Variance", "controls": [{"status": "Variance"}], "variance_kind": "timing",
+		          "reconciling_items": [{"reason": "consolidated_after_as_of_date"}]}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=cutoff) as provider:
+			saved = na_mod.eod_acknowledge(PROP_A, key, note)
+			self.assertTrue(saved["acknowledgement"]["gl_variance_override"])
+			provider.return_value = {"status": "Unverified"}
+			action = self.checks()[key]["action"]
+			with self.assertRaises(frappe.ValidationError) as caught:
+				self.run_manual(acknowledge=[key], note=note)
+			self.assertIn(action, str(caught.exception))
+		self.assertEqual(self.bd(), YESTERDAY)
+
+	def test_eod_acknowledge_returns_live_gl_action(self):
+		self.setting("allow_na_gl_variance_override", 1)
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
+			check = self.checks()["gl_control_tieout"]
+			with self.assertRaises(frappe.ValidationError) as caught:
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+		self.assertIn(check["action"], str(caught.exception))
+
+	def test_eod_acknowledge_returns_action_for_gl_variance_with_override_disabled(self):
+		self.setting("allow_na_gl_variance_override", 0)
+		variance = {"status": "Variance", "controls": [{"status": "Variance"}]}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=variance):
+			check = self.checks()["gl_control_tieout"]
+			with self.assertRaises(frappe.PermissionError) as caught:
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+		self.assertIn(check["action"], str(caught.exception))
+
+	def test_eod_acknowledge_returns_live_outlet_action_after_reader_goes_offline(self):
+		for key, reader, answer in (
+			("open_tills", "open_outlet_tills", {"tills": [{"session": "external", "transactions": 1}]}),
+			("open_pos_bills", "open_outlet_checks", {"checks": [{"name": "external", "amount": 10}]}),
+		):
+			with self.subTest(key=key):
+				with patch("kamra.erp_bridge.bridge_call", side_effect=lambda method, **kw: (
+					answer if method == "hospitality_kamra." + reader else None
+				)):
+					self.assertEqual(self.checks()[key]["count"], 1)
+				action = f"{reader} is offline"
+				with patch("kamra.outlet_checks." + reader, side_effect=RuntimeError(action)):
+					with self.assertRaises(frappe.ValidationError) as caught:
+						na_mod.eod_acknowledge(PROP_A, key, "Reviewed before outage")
+				self.assertIn(action, str(caught.exception))
+		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "status": "Draft"}))
+
 	def test_unverified_gl_action_in_scheduled_hold(self):
 		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
 			action = self.checks()["gl_control_tieout"]["action"]
