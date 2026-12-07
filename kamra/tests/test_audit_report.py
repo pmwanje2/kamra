@@ -799,6 +799,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		accounts = ("Accounts Manager", "Accounts User")
 		users = {role: ensure_user("ut-run-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
 		         for role in (*financial, *accounts, "Front Desk")}
+		from kamra.install import ensure_staff_roles
+		ensure_staff_roles()  # install/migrate with the optional accounts roles present
 		try:
 			for custom in (False, True):
 				if custom:
@@ -806,7 +808,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 						frappe.get_doc({"doctype": "Custom DocPerm", "parent": dt, "parenttype": "DocType",
 						                "parentfield": "permissions", "role": role, "permlevel": 0, "read": 1}).db_insert()
 					frappe.clear_cache(doctype=dt)
-				for role in (*financial, *(accounts if custom else ())):
+				for role in (*financial, *accounts):
 					with self.subTest(role=role, custom=custom):
 						frappe.set_user(users[role])  # nosemgrep: frappe-setuser -- role matrix test
 						doc = client.get(dt, run.name)
@@ -914,6 +916,91 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.assertEqual(settlement(), valid)
 		frappe.db.set_value("Folio Charge", parts["kept_row"], "amount", 130)
 		self.assertEqual(settlement(), (200, 190, 10, "Out of Balance"))
+
+	def test_eod_wizard_projects_live_and_closed_cashier_sessions(self):
+		import json
+		from kamra import cashier, night_audit
+		from kamra.business_date import advance_business_date
+		from kamra.tests.audit_fixtures import ensure_user
+		run = self._r4_run()
+		totals = {"expected_cash": 901, "counted_cash": 890, "variance": -11}
+		saved = {"session": "CLOSED", "status": "Closed", **totals}
+		run.db_set("report_pack", json.dumps({"cashier_sessions": [saved]}))
+		advance_business_date(PROP_A)
+		live = cashier.open_session(PROP_A)["name"]
+		frappe.db.set_value("Cashier Session", live, {"status": "Closed", **totals})
+		for role in ("Finance", "Front Desk"):
+			user = ensure_user("ut-wizard-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
+			frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise the wizard as the assigned role
+			try:
+				for audit, session in ((None, live), (run.name, "CLOSED")):
+					with self.subTest(role=role, session=session):
+						payload = night_audit.eod_session(PROP_A, audit)
+						row, = [r for r in payload["sessions"] if r["session"] == session]
+						self.assertEqual(row["status"], "Closed")
+						self.assertEqual({k: row[k] for k in totals if k in row}, totals if role == "Finance" else {})
+			finally:
+				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore the fixture
+
+	def test_rebuild_preserves_close_time_history(self):
+		from kamra import night_audit
+		run = self._r4_run()
+		before, = night_audit.night_audit_history(PROP_A)
+		self.assertEqual([before[k] for k in ("fixed_charges_amount", "package_elements_amount",
+		                                      "package_breakage_total")], [105, 25, 7])
+		night_audit.rebuild_audit_pack(run.name)
+		self.assertEqual(night_audit.night_audit_history(PROP_A), [before])
+
+	def _assert_later_native_void(self, partial):
+		from kamra.business_date import advance_business_date
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		stay, folio = self._daily_folio()
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                         room=self.room, order_type="Room Service")["order"]
+		pos.deliver_order(order)
+		charge, = frappe.get_doc("Folio", folio).charges
+		advance_business_date(PROP_A)
+		if partial:
+			second = folio_mod.open_window(stay.name, window_no=2)
+			third = folio_mod.open_window(stay.name, window_no=3)
+			parts = folio_mod.split_charge(folio, charge.name, second, percent=30)
+			folio_mod.transfer_charge(second, parts["moved_row"], third)
+			folio = third
+			charge, = frappe.get_doc("Folio", folio).charges
+		folio_mod.void_charge(folio, charge.name, "Returned order")
+		day1 = audit_report.build(PROP_A, TODAY)["periods"][0]
+		day2, mtd, _ = audit_report.build(PROP_A, d(1))["periods"]
+		void = 60 if partial else 200
+		for period, net in ((day1, 200), (day2, -void), (mtd, 200 - void)):
+			with self.subTest(period=period["from_date"], to=period["to_date"]):
+				row, = period["outlet_reconciliation"]
+				self.assertEqual((row["gross"], row["room_postings"], row["difference"], row["status"]),
+				                 (net, net, 0, "Balanced"))
+				self.assertEqual(period["revenue_summary"]["pos_net"], net)
+
+	def test_later_full_native_void_is_a_signed_daily_movement(self):
+		self._assert_later_native_void(partial=False)
+
+	def test_later_partial_native_void_after_split_and_transfer(self):
+		self._assert_later_native_void(partial=True)
+
+	def test_native_sale_tax_and_cashier_receipt_are_independent(self):
+		from kamra import cashier
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		cashier.open_session(PROP_A)
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
+		pos.pay_order(order, "Cash")
+		receipt = frappe.db.get_value("Cashier Transaction", {"pos_order": order}, "name")
+		self.assertEqual(frappe.db.get_value("Cashier Transaction", receipt, "amount"), 200)
+		frappe.db.set_value("Cashier Transaction", receipt, "amount", 190)
+		# A later change of outlet tax rate must not alter this sale's tax basis.
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 5)
+		period = audit_report.build(PROP_A, TODAY)["periods"][0]
+		row, = period["outlet_reconciliation"]
+		self.assertEqual((period["tax"], row["gross"], row["direct_tenders"], row["difference"], row["status"]),
+		                 (0, 200, 190, 10, "Out of Balance"))
 
 	def test_same_day_cancellation_keeps_earned_room_revenue(self):
 		from kamra import api
