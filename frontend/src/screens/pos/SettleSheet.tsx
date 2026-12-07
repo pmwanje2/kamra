@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from "react"
 import { BedDouble, Gift, X } from "lucide-react"
+import { NoPaymentMethods } from "../../components/TenderPicker"
 import { Button } from "../../components/ui/button"
 import { cn } from "../../lib/utils"
 import { useT, t as translate } from "../../lib/i18n"
@@ -27,6 +28,7 @@ export default function SettleSheet({
   grandLabel,
   zeroLabel,
   modes,
+  currency,
   busy,
   nc,
   room,
@@ -50,6 +52,7 @@ export default function SettleSheet({
   grandLabel: string
   zeroLabel: string
   modes: string[]
+  currency: string
   busy: boolean
   nc: boolean
   room: string | null
@@ -83,6 +86,7 @@ export default function SettleSheet({
   }, [onClose])
 
   const [pendingMode, setPendingMode] = useState<string | null>(null) // tender picked, not yet confirmed
+  const mode = pendingMode && (modes.includes(pendingMode) ? pendingMode : modes[0])
   const roomNo = room?.split("-").pop() || ""
   const roomBlocked =
     !!room &&
@@ -164,18 +168,19 @@ export default function SettleSheet({
                 {modes.map((m) => (
                   <Button
                     key={m}
-                    variant={pendingMode === m ? "primary" : "outline"}
+                    variant={mode === m ? "primary" : "outline"}
                     className="h-14 justify-center text-base font-semibold"
                     disabled={busy}
-                    onClick={() => setPendingMode(pendingMode === m ? null : m)}
+                    onClick={() => setPendingMode(mode === m ? null : m)}
                   >
                     {translate(m)}
                   </Button>
                 ))}
               </div>
-              {pendingMode && (
-                <Button className="h-14 w-full text-base" disabled={busy} onClick={() => onSettle(pendingMode)}>
-                  {t("Confirm {mode} · {amount}", { mode: pendingMode, amount: grandLabel })}
+              {!modes.length && <NoPaymentMethods currency={currency} />}
+              {mode && (
+                <Button className="h-14 w-full text-base" disabled={busy} onClick={() => onSettle(mode)}>
+                  {t("Confirm {mode} · {amount}", { mode, amount: grandLabel })}
                 </Button>
               )}
 

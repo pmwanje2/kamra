@@ -84,19 +84,38 @@ def filter_allowed_modes(property: str, modes: list[str], user: str | None = Non
 	return [m for m in modes if m in allowed_set]
 
 
+def cashier_mode_is_allowed(mode: str | None, allowed: list[str] | None) -> bool:
+	return allowed is None or mode in allowed
+
+
 def assert_cashier_mode_allowed(property: str, mode: str | None, user: str | None = None) -> None:
 	if not mode:
 		return
 	if user is None and _agent_bypass():
 		return
 	allowed = cashier_allowed_modes(property, user)
-	if allowed is not None and mode not in allowed:
+	if not cashier_mode_is_allowed(mode, allowed):
 		frappe.throw(
 			frappe._("Your cashier profile is not permitted to take {0}. Allowed modes: {1}.").format(
 				mode, ", ".join(allowed),
 			),
 			frappe.PermissionError,
 		)
+
+
+def authorized_posting_mode(property: str, mode: str, *, foreign: bool) -> str:
+	"""Check the requested tender and the tender that will appear on the folio and till."""
+	from kamra.localization import foreign_cash_posting_mode
+	from kamra.masters import is_system_payment_method, payment_tender_type
+
+	assert_cashier_mode_allowed(property, mode)
+	if foreign and payment_tender_type(mode, property) == "Cash" and is_system_payment_method(mode, property):
+		posted = foreign_cash_posting_mode(property)
+		if posted is None:
+			frappe.throw(frappe._("No foreign cash payment method is enabled at this property."))
+		assert_cashier_mode_allowed(property, posted)
+		return posted
+	return mode
 
 
 def _ccy_places(code: str | None) -> int:

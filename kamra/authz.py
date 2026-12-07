@@ -10,6 +10,7 @@ import json
 import math
 import secrets
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 from functools import wraps
 from urllib.parse import parse_qsl, unquote_plus, urlencode
@@ -738,7 +739,65 @@ def _pin_locked(doc) -> bool:
 	return now_datetime() < doc.locked_until
 
 
-def require_cashier_pin(property: str, pin=None):
+def _cashier_approval_property(property: str | None) -> str:
+	if not property:
+		property = resolve_property_for_pos_profile(None)
+	if not property:
+		frappe.throw(frappe._("Select a property."))
+	return property
+
+
+def revoke_cashier_approvals(user: str):
+	frappe.cache.delete_value(f"kamra_cashier_unlock:{user}")
+
+
+def _approval_session_key(user: str, property: str, *, create=False):
+	"""Revoking the user's namespace invalidates all its expiring property approvals."""
+	namespace_key = f"kamra_cashier_unlock:{user}"
+	namespace = frappe.cache.get_value(namespace_key, use_local_cache=False)
+	if not isinstance(namespace, str):
+		if not create:
+			return None
+		# Creation is serialized by the caller's User row lock.
+		namespace = secrets.token_hex(16)
+		frappe.cache.set_value(namespace_key, namespace)
+	return f"kamra_cashier_property_unlock:{namespace}:{property}"
+
+
+# Frappe 16's User controller calls logout(user=target) during disable/delete,
+# but sends only the acting LoginManager to on_logout.
+_user_logout_target = ContextVar("kamra_user_logout_target", default=None)
+
+
+class CashierLogoutTargetMixin:
+	def check_enable_disable(self):
+		if cint(self.enabled):
+			return super().check_enable_disable()
+		token = _user_logout_target.set(self.name)
+		try:
+			return super().check_enable_disable()
+		finally:
+			_user_logout_target.reset(token)
+
+	def on_trash(self):
+		token = _user_logout_target.set(self.name)
+		try:
+			return super().on_trash()
+		finally:
+			_user_logout_target.reset(token)
+
+
+def revoke_logout_approvals(login_manager=None):
+	target = _user_logout_target.get() or getattr(login_manager, "user", None) or frappe.session.user
+	revoke_cashier_approvals(target)
+
+
+def revoke_disabled_cashier_approvals(doc, method=None):
+	if not cint(doc.enabled):
+		revoke_cashier_approvals(doc.name)
+
+
+def require_cashier_pin(property: str | None = None, pin=None):
 	"""The walk-up-to-an-unlocked-terminal guard: money actions re-confirm
 	WHO is acting with a personal PIN, even inside a valid session.
 
@@ -749,8 +808,8 @@ def require_cashier_pin(property: str, pin=None):
 
 	Supports a short unlock window via frappe.cache (set by verify_cashier_pin).
 	"""
-	if not property or not frappe.db.get_value(
-			"Property", property, "require_cashier_pin"):
+	property = _cashier_approval_property(property)
+	if not frappe.db.get_value("Property", property, "require_cashier_pin"):
 		return
 	if getattr(frappe.flags, "kamra_agent_call", False) or \
 	   getattr(frappe.flags, "kamra_gate_bypass", False):
@@ -763,12 +822,14 @@ def require_cashier_pin(property: str, pin=None):
 	_, lock_minutes = _pin_policy(property)
 
 	# Sliding unlock window (set after a successful PinPad entry)
-	cache_key = f"kamra_cashier_unlock:{user}"
-	if pin in (None, "") and frappe.cache.get_value(cache_key):
+	cache_key = _approval_session_key(user, property)
+	if pin in (None, "") and cache_key and frappe.cache.get_value(cache_key, use_local_cache=False):
 		state = approval_pin_state(user)
 		if state["has_pin"] and not state["locked"]:
 			frappe.cache.set_value(cache_key, 1, expires_in_sec=lock_minutes * 60)
 			return
+	require_pin_identity(user, for_update=True)
+	cache_key = _approval_session_key(user, property, create=True)
 	_check_user_pin(user, pin, property)
 	frappe.cache.set_value(cache_key, 1, expires_in_sec=lock_minutes * 60)
 
@@ -1631,7 +1692,7 @@ def write_cashier_pin(user: str, pin: str | None) -> None:
 	if doa_floor_bridge_active():
 		_revoke_horizontal_floor_pin(user)
 	_record_pin_attempt(user, "pin", matched=True, limit=PIN_MAX_ATTEMPTS, minutes=PIN_LOCK_MINUTES)
-	frappe.cache.delete_value(f"kamra_cashier_unlock:{user}")
+	revoke_cashier_approvals(user)
 
 
 def _write_floor_pin_state(user: str, values: dict) -> None:
@@ -1683,7 +1744,7 @@ def enroll_approval_pin(user: str, pin, current_password: str | None, *, preveri
 	if current_password:
 		form["password"] = current_password
 	_call_floor_pin_script("set", form)
-	frappe.cache.delete_value(f"kamra_cashier_unlock:{user}")
+	revoke_cashier_approvals(user)
 
 
 def _matches_floor_pin(user: str, pin, stored: str) -> bool:
@@ -1721,7 +1782,7 @@ def _check_horizontal_till_pin(user: str, pin, limit: int, minutes: int) -> None
 		until = add_to_date(now_datetime(), minutes=minutes) if attempts >= limit else ""
 		_write_floor_pin_state(user, {_FLOOR_PIN_ATTEMPTS: 0 if until else attempts, _FLOOR_PIN_LOCK: until})
 	if until:
-		frappe.cache.delete_value(f"kamra_cashier_unlock:{user}")
+		revoke_cashier_approvals(user)
 		frappe.throw("PIN_LOCKED: too many wrong attempts - try again later.")
 	if not matched:
 		frappe.throw(frappe._("Wrong cashier PIN."))
@@ -1768,6 +1829,7 @@ def verify_pin_account_password(user: str, password: str | None) -> None:
 	if not verified:
 		until = _record_pin_attempt(user, "password", matched=False, limit=PIN_MAX_ATTEMPTS, minutes=PIN_LOCK_MINUTES)
 		if until:
+			revoke_cashier_approvals(user)
 			frappe.throw(frappe._("Too many incorrect passwords. Try again later."))
 		frappe.throw(frappe._("The account password is incorrect."))
 	_record_pin_attempt(user, "password", matched=True, limit=PIN_MAX_ATTEMPTS, minutes=PIN_LOCK_MINUTES)
@@ -1921,7 +1983,7 @@ def manage_pos_override_pin(
 		return {"ok": True, "has_pin": True}
 	if horizontal_reset:
 		_call_floor_pin_script("clear", {"user": target, "property": prop or "", "company": company, "branch": branch})
-		frappe.cache.delete_value(f"kamra_cashier_unlock:{target}")
+		revoke_cashier_approvals(target)
 	else:
 		write_cashier_pin(target, None)
 	log_action("reset_cashier_pin", "Cashier PIN", target, None, rationale=f"PIN reset by {actor}")
@@ -2138,7 +2200,7 @@ def _check_user_pin(user: str, pin, property: str | None):
 	                            previous=cint(doc.pin_attempts) if not doc.locked_until else 0)
 	if not matched:
 		if until:
-			frappe.cache.delete_value(f"kamra_cashier_unlock:{user}")
+			revoke_cashier_approvals(user)
 			frappe.throw("PIN_LOCKED: too many wrong attempts - locked for "
 			             f"{lock_minutes} minutes.")
 		frappe.throw(frappe._("Wrong cashier PIN."))
@@ -2149,10 +2211,11 @@ def _check_user_pin(user: str, pin, property: str | None):
 		frappe.db.set_value("Cashier PIN", user, {"pin_attempts": 0, "locked_until": None})
 
 
-def unlock_cashier_session(property: str, pin: str) -> dict:
+def unlock_cashier_session(property: str | None = None, pin: str | None = None) -> dict:
 	"""Explicit PinPad verify: validates PIN and opens the unlock window."""
-	user = require_pin_identity()
-	cache_key = f"kamra_cashier_unlock:{user}"
+	user = require_pin_identity(for_update=True)
+	property = _cashier_approval_property(property)
+	cache_key = _approval_session_key(user, property, create=True)
 	frappe.cache.delete_value(cache_key)
 	_check_user_pin(user, pin, property)
 	minutes = _pin_policy(property)[1]
@@ -2160,13 +2223,15 @@ def unlock_cashier_session(property: str, pin: str) -> dict:
 	return {"ok": True, "unlocked_minutes": minutes}
 
 
-def cashier_unlock_status(property: str) -> dict:
-	required = bool(property and frappe.db.get_value(
+def cashier_unlock_status(property: str | None = None) -> dict:
+	property = _cashier_approval_property(property)
+	required = bool(frappe.db.get_value(
 		"Property", property, "require_cashier_pin"))
 	user = frappe.session.user
 	state = approval_pin_state(user)
 	locked = state["locked"] or (not state["has_pin"] and bool(pin_password_locked_until(user)))
-	unlocked = bool(frappe.cache.get_value(f"kamra_cashier_unlock:{user}"))
+	cache_key = _approval_session_key(user, property)
+	unlocked = bool(cache_key and frappe.cache.get_value(cache_key, use_local_cache=False))
 	return {
 		"required": required,
 		"has_pin": state["has_pin"],

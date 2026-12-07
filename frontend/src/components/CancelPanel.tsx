@@ -4,7 +4,7 @@ import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import type { Row } from "../lib/resource"
 import { Button } from "./ui/button"
-import { cur, fmtAmount, useLocale } from "../lib/money"
+import { fmtMoney, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 
 
@@ -20,14 +20,14 @@ interface Preview {
   estimated_fee: number
 }
 
-const inr = (n: number) => fmtAmount(n)
-
-export default function CancelPanel({ row, reload }: { row: Row; reload: () => void }) {
+export default function CancelPanel({ row, reload, property }: { row: Row; reload: () => void; property?: string }) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
   // the hotel's Cancellation Reason codes; the first is the default
-  const reasons = useLocale().cancellation_reasons ?? []
+  const loc = useLocale(property)
+  const fmt = (n: number) => property && !loc.currency ? "—" : fmtMoney(n, loc)
+  const reasons = loc.cancellation_reasons ?? []
   const [picked, setReason] = useState("")
   const reason = picked || reasons[0]?.value || ""
   const [note, setNote] = useState("")
@@ -56,7 +56,7 @@ export default function CancelPanel({ row, reload }: { row: Row; reload: () => v
         <p className="mt-0.5">
           {done.fee > 0
             ? t("Cancellation fee {amount} posted to the folio.", {
-                amount: `${cur()}${inr(done.fee)}`,
+                amount: fmt(done.fee),
               })
             : t("No fee applied.")}{" "}
           {t("Give the guest the cancellation number.")}
@@ -89,7 +89,7 @@ export default function CancelPanel({ row, reload }: { row: Row; reload: () => v
                   {t("Inside the {days}-day window - the {basis} ({amount}) will be charged.", {
                     days: preview.free_cancel_days,
                     basis: preview.fee_basis.toLowerCase(),
-                    amount: `${cur()}${inr(preview.estimated_fee)}`,
+                    amount: fmt(preview.estimated_fee),
                   })}
                 </>
               ) : (
@@ -130,7 +130,7 @@ export default function CancelPanel({ row, reload }: { row: Row; reload: () => v
           )}
           <div className="flex items-center gap-2">
             <Button
-              disabled={busy}
+              disabled={busy || (!!property && !loc.currency)}
               onClick={async () => {
                 setBusy(true)
                 setError(null)

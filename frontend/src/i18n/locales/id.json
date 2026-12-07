@@ -1,4 +1,5 @@
 {
+  "No payment methods are available for {currency}": "Tidak ada metode pembayaran yang tersedia untuk {currency}",
   "Finance or Hotel Admin must close": "Bagian Keuangan atau Admin Hotel harus menutup hari operasional",
   "Select a property.": "Pilih properti.",
   "Unknown property.": "Properti tidak dikenal.",

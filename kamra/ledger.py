@@ -3090,7 +3090,7 @@ def list_exchange_rates(property: str, currency: str | None = None):
 			continue
 		seen.add(r.currency)
 		latest.append(r)
-	from kamra.pricing import posting_fx_status
+	from kamra.pricing import _minor_unit, posting_fx_status
 
 	home = home_currency(property)
 	currencies = {currency} if currency else _posting_currencies(property, home, today, seen)
@@ -3110,7 +3110,7 @@ def list_exchange_rates(property: str, currency: str | None = None):
 	window = _settlement_window()
 	settlement = [
 		{**_settlement_terms(r["rate"], r["date"], window), "currency": r["currency"],
-		 "settlement_rate": r["rate"], "tenderable": r["currency"] in tenders}
+		 "currency_decimals": _minor_unit(r["currency"]), "settlement_rate": r["rate"], "tenderable": r["currency"] in tenders}
 		for r in posting if r["status"] == "Available"
 	]
 	return {"business_date": today, "rates": latest, "posting_rates": posting,
@@ -3565,7 +3565,8 @@ def _settlement_window() -> int:
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
-def payment_rate(property: str, currency: str, amount: float | None = None) -> dict:
+def payment_rate(property: str, currency: str, amount: float | None = None,
+                 folio: str | None = None, reservation: str | None = None) -> dict:
 	"""Resolve the Finance-published settlement rate for this property's open business day."""
 	from babel.numbers import get_currency_precision
 	from frappe.utils import add_days
@@ -3588,10 +3589,27 @@ def payment_rate(property: str, currency: str, amount: float | None = None) -> d
 			fx_places = int(get_currency_precision(currency))
 		except (KeyError, TypeError, ValueError):
 			fx_places = 2
-		foreign = float(_money(amount).quantize(Decimal(1).scaleb(-fx_places), rounding=ROUND_HALF_UP))
+		raw = _money(amount)
+		foreign = round_cents(raw, fx_places) if raw.is_finite() else 0
 		if foreign <= 0 or (flt(max_exchange) > 0 and foreign > max_exchange):
 			frappe.throw("HSP-CASHIER-FX-LIMIT: Enter a positive amount within the published exchange limit.")
-		out["home_amount"] = fx_to_home(foreign, rate, get_currency_precision(home))
+		home_places = get_currency_precision(home)
+		if reservation:
+			from kamra.folio import existing_guest_window, reservation_advance_balance
+			res = frappe.get_doc("Reservation", reservation)
+			if folio or res.property != property:
+				frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
+			balance = reservation_advance_balance(res, existing_guest_window(res.name))
+			home_places = _settlement_places(home_places, balance)
+		elif folio:
+			from kamra.folio import settlement_balance
+			doc = frappe.get_doc("Folio", folio)
+			if doc.property != property:
+				frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
+			home_places = _settlement_places(home_places, settlement_balance(doc))
+		out["home_decimals"] = home_places
+		out["fx_amount"] = foreign
+		out["home_amount"] = fx_to_home(foreign, rate, home_places)
 		# An opaque confirmation ties the preview to the exact terms, including a Finance rate change.
 		out["quote_id"] = hashlib.sha256(json.dumps([property, bd, currency, foreign,
 			terms["rate_date"], rate, home, out["home_amount"], terms["rate_type"],

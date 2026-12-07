@@ -93,6 +93,19 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			0,
 		)
 
+	def test_refund_preserves_historical_fractional_cap_and_replays(self):
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		api.add_folio_charge(self.folio, "Misc", "Booked charge", 100)
+		charge = frappe.get_doc("Folio", self.folio).charges[-1]
+		frappe.db.set_value("Folio Charge", charge.name, {"amount": 99.75, "total": 99.75})
+		frappe.db.set_value("Folio", self.folio, {"grand_total": 99.75, "charges_total": 99.75, "balance": -0.25})
+		self.assertEqual(self.options()["refund_cap"], 0.25)
+		args = dict(refund_amount=0.25, supervisor_user=self.supervisor(), supervisor_pin="8394")
+		first = self.submit("partial_refund", "REF-OVER", "historic", **args)
+		replay = self.submit("partial_refund", "REF-OVER", "historic", **args)
+		self.assertEqual(first["refund"], replay["refund"])
+		self.assertEqual(frappe.get_doc("Folio", self.folio).balance, 0)
+
 	def test_refund_cap_and_named_approval(self):
 		args = dict(refund_amount=25, supervisor_user="Administrator", supervisor_pin="1234")
 		with self.assertRaisesRegex(frappe.PermissionError, "SUPERVISOR_SELF_APPROVAL"):
@@ -260,6 +273,56 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			supervisor_pin="8394",
 		)
 		self.assertEqual(str(frappe.get_doc("Folio", self.folio).charges[-1].posting_date), d(1))
+
+	def test_fx_cash_refunds_check_both_modes_before_conversion(self):
+		self.publish(TODAY, 43, "USD")
+		row = api.add_folio_payment(self.folio, "Bank Transfer", 4, currency="USD")["payments"][-1]["name"]
+		for link in (row, None):
+			for allowed in (["Cash"], ["Foreign Cash"]):
+				with (
+					self.subTest(linked=bool(link), allowed=allowed),
+					patch.object(cashier, "_agent_bypass", return_value=False),
+					patch.object(cashier, "cashier_allowed_modes", return_value=allowed),
+					patch("kamra.ledger.fx_to_home", side_effect=frappe.ValidationError("converted before permission")),
+					patch("kamra.ledger.payment_rate", side_effect=frappe.ValidationError("quoted before permission")),
+					self.assertRaises(frappe.PermissionError),
+				):
+					api.refund_folio_payment(self.folio, 1, "Cash", "Return notes", payment_row=link, currency="USD")
+		self.assertEqual(len(frappe.get_doc("Folio", self.folio).payments), 2)
+
+	def test_fx_cash_refunds_post_resolved_notes_and_keep_linked_rate(self):
+		self.publish(TODAY, 43, "USD")
+		row = api.add_folio_payment(self.folio, "Bank Transfer", 4, currency="USD")["payments"][-1]["name"]
+		self.book_rows.clear()
+		self.publish(TODAY, 50, "USD")
+		for link, rate in ((row, 43), (None, 50)):
+			with self.subTest(linked=bool(link)):
+				result = api.refund_folio_payment(self.folio, 1, "Cash", "Return notes", payment_row=link, currency="USD")
+				refund = frappe.get_doc("Folio Payment", result["refund"])
+				self.assertEqual((refund.mode, refund.currency, refund.fx_amount, refund.exchange_rate, refund.amount),
+				                 ("Foreign Cash", "USD", -1, rate, -rate))
+				till = frappe.db.get_value("Cashier Transaction", {"folio": self.folio, "kind": "Refund", "amount": -rate},
+				                           ["mode", "currency", "fx_amount"])
+				self.assertEqual(till, ("Foreign Cash", "USD", -1))
+
+	def test_fx_reclassification_checks_destination_before_reversal(self):
+		self.publish(TODAY, 43, "USD")
+		self.row = api.add_folio_payment(self.folio, "Bank Transfer", 3, currency="USD")["payments"][-1]["name"]
+		supervisor = self.supervisor()
+		for destination in ("Foreign Cash", "Cash"):
+			with (
+				self.subTest(destination=destination),
+				patch.object(cashier, "_agent_bypass", return_value=False),
+				patch.object(cashier, "cashier_allowed_modes", return_value=["Cash", "Bank Transfer"]),
+				patch("kamra.api._refund_folio_payment", side_effect=frappe.ValidationError("started reversal before permission")),
+				self.assertRaises(frappe.PermissionError),
+			):
+				self.submit("reclassify_tender", "REV-ACCOUNT", "restricted", destination_mode=destination,
+				            supervisor_user=supervisor, supervisor_pin="8394")
+		result = self.submit("reclassify_tender", "REV-ACCOUNT", "permitted", destination_mode="Cash",
+		                     supervisor_user=supervisor, supervisor_pin="8394")
+		p = frappe.get_doc("Folio Payment", result["repost"])
+		self.assertEqual((p.mode, p.currency, p.fx_amount, p.amount), ("Foreign Cash", "USD", 3, 129))
 
 	def test_foreign_wire_to_foreign_cash_preserves_notes(self):
 		self.publish(TODAY, 43, "EUR")

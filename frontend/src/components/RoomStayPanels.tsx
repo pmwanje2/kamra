@@ -4,11 +4,12 @@
     advance_ticket, post_stay_charge (billing rules pick the folio) and
     add_folio_payment (cashier PIN and open till rules). */
 
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
-import { fmtMoney, locale, sellsAlcohol, useLocale } from "../lib/money"
+import { fmtMoney, sellsAlcohol, useLocale } from "../lib/money"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { useT, t as translate } from "../lib/i18n"
 import { cn } from "../lib/utils"
@@ -245,6 +246,7 @@ interface FolioDoc {
 export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => void }) {
   const { t } = useT()
   const loc = useLocale()
+  const modes = homeTenderModeNames(loc, loc.currency)
   const stay = d.stay!
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const [folios, setFolios] = useState<FolioRow[] | null>(null)
@@ -260,7 +262,8 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
     gst_rate: "0",
     is_alcohol: false,
   })
-  const [pay, setPay] = useState({ folio: "", mode: locale().payment_modes[0] ?? "Cash", amount: "", reference: "" })
+  const [pay, setPay] = useState({ folio: "", mode: modes[0] ?? "", amount: "", reference: "" })
+  const payMode = modes.includes(pay.mode) ? pay.mode : modes[0] ?? ""
   // one key per Collect press: a retry after a lost response replays (#550)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
 
@@ -517,11 +520,11 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
           <label className="block text-sm text-secondary-ink">
             {t("How")}
             <select
-              value={pay.mode}
+              value={payMode}
               onChange={(e) => setPay({ ...pay, mode: e.target.value })}
               className={cn(inputCls, "mt-1")}
             >
-              {loc.payment_modes.map((m) => (
+              {modes.map((m) => (
                 <option key={m} value={m}>
                   {t(m)}
                 </option>
@@ -546,14 +549,15 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
             />
           </label>
         </div>
+        {!modes.length && <NoPaymentMethods currency={loc.currency} />}
         <Button
           className="min-h-11 px-4"
-          disabled={busy || !pay.folio || !(Number(pay.amount) > 0)}
+          disabled={busy || !payMode || !pay.folio || !(Number(pay.amount) > 0)}
           onClick={() =>
             act(async () => {
               await call("kamra.api.add_folio_payment", {
                 folio: pay.folio,
-                mode: pay.mode,
+                mode: payMode,
                 kind: "Payment",
                 amount: Number(pay.amount),
                 reference: pay.reference || undefined,

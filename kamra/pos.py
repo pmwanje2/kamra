@@ -740,6 +740,7 @@ def order_detail(order: str):
 	doc = frappe.get_doc("POS Order", order)
 	return {
 		"state": _order_list_state(doc),
+		"property": doc.property,
 		"creation": str(doc.creation), "guest": doc.guest,
 		"reservation": doc.reservation, "allergy_note": doc.allergy_note,
 		"posted_to_folio": doc.posted_to_folio,
@@ -1273,11 +1274,12 @@ def deliver_order(order: str):
 
 def _assert_outlet_mode(property: str, mode: str) -> None:
 	from kamra.cashier import assert_cashier_mode_allowed
-	from kamra.localization import outlet_payment_modes, pack_for
+	from kamra.localization import assert_payment_mode, outlet_payment_modes, pack_for
 	modes = outlet_payment_modes(pack_for(property), property)
 	if mode not in modes:
 		frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(modes)))
 	assert_cashier_mode_allowed(property, mode)
+	assert_payment_mode(property, mode)
 
 
 @frappe.whitelist(methods=["POST"])

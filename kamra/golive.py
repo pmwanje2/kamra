@@ -489,7 +489,7 @@ def _normalize_opening(property: str, csv_text: str):
 def _posted(property: str, item: dict) -> bool:
 	"""Is this item in Kamra already? The idempotency check."""
 	if item["category"] == "in_house":
-		return bool(_opening_lines(item["reservation"]))
+		return bool(in_house_opening_balances(reservation=item["reservation"]))
 	if item["category"] == "deposit":
 		return bool(frappe.db.exists("Folio Payment", {
 			"reference": DEPOSIT_REF + item["reservation"],
@@ -501,12 +501,22 @@ def _posted(property: str, item: dict) -> bool:
 		"property": property, "reference": item["key"]}))
 
 
-def _opening_lines(reservation: str) -> list:
+def in_house_opening_balances(*, reservation: str | None = None, property: str | None = None) -> list:
+	"""The imported balance follows its stay across billing windows. A reversal
+	changes the amount but leaves the original opening date in place."""
 	return frappe.db.sql(
-		"""SELECT fc.name, fc.amount FROM `tabFolio Charge` fc
-		   JOIN `tabFolio` f ON fc.parent = f.name
-		   WHERE fc.charge_type = 'Opening Balance' AND f.folio_type = 'Guest'
-		     AND f.reservation = %s""", reservation, as_dict=True)
+		"""SELECT r.name AS reservation, SUM(fc.amount) AS amount,
+		          MAX(CASE WHEN IFNULL(fc.reversal_of, '') = '' THEN fc.posting_date END) AS cutoff
+		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
+		   JOIN `tabReservation` r ON r.name = COALESCE(NULLIF(fc.reservation, ''), f.reservation)
+		   WHERE fc.charge_type = 'Opening Balance'
+		     AND NOT (IFNULL(r.channel, '') = %(ar_channel)s
+		              AND IFNULL(r.idempotency_key, '') REGEXP BINARY %(ar_key_pattern)s)
+		     AND (%(reservation)s IS NULL OR r.name = %(reservation)s)
+		     AND (%(property)s IS NULL OR f.property = %(property)s)
+		   GROUP BY r.name""",
+		{"reservation": reservation, "property": property, "ar_channel": CHANNEL,
+		 "ar_key_pattern": "^" + AR_KEY + "[0-9a-f]{20}$"}, as_dict=True)
 
 
 def _summary(items: list, issues: list) -> list[dict]:
@@ -742,13 +752,7 @@ def run_opening(property: str, csv_text: str):
 # ── reconciliation ───────────────────────────────────────────────────────────
 
 def _kamra_in_house(property: str) -> dict:
-	rows = frappe.db.sql(
-		"""SELECT f.reservation, SUM(fc.amount) AS amount
-		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
-		   WHERE f.property = %s AND f.folio_type = 'Guest'
-		     AND fc.charge_type = 'Opening Balance'
-		   GROUP BY f.reservation""", property, as_dict=True)
-	return {r.reservation: _money(r.amount) for r in rows}
+	return {r.reservation: _money(r.amount) for r in in_house_opening_balances(property=property)}
 
 
 def _kamra_deposits(property: str) -> dict:

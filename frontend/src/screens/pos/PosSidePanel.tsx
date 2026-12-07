@@ -14,9 +14,11 @@ import {
 } from "lucide-react"
 import { call } from "../../lib/api"
 import { serverError } from "../../lib/resource"
-import { cur, locale, moneyLocale, fmtAmount } from "../../lib/money"
+import { cur, locale, useLocale, moneyLocale, fmtAmount } from "../../lib/money"
 import { useT, t as translate, uiDateLocale } from "../../lib/i18n"
 import { cn } from "../../lib/utils"
+import { useCashierAuth } from "../../lib/cashierAuth"
+import { NoPaymentMethods, outletTenderModeNames } from "../../components/TenderPicker"
 import { Button } from "../../components/ui/button"
 import { billHtml, printThermal, type BillData } from "../../lib/thermal"
 
@@ -67,6 +69,7 @@ interface ViewItem {
   picked_up_at?: string | null
 }
 interface ViewDetail {
+  property: string
   name: string
   state: ListState
   status: string
@@ -522,7 +525,9 @@ export function OrderView({ name, onBack, onOpenBill }: {
   name: string; onBack: () => void; onOpenBill: (n: string) => void
 }) {
   const { t } = useT()
+  const loc = useLocale()
   const [d, setD] = useState<ViewDetail | null>(null)
+  const { ensureUnlocked } = useCashierAuth(d?.name === name ? d.property : "")
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     call<ViewDetail>("kamra.pos.order_detail", { order: name })
@@ -530,9 +535,14 @@ export function OrderView({ name, onBack, onOpenBill }: {
   }, [name])
   const [changing, setChanging] = useState(false)
   const [busy, setBusy] = useState(false)
+  const eligibleModes = outletTenderModeNames(loc)
+  const alternatives = eligibleModes.filter(mode => mode !== d?.payment_mode)
   async function changeMode(mode: string) {
+    if (d?.name !== name || !d.property || mode === d.payment_mode || !outletTenderModeNames(locale()).includes(mode)) return
     setBusy(true)
     try {
+      await ensureUnlocked()
+      if (!outletTenderModeNames(locale()).includes(mode)) return
       await call("kamra.pos.change_payment_mode", { order: name, mode, reason: "" })
       setD(await call<ViewDetail>("kamra.pos.order_detail", { order: name }))
       setChanging(false); setErr(null)
@@ -606,10 +616,11 @@ export function OrderView({ name, onBack, onOpenBill }: {
             {d.state === "paid" && (
               <div className="space-y-1.5">
                 <p className="text-xs text-success-ink">{t("Paid by {mode}", { mode: d.payment_mode || "" })}</p>
-                {changing ? (
+                {eligibleModes.length === 0 && <NoPaymentMethods currency={loc.currency} />}
+                {alternatives.length > 0 && (changing ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs text-muted-ink">{t("It was paid by")}</span>
-                    {locale().outlet_payment_modes.filter((m) => m !== d.payment_mode).map((m) => (
+                    {alternatives.map((m) => (
                       <Button key={m} variant="outline" className="h-9" disabled={busy} onClick={() => changeMode(m)}>{m}</Button>
                     ))}
                     <Button variant="ghost" className="h-9" onClick={() => setChanging(false)}>{t("Back")}</Button>
@@ -618,7 +629,7 @@ export function OrderView({ name, onBack, onOpenBill }: {
                   <button className="text-xs font-semibold text-accent-ink hover:underline" onClick={() => setChanging(true)}>
                     {t("Wrong payment mode? Change it")}
                   </button>
-                )}
+                ))}
               </div>
             )}
             {d.state === "room" && <p className="text-xs text-violet-ink">{t("Posted to the room folio")}</p>}
