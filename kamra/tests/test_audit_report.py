@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import frappe
 
-from kamra import audit_report, pos
+from unittest.mock import patch
+
+from kamra import audit_pack_details, audit_report, pos
 from kamra import folio as folio_mod
 from kamra.tests import test_folio_leaks as leaks
 from kamra.tests.test_payment_rate_window import BookRateFixture
@@ -26,6 +28,12 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 	properties = (PROP_A,)
 	outlet = leaks.FolioLeaksTestCase.outlet
 
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from kamra.tests.bridge_fields import ensure_bridge_field
+		ensure_bridge_field("Folio Charge", "source_ref")
+
 	def setUp(self):
 		super().setUp()
 		self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
@@ -33,6 +41,91 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.rt = make_room_type(PROP_A, "STD", base_price=1000)
 		self.room = make_room(PROP_A, self.rt, "101")
 		make_room(PROP_A, self.rt, "102")
+
+	def test_standalone_has_no_warning(self):
+		with patch("kamra.erp_books.erp_pos_url", return_value=None), patch.object(
+			audit_report, "_local_outlets", wraps=audit_report._local_outlets
+		) as local:
+			self.assertIsNone(audit_report._outlet_data(PROP_A, TODAY, TODAY).get("outlet_warning"))
+			local.assert_called_once()
+
+	def _daily_folio(self):
+		from kamra.tests.audit_fixtures import guest_folio
+		res = make_reservation(PROP_A, self.rt, TODAY, d(2), status="Checked In", room=self.room)
+		return res, guest_folio(res.name)
+
+	def test_pms_sales_by_type(self):
+		from kamra import api
+		res, folio = self._daily_folio()
+		for kind, label in (("Room", "Night"), ("Laundry", "Desk"), ("Laundry", "EVT-fee"), ("Laundry", "POS"),
+		                    ("Late Checkout", "Late"), ("Early Check-in", "Early")):
+			api.add_folio_charge(folio, kind, label, 10, gst_rate=0)
+		frappe.db.set_value("Folio Charge", {"parent": folio, "description": "POS"}, "source_ref", "B")
+		with patch.object(audit_report, "_outlet_data", return_value={"folio_source_refs": ["B"]}):
+			api.add_folio_charge(folio, "Room Levy", "Levy", 2, gst_rate=0)
+			frappe.db.set_value("Folio Charge", {"parent": folio, "description": "Night"}, {"gst_amount": 1, "total": 11})
+			room, = [r for r in audit_pack_details.pms_sales_by_type(PROP_A, TODAY, TODAY) if r["type"] == "room"]
+			self.assertEqual(tuple(room[k] for k in ("net", "vat", "levy", "gross")), (10, 1, 2, 13))
+			def amounts():
+				return {r["type"]: r["gross"] for r in audit_pack_details.pms_sales_by_type(PROP_A, TODAY, TODAY)}
+			self.assertEqual(amounts(), {"room": 13, "incidental": 10, "late_checkout": 10, "early_checkin": 10})
+			for status, day_use, category in (("Checked In", 1, "day_use"), ("No Show", 0, "no_show"),
+			                                  ("Cancelled", 0, "cancellation")):
+				frappe.db.set_value("Reservation", res.name, {"status": status, "is_day_use": day_use})
+				self.assertEqual(amounts()[category], 13)
+
+	def test_receipt_detail_fx(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		self.publish(TODAY, 40, currency="USD")
+		api.add_folio_payment(folio, "Cash", 2, currency="USD")
+		api.add_folio_payment(folio, "Cash", 5)
+		frappe.db.set_value("Folio Payment", {"parent": folio, "amount": 5}, "transfer_group_key", "transfer")
+		detail = audit_pack_details.receipt_detail(PROP_A, TODAY)
+		row, = detail["receipts"]
+		self.assertEqual(tuple(row[k] for k in ("currency", "fx_amount", "exchange_rate", "home_amount")), ("USD", 2, 40, 80))
+		self.assertTrue(row["posted_by"])
+		self.assertTrue(row["posted_at"])
+		self.assertEqual(detail["by_cashier_tender"][0]["home_amount"], 80)
+		self.assertEqual(detail["by_tender_currency"][0]["fx_amount"], 2)
+
+	def test_rack_variance(self):
+		from kamra import api
+		res, folio = self._daily_folio()
+		frappe.db.set_value("Reservation Night Rate", {"parent": res.name, "stay_date": TODAY},
+		                    {"base_rate": 421005.90, "rate": 272300})
+		api.add_folio_charge(folio, "Room", "Night", 272300, gst_rate=0)
+		row, = audit_pack_details.room_charges(PROP_A, TODAY)
+		self.assertAlmostEqual(row["rack_variance_pct"], -0.3532, places=4)
+		self.assertEqual(row["posting_variance"], 0)
+
+		for rack, expected in ((100, -0.20), (0, None)):
+			frappe.db.set_value("Reservation Night Rate", {"parent": res.name, "stay_date": TODAY},
+			                    {"base_rate": rack, "rate": 80})
+			row, = audit_pack_details.room_charges(PROP_A, TODAY)
+			self.assertEqual(row["rack_variance_pct"], expected)
+
+	def test_voided_early_checkin_keeps_sales_type(self):
+		from kamra import api
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Misc", "Early Check-In Fee", 10, gst_rate=0)
+		charge = frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Early Check-In Fee"})
+		api.void_folio_charge(folio, charge, reason="Waived")
+		rows = audit_pack_details.pms_sales_by_type(PROP_A, TODAY, TODAY)
+		self.assertEqual({row["type"]: row["net"] for row in rows}, {"early_checkin": 0})
+
+	def test_settlement_room_total_includes_adjustment(self):
+		from kamra import api
+		res, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Room", "Night", 100, gst_rate=0)
+		doc = frappe.get_doc("Folio", folio)
+		doc.append("charges", {"posting_date": TODAY, "stay_date": TODAY, "charge_type": "Rate Adjustment",
+		                       "reservation": res.name, "description": "Agreed rate", "qty": 1, "rate": 8, "amount": 8})
+		doc.save(ignore_permissions=True)
+		frappe.db.set_value("Reservation", res.name, {"status": "Checked Out", "check_out_business_date": TODAY})
+		row, = [r for r in audit_pack_details.checked_out_settlements(PROP_A, TODAY) if r.name == folio]
+		self.assertEqual(row.room_revenue, 108)
+		self.assertEqual((row.room_revenue_base, row.adjustment), (100, 8))
 
 	def test_the_day_split_by_source(self):
 		outlet, dosa, gin = self.outlet()

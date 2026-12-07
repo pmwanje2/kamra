@@ -78,11 +78,13 @@ _ORDER_PATTERN = r"(?s)^.*[(]\KORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
 
 # outlet bills and banquets are counted from their own records, so the folio
 # lines they post are left out here
-_FOLIO_FROM = """
+_FOLIO_JOINS = """
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
 		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+"""
+_FOLIO_FILTER = """
 		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(s)s AND %(e)s
 		  AND fc.charge_type != 'Outlet Tip' AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 		  AND NOT EXISTS (
@@ -90,6 +92,7 @@ _FOLIO_FROM = """
 		      WHERE native_order.name = REGEXP_SUBSTR(COALESCE(orig.description, fc.description), %(order_pattern)s) AND native_order.property = f.property)
 		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%'
 """
+_FOLIO_FROM = _FOLIO_JOINS + _FOLIO_FILTER
 
 
 def departments(property: str, start, end) -> list[dict]:
@@ -119,14 +122,26 @@ def _outlets(property: str, start, end) -> list[dict]:
 
 def _outlet_data(property, start, end):
 	from kamra.erp_books import erp_pos_url
-	from kamra.outlet_checks import outlet_revenue_summary, read_outlet_report
+	from kamra.outlet_checks import outlet_revenue_summary, read_outlet_report, outlet_warning
 
-	if erp_pos_url():
-		summary, warning = read_outlet_report(outlet_revenue_summary, property, start, end)
-		if summary is None:
-			return {"outlets": [], "folio_source_refs": [], "provider_missing": True, "outlet_warning": warning}
-		return summary
-	return _local_outlets(property, start, end)
+	if not erp_pos_url():
+		return _local_outlets(property, start, end)
+	cache = getattr(frappe.local, "audit_outlet_cache", None)
+	if cache is None and getattr(frappe.local, "request", None) is not None:
+		cache = frappe.local.audit_outlet_cache = {}
+	span = (property, str(start), str(end))
+	key = (getattr(getattr(frappe, "session", None), "user", None), *span)
+	if cache is not None and key in cache:
+		return cache[key]
+	summary, warning = read_outlet_report(outlet_revenue_summary, *span)
+	if summary is None:
+		if warning and warning["reason"] == "outlet_permission_denied":
+			warning = outlet_warning("outlet_provider_failed")
+		summary = {"outlets": [], "folio_source_refs": [], "provider_missing": True,
+		           "outlet_warning": warning or outlet_warning("outlet_provider_missing")}
+	if cache is not None:
+		cache[key] = summary
+	return summary
 
 
 def _local_outlets(property, start, end):
