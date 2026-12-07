@@ -11449,6 +11449,7 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 			return {"eligible": False, "requires_pin": True, "nights": [], "lines": 0,
 			        "current_amount": float(doc.amount_after_tax or 0)}
 		frappe.throw(ineligible)
+	doc.flags.correct_charged_nights = True
 	hold = doc.hold_charged_nights(doc.quote_night_rows(doc.requote()), correct=True)
 	corrected = [n for n in hold["nights"] if n["action"] == "corrected"]
 	summary = {"nights": corrected, "lines": len(hold["lines"]),
@@ -11482,7 +11483,6 @@ def correct_charged_nights(reservation: str, reason: str | None = None,
 			reference_doctype="Reservation", reference_name=doc.name, reason_code=None, reason=reason,
 			amount=amount_home, after={"approver": approver})
 	_discount_sign_off(doc, approver if pin else None, pin)
-	doc.flags.correct_charged_nights = True
 	doc.rate_lock_key = None  # re-quote, so the save runs the correction
 	# Finance has no write on Reservation; the gate is this endpoint
 	doc.save(ignore_permissions=True)
