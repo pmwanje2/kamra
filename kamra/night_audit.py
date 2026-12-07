@@ -1328,8 +1328,14 @@ def _unverified_outlet(check):
 	return check["key"] in ("open_tills", "open_pos_bills") and check.get("unverified")
 
 
+def blocker_requires_resolution(check: dict) -> bool:
+	if check["key"] == "gl_control_tieout":
+		return bool(check.get("unverified") or not check.get("can_override_gl_variance"))
+	return bool(_unverified_outlet(check))
+
+
 def blocker_summary(blockers: list[dict]) -> str:
-	return "; ".join(f"{c['title']}: {c['action'] if _unverified_outlet(c) else c['count']}" for c in blockers)
+	return "; ".join(f"{c['title']}: {c['action'] if blocker_requires_resolution(c) else c['count']}" for c in blockers)
 
 
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
@@ -1820,7 +1826,7 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	from kamra.savings import log_action
 	summary = blocker_summary(blockers)
 	guidance = ("Resolve the checks and run the audit from End of Day."
-	            if any(_unverified_outlet(c) for c in blockers)
+	            if any(blocker_requires_resolution(c) for c in blockers)
 	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
 	msg = f"Night audit for {bd} was held - {summary}. The business date was not rolled. {guidance}"
 	log_action("night_audit_held", "Property", property, property,
