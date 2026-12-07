@@ -48,10 +48,20 @@ def _excluded_nights(spans, start, end, *, long_term=False):
 	           for _, lo, hi in spans if not long_term or hi > add_months(lo, 6))
 
 
-def room_summary(property, start, end, inventory, available, rooms, rules, figures, trevpar, spans):
+def status_as_of_sql(day):
+	"""Reservation r's status on the given SQL date expression (internal callers only)."""
+	return f"""COALESCE(
+		(SELECT changes.prior FROM JSON_TABLE(COALESCE(NULLIF(r.audit_status_history,''),'[]'),
+		     '$[*]' COLUMNS(day DATE PATH '$.day', prior VARCHAR(32) PATH '$.before')) changes
+		 WHERE changes.day > {day} ORDER BY changes.day LIMIT 1),
+		CASE WHEN r.status='Cancelled' AND DATE(r.cancelled_on)>{day}
+		          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.audit_status_history,'$[last].after')),'')!='Cancelled'
+		     THEN 'Confirmed' ELSE r.status END)"""
+
+
+def room_summary(property, start, end, room_nights, available, rooms, rules, figures, trevpar, spans):
 	start, end = getdate(start), getdate(end)
 	sold = rooms["rooms_sold"]
-	room_nights = inventory * ((end - start).days + 1)
 	data = dict(room_nights=room_nights, available_usali=max(0, room_nights - _excluded_nights(spans, start, end, long_term=True)),
 	            available_sellable=available, ooo_nights=room_nights - available, sold=sold,
 	            complimentary=0, house_use=0, adults=0, children=0, no_shows=0, day_use=0,
@@ -68,13 +78,7 @@ def room_summary(property, start, end, inventory, available, rooms, rules, figur
 		       SUM(is_day_use AND check_in_date >= %(s)s) AS day_use,
 		       SUM(source='Walk-in' AND check_in_date >= %(s)s) AS walk_ins,
 		       SUM(adults * nights) AS adults, SUM(children * nights) AS children
-		FROM (SELECT COALESCE(
-		                 (SELECT changes.prior FROM JSON_TABLE(COALESCE(NULLIF(r.audit_status_history,''),'[]'),
-		                     '$[*]' COLUMNS(day DATE PATH '$.day', prior VARCHAR(32) PATH '$.before')) changes
-		                  WHERE changes.day > %(e)s ORDER BY changes.day LIMIT 1),
-		                 CASE WHEN status='Cancelled' AND DATE(cancelled_on)>%(e)s
-		                           AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.audit_status_history,'$[last].after')),'')!='Cancelled'
-		                      THEN 'Confirmed' ELSE status END) AS status,
+		FROM (SELECT """ + status_as_of_sql("%(e)s") + """ AS status,
 		             adults, children, is_day_use, source, check_in_date,
 		             GREATEST(0, DATEDIFF(LEAST(DATE_ADD(%(e)s, INTERVAL 1 DAY),
 		                      COALESCE(check_out_business_date,check_out_date)),

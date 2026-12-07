@@ -14,6 +14,11 @@ class Room(Document):
 			ensure_floor(self.property, self.floor)
 
 		previous = self.get_doc_before_save()
+		if self.is_new():
+			from kamra.business_date import get_business_date
+			self.inventory_from_date = get_business_date(self.property)
+		elif previous:
+			self.inventory_from_date = previous.inventory_from_date
 		if self.is_new() or previous and previous.property != self.property:
 			from kamra.arrival_rooms import backfill_property
 			properties = {self.property}
