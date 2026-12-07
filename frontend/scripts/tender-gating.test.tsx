@@ -10,13 +10,18 @@ import NoShowDialog from "../src/components/NoShowDialog"
 import type { RoomDetail } from "../src/lib/rooms"
 import { call } from "../src/lib/api"
 
+import CheckOutDialog from "../src/components/CheckOutDialog"
+import FolioWindowTabs from "../src/components/FolioWindowTabs"
+import CRS from "../src/screens/CRS"
+
 const offered = ["Cash", "Card", "MTN MOMO", "AIRTEL MONEY"]
+let mapped = offered
 vi.mock("../src/lib/money", async (original) => {
   const money = await original<typeof import("../src/lib/money")>()
   return { ...money, useLocale: () => ({
     ...money.locale(), currency: "UGX",
     payment_modes: ["Bank Transfer", "Cash", "Card", "Mobile Money"],
-    tender_modes: [...offered.map(mode => ({ mode, currencies: ["UGX"] })),
+    tender_modes: [...mapped.map(mode => ({ mode, currencies: ["UGX"] })),
       { mode: "Foreign Cash", currencies: ["USD"] }],
   }) }
 })
@@ -29,6 +34,8 @@ vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
+  mapped = offered
+  vi.clearAllMocks()
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   host = document.createElement("div")
   root = createRoot(host)
@@ -87,4 +94,106 @@ it("gates the group bill settlement picker", async () => {
   await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
   await click("Settle group bill")
   expectTenders()
+})
+
+const noModes = "No payment methods are available for UGX"
+
+function button(pattern: RegExp) {
+  const match = [...host.querySelectorAll("button")].find(el => pattern.test(el.textContent ?? ""))
+  expect(match, String(pattern)).toBeDefined()
+  return match!
+}
+
+function checkout(modes: string[]) {
+  return {
+    reservation: { name: "R", status: "Checked In" }, currency: "UGX", currency_symbol: "UGX ",
+    payment_modes: modes, till_open: true, till: { open: true }, folios: [], groups: {},
+    totals: { owed: 100, refund_due: 30 }, billing: { rules: [] }, actions: {}, sop: { steps: [] },
+    collect: [{ folio: "F", folio_type: "Guest", amount: 100 }],
+    refunds: [{ kind: "deposit", folio: "G", source: "security_deposit", amount: 30, mode: modes[0] ?? null }],
+    pending_bills: [], blockers: [], notices: [], companions: [], city_ledger: [],
+  }
+}
+
+async function showCheckout(getModes: () => string[]) {
+  vi.mocked(call).mockImplementation(async method => method.endsWith(".checkout_context") ? checkout(getModes()) : null)
+  await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+  await act(async () => button(/Payment/).click())
+}
+
+it("blocks a deposit refund without a selectable tender", async () => {
+  await showCheckout(() => [])
+  const refund = button(/^Refund UGX/)
+  await act(async () => refund.click())
+  expect(call).not.toHaveBeenCalledWith("kamra.api.refund_security_deposit", expect.anything())
+  expect(refund.disabled).toBe(true)
+  expect(host.textContent).toContain(noModes)
+})
+
+it("blocks collection and extra splits without a selectable tender", async () => {
+  await showCheckout(() => [])
+  const collect = button(/^Collect UGX/)
+  await act(async () => collect.click())
+  expect(call).not.toHaveBeenCalledWith("kamra.api.add_folio_payments", expect.anything())
+  expect(collect.disabled).toBe(true)
+  expect(button(/Add another payment mode/).disabled).toBe(true)
+  expect(host.textContent).toContain(noModes)
+})
+
+it("revalidates the collection line when a refund refreshes checkout", async () => {
+  let modes = ["Cash"]
+  await showCheckout(() => modes)
+  expect(button(/^Collect UGX/).disabled).toBe(false)
+  modes = ["Card"]
+  await act(async () => button(/^Refund UGX/).click())
+  expect(call).toHaveBeenCalledWith("kamra.api.refund_security_deposit", expect.objectContaining({ mode: "Cash" }))
+  expect(button(/^Collect UGX/).disabled).toBe(true) // Card requires a reference
+  expect(host.textContent).toContain("Reference (required)")
+})
+
+it("explains an empty home currency matrix at the room-stay picker", async () => {
+  mapped = []
+  await render(<StayBilling d={{ stay: { name: "R" } } as RoomDetail} onChanged={vi.fn()} />)
+  expect(host.textContent).toContain(noModes)
+})
+
+it("retains a direct-bill window's stored Company Credit on save", async () => {
+  const window = { name: "W", folio_type: "Company", payee_type: "Company", payee_company: "C",
+    payment_method: "Company Credit", status: "Open", balance: 0, grand_total: 0, payments_total: 0 }
+  await render(<FolioWindowTabs currentFolio="W" windows={[window]} currency="UGX" reservation="R"
+    groupBooking={null} windowCap={8} canAddWindow busy={false} onDeleteEmpty={vi.fn()}
+    onWindowChanged={vi.fn()} act={async fn => { await fn() }} />)
+  await click("Edit payee")
+  const picker = host.querySelector<HTMLSelectElement>('[aria-label="Window payment method"]')!
+  expect(picker.value).toBe("Company Credit")
+  await click("Save window")
+  expect(call).toHaveBeenCalledWith("kamra.payment_transfers.update_folio_window",
+    expect.objectContaining({ payment_method: "Company Credit" }))
+})
+
+it("uses the paying legs' common tenders after every CRS replan", async () => {
+  let modes = ["Card"]
+  const trip = { name: "ITN-1", status: "Confirmed", guest_name: "Musa", total: 100,
+    legs: [{ reservation: "R", property: "P", status: "Confirmed" }] }
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".list_itineraries")) return [trip]
+    if (method.endsWith(".get_itinerary")) return trip
+    if (method.endsWith(".trip_advance_preview")) return {
+      currency: "UGX", currency_symbol: "UGX ", legs: [], amount: 100, payment_modes: modes,
+    }
+    return null
+  })
+  await render(<CRS />)
+  await act(async () => button(/ITN-1/).click())
+  await click("Take trip advance")
+  const picker = host.querySelector<HTMLSelectElement>('select[aria-label="Payment mode"]')!
+  expect([...picker.options].map(o => o.value)).toEqual(["Card"])
+  modes = ["Cash"]
+  await click("Show split")
+  expect(picker.value).toBe("Cash")
+  modes = []
+  await click("Show split")
+  expect(picker.options.length).toBe(0)
+  expect(button(/^Take UGX/).disabled).toBe(true)
+  expect(host.textContent).toContain(noModes)
 })

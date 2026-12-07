@@ -201,3 +201,19 @@ class TenderModesTest(unittest.TestCase):
 	def test_invalid_matrix_offers_no_modes(self):
 		with self.bridge([{"mode": "Cash", "currencies": "UGX"}]):
 			self.assertEqual(localization.postable_modes("P", "UGX", ["Cash"]), [])
+
+	def test_checkout_includes_mapped_system_method_outside_pack(self):
+		matrix = [{"mode": mode, "currencies": ["UGX"]} for mode in ("Cheque", "Unknown")]
+		with self.bridge(matrix), patch("kamra.cashier.cashier_allowed_modes", return_value=None):
+			self.assertNotIn("Cheque", localization.payment_modes(localization.pack_for("P"), "P"))
+			self.assertEqual(checkout._modes("P"), ["Cheque"])
+			self.assertEqual(checkout._outlet_modes("P"), [])
+			with patch("kamra.cashier.cashier_allowed_modes", return_value=["Card"]):
+				self.assertEqual(checkout._modes("P"), [])
+			with patch("kamra.masters.disabled_payment_methods", return_value={"Cheque"}):
+				self.assertEqual(checkout._modes("P"), [])
+
+	def test_installed_bridge_malformed_type_offers_no_modes(self):
+		for response in (None, 42):
+			with self.subTest(response=response), self.bridge(response):
+				self.assertEqual(localization.postable_modes("P", "UGX", ["Cash"]), [])

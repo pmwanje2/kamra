@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 
 from kamra import api, cashier
@@ -67,3 +69,10 @@ class TestPaymentIdempotency(AuditTestCase):
 			idempotency_key="ut-dep-k2")
 		kinds = [p.payment_kind for p in frappe.get_doc("Folio", self.folio).payments]
 		self.assertEqual(kinds.count("Security Deposit"), 2)
+
+	def test_deposit_collect_and_refund_accept_mapped_cheque(self):
+		with patch("kamra.localization.tender_modes", return_value=[{"mode": "Cheque", "currencies": ["INR"]}]):
+			api.collect_security_deposit(self.res.name, 200, mode="Cheque")
+			api.refund_security_deposit(self.res.name, 200, mode="Cheque", note="Returned at checkout")
+		rows = frappe.get_doc("Folio", self.folio).payments
+		self.assertEqual([(row.mode, row.amount) for row in rows], [("Cheque", 200), ("Cheque", -200)])

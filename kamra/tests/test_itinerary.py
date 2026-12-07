@@ -245,6 +245,22 @@ class TripAdvanceTestCase(_TripBase):
 		                "end_date": d(5), "adjustment_type": "Percent",
 		                "adjustment_value": 0, "advance_percent": 100}).insert()
 
+	def test_preview_modes_cover_only_positive_share_properties(self):
+		itn = self.book()
+		currency = itn["legs"][0]["currency"]
+
+		def matrix(prop):
+			modes = ["Cash", "Card"] if prop == PROP_A else ["Cash"]
+			return [{"mode": mode, "currencies": [currency]} for mode in modes]
+
+		with patch("kamra.localization.tender_modes", side_effect=matrix):
+			both = crs.trip_advance_preview(itn["name"])
+			self.assertEqual(both["payment_modes"], ["Cash"])
+			first = crs.trip_advance_preview(itn["name"], amount=1)
+			self.assertEqual(first["payment_modes"], ["Cash", "Card"])
+			with self.assertRaises(frappe.ValidationError):
+				crs.record_trip_advance(itn["name"], both["amount"], mode="Card")
+
 	def test_allocation_rule(self):
 		rows = [{"due": 100, "open": 400}, {"due": 300, "open": 300}]
 		self.assertEqual(crs.allocate_trip_advance(rows, 250), [100, 150])
