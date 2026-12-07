@@ -6,6 +6,7 @@ import { formatDate } from "../lib/utils"
 import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, type TenderMode } from "../lib/money"
 
 type Vocabulary = {
+  currency?: string
   payment_modes: string[]
   payment_tender_types?: Record<string, string>
   cash_fx_posting_mode?: string | null
@@ -23,6 +24,7 @@ type Rate = {
   tenderable?: boolean
 }
 type Rates = { settlement_rates?: Rate[]; tender_rates?: Rate[] }
+type PickerMode = TenderMode & { useForeignCash?: boolean }
 type Choice = { mode: string; currency: string }
 type SettlementRates = Readonly<Record<string, number>>
 
@@ -57,11 +59,12 @@ export function useTenderRates(property: string, enabled = true) {
   return { today, rates }
 }
 
-export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): TenderMode[] {
-  if (!home) return []
+export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): PickerMode[] {
+  if (!home || (loc.tender_modes && loc.currency && loc.currency !== home)) return []
   const foreign = [...new Set((loc.fx_currencies ?? [])
     .map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c) && c !== home))]
   const codes = [home, ...foreign]
+  const standalone = loc.tender_modes == null
   const mapped = loc.tender_modes ?? [
     ...loc.payment_modes.map((mode) => {
       const tt = tenderTypeOf(loc, mode)
@@ -79,7 +82,7 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
   const byMode = new Map<string, string[]>()
   for (const { mode, currencies } of mapped) {
     const tt = tenderTypeOf(loc, mode)
-    const allowed = mode === "Cash" && tt === "Cash"
+    const allowed = standalone && mode === "Cash" && tt === "Cash"
       ? [...currencies.filter((c) => c === home), ...cashCodes]
       : tt === "Foreign Cash"
         ? currencies.filter((c) => c !== home)
@@ -89,13 +92,17 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
     byMode.set(mode, [...(byMode.get(mode) ?? []), ...allowed])
   }
   const standardNotes = loc.cash_fx_posting_mode === undefined || loc.cash_fx_posting_mode === "Foreign Cash"
-  if (!gotForeignCash && cashCodes.length && standardNotes) {
+  if (standalone && !gotForeignCash && cashCodes.length && standardNotes) {
     byMode.set("Foreign Cash", cashCodes)
   }
   const allowedSet = Array.isArray(loc.cashier_allowed_modes) ? new Set(loc.cashier_allowed_modes) : null
   return [...byMode]
     .filter(([mode]) => !allowedSet || allowedSet.has(mode))
-    .map(([mode, allowed]) => ({ mode, currencies: codes.filter((c) => allowed.includes(c)) }))
+    .map(([mode, allowed]) => ({
+      mode,
+      currencies: standalone ? codes.filter(c => allowed.includes(c)) : [...new Set(allowed)],
+      ...(standalone && mode === "Cash" && byMode.has("Foreign Cash") ? { useForeignCash: true } : {}),
+    }))
     .filter(({ currencies }) => currencies.length > 0)
 }
 
@@ -172,7 +179,7 @@ export default function TenderPicker({
 }: {
   home: string
   chosen: Choice
-  modes: TenderMode[]
+  modes: PickerMode[]
   rateDetails?: Rate[]
   rates?: SettlementRates
   onChange: (value: Choice) => void
@@ -226,7 +233,8 @@ export default function TenderPicker({
                     if (code !== chosen.currency)
                       onChange({
                         currency: code,
-                        mode: chosen.mode === "Cash" && code !== home && modes.some((m) => m.mode === "Foreign Cash")
+                        mode: active?.useForeignCash && code !== home
+                          && modes.some((m) => m.mode === "Foreign Cash" && m.currencies.includes(code))
                           ? "Foreign Cash"
                           : chosen.mode,
                       })

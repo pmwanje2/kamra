@@ -532,7 +532,8 @@ export function OrderView({ name, onBack, onOpenBill }: {
   }, [name])
   const [changing, setChanging] = useState(false)
   const [busy, setBusy] = useState(false)
-  const alternatives = outletTenderModeNames(loc).filter(mode => mode !== d?.payment_mode)
+  const eligibleModes = outletTenderModeNames(loc)
+  const alternatives = eligibleModes.filter(mode => mode !== d?.payment_mode)
   async function changeMode(mode: string) {
     if (mode === d?.payment_mode || !outletTenderModeNames(locale()).includes(mode)) return
     setBusy(true)
@@ -610,7 +611,8 @@ export function OrderView({ name, onBack, onOpenBill }: {
             {d.state === "paid" && (
               <div className="space-y-1.5">
                 <p className="text-xs text-success-ink">{t("Paid by {mode}", { mode: d.payment_mode || "" })}</p>
-                {alternatives.length === 0 ? <NoPaymentMethods currency={loc.currency} /> : changing ? (
+                {eligibleModes.length === 0 && <NoPaymentMethods currency={loc.currency} />}
+                {alternatives.length > 0 && (changing ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs text-muted-ink">{t("It was paid by")}</span>
                     {alternatives.map((m) => (
@@ -622,7 +624,7 @@ export function OrderView({ name, onBack, onOpenBill }: {
                   <button className="text-xs font-semibold text-accent-ink hover:underline" onClick={() => setChanging(true)}>
                     {t("Wrong payment mode? Change it")}
                   </button>
-                )}
+                ))}
               </div>
             )}
             {d.state === "room" && <p className="text-xs text-violet-ink">{t("Posted to the room folio")}</p>}
