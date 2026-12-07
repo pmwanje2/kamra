@@ -28,7 +28,7 @@ assert.ok(preview.includes("tariffDate("))
 assert.ok(src("screens/FolioView.tsx").includes("<RowCorrection"))
 
 const correction = src("components/RowCorrection.tsx")
-assert.match(correction, /<button\s+[^>]*disabled=\{loading\}[^>]*onClick=\{submit\}/s,
-  "Confirm must explain missing inputs on click")
+assert.match(correction, /<button\s+[^>]*disabled=\{loading \|\| refundLocaleUnavailable\}[^>]*onClick=\{submit\}/s,
+  "Confirm must explain missing inputs on click once the refund locale is ready")
 assert.match(correction, /<select\s+[^>]*aria-label=\{t\("Supervisor user"\)\}/s,
   "Pick an eligible supervisor by name")

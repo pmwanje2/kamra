@@ -167,7 +167,7 @@ it("explains an empty home currency matrix at the room-stay picker", async () =>
 it("retains a direct-bill window's stored Company Credit on save", async () => {
   const window = { name: "W", folio_type: "Company", payee_type: "Company", payee_company: "C",
     payment_method: "Company Credit", status: "Open", balance: 0, grand_total: 0, payments_total: 0 }
-  await render(<FolioWindowTabs currentFolio="W" windows={[window]} currency="UGX" reservation="R"
+  await render(<FolioWindowTabs currentFolio="W" paymentModes={["Cash"]} windows={[window]} currency="UGX" reservation="R"
     groupBooking={null} windowCap={8} canAddWindow busy={false} onDeleteEmpty={vi.fn()}
     onWindowChanged={vi.fn()} act={async fn => { await fn() }} />)
   await click("Edit payee")
@@ -368,4 +368,108 @@ it("collects in the folio property's currency and ignores a late locale from the
     useLocale.mockRestore()
     setCurrentProperty(previous, { confirmed: previous === confirmed })
   }
+})
+
+it("offers standalone foreign notes to a cashier who cannot take domestic Cash", async () => {
+  const modes = tenderModes({ currency: "UGX", tender_modes: null, payment_modes: [],
+    cash_fx_posting_mode: "Foreign Cash", cashier_allowed_modes: ["Foreign Cash"], fx_currencies: ["USD"],
+  }, "UGX")
+  expect(modes).toEqual([{ mode: "Foreign Cash", currencies: ["USD"] }])
+  const onChange = vi.fn()
+  await render(<TenderPicker home="UGX" chosen={{ mode: "Foreign Cash", currency: "" }}
+    modes={modes} rates={{ USD: 3700 }} onChange={onChange} />)
+  await click("USD")
+  expect(onChange).toHaveBeenCalledWith({ mode: "Foreign Cash", currency: "USD" })
+})
+
+async function openRefundFolio({ failLocale = false } = {}) {
+  const realMoney = await vi.importActual<typeof money>("../src/lib/money")
+  const useLocale = vi.spyOn(money, "useLocale").mockImplementation(realMoney.useLocale)
+  const previous = getCurrentProperty()
+  const confirmed = getCurrentProperty({ confirmedOnly: true })
+  setCurrentProperty("UGX Hotel", { confirmed: true })
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".property_locale")) {
+      if (args?.property === "KWD Hotel" && failLocale) throw new Error("Locale unavailable")
+      return args?.property === "KWD Hotel"
+        ? { currency: "KWD", payment_modes: ["KNET"] }
+        : { currency: "UGX", payment_modes: ["Mobile Money"] }
+    }
+    if (method.endsWith(".folio_invoice")) {
+      if (args?.folio === "NEXT") return new Promise(() => {})
+      return {
+        folio: { name: "BILL", property: "KWD Hotel", status: "Open", payment_method: "Company Credit",
+          charges: [], payments: [{ name: "PAY", mode: "Cash", amount: 10, posting_date: "2031-03-12" }],
+          balance: -10, charges_total: 0, grand_total: 0, tax_total: 0, payments_total: 10 },
+        property: { name: "KWD Hotel", currency: "KWD" }, stay: {}, gst_summary: [],
+      }
+    }
+    if (method.endsWith(".folio_windows_overview")) return {
+      windows: [{ name: "BILL", status: "Open", payment_method: "Company Credit" }],
+    }
+    if (method.endsWith(".payment_correction_options")) return {
+      actions: [{ id: "partial_refund", label: "Partial refund", requires: [],
+        reason_codes: [{ name: "REF", description: "Return credit", requires_supervisor: 0 }] }],
+      blocked: [], supervisors: [], refund_cap: 10,
+    }
+    return []
+  })
+  await act(async () => root.render(<MemoryRouter initialEntries={["/billing/BILL"]}>
+    <Link to="/billing/NEXT">Next folio</Link>
+    <Routes><Route path="/billing/:name" element={<FolioView />} /></Routes>
+  </MemoryRouter>))
+  return () => {
+    useLocale.mockRestore()
+    setCurrentProperty(previous, { confirmed: previous === confirmed })
+  }
+}
+
+async function fillPartialRefund() {
+  await click("Correct…")
+  for (const [label, value] of [["Reason note", "Return credit"], ["Refund amount", "1.25"]]) {
+    const input = host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+}
+
+it("removes the previous folio's open refund form while the next invoice loads", async () => {
+  const restore = await openRefundFolio()
+  try {
+    await fillPartialRefund()
+    expect(button(/^Confirm correction$/).disabled).toBe(false)
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/billing/NEXT"]')!.click())
+    expect(host.querySelector('[aria-label="Refund amount"]')).toBeNull()
+    expect(host.textContent).toContain("Loading")
+  } finally { restore() }
+})
+
+it("blocks partial refunds when the current folio's locale fails to load", async () => {
+  const restore = await openRefundFolio({ failLocale: true })
+  try {
+    await fillPartialRefund()
+    const confirm = button(/^Confirm correction$/)
+    expect(confirm.disabled).toBe(true)
+    await act(async () => confirm.click())
+    expect(call).not.toHaveBeenCalledWith("kamra.api.correct_folio_payment", expect.anything())
+  } finally { restore() }
+})
+
+it("edits a KWD folio window with its own methods and preserves its stored billing method", async () => {
+  const restore = await openRefundFolio()
+  try {
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="edit-window-payee-btn"]')!.click())
+    const picker = host.querySelector<HTMLSelectElement>('[aria-label="Window payment method"]')!
+    expect(picker.value).toBe("Company Credit")
+    expect([...picker.options].map(option => option.value)).toEqual(["", "KNET", "Company Credit"])
+    await act(async () => {
+      picker.value = "KNET"
+      picker.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="save-window-payee-btn"]')!.click())
+    expect(call).toHaveBeenCalledWith("kamra.payment_transfers.update_folio_window",
+      expect.objectContaining({ folio: "BILL", payment_method: "KNET" }))
+  } finally { restore() }
 })
