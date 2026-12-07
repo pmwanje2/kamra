@@ -739,7 +739,7 @@ def _append_opening_charges(reservation, doc, *, opening, prearrival=False):
 		return []
 	if opening:
 		_add_opening_voucher(reservation, doc)
-	if doc.status == "Closed" or (doc.is_new() and reservation.flags.get("carried_forward")):
+	if doc.status == "Closed" or reservation.flags.get("carried_forward"):
 		return []
 	pending = [a for a in reservation.get("addons") or [] if not a.posted]
 	if pending:
@@ -814,7 +814,8 @@ def _append_cleaning_fee(reservation, doc):
 def _append_pet_charge(reservation, doc):
 	"""Post the pet charge once per stay, at what the guest was quoted."""
 	pets = int(reservation.get("pets") or 0)
-	if pets <= 0:
+	# The opening balance includes pre-cutover fees, even after the import flag is gone.
+	if pets <= 0 or carried_forward_until(reservation.name):
 		return
 	from frappe.utils import date_diff
 
