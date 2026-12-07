@@ -277,6 +277,40 @@ class CorrectionSignOffTests(RoundFourTestCase):
 		return self.as_user(user, api.correct_charged_nights, self.res.name,
 		                    reason="Wrong tariff", **kw)
 
+	def retire_plan_discount(self, *, fixed_rate=False, night_discounts=None):
+		plan = self.plan("CORR", discount_eligible=1)
+		stay = self.res
+		self.as_user(GM, api.amend_stay, stay.name, d(-2), d(2), confirm_price=1, rate_plan=plan)
+		self.discount(stay.name, user=GM, discount_type="Percent", discount_value=5,
+		              fixed_rate=int(fixed_rate), night_discounts=night_discounts, **PROMO)
+		self.finance()
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		frappe.db.set_value("Rate Plan", plan, "discount_eligible", 0)
+		folio = frappe.db.get_value("Folio", {"reservation": stay.name, "status": "Open"}, "name")
+		dry = self.as_user(FIN, api.correct_charged_nights, stay.name, dry_run=1)
+		self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
+		return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+
+	def test_repriced_discount_requires_an_eligible_plan(self):
+		capable = self.retire_plan_discount()
+		with self.assertRaisesRegex(frappe.ValidationError, "can't be discounted"):
+			self.correct(FIN, pin="2468")
+		self.assertIs(capable, False)
+
+	def test_held_manager_fixed_rate_allows_correction_on_ineligible_plan(self):
+		self.assertIs(self.retire_plan_discount(fixed_rate=True), True)
+		self.assertTrue(self.correct(FIN, pin="2468")["ok"])
+
+	def test_nightly_fixed_discount_requires_a_rate_manager(self):
+		capable = self.retire_plan_discount(night_discounts=[
+			{"date": d(1), "discount_type": "Percent", "discount_value": 5,
+			 "discount_reason": "RATE-PROMO", "fixed_rate": 1},
+		])
+		with self.assertRaisesRegex(frappe.PermissionError, "can fix a rate"):
+			self.correct(FIN, pin="2468")
+		self.assertIs(capable, False)
+
 	def test_disabled_discount_reason_blocks_folio_correction(self):
 		self.discount(self.res.name, discount_type="Percent", discount_value=5, **PROMO)
 		self.finance()
