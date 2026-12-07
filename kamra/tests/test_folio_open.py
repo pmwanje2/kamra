@@ -61,24 +61,53 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 	def extra_modules(self):
 		return {"kamra.localization": _tax_invoice_localization(Decimal("0"))}
 
-	def test_folio_invoice_reports_charged_night_correction_capability(self):
+	def setUp(self):
+		super().setUp()
 		self.authz.restricted_properties = lambda user=None: None
-		stay = self.add("Reservation", "RES", property="Test Hotel", room_type="STD", status="Checked In")
-		folio = self.add("Folio", "FOL", property=stay.property, folio_type="Guest", status="Open",
+		stay = self.stay = self.add("Reservation", "RES", property="Test Hotel", room_type="STD", auto_price=1, status="Checked In")
+		folio = self.bill = self.add("Folio", "FOL", property=stay.property, folio_type="Guest", status="Open",
 		                 reservation=stay.name, charges=[], payments=[])
 		folio.as_dict = lambda: {k: v for k, v in folio.items() if not callable(v)}
 		self.folio._recalculate(folio)
+		self.setting = self.enterContext(patch("kamra.settings.get_setting", return_value="Correct back-dated rates"))
+		self.roles = ["Finance"]
+
+	def test_folio_invoice_reports_charged_night_correction_capability(self):
 		for policy, auto, role, expected in [
 			("Keep charged nights", 1, "Finance", False),
 			("Correct back-dated rates", 1, "Finance", True),
-			("Correct back-dated rates", 1, "System Manager", True),
+			("Correct back-dated rates", 1, "System Manager", False),
 			("Correct back-dated rates", 0, "Finance", False),
 			("Correct back-dated rates", 1, "Front Desk", False),
 		]:
 			self.roles = [role]
-			stay.auto_price = auto
-			with self.subTest(policy=policy, auto=auto, role=role), patch(
-				"kamra.settings.get_setting", return_value=policy
-			):
-				invoice = self.api.folio_invoice(folio.name)
+			self.stay.auto_price = auto
+			self.setting.return_value = policy
+			with self.subTest(policy=policy, auto=auto, role=role):
+				invoice = self.api.folio_invoice(self.bill.name)
 				self.assertIs(invoice["charged_night_correction"], expected)
+
+	def test_only_open_nonvoid_folio_offers_correction(self):
+		for status, docstatus in [("Closed", 1), ("Open", 2)]:
+			self.bill.update(status=status, docstatus=docstatus)
+			with self.subTest(status=status, docstatus=docstatus):
+				self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)
+
+	def test_checked_out_stay_supports_direct_preview_only(self):
+		self.stay.status = "Checked Out"
+		self.stay.requote = lambda: []
+		self.stay.quote_night_rows = lambda quote: []
+		self.stay.hold_charged_nights = lambda rows, correct: {"nights": [{"action": "corrected"}], "lines": []}
+		self.assertTrue(self.api.correct_charged_nights(self.stay.name, dry_run=1)["eligible"])
+		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)
+
+	def test_missing_reservation_falls_back_to_no_stay_invoice(self):
+		self.bill.reservation = "deleted"
+		invoice = self.api.folio_invoice(self.bill.name)
+		self.assertIs(invoice["charged_night_correction"], False)
+		self.assertIsNone(invoice["stay"]["reservation"])
+
+	def test_reservation_at_another_property_cannot_be_corrected_from_this_folio(self):
+		self.authz.restricted_properties = lambda user=None: {self.bill.property}
+		self.stay.property = "Other Hotel"
+		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)
