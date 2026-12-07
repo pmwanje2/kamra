@@ -75,7 +75,7 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
         : takesForeign ? codes : [home]
       return { mode, currencies }
     }),
-    ...(paymentLink ? [{ mode: "Payment Link", currencies: [home] }] : []),
+    ...(paymentLink && loc.payment_tender_types?.["Payment Link"] ? [{ mode: "Payment Link", currencies: [home] }] : []),
   ]
   const gotForeignCash = mapped.some(({ mode }) => mode === "Foreign Cash")
   const cashCodes = mapped.filter(({ mode }) => mode === (gotForeignCash ? "Foreign Cash" : "Cash"))

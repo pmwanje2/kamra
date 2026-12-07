@@ -74,7 +74,7 @@ export default function DepositPanel(props: {
 }) {
   const { t } = useT()
   const loc = useLocale(props.property)
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked } = useCashierAuth(props.property)
   const { deposit } = props
   const [mode, setMode] = useState<"record" | "link" | null>(null)
   const [amount, setAmount] = useState(String(deposit.due || ""))
@@ -118,7 +118,7 @@ export default function DepositPanel(props: {
     try {
       if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
       if (foreign && !fx?.quote) throw new Error(fx?.error || t("Wait for the settlement preview."))
-      if (pinStatus?.required) await ensureUnlocked()
+      await ensureUnlocked()
       pending = prepare()
       const r = await call<{ folio: string; deposit: DepositState }>("kamra.api.record_advance", {
         reservation: props.reservation,

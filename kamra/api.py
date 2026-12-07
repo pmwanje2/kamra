@@ -14282,7 +14282,7 @@ def group_detail(group_booking: str):
 		"comp_governance": comp_rate_governance(gb.property, comp_plan),
 		"group": {
 			"rooms_total": rooms_total,
-			"name": gb.name, "group_name": gb.group_name,
+			"name": gb.name, "group_name": gb.group_name, "property": gb.property,
 			"company": gb.company, "status": gb.status,
 			"group_type": gb.get("group_type"),
 			"master_reservation": gb.get("master_reservation"),

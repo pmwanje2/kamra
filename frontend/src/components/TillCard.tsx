@@ -52,7 +52,7 @@ export default function TillCard(props: {
   purpose?: string
 }) {
   const { t } = useT()
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked } = useCashierAuth(props.till?.property)
   const [float, setFloat] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -64,7 +64,7 @@ export default function TillCard(props: {
     setBusy(true)
     setError(null)
     try {
-      if (pinStatus?.required) await ensureUnlocked()
+      await ensureUnlocked()
       await call("kamra.cashier.open_session", {
         property: till.property,
         opening_float: Number(float || 0),

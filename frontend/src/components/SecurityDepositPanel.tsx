@@ -137,7 +137,7 @@ export default function SecurityDepositPanel(props: {
   const loc = useLocale(props.property)
   const modes = homeTenderModeNames(loc, loc.currency)
   const { roles } = useAuth()
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const { ensureUnlocked } = useCashierAuth(props.property)
   const d = props.deposit
   const currency = loc.currency || undefined
   const digits = moneyDigits(currency, loc.decimals)
@@ -214,7 +214,7 @@ export default function SecurityDepositPanel(props: {
     setBusy(true)
     setError(null)
     try {
-      if (mode !== "waive" && pinStatus?.required) await ensureUnlocked()
+      if (mode !== "waive") await ensureUnlocked()
       const args: Record<string, unknown> = { reservation: props.reservation }
       let method = ""
       if (mode === "collect") {

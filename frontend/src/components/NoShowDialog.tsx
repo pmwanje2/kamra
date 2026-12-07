@@ -39,7 +39,7 @@ export default function NoShowDialog(props: {
   onDone: () => void
 }) {
   const { t } = useT()
-  const { withPin } = useCashierAuth()
+  const { withPin } = useCashierAuth(props.property)
   const loc = useLocale(props.property)
   const fmt = (amount: number) => props.property && !loc.currency ? "—" : fmtMoney(amount, loc)
   const modes = homeTenderModeNames(loc, loc.currency)

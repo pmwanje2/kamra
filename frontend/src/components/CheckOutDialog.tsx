@@ -1,4 +1,4 @@
-import { NoPaymentMethods } from "./TenderPicker"
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -301,8 +301,20 @@ export default function CheckOutDialog(props: {
   const [revocations, setRevocations] = useState<RevocationWarning[]>([])
   const { t } = useT()
   const loc = useLocale(props.property)
-  const { ensureUnlocked } = useCashierAuth()
-  const [ctx, setCtx] = useState<CheckoutContext | null>(null)
+  const { ensureUnlocked } = useCashierAuth(props.property)
+  const [loaded, setCtx] = useState<CheckoutContext | null>(null)
+  const ctx = useMemo(() => {
+    if (!loaded || props.property === undefined) return loaded
+    const modes = new Set(loaded.currency && loaded.currency === loc.currency
+      ? homeTenderModeNames(loc, loaded.currency) : [])
+    return {
+      ...loaded,
+      payment_modes: loaded.payment_modes.filter(mode => modes.has(mode)),
+      pending_bills: loaded.pending_bills.map(bill => ({
+        ...bill, pay_modes: bill.pay_modes.filter(mode => modes.has(mode)),
+      })),
+    }
+  }, [loaded, props.property, loc])
   const [loadError, setLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -518,8 +530,8 @@ export default function CheckOutDialog(props: {
   const collectTotal = (ctx?.collect ?? []).reduce((s, c) => s + c.amount, 0)
   const refundTotal = (ctx?.refunds ?? []).reduce((s, r) => s + r.amount, 0)
 
-  const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency)
-  const splitIssue = splitProblem(payLines, collectTotal, t, ctx?.currency)
+  const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency, ctx?.currency_decimals)
+  const splitIssue = splitProblem(payLines, collectTotal, t, ctx?.currency, ctx?.currency_decimals)
 
   const collectReady = !!ctx && !splitIssue && payLines.every(line => ctx.payment_modes.includes(line.mode))
   const refundReady = !!ctx?.refunds.length &&
@@ -547,7 +559,7 @@ export default function CheckOutDialog(props: {
     return run(async () => {
       // every line is posted in one request: all of them or none
       await call("kamra.api.add_folio_payments", {
-        payments: allocate(payLines, ctx?.collect ?? [], ctx?.currency),
+        payments: allocate(payLines, ctx?.collect ?? [], ctx?.currency, ctx?.currency_decimals),
       })
       // a fresh single line for whatever is owed next
       setPayLines([])
