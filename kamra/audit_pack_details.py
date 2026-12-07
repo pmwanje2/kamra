@@ -327,13 +327,13 @@ def _native_till_expectations(property, bd, sessions, transfers, category):
 	excluded = defaultdict(float)
 	pos = defaultdict(lambda: defaultdict(float))
 	activity = frappe.db.sql("""
-		SELECT t.session, COALESCE(NULLIF(t.outlet,''),o.outlet), t.mode, t.business_date=%(bd)s AS on_day,
+		SELECT t.session, COALESCE(NULLIF(o.outlet,''),t.outlet), t.mode, t.business_date=%(bd)s AS on_day,
 		       IFNULL(t.pos_order,'')!='' AS is_pos, t.kind, t.currency, IFNULL(t.fx_amount,0)!=0 AS fx,
 		       SUM(t.amount)
 		FROM `tabCashier Transaction` t LEFT JOIN `tabPOS Order` o
 		  ON o.name=t.pos_order AND o.property=t.property
 		WHERE t.property=%(p)s AND t.session IN %(sessions)s AND t.kind IN ('Payment','Refund','Exchange')
-		GROUP BY t.session, COALESCE(NULLIF(t.outlet,''),o.outlet), t.mode, on_day, is_pos, t.kind, t.currency, fx
+		GROUP BY t.session, COALESCE(NULLIF(o.outlet,''),t.outlet), t.mode, on_day, is_pos, t.kind, t.currency, fx
 		""", {"p": property, "bd": bd, "sessions": tuple(assigned_outlets)}) if assigned_outlets else []
 	for session, outlet, mode, on_day, is_pos, kind, currency, fx, amount in activity:
 		bucket = category(mode)
@@ -346,7 +346,7 @@ def _native_till_expectations(property, bd, sessions, transfers, category):
 		else:
 			excluded[session, bucket] += flt(amount)
 
-	expected, shared_direct = defaultdict(float), defaultdict(float)
+	expected, shared = defaultdict(float), []
 	for shift in shifts:
 		session = shift.get("session")
 		assigned = shift.get("outlet")
@@ -359,17 +359,16 @@ def _native_till_expectations(property, bd, sessions, transfers, category):
 			if not amount and not movement:
 				continue
 			outlets = movement.keys() or known
-			outlet = assigned or (next(iter(outlets)) if len(outlets) == 1 else "Unassigned")
-			expected[outlet, bucket] += amount
-			if not assigned and len(outlets) > 1:
-				# Only the whole shift has an independent expectation. Compare its
-				# tenders together without assigning a variance to an individual outlet.
-				for source, direct_amount in movement.items():
-					shared_direct[source, bucket] += direct_amount
-	return expected, shared_direct
+			if len(outlets) > 1:
+				# This drawer total covers multiple sale outlets. Keep it with its shift.
+				shared.append((session, bucket, amount, movement))
+			else:
+				outlet = next(iter(outlets), assigned or "Unassigned")
+				expected[outlet, bucket] += amount
+	return expected, shared
 
 
-def _till_reconciliation(property, bd, tenders, sessions, integrated, places):
+def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *, applicable=True):
 	from functools import lru_cache
 	from kamra.ledger import _round_currency
 	from kamra.localization import instant_payment_modes, pack_for
@@ -386,7 +385,7 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places):
 
 	aggregate = {s["outlet"] for s in sessions if not s.get("payment_modes")}
 	def group(outlet, mode):
-		return (outlet or "Unassigned", category(mode) if not integrated or outlet in aggregate else mode or "Other")
+		return (outlet or "Unassigned", category(mode) if applicable and (not integrated or outlet in aggregate) else mode or "Other")
 
 	direct, expected = defaultdict(float), defaultdict(float)
 	transfers = set()
@@ -395,6 +394,7 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places):
 			transfers.add((row["outlet"], row["mode"]))
 		else:
 			direct[group(row["outlet"], row["mode"])] += row["amount"]
+	shared_rows = []
 	if integrated:
 		for shift in sessions:
 			outlet = shift["outlet"]
@@ -414,16 +414,26 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places):
 				expected[group(outlet, mode)] += row["expected"] - float_amount
 				if cash:
 					opening = max(0, opening - float_amount)
-	else:
+	elif applicable:
 		expected, shared = _native_till_expectations(property, bd, sessions, transfers, category)
-		for (outlet, bucket), amount in shared.items():
-			direct[outlet, bucket] -= amount
-			direct["Unassigned", bucket] += amount
-	return [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": not integrated or outlet in aggregate,
+		for session, mode, amount, movement in shared:
+			collected = sum(movement.values())
+			shared_rows.append({"outlet": "Shared till", "session": session, "mode": mode,
+			                    "mode_breakdown_unverified": True, "direct_tenders": _round_currency(collected, places),
+			                    "expected": _round_currency(amount, places),
+			                    "difference": _round_currency(collected - amount, places)})
+			# Preserve any remaining sales at an outlet that also used a dedicated till.
+			for outlet, value in movement.items():
+				key = (outlet, mode)
+				direct[key] -= value
+				if not _round_currency(direct[key], places):
+					del direct[key]
+	rows = [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": not integrated or outlet in aggregate,
 	         "direct_tenders": _round_currency(direct[outlet, mode], places),
-	         "expected": _round_currency(expected[outlet, mode], places),
-	         "difference": _round_currency(direct[outlet, mode] - expected[outlet, mode], places)}
+	         "expected": _round_currency(expected[outlet, mode], places) if applicable else None,
+	         "difference": _round_currency(direct[outlet, mode] - expected[outlet, mode], places) if applicable else None}
 	        for outlet, mode in sorted(direct.keys() | expected.keys())]
+	return rows + shared_rows
 
 
 def _native_bill_differences(property, bd, postings, places):
@@ -505,6 +515,7 @@ def _room_posting_mismatches(property, bd, summary, postings, integrated, places
 
 def pos_audit(property, bd, pack):
 	from kamra import audit_report, outlet_checks
+	from kamra.cashier import tills_required
 	from kamra.erp_books import erp_pos_url
 	from kamra.ledger import _currency_places
 
@@ -528,7 +539,8 @@ def pos_audit(property, bd, pack):
 		postings = pack["revenue_centres"]["day"]["room_postings"]
 	tenders = summary.get("payments_by_mode", [])
 	places = _currency_places(property)
-	tills = _till_reconciliation(property, bd, tenders, sessions, integrated, places)
+	applicable = integrated or bool(sessions) or tills_required(property)
+	tills = _till_reconciliation(property, bd, tenders, sessions, integrated, places, applicable=applicable)
 	variance = [r for r in tills if r["difference"]]
 	mismatches = _room_posting_mismatches(property, bd, summary, postings, integrated, places)
 	house = summary.get("direct_postings", [])
@@ -548,5 +560,5 @@ def pos_audit(property, bd, pack):
 	if any(s["status"] == "Open" for s in pack.get("cashier_sessions", sessions)):
 		status = "Provisional"
 	return {"status": status, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
-	        "till_reconciliation": tills, "till_variance": variance, "room_postings": postings,
+	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance, "room_postings": postings,
 	        "mismatches": mismatches, "house_postings": dict(by_group), "controls": controls}
