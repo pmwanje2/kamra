@@ -1,17 +1,17 @@
 # Copyright (c) 2026, HeyKoala and contributors
 # For license information, please see license.txt
 
-"""Go-live import (kamra.golive): the parts that need no database - amount
-parsing, the companies file, the idempotency keys and the role gate. The
-posting, idempotency and reconciliation paths run end to end in the eval
-harness (t220-t224)."""
+"""Go-live import parsing, role gates, opening fees and balance reconciliation."""
 
 import unittest
 from unittest.mock import patch
 
 import frappe
 
-from kamra import golive, migrate
+from kamra import folio, golive, migrate
+from kamra.tests.audit_fixtures import (
+	PROP_A, TODAY, AuditTestCase, d, make_property, make_reservation, make_room, make_room_type,
+)
 
 
 class TestAmounts(unittest.TestCase):
@@ -98,3 +98,51 @@ class TestRoleGate(unittest.TestCase):
 		with patch("frappe.get_roles", return_value=["Front Desk"]):
 			with self.assertRaises(frappe.PermissionError):
 				golive.run_opening("P", "Type,Amount\nIn-house,1\n")
+
+
+class TestOpeningFees(AuditTestCase):
+	def setUp(self):
+		super().setUp()
+		make_property(PROP_A, business_date=TODAY, cleaning_fee=750, pets_allowed=1,
+		              pet_charge=300, pet_charge_basis="Per stay")
+		rt = make_room_type(PROP_A)
+		room = make_room(PROP_A, rt, "101")
+		self.stay = make_reservation(PROP_A, rt, TODAY, d(2), room=room, pets=1,
+		                             idempotency_key="import:OLD-1")
+
+	def test_carried_forward_stay_reconciles_without_arrival_fees(self):
+		# The booking import checks in a guest already in house at cutover.
+		self.stay.flags.carried_forward = True
+		self.stay.status = "Checked In"
+		self.stay.save()
+		doc = frappe.get_doc("Folio", {"reservation": self.stay.name, "folio_type": "Guest"})
+		self.assertEqual([row.charge_type for row in doc.charges], [])
+
+		opening = "Type,Reservation No,Amount\nIn-house,OLD-1,12600\n"
+		first = golive.run_opening(PROP_A, opening)
+		self.assertEqual(first["errors"], [])
+		self.assertEqual(first["posted"]["in_house"], 1)
+		self.assertEqual(golive.run_opening(PROP_A, opening)["already_posted"], 1)
+		self.assertTrue(golive.reconcile(PROP_A, opening_csv=opening)["ready"])
+
+		# A later open has a fresh Reservation document; the opening balance remains the only debit.
+		folio.open_folio(frappe.get_doc("Reservation", self.stay.name))
+		doc.reload()
+		self.assertEqual([(row.charge_type, row.amount) for row in doc.charges],
+		                 [("Opening Balance", 12600)])
+		self.assertEqual(doc.balance, 12600)
+		self.assertEqual(frappe.get_all("Folio Ledger Entry",
+			filters={"folio": doc.name, "ledger": "Guest"}, pluck="debit"), [12600])
+
+	def test_regular_arrival_previews_and_posts_both_quoted_fees_once(self):
+		self.stay.quote_snapshot = {"line_items": [
+			{"component": "cleaning_fee", "amount": 10, "tax_amount": 2},
+			{"component": "pet_charge", "amount": 20, "tax_amount": 4},
+		]}
+		preview = folio.reservation_advance_balance(self.stay, None)
+		self.assertIsNone(folio.existing_guest_window(self.stay.name))
+		name = folio.open_folio(self.stay)
+		self.assertEqual(folio.open_folio(self.stay), name)
+		doc = frappe.get_doc("Folio", name)
+		self.assertCountEqual([row.charge_type for row in doc.charges], ["Cleaning Fee", "Pet Charge"])
+		self.assertEqual((preview, doc.balance), (36, 36))
