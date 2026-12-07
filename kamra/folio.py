@@ -744,6 +744,8 @@ def _append_opening_charges(reservation, doc, *, opening, prearrival=False):
 	pending = [a for a in reservation.get("addons") or [] if not a.posted]
 	if pending:
 		_append_addon_charges(reservation, doc, pending)
+	if (opening or reservation.get("pets")) and carried_forward_until(reservation.name):
+		return pending  # the previous system billed the one-time stay fees
 	if opening:
 		_append_cleaning_fee(reservation, doc)
 	_append_pet_charge(reservation, doc)
@@ -814,8 +816,7 @@ def _append_cleaning_fee(reservation, doc):
 def _append_pet_charge(reservation, doc):
 	"""Post the pet charge once per stay, at what the guest was quoted."""
 	pets = int(reservation.get("pets") or 0)
-	# The opening balance includes pre-cutover fees, even after the import flag is gone.
-	if pets <= 0 or carried_forward_until(reservation.name):
+	if pets <= 0:
 		return
 	from frappe.utils import date_diff
 
@@ -2605,15 +2606,9 @@ def carried_forward_until(reservation_name: str):
 	"""For a stay that was in house at go-live: the business date its
 	opening balance was posted. Nights before it were billed by the old
 	system and are inside that balance. None for every other stay."""
-	cutoff = frappe.db.sql(
-		"""
-		SELECT MAX(fc.posting_date) FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON fc.parent = f.name
-		WHERE fc.charge_type = 'Opening Balance' AND f.folio_type = 'Guest'
-		  AND (fc.reservation = %(res)s
-		       OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s))
-		""", {"res": reservation_name})[0][0]
-	return getdate(cutoff) if cutoff else None
+	from kamra.golive import in_house_opening_balances
+	rows = in_house_opening_balances(reservation=reservation_name)
+	return getdate(rows[0].cutoff) if rows and rows[0].cutoff else None
 
 
 def billable_stay_dates(reservation):
