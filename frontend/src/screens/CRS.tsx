@@ -92,6 +92,7 @@ export interface Itinerary {
   advance_held_cancelled: number | null
 }
 interface AdvancePlan {
+  currency_decimals?: number
   currency: string
   payment_modes: string[]
   amount: number
@@ -504,9 +505,10 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   const reason = picked || reasons[0]?.value || ""
   // Each paying leg supplies its own till when the cashier confirms the advance.
   const { ensureUnlocked } = useCashierAuth("")
-  const [adv, setAdv] = useState<{ amount: string; mode: string; plan: AdvancePlan | null; key: string } | null>(null)
+  const [adv, setAdv] = useState<{ amount: string; mode: string; currency: string; decimals?: number; plan: AdvancePlan | null; key: string } | null>(null)
 
   const latestPlan = useRef(0)
+  useEffect(() => () => { latestPlan.current++ }, [name])
   const modes = adv?.plan?.payment_modes ?? []
   const advanceMode = adv && modes.includes(adv.mode) ? adv.mode : modes[0] ?? ""
 
@@ -540,7 +542,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
       if (request !== latestPlan.current) return
       const choices = plan.payment_modes ?? []
       setAdv(current => ({
-        amount: amount ?? String(plan.amount), plan,
+        amount: amount ?? String(plan.amount), plan, currency: plan.currency, decimals: plan.currency_decimals,
         mode: current && choices.includes(current.mode) ? current.mode : choices[0] ?? "",
         // one key per "Take advance": a retry after a lost response replays
         key: current?.key ?? newIdempotencyKey(),
@@ -553,13 +555,16 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   }
   async function takeAdvance() {
     if (!adv?.plan || !advanceMode || Number(adv.amount) !== adv.plan.amount) return
-    latestPlan.current++
+    const request = ++latestPlan.current
     setBusy(true)
     setError(null)
     try {
       const properties = new Set(adv.plan.legs.filter(leg => leg.share > 0).map(leg => leg.property))
       if (!properties.size || [...properties].some(property => !property)) throw new Error(t("Select a property."))
-      for (const property of properties) await ensureUnlocked(property)
+      for (const property of properties) {
+        await ensureUnlocked(property)
+        if (request !== latestPlan.current) return
+      }
       setD(await call<Itinerary>("kamra.crs.record_trip_advance", {
         itinerary: name, amount: adv.plan.amount, mode: advanceMode, idempotency_key: adv.key }))
       setAdv(null)
@@ -573,7 +578,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   return (
     <Sheet wide title={t("Trip {ref}", { ref: name })}
       description={d ? `${d.guest_name}${d.check_in_date ? ` · ${d.check_in_date} → ${d.check_out_date}` : ""}` : undefined}
-      onClose={onClose}
+      onClose={() => { latestPlan.current++; onClose() }}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Link to={`/trip/${encodeURIComponent(name)}`}>
@@ -641,14 +646,14 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
             <div className="space-y-2 rounded-lg border border-accent-line bg-accent-subtle/40 p-3 text-sm">
               <p className="font-medium">{t("One advance for the whole trip")}</p>
               <div className="grid gap-2 sm:grid-cols-3">
-                <input className={inputCls} type="number" min={0} step={moneyStep()} inputMode="decimal" aria-label={t("Amount")}
+                <input className={inputCls} type="number" min={0} step={moneyStep(adv.currency, adv.decimals)} inputMode="decimal" aria-label={t("Amount")}
                   value={adv.amount} onChange={(e) => {
                     latestPlan.current++
                     setAdv({ ...adv, amount: e.target.value, plan: null })
                   }}
                   onBlur={() => adv.amount && planAdvance(adv.amount)} />
                 <select className={inputCls} aria-label={t("Payment mode")} value={advanceMode}
-                  onChange={(e) => setAdv({ ...adv, mode: e.target.value })}>
+                  onChange={(e) => { latestPlan.current++; setAdv({ ...adv, mode: e.target.value }) }}>
                   {modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
                 </select>
                 <Button variant="outline" onClick={() => planAdvance(adv.amount)}>{t("Show split")}</Button>
@@ -661,8 +666,8 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
                   {adv.plan.legs.map((l) => (
                     <div key={l.reservation} className="flex justify-between gap-2">
                       <span>{l.property_name} · {l.check_in_date} · {t("due {amount} ({pct}%)", {
-                        amount: `${adv.plan!.currency_symbol}${inr(l.advance_due)}`, pct: String(l.advance_percent) })}</span>
-                      <span className="font-medium">{adv.plan!.currency_symbol}{inr(l.share)}</span>
+                        amount: `${adv.plan!.currency_symbol}${fmtAmount(l.advance_due, adv.currency, adv.decimals)}`, pct: String(l.advance_percent) })}</span>
+                      <span className="font-medium">{adv.plan!.currency_symbol}{fmtAmount(l.share, adv.currency, adv.decimals)}</span>
                     </div>
                   ))}
                 </>
@@ -671,7 +676,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => { latestPlan.current++; setAdv(null) }}>{t("Close")}</Button>
                 <Button disabled={busy || !advanceMode || !adv.plan || Number(adv.amount) !== adv.plan.amount} onClick={takeAdvance}>
-                  {adv.plan ? t("Take {amount}", { amount: `${adv.plan.currency_symbol}${inr(adv.plan.amount)}` }) : t("Take advance")}
+                  {adv.plan ? t("Take {amount}", { amount: `${adv.plan.currency_symbol}${fmtAmount(adv.plan.amount, adv.currency, adv.decimals)}` }) : t("Take advance")}
                 </Button>
               </div>
             </div>

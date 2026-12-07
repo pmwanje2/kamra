@@ -1805,7 +1805,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 	assert_payment_mode(doc.property, mode, currency)
 	from kamra.business_date import get_business_date
 	from kamra.cashier import authorized_posting_mode, record_cashier_txn
-	from kamra.ledger import _round_currency, home_currency, payment_rate
+	from kamra.ledger import home_currency, payment_rate
 	from kamra.pricing import _minor_unit
 	bd = get_business_date(doc.property)
 	# Property currency — never leave Folio Payment on the INR schema default (#341)
@@ -1825,11 +1825,10 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
-		r = payment_rate(doc.property, currency, amount)
+		r = payment_rate(doc.property, currency, amount, folio=doc.name)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
-		fx_places = _minor_unit(r["currency"])
-		fx = {"currency": r["currency"], "fx_amount": _round_currency(amount, fx_places),
+		fx = {"currency": r["currency"], "fx_amount": r["fx_amount"],
 		      "exchange_rate": r["rate"], "exchange_rate_date": r["rate_date"]}
 		amount = r["home_amount"]
 		if amount <= 0:
@@ -2213,7 +2212,8 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
                           bookkeeping_action: str | None = None, session: str | None = None,
                           allow_closed: bool = False,
                           fx: dict | None = None, reconcile_advance: bool = True, *,
-                          security_deposit_refund: bool = False, locked_doc=None, tender_validated: bool = False):
+                          security_deposit_refund: bool = False, locked_doc=None, tender_validated: bool = False,
+                          refund_places: int | None = None):
 	"""The one refund writer (folio row, till, ledger). Not whitelisted:
 	ledger lets a security-deposit refund release the Deposit ledger -
 	callers that pass it have already checked the deposit's balance.
@@ -2244,7 +2244,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 		require_reason,
 	)
 	from kamra.pricing import _minor_unit
-	raw_places = _currency_places(doc.property)
+	raw_places = max(_currency_places(doc.property), refund_places or 0)
 	places = max(raw_places, 2)
 	if bookkeeping_action is None:
 		amount_dec = _home_refund_amount(doc, amount, raw_places, legacy_credit=not ledger and not fx)
@@ -13371,7 +13371,7 @@ def release_room_block(name: str):
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Revenue Manager", "Housekeeping",
                "F&B Manager")
-def cashier_pin_status(property: str):
+def cashier_pin_status(property: str | None = None):
 	"""Does this property demand a PIN on money actions, and does the
 	signed-in user have one set yet? Includes unlock / lockout state."""
 	from kamra.authz import cashier_unlock_status
@@ -13456,7 +13456,7 @@ def reset_cashier_pin(user: str, property: str | None = None):
 @scrub_pin_arguments
 @require_roles("Finance", "Front Desk", "Revenue Manager", "Housekeeping",
                "F&B Manager")
-def verify_cashier_pin(property: str, pin: str):
+def verify_cashier_pin(property: str | None = None, pin: str | None = None):
 	"""Validate the PIN and open a 15-minute sliding unlock window.
 
 	HTTP callers send `property` and `pin_secret` in the POST body.

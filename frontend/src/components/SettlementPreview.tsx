@@ -6,6 +6,7 @@ import { t } from "../lib/i18n"
 import { moneyDigits, moneyLocale } from "../lib/money"
 
 type Quote = {
+  fx_amount?: number
   rate: number
   rate_date: string
   currency: string
@@ -18,8 +19,9 @@ export function useSettlementQuote(
   property: string,
   currency: string,
   amount: number,
+  folio?: string,
 ) {
-  const key = JSON.stringify([property, currency, amount])
+  const key = JSON.stringify([property, currency, amount, folio])
   const [result, setResult] = useState<{
     key: string
     quote?: Quote
@@ -28,7 +30,7 @@ export function useSettlementQuote(
   useEffect(() => {
     if (!currency || !property || !(amount > 0)) return
     let active = true
-    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount })
+    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount, ...(folio && { folio }) })
       .then((quote) => {
         if (!active) return
         if (!quote?.quote_id || !Number.isFinite(quote.rate) || quote.rate <= 0 ||
@@ -44,7 +46,7 @@ export function useSettlementQuote(
     return () => {
       active = false
     }
-  }, [property, currency, amount, key])
+  }, [property, currency, amount, folio, key])
   return result?.key === key ? result : undefined
 }
 
@@ -74,7 +76,7 @@ export function SettlementPreview({
     )
   const locale = moneyLocale()
   const facts = [
-    [t("Amount tendered"), currencyText(q.currency, amount, locale, decimals?.[q.currency])],
+    [t("Amount tendered"), currencyText(q.currency, q.fx_amount ?? amount, locale, decimals?.[q.currency])],
     [t("Exchange rate"), `1 ${q.currency} = ${formatFxRate(q.rate, locale)} ${q.home_currency}`],
     [t("Effective rate date"), tariffDate(q.rate_date, locale)],
     [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale, decimals?.[q.home_currency])],

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Lock, Pencil, Plus, Route as RouteIcon, X } from "lucide-react"
 import { call, getCurrentProperty } from "../lib/api"
@@ -61,6 +61,8 @@ export default function FolioWindowTabs({
   act: (fn: () => Promise<unknown>, onError?: (msg: string) => void) => Promise<void>
 }) {
   const { t } = useT()
+  const selection = useRef(0)
+  useLayoutEffect(() => () => { selection.current++ }, [currentFolio])
   const moneyContext = money ?? { currency }
   const [popover, setPopover] = useState<"add" | "edit" | null>(null)
   const [companies, setCompanies] = useState<CompanyOption[]>([])
@@ -395,6 +397,7 @@ export default function FolioWindowTabs({
                 disabled={busy || payeeInvalid}
                 onClick={() =>
                   act(async () => {
+                    const started = selection.current
                     const created = await call<{ folio: string; window_no: number }>(
                       "kamra.api.open_folio_window",
                       {
@@ -407,6 +410,7 @@ export default function FolioWindowTabs({
                         bill_to_name: payeeType === "Guest" && billToName.trim() ? billToName.trim() : undefined,
                       },
                     )
+                    if (started !== selection.current) return
                     setPopover(null)
                     onWindowChanged(created?.folio)
                   })
@@ -421,6 +425,7 @@ export default function FolioWindowTabs({
                 disabled={busy || payeeInvalid || !activeWindow}
                 onClick={() =>
                   act(async () => {
+                    const started = selection.current
                     await call("kamra.payment_transfers.update_folio_window", {
                       folio: activeWindow!.name,
                       payee_type: payeeType,
@@ -429,6 +434,7 @@ export default function FolioWindowTabs({
                       payment_method: paymentMethod || null,
                       bill_to_name: payeeType === "Guest" ? billToName.trim() || null : null,
                     })
+                    if (started !== selection.current) return
                     setPopover(null)
                     onWindowChanged()
                   })

@@ -364,10 +364,11 @@ function ChargeActions({ folio, row, correct, onMove, act }: {
   )
 }
 
-function settlementPrecision(invoice: InvoiceData, locale?: ReturnType<typeof useLocale>) {
+function settlementPrecision(invoice: InvoiceData, locale?: ReturnType<typeof useLocale>, fxDecimals?: Record<string, number>) {
   const home = invoice.property.currency
   return {
     ...locale?.currency_decimals,
+    ...fxDecimals,
     [home]: moneyDigits(home, invoice.currency_decimals ?? invoice.property.decimals
       ?? locale?.currency_decimals?.[home] ?? locale?.decimals),
   }
@@ -429,11 +430,11 @@ export default function FolioView() {
   const tenderLocale = useLocale(folioProperty)
   const { receipt, prepare, posted } = usePostedReceipt(data?.folio.property || null)
   const home = data?.property.currency || tenderLocale.currency
-  const { today: settlementRates, rates: fxRates } = useTenderRates(folioProperty, !!folioProperty)
-  const currentTender = useRef({ property: folioProperty, rates: settlementRates, locale: tenderLocale })
+  const { today: settlementRates, rates: fxRates, decimals: fxDecimals } = useTenderRates(folioProperty, !!folioProperty)
+  const currentTender = useRef({ property: folioProperty, rates: settlementRates, locale: tenderLocale, fxDecimals })
   useEffect(() => {
-    currentTender.current = { property: folioProperty, rates: settlementRates, locale: tenderLocale }
-  }, [folioProperty, settlementRates, tenderLocale])
+    currentTender.current = { property: folioProperty, rates: settlementRates, locale: tenderLocale, fxDecimals }
+  }, [folioProperty, settlementRates, tenderLocale, fxDecimals])
   const availableTenders = tenderModes(tenderLocale, home, true)
   const paymentTenders = payment.kind === "Security Deposit"
     ? availableTenders.filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => ({ mode, currencies: [home] }))
@@ -448,7 +449,8 @@ export default function FolioView() {
     currency: string; rate: number; rate_date: string; home_currency: string
     grand_total: number; balance: number
   } | null>(null)
-  const quote = useSettlementQuote(folioProperty, foreign && paymentReady ? tender.currency : "", Number(payment.amount))
+  const quote = useSettlementQuote(folioProperty, foreign && paymentReady ? tender.currency : "",
+    Number(payment.amount), data?.currency_decimals != null ? name : undefined)
   const [showCreditRebill, setShowCreditRebill] = useState(false)
   const [showRouting, setShowRouting] = useState(false)
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)
@@ -494,7 +496,7 @@ export default function FolioView() {
         const initial = useStayBalance ? stayPosition.estimated_balance_due : posted
         const scoped = currentTender.current.property === (d.folio.property || d.property.name)
           ? currentTender.current : undefined
-        const decimals = settlementPrecision(d, scoped?.locale)
+        const decimals = settlementPrecision(d, scoped?.locale, scoped?.fxDecimals)
         setPayment((p) => ({
           ...p,
           kind: arrival ? "Advance" : "Payment",
@@ -675,7 +677,7 @@ export default function FolioView() {
         ? `${property.currency} `
         : cur()
   const docLocale = property.locale || loc.locale
-  const decimals = settlementPrecision(data, tenderLocale)
+  const decimals = settlementPrecision(data, tenderLocale, fxDecimals)
   const money: MoneyContext = { currency: docCurrency, currency_symbol: docSymbol, locale: docLocale, decimals: decimals[docCurrency] }
   const fmt = (n: unknown) => fmtAmount(n ?? 0, docCurrency, money.decimals, docLocale)
   const amount = (n: unknown) => <span dir="ltr" className="inline-block tabular-nums">{fmtMoney(n, money)}</span>

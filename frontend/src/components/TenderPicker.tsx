@@ -16,6 +16,7 @@ type Vocabulary = {
   fx_currencies?: string[]
 }
 type Rate = {
+  currency_decimals?: number
   currency: string
   rate_date: string
   rate?: number
@@ -57,7 +58,11 @@ export function useTenderRates(property: string, enabled = true) {
   const today: SettlementRates = Object.fromEntries(
     rates.map((r) => [r.currency, Number(r.settlement_rate ?? r.rate)]),
   )
-  return { today, rates }
+  const decimals: Record<string, number> = {}
+  for (const rate of rates) {
+    if (rate.currency_decimals != null) decimals[rate.currency] = rate.currency_decimals
+  }
+  return { today, rates, decimals }
 }
 
 export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): PickerMode[] {

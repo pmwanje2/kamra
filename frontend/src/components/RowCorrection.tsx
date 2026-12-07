@@ -22,6 +22,7 @@ type Options = {
   blocked: { id: string; reason: string }[]
   supervisors: { user: string; full_name: string; has_pin?: boolean; must_reset?: boolean; locked?: boolean }[]
   refund_cap: number
+  refund_decimals?: number
 }
 export default function RowCorrection({
   folio,
@@ -79,8 +80,9 @@ export default function RowCorrection({
   const destinationCurrency = destinations.find((m) => m.mode === mode)?.currencies[0] ?? currency
   // Partial refunds always pay out in the property's home currency.
   const refundCurrency = home || loc.currency
-  const refundDigits = moneyDigits(refundCurrency)
-  const refundStep = moneyStep(refundCurrency)
+  const capFraction = String(options?.refund_cap ?? 0).split(".")[1] ?? ""
+  const refundDigits = options?.refund_decimals ?? Math.max(moneyDigits(refundCurrency), capFraction.length)
+  const refundStep = moneyStep(refundDigits)
   const choose = (a?: Action) => {
     setError("")
     setId(a?.id ?? "")

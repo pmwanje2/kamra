@@ -14,6 +14,7 @@ from kamra.ledger import (
 	_money,
 	_parse_currency_amount,
 	_round_currency,
+	_settlement_places,
 	list_reason_codes,
 )
 
@@ -118,7 +119,8 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 	balance = settlement_balance(doc)
 	blocked = _block(doc, row, charge, entry)
 	prior = _prior_posting(doc, row)
-	places = max(_currency_places(doc.property), 2)
+	places = max(_settlement_places(_currency_places(doc.property), balance),
+	             _settlement_places(2, row.amount))
 	eps = 0.5 * (10 ** -places)
 	residual = 0 if charge else float(_remaining_transferable(doc, row, places))
 	if not charge and not blocked and residual <= eps:
@@ -169,7 +171,8 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 		requires_supervisor=any(a["requires"] for a in actions),
 		blocked_reason=blocked or (denied[0]["reason"] if denied and not actions else ""),
 		residual=residual,
-		refund_cap=refund_cap, approval_control="corrections",
+		refund_cap=refund_cap, refund_decimals=_settlement_places(_currency_places(doc.property), refund_cap),
+		approval_control="corrections",
 		approval_waived_by_policy=any(a["approval_waived_by_policy"] for a in actions),
 		policy_state=next((a["policy_state"] for a in actions if a["policy_state"]), None),
 	)
@@ -191,15 +194,21 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	if destination and action != "reclassify_tender":
 		frappe.throw("Only a tender correction takes a destination mode.")
 	doc = frappe.get_doc("Folio", folio, for_update=True)
-	if action == "partial_refund":
-		raw_places = _currency_places(doc.property)
-		amount = float(_parse_currency_amount(amount, raw_places))
 	require_cashier_pin(doc.property, pin)
 	row, charge = _row(doc, name)
+	prior = next((p for p in [*doc.payments, *doc.charges] if p.get("idempotency_key") == key), None)
+	if not prior:
+		entry = None if charge else _original_entry(doc, row)
+		session = _open_original_session(doc, entry, lock=True)
+		opts = _options(doc, row, charge, entry, session, refund_amount=amount)
+	if action == "partial_refund":
+		# After a successful payout the credit may be exhausted. Validate a retry
+		# against the booked refund so it can still match the original signature.
+		places = _settlement_places(_currency_places(doc.property), prior.amount) if prior else opts["refund_decimals"]
+		amount = float(_parse_currency_amount(amount, places))
 	signature = hashlib.sha256(
 		json.dumps([name, action, code, note, amount, destination, frappe.session.user]).encode()
 	).hexdigest()
-	prior = next((p for p in [*doc.payments, *doc.charges] if p.get("idempotency_key") == key), None)
 	if prior:
 		if prior.get("correction_signature") != signature:
 			frappe.throw("This retry key belongs to another request.")
@@ -210,9 +219,6 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 				p.name for p in doc.payments if p.repost_of == name and p.idempotency_key == key + ":repost"
 			)
 		return result
-	entry = None if charge else _original_entry(doc, row)
-	session = _open_original_session(doc, entry, lock=True)
-	opts = _options(doc, row, charge, entry, session, refund_amount=amount)
 	allowed = next((a for a in opts["actions"] if a["id"] == action), None)
 	if not allowed:
 		frappe.throw(
@@ -297,6 +303,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 		ledger="Deposit" if advance else "Guest",
 		correction={**metadata, **fx},
 		bookkeeping_action=None if is_refund else action,
+		refund_places=opts["refund_decimals"] if is_refund else None,
 		session=refund_session,
 		reconcile_advance=not repost,
 	)
