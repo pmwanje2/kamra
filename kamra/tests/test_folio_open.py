@@ -73,6 +73,8 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 		self.folio._recalculate(folio)
 		self.setting = self.enterContext(patch("kamra.settings.get_setting", return_value="Correct back-dated rates"))
 		self.roles = ["Finance"]
+		self.add("User", self.frappe.session.user, enabled=1)
+		self.add("Cashier PIN", self.frappe.session.user, must_reset=0, locked_until=None)
 
 	def test_folio_invoice_reports_charged_night_correction_capability(self):
 		for policy, auto, role, expected in [

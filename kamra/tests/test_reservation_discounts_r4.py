@@ -292,6 +292,31 @@ class CorrectionSignOffTests(RoundFourTestCase):
 		self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
 		return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
 
+	def test_folio_correction_requires_an_enrolled_finance_approver(self):
+		ensure_user(FIN, ["Finance"])
+		frappe.db.delete("Cashier PIN", {"name": FIN})
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": self.res.name, "status": "Open"}, "name")
+
+		def capable():
+			return self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"]
+
+		dry = self.correct(FIN, dry_run=1)
+		self.assertEqual([night["date"] for night in dry["nights"]], [d(-2), d(-1)])
+		self.assertIs(capable(), False)
+		set_setting(PROP_A, "approval_pin_manager_resign", 0)
+		self.assertIs(capable(), True)
+		with patch("kamra.authz.floor_override_max_amount", return_value=1):
+			self.assertIs(capable(), False)
+		set_setting(PROP_A, "approval_pin_manager_resign", 1)
+		self.finance()
+		self.assertIs(capable(), True)
+		frappe.db.set_value("Cashier PIN", FIN, "must_reset", 1)
+		self.assertIs(capable(), False)
+		frappe.db.delete("Cashier PIN", {"name": FIN})
+		self.assertTrue(self.correct(FIN, supervisor=GM, pin="4321")["ok"])
+
 	def test_repriced_discount_requires_an_eligible_plan(self):
 		capable = self.retire_plan_discount()
 		with self.assertRaisesRegex(frappe.ValidationError, "can't be discounted"):
