@@ -740,11 +740,11 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		                       "available": 1, "prep_station": "Kitchen"}).insert().name
 		return outlet, item
 
-	def _sell_lunch(self, menu):
+	def _sell_lunch(self, menu, mode="Cash"):
 		from kamra import pos
 		outlet, item = menu
 		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
-		pos.pay_order(order, "Cash")
+		pos.pay_order(order, mode)
 
 	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
 	def test_grill_till_serves_only_cafe(self):
@@ -791,6 +791,44 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		frappe.db.set_value("Cashier Session", second, "system_cash", 30)
 		variances = self.pack()["pos_audit"]["till_variance"]
 		self.assertCountEqual([(r["session"], r["difference"]) for r in variances], [(first, -5), (second, 5)])
+
+	def _two_grill_shifts(self, shared):
+		grill = self._cash_menu("Grill", 15)
+		cafe = self._cash_menu("Café", 20)
+		terminal = cashier.save_terminal(PROP_A, "Grill till", outlet=grill[0])["name"]
+		sessions = []
+		for expected_cash in (25, 15):
+			session = cashier.open_session(PROP_A, cashier_terminal=terminal)["name"]
+			self._sell_lunch(cafe)
+			if shared:
+				self._sell_lunch(grill, "Card")
+			cashier.close_session(session, counted_cash=20)
+			frappe.db.set_value("Cashier Session", session, "system_cash", expected_cash)
+			sessions.append(session)
+		return sessions
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_shared_till_mixed_tenders_keep_each_session_variance(self):
+		first, second = self._two_grill_shifts(shared=True)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Out of Balance")
+		self.assertCountEqual(
+			[(r["session"], r["mode"], r["difference"]) for r in audit["till_variance"]],
+			[(first, "Cash", -5), (second, "Cash", 5)],
+		)
+		self.assertCountEqual(
+			[(r["session"], r["mode"], r["direct_tenders"], r["expected"]) for r in audit["till_reconciliation"]],
+			[(first, "Cash", 20, 25), (second, "Cash", 20, 15), (first, "Card", 15, 15), (second, "Card", 15, 15)],
+		)
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_single_outlet_till_keeps_each_session_variance(self):
+		first, second = self._two_grill_shifts(shared=False)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Out of Balance")
+		self.assertCountEqual(
+			[(r["session"], r["difference"]) for r in audit["till_variance"]], [(first, -5), (second, 5)],
+		)
 
 	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
 	def test_cash_sale_without_tills(self):
