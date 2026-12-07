@@ -691,7 +691,7 @@ def existing_guest_window(reservation: str, *, for_update=False):
 	"""Find the guest window used by advances without opening it or posting charges."""
 	return frappe.db.get_value(
 		"Folio", {"reservation": reservation, "folio_type": "Guest"},
-		["name", "share_prearrival"], as_dict=True,
+		["name", "share_prearrival", "payment_link_url", "payment_link_amount"], as_dict=True,
 		for_update=for_update,
 		order_by="window_no asc, status desc, creation desc",
 	)
@@ -870,15 +870,11 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 	save_folio(doc)
 
 
-def _post_addons(reservation, folio_name: str):
-	"""Post booking-time add-ons (experiences) that haven't hit the folio
-	yet. Idempotent via the row's posted flag."""
-	pending = [a for a in reservation.get("addons") or [] if not a.posted]
-	if not pending:
-		return
-	doc = frappe.get_doc("Folio", folio_name)
-	if doc.status == "Closed":
-		return
+def _pending_addons(reservation):
+	return [a for a in reservation.get("addons") or [] if not a.posted]
+
+
+def _append_addon_charges(reservation, doc, pending):
 	dates = _arrival_charge_dates(reservation)
 	for a in pending:
 		doc.append("charges", {
@@ -893,6 +889,41 @@ def _post_addons(reservation, folio_name: str):
 			"gst_rate": a.gst_rate,
 			"auto_posted": 1,
 		})
+
+
+def reservation_advance_balance(reservation, window):
+	"""Value the advance against the guest window and its booked, unposted add-ons."""
+	pending = _pending_addons(reservation)
+	if not window and not pending:
+		return 0
+	doc = frappe.get_doc("Folio", window.name) if window else frappe.get_doc({
+		"doctype": "Folio", "property": reservation.property, "reservation": reservation.name,
+		"guest": reservation.guest, "status": "Open",
+	})
+	if doc.property != reservation.property:
+		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
+	# A prearrival share defers its arrival charges until check-in.
+	if window and (window.share_prearrival or _is_closed_or_invoiced(doc)):
+		return settlement_balance(doc)
+	if pending:
+		if not window:
+			_add_opening_voucher(reservation, doc)
+		_append_addon_charges(reservation, doc, pending)
+		_recalculate(doc)
+	return settlement_balance(doc)
+
+
+def _post_addons(reservation, folio_name: str):
+	"""Post booking-time add-ons (experiences) that haven't hit the folio
+	yet. Idempotent via the row's posted flag."""
+	pending = _pending_addons(reservation)
+	if not pending:
+		return
+	doc = frappe.get_doc("Folio", folio_name)
+	if doc.status == "Closed":
+		return
+	_append_addon_charges(reservation, doc, pending)
+	for a in pending:
 		frappe.db.set_value("Stay Addon", a.name, "posted", 1,
 		                    update_modified=False)
 		a.posted = 1

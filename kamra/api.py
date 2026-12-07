@@ -837,25 +837,30 @@ def booking_advance_percent(res) -> float:
 	                                     "deposit_pct") or 0)
 
 
-def _deposit_state(res) -> dict:
+def _deposit_state(res, *, for_payment=True) -> dict:
 	"""What the booking should have secured it with (its advance %, the
 	figure the quote promised), what has come in before arrival, and any
 	link already out with the guest."""
-	from kamra.ledger import _currency_places, _money, _round_currency
-	places = max(_currency_places(res.property), 2)
-	total = float(res.amount_after_tax or 0)
+	from kamra.folio import existing_guest_window, reservation_advance_balance
+	from kamra.ledger import _money, _round_currency, _settlement_places
+	from kamra.pricing import _minor_unit, booking_advance_amount, property_currency
+
+	currency = property_currency(res.property)
 	pct = booking_advance_percent(res)
-	expected = _round_currency(_money(total) * _money(pct) / 100, places)
+	expected = booking_advance_amount(res.amount_after_tax, pct, currency)
 	paid = float(res.advance_paid or 0)
-	link = frappe.db.get_value(
-		"Folio", {"reservation": res.name, "folio_type": "Guest"},
-		["payment_link_url", "payment_link_amount"], as_dict=True) or {}
+	native_places = _minor_unit(currency)
+	places = _settlement_places(native_places, paid)
+	window = existing_guest_window(res.name)
+	can_take = res.status in _DEPOSIT_STATUSES
 	return {
 		"pct": pct, "expected": expected, "paid": paid,
 		"due": max(0.0, _round_currency(_money(expected) - _money(paid), places)),
-		"link_url": link.get("payment_link_url"),
-		"link_amount": float(link.get("payment_link_amount") or 0) or None,
-		"can_take": res.status in _DEPOSIT_STATUSES,
+		"link_url": window.payment_link_url if window else None,
+		"link_amount": float(window.payment_link_amount) if window and window.payment_link_amount else None,
+		"can_take": can_take,
+		**({"home_decimals": _settlement_places(native_places, reservation_advance_balance(res, window))}
+		   if for_payment and can_take else {}),
 	}
 
 
@@ -900,7 +905,7 @@ def record_advance(reservation: str, amount: float, mode: str = "Cash",
                    quote_id: str | None = None):
 	"""Take a deposit / advance on a booking before arrival (#114). Opens
 	the guest folio early so the money sits on the stay from day one and
-	the balance at check-in is right; recorded through add_folio_payment,
+	the balance at check-in is right; recorded through the shared receipt writer,
 	so the till, cashier PIN and ledger see it like any other payment.
 	A Held / Pending Payment booking is confirmed by it.
 
@@ -930,12 +935,19 @@ def record_advance(reservation: str, amount: float, mode: str = "Cash",
 	require_cashier_pin(res.property, pin)
 	require_open_session(res.property)
 
+	# Requote the locked reservation before opening the folio consumes its pending charges.
+	from kamra.ledger import home_currency, payment_rate
+	currency = (currency or "").strip().upper()
+	quote = None
+	if currency and currency != home_currency(res.property):
+		quote = payment_rate(res.property, currency, amount, reservation=res.name)
 	_confirm_status(res)
 	from kamra.folio import open_folio
 	folio = open_folio(res)
-	posted = add_folio_payment(folio, mode, amount,
-	                  reference=reference or f"deposit:{res.name}", pin=pin,
-	                  kind="Advance", idempotency_key=key, currency=currency, quote_id=quote_id)
+	if frappe.db.get_value("Folio", folio, "property") != res.property:
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	posted = _record_folio_payment(folio, mode, amount, reference or f"deposit:{res.name}", pin,
+	                              "Advance", currency, key, quote_id, advance_quote=quote)
 	amount = posted["payments"][-1]["amount"]
 	from kamra.ledger import _currency_places
 	places = max(_currency_places(res.property), 2)
@@ -1757,6 +1769,11 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	home amount and keeps the foreign amount and rate on the row.
 	A retry with the same idempotency_key returns the folio without
 	posting again."""
+	return _record_folio_payment(folio, mode, amount, reference, pin, kind, currency, idempotency_key, quote_id)
+
+
+def _record_folio_payment(folio, mode, amount, reference, pin, kind, currency, idempotency_key, quote_id,
+                          *, advance_quote=None):
 	if kind not in ("Payment", "Advance", "Security Deposit"):
 		frappe.throw("kind must be Payment, Advance or Security Deposit.")
 	if float(amount) <= 0:
@@ -1772,7 +1789,7 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		out["idempotent_replay"] = 1
 		return out
 	with payment_savepoint():
-		return _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess)
+		return _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess, advance_quote)
 
 
 def _prepare_direct_receipt(name, key):
@@ -1793,7 +1810,7 @@ def _prepare_direct_receipt(name, key):
 	return doc, session, False
 
 
-def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess):
+def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess, advance_quote=None):
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is closed. Record corrections through a credit note or reopen per policy."))
 	from kamra.traces import assert_no_blocking_alerts
@@ -1825,7 +1842,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
-		r = payment_rate(doc.property, currency, amount, folio=doc.name)
+		r = advance_quote or payment_rate(doc.property, currency, amount, folio=doc.name)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
 		fx = {"currency": r["currency"], "fx_amount": r["fx_amount"],

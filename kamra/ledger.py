@@ -3595,12 +3595,13 @@ def payment_rate(property: str, currency: str, amount: float | None = None,
 			frappe.throw("HSP-CASHIER-FX-LIMIT: Enter a positive amount within the published exchange limit.")
 		home_places = get_currency_precision(home)
 		if reservation:
-			from kamra.folio import existing_guest_window
-			if folio or frappe.db.get_value("Reservation", reservation, "property") != property:
+			from kamra.folio import existing_guest_window, reservation_advance_balance
+			res = frappe.get_doc("Reservation", reservation)
+			if folio or res.property != property:
 				frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
-			window = existing_guest_window(reservation)
-			folio = window.name if window else None
-		if folio:
+			balance = reservation_advance_balance(res, existing_guest_window(res.name))
+			home_places = _settlement_places(home_places, balance)
+		elif folio:
 			from kamra.folio import settlement_balance
 			doc = frappe.get_doc("Folio", folio)
 			if doc.property != property:

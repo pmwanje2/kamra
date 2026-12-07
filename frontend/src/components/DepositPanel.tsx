@@ -17,6 +17,7 @@ import { Button } from "./ui/button"
 
 
 export interface DepositState {
+  home_decimals?: number
   pct: number
   expected: number
   paid: number
@@ -86,11 +87,12 @@ export default function DepositPanel(props: {
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
   const decimals = { ...loc.currency_decimals, ...fxDecimals }
-  if (loc.decimals !== undefined) decimals[loc.currency] = loc.decimals
   const payCurrency = tender.currency
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
   const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount), { reservation: props.reservation })
+  const homeDecimals = fx?.quote?.home_decimals ?? deposit.home_decimals ?? loc.decimals
+  if (homeDecimals !== undefined) decimals[loc.currency] = homeDecimals
   const [reference, setReference] = useState("")
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)

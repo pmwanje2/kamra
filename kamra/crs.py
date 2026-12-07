@@ -215,7 +215,6 @@ def quote_itinerary(legs, adults: int = 2, children: int = 0,
 	check_out_date, adults?, children?, meal_plan?, rate_plan?}]."""
 	from kamra.api import available_rooms, get_quote
 	from kamra.booking_refs import resolve_room_type
-	from kamra.ledger import round_cents
 
 	out = []
 	for leg in _parse_legs(legs):
@@ -242,7 +241,7 @@ def quote_itinerary(legs, adults: int = 2, children: int = 0,
 			"amount_after_tax": q.get("amount_after_tax"),
 			# the advance this leg's dates ask for at its property
 			"advance_percent": q["advance"]["percent"],
-			"advance_due": round_cents(q["advance"]["amount"], currency=locale["currency"]),
+			"advance_due": q["advance"]["amount"],
 			"cancellation": q.get("cancellation"),
 		})
 	return {"legs": out, "total": _sum(out, "amount_after_tax"),
@@ -444,9 +443,9 @@ def get_itinerary(itinerary: str):
 		dep = _deposit_state(frappe._dict(
 			name=leg["reservation"], property=leg["property"],
 			amount_after_tax=leg["amount_after_tax"],
-			advance_paid=leg["advance_paid"], status=leg["status"]))
+			advance_paid=leg["advance_paid"], status=leg["status"]), for_payment=False)
 		leg["advance_percent"] = dep["pct"]
-		leg["advance_required"] = round_cents(dep["expected"], currency=leg["currency"]) if dep["can_take"] else 0.0
+		leg["advance_required"] = dep["expected"] if dep["can_take"] else 0.0
 		leg["deposit_due"] = round_cents(dep["due"], currency=leg["currency"]) if dep["can_take"] else 0.0
 	live = [leg for leg in legs if leg["status"] in LIVE_STATUSES]
 	guest = frappe.db.get_value("Guest", itn.guest,
