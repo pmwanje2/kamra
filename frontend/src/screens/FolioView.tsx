@@ -462,9 +462,11 @@ export default function FolioView() {
   const [correction, setCorrection] = useState({ reason: "", pin: "" })
 
   const latestLoad = useRef(0)
+  const [acceptedInvoiceLoadSeq, setAcceptedInvoiceLoadSeq] = useState<number | null>(null)
   const load = useCallback(() => {
     if (!name) return
     const request = ++latestLoad.current
+    setAcceptedInvoiceLoadSeq(null)
     call<InvoiceData>("kamra.api.folio_invoice", { folio: name })
       .then(async (d) => {
         if (request !== latestLoad.current) return
@@ -480,6 +482,7 @@ export default function FolioView() {
         setDisplay(labels)
         setPosition(stayPosition)
         setData(d)
+        setAcceptedInvoiceLoadSeq(request)
         const arrival = d.stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(d.stay.status)
         const posted = windowBalance({ ...d, balance: d.folio.balance })
         const initial = useStayBalance ? stayPosition.estimated_balance_due : posted
@@ -569,19 +572,19 @@ export default function FolioView() {
     return () => { active = false }
   }, [displayCurrency, name, balanceNow])
 
-  const correctionReservation = data?.folio.name === name && data?.charged_night_correction ? stayRes : undefined
-  const grand = data?.folio.grand_total
+  const correctionReservation = acceptedInvoiceLoadSeq !== null && data?.folio.name === name
+    && data?.charged_night_correction ? stayRes : undefined
   useEffect(() => {
     setToCorrect([])
     setCorrection({ reason: "", pin: "" })
-    if (!correctionReservation) return
+    if (!correctionReservation || acceptedInvoiceLoadSeq !== latestLoad.current) return
     let active = true
     call<{ nights: { date: string; charged: number; new: number }[] }>(
       "kamra.api.correct_charged_nights", { reservation: correctionReservation, dry_run: 1 })
       .then((r) => { if (active) setToCorrect(Array.isArray(r?.nights) ? r.nights : []) })
       .catch(() => { if (active) setToCorrect([]) })
     return () => { active = false }
-  }, [name, correctionReservation, grand])
+  }, [correctionReservation, acceptedInvoiceLoadSeq])
 
   const rates = loc.tax_rates
   const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)

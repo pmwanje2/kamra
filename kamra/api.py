@@ -5862,6 +5862,7 @@ def folio_invoice(folio: str):
 			doc.status == "Open" and not is_void and res and res.status == "Checked In"
 			and _can_approve_charged_nights(frappe.session.user)
 			and _charged_night_correction_block(res) is None
+			and _can_self_approve_charged_nights(res)
 		),
 		"tax_source": acct_tax["tax_source"],
 		"document": {
@@ -10021,11 +10022,12 @@ def discount_options(property: str) -> dict:
 	}
 
 
-def _discount_reason(reason_code, property: str) -> frappe._dict:
+def _discount_reason(reason_code, property: str, *, seed_defaults: bool = True) -> frappe._dict:
 	"""The discount's reason code, or a refusal: it must be an active code of
 	a category the property's discounts take (SAP's mandatory order reason)."""
 	from kamra.ledger import ensure_default_reason_codes
-	ensure_default_reason_codes()
+	if seed_defaults:
+		ensure_default_reason_codes()
 	code = None
 	if isinstance(reason_code, str) and reason_code.strip():
 		code = frappe.db.get_value(
@@ -10054,7 +10056,8 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
                         fixed_rate=0, check: bool = False,
                         supervisor_user: str | None = None,
                         supervisor_pin: str | None = None,
-                        fixed_held: bool = False, group_plan_only: bool = False):
+                        fixed_held: bool = False, group_plan_only: bool = False,
+                        capability_only: bool = False):
 	"""The rules for a reservation or walk-in discount, on the nights it
 	prices ({date, base_rate, discount_amount, rate, gst_rate} - a quote's
 	nights or a booking's locked rows).
@@ -10146,7 +10149,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		if why in codes:
 			continue
 		try:
-			codes[why] = _discount_reason(why, property)
+			codes[why] = _discount_reason(why, property, seed_defaults=not capability_only)
 		except frappe.ValidationError:
 			if check:
 				raise
@@ -10206,7 +10209,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	out.update(needs_supervisor=needs_supervisor, approval_waived_by_policy=g.waived,
 	           approval_control=g.control, policy_state=g.policy_state,
 	           supervisors=supervisors_for(property, exclude=frappe.session.user)
-	           if needs_supervisor and not agent else [])
+	           if needs_supervisor and not agent and not capability_only else [])
 	if not check or not discounted:
 		return out
 	if not needs_supervisor:
@@ -11329,6 +11332,37 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 
 def _can_approve_charged_nights(user: str) -> bool:
 	return bool({"Finance", "Hotel Admin"}.intersection(frappe.get_roles(user)))
+
+
+def _can_self_approve_charged_nights(doc) -> bool:
+	"""FolioView supplies the caller's PIN, with no second approver."""
+	from copy import deepcopy
+	from kamra.authz import doa_floor_bridge_active
+
+	if doa_floor_bridge_active():
+		return False
+	if not doc.has_discount():
+		return True
+	# Judge the same changed, unposted nights as the correction save. Requoting
+	# sets flags on the reservation, so keep its preview separate from the bill.
+	preview = deepcopy(doc)
+	preview.flags.correct_charged_nights = True
+	try:
+		rows = preview.quote_night_rows(preview.requote())
+		if preview.flags.get("kamra_room_pinned"):
+			return True
+		preview.hold_charged_nights(rows, correct=True)
+		nights = _repriced_nights(preview, rows, preview.judged_nights(doc, rows))
+		if not nights:
+			return True
+		gov = discount_governance(doc.property, doc.room_type, doc.rate_plan, nights,
+		                          reason_code=doc.get("discount_reason"),
+		                          fixed_held=doc.holds_manager_fixed_rate(), capability_only=True)
+	except (frappe.ValidationError, frappe.PermissionError):
+		return False
+	# A waived discount gate still verifies a voluntarily supplied PIN against
+	# a separate approver. FolioView always supplies one.
+	return not (gov["needs_supervisor"] or gov["approval_waived_by_policy"])
 
 
 def _charged_night_correction_block(doc) -> str | None:
