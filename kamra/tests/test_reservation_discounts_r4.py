@@ -414,6 +414,30 @@ class CorrectionSignOffTests(RoundFourTestCase):
 			self.correct(FIN, pin="2468")
 		self.assertIs(capable, False)
 
+	def test_blank_plan_employee_correction_follows_benefit_policy(self):
+		self.finance()
+		stay = self.doc(self.res.name)
+		self.assertFalse(stay.rate_plan)
+		self.assertEqual(stay.rate_category, "Standard")
+		set_setting(PROP_A, "rate_categories", "Standard: employee")
+		frappe.db.set_value("Reservation", stay.name, "staff_beneficiary", "UT-STAFF")
+		frappe.db.set_value("Room Type", self.rt, "base_price", 1200)
+		frappe.clear_document_cache("Room Type", self.rt)
+		folio = frappe.db.get_value("Folio", {"reservation": stay.name, "status": "Open"})
+		dry = self.correct(FIN, dry_run=1)
+		self.assertEqual([(n["date"], n["charged"], n["new"]) for n in dry["nights"]],
+		                 [(d(-2), 1000, 1200), (d(-1), 1000, 1200)])
+
+		# Employee is supplied by the optional HR app on a live installation.
+		with patch("kamra.staff_benefits.employee", return_value=frappe._dict(status="Active", user_id=SELF)), \
+		     patch("kamra.staff_benefits.policy_results", return_value=[{"approved": False}]) as policy:
+			self.assertFalse(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"])
+			policy.return_value = [{"approved": True, "remaining_cap": 0}]
+			self.assertTrue(self.as_user(FIN, api.folio_invoice, folio)["charged_night_correction"])
+			result = self.correct(FIN, pin="2468")
+		self.assertTrue(result["ok"])
+		self.assertEqual(result["nights"], dry["nights"])
+
 	def test_disabled_discount_reason_blocks_folio_correction(self):
 		self.discount(self.res.name, discount_type="Percent", discount_value=5, **PROMO)
 		self.finance()
