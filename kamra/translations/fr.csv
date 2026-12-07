@@ -3280,6 +3280,6 @@ Settlement book rates,Taux de change comptables de règlement
 Settlement book rates could not be verified.,Impossible de vérifier les taux de change comptables de règlement.
 Apply to all rooms,Appliquer à toutes les chambres
 Select a property.,Sélectionnez un établissement.
-Reconcile the variance before closing.,Rapprochez l’écart avant la clôture.
+Night audit is blocked: {0},Audit de nuit bloqué : {0}
 Finance or Hotel Admin must close,Le service financier ou un administrateur de l’hôtel doit clôturer la journée
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Confirmez votre identité via la connexion centralisée pour configurer un code PIN.

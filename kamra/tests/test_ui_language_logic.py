@@ -83,8 +83,9 @@ class UiLanguageLogicTest(unittest.TestCase):
 		for locale in (ROOT / "kamra" / "translations").glob("*.csv"):
 			with self.subTest(locale=locale.stem), locale.open(encoding="utf-8", newline="") as handle:
 				messages = {row[0]: row[1] for row in csv.reader(handle)}
-				for message in ("Select a property.", "Unknown property.", "Reconcile the variance before closing.", "Finance or Hotel Admin must close"):
+				for message in ("Select a property.", "Unknown property.", "Finance or Hotel Admin must close"):
 					self.assertTrue(messages.get(message))
+				self.assertEqual(re.findall(r"\{[^{}]*\}", messages["Night audit is blocked: {0}"]), ["{0}"])
 
 	def test_night_audit_timing_messages_cover_every_locale(self):
 		directory = ROOT / "frontend" / "src" / "i18n"
