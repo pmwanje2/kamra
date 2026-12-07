@@ -337,6 +337,10 @@ def _matches_trigger(row, res, bd_date, trigger: str) -> bool:
 	return False
 
 
+def _fixed_charge_window(window_no):
+	return max(1, min(8, cint(window_no or 1)))
+
+
 def _resolve_window_folio(
 	res,
 	window_no: int,
@@ -351,7 +355,7 @@ def _resolve_window_folio(
 	"""
 	from kamra.folio import _recalculate, open_company_folio, open_line_target
 
-	win = max(1, min(8, cint(window_no or 1)))
+	win = _fixed_charge_window(window_no)
 
 	# Forward-compatible support when Folio.window_no is installed (PR #43)
 	if frappe.get_meta("Folio").has_field("window_no"):
@@ -497,23 +501,10 @@ def booked_upsell_totals(reservations: list[str], *, warnings: dict[str, str] | 
 	return totals
 
 
-def post_fixed_charges_for_date(
-	res,
-	business_date,
-	folios: dict | None = None,
-	*,
-	trigger: str = "night_audit",
-	primary_folio: str | None = None,
-) -> dict:
-	"""Idempotently post all matching active fixed charges for a reservation and trigger."""
-	from kamra.folio import _recalculate
-
+def planned_fixed_charges(res, business_date, trigger, *, window_no=None):
+	"""Yield due, unposted charge rows at their posting prices and taxes, without creating windows."""
 	bd_date = getdate(business_date)
 	bd_str = str(bd_date)
-	own_batch = folios is None
-	if own_batch:
-		folios = {}
-
 	rows = frappe.get_all(
 		"Reservation Fixed Charge",
 		filters={
@@ -531,21 +522,18 @@ def post_fixed_charges_for_date(
 		order_by="idx asc, creation asc",
 	)
 	if not rows:
-		return {"count": 0, "amount": 0.0, "keys": []}
+		return
 
 	home = home_currency(res.property)
-	unit = minor_unit(res.property)
 	tariff = _billing_tariff(res)
 	if trigger in ("arrival", "departure"):
 		service_date = res.check_in_date if trigger == "arrival" else res.check_out_date
 		dates = {"posting_date": get_business_date(res.property), "stay_date": str(getdate(service_date))}
 	else:
 		dates = night_charge_dates(res.property, bd_date)
-	posted_count = 0
-	posted_amount = Decimal(0)
-	posted_keys: list[str] = []
-
 	for row in rows:
+		if window_no is not None and _fixed_charge_window(row.window_no) != window_no:
+			continue
 		if not _matches_trigger(row, res, bd_date, trigger):
 			continue
 		suffix = "arrival" if trigger == "arrival" else "departure" if trigger == "departure" else bd_str
@@ -577,16 +565,7 @@ def post_fixed_charges_for_date(
 		if row.get("supplement"):
 			desc = f"{desc} · {row.supplement.strip()}"
 
-		folio_name = _resolve_window_folio(
-			res,
-			cint(row.window_no or 1),
-			charge_type,
-			is_alcohol,
-			primary_folio=primary_folio,
-		)
-		if folio_name not in folios:
-			folios[folio_name] = frappe.get_doc("Folio", folio_name)
-		folios[folio_name].append("charges", {
+		yield row, {
 			**dates,
 			"charge_type": charge_type,
 			"transaction_code": row.transaction_code,
@@ -600,20 +579,46 @@ def post_fixed_charges_for_date(
 			"gst_rate": gst_rate,
 			"is_alcohol": is_alcohol,
 			"auto_posted": 1,
-		})
+		}
 
+
+def post_fixed_charges_for_date(
+	res,
+	business_date,
+	folios: dict | None = None,
+	*,
+	trigger: str = "night_audit",
+	primary_folio: str | None = None,
+) -> dict:
+	"""Idempotently post all matching active fixed charges for a reservation and trigger."""
+	from kamra.folio import _recalculate
+
+	own_batch = folios is None
+	if own_batch:
+		folios = {}
+
+	posted_count = 0
+	posted_amount = Decimal(0)
+	posted_keys: list[str] = []
+
+	for row, charge in planned_fixed_charges(res, business_date, trigger):
+		folio_name = _resolve_window_folio(res, row.window_no, charge["charge_type"],
+		                                  charge["is_alcohol"], primary_folio=primary_folio)
+		if folio_name not in folios:
+			folios[folio_name] = frappe.get_doc("Folio", folio_name)
+		folios[folio_name].append("charges", charge)
 		frappe.db.set_value(
 			"Reservation Fixed Charge",
 			row.name,
 			{
 				"post_count": cint(row.post_count or 0) + 1,
-				"last_posted_business_date": dates["posting_date"],
+				"last_posted_business_date": charge["posting_date"],
 			},
 			update_modified=False,
 		)
 		posted_count += 1
-		posted_amount += amount
-		posted_keys.append(idem_key)
+		posted_amount += _dec(charge["amount"])
+		posted_keys.append(charge["idempotency_key"])
 
 	if own_batch and folios:
 		for doc in folios.values():
@@ -622,7 +627,7 @@ def post_fixed_charges_for_date(
 
 	return {
 		"count": posted_count,
-		"amount": float(_quantize(posted_amount, unit)),
+		"amount": float(_quantize(posted_amount, minor_unit(res.property))) if posted_count else 0.0,
 		"keys": posted_keys,
 	}
 

@@ -701,40 +701,53 @@ def open_folio(reservation, *, prearrival: bool = False) -> str:
 	"""Open (or return) a guest folio. Prearrival shares defer arrival charges."""
 	in_arrival_fc = reservation.name in (getattr(frappe.flags, "_kamra_arrival_fc_res", None) or ())
 	existing = existing_guest_window(reservation.name, for_update=prearrival or bool(reservation.get("share_group_id")))
-	if existing and (in_arrival_fc or prearrival):
+	defer_charges = existing and existing.share_prearrival and reservation.status == "Confirmed"
+	if existing and (in_arrival_fc or prearrival or defer_charges):
 		return existing.name
-	if existing:
-		if existing.share_prearrival and reservation.status == "Confirmed":
-			return existing.name
-		name = existing.name
-		folio = None
-		if existing.share_prearrival:
-			name = open_line_target(reservation, "Room", name)
-			folio = _posting_folio(reservation, name)
+	opening = not existing or bool(existing.share_prearrival)
+	if existing and existing.share_prearrival:
+		doc = _posting_folio(reservation, open_line_target(reservation, "Room", existing.name))
 	else:
-		folio = frappe.get_doc({
-			"doctype": "Folio", "property": reservation.property, "reservation": reservation.name,
-			"guest": reservation.guest, "status": "Open", "opened_on": now_datetime(),
-			"share_prearrival": int(prearrival),
-		})
-	if folio:
+		doc = frappe.get_doc("Folio", existing.name) if existing else _new_guest_window(reservation)
+	doc.share_prearrival = int(prearrival)
+	before = len(doc.charges)
+	pending = _append_opening_charges(reservation, doc, opening=opening, prearrival=prearrival)
+	if opening or len(doc.charges) != before:
 		from kamra.ledger import save_folio
-		if not prearrival:
-			folio.share_prearrival = 0
-			_add_opening_voucher(reservation, folio)
-		_recalculate(folio)
-		save_folio(folio)
-	if prearrival or (not existing and reservation.flags.get("carried_forward")):
-		return folio.name
-	name = folio.name if folio else name
-	_post_addons(reservation, name)
-	if folio:
-		_post_cleaning_fee(reservation, name)
-	_post_pet_charge(reservation, name)
-	if not in_arrival_fc and not reservation.flags.get("carried_forward"):
+		_recalculate(doc)
+		save_folio(doc)
+	for addon in pending:
+		frappe.db.set_value("Stay Addon", addon.name, "posted", 1, update_modified=False)
+		addon.posted = 1
+	if not prearrival and not in_arrival_fc and not reservation.flags.get("carried_forward"):
 		from kamra.fixed_charges import post_arrival_fixed_charges
-		post_arrival_fixed_charges(reservation, primary_folio=name)
-	return name
+		post_arrival_fixed_charges(reservation, primary_folio=doc.name)
+	return doc.name
+
+
+def _new_guest_window(reservation):
+	return frappe.get_doc({
+		"doctype": "Folio", "property": reservation.property, "reservation": reservation.name,
+		"guest": reservation.guest, "folio_type": "Guest", "window_no": 1,
+		"status": "Open", "opened_on": now_datetime(),
+	})
+
+
+def _append_opening_charges(reservation, doc, *, opening, prearrival=False):
+	"""Build the guest window's booking charges in memory for both preview and posting."""
+	if prearrival:
+		return []
+	if opening:
+		_add_opening_voucher(reservation, doc)
+	if doc.status == "Closed" or (doc.is_new() and reservation.flags.get("carried_forward")):
+		return []
+	pending = [a for a in reservation.get("addons") or [] if not a.posted]
+	if pending:
+		_append_addon_charges(reservation, doc, pending)
+	if opening:
+		_append_cleaning_fee(reservation, doc)
+	_append_pet_charge(reservation, doc)
+	return pending
 
 
 def _arrival_charge_dates(reservation):
@@ -790,16 +803,15 @@ def voucher_discount(reservation) -> float:
 	return _round_currency(max(total - in_nights, Decimal(0)), places)
 
 
-def _post_cleaning_fee(reservation, folio_name: str):
+def _append_cleaning_fee(reservation, doc):
 	"""Post one-time cleaning fee from quote snapshot / property (ADR-008)."""
 	fallback = float(
 		frappe.db.get_value("Property", reservation.property, "cleaning_fee") or 0
 	)
-	_post_stay_fee(reservation, folio_name, "cleaning_fee", "Cleaning Fee",
-	               "Cleaning fee", fallback)
+	_append_stay_fee(reservation, doc, "cleaning_fee", "Cleaning Fee", "Cleaning fee", fallback)
 
 
-def _post_pet_charge(reservation, folio_name: str):
+def _append_pet_charge(reservation, doc):
 	"""Post the pet charge once per stay, at what the guest was quoted."""
 	pets = int(reservation.get("pets") or 0)
 	if pets <= 0:
@@ -814,12 +826,12 @@ def _post_pet_charge(reservation, folio_name: str):
 		prop, pets,
 		date_diff(reservation.check_out_date, reservation.check_in_date),
 	)) if prop.get("pets_allowed") else 0.0
-	_post_stay_fee(reservation, folio_name, "pet_charge", "Pet Charge",
-	               f"Pets × {pets}", fallback)  # noqa: RUF001
+	_append_stay_fee(reservation, doc, "pet_charge", "Pet Charge",
+	                 f"Pets × {pets}", fallback)  # noqa: RUF001
 
 
-def _post_stay_fee(reservation, folio_name: str, component: str,
-                   charge_type: str, description: str, fallback: float):
+def _append_stay_fee(reservation, doc, component: str,
+                     charge_type: str, description: str, fallback: float):
 	"""Post a one-time stay fee at the amount and tax in the booking's quote
 	snapshot, so a later price change never re-bills the guest. Without a
 	snapshot line it posts `fallback` untaxed. Idempotent per folio."""
@@ -844,13 +856,7 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 		amount = float(round_rate_amount(amount, 0, "Nearest", property_currency(reservation.property)))
 	if amount <= 0:
 		return
-	if frappe.db.exists(
-		"Folio Charge",
-		{"parent": folio_name, "charge_type": charge_type, "auto_posted": 1},
-	):
-		return
-	doc = frappe.get_doc("Folio", folio_name)
-	if doc.status == "Closed":
+	if any(c.charge_type == charge_type and c.auto_posted for c in doc.charges):
 		return
 	doc.append(
 		"charges",
@@ -865,13 +871,6 @@ def _post_stay_fee(reservation, folio_name: str, component: str,
 			"auto_posted": 1,
 		},
 	)
-	_recalculate(doc)
-	from kamra.ledger import save_folio
-	save_folio(doc)
-
-
-def _pending_addons(reservation):
-	return [a for a in reservation.get("addons") or [] if not a.posted]
 
 
 def _append_addon_charges(reservation, doc, pending):
@@ -892,44 +891,24 @@ def _append_addon_charges(reservation, doc, pending):
 
 
 def reservation_advance_balance(reservation, window):
-	"""Value the advance against the guest window and its booked, unposted add-ons."""
-	pending = _pending_addons(reservation)
-	if not window and not pending:
-		return 0
-	doc = frappe.get_doc("Folio", window.name) if window else frappe.get_doc({
-		"doctype": "Folio", "property": reservation.property, "reservation": reservation.name,
-		"guest": reservation.guest, "status": "Open",
-	})
+	"""Project the guest window that record_advance opens, without writing any rows."""
+	from kamra.fixed_charges import planned_fixed_charges
+
+	doc = frappe.get_doc("Folio", window.name) if window else _new_guest_window(reservation)
 	if doc.property != reservation.property:
 		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
-	# A prearrival share defers its arrival charges until check-in.
+	# record_advance confirms the booking before opening a prearrival share.
 	if window and (window.share_prearrival or _is_closed_or_invoiced(doc)):
 		return settlement_balance(doc)
-	if pending:
-		if not window:
-			_add_opening_voucher(reservation, doc)
-		_append_addon_charges(reservation, doc, pending)
+	before = len(doc.charges)
+	_append_opening_charges(reservation, doc, opening=not window)
+	if not reservation.flags.get("carried_forward"):
+		for _, charge in planned_fixed_charges(reservation, _business_date(reservation.property),
+		                                       "arrival", window_no=doc.window_no or 1):
+			doc.append("charges", charge)
+	if len(doc.charges) != before:
 		_recalculate(doc)
 	return settlement_balance(doc)
-
-
-def _post_addons(reservation, folio_name: str):
-	"""Post booking-time add-ons (experiences) that haven't hit the folio
-	yet. Idempotent via the row's posted flag."""
-	pending = _pending_addons(reservation)
-	if not pending:
-		return
-	doc = frappe.get_doc("Folio", folio_name)
-	if doc.status == "Closed":
-		return
-	_append_addon_charges(reservation, doc, pending)
-	for a in pending:
-		frappe.db.set_value("Stay Addon", a.name, "posted", 1,
-		                    update_modified=False)
-		a.posted = 1
-	_recalculate(doc)
-	from kamra.ledger import save_folio
-	save_folio(doc)
 
 
 # A billing window's payee (OPERA: each window has its own payee profile and

@@ -11,7 +11,7 @@ import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
-import { fmtMoney, useLocale } from "../lib/money"
+import { fmtMoney, moneyDigits, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { Button } from "./ui/button"
 
@@ -30,6 +30,11 @@ export interface DepositState {
 const inputCls =
   "w-full rounded-lg border border-control bg-surface px-3 py-2 text-sm " +
   "focus:outline-2 focus:outline-offset-1 focus:outline-focus"
+
+function fractionalPlaces(amount: number) {
+  const [mantissa, exponent = "0"] = String(amount).split("e")
+  return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent))
+}
 
 export function usePostedReceipt(property: string | null) {
   const [autoOpen, setAutoOpen] = useState<string | null>(null)
@@ -81,7 +86,6 @@ export default function DepositPanel(props: {
   const [amount, setAmount] = useState(String(deposit.due || ""))
   const [requested, setRequested] = useState({ mode: "", currency: "" })
   const property = props.property ?? getCurrentProperty()
-  const fmt = (n: number) => props.property && !loc.currency ? "—" : fmtMoney(n || 0, loc)
   const { receipt, prepare, posted, clear } = usePostedReceipt(property)
   const { today: settlementRates, rates: rateDetails, decimals: fxDecimals } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
@@ -91,8 +95,13 @@ export default function DepositPanel(props: {
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
   const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount), { reservation: props.reservation })
-  const homeDecimals = fx?.quote?.home_decimals ?? deposit.home_decimals ?? loc.decimals
-  if (homeDecimals !== undefined) decimals[loc.currency] = homeDecimals
+  const settlementDecimals = fx?.quote?.home_decimals ?? deposit.home_decimals
+  const homeDecimals = Math.max(
+    moneyDigits(loc.currency, settlementDecimals ?? loc.decimals ?? decimals[loc.currency]),
+    ...[deposit.expected, deposit.paid, deposit.due, deposit.link_amount ?? 0].map(fractionalPlaces),
+  )
+  decimals[loc.currency] = homeDecimals
+  const fmt = (n: number) => props.property && !loc.currency ? "—" : fmtMoney(n || 0, loc, homeDecimals)
   const [reference, setReference] = useState("")
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)
@@ -111,6 +120,13 @@ export default function DepositPanel(props: {
     setMode(m)
     setError(null)
     setAmount(String(deposit.due || ""))
+  }
+
+  function fullAmount(currency: string) {
+    // FX coverage uses the ledger's rounding even if an earlier payment has more digits.
+    const places = currency === loc.currency || settlementDecimals === undefined
+      ? decimals : { ...decimals, [loc.currency]: settlementDecimals }
+    return tenderAmount(deposit.due, currency, loc.currency, settlementRates, places)
   }
 
   async function record() {
@@ -266,11 +282,11 @@ export default function DepositPanel(props: {
           {mode === "record" && <TenderPicker home={loc.currency} chosen={tender} modes={modes} rates={settlementRates} rateDetails={rateDetails}
             onChange={(choice) => {
               setRequested(choice)
-              if (choice.currency !== payCurrency) setAmount(tenderAmount(deposit.due, choice.currency, loc.currency, settlementRates, decimals))
+              if (choice.currency !== payCurrency) setAmount(fullAmount(choice.currency))
             }} />}
           <TenderInput currency={mode === "record" ? payCurrency : loc.currency} value={amount}
             decimals={decimals[mode === "record" ? payCurrency : loc.currency]}
-            full={tenderAmount(deposit.due, mode === "record" ? payCurrency : loc.currency, loc.currency, settlementRates, decimals)}
+            full={fullAmount(mode === "record" ? payCurrency : loc.currency)}
             onChange={setAmount} />
 
           {mode === "record" && (
