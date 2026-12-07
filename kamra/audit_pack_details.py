@@ -147,7 +147,7 @@ def room_charges(property, bd):
 		       r.name AS reservation, COALESCE(NULLIF(MAX(fc.share_room),''),r.room) AS room,
 		       r.guest_name, r.checked_in_by, n.base_rate AS standard_rate, n.rate AS booked_rate,
 		       r.source, r.company, r.rate_plan, r.rate_category,
-		       ROUND(100 * (n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 2) AS rack_variance_pct,
+		       ROUND((n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 4) AS rack_variance_pct,
 		       SUM(fc.amount) - n.rate AS posting_variance, SUM(fc.amount) AS posted_rate, SUM(fc.gst_amount) AS tax, SUM(fc.total) AS total,
 		       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
@@ -165,7 +165,8 @@ def checked_out_settlements(property, bd):
 		SELECT r.name AS reservation, r.room, r.guest_name, r.check_in_date AS arrival,
 		       COALESCE(r.check_out_business_date,r.check_out_date) AS departure,
 		       f.name, f.invoice_number, f.tax_total AS tax, f.balance, f.payments_total AS payment,
-		       SUM(CASE WHEN c.charge_type='Room' THEN c.amount ELSE 0 END) AS room_revenue,
+		       SUM(CASE WHEN c.charge_type IN ('Room','Rate Adjustment') THEN c.amount ELSE 0 END) AS room_revenue,
+		       SUM(CASE WHEN c.charge_type='Room' THEN c.amount ELSE 0 END) AS room_revenue_base,
 		       SUM(CASE WHEN c.charge_type='Rate Adjustment' THEN c.amount ELSE 0 END) AS adjustment,
 		       SUM(CASE WHEN c.charge_type IN ('Allowance','Discount') THEN c.amount ELSE 0 END) AS discount,
 		       SUM(CASE WHEN c.charge_type NOT IN ('Room','Rate Adjustment','Allowance','Discount')
@@ -181,27 +182,21 @@ def checked_out_settlements(property, bd):
 	return rows
 
 
-_RECEIPT_FROM = """
+def _desk_receipts(property, bd):
+	from kamra.pricing import property_currency
+
+	payments = frappe.db.sql("""
+		SELECT fp.name AS receipt, fp.parent AS folio, fp.reference, fp.mode, fp.payment_kind, fp.posting_date,
+		       posting.posted_by, posting.posted_at, posting.session, COALESCE(NULLIF(fp.currency,''),%s) AS currency,
+		       fp.fx_amount, fp.exchange_rate, fp.amount AS home_amount
 		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
 		LEFT JOIN `tabFolio Ledger Entry` posting ON posting.name=(
 		    SELECT le.name FROM `tabFolio Ledger Entry` le WHERE le.property=f.property
 		      AND le.folio=fp.parent AND le.source_name=fp.name
 		      AND le.source_doctype IN ('Folio Payment','Security Deposit Refund')
 		    ORDER BY le.creation, le.name LIMIT 1)
-"""
-
-
-def cashier_breakdown(property, bd, sessions, collections):
-	"""Attribute posted collections to users; retain differences from expected shift tenders."""
-	from kamra.ledger import _currency_places, _round_currency
-	from kamra.erp_books import erp_pos_url
-
-	places = _currency_places(property)
-	desk = frappe.db.sql("""
-		SELECT posting.posted_by AS user, posting.session, fp.parent AS folio, fp.mode, fp.amount, fp.reference
-		""" + _RECEIPT_FROM + """
-		WHERE f.property=%s AND fp.posting_date=%s AND IFNULL(fp.transfer_group_key, '')=''
-		ORDER BY fp.creation, fp.name""", (property, bd), as_dict=True)
+		WHERE f.property=%s AND fp.posting_date=%s AND IFNULL(fp.transfer_group_key,'')=''
+		ORDER BY fp.creation, fp.name""", (property_currency(property), property, bd), as_dict=True)
 	# Receipt references need not be unique. Consume each till posting just
 	# once within the ledger-linked session, even for equal cash amounts.
 	till_users = defaultdict(list)
@@ -211,10 +206,19 @@ def cashier_breakdown(property, bd, sessions, collections):
 		  AND IFNULL(pos_order,'')='' AND kind IN ('Payment','Refund')
 		ORDER BY creation DESC, name DESC""", (property, bd)):
 		till_users[(session, folio, mode, amount, reference or "")].append(actor)
-	for payment in desk:
-		actors = till_users[(payment.session, payment.folio, payment.mode, payment.amount, payment.reference or "")]
-		if actors:
-			payment.user = actors.pop()
+	for payment in payments:
+		actors = till_users[(payment.session, payment.folio, payment.mode, payment.home_amount, payment.reference or "")]
+		payment.received_by = actors.pop() if actors else payment.posted_by
+	return payments
+
+
+def cashier_breakdown(property, bd, sessions, collections):
+	"""Attribute posted collections to users; retain differences from expected shift tenders."""
+	from kamra.ledger import _currency_places, _round_currency
+	from kamra.erp_books import erp_pos_url
+
+	places = _currency_places(property)
+	desk = [{"user": r.received_by, "mode": r.mode, "amount": r.home_amount} for r in _desk_receipts(property, bd)]
 	native = frappe.db.sql("""
 		SELECT posted_by AS user, outlet, mode, SUM(amount) AS amount FROM `tabCashier Transaction`
 		WHERE property=%s AND business_date=%s AND IFNULL(pos_order,'')!='' AND kind IN ('Payment','Refund')
@@ -262,7 +266,7 @@ def pms_sales_by_type(property, start, end):
 	refs = audit_report._outlet_data(property, start, end)["folio_source_refs"]
 	return frappe.db.sql("""
 		SELECT CASE
-		  WHEN fc.charge_type='Early Check-in' OR fc.description='Early Check-In Fee' THEN 'early_checkin'
+		  WHEN fc.charge_type='Early Check-in' OR COALESCE(orig.description,fc.description)='Early Check-In Fee' THEN 'early_checkin'
 		  WHEN fc.charge_type='Late Checkout' THEN 'late_checkout'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation'
@@ -291,22 +295,15 @@ def pms_sales_by_type(property, start, end):
 
 def receipt_detail(property, bd):
 	from decimal import Decimal
-	from kamra.pricing import property_currency
 	from kamra.masters import payment_tender_type
 
-	rows = frappe.db.sql("""
-		SELECT fp.name AS receipt, fp.parent AS folio, fp.reference, fp.mode, fp.payment_kind, fp.posting_date,
-		       posting.posted_by, posting.posted_at, COALESCE(NULLIF(fp.currency,''),%s) AS currency,
-		       fp.fx_amount, fp.exchange_rate, fp.amount AS home_amount
-		""" + _RECEIPT_FROM + """
-		WHERE f.property=%s AND fp.posting_date=%s AND IFNULL(fp.transfer_group_key,'')=''
-		ORDER BY fp.creation, fp.name""", (property_currency(property), property, bd), as_dict=True)
+	rows = _desk_receipts(property, bd)
 	credit = {mode for mode in {r.mode for r in rows} if payment_tender_type(mode, property) == "Company Credit"}
 	rows = [r for r in rows if r.mode not in credit]
 	cashier, currency, tendered = defaultdict(Decimal), defaultdict(Decimal), defaultdict(Decimal)
 	for row in rows:
 		amount = Decimal(str(row.home_amount))
-		cashier[row.posted_by, row.mode] += amount
+		cashier[row.received_by, row.mode] += amount
 		key = (row.mode, row.currency)
 		currency[key] += amount
 		tendered[key] += Decimal(str(row.fx_amount or amount))
@@ -317,46 +314,113 @@ def receipt_detail(property, bd):
 	                                "home_amount": float(total)} for (mode, curr), total in currency.items()]}
 
 
+_TILL_BUCKETS = {"cash": "Cash", "card": "Card", "upi": "Instant payments", "other": "Other"}
+
+
+def _native_till_expectations(property, bd, sessions, transfers, category):
+	"""Use the stored drawer totals. A shared desk till can also contain non-POS receipts."""
+	from kamra.ledger import home_currency
+
+	shifts = [s for s in sessions if s["status"] in ("Open", "Closed")]
+	assigned_outlets = {s["session"]: s.get("outlet") for s in shifts if s.get("session")}
+	home = home_currency(property)
+	excluded = defaultdict(float)
+	pos = defaultdict(lambda: defaultdict(float))
+	activity = frappe.db.sql("""
+		SELECT t.session, COALESCE(NULLIF(t.outlet,''),o.outlet), t.mode, t.business_date=%(bd)s AS on_day,
+		       IFNULL(t.pos_order,'')!='' AS is_pos, t.kind, t.currency, IFNULL(t.fx_amount,0)!=0 AS fx,
+		       SUM(t.amount)
+		FROM `tabCashier Transaction` t LEFT JOIN `tabPOS Order` o
+		  ON o.name=t.pos_order AND o.property=t.property
+		WHERE t.property=%(p)s AND t.session IN %(sessions)s AND t.kind IN ('Payment','Refund','Exchange')
+		GROUP BY t.session, COALESCE(NULLIF(t.outlet,''),o.outlet), t.mode, on_day, is_pos, t.kind, t.currency, fx
+		""", {"p": property, "bd": bd, "sessions": tuple(assigned_outlets)}) if assigned_outlets else []
+	for session, outlet, mode, on_day, is_pos, kind, currency, fx, amount in activity:
+		bucket = category(mode)
+		# Foreign cash is held in its own drawer, outside native system_cash.
+		if bucket == "Foreign Cash" or (bucket == "Cash" and kind != "Exchange" and (fx or currency not in (home, "", None))):
+			continue
+		outlet = outlet or assigned_outlets[session] or "Unassigned"
+		if is_pos and on_day and (outlet, mode) not in transfers:
+			pos[session, bucket][outlet] += flt(amount)
+		else:
+			excluded[session, bucket] += flt(amount)
+
+	expected, shared_direct = defaultdict(float), defaultdict(float)
+	for shift in shifts:
+		session = shift.get("session")
+		assigned = shift.get("outlet")
+		known = {outlet for bucket in _TILL_BUCKETS.values() for outlet in pos.get((session, bucket), {})}
+		if not known and (not assigned or str(shift.get("business_date", bd)) != str(bd)):
+			continue
+		for field, bucket in _TILL_BUCKETS.items():
+			amount = flt(shift.get(field)) - excluded[session, bucket]
+			movement = pos.get((session, bucket), {})
+			if not amount and not movement:
+				continue
+			outlets = movement.keys() or known
+			outlet = assigned or (next(iter(outlets)) if len(outlets) == 1 else "Unassigned")
+			expected[outlet, bucket] += amount
+			if not assigned and len(outlets) > 1:
+				# Only the whole shift has an independent expectation. Compare its
+				# tenders together without assigning a variance to an individual outlet.
+				for source, direct_amount in movement.items():
+					shared_direct[source, bucket] += direct_amount
+	return expected, shared_direct
+
+
 def _till_reconciliation(property, bd, tenders, sessions, integrated, places):
+	from functools import lru_cache
 	from kamra.ledger import _round_currency
+	from kamra.localization import instant_payment_modes, pack_for
 	from kamra.masters import payment_tender_type
+
+	instant = set(instant_payment_modes(pack_for(property), property))
+
+	@lru_cache(maxsize=None)
+	def category(mode):
+		tender = payment_tender_type(mode, property)
+		if tender in ("Cash", "Card", "Foreign Cash"):
+			return tender
+		return "Instant payments" if tender == "Instant" or mode in instant else "Other"
+
+	aggregate = {s["outlet"] for s in sessions if not s.get("payment_modes")}
+	def group(outlet, mode):
+		return (outlet or "Unassigned", category(mode) if not integrated or outlet in aggregate else mode or "Other")
 
 	direct, expected = defaultdict(float), defaultdict(float)
 	transfers = set()
 	for row in tenders:
-		key = (row["outlet"], row["mode"])
 		if row["is_room_charge"] or row["is_direct_bill"]:
-			transfers.add(key)
+			transfers.add((row["outlet"], row["mode"]))
 		else:
-			direct[key] += row["amount"]
+			direct[group(row["outlet"], row["mode"])] += row["amount"]
 	if integrated:
 		for shift in sessions:
-			opening = shift.get("opening_float", 0)
+			outlet = shift["outlet"]
 			modes = shift.get("payment_modes")
 			if not modes:
-				for field, mode in (("cash", "Cash"), ("card", "Card"), ("upi", "Instant payments"), ("other", "Other")):
+				for field, bucket in _TILL_BUCKETS.items():
 					if shift.get(field):
-						expected[shift["outlet"], mode] += shift[field]
+						expected[outlet, bucket] += shift[field]
 				continue
+			opening = shift.get("opening_float", 0)
 			for row in modes:
-				key = (shift["outlet"], row["mode"])
-				if key in transfers:
+				mode = row["mode"]
+				if (outlet, mode) in transfers:
 					continue
-				cash = payment_tender_type(row["mode"], property) == "Cash"
+				cash = category(mode) == "Cash"
 				float_amount = row.get("opening_amount", opening if cash else 0)
-				expected[key] += row["expected"] - float_amount
+				expected[group(outlet, mode)] += row["expected"] - float_amount
 				if cash:
 					opening = max(0, opening - float_amount)
 	else:
-		for outlet, mode, amount in frappe.db.sql("""
-			SELECT t.outlet, t.mode, SUM(t.amount) FROM `tabCashier Transaction` t
-			JOIN `tabCashier Session` s ON s.name=t.session AND s.property=t.property
-			WHERE t.property=%s AND t.business_date=%s AND IFNULL(t.pos_order,'')!=''
-			  AND t.kind IN ('Payment','Refund') AND s.status IN ('Open','Closed')
-			GROUP BY t.outlet,t.mode""", (property, bd)):
-			if (outlet, mode) not in transfers:
-				expected[outlet, mode] += flt(amount)
-	return [{"outlet": outlet, "mode": mode, "direct_tenders": _round_currency(direct[outlet, mode], places),
+		expected, shared = _native_till_expectations(property, bd, sessions, transfers, category)
+		for (outlet, bucket), amount in shared.items():
+			direct[outlet, bucket] -= amount
+			direct["Unassigned", bucket] += amount
+	return [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": not integrated or outlet in aggregate,
+	         "direct_tenders": _round_currency(direct[outlet, mode], places),
 	         "expected": _round_currency(expected[outlet, mode], places),
 	         "difference": _round_currency(direct[outlet, mode] - expected[outlet, mode], places)}
 	        for outlet, mode in sorted(direct.keys() | expected.keys())]
@@ -397,7 +461,7 @@ def _room_posting_mismatches(property, bd, summary, postings, integrated, places
 			for ref, charge, folio, total in frappe.db.sql("""
 				SELECT fc.source_ref, fc.name, fc.parent, fc.total FROM `tabFolio Charge` fc
 				JOIN `tabFolio` f ON f.name=fc.parent WHERE f.property=%s AND fc.posting_date=%s
-				  AND fc.source_ref IN %s""", (property, bd, tuple(candidates))):
+				  AND fc.source_ref IN %s AND """ + STANDS_ON_ITS_DATE, (property, bd, tuple(candidates))):
 				posted[ref].append({"charge": charge, "folio": folio, "amount": flt(total)})
 
 	by_outlet = defaultdict(float)
@@ -428,8 +492,8 @@ def _room_posting_mismatches(property, bd, summary, postings, integrated, places
 		mismatches.extend(_native_bill_differences(property, bd, postings, places))
 	for ref in sorted(refs):
 		mismatches.append({"reference": ref, "reason": "posting_missing", "folio_charges": posted.get(ref, [])})
-	expected = {r["outlet"]: r["to_rooms"] - r.get("package_allowance_applied", 0)
-	            for r in summary["outlets"]}
+	# The provider reports only the guest overage in to_rooms.
+	expected = {r["outlet"]: r["to_rooms"] for r in summary["outlets"]}
 	for outlet in sorted(by_outlet.keys() | expected.keys()):
 		difference = _round_currency(expected.get(outlet, 0) - by_outlet[outlet], places)
 		if difference:

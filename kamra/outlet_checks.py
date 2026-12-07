@@ -53,17 +53,17 @@ def read_outlet_report(reader, *args, optional=False):
 
 	# The pack uses these snapshots in both legacy sections and the daily reconciliation.
 	cache = getattr(frappe.local, "audit_outlet_cache", None)
-	key = (reader, *args)
+	key = (getattr(getattr(frappe, "session", None), "user", None), reader, *args)
 	if cache is not None and key in cache:
 		return cache[key]
 	message_count = len(frappe.local.message_log)
 	try:
 		result = reader(*args), None
 	except Exception as exc:
-		if not optional and not isinstance(exc, (frappe.PermissionError, frappe.ValidationError, ValueError, UnexpectedResponseType)):
+		if not optional and not isinstance(exc, (frappe.PermissionError, PermissionError, frappe.ValidationError, ValueError, UnexpectedResponseType)):
 			raise
 		del frappe.local.message_log[message_count:]
-		reason = "outlet_permission_denied" if isinstance(exc, frappe.PermissionError) else "outlet_provider_failed"
+		reason = "outlet_permission_denied" if isinstance(exc, (frappe.PermissionError, PermissionError)) else "outlet_provider_failed"
 		result = None, outlet_warning(reason)
 	if cache is not None:
 		cache[key] = result

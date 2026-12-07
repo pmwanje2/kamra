@@ -129,11 +129,14 @@ def _outlet_data(property, start, end):
 	cache = getattr(frappe.local, "audit_outlet_cache", None)
 	if cache is None and getattr(frappe.local, "request", None) is not None:
 		cache = frappe.local.audit_outlet_cache = {}
-	key = (property, str(start), str(end))
+	span = (property, str(start), str(end))
+	key = (getattr(getattr(frappe, "session", None), "user", None), *span)
 	if cache is not None and key in cache:
 		return cache[key]
-	summary, warning = read_outlet_report(outlet_revenue_summary, *key)
+	summary, warning = read_outlet_report(outlet_revenue_summary, *span)
 	if summary is None:
+		if warning and warning["reason"] == "outlet_permission_denied":
+			warning = outlet_warning("outlet_provider_failed")
 		summary = {"outlets": [], "folio_source_refs": [], "provider_missing": True,
 		           "outlet_warning": warning or outlet_warning("outlet_provider_missing")}
 	if cache is not None:
