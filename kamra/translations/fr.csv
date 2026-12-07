@@ -3283,3 +3283,5 @@ Select a property.,Sélectionnez un établissement.
 Night audit is blocked: {0},Audit de nuit bloqué : {0}
 Finance or Hotel Admin must close,Le service financier ou un administrateur de l’hôtel doit clôturer la journée
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Confirmez votre identité via la connexion centralisée pour configurer un code PIN.
+No foreign cash payment method is enabled at this property.,Aucun mode de paiement en espèces étrangères n’est activé dans cet établissement.
+Fixed Charge Posting Key,Clé de comptabilisation des frais fixes

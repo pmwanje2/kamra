@@ -38,6 +38,10 @@ interface Locale {
   payment_modes: string[]
   /** Resolved Payment Method.tender_type keyed by mode code for this property. */
   payment_tender_types?: Record<string, string>
+  /** Enabled direct foreign-notes tender for this cashier, independent of domestic Cash. */
+  foreign_cash_mode?: string | null
+  /** Posting method for foreign notes received as Cash, or null when disabled. */
+  cash_fx_posting_mode?: string | null
   /** Explicit Cashier.allowed_modes allowlist for the signed-in user, or null if unrestricted. */
   cashier_allowed_modes?: string[] | null
   tender_modes?: TenderMode[] | null
@@ -80,7 +84,7 @@ export interface Integrations {
   verify_guest_id: boolean
 }
 
-let cache: Locale = {
+const neutralLocale: Locale = {
   currency_symbol: "",
   locale: "en",
   currency: "",
@@ -102,6 +106,9 @@ let cache: Locale = {
     verify_guest_id: false,
   },
 }
+
+let cache = neutralLocale
+const pendingLocale: Locale = { ...neutralLocale, tender_modes: [] }
 
 const listeners = new Set<() => void>()
 
@@ -148,6 +155,8 @@ export function loadLocale(): Promise<Locale> {
       cache = {
         ...cache,
         payment_tender_types: {},
+        foreign_cash_mode: undefined,
+        cash_fx_posting_mode: undefined,
         cashier_allowed_modes: null,
         tender_modes: null,
         fx_currencies: [],
@@ -350,15 +359,29 @@ export const chargesTax = () =>
 export const instantLabel = () => (cache.instant_payment_modes ?? []).join(" / ")
 
 /** The property's locale, re-rendering when the country pack resolves. */
-export function useLocale(): Locale {
+export function useLocale(property?: string): Locale {
   const [l, setL] = useState(cache)
+  const [scoped, setScoped] = useState<{ property: string; locale: Locale }>()
   useEffect(() => {
+    if (property !== undefined) {
+      let active = true
+      setScoped(undefined)
+      if (property) {
+        call<Locale>("kamra.api.property_locale", { property })
+          .then(locale => {
+            if (active && locale?.currency) setScoped({ property, locale: { ...neutralLocale, ...locale } })
+          })
+          .catch(() => { /* Keep tenders disabled until the property's locale is available. */ })
+      }
+      return () => { active = false }
+    }
     const fn = () => setL(cache)
     listeners.add(fn)
     loadLocale()
     return () => {
       listeners.delete(fn)
     }
-  }, [])
+  }, [property])
+  if (property !== undefined) return scoped?.property === property ? scoped.locale : pendingLocale
   return l
 }

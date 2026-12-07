@@ -10,7 +10,7 @@ import { call } from "../src/lib/api"
 import type { RoomDetail } from "../src/lib/rooms"
 
 vi.mock("../src/lib/api", async (original) => ({
-  ...await original<typeof import("../src/lib/api")>(), call: vi.fn(),
+  ...await original<typeof import("../src/lib/api")>(), call: vi.fn(), getCurrentProperty: () => "P",
 }))
 
 it.each([
@@ -39,7 +39,10 @@ it.each([
       { ...base, name: "GUEST", folio_type: "Guest", net_collectible_balance: guestOwes },
       { ...base, name: "GROUP", folio_type: "Group", net_collectible_balance: groupOwes },
     ]
-    if (method === "kamra.api.property_locale") return { currency, decimals, currency_symbol: currency + " " }
+    if (method === "kamra.api.property_locale") return {
+      currency, decimals, currency_symbol: currency + " ", payment_modes: ["Cash"],
+      tender_modes: [{ mode: "Cash", currencies: [currency] }],
+    }
     if (method === "kamra.api.add_folio_payment") {
       expect(args).toMatchObject({ folio: "GROUP", amount: 20 })
       groupOwes = 0

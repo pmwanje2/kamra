@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { MemoryRouter } from "react-router-dom"
+import { MemoryRouter, useSearchParams } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import ReservationDetail from "../src/screens/ReservationDetail"
 import ar from "../src/i18n/locales/ar.json"
@@ -30,6 +30,7 @@ vi.mock("../src/lib/api", () => ({
     callMock("kamra.channel_manager.clear_channel_review", { reservation }),
   declineBookingRequest: vi.fn(),
   getCurrentProperty: () => "Kampala Grand Exclusive",
+  newIdempotencyKey: () => "test-key",
   idDocumentImage: vi.fn().mockResolvedValue({ data: "" }),
   promoteWaitlist: vi.fn(),
   reservationDetail: (name: string) => detailMock(name),
@@ -163,6 +164,57 @@ describe("ReservationDetail: channel review flag", () => {
       expect(host.textContent).toContain("Ada Guest")
     })
   }
+
+  it.each(["security deposit", "no-show refund", "advance"])(
+    "uses the reservation property's tender and precision for a deep-linked %s", async (operation) => {
+      detailMock.mockResolvedValue(sampleDetail({
+        property: "Kuwait Hotel", property_currency: "KWD", status: "Confirmed",
+        actions: { can_no_show: true }, warnings: {}, channel_review_needed: 0,
+        security_deposit: { history: [], status: "Required", can_collect: true, required: 12.345, due: 12.345 },
+        deposit: { expected: 12.345, due: 12.345, paid: 0, can_take: true },
+      }))
+      callMock.mockImplementation(async (method, args) => {
+        if (method.endsWith(".property_locale")) {
+          const kuwait = args.property === "Kuwait Hotel"
+          const currency = kuwait ? "KWD" : "UGX"
+          const mode = kuwait ? "Cash" : "Card"
+          return { currency, currency_symbol: kuwait ? "KD " : "UGX ", decimals: kuwait ? 3 : 0,
+            payment_modes: [mode], tender_modes: [{ mode, currencies: [currency] }] }
+        }
+        if (method.endsWith(".no_show_preview")) return { paid: 12.345, credit_default: "Refund" }
+        if (method.endsWith(".eod_mark_no_show")) return { credit: 12.345 }
+        return []
+      })
+      function Drawer() {
+        const [params] = useSearchParams()
+        return <ReservationDetail row={{ name: params.get("open")! }} reload={vi.fn()} onClose={vi.fn()} />
+      }
+      await act(async () => root.render(<MemoryRouter initialEntries={["/reservations?open=RES-KW"]}>
+        <Drawer />
+      </MemoryRouter>))
+      expect(detailMock).toHaveBeenCalledWith("RES-KW")
+      async function click(label: string, scope: ParentNode = host) {
+        const control = [...scope.querySelectorAll("button")].find(b => b.textContent === label)
+        expect(control, label).toBeDefined()
+        await act(async () => control!.click())
+      }
+      if (operation === "no-show refund") {
+        await click("Mark no-show")
+        await click("Mark no-show", host.querySelector('[role="dialog"]')!)
+      } else {
+        await click(operation === "advance" ? "Record payment" : "Collect deposit")
+      }
+      const picker = operation === "advance" ? '[aria-label="Payment mode"] button'
+        : operation === "security deposit" ? '[role="radio"]' : '[role="dialog"] select:last-of-type option'
+      const names = [...host.querySelectorAll(picker)].map(el => el.textContent)
+      expect(names).toContain("Cash")
+      expect(names).not.toContain("Card")
+      expect(host.textContent).toContain("KD 12.345")
+      if (operation === "advance") {
+        expect(callMock).toHaveBeenCalledWith("kamra.ledger.list_exchange_rates", { property: "Kuwait Hotel" })
+      }
+    },
+  )
 
   it("shows the review badge and banner with the unapplied channel update and marks it reviewed", async () => {
     const reload = vi.fn()

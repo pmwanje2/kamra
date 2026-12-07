@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 
 from kamra import api, pos
@@ -204,6 +206,15 @@ class BillSettlementTestCase(AuditTestCase):
 		self.assertEqual(self.status(o), "Preparing")
 		with self.assertRaisesRegex(frappe.ValidationError, "not settled"):
 			pos.deliver_order(o)
+
+	def test_outlet_payment_requires_home_currency_mapping(self):
+		order = self.order(table_no="T3-FX")
+		matrix = [{"mode": "Card", "currencies": ["USD"]}, {"mode": "Cash", "currencies": ["INR"]}]
+		with patch("kamra.localization.tender_modes", return_value=matrix):
+			with self.assertRaises(frappe.ValidationError):
+				pos.pay_order(order, "Card")
+			self.assertFalse(frappe.db.get_value("POS Order", order, "paid"))
+			self.assertTrue(pos.pay_order(order, "Cash")["paid"])
 
 	def test_paid_bill_closes(self):
 		o = self.order(table_no="T3")

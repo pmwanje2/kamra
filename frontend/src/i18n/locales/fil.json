@@ -1,6 +1,7 @@
 {
   "{n} (partial)": "{n} (bahagyang bilang)",
   "Restore outlet verification before closing the day.": "Ibalik ang kakayahang ma-verify ang mga outlet bago isara ang araw.",
+  "No payment methods are available for {currency}": "Walang magagamit na paraan ng pagbabayad para sa {currency}",
   "Finance or Hotel Admin must close": "Dapat isara ng Finance o Hotel Admin ang araw",
   "Select a property.": "Pumili ng property.",
   "Unknown property.": "Hindi kilalang property.",

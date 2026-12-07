@@ -780,6 +780,11 @@ def stay_season_rules(property: str, check_in, check_out,
 	        "package": package_name}
 
 
+def booking_advance_amount(total, percent, currency: str) -> float:
+	"""The quoted and booked advance, rounded once in the booking currency."""
+	return float(round_rate_amount(_dec(total) * _dec(percent) / 100, 0, "Nearest", currency))
+
+
 def advance_percent(property: str, stay_rules: dict) -> tuple[float, str | None]:
 	"""The advance % a booking owes and the season that set it.
 
@@ -3541,7 +3546,7 @@ def quote(
 		# what the booking should secure in advance: the % its dates ask
 		# for (a season's advance %, else the property's usual deposit %)
 		"advance": {"percent": adv_pct, "season": adv_season,
-		            "amount": float(round_rate_amount(total * _dec(adv_pct) / 100, 0, "Nearest", currency))},
+		            "amount": booking_advance_amount(total, adv_pct, currency)},
 		"package": {
 			"name": pkg.name,
 			"package_name": pkg.package_name,

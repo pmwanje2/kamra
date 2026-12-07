@@ -2,8 +2,8 @@ import type { ContractTariff, ReferenceCurrency, TariffReference } from "../lib/
 import { t, useT } from "../lib/i18n"
 import { activeMoneyLocale, moneyDigits } from "../lib/money"
 
-export function currencyText(currency: string, amount: number, locale: string) {
-  const digits = moneyDigits(currency)
+export function currencyText(currency: string, amount: number, locale: string, decimals?: number) {
+  const digits = moneyDigits(currency, decimals)
   return `${currency} ${amount.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
 }
 

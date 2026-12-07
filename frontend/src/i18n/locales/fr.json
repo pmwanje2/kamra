@@ -1,6 +1,7 @@
 {
   "{n} (partial)": "{n} (partiel)",
   "Restore outlet verification before closing the day.": "Rétablissez la vérification des points de vente avant de clôturer la journée.",
+  "No payment methods are available for {currency}": "Aucun mode de paiement disponible en {currency}",
   "Finance or Hotel Admin must close": "Le service financier ou un administrateur de l’hôtel doit clôturer la journée",
   "Select a property.": "Sélectionnez un établissement.",
   "Timing variance": "Écart de rattachement",

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import DepositPanel from "../src/components/DepositPanel"
 import FolioView from "../src/screens/FolioView"
 import { SettlementPreview } from "../src/components/SettlementPreview"
 import { tenderAmount } from "../src/components/TenderPicker"
@@ -97,3 +98,67 @@ it.each([["USD", usd.rate], ["EUR", 4451.67], ["GBP", 5202.35]] as const)(
       expect(preview).not.toContain("Change due")
     }
   })
+
+it.each([
+  { balance: 100.25, amount: 10, rate: 10, received: 100, label: "Remaining balance", value: "UGX 0.25" },
+  { balance: 100.25, amount: 10.05, rate: 10, received: 101, label: "Credit on folio", value: "UGX 0.75" },
+  { balance: 6912, amount: 2.30, rate: 3005, received: 6912, label: "Settled in full", value: "UGX 0" },
+  { balance: 100, amount: 5, rate: 10, received: 50, label: "Remaining balance", value: "UGX 50" },
+])("shows $label of $value for USD $amount against UGX $balance", async ({ balance, amount, rate, received, label, value }) => {
+  const quote = { ...usd, rate, home_currency: "UGX", home_decimals: 0, home_amount: received, quote_id: "Q" }
+  await act(async () => root.render(<SettlementPreview result={{ key: "Q", quote }} amount={amount} balance={balance} />))
+  const status = host.querySelector("dl > div:last-child")!
+  expect(status.querySelector("dt")?.textContent).toBe(label)
+  expect(status.querySelector("dd")?.textContent).toBe(value)
+})
+
+it("fills the lower USD cent when its exact half-shilling posts in full", () => {
+  expect(Number(tenderAmount(6912, "USD", "UGX", { USD: 3005 }))).toBe(2.30)
+})
+
+async function openHistoricalAdvance(due: number, homeDecimals = 2) {
+  const original = rpc.getMockImplementation()!
+  rpc.mockImplementation(async (method, args) => {
+    if (method.endsWith("list_exchange_rates")) return { settlement_rates: [{ ...usd, settlement_rate: 10 }] }
+    if (method.endsWith("payment_rate")) return { ...usd, rate: 10, home_currency: "UGX",
+      home_decimals: homeDecimals, home_amount: Math.round(args.amount * 10 * 10 ** homeDecimals) / 10 ** homeDecimals, quote_id: "advance-quote" }
+    return original(method, args)
+  })
+  const click = (label: string) => act(async () => {
+    const button = [...host.querySelectorAll("button")].find(b => b.textContent === label)
+    expect(button, label).toBeDefined()
+    button!.click()
+  })
+  await act(async () => root.render(<DepositPanel reservation="RES" property="Hotel" onChanged={vi.fn()}
+    deposit={{ pct: 10, due, expected: due, paid: 0, can_take: true, link_url: null, link_amount: null }} />))
+  await click("Record payment")
+  await click("USD")
+  return click
+}
+
+it("requests and displays the reservation's historical FX settlement quote", async () => {
+  await openHistoricalAdvance(100.30)
+  expect(rpc).toHaveBeenCalledWith("kamra.ledger.payment_rate", { property: "Hotel", reservation: "RES", currency: "USD", amount: 10.03 })
+  expect(host.textContent).toContain("UGX 100.30")
+})
+
+it("fills the full advance using the quoted home settlement precision", async () => {
+  const click = await openHistoricalAdvance(100.25)
+  await click("Full amount")
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')?.value).toBe("10.03")
+})
+
+it("fills the first USD cent whose whole-shilling receipt covers the exact fractional advance", async () => {
+  const click = await openHistoricalAdvance(100.25, 0)
+  await click("Full amount")
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')?.value).toBe("10.05")
+  expect(host.textContent).toContain("UGX 101")
+})
+
+it.each([2, undefined])("shows the fractional advance received and still due (settlement precision %s)", async home_decimals => {
+  await act(async () => root.render(<DepositPanel reservation="RES" property="Hotel" onChanged={vi.fn()}
+    deposit={{ pct: 10, expected: 201, paid: 100.75, due: 100.25, home_decimals,
+      can_take: true, link_url: null, link_amount: null }} />))
+  const figures = [...host.querySelectorAll("dl dd")].map(el => el.textContent)
+  expect(figures).toEqual([expect.stringContaining("201.00"), expect.stringContaining("100.75"), expect.stringContaining("100.25")])
+})

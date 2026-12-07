@@ -1404,6 +1404,7 @@ export function ResourceScreen({
           {useDetail && config.detailPanel ? (
             <Suspense fallback={<p className="text-sm text-muted-ink">{t("Loading…")}</p>}>
               <config.detailPanel
+                key={String(editing.name)}
                 row={editing}
                 reload={load}
                 onClose={() => setEditing(null)}

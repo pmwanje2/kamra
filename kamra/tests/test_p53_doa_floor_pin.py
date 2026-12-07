@@ -82,7 +82,7 @@ class _FakeCache:
 	def __init__(self):
 		self._data: dict[str, tuple[object, int | None]] = {}
 
-	def get_value(self, key: str):
+	def get_value(self, key: str, **kwargs):
 		entry = self._data.get(key)
 		return entry[0] if entry else None
 

@@ -245,6 +245,118 @@ class TripAdvanceTestCase(_TripBase):
 		                "end_date": d(5), "adjustment_type": "Percent",
 		                "adjustment_value": 0, "advance_percent": 100}).insert()
 
+	def test_booking_and_default_advance_use_a_single_rounding(self):
+		make_property(PROP_A, currency="UGX", country="Uganda", rates_include_tax=1, deposit_pct=5.86)
+		frappe.db.set_value("Room Type", self.rt_a, "base_price", 1186)
+		legs = [self.legs(a=(1, 2))[1]]
+		quote = crs.quote_itinerary(legs)
+		self.assertEqual((quote["total"], quote["advance_due"]), (1186, 69))
+		trip = crs.create_itinerary(legs=legs, guest_name="UT Traveller", phone="+15550004111")
+		plan = crs.trip_advance_preview(trip["name"])
+		self.assertEqual((trip["advance_required"], trip["advance_due"], plan["amount"], plan["legs"][0]["share"]),
+		                 (69, 69, 69, 69))
+
+	def test_default_advance_matches_sum_of_currency_rounded_leg_dues(self):
+		trip = self.book()
+		for prop in self.properties:
+			make_property(prop, currency="UGX", country="Uganda", deposit_pct=10)
+		for leg in trip["legs"]:
+			frappe.db.set_value("Reservation", leg["reservation"], {"amount_after_tax": 1005, "quote_snapshot": None})
+		summary = crs.get_itinerary(trip["name"])
+		plan = crs.trip_advance_preview(trip["name"])
+		self.assertEqual([leg["share"] for leg in plan["legs"]], [101, 101])
+		self.assertEqual(summary["advance_due"], plan["amount"])
+		self.assertEqual([leg["deposit_due"] for leg in summary["legs"]], [101, 101])
+
+	def test_preview_modes_cover_only_positive_share_properties(self):
+		itn = self.book()
+		currency = itn["legs"][0]["currency"]
+
+		def matrix(prop):
+			modes = ["Cash", "Card"] if prop == PROP_A else ["Cash"]
+			return [{"mode": mode, "currencies": [currency]} for mode in modes]
+
+		with patch("kamra.localization.tender_modes", side_effect=matrix):
+			both = crs.trip_advance_preview(itn["name"])
+			self.assertEqual(both["payment_modes"], ["Cash"])
+			first = crs.trip_advance_preview(itn["name"], amount=1)
+			self.assertEqual(first["payment_modes"], ["Cash", "Card"])
+			with self.assertRaises(frappe.ValidationError):
+				crs.record_trip_advance(itn["name"], both["amount"], mode="Card")
+
+	def test_no_bridge_foreign_notes_are_excluded_from_home_currency_choices(self):
+		from kamra import checkout, localization
+		from kamra.tests.test_configurable_masters import add_code
+
+		add_code("Payment Method", "UT USD Notes", property=PROP_A, tender_type="Foreign Cash")
+		itn = self.book()
+		currency = itn["legs"][0]["currency"]
+		with patch("kamra.localization.tender_modes", return_value=None):
+			with self.assertRaises(frappe.ValidationError):
+				localization.assert_payment_mode(PROP_A, "UT USD Notes", currency)
+			for name, modes in (
+				("checkout", checkout._modes(PROP_A)),
+				("trip", crs.trip_advance_preview(itn["name"], amount=1)["payment_modes"]),
+			):
+				with self.subTest(picker=name):
+					self.assertIn("Cash", modes)
+					self.assertNotIn("UT USD Notes", modes)
+			self.assertEqual(localization.postable_modes(PROP_A, "USD", ["Card", "UT USD Notes"]), ["UT USD Notes"])
+
+	def test_kwd_preview_allocates_every_fil(self):
+		trip = self.book()
+		for leg in trip["legs"]:
+			leg.update(currency="KWD", deposit_due=0.501, amount_after_tax=1, advance_paid=0)
+		with patch.object(crs, "get_itinerary", return_value=trip):
+			plan = crs.trip_advance_preview(trip["name"], 1.001)
+		self.assertEqual(plan["amount"], 1.001)
+		self.assertEqual([leg["share"] for leg in plan["legs"]], [0.501, 0.500])
+
+	def test_disabling_another_cashier_keeps_managers_approvals(self):
+		from frappe.auth import LoginManager
+		from kamra import authz
+
+		target = "disabled-cashier@example.test"
+		ensure_user(USER, ["Finance"])
+		ensure_user(target, ["Front Desk"])
+		manager = object.__new__(LoginManager)
+		manager.user = USER
+		keys = [f"kamra_cashier_unlock:{user}" for user in (USER, target)]
+		for key in keys:
+			frappe.cache.set_value(key, "approval-namespace", expires_in_sec=60)
+		try:
+			with authz.act_as(USER), patch.object(frappe.local, "login_manager", manager, create=True):
+				doc = frappe.get_doc("User", target)
+				doc.enabled = 0
+				doc.save(ignore_permissions=True)
+			self.assertIsNone(frappe.cache.get_value(keys[1], use_local_cache=False))
+			self.assertEqual(frappe.cache.get_value(keys[0], use_local_cache=False), "approval-namespace")
+		finally:
+			for key in keys:
+				frappe.cache.delete_value(key)
+
+	def test_cashier_approvals_are_independent_and_reset_together(self):
+		from kamra import authz
+
+		ensure_user(USER, ["Front Desk"])
+		for prop in (PROP_A, PROP_B):
+			frappe.db.set_value("Property", prop, "require_cashier_pin", 1)
+		authz.write_cashier_pin(USER, "8394")
+		with authz.act_as(USER):
+			authz.unlock_cashier_session(PROP_A, "8394")
+			self.assertTrue(authz.cashier_unlock_status(PROP_A)["unlocked"])
+			self.assertFalse(authz.cashier_unlock_status(PROP_B)["unlocked"])
+			with self.assertRaises(frappe.ValidationError):
+				authz.require_cashier_pin(PROP_B)
+			authz.unlock_cashier_session(PROP_B, "8394")
+			for prop in (PROP_A, PROP_B):
+				authz.require_cashier_pin(prop)
+		authz.write_cashier_pin(USER, None)
+		authz.write_cashier_pin(USER, "4962")
+		with authz.act_as(USER):
+			for prop in (PROP_A, PROP_B):
+				self.assertFalse(authz.cashier_unlock_status(prop)["unlocked"])
+
 	def test_allocation_rule(self):
 		rows = [{"due": 100, "open": 400}, {"due": 300, "open": 300}]
 		self.assertEqual(crs.allocate_trip_advance(rows, 250), [100, 150])

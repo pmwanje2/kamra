@@ -1,3 +1,4 @@
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
@@ -51,6 +52,7 @@ interface Guest {
 interface Detail {
   business_date?: string
   group: {
+    property: string
     name: string
     group_name: string
     company: string | null
@@ -142,7 +144,6 @@ function summarize(results: RoomResult[], doneLabel: string): string {
 }
 
 const short = (rt: string) => rt.split("-").pop() ?? rt
-const inr = (n: number) => fmtMoney(n || 0)
 const todayLocal = () => {
   const x = new Date()
   return `${x.getFullYear()}-${`${x.getMonth() + 1}`.padStart(2, "0")}-${`${x.getDate()}`.padStart(2, "0")}`
@@ -188,8 +189,13 @@ export default function GroupControl({
   const [checkingOut, setCheckingOut] = useState<string | null>(null)
   // rooms checked in by the group button that still have steps to finish
   const [unfinished, setUnfinished] = useState<Set<string>>(new Set())
-  const loc = useLocale()
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth()
+  const property = d?.group.name === name ? d.group.property ?? "" : ""
+  const loc = useLocale(property)
+  const formatMoney = (n: number) => loc.currency ? fmtMoney(n || 0, loc) : "—"
+  const modes = homeTenderModeNames(loc, loc.currency)
+  const depositMode = deposit && modes.includes(deposit.mode) ? deposit.mode : modes[0] ?? ""
+  const settleMode = settle && modes.includes(settle.mode) ? settle.mode : modes[0] ?? ""
+  const { ensureUnlocked } = useCashierAuth(property)
   const [names, setNames] = useState<Record<string, { guest_name: string; phone: string }>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -199,9 +205,12 @@ export default function GroupControl({
   const [notice, setNotice] = useState<string | null>(null)
   const namesDirty = useRef(false)
 
+  const latestLoad = useRef(0)
   const load = useCallback(() => {
+    const request = ++latestLoad.current
     call<Detail>("kamra.api.group_detail", { group_booking: name })
       .then((r) => {
+        if (request !== latestLoad.current) return
         setD(r)
         // a live reload keeps names the desk is still typing
         const fresh = Object.fromEntries(
@@ -225,7 +234,7 @@ export default function GroupControl({
         })
         setPick((pk) => ({ ...pk, room_type: r.pickup.find((p) => p.remaining > 0)?.room_type ?? r.pickup[0]?.room_type ?? "" }))
       })
-      .catch((e) => setError(serverError(e)))
+      .catch((e) => { if (request === latestLoad.current) setError(serverError(e)) })
   }, [name])
   useEffect(load, [load])
   useRealtime(load)
@@ -235,7 +244,7 @@ export default function GroupControl({
     setError(null)
     setNotice(null)
     try {
-      if (money && pinStatus?.required) await ensureUnlocked()
+      if (money) await ensureUnlocked()
       await fn()
       load()
       reload()
@@ -274,10 +283,10 @@ export default function GroupControl({
       })
       setDepositKey(newIdempotencyKey())
       setDeposit(null)
-      setNotice(translate("Deposit of {v0} received on the group bill.", { v0: inr(amount) }))
+      setNotice(translate("Deposit of {v0} received on the group bill.", { v0: formatMoney(amount) }))
     }, true)
 
-  if (!d)
+  if (!d || d.group.name !== name)
     return (
       <p className="py-8 text-center text-sm text-muted-ink">
         {translate(error) ?? translate("Loading group…")}
@@ -308,8 +317,8 @@ export default function GroupControl({
   const inHouse = list.filter((r) => r.status === "Checked In").length
   const kept = g.rooms_total
   const stillFree = d.pickup.reduce((s, p) => s + p.remaining, 0)
-  const eps = moneyEps()
-  const step = moneyStep()
+  const eps = moneyEps(loc.currency, loc.decimals)
+  const step = moneyStep(loc.currency, loc.decimals)
   const guestsOwe = list.filter((r) => r.own_balance > eps)
   const today = d.business_date ?? todayLocal()
   const groupBillDue = d.master_folio_status === "Open" ? d.master_folio_balance : 0
@@ -353,19 +362,19 @@ export default function GroupControl({
     )
   const openSettle = () => {
     setTab("bill")
-    const due = roundMoney(groupBillDue)
+    const due = roundMoney(groupBillDue, loc.currency, loc.decimals)
     setSettle({
-      mode: loc.payment_modes[0] ?? "Cash",
-      amount: due > eps ? due.toFixed(moneyDigits()) : "",
+      mode: modes[0] ?? "",
+      amount: due > eps ? due.toFixed(moneyDigits(loc.currency, loc.decimals)) : "",
       cityLedger: !!g.company,
     })
   }
   const openDeposit = () => {
     setTab("bill")
-    const rem = roundMoney(Math.max(0, d.money.deposit_due - d.money.deposits))
+    const rem = roundMoney(Math.max(0, d.money.deposit_due - d.money.deposits), loc.currency, loc.decimals)
     setDeposit({
       amount: rem > 0 ? String(rem) : "",
-      mode: loc.payment_modes[0] ?? "Cash",
+      mode: modes[0] ?? "",
     })
   }
 
@@ -447,7 +456,7 @@ export default function GroupControl({
             <>
               {stillFree > 0 && <Button variant="outline" onClick={() => setTab("guests")}>{translate("Add guest names")}</Button>}
               {d.money.deposits < d.money.deposit_due && (
-                <Button variant="outline" onClick={openDeposit}>{translate("Take deposit")}</Button>
+                <Button variant="outline" disabled={!loc.currency} onClick={openDeposit}>{translate("Take deposit")}</Button>
               )}
               <Link to={`/group-quote/${encodeURIComponent(name)}`} className="inline-flex items-center rounded-lg border border-control bg-surface px-3 py-1.5 text-sm font-medium hover:bg-canvas">
                 {translate("Print quotation")}
@@ -480,8 +489,8 @@ export default function GroupControl({
       case "settle":
         return {
           tone: "amber",
-          text: translate("Everyone has checked out. The group bill still has {v0} to settle.", { v0: inr(groupBillDue) }),
-          actions: <Button disabled={busy} onClick={openSettle}>{translate("Settle group bill")}</Button>,
+          text: translate("Everyone has checked out. The group bill still has {v0} to settle.", { v0: formatMoney(groupBillDue) }),
+          actions: <Button disabled={busy || !loc.currency} onClick={openSettle}>{translate("Settle group bill")}</Button>,
         }
       case "done":
         return { tone: "green", text: translate("All done - every guest has checked out and the group bill is settled."), actions: null }
@@ -533,15 +542,15 @@ export default function GroupControl({
         </div>
         <div className="rounded-lg border border-line px-3 py-2">
           <div className="text-xs text-muted-ink">{translate("Room charges (with tax)")}</div>
-          <div className="font-semibold">{d.money.block_value == null ? "—" : inr(Math.max(d.money.block_value, d.money.booked))}</div>
+          <div className="font-semibold">{d.money.block_value == null ? "—" : formatMoney(Math.max(d.money.block_value, d.money.booked))}</div>
         </div>
         <div className="rounded-lg border border-line px-3 py-2">
           <div className="text-xs text-muted-ink">{translate("Paid so far")}</div>
-          <div className="font-semibold">{inr(d.money.paid)}</div>
+          <div className="font-semibold">{formatMoney(d.money.paid)}</div>
         </div>
         <div className="rounded-lg border border-line px-3 py-2">
           <div className="text-xs text-muted-ink">{translate("Still to pay")}</div>
-          <div className="font-semibold text-accent-ink">{inr(d.money.due)}</div>
+          <div className="font-semibold text-accent-ink">{formatMoney(d.money.due)}</div>
         </div>
       </div>
 
@@ -554,7 +563,7 @@ export default function GroupControl({
               })
             : translate("The hold date has passed with {v0}% of the kept rooms used.", { v0: String(d.attrition.pickup_pct) })}
           {d.attrition.fee_estimate != null && d.attrition.fee_estimate > 0 && (
-            <> {translate("By the agreement you may charge about {v0} for the unused rooms.", { v0: inr(d.attrition.fee_estimate) })}</>
+            <> {translate("By the agreement you may charge about {v0} for the unused rooms.", { v0: formatMoney(d.attrition.fee_estimate) })}</>
           )}
         </div>
       )}
@@ -765,7 +774,7 @@ export default function GroupControl({
                       <Badge tone={STATUS_TONE[r.status] ?? "zinc"}>{translate(r.status)}</Badge>
                     </td>
                     <td className={`py-2 pr-3 text-right ${r.own_balance > eps ? "font-medium text-danger-ink" : "text-muted-ink"}`}>
-                      {r.own_balance > eps ? inr(r.own_balance) : "-"}
+                      {r.own_balance > eps ? formatMoney(r.own_balance) : "-"}
                     </td>
                     <td className="py-1.5 text-right">
                       {r.status === "Confirmed" && (
@@ -935,7 +944,7 @@ export default function GroupControl({
               <span className="font-medium">{translate(d.event.event_type)}</span>
               <span className="text-muted-ink">
                 {" "}{translate("at ")}{short(d.event.venue)} · {d.event.event_date} · {d.event.attendees}{translate(" pax")}
-                {d.event.quoted_amount ? ` · ${inr(d.event.quoted_amount)}` : ""}{" "}
+                {d.event.quoted_amount ? ` · ${formatMoney(d.event.quoted_amount)}` : ""}{" "}
               </span>
               <Badge tone={d.event.status === "Confirmed" ? "green" : "amber"}>{translate(d.event.status)}</Badge>
             </div>
@@ -999,7 +1008,7 @@ export default function GroupControl({
                         <span className="ml-1 text-xs text-muted-ink">{translate(r.status)}</span>
                       </td>
                       <td className={`py-1.5 pr-3 text-right ${r.own_balance > eps ? "font-medium text-danger-ink" : "text-muted-ink"}`}>
-                        {r.own_balance > eps ? inr(r.own_balance) : translate("Nothing")}
+                        {r.own_balance > eps ? formatMoney(r.own_balance) : translate("Nothing")}
                       </td>
                       {g.master_reservation && (
                         <td className="py-1.5 pr-3">
@@ -1038,8 +1047,8 @@ export default function GroupControl({
                     {d.master_folio_status === "Closed"
                       ? translate("Open group bill (closed) →")
                       : d.master_folio_balance < -eps
-                        ? translate("Open group bill - {v0} in credit →", { v0: inr(-d.master_folio_balance) })
-                        : translate("Open group bill - balance {v0} →", { v0: inr(d.master_folio_balance) })}
+                        ? translate("Open group bill - {v0} in credit →", { v0: formatMoney(-d.master_folio_balance) })
+                        : translate("Open group bill - balance {v0} →", { v0: formatMoney(d.master_folio_balance) })}
                   </Link>
                 ) : (
                   <span className="text-muted-ink">{translate("The group bill starts when the first room charge or deposit is posted.")}</span>
@@ -1052,7 +1061,7 @@ export default function GroupControl({
               {/* deposit: not once the bill is closed and nobody is left to stay */}
               {(d.master_folio_status !== "Closed" || toArrive + inHouse > 0) && (
               <div className="flex flex-wrap items-center gap-2">
-                <span>{translate("Advance paid: {v0}", { v0: inr(d.money.deposits) })}</span>
+                <span>{translate("Advance paid: {v0}", { v0: formatMoney(d.money.deposits) })}</span>
                 <label className="flex items-center gap-1 text-xs text-muted-ink">
                   {translate("asked")}
                   <input type="number" min={0} step={step} inputMode="decimal" className={`${inputSm} w-24`} value={terms.deposit_due}
@@ -1060,16 +1069,17 @@ export default function GroupControl({
                     onBlur={() => Number(terms.deposit_due || 0) !== g.deposit_due && saveBlocks()} />
                 </label>
                 {!deposit ? (
-                  <Button variant="outline" disabled={busy || g.status === "Cancelled"} onClick={openDeposit}>{translate("Take deposit")}</Button>
+                  <Button variant="outline" disabled={busy || !loc.currency || g.status === "Cancelled"} onClick={openDeposit}>{translate("Take deposit")}</Button>
                 ) : (
                   <>
                     <input type="number" min={0} step={step} inputMode="decimal" aria-label={translate("Deposit amount")} className={`${inputSm} w-28`}
                       value={deposit.amount} onChange={(e) => setDeposit({ ...deposit, amount: e.target.value })} />
-                    <select aria-label={translate("Payment mode")} className={inputSm} value={deposit.mode}
+                    <select aria-label={translate("Payment mode")} className={inputSm} value={depositMode}
                       onChange={(e) => setDeposit({ ...deposit, mode: e.target.value })}>
-                      {loc.payment_modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+                      {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                     </select>
-                    <Button disabled={busy || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), deposit.mode)}>
+                    {!modes.length && <NoPaymentMethods currency={loc.currency} />}
+                    <Button disabled={busy || !depositMode || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), depositMode)}>
                       {translate("Receive")}
                     </Button>
                     <Button variant="outline" onClick={() => setDeposit(null)}>{translate("Cancel")}</Button>
@@ -1082,18 +1092,18 @@ export default function GroupControl({
               {groupBillDue > eps && !settle && (
                 toArrive + inHouse > 0 ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" disabled={busy} onClick={openSettle}>{translate("Settle group bill")}</Button>
+                    <Button variant="outline" disabled={busy || !loc.currency} onClick={openSettle}>{translate("Settle group bill")}</Button>
                     <span className="text-xs text-warning-ink">
                       {translate("{v0} room(s) have not checked out yet. Settle after they leave, unless you mean to bill in parts.", { v0: String(toArrive + inHouse) })}
                     </span>
                   </div>
                 ) : (
-                  <Button disabled={busy} onClick={openSettle}>{translate("Settle group bill")}</Button>
+                  <Button disabled={busy || !loc.currency} onClick={openSettle}>{translate("Settle group bill")}</Button>
                 )
               )}
               {settle && (
                 <div className="space-y-2 rounded-lg bg-canvas p-3">
-                  <div className="font-medium">{translate("Settle group bill ({v0})", { v0: inr(groupBillDue) })}</div>
+                  <div className="font-medium">{translate("Settle group bill ({v0})", { v0: formatMoney(groupBillDue) })}</div>
                   {toArrive + inHouse > 0 && (
                     <p className="text-xs text-warning-ink">
                       {translate("{v0} room(s) have not checked out yet. Settling now closes this bill, and their room charges start a new group bill.", { v0: String(toArrive + inHouse) })}
@@ -1108,22 +1118,23 @@ export default function GroupControl({
                   <div className="flex flex-wrap items-center gap-2">
                     {!settle.cityLedger && (
                       <>
-                        <select className={inputSm} value={settle.mode} onChange={(e) => setSettle({ ...settle, mode: e.target.value })}>
-                          {loc.payment_modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+                        <select className={inputSm} value={settleMode} onChange={(e) => setSettle({ ...settle, mode: e.target.value })}>
+                          {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                         </select>
                         <input type="number" min={0} step={step} inputMode="decimal" className={`${inputSm} w-32`} value={settle.amount}
                           onChange={(e) => setSettle({ ...settle, amount: e.target.value })} />
                       </>
                     )}
+                    {!settle.cityLedger && !modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button
-                      disabled={busy}
+                      disabled={busy || !loc.currency || (!settle.cityLedger && !settleMode)}
                       onClick={() =>
                         act(async () => {
                           const out = await call<{ closed: boolean; invoice_number?: string; warning?: string }>(
                             "kamra.api.settle_group_bill",
                             {
                               group_booking: name,
-                              mode: settle.cityLedger ? null : settle.mode,
+                              mode: settle.cityLedger ? null : settleMode,
                               amount: settle.cityLedger ? null : Number(settle.amount) || null,
                               to_city_ledger: settle.cityLedger ? 1 : 0,
                             },
@@ -1143,12 +1154,13 @@ export default function GroupControl({
             </div>
           </div>
 
-          <LinkedRecords doctype="Group Booking" name={name} exclude={["group"]} />
+          <LinkedRecords doctype="Group Booking" name={name} exclude={["group"]} currency={loc.currency} currencySymbol={loc.currency_symbol} numberLocale={loc.locale} />
         </div>
       )}
 
       {checkingIn && (
         <CheckInDialog
+          property={property}
           reservation={checkingIn}
           onClose={() => setCheckingIn(null)}
           onDone={() => {
@@ -1160,6 +1172,7 @@ export default function GroupControl({
       )}
       {checkingOut && (
         <CheckOutDialog
+          property={property}
           reservation={checkingOut}
           onClose={() => setCheckingOut(null)}
           onDone={() => {

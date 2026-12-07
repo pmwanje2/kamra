@@ -71,3 +71,5 @@ Night audit is blocked: {0},Der Nachtabschluss ist blockiert: {0}
 Finance or Hotel Admin must close,Die Finanzabteilung oder die Hotelverwaltung muss den Tag abschließen
 Property is required.,Eine Unterkunft ist erforderlich.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,"[KMR-PIN-STEPUP-REQUIRED] Bestätigen Sie Ihre Identität über die zentrale Anmeldung, um eine PIN einzurichten."
+No foreign cash payment method is enabled at this property.,Für diesen Betrieb ist keine Zahlungsart für Bargeld in Fremdwährung aktiviert.
+Fixed Charge Posting Key,Buchungsschlüssel für Festgebühren
