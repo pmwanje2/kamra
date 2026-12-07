@@ -14,6 +14,7 @@ import frappe
 import requests
 from frappe.utils import add_days, cint, getdate, nowdate
 
+from kamra import erp_books
 from kamra.ownership import local_only, require_local_assistant
 from kamra.branding import assistant_name, product_name
 from kamra.assistant_privacy import processor_disclosure, scrub_for_llm
@@ -952,10 +953,16 @@ def _resolve(fn_name: str):
 	return getattr(api, fn_name, None)
 
 
-def _tool_allowed(name: str) -> bool:
-	"""RBAC for Kamra Agent: a tool is only visible/callable when the
-	signed-in user's roles pass the SAME gate as the underlying API
-	endpoint. The model never even sees tools this user couldn't use."""
+_LOCAL_POS_TOOLS = {"outlets", "outlet_dashboard", "outlet_menu", "wastage_report"}
+
+
+def _tool_allowed(name: str, *, external_pos: bool | None = None) -> bool:
+	"""Use the same site ownership and role gates for discovery and dispatch."""
+	if name in _LOCAL_POS_TOOLS:
+		if external_pos is None:
+			external_pos = bool(erp_books.erp_pos_url())
+		if external_pos:
+			return False
 	fn = _resolve(TOOLS[name][0])
 	allowed = getattr(fn, "_kamra_roles", None)
 	if not allowed:
@@ -964,6 +971,7 @@ def _tool_allowed(name: str) -> bool:
 
 
 def _tool_defs():
+	external_pos = bool(erp_books.erp_pos_url())
 	return [{
 		"type": "function",
 		"function": {
@@ -976,7 +984,7 @@ def _tool_defs():
 			},
 		},
 	} for name, (_, desc, params, _inject, _mut) in TOOLS.items()
-	  if _tool_allowed(name)]
+	  if _tool_allowed(name, external_pos=external_pos)]
 
 
 EMPTY_REPLY = ("The AI provider sent back an empty answer. Please ask again, "
@@ -1182,7 +1190,7 @@ _AGENT_VIEW = {"night_audit_precheck": _audit_for_agent, "front_desk_today": _de
 
 def _run_tool(name: str, args: dict, property: str):
 	if not _tool_allowed(name):
-		frappe.throw("Your role doesn't include this action.",
+		frappe.throw("This action is unavailable.",
 		             frappe.PermissionError)
 	fn_name, _desc, params, inject, mutating = TOOLS[name]
 	fn = _resolve(fn_name)

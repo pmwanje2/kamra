@@ -45,6 +45,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, now_datetime
 
+from kamra.outlet_checks import pack_outlet_cache
 from kamra.labels import room_type_label
 from kamra.authz import require_roles
 
@@ -1490,9 +1491,10 @@ PACK_FIGURE_SECTIONS = ("approvals_waived", "fixed_rate_variance", "statistics",
                         "revenue_by_transaction_code", "ledger_balances", "city_ledger",
                         "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
                         "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
-                        "cashier_collections_by_mode", "cashier_collections_by_user")
+                        "cashier_collections_by_mode", "cashier_collections_by_user",
+                        "pos_audit", "receipt_detail", "pms_sales_by_type")
 PACK_FIGURE_REPORTS = ("approvals_waived", "fixed_rate_variance", "audit_report", "manager_flash", "city_ledger", "deposit_ledger",
-                       "trial_balance", "occupancy", "revenue_centres")
+                       "trial_balance", "occupancy", "revenue_centres", "daily_audit", "pos_audit", "manager_report")
 
 
 def _visible_reports() -> list[dict]:
@@ -2022,6 +2024,7 @@ def _departmental_reconciliation(pack):
 	        "status":"Balanced" if variance == 0 else "Out of Balance"}
 
 
+@pack_outlet_cache()
 def build_pack(property: str, bd: str, *, checks: list[dict],
                acknowledgements: list[dict], summary: dict,
                no_shows: list[dict], held_late: list[dict]) -> dict:
@@ -2042,7 +2045,7 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 		prechecks.append(row)
 	currency, currency_symbol = _property_currency_meta(property)
 	pack: dict = {
-		"version": 1,
+		"version": 2,
 		"property": property,
 		"property_name": prop.get("property_name") or property,
 		"legal_name": prop.get("legal_name"),
@@ -2093,6 +2096,9 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	_section(pack, "no_show_credits", lambda: no_show_credits(property))
 	from kamra import audit_pack_details as detail
 	_section(pack, "revenue_centres", lambda: _revenue_centres(property, bd, pack["audit_report"]["periods"]))
+	_section(pack, "pos_audit", lambda: detail.pos_audit(property, bd, pack))
+	_section(pack, "receipt_detail", lambda: detail.receipt_detail(property, bd))
+	_section(pack, "pms_sales_by_type", lambda: detail.pms_sales_by_type(property, bd, bd))
 	_section(pack, "room_status", lambda: detail.room_status(property, bd, pack["statistics"], reports._out_of_service(property)))
 	_section(pack, "room_charges", lambda: detail.room_charges(property, bd))
 	_section(pack, "checked_out_settlements", lambda: detail.checked_out_settlements(property, bd))
@@ -2108,6 +2114,9 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 # The final reports the End of Day prints, in order. Each reads its section
 # of the saved pack, so history shows exactly what was printed.
 REPORTS = (
+	("daily_audit", "Daily audit"),
+	("pos_audit", "Outlet audit"),
+	("manager_report", "Manager report"),
 	("audit_report", "Night audit report"),
 	("manager_flash", "Manager's flash"),
 	("revenue_centres", "Revenue centres & outlets"),

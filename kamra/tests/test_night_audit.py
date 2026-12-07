@@ -39,6 +39,15 @@ from kamra.tests.audit_fixtures import (
 
 
 class NightAuditTestCase(AuditTestCase):
+	def test_front_desk_sees_no_pos_figures(self):
+		from unittest.mock import patch
+		from kamra import night_audit
+		keys = {"pos_audit", "receipt_detail", "pms_sales_by_type"}
+		with patch("kamra.dashboards.sees_figures", return_value=False):
+			result = night_audit._strip_figures(dict.fromkeys(keys, 123))
+		self.assertFalse(keys.intersection(result))
+		self.assertFalse({"daily_audit", "pos_audit", "manager_report"}.intersection(r["key"] for r in result["reports"]))
+
 	def setUp(self):
 		super().setUp()
 		self.at(TODAY)

@@ -1,3 +1,4 @@
+import { erpPosUrl } from "../lib/erpBooks"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useLocation, useOutletContext } from "react-router-dom"
 import {
@@ -226,7 +227,7 @@ export default function Assistant() {
   }
 
   function startFlow(id: FlowId | "menu", label?: string) {
-    if (busy) return
+    if (busy || (id === "order" && erpPosUrl())) return
     setError(null)
     if (label) push({ role: "user", content: label })
     if (id === "menu") {
@@ -255,7 +256,7 @@ export default function Assistant() {
 
   // the guide sends a food order itself - the same call the POS till makes
   async function placeOrder(c: Choice) {
-    if (!c.order) return
+    if (!c.order || erpPosUrl()) return
     push({ role: "user", content: c.label })
     setStepping(true)
     try {
@@ -349,18 +350,19 @@ export default function Assistant() {
   const handoff = handoffState?.prompt
   // the question is about the property the screen was showing (Night Audit
   // lists every property), not whichever one the header switcher holds
-  const chatProperty = handoffState?.property || getCurrentProperty()
+  const chatProperty = handoffState?.property || getCurrentProperty({ confirmedOnly: true })
   useEffect(() => {
     if (handoff) setInput(handoff)
   }, [handoff])
 
   useEffect(() => {
+    if (!chatProperty) return
     call<{ enabled: boolean }>("kamra.assistant.assistant_status", {
       property: chatProperty,
     })
       .then((s) => setAiEnabled(s.enabled))
       .catch(() => setAiEnabled(true))
-  }, [])
+  }, [chatProperty])
 
   const refreshList = useCallback(
     () => listConversations().then(setConvos).catch(() => setConvos([])),

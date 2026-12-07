@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import frappe
 
-from kamra import api, audit_report, cashier, night_audit, reports
+from kamra import api, audit_pack_details as detail, audit_report, cashier, night_audit, outlet_checks, reports
 from kamra.tests.audit_fixtures import (
 	PROP_A, TODAY, AuditTestCase, d, guest_folio, make_property,
 	make_reservation, make_room, make_room_type,
@@ -94,13 +94,13 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		for outlets in ([dict(OUTLET, total=42)], [OUTLET, OUTLET], [dict(OUTLET, food=float("nan"))]):
 			self.answers[key] = {"outlets": outlets, "folio_source_refs": []}
 			with self.assertRaises(ValueError):
-				audit_report._outlets(PROP_A, TODAY, TODAY)
+				outlet_checks.outlet_revenue_summary(PROP_A, TODAY, TODAY)
 		self.answers["hospitality_kamra.outlet_cashier_sessions"] = {"sessions": [None]}
 		self.answers["hospitality_kamra.outlet_room_postings"] = {"postings": [{}]}
 		with self.assertRaises(ValueError):
-			night_audit._cashier_sessions(PROP_A, TODAY)
+			outlet_checks.outlet_cashier_sessions(PROP_A, TODAY)
 		with self.assertRaises(ValueError):
-			night_audit.check_pos_room_postings(PROP_A, TODAY)
+			outlet_checks.outlet_room_postings(PROP_A, TODAY)
 
 	def test_absent_provider(self):
 		self.assertEqual(audit_report._outlets(PROP_A, TODAY, TODAY), [])
@@ -149,7 +149,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.answers["hospitality_kamra.outlet_revenue_summary"] = {
 			"outlets": [OUTLET], "folio_source_refs": [], "taxes_by_account": [{}]}
 		with self.assertRaises(ValueError):
-			audit_report._outlets(PROP_A, TODAY, TODAY)
+			outlet_checks.outlet_revenue_summary(PROP_A, TODAY, TODAY)
 
 	def test_native_spa_sale_and_desk_receipt_reconcile(self):
 		from kamra import pos
@@ -277,6 +277,12 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		                    "posted_by", "cashier@example.org")
 		rows = cashier_breakdown(PROP_A, TODAY, [], reports._collection_summary(PROP_A, TODAY, TODAY))
 		self.assertEqual(rows["cashier_collections_by_user"], [{"user": "cashier@example.org", "amount": 75}])
+
+		daily = detail.receipt_detail(PROP_A, TODAY)
+		receipt, = daily["receipts"]
+		self.assertEqual(receipt["posted_by"], "Administrator")
+		self.assertEqual(daily["by_cashier_tender"], [
+			{"posted_by": "cashier@example.org", "mode": "Cash", "home_amount": 75}])
 
 	def test_opening_float_attribution(self):
 		from kamra.audit_pack_details import cashier_breakdown
@@ -494,6 +500,8 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 				"manager_flash": {"collections": reports._collection_summary(PROP_A, day, day)},
 			})
 
+		# A confirmed zero-sales response is required for a balanced close.
+		self.answers[OUTLET_REVENUE] = {"outlets": []}
 		posting = close(TODAY)
 		tomorrow = d(1)
 		self.at(tomorrow, "kamra.folio", "kamra.business_date", "kamra.ledger")
@@ -512,6 +520,11 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 				                         package_allowance_applied=60)], "folio_source_refs": [check]}
 		with patch("kamra.erp_bridge.bridge_call", side_effect=breakfast):
 			consumption = close(tomorrow)
+
+			summary = audit_report._outlet_data(PROP_A, tomorrow, tomorrow)
+			posting_row = dict(name=check, outlet="GRILL", folio=used["overage_folio"], amount=40, mismatch=False)
+			self.assertEqual(detail._room_posting_mismatches(PROP_A, tomorrow, summary, [posting_row], True, 2), [])
+			self.assertTrue(posting_row["folio_charge"])
 
 		for result, revenue, entitlement in ((posting, 200, (0, 60, 60)), (consumption, 40, (60, -60, 0))):
 			with self.subTest(revenue=revenue):
@@ -596,3 +609,245 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		_, warning = read_outlet_report(refused)
 		self.assertEqual(warning["status"], "Unverified")
 		self.assertEqual(warning["message"], frappe._("Outlet verification unavailable. Figures shown are partial."))
+
+	def pack(self):
+		return night_audit.build_pack(PROP_A, TODAY, checks=[], acknowledgements=[], summary={},
+		                             no_shows=[], held_late=[])
+
+	def test_absent_provider_is_unverified(self):
+		pack = self.pack()
+		for period in pack["audit_report"]["periods"]:
+			self.assertEqual(period["outlet_warning"]["reason"], "outlet_provider_missing")
+		self.assertEqual(pack["departmental_reconciliation"]["status"], "Unverified")
+		self.assertEqual(pack["version"], 2)
+		self.assertEqual(pack["pos_audit"]["controls"]["reason"], "controls_provider_missing")
+
+	def test_provider_failure_keeps_pms(self):
+		rt = make_room_type(PROP_A)
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=make_room(PROP_A, rt, "1"))
+		api.add_folio_charge(guest_folio(stay.name), "Room", "Night", 25, gst_rate=0)
+		for error in (frappe.ValidationError, ValueError, frappe.PermissionError, PermissionError):
+			with self.subTest(error=error), patch.object(outlet_checks, "outlet_revenue_summary", side_effect=error):
+				for period in self.pack()["audit_report"]["periods"]:
+					self.assertEqual(period["room_revenue"], 25)
+					self.assertEqual(period["outlet_warning"]["reason"], "outlet_provider_failed")
+
+	def test_outlet_reads_are_memoised(self):
+		with patch.object(outlet_checks, "outlet_revenue_summary", wraps=outlet_checks.outlet_revenue_summary) as read:
+			self.pack()
+		self.assertEqual(read.call_count, 3)
+		self.assertEqual(len({str(c.args[1]) for c in read.call_args_list}), 3)
+
+	def test_room_posting_one_to_one(self):
+		rt = make_room_type(PROP_A)
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=make_room(PROP_A, rt, "1"))
+		folio = guest_folio(stay.name)
+		for ref, amount in (("MATCH", 20), ("SHORT", 9)):
+			api.add_folio_charge(folio, "Food & Beverage", ref, amount, gst_rate=0)
+			frappe.db.set_value("Folio Charge", {"parent": folio, "description": ref}, "source_ref", ref)
+		self.answers[outlet_checks.OUTLET_REVENUE] = {
+			"outlets": [dict(OUTLET, to_rooms=41, package_allowance_applied=5)], "folio_source_refs": ["MATCH", "SHORT"]}
+		self.answers[outlet_checks.OUTLET_ROOM_POSTINGS] = {"postings": [
+			dict(name=ref, outlet="GRILL", folio=folio, table_no=None, amount=amount, posted_at=TODAY, mismatch=False)
+			for ref, amount in (("MATCH", 21), ("SHORT", 10), ("MISSING", 10))]}
+		result = self.pack()["pos_audit"]
+		self.assertCountEqual([row["reference"] for row in result["mismatches"]], ["SHORT", "MISSING"])
+
+	def test_till_reconciliation(self):
+		self.answers[outlet_checks.OUTLET_REVENUE] = {"outlets": [OUTLET], "payments_by_mode": [
+			dict(outlet="GRILL", outlet_name="Grill", mode="Cash", amount=15, txns=1, is_room_charge=False, is_direct_bill=False)]}
+		shift = dict(outlet="GRILL", status="Open", source="POS", user="erp", opening_float=0,
+		             payment_modes=[dict(mode="Cash", expected=10)])
+		closed = dict(shift, status="Closed", opened_at=TODAY, payment_modes=[dict(mode="Cash", expected=2)])
+		with patch.object(outlet_checks, "outlet_cashier_sessions", return_value=[dict(shift, opened_at=TODAY), closed]):
+			result = self.pack()["pos_audit"]
+		self.assertEqual(result["status"], "Provisional")
+		self.assertEqual(result["till_variance"][0]["difference"], 3)
+
+	def test_cache_rechecks_provider_after_user_switch(self):
+		def read(*args):
+			if frappe.session.user == "Guest":
+				raise frappe.PermissionError
+			return {"outlets": [OUTLET], "folio_source_refs": []}
+
+		original_user = frappe.session.user
+		with outlet_checks.pack_outlet_cache(), patch.object(outlet_checks, "outlet_revenue_summary", side_effect=read) as provider:
+			self.assertEqual(audit_report._outlets(PROP_A, TODAY, TODAY), [OUTLET])
+			try:
+				frappe.set_user("Guest")  # nosemgrep: frappe-setuser -- exercise request cache isolation
+				result = audit_report._outlet_data(PROP_A, TODAY, TODAY)
+				self.assertEqual(result["outlets"], [])
+				self.assertEqual(result["outlet_warning"]["reason"], "outlet_provider_failed")
+				self.assertEqual(provider.call_count, 2)
+			finally:
+				frappe.set_user(original_user)  # nosemgrep: frappe-setuser -- restore the test session
+
+	def test_voided_charge_does_not_match_room_transfer(self):
+		rt = make_room_type(PROP_A)
+		stay = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In", room=make_room(PROP_A, rt, "1"))
+		folio = guest_folio(stay.name)
+		api.add_folio_charge(folio, "Misc", "Room transfer", 40, gst_rate=0)
+		charge = frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Room transfer"})
+		frappe.db.set_value("Folio Charge", charge, "source_ref", "VOIDED")
+		api.void_folio_charge(folio, charge, reason="Cancelled")
+		summary = dict(outlets=[OUTLET], folio_source_refs=["VOIDED"])
+		row = dict(name="VOIDED", outlet="GRILL", folio=folio, amount=40, mismatch=False)
+		mismatch, = detail._room_posting_mismatches(PROP_A, TODAY, summary, [row], True, 2)
+		self.assertEqual((mismatch["reference"], mismatch["difference"], mismatch["folio_charges"]), ("VOIDED", 40, []))
+
+	def _native_cash_sale(self):
+		from kamra import pos
+		from kamra.tests.test_folio_leaks import FolioLeaksTestCase
+
+		outlet, item, _ = FolioLeaksTestCase.outlet(self)
+		session = cashier.open_session(PROP_A)["name"]
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
+		pos.pay_order(order, "Cash")
+		frappe.db.set_value("Cashier Transaction", {"pos_order": order}, "amount", 15)
+		frappe.db.set_value("Cashier Session", session, {"system_cash": 20, "status": "Closed"})
+		return outlet, session, order
+
+	def test_native_till_uses_session_expectation(self):
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			outlet, _, _ = self._native_cash_sale()
+			row, = self.pack()["pos_audit"]["till_reconciliation"]
+		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (outlet, 15, 20, -5))
+
+	def test_legacy_transaction_outlet_resolution(self):
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			outlet, _, order = self._native_cash_sale()
+			frappe.db.set_value("Cashier Transaction", {"pos_order": order}, "outlet", None)
+			row, = self.pack()["pos_audit"]["till_reconciliation"]
+			self.assertEqual((row["outlet"], row["expected"]), (outlet, 20))
+			frappe.db.set_value("Cashier Transaction", {"pos_order": order}, "pos_order", "MISSING")
+			rows = self.pack()["pos_audit"]["till_reconciliation"]
+			self.assertIn(("Unassigned", 20), [(r["outlet"], r["expected"]) for r in rows])
+
+	def test_aggregate_session_matches_named_tender(self):
+		tenders = [dict(outlet="GRILL", mode="Notes", amount=10, is_room_charge=False, is_direct_bill=False)]
+		shifts = [dict(outlet="GRILL", status="Closed", cash=10)]
+		with patch("kamra.masters.payment_tender_type", return_value="Cash"):
+			rows = detail._till_reconciliation(PROP_A, TODAY, tenders, shifts, True, 2)
+		row, = rows
+		self.assertEqual((row["mode"], row["direct_tenders"], row["expected"], row["difference"]), ("Cash", 10, 10, 0))
+		self.assertTrue(row["mode_breakdown_unverified"])
+
+	def _cash_menu(self, label, price):
+		outlet = frappe.get_doc({"doctype": "POS Outlet", "property": PROP_A, "outlet_name": label,
+		                         "outlet_type": "Restaurant", "gst_rate": 0}).insert().name
+		item = frappe.get_doc({"doctype": "Menu Item", "property": PROP_A, "outlet": outlet,
+		                       "item_name": label + " lunch", "category": "Food", "price": price,
+		                       "available": 1, "prep_station": "Kitchen"}).insert().name
+		return outlet, item
+
+	def _sell_lunch(self, menu, mode="Cash"):
+		from kamra import pos
+		outlet, item = menu
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
+		pos.pay_order(order, mode)
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_grill_till_serves_only_cafe(self):
+		grill, _ = self._cash_menu("Grill", 15)
+		cafe = self._cash_menu("Café", 20)
+		terminal = cashier.save_terminal(PROP_A, "Grill till", outlet=grill)["name"]
+		session = cashier.open_session(PROP_A, cashier_terminal=terminal)["name"]
+		self._sell_lunch(cafe)
+		cashier.close_session(session, counted_cash=20)
+
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Balanced")
+		row, = audit["till_reconciliation"]
+		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (cafe[0], 20, 20, 0))
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_shared_till_compares_each_session_once(self):
+		grill = self._cash_menu("Grill", 15)
+		cafe = self._cash_menu("Café", 20)
+		terminal = cashier.save_terminal(PROP_A, "Grill till", outlet=grill[0])["name"]
+
+		def close_shift():
+			session = cashier.open_session(PROP_A, cashier_terminal=terminal)["name"]
+			self._sell_lunch(cafe)
+			self._sell_lunch(grill)
+			cashier.close_session(session, counted_cash=35)
+			return session
+
+		first = close_shift()
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Balanced")
+		row, = audit["till_reconciliation"]
+		self.assertEqual((row["session"], row["direct_tenders"], row["expected"], row["difference"]), (first, 35, 35, 0))
+		self.assertCountEqual([(t["outlet"], t["amount"]) for t in audit["payments_by_mode"]], [(cafe[0], 20), (grill[0], 15)])
+
+		frappe.db.set_value("Cashier Session", first, "system_cash", 40)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Out of Balance")
+		row, = audit["till_variance"]
+		self.assertEqual((row["session"], row["difference"]), (first, -5))
+
+		# Equal and opposite session discrepancies must both remain visible.
+		second = close_shift()
+		frappe.db.set_value("Cashier Session", second, "system_cash", 30)
+		variances = self.pack()["pos_audit"]["till_variance"]
+		self.assertCountEqual([(r["session"], r["difference"]) for r in variances], [(first, -5), (second, 5)])
+
+	def _two_grill_shifts(self, shared):
+		grill = self._cash_menu("Grill", 15)
+		cafe = self._cash_menu("Café", 20)
+		terminal = cashier.save_terminal(PROP_A, "Grill till", outlet=grill[0])["name"]
+		sessions = []
+		for expected_cash in (25, 15):
+			session = cashier.open_session(PROP_A, cashier_terminal=terminal)["name"]
+			self._sell_lunch(cafe)
+			if shared:
+				self._sell_lunch(grill, "Card")
+			cashier.close_session(session, counted_cash=20)
+			frappe.db.set_value("Cashier Session", session, "system_cash", expected_cash)
+			sessions.append(session)
+		return sessions
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_shared_till_mixed_tenders_keep_each_session_variance(self):
+		first, second = self._two_grill_shifts(shared=True)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Out of Balance")
+		self.assertCountEqual(
+			[(r["session"], r["mode"], r["difference"]) for r in audit["till_variance"]],
+			[(first, "Cash", -5), (second, "Cash", 5)],
+		)
+		self.assertCountEqual(
+			[(r["session"], r["mode"], r["direct_tenders"], r["expected"]) for r in audit["till_reconciliation"]],
+			[(first, "Cash", 20, 25), (second, "Cash", 20, 15), (first, "Card", 15, 15), (second, "Card", 15, 15)],
+		)
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_single_outlet_till_keeps_each_session_variance(self):
+		first, second = self._two_grill_shifts(shared=False)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Out of Balance")
+		self.assertCountEqual(
+			[(r["session"], r["difference"]) for r in audit["till_variance"]], [(first, -5), (second, 5)],
+		)
+
+	@patch("kamra.erp_books.erp_pos_url", new=lambda: None)
+	def test_cash_sale_without_tills(self):
+		from kamra import settings
+		from kamra.tests.test_billing_approvals_split import set_setting
+
+		self.addCleanup(settings.clear_cache, PROP_A)
+		set_setting(PROP_A, "use_cashier_tills", 0)
+		cafe = self._cash_menu("Café", 20)
+		self._sell_lunch(cafe)
+		audit = self.pack()["pos_audit"]
+		self.assertEqual(audit["status"], "Balanced")
+		self.assertFalse(audit["till_reconciliation_applicable"])
+		self.assertEqual(audit["till_variance"], [])
+		row, = audit["till_reconciliation"]
+		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (cafe[0], 20, None, None))
+
+		set_setting(PROP_A, "use_cashier_tills", 1)
+		audit = self.pack()["pos_audit"]
+		self.assertTrue(audit["till_reconciliation_applicable"])
+		self.assertEqual(audit["status"], "Out of Balance")
+		self.assertEqual([r["difference"] for r in audit["till_variance"]], [20])
