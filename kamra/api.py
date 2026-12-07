@@ -2166,6 +2166,12 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		frappe.throw(_("Give the amount and the mode to refund."))
 	if not foreign and payment_tender_type(mode, doc.property) == "Foreign Cash":
 		frappe.throw(_("Foreign Cash refund needs the foreign currency of the notes returned."))
+	# A fresh home-currency payout (including checkout) uses today's posting
+	# matrix. A return linked to a historical payment retains its own rules.
+	validate_home_mode = not payment_row and not foreign
+	if validate_home_mode:
+		from kamra.localization import assert_payment_mode
+		assert_payment_mode(doc.property, mode, home)
 	from kamra.folio import _security_deposit_row_ids, payment_savepoint
 	# Only security-bearing Guest windows can shift a settled sibling's allocation.
 	protect_allocation = doc.get("folio_type") == "Guest" and doc.reservation and _security_deposit_row_ids(doc)
@@ -2174,7 +2180,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		                             reason_code=reason_code,
 		                             supervisor_pin=supervisor_pin,
 		                             refund_of=payment_row, idempotency_key=key,
-		                             fx=fx_meta, locked_doc=doc)
+		                             fx=fx_meta, locked_doc=doc, tender_validated=validate_home_mode)
 
 
 def _home_refund_amount(doc, amount, currency_places, *, legacy_credit=True):
@@ -2203,7 +2209,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
                           bookkeeping_action: str | None = None, session: str | None = None,
                           allow_closed: bool = False,
                           fx: dict | None = None, reconcile_advance: bool = True, *,
-                          security_deposit_refund: bool = False, locked_doc=None):
+                          security_deposit_refund: bool = False, locked_doc=None, tender_validated: bool = False):
 	"""The one refund writer (folio row, till, ledger). Not whitelisted:
 	ledger lets a security-deposit refund release the Deposit ledger -
 	callers that pass it have already checked the deposit's balance.
@@ -2326,7 +2332,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 		record_cashier_txn(
 			doc.property, "Refund", mode, -float(amount),
 			folio=doc.name, reference=str(reason_text)[:140], notes=fx_note,
-			session=sess, tender_validated=bool(fx or correction),
+			session=sess, tender_validated=tender_validated or bool(fx or correction),
 			currency=pay.get("currency"), fx_amount=fx_amt_val)
 	try:
 		from kamra import ledger as _ledger_mod

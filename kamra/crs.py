@@ -559,6 +559,7 @@ def allocate_trip_advance(rows: list[dict], amount: float) -> list[float]:
 
 def _trip_advance(itinerary: str, amount=None) -> dict:
 	from kamra.api import _DEPOSIT_STATUSES
+	from kamra.localization import folio_payment_modes
 
 	trip = get_itinerary(itinerary)
 	legs = [leg for leg in trip["legs"] if leg["status"] in _DEPOSIT_STATUSES]
@@ -581,13 +582,18 @@ def _trip_advance(itinerary: str, amount=None) -> dict:
 		frappe.throw(_("{0} is more than the trip still owes ({1}).").format(
 			f"{amount:,.2f}", f"{unpaid:,.2f}"))
 	shares = allocate_trip_advance(rows, amount)
+	paying_properties = dict.fromkeys(leg["property"] for leg, share in zip(legs, shares) if share > 0)
+	common_modes = None
+	for prop in paying_properties:
+		modes = folio_payment_modes(prop, legs[0]["currency"])
+		common_modes = modes if common_modes is None else [m for m in common_modes if m in modes]
 	return {
 		"itinerary": trip["name"], "amount": amount,
 		"currency": legs[0]["currency"],
 		"currency_symbol": legs[0]["currency_symbol"],
 		"advance_required": trip["advance_required"],
 		"advance_paid": trip["advance_paid"],
-		"advance_due": due, "unpaid": unpaid,
+		"advance_due": due, "unpaid": unpaid, "payment_modes": common_modes or [],
 		"legs": [{"reservation": leg["reservation"],
 		          "property": leg["property"],
 		          "property_name": leg["property_name"],
@@ -625,7 +631,6 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 	from kamra.api import _paid_with_key, record_advance
 	from kamra.authz import require_cashier_pin
 	from kamra.cashier import require_open_session
-	from kamra.localization import pack_for, payment_modes
 
 	itn = _itinerary(itinerary)
 	# one trip advance at a time: lock the trip, then its legs (name order,
@@ -641,10 +646,9 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 	plan = _trip_advance(itn.name, amount)
 	paying = [leg for leg in plan["legs"] if leg["share"] > 0]
 	# every money guard of every hotel before the first write
+	if mode not in plan["payment_modes"]:
+		frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(plan["payment_modes"])))
 	for prop in dict.fromkeys(leg["property"] for leg in paying):
-		modes = payment_modes(pack_for(prop), prop)
-		if mode not in modes:
-			frappe.throw(_("Pick a payment mode: {0}.").format(", ".join(modes)))
 		require_cashier_pin(prop, pin)
 		require_open_session(prop)
 	ref = reference or f"trip:{plan['itinerary']}"

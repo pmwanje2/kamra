@@ -5,7 +5,7 @@
     as a forfeited deposit (settle_no_show_credit). "Decide later" leaves
     it on the audit pack's list for the morning. */
 
-import { homeTenderModeNames } from "./TenderPicker"
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useEffect, useState } from "react"
 import { X } from "lucide-react"
 import { call } from "../lib/api"
@@ -177,6 +177,7 @@ export default function NoShowDialog(props: {
         <footer className="flex justify-end gap-2 border-t border-line-subtle px-5 py-3">
           {credit > 0 ? (
             <>
+              {action === "Refund" && !modes.length && <NoPaymentMethods currency={loc.currency} />}
               <Button variant="outline" disabled={busy} onClick={props.onDone}>{t("Decide later")}</Button>
               <Button disabled={busy || !creditReason.trim() || (action === "Refund" && !mode)} onClick={() => void settle()}>
                 {action === "Refund"

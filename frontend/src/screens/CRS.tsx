@@ -1,5 +1,5 @@
-import { homeTenderModeNames } from "../components/TenderPicker"
-import { useEffect, useState } from "react"
+import { NoPaymentMethods } from "../components/TenderPicker"
+import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Search, BedDouble, MapPin, Loader2, Plus, X, Printer, ExternalLink } from "lucide-react"
 import { call, newIdempotencyKey, setCurrentProperty } from "../lib/api"
@@ -92,6 +92,8 @@ export interface Itinerary {
   advance_held_cancelled: number | null
 }
 interface AdvancePlan {
+  currency: string
+  payment_modes: string[]
   amount: number
   currency_symbol: string
   advance_due: number
@@ -497,13 +499,14 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const loc = useLocale()
-  const modes = homeTenderModeNames(loc, loc.currency)
   // the hotel's Cancellation Reason codes; the first is the default
   const reasons = loc.cancellation_reasons ?? []
   const reason = picked || reasons[0]?.value || ""
   const { ensureUnlocked } = useCashierAuth()
   const [adv, setAdv] = useState<{ amount: string; mode: string; plan: AdvancePlan | null; key: string } | null>(null)
 
+  const latestPlan = useRef(0)
+  const modes = adv?.plan?.payment_modes ?? []
   const advanceMode = adv && modes.includes(adv.mode) ? adv.mode : modes[0] ?? ""
 
   const load = () => call<Itinerary>("kamra.crs.get_itinerary", { itinerary: name })
@@ -528,20 +531,28 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   }
 
   async function planAdvance(amount?: string) {
+    const request = ++latestPlan.current
     setError(null)
     try {
       const plan = await call<AdvancePlan>("kamra.crs.trip_advance_preview", {
         itinerary: name, ...(amount ? { amount: Number(amount) } : {}) })
-      setAdv({ amount: amount ?? String(plan.amount), mode: advanceMode, plan,
+      if (request !== latestPlan.current) return
+      const choices = plan.payment_modes ?? []
+      setAdv(current => ({
+        amount: amount ?? String(plan.amount), plan,
+        mode: current && choices.includes(current.mode) ? current.mode : choices[0] ?? "",
         // one key per "Take advance": a retry after a lost response replays
-        key: adv?.key ?? newIdempotencyKey() })
+        key: current?.key ?? newIdempotencyKey(),
+      }))
     } catch (e) {
+      if (request !== latestPlan.current) return
       setError(serverError(e))
       if (adv) setAdv({ ...adv, plan: null })
     }
   }
   async function takeAdvance() {
-    if (!adv?.plan) return
+    if (!adv?.plan || !advanceMode || Number(adv.amount) !== adv.plan.amount) return
+    latestPlan.current++
     setBusy(true)
     setError(null)
     try {
@@ -629,7 +640,10 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
               <p className="font-medium">{t("One advance for the whole trip")}</p>
               <div className="grid gap-2 sm:grid-cols-3">
                 <input className={inputCls} type="number" min={0} step={moneyStep()} inputMode="decimal" aria-label={t("Amount")}
-                  value={adv.amount} onChange={(e) => setAdv({ ...adv, amount: e.target.value })}
+                  value={adv.amount} onChange={(e) => {
+                    latestPlan.current++
+                    setAdv({ ...adv, amount: e.target.value, plan: null })
+                  }}
                   onBlur={() => adv.amount && planAdvance(adv.amount)} />
                 <select className={inputCls} aria-label={t("Payment mode")} value={advanceMode}
                   onChange={(e) => setAdv({ ...adv, mode: e.target.value })}>
@@ -651,8 +665,9 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
                   ))}
                 </>
               )}
+              {adv.plan && !modes.length && <NoPaymentMethods currency={adv.plan.currency} />}
               <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => setAdv(null)}>{t("Close")}</Button>
+                <Button variant="outline" onClick={() => { latestPlan.current++; setAdv(null) }}>{t("Close")}</Button>
                 <Button disabled={busy || !advanceMode || !adv.plan || Number(adv.amount) !== adv.plan.amount} onClick={takeAdvance}>
                   {adv.plan ? t("Take {amount}", { amount: `${adv.plan.currency_symbol}${inr(adv.plan.amount)}` }) : t("Take advance")}
                 </Button>

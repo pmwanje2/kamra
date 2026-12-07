@@ -1,4 +1,3 @@
-import { homeTenderModeNames } from "./TenderPicker"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { Lock, Pencil, Plus, Route as RouteIcon, X } from "lucide-react"
@@ -62,7 +61,6 @@ export default function FolioWindowTabs({
   const { t } = useT()
   const moneyContext = money ?? { currency }
   const loc = useLocale()
-  const modes = homeTenderModeNames(loc, currency)
   const [popover, setPopover] = useState<"add" | "edit" | null>(null)
   const [companies, setCompanies] = useState<CompanyOption[]>([])
   const [agents, setAgents] = useState<AgentOption[]>([])
@@ -79,6 +77,11 @@ export default function FolioWindowTabs({
   const [payeeCompany, setPayeeCompany] = useState("")
   const [payeeAgent, setPayeeAgent] = useState("")
   const [requestedMethod, setPaymentMethod] = useState("")
+  const modes = [...new Set([
+    ...loc.payment_modes,
+    ...(payeeType === "Guest" ? [] : ["Company Credit"]),
+    ...(popover === "edit" && activeWindow?.payment_method ? [activeWindow.payment_method] : []),
+  ])]
   const paymentMethod = modes.includes(requestedMethod) ? requestedMethod : ""
   const [billToName, setBillToName] = useState("")
 

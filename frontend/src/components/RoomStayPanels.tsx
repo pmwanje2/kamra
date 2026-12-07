@@ -4,7 +4,7 @@
     advance_ticket, post_stay_charge (billing rules pick the folio) and
     add_folio_payment (cashier PIN and open till rules). */
 
-import { homeTenderModeNames } from "./TenderPicker"
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -549,6 +549,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
             />
           </label>
         </div>
+        {!modes.length && <NoPaymentMethods currency={loc.currency} />}
         <Button
           className="min-h-11 px-4"
           disabled={busy || !payMode || !pay.folio || !(Number(pay.amount) > 0)}

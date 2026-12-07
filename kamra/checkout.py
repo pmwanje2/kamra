@@ -167,11 +167,9 @@ class SnapshotLost(Exception):
 
 
 def _modes(property: str) -> list[str]:
-	from kamra.cashier import filter_allowed_modes
 	from kamra.ledger import home_currency
-	from kamra.localization import pack_for, payment_modes, postable_modes
-	modes = filter_allowed_modes(property, payment_modes(pack_for(property), property))
-	return postable_modes(property, home_currency(property), modes)
+	from kamra.localization import folio_payment_modes
+	return folio_payment_modes(property, home_currency(property))
 
 
 def _outlet_modes(property: str) -> list[str]:

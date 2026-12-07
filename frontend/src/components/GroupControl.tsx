@@ -1,4 +1,4 @@
-import { homeTenderModeNames } from "./TenderPicker"
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
@@ -1073,6 +1073,7 @@ export default function GroupControl({
                       onChange={(e) => setDeposit({ ...deposit, mode: e.target.value })}>
                       {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                     </select>
+                    {!modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button disabled={busy || !depositMode || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), depositMode)}>
                       {translate("Receive")}
                     </Button>
@@ -1119,6 +1120,7 @@ export default function GroupControl({
                           onChange={(e) => setSettle({ ...settle, amount: e.target.value })} />
                       </>
                     )}
+                    {!settle.cityLedger && !modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button
                       disabled={busy || (!settle.cityLedger && !settleMode)}
                       onClick={() =>

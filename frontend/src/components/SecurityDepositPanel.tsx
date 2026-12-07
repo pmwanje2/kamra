@@ -4,7 +4,7 @@
     until captured for damage or released at check-out. Every action is one
     server call; cashier PIN is checked where money or holds move. */
 
-import { homeTenderModeNames } from "./TenderPicker"
+import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useState } from "react"
 import { CreditCard, ShieldCheck } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -600,6 +600,8 @@ export default function SecurityDepositPanel(props: {
               ))}
             </div>
           )}
+
+          {(mode === "collect" || mode === "refund") && !modes.length && <NoPaymentMethods currency={loc.currency} />}
 
           {mode !== "authorize" && mode !== "increment" && (
             <label className="block">

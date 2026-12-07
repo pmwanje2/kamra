@@ -561,23 +561,39 @@ def _matrix_allows(matrix, mode, currency, tender_type, *, property, home) -> bo
 	return any(row["mode"] == mode and currency in row["currencies"] for row in matrix)
 
 
-def postable_modes(property: str, currency: str, modes: list[str]) -> list[str]:
+def postable_modes(property: str, currency: str, modes: list[str], *,
+                   include_mapped_system: bool = False) -> list[str]:
 	"""Keep the candidates that can post in this currency, in caller order."""
+	from kamra.erp_bridge import UnexpectedResponseType
 	from kamra.ledger import home_currency
-	from kamra.masters import payment_tender_type
+	from kamra.masters import SYSTEM_TENDER_TYPES, disabled_payment_methods, payment_tender_type
 
 	try:
 		matrix = tender_modes(property)
-	except ValueError:
+	except (ValueError, UnexpectedResponseType):
 		return []
 	if matrix is None:
 		return modes
+	if include_mapped_system:
+		disabled = disabled_payment_methods(property)
+		mapped_system = (row["mode"] for row in matrix
+		                 if row["mode"] in SYSTEM_TENDER_TYPES and row["mode"] not in disabled)
+		modes = list(dict.fromkeys([*modes, *mapped_system]))
 	home = home_currency(property)
 	code = (currency or "").strip().upper() or home
 	return [
 		mode for mode in modes
 		if _matrix_allows(matrix, mode, code, payment_tender_type(mode, property), property=property, home=home)
 	]
+
+
+def folio_payment_modes(property: str, currency: str) -> list[str]:
+	"""Home-currency folio tenders available to the current cashier."""
+	from kamra.cashier import filter_allowed_modes
+
+	candidates = payment_modes(pack_for(property), property)
+	modes = postable_modes(property, currency, candidates, include_mapped_system=True)
+	return filter_allowed_modes(property, modes)
 
 
 def default_currency(pack) -> str:

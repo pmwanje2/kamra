@@ -96,6 +96,13 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
     .filter(({ currencies }) => currencies.length > 0)
 }
 
+export function NoPaymentMethods({ currency }: { currency?: string }) {
+  const { t } = useT()
+  return <p role="status" className="text-sm text-muted-ink">
+    {currency ? t("No payment methods are available for {currency}", { currency }) : t("No payment methods are available.")}
+  </p>
+}
+
 export function homeTenderModeNames(loc: Vocabulary, home: string): string[] {
   return tenderModes(loc, home).filter(({ currencies }) => currencies.includes(home)).map(({ mode }) => mode)
 }

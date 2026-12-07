@@ -1,3 +1,4 @@
+import { NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -149,7 +150,7 @@ interface RefundAction {
   folio_type: string
   amount: number
   source: "security_deposit" | "overpayment"
-  mode: string
+  mode: string | null
 }
 
 export interface CheckoutContext {
@@ -355,16 +356,24 @@ export default function CheckOutDialog(props: {
     // line follows the balance if it changes (a discount, a late charge)
     const due = roundMoney(ctx.collect.reduce((sum, c) => sum + c.amount, 0), ctx.currency)
     setPayLines((ls) => {
-      if (!ctx.collect.length) return []
+      if (!ctx.collect.length || !ctx.payment_modes.length) return []
       if (ls.length === 0) {
         return [{ id: newIdempotencyKey(), key: newIdempotencyKey(),
-          mode: ctx.payment_modes[0] || "Cash", amount: String(due), reference: "" }]
+          mode: ctx.payment_modes[0], amount: String(due), reference: "" }]
       }
-      return ls.length === 1 ? [{ ...ls[0], amount: String(due) }] : ls
+      return ls.map(line => ({
+        ...line,
+        mode: ctx.payment_modes.includes(line.mode) ? line.mode : "",
+        amount: ls.length === 1 ? String(due) : line.amount,
+      }))
     })
     setRefundModes((prev) => {
-      const next = { ...prev }
-      for (const r of ctx.refunds) next[r.kind + r.folio] ??= r.mode
+      const next: Record<string, string> = {}
+      for (const r of ctx.refunds) {
+        const key = r.kind + r.folio
+        next[key] = ctx.payment_modes.includes(prev[key]) ? prev[key]
+          : r.mode && ctx.payment_modes.includes(r.mode) ? r.mode : ""
+      }
       return next
     })
     setRefundReason((r) => r || t("Refund of overpayment at check-out"))
@@ -510,14 +519,19 @@ export default function CheckOutDialog(props: {
   const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency)
   const splitIssue = splitProblem(payLines, collectTotal, t, ctx?.currency)
 
+  const collectReady = !!ctx && !splitIssue && payLines.every(line => ctx.payment_modes.includes(line.mode))
+  const refundReady = !!ctx?.refunds.length &&
+    ctx.refunds.every(r => ctx.payment_modes.includes(refundModes[r.kind + r.folio]))
+
   function updateLine(id: string, patch: Partial<PayLine>) {
     setPayLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)))
   }
 
   function addLine() {
+    if (!ctx?.payment_modes.length) return
     setPayLines((ls) => ls.length >= MAX_LINES ? ls : [...ls, {
       id: newIdempotencyKey(), key: newIdempotencyKey(),
-      mode: ctx?.payment_modes.find((m) => !ls.some((l) => l.mode === m)) || ctx?.payment_modes[0] || "Cash",
+      mode: ctx.payment_modes.find((m) => !ls.some((l) => l.mode === m)) || ctx.payment_modes[0],
       amount: splitTotal.left > 0 ? String(splitTotal.left) : "", reference: "",
     }])
   }
@@ -527,6 +541,7 @@ export default function CheckOutDialog(props: {
   }
 
   function collect() {
+    if (!collectReady) return
     return run(async () => {
       // every line is posted in one request: all of them or none
       await call("kamra.api.add_folio_payments", {
@@ -538,10 +553,11 @@ export default function CheckOutDialog(props: {
   }
 
   function refund() {
+    if (!refundReady || !refundReason.trim()) return
     const reason = refundReason.trim()
     return run(async () => {
       for (const r of ctx?.refunds ?? []) {
-        const mode = refundModes[r.kind + r.folio] || r.mode
+        const mode = refundModes[r.kind + r.folio]
         if (r.kind === "deposit") {
           await call("kamra.api.refund_security_deposit", {
             reservation: props.reservation, amount: r.amount, mode, note: reason,
@@ -1339,6 +1355,7 @@ export default function CheckOutDialog(props: {
                         <label className="block text-xs">
                           <span className="mb-1 block text-muted-ink">{t("Payment mode")}</span>
                           <select className={inputCls} value={l.mode} onChange={(e) => updateLine(l.id, { mode: e.target.value })}>
+                            {!l.mode && <option value="">{t("Select…")}</option>}
                             {ctx.payment_modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
                           </select>
                         </label>
@@ -1364,17 +1381,18 @@ export default function CheckOutDialog(props: {
                   </div>
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <button type="button" className="font-medium text-accent-ink hover:underline disabled:opacity-40"
-                      disabled={payLines.length >= MAX_LINES} onClick={addLine}>
+                      disabled={!ctx.payment_modes.length || payLines.length >= MAX_LINES} onClick={addLine}>
                       {t("+ Add another payment mode")}
                     </button>
                     <span className="tabular-nums text-secondary-ink">
                       {t("Entered {entered} · Left {left}", { entered: fmt(splitTotal.entered), left: fmt(splitTotal.left) })}
                     </span>
                   </div>
+                  {!ctx.payment_modes.length && <NoPaymentMethods currency={ctx.currency} />}
                   {splitIssue && payLines.length > 0 && (
                     <p className="mt-1 text-xs text-warning-ink">{splitIssue}</p>
                   )}
-                  <Button className="mt-3 w-full sm:w-auto" disabled={busy || !ctx.till_open || Boolean(splitIssue)} onClick={() => void collect()}>
+                  <Button className="mt-3 w-full sm:w-auto" disabled={busy || !ctx.till_open || !collectReady} onClick={() => void collect()}>
                     {t("Collect {amount}", { amount: fmt(collectTotal) })}
                   </Button>
                 </Section>
@@ -1394,9 +1412,10 @@ export default function CheckOutDialog(props: {
                         <select
                           aria-label={t("Refund by")}
                           className="rounded-lg border border-control bg-surface px-2 py-1.5 text-sm"
-                          value={refundModes[rf.kind + rf.folio] || rf.mode}
+                          value={refundModes[rf.kind + rf.folio] || ""}
                           onChange={(e) => setRefundModes((m) => ({ ...m, [rf.kind + rf.folio]: e.target.value }))}
                         >
+                          {!refundModes[rf.kind + rf.folio] && ctx.payment_modes.length > 0 && <option value="">{t("Select…")}</option>}
                           {ctx.payment_modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
                         </select>
                       </li>
@@ -1406,7 +1425,8 @@ export default function CheckOutDialog(props: {
                     <span className="mb-1 block text-muted-ink">{t("Reason (required, goes on the record)")}</span>
                     <input className={inputCls} value={refundReason} onChange={(e) => setRefundReason(e.target.value)} />
                   </label>
-                  <Button className="mt-3 w-full sm:w-auto" disabled={busy || !ctx.till_open || !refundReason.trim()}
+                  {!ctx.payment_modes.length && <NoPaymentMethods currency={ctx.currency} />}
+                  <Button className="mt-3 w-full sm:w-auto" disabled={busy || !ctx.till_open || !refundReady || !refundReason.trim()}
                     onClick={() => void refund()}>
                     {t("Refund {amount}", { amount: fmt(refundTotal) })}
                   </Button>

@@ -1,4 +1,5 @@
 {
+  "No payment methods are available for {currency}": "لا تتوفر طرق دفع بعملة {currency}",
   "Finance or Hotel Admin must close": "يجب أن يُغلق اليوم أحد موظفي المالية أو مسؤول الفندق",
   "Select a property.": "اختر منشأة.",
   "Timing variance": "فرق التوقيت",
