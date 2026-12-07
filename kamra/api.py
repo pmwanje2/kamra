@@ -10168,7 +10168,9 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		for n in remaining
 	)):
 		controls["rates"] = bool(discounted and not manager and desk_needs)
-	eligible = rate_plan_discount_eligible(rate_plan, require=check and discounted and not (fixed or fixed_held))
+	requires_eligible_plan = bool(discounted) and not (fixed or fixed_held)
+	eligible = rate_plan_discount_eligible(rate_plan, require=check and requires_eligible_plan)
+	fixed_rate_denied = bool(discounted) and fixed and not (manager or fixed_held)
 	out = {
 		"base_total": round(base_total, places), "discount_total": round(discount_total, places),
 		"discount_total_home": round(discount_total, places),
@@ -10186,7 +10188,7 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			_refuse_agent_rate(_("An AI agent can't give a discount on its own."))
 		if (supervisor_user or "").strip() or (supervisor_pin or "").strip():
 			_refuse_agent_rate(_("An AI agent can't use a supervisor's PIN."))
-	if check and discounted and fixed and not manager and not fixed_held:
+	if check and fixed_rate_denied:
 		if agent:
 			_refuse_agent_rate(_("An AI agent can't fix a rate."))
 		frappe.throw(_("Only a Revenue Manager or Hotel Admin can fix a rate to discount it."),
@@ -10210,6 +10212,13 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	           approval_control=g.control, policy_state=g.policy_state,
 	           supervisors=supervisors_for(property, exclude=frappe.session.user)
 	           if needs_supervisor and not agent and not capability_only else [])
+	if capability_only:
+		# FolioView always supplies the caller's PIN. Even a waived gate checks
+		# a separate approver when a PIN is supplied for a governed discount.
+		out["can_self_approve"] = (
+			not agent and reason_ok and (eligible or not requires_eligible_plan)
+			and not fixed_rate_denied and not (needs_supervisor or g.waived)
+		)
 	if not check or not discounted:
 		return out
 	if not needs_supervisor:
@@ -11363,9 +11372,7 @@ def _can_self_approve_charged_nights(doc) -> bool:
 		                          fixed_held=doc.holds_manager_fixed_rate(), capability_only=True)
 	except (frappe.ValidationError, frappe.PermissionError):
 		return False
-	# A waived discount gate still verifies a voluntarily supplied PIN against
-	# a separate approver. FolioView always supplies one.
-	return gov["reason_ok"] and not (gov["needs_supervisor"] or gov["approval_waived_by_policy"])
+	return gov["can_self_approve"]
 
 
 def _charged_night_correction_block(doc) -> str | None:
