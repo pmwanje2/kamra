@@ -15,6 +15,7 @@
   "corrects_row",
   "idempotency_key",
   "fixed_charge_key",
+  "native_pos_order",
   "description",
   "allowance_serial",
   "qty",
@@ -128,6 +129,14 @@
    "search_index": 1,
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "native_pos_order",
+   "fieldtype": "Link",
+   "options": "POS Order",
+   "label": "Native POS Order",
+   "hidden": 1,
+   "read_only": 1
   },
   {
    "fieldname": "description",

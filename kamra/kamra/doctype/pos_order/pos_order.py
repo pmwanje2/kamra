@@ -291,6 +291,7 @@ class POSOrder(Document):
 				"charge_type": "Food & Beverage",
 				"transaction_code": code,
 				"reservation": self.reservation,
+				"native_pos_order": self.name,
 				"description": _folio_charge_description(
 					self.outlet.split("-")[-1], b_detail, self.name),
 				"qty": 1,

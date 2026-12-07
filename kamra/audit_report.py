@@ -92,7 +92,9 @@ _FOLIO_FILTER = """
 _FOLIO_REVENUE_ORIGIN = """
 		  AND NOT EXISTS (
 		      SELECT 1 FROM `tabPOS Order` native_order
-		      WHERE native_order.name = REGEXP_SUBSTR(COALESCE(orig.description, fc.description), %(order_pattern)s) AND native_order.property = f.property)
+		      WHERE native_order.property = f.property AND native_order.name = COALESCE(
+		          NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
+		          REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(order_pattern)s)))
 		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%' AND IFNULL(orig.description, '') NOT LIKE 'EVT-%%'
 """
 _FOLIO_FILTER += _FOLIO_REVENUE_ORIGIN
@@ -152,7 +154,8 @@ def _outlet_data(property, start, end):
 	return summary
 
 
-# Both the reconciliation and its posting detail read these signed folio rows.
+# Reconciliation and posting detail verify the marker on signed folio rows.
+# The stored order identifies revenue origin even when that marker is missing.
 _NATIVE_POSTING_JOINS = """
 	FROM `tabFolio Charge` fc
 	JOIN `tabFolio` f ON f.name = fc.parent AND f.property = %(p)s
@@ -485,7 +488,8 @@ def _unposted_sources(params):
 		JOIN `tabFolio` f ON f.name=fc.parent AND f.property=%(p)s
 		LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of AND orig.parent=fc.parent
 		LEFT JOIN `tabPOS Order` native ON native.property=f.property
-			AND native.name=REGEXP_SUBSTR(COALESCE(orig.description,fc.description),%(pattern)s)
+			AND native.name=COALESCE(NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
+			                        REGEXP_SUBSTR(COALESCE(orig.description,fc.description),%(pattern)s))
 		LEFT JOIN `tabFolio Ledger Entry` moved ON moved.property=f.property AND moved.transfer_target_charge=fc.name
 		""" + _SPLIT_POSTING + """
 		WHERE fc.parenttype='Folio' AND fc.docstatus!=2 AND f.docstatus!=2
@@ -610,7 +614,8 @@ def _period_balances(property, start, end, refs):
 			AND partner.source_doctype='Folio Payment' AND partner.ledger!=e.ledger
 			AND partner.business_date=e.business_date AND partner.description=e.description
 		LEFT JOIN `tabPOS Order` native ON native.property=e.property
-			AND native.name=REGEXP_SUBSTR(COALESCE(orig.description,fc.description,prior.description,e.description),%(pattern)s)
+			AND native.name=COALESCE(NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
+			                        REGEXP_SUBSTR(COALESCE(orig.description,fc.description,prior.description,e.description),%(pattern)s))
 		WHERE e.property=%(p)s AND e.business_date BETWEEN %(s)s AND %(e)s AND e.ledger!='AR'
 		GROUP BY e.ledger, e.source_doctype, kind, side ORDER BY e.ledger, kind, side""", params)
 	src, city = _city_period(property, start, end)

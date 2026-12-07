@@ -2799,6 +2799,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			# and its outlet reference, so the hotel invoice never bills an
 			# outlet charge again (the source row is saved away first)
 			"source_ref": row.get("source_ref"),
+			"native_pos_order": row.get("native_pos_order"),
 			# routed there now (pos.move_room_bill); a hand move is no routing
 			"routing_instruction": routing_instruction,
 			# a split part keeps its lineage and the tax it was split with
@@ -3026,6 +3027,7 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		"transaction_code": row.get("transaction_code"),
 		"gl_code": row.get("gl_code"),
 		"split_of": row.name,
+		"native_pos_order": row.get("native_pos_order"),
 		"fixed_charge_key": row.fixed_charge_key,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 	}
@@ -3409,6 +3411,7 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 		"auto_posted": row.auto_posted,
 		"is_alcohol": row.get("is_alcohol"),
 		"reversal_of": row.name,
+		"native_pos_order": row.get("native_pos_order"),
 		"void_reason": reason.strip(),
 		"voided_by": frappe.session.user,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
