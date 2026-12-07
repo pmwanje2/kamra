@@ -18,7 +18,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react"
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, matchRoutes, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { call, getCurrentProperty, setCurrentProperty } from "../lib/api"
 import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
@@ -38,7 +38,7 @@ import {
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { CHECK_FIXES } from "../lib/eodFixes"
-import { erpPosUrl, outletTillUrl } from "../lib/erpBooks"
+import { outletTillUrl } from "../lib/erpBooks"
 import AppLink from "../components/AppLink"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
@@ -315,7 +315,7 @@ function Message({ tone, children }: { tone: "info" | "warn" | "block" | "ok"; c
 }
 
 /** What to do about a check: usual fixes, ask the agent, or override. */
-function FixHelp({ check, date, canOverride }: { check: Check; date: string; canOverride: boolean }) {
+function FixHelp({ check, count, date, canOverride }: { check: Check; count: number; date: string; canOverride: boolean }) {
   const property = decodeURIComponent(useParams().property ?? "")
   const { t } = useT()
   const navigate = useNavigate()
@@ -323,7 +323,9 @@ function FixHelp({ check, date, canOverride }: { check: Check; date: string; can
   if (!fix) return null
   return (
     <div className="rounded-lg border border-line bg-surface p-3 text-sm">
-      <p className="text-xs font-semibold uppercase tracking-wide text-muted-ink">{t("How to clear this")}</p>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-ink">
+        {check.key === "open_tills" ? t("How to close front-desk tills") : t("How to clear this")}
+      </p>
       <p className="mt-1 text-secondary-ink">{t(fix.why)}</p>
       <ol className="mt-2 list-decimal space-y-1 ps-5 text-secondary-ink">
         {fix.steps.map((st) => (
@@ -341,7 +343,7 @@ function FixHelp({ check, date, canOverride }: { check: Check; date: string; can
         <Button
           variant="outline"
           className="min-h-11 px-3 text-xs md:min-h-8"
-          onClick={() => navigate("/assistant", { state: { prompt: translate(fix.ask(check.count, date)), property } })}
+          onClick={() => navigate("/assistant", { state: { prompt: t(fix.ask(count, date), { n: count, date }), property } })}
         >
           <Sparkles className="me-1.5 size-3.5" aria-hidden />
           {t("Ask {assistant} to help")}
@@ -376,9 +378,6 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
   const items = summary.reconciling_items ?? []
   const timing = !!summary.timing_variance || ["timing", "mixed"].includes(summary.variance_kind ?? "") || items.length > 0
   if (!timing && summary.unexplained_variance == null) return null
-  const pos = erpPosUrl()
-  // The bridge validates a site-local POS path. Desk routes cannot close outlet tills.
-  const canCloseInPos = pos && !/^\/app(?:\/|$)/i.test(new URL(pos, window.location.origin).pathname)
   const amount = (value: number) => [summary.currency, fmtAmount(value, summary.currency, summary.precision)].filter(Boolean).join(" ")
   return (
     <Message tone="warn">
@@ -392,7 +391,7 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
           const open = item.reason === "open_till" || item.reason === "later_posting_date_unconsolidated"
           let action
           if (open) {
-            const closeUrl = canCloseInPos && outletTillUrl(item.till)
+            const closeUrl = outletTillUrl(item.till)
             action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
           } else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
           else if (item.reason === "merge_failed") action = t("Retry the POS merge")
@@ -406,7 +405,7 @@ function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
 }
 
 function isHubOrSelf(to: string) {
-  return /^\/end-of-day(?:\/[^/?#]+)?\/?(?:[?#]|$)/i.test(to)
+  return matchRoutes([{ path: "/end-of-day/:property?" }], to) !== null
 }
 
 function CheckBlock({
@@ -426,8 +425,15 @@ function CheckBlock({
   if (!check) return null
   const ack = state.acknowledgements.find((a) => a.key === check.key)
   const blocking = check.severity === "block" && (check.count > 0 || !!check.unverified)
-  const hasOutletTills = check.key === "open_tills" && check.items?.some((row) => row.source === "outlet")
-  const showFixHelp = !hasOutletTills || check.items.some((row) => row.source !== "outlet")
+  const isTillCheck = check.key === "open_tills"
+  const localTillCount = isTillCheck
+    ? check.front_desk_count ?? check.items.filter((row) => row.source !== "outlet").length
+    : undefined
+  const hasOutletTills = isTillCheck && (check.front_desk_count == null
+    ? check.items.some((row) => row.source === "outlet")
+    : check.count > check.front_desk_count)
+  const outletOnly = hasOutletTills && localTillCount === 0
+  const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
   const canOverride = !financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary))
   const minReasonLen = financeOverride ? 10 : 3
@@ -441,17 +447,19 @@ function CheckBlock({
             {check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
-        {check.resolve && needsAttention && !isHubOrSelf(check.resolve) && (
+        {check.resolve && needsAttention && !isHubOrSelf(check.resolve) && !cashierLinkWithoutLocalTills && (
           <AppLink to={check.resolve} className="text-xs text-accent-ink hover:underline">
             {t("Resolve")} →
           </AppLink>
         )}
       </div>
       {needsAttention && (check.key !== "fx_expiry" || check.unverified) && <p className="text-xs text-muted-ink">
-        {hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.") : t(check.action)}
+        {outletOnly ? t("Close outlet tills in the outlet POS.")
+          : hasOutletTills ? t("Close outlet tills in the outlet POS. Count and close local tills here.")
+          : t(check.action)}
       </p>}
-      {needsAttention && showFixHelp && !state.ran && check.severity !== "info" && (
-        <FixHelp check={check} date={state.business_date} canOverride={canOverride} />
+      {needsAttention && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
+        <FixHelp check={check} count={localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
       )}
       {children}
       {blocking && !ack && !state.ran && canOverride && (

@@ -41,10 +41,23 @@ export function erpPosUrl(): string | undefined {
 }
 
 export function outletTillUrl(session?: string | null): string | undefined {
-  const pos = erpPosUrl()
-  if (!pos) return undefined
-  const entries = pos.replace(/\/+$/, "") + "/open-entries"
-  return session?.trim() ? entries + "?entry=" + encodeURIComponent(session) : entries
+  const base = erpPosUrl()?.trim()
+  if (!base || base.startsWith("//") || base.includes("\\") || !/^(?:\/|https?:\/\/)/i.test(base)) return undefined
+
+  try {
+    const url = new URL(base, window.location.origin)
+    if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) return undefined
+    // A returned pathname must remain site-relative. Desk screens cannot close tills.
+    if (url.pathname.startsWith("//") || /^\/app(?:\/|$)/i.test(decodeURIComponent(url.pathname))) return undefined
+
+    url.pathname = url.pathname.replace(/\/+$/, "") + "/open-entries"
+    const trimmed = session?.trim()
+    if (trimmed) url.searchParams.set("entry", trimmed)
+    else url.searchParams.delete("entry")
+    return url.pathname + url.search
+  } catch {
+    return undefined
+  }
 }
 
 /** Where an in-app route lives when this app no longer does the job: the ERP

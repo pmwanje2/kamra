@@ -1015,5 +1015,22 @@
   "Central sign-in is unavailable. Contact your hotel administrator.": "Die zentrale Anmeldung ist nicht verfügbar. Wenden Sie sich an die Administration Ihres Hotels.",
   "Loading sign-in options…": "Anmeldeoptionen werden geladen…",
   "Unable to load sign-in options.": "Die Anmeldeoptionen konnten nicht geladen werden.",
-  "Sign-in failed": "Anmeldung fehlgeschlagen"
+  "Sign-in failed": "Anmeldung fehlgeschlagen",
+  "Resolve": "Beheben",
+  "Close each till under Finance → Cashier: count the cash and record the variance.": "Schließen Sie jede Kasse unter Finanzen → Kasse ab. Zählen Sie das Bargeld und erfassen Sie die Differenz.",
+  "Close outlet tills in the outlet POS.": "Schließen Sie die Kassen der Verkaufsstellen im jeweiligen Kassensystem ab.",
+  "Count and close": "Zählen und abschließen",
+  "Counted cash": "Gezähltes Bargeld",
+  "Open cashier tills": "Offene Kassen",
+  "How to close front-desk tills": "Rezeptionskassen abschließen",
+  "A till that is still open has money in it nobody has counted. Every till should be counted and closed for the business date.": "In einer offenen Kasse liegt ungezähltes Bargeld. Jede Kasse muss für den Geschäftstag gezählt und abgeschlossen werden.",
+  "Count the drawer and close the session on its row below (it asks for the counted cash).": "Zählen Sie den Kassenbestand und schließen Sie die Sitzung in der zugehörigen Zeile unten ab. Geben Sie dabei den gezählten Betrag ein.",
+  "The cashier has gone home: a manager counts the drawer with the envelope and closes it.": "Ist die Kassenkraft bereits gegangen, zählt eine Führungskraft den Kassenbestand anhand des Umschlags und schließt die Kasse ab.",
+  "See every till and who holds it.": "Alle Kassen und die jeweils zuständige Person anzeigen.",
+  "All tills": "Alle Kassen",
+  "The till stays open and rolls into tomorrow with its float and takings. Variance is not recorded for tonight.": "Die Kasse bleibt offen. Wechselgeld und Einnahmen werden auf den nächsten Geschäftstag übertragen. Für heute wird keine Differenz erfasst.",
+  "Ask {assistant} to help": "{assistant} um Hilfe bitten",
+  "It opens the agent with this check described. You approve what it changes.": "Der Assistent öffnet sich mit einer Beschreibung dieser Prüfung. Sie bestätigen die Änderungen.",
+  "If you override:": "Bei einer Ausnahme:",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "Prüfe die offenen Rezeptionskassen für den {date} (Anzahl: {n}). Nenne für jede Kasse die zuständige Person, den Sollbestand und die Person, die zählen und abschließen soll."
 }

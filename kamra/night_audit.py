@@ -257,7 +257,8 @@ def check_open_tills(property: str, bd: str) -> dict:
 	return _check(
 		"open_tills", "Open cashier tills", severity,
 		items, "Close each till under Finance → Cashier: count the cash and "
-		       "record the variance.", "/cashier/sessions" if rows else None)
+		       "record the variance.", "/cashier/sessions" if rows else None,
+		front_desk_count=len(rows))
 
 
 def _local_pos_bills(property: str, bd: str) -> list[dict]:
@@ -682,16 +683,17 @@ def check_pos_room_postings(property: str, bd: str) -> dict:
 	from kamra.erp_books import erp_pos_url
 
 	pos_url = erp_pos_url()
+	resolve = "/pos" if pos_url else "/pos-dashboard"
 	items, mismatches, warning = _room_posting_items(property, bd, pos_url)
 	if warning:
-		return _check("pos_room_postings", "Outlet bills charged to rooms", "warn", [], warning["message"],
+		return _check("pos_room_postings", "Outlet bills charged to rooms", "warn", [], warning["message"], resolve,
 		              unverified=True, outlet_warning=warning, mismatches=None, amount=None)
 	places = _places(property)
 	return _check(
 		"pos_room_postings", "Outlet bills charged to rooms",
 		"warn" if mismatches else "info", items,
 		"Eyeball each bill against the room and guest. A bill on the wrong "
-		"room is moved with a folio transfer, not re-posted.", "/pos" if pos_url else "/pos-dashboard",
+		"room is moved with a folio transfer, not re-posted.", resolve,
 		mismatches=mismatches,
 		amount=_r(sum(i["total"] for i in items), places))
 

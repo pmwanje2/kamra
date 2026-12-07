@@ -7609,5 +7609,9 @@
   "Use your hotel account to continue.": "请使用酒店账号继续。",
   "Central sign-in is unavailable. Contact your hotel administrator.": "集中登录暂不可用。请联系酒店管理员。",
   "Loading sign-in options…": "正在加载登录选项…",
-  "Unable to load sign-in options.": "无法加载登录选项。"
+  "Unable to load sign-in options.": "无法加载登录选项。",
+  "Close outlet tills in the outlet POS.": "请在各营业点的收银系统中关闭其钱箱。",
+  "Count and close": "清点并关闭",
+  "How to close front-desk tills": "如何关闭前台钱箱",
+  "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.": "请核查 {date} 尚未关闭的前台钱箱（共 {n} 个）。列出每个钱箱的负责人、预计余额，以及应负责清点和关闭钱箱的人员。"
 }
