@@ -11338,9 +11338,11 @@ def _can_self_approve_charged_nights(doc) -> bool:
 	"""FolioView supplies the caller's PIN, with no second approver."""
 	from copy import deepcopy
 	from kamra.approval_policy import is_agent_origin
-	from kamra.authz import doa_floor_bridge_active
+	from kamra.authz import _pin_scope_allows, _property_company, doa_floor_bridge_active
 
 	if is_agent_origin() or doa_floor_bridge_active():
+		return False
+	if not _pin_scope_allows(frappe.session.user, doc.property, _property_company(doc.property)):
 		return False
 	if not doc.has_discount():
 		return True
@@ -11363,7 +11365,7 @@ def _can_self_approve_charged_nights(doc) -> bool:
 		return False
 	# A waived discount gate still verifies a voluntarily supplied PIN against
 	# a separate approver. FolioView always supplies one.
-	return not (gov["needs_supervisor"] or gov["approval_waived_by_policy"])
+	return gov["reason_ok"] and not (gov["needs_supervisor"] or gov["approval_waived_by_policy"])
 
 
 def _charged_night_correction_block(doc) -> str | None:

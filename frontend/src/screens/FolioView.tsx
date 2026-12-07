@@ -12,7 +12,7 @@ import ReceiptTransferDialog from "../components/ReceiptTransferDialog"
 import CreditRebillDialog from "../components/CreditRebillDialog"
 import { ResponsiveList, Popin } from "../components/ui/responsive-list"
 import { flushSync } from "react-dom"
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeft, ArrowRightLeft, Printer } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
@@ -462,9 +462,17 @@ export default function FolioView() {
   const [correction, setCorrection] = useState({ reason: "", pin: "" })
 
   const latestLoad = useRef(0)
+  const activeFolio = useRef(name)
+  useLayoutEffect(() => {
+    activeFolio.current = name
+    return () => {
+      activeFolio.current = undefined
+      latestLoad.current++
+    }
+  }, [name])
   const [acceptedInvoiceLoadSeq, setAcceptedInvoiceLoadSeq] = useState<number | null>(null)
   const load = useCallback(() => {
-    if (!name) return
+    if (!name || name !== activeFolio.current) return
     const request = ++latestLoad.current
     setAcceptedInvoiceLoadSeq(null)
     call<InvoiceData>("kamra.api.folio_invoice", { folio: name })
