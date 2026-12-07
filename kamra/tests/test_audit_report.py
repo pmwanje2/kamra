@@ -779,31 +779,141 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		frappe.get_doc({"doctype": "Room Block", "room": room, "property": PROP_A,
 		                "reason": "Maintenance", "block_status": "Active", "from_date": start, "to_date": end}).db_insert()
 
+	def _r4_run(self):
+		import json
+		summary = {"room_charges_posted": 2, "amount_posted": 100, "fixed_charges_amount": 105,
+		           "package_elements_amount": 25, "package_breakage_total": 7, "future_amount": 11}
+		pack = {"run": summary, "future_financial_section": {"total": 123},
+		        "in_house": [{"reservation": "R1", "rate": 77, "balance": 105}]}
+		return frappe.get_doc({"doctype": "Night Audit Run", "property": PROP_A, "business_date": TODAY,
+		                       "status": "Completed", "amount_posted": 100, "report_pack": json.dumps(pack)}
+		                      ).insert(ignore_permissions=True)
+
 	def test_history_and_document_enforce_figure_roles(self):
-		from frappe.client import get
+		from frappe import client
 		from kamra import night_audit
 		from kamra.tests.audit_fixtures import ensure_user
-		run = frappe.get_doc({"doctype": "Night Audit Run", "property": PROP_A, "business_date": TODAY,
-		                      "status": "Completed", "amount_posted": 105, "report_pack": '{"gross":105}',
-		                      "log": "posted no-show charge 105", "acknowledgements": '[{"amount":105}]'}
-		                     ).insert(ignore_permissions=True)
-		for role in ("Front Desk", "Finance"):
-			user = ensure_user("ut-run-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
-			frappe.set_user(user)  # nosemgrep: frappe-setuser -- role matrix test
-			try:
+		dt = "Night Audit Run"
+		run = self._r4_run()
+		financial = ("Finance", "Hotel Admin", "Night Auditor", "System Manager")
+		accounts = ("Accounts Manager", "Accounts User")
+		users = {role: ensure_user("ut-run-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
+		         for role in (*financial, *accounts, "Front Desk")}
+		try:
+			for custom in (False, True):
+				if custom:
+					for role in users:
+						frappe.get_doc({"doctype": "Custom DocPerm", "parent": dt, "parenttype": "DocType",
+						                "parentfield": "permissions", "role": role, "permlevel": 0, "read": 1}).db_insert()
+					frappe.clear_cache(doctype=dt)
+				for role in (*financial, *(accounts if custom else ())):
+					with self.subTest(role=role, custom=custom):
+						frappe.set_user(users[role])  # nosemgrep: frappe-setuser -- role matrix test
+						doc = client.get(dt, run.name)
+						self.assertEqual((doc["amount_posted"], doc["report_pack"]), (100, run.report_pack))
+				frappe.set_user(users["Front Desk"])  # nosemgrep: frappe-setuser -- role matrix test
 				history, = night_audit.night_audit_history(PROP_A, from_date=TODAY, to_date=TODAY)
-				doc = get("Night Audit Run", run.name)
-				self.assertEqual((doc["status"], history["status"], history["has_pack"]), ("Completed", "Completed", True))
-				with self.subTest(role=role, channel="history"):
-					self.assertEqual(history.get("amount_posted"), 105 if role == "Finance" else None)
-				for field in ("report_pack", "amount_posted", "log", "acknowledgements"):
-					with self.subTest(role=role, field=field):
-						if role == "Finance":
-							self.assertEqual(doc.get(field), run.get(field))
-						else:
-							self.assertFalse(doc.get(field))
-			finally:
+				self.assertEqual((history["status"], history["has_pack"]), ("Completed", True))
+				self.assertNotIn("amount_posted", history)
+				for read in (frappe.get_doc, client.get):
+					with self.subTest(read=read.__name__, custom=custom), self.assertRaises(frappe.PermissionError):
+						read(dt, run.name)
+				with self.subTest(read="list", custom=custom):
+					self.assertFalse(frappe.get_list(dt, filters={"name": run.name}, fields=["name"]))
+				with self.subTest(read="value", custom=custom):
+					self.assertFalse(client.get_value(dt, "name", {"name": run.name}))
 				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore test user
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore test user
+			frappe.db.delete("Custom DocPerm", {"parent": dt, "role": ("in", tuple(users))})
+			frappe.clear_cache(doctype=dt)
+
+	def test_audit_financial_readers_cannot_close_or_rebuild(self):
+		from frappe.core.doctype.doctype.doctype import validate_permissions
+		from kamra import api, night_audit
+		from kamra.tests.audit_fixtures import ensure_user
+		run = self._r4_run()
+		meta = frappe.get_doc("DocType", "Night Audit Run")
+		with self.subTest(schema="standard permissions"):
+			validate_permissions(meta)
+			grants = [p for p in meta.permissions if p.role == "Revenue Manager"]
+			self.assertEqual([(p.permlevel, p.read, p.write, p.create) for p in grants], [(0, 1, 0, 0)])
+		for role in ("Revenue Manager", "Owner Approver"):
+			user = ensure_user("ut-read-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
+			frappe.set_user(user)  # nosemgrep: frappe-setuser -- read-only audit persona
+			try:
+				with self.subTest(role=role, action="history"):
+					row, = night_audit.night_audit_history(PROP_A, from_date=TODAY, to_date=TODAY)
+					self.assertEqual(row["amount_posted"], 100)
+				with self.subTest(role=role, action="pack"):
+					answer = night_audit.night_audit_pack(run.name)
+					self.assertEqual(answer["pack"]["run"]["fixed_charges_amount"], 105)
+					self.assertFalse(answer["can_rebuild"])
+				for fn, arg in ((api.run_night_audit, PROP_A), (night_audit.rebuild_audit_pack, run.name)):
+					with self.assertRaises(frappe.PermissionError):
+						fn(arg)
+			finally:
+				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore fixture user
+
+	def test_desk_saved_pack_uses_operational_allowlists(self):
+		from kamra import night_audit
+		from kamra.tests.audit_fixtures import ensure_user
+		run = self._r4_run()
+		user = ensure_user("ut-view-desk@kamra.local", ["Front Desk"])
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- front desk pack reader
+		try:
+			answer = night_audit.night_audit_pack(run.name)
+			self.assertEqual(answer["pack"]["run"], {"room_charges_posted": 2})
+			self.assertNotIn("future_financial_section", answer["pack"])
+			self.assertEqual(answer["pack"]["in_house"], [{"reservation": "R1"}])
+			self.assertNotIn("amount_posted", answer["run"])
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore fixture user
+
+	def test_desk_closes_existing_draft_with_operational_response(self):
+		from kamra import api, night_audit
+		from kamra.tests.audit_fixtures import ensure_user
+		self._daily_folio()
+		user = ensure_user("ut-close-desk@kamra.local", ["Front Desk"])
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- front desk close
+		try:
+			with patch.object(night_audit, "run_checks", return_value=[]):
+				self.assertTrue(any(r["property"] == PROP_A for r in night_audit.eod_overview()))
+				draft = night_audit.eod_session(PROP_A)["audit"]
+				night_audit.eod_progress(PROP_A, notes="Desk handover")
+				result = api.run_night_audit(PROP_A)
+			self.assertEqual((result["audit"], result["status"], result["room_charges_posted"]), (draft, "Completed", 1))
+			money = {"amount_posted", "fixed_charges_amount", "package_elements_amount", "package_breakage_total"}
+			self.assertFalse(money.intersection(result))
+			self.assertFalse(money.intersection(night_audit.night_audit_pack(draft)["pack"]["run"]))
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore fixture user
+		self.assertTrue(money.issubset(night_audit.night_audit_pack(draft)["pack"]["run"]))
+
+	def test_native_room_reconciliation_uses_linked_folio_principal(self):
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		stay, folio = self._daily_folio()
+		bill = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                        room=self.room, order_type="Room Service")["order"]
+		pos.deliver_order(bill)
+		charge, = frappe.get_doc("Folio", folio).charges
+		self.assertEqual(charge.amount, 200)
+
+		def settlement():
+			row, = audit_report.build(PROP_A, TODAY)["periods"][0]["outlet_reconciliation"]
+			return tuple(row[k] for k in ("gross", "room_postings", "difference", "status"))
+
+		valid = (200, 200, 0, "Balanced")
+		self.assertEqual(settlement(), valid)
+		window = folio_mod.open_window(stay.name, window_no=2)
+		folio_mod.transfer_charge(folio, charge.name, window)
+		self.assertEqual(settlement(), valid)
+		moved, = frappe.get_doc("Folio", window).charges
+		parts = folio_mod.split_charge(window, moved.name, folio, percent=30)
+		self.assertEqual(settlement(), valid)
+		frappe.db.set_value("Folio Charge", parts["kept_row"], "amount", 130)
+		self.assertEqual(settlement(), (200, 190, 10, "Out of Balance"))
 
 	def test_same_day_cancellation_keeps_earned_room_revenue(self):
 		from kamra import api
