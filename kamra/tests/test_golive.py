@@ -218,3 +218,75 @@ class TestOpeningFees(AuditTestCase):
 		doc = frappe.get_doc("Folio", name)
 		self.assertCountEqual([row.charge_type for row in doc.charges], ["Cleaning Fee", "Pet Charge"])
 		self.assertEqual((preview, doc.balance), (36, 36))
+
+	def test_cross_stay_opening_balance_transfer_keeps_original_import_idempotent(self):
+		room = make_room(PROP_A, self.stay.room_type, "102")
+		payer = make_reservation(PROP_A, self.stay.room_type, TODAY, d(2), room=room)
+		for stay in (self.stay, payer):
+			stay.flags.carried_forward = True
+			stay.status = "Checked In"
+			stay.save()
+		opening = "Type,Room,Amount\nIn-house,101,12600\n"
+		self.assertEqual(golive.run_opening(PROP_A, opening)["posted"]["in_house"], 1)
+		guest = frappe.get_doc("Folio", folio.existing_guest_window(self.stay.name).name)
+		charge = guest.charges[0]
+		# Legacy imports carry the reservation only on their guest window.
+		frappe.db.set_value("Folio Charge", charge.name, "reservation", None)
+		moved = api.transfer_folio_charges(guest.name, [charge.name], to_reservation=payer.name,
+		                                  reason="Second room is paying")
+		retry = golive.run_opening(PROP_A, opening)
+		target = frappe.get_doc("Folio", moved["to_folio"])
+		self.assertEqual((retry["already_posted"], guest.reload().balance + target.balance,
+		                  target.charges[0].reservation), (1, 12600, self.stay.name))
+
+	def test_scheduled_pet_and_cleaning_do_not_replace_quoted_stay_fees(self):
+		from kamra import fixed_charges
+		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
+
+		self.stay.db_set("pets", 0)
+		for code, fee, description in (("8131", "Pet Charge", "Grooming"),
+		                               ("8132", "Cleaning Fee", "Laundry service")):
+			_ensure_txn_code(code, description, fee, PROP_A)
+			fixed_charges.save_fixed_charge(self.stay.name, {
+				"transaction_code": code, "charge_type": fee, "description": description,
+				"unit_price": 5, "frequency": "On Arrival", "window_no": 2,
+			})
+		posted = fixed_charges.post_fixed_charges_for_date(self.stay, TODAY, trigger="arrival")
+		self.assertEqual((posted["count"], posted["amount"]), (2, 10))
+		extra = frappe.get_doc("Folio", {"reservation": self.stay.name, "window_no": 2})
+		self.stay.db_set("pets", 1)
+		self.stay.quote_snapshot = {"line_items": [
+			{"component": "cleaning_fee", "amount": 10, "tax_amount": 2},
+			{"component": "pet_charge", "amount": 20, "tax_amount": 4},
+		]}
+		self.assertEqual(folio.reservation_advance_balance(self.stay, None), 36)
+		guest = frappe.get_doc("Folio", folio.open_folio(self.stay))
+		self.assertCountEqual([(c.charge_type, c.total) for c in guest.charges],
+		                      [("Cleaning Fee", 12), ("Pet Charge", 24)])
+		pet = next(c for c in guest.charges if c.charge_type == "Pet Charge")
+		api.transfer_folio_charge(guest.name, pet.name, extra.name)
+		folio.open_folio(self.stay)
+		self.assertEqual((guest.reload().balance, extra.reload().balance), (12, 34))
+
+	def test_transferred_grooming_charge_keeps_its_schedule_and_transfer_retry(self):
+		from kamra import fixed_charges
+		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
+
+		self.stay.db_set("pets", 0)
+		code = _ensure_txn_code("8131", "Grooming", "Pet Charge", PROP_A)
+		fixed_charges.save_fixed_charge(self.stay.name, {
+			"transaction_code": code, "unit_price": 5, "frequency": "On Arrival", "window_no": 2,
+		})
+		guest = frappe.get_doc("Folio", folio.open_folio(self.stay))
+		extra = frappe.get_doc("Folio", {"reservation": self.stay.name, "window_no": 2})
+		ids = [extra.charges[0].name]
+		for _ in range(2):
+			api.transfer_folio_charges(extra.name, ids, to_folio=guest.name,
+			                          idempotency_key="move-grooming")
+		self.stay.db_set("pets", 1)
+		self.stay.quote_snapshot = {"line_items": [{"component": "pet_charge", "amount": 20, "tax_amount": 4}]}
+		window = folio.existing_guest_window(self.stay.name)
+		before = guest.reload().balance
+		self.assertEqual(folio.reservation_advance_balance(self.stay, window), before + 24)
+		folio.open_folio(self.stay)
+		self.assertEqual((guest.reload().balance, extra.reload().balance), (before + 24, 0))
