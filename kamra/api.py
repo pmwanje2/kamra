@@ -1801,19 +1801,19 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		"Cashier", doc.property, reservation=doc.reservation, guest=doc.guest
 	)
 	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode
-	from kamra.masters import default_mode_for_tender, is_system_payment_method, payment_tender_type
+	from kamra.masters import payment_tender_type
 	assert_payment_mode(doc.property, mode, currency)
 	from kamra.business_date import get_business_date
-	from kamra.cashier import assert_cashier_mode_allowed, record_cashier_txn
+	from kamra.cashier import authorized_posting_mode, record_cashier_txn
 	from kamra.ledger import _round_currency, home_currency, payment_rate
 	from kamra.pricing import _minor_unit
-	assert_cashier_mode_allowed(doc.property, mode)
 	bd = get_business_date(doc.property)
 	# Property currency — never leave Folio Payment on the INR schema default (#341)
 	currency_home = home_currency(doc.property)
 	fx = None
 	currency = (currency or "").strip().upper()
 	foreign = bool(currency and currency != currency_home)
+	mode = authorized_posting_mode(doc.property, mode, foreign=foreign)
 	tender = payment_tender_type(mode, doc.property)
 	if tender == "Foreign Cash":
 		if not foreign:
@@ -1825,9 +1825,6 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
-		if tender == "Cash" and is_system_payment_method(mode, doc.property):
-			mode = default_mode_for_tender(doc.property, "Foreign Cash")
-			assert_cashier_mode_allowed(doc.property, mode)
 		r = payment_rate(doc.property, currency, amount)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
@@ -2017,6 +2014,12 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 			approver = verify_supervisor(doc.property, supervisor_user, supervisor_pin,
 			                             roles=SUPERVISOR_ROLES, requester=frappe.session.user)
 		action = action_type or action
+		if action == "reclassify_tender" and destination_mode:
+			from kamra.cashier import authorized_posting_mode
+			from kamra.corrections import _row
+
+			row, _charge = _row(doc, payment_row)
+			destination_mode = authorized_posting_mode(doc.property, destination_mode, foreign=bool(row.get("fx_amount")))
 		result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row,
 			action=action, reason_code=reason_code, reason_text=reason_note or reason,
 			new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
@@ -2070,7 +2073,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		home_currency,
 		payment_rate,
 	)
-	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, money_text
+	from kamra.cashier import authorized_posting_mode
+	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode, money_text
 	from kamra.masters import default_mode_for_tender, payment_tender_type
 	from kamra.pricing import _minor_unit
 
@@ -2099,6 +2103,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 				pay.mode if pay_tender in FOREIGN_CURRENCY_TENDER_TYPES
 				else default_mode_for_tender(doc.property, "Foreign Cash")
 			)
+			mode = authorized_posting_mode(doc.property, mode, foreign=True)
 			if payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES:
 				frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 			if amount in (None, ""):
@@ -2147,6 +2152,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	elif foreign:
 		if amount in (None, "") or not mode:
 			frappe.throw(_("Give the amount and the mode to refund."))
+		assert_payment_mode(doc.property, mode, req_ccy)
+		mode = authorized_posting_mode(doc.property, mode, foreign=True)
 		if payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES:
 			frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 		fx_places = _minor_unit(req_ccy)
@@ -2168,7 +2175,6 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	# matrix. A return linked to a historical payment retains its own rules.
 	validate_home_mode = not payment_row and not foreign
 	if validate_home_mode:
-		from kamra.localization import assert_payment_mode
 		assert_payment_mode(doc.property, mode, home)
 	from kamra.folio import _security_deposit_row_ids, payment_savepoint
 	# Only security-bearing Guest windows can shift a settled sibling's allocation.

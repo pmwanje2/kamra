@@ -4,7 +4,7 @@ import { Lock, Pencil, Plus, Route as RouteIcon, X } from "lucide-react"
 import { call, getCurrentProperty } from "../lib/api"
 import { folioLabel, windowBadge, windowBalance, type SiblingFolio } from "../lib/folioLabel"
 import { useT } from "../lib/i18n"
-import { fmtMoney, type MoneyContext, useLocale } from "../lib/money"
+import { fmtMoney, type MoneyContext } from "../lib/money"
 import { Button } from "./ui/button"
 
 export interface FolioWindowTabItem extends SiblingFolio {
@@ -29,6 +29,7 @@ const isEmptyWindow = (w: SiblingFolio) => !w.grand_total && !w.payments_total
 
 export default function FolioWindowTabs({
   currentFolio,
+  paymentModes,
   property,
   windows,
   currency,
@@ -44,6 +45,7 @@ export default function FolioWindowTabs({
   act,
 }: {
   currentFolio: string
+  paymentModes: string[]
   property?: string
   windows: FolioWindowTabItem[]
   currency: string
@@ -60,7 +62,6 @@ export default function FolioWindowTabs({
 }) {
   const { t } = useT()
   const moneyContext = money ?? { currency }
-  const loc = useLocale()
   const [popover, setPopover] = useState<"add" | "edit" | null>(null)
   const [companies, setCompanies] = useState<CompanyOption[]>([])
   const [agents, setAgents] = useState<AgentOption[]>([])
@@ -78,7 +79,7 @@ export default function FolioWindowTabs({
   const [payeeAgent, setPayeeAgent] = useState("")
   const [requestedMethod, setPaymentMethod] = useState("")
   const modes = [...new Set([
-    ...loc.payment_modes,
+    ...paymentModes,
     ...(payeeType === "Guest" ? [] : ["Company Credit"]),
     ...(popover === "edit" && activeWindow?.payment_method ? [activeWindow.payment_method] : []),
   ])]

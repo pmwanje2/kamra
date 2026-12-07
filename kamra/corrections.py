@@ -178,7 +178,7 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 def correct(folio, name, action, code, note, key, pin, supervisor_user, supervisor_pin, amount, destination):
 	from kamra.api import _refund_folio_payment
 	from kamra.authz import require_cashier_pin, verify_supervisor
-	from kamra.cashier import record_cashier_txn, require_open_session
+	from kamra.cashier import authorized_posting_mode, record_cashier_txn, require_open_session
 	from kamra.folio import _recalculate, reconcile_reservation_advance, settlement_balance, void_charge
 	from kamra.ledger import home_currency, record_payment_ledger
 	from kamra.localization import assert_payment_mode
@@ -252,16 +252,19 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	amount = amount or opts["residual"]
 	repost = action == "reclassify_tender"
 	from kamra.masters import default_mode_for_tender, payment_tender_type
-	dest_tender = payment_tender_type(destination, doc.property) if repost else None
+	dest_tender = None
 	row_tender = payment_tender_type(row.mode, doc.property)
 	if repost:
+		requested = destination
+		if destination:
+			destination = authorized_posting_mode(doc.property, destination, foreign=bool(row.fx_amount))
+			dest_tender = payment_tender_type(destination, doc.property)
 		if not destination or destination == row.mode or (not row.fx_amount and dest_tender == "Foreign Cash"):
 			frappe.throw("Choose a different valid destination tender.")
 		# Only Foreign Cash / Bank Transfer retain the original FX snapshot when reposted.
 		currency = (row.currency if row.fx_amount and dest_tender in ("Foreign Cash", "Bank Transfer")
 		            else home_currency(doc.property))
-		assert_payment_mode(doc.property, destination,
-		                    currency, pack_only=True)
+		assert_payment_mode(doc.property, requested, currency, pack_only=True)
 		if any(p.get("idempotency_key") == key + ":repost" for p in doc.payments):
 			frappe.throw("Repost retry key already used.")
 	# Partial refunds pay out home money. Bookkeeping reversals negate the original tender.

@@ -541,16 +541,22 @@ def tender_choices(property: str, *, cash_fx_allowed: bool = True) -> list[dict]
 	]
 
 
-def _foreign_cash_mapping(property, matrix):
-	"""Resolve the enabled posting method before considering a bridge's grouped Cash row."""
-	from kamra.masters import (
-		default_mode_for_tender, disabled_payment_methods, is_system_payment_method, payment_tender_type,
-	)
+def foreign_cash_posting_mode(property: str) -> str | None:
+	"""The enabled local method that receives foreign notes."""
+	from kamra.masters import default_mode_for_tender, disabled_payment_methods, payment_tender_type
 
 	posted = default_mode_for_tender(property, "Foreign Cash")
 	if posted in disabled_payment_methods(property) or payment_tender_type(posted, property) != "Foreign Cash":
 		return None
-	if matrix is None or any(row["mode"] == posted for row in matrix):
+	return posted
+
+
+def _foreign_cash_mapping(property, matrix):
+	"""Resolve the enabled posting method before considering a bridge's grouped Cash row."""
+	from kamra.masters import default_mode_for_tender, is_system_payment_method
+
+	posted = foreign_cash_posting_mode(property)
+	if posted is None or matrix is None or any(row["mode"] == posted for row in matrix):
 		return posted
 	# A property-defined notes method needs its own mapping. Only the
 	# standard notes method can use a bridge that groups all notes under Cash.
@@ -669,7 +675,7 @@ def front_desk_vocabulary(pack, property: str | None = None) -> dict:
 		"id_type_hints": dict(getattr(pack, "ID_TYPE_HINTS", None) or {}),
 		"payment_modes": payment_modes(pack, property),
 		"payment_tender_types": payment_tender_types(property),
-		"cash_fx_posting_mode": (_foreign_cash_mapping(property, None)
+		"cash_fx_posting_mode": (foreign_cash_posting_mode(property)
 		                         if is_system_payment_method("Cash", property) else "Cash"),
 		"instant_payment_modes": instant_payment_modes(pack, property),
 		"outlet_payment_modes": outlet_payment_modes(pack, property),

@@ -641,7 +641,7 @@ export default function FolioView() {
     button.focus()
   }, [wantsAdvanceBill, data])
 
-  if (!data)
+  if (!data || data.folio.name !== name)
     return error ? (
       <div className="my-6 rounded-lg border border-danger-line bg-danger-subtle px-4 py-3 text-sm text-danger-ink">
         {translate(error)}
@@ -932,6 +932,7 @@ export default function FolioView() {
       {windowTabs.length > 0 && (
         <FolioWindowTabs
           currentFolio={folio.name}
+          paymentModes={tenderLocale.payment_modes}
           property={folioProperty}
           windows={windowTabs}
           currency={home}
@@ -1875,8 +1876,11 @@ export default function FolioView() {
                         )}
                         {canRequestCorrection && <RowCorrection folio={folio.name} row={p.name}
                           home={home} currency={Number(p.fx_amount) > 0 ? p.currency || home : home}
-                          tenderTypes={tenderLocale.payment_tender_types}
-                          modes={availableTenders.filter(({ mode }) => mode !== p.mode && tenderTypeOf(tenderLocale, mode) !== "Payment Link")} act={act} />}
+                          localeReady={!!tenderLocale.currency && tenderLocale.currency === home}
+                          cashFxPostingMode={tenderLocale.cash_fx_posting_mode}
+                          tenderTypes={tenderLocale.payment_tender_types ?? {}}
+                          modes={availableTenders.filter(({ mode }) => mode !== p.mode && tenderTypeOf(tenderLocale, mode) !== "Payment Link"
+                            && !(Number(p.fx_amount) > 0 && mode === "Cash" && tenderLocale.cash_fx_posting_mode === p.mode))} act={act} />}
                       </div>
                     </li>
                   )

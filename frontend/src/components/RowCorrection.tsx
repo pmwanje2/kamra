@@ -28,6 +28,8 @@ export default function RowCorrection({
   row,
   modes,
   tenderTypes,
+  cashFxPostingMode,
+  localeReady = true,
   home = "",
   currency = home,
   act,
@@ -37,6 +39,8 @@ export default function RowCorrection({
   row: string
   modes: TenderMode[]
   tenderTypes?: Record<string, string>
+  cashFxPostingMode?: string | null
+  localeReady?: boolean
   home?: string
   currency?: string
   act: (fn: () => Promise<unknown>, onError: (message: string) => void) => Promise<void>
@@ -63,12 +67,13 @@ export default function RowCorrection({
     approvals =
       action?.requires.includes("supervisor_user") ||
       (selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
-  // Reposting to an FX tender (Foreign Cash or Bank Transfer tender_type) retains
-  // the original rate. Other tenders repost the original home value.
+  const refundLocaleUnavailable = id === "partial_refund" && !localeReady
+  // Foreign notes (including system Cash) and wire transfers retain the original rate.
   const resolvedTypes = tenderTypes ?? loc.payment_tender_types
   const destinations = modes.flatMap(({ mode: m, currencies }) => {
     const tt = tenderTypeOf({ payment_tender_types: resolvedTypes }, m)
-    const targetCode = tt === "Foreign Cash" || tt === "Bank Transfer" ? currency : home
+    const cashAlias = tt === "Cash" && m === "Cash" && cashFxPostingMode !== "Cash"
+    const targetCode = cashAlias || tt === "Foreign Cash" || tt === "Bank Transfer" ? currency : home
     return currencies.includes(targetCode) ? [{ mode: m, currencies: [targetCode] }] : []
   })
   const destinationCurrency = destinations.find((m) => m.mode === mode)?.currencies[0] ?? currency
@@ -112,7 +117,7 @@ export default function RowCorrection({
   }
   async function submit(pinOrEvent?: string | MouseEvent<HTMLButtonElement>) {
     const enteredPin = typeof pinOrEvent === "string" ? pinOrEvent : undefined
-    if (!options || loading) return
+    if (!options || loading || refundLocaleUnavailable) return
     const problems: string[] = []
     if (!code) problems.push(t("Choose a reason code."))
     if (!note.trim()) problems.push(t("Enter a reason note."))
@@ -269,7 +274,7 @@ export default function RowCorrection({
               )}
               <button
                 className="min-h-11 rounded bg-accent-fill-hover px-3 py-2 font-semibold text-on-solid disabled:opacity-50"
-                disabled={loading}
+                disabled={loading || refundLocaleUnavailable}
                 onClick={submit}
               >
                 {t("Confirm correction")}

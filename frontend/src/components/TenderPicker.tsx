@@ -91,9 +91,9 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
           : currencies.filter((c) => c === home)
     byMode.set(mode, [...(byMode.get(mode) ?? []), ...allowed])
   }
-  const standardNotes = loc.cash_fx_posting_mode === undefined || loc.cash_fx_posting_mode === "Foreign Cash"
-  if (standalone && !gotForeignCash && cashCodes.length && standardNotes) {
-    byMode.set("Foreign Cash", cashCodes)
+  const notesMode = loc.cash_fx_posting_mode === undefined ? "Foreign Cash" : loc.cash_fx_posting_mode
+  if (standalone && notesMode && notesMode !== "Cash" && !byMode.has(notesMode) && foreign.length) {
+    byMode.set(notesMode, foreign)
   }
   const allowedSet = Array.isArray(loc.cashier_allowed_modes) ? new Set(loc.cashier_allowed_modes) : null
   return [...byMode]

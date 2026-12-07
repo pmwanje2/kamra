@@ -103,6 +103,21 @@ def assert_cashier_mode_allowed(property: str, mode: str | None, user: str | Non
 		)
 
 
+def authorized_posting_mode(property: str, mode: str, *, foreign: bool) -> str:
+	"""Check the requested tender and the tender that will appear on the folio and till."""
+	from kamra.localization import foreign_cash_posting_mode
+	from kamra.masters import is_system_payment_method, payment_tender_type
+
+	assert_cashier_mode_allowed(property, mode)
+	if foreign and payment_tender_type(mode, property) == "Cash" and is_system_payment_method(mode, property):
+		posted = foreign_cash_posting_mode(property)
+		if posted is None:
+			frappe.throw(frappe._("No foreign cash payment method is enabled at this property."))
+		assert_cashier_mode_allowed(property, posted)
+		return posted
+	return mode
+
+
 def _ccy_places(code: str | None) -> int:
 	if not code:
 		return 2
