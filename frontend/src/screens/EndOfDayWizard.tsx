@@ -1159,11 +1159,13 @@ export default function EndOfDayWizard() {
               <span className="text-muted-ink">
                 {ahead
                   ? t("The business date is ahead of the server date. The audit for it can run once that day has started.")
-                  : blockers.length
-                    ? t("Fix or override {n} blocking check(s) to close the day.", { n: blockers.length })
-                    : needs.length
-                      ? t("Warnings do not stop the close. Look them over first.")
-                      : t("Everything is clear. Closing posts room and tax for every in-house guest and rolls the date. It cannot be undone.")}
+                  : blockers.some(unverifiedOutlet)
+                    ? t("Restore outlet verification before closing the day.")
+                    : blockers.length
+                      ? t("Fix or override {n} blocking check(s) to close the day.", { n: blockers.length })
+                      : needs.length
+                        ? t("Warnings do not stop the close. Look them over first.")
+                        : t("Everything is clear. Closing posts room and tax for every in-house guest and rolls the date. It cannot be undone.")}
               </span>
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-subtle" aria-hidden>

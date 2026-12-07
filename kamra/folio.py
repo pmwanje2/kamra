@@ -4024,6 +4024,10 @@ def run_night_audit(property: str, business_date: str | None = None,
 			auto=True)
 	elif gl_blocker:
 		frappe.throw(frappe._("Accounting GL control tie-out must be cleared before closing."))
+	else:
+		for blocker in blockers:
+			if na._unverified_outlet(blocker):
+				frappe.throw(blocker["action"])
 
 	log_lines = []
 	folios_opened = charges_posted = no_shows = 0
