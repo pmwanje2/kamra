@@ -191,3 +191,35 @@ it("ignores A's late allowance callback while loading and after accepting B", as
     expect(host.textContent).toContain("Correct charged nights")
   } finally { await close() }
 })
+
+it.each([false, true, undefined])("submits a correction with preview PIN requirement %s", async requiresPin => {
+  const { host, close } = await openFolioA(name => invoiceFor(name, true), () => ({
+    nights: [{ date: "2030-01-01", charged: 20, new: 10 }], requires_pin: requiresPin,
+  }))
+  async function enter(input: HTMLInputElement, value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  try {
+    const button = Array.from(host.querySelectorAll("button")).find(el => el.textContent === "Correct")!
+    const form = button.parentElement!
+    expect(button.disabled).toBe(true)
+    await enter(form.querySelector('input[placeholder="Reason (required)"]')!, "Tariff correction")
+    const pin = form.querySelector<HTMLInputElement>('input[type="password"]')
+    if (requiresPin === false) {
+      expect(pin).toBeNull()
+    } else {
+      expect(button.disabled).toBe(true)
+      await enter(pin!, "2468")
+    }
+    expect(button.disabled).toBe(false)
+    await act(async () => button.click())
+    const submissions = rpc.mock.calls.filter(([method, args]) =>
+      method === "kamra.api.correct_charged_nights" && !args.dry_run)
+    expect(submissions).toStrictEqual([["kamra.api.correct_charged_nights", {
+      reservation: "RES-A", reason: "Tariff correction", ...(requiresPin === false ? {} : { pin: "2468" }),
+    }]])
+  } finally { await close() }
+})

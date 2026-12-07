@@ -132,3 +132,27 @@ class FolioInvoiceCapabilityTest(RateMatrixHarness):
 		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], True)
 		self.company_scope.return_value = {"Other Company"}
 		self.assertIs(self.api.folio_invoice(self.bill.name)["charged_night_correction"], False)
+
+	def test_pin_status_refusal_still_opens_the_folio(self):
+		for error in (self.frappe.PermissionError, self.frappe.ValidationError):
+			with self.subTest(error=error), patch.object(
+				self.authz, "approval_pin_state", side_effect=error("This account cannot manage approval PINs.")
+			):
+				invoice = self.api.folio_invoice(self.bill.name)
+				self.assertEqual(invoice["folio"]["name"], self.bill.name)
+				self.assertIs(invoice["charged_night_correction"], False)
+
+	def test_correction_preview_reports_pin_requirement_at_waiver_limit(self):
+		self.stay.requote = lambda: []
+		self.stay.quote_night_rows = lambda quote: []
+		self.stay.hold_charged_nights = lambda rows, correct: {
+			"nights": [{"action": "corrected"}],
+			"lines": [{"night": "2026-12-01", "amount": amount, "gst_rate": 0}
+			          for amount in (-100, 150)],
+		}
+		self.setting.side_effect = lambda prop, key, *args: (
+			0 if key == "approval_pin_manager_resign" else "Correct back-dated rates")
+		for limit, required in ((50, False), (49, True)):
+			with self.subTest(limit=limit), patch.object(self.authz, "floor_override_max_amount", return_value=limit):
+				preview = self.api.correct_charged_nights(self.stay.name, dry_run=1)
+				self.assertIs(preview["requires_pin"], required)
