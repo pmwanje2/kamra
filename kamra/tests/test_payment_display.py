@@ -22,7 +22,11 @@ class TestPaymentDisplay(IntegrationTestCase):
 		self.stay = frappe._dict(status="Checked In", check_in_date="2030-01-02")
 		self.enterContext(patch.object(frappe.db, "get_value", side_effect=lambda dt, key, fields, **kw:
 			self.stay.get(fields) if isinstance(fields, str) else self.stay))
-		self.enterContext(patch.object(frappe.db, "exists", return_value=True))
+		def exists(doctype, filters):
+			if doctype == "Payment Entry" and isinstance(filters, dict):
+				return filters == {"name": self.pe.name, "reference_no": self.pe.reference_no}
+			return True
+		self.enterContext(patch.object(frappe.db, "exists", side_effect=exists))
 		self.allowed = self.enterContext(patch.object(frappe, "has_permission", return_value=True))
 		self.enterContext(patch.object(display, "effective_payment_methods", side_effect=lambda prop, enabled_only: [
 			method for method in self.methods if not (enabled_only and method.disabled)]))
