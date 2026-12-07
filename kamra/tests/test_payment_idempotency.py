@@ -31,6 +31,13 @@ class TestPaymentIdempotency(AuditTestCase):
 	def _payment_count(self, folio: str) -> int:
 		return len(frappe.get_doc("Folio", folio).payments)
 
+	def test_invoice_reports_precision_of_historical_settlement_balance(self):
+		frappe.db.set_value("Folio", self.folio, "balance", 100.25)
+		with patch("kamra.ledger._currency_places", return_value=0):
+			invoice = api.folio_invoice(self.folio)
+		self.assertEqual(invoice["settlement_balance"], 100.25)
+		self.assertEqual(invoice["currency_decimals"], 2)
+
 	def test_add_folio_payment_key_replays(self):
 		first = api.add_folio_payment(
 			self.folio, "Cash", 100, kind="Payment",

@@ -302,6 +302,13 @@ describe("Blocker 4: splitPayment & CheckOutDialog dynamic 0/2/3dp precision", (
     id: key, key, mode, amount, reference,
   })
 
+  it("validates the amounts that can be posted on each historical UGX split line", () => {
+    const lines = [line("50.124"), line("50.124", "Cash", "", "k2")]
+    expect(splitProblem(lines, 100.25, s => s, "UGX", 2)).not.toBeNull()
+    expect(splitTotals(lines, 100.25, "UGX", 2)).toEqual({ entered: 100.24, left: 0.01 })
+    expect(splitProblem([line("50.12"), line("50.13")], 100.25, s => s, "UGX", 2)).toBeNull()
+  })
+
   it("preserves KWD 3dp in splitTotals, splitProblem, and allocate without overpaying 5 fils", () => {
     setCurrency("KWD")
     expect(splitTotals([line("10.005")], 10.005)).toEqual({ entered: 10.005, left: 0 })

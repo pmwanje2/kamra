@@ -36,7 +36,8 @@ vi.mock("../src/lib/api", async (original) => ({
   ...await original<typeof import("../src/lib/api")>(), call: vi.fn(),
 }))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Hotel Admin"] }) }))
-vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({ ensureUnlocked: async () => {} }) }))
+const { unlock } = vi.hoisted(() => ({ unlock: vi.fn(async (_property?: string) => {}) }))
+vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: (property?: string) => ({ ensureUnlocked: (target = property) => unlock(target) }) }))
 
 let host: HTMLDivElement
 let root: Root
@@ -284,7 +285,7 @@ it("settles an outlet bill using the displayed mode after checkout refresh", asy
 })
 
 function posBill(state: "open" | "paid", paidMode = "Mobile Money") {
-  const bill = { name: "MEAL", label: "Lunch", order_type: "Takeaway", state, status: "Confirmed",
+  const bill = { name: "MEAL", property: "Restaurant Hotel", label: "Lunch", order_type: "Takeaway", state, status: "Confirmed",
     payment_mode: state === "paid" ? paidMode : "", creation: "2031-03-12 10:00:00",
     items: [], order_total: 100 }
   vi.mocked(call).mockImplementation(async method => {
@@ -322,6 +323,7 @@ it("revalidates a pending POS settlement against the current home-currency metho
   for (const mode of ["Card", "Bank Transfer", "Mobile Money"]) expect(labels).not.toContain(mode)
   await act(async () => button(/^Confirm Cash/).click())
   expect(call).toHaveBeenCalledWith("kamra.pos.pay_order", { order: "MEAL", mode: "Cash" })
+  expect(unlock).toHaveBeenCalledWith("Restaurant Hotel")
 })
 
 it("rechecks the outlet correction buttons before changing a paid bill's mode", async () => {
@@ -343,6 +345,7 @@ it("rechecks the outlet correction buttons before changing a paid bill's mode", 
   expect(labels).not.toContain("Bank Transfer")
   await click("Cash")
   expect(call).toHaveBeenCalledWith("kamra.pos.change_payment_mode", { order: "MEAL", mode: "Cash", reason: "" })
+  expect(unlock).toHaveBeenCalledWith("Restaurant Hotel")
 })
 
 it("keeps the Cash row's mapped currencies and selects USD under Cash", async () => {
@@ -537,4 +540,36 @@ it("edits a KWD folio window with its own methods and preserves its stored billi
     expect(call).toHaveBeenCalledWith("kamra.payment_transfers.update_folio_window",
       expect.objectContaining({ folio: "BILL", payment_method: "KNET" }))
   } finally { restore() }
+})
+
+it("waits for every distinct receiving till before recording a trip advance", async () => {
+  const trip = { name: "ITN-1", status: "Confirmed", guest_name: "Musa", total: 100,
+    legs: [{ reservation: "R", property: "A", status: "Confirmed" }] }
+  const legs = [["B", 25], ["A", 0], ["B", 25], ["C", 50]].map(([property, share], i) => ({
+    reservation: `R-${i}`, property, property_name: `Hotel ${property}`, share, advance_due: share, advance_percent: 100,
+  }))
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".list_itineraries")) return [trip]
+    if (method.endsWith(".get_itinerary") || method.endsWith(".record_trip_advance")) return trip
+    if (method.endsWith(".trip_advance_preview")) return {
+      currency: "UGX", currency_symbol: "UGX ", legs, amount: 100, payment_modes: ["Cash"],
+    }
+    return null
+  })
+  let release!: () => void
+  const locked = new Promise<void>(resolve => { release = resolve })
+  unlock.mockImplementation(async property => { if (property === "C") await locked })
+  try {
+    await render(<CRS />)
+    await act(async () => button(/ITN-1/).click())
+    await click("Take trip advance")
+    await act(async () => button(/^Take UGX/).click())
+    expect(unlock.mock.calls).toEqual([["B"], ["C"]])
+    expect(call).not.toHaveBeenCalledWith("kamra.crs.record_trip_advance", expect.anything())
+    await act(async () => release())
+    expect(call).toHaveBeenCalledWith("kamra.crs.record_trip_advance", expect.objectContaining({ amount: 100 }))
+  } finally {
+    release()
+    unlock.mockReset()
+  }
 })
