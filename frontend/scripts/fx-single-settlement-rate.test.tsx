@@ -103,12 +103,12 @@ it("fills the lower USD cent when its exact half-shilling posts in full", () => 
   expect(Number(tenderAmount(6912, "USD", "UGX", { USD: 3005 }))).toBe(2.30)
 })
 
-async function openHistoricalAdvance(due: number) {
+async function openHistoricalAdvance(due: number, homeDecimals = 2) {
   const original = rpc.getMockImplementation()!
   rpc.mockImplementation(async (method, args) => {
     if (method.endsWith("list_exchange_rates")) return { settlement_rates: [{ ...usd, settlement_rate: 10 }] }
     if (method.endsWith("payment_rate")) return { ...usd, rate: 10, home_currency: "UGX",
-      home_decimals: 2, home_amount: 100.30, quote_id: "advance-quote" }
+      home_decimals: homeDecimals, home_amount: Math.round(args.amount * 10 * 10 ** homeDecimals) / 10 ** homeDecimals, quote_id: "advance-quote" }
     return original(method, args)
   })
   const click = (label: string) => act(async () => {
@@ -133,6 +133,13 @@ it("fills the full advance using the quoted home settlement precision", async ()
   const click = await openHistoricalAdvance(100.25)
   await click("Full amount")
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')?.value).toBe("10.03")
+})
+
+it("fills the first USD cent whose whole-shilling receipt covers the exact fractional advance", async () => {
+  const click = await openHistoricalAdvance(100.25, 0)
+  await click("Full amount")
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')?.value).toBe("10.05")
+  expect(host.textContent).toContain("UGX 101")
 })
 
 it.each([2, undefined])("shows the fractional advance received and still due (settlement precision %s)", async home_decimals => {

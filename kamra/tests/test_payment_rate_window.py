@@ -185,14 +185,34 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 		}))
 		self._assert_opening_quote(res, 218, 0, 100)
 
-	def _taxable_fixed_charge(self, res, window):
+	def _taxable_fixed_charge(self, res, window, currency=None):
 		from kamra.fixed_charges import save_fixed_charge
 		from kamra.tests.test_p29_fixed_charges import _ensure_txn_code
 
 		code = _ensure_txn_code("UT-FX-FEE", "Arrival", "Misc", PROP_A)
 		frappe.db.set_value("Transaction Code", code, "default_tax_rate", 18)
-		save_fixed_charge(res.name, {"transaction_code": code, "unit_price": 100, "qty": 1,
+		save_fixed_charge(res.name, {"transaction_code": code, "unit_price": 100, "qty": 1, "currency": currency,
 			"frequency": "On Arrival", "start_date": TODAY, "end_date": d(2), "window_no": window})
+
+	def test_drawer_opens_when_arrival_charge_rate_expires(self):
+		from kamra import cashier
+		from kamra.fixed_charges import MissingFixedChargeRate
+
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), TODAY, d(2), status="Confirmed")
+		self.publish(TODAY, 10, "USD")
+		self._taxable_fixed_charge(res, 1, "USD")
+		self.book_rows[0].date = YESTERDAY
+		# The tender itself has a valid rate. Only the arrival charge is unpriceable.
+		self.publish(TODAY, 12, "EUR")
+		detail = api.reservation_detail(res.name)
+		self.assertEqual((detail["name"], detail["deposit"]["due"], detail["deposit"]["home_decimals"]),
+		                 (res.name, 0, 0))
+		self.assertFalse(frappe.db.exists("Folio", {"reservation": res.name}))
+		with self.assertRaises(MissingFixedChargeRate):
+			ledger.payment_rate(PROP_A, "EUR", 1, reservation=res.name)
+		cashier.open_session(PROP_A, 0)
+		with self.assertRaises(MissingFixedChargeRate):
+			api.record_advance(res.name, 1, currency="EUR")
 
 	def test_advance_quote_includes_arrival_fee_on_guest_window(self):
 		res = self._reservation_with_fractional_addon()
