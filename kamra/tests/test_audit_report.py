@@ -979,11 +979,117 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				                 (net, net, 0, "Balanced"))
 				self.assertEqual(period["revenue_summary"]["pos_net"], net)
 
+		from kamra import night_audit
+		detail = night_audit._revenue_centres(PROP_A, d(1), [day2, mtd])
+		for label, period in (("day", day2), ("mtd", mtd)):
+			with self.subTest(detail=label):
+				postings = detail[label]["room_postings"]
+				self.assertEqual(sum(r["total"] for r in postings), period["outlet_reconciliation"][0]["room_postings"])
+
 	def test_later_full_native_void_is_a_signed_daily_movement(self):
 		self._assert_later_native_void(partial=False)
 
 	def test_later_partial_native_void_after_split_and_transfer(self):
 		self._assert_later_native_void(partial=True)
+
+	def test_accounts_read_after_finance_only_custom_upgrade(self):
+		from frappe import client
+		from kamra.install import ensure_audit_accounts_reads
+		from kamra.tests.audit_fixtures import ensure_user
+		dt = "Night Audit Run"
+		run = self._r4_run()
+		roles = ("Accounts Manager", "Accounts User")
+		users = [ensure_user(role.lower().replace(" ", "-") + "-upgrade@kamra.local", [role]) for role in roles]
+		grant = frappe.get_doc({"doctype": "Custom DocPerm", "parent": dt, "parenttype": "DocType",
+		                        "parentfield": "permissions", "role": "Finance", "read": 1, "print": 1})
+		grant.db_insert()
+		frappe.clear_cache(doctype=dt)
+		try:
+			self.assertEqual(frappe.get_all("Custom DocPerm", filters={"parent": dt}, pluck="role"), ["Finance"])
+			ensure_audit_accounts_reads()
+			ensure_audit_accounts_reads()
+			for user in users:
+				with self.subTest(user=user):
+					frappe.set_user(user)  # nosemgrep: frappe-setuser -- single-role access check
+					self.assertEqual(client.get(dt, run.name)["amount_posted"], 100)
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- inspect the effective matrix
+			grants = frappe.get_all("Custom DocPerm", filters={"parent": dt}, fields=["role", "read", "write", "print"])
+			self.assertCountEqual([(r.role, r.read, r.write, r.print) for r in grants],
+			                      [("Finance", 1, 0, 1), *((r, 1, 0, 0) for r in roles)])
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore the fixture
+			frappe.clear_cache(doctype=dt)
+
+	def test_delivered_room_sale_without_matching_charge(self):
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		_, folio = self._daily_folio()
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], room=self.room, order_type="Room Service")["order"]
+		pos.deliver_order(order)
+		charge, = frappe.get_doc("Folio", folio).charges
+		frappe.db.set_value("Folio Charge", charge.name, "description", "Lunch")
+		row, = audit_report.build(PROP_A, TODAY)["periods"][0]["outlet_reconciliation"]
+		self.assertEqual((row["gross"], row["room_postings"], row["difference"], row["status"]),
+		                 (200, 0, 200, "Out of Balance"))
+
+	def test_kwd_checkout_precision(self):
+		from kamra import cashier
+		make_property(PROP_A, country="Kuwait", currency="KWD", business_date=TODAY)
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("Menu Item", item, "price", 12.345)
+		cashier.open_session(PROP_A)
+		for rate, tax, gross in ((0, 0, 12.345), (5, 0.617, 12.962)):
+			frappe.db.set_value("POS Outlet", outlet, "gst_rate", rate)
+			order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
+			pos.pay_order(order, "Cash")
+			with self.subTest(rate=rate):
+				self.assertEqual(frappe.db.get_value("POS Order", order, "order_total"), 12.345)
+				self.assertEqual(pos._bill_tax(frappe.get_doc("POS Order", order))[1], tax)
+				self.assertEqual(pos.bill_data(order)["grand_total"], gross)
+				self.assertEqual(frappe.db.get_value("POS Order", order, "settled_bill_gross"), gross)
+				self.assertEqual(frappe.db.get_value("Cashier Transaction", {"pos_order": order}, "amount"), gross)
+			period = audit_report.build(PROP_A, TODAY)["periods"][0]
+			row, = period["outlet_reconciliation"]
+			with self.subTest(reconciliation=rate):
+				expected = gross if not rate else 25.307
+				self.assertEqual((period["tax"], row["gross"], row["direct_tenders"], row["difference"]),
+				                 (tax, expected, expected, 0))
+
+	def test_close_totals_rebuilt_without_pack_summary(self):
+		import json
+		from kamra import night_audit
+		self._daily_folio()
+		def package_night(res, date, room_posted, package_stats):
+			package_stats.update(elements_posted=1, elements_amount=25)
+			return False
+		with patch.object(folio_mod, "post_room_night", side_effect=package_night), patch(
+			"kamra.fixed_charges.post_fixed_charges_for_date", return_value={"count": 1, "amount": 105}
+		), patch("kamra.packages.expire_daily_allowances", return_value={"count": 1, "breakage_amount": 7}):
+			result = folio_mod.run_night_audit(PROP_A)
+		fields = ("fixed_charges_amount", "package_elements_amount", "package_breakage_total")
+		run = frappe.get_doc("Night Audit Run", result["audit"])
+		self.assertEqual([result[k] for k in fields], [105, 25, 7])
+		run.db_set("report_pack", json.dumps({"run": {"amount_posted": run.amount_posted}}))
+		summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
+		self.assertEqual([summary[k] for k in fields], [105, 25, 7])
+
+	def test_preupgrade_missing_close_totals_are_unknown(self):
+		from kamra import night_audit
+		run = self._r4_run()
+		run.db_set("report_pack", '{"run":{"amount_posted":100}}')
+		summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
+		for key in ("fixed_charges_amount", "package_elements_amount", "package_breakage_total"):
+			self.assertIsNone(summary[key])
+			self.assertIsNone(night_audit.night_audit_history(PROP_A)[0][key])
+
+	def test_history_uses_bound_static_sql(self):
+		import ast
+		import inspect
+		from kamra import night_audit
+		tree = ast.parse(inspect.getsource(inspect.unwrap(night_audit.night_audit_history)))
+		formatted = [n for n in ast.walk(tree) if isinstance(n, ast.JoinedStr)
+		             and any(isinstance(v, ast.Constant) and "SELECT" in str(v.value).upper() for v in n.values)]
+		self.assertFalse(formatted, "History must not interpolate the SQL projection")
 
 	def test_native_sale_tax_and_cashier_receipt_are_independent(self):
 		from kamra import cashier
