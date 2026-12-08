@@ -1844,8 +1844,10 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 # --- run log (scheduled and manual) -------------------------------------------
 
 def _lock_for_review(property: str):
+	from kamra.folio import current_locking_read
 	# A plain read (including a metadata lookup) could open the view too early.
-	frappe.db.sql("SELECT name FROM `tabProperty` WHERE name = %s FOR UPDATE", property)
+	with current_locking_read():
+		frappe.db.sql("SELECT name FROM `tabProperty` WHERE name = %s FOR UPDATE", property)
 
 
 def prepare_review_request():
@@ -1870,9 +1872,7 @@ def prepare_review_request():
 		return
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
-	if frappe.db.transaction_writes:
-		return
-	frappe.db.rollback()
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- ends the auth preamble so the review reads a fresh snapshot; a rollback could discard hook writes hidden by a savepoint rollback
 	_lock_for_review(property)
 
 
@@ -2462,21 +2462,25 @@ def _cancellations(property: str, bd: str) -> list[dict]:
 
 # --- End of Day wizard ---------------------------------------------------------
 
-def _lost_create_race(e: Exception) -> bool:
-	"""True when an insert failed because a concurrent request created the
-	same row first: a duplicate key, or MariaDB's snapshot-isolation error
-	1020 (raised by Frappe as QueryDeadlockError)."""
-	if isinstance(e, frappe.QueryDeadlockError):
-		# A real deadlock (1213) rolls back the transaction at the server.
-		# Only a snapshot conflict (1020) can retain our savepoint.
-		cause = e.__cause__ or e
-		return bool(cause.args and str(cause.args[0]) == "1020")
-	return isinstance(e, frappe.DuplicateEntryError) \
-		or bool(getattr(frappe.db, "is_duplicate_entry", None)
-		        and frappe.db.is_duplicate_entry(e))
+def _insert_draft(doc) -> bool:
+	"""False when the name is taken. Callers run this inside current_locking_read:
+	a taken name is then 1062 (statement only), never 1020 (whole transaction)."""
+	from kamra.folio import payment_savepoint
+	mark = len(frappe.local.message_log)
+	try:
+		with payment_savepoint():
+			doc.insert(ignore_permissions=True)
+	except frappe.DuplicateEntryError:
+		del frappe.local.message_log[mark:]  # db_insert's "already exists" msgprint
+		return False
+	return True
 
 
-def _draft(property: str, bd: str, create: bool = False) -> str | None:
+def _draft(property: str, bd: str, create: bool = False, *, accept_newer: bool = False) -> str | None:
+	"""The Draft run for (property, bd). Creation serializes on the Property row
+	(close locks it first). A draft committed after this snapshot began is refused
+	unless accept_newer; that caller reads the run with a locking read."""
+	from kamra.folio import current_locking_read
 	filters = {"property": property, "business_date": bd, "status": "Draft"}
 	name = frappe.db.get_value("Night Audit Run", filters, "name")
 	if name or not create:
@@ -2487,24 +2491,16 @@ def _draft(property: str, bd: str, create: bool = False) -> str | None:
 		"run_trigger": "Manual", "run_by": frappe.session.user,
 		"log": "End of Day started.",
 	})
-	savepoint = "audit_draft_" + frappe.generate_hash(length=12)
-	frappe.db.savepoint(savepoint)
-	try:
-		doc.insert(ignore_permissions=True)
-	except Exception as e:
-		if not _lost_create_race(e):
-			raise
-		frappe.db.rollback(save_point=savepoint)
-		frappe.db.release_savepoint(savepoint)
+	doc.set_new_name()
+	with current_locking_read():
 		_reviewed_business_date(property, str(bd))
-		name = frappe.db.get_value("Night Audit Run", filters, "name", for_update=True)
-		# The locking read sees the winner. The document loader and the
-		# checks used for approval still read from the caller's snapshot.
-		if not name or frappe.db.get_value("Night Audit Run", filters, "name") != name:
-			raise frappe.TimestampMismatchError(doc.name) from e
-		return name
-	frappe.db.release_savepoint(savepoint)
-	return doc.name
+		if _insert_draft(doc):
+			return doc.name
+		status = frappe.db.get_value("Night Audit Run", doc.name, "status", for_update=True)
+	if status == "Draft" and accept_newer:
+		return doc.name
+	raise frappe.TimestampMismatchError(
+		_("End of Day changed in another session. Reload the night audit and try again."))
 
 
 def _step_rows(checks: list[dict], state: dict, acks: list[dict],
@@ -2590,11 +2586,13 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		                    "status": ("!=", "Draft")}, "name")
 	if done:
 		return _eod_state(property, done)
-	draft = _draft(property, bd, create=True)
-	run = frappe.db.get_value(
-		"Night Audit Run", draft,
-		["eod_step", "eod_state", "auditor_notes", "acknowledgements"],
-		as_dict=True)
+	draft = _draft(property, bd, create=True, accept_newer=True)
+	fields = ["eod_step", "eod_state", "auditor_notes", "acknowledgements"]
+	run = frappe.db.get_value("Night Audit Run", draft, fields, as_dict=True)
+	if not run:  # Committed after this snapshot began; _draft holds its lock.
+		from kamra.folio import current_locking_read
+		with current_locking_read():
+			run = frappe.db.get_value("Night Audit Run", draft, fields, as_dict=True, for_update=True)
 	checks = run_checks(property, bd)
 	state = _loads(run.eod_state, {})
 	acks = draft_acknowledgements(property, checks, run.acknowledgements)
@@ -2629,7 +2627,9 @@ def _reviewed_business_date(property: str, reviewed: str | None) -> str:
 	if reviewed is None:
 		return get_business_date(property)
 	# Hold the same property lock as close until the draft write completes.
-	open_date = frappe.db.get_value("Property", property, "business_date", for_update=True)
+	from kamra.folio import current_locking_read
+	with current_locking_read():
+		open_date = frappe.db.get_value("Property", property, "business_date", for_update=True)
 	current = str(open_date or get_business_date(property))
 	if reviewed != current:
 		frappe.throw(_("The business date has changed. Reload the night audit before saving."))
