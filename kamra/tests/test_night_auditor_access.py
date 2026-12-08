@@ -355,22 +355,21 @@ class TestApprovalEvidence(AuditTestCase):
 			events = []
 			def trace(query, *args, **kwargs):
 				statement = str(query).upper()
-				if "SELECT" in statement:
+				if "SELECT" in statement and statement != "SELECT @@SESSION.INNODB_SNAPSHOT_ISOLATION":
 					events.append("lock" if "TABPROPERTY" in statement and "FOR UPDATE" in statement else "read")
 				return sql(query, *args, **kwargs)
 
 			with (self.subTest(endpoint=endpoint.__name__), patch.object(frappe, "in_test", False),
 			      patch.object(frappe.local, "request", frappe._dict(path=f"/api/method/{method}"), create=True),
 			      patch.object(frappe.local, "form_dict", frappe._dict(property=PROP_A, key="gl_control_tieout")),
-			      patch.object(frappe.db, "transaction_writes", 0), patch.object(frappe.db, "sql", side_effect=trace),
-			      patch.object(frappe.db, "rollback", side_effect=lambda **kw: events.append("savepoint" if kw.get("save_point") else "refresh"))):
+			      patch.object(frappe.db, "sql", side_effect=trace),
+			      patch.object(frappe.db, "commit", side_effect=lambda: events.append("commit"))):
 				for hook in frappe.get_hooks("auth_hooks"):
 					if hook.startswith("kamra.night_audit."):
 						frappe.call(hook)
+				self.assertEqual(events[-2:], ["commit", "lock"])
 				with self.assertRaises(frappe.ValidationError):
 					endpoint()
-				self.assertIn("refresh", events)
-				self.assertEqual(events[events.index("refresh") + 1], "lock")
 
 	def test_whitelisted_close_fingerprint_alias(self):
 		args = dict(property=PROP_A, business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
