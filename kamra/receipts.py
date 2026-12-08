@@ -11,7 +11,7 @@ from frappe.utils import cint, get_fullname, getdate, now_datetime
 from kamra import localization, stay_position
 from kamra.authz import require_roles
 from kamra.ledger import _money, copy_legend, round_money
-from kamra.receipt_voucher import receipt_voucher
+from kamra.receipt_voucher import paired_source_payment, receipt_voucher
 from kamra.settings import get_setting
 
 
@@ -88,22 +88,15 @@ def _transfer_history_keys(folio, source, native):
 		return
 	origin = row.get("transferred_from") or folio
 	common = {"parenttype": "Folio", "parentfield": "payments"}
-	if native and frappe.db.has_column("Folio Payment", "payment_entry"):
+	if native and row.get("payment_entry") == native and frappe.db.has_column("Folio Payment", "payment_entry"):
 		common["payment_entry"] = native
 	payment = row.name
 	if origin != folio:
-		key = row.get("transfer_group_key") or ""
-		if not key.startswith("PT:"):
+		original = paired_source_payment(folio, row, common)
+		if not original:
 			return
-		payment = key.removeprefix("PT:").rpartition(":")[0]
-		if row.amount <= 0 or not frappe.db.exists("Folio Payment", {
-			**common, "parent": origin, "transferred_to": folio, "transfer_group_key": key, "amount": -row.amount,
-		}):
-			return
-		idx = frappe.db.get_value("Folio Payment", {**common, "parent": origin, "name": payment}, "idx")
-		if not idx:
-			return
-		yield origin, f"{origin}/{idx}"
+		payment = original.name
+		yield origin, f"{origin}/{original.idx}"
 	outgoing = frappe.get_all("Folio Payment", filters={**common, "parent": origin,
 		"transferred_to": ("is", "set"), "amount": ("<", 0)}, fields=["transfer_group_key", "transferred_to", "amount"])
 	legs = {(leg.transfer_group_key, leg.transferred_to, -leg.amount) for leg in outgoing

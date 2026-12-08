@@ -1365,7 +1365,9 @@ def deposit_state(res) -> dict:
 
 	guest_visible = bool(folio and folio.name in readable_folios)
 	capture_folio, capture_payment = capture_row or legacy_capture_row or (None, None)
-	capture_visible = capture_folio in readable_folios if capture_folio else guest_visible
+	capture_visible = capture_folio in readable_folios if capture_folio else (
+		guest_visible and eff.get("payment_entry") and _capture_voucher_matches_folio(eff["payment_entry"], folio.name)
+	)
 	if status in ("Waived", "Refunded"):
 		due = 0.0
 	elif active_preauth:

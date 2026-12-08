@@ -337,8 +337,15 @@ export default function CheckOutDialog(props: {
   // the payment lines to collect with: one or several modes (#597). Each line
   // keeps its idempotency key across retries until the collect succeeds (#550)
   const { preference, prepare } = usePostedReceipt(ctx?.property || props.property || null)
-  const [popupBlocked, setPopupBlocked] = useState(false)
-  const [postedRows, setPostedRows] = useState<ReceiptRow[]>([])
+  const receiptScope = JSON.stringify([props.reservation, ...(ctx?.folios.map(f => f.folio) ?? []).sort()])
+  const [posted, setPosted] = useState({scope: receiptScope, rows: [] as ReceiptRow[], popupBlocked: false})
+  if (posted.scope !== receiptScope) setPosted({scope: receiptScope, rows: [], popupBlocked: false})
+
+  function addReceiptRows(rows: ReceiptRow[], popupBlocked?: boolean) {
+    setPosted(previous => previous.scope === receiptScope
+      ? {...previous, rows: [...previous.rows, ...rows], popupBlocked: popupBlocked ?? previous.popupBlocked}
+      : previous)
+  }
   const [payLines, setPayLines] = useState<PayLine[]>([])
   const [refundModes, setRefundModes] = useState<Record<string, string>>({})
   const [refundReason, setRefundReason] = useState("")
@@ -577,9 +584,8 @@ export default function CheckOutDialog(props: {
     return run(async () => {
       const result = await call<{rows: ReceiptRow[]}>("kamra.api.add_folio_payments", { payments })
       const rows = result?.rows ?? []
-      if (preference !== "never") setPostedRows(previous => [...previous, ...rows])
+      if (preference !== "never") addReceiptRows(rows, preference === "always" && rows.some((_, i) => !tabs[i]))
       if (preference === "always") {
-        setPopupBlocked(rows.some((_, i) => !tabs[i]))
         rows.forEach((row, i) => {
           tabs[i]?.location.replace(receiptPath(row.folio, row.payment))
           tabs[i] = null
@@ -599,13 +605,13 @@ export default function CheckOutDialog(props: {
           const result = await call<{rows: ReceiptRow[]}>("kamra.api.refund_security_deposit", {
             reservation: props.reservation, amount: r.amount, mode, note: reason,
           })
-          if (result?.rows) setPostedRows(previous => [...previous, ...result.rows])
+          if (result?.rows) addReceiptRows(result.rows)
         } else {
           const result = await call<{refund?: string; reversal?: string}>("kamra.api.refund_folio_payment", {
             folio: r.folio, amount: r.amount, mode, reason,
           })
           const payment = result?.refund || result?.reversal
-          if (payment) setPostedRows(previous => [...previous, {folio: r.folio, payment, kind: "Refund"}])
+          if (payment) addReceiptRows([{folio: r.folio, payment, kind: "Refund"}])
         }
       }
     })
@@ -847,10 +853,10 @@ export default function CheckOutDialog(props: {
       onClose={close}
       footer={footer}
     >
-      {popupBlocked && <p role="status" className="text-sm text-warning-ink">
+      {posted.popupBlocked && <p role="status" className="text-sm text-warning-ink">
         {t("Your browser blocked a receipt window. Use Print receipt below.")}
       </p>}
-      {postedRows.map(row => <a key={row.payment} href={receiptPath(row.folio, row.payment)}
+      {posted.rows.map(row => <a key={row.payment} href={receiptPath(row.folio, row.payment)}
         className="me-3 inline-block text-accent-ink underline" target="_blank" rel="noreferrer">
         {row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")}
       </a>)}

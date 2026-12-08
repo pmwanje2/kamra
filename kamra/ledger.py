@@ -2830,12 +2830,14 @@ def folio_reprint_details(reprint: str) -> dict:
 	record.apply_fieldlevel_read_permissions()
 	result = record.as_dict()
 	result["sales_invoice"] = None
-	if snapshot != record.internal_number or not snapshot:
+	if not snapshot:
+		result["invoice_number"] = record.internal_number
+	elif snapshot != record.internal_number:
 		folio = frappe.get_doc("Folio", record.folio)
 		if folio.property == record.property and folio.has_permission("read") and record.reprint_of != "Payment Receipt":
 			prop = frappe.get_cached_doc("Property", folio.property)
 			invoice, _root, _state = _resolve_accounting_invoice(
-				folio, prop, property_currency(folio.property), candidate=snapshot, saved_revision=bool(snapshot),
+				folio, prop, property_currency(folio.property), candidate=snapshot, saved_revision=True,
 			)
 			result["sales_invoice"] = invoice.name if invoice else None
 		if not result["sales_invoice"]:
