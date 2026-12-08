@@ -14508,6 +14508,7 @@ def latest_folio_proforma(folio: str):
 	bill = inv["folio"]
 	return {"proforma": row.name, "issued_on": str(row.generated_on)[:10], "invoice": {
 		"property": inv["property"], "guest": {"name": inv["guest"]["name"]},
+		"bill_to": fields(inv["bill_to"], ("name",)) if inv.get("bill_to") else None,
 		"stay": fields(inv.get("stay") or {}, ("reservation", "room", "room_number", "room_type",
 			"room_type_name", "check_in", "check_out", "nights")),
 		"folio": {"name": folio, "payments_total": bill["payments_total"], "charges": []},
@@ -14547,9 +14548,14 @@ def _proforma_pdf(doc):
 		return f"<p>{text(label)}: {money(value)}</p>"
 
 	hotel = prop.get("legal_name") or prop.get("name")
+	payee = ((invoice.get("bill_to") or {}).get("name") or "").strip()
+	guest_name = (guest.get("name") or "").strip()
+	addressee = f"{text(_('Bill to'))}: {text(payee)}" if payee else text(guest_name)
+	if payee and guest_name and payee != guest_name:
+		addressee += f"<br>{text(_('Guest'))}: {text(guest_name)}"
 	stay_details = [stay.get(key) for key in ("reservation", "room_number", "room_type_name", "check_in", "check_out")]
 	body = [f"<h2>{text(hotel)}</h2><p>{text(prop.get('address'))}</p>",
-		f"<p>{text(guest.get('name'))} · {text(' · '.join(str(v) for v in stay_details if v))}</p>",
+		f"<p>{addressee}</p><p>{text(' · '.join(str(v) for v in stay_details if v))}</p>",
 		f"<table><thead><tr><th>{text(_('Date'))}</th><th>{text(_('Description'))}</th>",
 		f"<th>{text(_('Amount'))}</th></tr></thead><tbody>"]
 	posted = invoice.get("lines", folio.get("charges") or [])

@@ -384,7 +384,7 @@ function settlementPrecision(invoice: InvoiceData, locale?: ReturnType<typeof us
 }
 
 function latestProforma(folio: string) {
-  return call<Proforma | null>("kamra.api.latest_folio_proforma", { folio })
+  return call<Proforma | null | undefined>("kamra.api.latest_folio_proforma", { folio })
 }
 
 function IssuedFolioProforma({ folio }: { folio: string }) {
@@ -393,7 +393,7 @@ function IssuedFolioProforma({ folio }: { folio: string }) {
   const [error, setError] = useState("")
   useEffect(() => {
     let active = true
-    latestProforma(folio).then(result => { if (active) setDoc(result) })
+    latestProforma(folio).then(result => { if (active) setDoc(result ?? null) })
       .catch(e => { if (active) setError(serverError(e)) })
     return () => { active = false }
   }, [folio])

@@ -2,7 +2,8 @@ import { useState } from "react"
 import { call, serverError } from "../lib/api"
 import { Button } from "./ui/button"
 import { useT } from "../lib/i18n"
-import { fmtMoney, type MoneyContext } from "../lib/money"
+import { decimalRatio } from "../lib/decimalRatio"
+import { fmtMoney, moneyDigits, type MoneyContext } from "../lib/money"
 import { formatDate } from "../lib/utils"
 import { DocumentLetterhead, type LetterheadProperty } from "./DocumentLetterhead"
 
@@ -23,6 +24,7 @@ export interface Proforma {
     folio: { name: string; payments_total: number; charges: EstimateLine[] }
     property: LetterheadProperty & MoneyContext
     guest: { name: string }
+    bill_to?: { name?: string | null } | null
     stay: { reservation?: string | null; room?: string | null; room_number?: string | null; room_type?: string | null
       room_type_name?: string | null; check_in?: string; check_out?: string; nights?: number }
     document?: { date: string }
@@ -52,7 +54,16 @@ export function ProformaDocument({ payload, canDeliver = payload.invoice.can_del
       setSending(false)
     }
   }
-  const amount = (value: number) => fmtMoney(value, property)
+  const payee = payload.invoice.bill_to?.name?.trim()
+  const guestName = guest.name?.trim()
+  const currencyDigits = moneyDigits(property.currency, property.decimals ?? undefined)
+  const amount = (value: number) => {
+    const n = Number(value)
+    if (currencyDigits || !Number.isFinite(n) || Number.isInteger(n)) return fmtMoney(value, property, currencyDigits)
+    // Historic receipts can carry subunits even when the currency normally prints whole amounts.
+    const [, scale] = decimalRatio(n)
+    return fmtMoney(n, property, scale.toString().length - 1)
+  }
   const posted = payload.invoice.lines ?? folio.charges
   const lines = [...posted, ...payload.invoice.projected_lines]
   return <article className="space-y-5 rounded-lg bg-surface p-4 text-ink sm:p-6 print:p-0">
@@ -68,7 +79,8 @@ export function ProformaDocument({ payload, canDeliver = payload.invoice.can_del
       <span>{formatDate(payload.issued_on || payload.invoice.document?.date)}</span>
     </header>
     <section>
-      <p className="font-semibold">{guest.name}</p>
+      <p className="font-semibold">{payee ? <>{t("Bill to")}: {payee}</> : guestName}</p>
+      {payee && guestName && payee !== guestName && <p>{t("Guest")}: {guestName}</p>}
       <p>{[stay.reservation, stay.room_number || stay.room, stay.room_type_name || stay.room_type].filter(Boolean).join(" · ")}</p>
       {stay.reservation && <p>{formatDate(stay.check_in)} → {formatDate(stay.check_out)} · {t("Nights")}: {stay.nights}</p>}
     </section>
