@@ -468,6 +468,12 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			self.tick("00:45")
 		self.assertEqual(self.calls.count(PROP_A), 2)
 
+	def test_next_auto_run_waits_for_day_to_be_eligible(self):
+		now = get_datetime(f"{TODAY} 02:00:00")
+		for offset in (0, 2):
+			with self.subTest(offset=offset):
+				self.assertEqual(na_mod.next_auto_run(PROP_A, d(offset), now), f"{d(offset + 1)} 03:00:00")
+
 	def test_next_auto_run_shows_hourly_retry_after_midnight(self):
 		self.setting("night_audit_time", "23:45")
 		self.result = {"held": True, "business_date": YESTERDAY}

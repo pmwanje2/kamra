@@ -35,7 +35,7 @@ async function renderWizard(count: number, canOverride: boolean, severity: "bloc
     checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
   session.mockResolvedValue(state)
   acknowledge.mockImplementation(async (_property, key, note) => {
-    session.mockResolvedValue({ ...state, acknowledgements: [{ key, note, by: "Finance", count, title: check.title }] })
+    session.mockResolvedValue({ ...state, acknowledgements: [{ key, note, by: "Finance", gl_variance_override: true, count, title: check.title }] })
   })
   run.mockResolvedValue({})
   await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
@@ -128,7 +128,7 @@ it("closes using the persisted approval without submitting a fresh approval", as
   })
   await act(async () => button(/Override with reason/).click())
   await act(async () => close.click())
-  expect(run).toHaveBeenCalledWith("")
+  expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout"], note })
 })
 
 it.each([
@@ -162,7 +162,7 @@ it.each([
   }
   await act(async () => close.click())
   if (test.disabled) expect(run).not.toHaveBeenCalled()
-  else expect(run).toHaveBeenCalledWith("")
+  else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
 })
 
 it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
@@ -235,6 +235,38 @@ it("directs a cutoff awaiting approval to Step 4", async () => {
 it.each([true, false])("shows the Step 4 owner for category 2 when caller can approve: %s", async canApprove => {
   const close = await renderWizard(1, canApprove, "block", { status: "Variance" }, { approvable: true, category: "2" })
   expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent).toContain("approve the GL tie-out override in Step 4")
+})
+
+it("keeps the typed reason and server refusal after an approval refresh", async () => {
+  await renderWizard(1, true)
+  const note = "Finance reviewed this invoice"
+  const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')!
+  const refusal = "[HSP-NA-GL-003] The variance changed."
+  acknowledge.mockRejectedValueOnce({ status: 417, body: JSON.stringify({ exception: "ValidationError: " + refusal }) })
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, note)
+    reason.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => button(/Override with reason/).click())
+  expect(session).toHaveBeenCalledTimes(2)
+  expect.soft(host.textContent).toContain(refusal)
+  expect(reason.value).toBe(note)
+})
+
+it("keeps the close refusal visible after reloading the session", async () => {
+  const close = await renderWizard(0, false)
+  const refusal = "[HSP-NA-GL-003] Review the current variance."
+  run.mockRejectedValueOnce({ status: 417, body: JSON.stringify({ exception: "ValidationError: " + refusal }) })
+  await act(async () => close.click())
+  expect(session).toHaveBeenCalledTimes(2)
+  expect(host.textContent).toContain(refusal)
+})
+
+it("explains when property policy disables a category 2 override", async () => {
+  const close = await renderWizard(1, false, "block", { status: "Variance" },
+    { category: "2", approvable: true, gl_override_policy_enabled: false })
+  expect(close.disabled).toBe(true)
+  expect(document.getElementById("audit-blocker-owner")?.textContent).toContain("Variance overrides are disabled for this property.")
 })
 
 it("closes without saving unchanged progress", async () => {

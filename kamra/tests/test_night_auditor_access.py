@@ -186,6 +186,59 @@ class TestApprovalEvidence(AuditTestCase):
 			folio.run_night_audit(PROP_A, mode="manual")
 		self.assertTrue(na._draft(PROP_A, YESTERDAY))
 
+	def _display_timing_evidence(self):
+		from kamra import night_audit as na
+		self.payload.pop("fingerprint")
+		self.payload.update(variance_kind="timing", timing_variance=42, unexplained_variance=0,
+		                    total_variance=42, reconciling_items=[
+			                    {"pos_invoice": "POS-1", "amount": 42, "reason": "consolidated_after_as_of_date"}])
+		self.payload["controls"][0].update(key="clearing", variance=42)
+		return na.check_gl_control_tieout(PROP_A, YESTERDAY)["expected_evidence"]
+
+	def test_legacy_reclassification_requires_review_at_submission(self):
+		from kamra import night_audit as na
+		evidence = self._display_timing_evidence()
+		self.payload.update(variance_kind="unexplained", timing_variance=0,
+		                    unexplained_variance=42, reconciling_items=[])
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence)
+		self.assertFalse(na._draft(PROP_A, YESTERDAY))
+
+	def test_legacy_approval_is_bound_to_each_piece_of_evidence_at_close(self):
+		from unittest.mock import patch
+		from kamra import folio, night_audit as na
+		evidence = self._display_timing_evidence()
+		saved = na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence)
+		raw = frappe.as_json(saved["acknowledgements"])
+		for change in ({"variance_kind": "mixed"}, {"category": "1b"}, {"timing_variance": 0},
+		               {"unexplained_variance": 42}, {"cutoff_variance": 7},
+		               {"reconciling_items": [dict(self.payload["reconciling_items"][0], pos_invoice="POS-2")]}):
+			with self.subTest(change=change), patch.dict(self.payload, change):
+				self.assertEqual(na.draft_acknowledgements(PROP_A, na.run_checks(PROP_A, YESTERDAY), raw), [])
+		self.payload.update(variance_kind="unexplained", timing_variance=0, unexplained_variance=42, reconciling_items=[])
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			folio.run_night_audit(PROP_A, mode="manual")
+		self.assertTrue(na._draft(PROP_A, YESTERDAY))
+
+	def test_accounts_manager_reads_history_and_pack_after_close(self):
+		from kamra import folio, night_audit as na
+		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current")
+		audit = folio.run_night_audit(PROP_A, mode="manual")["audit"]
+		with self.subTest(reader="history"):
+			self.assertIn(audit, [row.name for row in na.night_audit_history(PROP_A)])
+		with self.subTest(reader="pack"):
+			result = na.night_audit_pack(audit)
+			self.assertTrue(result["has_pack"])
+			self.assertIn("gl_control_tieout", result["pack"])
+
+	def test_category_two_exposes_disabled_property_policy(self):
+		from kamra import night_audit as na, settings
+		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "0")
+		settings.clear_cache(PROP_A)
+		check = na.check_gl_control_tieout(PROP_A, YESTERDAY)
+		self.assertTrue(check["approvable"])
+		self.assertIs(check.get("gl_override_policy_enabled"), False)
+
 	def _approve_then_switch_to_auditor(self):
 		from kamra import night_audit as na
 		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current")
