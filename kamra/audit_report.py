@@ -431,10 +431,18 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	food = sum(o["food"] for o in fnb) + f["food"]
 	bev = sum(o["beverage"] for o in fnb) + f["beverage"]
 	nights = rooms["rooms_sold"]
-	from kamra.manager_period import _maintenance_spans
-	spans = _maintenance_spans(property, end)
+	from kamra.manager_period import _excluded_nights, _room_block_spans
 	room_nights = total_rooms if getdate(start) == getdate(end) else _room_nights(property, start, end)
-	available = _available_room_nights(property, start, end, room_nights, spans)
+	off_sale, maintenance = _room_block_spans(property, end)
+	available = _available_room_nights(property, start, end, room_nights, off_sale)
+	in_service = available
+	if maintenance != off_sale:
+		in_service = _available_room_nights(property, start, end, room_nights, maintenance)
+	long_term = _excluded_nights(maintenance, getdate(start), getdate(end), long_term=True)
+	inventory = dict(
+		room_nights=room_nights, available_sellable=available,
+		ooo_nights=room_nights - in_service, available_usali=max(0, room_nights - long_term),
+	)
 	# ADR, RevPAR and occupancy as every report counts them, by the
 	# property's rate categories (kamra.room_statistics)
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=nights,
@@ -481,7 +489,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		                    "property_gross": _round_currency(total + tax, places)},
 		"collections": {k: collections[k] for k in ("modes", "transfers", "grand_total")},
 		"outlet_reconciliation": reconciliation,
-		"room_summary": room_summary(property, start, end, room_nights, available, rooms, rules, total, spans, places),
+		"room_summary": room_summary(property, start, end, inventory, rooms, rules, total, places),
 		"ledger_continuity": continuity if continuity is not None else _balances(property, start, end, refs=refs),
 		"usali_departments": tree, "tax": _round_currency(tax, places),
 		"gross_revenue": _round_currency(total + tax, places), "pass_through": _round_currency(pass_through, places),

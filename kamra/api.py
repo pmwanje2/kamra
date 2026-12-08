@@ -13474,13 +13474,10 @@ def create_room_block(property: str, room: str, from_date: str,
 def release_room_block(name: str):
 	"""Free a held room before its end date (the room returns to sale)."""
 	doc = frappe.get_doc("Room Block", name)
-	doc.block_status = "Released"
-	doc.released_by = frappe.session.user
-	doc.released_on = frappe.utils.now_datetime()
-	doc.save()
-	from kamra.savings import log_action
-	log_action("room_unblock", "Room Block", doc.name, doc.property,
-	           rationale=f"released {doc.room}")
+	if doc.release():
+		from kamra.savings import log_action
+		log_action("room_unblock", "Room Block", doc.name, doc.property,
+		           rationale=f"released {doc.room}")
 	return {"name": doc.name, "block_status": "Released"}
 
 

@@ -20,10 +20,23 @@ class RoomBlock(Document):
 		if getdate(self.to_date) <= getdate(self.from_date):
 			frappe.throw(_("The block's 'To' date must be after its 'From' date."))
 		self.validate_room_property()
+		previous = self.get_doc_before_save()
+		if previous and self.block_status == "Released" and previous.block_status != "Released":
+			from kamra.business_date import get_business_date
+			self.released_business_date = get_business_date(self.property)
+			self.released_on = frappe.utils.now_datetime()
+			self.released_by = frappe.session.user
 		if self.block_status == "Active":
 			from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 			lock_property_for_inventory(self.property)
 			self.validate_no_reservation_clash()
+
+	def release(self, *, ignore_permissions=False):
+		if self.block_status == "Released":
+			return False
+		self.block_status = "Released"
+		self.save(ignore_permissions=ignore_permissions)
+		return True
 
 	def validate_room_property(self):
 		room_prop = frappe.db.get_value("Room", self.room, "property")

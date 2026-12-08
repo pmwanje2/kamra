@@ -23,24 +23,31 @@ def outlet_reconciliation(outlets, places):
 	return rows
 
 
-def _maintenance_spans(property, end):
-	"""Union contiguous maintenance intervals per room. A release ends its interval."""
+def _room_block_spans(property, end):
+	"""Return unions of off-sale nights and maintenance nights, clipped to room inventory."""
 	blocks = frappe.db.sql("""
-		SELECT b.room, GREATEST(b.from_date, COALESCE(r.inventory_from_date, DATE(r.creation))),
-		       IF(b.block_status='Released' AND DATE(b.released_on)<=%s,
-		          LEAST(b.to_date, DATE(b.released_on)), b.to_date)
+		SELECT b.room, GREATEST(b.from_date, COALESCE(r.inventory_from_date, DATE(r.creation))) AS start_day,
+		       IF(b.block_status='Released' AND COALESCE(b.released_business_date,DATE(b.released_on))<=%s,
+		          LEAST(b.to_date, COALESCE(b.released_business_date,DATE(b.released_on))), b.to_date),
+		       b.reason
 		FROM `tabRoom Block` b JOIN `tabRoom` r ON r.name=b.room AND r.property=b.property
-		WHERE b.property=%s AND b.reason='Maintenance' AND b.from_date<=%s
-		ORDER BY b.room, b.from_date""", (end, property, end))
-	spans = []
-	for room, lo, hi in blocks:
-		if hi is None or hi <= lo:
-			continue
+		WHERE b.property=%s AND b.from_date<=%s
+		ORDER BY b.room, start_day""", (end, property, end))
+
+	def append_span(spans, room, lo, hi):
 		if spans and spans[-1][0] == room and lo <= spans[-1][2]:
 			spans[-1][2] = max(spans[-1][2], hi)
 		else:
 			spans.append([room, lo, hi])
-	return spans
+
+	off_sale, maintenance = [], []
+	for room, lo, hi, reason in blocks:
+		if hi is None or hi <= lo:
+			continue
+		append_span(off_sale, room, lo, hi)
+		if reason == "Maintenance":
+			append_span(maintenance, room, lo, hi)
+	return off_sale, maintenance
 
 
 def _excluded_nights(spans, start, end, *, long_term=False):
@@ -66,15 +73,14 @@ STATUS_AT_PERIOD_END = "COALESCE((" + _STATUS_CHANGES + """
 	     THEN 'Confirmed' ELSE r.status END)"""
 
 
-def room_summary(property, start, end, room_nights, available, rooms, rules, total, spans, places):
+def room_summary(property, start, end, inventory, rooms, rules, total, places):
 	from kamra.room_statistics import room_figures
 	start, end = getdate(start), getdate(end)
 	sold = rooms["rooms_sold"]
-	usali = max(0, room_nights - _excluded_nights(spans, start, end, long_term=True))
+	usali = inventory["available_usali"]
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=sold,
 	                       by_category=rooms["by_category"], occupancy_rooms=usali, currency_places=places)
-	data = dict(room_nights=room_nights, available_usali=usali,
-	            available_sellable=available, ooo_nights=room_nights - available, sold=sold,
+	data = dict(inventory, sold=sold,
 	            complimentary=0, house_use=0, adults=0, children=0, no_shows=0, day_use=0,
 	            reservations_confirmed=0, reservations_unconfirmed=0, walk_ins=0,
 	            trevpar=_round_currency(total / usali, places) if usali else 0)

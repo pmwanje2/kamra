@@ -301,16 +301,15 @@ def _historical_batch(property_name, source, key, *, count_receipt=None):
 		_conflict()
 	target = destinations.pop()
 	digest = next(iter(digests), None)
-	if not digest:
-		# Older receiver edges establish a lower bound. Only corroborating
-		# batch evidence (or the matching receipt's count) proves completeness.
-		for _, _, saved_target, members, saved_digest in receiver_batches(source, key, [target]):
-			if saved_target != target:
-				_conflict()
-			originals.update(members)
-			digest = saved_digest
-		if not digest and not count_receipt:
+	# A digest identifies a batch but does not reveal its members. Retained
+	# receiver rows (including removals) constrain any selection using it.
+	for _, _, saved_target, members, saved_digest in receiver_batches(source, key, [target]):
+		if saved_target != target or (digest and saved_digest and digest != saved_digest):
 			_conflict()
+		originals.update(members)
+		digest = saved_digest or digest
+	if not digest and not count_receipt:
+		_conflict()
 	return target, originals, digest
 
 
@@ -337,7 +336,9 @@ def transfer_replay(src, selection, key, *, to_folio, to_reservation):
 	if key in history:
 		binding = history[key]
 		# An ambiguous pre-upgrade key stays reserved and cannot authorize a move.
-		if not binding or binding["batch"] != selection_digest(selection):
+		if (not binding or binding.get("batch") != selection_digest(selection)
+		    or not selection.issuperset(binding.get("members", ()))
+		    or binding.get("moved", len(selection)) != len(selection)):
 			_conflict()
 		if target and target != binding["to_folio"]:
 			_conflict()

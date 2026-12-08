@@ -16,17 +16,42 @@ def execute():
 	_backfill_source_history()
 
 
+def _merge_binding(previous, incoming):
+	"""Combine independent constraints. Old JSON null means no usable proof was saved."""
+	previous = previous or {}
+	if previous.get("conflict") or incoming.get("conflict"):
+		return {"conflict": True}
+	binding = dict(previous)
+	for field in ("to_folio", "batch", "moved"):
+		value = incoming.get(field)
+		if value is not None:
+			if binding.get(field) not in (None, value):
+				return {"conflict": True}
+			binding[field] = value
+
+	members = set(previous.get("members", ())).union(incoming.get("members", ()))
+	if members:
+		binding["members"] = sorted(members)
+	count = binding.get("moved")
+	if count is not None:
+		if len(members) > count:
+			return {"conflict": True}
+		if len(members) == count:
+			digest = selection_digest(members)
+			if binding.get("batch") not in (None, digest):
+				return {"conflict": True}
+			binding["batch"] = digest
+	return binding
+
+
 def _backfill_source_history():
-	"""Retain proven pre-upgrade batches before receivers or receipts are removed."""
+	"""Retain both whole-batch proof and every observed member before the evidence is pruned."""
 	bindings = defaultdict(dict)
 
-	def collect(source, key, target, digest):
-		binding = {"to_folio": target, "batch": digest}
+	def collect(source, key, **evidence):
 		history = bindings[source]
-		# A reused historical key cannot identify either move unambiguously.
-		history[key] = binding if history.get(key, binding) == binding else None
+		history[key] = _merge_binding(history.get(key), evidence)
 
-	receipt_members = {}
 	count_only = []
 	for property_name, source, key, target, receipt, snapshot in frappe.db.sql("""
 		SELECT src.property, src.name, a.transfer_group_key, dst.name, a.name, a.after_snapshot
@@ -37,65 +62,39 @@ def _backfill_source_history():
 		  AND IFNULL(a.transfer_group_key,'')!=''
 	"""):
 		data = frappe.parse_json(snapshot)
-		if data.get("charges") is None:
-			count_only.append((property_name, source, key, target, receipt, data["moved"]))
-		elif len(data["charges"]) == len(set(data["charges"])) == data["moved"]:
-			receipt_members[source, key] = set(data["charges"])
-			collect(source, key, target, selection_digest(data["charges"]))
+		charges = data.get("charges")
+		if charges is None:
+			collect(source, key, to_folio=target, moved=data["moved"])
+			count_only.append((property_name, source, key, receipt))
+		elif len(charges) == len(set(charges)) == data["moved"]:
+			collect(source, key, to_folio=target, moved=len(charges), members=charges)
 		else:
-			bindings[source][key] = None
+			collect(source, key, conflict=True)
 
-	reserved = defaultdict(set)
-	receivers = {}
 	for source, key, target, members, digest in receiver_batches():
-		reserved[source].add(key)
-		receivers[source, key] = target, members
-		history = bindings[source]
-		if not target or not members.issubset(receipt_members.get((source, key), members)):
-			history[key] = None
-		elif key in history and history[key] and history[key]["to_folio"] != target:
-			history[key] = None
-		elif digest:
-			collect(source, key, target, digest)
+		if target:
+			collect(source, key, to_folio=target, members=members, batch=digest)
+		else:
+			collect(source, key, conflict=True)
 
-	# A count reserves a key but cannot prove which charge IDs to acknowledge.
-	# Capture any remaining legacy evidence while the receiver still exists.
-	for property_name, source, key, target, receipt, count in count_only:
-		reserved[source].add(key)
-		if (source, key) in receivers:
-			destination, members = receivers[source, key]
-			if destination != target or len(members) > count:
-				bindings[source][key] = None
-				continue
-			if len(members) == count:
-				collect(source, key, target, selection_digest(members))
-		if key in bindings[source]:
-			binding = bindings[source][key]
-			if binding and binding["to_folio"] != target:
-				bindings[source][key] = None
+	for property_name, source, key, receipt in count_only:
+		binding = bindings[source][key]
+		if binding.get("batch") or binding.get("conflict"):
 			continue
 		try:
 			evidence = _historical_batch(property_name, source, key, count_receipt=receipt)
 		except frappe.ValidationError:
-			bindings[source][key] = None
+			collect(source, key, conflict=True)
 			continue
 		if evidence:
-			destination, originals, digest = evidence
-			if destination == target and (digest or len(originals) == count):
-				collect(source, key, target, digest or selection_digest(originals))
-			else:
-				bindings[source][key] = None
+			target, members, digest = evidence
+			collect(source, key, to_folio=target, members=members, batch=digest)
 
 	for source, found in bindings.items():
 		raw = frappe.db.get_value("Folio", source, "charge_transfer_history", for_update=True)
 		history = frappe.parse_json(raw) or {}
 		merged = dict(history)
 		for key, binding in found.items():
-			merged[key] = binding if history.get(key, binding) == binding else None
-		for key in reserved[source]:
-			binding = merged.setdefault(key, None)
-			observed = receivers.get((source, key))
-			if binding and observed and observed[0] != binding["to_folio"]:
-				merged[key] = None
+			merged[key] = _merge_binding(history.get(key), binding)
 		if merged != history:
 			frappe.db.set_value("Folio", source, "charge_transfer_history", frappe.as_json(merged), update_modified=False)

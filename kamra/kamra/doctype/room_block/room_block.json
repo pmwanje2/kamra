@@ -17,7 +17,8 @@
   "sb_detail",
   "note",
   "released_by",
-  "released_on"
+  "released_on",
+  "released_business_date"
  ],
  "fields": [
   {
@@ -95,6 +96,14 @@
    "fieldtype": "Datetime",
    "label": "Released On",
    "read_only": 1
+  },
+  {
+   "fieldname": "released_business_date",
+   "fieldtype": "Date",
+   "label": "Business Date",
+   "depends_on": "eval:doc.block_status=='Released'",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 1,
