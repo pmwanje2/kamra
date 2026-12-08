@@ -97,7 +97,7 @@ it.each([null, {}, [null], [1], ["invoice"], [[]]].map(items => ({items})))(
   })
 
 it.each([
-  {unexplained_variance: 100}, {unexplained_variance: 0.49}, {unexplained_variance: -0.49}, {unexplained_variance: false}, {unexplained_variance: NaN},
+  {unexplained_variance: null}, {timing_variance: null}, {unexplained_variance: 100}, {unexplained_variance: 0.49}, {unexplained_variance: -0.49}, {unexplained_variance: false}, {unexplained_variance: NaN},
   {unexplained_variance: "0"}, {timing_variance: 1}, {timing_variance: 60000},
   {timing_variance: true}, {timing_variance: Infinity}, {timing_variance: "-60000"},
 ])("rejects contradictory or nonnumeric cutoff components %o", fields => {
@@ -115,7 +115,7 @@ it.each([[], [{}], [{amount: 1}], [{amount: true}], [{amount: NaN}], [{amount: 1
 
 it.each([{timing_variance: -60000.49, unexplained_variance: 0},
   {timing_variance: -60000.49, unexplained_variance: -0},
-  {timing_variance: null, unexplained_variance: null}])("reconciles each invoice in UGX minor units %o", fields => {
+  {timing_variance: undefined, unexplained_variance: undefined}, {}])("reconciles each invoice in UGX minor units %o", fields => {
   const payload = explainedCutoff()
   const [invoice] = payload.reconciled_timing.items
   payload.reconciled_timing.items = [{...invoice, amount: 20000.49}, {...invoice, amount: 40000.49}]
@@ -151,10 +151,15 @@ it("rejects an oversized JSON timing amount", () => {
   expect(completeTieOut(payload)).toBe(false)
 })
 
-it("rejects a matching blank cutoff fingerprint", () => {
+it.each([
+  ["\ufeff", "\ufeff", false], ["\u0085", "\u0085", false],
+  [" \u0085\ufeff\u001c", " \u0085\ufeff\u001c", false],
+  ["\u0085fp", "\u0085fp", true], ["\u0085fp", "fp", false],
+] as const)("checks cutoff fingerprint %j against %j", (fingerprint, proofFingerprint, valid) => {
   const payload = explainedCutoff()
-  payload.fingerprint = payload.reconciled_timing.fingerprint = "\ufeff"
-  expect(completeTieOut(payload)).toBe(false)
+  payload.fingerprint = fingerprint
+  payload.reconciled_timing.fingerprint = proofFingerprint
+  expect(completeTieOut(payload)).toBe(valid)
 })
 
 it("rejects an explained cutoff with a second bucket in variance", () => {

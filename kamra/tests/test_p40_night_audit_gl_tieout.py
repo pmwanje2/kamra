@@ -221,8 +221,8 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def test_explained_cutoff_checks_supplied_variances(self):
 		for field, values in (
-			("unexplained_variance", (100, 0.49, -0.49, False, float("nan"), 10**309, "0")),
-			("timing_variance", (1, 60000, True, float("inf"), 10**309, "-60000")),
+			("unexplained_variance", (None, 100, 0.49, -0.49, False, float("nan"), 10**309, "0")),
+			("timing_variance", (None, 1, 60000, True, float("inf"), 10**309, "-60000")),
 		):
 			for value in values:
 				with self.subTest(field=field, value=value):
@@ -243,7 +243,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def test_explained_cutoff_reconciles_in_currency_minor_units(self):
 		payload = self.siteops_payload(3)
 		payload["reconciled_timing"]["items"] = [{"amount": 20000.49}, {"amount": 40000.49}]
-		for timing, unexplained in ((-60000.49, 0), (-60000.49, -0.0), (None, None)):
+		for timing, unexplained in ((-60000.49, 0), (-60000.49, -0.0)):
 			with self.subTest(timing=timing, unexplained=unexplained):
 				payload.update(timing_variance=timing, unexplained_variance=unexplained)
 				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
@@ -284,11 +284,18 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 		self.assertTrue(check["unverified"])
 
-	def test_explained_cutoff_rejects_blank_fingerprint(self):
-		payload = self.siteops_payload(3)
-		payload["fingerprint"] = payload["reconciled_timing"]["fingerprint"] = "\ufeff"
-		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
-		self.assertTrue(check["unverified"])
+	def test_explained_cutoff_fingerprint_whitespace(self):
+		for fingerprint, proof_fingerprint, valid in (
+			("\ufeff", "\ufeff", False), ("\u0085", "\u0085", False),
+			(" \u0085\ufeff\u001c", " \u0085\ufeff\u001c", False),
+			("\u0085fp", "\u0085fp", True), ("\u0085fp", "fp", False),
+		):
+			with self.subTest(fingerprint=fingerprint, proof_fingerprint=proof_fingerprint):
+				payload = self.siteops_payload(3)
+				payload["fingerprint"] = fingerprint
+				payload["reconciled_timing"]["fingerprint"] = proof_fingerprint
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertEqual(check["unverified"], not valid)
 
 	def test_siteops_category3_rejects_invalid_evidence(self):
 		for fields in ({"fingerprint": ""}, {"fingerprint": "other"}, {"proof": "X"},
