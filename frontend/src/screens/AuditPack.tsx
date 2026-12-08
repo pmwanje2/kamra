@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
+import { completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
 import { keptInErp } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
@@ -562,12 +562,6 @@ function DepositLedger({ p }: { p: Pack }) {
       total={{ reservation: "Total", balance: money(d.total) }}
     />
   )
-}
-
-function completeTieOut(tieout?: ControlTieOutSummary | null) {
-  return Number.isFinite(tieout?.total_variance) && Array.isArray(tieout?.controls) &&
-    tieout.controls.length > 0 && tieout.controls.every(row => row &&
-      [row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite))
 }
 
 export function ControlTieOutCard({

@@ -2,8 +2,7 @@ import { Fragment, useContext, createContext, type ReactNode } from "react"
 import { Badge } from "../ui/badge"
 import { fmtAmount, moneyLocale } from "../../lib/money"
 import { t } from "../../lib/i18n"
-import { erpPosUrl } from "../../lib/erpBooks"
-import type { Pack } from "../../lib/eod"
+import { completeTieOut, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
 const Currency = createContext("")
 const labels: Record<string, string> = {
@@ -165,6 +164,22 @@ const sales = "net vat levy discount adjustment gross"
 const outletFields = "food non_alcoholic_beverage alcohol beverage other unclassified total tax gross_total"
 const settlements =
   "discounts item_discount order_discount service_charge tips round_off direct_payments room_postings direct_bill bills covers average_check"
+function outletLabels(rows: Pack[]) {
+  const identities = new Map<string, Set<string>>()
+  const names = new Map<string, string>()
+  for (const row of rows) {
+    const label = row.outlet_name || row.name
+    if (!row.outlet || !label) continue
+    const ids = identities.get(label) || new Set<string>()
+    ids.add(row.outlet)
+    identities.set(label, ids)
+    names.set(row.outlet, label)
+  }
+  return (row: Pack) => {
+    const label = row.outlet_name || row.name || names.get(row.outlet) || row.outlet
+    return row.outlet && (identities.get(label)?.size || 0) > 1 ? label + " (" + row.outlet + ")" : label
+  }
+}
 function outlets(rows: Pack[] = []): Pack[] {
   return rows.map((r) => ({
     ...r,
@@ -217,7 +232,7 @@ function Day({ p }: { p: Pack }) {
         fields="posted_by mode home_amount"
       />
       <Table
-        title="Collections by currency"
+        title="Front-desk collections by currency"
         rows={receipts?.by_tender_currency}
         fields="mode currency fx_amount home_amount"
       />
@@ -238,7 +253,7 @@ function Day({ p }: { p: Pack }) {
 function openTill(p: Pack) {
   return p.pos_audit?.status === "Provisional" || p.cashier_sessions?.some((r: Pack) => r.status === "Open")
 }
-function tillProof(p: Pack) {
+function tillProof(p: Pack, includeOutletChecks = false) {
   const pos = p.pos_audit
   const rows: Pack[] = pos.till_reconciliation || []
   const counted = (p.cashier_sessions || []).filter((r: Pack) => {
@@ -253,8 +268,11 @@ function tillProof(p: Pack) {
     ...rows.filter(r => r.mode_breakdown_unverified || Number(r.difference))
       .map(r => [r.session || r.outlet, r.mode].filter(Boolean).join(" · ")),
   ].filter(Boolean).join(", ")
-  if (counted.length || pos.till_variance?.length || rows.some(r => Number(r.difference))) return status("Out of Balance", affected)
-  if (openTill(p)) return status("Provisional", affected)
+  if (counted.length) return status("Out of Balance", affected)
+  if (openTill(p)) return status("Provisional", affected || t("Open till"))
+  if (pos.till_variance?.length || rows.some(r => Number(r.difference))) return status("Out of Balance", affected)
+  if (includeOutletChecks && (pos.mismatches?.length || pos.status === "Out of Balance")) return status("Out of Balance", affected)
+  if (includeOutletChecks && (pos.controls?.status === "Unverified" || pos.status === "Unverified")) return status("Unverified", affected)
   if (pos.warnings?.length || p.cashier_warning || !pos.till_variance || rows.some(r => r.mode_breakdown_unverified))
     return status("Unverified", affected)
   return status("Balanced")
@@ -286,19 +304,20 @@ function Pos({ p }: { p: Pack }) {
   const pos = p.pos_audit
   if (!pos) return warning({ message: p.errors?.pos_audit || t("Outlet totals unavailable") })
   const controls = pos.controls
-  const rows = outlets(pos.outlets)
   const payments: Pack[] = pos.payments_by_mode || []
+  const label = outletLabels([...(pos.outlets || []), ...payments])
+  const rows = outlets(pos.outlets).map(r => ({...r, name:label(r)} as Pack))
   const modes = [...new Set(payments.map((r) => r.mode))]
   const venues = [...new Set(payments.map((r) => r.outlet))]
-  const provisional = openTill(p)
+  const checkTill = p.cashier_sessions?.length || pos.till_reconciliation_applicable || pos.till_reconciliation?.length
   return (
     <>
-      {provisional && status("Provisional", t("Open till"))}
-      {!provisional && pos.status && status(pos.status)}
+      {checkTill ? tillProof(p, true) : pos.status && status(pos.status)}
+      {pos.integrated == null && <p>{t("Provider state not recorded")}</p>}
       {(pos.warnings || []).map((w: Pack, i: number) => (
         <Fragment key={i}>{warning(w)}</Fragment>
       ))}
-      {!rows.length && !erpPosUrl() && !controls && !pos.warnings?.length && (
+      {!rows.length && pos?.integrated === false && !controls && !pos.warnings?.length && (
         <p>{t("No outlets configured")}</p>
       )}
       <Table
@@ -321,7 +340,7 @@ function Pos({ p }: { p: Pack }) {
                 <tr>
                   <th>{t("Tender")}</th>
                   {venues.map((v) => (
-                    <th key={v}>{payments.find((r) => r.outlet === v)?.outlet_name || v}</th>
+                    <th key={v}>{label({outlet:v})}</th>
                   ))}
                 </tr>
               </thead>
@@ -382,7 +401,7 @@ function Pos({ p }: { p: Pack }) {
       ))}
       {controls?.detail === false || pos.detail === false ? (
         <p>{t("Detail withheld for your role")}</p>
-      ) : controls?.reason === "controls_provider_missing" || (!controls && erpPosUrl()) ? (
+      ) : controls?.reason === "controls_provider_missing" || (!controls && pos.integrated === true) ? (
         <>
           {status("Unverified", t("Controls provider not installed"))}
           {warning(controls)}
@@ -467,6 +486,7 @@ function departmentNet(period: Pack) {
 }
 function managerBlocks(p: Pack) {
   const periods: Pack[] = p.audit_report?.periods || []
+  const outletLabel = outletLabels(periods.flatMap(r => [...(r.outlets || []), ...(r.payments_by_mode || [])]))
   const block = (title: string, read: (period: Pack, index: number) => Measure[]) =>
     series(title, periods, read, p.currency)
   return (
@@ -518,8 +538,21 @@ function managerBlocks(p: Pack) {
       ])}
       {block("Collections by currency", (period, i) => {
         const rows = period.collections?.by_tender_currency ?? (i === 0 ? p.receipt_detail?.by_tender_currency : undefined)
-        if (!rows?.length) return measures({status:rows ? "Nil activity" : "Currency breakdown unavailable"}, "status")
-        return rows.flatMap((m: Pack) => measures(m, "fx_amount home_amount", m.mode + " · " + m.currency))
+        const modes: Pack[] | undefined = period.collections?.modes
+        const direct = modes?.reduce((sum, m) => sum + Number(m.outlets || 0), 0)
+        const covered = (rows || []).filter((m: Pack) => m.source === "outlets")
+          .reduce((sum: number, m: Pack) => sum + Number(m.home_amount), 0)
+        const sumRecorded = (rows || []).reduce((sum: number, m: Pack) => sum + Number(m.home_amount || 0), 0)
+        const missing = direct != null ? direct - covered : (period.collections?.grand_total ?? sumRecorded) - sumRecorded
+        const hasGap = Math.abs(missing) > 1e-8
+        const data = (rows || []).flatMap((m: Pack) => {
+          const label = m.mode + " · " + m.currency
+          const group = m.source === "outlets" ? t("Direct outlet collections") :
+            hasGap ? t("Front-desk collections by currency") : ""
+          return measures(m, "fx_amount home_amount", [group, label].filter(Boolean).join(" · "))
+        })
+        if (hasGap) data.push(...measures({amount:missing}, "amount", t("Direct outlet collections outside front-desk currency breakdown")))
+        return data.length ? data : measures({status:rows ? "Nil activity" : "Currency breakdown unavailable"}, "status")
       })}
       {block("Room statistics", (r) =>
         measures(
@@ -528,11 +561,11 @@ function managerBlocks(p: Pack) {
         ),
       )}
       {block("Outlet sales summary", (r) =>
-        outlets(r.outlets).flatMap((o) => measures(o, outletFields + " " + settlements, o.name, o.outlet)),
+        outlets(r.outlets).flatMap((o) => measures(o, outletFields + " " + settlements, outletLabel(o), o.outlet)),
       )}
       {block("Collections by mode and outlet", (r) =>
         (r.payments_by_mode || []).flatMap((m: Pack) =>
-          measures(m, "amount txns", (m.outlet_name || m.outlet) + " · " + m.mode, JSON.stringify([m.outlet,m.mode])),
+          measures(m, "amount txns", outletLabel(m) + " · " + m.mode, JSON.stringify([m.outlet,m.mode])),
         ),
       )}
       {block("Ledger continuity", (r) =>
@@ -610,11 +643,11 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
           {tillTables(p)}
         </>
       )}
-      {!gl && (p.gl_control_tieout_cause || erpPosUrl()) && status("Unverified", t(p.gl_control_tieout_cause) || t("Accounting GL control tie-out could not be verified."))}
+      {!gl && (p.gl_control_tieout_cause || pos?.integrated === true) && status("Unverified", t(p.gl_control_tieout_cause) || t("Accounting GL control tie-out could not be verified."))}
       {gl && (
         <div>
           {renderGL(gl, p.currency)}
-          {gl.total_variance != null && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" />}
+          {completeTieOut(gl as ControlTieOutSummary) && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" />}
           {[gl.cause,gl.variance_kind,gl.reason,gl.error_code].filter(Boolean).join(" · ")}
           <Table
             title="Details"
@@ -629,7 +662,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
 function standaloneWithoutOutlets(p: Pack) {
   const pos = p.pos_audit
   return (
-    !erpPosUrl() &&
+    pos?.integrated === false &&
     Array.isArray(pos?.outlets) &&
     !pos.outlets.length &&
     !pos.controls &&

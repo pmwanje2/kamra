@@ -871,9 +871,46 @@ def _unverified_gl_tieout(property: str, bd: str, reason: str,
 		"reason": reason,
 		"property": property,
 		"business_date": bd,
-		"total_variance": 0.0,
+		"total_variance": None,
 		"controls": [],
 	}
+
+
+def _verified_gl_controls(result):
+	from math import isfinite
+
+	def finite(value):
+		return type(value) in (float, int) and isfinite(value)
+
+	required = {"guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"}
+	rows = result.get("controls")
+	total = result.get("total_variance")
+	tolerance = result.get("tolerance")
+	if not (isinstance(rows, list) and len(rows) == len(required) and finite(total)
+	        and total >= 0 and finite(tolerance) and tolerance >= 0):
+		return False
+	seen = set()
+	absolute_total = 0
+	balanced = True
+	for row in rows:
+		if not isinstance(row, dict) or not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
+			return False
+		key = row.get("key")
+		if not isinstance(key, str) or key not in required or key in seen:
+			return False
+		seen.add(key)
+		variance = row["variance"]
+		if abs(row["gl_balance"] - row["subledger_balance"] - variance) > 1e-8:
+			return False
+		within = abs(variance) <= tolerance
+		if row.get("status") != ("Balanced" if within else "Variance"):
+			return False
+		balanced = balanced and within
+		absolute_total += abs(variance)
+	return (abs(absolute_total - total) <= tolerance + 1e-8
+	        and (balanced == (total <= tolerance))
+	        and result.get("in_balance") is balanced
+	        and result.get("status") == ("Balanced" if balanced else "Variance"))
 
 
 def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
@@ -917,16 +954,10 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 			str(result.get("reason") or "").strip()
 			or "Accounting GL control tie-out could not be verified.",
 		)
-	if status in ("Balanced", "Variance"):
-		from math import isfinite
-		def finite(value):
-			return type(value) in (float, int) and isfinite(value)
-		controls = result.get("controls")
-		if not (finite(result.get("total_variance")) and isinstance(controls, list) and controls and all(
-			isinstance(row, dict) and all(finite(row.get(key)) for key in ("subledger_balance", "gl_balance", "variance"))
-			for row in controls
-		)):
-			return _unverified_gl_tieout(property, bd, result.get("reason") or "Accounting GL control tie-out could not be verified.")
+	if status == "Unverified":
+		return {**result, "total_variance": None}
+	if not _verified_gl_controls(result):
+		return _unverified_gl_tieout(property, bd, result.get("reason") or _("Accounting GL control rows and summary could not be reconciled."))
 	return result
 
 

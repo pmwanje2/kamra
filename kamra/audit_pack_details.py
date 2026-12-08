@@ -293,7 +293,7 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		 "order_pattern": audit_report._ORDER_PATTERN}, as_dict=True)
 
 
-def period_receipt_currencies(property, start, end):
+def period_receipt_currencies(property, start, end, collection_modes):
 	from kamra.masters import payment_tender_types
 	from kamra.pricing import property_currency
 	modes = payment_tender_types(property, include_disabled=True)
@@ -305,7 +305,13 @@ def period_receipt_currencies(property, start, end):
 		WHERE f.property=%s AND fp.posting_date BETWEEN %s AND %s AND IFNULL(fp.transfer_group_key,'')=''
 		GROUP BY fp.mode, COALESCE(NULLIF(fp.currency,''),%s)
 		ORDER BY fp.mode, currency""", (home, property, start, end, home), as_dict=True)
-	return [row for row in rows if modes.get(row.mode) != "Company Credit"]
+	rows = [row for row in rows if modes.get(row.mode) != "Company Credit"]
+	# Outlet summaries record home amounts, without the original tender currency.
+	for mode in collection_modes:
+		if mode["outlets"]:
+			rows.append({"mode": mode["mode"], "currency": home, "home_amount": mode["outlets"],
+			             "source": "outlets"})
+	return rows
 
 
 def receipt_detail(property, bd):
@@ -440,7 +446,7 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *,
 				direct[key] -= value
 				if not _round_currency(direct[key], places):
 					del direct[key]
-	rows = [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": not integrated or outlet in aggregate,
+	rows = [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": applicable and (not integrated or outlet in aggregate),
 	         "direct_tenders": _round_currency(direct[outlet, mode], places),
 	         "expected": _round_currency(expected[outlet, mode], places) if applicable else None,
 	         "difference": _round_currency(direct[outlet, mode] - expected[outlet, mode], places) if applicable else None}
@@ -564,13 +570,25 @@ def pos_audit(property, bd, pack):
 	by_group = defaultdict(list)
 	for row in house:
 		by_group[row.get("customer_group") or groups.get(row.get("party")) or "Unclassified"].append(row)
-	status = "Balanced"
-	if variance or mismatches:
+	saved_sessions = pack.get("cashier_sessions") or sessions
+	def short_or_over(session):
+		variance = session.get("variance")
+		if variance is None and session.get("counted_cash") is not None and session.get("expected_cash") is not None:
+			variance = flt(session["counted_cash"]) - flt(session["expected_cash"])
+		return session.get("status") == "Closed" and (
+			flt(variance) != 0 or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
+
+	if any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"
-	if warnings or (controls and controls.get("status") == "Unverified"):
-		status = "Unverified"
-	if any(s["status"] == "Open" for s in pack.get("cashier_sessions", sessions)):
+	elif any(s["status"] == "Open" for s in saved_sessions):
 		status = "Provisional"
-	return {"status": status, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
+	elif variance or mismatches:
+		status = "Out of Balance"
+	elif (warnings or pack.get("cashier_warning") or (controls and controls.get("status") == "Unverified")
+	      or any(row.get("mode_breakdown_unverified") for row in tills)):
+		status = "Unverified"
+	else:
+		status = "Balanced"
+	return {"status": status, "integrated": integrated, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
 	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance, "room_postings": postings,
 	        "mismatches": mismatches, "house_postings": dict(by_group), "controls": controls}

@@ -511,7 +511,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		"outlets": outlets, "banquet": banq,
 	}
 	period["departmental_reconciliation"] = settlement_proof(period, balances, collections, places)
-	period["collections"]["by_tender_currency"] = audit_pack_details.period_receipt_currencies(property, start, end)
+	period["collections"]["by_tender_currency"] = audit_pack_details.period_receipt_currencies(property, start, end, collections["modes"])
 	return period
 
 

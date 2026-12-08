@@ -1,4 +1,8 @@
 {
+  "Provider state not recorded": "Hindi naitala ang katayuan ng provider",
+  "Front-desk collections by currency": "Mga koleksiyon ng resepsiyon ayon sa salapi",
+  "Direct outlet collections": "Mga direktang koleksiyon ng mga outlet",
+  "Direct outlet collections outside front-desk currency breakdown": "Mga direktang koleksiyon ng mga outlet na hindi kasama sa talaan ng resepsiyon ayon sa salapi",
   "{n} (partial)": "{n} (bahagyang bilang)",
   "Restore outlet verification before closing the day.": "Ibalik ang kakayahang ma-verify ang mga outlet bago isara ang araw.",
   "No payment methods are available for {currency}": "Walang magagamit na paraan ng pagbabayad para sa {currency}",

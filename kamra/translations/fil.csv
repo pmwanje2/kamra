@@ -160,3 +160,4 @@ Create a new room block after the release date.,Gumawa ng bagong pagharang sa ku
 Inventory details of a released room block cannot be changed.,Hindi na maaaring baguhin ang mga detalye ng imbentaryo kapag inalis na ang pagharang sa kuwarto.
 Room block changes cannot alter closed business dates.,Hindi maaaring baguhin ng pag-edit sa pagharang ng kuwarto ang mga saradong araw ng operasyon.
 Missing ledger posting,Nawawalang tala sa ledger
+Accounting GL control rows and summary could not be reconciled.,Hindi maitugma ang mga tala ng kontrol sa pangkalahatang ledger sa buod.

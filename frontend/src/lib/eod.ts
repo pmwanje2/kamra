@@ -43,10 +43,35 @@ export interface ControlTieOutSummary {
     sales_invoice?: string | null
     reason: string
   }[]
-  total_variance?: number
+  total_variance?: number | null
   error_code?: string
   reason?: string
   controls?: ControlTieOutRow[]
+}
+
+const requiredControls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
+
+export function completeTieOut(tieout?: ControlTieOutSummary | null) {
+  const rows = tieout?.controls
+  const tolerance = tieout?.tolerance
+  const total = tieout?.total_variance
+  if (!Array.isArray(rows) || rows.length !== requiredControls.length ||
+      tolerance == null || !Number.isFinite(tolerance) || tolerance < 0 ||
+      total == null || !Number.isFinite(total) || total < 0) return false
+  const keys = new Set(rows.map(row => row?.key))
+  if (!requiredControls.every(key => keys.has(key))) return false
+  let absoluteTotal = 0
+  let balanced = true
+  for (const row of rows) {
+    if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite) ||
+        Math.abs(row.gl_balance - row.subledger_balance - row.variance) > 1e-8) return false
+    const within = Math.abs(row.variance) <= tolerance
+    if (row.status !== (within ? "Balanced" : "Variance")) return false
+    balanced &&= within
+    absoluteTotal += Math.abs(row.variance)
+  }
+  return Math.abs(absoluteTotal - total) <= tolerance + 1e-8 && (balanced === (total <= tolerance)) &&
+    tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 
 export interface Check {

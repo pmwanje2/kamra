@@ -1,4 +1,8 @@
 {
+  "Provider state not recorded": "لم تُسجّل حالة مزوّد الخدمة",
+  "Front-desk collections by currency": "متحصلات مكتب الاستقبال حسب العملة",
+  "Direct outlet collections": "المتحصلات المباشرة لمنافذ البيع",
+  "Direct outlet collections outside front-desk currency breakdown": "متحصلات منافذ البيع المباشرة غير المشمولة في تفصيل عملات مكتب الاستقبال",
   "{n} (partial)": "{n} (جزئي)",
   "Restore outlet verification before closing the day.": "استعد إمكانية التحقق من نقاط البيع قبل إقفال اليوم.",
   "No payment methods are available for {currency}": "لا تتوفر طرق دفع بعملة {currency}",

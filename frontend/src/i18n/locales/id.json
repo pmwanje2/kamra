@@ -1,4 +1,8 @@
 {
+  "Provider state not recorded": "Status penyedia tidak tercatat",
+  "Front-desk collections by currency": "Penerimaan resepsionis menurut mata uang",
+  "Direct outlet collections": "Penerimaan langsung gerai",
+  "Direct outlet collections outside front-desk currency breakdown": "Penerimaan langsung gerai di luar rincian mata uang resepsionis",
   "{n} (partial)": "{n} (sebagian)",
   "Restore outlet verification before closing the day.": "Pulihkan verifikasi gerai sebelum menutup hari.",
   "No payment methods are available for {currency}": "Tidak ada metode pembayaran yang tersedia untuk {currency}",

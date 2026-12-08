@@ -1,4 +1,8 @@
 {
+  "Provider state not recorded": "Anbieterstatus nicht erfasst",
+  "Front-desk collections by currency": "Zahlungseingänge an der Rezeption nach Währung",
+  "Direct outlet collections": "Direkte Zahlungseingänge der Verkaufsstellen",
+  "Direct outlet collections outside front-desk currency breakdown": "Direkte Zahlungseingänge der Verkaufsstellen außerhalb der Währungsaufstellung der Rezeption",
   "{n} (partial)": "{n} (Teilanzahl)",
   "Restore outlet verification before closing the day.": "Stellen Sie die Überprüfung der Verkaufsstellen wieder her, bevor Sie den Tag abschließen.",
   "No payment methods are available for {currency}": "Für {currency} sind keine Zahlungsarten verfügbar",

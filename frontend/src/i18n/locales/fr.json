@@ -1,4 +1,8 @@
 {
+  "Provider state not recorded": "État du prestataire non enregistré",
+  "Front-desk collections by currency": "Encaissements de la réception par devise",
+  "Direct outlet collections": "Encaissements directs des points de vente",
+  "Direct outlet collections outside front-desk currency breakdown": "Encaissements directs des points de vente exclus de la ventilation par devise de la réception",
   "{n} (partial)": "{n} (partiel)",
   "Restore outlet verification before closing the day.": "Rétablissez la vérification des points de vente avant de clôturer la journée.",
   "No payment methods are available for {currency}": "Aucun mode de paiement disponible en {currency}",
