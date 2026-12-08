@@ -73,3 +73,5 @@ kamra.patches.v48.backfill_native_pos_order # Validate legacy transfer evidence 
 kamra.patches.v48.backfill_native_pos_order # Separate original POS deliveries from legacy package and window moves
 kamra.patches.v48.backfill_native_pos_order # Recover moved package entitlements and edited POS transfer markers
 kamra.patches.v48.backfill_charge_transfer_receipts
+kamra.patches.v48.recover_package_posting_keys
+kamra.patches.v48.backfill_charge_transfer_receipts # Include legacy batches without receiving child links
