@@ -101,18 +101,33 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
     const units = (digits * scale + divisor / 2n) / divisor
     return value < 0 ? -units : units
   }
+  let clearingUnits = 0n
+  let otherBalanced = true
   let absoluteTotal = 0n
   let balanced = true
   for (const row of rows) {
     if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite)) return false
     const units = minorUnits(row.variance)
-    if (minorUnits(row.subledger_balance) - minorUnits(row.gl_balance) !== units) return false
+    if (minorUnits(row.gl_balance) - minorUnits(row.subledger_balance) !== units) return false
     const within = Math.abs(row.variance) <= tolerance
     if (row.status !== (within ? "Balanced" : "Variance")) return false
+    if (row.key === "guest_ledger_clearing") clearingUnits = units
+    else otherBalanced &&= within
     balanced &&= within
     absoluteTotal += units < 0n ? -units : units
   }
-  return absoluteTotal === minorUnits(total) && (balanced === (total <= tolerance)) &&
+  if (absoluteTotal !== minorUnits(total)) return false
+  const category3 = tieout?.category === 3 || tieout?.category === "3"
+  if (category3 || tieout?.reconciliation === "explained") {
+    const timing = tieout?.reconciled_timing
+    return category3 && tieout?.reconciliation === "explained" &&
+      timing != null && typeof timing === "object" && !Array.isArray(timing) && timing.proof === "P" &&
+      typeof tieout.fingerprint === "string" && tieout.fingerprint.trim().length > 0 &&
+      timing.fingerprint === tieout.fingerprint && Number.isFinite(timing.amount) &&
+      clearingUnits + minorUnits(timing.amount) === 0n && otherBalanced &&
+      tieout.in_balance === true && tieout.status === "Balanced"
+  }
+  return (balanced === (total <= tolerance)) &&
     tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 

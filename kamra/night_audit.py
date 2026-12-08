@@ -957,6 +957,8 @@ def _verified_gl_controls(result):
 
 	seen = set()
 	absolute_total = 0
+	clearing_units = 0
+	other_balanced = True
 	balanced = True
 	for row in rows:
 		if not isinstance(row, dict) or not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
@@ -967,15 +969,30 @@ def _verified_gl_controls(result):
 		seen.add(key)
 		variance = row["variance"]
 		units = minor_units(variance)
-		if minor_units(row["subledger_balance"]) - minor_units(row["gl_balance"]) != units:
+		if minor_units(row["gl_balance"]) - minor_units(row["subledger_balance"]) != units:
 			return False
 		within = abs(variance) <= tolerance
 		if row.get("status") != ("Balanced" if within else "Variance"):
 			return False
+		if key == "guest_ledger_clearing":
+			clearing_units = units
+		else:
+			other_balanced = other_balanced and within
 		balanced = balanced and within
 		absolute_total += abs(units)
-	return (absolute_total == minor_units(total)
-	        and (balanced == (total <= tolerance))
+	if absolute_total != minor_units(total):
+		return False
+	category = result.get("category")
+	if category in (3, "3") or result.get("reconciliation") == "explained":
+		timing = result.get("reconciled_timing")
+		fingerprint = result.get("fingerprint")
+		return (category in (3, "3") and result.get("reconciliation") == "explained"
+		        and isinstance(timing, dict) and timing.get("proof") == "P"
+		        and isinstance(fingerprint, str) and bool(fingerprint.strip())
+		        and timing.get("fingerprint") == fingerprint and finite(timing.get("amount"))
+		        and clearing_units + minor_units(timing["amount"]) == 0 and other_balanced
+		        and result.get("in_balance") is True and result.get("status") == "Balanced")
+	return ((balanced == (total <= tolerance))
 	        and result.get("in_balance") is balanced
 	        and result.get("status") == ("Balanced" if balanced else "Variance"))
 
