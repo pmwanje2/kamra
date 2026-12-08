@@ -94,7 +94,7 @@ function status(value: string, cause?: string) {
     <span role="status">
       <Badge
         tone={
-          value === "Balanced" ? "green" : ["Variance", "Out of Balance"].includes(value) ? "rose" : "amber"
+          ["Balanced", "Room postings matched"].includes(value) ? "green" : ["Variance", "Out of Balance"].includes(value) ? "rose" : "amber"
         }
       >
         {t(value)}
@@ -274,6 +274,12 @@ function tillProof(p: Pack, includeOutletChecks = false) {
       .map(r => [r.session || r.outlet, r.mode].filter(Boolean).join(" · ")),
   ].filter(Boolean).join(", ")
   if (counted.length) return status("Out of Balance", affected)
+  const uncounted = p.cashier_sessions?.length ? p.cashier_sessions.filter((r: Pack) => r.status === "Closed")
+    .flatMap((r: Pack) => (r.foreign_drawers || [])
+      .filter((d: Pack) => Number(d.expected_fx ?? 0) !== 0 && d.counted_fx == null)
+      .map((d: Pack) => [r.session, d.currency].filter(Boolean).join(" · ")))
+    : (pos.uncounted_foreign_drawers || []).map((d: Pack) => [d.session, d.currency].filter(Boolean).join(" · "))
+  if (uncounted.length) return status("Unverified", uncounted.join(", "))
   if (openTill(p)) return status("Provisional", affected || t("Open till"))
   if (pos.till_variance?.length || rows.some(r => Number(r.difference))) return status("Out of Balance", affected)
   if (includeOutletChecks && (pos.mismatches?.length || pos.status === "Out of Balance")) return status("Out of Balance", affected)
@@ -310,7 +316,10 @@ function tillTables(p: Pack) {
 function Pos({ p }: { p: Pack }) {
   const currency = useContext(Currency)
   const pos = p.pos_audit
-  if (!pos) return warning({ message: p.errors?.pos_audit || t("Outlet totals unavailable") })
+  if (!pos) return <>
+    {!p.errors?.pos_audit && warning({message: t("Outlet totals unavailable")})}
+    {hasTillEvidence(p) && <>{tillProof(p)}{tillTables(p)}</>}
+  </>
   const controls = pos.controls
   const payments: Pack[] = pos.payments_by_mode || []
   const label = outletLabels([...(pos.outlets || []), ...payments])
@@ -389,7 +398,7 @@ function Pos({ p }: { p: Pack }) {
               ? "Out of Balance"
               : pos.warnings?.length || !Array.isArray(pos.mismatches)
                 ? "Unverified"
-                : "Balanced",
+                : "Room postings matched",
         }))}
         fields="outlet bill_no room folio guest_name amount folio_charge status"
       />
@@ -631,7 +640,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
             pos.mismatches?.length
               ? "Out of Balance"
               : Array.isArray(pos.mismatches) && !pos.warnings?.length
-                ? "Balanced"
+                ? "Room postings matched"
                 : "Unverified",
           )}
           <Table
@@ -715,7 +724,7 @@ export function StructuredPack({
   const periods: Pack[] = p.audit_report?.periods || []
   const active = [
     sources[0].some((k) => hasRows(p[k])),
-    !!p.pos_audit && (!standaloneWithoutOutlets(p) || selected === 1),
+    !!p.cashier_sessions?.length || (!!p.pos_audit && (!standaloneWithoutOutlets(p) || selected === 1)),
     periods.some(
       (r) =>
         r.outlet_warning ||

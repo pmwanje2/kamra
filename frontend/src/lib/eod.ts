@@ -4,6 +4,8 @@
     no-show costs and what the pack holds. */
 
 import { call } from "./api"
+import { decimalRatio } from "./decimalRatio"
+import { moneyDigits } from "./money"
 
 export type Severity = "block" | "warn" | "info"
 export type StepStatus = "pending" | "running" | "done" | "blocked" | "skipped"
@@ -61,17 +63,27 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
       total == null || !Number.isFinite(total) || total < 0) return false
   const keys = new Set(rows.map(row => row?.key))
   if (!requiredControls.every(key => keys.has(key))) return false
-  let absoluteTotal = 0
+  const places = tieout?.precision ?? (tieout?.currency ? moneyDigits(tieout.currency) : 2)
+  if (!Number.isInteger(places) || places < 0 || places > 20) return false
+  const scale = 10n ** BigInt(places)
+  function minorUnits(value: number) {
+    const [digits, divisor] = decimalRatio(Math.abs(value))
+    // Round half up, matching the ledger, before restoring the sign.
+    const units = (digits * scale + divisor / 2n) / divisor
+    return value < 0 ? -units : units
+  }
+  let absoluteTotal = 0n
   let balanced = true
   for (const row of rows) {
-    if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite) ||
-        Math.abs(row.subledger_balance - row.gl_balance - row.variance) > 1e-8) return false
+    if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite)) return false
+    const units = minorUnits(row.variance)
+    if (minorUnits(row.subledger_balance) - minorUnits(row.gl_balance) !== units) return false
     const within = Math.abs(row.variance) <= tolerance
     if (row.status !== (within ? "Balanced" : "Variance")) return false
     balanced &&= within
-    absoluteTotal += Math.abs(row.variance)
+    absoluteTotal += units < 0n ? -units : units
   }
-  return Math.abs(absoluteTotal - total) <= 1e-8 && (balanced === (total <= tolerance)) &&
+  return absoluteTotal === minorUnits(total) && (balanced === (total <= tolerance)) &&
     tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 

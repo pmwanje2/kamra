@@ -571,6 +571,13 @@ def pos_audit(property, bd, pack):
 	for row in house:
 		by_group[row.get("customer_group") or groups.get(row.get("party")) or "Unclassified"].append(row)
 	saved_sessions = pack.get("cashier_sessions") or sessions
+	uncounted = [
+		{"session": session.get("session"), "currency": drawer.get("currency")}
+		for session in saved_sessions if session.get("status") == "Closed"
+		for drawer in session.get("foreign_drawers") or []
+		if flt(drawer.get("expected_fx")) and drawer.get("counted_fx") is None
+	]
+
 	def short_or_over(session):
 		if session.get("status") != "Closed":
 			return False
@@ -581,6 +588,8 @@ def pos_audit(property, bd, pack):
 
 	if any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"
+	elif uncounted:
+		status = "Unverified"
 	elif any(s["status"] == "Open" for s in saved_sessions):
 		status = "Provisional"
 	elif variance or mismatches:
@@ -590,6 +599,6 @@ def pos_audit(property, bd, pack):
 		status = "Unverified"
 	else:
 		status = "Balanced"
-	return {"status": status, "integrated": integrated, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
+	return {"status": status, "integrated": integrated, "uncounted_foreign_drawers": uncounted, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
 	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance, "room_postings": postings,
 	        "mismatches": mismatches, "house_postings": dict(by_group), "controls": controls}

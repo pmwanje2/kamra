@@ -877,6 +877,7 @@ def _unverified_gl_tieout(property: str, bd: str, reason: str,
 
 
 def _verified_gl_controls(result):
+	from decimal import Decimal, ROUND_HALF_UP, localcontext
 	from math import isfinite
 
 	if result.get("ok") is False:
@@ -892,6 +893,23 @@ def _verified_gl_controls(result):
 	if not (isinstance(rows, list) and len(rows) == len(required) and finite(total)
 	        and total >= 0 and finite(tolerance) and tolerance >= 0):
 		return False
+	places = result.get("precision")
+	if places is None:
+		from kamra.pricing import _minor_unit
+		currency = result.get("currency")
+		if currency is not None and not isinstance(currency, str):
+			return False
+		places = _minor_unit(currency)
+	if type(places) is not int or not 0 <= places <= 20:
+		return False
+	quantum = Decimal(1).scaleb(-places)
+
+	def minor_units(value):
+		amount = Decimal(str(value))
+		with localcontext() as context:
+			context.prec = max(context.prec, amount.adjusted() + places + 2)
+			return int(amount.quantize(quantum, rounding=ROUND_HALF_UP).scaleb(places))
+
 	seen = set()
 	absolute_total = 0
 	balanced = True
@@ -903,14 +921,15 @@ def _verified_gl_controls(result):
 			return False
 		seen.add(key)
 		variance = row["variance"]
-		if abs(row["subledger_balance"] - row["gl_balance"] - variance) > 1e-8:
+		units = minor_units(variance)
+		if minor_units(row["subledger_balance"]) - minor_units(row["gl_balance"]) != units:
 			return False
 		within = abs(variance) <= tolerance
 		if row.get("status") != ("Balanced" if within else "Variance"):
 			return False
 		balanced = balanced and within
-		absolute_total += abs(variance)
-	return (abs(absolute_total - total) <= 1e-8
+		absolute_total += abs(units)
+	return (absolute_total == minor_units(total)
 	        and (balanced == (total <= tolerance))
 	        and result.get("in_balance") is balanced
 	        and result.get("status") == ("Balanced" if balanced else "Variance"))
