@@ -37,8 +37,11 @@ Money and the date roll still go only through `kamra.folio.run_night_audit`.
 from __future__ import annotations
 
 import inspect
+from decimal import Decimal, InvalidOperation
 from html import escape
+import hashlib
 import json
+import re
 
 import frappe
 from frappe import _
@@ -49,9 +52,9 @@ from kamra.outlet_checks import pack_outlet_cache
 from kamra.labels import room_type_label
 from kamra.authz import require_roles
 
-AUDIT_ROLES = ("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
+AUDIT_ROLES = ("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Hotel Admin", "Kamra Agent")
 AUDIT_READ_ROLES = (*AUDIT_ROLES, *audit_run_access.READ_ONLY_ROLES)
-GL_VARIANCE_OVERRIDE_ROLES = {"Finance", "Hotel Admin"}
+GL_VARIANCE_OVERRIDE_ROLES = ("Finance", "Accounts Manager", "Hotel Admin")
 
 RUN_AND_REPORT = "Run and report exceptions"
 HOLD_AND_ALERT = "Hold and alert"
@@ -127,8 +130,50 @@ def _guest_folio(reservation: str) -> dict:
 	return row or {}
 
 
+def _hold_item_digest(items: list) -> str:
+	"""Stable document identities, independent of display order or changing till totals."""
+	keys = ("source", "name", "session", "order", "bill", "reservation", "folio", "account",
+	        "room_id", "outlet", "terminal", "currency", "pos_invoice", "key")
+	rows = []
+	for item in items:
+		identity = {key: item[key] for key in keys if item.get(key) is not None}
+		rows.append(json.dumps(identity or item, sort_keys=True, default=str))
+	return hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
+
+
+def _legacy_gl_digest(gl: dict) -> str:
+	"""Hash the accounting evidence independently of row order and amount formatting."""
+	def canonical(key, value):
+		if isinstance(value, dict):
+			return {field: canonical(field, item) for field, item in value.items()}
+		if isinstance(value, list):
+			rows = (canonical(key, item) for item in value)
+			return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, default=str))
+		if key.endswith(("variance", "amount", "balance", "total")) and value is not None:
+			try:
+				number = Decimal(str(value))
+			except InvalidOperation:
+				return str(value)
+			if number.is_finite():
+				return str(number.normalize()) if number else "0"
+		return value
+
+	summary = gl.get("summary") or {}
+	fields = {"category", "close_category", "variance_kind", "classification", "approvable", "override_allowed",
+	          "reconciliation", "reconciled_timing", "reconciling_items", "reconciling_documents",
+	          "components", "variance_components", "currency"}
+	evidence = {key: value for key, value in summary.items()
+	            if key in fields or key.endswith(("_variance", "_amount", "_total"))}
+	evidence["controls"] = summary.get("controls") or gl.get("items") or []
+	payload = json.dumps(canonical("", evidence), sort_keys=True, default=str)
+	return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def _check(key: str, title: str, severity: str, items: list, action: str,
            resolve: str | None = None, **extra) -> dict:
+	if len(items) > MAX_ITEMS:
+		# The UI receives a sample. Changes beyond the sample also change a hold.
+		extra["hold_item_digest"] = _hold_item_digest(items)
 	return {
 		"key": key,
 		"title": title,
@@ -971,11 +1016,14 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 		)
 	status = str(result.get("status") or "").strip()
 	if status not in ("Balanced", "Variance", "Unverified"):
-		return _unverified_gl_tieout(
+		unverified = _unverified_gl_tieout(
 			property, bd,
 			str(result.get("reason") or "").strip()
 			or "Accounting GL control tie-out could not be verified.",
 		)
+		unverified.update({key: result[key] for key in ("error_code", "refusal_code", "remedy", "fingerprint", "category")
+		                   if result.get(key)})
+		return unverified
 	if status == "Unverified":
 		return {**result, "total_variance": None}
 	if not _verified_gl_controls(result):
@@ -983,8 +1031,18 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 	return result
 
 
+def has_cutoff_close_role(property: str, user: str | None = None) -> bool:
+	from kamra.authz import enabled_at_property
+	user = user or frappe.session.user
+	# Administrator inherits all effective roles. Approval needs an actual assignment.
+	assigned_candidates = set(GL_VARIANCE_OVERRIDE_ROLES).intersection(frappe.get_roles(user))
+	return bool(assigned_candidates) and bool(frappe.db.exists("Has Role", {
+		"parenttype": "User", "parent": user, "role": ("in", tuple(assigned_candidates)),
+	})) and enabled_at_property(user, property)
+
+
 def can_override_gl_variance(property: str, user: str | None = None) -> bool:
-	return bool(GL_VARIANCE_OVERRIDE_ROLES.intersection(frappe.get_roles(user))) and (
+	return has_cutoff_close_role(property, user) and (
 		_setting(property, "allow_na_gl_variance_override") == 1
 	)
 
@@ -998,6 +1056,13 @@ def is_cutoff_timing(summary: dict) -> bool:
 
 
 def _tieout_permits_override(summary: dict) -> bool:
+	if summary.get("category") in ("1a", "2-hard") or any(
+		isinstance(item, dict) and item.get("reason") == "merge_failed"
+		for item in summary.get("reconciling_items") or []
+	):
+		return False
+	if "approvable" in summary:
+		return summary["approvable"] is True and summary.get("category") in ("1b", "2")
 	if not any(key in summary for key in ("variance_kind", "timing_variance", "override_allowed")):
 		return True  # Bridges before v8 only supplied control totals.
 	return is_cutoff_timing(summary) or (
@@ -1013,7 +1078,7 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 	if check.get("unverified"):
 		message = _("Accounting GL control tie-out is unverified and cannot be overridden.")
 		frappe.throw(f"{message} {action}")
-	if check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
+	if check.get("approvable") is False or check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
 		frappe.throw(action, frappe.PermissionError)
 	if len(reason) < 10:
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
@@ -1028,33 +1093,44 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 			"Accounting GL control tie-out is not enabled for this property.",
 			None, unverified=False, summary=None, can_override_gl_variance=False)
 	status = str(result.get("status") or "").strip()
+	metadata = {k: result[k] for k in ("category", "remedy", "fingerprint", "reconciliation", "reconciled_timing")
+	            if k in result}
+	if code := result.get("refusal_code") or result.get("error_code"):
+		metadata["refusal_code"] = code
+	if "approvable" in result:
+		metadata["approvable"] = False
 	controls = [dict(row) for row in (result.get("controls") or []) if isinstance(row, dict)]
 	if result.get("in_balance") is True and status == "Balanced":
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
 			"All five accounting GL control buckets agree within currency tolerance.",
-			None, unverified=False, summary=result, can_override_gl_variance=False)
+			None, unverified=False, summary=result, can_override_gl_variance=False, **metadata)
 	variances = [row for row in controls if row.get("status") != "Balanced"]
-	if status == "Unverified" or not variances:
+	if not variances and status == "Variance" and result.get("category") in ("1b", "2", "2-hard"):
+		variances = [{"status": status, "category": result["category"]}]
+	if status == "Unverified" or result.get("category") == "1a" or not variances:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
 			"Accounting GL control tie-out could not be verified. Configure "
 			"control accounts and verify balances before closing.",
-			None, unverified=True, summary=result, can_override_gl_variance=False)
-	can_override = _tieout_permits_override(result) and can_override_gl_variance(property)
-	has_cutoff_close_role = None
-	if is_cutoff_timing(result):
-		# The POS close gate requires an assigned role even for Administrator.
-		has_cutoff_close_role = bool(frappe.db.exists("Has Role", {
-			"parenttype": "User", "parent": frappe.session.user, "role": ("in", tuple(GL_VARIANCE_OVERRIDE_ROLES)),
-		}))
-		can_override = can_override and has_cutoff_close_role
+			None, unverified=True, summary=result, can_override_gl_variance=False, **metadata)
+	eligible = _tieout_permits_override(result)
+	if "approvable" in result:
+		metadata["approvable"] = eligible
+	fingerprint = result.get("fingerprint")
+	if not isinstance(fingerprint, str) or not fingerprint.strip():
+		metadata.pop("fingerprint", None)
+		metadata["expected_evidence"] = _legacy_gl_digest({"summary": result})
+	assigned = has_cutoff_close_role(property)
+	policy_enabled = _setting(property, "allow_na_gl_variance_override") == 1
+	can_override = eligible and assigned and policy_enabled
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		None, unverified=False, summary=result,
-		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role)
+		can_override_gl_variance=can_override, has_cutoff_close_role=assigned,
+		gl_override_policy_enabled=policy_enabled, **metadata)
 
 
 def _ack_metadata(ack: dict) -> dict:
@@ -1080,6 +1156,7 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			row["acknowledgement"] = _ack_metadata(row["acknowledgement"])
 		if row.get("key") == "gl_control_tieout":
 			summary = row.get("summary") or {}
+			row.pop("reconciled_timing", None)
 			row["summary"] = None
 			if summary.get("status") == "Variance" and summary.get("variance_kind"):
 				row["summary"] = {
@@ -1388,6 +1465,8 @@ def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
 		"note": note, "by": by,
 		"by_name": frappe.db.get_value("User", by, "full_name") or by,
 		"at": at, "auto": 1 if auto else 0,
+		**({"gl_variance_override": True, "category": c.get("category"), "evidence": _gl_approval_evidence(c)}
+		   if c["key"] == "gl_control_tieout" and not auto else {}),
 	} for c in blockers if c["key"] in keys]
 
 
@@ -1400,18 +1479,26 @@ def _loads(raw, default):
 		return default
 
 
+def _gl_approval_evidence(check: dict) -> str | None:
+	return check.get("fingerprint") or check.get("expected_evidence") or None
+
+
+def _approval_evidence_changed(check: dict, row: dict) -> bool:
+	return _gl_approval_evidence(check) != (row.get("evidence") or None)
+
+
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
 	"""Return draft acknowledgements that still apply to the live checks."""
 	unverified_outlets = {c["key"] for c in checks if _unverified_outlet(c)}
-	verified_variance = any(
-		c["key"] == "gl_control_tieout" and c["severity"] == "block"
-		and c["count"] and not c.get("unverified") and _tieout_permits_override(c.get("summary") or {})
-		for c in checks
-	)
+	gl = next((c for c in checks if c["key"] == "gl_control_tieout"), {})
+	verified_variance = (gl.get("severity") == "block" and gl.get("count") and not gl.get("unverified")
+	                     and gl.get("approvable") is not False and _tieout_permits_override(gl.get("summary") or {}))
 	return [
 		row for row in _loads(raw, []) if row["key"] not in unverified_outlets
 		if row["key"] != "gl_control_tieout" or (
 			verified_variance and row.get("gl_variance_override") is True
+			and not _approval_evidence_changed(gl, row)
+			and (row.get("evidence") or row.get("by") == frappe.session.user)
 			and not row.get("auto") and row.get("by")
 			and len((row.get("note") or "").strip()) >= 10
 			and can_override_gl_variance(property, row["by"])
@@ -1724,6 +1811,10 @@ def rebuild_audit_pack(audit: str):
 	return night_audit_pack(audit)
 
 
+def _can_recover_business_date():
+	return bool(recover_stuck_business_date._kamra_roles.intersection(frappe.get_roles()))
+
+
 def stuck_business_date(property: str) -> dict | None:
 	"""A Completed (or Warnings) run exists for the *current* business date —
 	the roll did not stick after a successful audit. Returns the run, or None."""
@@ -1819,6 +1910,62 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 
 # --- run log (scheduled and manual) -------------------------------------------
 
+def _lock_for_review(property: str):
+	from kamra.folio import current_locking_read
+	# A plain read (including a metadata lookup) could open the view too early.
+	with current_locking_read():
+		frappe.db.sql("SELECT name FROM `tabProperty` WHERE name = %s FOR UPDATE", property)
+
+
+def _rpc_method_name(path: str) -> str | None:
+	for prefix in ("/api/method/", "/api/v1/method/"):
+		if path.startswith(prefix):
+			return path[len(prefix):].partition("/")[0] or None
+	if path.startswith("/api/v2/method/"):
+		method = path.removeprefix("/api/v2/method/").removesuffix("/")
+		if method and "/" not in method:
+			return method
+	return None
+
+
+def prepare_review_request():
+	"""Refresh once at HTTP dispatch. Python callers own their outer transaction."""
+	request = getattr(frappe.local, "request", None)
+	if not request or request.method == "OPTIONS":
+		return
+	# Frappe dispatches form_dict.cmd before consulting the API URL.
+	method = frappe.form_dict.get("cmd") or _rpc_method_name(request.path)
+	if method == "kamra.night_audit.eod_acknowledge" and frappe.form_dict.get("key") == "gl_control_tieout":
+		endpoint = eod_acknowledge
+	elif method == "kamra.api.run_night_audit":
+		from kamra.api import run_night_audit as endpoint
+	else:
+		return
+	if request.method not in frappe.allowed_http_methods_for_whitelisted_func[endpoint]:
+		return
+	property = frappe.form_dict.get("property")
+	if not isinstance(property, str) or not property or not endpoint._kamra_roles.intersection(frappe.get_roles()):
+		return
+	refresh_review_snapshot(property)
+
+
+def refresh_review_snapshot(property: str):
+	"""Check property access before committing the interactive request's earlier work."""
+	from kamra.crs import assert_property_access
+	assert_property_access(property)
+	# A before_commit hook can enqueue an after_commit hook. Either can leave
+	# work for the next commit, and after_commit SQL can open its snapshot.
+	for _attempt in range(5):
+		has_hooks = bool(frappe.db.before_commit._functions or frappe.db.after_commit._functions)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- preserve preamble writes and close callback snapshots before the review lock
+		if not has_hooks:
+			break
+	else:
+		raise frappe.TimestampMismatchError(
+			_("End of Day changed in another session. Reload the night audit and try again."))
+	_lock_for_review(property)
+
+
 def record_run(property: str, trigger: str, fn):
 	"""Run one night audit attempt (`fn`) and write a Night Audit Log row:
 	Closed, Held, Skipped or Failed, with when, who and why. `fn` returning
@@ -1831,16 +1978,23 @@ def record_run(property: str, trigger: str, fn):
 		out = fn()
 	except Exception as e:
 		frappe.db.rollback(save_point="kamra_na_run")
-		refused = trigger == "Manual" and isinstance(e, frappe.ValidationError)
-		msg = frappe.utils.strip_html(str(e))[:1000] or type(e).__name__
-		_write_log(property, trigger, get_business_date(property),
-		           "Skipped" if refused else "Failed", msg, started)
-		if not refused and trigger == "Scheduled":
-			name = frappe.db.get_value("Property", property, "property_name") or property
-			alert_staff(property, ("Hotel Admin",), f"Night audit failed - {name}",
-			            f"{name}: the scheduled night audit failed: {msg}")
-		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the failure log must survive the caller's rollback
-		raise
+		code = re.search(r"\[(HSP-NA-GL-[A-Z0-9-]+|HSP-TIEOUT-GATE-001)\]", str(e))
+		if trigger == "Scheduled" and isinstance(e, frappe.ValidationError) and code:
+			bd = get_business_date(property)
+			check = check_gl_control_tieout(property, bd)
+			out = hold_and_alert(property, bd, [dict(check, refusal_code=code[1], action=frappe.utils.strip_html(str(e)))])
+		else:
+			refused = trigger == "Manual" and isinstance(e, frappe.ValidationError)
+			msg = frappe.utils.strip_html(str(e))[:1000] or type(e).__name__
+			_write_log(property, trigger, get_business_date(property),
+			           "Skipped" if refused else "Failed", msg, started)
+			if not refused and trigger == "Scheduled":
+				name = frappe.db.get_value("Property", property, "property_name") or property
+				alert_staff(property, ("Hotel Admin",), f"Night audit failed - {name}",
+				            f"{name}: the scheduled night audit failed: {msg}")
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the failure log must survive the caller's rollback
+			raise
+
 	if out is None:
 		return None
 	if out.get("held"):
@@ -1855,17 +2009,18 @@ def record_run(property: str, trigger: str, fn):
 		       f"{out.get('no_shows_flagged', 0)} no-shows; business date is now "
 		       f"{out.get('next_business_date')}")
 	_write_log(property, trigger, out.get("business_date") or get_business_date(property),
-	           status, msg, started, out.get("audit"))
+	           status, msg, started, out.get("audit"), out.get("alert_fingerprint"))
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persists the run log with the run
 	return out
 
 
-def _write_log(property, trigger, business_date, status, message, started, audit=None):
+def _write_log(property, trigger, business_date, status, message, started, audit=None, alert_fingerprint=None):
+	from kamra.no_show import site_time_utc
 	frappe.get_doc({
 		"doctype": "Night Audit Log", "property": property,
 		"business_date": business_date, "status": status, "run_trigger": trigger,
-		"user": frappe.session.user, "started_at": started,
-		"finished_at": now_datetime(), "message": message,
+		"user": frappe.session.user, "started_at": started, "started_at_utc": site_time_utc(started).replace(tzinfo=None),
+		"finished_at": now_datetime(), "message": message, "alert_fingerprint": alert_fingerprint,
 		"audit": audit if audit and frappe.db.exists("Night Audit Run", audit) else None,
 	}).insert(ignore_permissions=True)
 
@@ -1904,31 +2059,40 @@ def night_audit_schedule(property: str):
 def next_auto_run(property: str, bd, now) -> str | None:
 	"""When the scheduler will next try to close the day, on the property
 	clock `now`; None when the automatic audit is off (manual only)."""
-	from datetime import timedelta
+	from datetime import timedelta, timezone
 
-	from kamra.folio import audit_due_at, scheduled_attempt_made
+	from zoneinfo import ZoneInfo
+	from frappe.utils import get_system_timezone
+	from kamra.folio import _scheduled_retry_at, audit_due_at
+	from kamra.no_show import property_timezone
 	if not _setting(property, "night_audit_auto"):
 		return None
-	due = audit_due_at(property, now.date())
-	if now >= due:
-		if getdate(bd) >= now.date() or scheduled_attempt_made(property, bd, now, due):
-			due += timedelta(days=1)
-		else:  # due now: the next 15 minute tick
-			due = (now + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
-	return str(due)
+	zone = property_timezone(property) or ZoneInfo(get_system_timezone())
+	if getdate(bd) >= now.date():
+		return str(audit_due_at(property, getdate(bd) + timedelta(days=1), zone))
+	due = audit_due_at(property, now.date(), zone).replace(tzinfo=zone)
+	retry = _scheduled_retry_at(property, bd, due)
+	now_utc = now.replace(tzinfo=zone).astimezone(timezone.utc)
+	next_tick = (now_utc + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
+	while next_tick < retry:
+		next_tick += timedelta(minutes=15)
+	return str(next_tick.astimezone(zone).replace(tzinfo=None))
 
 
 # --- scheduled hold ------------------------------------------------------------
 
-def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) -> int:
+def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) -> bool:
 	"""In-app notification (the bell) plus email to every enabled user holding
 	one of `roles`. WhatsApp is deliberately not used here. Best effort: one
-	recipient failing never stops the rest. Returns the recipient count."""
+	recipient failing never stops the rest. Returns whether any channel accepted the alert."""
 	users = set(frappe.get_all("Has Role", filters={
 		"role": ("in", list(roles)), "parenttype": "User"}, pluck="parent"))
 	users = frappe.get_all("User", filters={
 		"name": ("in", list(users) or [""]), "enabled": 1,
 		"user_type": "System User"}, fields=["name", "email"])
+	from kamra.authz import restricted_properties
+	users = [u for u in users if (scope := restricted_properties(u.name)) is None or property in scope]
+	delivered = False
 	for u in users:
 		try:
 			frappe.get_doc({"doctype": "Notification Log", "for_user": u.name,
@@ -1936,26 +2100,39 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 			                "email_content": body,
 			                "document_type": "Property", "document_name": property,
 			                }).insert(ignore_permissions=True)
+			delivered = True
 		except Exception:
 			frappe.log_error(title=f"Night audit alert (in-app) failed: {u.name}")
 		if u.email:
 			try:
-				frappe.sendmail(recipients=[u.email], subject=subject,
-				                message=body, delayed=True)
+				if frappe.sendmail(recipients=[u.email], subject=subject, message=body, delayed=True):
+					delivered = True
 			except Exception:
 				frappe.log_error(title=f"Night audit alert (email) failed: {u.name}")
 	# and the Kamra bell, for the finance team of this property
 	from kamra.notifications import record
-	record(property, "finance", subject, doctype="Property", name=property,
-	       route="/end-of-day")
-	return len(users)
+	bell_recorded = record(property, "finance", subject, doctype="Property", name=property,
+	                       route="/end-of-day")
+	return delivered or bell_recorded
 
 
 def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	"""Scheduled run on "Hold and alert": leave the business date, write an
-	Activity log row and message Hotel Admin and Finance."""
+	Activity log row and notify Night Auditor, Finance and Hotel Admin."""
 	from kamra.savings import log_action
 	summary = blocker_summary(blockers)
+	gl = next((c for c in blockers if c["key"] == "gl_control_tieout"), {})
+	details = {k: gl[k] for k in ("refusal_code", "category", "remedy", "fingerprint") if gl.get(k)}
+	if details:
+		summary += " · " + " · ".join(f"{key}: {value}" for key, value in details.items())
+	states = [
+		(c["key"], c["count"], bool(c.get("unverified")), c.get("hold_item_digest") or _hold_item_digest(c.get("items") or []))
+		for c in blockers
+	]
+	state = [sorted(states), gl.get("fingerprint"), gl.get("category"), gl.get("refusal_code")]
+	if gl and not gl.get("fingerprint"):
+		state.append(gl.get("expected_evidence") or _legacy_gl_digest(gl))
+	fingerprint = hashlib.sha256(json.dumps(state).encode()).hexdigest()
 	guidance = ("Resolve the checks and run the audit from End of Day."
 	            if any(blocker_requires_resolution(c) for c in blockers)
 	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
@@ -1963,16 +2140,25 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	log_action("night_audit_held", "Property", property, property,
 	           rationale=msg, agent_name="Night Audit", autonomy="Full",
 	           channel="API",
-	           after_snapshot={"business_date": bd,
+	           after_snapshot={"business_date": bd, **details,
 	                           "blockers": [{"key": c["key"], "count": c["count"]}
 	                                        for c in blockers]})
-	try:
-		name = frappe.db.get_value("Property", property, "property_name") or property
-		alert_staff(property, ("Hotel Admin", "Finance"),
-		            f"Night audit held - {name}", escape(f"{name}: {msg}"))
-	except Exception:
-		frappe.log_error(title=f"Night audit hold alert failed: {property}")
-	return {"held": True, "business_date": bd,
+	previous = frappe.db.get_value("Night Audit Log", {
+		"property": property, "business_date": bd, "run_trigger": "Scheduled",
+		"status": "Held", "alert_fingerprint": ("is", "set")}, "alert_fingerprint", order_by="creation desc")
+	if fingerprint != previous:
+		try:
+			name = frappe.db.get_value("Property", property, "property_name") or property
+			delivered = alert_staff(property, ("Night Auditor", *GL_VARIANCE_OVERRIDE_ROLES),
+			                        f"Night audit held - {name}", escape(f"{name}: {msg}"))
+			if not delivered:
+				fingerprint = None
+		except Exception:
+			fingerprint = None
+			frappe.log_error(title=f"Night audit hold alert failed: {property}")
+	else:
+		fingerprint = None  # Only an alerted run advances the saved state.
+	return {"held": True, "business_date": bd, "alert_fingerprint": fingerprint,
 	        "blockers": [{"key": c["key"], "title": c["title"],
 	                      "count": c["count"]} for c in blockers],
 	        "message": msg}
@@ -2336,19 +2522,34 @@ def _cancellations(property: str, bd: str) -> list[dict]:
 
 # --- End of Day wizard ---------------------------------------------------------
 
-def _lost_create_race(e: Exception) -> bool:
-	"""True when an insert failed because a concurrent request created the
-	same row first: a duplicate key, or MariaDB's snapshot-isolation error
-	1020 (raised by Frappe as QueryDeadlockError)."""
-	return isinstance(e, (frappe.DuplicateEntryError, frappe.QueryDeadlockError)) \
-		or bool(getattr(frappe.db, "is_duplicate_entry", None)
-		        and frappe.db.is_duplicate_entry(e))
+def _insert_draft(doc) -> bool:
+	"""False when the name is taken. Callers run this inside current_locking_read:
+	a taken name is then 1062 (statement only), never 1020 (whole transaction)."""
+	from kamra.folio import payment_savepoint
+	mark = len(frappe.local.message_log)
+	try:
+		with payment_savepoint():
+			doc.insert(ignore_permissions=True)
+	except frappe.DuplicateEntryError:
+		del frappe.local.message_log[mark:]  # db_insert's "already exists" msgprint
+		return False
+	return True
 
 
-def _draft(property: str, bd: str, create: bool = False) -> str | None:
-	name = frappe.db.get_value(
-		"Night Audit Run",
-		{"property": property, "business_date": bd, "status": "Draft"}, "name")
+def _draft(property: str, bd: str, create: bool = False, *, accept_newer: bool = False) -> str | None:
+	"""The Draft run for (property, bd). Creation serializes on the Property row
+	(close locks it first). A draft committed after this snapshot began is refused
+	unless accept_newer; that caller reads the run with a locking read."""
+	from kamra.folio import current_locking_read
+	filters = {"property": property, "business_date": bd, "status": "Draft"}
+	name = frappe.db.get_value("Night Audit Run", filters, "name")
+	if name and create and not accept_newer:
+		visible_modified = frappe.db.get_value("Night Audit Run", name, "modified")
+		with current_locking_read():
+			current_modified = frappe.db.get_value("Night Audit Run", name, "modified", for_update=True)
+		if current_modified is None or current_modified != visible_modified:
+			raise frappe.TimestampMismatchError(
+				_("End of Day changed in another session. Reload the night audit and try again."))
 	if name or not create:
 		return name
 	doc = frappe.get_doc({
@@ -2357,27 +2558,16 @@ def _draft(property: str, bd: str, create: bool = False) -> str | None:
 		"run_trigger": "Manual", "run_by": frappe.session.user,
 		"log": "End of Day started.",
 	})
-	try:
-		doc.insert(ignore_permissions=True)
-	except Exception as e:
-		# The run's name is AUDIT-<date>-<property>: two first loads of the
-		# wizard at once (a double render, two tabs) both try to create it.
-		# The loser fails on the key - MariaDB's snapshot isolation reports
-		# that as 1020 "Record has changed since last read" - and the draft
-		# it wanted now exists. Nothing was written before this point, so
-		# drop the transaction (a fresh one sees the winner's row) and use
-		# the row the other request made.
-		if not _lost_create_race(e):
-			raise
-		frappe.db.rollback()
-		name = frappe.db.get_value(
-			"Night Audit Run",
-			{"property": property, "business_date": bd, "status": "Draft"},
-			"name")
-		if not name:
-			raise
-		return name
-	return doc.name
+	doc.set_new_name()
+	with current_locking_read():
+		_reviewed_business_date(property, str(bd))
+		if _insert_draft(doc):
+			return doc.name
+		status = frappe.db.get_value("Night Audit Run", doc.name, "status", for_update=True)
+	if status == "Draft" and accept_newer:
+		return doc.name
+	raise frappe.TimestampMismatchError(
+		_("End of Day changed in another session. Reload the night audit and try again."))
 
 
 def _step_rows(checks: list[dict], state: dict, acks: list[dict],
@@ -2433,6 +2623,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		"reports": _visible_reports(),
 		"stuck_date": stuck,
 		"open_business_date": get_business_date(property),
+		"can_recover": _can_recover_business_date(),
 	}
 	if audit:
 		# a finished run: the wizard resumes at its reports
@@ -2463,11 +2654,13 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		                    "status": ("!=", "Draft")}, "name")
 	if done:
 		return _eod_state(property, done)
-	draft = _draft(property, bd, create=True)
-	run = frappe.db.get_value(
-		"Night Audit Run", draft,
-		["eod_step", "eod_state", "auditor_notes", "acknowledgements"],
-		as_dict=True)
+	draft = _draft(property, bd, create=True, accept_newer=True)
+	fields = ["eod_step", "eod_state", "auditor_notes", "acknowledgements"]
+	run = frappe.db.get_value("Night Audit Run", draft, fields, as_dict=True)
+	if not run:  # Committed after this snapshot began; _draft holds its lock.
+		from kamra.folio import current_locking_read
+		with current_locking_read():
+			run = frappe.db.get_value("Night Audit Run", draft, fields, as_dict=True, for_update=True)
 	checks = run_checks(property, bd)
 	state = _loads(run.eod_state, {})
 	acks = draft_acknowledgements(property, checks, run.acknowledgements)
@@ -2497,18 +2690,32 @@ def eod_session(property: str, audit: str | None = None):
 	return _eod_state(property, audit)
 
 
+def _reviewed_business_date(property: str, reviewed: str | None) -> str:
+	from kamra.business_date import get_business_date
+	if reviewed is None:
+		return get_business_date(property)
+	# Hold the same property lock as close until the draft write completes.
+	from kamra.folio import current_locking_read
+	with current_locking_read():
+		open_date = frappe.db.get_value("Property", property, "business_date", for_update=True)
+	current = str(open_date or get_business_date(property))
+	if reviewed != current:
+		frappe.throw(_("The business date has changed. Reload the night audit before saving."))
+	return current
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles(*AUDIT_ROLES)
 def eod_progress(property: str, step: int | None = None,
                  status: str | None = None, key: str | None = None,
-                 notes: str | None = None):
+                 notes: str | None = None, business_date: str | None = None):
 	"""Save the wizard's place: the current step (1-based), a step's status
 	(`key` + `status`: done | skipped | pending) and the manager notes.
 	A blocked step cannot be marked done - acknowledge it first."""
-	from kamra.business_date import get_business_date
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
-	draft = _draft(property, get_business_date(property), create=True)
+	bd = _reviewed_business_date(property, business_date)
+	draft = _draft(property, bd, create=True)
 	doc = audit_run_access.load_for_operation(draft)
 	state = _loads(doc.eod_state, {})
 	if key:
@@ -2518,7 +2725,6 @@ def eod_progress(property: str, step: int | None = None,
 			frappe.throw(_("Step status must be done, skipped or pending."))
 		if status in ("done", "skipped"):
 			checks = dict((k, c) for k, _t, c in STEPS)[key]
-			bd = get_business_date(property)
 			live = {c["key"]: c for c in run_checks(property, bd)} if checks else {}
 			acked = {a["key"] for a in draft_acknowledgements(
 				property, list(live.values()), doc.acknowledgements)}
@@ -2542,24 +2748,29 @@ def eod_progress(property: str, step: int | None = None,
 
 @frappe.whitelist(methods=["POST"])
 @require_roles(*AUDIT_ROLES)
-def eod_acknowledge(property: str, key: str, reason: str):
+def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str | None = None,
+                    business_date: str | None = None):
 	"""Acknowledge a blocking check with a reason so End of Day can go on.
 	Who and when are recorded on the run and in the Activity log."""
-	from kamra.business_date import get_business_date
 	from kamra.crs import assert_property_access
 	from kamra.savings import log_action
 	assert_property_access(property)
 	reason = (reason or "").strip()
 	if len(reason) < 3:
 		frappe.throw(_("Give a reason for acknowledging this check."))
-	bd = get_business_date(property)
+	if key == "gl_control_tieout" and not (business_date or "").strip():
+		frappe.throw(_("Review the business date before approving the GL variance."))
+	bd = _reviewed_business_date(property, business_date)
 	check = next((c for c in run_checks(property, bd) if c["key"] == key), None)
 	if not check:
 		frappe.throw(_("Unknown check: {0}").format(key))
 	if _unverified_outlet(check):
 		frappe.throw(check["action"])
-	if key == "gl_control_tieout" and (check.get("unverified") or check["count"]):
-		validate_gl_variance_override(property, check, reason)
+	if key == "gl_control_tieout":
+		if (expected_evidence or None) != _gl_approval_evidence(check):
+			frappe.throw(_("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
+		if check.get("unverified") or check["count"]:
+			validate_gl_variance_override(property, check, reason)
 	if check["severity"] != "block" or not check["count"]:
 		frappe.throw(_("{0} is not blocking the audit - nothing to "
 		               "acknowledge.").format(check["title"]))
@@ -2567,9 +2778,6 @@ def eod_acknowledge(property: str, key: str, reason: str):
 	doc = audit_run_access.load_for_operation(draft)
 	acks = [a for a in _loads(doc.acknowledgements, []) if a["key"] != key]
 	row = acknowledgement_rows([check], [key], reason)[0]
-	if key == "gl_control_tieout":
-		# Older draft rows cannot establish that the author was eligible at creation.
-		row["gl_variance_override"] = True
 	acks.append(row)
 	doc.acknowledgements = json.dumps(acks)
 	audit_run_access.save_for_operation(doc)
@@ -2721,6 +2929,7 @@ def eod_overview():
 	from kamra.business_date import get_business_date
 	from kamra.no_show import property_now
 	allowed = restricted_properties()
+	can_recover = _can_recover_business_date()
 	props = frappe.get_all("Property", filters={"disabled": 0},
 	                       fields=["name", "property_name"], order_by="property_name")
 	out = []
@@ -2762,7 +2971,7 @@ def eod_overview():
 			"blocker_keys": [c["key"] for c in blockers],
 			"draft_step": cint(draft.eod_step) if draft else None,
 			"held": held,
-			"stuck_date": stuck,
+			"stuck_date": stuck, "can_recover": can_recover,
 			"last_run": {"audit": last.name,
 			             "business_date": _iso(last.business_date),
 			             "status": last.status,

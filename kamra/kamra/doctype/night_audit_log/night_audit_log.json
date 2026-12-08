@@ -12,10 +12,12 @@
   "column_break_a",
   "user",
   "started_at",
+  "started_at_utc",
   "finished_at",
   "audit",
   "sb_message",
-  "message"
+  "message",
+  "alert_fingerprint"
  ],
  "fields": [
   {
@@ -64,6 +66,13 @@
    "label": "Started At"
   },
   {
+   "fieldname": "started_at_utc",
+   "fieldtype": "Datetime",
+   "label": "Started At (UTC)",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
    "fieldname": "finished_at",
    "fieldtype": "Datetime",
    "label": "Finished At"
@@ -77,6 +86,12 @@
   {
    "fieldname": "sb_message",
    "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "alert_fingerprint",
+   "fieldtype": "Data",
+   "label": "Fingerprint",
+   "read_only": 1
   },
   {
    "fieldname": "message",

@@ -149,6 +149,8 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		self.tieout_handler = lambda form: None
 		super().setUp()
 		self.roles = ["Finance", "Hotel Admin", "Night Auditor"]
+		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
+		self.add("User", self.frappe.session.user, enabled=1)
 		self.authz.restricted_properties = lambda user=None: None
 		self.frappe.local.message_log = []
 		self.frappe.db.count = lambda doctype, filters=None: 10
@@ -234,7 +236,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
 			self.night_audit, "run_checks", return_value=checks
 		):
-			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note)
+			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note, checks[0].get("expected_evidence"), business_date="2026-11-24")
 		def saved():
 			return self.night_audit.draft_acknowledgements("USD Hotel", checks, draft.acknowledgements)
 		self.assertEqual(saved(), result["acknowledgements"])
@@ -270,6 +272,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 			for enabled in (0, 1):
 				with self.subTest(role=role, enabled=enabled):
 					self.roles = [role]
+					self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role=role)]
 					self.set_override_policy(enabled)
 					allowed = enabled == 1 and role in ("Finance", "Hotel Admin")
 					draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
@@ -277,13 +280,14 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 						patch.object(self.night_audit, "_draft", return_value=draft.name),
 						patch.object(self.night_audit, "run_checks", side_effect=self.live_gl_checks),
 					):
+						evidence = self.live_gl_checks("USD Hotel", "2026-11-24")[0].get("expected_evidence")
 						if allowed:
-							result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason)
+							result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence, business_date="2026-11-24")
 							self.assertEqual(result["acknowledgement"]["note"], reason)
 							self.assertEqual(json.loads(draft.acknowledgements), result["acknowledgements"])
 						else:
 							with self.assertRaises(self.frappe.PermissionError):
-								self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason)
+								self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence, business_date="2026-11-24")
 							self.assertIsNone(draft.acknowledgements)
 					check = self.live_gl_checks("USD Hotel", "2026-11-24")[0]
 					self.assertIs(check.get("can_override_gl_variance"), allowed)
@@ -327,20 +331,21 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 					get_all.side_effect = stop_before_posting
 					with self.assertRaisesRegex((ValidationError, self.frappe.PermissionError), "GL control tie-out"):
-						self.folio.run_night_audit("USD Hotel", mode="manual",
+						self.folio.run_night_audit("USD Hotel", business_date="2026-11-24", mode="manual",
 							acknowledge=[] if drafted else [key], note=reason)
 
-	def test_saved_finance_cutoff_ack_requires_authorized_closing_user(self):
+	def test_unapproved_cutoff_requires_authorized_closing_user(self):
 		self.set_override_policy(1)
 		self.roles = ["Front Desk"]
-		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+		self.records["Has Role"] = []
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.")
 
 	def test_cutoff_close_requires_assigned_finance_role_even_for_administrator(self):
 		self.set_override_policy(1)
 		self.frappe.session.user = "Administrator"
 		self.roles = ["Administrator", "Finance"]
 		self.records["Has Role"] = []
-		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.")
 
 	def test_cutoff_close_explains_disabled_policy_to_assigned_finance_user(self):
 		self.set_override_policy(0)
@@ -352,7 +357,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def _assert_cutoff_close_refused(self, expected):
 		key = "gl_control_tieout"
 		note = "Reviewed the following day's cutoff"
-		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": True}
+		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": False}
 		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=json.dumps([ack]))
 		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
 			override_allowed=False, reconciling_items=[{"reason": "consolidated_after_as_of_date",
@@ -380,7 +385,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 			check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 			self.assertIs(check["can_override_gl_variance"], False)
 			with self.assertRaisesRegex(self.frappe.PermissionError, "^" + re.escape(expected) + "$"):
-				self.folio.run_night_audit("USD Hotel", mode="manual", acknowledge=[key], note=note)
+				self.folio.run_night_audit("USD Hotel", business_date="2026-11-24", mode="manual", acknowledge=[key], note=note)
 
 	def test_harness_restores_no_show_package_attribute_after_eod_state(self):
 		previous_no_show = getattr(kamra, "no_show", None)
@@ -582,6 +587,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					"USD Hotel",
 					"gl_control_tieout",
 					"Attempting to override unverified control tie-out",
+					business_date="2026-11-24",
 				)
 
 		# Variance tie-out requires explanatory note of at least 10 chars
@@ -596,7 +602,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		}
 		with patch.object(self.night_audit, "run_checks", return_value=[variance_check]):
 			with self.assertRaisesRegex(ValidationError, "10"):
-				self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", "too short")
+				self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", "too short", business_date="2026-11-24")
 
 	def test_build_pack_persists_gl_control_tieout_and_strip_figures_redacts_for_front_desk(self):
 		kwd_payload = _sample_tieout(
@@ -658,3 +664,76 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		for item in precheck_gl.get("items") or []:
 			for money_key in ("subledger_balance", "gl_balance", "ple_balance", "variance"):
 				self.assertNotIn(money_key, item)
+
+	def test_categorized_bridge_and_evidence_reset(self):
+		self.set_override_policy(1)
+		prop, bd = "USD Hotel", "2026-11-24"
+		fp = "f0123456789abcde"
+		timing = {"amount": 42, "proof": "P", "fingerprint": fp, "items": [
+			{"reason": "consolidated_after_as_of_date", "pos_invoice": "POS-1",
+			 "consolidated_invoice": "SI-1", "amount": 42}]}
+		for category in (3, "2", "2-hard", "1a", "1b"):
+			with self.subTest(category=category):
+				allowed = category in ("1b", "2")
+				payload = dict(_sample_tieout(clearing_variance=0 if category == 3 else 42),
+					category=category, approvable=allowed, fingerprint=fp,
+					remedy=None if category == 3 else "Review till Pool", override_allowed=False)
+				if category == 3:
+					payload.update(reconciliation="explained", reconciled_timing=timing)
+				if category == "1a":
+					payload["status"] = "Unverified"
+				self.tieout_handler = lambda _: payload
+				check, = self.live_gl_checks(prop, bd)
+				self.assertEqual(check["category"], category)
+				self.assertEqual(check["fingerprint"], fp)
+				self.assertEqual(check["remedy"], payload["remedy"])
+				self.assertIs(check["approvable"], allowed)
+				self.assertIs(check["can_override_gl_variance"], allowed)
+				if category == 3:
+					self.assertEqual(check["reconciled_timing"], timing)
+					self.assertFalse(self.night_audit.open_blockers([check]))
+				if allowed:
+					draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
+					with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
+						self.night_audit, "run_checks", return_value=[check]
+					):
+						row = self.night_audit.eod_acknowledge(prop, check["key"], "Controller approved", expected_evidence=fp, business_date="2026-11-24")["acknowledgement"]
+					self.assertEqual((row["category"], row["evidence"], row["auto"]), (category, fp, 0))
+					self.assertEqual(self.logged_actions[-1][1]["after_snapshot"]["evidence"], fp)
+					for change in ({"fingerprint": "new"}, {"approvable": False}, {"unverified": True}):
+						self.assertFalse(self.night_audit.draft_acknowledgements(prop, [dict(check, **change)], draft.acknowledgements))
+
+	def test_one_sided_approval_evidence_resets(self):
+		for live, stored in (("current", None), (None, "prior"), ("", "prior"), ("current", "")):
+			with self.subTest(live=live, stored=stored):
+				self.assertTrue(self.night_audit._approval_evidence_changed({"fingerprint": live}, {"evidence": stored}))
+		self.assertFalse(self.night_audit._approval_evidence_changed({}, {}))
+
+	def test_effective_finance_roles_require_an_assignment(self):
+		self.set_override_policy(1)
+		self.roles = ["Administrator", "Finance"]
+		self.records["Has Role"] = []
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="2", approvable=True)
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		row = dict(key=check["key"], by=self.frappe.session.user, note="Reviewed by Finance", gl_variance_override=True)
+		with self.subTest(stage="create"):
+			self.assertFalse(check["can_override_gl_variance"])
+		with self.subTest(stage="revalidate"):
+			self.assertFalse(self.night_audit.draft_acknowledgements("USD Hotel", [check], json.dumps([row])))
+
+	def test_legacy_approval_without_evidence_is_personal(self):
+		self.set_override_policy(1)
+		other = "finance2@example.test"
+		self.records["Has Role"] = [Doc(parenttype="User", parent=other, role="Finance")]
+		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=1)
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		raw = json.dumps([dict(key=check["key"], by=other, gl_variance_override=True, note="Reviewed GL totals")])
+		self.assertFalse(self.night_audit.draft_acknowledgements("USD Hotel", [check], raw))
+
+	def test_statusless_refusal_preserves_provider_code(self):
+		for field in ("error_code", "refusal_code"):
+			with self.subTest(field=field):
+				self.tieout_handler = lambda _: {field: "HSP-NA-GL-004"}
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertEqual(check["refusal_code"], "HSP-NA-GL-004")

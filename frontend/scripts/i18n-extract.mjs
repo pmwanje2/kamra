@@ -23,6 +23,9 @@ const COLUMNS = [
   ["pt", "portuguese"],
   ["zh-CN", "chinese"],
   ["fr", "french"],
+  ["de", "german"],
+  ["fil", "filipino"],
+  ["id", "indonesian"],
 ]
 
 function walk(dir, files = []) {

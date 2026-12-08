@@ -748,6 +748,7 @@ Encode {0} key card(s) for room {1} at the encoder.,Encodez {0} carte(s) clé(s)
 End Date,Date de fin
 End date cannot be before start date.,La date de fin ne peut pas être antérieure à la date de début.
 End of Day,Clôture de journée
+End of Day changed in another session. Reload the night audit and try again.,La clôture de journée a été modifiée dans une autre session. Rechargez l’audit de nuit et réessayez.
 End of Day needs attention.,La clôture de journée requiert votre attention.
 End of Day Progress (JSON),Avancement de la clôture de journée (JSON)
 End of Day Step,Étape de clôture de journée
@@ -3281,10 +3282,15 @@ Settlement book rates could not be verified.,Impossible de vérifier les taux de
 Apply to all rooms,Appliquer à toutes les chambres
 Select a property.,Sélectionnez un établissement.
 Night audit is blocked: {0},Audit de nuit bloqué : {0}
-Finance or Hotel Admin must close,Le service financier ou un administrateur de l’hôtel doit clôturer la journée
+Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.,Le service financier ou un administrateur de l’hôtel doit approuver la dérogation au rapprochement du grand livre à l’étape 4 avant la clôture de la journée.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Confirmez votre identité via la connexion centralisée pour configurer un code PIN.
 No foreign cash payment method is enabled at this property.,Aucun mode de paiement en espèces étrangères n’est activé dans cet établissement.
 Fixed Charge Posting Key,Clé de comptabilisation des frais fixes
+[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] L’écart a changé. Vérifiez-le et approuvez l’empreinte actuelle.
+Fingerprint,Empreinte
+The business date has changed. Reload the night audit before saving.,La date d’exploitation a changé. Rechargez l’audit de nuit avant d’enregistrer.
+Review the business date before approving the GL variance.,Vérifiez la date d’exploitation avant d’approuver l’écart du grand livre.
+Started At (UTC),Début (UTC)
 The folio balance could not be verified.,Impossible de vérifier le solde du folio.
 Audit Status History,Historique des statuts pour l’audit
 Transferred Charge,Frais transférés

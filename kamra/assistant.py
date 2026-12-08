@@ -317,6 +317,7 @@ EXTRA_TOOLS = {
 		"business_date is optional and must equal the current business date.",
 		{"business_date": {"type": "string"},
 		 "acknowledge": {"type": "array", "items": {"type": "string"}},
+		 "expected_evidence": {"type": "string", "description": "Displayed GL variance fingerprint for inline approval."},
 		 "note": {"type": "string"}}, True, True),
 	# Fixed reports. Each keeps its endpoint's role gate (_tool_allowed), so
 	# the agent offers a user exactly the reports their roles can open.
@@ -1227,6 +1228,9 @@ def _run_tool(name: str, args: dict, property: str):
 	# booking duplicate guard read; create_booking stamps source AI Agent
 	prev, frappe.flags.kamra_agent_call = frappe.flags.kamra_agent_call, "Chat"
 	try:
+		if name == "run_night_audit":
+			from kamra.night_audit import refresh_review_snapshot
+			refresh_review_snapshot(property)
 		result = fn(**clean)
 	finally:
 		frappe.flags.kamra_agent_call = prev

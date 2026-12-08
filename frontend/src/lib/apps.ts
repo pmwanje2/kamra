@@ -117,6 +117,8 @@ export interface AppDef {
 const DESK = import.meta.env.PROD ? "" : "http://localhost:8000"
 
 const FRONT_DESK_ROLES = ["Front Desk", "Hotel Admin", "System Manager", "Administrator"]
+const FINANCE_ROLES = ["Finance", "Night Auditor", ...FRONT_DESK_ROLES]
+const EOD_ROLES = [...FINANCE_ROLES, "Accounts Manager"]
 
 export const APPS: AppDef[] = [
   {
@@ -298,10 +300,7 @@ export const APPS: AppDef[] = [
     icon: Landmark,
     tint: APP_TILE,
     description: "Cashier till, folios, ledgers, night audit and books export.",
-    roles: [
-      "Finance", "Front Desk", "Night Auditor", "Hotel Admin", "System Manager",
-      "Administrator",
-    ],
+    roles: EOD_ROLES,
     items: [
       // Cashier
       { to: "/cashier", label: "My Till", icon: Wallet, group: "Cashier" },
@@ -312,7 +311,7 @@ export const APPS: AppDef[] = [
       { to: "/cashier/fx", label: "Currency Desk", icon: Calculator, group: "Cashier" },
       // Billing
       { to: "/end-of-day", label: "Night Audit", icon: MoonStar, group: "Billing",
-        keywords: EOD_KEYWORDS },
+        keywords: EOD_KEYWORDS, roles: EOD_ROLES },
       { to: "/owner", label: "Owner view", icon: Smartphone, group: "Billing",
         keywords: ["Phone", "Mobile", "Owner", "Flash", "MTD"],
         roles: ["Finance", "Night Auditor", "Hotel Admin", "System Manager", "Administrator"] },
@@ -347,7 +346,7 @@ export const APPS: AppDef[] = [
         roles: ["Finance", "Hotel Admin", "System Manager", "Administrator"] },
       { to: "/settings/finance", label: "Settings", icon: SettingsIcon, group: "Books",
         roles: ["Finance", "Hotel Admin", "System Manager", "Administrator"] },
-    ],
+    ].map(item => ({ ...item, roles: item.roles ?? FINANCE_ROLES })),
     extraPrefixes: [
       "/billing/", "/cashier/", "/ledgers", "/receivables", "/folio-history",
       "/end-of-day", "/night-audit", "/reason-codes", "/transaction-codes",

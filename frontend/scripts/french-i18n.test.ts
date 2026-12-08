@@ -539,3 +539,24 @@ it("extracts approval labels and the shared hint from settings without shipping 
     fs.rmSync(temp, { recursive: true, force: true })
   }
 })
+
+
+it("includes the night audit evidence labels in the French import source", () => {
+  const [header, ...records] = parseCsv(fs.readFileSync(catalogPath, "utf8"))
+  const french = new Map(records.map(row => [row[0], row[header.indexOf("french")]]))
+  const dictionary = JSON.parse(fs.readFileSync(frPath, "utf8"))
+  for (const key of ["Fingerprint", "Remedy", "POS Invoice", "Consolidated Sales Invoice", "Explained: consolidated after cutoff"]) {
+    expect(french.get(key)).toEqual(dictionary[key])
+  }
+})
+
+it.each([["ar", "arabic"], ["de", "german"], ["es", "spanish"], ["fil", "filipino"],
+  ["id", "indonesian"], ["pt", "portuguese"], ["zh-CN", "chinese"]])("ships both audit messages from the %s catalog column", (code, column) => {
+  const [header, ...records] = parseCsv(fs.readFileSync(catalogPath, "utf8"))
+  const dictionary = JSON.parse(fs.readFileSync(path.join(root, "src/i18n/locales", code + ".json"), "utf8"))
+  for (const key of ["Could not load the billing currency.", "This audit was already closed. The business date is now {next}."]) {
+    expect(dictionary[key]?.trim()).toBeTruthy()
+    expect(dictionary[key]).not.toBe(key)
+    expect(dictionary[key]).toBe(records.find(row => row[0] === key)?.[header.indexOf(column)])
+  }
+})

@@ -7635,20 +7635,22 @@ def t320():
 	assert abs(got - true_expected) < 0.01, (got, true_expected)
 
 
-@check("End of Day: a lost create race is recognised and the wizard reuses one draft")
+@check("End of Day: a duplicate draft insert preserves the transaction and the wizard resumes one draft")
 def t321():
 	from kamra import night_audit
-	assert night_audit._lost_create_race(frappe.QueryDeadlockError("1020"))
-	assert night_audit._lost_create_race(frappe.DuplicateEntryError("Night Audit Run", "x"))
-	assert not night_audit._lost_create_race(frappe.ValidationError("x"))
-	frappe.db.set_value("Property", P, "business_date", nowdate())
-	a = night_audit.eod_session(P)
-	b = night_audit.eod_session(P)
-	if not a["ran"]:
-		assert a["audit"] == b["audit"], (a["audit"], b["audit"])
-		assert frappe.db.count("Night Audit Run", {
-			"property": P, "business_date": a["business_date"],
-			"status": "Draft"}) == 1
+	from kamra.folio import current_locking_read
+	bd = "2042-03-21"
+	frappe.db.set_value("Property", P, "business_date", bd)
+	first = night_audit.eod_session(P)
+	assert first["business_date"] == bd and not first["ran"], first
+	duplicate = frappe.get_doc({"doctype": "Night Audit Run", "property": P,
+	                            "business_date": bd, "status": "Draft", "run_trigger": "Manual"})
+	writes = frappe.db.transaction_writes
+	with current_locking_read():
+		assert not night_audit._insert_draft(duplicate)
+	assert frappe.db.transaction_writes == writes
+	assert night_audit.eod_session(P)["audit"] == first["audit"]
+	assert frappe.db.count("Night Audit Run", {"property": P, "business_date": bd, "status": "Draft"}) == 1
 
 
 @check("folio: a food & beverage charge carries the pack's F&B rate whatever is picked; the locale says so")

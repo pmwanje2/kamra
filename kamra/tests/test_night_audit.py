@@ -158,6 +158,17 @@ class NightAuditTestCase(AuditTestCase):
 		# and the business date was not rolled a second time
 		self.assertEqual(self.bd(), YESTERDAY)
 
+	def test_replayed_wizard_payload_leaves_the_next_overdue_day_open(self):
+		from kamra import api
+		self.set_bd(d(-2))
+		payload = {"property": PROP_A, "business_date": self.bd()}
+		first = api.run_night_audit(**payload)
+		retry = api.run_night_audit(**payload)
+		self.assertTrue(retry["already_ran"])
+		self.assertEqual(retry["audit"], first["audit"])
+		self.assertEqual(self.bd(), YESTERDAY)
+		self.assertEqual(frappe.db.count("Night Audit Run", {"property": PROP_A}), 1)
+
 	def test_retry_with_the_closed_date_does_not_post_twice(self):
 		res = self.in_house()
 		first = folio_mod.run_night_audit(PROP_A)
@@ -1545,7 +1556,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		                      fields=["status", "message"])
 		self.assertEqual(log.status, "Held")
 		self.alerts.assert_called_once()
-		self.assertEqual(set(self.alerts.call_args.args[1]), {"Finance", "Hotel Admin"})
+		self.assertEqual(set(self.alerts.call_args.args[1]), {"Night Auditor", "Accounts Manager", "Finance", "Hotel Admin"})
 		for message in (held["message"], log.message, self.alerts.call_args.args[-1]):
 			self.assertIn("Till reader offline", message)
 			self.assertIn("Bill reader offline", message)
@@ -1558,6 +1569,23 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertIn(action, str(caught.exception))
 		self.assertNotIn("acknowledge", str(caught.exception).lower())
 
+	def test_completed_inline_gl_close_can_be_retried(self):
+		self.setting("allow_na_gl_variance_override", 1)
+		frappe.set_user(ensure_user("ut.eod.finance@test.local", ["Finance"]))  # nosemgrep: frappe-setuser -- exercise the Finance override
+		variance = {"status": "Variance", "controls": [{"status": "Variance"}],
+		            "category": "2", "approvable": True, "fingerprint": "reviewed"}
+		payload = dict(business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
+		               gl_variance_fingerprint="reviewed", note="Reviewed the ledger balance")
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=variance):
+			first = self.run_manual(**payload)
+			self.assertEqual(self.bd(), TODAY)
+			with self.assertRaisesRegex(frappe.ValidationError, "The business date has changed"):
+				self.run_manual(**{**payload, "business_date": d(-2)})
+			retry = self.run_manual(**payload)
+		self.assertTrue(retry["already_ran"])
+		self.assertEqual(retry["audit"], first["audit"])
+		self.assertEqual(self.bd(), TODAY)
+
 	def test_saved_cutoff_acknowledgement_returns_live_unverified_gl_action(self):
 		self.setting("allow_na_gl_variance_override", 1)
 		user = ensure_user("ut.eod.finance@test.local", ["Finance"])
@@ -1567,12 +1595,12 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		cutoff = {"status": "Variance", "controls": [{"status": "Variance"}], "variance_kind": "timing",
 		          "reconciling_items": [{"reason": "consolidated_after_as_of_date"}]}
 		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=cutoff) as provider:
-			saved = na_mod.eod_acknowledge(PROP_A, key, note)
+			saved = na_mod.eod_acknowledge(PROP_A, key, note, self.checks()[key].get("expected_evidence"), business_date=YESTERDAY)
 			self.assertTrue(saved["acknowledgement"]["gl_variance_override"])
 			provider.return_value = {"status": "Unverified"}
 			action = self.checks()[key]["action"]
 			with self.assertRaises(frappe.ValidationError) as caught:
-				self.run_manual(acknowledge=[key], note=note)
+				self.run_manual(business_date=YESTERDAY, acknowledge=[key], note=note)
 			self.assertIn(action, str(caught.exception))
 		self.assertEqual(self.bd(), YESTERDAY)
 
@@ -1581,7 +1609,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status": "Unverified"}):
 			check = self.checks()["gl_control_tieout"]
 			with self.assertRaises(frappe.ValidationError) as caught:
-				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload", business_date=YESTERDAY)
 		self.assertIn(check["action"], str(caught.exception))
 
 	def test_eod_acknowledge_returns_action_for_gl_variance_with_override_disabled(self):
@@ -1590,7 +1618,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=variance):
 			check = self.checks()["gl_control_tieout"]
 			with self.assertRaises(frappe.PermissionError) as caught:
-				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload", check.get("expected_evidence"), business_date=YESTERDAY)
 		self.assertIn(check["action"], str(caught.exception))
 
 	def test_eod_acknowledge_returns_live_outlet_action_after_reader_goes_offline(self):
@@ -1785,7 +1813,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			"property": PROP_A, "action_type": "night_audit_held"}))
 		# one in-app + email alert to Hotel Admin and Finance (no WhatsApp)
 		self.alerts.assert_called_once()
-		self.assertEqual(set(self.alerts.call_args.args[1]), {"Hotel Admin", "Finance"})
+		self.assertEqual(set(self.alerts.call_args.args[1]), {"Night Auditor", "Accounts Manager", "Finance", "Hotel Admin"})
 		from kamra import night_audit
 		self.assertTrue(night_audit.night_audit_precheck(PROP_A)["held"])
 		# nothing blocking: the scheduled run closes the day even on hold
