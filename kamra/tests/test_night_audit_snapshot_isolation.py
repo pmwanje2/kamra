@@ -134,6 +134,93 @@ class SnapshotScenarios:
 				                      business_date=TODAY)
 		self.assertEqual(observed, ["new"])
 
+	def _gl_review(self):
+		# Stand in for the optional ERP bridge with a two-session InnoDB GL.
+		table = f"`test_gl_{self.fresh}`"
+		self.writer.sql(f"CREATE TABLE {table} (debit INT NOT NULL) ENGINE=InnoDB")
+
+		def drop_ledger():
+			self.reader.rollback()
+			self.writer.rollback()
+			self.writer.sql(f"DROP TABLE {table}")
+
+		self.addCleanup(drop_ledger)
+		self.writer.sql(f"INSERT INTO {table} VALUES (10)")
+		self.writer.commit()
+
+		def tieout(property, bd):
+			total = self.reader.sql(f"SELECT SUM(debit) FROM {table}")[0][0]
+			return dict(status="Variance", category="2", approvable=True,
+			            fingerprint=str(int(total)), controls=[dict(status="Variance", variance=int(total))])
+
+		self.enterContext(patch.object(audit, "_fetch_gl_control_tieout", tieout))
+		self.enterContext(patch.object(audit, "run_checks", side_effect=lambda prop, bd, *args:
+			[audit.check_gl_control_tieout(prop, bd)]))
+		self.enterContext(patch("kamra.folio.nowdate", return_value=TODAY))
+		args = dict(business_date=TODAY, acknowledge=["gl_control_tieout"],
+		            expected_evidence="10", note="Reviewed the ledger balance")
+
+		def post_entry():
+			self.writer.sql(f"INSERT INTO {table} VALUES (5)")
+			self.writer.commit()
+
+		return args, post_entry
+
+	def _multi_segment_review(self, prefix, acknowledge):
+		from kamra import api
+		args, post_entry = self._gl_review()
+		self.assertEqual(audit.check_gl_control_tieout(self.prop, TODAY)["fingerprint"], "10")
+		post_entry()
+		if acknowledge:
+			self._dispatch(prefix + "kamra.night_audit.eod_acknowledge/method/extra", key="gl_control_tieout")
+			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+				audit.eod_acknowledge(self.prop, "gl_control_tieout", args["note"], "10", TODAY)
+		else:
+			self._dispatch(prefix + "kamra.api.run_night_audit/method/extra")
+			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+				api.run_night_audit(self.prop, **args)
+
+	def test_v1_close_with_path_suffix(self):
+		self._multi_segment_review("/api/v1/method/", False)
+
+	def test_unversioned_close_with_path_suffix(self):
+		self._multi_segment_review("/api/method/", False)
+
+	def test_v1_acknowledge_with_path_suffix(self):
+		self._multi_segment_review("/api/v1/method/", True)
+
+	def test_unversioned_acknowledge_with_path_suffix(self):
+		self._multi_segment_review("/api/method/", True)
+
+	def test_mcp_close_after_policy_read(self):
+		from kamra import mcp_http
+		args, post_entry = self._gl_review()
+		policy = mcp_http.property_policy
+
+		def read_policy(property):
+			result = policy(property)
+			post_entry()
+			return result
+
+		with patch.object(mcp_http, "property_policy", read_policy):
+			result = mcp_http._tools_call(dict(name="run_night_audit", arguments=args),
+			                              frappe._dict(property=self.prop, user=frappe.session.user))
+		self.assertTrue(result["isError"])
+		self.assertIn("[HSP-NA-GL-003]", result["content"][0]["text"])
+		self.assertEqual(str(self.reader.get_value("Property", self.prop, "business_date")), TODAY)
+
+	def test_assistant_close_after_precheck_preserves_turn_write(self):
+		from kamra import assistant
+		args, post_entry = self._gl_review()
+		assistant._settings(self.prop)
+		precheck = audit.night_audit_precheck(self.prop)
+		self.assertEqual(precheck["checks"][0]["fingerprint"], "10")
+		self._marker()
+		post_entry()
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			assistant._run_tool("run_night_audit", args, self.prop)
+		self.assertEqual(self._todo(self.writer, self.marker), (("original",),))
+
 	def _visible_draft_changed(self):
 		with patch.object(frappe.local, "db", self.writer):
 			name = audit.eod_session(self.prop)["audit"]
