@@ -66,6 +66,19 @@ class POSOrder(Document):
 		if self.payment_mode:
 			from kamra.masters import assert_known_payment_method
 			assert_known_payment_method(self.property, self.payment_mode)
+		# Freeze the printed consideration at checkout, before any cashier entry.
+		# A later outlet rate change must not change the historical bill.
+		previous = self.get_doc_before_save()
+		self.settled_bill_gross = previous.settled_bill_gross if previous else 0
+		self.settled_tax_rate = previous.settled_tax_rate if previous else None
+		self.non_till_payment = previous.non_till_payment if previous and self.paid else 0
+		if self.paid and self.status == "Delivered" and not (previous and previous.paid):
+			from kamra.ledger import _currency_places, _round_currency
+			from kamra.pos import _bill_tax
+			places = _currency_places(self.property)
+			rate, tax = _bill_tax(self, places)
+			self.settled_tax_rate = str(rate)
+			self.settled_bill_gross = _round_currency(self.order_total + tax, places)
 		self.guard_room_posting()
 		self.guard_bill_close()
 		self.stamp_cashier()
@@ -281,6 +294,7 @@ class POSOrder(Document):
 				"charge_type": "Food & Beverage",
 				"transaction_code": code,
 				"reservation": self.reservation,
+				"native_pos_order": self.name,
 				"description": _folio_charge_description(
 					self.outlet.split("-")[-1], b_detail, self.name),
 				"qty": 1,
@@ -299,7 +313,14 @@ class POSOrder(Document):
 		for fdoc in folios.values():
 			_recalculate(fdoc)
 			save_folio(fdoc)
-		self.db_set("posted_to_folio", 1, update_modified=False)
+		from kamra.ledger import _currency_places, _round_currency
+		posted = [folios[target].charges[idx] for target, idx in appended]
+		tax = sum(float(row.gst_amount or 0) for row in posted)
+		weighted_rate = sum(float(row.amount) * float(row.gst_rate or 0) for row in posted)
+		rate = round(weighted_rate / self.order_total, 6) if self.order_total else 0
+		self.db_set({"posted_to_folio": 1, "settled_tax_rate": str(rate),
+		             "settled_bill_gross": _round_currency(self.order_total + tax, _currency_places(self.property))},
+		            update_modified=False)
 		from kamra.webhooks import emit_folio_posted
 		from kamra.whatsapp import queue_room_charge_alert
 		for target, idx in appended:
@@ -315,4 +336,5 @@ class POSOrder(Document):
 		log_action("post_pos_order", "POS Order", self.name, self.property,
 		           minutes_saved=5 if self.source in ("AI Agent", "QR") else 0,
 		           rationale=f"{money_text(self.property, round(self.order_total or 0))} {detail} → {targets_str}",
+		           after_snapshot={"folios": list(folios)},
 		           channel="API")

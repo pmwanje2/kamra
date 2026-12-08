@@ -65,6 +65,19 @@ def advance_business_date(property: str, from_date: str | None = None) -> str:
 	"""Roll the business date forward by one day after a successful night audit."""
 	current = from_date or get_business_date(property)
 	nxt = add_days(current, 1)
+	# At close, give live-only maintenance a dated record before the board rolls.
+	# A room already covered by a dated block needs no additional record.
+	frappe.db.sql("""
+		INSERT INTO `tabRoom Block`
+			(name, creation, modified, owner, modified_by, docstatus, idx,
+			 property, room, reason, block_status, from_date, to_date)
+		SELECT SHA2(CONCAT('audit-ooo:', r.name, ':', %(day)s), 256), NOW(), NOW(),
+		       %(user)s, %(user)s, 0, 0, r.property, r.name, 'Maintenance', 'Active', %(day)s, %(next)s
+		FROM `tabRoom` r WHERE r.property=%(p)s AND r.housekeeping_status='Out of Order'
+		  AND NOT EXISTS (SELECT 1 FROM `tabRoom Block` b WHERE b.property=r.property AND b.room=r.name
+		      AND b.reason='Maintenance' AND b.block_status='Active' AND b.from_date<=%(day)s AND b.to_date>%(day)s)
+		ON DUPLICATE KEY UPDATE name=VALUES(name)""",
+		{"day": current, "next": nxt, "p": property, "user": frappe.session.user})
 	frappe.db.set_value("Property", property, "business_date", nxt,
 	                    update_modified=False)
 	payload = {"property": property, "closed_date": str(current), "business_date": str(nxt)}

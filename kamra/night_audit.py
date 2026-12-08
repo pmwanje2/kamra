@@ -39,17 +39,18 @@ from __future__ import annotations
 import inspect
 from html import escape
 import json
-import re
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, now_datetime
 
+from kamra import audit_run_access
 from kamra.outlet_checks import pack_outlet_cache
 from kamra.labels import room_type_label
 from kamra.authz import require_roles
 
 AUDIT_ROLES = ("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
+AUDIT_READ_ROLES = (*AUDIT_ROLES, *audit_run_access.READ_ONLY_ROLES)
 GL_VARIANCE_OVERRIDE_ROLES = {"Finance", "Hotel Admin"}
 
 RUN_AND_REPORT = "Run and report exceptions"
@@ -95,7 +96,6 @@ RUN_STEP = STEP_KEYS.index("run") + 1  # 1-based
 MAX_ITEMS = 500
 
 OPEN_POS = ("Placed", "Confirmed", "Preparing")
-_ORDER_REF = re.compile(r"\(([^()]+)\)\s*$")
 
 
 # --- small helpers -------------------------------------------------------------
@@ -531,7 +531,7 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		None, tolerance=tol)
 
 
-def _waiver_window(property, day):
+def audit_day_window(property, day):
 	"""Use actual rolls when known; otherwise convert the scheduled property cutoff to site time."""
 	from datetime import datetime, time, timedelta
 	from zoneinfo import ZoneInfo
@@ -573,7 +573,7 @@ def approvals_waived(property: str, business_date: str) -> dict:
 	from kamra.pricing import property_currency
 
 	day = getdate(business_date)
-	start, end = _waiver_window(property, day)
+	start, end = audit_day_window(property, day)
 	rows = frappe.db.sql("""
 		SELECT actor, approver, creation, reference_doctype, reference_name, rationale,
 		       before_snapshot, after_snapshot
@@ -630,54 +630,31 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 
 
 def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
-	from kamra.folio import STANDS_ON_ITS_DATE
-	rows = frappe.db.sql(
-		"""
-		SELECT fc.name AS row_name, fc.parent AS folio, fc.description,
-		       fc.amount, fc.total, fc.posting_date, fc.gst_amount,
-		       COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
-		       COALESCE(r.guest_name, f.guest_name) AS guest_name, r.room AS room
-		FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON fc.parent = f.name
-		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation) AND r.property=f.property
-		WHERE f.property = %(p)s AND fc.posting_date BETWEEN %(d)s AND %(end)s
-		  AND fc.charge_type = 'Food & Beverage' AND fc.description LIKE '%%(%%)'
-		  AND """ + STANDS_ON_ITS_DATE + """
-		ORDER BY fc.creation
-		""", {"p": property, "d": bd, "end": end or bd}, as_dict=True)
-	refs = {}
-	for r in rows:
-		m = _ORDER_REF.search(r.description or "")
-		if m:
-			refs[r.row_name] = m.group(1)
-	if not refs:
-		return [], 0
-	orders = {o.name: o for o in frappe.get_all(
-		"POS Order", filters={"property": property, "name": ("in", list(set(refs.values())) or [""])},
-		fields=["name", "outlet", "room", "reservation", "kot_no", "table_no",
-		        "order_total"])}
-	outlet_names = dict(frappe.get_all("POS Outlet", filters={"property": property},
-	                                   fields=["name", "outlet_name"], as_list=True, limit_page_length=0))
-	items = []
-	mismatches = 0
-	for r in rows:
-		o = orders.get(refs.get(r.row_name))
-		if not o:
-			continue
-		wrong = bool(o.room and r.room and o.room != r.room)
-		mismatches += wrong
-		items.append({
-			"bill_no": o.name, "order": o.name, "kot_no": o.kot_no,
-			"outlet": outlet_names.get(o.outlet) or o.outlet, "outlet_id": o.outlet,
-			"table_no": o.table_no,
-			"room": _room_no(r.room), "bill_room": _room_no(o.room),
-			"reservation": r.reservation,
-			"guest_name": r.guest_name,
-			"folio": r.folio, "amount": flt(r.amount), "total": flt(r.total),
-			"room_mismatch": wrong, "posted_at": str(r.posting_date),
-			"net_amount": flt(r.amount), "tax_amount": flt(r.gst_amount),
-		})
-	return items, mismatches
+	from kamra.audit_report import _native_revenue_joins, _NATIVE_POSTING_MATCH, _NATIVE_POSTING_PERIOD, _ORDER_PATTERN
+	rows = frappe.db.sql("""
+		SELECT bill.name AS bill_no, bill.name AS `order`, bill.kot_no, bill.table_no,
+		       bill.outlet AS outlet_id, COALESCE(outlet.outlet_name, bill.outlet) AS outlet,
+		       fc.parent AS folio, fc.amount, fc.amount AS net_amount, IFNULL(fc.gst_amount,0) AS tax_amount,
+		       fc.amount + IFNULL(fc.gst_amount,0) AS total, fc.posting_date AS posted_at,
+		       COALESCE(NULLIF(fc.reservation,''), f.reservation) AS reservation,
+		       COALESCE(r.guest_name,f.guest_name) AS guest_name,
+		       COALESCE(room.room_number,SUBSTRING_INDEX(r.room,'-',-1)) AS room,
+		       COALESCE(ordered.room_number,SUBSTRING_INDEX(bill.room,'-',-1)) AS bill_room,
+		       (IFNULL(bill.room,'') != '' AND IFNULL(r.room,'') != '' AND bill.room != r.room) AS room_mismatch
+		""" + _native_revenue_joins() + " AND " + _NATIVE_POSTING_MATCH + """
+		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation) AND r.property=f.property
+		LEFT JOIN `tabRoom` room ON room.name=r.room AND room.property=f.property
+		LEFT JOIN `tabRoom` ordered ON ordered.name=bill.room AND ordered.property=f.property
+		LEFT JOIN `tabPOS Outlet` outlet ON outlet.name=bill.outlet AND outlet.property=f.property
+		""" + _NATIVE_POSTING_PERIOD + """
+		ORDER BY fc.posting_date, fc.creation, fc.name""",
+		{"p": property, "start": bd, "end": end or bd, "order_pattern": _ORDER_PATTERN}, as_dict=True)
+	for row in rows:
+		for field in ("amount", "net_amount", "tax_amount", "total"):
+			row[field] = flt(row[field])
+		row.posted_at = str(row.posted_at)
+		row.room_mismatch = bool(row.room_mismatch)
+	return rows, sum(row.room_mismatch for row in rows)
 
 
 def _outlet_posting_item(row):
@@ -1443,7 +1420,7 @@ def _property_currency_meta(property: str) -> tuple[str | None, str]:
 
 
 @frappe.whitelist()
-@require_roles(*AUDIT_ROLES, scope={"audit": "Night Audit Run"})
+@require_roles(*AUDIT_READ_ROLES, scope={"audit": "Night Audit Run"})
 def night_audit_pack(audit: str):
 	"""The saved audit pack of one Night Audit Run. Missing packs answer
 	has_pack: false with a message; rebuild_audit_pack can recreate them."""
@@ -1458,7 +1435,11 @@ def night_audit_pack(audit: str):
 		 "exceptions", "auditor_notes", "report_pack", "creation"], as_dict=True)
 	from kamra.crs import assert_property_access
 	assert_property_access(run.property)
+	from kamra.dashboards import sees_figures
 	raw = run.pop("report_pack", None)
+	if not sees_figures():
+		run = frappe._dict(_operational_fields(run, _DESK_RUN_FIELDS))
+	can_rebuild = run.status != "Draft" and bool(set(frappe.get_roles()).intersection(rebuild_audit_pack._kamra_roles))
 	run["business_date"] = _iso(run.business_date)
 	run["creation"] = _iso(run.creation)
 	pack = None
@@ -1469,7 +1450,7 @@ def night_audit_pack(audit: str):
 			pack = None
 	if not pack:
 		return {"audit": audit, "run": run, "has_pack": False, "pack": None,
-		        "can_rebuild": run.status != "Draft",
+		        "can_rebuild": can_rebuild,
 		        "message": _("No audit pack was saved for this run. Rebuild it "
 		                     "to print the night's reports.")}
 	if not pack.get("currency") or "currency_symbol" not in pack:
@@ -1477,7 +1458,7 @@ def night_audit_pack(audit: str):
 		pack.setdefault("currency", currency)
 		pack.setdefault("currency_symbol", currency_symbol)
 	return {"audit": audit, "run": run, "has_pack": True, "pack": _strip_figures(pack),
-	        "can_rebuild": True}
+	        "can_rebuild": can_rebuild}
 
 
 # the money in a saved pack: the front desk runs End of Day but sees no
@@ -1488,34 +1469,99 @@ PACK_FIGURE_SECTIONS = ("approvals_waived", "fixed_rate_variance", "statistics",
                         "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
                         "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
                         "cashier_collections_by_mode", "cashier_collections_by_user",
-                        "pos_audit", "receipt_detail", "pms_sales_by_type")
+                        "pos_audit", "pos_room_postings", "receipt_detail", "pms_sales_by_type")
 PACK_FIGURE_REPORTS = ("approvals_waived", "fixed_rate_variance", "audit_report", "manager_flash", "city_ledger", "deposit_ledger",
                        "trial_balance", "occupancy", "revenue_centres", "daily_audit", "pos_audit", "manager_report")
 
 
+_DESK_RUN_FIELDS = (
+	"name", "audit", "property", "business_date", "status", "trigger", "run_trigger", "run_by",
+	"creation", "notes", "auditor_notes", "exceptions", "room_charges_posted", "fixed_charges_posted",
+	"package_elements_posted", "package_breakage_count", "no_shows_flagged", "late_arrivals_held",
+	"no_show_fees_waived", "folios_opened", "stays_extended",
+)
+_DESK_STAY_FIELDS = (
+	"reservation", "guest_name", "room", "room_type", "check_in_date", "check_out_date",
+	"status", "adults", "children", "company", "folio", "source", "outcome", "eta", "reason",
+	"cancellation_number", "cancelled_on",
+)
+
+
+def _operational_fields(row, keys):
+	return {key: row[key] for key in keys if key in row}
+
+
+def _operational_rows(rows, keys):
+	return [_operational_fields(row, keys) for row in rows or [] if isinstance(row, dict)]
+
+
+def _visible_cashier_sessions(sessions):
+	from kamra.dashboards import sees_figures
+	if sees_figures():
+		return sessions
+	return _operational_rows(sessions, (
+		"name", "session", "cashier", "cashier_id", "user", "user_name", "business_date",
+		"status", "terminal", "outlet", "opened_at", "closed_at"))
+
+
+def visible_close_result(result):
+	from kamra.dashboards import sees_figures
+	if not result or sees_figures():
+		return result
+	view = _operational_fields(result, (*_DESK_RUN_FIELDS, "already_ran", "has_pack", "next_business_date",
+	                                  "acknowledged", "held", "skipped", "message", "blockers"))
+	if "held_late_arrivals" in result:
+		view["held_late_arrivals"] = _operational_rows(result["held_late_arrivals"], _DESK_STAY_FIELDS)
+	return view
+
+
 def _visible_reports() -> list[dict]:
 	from kamra.dashboards import sees_figures
-	hide = () if sees_figures() else PACK_FIGURE_REPORTS
-	return [{"key": k, "title": t} for k, t in REPORTS if k not in hide]
+	allowed = None if sees_figures() else {"journal", "cashier_summary", "no_shows", "exceptions"}
+	return [{"key": k, "title": t} for k, t in REPORTS if allowed is None or k in allowed]
 
 
 def _strip_figures(pack: dict) -> dict:
 	from kamra.dashboards import sees_figures
 	if sees_figures():
 		return pack
-	for key in PACK_FIGURE_SECTIONS:
-		pack.pop(key, None)
+	view = _operational_fields(pack, ("version", "property", "property_name", "legal_name", "city",
+	                                 "currency", "currency_symbol", "business_date", "generated_at",
+	                                 "generated_by", "rebuilt_at", "rebuilt_by", "prechecks_source", "notes"))
+	if isinstance(pack.get("run"), dict):
+		view["run"] = _operational_fields(pack["run"], _DESK_RUN_FIELDS)
+	for key in ("in_house", "arrivals", "departures", "no_shows", "held_late_arrivals", "cancellations"):
+		if key in pack:
+			view[key] = _operational_rows(pack[key], _DESK_STAY_FIELDS)
+	if "cashier_sessions" in pack:
+		view["cashier_sessions"] = _visible_cashier_sessions(pack["cashier_sessions"])
+	if isinstance(pack.get("journal"), dict):
+		journal = pack["journal"]
+		view["journal"] = {"business_date": journal.get("business_date"), "lines": _operational_rows(
+			journal.get("lines"), ("date", "time", "room", "guest_name", "folio", "ledger", "transaction_code", "cashier"))}
 	if "acknowledgements" in pack:
-		pack["acknowledgements"] = [_ack_metadata(ack) for ack in pack["acknowledgements"] or []]
+		view["acknowledgements"] = [_ack_metadata(ack) for ack in pack["acknowledgements"] or []]
 	if "prechecks" in pack:
-		pack["prechecks"] = _redact_check_figures(pack.get("prechecks"))
-	pack["reports"] = _visible_reports()
-	pack["figures_hidden"] = True
-	return pack
+		view["prechecks"] = []
+		for row in _redact_check_figures(pack.get("prechecks")):
+			check = _operational_fields(row, ("key", "title", "severity", "count", "truncated", "action", "resolve",
+			                                  "exception", "acknowledgement", "unverified", "can_override_gl_variance"))
+			check["items"] = _operational_rows(row.get("items"), (*_DESK_STAY_FIELDS, "name", "key", "ledger",
+			                                                   "outlet", "bill", "till", "cashier"))
+			if row.get("key") == "gl_control_tieout":
+				check["summary"] = row.get("summary")
+			view["prechecks"].append(check)
+	view["reports"] = _visible_reports()
+	view["figures_hidden"] = True
+	return view
+
+
+_CLOSE_TOTAL_FIELDS = ("fixed_charges_amount", "package_elements_amount", "package_breakage_total")
 
 
 def _pack_summary_from_run(run) -> dict:
 	return {
+		**{field: flt(run.get(field)) if run.close_totals_recorded else None for field in _CLOSE_TOTAL_FIELDS},
 		"audit": run.name,
 		"status": run.status,
 		"room_charges_posted": cint(run.room_charges_posted),
@@ -1553,7 +1599,7 @@ def rebuild_audit_pack(audit: str):
 	if not frappe.db.exists("Night Audit Run", audit):
 		frappe.throw(_("Night audit run {0} not found.").format(audit),
 		             frappe.DoesNotExistError)
-	run = frappe.get_doc("Night Audit Run", audit)
+	run = audit_run_access.load_for_operation(audit)
 	from kamra.crs import assert_property_access
 	assert_property_access(run.property)
 	if run.status == "Draft":
@@ -1587,6 +1633,12 @@ def rebuild_audit_pack(audit: str):
 				n=cint(run.late_arrivals_held)),
 		}]
 	summary = _pack_summary_from_run(run)
+	if isinstance((prior or {}).get("run"), dict):
+		for key, value in prior["run"].items():
+			if key not in _CLOSE_TOTAL_FIELDS:
+				summary[key] = value
+			elif value is not None:
+				summary[key] = flt(value)
 	pack = build_pack(
 		run.property, bd, checks=checks, acknowledgements=acks,
 		summary=summary, no_shows=_no_shows_for_pack(run.property, bd),
@@ -1596,7 +1648,7 @@ def rebuild_audit_pack(audit: str):
 	pack["prechecks_source"] = (
 		"original" if (prior or {}).get("prechecks") else "live_rebuild")
 	run.report_pack = json.dumps(pack, default=str)
-	run.save(ignore_permissions=True)
+	audit_run_access.save_for_operation(run)
 	from kamra.savings import log_action
 	log_action(
 		"rebuild_audit_pack", "Night Audit Run", run.name, run.property,
@@ -1650,7 +1702,7 @@ def recover_stuck_business_date(property: str):
 
 
 @frappe.whitelist()
-@require_roles(*AUDIT_ROLES)
+@require_roles(*AUDIT_READ_ROLES)
 def night_audit_history(property: str, limit: int = 20, from_date: str | None = None,
                         to_date: str | None = None):
 	"""Night Audit Runs of a property, newest first, with whether each has a
@@ -1664,9 +1716,16 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 	args = {"p": property, "n": limit,
 	        "f": getdate(from_date) if from_date else None,
 	        "t": getdate(to_date) if to_date else None}
+	from kamra.dashboards import sees_figures
+	args["figures"] = sees_figures()
 	rows = frappe.db.sql(
 		"""
-		SELECT name, business_date, status, room_charges_posted, amount_posted,
+		SELECT name, business_date, status, room_charges_posted,
+		       CASE WHEN %(figures)s THEN amount_posted END AS amount_posted,
+		       CASE WHEN %(figures)s AND close_totals_recorded THEN fixed_charges_amount END AS fixed_charges_amount,
+		       CASE WHEN %(figures)s AND close_totals_recorded THEN package_elements_amount END AS package_elements_amount,
+		       CASE WHEN %(figures)s AND close_totals_recorded THEN package_breakage_total END AS package_breakage_total,
+		       CASE WHEN %(figures)s AND JSON_VALID(report_pack) THEN JSON_EXTRACT(report_pack,'$.run') END AS saved_summary,
 		       no_shows_flagged, late_arrivals_held, folios_opened, run_trigger,
 		       run_by, exceptions, creation,
 		       (IFNULL(report_pack, '') != '') AS has_pack
@@ -1681,6 +1740,13 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 		r["business_date"] = _iso(r.business_date)
 		r["creation"] = _iso(r.creation)
 		r["has_pack"] = bool(cint(r.has_pack))
+		prior = _loads(r.pop("saved_summary"), {})
+		if args["figures"] and isinstance(prior, dict):
+			for field in _CLOSE_TOTAL_FIELDS:
+				if prior.get(field) is not None:
+					r[field] = flt(prior[field])
+	if not args["figures"]:
+		return [frappe._dict(_operational_fields(r, (*_DESK_RUN_FIELDS, "has_pack"))) for r in rows]
 	return rows
 
 
@@ -2352,7 +2418,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 			        "notes": run.auditor_notes, "acknowledgements": acks,
 			        "checks": checks, "has_pack": bool(pack),
 			        "steps": _step_rows(checks, state, acks, True),
-			        "sessions": pack.get("cashier_sessions") or [], "cashier_warning": pack.get("cashier_warning")}
+			        "sessions": _visible_cashier_sessions(pack.get("cashier_sessions") or []), "cashier_warning": pack.get("cashier_warning")}
 	bd = get_business_date(property)
 	done = frappe.db.get_value(
 		"Night Audit Run", {"property": property, "business_date": bd,
@@ -2376,7 +2442,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	        "blockers": [c["key"] for c in open_blockers(checks)
 	                     if c["key"] not in {a["key"] for a in acks}],
 	        "steps": _step_rows(checks, state, acks, False),
-	        "sessions": sessions}
+	        "sessions": _visible_cashier_sessions(sessions)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -2405,7 +2471,7 @@ def eod_progress(property: str, step: int | None = None,
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
 	draft = _draft(property, get_business_date(property), create=True)
-	doc = frappe.get_doc("Night Audit Run", draft)
+	doc = audit_run_access.load_for_operation(draft)
 	state = _loads(doc.eod_state, {})
 	if key:
 		if key not in STEP_KEYS:
@@ -2431,7 +2497,7 @@ def eod_progress(property: str, step: int | None = None,
 		doc.eod_step = max(1, min(cint(step), RUN_STEP))
 	if notes is not None:
 		doc.auditor_notes = (notes or "").strip()[:5000] or None
-	doc.save(ignore_permissions=True)
+	audit_run_access.save_for_operation(doc)
 	return {"audit": doc.name, "current_step": doc.eod_step, "state": state,
 	        "notes": doc.auditor_notes}
 
@@ -2460,7 +2526,7 @@ def eod_acknowledge(property: str, key: str, reason: str):
 		frappe.throw(_("{0} is not blocking the audit - nothing to "
 		               "acknowledge.").format(check["title"]))
 	draft = _draft(property, bd, create=True)
-	doc = frappe.get_doc("Night Audit Run", draft)
+	doc = audit_run_access.load_for_operation(draft)
 	acks = [a for a in _loads(doc.acknowledgements, []) if a["key"] != key]
 	row = acknowledgement_rows([check], [key], reason)[0]
 	if key == "gl_control_tieout":
@@ -2468,7 +2534,7 @@ def eod_acknowledge(property: str, key: str, reason: str):
 		row["gl_variance_override"] = True
 	acks.append(row)
 	doc.acknowledgements = json.dumps(acks)
-	doc.save(ignore_permissions=True)
+	audit_run_access.save_for_operation(doc)
 	log_action("night_audit_acknowledged", "Night Audit Run", doc.name, property,
 	           rationale=f"{check['title']} ({check['count']}) acknowledged "
 	                     f"for {bd}: {reason}",

@@ -196,3 +196,20 @@ Fixed Charge Posting Key,Chave de lançamento da cobrança fixa
 The folio balance could not be verified.,Não foi possível verificar o saldo do fólio.
 Transferred From,Transferido de
 Transfer Group Key,Chave do grupo de transferência
+Audit Status History,Histórico de estados para auditoria
+Transferred Charge,Cobrança transferida
+Transferred Source Reference,Referência do lançamento original transferido
+Transferred Source Total,Total do lançamento original transferido
+Reconcile the missing ledger posting before transferring this charge.,Concilie o lançamento em falta no razão antes de transferir esta cobrança.
+Fixed Charges Amount,Valor dos encargos fixos
+Package Elements Amount,Valor dos componentes do pacote
+Package Breakage Total,Valor total das prestações do pacote não utilizadas
+Close Totals Recorded,Totais de fecho registados
+Native POS Order,Pedido do ponto de venda interno
+Transfer Group Key,Chave do grupo de transferência
+Transferred From,Transferido de
+A room with historical inventory cannot change property.,Um quarto com histórico de inventário não pode ser transferido para outra propriedade.
+Folios with charge transfer history cannot be merged.,Não é possível mesclar fólios com histórico de transferência de despesas.
+Create a new room block after the release date.,Crie um novo bloqueio de quarto após a data de liberação.
+Inventory details of a released room block cannot be changed.,Os dados de inventário de um bloqueio de quarto já liberado não podem ser alterados.
+Room block changes cannot alter closed business dates.,Alterações no bloqueio do quarto não podem afetar datas operacionais encerradas.

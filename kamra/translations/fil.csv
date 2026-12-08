@@ -145,3 +145,20 @@ Fixed Charge Posting Key,Susi sa pagtatala ng nakapirming singil
 The folio balance could not be verified.,Hindi makumpirma ang balanse ng folio.
 Transferred From,Inilipat mula sa
 Transfer Group Key,Susi ng pangkat ng paglilipat
+Audit Status History,Kasaysayan ng katayuan para sa audit
+Transferred Charge,Inilipat na singil
+Transferred Source Reference,Sanggunian ng orihinal na singil
+Transferred Source Total,Kabuuan ng orihinal na singil
+Reconcile the missing ledger posting before transferring this charge.,Itugma muna ang nawawalang tala sa ledger bago ilipat ang singil na ito.
+Fixed Charges Amount,Halaga ng mga nakapirming singil
+Package Elements Amount,Halaga ng mga bahagi ng pakete
+Package Breakage Total,Kabuuang halaga ng hindi nagamit sa pakete
+Close Totals Recorded,Naitala ang mga kabuuan sa pagsasara
+Native POS Order,Order mula sa sariling POS
+Transfer Group Key,Susi ng pangkat ng paglilipat
+Transferred From,Inilipat mula sa
+A room with historical inventory cannot change property.,Hindi maaaring ilipat sa ibang hotel ang kuwartong may naitalang kasaysayan ng imbentaryo.
+Folios with charge transfer history cannot be merged.,Hindi maaaring pagsamahin ang mga folio na may tala ng paglilipat ng singil.
+Create a new room block after the release date.,Gumawa ng bagong pagharang sa kuwarto pagkatapos ng petsa ng pag-alis ng naunang pagharang.
+Inventory details of a released room block cannot be changed.,Hindi na maaaring baguhin ang mga detalye ng imbentaryo kapag inalis na ang pagharang sa kuwarto.
+Room block changes cannot alter closed business dates.,Hindi maaaring baguhin ng pag-edit sa pagharang ng kuwarto ang mga saradong araw ng operasyon.

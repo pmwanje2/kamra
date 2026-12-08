@@ -5,6 +5,25 @@ import frappe
 from frappe.model.document import Document
 
 
+def legacy_inventory_date(property, creation, *, window=None):
+	"""Recover the open hotel night at creation, including the hours after midnight."""
+	from datetime import timedelta
+	from zoneinfo import ZoneInfo
+	from frappe.utils import get_datetime, get_system_timezone
+	from kamra.night_audit import audit_day_window
+
+	created = get_datetime(creation)
+	site_zone = ZoneInfo(get_system_timezone())
+	zone = ZoneInfo(frappe.get_cached_value("Property", property, "timezone") or site_zone.key)
+	day = created.replace(tzinfo=site_zone).astimezone(zone).date()
+	start, end = (window or audit_day_window)(property, day)
+	if created < start:
+		return day - timedelta(days=1)
+	if start < end <= created:
+		return day + timedelta(days=1)
+	return day
+
+
 class Room(Document):
 	def validate(self):
 		# Room.floor stays the floor's name; make sure the Floor master has it
@@ -13,7 +32,27 @@ class Room(Document):
 		if self.floor and (self.is_new() or self.has_value_changed("floor")):
 			ensure_floor(self.property, self.floor)
 
+		from kamra.business_date import get_business_date
+		from frappe.utils import getdate
+
 		previous = self.get_doc_before_save()
+		if self.is_new():
+			open_day = get_business_date(self.property)
+			if self.inventory_from_date and getdate(self.inventory_from_date) != getdate(open_day):
+				frappe.only_for(("System Manager", "Hotel Admin"))
+			self.inventory_from_date = self.inventory_from_date or open_day
+		elif previous:
+			self.inventory_from_date = previous.inventory_from_date or legacy_inventory_date(previous.property, previous.creation)
+			if previous.property != self.property:
+				# Serialize the move with either property's business-date roll.
+				opening = getdate(self.inventory_from_date)
+				for prop in sorted((previous.property, self.property)):
+					open_day = frappe.db.get_value("Property", prop, "business_date", for_update=True)
+					open_day = getdate(open_day or get_business_date(prop))
+					if opening < open_day:
+						frappe.throw(frappe._("A room with historical inventory cannot change property."))
+					if prop == self.property:
+						self.inventory_from_date = open_day
 		if self.is_new() or previous and previous.property != self.property:
 			from kamra.arrival_rooms import backfill_property
 			properties = {self.property}

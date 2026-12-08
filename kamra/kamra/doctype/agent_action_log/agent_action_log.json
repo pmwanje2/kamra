@@ -18,6 +18,7 @@
   "sb_ref",
   "reference_doctype",
   "reference_name",
+  "transfer_group_key",
   "executed_at",
   "column_break_b",
   "property",
@@ -98,6 +99,15 @@
    "options": "reference_doctype"
   },
   {
+   "fieldname": "transfer_group_key",
+   "fieldtype": "Data",
+   "label": "Transfer Group Key",
+   "hidden": 1,
+   "search_index": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
    "description": "When the underlying action actually ran (may differ from creation for Pending \u2192 Approved rows)",
    "fieldname": "executed_at",
    "fieldtype": "Datetime",
@@ -166,7 +176,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-15 12:00:00.000000",
+ "modified": "2026-12-08 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Agent Action Log",

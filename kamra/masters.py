@@ -416,7 +416,7 @@ def assert_folio_payment_method(property: str | None, code: str | None) -> None:
 		frappe.throw(_("Payment method {0} is not available for this property.").format(code))
 
 
-def payment_tender_types(property: str | None = None) -> dict[str, str]:
+def payment_tender_types(property: str | None = None, *, include_disabled: bool = False) -> dict[str, str]:
 	"""{code: tender_type} for every enabled Payment Method in scope for
 	`property` (shared rows overridden by property rows), falling back to
 	seeded system tender types when no database is available."""
@@ -425,7 +425,7 @@ def payment_tender_types(property: str | None = None) -> dict[str, str]:
 		code = row.get("code") or row.get("name")
 		if not code:
 			continue
-		if int(row.get("disabled") or 0):
+		if int(row.get("disabled") or 0) and not include_disabled:
 			out.pop(code, None)
 		elif isinstance(row.get("tender_type"), str) and row["tender_type"]:
 			out[code] = row["tender_type"]

@@ -3286,3 +3286,18 @@ Finance or Hotel Admin must close,Le service financier ou un administrateur de l
 No foreign cash payment method is enabled at this property.,Aucun mode de paiement en espèces étrangères n’est activé dans cet établissement.
 Fixed Charge Posting Key,Clé de comptabilisation des frais fixes
 The folio balance could not be verified.,Impossible de vérifier le solde du folio.
+Audit Status History,Historique des statuts pour l’audit
+Transferred Charge,Frais transférés
+Transferred Source Reference,Référence de l’écriture d’origine transférée
+Transferred Source Total,Total de l’écriture d’origine transférée
+Reconcile the missing ledger posting before transferring this charge.,Rapprochez l’écriture comptable manquante avant de transférer ces frais.
+Fixed Charges Amount,Montant des frais fixes
+Package Elements Amount,Montant des éléments du forfait
+Package Breakage Total,Valeur totale des prestations de forfait non consommées
+Close Totals Recorded,Totaux de clôture enregistrés
+Native POS Order,Commande du point de vente intégré
+A room with historical inventory cannot change property.,Une chambre déjà comptabilisée dans l’inventaire historique ne peut pas changer d’établissement.
+Folios with charge transfer history cannot be merged.,Les folios ayant un historique de transferts de frais ne peuvent pas être fusionnés.
+Create a new room block after the release date.,Créez un nouveau blocage de chambre après la date de libération.
+Inventory details of a released room block cannot be changed.,Les données d’inventaire d’un blocage de chambre levé ne peuvent pas être modifiées.
+Room block changes cannot alter closed business dates.,La modification d’un blocage de chambre ne peut pas affecter les dates d’exploitation clôturées.

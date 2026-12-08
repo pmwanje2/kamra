@@ -51,6 +51,18 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 DEFAULT_HOLD_MINUTES = 120
 
 
+def audit_status_change(history, day, previous, status):
+	"""Keep the state before the first change of each business day (blank before insert)."""
+	import json
+	events = json.loads(history or "[]")
+	day = str(day)
+	if events and events[-1]["day"] == day:
+		events[-1]["after"] = status
+	else:
+		events.append({"day": day, "before": previous or "", "after": status})
+	return json.dumps(events, separators=(",", ":"))
+
+
 def holds_inventory(status: str | None) -> bool:
 	return (status or "") in LIVE_STATUSES
 

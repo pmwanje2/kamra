@@ -272,7 +272,7 @@ def _pending_bills(res, modes: list[str]) -> list[dict]:
 				"label": (frappe.db.get_value("POS Outlet", o.outlet, "outlet_name")
 				          if o.outlet else None) or _("Restaurant"),
 				"status": o.status,
-				"amount": _r(flt(o.order_total) + _bill_tax(o)[1], places),
+				"amount": _r(flt(o.order_total) + _bill_tax(o, places)[1], places),
 				"complimentary": bool(o.nc),
 				"can_act": can_pos,
 				"can_post_to_room": can_pos,

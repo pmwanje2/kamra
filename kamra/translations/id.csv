@@ -76,3 +76,20 @@ Fixed Charge Posting Key,Kunci pembukuan biaya tetap
 The folio balance could not be verified.,Saldo folio tidak dapat diverifikasi.
 Transferred From,Ditransfer dari
 Transfer Group Key,Kunci grup transfer
+Audit Status History,Riwayat status untuk audit
+Transferred Charge,Biaya yang dipindahkan
+Transferred Source Reference,Referensi transaksi asal yang dipindahkan
+Transferred Source Total,Total transaksi asal yang dipindahkan
+Reconcile the missing ledger posting before transferring this charge.,Rekonsiliasikan pencatatan buku besar yang hilang sebelum memindahkan biaya ini.
+Fixed Charges Amount,Jumlah biaya tetap
+Package Elements Amount,Jumlah komponen paket
+Package Breakage Total,Total nilai paket yang tidak digunakan
+Close Totals Recorded,Total penutupan tercatat
+Native POS Order,Pesanan POS internal
+Transfer Group Key,Kunci grup transfer
+Transferred From,Dipindahkan dari
+A room with historical inventory cannot change property.,Kamar yang memiliki riwayat inventaris tidak dapat dipindahkan ke properti lain.
+Folios with charge transfer history cannot be merged.,Folio yang memiliki riwayat pemindahan biaya tidak dapat digabungkan.
+Create a new room block after the release date.,Buat pemblokiran kamar baru setelah tanggal pelepasan blokir.
+Inventory details of a released room block cannot be changed.,Rincian inventaris kamar tidak dapat diubah setelah pemblokiran kamar dicabut.
+Room block changes cannot alter closed business dates.,Perubahan pemblokiran kamar tidak boleh mengubah tanggal operasional yang sudah ditutup.
