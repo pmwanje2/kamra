@@ -697,6 +697,12 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(result["status"], "Out of Balance")
 		self.assertIs(result["integrated"], True)
 
+	def test_physical_shortage_with_zero_saved_variance(self):
+		session = dict(session="Till 1", status="Closed", expected_cash=100, counted_cash=93, variance=0)
+		with patch.object(detail, "_till_reconciliation", return_value=[]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": [session]})
+		self.assertEqual(result["status"], "Out of Balance")
+
 	def test_cache_rechecks_provider_after_user_switch(self):
 		def read(*args):
 			if frappe.session.user == "Guest":

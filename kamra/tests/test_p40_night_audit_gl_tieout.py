@@ -73,7 +73,7 @@ def _sample_tieout(
 			"label": "Guest Ledger Clearing",
 			"account": "Guest Ledger Clearing - DH",
 			"subledger_balance": 50.0,
-			"gl_balance": round(50.0 + clearing_variance, precision),
+			"gl_balance": round(50.0 - clearing_variance, precision),
 			"ple_balance": 0.0,
 			"variance": clearing_variance,
 			"status": clearing_status,
@@ -109,7 +109,7 @@ def _sample_tieout(
 		"precision": precision,
 		"tolerance": tolerance,
 		"business_date": business_date,
-		"total_variance": abs(clearing_variance) if not in_balance else 0.0,
+		"total_variance": abs(clearing_variance),
 		"controls": controls,
 	}
 
@@ -176,6 +176,21 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
+
+	def test_control_variance_sign(self):
+		payload = _sample_tieout(clearing_variance=50)
+		row = payload["controls"][2]
+		self.assertEqual((row["subledger_balance"], row["gl_balance"]), (50, 0))
+		for variance, expected in ((50, True), (-50, False)):
+			with self.subTest(variance=variance):
+				row["variance"] = variance
+				self.assertEqual(self.night_audit._verified_gl_controls(payload), expected)
+
+	def test_failed_bridge_invalidates_balanced_controls(self):
+		self.assertFalse(self.night_audit._verified_gl_controls(dict(_sample_tieout(), ok=False)))
+
+	def test_total_must_match_controls_even_within_tolerance(self):
+		self.assertFalse(self.night_audit._verified_gl_controls(dict(_sample_tieout(), total_variance=0.01)))
 
 	def test_v8_timing_and_provider_veto_block_finance_override(self):
 		self.set_override_policy(1)

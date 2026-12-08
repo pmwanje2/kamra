@@ -231,3 +231,19 @@ it("prints IDs for outlets with colliding names", () => {
     for (const id of ["A","B"]) expect(html).toContain("Lobby (" + id + ")")
   }
 })
+
+it.each([1, 3])("prints independently counted shortage on sheet %i", index => {
+  const html = sheet(index, {cashier_sessions: [{session: "Till A", status: "Closed", expected_cash: 100, counted_cash: 93, variance: 0}],
+    pos_audit: {status: "Balanced", till_reconciliation_applicable: true, till_variance: []}})
+  expect(html).toContain(">Out of Balance<")
+  expect(html).toContain("-7.00")
+  expect(html).not.toContain(">Balanced<")
+})
+
+it("activates reconciliation proof from a closed saved session alone", () => {
+  const html = sheet(3, {cashier_sessions: [{session: "Till A", status: "Closed", variance: -7}],
+    pos_audit: {status: "Balanced", till_variance: []}})
+  expect(html).toContain(">Out of Balance<")
+  expect(html).toContain("Till A")
+  expect(html).toContain("-7.00")
+})
