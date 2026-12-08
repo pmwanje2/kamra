@@ -49,11 +49,109 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		booking = self._venue_booking()
 		booking.db_set({"folio": folio, "posted_to_folio": 1, "taxable_amount": 700})
 		api.add_folio_charge(folio, "Room", f"{booking.name} · Hall", 700, gst_rate=0)
+		from kamra.patches.v48.backfill_venue_booking_on_charges import execute
+		execute()
 		day = audit_report.build(PROP_A, TODAY)["periods"][0]
 		self.assertEqual(day["banquets"], 700)
 		for figures in (room_statistics.posted_rooms(PROP_A, TODAY, TODAY),
 		                day):
 			self.assertEqual((figures["rooms_sold"], figures["room_revenue"]), (1, 100))
+
+	def test_unposted_venue_name_on_manual_room_charge(self):
+		from kamra import api, room_statistics
+		_, folio = self._daily_folio()
+		booking = self._venue_booking()
+		api.add_folio_charge(folio, "Room", f"{booking.name} · Group", 100, gst_rate=0)
+		for figures in (room_statistics.posted_rooms(PROP_A, TODAY, TODAY),
+		                audit_report.build(PROP_A, TODAY)["periods"][0]):
+			self.assertEqual((figures["rooms_sold"], figures["room_revenue"]), (1, 100))
+
+	def test_new_room_moved_to_earlier_open_day(self):
+		target = make_property("UT R26 Room Move", business_date=d(-1))
+		room = frappe.get_doc("Room", self.room)
+		room.property = target
+		room.save()
+		self.assertEqual(audit_report._room_nights(target, d(-1), d(-1)), 1)
+		self.assertEqual(str(room.inventory_from_date), d(-1))
+
+	def test_reactivating_released_block_after_close(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		block = api.create_room_block(PROP_A, self.room, TODAY, d(3), "Maintenance")["name"]
+		api.release_room_block(block)
+		advance_business_date(PROP_A)
+		doc = frappe.get_doc("Room Block", block)
+		doc.block_status = "Active"
+		with self.assertRaises(frappe.ValidationError):
+			doc.save()
+		day = audit_report.build(PROP_A, TODAY)["periods"][0]
+		self.assertEqual(day["room_summary"]["available_sellable"], 2)
+
+	def test_first_legacy_status_change_keeps_creation_cutoff(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		stay = make_reservation(PROP_A, self.rt, TODAY, d(2))
+		frappe.db.set_value("Reservation", stay.name, {"creation": d(1), "audit_status_history": None})
+		advance_business_date(PROP_A)
+		def confirmed():
+			return audit_report.build(PROP_A, TODAY)["periods"][0]["room_summary"]["reservations_confirmed"]
+		self.assertEqual(confirmed(), 0)
+		api.cancel_reservation(stay.name, waive_fee=1)
+		self.assertEqual(confirmed(), 0)
+
+	def test_transfer_participants_cannot_merge(self):
+		from kamra import api
+		src, dst, third, first, _, _ = self._transfer_with_destination_snapshot()
+		for participant in (src, dst):
+			for old, new in ((participant, third), (third, participant)):
+				with self.subTest(old=old, new=new):
+					frappe.db.savepoint("before_merge")
+					try:
+						with self.assertRaisesRegex(frappe.ValidationError, "transfer"):
+							frappe.rename_doc("Folio", old, new, merge=True)
+						self.assertTrue(frappe.db.exists("Folio", old))
+						replay = api.transfer_folio_charges(src, [first], to_folio=dst, idempotency_key="K1")
+						self.assertEqual(replay["idempotent_replay"], 1)
+					finally:
+						frappe.db.rollback(save_point="before_merge")
+
+	def test_legacy_zero_transfer_with_route_delimiters(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+		stay, src = self._daily_folio()
+		dst = folio_mod.open_window(stay.name, window_no=2)
+		first = self._append_transfer_line(src, 0)
+		args = {"to_folio": dst, "idempotency_key": "zero", "reason": "Desk: correction"}
+		result = api.transfer_folio_charges(src, [first], **args)
+		child, = frappe.get_doc("Folio", dst).charges
+		self._clear_legacy_transfer_fields(src, dst, first, child.name, old_key="zero")
+		frappe.db.set_value("Agent Action Log", {"reference_name": dst, "transfer_group_key": "zero"},
+		                    {"transfer_group_key": None, "after_snapshot": None})
+		self.assertEqual(api.transfer_folio_charges(src, [first], **args), dict(result, idempotent_replay=1))
+		src = frappe.rename_doc("Folio", src, src + ": Desk")
+		dst = frappe.rename_doc("Folio", dst, dst + ": Cash")
+		args["to_folio"] = dst
+		for migrated in (False, True):
+			if migrated:
+				execute()
+				execute()
+			with self.subTest(migrated=migrated):
+				self.assertEqual(api.transfer_folio_charges(src, [first], **args),
+				                 dict(result, to_folio=dst, idempotent_replay=1))
+
+	def test_inventory_and_transfer_validation_translations(self):
+		import csv
+		from pathlib import Path
+		messages = ("A room with historical inventory cannot change property.",
+		            "Folios with charge transfer history cannot be merged.",
+		            "Create a new room block after the release date.")
+		for lang in ("ar", "de", "es", "fil", "fr", "id", "pt", "zh"):
+			with self.subTest(lang=lang):
+				path = Path(frappe.get_app_path("kamra", "translations", lang + ".csv"))
+				with path.open(encoding="utf-8-sig", newline="") as stream:
+					catalog = {row[0]: row[1] for row in csv.reader(stream) if len(row) >= 2}
+				for message in messages:
+					self.assertTrue(catalog.get(message), message)
 
 	def test_room_property_move_preserves_prior_inventory(self):
 		from kamra.business_date import advance_business_date
@@ -130,10 +228,13 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		from kamra import api
 		res, folio = self._daily_folio()
 		booking = self._venue_booking()
+		booking.db_set({"folio": folio, "posted_to_folio": 1})
 		for kind, label in (("Room", "Night"), ("Laundry", "Desk"), ("Laundry", f"{booking.name} · Fee"), ("Laundry", "POS"),
 		                    ("Late Checkout", "Late"), ("Early Check-in", "Early")):
 			api.add_folio_charge(folio, kind, label, 10, gst_rate=0)
 		frappe.db.set_value("Folio Charge", {"parent": folio, "description": "POS"}, "source_ref", "B")
+		from kamra.patches.v48.backfill_venue_booking_on_charges import execute
+		execute()
 		with patch.object(audit_report, "_outlet_data", return_value={"folio_source_refs": ["B"]}):
 			api.add_folio_charge(folio, "Room Levy", "Levy", 2, gst_rate=0)
 			frappe.db.set_value("Folio Charge", {"parent": folio, "description": "Night"}, {"gst_amount": 1, "total": 11})
@@ -277,7 +378,11 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		# posted to the folio is already in the banquet figures
 		api.add_folio_charge(folio, "Food & Beverage", "UT room-service sandwich", 300,
 		                     gst_rate=0)
-		api.add_folio_charge(folio, "Misc", f"{self._venue_booking().name} · UT stage", 900, gst_rate=0)
+		booking = self._venue_booking()
+		booking.db_set({"folio": folio, "posted_to_folio": 1})
+		api.add_folio_charge(folio, "Misc", f"{booking.name} · UT stage", 900, gst_rate=0)
+		from kamra.patches.v48.backfill_venue_booking_on_charges import execute
+		execute()
 		day = audit_report.build(PROP_A, TODAY)["periods"][0]
 		self.assertEqual(day["food"], 300)
 		self.assertEqual(day["other"], 0)
