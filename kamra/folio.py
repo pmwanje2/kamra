@@ -3999,7 +3999,8 @@ def audit_clock(property: str):
 
 def run_night_audit(property: str, business_date: str | None = None,
                     acknowledge=None, note: str | None = None,
-                    mode: str | None = None, expected_evidence: str | None = None) -> dict:
+                    mode: str | None = None, expected_evidence: str | None = None,
+                    gl_variance_fingerprint: str | None = None) -> dict:
 	"""Automated end-of-day: open missing folios, post the night's room
 	charges for every in-house guest, flag no-shows. Closes only the
 	property's current business date; a retry for a date that already
@@ -4028,6 +4029,10 @@ def run_night_audit(property: str, business_date: str | None = None,
 	from kamra.business_date import ensure_business_date
 	keys = na.parse_keys(acknowledge) if mode == "manual" else []
 	inline_gl = "gl_control_tieout" in keys
+	if gl_variance_fingerprint is not None:
+		if expected_evidence is not None and expected_evidence != gl_variance_fingerprint:
+			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
+		expected_evidence = gl_variance_fingerprint
 	if inline_gl and not (business_date or "").strip():
 		frappe.throw(frappe._("Review the business date before approving the GL variance."))
 	current = frappe.db.get_value("Property", property, "business_date", for_update=True)
@@ -4044,11 +4049,16 @@ def run_night_audit(property: str, business_date: str | None = None,
 	done = frappe.db.get_value(
 		"Night Audit Run",
 		{"property": property, "business_date": business_date,
-		 "status": ("!=", "Draft")}, ["name", "room_charges_posted", "amount_posted", "no_shows_flagged", "report_pack"],
+		 "status": ("!=", "Draft")}, ["name", "room_charges_posted", "amount_posted", "no_shows_flagged", "report_pack",
+		 "close_totals_recorded", *na._CLOSE_TOTAL_FIELDS],
 		as_dict=True, for_update=True)
 	if done:
 		pack = na._loads(done.report_pack, {})
 		summary = pack.get("run") or {}
+		if done.close_totals_recorded:
+			for field in na._CLOSE_TOTAL_FIELDS:
+				if summary.get(field) is None:
+					summary[field] = done.get(field)
 		extras = ("fixed_charges_posted", "fixed_charges_amount", "package_elements_posted",
 		          "package_elements_amount", "package_breakage_count", "package_breakage_total")
 		return na.visible_close_result({
@@ -4095,7 +4105,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 		drafted = {a["key"]: a for a in na.draft_acknowledgements(property, checks, raw_acks)}
 		saved_gl = next((row for row in na._loads(raw_acks, [])
 		                 if row.get("key") == "gl_control_tieout" and row.get("gl_variance_override") is True), {})
-		if gl_blocker and saved_gl and na._approval_evidence_changed(gl_blocker, saved_gl):
+		reviewed_inline = inline_gl and expected_evidence and (note or "").strip()
+		if gl_blocker and saved_gl and not reviewed_inline and na._approval_evidence_changed(gl_blocker, saved_gl):
 			message = frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.")
 			if gl_blocker.get("unverified"):
 				message += " " + frappe._(gl_blocker["action"])
@@ -4457,11 +4468,14 @@ def _catch_up_limit(property: str) -> int | None:
 	return raw
 
 
-def audit_due_at(property: str, day):
+def audit_due_at(property: str, day, zone=None):
 	"""When the automatic audit is due on `day`, on the property's clock:
 	the first quarter-hour tick at or after cutoff plus grace."""
-	from datetime import datetime, timedelta
+	from datetime import datetime, timedelta, timezone
+	from zoneinfo import ZoneInfo
 
+	from frappe.utils import get_system_timezone
+	from kamra.no_show import property_timezone
 	from kamra.settings import get_setting
 	at = datetime.strptime(get_setting(property, "night_audit_time"), "%H:%M").time()
 	grace = int(get_setting(property, "night_audit_grace_minutes") or 0)
@@ -4470,7 +4484,13 @@ def audit_due_at(property: str, day):
 	# Round before selecting the tick on this calendar day. A tick at or
 	# after midnight can belong to the previous evening's cutoff.
 	tick = deadline + timedelta(minutes=-deadline.minute % 15)
-	return datetime.combine(day, tick.time())
+	zone = zone or property_timezone(property) or ZoneInfo(get_system_timezone())
+	tick = datetime.combine(day, tick.time())
+	# A nonexistent wall time changes when round-tripped through UTC. Move
+	# to the end of the gap, keeping the first occurrence of ambiguous times.
+	while tick.replace(tzinfo=zone).astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) != tick:
+		tick += timedelta(minutes=1)
+	return tick
 
 
 def _scheduled_retry_at(property: str, business_date, due):
@@ -4502,7 +4522,8 @@ def _scheduled_retry_at(property: str, business_date, due):
 	if last.status == "Held":
 		return started + timedelta(hours=1)
 	if last.status == "Closed" or started >= due.astimezone(timezone.utc):
-		return (due + timedelta(days=1)).astimezone(timezone.utc)
+		tomorrow = audit_due_at(property, due.date() + timedelta(days=1), due.tzinfo)
+		return tomorrow.replace(tzinfo=due.tzinfo).astimezone(timezone.utc)
 	return due.astimezone(timezone.utc)
 
 
@@ -4530,7 +4551,7 @@ def nightly_audit_all_properties():
 			zone = property_timezone(p) or ZoneInfo(get_system_timezone())
 			local_now = audit_clock(p).replace(tzinfo=zone)
 			today = local_now.date()
-			due = audit_due_at(p, today).replace(tzinfo=local_now.tzinfo)
+			due = audit_due_at(p, today, zone).replace(tzinfo=local_now.tzinfo)
 			bd = frappe.db.get_value("Property", p, "business_date")
 			if local_now < due and (not bd or scheduled_attempt_made(p, bd, local_now, due)):
 				continue

@@ -6086,7 +6086,8 @@ def _invoice_guest(res) -> dict:
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Kamra Agent")
 def run_night_audit(property: str, business_date: str | None = None,
-                    acknowledge=None, note: str | None = None, expected_evidence: str | None = None):
+                    acknowledge=None, note: str | None = None, expected_evidence: str | None = None,
+                    gl_variance_fingerprint: str | None = None):
 	"""Close the current business date. Refused while a blocking pre-check
 	has items, unless each is
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
@@ -6094,6 +6095,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 	from kamra.folio import run_night_audit as _run
 	from kamra.night_audit import record_run
 	evidence = {"expected_evidence": expected_evidence} if expected_evidence is not None else {}
+	if gl_variance_fingerprint is not None:
+		evidence["gl_variance_fingerprint"] = gl_variance_fingerprint
 	return record_run(property, "Manual", lambda: _run(
 		property, business_date, acknowledge=acknowledge, note=note, mode="manual", **evidence))
 

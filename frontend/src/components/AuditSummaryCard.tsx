@@ -10,7 +10,7 @@ export interface AuditPostingSummary {
   room_charges_posted?: number
   package_elements_posted?: number
   package_elements_amount?: number
-  fixed_charges_posted?: number
+  fixed_charges_posted?: number | null
   fixed_charges_amount?: number
   package_breakage_count?: number
   package_breakage_total?: number
@@ -49,7 +49,7 @@ export default function AuditSummaryCard({
     {
       key: "fixed",
       label: translate("Fixed charges posted"),
-      value: String(Number(summary.fixed_charges_posted ?? 0)),
+      value: summary.fixed_charges_posted != null ? String(summary.fixed_charges_posted) : undefined,
       sub: summary.fixed_charges_amount != null ? fmt(summary.fixed_charges_amount) : undefined,
       icon: Repeat,
     },
