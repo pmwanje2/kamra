@@ -176,6 +176,18 @@ describe("Operational GL tie-out", () => {
     expect(badge?.classList.contains("text-warning-ink")).toBe(true)
   })
 
+  it("ignores null reconciling items in a saved variance pack", async () => {
+    rpc.mockReset().mockResolvedValue({
+      audit: "AUDIT-TEST", run: {status: "Completed with Warnings"}, has_pack: true,
+      pack: {business_date: "2026-11-24", reports: [{key: "trial_balance", title: "Trial balance"}],
+        gl_control_tieout: {...openTillTieOut(), reconciling_items: [null]}},
+    })
+    await act(async () => root.render(<MemoryRouter><AuditPackView audit="AUDIT-TEST" /></MemoryRouter>))
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')
+    expect(card?.getAttribute("data-tieout-state")).toBe("variance")
+    expect(card?.querySelector('[aria-label="Cause of the difference"]')).toBeNull()
+  })
+
   it("renders a French session's action in the active German Desk language", async () => {
     await ensureDictionary("de")
     setLang("de")
@@ -185,6 +197,17 @@ describe("Operational GL tie-out", () => {
     expect(t(key)).toMatch(/^Schließen Sie/)
     expect(host.textContent).toContain(t(key))
     expect(host.textContent).not.toContain(french)
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')!
+    expect(card.textContent).not.toMatch(/Accounting GL Control Tie-Out|Tolerance|Control bucket/)
+    expect(card.textContent).toContain("Abstimmung der Hauptbuchkontrollkonten")
+    expect(card.textContent).toContain("Toleranz UGX 0")
+    expect([...card.querySelectorAll("thead th")].map(th => th.textContent)).toEqual([
+      "Kontengruppe", "Nebenbuch", "Hauptbuch", "Abweichung", "Status",
+    ])
+    expect([...card.querySelectorAll("tbody tr td:first-child > :first-child")].map(el => el.textContent)).toEqual([
+      "Gästebuchhaltung", "Erhaltene Gästeanzahlungen", "Verrechnungskonto der Gästebuchhaltung",
+      "Zimmererlöse und Steuern", "Debitorenforderungen",
+    ])
   })
 
   it("assigns actions independently to failed and queued closings", async () => {
