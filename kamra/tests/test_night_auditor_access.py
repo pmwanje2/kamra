@@ -94,13 +94,13 @@ class TestApprovedClose(AuditTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"], business_date=YESTERDAY)
 			with self.assertRaises(frappe.PermissionError):
-				folio.run_night_audit(PROP_A, mode="manual", acknowledge=[key], note=note)
+				folio.run_night_audit(PROP_A, business_date=YESTERDAY, mode="manual", acknowledge=[key], note=note)
 			frappe.set_user(finance)  # nosemgrep: frappe-setuser -- test approval persona
 			na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"], business_date=YESTERDAY)
 			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
 			payload["fingerprint"] = "fedcba9876543210"
 			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
-				folio.run_night_audit(PROP_A, mode="manual", acknowledge=[key], note=note)
+				folio.run_night_audit(PROP_A, business_date=YESTERDAY, mode="manual", acknowledge=[key], note=note)
 			payload["fingerprint"] = "0123456789abcdef"
 			result = folio.run_night_audit(PROP_A, mode="manual")
 			self.assertEqual(result["acknowledged"], [key])
@@ -333,3 +333,31 @@ class TestApprovalEvidence(AuditTestCase):
 		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "status": "Completed"}))
 		out = api.run_night_audit(**args, expected_evidence="current")
 		self.assertEqual(out["acknowledged"], ["gl_control_tieout"])
+
+	def test_inline_close_requires_reviewed_date_before_lock(self):
+		from unittest.mock import patch
+		from kamra import folio
+		evidence = self._display_legacy_variance()
+		for fields in ({}, {"business_date": " "}):
+			with self.subTest(fields=fields), patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as read:
+				with self.assertRaisesRegex(frappe.ValidationError, "Review the business date"):
+					folio.run_night_audit(PROP_A, mode="manual", acknowledge=["gl_control_tieout"],
+					                     note="Reviewed the clearing total", expected_evidence=evidence, **fields)
+				self.assertFalse(any(call.kwargs.get("for_update") for call in read.call_args_list))
+
+	def test_inline_close_rejects_review_from_previous_date(self):
+		from kamra import folio, night_audit as na
+		evidence = self._display_legacy_variance()
+		frappe.db.set_value("Property", PROP_A, "business_date", TODAY)
+		self.assertEqual(na.check_gl_control_tieout(PROP_A, TODAY)["expected_evidence"], evidence)
+		with self.assertRaisesRegex(frappe.ValidationError, "business date has changed"):
+			folio.run_night_audit(PROP_A, business_date=YESTERDAY, mode="manual", acknowledge=["gl_control_tieout"],
+			                     note="Reviewed the clearing total", expected_evidence=evidence)
+
+	def test_inline_close_reports_stale_evidence_after_hard_reclassification(self):
+		from kamra import folio
+		evidence = self._display_legacy_variance()
+		self.payload.update(category="2-hard", approvable=False)
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			folio.run_night_audit(PROP_A, business_date=YESTERDAY, mode="manual", acknowledge=["gl_control_tieout"],
+			                     note="Reviewed the clearing total", expected_evidence=evidence)

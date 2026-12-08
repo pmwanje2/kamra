@@ -302,7 +302,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 					get_all.side_effect = stop_before_posting
 					with self.assertRaisesRegex((ValidationError, self.frappe.PermissionError), "GL control tie-out"):
-						self.folio.run_night_audit("USD Hotel", mode="manual",
+						self.folio.run_night_audit("USD Hotel", business_date="2026-11-24", mode="manual",
 							acknowledge=[] if drafted else [key], note=reason)
 
 	def test_unapproved_cutoff_requires_authorized_closing_user(self):
@@ -356,7 +356,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 			check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 			self.assertIs(check["can_override_gl_variance"], False)
 			with self.assertRaisesRegex(self.frappe.PermissionError, "^" + re.escape(expected) + "$"):
-				self.folio.run_night_audit("USD Hotel", mode="manual", acknowledge=[key], note=note)
+				self.folio.run_night_audit("USD Hotel", business_date="2026-11-24", mode="manual", acknowledge=[key], note=note)
 
 	def test_harness_restores_no_show_package_attribute_after_eod_state(self):
 		previous_no_show = getattr(kamra, "no_show", None)

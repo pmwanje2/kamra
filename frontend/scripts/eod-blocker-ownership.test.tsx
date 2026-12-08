@@ -468,3 +468,36 @@ it("locks manager notes while Close awaits the reviewed note save", async () => 
   await act(async () => finish())
   expect(run).toHaveBeenCalledOnce()
 })
+
+it("locks bulk checkout and till closure during Close", async () => {
+  session.mockResolvedValue({ ...openSession, checks: [
+    { key: "departures_due", title: "Departures", action: "Review departures", count: 1, severity: "warn", items: [{ reservation: "R1", balance: 0 }] },
+    { key: "open_tills", title: "Tills", action: "Review tills", count: 1, severity: "warn", items: [{ session: "T1" }] },
+  ] })
+  await renderRoutedWizard()
+  const cash = host.querySelector<HTMLInputElement>('input[aria-label="Counted cash"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cash, "10")
+    cash.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  const actions = [button(/Quick check out/), button(/Count and close/)]
+  expect(actions.map(action => action.disabled)).toEqual([false, false])
+  let finish!: (result: object) => void
+  run.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => button(/^Close /).click())
+  expect(run).toHaveBeenCalledOnce()
+  expect(actions.map(action => action.disabled)).toEqual([true, true])
+  await act(async () => finish({}))
+})
+
+it("shows Front Desk replay counts without monetary amounts", async () => {
+  session.mockImplementation((_property, audit) => Promise.resolve({ ...openSession, audit, ran: !!audit, currency: "USD" }))
+  await renderRoutedWizard()
+  run.mockResolvedValue({ already_ran: true, audit: "Prior audit", next_business_date: "2026-12-09",
+    room_charges_posted: 3, fixed_charges_posted: 2, fixed_charges_amount: null })
+  await act(async () => button(/^Close /).click())
+  const card = host.querySelector('section[aria-label="Night audit posting summary"]')
+  expect(card?.textContent).toContain("Room nights posted3")
+  expect(card?.textContent).toContain("Fixed charges posted2")
+  expect(card?.textContent).not.toMatch(/Total posted|0\.00/)
+})

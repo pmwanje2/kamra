@@ -1583,7 +1583,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			provider.return_value = {"status": "Unverified"}
 			action = self.checks()[key]["action"]
 			with self.assertRaises(frappe.ValidationError) as caught:
-				self.run_manual(acknowledge=[key], note=note)
+				self.run_manual(business_date=YESTERDAY, acknowledge=[key], note=note)
 			self.assertIn(action, str(caught.exception))
 		self.assertEqual(self.bd(), YESTERDAY)
 
