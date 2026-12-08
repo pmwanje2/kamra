@@ -5,7 +5,7 @@ import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, te
     guest folio as an Advance, so the balance at check-in is right. Used in
     the reservation drawer and on the booking-confirmed screen. */
 
-import { toFullPath } from "../lib/routing"
+import { receiptPath } from "../lib/routing"
 import { useEffect, useState } from "react"
 import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
@@ -36,39 +36,63 @@ function fractionalPlaces(amount: number) {
   return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent))
 }
 
-export function usePostedReceipt(property: string | null) {
-  const [autoOpen, setAutoOpen] = useState<string | null>(null)
+export type ReceiptRow = { folio: string; payment: string }
+export type ReceiptLink = { folio: string; href: string; blocked: boolean }
+
+export function reserveReceiptTab(preference?: string) {
+  const tab = preference === "always" ? window.open("about:blank", "_blank") : null
+  if (tab) tab.opener = null
+  return tab
+}
+
+export function PostedReceiptLinks({ rows = [], recent = [] }: { rows?: ReceiptRow[]; recent?: ReceiptLink[] }) {
+  const { t } = useT()
+  const links = new Map<string, string>()
+  for (const row of rows) links.set(receiptPath(row.folio, row.payment), row.payment)
+  for (const link of recent) if (!links.has(link.href)) links.set(link.href, link.folio)
+  return <>{recent.some(link => link.blocked) && <p role="status" className="text-sm text-warning-ink">
+    {t("Your browser blocked a receipt window. Use Print receipt below.")}
+  </p>}{[...links].map(([href, label]) => <a key={href} className="me-2 text-accent-ink underline" href={href}>
+    {t("Print receipt")}{links.size > 1 && " · " + label}
+  </a>)}</>
+}
+
+export function usePostedReceipt(property: string | null, scope = property) {
+  const [setting, setSetting] = useState<{property: string; value: string} | null>(null)
   useEffect(() => {
     let active = true
-    if (property) call<string>("kamra.receipts.receipt_print_preference", { property })
-      .then(value => { if (active) setAutoOpen(value === "always" ? property : null) })
-      .catch(() => { if (active) setAutoOpen(null) })
+    if (!property) return
+    const request = call<string>("kamra.receipts.receipt_print_preference", { property })
+      .then(value => value || "ask", () => "ask")
+    request.then(value => { if (active) setSetting({property, value}) })
     return () => { active = false }
   }, [property])
-  function prepare() {
-    const tab = property && autoOpen === property ? window.open("about:blank", "_blank") : null
-    if (tab) tab.opener = null
-    return tab
+  const preference = property ? (setting?.property === property ? setting.value : undefined) : "ask"
+  const [last, setLast] = useState<{scope: typeof scope; link: ReceiptLink} | null>(null)
+  function show(folio: string, payment: string | null, setting: string, tab: Window | null) {
+    if (!payment || setting !== "always") tab?.close()
+    if (!payment || setting === "never") return
+    const href = receiptPath(folio, payment)
+    if (setting === "always" && tab) {
+      tab.location.replace(href)
+      return
+    }
+    const link = {folio, href, blocked: setting === "always"}
+    setLast({scope, link})
+    return link
   }
-  const [receipt, setReceipt] = useState<{folio: string; href: string} | null>(null)
   async function posted(folio: string, key: string, pending: Window | null) {
-    setReceipt(null)
+    setLast(null)
     const result = await call<{payment: string | null; preference: string}>("kamra.receipts.posted_receipt_action",
       { folio, idempotency_key: key }).catch(() => null)
     if (!result) {
       pending?.close()
       return
     }
-    if (result.preference !== "always" || !result.payment) pending?.close()
-    if (!result.payment || result.preference === "never") return
-    const href = toFullPath(`/receipt/${encodeURIComponent(folio)}/${encodeURIComponent(result.payment)}`)
-    if (result.preference === "always") {
-      const tab = pending || window.open("about:blank", "_blank")
-      if (tab) { tab.opener = null; tab.location.replace(href); return }
-    }
-    setReceipt({ folio, href })
+    return show(folio, result.payment, result.preference, pending)
   }
-  return { receipt, prepare, posted, clear: () => setReceipt(null) }
+  return { receipt: last?.scope === scope ? last?.link : null, prepare: () => reserveReceiptTab(preference),
+    posted, show, preference, clear: () => setLast(null) }
 }
 
 export default function DepositPanel(props: {
@@ -86,7 +110,7 @@ export default function DepositPanel(props: {
   const [amount, setAmount] = useState(String(deposit.due || ""))
   const [requested, setRequested] = useState({ mode: "", currency: "" })
   const property = props.property ?? getCurrentProperty()
-  const { receipt, prepare, posted, clear } = usePostedReceipt(property)
+  const { receipt, prepare, posted, clear, preference } = usePostedReceipt(property)
   const { today: settlementRates, rates: rateDetails, decimals: fxDecimals } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
@@ -136,8 +160,8 @@ export default function DepositPanel(props: {
     try {
       if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
       if (foreign && !fx?.quote) throw new Error(fx?.error || t("Wait for the settlement preview."))
-      await ensureUnlocked()
       pending = prepare()
+      await ensureUnlocked()
       const r = await call<{ folio: string; deposit: DepositState }>("kamra.api.record_advance", {
         reservation: props.reservation,
         amount: Number(amount),
@@ -301,7 +325,7 @@ export default function DepositPanel(props: {
               )}
               {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} decimals={decimals} />}
               <div className="flex gap-2">
-                <Button disabled={busy || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
+                <Button disabled={busy || preference === undefined || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
                   {busy ? t("Saving…") : t("Record {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}
                 </Button>
                 <Button variant="ghost" onClick={() => setMode(null)}>

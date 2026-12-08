@@ -66,17 +66,32 @@ def _unverified() -> dict:
 	}
 
 
-def fiscal_status(folio) -> dict | None:
+_LOOKUP_FAILED = object()
+
+
+def lookup_fiscal_reader(method):
+	"""Distinguish a missing bridge from a lookup failure that checkout can cache."""
+	import frappe
+	from kamra.erp_bridge import get_bridge_script
+
+	try:
+		return get_bridge_script(method)
+	except Exception:
+		frappe.log_error(title="fiscal status read failed")
+		return _LOOKUP_FAILED
+
+
+def fiscal_status(folio, *, reader_lookup=None) -> dict | None:
 	"""The fiscal document of a closed folio, or None where there is none to read:
 	an open folio (a provisional bill) or a site without the bridge."""
 	if folio.status != "Closed":
 		return None
 	import frappe
 
-	from kamra.erp_bridge import get_bridge_script
-
 	try:
-		script = get_bridge_script(FISCAL_DOCUMENT)
+		script = (reader_lookup or lookup_fiscal_reader)(FISCAL_DOCUMENT)
+		if script is _LOOKUP_FAILED:
+			return _unverified()
 		if script is None:
 			return None
 		from kamra.erp_bridge import call_bridge_script
@@ -126,15 +141,13 @@ def fiscal_status(folio) -> dict | None:
 	return out
 
 
-def visible_fiscal_references(fiscal: dict, credit: dict, *, owned_invoice=None) -> dict:
+def visible_fiscal_references(fiscal: dict, credit: dict) -> dict:
 	"""Expose bridge references only when the folio's accounting projection verifies them."""
 	invoice = credit.get("sales_invoice")
 	if not invoice or invoice != fiscal["sales_invoice"]:
 		safe = _unverified()
 		safe["sandbox"] = fiscal["sandbox"]
-		if owned_invoice and owned_invoice == fiscal["sales_invoice"]:
-			safe.update(state=fiscal["state"], outstanding_amount=fiscal["outstanding_amount"])
-		elif fiscal["state"] == "pending":
+		if fiscal["state"] == "pending":
 			safe["state"] = "pending"
 		return safe
 	allowed = set(credit.get("credit_notes", []))

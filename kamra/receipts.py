@@ -11,6 +11,7 @@ from frappe.utils import cint, get_fullname, getdate, now_datetime
 from kamra import localization, stay_position
 from kamra.authz import require_roles
 from kamra.ledger import _money, copy_legend, round_money
+from kamra.receipt_voucher import paired_source_payment, receipt_voucher
 from kamra.settings import get_setting
 
 
@@ -30,17 +31,6 @@ def _read_folio(name, lock=False):
 	return doc
 
 
-def _native_link(folio, link, reference):
-	"""Resolve a bridge link or verify ownership of a free-text voucher number."""
-	key = link or reference
-	if not key or not frappe.db.exists("DocType", "Payment Entry"):
-		return None, False
-	if not link and frappe.get_meta("Payment Entry").has_field("kamra_ref"):
-		voucher = frappe.db.get_value("Payment Entry", key, ["name", "kamra_ref"], as_dict=True)
-		return (voucher.name, voucher.kamra_ref == folio) if voucher else (None, False)
-	return (key, bool(link)) if frappe.db.exists("Payment Entry", key) else (None, False)
-
-
 def _closing_reversal(doc, row, originals):
 	"""Return the row that extinguished the original home-currency amount."""
 	remaining = abs(_money(row.amount))
@@ -57,10 +47,10 @@ def _closing_reversal(doc, row, originals):
 
 def _source(doc, payment):
 	row = next((r for r in doc.payments if r.name == payment and r.parent == doc.name), None)
-	if not row:
+	if not row or row.mode == "Company Credit":
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
 	link = row.get("payment_entry") or row.get("reversal_of")
-	native_key, belongs = _native_link(doc.name, link, row.reference)
+	native_key, belongs, cancelled, _origin = receipt_voucher(doc.name, row)
 	pe = None
 	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
 		pe = frappe.get_doc("Payment Entry", native_key)
@@ -68,39 +58,74 @@ def _source(doc, payment):
 	outgoing = row.get("transferred_to") or row.get("reversal_of")
 	originals = {row.name}
 	if not outgoing:
-		voucher = link or (native_key if belongs else None)
+		voucher = native_key if belongs else None
 		if voucher:
 			originals.add(voucher)
 	reversal = _closing_reversal(doc, row, originals)
-	void = bool((pe and pe.docstatus == 2) or reversal or row.get("transferred_to"))
+	void = bool(cancelled or (pe and pe.docstatus == 2) or reversal or row.get("transferred_to"))
 
 	fallback = f"{doc.name}/{row.idx}"
-	numbers = (fallback,)
-	if not outgoing:
-		if link:
-			# Earlier printers without PE read access used the child number.
-			numbers = (link, fallback)
-		elif native_key and belongs and not any(
-			r.name != row.name and native_key in (r.get("payment_entry"), r.reference) for r in doc.payments
-		):
-			# Keep both historical numbers, and issue readable vouchers under their ERP key.
-			numbers = (native_key, fallback) if pe else (fallback, native_key)
-	return ReceiptSource(row, pe, pe.name if pe else fallback, numbers, void, reversal, native_key)
+	number = native_key if belongs else None
+	# A transfer or reversal can point back to the original voucher. Keep
+	# that child’s issue history separate when the voucher number is shared.
+	shared = number and any(
+		r.name != row.name and (outgoing or not (r.get("transferred_to") or r.get("reversal_of"))) and number in (r.get("payment_entry"), r.reference)
+		for r in doc.payments
+	)
+	owns_history = number and (not shared or (link and not outgoing))
+	numbers = (number, fallback) if owns_history else (fallback,)
+	return ReceiptSource(row, pe, number or fallback, numbers, void, reversal, native_key)
 
 
 def _history(folio, number):
 	return {"folio": folio, "reprint_of": "Payment Receipt", "internal_number": number}
 
 
+def _transfer_history_keys(folio, source, native):
+	"""All receipt aliases for the original payment and its paired transfer legs."""
+	row = source.row
+	if row.get("transferred_to") or row.get("reversal_of"):
+		return
+	origin = row.get("transferred_from") or folio
+	common = {"parenttype": "Folio", "parentfield": "payments"}
+	if native and row.get("payment_entry") == native and frappe.db.has_column("Folio Payment", "payment_entry"):
+		common["payment_entry"] = native
+	payment = row.name
+	if origin != folio:
+		original = paired_source_payment(folio, row, common)
+		if not original:
+			return
+		payment = original.name
+		yield origin, f"{origin}/{original.idx}"
+	outgoing = frappe.get_all("Folio Payment", filters={**common, "parent": origin,
+		"transferred_to": ("is", "set"), "amount": ("<", 0)}, fields=["transfer_group_key", "transferred_to", "amount"])
+	legs = {(leg.transfer_group_key, leg.transferred_to, -leg.amount) for leg in outgoing
+	        if (leg.transfer_group_key or "").startswith(f"PT:{payment}:")}
+	if legs:
+		incoming = frappe.get_all("Folio Payment", filters={**common, "transferred_from": origin,
+			"transfer_group_key": ("in", [key for key, _, _ in legs])}, fields=["transfer_group_key", "parent", "amount", "idx"])
+		for leg in incoming:
+			if (leg.transfer_group_key, leg.parent, leg.amount) in legs:
+				yield leg.parent, f"{leg.parent}/{leg.idx}"
+
+
 def _prior_issues(folio, source, lock=False):
 	# A reversal/transfer-out has its own receipt even if it points to the original PE.
-	entry = source.entry
-	native = entry.name if entry and entry.name in source.history_numbers else None
+	native = source.native_key if source.native_key in source.history_numbers else None
+	if not native and source.row.get("transferred_from") and source.native_key:
+		# Only use this alias in the internal issue count. The receipt payload
+		# still uses the caller-visible voucher from _source.
+		key, owned, _, origin = receipt_voucher(folio, source.row, for_history=True)
+		if owned and origin:
+			native = key
 	if lock and native and frappe.db.table_exists("Payment Entry"):
 		frappe.db.get_value("Payment Entry", native, "name", for_update=True)
 
 	rows = frappe.qb.DocType("Folio Reprint")
-	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
+	scope = (rows.folio == folio) & rows.internal_number.isin((*source.history_numbers, native) if native else source.history_numbers)
+	for parent, fallback in _transfer_history_keys(folio, source, native):
+		numbers = (native, fallback) if native else (fallback,)
+		scope |= (rows.folio == parent) & rows.internal_number.isin(numbers)
 	history = frappe.qb.from_(rows).select(rows.name).where((rows.reprint_of == "Payment Receipt") & scope)
 	prior = len((history.for_update() if lock else history).run())
 	if native and frappe.db.table_exists("Comment"):
@@ -113,7 +138,7 @@ def _prior_issues(folio, source, lock=False):
 
 
 def _running(doc):
-	if doc.reservation:
+	if doc.folio_type != "Group" and doc.reservation:
 		try:
 			position = stay_position.stay_position(doc.reservation)
 		except Exception:
@@ -127,6 +152,26 @@ def _running(doc):
 	due = max(0, total - paid)
 	return dict(stay_total=total, paid_to_date=paid, received=paid, balance_due=due,
 		estimated_balance_due=due, credit=max(0, paid - total))
+
+
+def _bill_to(doc, res):
+	if doc.bill_to_name:
+		return doc.bill_to_name
+	guest = doc.guest_name or res.get("guest_name")
+	group = doc.folio_type == "Group" and doc.group_booking
+	if doc.payee_type == "Guest":
+		if guest or not group:
+			return guest
+		return frappe.db.get_value("Group Booking", group, "group_name")
+	payee = doc.payee_company or doc.payee_agent
+	if payee:
+		return payee
+	if group:
+		booking = frappe.db.get_value("Group Booking", group, ["company", "group_name"], as_dict=True)
+		if booking:
+			return booking.company or guest or booking.group_name
+	return res.get("company") or guest
+
 
 
 def _is_legacy_stay_payment(pe, res):
@@ -194,18 +239,39 @@ def _payment(row, pe, native_key, home):
 	return result
 
 
+def _applied_tax_invoice(doc, applied, prop, pack, locale, currency):
+	"""Use the printed folio's verified invoice when naming an applied reference."""
+	if not applied:
+		return None
+	from kamra.api import _invoice_has_vat, _resolve_billing_invoice
+	from kamra.fiscal import fiscal_status, is_final
+
+	fiscal = fiscal_status(doc) or {}
+	reader = fiscal.get("sales_invoice")
+	if fiscal and not is_final(fiscal):
+		return None
+	si = _resolve_billing_invoice(doc, prop, currency, reader)[0]
+	if not si or si.name not in applied or (fiscal and reader != si.name):
+		return None
+	return si.name if _invoice_has_vat(si, locale.get("tax_label")) else None
+
+
 @frappe.whitelist(methods=["GET"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
 def payment_receipt(folio: str, payment: str) -> dict:
 	doc = _read_folio(folio)
 	source = _source(doc, payment)
-	row, pe, number, _history_numbers, void, reversal, native_key = source
-	prior_prints = _prior_issues(folio, source)
+	return _receipt_payload(doc, source, _prior_issues(folio, source))
+
+
+def _receipt_payload(doc, source, prior_prints):
+	row, pe = source.row, source.entry
+	void, reversal = source.void, source.reversal
 	prop = frappe.get_cached_doc("Property", doc.property)
 	pack = localization.pack_for(doc.property)
 	loc = pack.locale(prop)
 	home = loc.get("currency") or prop.currency
-	tender = _payment(row, pe, native_key, home)
+	tender = _payment(row, pe, source.native_key, home)
 	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else frappe._dict()
 	if row.payment_kind == "Refund" or row.amount < 0:
 		tender["amount"] = abs(tender["amount"])
@@ -218,8 +284,11 @@ def payment_receipt(folio: str, payment: str) -> dict:
 	else:
 		kind, title = ("security_deposit", _("Security Deposit Receipt")) if row.payment_kind == "Security Deposit" else ("payment", _("Payment Receipt"))
 		note = _("Payment received against guest folio.")
+	applied = list(dict.fromkeys(r.reference_name for r in (pe.get("references") or [])
+		if r.reference_doctype == "Sales Invoice" and r.reference_name)) if pe else []
+	applied = [name for name in applied if frappe.has_permission("Sales Invoice", "read", name)]
 	return {
-		"header": dict(kind=kind, title=title, receipt_no=number, revision=prior_prints + 1,
+		"header": dict(kind=kind, title=title, receipt_no=source.number, revision=prior_prints + 1,
 			prior_issues=prior_prints, legend="VOID" if void else copy_legend(prior_prints + 1),
 			status="void" if void else "copy" if prior_prints else "original",
 			void_reason=row.get("void_reason") or (pe and pe.get("void_reason")) or (reversal and reversal.get("void_reason")),
@@ -234,11 +303,13 @@ def payment_receipt(folio: str, payment: str) -> dict:
 			tax_id_label=loc.get("tax_id_label") or _("Tax ID"), currency=home, locale=loc.get("locale"),
 			address=", ".join(part for part in (prop.address_line, prop.city, prop.state, prop.pincode) if part),
 			phone=prop.phone, email=prop.email, logo_url=prop.logo_url),
-		"party": dict(guest_name=doc.guest_name or res.guest_name, bill_to=doc.get("bill_to_name") or res.get("company") or doc.guest_name),
+		"party": dict(guest_name=doc.guest_name or res.guest_name, bill_to=_bill_to(doc, res)),
 		"stay": dict(reservation=doc.reservation, room_label=frappe.db.get_value("Room", res.room, "room_number") if res.room else None,
 			room_type=res.room_type, check_in=res.check_in_date, check_out=res.check_out_date, nights=res.nights,
 			pax=cint(res.adults) + cint(res.children), meal_plan=res.meal_plan, group_booking=res.group_booking),
 		"payment": tender, "running": _running(doc),
+		"applied_to": applied,
+		"applied_tax_invoice": _applied_tax_invoice(doc, applied, prop, pack, loc, home),
 		"legal_note": note,
 	}
 
@@ -254,16 +325,18 @@ def record_receipt_print(folio: str, payment: str, reason: str | None = None) ->
 		reason = (reason or "").strip()
 		if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
 			frappe.throw(_("Enter a reason to reprint this receipt."))
+		receipt = _receipt_payload(doc, source, revision - 1)
+		header = receipt["header"]
 		frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
-			printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
+			printed_by=frappe.session.user, printed_on=header["printed_on"], reason=reason, revision=revision)).insert(ignore_permissions=True)
 	except Exception as exc:
 		from kamra.api import _is_snapshot_conflict
 
 		if not _is_snapshot_conflict(exc):
 			raise
 		frappe.throw(_("The print station could not print.") + " " + _("Try again"))
-	return dict(receipt_no=source.number, revision=revision, legend="VOID" if source.void else copy_legend(revision),
-		status="void" if source.void else "original" if revision == 1 else "copy")
+	return dict(receipt=receipt, receipt_no=header["receipt_no"], revision=revision,
+		legend=header["legend"], status=header["status"])
 
 
 @frappe.whitelist()
@@ -279,7 +352,7 @@ def posted_receipt_action(folio: str, idempotency_key: str) -> dict:
 		}, "name")
 		if entry:
 			row = next((r for r in doc.payments if r.get("payment_entry") == entry), None)
-	return dict(payment=row.name if row else None, preference=get_setting(doc.property, "print_receipt_after_payment"))
+	return dict(payment=row.name if row and row.mode != "Company Credit" else None, preference=get_setting(doc.property, "print_receipt_after_payment"))
 
 
 @frappe.whitelist()

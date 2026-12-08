@@ -14,14 +14,15 @@ class TestPaymentDisplay(IntegrationTestCase):
 			payment_entry="PE", idempotency_key="row-key", posting_date="2030-01-02")
 		self.doc = frappe._dict(name="F", property="Hotel", reservation="R", payments=[self.row],
 			check_permission=Mock())
-		self.pe = frappe._dict(name="PE", mode_of_payment="Bank", kamra_tender="Wallet",
+		self.pe = frappe._dict(name="PE", kamra_ref="F", docstatus=1, mode_of_payment="Bank", kamra_tender="Wallet",
 			kamra_idempotency_key="pe-key", reference_no="AUTH-4")
 		self.methods = [frappe._dict(code="Wallet", description="Bank wire", mode_of_payment="Bank")]
 		self.enterContext(patch.object(frappe, "get_roles", return_value=["Finance"]))
 		self.enterContext(patch.object(frappe, "get_doc", side_effect=lambda dt, *a: self.doc if dt == "Folio" else self.pe))
 		self.stay = frappe._dict(status="Checked In", check_in_date="2030-01-02")
 		self.enterContext(patch.object(frappe.db, "get_value", side_effect=lambda dt, key, fields, **kw:
-			self.stay.get(fields) if isinstance(fields, str) else self.stay))
+			self.pe if dt == "Payment Entry" else self.stay.get(fields) if isinstance(fields, str) else self.stay))
+		self.enterContext(patch.object(frappe, "get_meta", return_value=frappe._dict(has_field=lambda field: field == "kamra_ref")))
 		def exists(doctype, filters):
 			if doctype == "Payment Entry" and isinstance(filters, dict):
 				return filters == {"name": self.pe.name, "reference_no": self.pe.reference_no}

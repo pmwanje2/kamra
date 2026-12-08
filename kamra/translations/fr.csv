@@ -3291,6 +3291,7 @@ Fingerprint,Empreinte
 The business date has changed. Reload the night audit before saving.,La date d’exploitation a changé. Rechargez l’audit de nuit avant d’enregistrer.
 Review the business date before approving the GL variance.,Vérifiez la date d’exploitation avant d’approuver l’écart du grand livre.
 Started At (UTC),Début (UTC)
+The folio balance could not be verified.,Impossible de vérifier le solde du folio.
 Audit Status History,Historique des statuts pour l’audit
 Transferred Charge,Frais transférés
 Transferred Source Reference,Référence de l’écriture d’origine transférée

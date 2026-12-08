@@ -1380,7 +1380,7 @@ def pos_post_room_charge(
 	@payment_savepoint()
 	def _post_once():
 		nonlocal room_id
-		_lock_folio_scope(reservations=[reservation])
+		_lock_folio_scope(reservations=[reservation], lock_groups=True)
 		if frappe.db.exists(CHARGE, key):
 			return duplicate()
 		# Lock the Reservation row to serialize concurrent room-charge postings on this stay.

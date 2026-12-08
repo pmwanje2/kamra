@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
+from functools import cache
 
 import frappe
 from frappe import _
@@ -454,7 +455,8 @@ def _checkout_context(reservation: str) -> dict:
 	assert_property_access(res.property)
 	prop = frappe.get_cached_doc("Property", res.property)
 	places = _places(res.property)
-	loc = pack_for(res.property).locale(prop)
+	pack = pack_for(res.property)
+	loc = pack.locale(prop)
 	symbol = loc.get("currency_symbol", "")
 	currency = home_currency(res.property) or loc.get("currency") or prop.get("currency") or ""
 	modes = _modes(res.property)
@@ -530,6 +532,8 @@ def _checkout_context(reservation: str) -> dict:
 					display.append({**m, "balance": _r(m.balance, places),
 					                "city_ledger_company": None, "_group_only": True})
 		from kamra.folio import _legacy_security_deposit_refunded, _security_deposit_row_ids
+		from kamra.fiscal import fiscal_status, is_final, lookup_fiscal_reader
+		reader_lookup = cache(lookup_fiscal_reader)
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
 			sec_idx = _security_deposit_row_ids(doc)
@@ -560,11 +564,32 @@ def _checkout_context(reservation: str) -> dict:
 					g["count"] += 1
 					g["lines"].append(line)
 			company = f.get("city_ledger_company")
+			fiscal = fiscal_status(doc, reader_lookup=reader_lookup) or {}
+			can_read = frappe.has_permission("Folio", "read", doc)
+			si = None
+			invoice_state = None
+			reader_invoice = fiscal.get("sales_invoice")
+			if can_read and (doc.get("sales_invoice") or reader_invoice):
+				from kamra.api import _invoice_has_vat, _resolve_billing_invoice
+				si, _source_invoice, invoice_state = _resolve_billing_invoice(doc, prop, currency, reader_invoice)
+			matches = bool(si and si.name == reader_invoice)
+			final = matches and is_final(fiscal)
+			state = fiscal.get("state")
+			if fiscal and ((reader_invoice and not matches) or invoice_state == "wrong_customer"):
+				state = "unverified"
 			folio_rows.append({
 				"folio": doc.name, "name": doc.name,
 				"folio_type": doc.folio_type or "Guest",
 				"status": doc.status or "Open",
 				"invoice_number": doc.invoice_number,
+				"sales_invoice": si.name if si else None,
+				"fiscal_state": state,
+				"accounting_invoice_resolved": si is not None,
+				"fiscal_is_final": final,
+				"fiscal_sandbox": matches and bool(fiscal.get("sandbox")),
+				"fiscal_tax_invoice": final and (fiscal.get("state") == "fiscalised" or _invoice_has_vat(si, loc.get("tax_label"))),
+				"receipts": [dict(folio=doc.name, payment=p.name, kind=p.get("payment_kind") or "Payment")
+				             for p in doc.payments if p.name and p.mode != "Company Credit"] if can_read else [],
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),
 				"paid_total": _r(doc.payments_total, places),
@@ -788,6 +813,7 @@ def _checkout_context(reservation: str) -> dict:
 		"currency_symbol": symbol,
 		"currency_decimals": display_places,
 		"payment_modes": modes,
+		"property": res.property,
 		"pin_required": needs_pin,
 		"till_open": till_open,
 		"till": till,
