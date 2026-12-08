@@ -22,6 +22,7 @@ class ReceiptSource(NamedTuple):
 	void: bool
 	reversal: Document | None
 	native_key: str | None
+	transfer_source: str | None
 
 
 def _read_folio(name, lock=False):
@@ -30,18 +31,30 @@ def _read_folio(name, lock=False):
 	return doc
 
 
-def _native_link(folio, link, reference):
+def _native_link(folio, row):
 	"""Read only the voucher identity and lifecycle until PE read access is established."""
-	key = link or reference
+	key = row.get("payment_entry") or row.get("reversal_of") or row.reference
 	if not key or not frappe.db.exists("DocType", "Payment Entry"):
-		return None, False, False
+		return None, False, False, None
 	if not frappe.get_meta("Payment Entry").has_field("kamra_ref"):
-		return (key if frappe.db.exists("Payment Entry", key) else None), False, False
+		return (key if frappe.db.exists("Payment Entry", key) else None), False, False, None
 	voucher = frappe.db.get_value("Payment Entry", key, ["name", "kamra_ref", "docstatus"], as_dict=True)
 	if not voucher:
-		return None, False, False
+		return None, False, False, None
 	owned = voucher.kamra_ref == folio
-	return voucher.name, owned, owned and voucher.docstatus == 2
+	transfer_source = None
+	if not owned and row.get("payment_entry") == voucher.name and voucher.kamra_ref and (
+		row.get("transferred_from") == voucher.kamra_ref and row.get("transfer_group_key")
+		and row.parent == folio and row.amount > 0 and frappe.has_permission("Folio", "read", voucher.kamra_ref)
+	):
+		owned = bool(frappe.db.exists("Folio Payment", {
+			"parenttype": "Folio", "parentfield": "payments", "parent": voucher.kamra_ref,
+			"transferred_to": folio, "transfer_group_key": row.transfer_group_key,
+			"payment_entry": voucher.name, "amount": -row.amount,
+		}))
+		if owned:
+			transfer_source = voucher.kamra_ref
+	return voucher.name, owned, owned and voucher.docstatus == 2, transfer_source
 
 
 def _closing_reversal(doc, row, originals):
@@ -63,7 +76,7 @@ def _source(doc, payment):
 	if not row:
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
 	link = row.get("payment_entry") or row.get("reversal_of")
-	native_key, belongs, cancelled = _native_link(doc.name, link, row.reference)
+	native_key, belongs, cancelled, transfer_source = _native_link(doc.name, row)
 	pe = None
 	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
 		pe = frappe.get_doc("Payment Entry", native_key)
@@ -87,7 +100,7 @@ def _source(doc, payment):
 	)
 	owns_history = number and (not shared or (link and not outgoing))
 	numbers = (number, fallback) if owns_history else (fallback,)
-	return ReceiptSource(row, pe, number or fallback, numbers, void, reversal, native_key)
+	return ReceiptSource(row, pe, number or fallback, numbers, void, reversal, native_key, transfer_source)
 
 
 def _history(folio, number):
@@ -102,6 +115,8 @@ def _prior_issues(folio, source, lock=False):
 
 	rows = frappe.qb.DocType("Folio Reprint")
 	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
+	if native and source.transfer_source:
+		scope |= (rows.folio == source.transfer_source) & (rows.internal_number == native)
 	history = frappe.qb.from_(rows).select(rows.name).where((rows.reprint_of == "Payment Receipt") & scope)
 	prior = len((history.for_update() if lock else history).run())
 	if native and frappe.db.table_exists("Comment"):
@@ -200,13 +215,14 @@ def _payment(row, pe, native_key, home):
 def payment_receipt(folio: str, payment: str) -> dict:
 	doc = _read_folio(folio)
 	source = _source(doc, payment)
-	row, pe, number, _history_numbers, void, reversal, native_key = source
+	row, pe = source.row, source.entry
+	void, reversal = source.void, source.reversal
 	prior_prints = _prior_issues(folio, source)
 	prop = frappe.get_cached_doc("Property", doc.property)
 	pack = localization.pack_for(doc.property)
 	loc = pack.locale(prop)
 	home = loc.get("currency") or prop.currency
-	tender = _payment(row, pe, native_key, home)
+	tender = _payment(row, pe, source.native_key, home)
 	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else frappe._dict()
 	if row.payment_kind == "Refund" or row.amount < 0:
 		tender["amount"] = abs(tender["amount"])
@@ -220,7 +236,7 @@ def payment_receipt(folio: str, payment: str) -> dict:
 		kind, title = ("security_deposit", _("Security Deposit Receipt")) if row.payment_kind == "Security Deposit" else ("payment", _("Payment Receipt"))
 		note = _("Payment received against guest folio.")
 	return {
-		"header": dict(kind=kind, title=title, receipt_no=number, revision=prior_prints + 1,
+		"header": dict(kind=kind, title=title, receipt_no=source.number, revision=prior_prints + 1,
 			prior_issues=prior_prints, legend="VOID" if void else copy_legend(prior_prints + 1),
 			status="void" if void else "copy" if prior_prints else "original",
 			void_reason=row.get("void_reason") or (pe and pe.get("void_reason")) or (reversal and reversal.get("void_reason")),

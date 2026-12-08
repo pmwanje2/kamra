@@ -9,12 +9,11 @@ from kamra.receipts import _native_link, customer_reference
 
 
 def _entry(folio, row):
-	link = row.get("payment_entry") or row.get("reversal_of")
 	key = None
 	messages = frappe.local.message_log
 	saved = list(messages)
 	try:
-		key, belongs, _ = _native_link(folio, link, row.reference)
+		key, belongs, _, _ = _native_link(folio, row)
 		if belongs and frappe.has_permission("Payment Entry", "read", key):
 			return key, frappe.get_doc("Payment Entry", key)
 	except (frappe.DoesNotExistError, frappe.PermissionError):

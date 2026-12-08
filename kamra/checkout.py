@@ -455,7 +455,8 @@ def _checkout_context(reservation: str) -> dict:
 	assert_property_access(res.property)
 	prop = frappe.get_cached_doc("Property", res.property)
 	places = _places(res.property)
-	loc = pack_for(res.property).locale(prop)
+	pack = pack_for(res.property)
+	loc = pack.locale(prop)
 	symbol = loc.get("currency_symbol", "")
 	currency = home_currency(res.property) or loc.get("currency") or prop.get("currency") or ""
 	modes = _modes(res.property)
@@ -531,7 +532,7 @@ def _checkout_context(reservation: str) -> dict:
 					display.append({**m, "balance": _r(m.balance, places),
 					                "city_ledger_company": None, "_group_only": True})
 		from kamra.folio import _legacy_security_deposit_refunded, _security_deposit_row_ids
-		from kamra.fiscal import fiscal_status, fiscal_title, is_final, lookup_fiscal_reader
+		from kamra.fiscal import fiscal_status, is_final, lookup_fiscal_reader
 		reader_lookup = cache(lookup_fiscal_reader)
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
@@ -568,7 +569,7 @@ def _checkout_context(reservation: str) -> dict:
 			si = None
 			reader_invoice = fiscal.get("sales_invoice")
 			if can_read and (doc.get("sales_invoice") or reader_invoice):
-				from kamra.api import _resolve_billing_invoice
+				from kamra.api import _final_fiscal_invoice_title, _resolve_billing_invoice
 				si = _resolve_billing_invoice(doc, prop, currency, reader_invoice)[0]
 			matches = bool(si and si.name == reader_invoice)
 			final = matches and is_final(fiscal)
@@ -581,8 +582,8 @@ def _checkout_context(reservation: str) -> dict:
 				"fiscal_state": fiscal.get("state") if matches or not fiscal else "unverified",
 				"fiscal_is_final": final,
 				"fiscal_sandbox": matches and bool(fiscal.get("sandbox")),
-				"fiscal_tax_invoice": final and fiscal_title(fiscal) == "Tax Invoice",
-				"receipts": [dict(folio=doc.name, payment=p.name, kind=p.get("payment_kind"))
+				"fiscal_tax_invoice": final and _final_fiscal_invoice_title(fiscal, si, pack, loc.get("tax_label") or "") == "Tax Invoice",
+				"receipts": [dict(folio=doc.name, payment=p.name, kind=p.get("payment_kind") or "Payment")
 				             for p in doc.payments if p.name] if can_read else [],
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),

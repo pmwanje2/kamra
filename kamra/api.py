@@ -5030,7 +5030,33 @@ def _si_matches_folio_scope(si, prop, prop_currency: str | None) -> bool:
 	return True
 
 
-def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None):
+def _invoice_customer(doc, prop):
+	company = doc.get("payee_company") if doc.get("payee_type") == "Company" else None
+	if not doc.get("payee_type"):
+		if doc.get("folio_type") == "Group" and doc.get("group_booking"):
+			company = frappe.db.get_value("Group Booking", doc.group_booking, "company")
+		elif doc.get("folio_type") == "Company" and doc.get("reservation"):
+			company = frappe.db.get_value("Reservation", doc.reservation, "company")
+	if company and frappe.get_meta("Corporate Account").has_field("customer"):
+		customer = frappe.db.get_value("Corporate Account", company, "customer")
+		if customer:
+			return customer
+	if doc.get("customer"):
+		return doc.get("customer")
+	if doc.get("guest") and frappe.get_meta("Guest").has_field("customer"):
+		customer = frappe.db.get_value("Guest", doc.guest, "customer")
+		if customer:
+			return customer
+	if prop and prop.get("walk_in_customer"):
+		return prop.get("walk_in_customer")
+	if doc.get("reservation") and frappe.db.exists("DocType", "Customer"):
+		guest_name = frappe.db.get_value("Reservation", doc.reservation, "guest_name")
+		if guest_name:
+			return frappe.db.get_value("Customer", {"customer_name": guest_name}, "name")
+	return None
+
+
+def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None, *, candidate=None):
 	"""Resolve the active submitted accounting Sales Invoice for a bridged folio.
 
 	Enforces native Sales Invoice read permission (role, doc-level, and User
@@ -5038,9 +5064,9 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 	(`kamra_ref == doc.name`), and follows `kamra_rebill_of` when a linked
 	invoice was cancelled or credited and replaced. Never imports accounting
 	internals. Returns `(current_si, source_si, state)` where `state` is one of
-	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, or `"unavailable"`.
+	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, `"wrong_customer"`, or `"unavailable"`.
 	"""
-	si_name = doc.get("sales_invoice")
+	si_name = candidate or doc.get("sales_invoice")
 	if not si_name:
 		return None, None, "none"
 	try:
@@ -5055,6 +5081,9 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 		return None, None, "unavailable"
 	if not _si_matches_folio_scope(si, prop, prop_currency):
 		return None, None, "unavailable"
+	customer = _invoice_customer(doc, prop)
+	if (si.get("customer") or None) != (customer or None):
+		return None, None, "wrong_customer"
 	if si.docstatus == 0:
 		return None, None, "not_final"
 
@@ -5072,6 +5101,7 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 			for candidate in candidates:
 				row = si if candidate == si.name else frappe.get_doc("Sales Invoice", candidate)
 				if (row.get(field) == name and row.docstatus in (1, 2) and not row.get("is_return")
+				        and (row.get("customer") or None) == (customer or None)
 				        and _si_matches_folio_scope(row, prop, prop_currency)):
 					rows.append(row)
 		return rows
@@ -5084,6 +5114,8 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 		scope = {"company": prop.get("company") if prop else None, "currency": prop_currency}
 		if indexed and not all(scope.values()):
 			return None, None, "unavailable"
+		if customer or (indexed and frappe.db.has_column("Sales Invoice", "customer")):
+			scope["customer"] = customer or ["is", "not set"]
 		active, paths = _active_folio_invoices(
 			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents,
 		)
@@ -5113,9 +5145,8 @@ def _resolve_billing_invoice(doc, prop, currency, reader_invoice):
 	"""Resolve the stored invoice first, then verify a distinct fiscal reader candidate."""
 	resolved = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency)
 	if resolved[0] is None and reader_invoice and reader_invoice != doc.get("sales_invoice"):
-		candidate = frappe._dict(name=doc.name, sales_invoice=reader_invoice)
-		fallback = _resolve_accounting_invoice(candidate, prop=prop, prop_currency=currency)
-		if fallback[0] is not None or resolved[2] == "none":
+		fallback = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency, candidate=reader_invoice)
+		if fallback[0] is not None or resolved[2] == "none" or fallback[2] == "wrong_customer":
 			return fallback
 	return resolved
 
@@ -5552,6 +5583,22 @@ def _tax_summary_has_vat(tax_summary: list[dict] | None, tax_label: str) -> bool
 	return False
 
 
+def _final_fiscal_invoice_title(fiscal, si, pack, tax_label):
+	from kamra.fiscal import fiscal_title
+	from kamra.localization import invoice_title
+
+	if fiscal.get("state") == "fiscalised":
+		return fiscal_title(fiscal)
+	summary = []
+	for tax in si.get("taxes") or ():
+		amount = tax.get("tax_amount_after_discount_amount")
+		if amount is None:
+			amount = tax.get("tax_amount") or 0
+		label = _clean_accounting_tax_label(tax, float(tax.get("rate") or 0), tax_label)
+		summary.append({"total_tax": amount, "parts": [{"label": label, "amount": amount}]})
+	return invoice_title(pack, tax_charged=_tax_summary_has_vat(summary, tax_label))
+
+
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent")
 def folio_invoice(folio: str):
@@ -5782,7 +5829,7 @@ def folio_invoice(folio: str):
 	if acct_state == "submitted" and acct_si is not None:
 		settled = True
 		doc_number = acct_si.name
-	elif acct_state in ("unavailable", "not_final", "cancelled"):
+	elif acct_state in ("wrong_customer", "unavailable", "not_final", "cancelled"):
 		settled = False
 		doc_number = doc.name
 	else:
@@ -5822,8 +5869,8 @@ def folio_invoice(folio: str):
 	if can_read:
 		projection = doc
 		source = resolved[1]
-		if source and source.name != doc.get("sales_invoice"):
-			projection = frappe._dict(name=doc.name, sales_invoice=source.name,
+		if acct_state == "wrong_customer" or (source and source.name != doc.get("sales_invoice")):
+			projection = frappe._dict(name=doc.name, sales_invoice=source.name if source else None,
 			                          balance=doc.balance, grand_total=doc.grand_total)
 		credit, owned_invoice = _credit_projections([projection], doc.property)[0]
 		if acct_si is not None:
@@ -5861,8 +5908,7 @@ def folio_invoice(folio: str):
 			# _tax_summary_has_vat + pack invoice_title for final non-EFRIS
 			# invoices (so a 2% Tourism Levy with 0% VAT stays neutral "Invoice");
 			# fiscalised invoices keep their statutory "Tax Invoice" title.
-			if fiscal.get("state") == "fiscalised":
-				doc_title = _(fiscal_title(fiscal))
+			doc_title = _(_final_fiscal_invoice_title(fiscal, acct_si, pack, _loc_ctx["tax_label"]))
 		else:
 			doc_title = _(fiscal_title(fiscal))
 		matching_accounting_invoice = acct_si is not None and acct_si.name == fiscal["sales_invoice"]
@@ -5874,7 +5920,7 @@ def folio_invoice(folio: str):
 		number = fiscal["sales_invoice"] or doc.name
 	payments = [{
 		"row": p.name, "posting_date": str(p.posting_date),
-		"payment_kind": p.payment_kind, "mode": p.mode,
+		"payment_kind": p.payment_kind or "Payment", "mode": p.mode,
 		"amount": p.amount, "reference": p.reference,
 		"currency": p.currency, "fx_amount": p.get("fx_amount"),
 		"exchange_rate": p.get("exchange_rate"), "exchange_rate_date": p.get("exchange_rate_date"),

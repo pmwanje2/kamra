@@ -110,7 +110,7 @@ export default function DepositPanel(props: {
   const [amount, setAmount] = useState(String(deposit.due || ""))
   const [requested, setRequested] = useState({ mode: "", currency: "" })
   const property = props.property ?? getCurrentProperty()
-  const { receipt, prepare, posted, clear } = usePostedReceipt(property)
+  const { receipt, prepare, posted, clear, preference } = usePostedReceipt(property)
   const { today: settlementRates, rates: rateDetails, decimals: fxDecimals } = useTenderRates(property, mode === "record")
   const modes = tenderModes(loc, loc.currency)
   const tender = resolveTender(modes, loc.currency, requested)
@@ -160,8 +160,8 @@ export default function DepositPanel(props: {
     try {
       if (!paymentReady) throw new Error(t("Choose an available payment method and currency."))
       if (foreign && !fx?.quote) throw new Error(fx?.error || t("Wait for the settlement preview."))
-      await ensureUnlocked()
       pending = prepare()
+      await ensureUnlocked()
       const r = await call<{ folio: string; deposit: DepositState }>("kamra.api.record_advance", {
         reservation: props.reservation,
         amount: Number(amount),
@@ -325,7 +325,7 @@ export default function DepositPanel(props: {
               )}
               {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} decimals={decimals} />}
               <div className="flex gap-2">
-                <Button disabled={busy || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
+                <Button disabled={busy || preference === undefined || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
                   {busy ? t("Saving…") : t("Record {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}
                 </Button>
                 <Button variant="ghost" onClick={() => setMode(null)}>

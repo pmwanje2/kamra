@@ -3733,9 +3733,12 @@ def receipt_rows(folio_filters, *, kinds=()):
 	if not folios:
 		return []
 	filters = {"parenttype": "Folio", "parentfield": "payments", "parent": ("in", folios)}
+	or_filters = []
 	if kinds:
-		filters["payment_kind"] = ("in", kinds)
-	return frappe.get_all("Folio Payment", filters=filters, fields=["parent as folio", "name as payment"],
+		or_filters.append(["payment_kind", "in", list(kinds)])
+		if "Payment" in kinds:
+			or_filters.append(["payment_kind", "is", "not set"])
+	return frappe.get_all("Folio Payment", filters=filters, or_filters=or_filters, fields=["parent as folio", "name as payment"],
 	                      order_by="parent asc, idx asc", limit_page_length=0)
 
 
