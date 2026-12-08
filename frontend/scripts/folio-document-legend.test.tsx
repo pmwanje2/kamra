@@ -20,7 +20,7 @@ async function openBill(currency: string, balance: number, status: string, print
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const folio = { name: "R11", property: "Hotel", status: status === "Confirmed" ? "Open" : "Closed", folio_type: "Guest", balance: 0,
     window_no: 1, charges: [], payments: [], charges_total: 99, grand_total: 99, payments_total: 99, tax_total: 0 }
-  const invoice = { folio, document: { title: "Invoice", number: "INV", is_final: status !== "Confirmed", prints, is_void: isVoid }, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
+  const invoice = { folio, can_generate_proforma: true, can_deliver_proforma: false, document: { title: "Invoice", number: "INV", is_final: status !== "Confirmed", prints, is_void: isVoid }, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
     property: { name: "Hotel", logo_url: "/broken.svg", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
   rpc.mockImplementation(async (method: string) => {

@@ -15,7 +15,7 @@ from typing import Any
 import frappe
 from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
-from kamra.authz import INVOICE_CORRECTION_ROLES, require_roles
+from kamra.authz import INVOICE_CORRECTION_ROLES, PROFORMA_GENERATION_ROLES, require_roles
 from kamra.business_date import get_business_date
 from kamra.erp_books import erp_screens, kept_in_erp, receivables_source, refuse_kept_in_erp
 
@@ -2503,7 +2503,7 @@ def _proforma_tax(amount, property):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Finance", "Kamra Agent")
+@require_roles(*PROFORMA_GENERATION_ROLES)
 def generate_proforma(folio: str, notes: str | None = None,
                       include_projected: int = 1):
 	"""A pro forma bill: an estimate, never an invoice. For a stay still in

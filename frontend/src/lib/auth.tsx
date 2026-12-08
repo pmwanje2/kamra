@@ -19,6 +19,7 @@ type Status = "loading" | "anon" | "authed"
 interface AuthValue {
   status: Status
   user: string | null
+  proformaDeliveryOnly: boolean
   canManageApprovalPin: boolean
   roles: string[]
   refresh: () => Promise<void>
@@ -36,6 +37,7 @@ export function useAuth(): AuthValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading")
   const [user, setUser] = useState<string | null>(null)
+  const [proformaDeliveryOnly, setProformaDeliveryOnly] = useState(false)
   const [canManageApprovalPin, setCanManageApprovalPin] = useState(false)
   const [roles, setRoles] = useState<string[]>([])
   const navigate = useNavigate()
@@ -53,11 +55,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus("anon")
         setUser(null)
         setCanManageApprovalPin(false)
+        setProformaDeliveryOnly(false)
         setRoles([])
       } else {
         setStatus("authed")
         setUser(w.full_name || w.user)
         setCanManageApprovalPin(w.can_manage_approval_pin === true)
+        setProformaDeliveryOnly(w.proforma_delivery_only === true)
         setRoles(w.roles)
       }
     } catch (e) {
@@ -72,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus("anon")
       setUser(null)
       setCanManageApprovalPin(false)
+      setProformaDeliveryOnly(false)
       setRoles([])
     }
   }, [])
@@ -98,12 +103,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("anon")
     setUser(null)
     setCanManageApprovalPin(false)
+    setProformaDeliveryOnly(false)
     setRoles([])
     navigate("/login", { replace: true })
   }, [navigate])
 
   return (
-    <AuthCtx.Provider value={{ status, user, canManageApprovalPin, roles, refresh, signOut }}>
+    <AuthCtx.Provider value={{ status, user, canManageApprovalPin, proformaDeliveryOnly, roles, refresh, signOut }}>
       {children}
     </AuthCtx.Provider>
   )

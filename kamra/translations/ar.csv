@@ -3250,4 +3250,24 @@ The business date has changed. Reload the night audit before saving.,تغيّر 
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] تغيّر الفرق. راجعه ووافق على البصمة الحالية.
 Missing ledger posting,قيد دفتر الأستاذ مفقود
 Accounting GL control rows and summary could not be reconciled.,تعذرت مطابقة بنود رقابة دفتر الأستاذ العام مع الملخص.
+Balance due,الرصيد المستحق
+Booking Confirmation,تأكيد الحجز
+Booking Quotation,عرض سعر الحجز
+Credit on stay,رصيد دائن للإقامة
+Deposit adjustment,تسوية الدفعة المقدمة
+Deposits and payments received,العربون والمدفوعات المستلمة
+Deposits received,الدفعات المقدمة المستلمة
+Estimated balance due,الرصيد التقديري المستحق
+Estimated total,الإجمالي التقديري
+Less received,ناقص المبالغ المستلمة
+Payment instructions,تعليمات الدفع
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.",فاتورة أولية – تقدير فقط وليست فاتورة ضريبية. تُصدر الفاتورة الضريبية عند المغادرة.
+Proforma,فاتورة أولية
+Projected,متوقع
+The recipient could not be verified. Please issue a new proforma.,تعذر التحقق من المستلم. يُرجى إصدار فاتورة أولية جديدة.
+This proforma was emailed less than a minute ago.,أُرسلت الفاتورة الأولية بالبريد منذ أقل من دقيقة.
+Total deposits received,إجمالي الدفعات المقدمة المستلمة
+of which {0} ≈,منه {0} ≈
+{0} ≈,{0} ≈
+Bill to,فوترة إلى
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,يُفسَّر الفرق في حساب مقاصة أستاذ النزلاء بالتجميع بعد وقت الإقفال.

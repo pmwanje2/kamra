@@ -3309,4 +3309,24 @@ Inventory details of a released room block cannot be changed.,Les données d’i
 Room block changes cannot alter closed business dates.,La modification d’un blocage de chambre ne peut pas affecter les dates d’exploitation clôturées.
 Missing ledger posting,Écriture manquante au grand livre
 Accounting GL control rows and summary could not be reconciled.,Les lignes de contrôle du grand livre n’ont pas pu être rapprochées du récapitulatif.
+Balance due,Solde dû
+Booking Confirmation,Confirmation de réservation
+Booking Quotation,Devis de réservation
+Credit on stay,Crédit sur le séjour
+Deposit adjustment,Ajustement des acomptes
+Deposits and payments received,Acomptes et paiements reçus
+Deposits received,Acomptes reçus
+Estimated balance due,Solde estimé à payer
+Estimated total,Total estimé
+Less received,Moins les sommes reçues
+Payment instructions,Modalités de paiement
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Pro forma – estimation uniquement, sans valeur de facture fiscale. La facture fiscale est émise au départ."
+Proforma,Proforma
+Projected,Prévisionnel
+The recipient could not be verified. Please issue a new proforma.,Impossible de vérifier le destinataire. Veuillez émettre une nouvelle pro forma.
+This proforma was emailed less than a minute ago.,Cette pro forma a été envoyée par e-mail il y a moins d’une minute.
+Total deposits received,Total des acomptes reçus
+of which {0} ≈,dont {0} ≈
+{0} ≈,{0} ≈
+Bill to,Facturer à
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,L’écart du compte de compensation du grand livre clients s’explique par la consolidation après la clôture.
