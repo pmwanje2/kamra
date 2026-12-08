@@ -219,6 +219,36 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				self.assertEqual(check["count"], 0)
 				self.assertEqual(check["action"], "The Guest Ledger Clearing difference is explained by post-cutoff consolidation.")
 
+	def test_explained_cutoff_checks_supplied_variances(self):
+		for field, values in (
+			("unexplained_variance", (100, False, float("nan"), 10**309, "0")),
+			("timing_variance", (1, 60000, True, float("inf"), 10**309, "-60000")),
+		):
+			for value in values:
+				with self.subTest(field=field, value=value):
+					payload = self.siteops_payload(3)
+					payload[field] = value
+					check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+					self.assertTrue(check["unverified"])
+
+	def test_explained_cutoff_checks_invoice_amounts(self):
+		for items in ([], [{}], [{"amount": 1}], [{"amount": True}], [{"amount": float("inf")}],
+		              [{"amount": 10**309}], [{"amount": "60000"}]):
+			with self.subTest(items=items):
+				payload = self.siteops_payload(3)
+				payload["reconciled_timing"]["items"] = items
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+
+	def test_explained_cutoff_reconciles_in_currency_minor_units(self):
+		payload = self.siteops_payload(3)
+		payload["reconciled_timing"]["items"] = [{"amount": 20000.49}, {"amount": 40000.49}]
+		for timing, unexplained in ((-60000.49, 0.49), (None, None)):
+			with self.subTest(timing=timing, unexplained=unexplained):
+				payload.update(timing_variance=timing, unexplained_variance=unexplained)
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertFalse(check["unverified"])
+
 	def test_explained_cutoff_requires_object_items_when_present(self):
 		for items in (None, {}, [None], [1], ["invoice"], [[]]):
 			with self.subTest(items=items):

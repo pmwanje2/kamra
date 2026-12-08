@@ -96,6 +96,32 @@ it.each([null, {}, [null], [1], ["invoice"], [[]]].map(items => ({items})))(
     expect(completeTieOut(payload)).toBe(false)
   })
 
+it.each([
+  {unexplained_variance: 100}, {unexplained_variance: false}, {unexplained_variance: NaN},
+  {unexplained_variance: "0"}, {timing_variance: 1}, {timing_variance: 60000},
+  {timing_variance: true}, {timing_variance: Infinity}, {timing_variance: "-60000"},
+])("rejects contradictory or nonnumeric cutoff components %o", fields => {
+  const payload = explainedCutoff()
+  Object.assign(payload, fields)
+  expect(completeTieOut(payload)).toBe(false)
+})
+
+it.each([[], [{}], [{amount: 1}], [{amount: true}], [{amount: NaN}], [{amount: 1e309}],
+  [{amount: "60000"}]].map(items => ({items})))("rejects unsubstantiated invoice amounts %o", ({items}) => {
+  const payload = explainedCutoff()
+  Object.assign(payload.reconciled_timing, {items})
+  expect(completeTieOut(payload)).toBe(false)
+})
+
+it.each([{timing_variance: -60000.49, unexplained_variance: 0.49},
+  {timing_variance: null, unexplained_variance: null}])("reconciles each invoice in UGX minor units %o", fields => {
+  const payload = explainedCutoff()
+  const [invoice] = payload.reconciled_timing.items
+  payload.reconciled_timing.items = [{...invoice, amount: 20000.49}, {...invoice, amount: 40000.49}]
+  Object.assign(payload, fields)
+  expect(completeTieOut(payload)).toBe(true)
+})
+
 it("accepts an explained cutoff with omitted items", () => {
   const payload = explainedCutoff()
   Reflect.deleteProperty(payload.reconciled_timing, "items")
