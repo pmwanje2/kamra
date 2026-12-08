@@ -723,6 +723,30 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 		state = self.deposit.deposit_state("RES-USD-1")
 		self.assertEqual((state["receipt_folio"], state["payment"]), (folio["name"], "EXACT"))
 
+	def test_hidden_folio_masks_history_and_capture_receipt_identifiers(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		original = folio["payments"][-1]
+		original.update(name="CAPTURE", parent=folio["name"], payment_kind="Security Deposit")
+		folio["payments"].append(_Doc({**original, "name": "REFUND", "payment_kind": "Refund", "amount": -5}))
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**folio, "name": later, "payments": [
+			_Doc({**original, "name": "TEXT", "parent": later, "payment_entry": None})]}
+		def permitted(doctype, ptype="read", doc=None, **kw):
+			return not (doctype == "Folio" and ptype == "read" and doc and doc.name == folio["name"])
+
+		with patch.object(self.deposit.frappe, "has_permission", side_effect=permitted), patch.object(
+			sys.modules["kamra.folio"], "_security_deposit_row_ids", lambda f: range(len(f.payments))
+		):
+			state = self.deposit.deposit_state("RES-USD-1")
+		for field in ("payment", "payment_entry", "receipt_folio", "folio"):
+			self.assertIsNone(state.get(field), field)
+		events = [r for r in state["history"] if r["kind"] in ("Collected", "Refunded")]
+		self.assertEqual([r.get("payment") for r in events], [None, None, "TEXT"])
+		for event in events[:2]:
+			self.assertFalse(any(event.get(k) for k in ("folio", "payment", "payment_entry")))
+
 	def test_capture_draft_is_reported_after_refresh_without_posting(self):
 		self._authorize_usd()
 		self.site.permissions["Payment Entry", "submit"] = False

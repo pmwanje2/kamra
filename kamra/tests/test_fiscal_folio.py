@@ -127,11 +127,21 @@ class FiscalFolioTests(FiscalStayFixture):
 		self.assertEqual(fiscal["qr"], FISCALISED["qr"])
 		self.assertEqual(fiscal["issued"], "2031-03-12 10:04:00")
 
+	def test_closed_standalone_folio_needs_no_bridge_executor(self):
+		import sys
+		from types import SimpleNamespace
+		from kamra.fiscal import fiscal_status
+		standalone = SimpleNamespace(get_bridge_script=lambda method: None)
+		with patch.dict(sys.modules, {"kamra.erp_bridge": standalone}):
+			self.assertIsNone(fiscal_status(frappe._dict(status="Closed")))
+
 	def test_checkout_verifies_reader_invoice_after_stale_stored_link(self):
 		self.settle()
 		with self.owned_fiscal_reader(FISCALISED):
 			frappe.db.set_value("Folio", self.folio, "sales_invoice", "SI-STALE")
 			row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+			printed = api.folio_invoice(self.folio)["document"]
+		self.assertEqual((printed["number"], printed["is_final"]), (row["sales_invoice"], row["fiscal_is_final"]))
 		self.assertEqual(row["sales_invoice"], INVOICE)
 		self.assertEqual(row["fiscal_state"], "fiscalised")
 		self.assertTrue(row["fiscal_is_final"])

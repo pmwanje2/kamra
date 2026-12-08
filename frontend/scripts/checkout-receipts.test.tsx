@@ -30,7 +30,7 @@ vi.mock("../src/lib/api", async (original) => ({
 }))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Hotel Admin"] }) }))
 const { unlock } = vi.hoisted(() => ({ unlock: vi.fn(async (_property?: string) => {}) }))
-vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: (property?: string) => ({ ensureUnlocked: (target = property) => unlock(target) }) }))
+vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: (property?: string) => ({ status: {required: true}, ensureUnlocked: (target = property) => unlock(target) }) }))
 
 let host: HTMLDivElement
 let root: Root
@@ -225,4 +225,74 @@ it.each(["group", "room", "trip"])("restores receipt links on opening an already
     await act(async () => button(/ITN-1/).click())
   }
   expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1", "/receipt/F/P2"])
+})
+
+async function openMoneyForm(panel: string, setting: Promise<string>) {
+  const mock = vi.mocked(call).getMockImplementation()!
+  const trip = {name: "ITN-1", status: "Confirmed", guest_name: "Guest", total: 100,
+    legs: [{reservation: "R", property: "P", status: "Confirmed"}]}
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".receipt_print_preference")) return setting
+    if (method.endsWith(".reservation_folios")) return [{name: "F", status: "Open", folio_type: "Guest", balance: 100}]
+    if (method.endsWith(".posted_receipt_action")) return {payment: "P", preference: "always"}
+    if (method.endsWith(".settle_group_bill")) return {rows: [{folio: "F", payment: "P", kind: "Payment"}], closed: true}
+    if (method.endsWith(".list_itineraries")) return [trip]
+    if (method.endsWith(".get_itinerary")) return trip
+    if (method.endsWith(".trip_advance_preview")) return {
+      currency: "UGX", currency_symbol: "UGX ", legs: [{...trip.legs[0], share: 100, advance_due: 100}],
+      amount: 100, payment_modes: ["Cash"], print_preferences: {P: await setting},
+    }
+    if (method.endsWith(".record_trip_advance")) return {...trip, receipt_folios: [{reservation: "R", folio: "F"}]}
+    return mock(method, args)
+  })
+  if (panel === "room") {
+    await render(<StayBilling d={{stay: {name: "R"}, room: {property: "P"}} as RoomDetail} onChanged={vi.fn()} />)
+    return /^Record payment$/
+  }
+  if (panel === "trip") {
+    await render(<CRS />)
+    await act(async () => button(/ITN-1/).click())
+    await click("Take trip advance")
+    return /^Take UGX/
+  }
+  await render(<GroupControl row={{name: "G"}} reload={vi.fn()} />)
+  if (panel === "settlement") {
+    await click("Bill")
+    await click("Settle group bill")
+    return /^Collect and close$/
+  }
+  await click("Take deposit")
+  return /^Receive$/
+}
+
+it.each(["group", "settlement", "room", "trip"])("shows the %s receipt when a popup is blocked", async panel => {
+  let loaded!: (value: string) => void
+  const setting = new Promise<string>(resolve => { loaded = resolve })
+  const open = vi.spyOn(window, "open").mockReturnValue(null)
+  try {
+    const action = await openMoneyForm(panel, setting)
+    if (panel !== "trip") expect(button(action).disabled).toBe(true)
+    else expect([...host.querySelectorAll("button")].some(b => action.test(b.textContent ?? ""))).toBe(false)
+    await act(async () => loaded("always"))
+    await act(async () => {
+      button(action).click()
+      expect(open).toHaveBeenCalledTimes(1)
+    })
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(receiptLinks().map(link => link.pathname)).toContain("/receipt/F/P")
+    expect(host.textContent).toMatch(/blocked a receipt window/i)
+  } finally { open.mockRestore() }
+})
+
+it.each(["group", "settlement", "room", "trip"])("closes the reserved %s receipt when authorization is cancelled", async panel => {
+  const close = vi.fn()
+  const open = vi.spyOn(window, "open").mockReturnValue({close} as unknown as Window)
+  unlock.mockRejectedValueOnce(new Error("PIN cancelled"))
+  try {
+    const action = await openMoneyForm(panel, Promise.resolve("always"))
+    await act(async () => button(action).click())
+    expect(close).toHaveBeenCalledOnce()
+    expect(call).not.toHaveBeenCalledWith(expect.stringMatching(/\.(add_folio_payment|settle_group_bill|record_trip_advance)$/), expect.anything())
+    expect(receiptLinks()).toHaveLength(0)
+  } finally { open.mockRestore() }
 })

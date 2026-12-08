@@ -100,6 +100,18 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertTrue(out["invoice_number"])
 		self.assertIn("still in house", out["warning"])
 
+	def test_cash_group_settlement_returns_new_row_and_keeps_bill_receipts(self):
+		gb, (_r1, r2, _r3) = self.group()
+		bill = self.post(r2, "Room", "UT R2 night")["folio"]
+		received = api.add_folio_payment(bill, "Cash", 1020)["payments"][-1]
+		api.refund_folio_payment(bill, amount=10, reason="Guest request", payment_row=received["name"])
+		self.post(r2, "Room", "UT second night")
+		out = api.settle_group_bill(gb.name, mode="Cash")
+		payments = frappe.get_doc("Folio", bill).payments
+		links = [dict(folio=bill, payment=p.name) for p in payments]
+		self.assertEqual(out.get("rows"), [dict(**links[-1], kind="Payment")])
+		self.assertEqual(api.group_detail(gb.name)["receipts"], links)
+
 	def test_company_group_settles_to_the_city_ledger(self):
 		gb, (_r1, r2, _r3) = self.group(company=_corp())
 		bill = self.post(r2, "Room", "UT R2 night")["folio"]
