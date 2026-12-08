@@ -3946,7 +3946,7 @@ def audit_clock(property: str):
 
 def run_night_audit(property: str, business_date: str | None = None,
                     acknowledge=None, note: str | None = None,
-                    mode: str | None = None) -> dict:
+                    mode: str | None = None, expected_evidence: str | None = None) -> dict:
 	"""Automated end-of-day: open missing folios, post the night's room
 	charges for every in-house guest, flag no-shows. Closes only the
 	property's current business date; a retry for a date that already
@@ -4056,6 +4056,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 				# Older wizard clients echo the previous approver's note on Close.
 				frappe.throw(frappe._("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."))
 			na.validate_gl_variance_override(property, gl_blocker, reason)
+			if not expected_evidence or expected_evidence != na._gl_approval_evidence(gl_blocker):
+				frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
 		missing = [c for c in blockers
 		           if c["key"] not in keys and c["key"] not in drafted]
 		if missing:
@@ -4407,37 +4409,42 @@ def audit_due_at(property: str, day):
 	return datetime.combine(day, tick.time())
 
 
-def _scheduled_retry_at(property: str, business_date, local_now, due):
-	"""Earliest eligible retry on the property clock, based on the latest attempt."""
-	from datetime import timedelta
+def _scheduled_retry_at(property: str, business_date, due):
+	"""Earliest eligible UTC instant, given an aware property-local deadline."""
+	from datetime import timedelta, timezone
 
 	from frappe.utils import get_datetime
+	from kamra.no_show import site_time_utc
 
 	attempts = frappe.db.sql("""
-		SELECT status, COALESCE(started_at, creation, modified) AS attempt_time
+		SELECT status, started_at_utc, COALESCE(started_at, creation, modified) AS attempt_time
 		FROM `tabNight Audit Log`
 		WHERE property = %s AND run_trigger = 'Scheduled' AND business_date = %s
-		ORDER BY attempt_time DESC, creation DESC LIMIT 1
+		ORDER BY started_at_utc DESC, attempt_time DESC, creation DESC LIMIT 1
 	""", (property, business_date), as_dict=True)
 	if not attempts or frappe.db.exists("Night Audit Run", {
 		"property": property, "business_date": business_date, "status": ("in", ("Completed", "Completed with Warnings")),
 	}):
 		# Let the scheduler advance a stuck business date from its completed run.
-		return due
+		return due.astimezone(timezone.utc)
 	last = attempts[0]
 	attempt_time = last.attempt_time and get_datetime(last.attempt_time)
 	if not attempt_time:
-		return due
-	started = local_now - (now_datetime() - attempt_time)
+		return due.astimezone(timezone.utc)
+	# Older logs only have the site clock. In a repeated hour, wait for the
+	# later possible instant so the retry never cuts the hold short.
+	started = (get_datetime(last.started_at_utc).replace(tzinfo=timezone.utc)
+	           if last.started_at_utc else site_time_utc(attempt_time.replace(fold=1)))
 	if last.status == "Held":
 		return started + timedelta(hours=1)
-	if last.status == "Closed" or started >= due:
-		return due + timedelta(days=1)
-	return due
+	if last.status == "Closed" or started >= due.astimezone(timezone.utc):
+		return (due + timedelta(days=1)).astimezone(timezone.utc)
+	return due.astimezone(timezone.utc)
 
 
 def scheduled_attempt_made(property: str, business_date, local_now, due) -> bool:
-	return local_now < _scheduled_retry_at(property, business_date, local_now, due)
+	from datetime import timezone
+	return local_now.astimezone(timezone.utc) < _scheduled_retry_at(property, business_date, due)
 
 
 def nightly_audit_all_properties():
@@ -4447,15 +4454,19 @@ def nightly_audit_all_properties():
 	closes ONE business date. A property several days behind catches up
 	one day per tick. Each property runs on its own; one failing never
 	stops the rest."""
+	from zoneinfo import ZoneInfo
+	from frappe.utils import get_system_timezone
 	from kamra.night_audit import record_run
+	from kamra.no_show import property_timezone
 	from kamra.settings import get_setting
 	for p in frappe.get_all("Property", filters={"disabled": 0}, pluck="name"):
 		try:
 			if not get_setting(p, "night_audit_auto"):
 				continue
-			local_now = audit_clock(p)
+			zone = property_timezone(p) or ZoneInfo(get_system_timezone())
+			local_now = audit_clock(p).replace(tzinfo=zone)
 			today = local_now.date()
-			due = audit_due_at(p, today)
+			due = audit_due_at(p, today).replace(tzinfo=local_now.tzinfo)
 			bd = frappe.db.get_value("Property", p, "business_date")
 			if local_now < due and (not bd or scheduled_attempt_made(p, bd, local_now, due)):
 				continue

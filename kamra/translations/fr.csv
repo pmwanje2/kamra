@@ -3288,3 +3288,5 @@ Fixed Charge Posting Key,Clé de comptabilisation des frais fixes
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] L’écart a changé. Vérifiez-le et approuvez l’empreinte actuelle.
 Fingerprint,Empreinte
 The business date has changed. Reload the night audit before saving.,La date d’exploitation a changé. Rechargez l’audit de nuit avant d’enregistrer.
+Review the business date before approving the GL variance.,Vérifiez la date d’exploitation avant d’approuver l’écart du grand livre.
+Started At (UTC),Début (UTC)

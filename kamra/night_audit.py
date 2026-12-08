@@ -1825,10 +1825,11 @@ def record_run(property: str, trigger: str, fn):
 
 
 def _write_log(property, trigger, business_date, status, message, started, audit=None, alert_fingerprint=None):
+	from kamra.no_show import site_time_utc
 	frappe.get_doc({
 		"doctype": "Night Audit Log", "property": property,
 		"business_date": business_date, "status": status, "run_trigger": trigger,
-		"user": frappe.session.user, "started_at": started,
+		"user": frappe.session.user, "started_at": started, "started_at_utc": site_time_utc(started).replace(tzinfo=None),
 		"finished_at": now_datetime(), "message": message, "alert_fingerprint": alert_fingerprint,
 		"audit": audit if audit and frappe.db.exists("Night Audit Run", audit) else None,
 	}).insert(ignore_permissions=True)
@@ -1868,21 +1869,24 @@ def night_audit_schedule(property: str):
 def next_auto_run(property: str, bd, now) -> str | None:
 	"""When the scheduler will next try to close the day, on the property
 	clock `now`; None when the automatic audit is off (manual only)."""
-	from datetime import timedelta
+	from datetime import timedelta, timezone
 
+	from zoneinfo import ZoneInfo
+	from frappe.utils import get_system_timezone
 	from kamra.folio import _scheduled_retry_at, audit_due_at
+	from kamra.no_show import property_timezone
 	if not _setting(property, "night_audit_auto"):
 		return None
 	if getdate(bd) >= now.date():
 		return str(audit_due_at(property, getdate(bd) + timedelta(days=1)))
-	due = audit_due_at(property, now.date())
-	retry = _scheduled_retry_at(property, bd, now, due)
-	if now < due and retry == due:
-		return str(due)
-	next_tick = (now + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
+	zone = property_timezone(property) or ZoneInfo(get_system_timezone())
+	due = audit_due_at(property, now.date()).replace(tzinfo=zone)
+	retry = _scheduled_retry_at(property, bd, due)
+	now_utc = now.replace(tzinfo=zone).astimezone(timezone.utc)
+	next_tick = (now_utc + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
 	while next_tick < retry:
 		next_tick += timedelta(minutes=15)
-	return str(next_tick)
+	return str(next_tick.astimezone(zone).replace(tzinfo=None))
 
 
 # --- scheduled hold ------------------------------------------------------------
@@ -2587,6 +2591,8 @@ def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str
 	reason = (reason or "").strip()
 	if len(reason) < 3:
 		frappe.throw(_("Give a reason for acknowledging this check."))
+	if key == "gl_control_tieout" and not (business_date or "").strip():
+		frappe.throw(_("Review the business date before approving the GL variance."))
 	bd = _reviewed_business_date(property, business_date)
 	check = next((c for c in run_checks(property, bd) if c["key"] == key), None)
 	if not check:

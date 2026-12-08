@@ -317,6 +317,7 @@ EXTRA_TOOLS = {
 		"business_date is optional and must equal the current business date.",
 		{"business_date": {"type": "string"},
 		 "acknowledge": {"type": "array", "items": {"type": "string"}},
+		 "expected_evidence": {"type": "string", "description": "Displayed GL variance fingerprint for inline approval."},
 		 "note": {"type": "string"}}, True, True),
 	# Fixed reports. Each keeps its endpoint's role gate (_tool_allowed), so
 	# the agent offers a user exactly the reports their roles can open.

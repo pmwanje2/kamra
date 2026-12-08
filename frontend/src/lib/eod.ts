@@ -255,7 +255,7 @@ function businessDateChanged<T>(result: T): T {
   return result
 }
 
-export const runNightAudit = (property: string, close: { business_date: string; acknowledge?: string[]; note?: string }) =>
+export const runNightAudit = (property: string, close: { business_date: string; acknowledge?: string[]; note?: string; expected_evidence?: string }) =>
   call<{
     audit?: string
     already_ran?: boolean

@@ -550,10 +550,20 @@ export default function EndOfDayWizard() {
     syncedPropRef.current = property
   }, [property])
   const loc = useLocale()
-  return <WizardSession key={property} property={property} loc={loc} />
+  const [params] = useSearchParams()
+  const audit = params.get("audit")
+  const [lastRun, setLastRun] = useState<Awaited<ReturnType<typeof runNightAudit>> | null>(null)
+  return <WizardSession key={JSON.stringify([property, audit])} property={property} audit={audit} loc={loc}
+    runOut={audit && lastRun?.audit === audit ? lastRun : null} onRun={setLastRun} />
 }
 
-function WizardSession({ property, loc }: { property: string; loc: ReturnType<typeof useLocale> }) {
+function WizardSession({ property, audit, loc, runOut, onRun }: {
+  property: string
+  audit: string | null
+  loc: ReturnType<typeof useLocale>
+  runOut: Awaited<ReturnType<typeof runNightAudit>> | null
+  onRun: (result: Awaited<ReturnType<typeof runNightAudit>>) => void
+}) {
   const { t } = useT()
   const navigate = useNavigate()
   const mounted = useRef(true)
@@ -561,8 +571,7 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  const [params, setParams] = useSearchParams()
-  const audit = params.get("audit")
+  const [, setParams] = useSearchParams()
   const { withPin } = useCashierAuth()
 
   const [state, setState] = useState<EodState | null>(null)
@@ -570,11 +579,12 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
   const [busy, setBusy] = useState<string | null>(null)
   const [notes, setNotes] = useState("")
   const [counted, setCounted] = useState<Record<string, string>>({})
-  const [runOut, setRunOut] = useState<Record<string, unknown> | null>(null)
+  const [closing, setClosing] = useState(false)
 
   const load = useCallback(async (refusal?: string, keepNotesFor?: EodState) => {
     try {
       const s = await eodSession(property, audit)
+      if (!mounted.current || s.property !== property || (audit && s.audit !== audit)) return
       setState(s)
       if (!keepNotesFor || s.property !== keepNotesFor.property || s.business_date !== keepNotesFor.business_date) {
         setNotes(s.notes ?? "")
@@ -636,7 +646,7 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
 
   async function runAudit() {
     if (!state || state.property !== property || !canClose) return
-    setBusy("run")
+    setClosing(true)
     setErr(null)
     try {
       await saveNotes()
@@ -651,10 +661,11 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
           (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
       const out = await runNightAudit(state.property, {
         business_date: state.business_date,
-        ...(cutoff && { acknowledge, note: cutoff.note }),
+        ...(cutoff && { acknowledge, note: cutoff.note,
+          expected_evidence: glTieOutCheck?.fingerprint ?? glTieOutCheck?.expected_evidence ?? undefined }),
       })
       if (!mounted.current) return
-      setRunOut(out as Record<string, unknown>)
+      onRun(out)
       if (out.audit) {
         if (out.audit === audit) await load()
         else {
@@ -667,7 +678,7 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
       setErr(refusal)
       await load(refusal, notes !== (state.notes ?? "") ? state : undefined)
     } finally {
-      setBusy(null)
+      setClosing(false)
     }
   }
 
@@ -1112,10 +1123,10 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
             )}
           </Badge>
           {!state.ran && (
-            <Button className="min-h-11 md:min-h-9" disabled={!!busy || !canClose} onClick={runAudit}
+            <Button className="min-h-11 md:min-h-9" disabled={closing || !!busy || !canClose} onClick={runAudit}
               aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
-              {busy === "run" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
-              {busy === "run" ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
+              {closing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
+              {closing ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
           )}
         </div>
@@ -1289,6 +1300,7 @@ function WizardSession({ property, loc }: { property: string; loc: ReturnType<ty
               <span className="mb-1 block font-medium text-ink">{t("Notes for the manager")}</span>
               <span className="mb-2 block text-xs text-muted-ink">{t("Weather, incidents, hand-over. They print on the audit pack.")}</span>
               <textarea
+                readOnly={closing}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 onBlur={() => void saveNotes()?.catch(e => setErr(serverError(e)))}

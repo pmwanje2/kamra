@@ -1555,6 +1555,7 @@ TOOLS: tuple[ToolSpec, ...] = (
 			"acknowledge": _p("array", items=_p("string"),
 			                  description="Blocking check keys to acknowledge, e.g. open_tills."),
 			"note": _p("string", description="Reason for acknowledging the blocking checks."),
+			"expected_evidence": _p("string", description="Displayed GL variance fingerprint for inline approval."),
 		},
 		property=True,
 		mutating=True,
