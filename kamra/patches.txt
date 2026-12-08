@@ -75,3 +75,5 @@ kamra.patches.v48.backfill_native_pos_order # Recover moved package entitlements
 kamra.patches.v48.backfill_charge_transfer_receipts
 kamra.patches.v48.recover_package_posting_keys
 kamra.patches.v48.backfill_charge_transfer_receipts # Include legacy batches without receiving child links
+kamra.patches.v48.recover_package_posting_keys # Resolve the original stay and standing provision
+kamra.patches.v48.backfill_charge_transfer_receipts # Include zero-rate moves and caller keys with package prefixes
