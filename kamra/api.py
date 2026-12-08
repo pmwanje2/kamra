@@ -2640,19 +2640,15 @@ def _first_read_transaction(db):
 	return len(counts) == 6 and not any(int(value) for _, value in counts)
 
 
-def _with_snapshot_retry(fn, *, receipt_lock=False, request_method=None):
+def _with_snapshot_retry(fn, *, receipt_lock=False):
 	"""Only restart a transaction we acquired with no caller work or savepoints."""
 	from kamra.folio import payment_savepoint
 
 	if getattr(frappe.db, "db_type", None) != "mariadb" or getattr(frappe.local, "_kamra_snapshot_retry_depth", 0):
 		return fn()
 	db = frappe.db
-	# Authentication can already have opened a read view for a direct RPC.
-	# Nested calls still belong to their caller's transaction.
-	direct_request = (request_method and getattr(frappe.local, "request", None)
-	                  and frappe.form_dict.get("cmd") == request_method)
 	owned = _at_transaction_start(db) or (
-		receipt_lock and (_fresh_receipt.get() or direct_request) and not _has_transaction_effects(db)
+		receipt_lock and _fresh_receipt.get() and not _has_transaction_effects(db)
 	)
 	only_reads = not receipt_lock and not owned and _first_read_transaction(db)
 	frappe.local._kamra_snapshot_retry_depth = 1
@@ -3962,20 +3958,32 @@ def _lock_group_settlement(group_booking, window_no, idempotency_key):
 	folio = previous or (selected.name if selected else None)
 	if not folio:
 		frappe.throw(_("This group has no open group bill."))
-	_lock_folio_scope(folios=[folio])
+	# A duplicate can arrive with an older consistent read view. Serialize on
+	# the parent, then read the receipt and balance from the same locked bill.
+	from kamra.folio import current_locking_read
+	with current_locking_read():
+		_lock_folio_scope(folios=[folio])
+		if key:
+			parent = frappe.db.get_value("Folio", folio, "*", as_dict=True, for_update=True)
+			replay = frappe.db.get_value("Folio Payment", {
+				"parenttype": "Folio", "parentfield": "payments", "parent": folio,
+				"payment_kind": "Payment", "idempotency_key": key,
+			}, ["name", "payment_kind"], as_dict=True, for_update=True)
+			if parent and replay and (parent.group_booking, parent.folio_type, parent.property) == (
+				gb.name, "Group", gb.property
+			):
+				return gb, frappe.get_doc({"doctype": "Folio", **parent}), key, replay
 	locked = frappe.get_doc("Folio", folio, for_update=True)
 	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
 		frappe.throw(_("This group has no open group bill."))
-	replay = next((p for p in locked.payments if p.get("idempotency_key") == key), None) if key else None
-	if locked.status != "Open" and not replay:
+	if locked.status != "Open":
 		frappe.throw(_("This group has no open group bill."))
 	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
 		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."), frappe.TimestampMismatchError)
-	return gb, locked, key, replay
+	return gb, locked, key, None
 
 
 @frappe.whitelist(methods=["POST"])
-@_receipt_transaction
 @require_roles("Finance", "Front Desk", "Kamra Agent")
 def settle_group_bill(group_booking: str, mode: str | None = None,
                       amount: float | None = None, to_city_ledger: int = 0,
@@ -3989,20 +3997,16 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	the lowest open window. The bill closes (and is invoiced) once nothing is
 	left on it. Allowed while rooms are still in house: the reply warns, and
 	their later charges open a new group bill."""
-	if idempotency_key and not int(to_city_ledger or 0):
-		gb, locked, key, replay = _with_snapshot_retry(
-			lambda: _lock_group_settlement(group_booking, window_no, idempotency_key),
-			receipt_lock=True, request_method="kamra.api.settle_group_bill",
-		)
-	else:
-		gb, locked, key, replay = _lock_group_settlement(group_booking, window_no, None)
+	gb, locked, key, replay = _lock_group_settlement(
+		group_booking, window_no, None if int(to_city_ledger or 0) else idempotency_key,
+	)
 	folio = locked.name
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.folio import settlement_balance
 	places = _currency_places(gb.property)
 	eps = 0.5 * (10 ** -places)
 	rows = []
-	balance = _round_currency(settlement_balance(locked), places)
+	balance = _round_currency(settlement_balance(locked, for_update=bool(replay)), places)
 	if replay:
 		_pin_guard(folio, pin)
 		if frappe.has_permission("Folio", "read", doc=locked):
@@ -4021,7 +4025,8 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		if frappe.has_permission("Folio", "read", doc=locked):
 			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
 			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
-	balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
+	if not replay:
+		balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
 	out = {
 		"folio": folio,
 		"window_no": int(locked.get("window_no") or 1),
