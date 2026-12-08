@@ -1,4 +1,9 @@
 {
+  "Remedy": "الإجراء التصحيحي",
+  "Fingerprint": "البصمة",
+  "Explained: consolidated after cutoff": "تم توضيح الفرق: تم التجميع بعد موعد الإقفال",
+  "POS Invoice": "فاتورة نقطة البيع",
+  "Consolidated Sales Invoice": "فاتورة المبيعات المجمعة",
   "{n} (partial)": "{n} (جزئي)",
   "Restore outlet verification before closing the day.": "استعد إمكانية التحقق من نقاط البيع قبل إقفال اليوم.",
   "No payment methods are available for {currency}": "لا تتوفر طرق دفع بعملة {currency}",

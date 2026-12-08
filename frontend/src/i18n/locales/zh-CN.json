@@ -1,4 +1,9 @@
 {
+  "Remedy": "处理措施",
+  "Fingerprint": "指纹",
+  "Explained: consolidated after cutoff": "差异已说明：截止时间后合并入账",
+  "POS Invoice": "销售点发票",
+  "Consolidated Sales Invoice": "合并销售发票",
   "{n} (partial)": "{n}（部分）",
   "Restore outlet verification before closing the day.": "请先恢复营业点核验，再进行日结。",
   "No payment methods are available for {currency}": "没有可用于 {currency} 的付款方式",

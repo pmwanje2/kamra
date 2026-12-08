@@ -21,7 +21,21 @@ export interface ControlTieOutRow {
   status: "Balanced" | "Variance" | "Unverified" | string
 }
 
-export interface ControlTieOutSummary {
+interface TieOutEvidence {
+  category?: 3 | "3" | "1a" | "1b" | "2" | "2-hard"
+  approvable?: boolean
+  remedy?: string | null
+  fingerprint?: string | null
+  reconciliation?: "explained"
+  reconciled_timing?: {
+    amount: number
+    proof: string
+    fingerprint: string
+    items: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
+  }
+}
+
+export interface ControlTieOutSummary extends TieOutEvidence {
   ok?: boolean
   status: "Balanced" | "Variance" | "Unverified" | string
   in_balance?: boolean
@@ -49,7 +63,7 @@ export interface ControlTieOutSummary {
   controls?: ControlTieOutRow[]
 }
 
-export interface Check {
+export interface Check extends TieOutEvidence {
   key: string
   title: string
   severity: Severity
@@ -81,6 +95,8 @@ export interface Acknowledgement {
   by: string
   by_name?: string
   at: string
+  evidence?: string | null
+  gl_variance_override?: boolean
   auto?: number
 }
 

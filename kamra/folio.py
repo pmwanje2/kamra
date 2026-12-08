@@ -4020,7 +4020,14 @@ def run_night_audit(property: str, business_date: str | None = None,
 		if outlet_actions:
 			frappe.throw(frappe._("Night audit is blocked: {0}").format(na.blocker_summary(blockers)),
 			             title=frappe._("Night audit pre-checks"))
-		if (gl_blocker and na.is_cutoff_timing(gl_blocker.get("summary") or {})
+		# acknowledged in the End of Day wizard (each with its own reason)
+		raw_acks = (frappe.db.get_value("Night Audit Run", draft_name, "acknowledgements")
+		            if draft_name else None)
+		drafted = {a["key"]: a for a in na.draft_acknowledgements(property, checks, raw_acks)}
+		if gl_blocker and any(row.get("key") == gl_blocker["key"] and na._approval_evidence_changed(gl_blocker, row)
+		                      for row in na._loads(raw_acks, [])):
+			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
+		if (gl_blocker and gl_blocker["key"] not in drafted and na.is_cutoff_timing(gl_blocker.get("summary") or {})
 		        and not gl_blocker.get("can_override_gl_variance")):
 			if gl_blocker.get("has_cutoff_close_role"):
 				frappe.throw(
@@ -4028,10 +4035,6 @@ def run_night_audit(property: str, business_date: str | None = None,
 					frappe.PermissionError,
 				)
 			frappe.throw(frappe._("Finance or Hotel Admin must close"), frappe.PermissionError)
-		# acknowledged in the End of Day wizard (each with its own reason)
-		raw_acks = (frappe.db.get_value("Night Audit Run", draft_name, "acknowledgements")
-		            if draft_name else None)
-		drafted = {a["key"]: a for a in na.draft_acknowledgements(property, checks, raw_acks)}
 		keys = na.parse_keys(acknowledge)
 		if gl_blocker and gl_blocker["key"] in keys and gl_blocker["key"] not in drafted:
 			na.validate_gl_variance_override(property, gl_blocker, (note or "").strip())
@@ -4054,9 +4057,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 	elif mode == "scheduled" and blockers:
 		from kamra.settings import get_setting
 		if gl_blocker or outlet_actions or get_setting(property, "na_auto_audit_with_blockers") == na.HOLD_AND_ALERT:
-			out = na.hold_and_alert(property, business_date, blockers)
-			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- scheduler job persists the hold alert per property; reviewed as intentional
-			return out
+			return na.hold_and_alert(property, business_date, blockers)
 		acks = na.acknowledgement_rows(
 			blockers, [c["key"] for c in blockers],
 			"Scheduled audit: run and reported as exceptions", by="Administrator",
@@ -4383,15 +4384,25 @@ def audit_due_at(property: str, day):
 	return datetime.combine(getdate(day), at) + timedelta(minutes=grace)
 
 
+def _scheduled_retry_at(property: str, business_date, local_now, due):
+	"""Earliest eligible retry on the property clock, based on the latest attempt."""
+	from datetime import timedelta
+
+	last = frappe.db.get_value("Night Audit Log", {
+		"property": property, "run_trigger": "Scheduled", "business_date": business_date,
+	}, ["status", "started_at"], order_by="started_at desc, creation desc", as_dict=True)
+	if not last:
+		return due
+	started = local_now - (now_datetime() - last.started_at)
+	if last.status == "Held":
+		return started + timedelta(hours=1)
+	if last.status == "Closed" or started >= due:
+		return due + timedelta(days=1)
+	return due
+
+
 def scheduled_attempt_made(property: str, business_date, local_now, due) -> bool:
-	"""The scheduler already tried this business date since today's due
-	time and did not close it (held, skipped or failed). It then waits for
-	tomorrow or for staff, instead of retrying and alerting every tick."""
-	since = now_datetime() - (local_now - due)
-	return bool(frappe.db.exists("Night Audit Log", {
-		"property": property, "run_trigger": "Scheduled",
-		"business_date": business_date, "status": ("!=", "Closed"),
-		"started_at": (">=", since)}))
+	return local_now < _scheduled_retry_at(property, business_date, local_now, due)
 
 
 def nightly_audit_all_properties():
@@ -4415,12 +4426,13 @@ def nightly_audit_all_properties():
 			bd = frappe.db.get_value("Property", p, "business_date")
 			if bd and getdate(bd) >= today:
 				continue
-			if bd and scheduled_attempt_made(p, bd, local_now, due):
-				continue
 			# a fresh snapshot, then a row lock on the property: a second
 			# worker waits here and then sees the first one's date roll
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- releases the read snapshot before the per-property lock
-			frappe.db.sql("SELECT name FROM `tabProperty` WHERE name = %s FOR UPDATE", p)
+			locked_bd = frappe.db.sql("SELECT business_date FROM `tabProperty` WHERE name = %s FOR UPDATE", p)[0][0]
+			if locked_bd != bd or (bd and scheduled_attempt_made(p, bd, local_now, due)):
+				frappe.db.commit()  # nosemgrep: frappe-manual-commit -- release the scheduler lock on a skipped tick
+				continue
 			record_run(p, "Scheduled", lambda p=p, today=today: _nightly_audit_property(p, today))
 		except Exception:
 			frappe.log_error(title=f"Night audit failed: {p}")

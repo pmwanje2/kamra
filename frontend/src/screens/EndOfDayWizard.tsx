@@ -377,7 +377,9 @@ function isCutoffTiming(summary?: ControlTieOutSummary | null) {
     items.every(item => item?.reason === "consolidated_after_as_of_date" || item?.reason === "later_posting_date_unconsolidated")
 }
 
-function tieOutPermitsOverride(summary?: ControlTieOutSummary | null) {
+function tieOutPermitsOverride(check: Check) {
+  if (check.approvable !== undefined) return check.approvable
+  const summary = check.summary
   if (!summary || (summary.variance_kind == null && summary.timing_variance == null && summary.override_allowed === undefined)) return true // pre-v8
   return isCutoffTiming(summary) || (summary.override_allowed === true && summary.variance_kind === "unexplained")
 }
@@ -445,7 +447,7 @@ function CheckBlock({
   const unknownTillBreakdown = isTillCheck && check.truncated && check.front_desk_count == null
   const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
-  const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check.summary)))
+  const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check)))
   const minReasonLen = financeOverride ? 10 : 3
   const needsAttention = check.count > 0 || !!check.unverified
   return (
@@ -469,6 +471,13 @@ function CheckBlock({
       )}
       {needsAttention && !outletUnavailable && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
         <FixHelp check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
+      )}
+      {financeOverride && needsAttention && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
+          {check.category && <><dt>{t("Category")}</dt><dd>{check.category}</dd></>}
+          {check.remedy && <><dt>{t("Remedy")}</dt><dd>{check.remedy}</dd></>}
+          {check.fingerprint && <><dt>{t("Fingerprint")}</dt><dd><code>{check.fingerprint}</code></dd></>}
+        </dl>
       )}
       {children}
       {blocking && !ack && !state.ran && canOverride && (
@@ -510,7 +519,7 @@ function CheckBlock({
             who: ack.by_name || ack.by,
             when: String(ack.at).slice(0, 16),
             why: ack.note,
-          })}
+          })} {ack.evidence && <code>{ack.evidence}</code>}
         </p>
       )}
     </div>
@@ -637,9 +646,10 @@ export default function EndOfDayWizard() {
   const open = (c: Check) => (c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key)
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
-  const cutoffCloseBlocked = isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
+  const savedGlApproval = state.acknowledgements.some(a => a.key === "gl_control_tieout" && a.gl_variance_override)
+  const cutoffCloseBlocked = !savedGlApproval && isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
   const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(c =>
-    requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c.summary)),
+    requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c)),
   )
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
@@ -1081,7 +1091,7 @@ export default function EndOfDayWizard() {
               <strong>{t(ownerBlocker.title)}</strong>{" — "}
               {ownerBlocker.unverified
                 ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
-                : !tieOutPermitsOverride(ownerBlocker.summary)
+                : !tieOutPermitsOverride(ownerBlocker)
                   ? t("Reconcile the variance before closing.")
                   : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
             </>}
@@ -1181,11 +1191,26 @@ export default function EndOfDayWizard() {
           )}
 
           {balancedGlTieOut && (
-            <ControlTieOutCard
-              tieout={balancedGlTieOut}
-              currency={wizardCurrency}
-              symbol={wizardSymbol}
-            />
+            <section className="space-y-2">
+              <ControlTieOutCard
+                tieout={balancedGlTieOut}
+                currency={wizardCurrency}
+                symbol={wizardSymbol}
+              />
+              {!!glTieOutCheck?.reconciled_timing?.items.length && (
+                <Card>
+                  <h3 className="font-semibold">{t("Explained: consolidated after cutoff")}</h3>
+                  <table className="w-full text-start text-sm">
+                    <thead><tr>{[t("POS Invoice"), t("Consolidated Sales Invoice"), t("Amount")].map(label =>
+                      <th key={label} className="text-start">{label}</th>)}</tr></thead>
+                    <tbody>{glTieOutCheck.reconciled_timing.items.map((item, index) =>
+                      <tr key={index}><td>{item.pos_invoice}</td><td>{item.consolidated_invoice}</td>
+                        <td>{balancedGlTieOut.currency ?? wizardCurrency} {fmtAmount(item.amount, balancedGlTieOut.currency ?? wizardCurrency, balancedGlTieOut.precision)}</td>
+                      </tr>)}</tbody>
+                  </table>
+                </Card>
+              )}
+            </section>
           )}
 
           {fyi.length > 0 && (

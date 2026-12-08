@@ -15,7 +15,8 @@
   "finished_at",
   "audit",
   "sb_message",
-  "message"
+  "message",
+  "alert_fingerprint"
  ],
  "fields": [
   {
@@ -77,6 +78,12 @@
   {
    "fieldname": "sb_message",
    "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "alert_fingerprint",
+   "fieldtype": "Data",
+   "label": "Fingerprint",
+   "read_only": 1
   },
   {
    "fieldname": "message",

@@ -1,4 +1,9 @@
 {
+  "Remedy": "Hakbang sa pagwawasto",
+  "Fingerprint": "Digital na fingerprint",
+  "Explained: consolidated after cutoff": "Naipaliwanag: pinagsama pagkatapos ng cutoff",
+  "POS Invoice": "Invoice ng POS",
+  "Consolidated Sales Invoice": "Pinagsamang invoice ng benta",
   "{n} (partial)": "{n} (bahagyang bilang)",
   "Restore outlet verification before closing the day.": "Ibalik ang kakayahang ma-verify ang mga outlet bago isara ang araw.",
   "No payment methods are available for {currency}": "Walang magagamit na paraan ng pagbabayad para sa {currency}",

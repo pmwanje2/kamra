@@ -1,4 +1,10 @@
 {
+  "Amount": "Betrag",
+  "Remedy": "Abhilfe",
+  "Fingerprint": "Fingerabdruck",
+  "Explained: consolidated after cutoff": "Geklärt: Konsolidierung nach dem Stichtag",
+  "POS Invoice": "Kassenrechnung",
+  "Consolidated Sales Invoice": "Sammelrechnung",
   "{n} (partial)": "{n} (Teilanzahl)",
   "Restore outlet verification before closing the day.": "Stellen Sie die Überprüfung der Verkaufsstellen wieder her, bevor Sie den Tag abschließen.",
   "No payment methods are available for {currency}": "Für {currency} sind keine Zahlungsarten verfügbar",

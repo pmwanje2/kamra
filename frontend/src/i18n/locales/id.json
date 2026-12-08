@@ -1,4 +1,10 @@
 {
+  "Amount": "Jumlah",
+  "Remedy": "Tindakan perbaikan",
+  "Fingerprint": "Sidik digital",
+  "Explained: consolidated after cutoff": "Selisih terjelaskan: konsolidasi setelah batas waktu",
+  "POS Invoice": "Faktur POS",
+  "Consolidated Sales Invoice": "Faktur penjualan konsolidasi",
   "{n} (partial)": "{n} (sebagian)",
   "Restore outlet verification before closing the day.": "Pulihkan verifikasi gerai sebelum menutup hari.",
   "No payment methods are available for {currency}": "Tidak ada metode pembayaran yang tersedia untuk {currency}",

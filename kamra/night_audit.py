@@ -957,6 +957,13 @@ def is_cutoff_timing(summary: dict) -> bool:
 
 
 def _tieout_permits_override(summary: dict) -> bool:
+	if summary.get("category") in ("1a", "2-hard") or any(
+		isinstance(item, dict) and item.get("reason") == "merge_failed"
+		for item in summary.get("reconciling_items") or []
+	):
+		return False
+	if "approvable" in summary:
+		return summary["approvable"] is True and summary.get("category") in ("1b", "2")
 	if not any(key in summary for key in ("variance_kind", "timing_variance", "override_allowed")):
 		return True  # Bridges before v8 only supplied control totals.
 	return is_cutoff_timing(summary) or (
@@ -972,7 +979,7 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 	if check.get("unverified"):
 		message = _("Accounting GL control tie-out is unverified and cannot be overridden.")
 		frappe.throw(f"{message} {action}")
-	if check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
+	if check.get("approvable") is False or check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
 		frappe.throw(action, frappe.PermissionError)
 	if len(reason) < 10:
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
@@ -987,22 +994,31 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 			"Accounting GL control tie-out is not enabled for this property.",
 			None, unverified=False, summary=None, can_override_gl_variance=False)
 	status = str(result.get("status") or "").strip()
+	metadata = {k: result[k] for k in ("category", "remedy", "fingerprint", "reconciliation", "reconciled_timing")
+	            if k in result}
+	if "approvable" in result:
+		metadata["approvable"] = False
 	controls = [dict(row) for row in (result.get("controls") or []) if isinstance(row, dict)]
 	if result.get("in_balance") is True and status == "Balanced":
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
 			"All five accounting GL control buckets agree within currency tolerance.",
-			None, unverified=False, summary=result, can_override_gl_variance=False)
+			None, unverified=False, summary=result, can_override_gl_variance=False, **metadata)
 	variances = [row for row in controls if row.get("status") != "Balanced"]
-	if status == "Unverified" or not variances:
+	if not variances and status == "Variance" and result.get("category") in ("1b", "2", "2-hard"):
+		variances = [{"status": status, "category": result["category"]}]
+	if status == "Unverified" or result.get("category") == "1a" or not variances:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
 			"Accounting GL control tie-out could not be verified. Configure "
 			"control accounts and verify balances before closing.",
-			None, unverified=True, summary=result, can_override_gl_variance=False)
-	can_override = _tieout_permits_override(result) and can_override_gl_variance(property)
+			None, unverified=True, summary=result, can_override_gl_variance=False, **metadata)
+	eligible = _tieout_permits_override(result)
+	if "approvable" in result:
+		metadata["approvable"] = eligible
+	can_override = eligible and can_override_gl_variance(property)
 	has_cutoff_close_role = None
-	if is_cutoff_timing(result):
+	if "approvable" not in result and is_cutoff_timing(result):
 		# The POS close gate requires an assigned role even for Administrator.
 		has_cutoff_close_role = bool(frappe.db.exists("Has Role", {
 			"parenttype": "User", "parent": frappe.session.user, "role": ("in", tuple(GL_VARIANCE_OVERRIDE_ROLES)),
@@ -1013,7 +1029,7 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		None, unverified=False, summary=result,
-		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role)
+		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role, **metadata)
 
 
 def _ack_metadata(ack: dict) -> dict:
@@ -1039,6 +1055,7 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			row["acknowledgement"] = _ack_metadata(row["acknowledgement"])
 		if row.get("key") == "gl_control_tieout":
 			summary = row.get("summary") or {}
+			row.pop("reconciled_timing", None)
 			row["summary"] = None
 			if summary.get("status") == "Variance" and summary.get("variance_kind"):
 				row["summary"] = {
@@ -1347,6 +1364,8 @@ def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
 		"note": note, "by": by,
 		"by_name": frappe.db.get_value("User", by, "full_name") or by,
 		"at": at, "auto": 1 if auto else 0,
+		**({"gl_variance_override": True, "category": c.get("category"), "evidence": c.get("fingerprint")}
+		   if c["key"] == "gl_control_tieout" and not auto else {}),
 	} for c in blockers if c["key"] in keys]
 
 
@@ -1359,18 +1378,21 @@ def _loads(raw, default):
 		return default
 
 
+def _approval_evidence_changed(check: dict, row: dict) -> bool:
+	return bool(check.get("fingerprint") and row.get("evidence") and row["evidence"] != check["fingerprint"])
+
+
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
 	"""Return draft acknowledgements that still apply to the live checks."""
 	unverified_outlets = {c["key"] for c in checks if _unverified_outlet(c)}
-	verified_variance = any(
-		c["key"] == "gl_control_tieout" and c["severity"] == "block"
-		and c["count"] and not c.get("unverified") and _tieout_permits_override(c.get("summary") or {})
-		for c in checks
-	)
+	gl = next((c for c in checks if c["key"] == "gl_control_tieout"), {})
+	verified_variance = (gl.get("severity") == "block" and gl.get("count") and not gl.get("unverified")
+	                     and gl.get("approvable") is not False and _tieout_permits_override(gl.get("summary") or {}))
 	return [
 		row for row in _loads(raw, []) if row["key"] not in unverified_outlets
 		if row["key"] != "gl_control_tieout" or (
 			verified_variance and row.get("gl_variance_override") is True
+			and not _approval_evidence_changed(gl, row)
 			and not row.get("auto") and row.get("by")
 			and len((row.get("note") or "").strip()) >= 10
 			and can_override_gl_variance(property, row["by"])
@@ -1698,16 +1720,23 @@ def record_run(property: str, trigger: str, fn):
 		out = fn()
 	except Exception as e:
 		frappe.db.rollback(save_point="kamra_na_run")
-		refused = trigger == "Manual" and isinstance(e, frappe.ValidationError)
-		msg = frappe.utils.strip_html(str(e))[:1000] or type(e).__name__
-		_write_log(property, trigger, get_business_date(property),
-		           "Skipped" if refused else "Failed", msg, started)
-		if not refused and trigger == "Scheduled":
-			name = frappe.db.get_value("Property", property, "property_name") or property
-			alert_staff(property, ("Hotel Admin",), f"Night audit failed - {name}",
-			            f"{name}: the scheduled night audit failed: {msg}")
-		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the failure log must survive the caller's rollback
-		raise
+		code = re.search(r"\[(HSP-NA-GL-[A-Z0-9-]+|HSP-TIEOUT-GATE-001)\]", str(e))
+		if trigger == "Scheduled" and isinstance(e, frappe.ValidationError) and code:
+			bd = get_business_date(property)
+			check = check_gl_control_tieout(property, bd)
+			out = hold_and_alert(property, bd, [dict(check, refusal_code=code[1], action=frappe.utils.strip_html(str(e)))])
+		else:
+			refused = trigger == "Manual" and isinstance(e, frappe.ValidationError)
+			msg = frappe.utils.strip_html(str(e))[:1000] or type(e).__name__
+			_write_log(property, trigger, get_business_date(property),
+			           "Skipped" if refused else "Failed", msg, started)
+			if not refused and trigger == "Scheduled":
+				name = frappe.db.get_value("Property", property, "property_name") or property
+				alert_staff(property, ("Hotel Admin",), f"Night audit failed - {name}",
+				            f"{name}: the scheduled night audit failed: {msg}")
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the failure log must survive the caller's rollback
+			raise
+
 	if out is None:
 		return None
 	if out.get("held"):
@@ -1722,17 +1751,17 @@ def record_run(property: str, trigger: str, fn):
 		       f"{out.get('no_shows_flagged', 0)} no-shows; business date is now "
 		       f"{out.get('next_business_date')}")
 	_write_log(property, trigger, out.get("business_date") or get_business_date(property),
-	           status, msg, started, out.get("audit"))
+	           status, msg, started, out.get("audit"), out.get("alert_fingerprint"))
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persists the run log with the run
 	return out
 
 
-def _write_log(property, trigger, business_date, status, message, started, audit=None):
+def _write_log(property, trigger, business_date, status, message, started, audit=None, alert_fingerprint=None):
 	frappe.get_doc({
 		"doctype": "Night Audit Log", "property": property,
 		"business_date": business_date, "status": status, "run_trigger": trigger,
 		"user": frappe.session.user, "started_at": started,
-		"finished_at": now_datetime(), "message": message,
+		"finished_at": now_datetime(), "message": message, "alert_fingerprint": alert_fingerprint,
 		"audit": audit if audit and frappe.db.exists("Night Audit Run", audit) else None,
 	}).insert(ignore_permissions=True)
 
@@ -1773,15 +1802,19 @@ def next_auto_run(property: str, bd, now) -> str | None:
 	clock `now`; None when the automatic audit is off (manual only)."""
 	from datetime import timedelta
 
-	from kamra.folio import audit_due_at, scheduled_attempt_made
+	from kamra.folio import _scheduled_retry_at, audit_due_at
 	if not _setting(property, "night_audit_auto"):
 		return None
 	due = audit_due_at(property, now.date())
 	if now >= due:
-		if getdate(bd) >= now.date() or scheduled_attempt_made(property, bd, now, due):
+		if getdate(bd) >= now.date():
 			due += timedelta(days=1)
-		else:  # due now: the next 15 minute tick
-			due = (now + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
+		else:
+			retry = _scheduled_retry_at(property, bd, now, due)
+			next_tick = (now + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
+			while next_tick < retry:
+				next_tick += timedelta(minutes=15)
+			due = next_tick
 	return str(due)
 
 
@@ -1820,9 +1853,14 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 
 def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	"""Scheduled run on "Hold and alert": leave the business date, write an
-	Activity log row and message Hotel Admin and Finance."""
+	Activity log row and notify Night Auditor, Finance and Hotel Admin."""
 	from kamra.savings import log_action
 	summary = blocker_summary(blockers)
+	gl = next((c for c in blockers if c["key"] == "gl_control_tieout"), {})
+	details = {k: gl[k] for k in ("refusal_code", "category", "remedy", "fingerprint") if gl.get(k)}
+	if details:
+		summary += " · " + " · ".join(f"{key}: {value}" for key, value in details.items())
+	fingerprint = gl.get("fingerprint") or ("unavailable" if gl else None)
 	guidance = ("Resolve the checks and run the audit from End of Day."
 	            if any(blocker_requires_resolution(c) for c in blockers)
 	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
@@ -1830,16 +1868,21 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	log_action("night_audit_held", "Property", property, property,
 	           rationale=msg, agent_name="Night Audit", autonomy="Full",
 	           channel="API",
-	           after_snapshot={"business_date": bd,
+	           after_snapshot={"business_date": bd, **details,
 	                           "blockers": [{"key": c["key"], "count": c["count"]}
 	                                        for c in blockers]})
-	try:
-		name = frappe.db.get_value("Property", property, "property_name") or property
-		alert_staff(property, ("Hotel Admin", "Finance"),
-		            f"Night audit held - {name}", escape(f"{name}: {msg}"))
-	except Exception:
-		frappe.log_error(title=f"Night audit hold alert failed: {property}")
-	return {"held": True, "business_date": bd,
+	already_alerted = fingerprint and frappe.db.exists("Night Audit Log", {
+		"property": property, "business_date": bd, "run_trigger": "Scheduled",
+		"status": "Held", "alert_fingerprint": fingerprint})
+	if not already_alerted:
+		try:
+			name = frappe.db.get_value("Property", property, "property_name") or property
+			alert_staff(property, ("Night Auditor", "Finance", "Hotel Admin"),
+			            f"Night audit held - {name}", escape(f"{name}: {msg}"))
+		except Exception:
+			fingerprint = None
+			frappe.log_error(title=f"Night audit hold alert failed: {property}")
+	return {"held": True, "business_date": bd, "alert_fingerprint": fingerprint,
 	        "blockers": [{"key": c["key"], "title": c["title"],
 	                      "count": c["count"]} for c in blockers],
 	        "message": msg}
@@ -2463,9 +2506,6 @@ def eod_acknowledge(property: str, key: str, reason: str):
 	doc = frappe.get_doc("Night Audit Run", draft)
 	acks = [a for a in _loads(doc.acknowledgements, []) if a["key"] != key]
 	row = acknowledgement_rows([check], [key], reason)[0]
-	if key == "gl_control_tieout":
-		# Older draft rows cannot establish that the author was eligible at creation.
-		row["gl_variance_override"] = True
 	acks.append(row)
 	doc.acknowledgements = json.dumps(acks)
 	doc.save(ignore_permissions=True)

@@ -1,4 +1,9 @@
 {
+  "Remedy": "Medida corretiva",
+  "Fingerprint": "Impressão digital",
+  "Explained: consolidated after cutoff": "Explicado: consolidação após o fechamento",
+  "POS Invoice": "Fatura do ponto de venda",
+  "Consolidated Sales Invoice": "Fatura de venda consolidada",
   "{n} (partial)": "{n} (parcial)",
   "Restore outlet verification before closing the day.": "Restabeleça a verificação dos pontos de venda antes de fechar o dia.",
   "No payment methods are available for {currency}": "Nenhuma forma de pagamento está disponível para {currency}",
