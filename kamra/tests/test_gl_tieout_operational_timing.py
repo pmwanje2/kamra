@@ -7,6 +7,7 @@ from kamra.tests import test_p40_night_audit_gl_tieout as p40
 
 TILL = "Close the outlet till named below. Its bills then post to the general ledger and the control account balances."
 MERGE = "Wait for the POS merge to finish, then reload End of Day."
+POSTED = "Review the invoice posted after cutoff"
 FAILED = "Retry the failed POS merge named below before closing the business date."
 DEFAULT = "Reconcile the control account variance in Accounting before closing the business date."
 
@@ -20,6 +21,7 @@ class OperationalTiming(RateMatrixHarness):
 			("2", ["merge_queued", "open_till"], TILL),
 			("2", ["later_posting_date_unconsolidated"], TILL),
 			("2", ["unconsolidated_closed_till"], MERGE),
+			("2", ["consolidated_after_as_of_date"], POSTED),
 			("2-hard", ["merge_failed"], FAILED),
 			("1b", ["open_till"], DEFAULT), ("1a", [], DEFAULT), ("3", [], DEFAULT),
 		]:
@@ -42,10 +44,26 @@ class OperationalTiming(RateMatrixHarness):
 		self.assertEqual(na._redact_check_figures([check])[0]["summary"]["reconciling_items"],
 		                 [{k: v for k, v in item.items() if k != "amount"}])
 
+	def test_explained_cutoff_redaction_requires_proof_and_only_retains_operational_ids(self):
+		self.can_see_figures = False
+		summary = p40.TestP40NightAuditGlTieout.siteops_payload(self, 3)
+		timing = summary["reconciled_timing"]
+		timing["items"][0].update(pos_opening_entry="OPEN", pos_closing_entry="CLOSE", till="TILL", tax=91)
+		check = dict(key="gl_control_tieout", summary=summary, reconciled_timing=timing, items=[])
+		row, = self.night_audit._redact_check_figures([check])
+		self.assertNotIn("reconciled_timing", row)
+		self.assertEqual(row["summary"], {
+			"status": "Balanced", "in_balance": True, "category": 3, "reconciliation": "explained",
+			"figures_hidden": True, "reconciled_timing": {"proof": "P", "items": [{
+				"pos_invoice": "INV-TEST-0001", "pos_opening_entry": "OPEN", "pos_closing_entry": "CLOSE", "till": "TILL"}]}})
+		timing["amount"] += 1
+		row, = self.night_audit._redact_check_figures([check])
+		self.assertIsNone(row["summary"])
+
 	def test_translations(self):
 		for path in (Path(__file__).parents[1] / "translations").glob("*.csv"):
 			with path.open(encoding="utf-8-sig") as source:
 				rows = {row[0]:row[1] for row in csv.reader(source) if len(row) >= 2}
-			for key in (TILL, MERGE, FAILED):
+			for key in (TILL, MERGE, FAILED, POSTED):
 				self.assertTrue(rows.get(key), (path, key))
 				self.assertNotEqual(rows[key], key)

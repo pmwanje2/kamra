@@ -154,6 +154,62 @@ describe("Operational GL tie-out", () => {
       in_balance: balanced, variance_kind: "timing", reconciling_items: reasons.map(reason => ({reason}))})).toBe(expected)
   })
 
+  it("directs a completed merge to the posted sales invoice", async () => {
+    const summary = {...openTillTieOut(), reconciling_items: [{reason: "consolidated_after_as_of_date", sales_invoice: "SI-LATE"}]}
+    await renderVarianceCheck({summary, category: "2"})
+    expect(tieOutState(summary)).not.toBe("pending_merge")
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')!
+    expect(card.textContent).toContain("Review the invoice posted after cutoff")
+    expect(card.textContent).toContain("SI-LATE")
+    expect(host.textContent).not.toContain("Wait for the POS merge")
+  })
+
+  it.each([true, false])("names both entries on failed merges (redacted %s)", async redacted => {
+    const item = {reason: "merge_failed", pos_opening_entry: "POS-OPE-1", pos_closing_entry: "POS-CLO-1"}
+    const summary = {...(redacted ? {status: "Variance"} : openTillTieOut()), category: "2-hard", reconciling_items: [item]}
+    await renderVarianceCheck({summary, category: "2-hard"})
+    const strip = host.querySelector('[aria-label="Cause of the difference"]')!
+    expect(strip.textContent).toMatch(/POS Opening Entry\s*[:·]?\s*POS-OPE-1/)
+    expect(strip.textContent).toMatch(/POS Closing Entry\s*[:·]?\s*POS-CLO-1/)
+  })
+
+  it("deep-links an opening entry without a till alias", async () => {
+    vi.stubGlobal("kamra_erp_pos_url", "/pos")
+    const summary = {...openTillTieOut(), reconciling_items: [{reason: "open_till", pos_opening_entry: "POS-OPE-REF"}]}
+    await renderVarianceCheck({summary})
+    expect(host.querySelector('[aria-label="Cause of the difference"] a')?.getAttribute("href")).toBe("/pos/open-entries?entry=POS-OPE-REF")
+  })
+
+  it("shows operational cutoff references to a cashier without amounts", async () => {
+    const summary = {category: 3, status: "Balanced", in_balance: true, figures_hidden: true, reconciliation: "explained",
+      reconciled_timing: {proof: "P", items: [{pos_invoice: "POS-REDACTED", pos_opening_entry: "OPEN-3", pos_closing_entry: "CLOSE-3"}]}}
+    await renderVarianceCheck({summary, category: 3, count: 0, items: []})
+    const card = host.querySelector('[data-tieout-state="explained"]')!
+    expect(card.textContent).toContain("Control Tie-Out: Balanced")
+    expect(card.textContent).toContain("Explained cutoff")
+    for (const id of ["POS-REDACTED", "OPEN-3", "CLOSE-3"]) expect(card.querySelector("details")?.textContent).toContain(id)
+    expect(card.textContent).not.toMatch(/Amount|Tolerance|Subledger|Accounting GL minus/)
+  })
+
+  it("asks for configuration help for an unverified zero-count block", async () => {
+    await renderVarianceCheck({summary: null, category: "1a", unverified: true, count: 0, items: []})
+    const heading = [...host.querySelectorAll("h3")].find(el => el.textContent?.includes("Accounting GL control tie-out"))!
+    const block = heading.parentElement!.parentElement!
+    expect(block.textContent).toMatch(/control account mappings/i)
+    expect(block.textContent).not.toContain("manual journal entries")
+    const ask = [...block.querySelectorAll("button")].find(b => b.textContent?.includes("Ask"))!
+    await act(async () => ask.click())
+    expect(host.textContent).toMatch(/2026-11-24.*verif/i)
+    expect(host.textContent).not.toContain("unexplained variance")
+  })
+
+  it("explains a pending merge approval after the till has closed", async () => {
+    await renderVarianceCheck({category: "2", can_override_gl_variance: true, approvable: true,
+      summary: {...openTillTieOut(), reconciling_items: [{reason: "merge_queued"}]}})
+    expect(host.textContent).toMatch(/until the POS merge finishes.*10 characters/)
+    expect(host.textContent).not.toContain("until the till closes")
+  })
+
   it("places amber timing evidence above the control rows and opens an evidence-specific assistant prompt", async () => {
     vi.stubGlobal("kamra_erp_pos_url", "/pos")
     const summary = openTillTieOut()
@@ -204,10 +260,10 @@ describe("Operational GL tie-out", () => {
   it("ships translated operational labels with matching placeholders", () => {
     const dictionaries = import.meta.glob<Record<string,string>>("../src/i18n/locales/*.json", {eager:true, import:"default"})
     expect(Object.keys(dictionaries)).toHaveLength(8)
-    const fixes = ["pending_till", "pending_merge", "merge_failed"].map(state => CHECK_FIXES[`gl_control_tieout:${state}`])
+    const fixes = ["pending_till", "pending_merge", "merge_failed", "unverified", "posted_cutoff"].map(state => CHECK_FIXES[`gl_control_tieout:${state}`])
     const guidance = fixes.flatMap(fix => [fix.why, ...fix.steps.map(step => step.text), ...(fix.override ? [fix.override] : []), fix.ask(1, "2026-11-24")])
     for (const dict of Object.values(dictionaries)) for (const key of [...guidance, CHECK_FIXES.gl_control_tieout.ask(1, "2026-11-24"),
-      "held by {name}", "Timing only. It clears when the till closes and its bills post.", "Timing only. It clears when the POS merge finishes.",
+      "POS Opening Entry", "POS Closing Entry", "Posted after cutoff", "held by {name}", "Timing only. It clears when the till closes and its bills post.", "Timing only. It clears when the POS merge finishes.",
       "The POS merge failed. Retry it; the difference then clears.","Balanced","Variance","Subledger","Accounting GL","Control Tie-Out: Balanced","Control Tie-Out: Variance ({amount})","Control Tie-Out: {state} ({amount})","Pending till close","Pending POS merge","POS consolidation failed","Explained cutoff","Cause of the difference","Accounting GL minus subledger"]) {
       expect(dict[key], key).toBeTruthy()
       expect(dict[key]).not.toBe(key)

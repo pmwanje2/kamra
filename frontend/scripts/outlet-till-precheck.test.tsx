@@ -289,7 +289,7 @@ it("shows unverified room postings and a cashier warning when outlet verificatio
 
 const cutoff = "consolidated_after_as_of_date"
 const cases = [
-  { reason: cutoff, url: "", link: false, instruction: "Wait for the POS merge", kind: "timing", allowed: false },
+  { reason: cutoff, url: "", link: false, instruction: "Review the invoice posted after cutoff", kind: "timing", allowed: false },
   { reason: cutoff, extraReason: "open_till", url: "", link: false, instruction: "Close till", kind: "timing", allowed: false },
   { reason: "open_till", url: "", link: false, instruction: "Close till", kind: "mixed", allowed: true },
   { reason: "open_till", redacted: true, url: "", link: false, instruction: "Close till", kind: "timing", allowed: false },
