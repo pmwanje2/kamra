@@ -1594,7 +1594,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.assertEqual(api.transfer_folio_charges(source, selection, **args), replay)
 		frappe.db.delete("Agent Action Log", {"reference_name": target, "transfer_group_key": "mixed"})
 		self.assertEqual(api.transfer_folio_charges(source, selection, **args), replay)
-		with self.assertRaisesRegex(frappe.ValidationError, "not found"):
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
 			api.transfer_folio_charges(source, [standing, "missing-line"], **args)
 
 	def test_zero_price_replay_keeps_source_and_selection_identity(self):
@@ -1613,8 +1613,118 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		for source, row, args, result in requests:
 			with self.subTest(source=source):
 				self.assertEqual(api.transfer_folio_charges(source, [row], **args), dict(result, idempotent_replay=1))
-			with self.assertRaisesRegex(frappe.ValidationError, "not found"):
+			with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
 				api.transfer_folio_charges(source, ["unknown-charge"], **args)
+
+	def _check_transfer_retry_identity(self, rate, batch_size, *, legacy=False):
+		from kamra import api
+
+		stay, source = self._daily_folio()
+		target = folio_mod.open_window(stay.name, window_no=2)
+		other = folio_mod.open_window(stay.name, window_no=3)
+		voided = self._append_transfer_line(source, 15)
+		folio_mod.void_charge(source, voided, "No service")
+		pair = sorted(folio_mod.void_pairs(frappe.get_doc("Folio", source)))
+		moved = [self._append_transfer_line(source, rate) for _ in range(batch_size)]
+		standing = self._append_transfer_line(source, rate)
+		key = "retry-1"
+
+		def transfer(rows, destination):
+			return api.transfer_folio_charges(source, rows, to_folio=destination, idempotency_key=key)
+
+		result = transfer(moved + pair, target)
+		expected = {"ok": True, "moved": batch_size, "to_folio": target}
+		self.assertEqual(result, expected)
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": target, "transfer_group_key": key})
+		received = frappe.get_doc("Folio", target).charges
+		if legacy:
+			for old, new in zip(moved, received, strict=True):
+				self._clear_legacy_transfer_fields(source, target, old, new.name, old_key=key)
+			frappe.db.set_value("Agent Action Log", receipt, "after_snapshot",
+			                    frappe.as_json({"from_folio": source, "moved": batch_size}))
+
+		for receipt_present in (True, False):
+			if not receipt_present:
+				if legacy:
+					# Pre-receipt installations still logged an unkeyed transfer audit event.
+					frappe.db.set_value("Agent Action Log", receipt, {"transfer_group_key": None, "after_snapshot": None})
+				else:
+					frappe.db.delete("Agent Action Log", {"name": receipt})
+			for rows in (moved, pair + list(reversed(moved))):
+				with self.subTest(receipt=receipt_present, exact=rows):
+					self.assertEqual(transfer(rows, target), dict(expected, idempotent_replay=1))
+
+			conflicts = [("different charge", [standing], target), ("superset", moved + [standing], target),
+			             ("different destination", moved, other)]
+			if batch_size > 1:
+				conflicts.append(("subset", moved[:1], target))
+			for case, rows, destination in conflicts:
+				with self.subTest(receipt=receipt_present, case=case):
+					# Isolate each attempt: a bad retry on the RED implementation can move a real row.
+					frappe.db.savepoint("retry_identity_case")
+					try:
+						with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+							transfer(rows, destination)
+						self.assertEqual(frappe.db.get_value("Folio Charge", standing, "parent"), source)
+						self.assertEqual({c.name for c in frappe.get_doc("Folio", target).charges},
+						                 {c.name for c in received})
+						self.assertFalse(frappe.get_doc("Folio", other).charges)
+					finally:
+						frappe.db.rollback(save_point="retry_identity_case")
+
+	def test_single_transfer_retry_identity(self):
+		self._check_transfer_retry_identity(30, 1)
+
+	def test_zero_price_single_transfer_retry_identity(self):
+		self._check_transfer_retry_identity(0, 1)
+
+	def test_batch_transfer_retry_identity(self):
+		self._check_transfer_retry_identity(30, 2)
+
+	def test_zero_price_batch_transfer_retry_identity(self):
+		self._check_transfer_retry_identity(0, 2)
+
+	def test_legacy_batch_transfer_retry_identity(self):
+		self._check_transfer_retry_identity(30, 2, legacy=True)
+
+	def test_legacy_zero_price_transfer_retry_identity(self):
+		self._check_transfer_retry_identity(0, 1, legacy=True)
+
+	def test_legacy_zero_transfer_cannot_reuse_key_after_all_audits_are_pruned(self):
+		from kamra import api
+
+		stay, source = self._daily_folio()
+		target = folio_mod.open_window(stay.name, window_no=2)
+		first, second = [self._append_transfer_line(source, 0) for _ in range(2)]
+		args = {"to_folio": target, "idempotency_key": "old-zero"}
+		api.transfer_folio_charges(source, [first], **args)
+		received, = frappe.get_doc("Folio", target).charges
+		self._clear_legacy_transfer_fields(source, target, first, received.name, old_key="old-zero")
+		frappe.db.delete("Agent Action Log", {"reference_name": target, "action_type": "transfer_charges"})
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [source, target])})
+		# The old zero posting has no reversal to identify its receiving child.
+		# Incomplete evidence must never authorize another standing charge.
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(source, [second], **args)
+		self.assertEqual(frappe.db.get_value("Folio Charge", second, "parent"), source)
+
+	def test_receipt_free_batch_identity_survives_one_onward_move(self):
+		from kamra import api
+
+		stay, source = self._daily_folio()
+		target = folio_mod.open_window(stay.name, window_no=2)
+		third = folio_mod.open_window(stay.name, window_no=3)
+		originals = [self._append_transfer_line(source, rate) for rate in (0, 30)]
+		args = {"to_folio": target, "idempotency_key": "mixed-batch"}
+		result = api.transfer_folio_charges(source, originals, **args)
+		zero = frappe.db.get_value("Folio Charge", {"parent": target, "amount": 0})
+		api.transfer_folio_charges(target, [zero], to_folio=third, idempotency_key="onward")
+		frappe.db.delete("Agent Action Log", {"reference_name": target, "transfer_group_key": "mixed-batch"})
+		with self.subTest(case="exact original batch"):
+			self.assertEqual(api.transfer_folio_charges(source, originals, **args), dict(result, idempotent_replay=1))
+		with self.subTest(case="surviving subset"):
+			with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+				api.transfer_folio_charges(source, originals[1:], **args)
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
