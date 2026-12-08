@@ -7,7 +7,7 @@
   "{n} (partial)": "{n} (جزئي)",
   "Restore outlet verification before closing the day.": "استعد إمكانية التحقق من نقاط البيع قبل إقفال اليوم.",
   "No payment methods are available for {currency}": "لا تتوفر طرق دفع بعملة {currency}",
-  "Finance or Hotel Admin must close": "يجب أن يُغلق اليوم أحد موظفي المالية أو مسؤول الفندق",
+  "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.": "يجب أن يوافق فريق المالية أو مسؤول الفندق على تجاوز فرق مطابقة دفتر الأستاذ في الخطوة 4 قبل إقفال اليوم.",
   "Select a property.": "اختر منشأة.",
   "Timing variance": "فرق التوقيت",
   "Unexplained variance": "فرق غير مفسر",

@@ -610,18 +610,7 @@ export default function EndOfDayWizard() {
     setErr(null)
     try {
       await eodProgress(property, { notes })
-      // The outlet close gate reads cutoff acknowledgements from this request.
-      const gl = state.checks.find(check => check.key === "gl_control_tieout")
-      const cutoffAck = isCutoffTiming(gl?.summary)
-        ? state.acknowledgements.find(ack => ack.key === "gl_control_tieout")
-        : undefined
-      const acknowledge = ["gl_control_tieout"]
-      const openTills = state.checks.find(check => check.key === "open_tills")
-      if (gl?.summary?.reconciling_items?.some(item => item.till) &&
-          (openTills?.severity === "warn" || state.acknowledgements.some(ack => ack.key === "open_tills"))) {
-        acknowledge.push("open_tills")
-      }
-      const out = await runNightAudit(property, cutoffAck && { acknowledge, note: cutoffAck.note })
+      const out = await runNightAudit(property)
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
         setParams({ audit: out.audit })
@@ -647,7 +636,7 @@ export default function EndOfDayWizard() {
   const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
   const savedGlApproval = state.acknowledgements.some(a => a.key === "gl_control_tieout" && a.gl_variance_override)
-  const cutoffCloseBlocked = !savedGlApproval && isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
+  const cutoffCloseBlocked = !savedGlApproval && glTieOutCheck?.summary?.status === "Variance" && isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
   const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(c =>
     requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c)),
   )
@@ -1087,7 +1076,7 @@ export default function EndOfDayWizard() {
       {!state.ran && ownerBlocker && (
         <div id="audit-blocker-owner" className="print:hidden">
           <Message tone="block">
-            {cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role ? t("Finance or Hotel Admin must close") : <>
+            {cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role ? t("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.") : <>
               <strong>{t(ownerBlocker.title)}</strong>{" — "}
               {ownerBlocker.unverified
                 ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")

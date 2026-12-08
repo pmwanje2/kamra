@@ -6079,7 +6079,7 @@ def _invoice_guest(res) -> dict:
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
+@require_roles("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Kamra Agent")
 def run_night_audit(property: str, business_date: str | None = None,
                     acknowledge=None, note: str | None = None):
 	"""Close the current business date. Refused while a blocking pre-check

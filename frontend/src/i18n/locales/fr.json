@@ -7,7 +7,7 @@
   "{n} (partial)": "{n} (partiel)",
   "Restore outlet verification before closing the day.": "Rétablissez la vérification des points de vente avant de clôturer la journée.",
   "No payment methods are available for {currency}": "Aucun mode de paiement disponible en {currency}",
-  "Finance or Hotel Admin must close": "Le service financier ou un administrateur de l’hôtel doit clôturer la journée",
+  "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.": "Le service financier ou un administrateur de l’hôtel doit approuver la dérogation au rapprochement du grand livre à l’étape 4 avant la clôture de la journée.",
   "Select a property.": "Sélectionnez un établissement.",
   "Timing variance": "Écart de rattachement",
   "Unexplained variance": "Écart inexpliqué",

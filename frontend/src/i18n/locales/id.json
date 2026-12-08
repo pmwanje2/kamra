@@ -8,7 +8,7 @@
   "{n} (partial)": "{n} (sebagian)",
   "Restore outlet verification before closing the day.": "Pulihkan verifikasi gerai sebelum menutup hari.",
   "No payment methods are available for {currency}": "Tidak ada metode pembayaran yang tersedia untuk {currency}",
-  "Finance or Hotel Admin must close": "Bagian Keuangan atau Admin Hotel harus menutup hari operasional",
+  "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.": "Bagian Keuangan atau Admin Hotel harus menyetujui pengecualian rekonsiliasi buku besar pada langkah 4 sebelum penutupan hari.",
   "Select a property.": "Pilih properti.",
   "Unknown property.": "Properti tidak dikenal.",
   "Timing variance": "Selisih waktu pencatatan",

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import inspect
 from html import escape
+import hashlib
 import json
 import re
 
@@ -50,7 +51,7 @@ from kamra.labels import room_type_label
 from kamra.authz import require_roles
 
 AUDIT_ROLES = ("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
-GL_VARIANCE_OVERRIDE_ROLES = {"Finance", "Hotel Admin"}
+GL_VARIANCE_OVERRIDE_ROLES = ("Finance", "Accounts Manager", "Hotel Admin")
 
 RUN_AND_REPORT = "Run and report exceptions"
 HOLD_AND_ALERT = "Hold and alert"
@@ -127,8 +128,22 @@ def _guest_folio(reservation: str) -> dict:
 	return row or {}
 
 
+def _hold_item_digest(items: list) -> str:
+	"""Stable document identities, independent of display order or changing till totals."""
+	keys = ("source", "name", "session", "order", "bill", "reservation", "folio", "account",
+	        "room_id", "outlet", "terminal", "currency", "pos_invoice", "key")
+	rows = []
+	for item in items:
+		identity = {key: item[key] for key in keys if item.get(key) is not None}
+		rows.append(json.dumps(identity or item, sort_keys=True, default=str))
+	return hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
+
+
 def _check(key: str, title: str, severity: str, items: list, action: str,
            resolve: str | None = None, **extra) -> dict:
+	if len(items) > MAX_ITEMS:
+		# The UI receives a sample. Changes beyond the sample also change a hold.
+		extra["hold_item_digest"] = _hold_item_digest(items)
 	return {
 		"key": key,
 		"title": title,
@@ -942,8 +957,16 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 	return result
 
 
+def has_cutoff_close_role(user: str | None = None) -> bool:
+	# Administrator inherits all effective roles. Approval needs an actual assignment.
+	assigned_candidates = set(GL_VARIANCE_OVERRIDE_ROLES).intersection(frappe.get_roles(user))
+	return bool(assigned_candidates) and bool(frappe.db.exists("Has Role", {
+		"parenttype": "User", "parent": user or frappe.session.user, "role": ("in", tuple(assigned_candidates)),
+	}))
+
+
 def can_override_gl_variance(property: str, user: str | None = None) -> bool:
-	return bool(GL_VARIANCE_OVERRIDE_ROLES.intersection(frappe.get_roles(user))) and (
+	return has_cutoff_close_role(user) and (
 		_setting(property, "allow_na_gl_variance_override") == 1
 	)
 
@@ -996,6 +1019,8 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	status = str(result.get("status") or "").strip()
 	metadata = {k: result[k] for k in ("category", "remedy", "fingerprint", "reconciliation", "reconciled_timing")
 	            if k in result}
+	if code := result.get("refusal_code") or result.get("error_code"):
+		metadata["refusal_code"] = code
 	if "approvable" in result:
 		metadata["approvable"] = False
 	controls = [dict(row) for row in (result.get("controls") or []) if isinstance(row, dict)]
@@ -1016,20 +1041,14 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	eligible = _tieout_permits_override(result)
 	if "approvable" in result:
 		metadata["approvable"] = eligible
-	can_override = eligible and can_override_gl_variance(property)
-	has_cutoff_close_role = None
-	if "approvable" not in result and is_cutoff_timing(result):
-		# The POS close gate requires an assigned role even for Administrator.
-		has_cutoff_close_role = bool(frappe.db.exists("Has Role", {
-			"parenttype": "User", "parent": frappe.session.user, "role": ("in", tuple(GL_VARIANCE_OVERRIDE_ROLES)),
-		}))
-		can_override = can_override and has_cutoff_close_role
+	assigned = has_cutoff_close_role()
+	can_override = eligible and assigned and _setting(property, "allow_na_gl_variance_override") == 1
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		None, unverified=False, summary=result,
-		can_override_gl_variance=can_override, has_cutoff_close_role=has_cutoff_close_role, **metadata)
+		can_override_gl_variance=can_override, has_cutoff_close_role=assigned, **metadata)
 
 
 def _ack_metadata(ack: dict) -> dict:
@@ -1379,7 +1398,7 @@ def _loads(raw, default):
 
 
 def _approval_evidence_changed(check: dict, row: dict) -> bool:
-	return bool(check.get("fingerprint") and row.get("evidence") and row["evidence"] != check["fingerprint"])
+	return (check.get("fingerprint") or None) != (row.get("evidence") or None)
 
 
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
@@ -1393,6 +1412,7 @@ def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]
 		if row["key"] != "gl_control_tieout" or (
 			verified_variance and row.get("gl_variance_override") is True
 			and not _approval_evidence_changed(gl, row)
+			and (row.get("evidence") or row.get("by") == frappe.session.user)
 			and not row.get("auto") and row.get("by")
 			and len((row.get("note") or "").strip()) >= 10
 			and can_override_gl_variance(property, row["by"])
@@ -1829,6 +1849,8 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 	users = frappe.get_all("User", filters={
 		"name": ("in", list(users) or [""]), "enabled": 1,
 		"user_type": "System User"}, fields=["name", "email"])
+	from kamra.authz import restricted_properties
+	users = [u for u in users if (scope := restricted_properties(u.name)) is None or property in scope]
 	for u in users:
 		try:
 			frappe.get_doc({"doctype": "Notification Log", "for_user": u.name,
@@ -1860,7 +1882,12 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	details = {k: gl[k] for k in ("refusal_code", "category", "remedy", "fingerprint") if gl.get(k)}
 	if details:
 		summary += " · " + " · ".join(f"{key}: {value}" for key, value in details.items())
-	fingerprint = gl.get("fingerprint") or ("unavailable" if gl else None)
+	states = [
+		(c["key"], c["count"], bool(c.get("unverified")), c.get("hold_item_digest") or _hold_item_digest(c.get("items") or []))
+		for c in blockers
+	]
+	state = [sorted(states), gl.get("fingerprint"), gl.get("category"), gl.get("refusal_code")]
+	fingerprint = hashlib.sha256(json.dumps(state).encode()).hexdigest()
 	guidance = ("Resolve the checks and run the audit from End of Day."
 	            if any(blocker_requires_resolution(c) for c in blockers)
 	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
@@ -1871,17 +1898,19 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	           after_snapshot={"business_date": bd, **details,
 	                           "blockers": [{"key": c["key"], "count": c["count"]}
 	                                        for c in blockers]})
-	already_alerted = fingerprint and frappe.db.exists("Night Audit Log", {
+	previous = frappe.db.get_value("Night Audit Log", {
 		"property": property, "business_date": bd, "run_trigger": "Scheduled",
-		"status": "Held", "alert_fingerprint": fingerprint})
-	if not already_alerted:
+		"status": "Held", "alert_fingerprint": ("is", "set")}, "alert_fingerprint", order_by="creation desc")
+	if fingerprint != previous:
 		try:
 			name = frappe.db.get_value("Property", property, "property_name") or property
-			alert_staff(property, ("Night Auditor", "Finance", "Hotel Admin"),
+			alert_staff(property, ("Night Auditor", *GL_VARIANCE_OVERRIDE_ROLES),
 			            f"Night audit held - {name}", escape(f"{name}: {msg}"))
 		except Exception:
 			fingerprint = None
 			frappe.log_error(title=f"Night audit hold alert failed: {property}")
+	else:
+		fingerprint = None  # Only an alerted run advances the saved state.
 	return {"held": True, "business_date": bd, "alert_fingerprint": fingerprint,
 	        "blockers": [{"key": c["key"], "title": c["title"],
 	                      "count": c["count"]} for c in blockers],
@@ -2423,7 +2452,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*AUDIT_ROLES)
+@require_roles(*AUDIT_ROLES, "Accounts Manager")
 def eod_session(property: str, audit: str | None = None):
 	"""Open (or resume) End of Day for the property's current business date:
 	the draft run that keeps the wizard's progress, every pre-check and
@@ -2437,7 +2466,7 @@ def eod_session(property: str, audit: str | None = None):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*AUDIT_ROLES)
+@require_roles(*AUDIT_ROLES, "Accounts Manager")
 def eod_progress(property: str, step: int | None = None,
                  status: str | None = None, key: str | None = None,
                  notes: str | None = None):
@@ -2480,7 +2509,7 @@ def eod_progress(property: str, step: int | None = None,
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*AUDIT_ROLES)
+@require_roles(*AUDIT_ROLES, "Accounts Manager")
 def eod_acknowledge(property: str, key: str, reason: str):
 	"""Acknowledge a blocking check with a reason so End of Day can go on.
 	Who and when are recorded on the run and in the Activity log."""
@@ -2648,7 +2677,7 @@ def no_show_credits(property: str) -> list[dict]:
 
 
 @frappe.whitelist()
-@require_roles(*AUDIT_ROLES)
+@require_roles(*AUDIT_ROLES, "Accounts Manager")
 def eod_overview():
 	"""Manage End of Day: one row per property the user can access - the
 	business date, the property's local time, arrivals and departures

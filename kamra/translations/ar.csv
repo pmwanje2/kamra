@@ -3223,7 +3223,7 @@ Default,افتراضي
 Outlet verification unavailable. Figures shown are partial.,تعذّر التحقق من بيانات منافذ البيع. الأرقام المعروضة جزئية.
 Select a property.,اختر منشأة.
 Night audit is blocked: {0},التدقيق الليلي متوقف: {0}
-Finance or Hotel Admin must close,يجب أن يُغلق اليوم أحد موظفي المالية أو مسؤول الفندق
+Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.,يجب أن يوافق فريق المالية أو مسؤول الفندق على تجاوز فرق مطابقة دفتر الأستاذ في الخطوة 4 قبل إقفال اليوم.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] أكّد هويتك عبر تسجيل الدخول المركزي لإعداد رمز PIN.
 No foreign cash payment method is enabled at this property.,لا توجد وسيلة دفع نقدي بالعملة الأجنبية مفعّلة في هذا الفندق.
 Fixed Charge Posting Key,مفتاح ترحيل الرسوم الثابتة

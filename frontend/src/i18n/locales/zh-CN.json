@@ -7,7 +7,7 @@
   "{n} (partial)": "{n}（部分）",
   "Restore outlet verification before closing the day.": "请先恢复营业点核验，再进行日结。",
   "No payment methods are available for {currency}": "没有可用于 {currency} 的付款方式",
-  "Finance or Hotel Admin must close": "须由财务人员或酒店管理员日结",
+  "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.": "财务人员或酒店管理员须在第 4 步批准总账对账差异后才能日结。",
   "Select a property.": "请选择酒店。",
   "Timing variance": "时间性差异",
   "Unexplained variance": "未解释差异",

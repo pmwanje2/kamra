@@ -4024,8 +4024,13 @@ def run_night_audit(property: str, business_date: str | None = None,
 		raw_acks = (frappe.db.get_value("Night Audit Run", draft_name, "acknowledgements")
 		            if draft_name else None)
 		drafted = {a["key"]: a for a in na.draft_acknowledgements(property, checks, raw_acks)}
-		if gl_blocker and any(row.get("key") == gl_blocker["key"] and na._approval_evidence_changed(gl_blocker, row)
-		                      for row in na._loads(raw_acks, [])):
+		saved_gl = next((row for row in na._loads(raw_acks, [])
+		                 if row.get("key") == "gl_control_tieout" and row.get("gl_variance_override") is True), {})
+		if gl_blocker and not gl_blocker.get("fingerprint"):
+			# A legacy bridge cannot bind a saved approval to the current variance.
+			# Validate any explicitly supplied inline approval below, under this caller.
+			drafted.pop("gl_control_tieout", None)
+		if gl_blocker and saved_gl and na._approval_evidence_changed(gl_blocker, saved_gl):
 			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
 		if (gl_blocker and gl_blocker["key"] not in drafted and na.is_cutoff_timing(gl_blocker.get("summary") or {})
 		        and not gl_blocker.get("can_override_gl_variance")):
@@ -4034,10 +4039,14 @@ def run_night_audit(property: str, business_date: str | None = None,
 					frappe._("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy."),
 					frappe.PermissionError,
 				)
-			frappe.throw(frappe._("Finance or Hotel Admin must close"), frappe.PermissionError)
+			frappe.throw(frappe._("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."), frappe.PermissionError)
 		keys = na.parse_keys(acknowledge)
 		if gl_blocker and gl_blocker["key"] in keys and gl_blocker["key"] not in drafted:
-			na.validate_gl_variance_override(property, gl_blocker, (note or "").strip())
+			reason = (note or "").strip()
+			if saved_gl and saved_gl.get("by") != frappe.session.user and reason == saved_gl.get("note"):
+				# Older wizard clients echo the previous approver's note on Close.
+				frappe.throw(frappe._("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."))
+			na.validate_gl_variance_override(property, gl_blocker, reason)
 		missing = [c for c in blockers
 		           if c["key"] not in keys and c["key"] not in drafted]
 		if missing:
@@ -4391,7 +4400,10 @@ def _scheduled_retry_at(property: str, business_date, local_now, due):
 	last = frappe.db.get_value("Night Audit Log", {
 		"property": property, "run_trigger": "Scheduled", "business_date": business_date,
 	}, ["status", "started_at"], order_by="started_at desc, creation desc", as_dict=True)
-	if not last:
+	if not last or frappe.db.exists("Night Audit Run", {
+		"property": property, "business_date": business_date, "status": ("in", ("Completed", "Completed with Warnings")),
+	}):
+		# Let the scheduler advance a stuck business date from its completed run.
 		return due
 	started = local_now - (now_datetime() - last.started_at)
 	if last.status == "Held":

@@ -7,7 +7,7 @@
   "{n} (partial)": "{n} (bahagyang bilang)",
   "Restore outlet verification before closing the day.": "Ibalik ang kakayahang ma-verify ang mga outlet bago isara ang araw.",
   "No payment methods are available for {currency}": "Walang magagamit na paraan ng pagbabayad para sa {currency}",
-  "Finance or Hotel Admin must close": "Dapat isara ng Finance o Hotel Admin ang araw",
+  "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.": "Kailangang aprubahan ng Finance o Hotel Admin ang eksepsiyon sa pagtutugma ng pangkalahatang ledger sa hakbang 4 bago isara ang araw.",
   "Select a property.": "Pumili ng property.",
   "Unknown property.": "Hindi kilalang property.",
   "Timing variance": "Pagkakaiba sa oras ng pagtatala",

@@ -251,7 +251,7 @@ function businessDateChanged<T>(result: T): T {
   return result
 }
 
-export const runNightAudit = (property: string, cutoff?: { acknowledge: string[]; note: string }) =>
+export const runNightAudit = (property: string, override?: { acknowledge: string[]; note: string }) =>
   call<{
     audit?: string
     already_ran?: boolean
@@ -266,7 +266,7 @@ export const runNightAudit = (property: string, cutoff?: { acknowledge: string[]
     amount_posted?: number
     no_shows_flagged?: number
     next_business_date?: string
-  }>("kamra.api.run_night_audit", { property, ...cutoff }).then(businessDateChanged)
+  }>("kamra.api.run_night_audit", { property, ...override }).then(businessDateChanged)
 
 export const auditHistory = (property: string, limit = 60, from_date?: string, to_date?: string) =>
   call<RunRow[]>("kamra.night_audit.night_audit_history", {

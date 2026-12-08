@@ -7,7 +7,7 @@
   "{n} (partial)": "{n} (parcial)",
   "Restore outlet verification before closing the day.": "Restabeleça a verificação dos pontos de venda antes de fechar o dia.",
   "No payment methods are available for {currency}": "Nenhuma forma de pagamento está disponível para {currency}",
-  "Finance or Hotel Admin must close": "O financeiro ou o administrador do hotel deve fechar o dia",
+  "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.": "O financeiro ou a administração do hotel deve aprovar a exceção à conciliação contábil na etapa 4 antes do fechamento do dia.",
   "Select a property.": "Selecione um estabelecimento.",
   "Timing variance": "Diferença temporal",
   "Unexplained variance": "Diferença sem explicação",
