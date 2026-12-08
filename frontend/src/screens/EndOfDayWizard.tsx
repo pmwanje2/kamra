@@ -433,14 +433,14 @@ function CheckBlock({
   const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check)))
   const minReasonLen = financeOverride ? 10 : 3
   const glState = financeOverride && check.summary ? tieOutState(check.summary) : undefined
-  const pending = glState === "pending_till" || glState === "pending_merge"
+  const timing = glState === "pending_till" || glState === "pending_merge" || glState === "posted_cutoff"
   const needsAttention = check.count > 0 || !!check.unverified
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">
           {t(check.title)}{" "}
-          <Badge tone={pending || glState === "unverified" || check.unverified ? "amber" : check.count === 0 ? "green" : check.severity === "block" ? "rose" : check.severity === "warn" ? "amber" : "zinc"}>
+          <Badge tone={timing || glState === "unverified" || check.unverified ? "amber" : check.count === 0 ? "green" : check.severity === "block" ? "rose" : check.severity === "warn" ? "amber" : "zinc"}>
             {check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
@@ -466,9 +466,10 @@ function CheckBlock({
       )}
       {children}
       {blocking && !ack && !state.ran && canOverride && (
-        <div className={cn("rounded-lg border p-3", pending ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/60")}>
-          <p className={cn("text-xs", pending ? "text-warning-ink" : "text-danger-ink")}>
-            {pending ? t("This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.") : minReasonLen >= 10
+        <div className={cn("rounded-lg border p-3", timing ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/60")}>
+          <p className={cn("text-xs", timing ? "text-warning-ink" : "text-danger-ink")}>
+            {glState === "pending_merge" ? t("This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.")
+              : glState === "pending_till" ? t("This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.") : minReasonLen >= 10
               ? t("This blocks the audit. Reconcile the variance above, or override with an explanatory note of at least 10 characters if policy permits.")
               : t("This blocks the audit. Fix it above, or override it with a reason - your name and the time are recorded on the audit.")}
           </p>

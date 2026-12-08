@@ -35,13 +35,13 @@ export interface ReconcilingItem {
 
 export const TIEOUT_REASON_GROUPS = {
   till: new Set(["open_till", "later_posting_date_unconsolidated"]),
-  merge: new Set(["merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender", "consolidated_after_as_of_date"]),
+  merge: new Set(["merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender"]),
 }
 
 export const tieOutLabels = {
   balanced: "Balanced", explained: "Explained cutoff", pending_till: "Pending till close",
   pending_merge: "Pending POS merge", merge_failed: "POS consolidation failed",
-  variance: "Variance", unverified: "Not verified",
+  posted_cutoff: "Posted after cutoff", variance: "Variance", unverified: "Not verified",
 } as const
 export type TieOutState = keyof typeof tieOutLabels
 
@@ -56,7 +56,9 @@ export function tieOutState(summary?: ControlTieOutSummary | null): TieOutState 
   if (summary.category == null && summary.status === "Balanced" && summary.in_balance) return "balanced"
   if (String(summary.category) === "2" || (summary.category == null && summary.variance_kind === "timing")) {
     if (reasons.some(reason => TIEOUT_REASON_GROUPS.till.has(reason))) return "pending_till"
-    if (reasons.length && reasons.every(reason => TIEOUT_REASON_GROUPS.merge.has(reason))) return "pending_merge"
+    const outstanding = reasons.filter(reason => reason !== "consolidated_after_as_of_date")
+    if (reasons.length && !outstanding.length) return "posted_cutoff"
+    if (outstanding.length && outstanding.every(reason => TIEOUT_REASON_GROUPS.merge.has(reason))) return "pending_merge"
   }
   return "variance"
 }
@@ -69,14 +71,15 @@ interface TieOutEvidence {
   fingerprint?: string | null
   reconciliation?: "explained"
   reconciled_timing?: {
-    amount: number
+    amount?: number
     proof: string
-    fingerprint: string
-    items?: { reason: string; pos_invoice: string; sales_invoice?: string | null; consolidated_invoice?: string; amount: number }[]
+    fingerprint?: string
+    items?: (Partial<ReconcilingItem> & { consolidated_invoice?: string })[]
   }
 }
 
 export interface ControlTieOutSummary extends TieOutEvidence {
+  figures_hidden?: boolean
   ok?: boolean
   status: "Balanced" | "Variance" | "Unverified" | string
   in_balance?: boolean
@@ -158,7 +161,7 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
     if (!category3 || tieout?.reconciliation !== "explained" ||
         timing == null || typeof timing !== "object" || Array.isArray(timing) || timing.proof !== "P" ||
         typeof tieout.fingerprint !== "string" || !fingerprintContent.test(tieout.fingerprint) ||
-        timing.fingerprint !== tieout.fingerprint || !Number.isFinite(timing.amount)) return false
+        timing.fingerprint !== tieout.fingerprint || typeof timing.amount !== "number" || !Number.isFinite(timing.amount)) return false
     const amountUnits = minorUnits(timing.amount)
     const {unexplained_variance, timing_variance} = tieout
     if (Object.hasOwn(tieout, "unexplained_variance") && unexplained_variance !== undefined && unexplained_variance !== 0) return false
@@ -171,7 +174,7 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
       for (const item of timing.items) {
         if (item === null || typeof item !== "object") return false
         const prototype = Object.getPrototypeOf(item)
-        if ((prototype !== Object.prototype && prototype !== null) || !Number.isFinite(item.amount)) return false
+        if ((prototype !== Object.prototype && prototype !== null) || typeof item.amount !== "number" || !Number.isFinite(item.amount)) return false
         const units = minorUnits(item.amount)
         itemTotal += units
         if (units <= -unitLimit || units >= unitLimit || itemTotal <= -unitLimit || itemTotal >= unitLimit) return false

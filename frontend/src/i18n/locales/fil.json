@@ -1952,5 +1952,15 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Hindi matutuloy ang audit hanggang sa maisara ang kaha. Maaaring aprubahan ng Pananalapi ang pagsasara kahit may agwat sa oras. Magbigay ng tala na may hindi bababa sa 10 character.",
   "Retry the failed POS merge named below before closing the business date.": "Ulitin ang nabigong pagsasanib sa POS na nakasaad sa ibaba bago isara ang araw ng negosyo.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "Isara ang kaha ng outlet na nakasaad sa ibaba. Maitatala sa pangkalahatang ledger ang mga singil nito at magiging balanse ang control account.",
-  "Wait for the POS merge to finish, then reload End of Day.": "Hintaying matapos ang pagsasanib sa POS, saka i-reload ang Pagtatapos ng Araw."
+  "Wait for the POS merge to finish, then reload End of Day.": "Hintaying matapos ang pagsasanib sa POS, saka i-reload ang Pagtatapos ng Araw.",
+  "POS Opening Entry": "Tala ng pagbubukas ng POS",
+  "POS Closing Entry": "Tala ng pagsasara ng POS",
+  "Posted after cutoff": "Naitala pagkatapos ng cutoff",
+  "The POS invoice was posted after the cutoff.": "Naitala ang invoice ng POS pagkatapos ng cutoff.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "Para sa {date}, suriin ang mga petsa ng pagtatala ng mga singil na {invoices} na pinagsama pagkatapos ng cutoff. Huwag magmungkahi ng mga journal entry.",
+  "The audit cannot verify the control account balances.": "Hindi maberipika ng audit ang mga balanse ng control account.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "Suriin ang pagkakatugma ng mga control account at ang pahintulot sa pangkalahatang ledger, pagkatapos ay i-reload ang Pagtatapos ng Araw.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Hindi maberipika ang mga balanse ng control account para sa {date}. Aling mga kaugnay na account o pahintulot sa pag-access ang dapat kong suriin?",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Hindi matutuloy ang audit hanggang sa matapos ang pagsasanib sa POS. Maaaring aprubahan ng Pananalapi ang pagsasara kahit may agwat sa oras. Magbigay ng tala na may hindi bababa sa 10 character.",
+  "Accounting GL control tie-out figures are restricted.": "Limitado ang pag-access sa mga halaga ng pagtutugma ng mga control account sa pangkalahatang ledger."
 }

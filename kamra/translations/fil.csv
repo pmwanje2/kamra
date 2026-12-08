@@ -191,3 +191,4 @@ The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,
 Retry the failed POS merge named below before closing the business date.,Ulitin ang nabigong pagsasanib sa POS na nakasaad sa ibaba bago isara ang araw ng negosyo.
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Isara ang kaha ng outlet na nakasaad sa ibaba. Maitatala sa pangkalahatang ledger ang mga singil nito at magiging balanse ang control account.
 "Wait for the POS merge to finish, then reload End of Day.","Hintaying matapos ang pagsasanib sa POS, saka i-reload ang Pagtatapos ng Araw."
+Review the invoice posted after cutoff,Suriin ang invoice na itinala pagkatapos ng cutoff

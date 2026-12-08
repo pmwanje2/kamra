@@ -3274,3 +3274,4 @@ The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,
 Retry the failed POS merge named below before closing the business date.,Reintente la consolidación del TPV fallida indicada abajo antes de cerrar la fecha operativa.
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Cierre la caja del punto de venta indicada abajo. Sus tickets se contabilizarán en el mayor y la cuenta de control quedará cuadrada.
 "Wait for the POS merge to finish, then reload End of Day.",Espere a que termine la consolidación del TPV y vuelva a cargar el cierre del día.
+Review the invoice posted after cutoff,Revise la factura contabilizada después del cierre

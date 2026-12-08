@@ -8324,5 +8324,14 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Cet écart bloque l’audit jusqu’à la clôture de la caisse. Le service financier peut autoriser la clôture avec ce décalage. Saisissez une note d’au moins 10 caractères.",
   "Retry the failed POS merge named below before closing the business date.": "Relancez le regroupement en échec indiqué ci-dessous avant de clôturer la journée comptable.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "Fermez la caisse du point de vente indiquée ci-dessous. Ses tickets seront alors comptabilisés au grand livre et le compte de contrôle sera équilibré.",
-  "Wait for the POS merge to finish, then reload End of Day.": "Attendez la fin du regroupement des tickets, puis rechargez la clôture de journée."
+  "Wait for the POS merge to finish, then reload End of Day.": "Attendez la fin du regroupement des tickets, puis rechargez la clôture de journée.",
+  "POS Opening Entry": "Écriture d’ouverture de caisse",
+  "POS Closing Entry": "Écriture de clôture de caisse",
+  "Posted after cutoff": "Comptabilisé après la clôture",
+  "The POS invoice was posted after the cutoff.": "La facture du point de vente a été comptabilisée après la clôture.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "Pour le {date}, vérifie les dates de comptabilisation des tickets {invoices} regroupés après la clôture. Ne propose pas d’écriture comptable.",
+  "The audit cannot verify the control account balances.": "L’audit ne peut pas vérifier les soldes des comptes de contrôle.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "Vérifiez le paramétrage des comptes de contrôle et l’accès au grand livre, puis rechargez la clôture de journée.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Pour le {date}, les soldes des comptes de contrôle n’ont pas pu être vérifiés. Quelles affectations de comptes ou autorisations dois-je vérifier ?",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "L’audit est bloqué jusqu’à la fin du regroupement des tickets. Le service financier peut autoriser la clôture avec ce décalage. Saisissez une note d’au moins 10 caractères."
 }

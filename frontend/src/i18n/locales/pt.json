@@ -7733,5 +7733,15 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Isso bloqueia a auditoria até o caixa fechar. O financeiro pode aprovar o fechamento com a diferença temporal. Informe uma justificativa de pelo menos 10 caracteres.",
   "Retry the failed POS merge named below before closing the business date.": "Tente novamente a consolidação do PDV indicada abaixo antes de encerrar a data operacional.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "Feche o caixa do ponto de venda indicado abaixo. Os cupons serão lançados no razão e a conta de controle ficará conciliada.",
-  "Wait for the POS merge to finish, then reload End of Day.": "Aguarde a conclusão da consolidação do PDV e recarregue o fechamento do dia."
+  "Wait for the POS merge to finish, then reload End of Day.": "Aguarde a conclusão da consolidação do PDV e recarregue o fechamento do dia.",
+  "POS Opening Entry": "Registro de abertura do PDV",
+  "POS Closing Entry": "Registro de fechamento do PDV",
+  "Posted after cutoff": "Lançado após o fechamento",
+  "The POS invoice was posted after the cutoff.": "A fatura do PDV foi lançada após o fechamento.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "Para {date}, confira as datas de lançamento dos cupons {invoices} consolidados após o fechamento. Não sugira lançamentos contábeis.",
+  "The audit cannot verify the control account balances.": "A auditoria não consegue verificar os saldos das contas de controle.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "Confira o mapeamento das contas de controle e o acesso ao razão contábil. Depois, recarregue o fechamento do dia.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Em {date}, não foi possível verificar os saldos de controle. Quais mapeamentos de contas ou permissões de acesso devo conferir?",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Isso bloqueia a auditoria até a conclusão da consolidação do PDV. O financeiro pode aprovar o fechamento com a diferença temporal. Informe uma justificativa de pelo menos 10 caracteres.",
+  "Accounting GL control tie-out figures are restricted.": "O acesso aos valores da conciliação de controle do razão contábil é restrito."
 }

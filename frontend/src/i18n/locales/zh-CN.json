@@ -7808,5 +7808,15 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "收银结账前，此差额会阻止夜审。财务部门可批准带此时间差结账，请填写至少 10 个字符的说明。",
   "Retry the failed POS merge named below before closing the business date.": "请在结束营业日前重试下方所列的销售终端合并任务。",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "请关闭下方所列的营业点收银班次。账单随后将过入总账，控制账户即可平衡。",
-  "Wait for the POS merge to finish, then reload End of Day.": "请等待销售终端完成单据合并，然后重新加载日结页面。"
+  "Wait for the POS merge to finish, then reload End of Day.": "请等待销售终端完成单据合并，然后重新加载日结页面。",
+  "POS Opening Entry": "销售终端开班单",
+  "POS Closing Entry": "销售终端结账单",
+  "Posted after cutoff": "截止后过账",
+  "The POS invoice was posted after the cutoff.": "销售终端发票在截止时间后过账。",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "请核查 {date} 截止后合并的账单 {invoices} 的过账日期。不要建议编制会计分录。",
+  "The audit cannot verify the control account balances.": "夜审无法核实控制账户余额。",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "请检查控制账户映射及总账访问权限，然后重新加载日结页面。",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "无法核实 {date} 的控制账户余额。我应检查哪些账户映射或访问权限设置？",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "销售终端合并完成前，此差额会阻止夜审。财务部门可批准带此时间差结账，请填写至少 10 个字符的说明。",
+  "Accounting GL control tie-out figures are restricted.": "会计总账控制账户核对金额的访问权限受限。"
 }

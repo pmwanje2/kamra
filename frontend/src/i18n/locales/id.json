@@ -1243,5 +1243,15 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Audit tertahan sampai kas ditutup. Bagian keuangan dapat menyetujui penutupan dengan selisih waktu. Berikan catatan minimal 10 karakter.",
   "Retry the failed POS merge named below before closing the business date.": "Ulangi penggabungan transaksi POS yang gagal di bawah sebelum menutup tanggal bisnis.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "Tutup kas gerai yang disebutkan di bawah. Tagihannya kemudian dibukukan ke buku besar sehingga akun kontrol menjadi seimbang.",
-  "Wait for the POS merge to finish, then reload End of Day.": "Tunggu hingga penggabungan transaksi POS selesai, lalu muat ulang Tutup Hari."
+  "Wait for the POS merge to finish, then reload End of Day.": "Tunggu hingga penggabungan transaksi POS selesai, lalu muat ulang Tutup Hari.",
+  "POS Opening Entry": "Entri pembukaan POS",
+  "POS Closing Entry": "Entri penutupan POS",
+  "Posted after cutoff": "Dibukukan setelah batas waktu",
+  "The POS invoice was posted after the cutoff.": "Faktur POS dibukukan setelah batas waktu.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "Untuk {date}, periksa tanggal pembukuan tagihan {invoices} yang digabungkan setelah batas waktu. Jangan sarankan entri jurnal.",
+  "The audit cannot verify the control account balances.": "Audit tidak dapat memverifikasi saldo akun kontrol.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "Periksa pemetaan akun kontrol dan akses ke buku besar, lalu muat ulang Tutup Hari.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Saldo akun kontrol untuk {date} tidak dapat diverifikasi. Pemetaan akun atau pengaturan akses mana yang perlu saya periksa?",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Audit tertahan sampai penggabungan transaksi POS selesai. Bagian keuangan dapat menyetujui penutupan dengan selisih waktu. Berikan catatan minimal 10 karakter.",
+  "Accounting GL control tie-out figures are restricted.": "Akses ke angka rekonsiliasi akun kontrol buku besar dibatasi."
 }

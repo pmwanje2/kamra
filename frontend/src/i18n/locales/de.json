@@ -1243,5 +1243,15 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Dies blockiert die Prüfung bis zum Kassenabschluss. Die Finanzabteilung kann den Abschluss mit der zeitlichen Differenz genehmigen. Geben Sie eine Begründung mit mindestens 10 Zeichen ein.",
   "Retry the failed POS merge named below before closing the business date.": "Wiederholen Sie die unten genannte fehlgeschlagene Belegzusammenführung, bevor Sie den Geschäftstag abschließen.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "Schließen Sie die unten genannte Kasse der Verkaufsstelle. Danach werden ihre Belege im Hauptbuch gebucht und das Kontrollkonto ist ausgeglichen.",
-  "Wait for the POS merge to finish, then reload End of Day.": "Warten Sie, bis die Kassenbelege zusammengeführt sind, und laden Sie den Tagesabschluss neu."
+  "Wait for the POS merge to finish, then reload End of Day.": "Warten Sie, bis die Kassenbelege zusammengeführt sind, und laden Sie den Tagesabschluss neu.",
+  "POS Opening Entry": "Kassenöffnung",
+  "POS Closing Entry": "Kassenabschluss",
+  "Posted after cutoff": "Nach dem Stichtag gebucht",
+  "The POS invoice was posted after the cutoff.": "Die Kassenrechnung wurde nach dem Stichtag gebucht.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "Prüfe für den {date} die Buchungsdaten der nach dem Stichtag zusammengeführten Belege {invoices}. Schlage keine Journalbuchungen vor.",
+  "The audit cannot verify the control account balances.": "Die Prüfung kann die Salden der Kontrollkonten nicht bestätigen.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "Prüfen Sie die Zuordnung der Kontrollkonten und den Zugriff auf das Hauptbuch. Laden Sie danach den Tagesabschluss neu.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Für den {date} konnten die Kontrollsalden nicht bestätigt werden. Welche Kontenzuordnungen oder Zugriffsrechte soll ich prüfen?",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Die Prüfung ist bis zum Abschluss der Belegzusammenführung gesperrt. Die Finanzabteilung kann den Abschluss mit der zeitlichen Differenz genehmigen. Geben Sie eine Begründung mit mindestens 10 Zeichen ein.",
+  "Accounting GL control tie-out figures are restricted.": "Der Zugriff auf die Beträge des Kontrollkontenabgleichs im Hauptbuch ist eingeschränkt."
 }

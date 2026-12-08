@@ -564,6 +564,15 @@ function DepositLedger({ p }: { p: Pack }) {
   )
 }
 
+function PosEntryReferences({ opening, closing }: { opening?: string | null; closing?: string | null }) {
+  const { t } = useT()
+  return <>
+    {opening && <>{t("POS Opening Entry")}: <bdi>{opening}</bdi></>}
+    {opening && closing && " · "}
+    {closing && <>{t("POS Closing Entry")}: <bdi>{closing}</bdi></>}
+  </>
+}
+
 export function ControlTieOutCard({
   tieout,
   saved = false,
@@ -583,10 +592,12 @@ export function ControlTieOutCard({
   const packMoney = usePackMoney()
   const controls = Array.isArray(tieout?.controls) ? tieout.controls : []
   const state = tieOutState(tieout)
-  const verified = completeTieOut(tieout)
+  const verified = tieout?.figures_hidden !== true && completeTieOut(tieout)
+  const hiddenCutoff = tieout?.figures_hidden === true && tieout.ok !== false && state === "explained" && tieout.in_balance === true
+    && !tieout.controls && Array.isArray(tieout.reconciled_timing?.items)
   const operationalOnly = actions && !tieout?.controls && tieout?.status === "Variance" && !!tieout.reconciling_items?.length
   const unverified = tieout?.status === "Unverified" || tieout?.category === "1a"
-  if (!tieout || (!unverified && !verified && !operationalOnly)) {
+  if (!tieout || (!unverified && !verified && !operationalOnly && !hiddenCutoff)) {
     return (
       <p className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-secondary-ink">
         {saved ? t("Accounting GL control tie-out could not be verified.") : t("Accounting GL control tie-out figures are restricted.")}
@@ -601,18 +612,18 @@ export function ControlTieOutCard({
     ? `${resolvedCurrency} ` : (overrideSymbol ?? packMoney.symbol ?? "")
   const fmt = (n: unknown) => fmtAmount(n, resolvedCurrency, resolvedDigits)
   const fmtWithCur = (n: unknown) => `${resolvedSymbol}${fmt(n)}`
-  const pending = state === "pending_till" || state === "pending_merge"
+  const timing = state === "pending_till" || state === "pending_merge" || state === "posted_cutoff"
   const isBalanced = state === "balanced" || state === "explained"
   const isUnverified = state === "unverified"
-  const tone = isBalanced ? "green" : pending || isUnverified ? "amber" : "rose"
+  const tone = isBalanced ? "green" : timing || isUnverified ? "amber" : "rose"
   const toneClass = isBalanced ? "border-success-line bg-success-subtle/40"
     : tone === "amber" ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/40"
-  const varianceInk = state === "explained" ? "text-secondary-ink" : pending ? "text-warning-ink" : "text-danger-ink"
+  const varianceInk = state === "explained" ? "text-secondary-ink" : timing ? "text-warning-ink" : "text-danger-ink"
   const items = tieout.reconciling_items ?? []
   const lead = state === "pending_till" ? t("Timing only. It clears when the till closes and its bills post.")
     : state === "pending_merge" ? t("Timing only. It clears when the POS merge finishes.")
     : state === "merge_failed" ? t("The POS merge failed. Retry it; the difference then clears.") : null
-  const StateIcon = isBalanced ? CheckCircle2 : pending ? Clock : TriangleAlert
+  const StateIcon = isBalanced ? CheckCircle2 : timing ? Clock : TriangleAlert
 
   return (
     <section
@@ -628,7 +639,7 @@ export function ControlTieOutCard({
           </h4>
           <p className="text-xs text-muted-ink">
             {tieout.business_date && fmtDay(tieout.business_date)}
-            {Number.isFinite(tieout.tolerance) && (
+            {!hiddenCutoff && Number.isFinite(tieout.tolerance) && (
               <>{tieout.business_date && " · "}{t("Tolerance {amount}", { amount: fmtWithCur(tieout.tolerance) })}</>
             )}
           </p>
@@ -656,14 +667,18 @@ export function ControlTieOutCard({
             const session = till ? tills[till] : undefined
             const outlet = item.outlet || session?.outlet
             const open = TIEOUT_REASON_GROUPS.till.has(item.reason)
-            const url = open && actions && outletTillUrl(item.till)
-            const action = open ? t("Close till") : item.reason === "merge_failed" || state === "merge_failed"
+            const url = open && actions && outletTillUrl(till)
+            const posted = item.reason === "consolidated_after_as_of_date"
+            const action = open ? t("Close till") : posted ? t("Review the invoice posted after cutoff") : item.reason === "merge_failed" || state === "merge_failed"
               ? t("Retry the POS merge") : t("Wait for the POS merge")
             return <li key={index}>
-              {(till || item.pos_closing_entry) && <bdi>{till || item.pos_closing_entry}</bdi>}
+              {item.pos_closing_entry
+                ? <PosEntryReferences opening={item.pos_opening_entry || till} closing={item.pos_closing_entry} />
+                : till && <bdi>{till}</bdi>}
               {outlet && <> · {outlet}</>}
               {session?.user_name && <> · {t("held by {name}", {name: session.user_name})}</>}
               {item.pos_invoice && <> · <bdi>{item.pos_invoice}</bdi></>}
+              {posted && item.sales_invoice && <> · <bdi>{item.sales_invoice}</bdi></>}
               {verified && item.amount != null && <> · <span className="tabular-nums">{fmtWithCur(item.amount)}</span></>}
               {" → "}{url ? <a href={url} className="inline-flex min-h-11 items-center underline md:min-h-8">{action}</a> : action}
             </li>
@@ -671,7 +686,7 @@ export function ControlTieOutCard({
         </section>
       )}
 
-      {operationalOnly ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified ? (
+      {operationalOnly || hiddenCutoff ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified ? (
         <div className="rounded-lg border border-warning-line bg-surface px-3 py-2.5 text-sm text-warning-ink">
           {tieout.reason
             ? t(tieout.reason)
@@ -789,20 +804,26 @@ export function ControlTieOutCard({
               </tbody>
             </table>
           </div>
-          {state === "explained" && !!tieout.reconciled_timing?.items?.length && (
-            <details open={saved || undefined} className="print:[&::details-content]:contents print:[&::details-content]:[content-visibility:visible]">
-              <summary>{t("Explained: consolidated after cutoff")}</summary>
-              <table className="w-full text-start text-sm">
-                <thead><tr><th className="text-start">{t("POS Invoice")}</th><th className="text-start">{t("Consolidated Sales Invoice")}</th>
-                  <th className="text-end">{t("Amount")}</th></tr></thead>
-                <tbody>{tieout.reconciled_timing.items.map((item, index) => <tr key={index}>
-                  <td><bdi>{item.pos_invoice}</bdi></td><td><bdi>{item.sales_invoice ?? item.consolidated_invoice}</bdi></td>
-                  <td className="text-end tabular-nums">{fmtWithCur(item.amount)}</td>
-                </tr>)}</tbody>
-              </table>
-            </details>
-          )}
         </>
+      )}
+      {state === "explained" && !!tieout.reconciled_timing?.items?.length && (
+        <details open={saved || undefined} className="print:[&::details-content]:contents print:[&::details-content]:[content-visibility:visible]">
+          <summary>{t("Explained: consolidated after cutoff")}</summary>
+          {hiddenCutoff ? (
+            <ul>{tieout.reconciled_timing.items.map((item, index) => <li key={index}>
+              {item.pos_invoice && <>{t("POS Invoice")}: <bdi>{item.pos_invoice}</bdi></>}
+              {item.pos_invoice && (item.till || item.pos_opening_entry || item.pos_closing_entry) && " · "}
+              <PosEntryReferences opening={item.pos_opening_entry || item.till} closing={item.pos_closing_entry} />
+            </li>)}</ul>
+          ) : <table className="w-full text-start text-sm">
+            <thead><tr><th className="text-start">{t("POS Invoice")}</th><th className="text-start">{t("Consolidated Sales Invoice")}</th>
+              <th className="text-end">{t("Amount")}</th></tr></thead>
+            <tbody>{tieout.reconciled_timing.items.map((item, index) => <tr key={index}>
+              <td><bdi>{item.pos_invoice}</bdi></td><td><bdi>{item.sales_invoice ?? item.consolidated_invoice}</bdi></td>
+              <td className="text-end tabular-nums">{fmtWithCur(item.amount)}</td>
+            </tr>)}</tbody>
+          </table>}
+        </details>
       )}
     </section>
   )

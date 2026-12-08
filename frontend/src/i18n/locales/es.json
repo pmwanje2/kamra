@@ -7875,5 +7875,15 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Esto bloquea la auditoría hasta que cierre la caja. Finanzas puede aprobar el cierre con este desfase. Escriba una nota de al menos 10 caracteres.",
   "Retry the failed POS merge named below before closing the business date.": "Reintente la consolidación del TPV fallida indicada abajo antes de cerrar la fecha operativa.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "Cierre la caja del punto de venta indicada abajo. Sus tickets se contabilizarán en el mayor y la cuenta de control quedará cuadrada.",
-  "Wait for the POS merge to finish, then reload End of Day.": "Espere a que termine la consolidación del TPV y vuelva a cargar el cierre del día."
+  "Wait for the POS merge to finish, then reload End of Day.": "Espere a que termine la consolidación del TPV y vuelva a cargar el cierre del día.",
+  "POS Opening Entry": "Registro de apertura del TPV",
+  "POS Closing Entry": "Registro de cierre del TPV",
+  "Posted after cutoff": "Contabilizado después del cierre",
+  "The POS invoice was posted after the cutoff.": "La factura del TPV se contabilizó después del cierre.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "Para el {date}, revisa las fechas de contabilización de los tickets {invoices} consolidados después del cierre. No sugieras asientos contables.",
+  "The audit cannot verify the control account balances.": "La auditoría no puede verificar los saldos de las cuentas de control.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "Compruebe la asignación de las cuentas de control y el acceso al libro mayor. Luego vuelva a cargar el cierre del día.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Para el {date}, no se pudieron verificar los saldos de control. ¿Qué asignaciones de cuentas o permisos de acceso debo revisar?",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Esto bloquea la auditoría hasta que termine la consolidación del TPV. Finanzas puede aprobar el cierre con este desfase. Escriba una nota de al menos 10 caracteres.",
+  "Accounting GL control tie-out figures are restricted.": "El acceso a los importes de la conciliación de control del libro mayor está restringido."
 }

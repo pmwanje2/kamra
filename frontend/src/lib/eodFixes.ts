@@ -28,7 +28,8 @@ const timingOverride = "Finance can approve closing with this timing difference 
 
 export function fixFor(check: Check) {
   if (check.key === "gl_control_tieout") {
-    const state = tieOutState(check.summary)
+    const state = check.unverified || check.category === "1a" ? "unverified"
+      : check.summary ? tieOutState(check.summary) : "variance"
     return CHECK_FIXES[`gl_control_tieout:${state}`] ?? CHECK_FIXES[check.key]
   }
   return CHECK_FIXES[check.key]
@@ -146,6 +147,17 @@ export const CHECK_FIXES: Record<string, CheckFix> = {
     steps: [{ text: "Confirm it is complimentary on purpose; otherwise correct the rate.", to: "/reservations", cta: "Open reservations" }],
     override: "Nothing is blocked. It is only flagged.",
     ask: (n, d) => `${n} rooms are at zero rate on ${d}. List them and whether each is a booked complimentary.`,
+  },
+  "gl_control_tieout:unverified": {
+    why: "The audit cannot verify the control account balances.",
+    steps: [{ text: "Check the control account mappings and access to the general ledger, then reload End of Day." }],
+    ask: () => "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?",
+  },
+  "gl_control_tieout:posted_cutoff": {
+    why: "The POS invoice was posted after the cutoff.",
+    steps: [{ text: "Review the invoice posted after cutoff" }],
+    override: timingOverride,
+    ask: () => "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.",
   },
   "gl_control_tieout:pending_till": {
     why: "The difference is timing only. Outlet bills charged to rooms are on guest folios, but their general ledger entry posts only when their till closes and its bills consolidate.",

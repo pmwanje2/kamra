@@ -7850,5 +7850,14 @@
   "This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "يمنع هذا الفارق التدقيق حتى إغلاق الصندوق. يمكن للإدارة المالية الموافقة على الإغلاق بالفارق الزمني. أدخل ملاحظة من 10 أحرف على الأقل.",
   "Retry the failed POS merge named below before closing the business date.": "أعد محاولة الدمج الفاشل في نقطة البيع المذكور أدناه قبل إغلاق يوم العمل.",
   "Close the outlet till named below. Its bills then post to the general ledger and the control account balances.": "أغلق صندوق المنفذ المذكور أدناه. ستُرحّل فواتيره بعدها إلى دفتر الأستاذ العام ويتوازن حساب المراقبة.",
-  "Wait for the POS merge to finish, then reload End of Day.": "انتظر اكتمال الدمج في نقطة البيع، ثم أعد تحميل صفحة نهاية اليوم."
+  "Wait for the POS merge to finish, then reload End of Day.": "انتظر اكتمال الدمج في نقطة البيع، ثم أعد تحميل صفحة نهاية اليوم.",
+  "POS Opening Entry": "قيد فتح نقطة البيع",
+  "POS Closing Entry": "قيد إغلاق نقطة البيع",
+  "Posted after cutoff": "رُحّل بعد موعد الإقفال",
+  "The POS invoice was posted after the cutoff.": "رُحّلت فاتورة نقطة البيع بعد موعد الإقفال.",
+  "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.": "راجع تواريخ ترحيل الفواتير {invoices} المدمجة بعد إقفال يوم {date}. لا تقترح قيود يومية.",
+  "The audit cannot verify the control account balances.": "لم يتمكن التدقيق من التحقق من أرصدة حسابات المراقبة.",
+  "Check the control account mappings and access to the general ledger, then reload End of Day.": "تحقّق من ربط حسابات المراقبة وصلاحيات الوصول إلى دفتر الأستاذ العام، ثم أعد تحميل صفحة نهاية اليوم.",
+  "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "تعذّر التحقق من أرصدة حسابات المراقبة ليوم {date}. ما إعدادات ربط الحسابات أو صلاحيات الوصول التي يجب فحصها؟",
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "يتوقف التدقيق حتى اكتمال الدمج في نقطة البيع. يمكن للإدارة المالية الموافقة على الإغلاق بالفارق الزمني. أدخل ملاحظة من 10 أحرف على الأقل."
 }

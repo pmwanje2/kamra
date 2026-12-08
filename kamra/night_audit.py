@@ -1135,7 +1135,10 @@ def _tieout_action(result: dict) -> str:
 	if category == "2":
 		if reasons & {"open_till", "later_posting_date_unconsolidated"}:
 			return _("Close the outlet till named below. Its bills then post to the general ledger and the control account balances.")
-		if reasons and reasons <= {"merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender", "consolidated_after_as_of_date"}:
+		outstanding = reasons - {"consolidated_after_as_of_date"}
+		if reasons and not outstanding:
+			return _("Review the invoice posted after cutoff")
+		if outstanding and outstanding <= {"merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender"}:
 			return _("Wait for the POS merge to finish, then reload End of Day.")
 	return "Reconcile the control account variance in Accounting before closing the business date."
 
@@ -1215,7 +1218,18 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			summary = row.get("summary") or {}
 			row.pop("reconciled_timing", None)
 			row["summary"] = None
-			if summary.get("status") == "Variance" and (summary.get("variance_kind") or summary.get("category")):
+			if summary.get("category") in (3, "3") and _verified_gl_controls(summary):
+				doc_fields = ("pos_invoice", "till", "pos_opening_entry", "pos_closing_entry")
+				row["summary"] = {
+					"status": "Balanced", "in_balance": True, "category": summary["category"],
+					"reconciliation": "explained", "figures_hidden": True,
+					"reconciled_timing": {"proof": "P", "items": [
+						{k: item[k] for k in doc_fields if isinstance(item.get(k), str)}
+						for item in summary["reconciled_timing"].get("items") or [] if isinstance(item, dict)
+					]},
+				}
+				row["items"] = []
+			elif summary.get("status") == "Variance" and (summary.get("variance_kind") or summary.get("category")):
 				row["summary"] = {
 					"status": "Variance",
 					**{k: summary[k] for k in ("variance_kind", "category") if k in summary},
