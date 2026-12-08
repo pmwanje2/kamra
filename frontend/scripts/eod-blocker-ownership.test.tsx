@@ -25,12 +25,12 @@ expect.extend({
 
 let root: ReturnType<typeof createRoot>
 const host = document.createElement("div")
-async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block", summary?: object) {
+async function renderWizard(count: number, canOverride: boolean, severity: "block" | "info" = "block", summary?: object, fields: object = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   document.body.append(host)
   root = createRoot(host)
   const check = { key: "gl_control_tieout", title: "Accounting GL control tie-out", action: "Reconcile",
-    severity, count, summary, items: [], can_override_gl_variance: canOverride }
+    severity, count, summary, ...fields, items: [], can_override_gl_variance: canOverride }
   const state = { business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
   session.mockResolvedValue(state)
@@ -129,7 +129,7 @@ it("sends the saved cutoff acknowledgement to the final close gate", async () =>
 })
 
 it.each([
-  { canOverride: false, hasRole: false, tillSeverity: "warn", disabled: true },
+  { canOverride: false, hasRole: false, tillSeverity: "warn", disabled: false },
   { canOverride: false, hasRole: true, tillSeverity: "warn", disabled: true },
   { canOverride: true, hasRole: true, tillSeverity: "warn", disabled: false },
   { canOverride: true, hasRole: true, tillSeverity: "block", disabled: true },
@@ -146,14 +146,14 @@ it.each([
           reconciling_items: [{ reason: "later_posting_date_unconsolidated", till: "Register 1" }] } },
       { key: "open_tills", title: "Open tills", action: "Review", severity: test.tillSeverity, count: 1, items: [] },
     ],
-    acknowledgements: [{ key: "gl_control_tieout", note, by: "Finance", count: 1, title: "GL tie-out" }],
+    acknowledgements: [{ key: "gl_control_tieout", note, gl_variance_override: !test.hasRole || test.canOverride, evidence: "abcdef0123456789", by: "Finance", count: 1, title: "GL tie-out" }],
     sessions: [], auto_audit_with_blockers: "Hold and alert",
   })
   run.mockResolvedValue({})
   await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
   const close = button(/^Close /)
   expect(close.disabled).toBe(test.disabled)
-  if (!test.canOverride) {
+  if (!test.canOverride && test.disabled) {
     expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent)
       .toContain(test.hasRole ? "only when property policy allows it" : "Finance or Hotel Admin must close")
   }
@@ -202,4 +202,17 @@ it.each([
   const value = (label: string) => [...host.querySelectorAll("div")].find(el => el.textContent === label)?.nextElementSibling?.textContent
   expect(value("Open cashiers")).toBe(cashiers)
   expect(value("Open POS bills")).toBe(bills)
+})
+
+it("shows explained invoice pairs at property precision", async () => {
+  await renderWizard(0, false, "block", { status: "Balanced", in_balance: true, currency: "KWD", precision: 3 },
+    { reconciled_timing: { items: [{ pos_invoice: "POS-1", consolidated_invoice: "SI-1", amount: 4.125 }] } })
+  for (const text of ["Explained: consolidated after cutoff", "POS-1", "SI-1", "4.125"]) expect(host.textContent).toContain(text)
+})
+
+it("shows the live approval evidence and remedy", async () => {
+  await renderWizard(1, true, "block", { status: "Variance", override_allowed: false },
+    { category: "1b", remedy: "Review Pool till", fingerprint: "abcdef0123456789", approvable: true })
+  for (const text of ["1b", "Review Pool till", "abcdef0123456789"]) expect(host.textContent).toContain(text)
+  expect(button(/Override with reason/)).toBeTruthy()
 })

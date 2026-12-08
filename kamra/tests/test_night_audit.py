@@ -1545,7 +1545,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		                      fields=["status", "message"])
 		self.assertEqual(log.status, "Held")
 		self.alerts.assert_called_once()
-		self.assertEqual(set(self.alerts.call_args.args[1]), {"Finance", "Hotel Admin"})
+		self.assertEqual(set(self.alerts.call_args.args[1]), {"Night Auditor", "Finance", "Hotel Admin"})
 		for message in (held["message"], log.message, self.alerts.call_args.args[-1]):
 			self.assertIn("Till reader offline", message)
 			self.assertIn("Bill reader offline", message)
@@ -1785,7 +1785,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 			"property": PROP_A, "action_type": "night_audit_held"}))
 		# one in-app + email alert to Hotel Admin and Finance (no WhatsApp)
 		self.alerts.assert_called_once()
-		self.assertEqual(set(self.alerts.call_args.args[1]), {"Hotel Admin", "Finance"})
+		self.assertEqual(set(self.alerts.call_args.args[1]), {"Night Auditor", "Finance", "Hotel Admin"})
 		from kamra import night_audit
 		self.assertTrue(night_audit.night_audit_precheck(PROP_A)["held"])
 		# nothing blocking: the scheduled run closes the day even on hold

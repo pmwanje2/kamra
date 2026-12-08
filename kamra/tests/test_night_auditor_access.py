@@ -65,3 +65,42 @@ class TestNightAuditorAccess(IntegrationTestCase):
 		links = api.linked_records("Guest", home_guest)
 		self.assertEqual([r.name for r in links["reservations"]], [home_stay])
 		self.assertEqual([f.name for f in links["folios"]], [home_folio])
+
+
+from kamra.tests.audit_fixtures import AuditTestCase, PROP_A, TODAY, YESTERDAY, ensure_user, make_property
+
+
+class TestApprovedClose(AuditTestCase):
+	def test_suzanne_executes_only_live_finance_approval(self):
+		from unittest.mock import patch
+		from kamra import folio, night_audit as na, settings
+
+		self.at(TODAY)
+		make_property(PROP_A, business_date=YESTERDAY)
+		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "1")
+		settings.clear_cache(PROP_A)
+		self.addCleanup(settings.clear_cache)
+		finance = ensure_user("finance.k1@test.local", ["Finance"])
+		suzanne = ensure_user("suzanne.k1@test.local", ["Night Auditor"])
+		key = "gl_control_tieout"
+		note = "Finance reviewed the invoice"
+		payload = {"status": "Variance", "controls": [{"status": "Variance"}], "category": "2",
+		           "approvable": True, "fingerprint": "0123456789abcdef", "variance_kind": "timing",
+		           "reconciling_items": [{"reason": "later_posting_date_unconsolidated"}]}
+		with patch.object(na, "_fetch_gl_control_tieout", return_value=payload), patch.object(
+			na, "run_checks", side_effect=lambda prop, bd, *args: [na.check_gl_control_tieout(prop, bd)]
+		):
+			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
+			with self.assertRaises(frappe.PermissionError):
+				na.eod_acknowledge(PROP_A, key, note)
+			with self.assertRaises(frappe.PermissionError):
+				folio.run_night_audit(PROP_A, mode="manual", acknowledge=[key], note=note)
+			frappe.set_user(finance)  # nosemgrep: frappe-setuser -- test approval persona
+			na.eod_acknowledge(PROP_A, key, note)
+			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
+			payload["fingerprint"] = "fedcba9876543210"
+			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+				folio.run_night_audit(PROP_A, mode="manual", acknowledge=[key], note=note)
+			payload["fingerprint"] = "0123456789abcdef"
+			result = folio.run_night_audit(PROP_A, mode="manual")
+			self.assertEqual(result["acknowledged"], [key])

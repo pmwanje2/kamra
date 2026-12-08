@@ -301,7 +301,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 						self.folio.run_night_audit("USD Hotel", mode="manual",
 							acknowledge=[] if drafted else [key], note=reason)
 
-	def test_saved_finance_cutoff_ack_requires_authorized_closing_user(self):
+	def test_unapproved_cutoff_requires_authorized_closing_user(self):
 		self.set_override_policy(1)
 		self.roles = ["Front Desk"]
 		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
@@ -323,7 +323,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def _assert_cutoff_close_refused(self, expected):
 		key = "gl_control_tieout"
 		note = "Reviewed the following day's cutoff"
-		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": True}
+		ack = {"key": key, "by": "finance@example.test", "note": note, "count": 1, "gl_variance_override": False}
 		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=json.dumps([ack]))
 		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=42), variance_kind="timing",
 			override_allowed=False, reconciling_items=[{"reason": "consolidated_after_as_of_date",
@@ -607,3 +607,41 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		for item in precheck_gl.get("items") or []:
 			for money_key in ("subledger_balance", "gl_balance", "ple_balance", "variance"):
 				self.assertNotIn(money_key, item)
+
+	def test_categorized_bridge_and_evidence_reset(self):
+		self.set_override_policy(1)
+		prop, bd = "USD Hotel", "2026-11-24"
+		fp = "f0123456789abcde"
+		timing = {"amount": 42, "proof": "P", "fingerprint": fp, "items": [
+			{"reason": "consolidated_after_as_of_date", "pos_invoice": "POS-1",
+			 "consolidated_invoice": "SI-1", "amount": 42}]}
+		for category in (3, "2", "2-hard", "1a", "1b"):
+			with self.subTest(category=category):
+				allowed = category in ("1b", "2")
+				payload = dict(_sample_tieout(clearing_variance=0 if category == 3 else 42),
+					category=category, approvable=allowed, fingerprint=fp,
+					remedy=None if category == 3 else "Review till Pool", override_allowed=False)
+				if category == 3:
+					payload.update(reconciliation="explained", reconciled_timing=timing)
+				if category == "1a":
+					payload["status"] = "Unverified"
+				self.tieout_handler = lambda _: payload
+				check, = self.live_gl_checks(prop, bd)
+				self.assertEqual(check["category"], category)
+				self.assertEqual(check["fingerprint"], fp)
+				self.assertEqual(check["remedy"], payload["remedy"])
+				self.assertIs(check["approvable"], allowed)
+				self.assertIs(check["can_override_gl_variance"], allowed)
+				if category == 3:
+					self.assertEqual(check["reconciled_timing"], timing)
+					self.assertFalse(self.night_audit.open_blockers([check]))
+				if allowed:
+					draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
+					with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
+						self.night_audit, "run_checks", return_value=[check]
+					):
+						row = self.night_audit.eod_acknowledge(prop, check["key"], "Controller approved")["acknowledgement"]
+					self.assertEqual((row["category"], row["evidence"], row["auto"]), (category, fp, 0))
+					self.assertEqual(self.logged_actions[-1][1]["after_snapshot"]["evidence"], fp)
+					for change in ({"fingerprint": "new"}, {"approvable": False}, {"unverified": True}):
+						self.assertFalse(self.night_audit.draft_acknowledgements(prop, [dict(check, **change)], draft.acknowledgements))

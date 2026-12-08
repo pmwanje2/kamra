@@ -173,13 +173,14 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			self.tick("03:15")
 		self.assertTrue(any("FOR UPDATE" in str(c.args[0]) for c in sql.call_args_list))
 
-	def test_held_date_is_tried_once_a_day(self):
+	def test_held_date_is_retried_at_sixty_minutes(self):
 		self.result = {"held": True, "business_date": YESTERDAY, "message": "held: open tills"}
 		self.tick("03:00")
 		self.tick("03:15")
-		self.tick("08:00")
+		self.tick("03:59")
 		self.assertEqual(self.calls.count(PROP_A), 1)
-		self.assertEqual([r.status for r in self.logs()], ["Held"])
+		self.tick("04:00")
+		self.assertEqual([r.status for r in self.logs()], ["Held", "Held"])
 		self.assertEqual(self.logs()[0].message, "held: open tills")
 
 	# 5 - three days behind: one day per tick, never past today
@@ -397,3 +398,22 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		msg = self.logs()[0].message
 		self.assertIn(", 1 day behind today", msg)
 		self.assertIn("catches up 0 days on its own", msg)
+
+	def test_scheduled_gl_refusals_alert_once_per_fingerprint(self):
+		check = dict(key="gl_control_tieout", title="GL", action="Review", count=1,
+		             category="2", remedy="Close Pool till", fingerprint="abcdef0123456789")
+		with patch.object(na_mod, "check_gl_control_tieout", return_value=check):
+			for code in ("HSP-NA-GL-003", "HSP-TIEOUT-GATE-001"):
+				def refuse():
+					frappe.throw(f"[{code}] Refused")
+				for _ in range(2):
+					out = na_mod.record_run(PROP_A, "Scheduled", refuse)
+					self.assertTrue(out["held"])
+					self.assertIn(code, out["message"])
+				args = self.alert.call_args.args
+				self.assertEqual(set(args[1]), {"Night Auditor", "Finance", "Hotel Admin"})
+				for field in (code, check["category"], check["fingerprint"], check["remedy"]):
+					self.assertIn(field, args[-1])
+				check["fingerprint"] = "fedcba9876543210"
+		self.assertEqual(self.alert.call_count, 2)
+		self.assertEqual([r.status for r in self.logs()], ["Held"] * 4)
