@@ -638,3 +638,8 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     expect(arCard.textContent).not.toMatch(FORBIDDEN_VENDOR_RE)
   })
 })
+
+it("rejects a numeric saved GL currency with omitted precision", () => {
+  expect(completeTieOut({controls: makeControls(), status: "Balanced", in_balance: true,
+    tolerance: 0.01, total_variance: 0, currency: 123 as unknown as string})).toBe(false)
+})

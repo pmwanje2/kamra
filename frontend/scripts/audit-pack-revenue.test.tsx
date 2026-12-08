@@ -266,3 +266,32 @@ it.each([undefined, "Provider offline"])("renders saved till evidence without pr
   expect(html).toContain("-7.00")
   expect(html).toContain(error || "Outlet totals unavailable")
 })
+
+it.each([1, 3])("itemizes a closed card count on sheet %i", index => {
+  const html = sheet(index, {cashier_sessions: [{session: "Shift B", status: "Closed", variance: 0,
+    expected_cash: 10, counted_cash: 10, payment_modes: [{mode: "Card", expected: 100, counted: 93, difference: -7}]}],
+    pos_audit: {status: "Balanced", till_variance: [], till_reconciliation: [{mode: "Card", direct_tenders: 100, expected: 100, difference: 0}]}})
+  expect(html).toContain(">Out of Balance<")
+  expect(html).toContain("<td>Shift B</td><td>Card</td><td>100.00</td><td>93.00</td><td>-7.00</td>")
+})
+
+it.each([1, 3])("shows a reconciled short tender alongside an uncounted drawer on sheet %i", index => {
+  const row = {session: "B", mode: "Card", direct_tenders: 100, expected: 93, difference: -7}
+  const html = sheet(index, {cashier_sessions: [{session: "A", status: "Closed",
+    foreign_drawers: [{currency: "EUR", expected_fx: 20, counted_fx: null}]}],
+    pos_audit: {till_reconciliation: [row], till_variance: [row]}})
+  for (const text of [">Out of Balance<", "A · EUR", ">Unverified<", "-7.00"]) expect(html).toContain(text)
+})
+
+it("omits a disabled till control while displaying direct sales", () => {
+  const pack = {pos_audit: {till_reconciliation_applicable: false, till_variance: [],
+    till_reconciliation: [{mode: "Cash", direct_tenders: 20, expected: null, difference: null}]}}
+  expect(sheet(1, pack)).toContain("20.00")
+  expect(sheet(3, pack)).not.toContain(">Till reconciliation<")
+})
+
+it("activates proof for a saved matched room posting", () => {
+  const html = sheet(3, {pos_audit: {room_postings: [{name: "Check A", amount: 10}], mismatches: []}})
+  expect(html).toContain(">Room postings matched<")
+  expect(html).toContain("Check A")
+})
