@@ -226,3 +226,44 @@ it.each(Object.entries(dictionaries))("ships receipt terms in %s", (_path, dict)
     expect(dict[key], key).toBeTruthy()
   }
 })
+
+const preview = {header: {status: "original", revision: 1, title: "Payment Receipt"},
+  property: {currency: "USD"}, party: {}, stay: {}, running: {}, payment: {}}
+
+it("keeps the preview visible and refreshes once after a revision-only print response", async () => {
+  read.mockClear().mockResolvedValueOnce({message: preview}).mockResolvedValueOnce({message: {revision: 2}})
+  let finishRefresh!: (value: unknown) => void
+  read.mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+  const print = vi.spyOn(window, "print").mockImplementation(() => {})
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  try {
+    await act(async () => root.render(<MemoryRouter><PaymentReceipt /></MemoryRouter>))
+    await act(async () => node.querySelector("button")!.click())
+    expect(node.querySelector("article")?.textContent).toContain("Payment Receipt")
+    expect(print).not.toHaveBeenCalled()
+    expect(read.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringContaining(".payment_receipt?"), expect.stringContaining(".record_receipt_print"),
+      expect.stringContaining(".payment_receipt?"),
+    ])
+    await act(async () => finishRefresh({message: {...preview, header: {...preview.header, revision: 2}}}))
+    expect(node.querySelector("strong[role=status]")?.textContent).toBe("COPY 1")
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(print).not.toHaveBeenCalled()
+  } finally { read.mockReset(); await act(async () => root.unmount()) }
+})
+
+it("ignores a pending print response after unmount", async () => {
+  let finishPrint!: (value: unknown) => void
+  read.mockResolvedValueOnce({message: preview})
+    .mockImplementationOnce(() => new Promise(resolve => { finishPrint = resolve }))
+  const print = vi.spyOn(window, "print").mockImplementation(() => {})
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  try {
+    await act(async () => root.render(<MemoryRouter><PaymentReceipt /></MemoryRouter>))
+    await act(async () => node.querySelector("button")!.click())
+  } finally { await act(async () => root.unmount()) }
+  await act(async () => finishPrint({message: {receipt: preview}}))
+  expect(print).not.toHaveBeenCalled()
+})
