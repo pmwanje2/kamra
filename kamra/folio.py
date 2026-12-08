@@ -2807,6 +2807,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			# outlet charge again (the source row is saved away first)
 			"source_ref": row.get("source_ref"),
 			"native_pos_order": row.get("native_pos_order"),
+			"venue_booking": row.get("venue_booking"),
 			# routed there now (pos.move_room_bill); a hand move is no routing
 			"routing_instruction": routing_instruction,
 			# a split part keeps its lineage and the tax it was split with
@@ -3045,6 +3046,7 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		# The key identifies one package entitlement shared by all its parts.
 		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else None,
 		"native_pos_order": row.get("native_pos_order"),
+		"venue_booking": row.get("venue_booking"),
 		"fixed_charge_key": row.fixed_charge_key,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 	}
@@ -3429,6 +3431,7 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 		"is_alcohol": row.get("is_alcohol"),
 		"reversal_of": row.name,
 		"native_pos_order": row.get("native_pos_order"),
+		"venue_booking": row.get("venue_booking"),
 		"void_reason": reason.strip(),
 		"voided_by": frappe.session.user,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},

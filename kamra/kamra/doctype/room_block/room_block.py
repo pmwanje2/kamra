@@ -26,6 +26,11 @@ class RoomBlock(Document):
 			self.released_business_date = get_business_date(self.property)
 			self.released_on = frappe.utils.now_datetime()
 			self.released_by = frappe.session.user
+		if previous and previous.block_status == "Released" and self.block_status == "Active":
+			from kamra.business_date import get_business_date
+			released = previous.released_business_date or previous.released_on
+			if not released or getdate(released) < getdate(get_business_date(self.property)):
+				frappe.throw(_("Create a new room block after the release date."))
 		if self.block_status == "Active":
 			from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 			lock_property_for_inventory(self.property)

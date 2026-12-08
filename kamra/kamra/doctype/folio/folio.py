@@ -12,6 +12,11 @@ def charges_frozen(folio):
 
 
 class Folio(Document):
+	def before_rename(self, old, new, merge=False):
+		if merge:
+			from kamra.charge_transfer_receipts import guard_folio_merge
+			guard_folio_merge(old, new)
+
 	def after_rename(self, old, new, merge):
 		if not merge:
 			from kamra.charge_transfer_receipts import rename_transfer_references

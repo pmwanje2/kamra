@@ -154,3 +154,6 @@ Close Totals Recorded,Naitala ang mga kabuuan sa pagsasara
 Native POS Order,Order mula sa sariling POS
 Transfer Group Key,Susi ng pangkat ng paglilipat
 Transferred From,Inilipat mula sa
+A room with historical inventory cannot change property.,Hindi maaaring ilipat sa ibang hotel ang kuwartong may naitalang kasaysayan ng imbentaryo.
+Folios with charge transfer history cannot be merged.,Hindi maaaring pagsamahin ang mga folio na may tala ng paglilipat ng singil.
+Create a new room block after the release date.,Gumawa ng bagong pagharang sa kuwarto pagkatapos ng petsa ng pag-alis ng naunang pagharang.

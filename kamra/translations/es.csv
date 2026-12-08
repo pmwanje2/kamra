@@ -3237,3 +3237,6 @@ Package Elements Amount,Importe de los elementos del paquete
 Package Breakage Total,Total de prestaciones del paquete no utilizadas
 Close Totals Recorded,Totales de cierre registrados
 Native POS Order,Pedido del punto de venta interno
+A room with historical inventory cannot change property.,Una habitación con historial de inventario no puede trasladarse a otro establecimiento.
+Folios with charge transfer history cannot be merged.,No se pueden fusionar folios con historial de transferencias de cargos.
+Create a new room block after the release date.,Cree un nuevo bloqueo de habitación después de la fecha de liberación.

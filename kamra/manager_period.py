@@ -102,7 +102,7 @@ def room_summary(property, start, end, inventory, rooms, rules, total, places):
 		                      COALESCE(check_out_business_date,check_out_date)),
 		                      GREATEST(check_in_date,%(s)s))) AS nights
 		      FROM `tabReservation` r WHERE property=%(p)s AND check_in_date <= %(e)s
-		      AND (NULLIF(r.audit_status_history,'') IS NOT NULL OR DATE(r.creation) <= %(e)s)
+		      AND (DATE(r.creation) <= %(e)s OR JSON_VALUE(r.audit_status_history,'$[0].before')='')
 		      AND GREATEST(check_in_date,COALESCE(check_out_business_date,check_out_date)) >= %(s)s) stays
 		WHERE status!='' GROUP BY status""", {"p": property, "s": start, "e": end}, as_dict=True)
 	for row in rows:

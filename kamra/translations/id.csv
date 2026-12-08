@@ -85,3 +85,6 @@ Close Totals Recorded,Total penutupan tercatat
 Native POS Order,Pesanan POS internal
 Transfer Group Key,Kunci grup transfer
 Transferred From,Dipindahkan dari
+A room with historical inventory cannot change property.,Kamar yang memiliki riwayat inventaris tidak dapat dipindahkan ke properti lain.
+Folios with charge transfer history cannot be merged.,Folio yang memiliki riwayat pemindahan biaya tidak dapat digabungkan.
+Create a new room block after the release date.,Buat pemblokiran kamar baru setelah tanggal pelepasan blokir.

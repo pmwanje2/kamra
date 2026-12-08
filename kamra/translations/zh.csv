@@ -2418,3 +2418,6 @@ Close Totals Recorded,已记录结账合计
 Native POS Order,内置收银系统订单
 Transfer Group Key,转移组键
 Transferred From,转出来源
+A room with historical inventory cannot change property.,已有历史库存记录的客房不能转移至其他酒店。
+Folios with charge transfer history cannot be merged.,有费用转账记录的客账不能合并。
+Create a new room block after the release date.,请在解除锁房日期之后新建锁房记录。

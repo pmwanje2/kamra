@@ -1644,7 +1644,7 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
                        posting_date: str | None = None, is_alcohol: int = 0,
                        reservation: str | None = None,
                        routing_instruction: str | None = None, tax: float | None = None,
-                       transaction_code: str | None = None):
+                       transaction_code: str | None = None, venue_booking: str | None = None):
 	"""Put one charge on a bill. Not whitelisted and does no amount or rate
 	check: a caller that takes an amount or rate from outside calls
 	_check_charge_amount_and_tax on it first. Code that posts rates the
@@ -1678,6 +1678,7 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 		"posting_date": bd,
 		"charge_type": charge_type,
 		"transaction_code": code,
+		"venue_booking": venue_booking,
 		"reservation": reservation or doc.reservation,
 		"description": description,
 		"qty": 1,

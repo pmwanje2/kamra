@@ -45,10 +45,14 @@ class Room(Document):
 			self.inventory_from_date = previous.inventory_from_date or legacy_inventory_date(previous.property, previous.creation)
 			if previous.property != self.property:
 				# Serialize the move with either property's business-date roll.
+				opening = getdate(self.inventory_from_date)
 				for prop in sorted((previous.property, self.property)):
 					open_day = frappe.db.get_value("Property", prop, "business_date", for_update=True)
-					if getdate(self.inventory_from_date) < getdate(open_day or get_business_date(prop)):
+					open_day = getdate(open_day or get_business_date(prop))
+					if opening < open_day:
 						frappe.throw(frappe._("A room with historical inventory cannot change property."))
+					if prop == self.property:
+						self.inventory_from_date = open_day
 		if self.is_new() or previous and previous.property != self.property:
 			from kamra.arrival_rooms import backfill_property
 			properties = {self.property}

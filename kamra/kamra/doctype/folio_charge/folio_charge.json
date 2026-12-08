@@ -18,6 +18,7 @@
   "transfer_origin",
   "fixed_charge_key",
   "native_pos_order",
+  "venue_booking",
   "description",
   "allowance_serial",
   "qty",
@@ -337,6 +338,14 @@
    "label": "Experience",
    "options": "Experience",
    "read_only": 1
+  },
+  {
+   "fieldname": "venue_booking",
+   "fieldtype": "Link",
+   "options": "Venue Booking",
+   "label": "Venue Booking",
+   "read_only": 1,
+   "hidden": 1
   }
  ],
  "grid_page_length": 50,

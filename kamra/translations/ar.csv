@@ -3237,3 +3237,6 @@ Package Elements Amount,مبلغ عناصر الباقة
 Package Breakage Total,إجمالي قيمة الباقة غير المستخدمة
 Close Totals Recorded,تم تسجيل إجماليات الإقفال
 Native POS Order,طلب نقطة البيع الداخلي
+A room with historical inventory cannot change property.,لا يمكن نقل غرفة لها سجل سابق في مخزون الغرف إلى منشأة أخرى.
+Folios with charge transfer history cannot be merged.,لا يمكن دمج حسابات النزلاء التي لها سجل بنقل الرسوم.
+Create a new room block after the release date.,أنشئ حجزًا جديدًا للغرفة خارج المخزون بعد تاريخ رفع الحجز السابق.

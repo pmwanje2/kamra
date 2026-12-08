@@ -1969,7 +1969,7 @@ def post_to_folio(function: str, folio: str | None = None):
 				float(r.net_amount),
 				gst_rate=0.0 if bridged else float(r.gst_rate or 0),
 				is_alcohol=is_alc,
-				transaction_code=code)
+				transaction_code=code, venue_booking=doc.name)
 			posted.append({"item_name": r.item_name, "amount": float(r.net_amount)})
 
 		if sc_amount > 0:
@@ -1987,7 +1987,7 @@ def post_to_folio(function: str, folio: str | None = None):
 				sc_amount,
 				gst_rate=0.0 if bridged else sc_gst,
 				is_alcohol=0,
-				transaction_code=sc_code)
+				transaction_code=sc_code, venue_booking=doc.name)
 			posted.append({"item_name": label, "amount": sc_amount})
 
 		doc.folio = target

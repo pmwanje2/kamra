@@ -117,8 +117,9 @@ def legacy_batches(property_name=None, source_folio=None, targets=None, *, count
 		        WHERE action.property=c.property AND action.actor=c.actor AND action.reference_doctype='Folio'
 		          AND action.reference_name=c.parent AND action.action_type IN ('transfer_charges','transfer_charge')
 		          AND action.creation>=c.arrived ORDER BY action.creation,action.name LIMIT 1)
-		    JOIN `tabFolio` src ON src.property=c.property AND src.name=SUBSTRING_INDEX(SUBSTRING_INDEX(
-		        SUBSTRING_INDEX(receipt.rationale,': ',1),' → ',1),' charges ',-1)
+		    JOIN `tabFolio` src ON src.property=c.property AND LOCATE(
+		        CONCAT(src.name,' → ',c.parent,': '), CONCAT(SUBSTRING(receipt.rationale,
+		            LOCATE(' charges ',receipt.rationale)+CHAR_LENGTH(' charges ')),': '))=1
 		    WHERE receipt.action_type='transfer_charges' AND (%(source)s IS NULL OR src.name=%(source)s)
 		      AND ((IFNULL(receipt.transfer_group_key,'')='' AND IFNULL(receipt.after_snapshot,'')='')
 		        OR receipt.name=%(count_receipt)s)
@@ -180,8 +181,8 @@ def legacy_batches(property_name=None, source_folio=None, targets=None, *, count
 		originals = {p.original for p in parts}
 		if len(originals) != moved:
 			continue
-		summary = (parts[0].rationale or "").partition(": ")[0]
-		if len(keys) == 1 and summary == f"Moved {moved} charges {source} → {target}":
+		summary = f"Moved {moved} charges {source} → {target}"
+		if len(keys) == 1 and ((parts[0].rationale or "") + ": ").startswith(summary + ": "):
 			yield receipt, source, target, keys.pop(), originals
 
 
@@ -473,16 +474,16 @@ def rename_transfer_references(property_name, old, new):
 		if bindings:
 			frappe.db.set_value("Folio", name, "charge_transfer_history", frappe.as_json(history), update_modified=False)
 
-	for name, rationale in frappe.db.sql("""SELECT name, rationale FROM `tabAgent Action Log`
+	for name, rationale, target in frappe.db.sql("""SELECT name, rationale, reference_name FROM `tabAgent Action Log`
 			WHERE property=%(property)s AND reference_doctype='Folio'
 			  AND action_type IN ('transfer_charges','transfer_charge') AND LOCATE(%(old)s,rationale)>0 FOR UPDATE""", params):
-		header, separator, reason = rationale.partition(": ")
-		match = re.fullmatch(r"(Moved (?:[0-9]+ charges|charge \S+) )(.+?) → (.+)", header)
-		if match and old in match.groups()[1:]:
-			prefix, source, destination = match.groups()
-			route = f"{new if source == old else source} → {new if destination == old else destination}"
-			frappe.db.set_value("Agent Action Log", name, "rationale", prefix + route + separator + reason,
-			                    update_modified=False)
+		# Frappe has already renamed the dynamic destination link.
+		saved_target = old if target == new else target
+		route = _transfer_route(rationale, saved_target)
+		if route and (route["source"] == old or saved_target == old):
+			source = new if route["source"] == old else route["source"]
+			frappe.db.set_value("Agent Action Log", name, "rationale",
+			                    f"{route['prefix']}{source} → {target}{route['reason'] or ''}", update_modified=False)
 
 	for name, raw in frappe.db.sql("""SELECT v.name, v.data FROM `tabVersion` v
 			JOIN `tabFolio` f ON f.name=v.docname AND f.property=%(property)s
@@ -503,3 +504,48 @@ def rename_transfer_references(property_name, old, new):
 					changed = True
 		if changed:
 			frappe.db.set_value("Version", name, "data", frappe.as_json(data), update_modified=False)
+
+
+def _transfer_route(rationale, destination):
+	"""Anchor the optional reason after the known destination, including punctuation in names."""
+	if not destination:
+		return None
+	return re.fullmatch(r"(?P<prefix>Moved (?:[0-9]+ charges|charge \S+) )(?P<source>.+?) → "
+	                    + re.escape(destination) + r"(?P<reason>: .*)?", rationale or "", re.DOTALL)
+
+
+def guard_folio_merge(old, new):
+	"""Merging deletes one parent and cannot retain its independent retry-key namespace."""
+	names = tuple(sorted((old, new)))
+	frappe.db.sql("SELECT name FROM `tabFolio` WHERE name IN %s ORDER BY name FOR UPDATE", (names,))
+	def reject():
+		frappe.throw(frappe._("Folios with charge transfer history cannot be merged."))
+
+	# Check both endpoints even when the receipt or the receiving charge has been pruned.
+	for query in (
+		"""SELECT 1 FROM `tabFolio` WHERE name IN %(names)s AND JSON_LENGTH(charge_transfer_history)>0""",
+		"""SELECT 1 FROM `tabFolio` f JOIN JSON_TABLE(f.charge_transfer_history,'$.*'
+		   COLUMNS(target VARCHAR(140) PATH '$.to_folio')) h WHERE h.target IN %(names)s""",
+		"""SELECT 1 FROM `tabFolio Charge` WHERE parenttype='Folio' AND NULLIF(transfer_origin,'') IS NOT NULL
+		   AND (parent IN %(names)s OR JSON_VALUE(transfer_origin,'$.folio') IN %(names)s)""",
+		"""SELECT 1 FROM `tabFolio Ledger Entry` WHERE source_doctype='Folio Charge' AND NULLIF(reversal_of,'') IS NOT NULL
+		   AND description LIKE 'TRANSFER: to %%' AND (folio IN %(names)s OR
+		   SUBSTRING(description,CHAR_LENGTH('TRANSFER: to ')+1) IN %(names)s)""",
+		"""SELECT 1 FROM `tabVersion` v JOIN JSON_TABLE(JSON_ARRAY(JSON_QUERY(v.data,'$.added'),
+		   JSON_QUERY(v.data,'$.removed')), '$[*][*]' COLUMNS(fieldname VARCHAR(140) PATH '$[0]',
+		   origin TEXT PATH '$[1].transfer_origin')) snapshot WHERE v.ref_doctype='Folio'
+		   AND snapshot.fieldname='charges' AND JSON_VALUE(snapshot.origin,'$.folio') IS NOT NULL
+		   AND (v.docname IN %(names)s OR JSON_VALUE(snapshot.origin,'$.folio') IN %(names)s)""",
+	):
+		if frappe.db.sql(query + " LIMIT 1 FOR UPDATE", {"names": names}):
+			reject()
+	for target, source, rationale in frappe.db.sql("""SELECT reference_name, JSON_VALUE(after_snapshot,'$.from_folio'), rationale
+			FROM `tabAgent Action Log` WHERE reference_doctype='Folio' AND action_type IN ('transfer_charges','transfer_charge')
+			AND (reference_name IN %(names)s OR JSON_VALUE(after_snapshot,'$.from_folio') IN %(names)s
+			     OR LOCATE(%(old)s,rationale)>0 OR LOCATE(%(new)s,rationale)>0) FOR UPDATE""",
+			{"names": names, "old": old, "new": new}):
+		if target in names or source in names:
+			reject()
+		route = _transfer_route(rationale, target)
+		if route and route["source"] in names:
+			reject()

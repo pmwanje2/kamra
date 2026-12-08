@@ -85,3 +85,6 @@ Close Totals Recorded,Abschlusssummen erfasst
 Native POS Order,Interne POS-Bestellung
 Transfer Group Key,Schlüssel der Übertragungsgruppe
 Transferred From,Übertragen von
+A room with historical inventory cannot change property.,Ein Zimmer mit historischen Bestandsdaten kann nicht in einen anderen Betrieb verschoben werden.
+Folios with charge transfer history cannot be merged.,Gästekonten mit früheren Leistungsumbuchungen können nicht zusammengeführt werden.
+Create a new room block after the release date.,Legen Sie nach dem Freigabedatum eine neue Zimmersperre an.

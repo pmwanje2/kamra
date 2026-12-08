@@ -10,7 +10,7 @@ Where each number comes from, so nothing is counted twice:
   F&B on folios (an outside POS, a desk posting) is counted as is.
 - banquets: the functions held (Venue Booking, Confirmed or Completed) by
   event date: food and beverage spend, hall rent, the rest. A function's
-  lines posted to a folio start with its "EVT-..." name and are left out
+  posted folio lines carry a link to the booking and are left out
   of the folio figures, so they count once.
 - room revenue is Room and Rate Adjustment (kamra.room_statistics), the
   same revenue ADR and RevPAR divide; a discount posted on its own line (a
@@ -126,13 +126,7 @@ _FOLIO_FILTER = """
 
 
 def _exclude_venue_postings():
-	# Banquet billing writes "<booking name> · <item>". Use the booking at
-	# this property, including the original line when reporting a reversal.
-	return """
-		  AND NOT EXISTS (SELECT 1 FROM `tabVenue Booking` booking WHERE booking.property=f.property
-		      AND (LOCATE(CONCAT(booking.name, ' · '), fc.description)=1
-		        OR LOCATE(CONCAT(booking.name, ' · '), orig.description)=1))
-"""
+	return " AND NULLIF(fc.venue_booking,'') IS NULL AND NULLIF(orig.venue_booking,'') IS NULL "
 
 
 def _folio_revenue_origin():
