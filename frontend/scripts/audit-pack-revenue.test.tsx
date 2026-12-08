@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
+import { completeTieOut } from "../src/lib/eod"
+import { locale } from "../src/lib/money"
 import * as erpBooks from "../src/lib/erpBooks"
 import { REPORTS } from "../src/screens/AuditPack"
 
@@ -321,4 +323,33 @@ it("describes empty outlet activity on the POS sheet", () => {
   const html = sheet(1, {pos_audit: {integrated: false, outlets: [], controls: null}})
   expect(html).toContain("No outlet activity")
   expect(html).not.toContain("No outlets configured")
+})
+
+function savedVariance(subledger: number, gl: number, variance: number) {
+  const keys = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
+  const controls = keys.map((key, index) => ({
+    key, label: key, subledger_balance: index === 0 ? subledger : 0, gl_balance: index === 0 ? gl : 0,
+    variance: index === 0 ? variance : 0, status: index === 0 ? "Variance" : "Balanced",
+  }))
+  return {controls, total_variance: variance, tolerance: 0, in_balance: false, status: "Variance"}
+}
+
+it("prints the historical two-decimal proof total in a UGX pack", () => {
+  const html = sheet(3, {currency: "UGX", gl_control_tieout: savedVariance(0.01, 0, 0.01)})
+  expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.01</td>")
+})
+
+it("verifies and prints a saved USD variance when the display uses whole dollars", () => {
+  const settings = locale()
+  const previous = settings.currency_decimals
+  try {
+    settings.currency_decimals = {...previous, USD: 0}
+    const tieOut = {...savedVariance(0.60, 0.40, 0.20), currency: "USD"}
+    expect(completeTieOut(tieOut)).toBe(true)
+    const html = sheet(3, {currency: "USD", gl_control_tieout: tieOut})
+    expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.20</td>")
+    expect(html).toContain(">0.60<")
+  } finally {
+    settings.currency_decimals = previous
+  }
 })
