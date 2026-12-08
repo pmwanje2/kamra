@@ -460,3 +460,29 @@ class TestHistoricalCustomerBilling(ReceiptFixture):
 		invoice = self._submit_invoice(customer, contact)
 		self.assertEqual(invoice.contact_person, contact.name)
 		self.assertEqual(receipts._voucher_recipients("Sales Invoice", invoice.name, window), [email])
+
+	def test_company_cannot_email_former_walk_in_customer_contact(self):
+		email = "old-counter@example.org"
+		contact = store_doc("Contact", "UT Old Counter Contact", first_name="Counter", email_id=email)
+		old = store_doc("Customer", "UT Old Counter", customer_name="UT Old Counter")
+		new = store_doc("Customer", "UT New Counter", customer_name="UT New Counter")
+		store_doc("Dynamic Link", "UT Old Counter Contact Link", parent=contact.name, parenttype="Contact",
+			parentfield="links", link_doctype="Customer", link_name=old.name)
+		company = frappe.get_doc(dict(doctype="Corporate Account", company_name="UT Counter Company")).insert()
+		frappe.db.set_value("Folio", self.folio, {"payee_type": "Company", "payee_company": company.name})
+		frappe.db.set_value("Property", self.prop, "walk_in_customer", old.name)
+		invoice = self._submit_invoice(old, contact)
+		self.assertEqual(invoice.contact_person, contact.name)
+		frappe.db.set_value("Property", self.prop, "walk_in_customer", new.name)
+		frappe.db.set_value("Corporate Account", company.name, "customer", old.name)
+		self.assertFalse(company.contact_email)
+
+		listing = dict(invoice=dict(name=invoice.name, print_format="Hotel Invoice"))
+		documents = [dict(doctype="Sales Invoice", name=invoice.name)]
+		with patch.object(erp_bridge, "bridge_call", return_value=listing), patch.object(frappe, "get_print", return_value=b"%PDF") as render, patch("frappe.core.doctype.communication.email.make", return_value={"name":"COMM"}) as mail:
+			with self.subTest(operation="catalog"):
+				self.assertEqual(receipts.billing_documents(self.folio)["invoice"]["recipients"], [])
+			with self.subTest(operation="email"), self.assertRaises(frappe.PermissionError):
+				receipts.email_billing_documents(self.folio, documents, [email])
+			render.assert_not_called()
+			mail.assert_not_called()
