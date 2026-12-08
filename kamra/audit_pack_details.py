@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from math import isfinite
 
 import frappe
 from frappe import _
@@ -293,6 +294,27 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		 "order_pattern": audit_report._ORDER_PATTERN}, as_dict=True)
 
 
+def period_receipt_currencies(property, start, end, collection_modes):
+	from kamra.masters import payment_tender_types
+	from kamra.pricing import property_currency
+	modes = payment_tender_types(property, include_disabled=True)
+	home = property_currency(property)
+	rows = frappe.db.sql("""
+		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%s) AS currency,
+		       SUM(COALESCE(NULLIF(fp.fx_amount,0), fp.amount)) AS fx_amount, SUM(fp.amount) AS home_amount
+		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		WHERE f.property=%s AND fp.posting_date BETWEEN %s AND %s AND IFNULL(fp.transfer_group_key,'')=''
+		GROUP BY fp.mode, COALESCE(NULLIF(fp.currency,''),%s)
+		ORDER BY fp.mode, currency""", (home, property, start, end, home), as_dict=True)
+	rows = [row for row in rows if modes.get(row.mode) != "Company Credit"]
+	# Outlet summaries record home amounts, without the original tender currency.
+	for mode in collection_modes:
+		if mode["outlets"]:
+			rows.append({"mode": mode["mode"], "currency": home, "home_amount": mode["outlets"],
+			             "source": "outlets"})
+	return rows
+
+
 def receipt_detail(property, bd):
 	from decimal import Decimal
 	from kamra.masters import payment_tender_type
@@ -425,7 +447,7 @@ def _till_reconciliation(property, bd, tenders, sessions, integrated, places, *,
 				direct[key] -= value
 				if not _round_currency(direct[key], places):
 					del direct[key]
-	rows = [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": not integrated or outlet in aggregate,
+	rows = [{"outlet": outlet, "mode": mode, "mode_breakdown_unverified": applicable and (not integrated or outlet in aggregate),
 	         "direct_tenders": _round_currency(direct[outlet, mode], places),
 	         "expected": _round_currency(expected[outlet, mode], places) if applicable else None,
 	         "difference": _round_currency(direct[outlet, mode] - expected[outlet, mode], places) if applicable else None}
@@ -514,7 +536,7 @@ def pos_audit(property, bd, pack):
 	from kamra import audit_report, outlet_checks
 	from kamra.cashier import tills_required
 	from kamra.erp_books import erp_pos_url
-	from kamra.ledger import _currency_places
+	from kamra.ledger import _currency_places, _round_currency
 
 	integrated = bool(erp_pos_url())
 	summary = audit_report._outlet_data(property, bd, bd)
@@ -549,13 +571,63 @@ def pos_audit(property, bd, pack):
 	by_group = defaultdict(list)
 	for row in house:
 		by_group[row.get("customer_group") or groups.get(row.get("party")) or "Unclassified"].append(row)
-	status = "Balanced"
-	if variance or mismatches:
+	saved_sessions = pack.get("cashier_sessions") or sessions
+	count_discrepancies = []
+	for session in saved_sessions:
+		if session.get("status") != "Closed":
+			continue
+		for mode in session.get("payment_modes") or []:
+			if mode.get("counted") is None:
+				continue
+			difference = mode.get("difference")
+			counted, expected = mode["counted"], mode.get("expected")
+			if all(isinstance(value, (int, float)) and isfinite(value) for value in (counted, expected)):
+				difference = counted - expected
+			elif difference is None:
+				continue
+			difference = _round_currency(difference, places)
+			if difference:
+				count_discrepancies.append({**mode, "session": session.get("session"), "difference": difference})
+	uncounted = [
+		{"session": session.get("session"), "currency": drawer.get("currency")}
+		for session in saved_sessions if session.get("status") == "Closed"
+		for drawer in session.get("foreign_drawers") or []
+		if flt(drawer.get("expected_fx")) and drawer.get("counted_fx") is None
+	]
+
+	def short_or_over(session):
+		if session.get("status") != "Closed":
+			return False
+		counted, expected = session.get("counted_cash"), session.get("expected_cash")
+		difference = flt(counted) - flt(expected) if counted is not None and expected is not None else 0
+		return (difference != 0 or flt(session.get("variance")) != 0
+		        or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
+
+	open_sessions = [s for s in saved_sessions if s["status"] == "Open"]
+	open_outlets = {s["outlet"] for s in open_sessions if s.get("outlet")}
+	closed_sessions = {s["session"] for s in saved_sessions if s.get("session") and s["status"] == "Closed"}
+	def confirmed(row):
+		if not open_sessions:
+			return True
+		if row.get("session"):
+			return row["session"] in closed_sessions
+		outlet = row.get("outlet")
+		return integrated and outlet not in (None, "", "Unassigned") and outlet not in open_outlets
+
+	confirmed_variance = any(confirmed(row) for row in variance)
+	if count_discrepancies or confirmed_variance or any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"
-	if warnings or (controls and controls.get("status") == "Unverified"):
+	elif uncounted:
 		status = "Unverified"
-	if any(s["status"] == "Open" for s in pack.get("cashier_sessions", sessions)):
+	elif open_sessions:
 		status = "Provisional"
-	return {"status": status, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
-	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance, "room_postings": postings,
+	elif variance or mismatches:
+		status = "Out of Balance"
+	elif (warnings or pack.get("cashier_warning") or (controls and controls.get("status") == "Unverified")
+	      or any(row.get("mode_breakdown_unverified") for row in tills)):
+		status = "Unverified"
+	else:
+		status = "Balanced"
+	return {"status": status, "integrated": integrated, "uncounted_foreign_drawers": uncounted, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
+	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance + count_discrepancies, "room_postings": postings,
 	        "mismatches": mismatches, "house_postings": dict(by_group), "controls": controls}

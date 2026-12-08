@@ -4,9 +4,10 @@
     Download PDF (the browser's Save as PDF), or Print all as one A4 run. */
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
+import { tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
 import { keptInErp } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
@@ -14,6 +15,11 @@ import { Card } from "../components/ui/card"
 import { Badge } from "../components/ui/badge"
 import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "../lib/money"
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
+import { StructuredPack as PackSheets, structuredTitles } from "../components/audit-pack/StructuredPack"
+export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
+  return <PackSheets {...props} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved />} />
+}
+import { useAuth } from "../lib/auth"
 import { cn } from "../lib/utils"
 import { downloadCsv } from "../lib/csv"
 
@@ -348,6 +354,7 @@ function Journal({ p }: { p: Pack }) {
     { key: "credit", label: "Credit", kind: "money" },
     { key: "cashier", label: "Cashier" },
   ]
+  if (p.figures_hidden) return <DataTable rows={j.lines || []} cols={cols.filter(c=>c.kind !== "money" && c.key!=="description")}/>
   return (
     <div>
       {byCashier.length === 0 && <p className="text-sm text-muted-ink">{t("No postings on this business date.")}</p>}
@@ -427,6 +434,7 @@ function CashierSummary({ p }: { p: Pack }) {
   useUILanguage()
   const { money } = usePackMoney()
   const rows = p.cashier_sessions || []
+  if (p.figures_hidden) return <DataTable rows={rows} cols={sessionCols().filter(c=>["cashier_id","outlet","status"].includes(c.key))}/>
   return (
     <>
     <OutletWarning warning={p.cashier_warning}/>
@@ -558,32 +566,28 @@ function DepositLedger({ p }: { p: Pack }) {
 
 export function ControlTieOutCard({
   tieout,
+  saved = false,
   currency: overrideCurrency,
   symbol: overrideSymbol,
 }: {
   tieout: ControlTieOutSummary | null
+  saved?: boolean
   currency?: string
   symbol?: string
 }) {
   const { t } = useT()
   const packMoney = usePackMoney()
   const controls = Array.isArray(tieout?.controls) ? tieout.controls : []
-  if (!tieout || (tieout.status !== "Unverified" && (
-    !Number.isFinite(tieout.total_variance) || controls.length === 0 ||
-    controls.some((row) =>
-      ![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite))
-  ))) {
+  if (!tieout || (tieout.status !== "Unverified" && !completeTieOut(tieout))) {
     return (
       <p className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-secondary-ink">
-        {t("Accounting GL control tie-out figures are restricted.")}
+        {saved ? t("Accounting GL control tie-out could not be verified.") : t("Accounting GL control tie-out figures are restricted.")}
       </p>
     )
   }
   const resolvedCurrency = tieout.currency || overrideCurrency || packMoney.currency || undefined
-  const resolvedDigits =
-    typeof tieout.precision === "number" && Number.isInteger(tieout.precision) && tieout.precision >= 0
-      ? tieout.precision
-      : undefined
+  const places = tieOutPrecision(tieout)
+  const resolvedDigits = Number.isInteger(places) && places >= 0 && places <= 20 ? places : undefined
   const resolvedSymbol =
     overrideSymbol !== undefined
       ? overrideSymbol
@@ -669,7 +673,7 @@ export function ControlTieOutCard({
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-ink">{t(row.label)}</div>
+                      <div className="text-sm font-medium text-ink">{t(row.label || row.key || "—")}</div>
                       {row.account && (
                         <div className="truncate text-xs text-muted-ink">{row.account}</div>
                       )}
@@ -732,7 +736,7 @@ export function ControlTieOutCard({
                       className={cn("break-inside-avoid", isRowBad && "bg-danger-subtle/40")}
                     >
                       <td className="px-3 py-2 align-top text-start">
-                        <div className="font-medium text-ink">{t(row.label)}</div>
+                        <div className="font-medium text-ink">{t(row.label || row.key || "—")}</div>
                         {row.account && (
                           <div className="text-xs text-muted-ink">{row.account}</div>
                         )}
@@ -955,6 +959,7 @@ function NoShows({ p }: { p: Pack }) {
         rows={p.held_late_arrivals || []}
         empty={translate("None held.")}
       />
+      {!p.figures_hidden && <>
       <Sub>{t("No-shows still in credit (refund or keep)")}</Sub>
       <DataTable
         cols={[
@@ -967,6 +972,7 @@ function NoShows({ p }: { p: Pack }) {
         rows={p.no_show_credits || []}
         empty={translate("None in credit.")}
       />
+      </>}
       <Sub>{t("Cancellations")}</Sub>
       <DataTable
         cols={[
@@ -1073,6 +1079,7 @@ function Exceptions({ p }: { p: Pack }) {
   const { t } = useT()
   return (
     <div>
+      {p.prechecks_source === "live_rebuild" && <p>{t("Pre-checks rebuilt from live data")} · {p.prechecks_rebuilt_at || p.rebuilt_at}</p>}
       {p.notes && (
         <div className="mb-3 rounded-lg border border-line px-3 py-2 text-sm">
           <div className="text-[11px] uppercase tracking-wider text-muted-ink">{t("Notes for the manager")}</div>
@@ -1234,7 +1241,7 @@ function ExecutiveStrip({ p }: { p: Pack }) {
   const day = p.manager_flash?.today || p.statistics
   if (!day || p.figures_hidden) return null
   const gl = p.gl_control_tieout
-  const verified = Array.isArray(gl?.controls) && gl.controls.length > 0 && Number.isFinite(gl.total_variance)
+  const verified = completeTieOut(gl)
   const status = verified && gl.in_balance && gl.status === "Balanced" ? "Balanced"
     : verified && gl.status === "Variance" ? "Variance" : "Not verified"
   return <div className="mb-4 space-y-2 print:hidden">
@@ -1278,7 +1285,10 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   const { t } = useT()
   const [data, setData] = useState<PackResponse | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [active, setActive] = useState(REPORTS[0].key)
+  const {user} = useAuth()
+  const [printing,setPrinting] = useState(false)
+  const [printedAt, setPrintedAt] = useState(new Date())
+  const [active, setActive] = useState("structured-0")
   const [all, setAll] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -1288,12 +1298,21 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   }, [audit])
 
   useEffect(() => {
-    const done = () => setAll(false)
+    const prepare = () => flushSync(() => {
+      setPrintedAt(new Date())
+      setPrinting(true)
+    })
+    const done = () => {setAll(false); setPrinting(false)}
+    window.addEventListener("beforeprint",prepare)
     window.addEventListener("afterprint", done)
-    return () => window.removeEventListener("afterprint", done)
+    return () => {
+      window.removeEventListener("beforeprint",prepare)
+      window.removeEventListener("afterprint",done)
+    }
   }, [])
 
   const print = (everything: boolean) => {
+    setPrintedAt(new Date())
     setAll(everything)
     setTimeout(() => window.print(), 60)
   }
@@ -1325,9 +1344,17 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
     )
   const p = data.pack
   // the server leaves the money reports out of the pack for the front desk
-  const reports = REPORTS.filter(r => (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
+  const reports = REPORTS.filter(r => (!p.figures_hidden || ["journal","cashier_summary","no_shows","exceptions"].includes(r.key)) && (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
     && (!["revenue_centres", "approvals_waived", "fixed_rate_variance"].includes(r.key) || p[r.key]))
+  const structured = p.version >= 2 && !p.figures_hidden
+  const selected = structured && active.startsWith("structured-") ? Number(active.slice(11)) : undefined
   const current = reports.some((r) => r.key === active) ? active : reports[0]?.key
+  const structuredReport = (
+    <StructuredPack p={p} printedBy={user || "—"} printedAt={printedAt} selected={all ? undefined : selected}/>
+  )
+  const printableReport = printing
+    ? createPortal(<div className="audit-print-root">{structuredReport}</div>, document.body)
+    : structuredReport
   const shown = all ? reports : reports.filter((r) => r.key === current)
   return (
     <div className={cn("grid gap-4 print:block", !embedded && "lg:grid-cols-[260px_1fr]", embedded && "2xl:grid-cols-[240px_1fr]")}>
@@ -1335,6 +1362,17 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
         <div className="px-2 pb-1 pt-1 text-xs font-medium uppercase tracking-wider text-muted-ink">
           {t("Final reports")}
         </div>
+        {structured && (
+          <nav aria-label={t("Night Audit")}>
+            {structuredTitles.map((title, i) => (
+              <button key={title} type="button" aria-current={selected === i ? "page" : undefined}
+                onClick={() => setActive("structured-" + i)}
+                className="block rounded-lg px-2 py-2 text-start text-sm aria-[current=page]:bg-accent-subtle">
+                {t(title)}
+              </button>
+            ))}
+          </nav>
+        )}
         {reportGroups.map(([label, keys]) => {
           const group = keys.flatMap(key => reports.filter(r => r.key === key))
           if (!group.length) return null
@@ -1345,12 +1383,12 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
             <li key={r.key}>
               <button
                 type="button"
-                aria-current={current === r.key ? "page" : undefined}
+                aria-current={selected == null && current === r.key ? "page" : undefined}
                 onClick={() => setActive(r.key)}
                 className={cn(
                   "rounded-lg px-2 py-1.5 text-start text-sm hover:bg-subtle",
                   embedded ? "2xl:w-full" : "w-full",
-                  current === r.key && "bg-accent-subtle font-medium text-accent-ink",
+                  selected == null && current === r.key && "bg-accent-subtle font-medium text-accent-ink",
                 )}
               >
                 {t(r.title)}
@@ -1379,7 +1417,7 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
               <Printer className="size-4" aria-hidden />
               {t("Print")}
             </Button>
-            <Button variant="outline" onClick={() => print(false)} title={t("Choose Save as PDF in the print dialog")}>
+            <Button variant="outline" onClick={() => print(structured && selected != null)} title={t("Choose Save as PDF in the print dialog")}>
               <Download className="size-4" aria-hidden />
               {t("Download PDF")}
             </Button>
@@ -1387,7 +1425,7 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
         </div>
         <PackMoney.Provider value={{currency:p.currency, symbol:p.currency_symbol}}><ExecutiveStrip p={p}/></PackMoney.Provider>
         <div className="space-y-8">
-          {shown.map((r, i) => (
+          {structured && (selected != null || all) ? printableReport : shown.map((r, i) => (
             <ReportSheet key={r.key} p={p} report={r} first={i === 0} />
           ))}
         </div>

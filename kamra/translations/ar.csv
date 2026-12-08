@@ -3242,3 +3242,5 @@ Folios with charge transfer history cannot be merged.,لا يمكن دمج حس�
 Create a new room block after the release date.,أنشئ حجزًا جديدًا للغرفة خارج المخزون بعد تاريخ رفع الحجز السابق.
 Inventory details of a released room block cannot be changed.,لا يمكن تغيير تفاصيل المخزون بعد رفع حظر الغرفة.
 Room block changes cannot alter closed business dates.,لا يمكن لتعديلات حجز الغرفة خارج المخزون أن تؤثر على تواريخ العمل المغلقة.
+Missing ledger posting,قيد دفتر الأستاذ مفقود
+Accounting GL control rows and summary could not be reconciled.,تعذرت مطابقة بنود رقابة دفتر الأستاذ العام مع الملخص.

@@ -73,7 +73,7 @@ def _sample_tieout(
 			"label": "Guest Ledger Clearing",
 			"account": "Guest Ledger Clearing - DH",
 			"subledger_balance": 50.0,
-			"gl_balance": round(50.0 + clearing_variance, precision),
+			"gl_balance": round(50.0 - clearing_variance, precision),
 			"ple_balance": 0.0,
 			"variance": clearing_variance,
 			"status": clearing_status,
@@ -109,7 +109,7 @@ def _sample_tieout(
 		"precision": precision,
 		"tolerance": tolerance,
 		"business_date": business_date,
-		"total_variance": abs(clearing_variance) if not in_balance else 0.0,
+		"total_variance": abs(clearing_variance),
 		"controls": controls,
 	}
 
@@ -176,6 +176,35 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
+
+	def test_control_variance_sign(self):
+		payload = _sample_tieout(clearing_variance=50)
+		row = payload["controls"][2]
+		self.assertEqual((row["subledger_balance"], row["gl_balance"]), (50, 0))
+		for variance, expected in ((50, True), (-50, False)):
+			with self.subTest(variance=variance):
+				row["variance"] = variance
+				self.assertEqual(self.night_audit._verified_gl_controls(payload), expected)
+
+	def test_billion_scale_cent_variance(self):
+		payload = _sample_tieout(currency="UGX", clearing_variance=0.01)
+		payload["controls"][2].update(subledger_balance=5_000_000_000.01, gl_balance=5_000_000_000)
+		self.assertTrue(self.night_audit._verified_gl_controls(payload))
+
+	def test_malformed_currency_with_explicit_precision(self):
+		payload = dict(_sample_tieout(), precision=2)
+		del payload["currency"]
+		self.assertTrue(self.night_audit._verified_gl_controls(payload))
+		for currency in (None, 123, "", " "):
+			with self.subTest(currency=currency):
+				payload = dict(_sample_tieout(), currency=currency, precision=2)
+				self.assertFalse(self.night_audit._verified_gl_controls(payload))
+
+	def test_failed_bridge_invalidates_balanced_controls(self):
+		self.assertFalse(self.night_audit._verified_gl_controls(dict(_sample_tieout(), ok=False)))
+
+	def test_total_must_match_controls_even_within_tolerance(self):
+		self.assertFalse(self.night_audit._verified_gl_controls(dict(_sample_tieout(), total_variance=0.01)))
 
 	def test_v8_timing_and_provider_veto_block_finance_override(self):
 		self.set_override_policy(1)
@@ -473,6 +502,27 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				self.assertNotRegex(check["title"], FORBIDDEN_VENDOR_RE)
 				self.assertNotRegex(check["action"], FORBIDDEN_VENDOR_RE)
 
+	def test_contradictory_gl_summary_blocks_close(self):
+		for defect in ("missing", "duplicate", "arithmetic", "status", "total"):
+			with self.subTest(defect=defect):
+				payload = _sample_tieout()
+				rows = payload["controls"]
+				if defect == "missing":
+					payload.update(controls=[dict(rows[0], subledger_balance=50, gl_balance=0,
+					                             variance=50, status="Variance")], total_variance=50)
+				elif defect == "duplicate":
+					rows[0]["key"] = rows[1]["key"]
+				elif defect == "arithmetic":
+					rows[0]["gl_balance"] += 50
+				elif defect == "status":
+					rows[0]["status"] = "Variance"
+				else:
+					payload["total_variance"] = 50
+				self.tieout_handler = lambda _form: payload
+				check = self.night_audit.check_gl_control_tieout("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertTrue(self.night_audit.open_blockers([check]))
+
 	def test_check_gl_control_tieout_unverified_and_bridge_error_fail_closed(self):
 		# 1. Explicit Unverified payload with empty controls[] must still block!
 		unverified_payload = {
@@ -509,6 +559,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		perm_check = self.night_audit.check_gl_control_tieout("USD Hotel", "2026-11-24")
 		self.assertEqual(perm_check["severity"], "block")
 		self.assertTrue(perm_check.get("unverified"))
+		self.assertIsNone(perm_check["summary"]["total_variance"])
 		self.assertEqual([b["key"] for b in self.night_audit.open_blockers([perm_check])], ["gl_control_tieout"])
 		self.assertEqual(self.frappe.local.message_log, ["keep-me"])
 		self.assertNotRegex(perm_check["action"], FORBIDDEN_VENDOR_RE)

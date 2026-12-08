@@ -8,6 +8,7 @@ import { defineConfig } from "vite"
 // (see the router basename in main.tsx and website_route_rules in hooks.py).
 export default defineConfig(({ command }) => ({
   base: command === "build" ? "/assets/kamra/frontend/" : "/",
+  test: { css: { include: [/src\/index\.css/] } },
   plugins: [react(), tailwindcss()],
   build: {
     outDir: "../kamra/public/frontend",
