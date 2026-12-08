@@ -199,6 +199,20 @@ describe("Bridged Tax Invoice VAT in FolioView", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("INV-THL-26-00003"), { interval: 5 })
   }
 
+  it.each([null, "Acme"])("shows billing outputs and the applied advance for %s", async company => {
+    const invoice = {doctype: "Sales Invoice", name: data.folio.sales_invoice,
+      advances: [{payment_entry: "DEP-7", allocated_amount: 25000}], outstanding_amount: 0}
+    const handler = rpc.getMockImplementation()!
+    rpc.mockImplementation((method: string) => method.endsWith(".billing_documents")
+      ? Promise.resolve({available: true, invoice, receipts: [], credit_notes: [{doctype: "Sales Invoice", name: "CN-1"}]})
+      : handler(method))
+    Object.assign(data.folio, {payee_type: company ? "Company" : "Guest", payee_company: company})
+    Object.assign(data, {credit_notes: ["CN-1"]})
+    await renderInvoice()
+    for (const label of ["Email", "Download PDF", "Print credit note (PDF)", "Less: advance deposits applied", "DEP-7", "25,000",
+      company ? "Charged to Acme account" : "Balance due"]) expect(host.textContent).toContain(label)
+  })
+
   it("shows the ERP invoice line rate/tax and VAT summary in whole shillings", async () => {
     await renderInvoice()
     const roomRow = [...host.querySelectorAll("tr")].find((tr) => tr.textContent?.includes("Room 102"))

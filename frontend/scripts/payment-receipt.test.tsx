@@ -301,3 +301,17 @@ it("ignores a pending print response after unmount", async () => {
   await act(async () => finishPrint({message: {receipt: preview}}))
   expect(print).not.toHaveBeenCalled()
 })
+
+it.each([true, false])("offers ERP receipt actions with capability %s", async available => {
+  rpc.mockResolvedValue({available, receipts: [{doctype: "Payment Entry", name: "PE-7", payment: "P"}]})
+  read.mockResolvedValue({message: {header: {receipt_no: "PE-7", revision: 1, title: "Payment Receipt"}, property: {currency: "USD"},
+    party: {}, stay: {}, running: {}, payment: {}}})
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={["/receipt/F/P"]}><Routes>
+      <Route path="/receipt/:folio/:payment" element={<PaymentReceipt />} /></Routes></MemoryRouter>))
+    for (const label of ["Email", "Download PDF"]) expect(host.textContent?.includes(label)).toBe(available)
+    expect(host.textContent).toContain("Print")
+  } finally { await act(async () => root.unmount()) }
+})
