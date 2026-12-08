@@ -112,6 +112,15 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(out.get("rows"), [dict(**links[-1], kind="Payment")])
 		self.assertEqual(api.group_detail(gb.name)["receipts"], links)
 
+	def test_reopened_group_includes_legacy_payments(self):
+		gb, (_, res, _) = self.group()
+		bill = self.post(res, "Room", "Legacy receipt")["folio"]
+		row = api.add_folio_payment(bill, "Cash", 20)["payments"][-1]
+		for blank in ("", None):
+			with self.subTest(blank=blank):
+				frappe.db.set_value("Folio Payment", row["name"], "payment_kind", blank)
+				self.assertIn(dict(folio=bill, payment=row["name"]), api.group_detail(gb.name)["receipts"])
+
 	def test_company_group_settles_to_the_city_ledger(self):
 		gb, (_r1, r2, _r3) = self.group(company=_corp())
 		bill = self.post(r2, "Room", "UT R2 night")["folio"]

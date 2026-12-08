@@ -69,6 +69,8 @@ class FiscalStayFixture(AuditTestCase):
 		super().setUpClass()
 		from kamra.tests.bridge_fields import ensure_bridge_field
 		ensure_bridge_field("Folio", "sales_invoice")
+		ensure_bridge_field("Folio", "customer")
+		ensure_bridge_field("Corporate Account", "customer")
 		ensure_bridge_field("Property", "company")
 
 	def setUp(self):
@@ -145,6 +147,27 @@ class FiscalFolioTests(FiscalStayFixture):
 		self.assertEqual(row["sales_invoice"], INVOICE)
 		self.assertEqual(row["fiscal_state"], "fiscalised")
 		self.assertTrue(row["fiscal_is_final"])
+
+	def test_checkout_and_print_verify_guest_and_company_customer(self):
+		from kamra.tests.test_group_billing import _corp
+
+		self.settle()
+		corp = _corp()
+		frappe.db.set_value("Corporate Account", corp, "customer", "Corporate payer")
+		with self.owned_fiscal_reader(FISCALISED):
+			si = frappe.get_doc("Sales Invoice", INVOICE)
+			for stored in (INVOICE, "SI-STALE"):
+				for corporate in (False, True):
+					payer = "Corporate payer" if corporate else "Guest payer"
+					frappe.db.set_value("Folio", self.folio, dict(customer="Guest payer", sales_invoice=stored,
+						payee_type="Company" if corporate else "Guest", payee_company=corp if corporate else None))
+					for customer in ("Different customer", payer):
+						with self.subTest(stored=stored, corporate=corporate, customer=customer):
+							si.customer = customer
+							row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+							printed = api.folio_invoice(self.folio)["document"]
+							self.assertEqual((row["sales_invoice"] == INVOICE, printed["number"] == INVOICE),
+							                 (customer == payer, customer == payer))
 
 	def test_efris_pending_is_never_presented_as_a_final_invoice(self):
 		internal = self.settle()
@@ -473,11 +496,14 @@ class FiscalFolioTests(FiscalStayFixture):
 				"tax_template": template,
 			}
 			with fiscal_reader(reader_ans), \
-					patch("frappe.get_doc", side_effect=lambda dt, nm=None, *a, **k:
-					      fake_si if dt == "Sales Invoice" and nm == INVOICE else real_get_doc(dt, nm, *a, **k)), \
+					patch("frappe.get_doc", side_effect=lambda dt, *a, **k:
+					      fake_si if dt == "Sales Invoice" and a == (INVOICE,) else real_get_doc(dt, *a, **k)), \
 					patch("frappe.db.exists", side_effect=lambda dt, nm=None, *a, **k:
 					      True if dt == "DocType" and nm == "Sales Invoice" else real_exists(dt, nm, *a, **k)):
-				return api.folio_invoice(self.folio)
+				printed = api.folio_invoice(self.folio)
+				row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+				self.assertEqual(row["fiscal_tax_invoice"], printed["document"]["title"] == "Tax Invoice")
+				return printed
 
 		# 2% Tourism Levy only (0% VAT): bridge reports charges_tax=1, yet title MUST stay neutral "Invoice".
 		levy_inv = _run(

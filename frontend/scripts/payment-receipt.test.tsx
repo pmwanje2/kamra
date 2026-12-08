@@ -64,9 +64,43 @@ it.each(["ask", "always", "never", "lookup failure", "PIN"])("honours %s after a
     if (preference === "ask") expect(link?.getAttribute("href")).toBe("/receipt/F%201/P%2F1")
     else expect(link).toBeUndefined()
     expect(node.textContent).not.toContain("Receipt lookup unavailable")
-    if (preference === "PIN") expect(cashier.ensureUnlocked.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0])
+    if (preference === "PIN") expect(cashier.ensureUnlocked.mock.invocationCallOrder[0]).toBeGreaterThan(open.mock.invocationCallOrder[0])
     if (preferenceValue === "always") expect(redirect).toHaveBeenCalledWith("/receipt/F%201/P%2F1")
     else expect(open).not.toHaveBeenCalled()
+  } finally { await act(async () => root.unmount()) }
+})
+
+it.each(["cancel", "post error", "blocked"])("waits for preference and handles %s", async scenario => {
+  const deposit = { pct: 20, expected: 10, paid: 0, due: 10, link_url: null, link_amount: null, can_take: true }
+  let finishPreference!: (value: string) => void
+  const preference = new Promise<string>(resolve => { finishPreference = resolve })
+  const close = vi.fn()
+  const open = vi.spyOn(window, "open").mockReturnValue(scenario === "blocked" ? null : {close} as unknown as Window)
+  cashier.ensureUnlocked.mockImplementation(async () => {
+    if (scenario === "cancel") throw new Error("Cancelled")
+  })
+  rpc.mockImplementation(async method => {
+    if (method.endsWith("receipt_print_preference")) return preference
+    if (method.endsWith("record_advance")) {
+      if (scenario === "post error") throw new Error("Posting failed")
+      return {folio: "F", deposit}
+    }
+    if (method.endsWith("posted_receipt_action")) return {preference: "always", payment: "P"}
+    return {}
+  })
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  const record = () => [...node.querySelectorAll("button")].find(b => /^Record /.test(b.textContent!))!
+  try {
+    await act(async () => root.render(<DepositPanel reservation="RES" deposit={deposit} onChanged={() => {}} />))
+    await act(async () => record().click())
+    expect(record().disabled).toBe(true)
+    await act(async () => finishPreference("always"))
+    expect(record().disabled).toBe(false)
+    await act(async () => record().click())
+    expect(open.mock.invocationCallOrder[0]).toBeLessThan(cashier.ensureUnlocked.mock.invocationCallOrder[0])
+    if (scenario === "blocked") expect(node.querySelector("a")?.getAttribute("href")).toBe("/receipt/F/P")
+    else expect(close).toHaveBeenCalledOnce()
   } finally { await act(async () => root.unmount()) }
 })
 

@@ -13,6 +13,8 @@ import frappe
 BRIDGE_FIELDS = {
 	("Corporate Account", "customer"): {"label": "Customer"},
 	("Folio Charge", "source_ref"): {"label": "Outlet Source Reference", "unique": 1},
+	("Folio Payment", "payment_entry"): {"label": "Payment Entry"},
+	("Folio", "customer"): {"label": "Customer"},
 	("Folio", "sales_invoice"): {"label": "Sales Invoice", "unique": 1},
 	("Property", "company"): {"label": "Company"},
 }

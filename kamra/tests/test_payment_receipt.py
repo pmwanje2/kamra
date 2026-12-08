@@ -73,6 +73,38 @@ class ReceiptFixture(AuditTestCase):
 
 
 class TestPaymentReceipt(ReceiptFixture):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from kamra.tests.bridge_fields import ensure_bridge_field
+		ensure_bridge_field("Folio Payment", "payment_entry")
+
+	def test_transferred_voucher_keeps_prior_issues(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		with self.bridge() as (row, pe, _):
+			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
+			receipts.record_receipt_print(source.name, row.name)
+		move = transfer_folio_payment(source.name, row.name, dest, "Split payment", 5)
+		dest_doc = frappe.get_doc("Folio", dest)
+		with self.bridge() as (_, pe, permission), patch.object(receipts, "_read_folio", return_value=dest_doc):
+			child = dest_doc.payments[-1]
+			self.assertEqual(child.name, move["target_row"])
+			comment = frappe.get_doc(dict(doctype="Comment", comment_type="Info", reference_doctype="Payment Entry",
+				reference_name=pe.name, content="[RCPT-ISSUE] Printed"))
+			comment.db_insert()
+			identifier = child.transfer_group_key
+			child.transfer_group_key = "unlinked"
+			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
+			child.transfer_group_key = identifier
+			header = receipts.payment_receipt(dest, child.name)["header"]
+			self.assertEqual((header["receipt_no"], header["revision"]), (pe.name, 3))
+			permission.return_value = False
+			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
+
 	def test_native_advance(self):
 		with self.bridge() as (_, pe, _):
 			pe.creation = "2026-01-01 09:30:05"
