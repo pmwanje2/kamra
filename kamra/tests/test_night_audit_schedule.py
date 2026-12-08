@@ -468,6 +468,39 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			self.tick("00:45")
 		self.assertEqual(self.calls.count(PROP_A), 2)
 
+	def test_midnight_grace_deadline_across_two_days_of_ticks(self):
+		self.setting("night_audit_time", "23:45")
+		self.setting("night_audit_grace_minutes", 30)
+		self.setting("night_audit_auto", 0, PROP_B)
+		for day in (TODAY, d(1)):
+			with patch(__name__ + ".TODAY", day):
+				for minute in range(0, 24 * 60, 15):
+					self.tick(f"{minute // 60:02d}:{minute % 60:02d}")
+		starts = frappe.get_all("Night Audit Log", filters={"property": PROP_A, "status": "Closed"},
+		                        pluck="started_at", order_by="started_at")
+		self.assertEqual(starts, [get_datetime(f"{day} 00:15:00") for day in (TODAY, d(1))])
+
+	def test_next_run_shows_spilled_grace_for_current_and_overdue_dates(self):
+		self.setting("night_audit_time", "23:45")
+		self.setting("night_audit_grace_minutes", 30)
+		now = get_datetime(f"{TODAY} 00:00:00")
+		for bd, due_day in ((YESTERDAY, TODAY), (TODAY, d(1))):
+			with self.subTest(bd=bd):
+				self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), f"{due_day} 00:15:00")
+
+	def test_held_retry_uses_creation_when_start_time_is_missing(self):
+		self.result = {"held": True, "business_date": YESTERDAY}
+		self.tick("03:00")
+		log = frappe.db.get_value("Night Audit Log", {"property": PROP_A})
+		frappe.db.set_value("Night Audit Log", log, {"started_at": None, "creation": f"{TODAY} 03:00:00"})
+		now = get_datetime(f"{TODAY} 03:30:00")
+		with patch.object(folio_mod, "now_datetime", return_value=now):
+			self.assertEqual(na_mod.next_auto_run(PROP_A, YESTERDAY, now), f"{TODAY} 04:00:00")
+		self.tick("03:45")
+		self.assertEqual(self.calls.count(PROP_A), 1)
+		self.tick("04:00")
+		self.assertEqual(self.calls.count(PROP_A), 2)
+
 	def test_next_auto_run_waits_for_day_to_be_eligible(self):
 		now = get_datetime(f"{TODAY} 02:00:00")
 		for offset in (0, 2):

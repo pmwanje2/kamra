@@ -220,6 +220,22 @@ class TestApprovalEvidence(AuditTestCase):
 			folio.run_night_audit(PROP_A, mode="manual")
 		self.assertTrue(na._draft(PROP_A, YESTERDAY))
 
+	def test_accounts_manager_reads_only_permitted_property_locale(self):
+		from kamra.tests.audit_fixtures import PROP_B
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- configure test property permissions
+		make_property(PROP_B)
+		frappe.db.set_value("Property", PROP_A, {"currency": "KWD", "country": "Kuwait"})
+		frappe.clear_document_cache("Property", PROP_A)
+		frappe.get_doc({"doctype": "User Permission", "user": self.manager, "allow": "Property",
+		                "for_value": PROP_A}).insert(ignore_permissions=True)
+		frappe.clear_cache(user=self.manager)
+		self.addCleanup(frappe.clear_cache, user=self.manager)
+		frappe.set_user(self.manager)  # nosemgrep: frappe-setuser -- test scoped Accounts Manager
+		locale = api.property_locale(PROP_A)
+		self.assertEqual((locale["currency"], locale["decimals"]), ("KWD", 3))
+		with self.assertRaises(frappe.PermissionError):
+			api.property_locale(PROP_B)
+
 	def test_accounts_manager_reads_history_and_pack_after_close(self):
 		from kamra import folio, night_audit as na
 		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current")

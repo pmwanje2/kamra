@@ -6,15 +6,16 @@ import { afterEach, expect, it, vi } from "vitest"
 import EndOfDay from "../src/screens/EndOfDay"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 
-const { overview, session, acknowledge, progress, run } = vi.hoisted(() => {
+const { overview, session, acknowledge, progress, run, history, csv } = vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
-  return { overview: vi.fn(), session: vi.fn(), acknowledge: vi.fn(), progress: vi.fn(), run: vi.fn() }
+  return { history: vi.fn(async (_property: string) => [] as Record<string, unknown>[]), csv: vi.fn(), overview: vi.fn(), session: vi.fn(), acknowledge: vi.fn(), progress: vi.fn(), run: vi.fn() }
 })
 vi.mock("../src/lib/eod", async (original) => ({
   ...await original<typeof import("../src/lib/eod")>(),
-  eodOverview: overview, auditHistory: vi.fn(async () => []),
+  eodOverview: overview, auditHistory: history,
   eodSession: session, eodAcknowledge: acknowledge, eodProgress: progress, runNightAudit: run,
 }))
+vi.mock("../src/lib/csv", () => ({ downloadCsv: csv }))
 vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
 
 expect.extend({
@@ -128,7 +129,7 @@ it("closes using the persisted approval without submitting a fresh approval", as
   })
   await act(async () => button(/Override with reason/).click())
   await act(async () => close.click())
-  expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout"], note })
+  expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", acknowledge: ["gl_control_tieout"], note })
 })
 
 it.each([
@@ -162,7 +163,7 @@ it.each([
   }
   await act(async () => close.click())
   if (test.disabled) expect(run).not.toHaveBeenCalled()
-  else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
+  else expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", acknowledge: ["gl_control_tieout", "open_tills"], note })
 })
 
 it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
@@ -274,5 +275,38 @@ it("closes without saving unchanged progress", async () => {
   progress.mockRejectedValue(new Error("progress unavailable"))
   await act(async () => close.click())
   expect(progress).not.toHaveBeenCalled()
-  expect(run).toHaveBeenCalledWith("")
+  expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24" })
+})
+
+it("formats and exports the selected history property's posted amounts on a fresh session", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const locales = {
+    "Dollar Hotel": { currency: "USD", currency_symbol: "$", decimals: 2, locale: "en-US" },
+    "Dinar Hotel": { currency: "KWD", currency_symbol: "KD", decimals: 3, locale: "en-GB" },
+  }
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+    const property = JSON.parse(init.body).property as keyof typeof locales
+    return new Response(JSON.stringify({ message: locales[property] }))
+  }))
+  overview.mockResolvedValue(Object.keys(locales).map(property => ({
+    property, property_name: property, business_date: "2026-12-06", property_now: "2026-12-08 02:00",
+    arrivals_pending: 0, departures_pending: 0, open_cashiers: 0, open_pos_bills: 0, blockers: 0,
+  })))
+  history.mockImplementation(async property => [{
+    name: property + "-run", business_date: "2026-12-06", status: "Completed", amount_posted: 42.125,
+    room_charges_posted: 1, no_shows_flagged: 0, has_pack: true,
+  }])
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root.render(<MemoryRouter><EndOfDay /></MemoryRouter>))
+  const select = host.querySelector("select")!
+  await act(async () => {
+    select.value = "Dinar Hotel"
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  expect(history).toHaveBeenLastCalledWith("Dinar Hotel", 60, "", "")
+  expect.soft(host.querySelector("table")?.textContent).toContain("42.125")
+  expect.soft(host.querySelector("thead")?.textContent).toMatch(/Posted (KD|KWD)/)
+  await act(async () => button(/Export CSV/).click())
+  expect(csv).toHaveBeenCalledWith("night-audits-Dinar Hotel", expect.arrayContaining(["Posted KWD"]), expect.any(Array))
 })

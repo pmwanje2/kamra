@@ -158,6 +158,17 @@ class NightAuditTestCase(AuditTestCase):
 		# and the business date was not rolled a second time
 		self.assertEqual(self.bd(), YESTERDAY)
 
+	def test_replayed_wizard_payload_leaves_the_next_overdue_day_open(self):
+		from kamra import api
+		self.set_bd(d(-2))
+		payload = {"property": PROP_A, "business_date": self.bd()}
+		first = api.run_night_audit(**payload)
+		retry = api.run_night_audit(**payload)
+		self.assertTrue(retry["already_ran"])
+		self.assertEqual(retry["audit"], first["audit"])
+		self.assertEqual(self.bd(), YESTERDAY)
+		self.assertEqual(frappe.db.count("Night Audit Run", {"property": PROP_A}), 1)
+
 	def test_retry_with_the_closed_date_does_not_post_twice(self):
 		res = self.in_house()
 		first = folio_mod.run_night_audit(PROP_A)
