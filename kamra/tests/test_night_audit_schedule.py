@@ -547,3 +547,27 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			result = na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, [block]))
 			self.assertEqual(bool(result["alert_fingerprint"]), expected)
 		self.assertEqual(self.alert.call_count, 2)
+
+	def test_gl_approval_refuses_a_previous_business_date(self):
+		self.tick("03:00")
+		draft = na_mod._draft(PROP_A, TODAY, create=True)
+		before = frappe.db.get_value("Night Audit Run", draft, "acknowledgements")
+		with self.assertRaisesRegex(frappe.ValidationError, "business date"):
+			na_mod.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed yesterday", business_date=YESTERDAY)
+		self.assertEqual(frappe.db.get_value("Night Audit Run", draft, "acknowledgements"), before)
+
+	def test_replayed_close_returns_prior_figures_and_current_open_date(self):
+		make_reservation(PROP_A, self.rt, d(-2), d(2), status="Checked In", room=self.room)
+		first = folio_mod.run_night_audit(PROP_A, YESTERDAY)
+		self.assertGreater(first["amount_posted"], 0)
+		frappe.db.set_value("Property", PROP_A, "business_date", d(1))
+		replay = folio_mod.run_night_audit(PROP_A, YESTERDAY)
+		self.assertEqual(replay["next_business_date"], d(1))
+		for key in ("audit", "business_date", "room_charges_posted", "amount_posted", "fixed_charges_posted",
+		            "package_elements_posted", "no_shows_flagged"):
+			self.assertEqual(replay[key], first[key], key)
+
+	def test_wizard_session_reports_recovery_permission(self):
+		for role, expected in (("Accounts Manager", False), ("Finance", True)):
+			with self.subTest(role=role), patch.object(frappe, "get_roles", return_value=[role]):
+				self.assertEqual(na_mod._eod_state(PROP_A)["can_recover"], expected)

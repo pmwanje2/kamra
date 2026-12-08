@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot } from "react-dom/client"
-import { MemoryRouter } from "react-router-dom"
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
 import EndOfDay from "../src/screens/EndOfDay"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
@@ -32,7 +32,7 @@ async function renderWizard(count: number, canOverride: boolean, severity: "bloc
   root = createRoot(host)
   const check = { key: "gl_control_tieout", title: "Accounting GL control tie-out", action: "Reconcile",
     severity, count, summary, ...fields, items: [], can_override_gl_variance: canOverride }
-  const state = { business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+  const state = { property: "", business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [check], acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert" }
   session.mockResolvedValue(state)
   acknowledge.mockImplementation(async (_property, key, note) => {
@@ -79,7 +79,7 @@ it.each([
     reason.dispatchEvent(new Event("input", { bubbles: true }))
   })
   await act(async () => button(/Override with reason/).click())
-  expect(acknowledge).toHaveBeenCalledWith("", "gl_control_tieout", note, "displayed")
+  expect(acknowledge).toHaveBeenCalledWith("", "gl_control_tieout", note, "displayed", "2026-11-24")
   await act(async () => close.click())
   expect(run).toHaveBeenCalledOnce()
 })
@@ -102,7 +102,7 @@ it("shows a Finance reminder and a currency-specific FX desk link without disabl
   root = createRoot(host)
   const message = "Finance must approve a new USD→UGX book rate before 2026-11-25"
   session.mockResolvedValue({
-    business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    property: "", business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [{ key: "fx_expiry", title: "Settlement book rates", severity: "warn", count: 1,
       items: [{ currency: "USD", home_currency: "UGX", next_business_date: "2026-11-25",
         valid_through: "2026-11-24", message }] }],
@@ -143,7 +143,7 @@ it.each([
   root = createRoot(host)
   const note = "Finance verified the posting date"
   session.mockResolvedValue({
-    business_date: "2026-11-24", server_date: "2026-11-25", property_now: "2026-11-25 02:00",
+    property: "", business_date: "2026-11-24", server_date: "2026-11-25", property_now: "2026-11-25 02:00",
     checks: [
       { key: "gl_control_tieout", title: "GL tie-out", action: "Reconcile", severity: "block", count: 1,
         items: [], can_override_gl_variance: test.canOverride, has_cutoff_close_role: test.hasRole, summary: { status: "Variance", variance_kind: "timing",
@@ -172,7 +172,7 @@ it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs yo
   root = createRoot(host)
   const warning = "Outlet verification unavailable. Figures shown are partial."
   session.mockResolvedValue({
-    business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
+    property: "", business_date: "2026-11-24", server_date: "2026-11-24", property_now: "2026-11-24 23:00",
     checks: [{ key, title: key, severity: "block", count: 0, items: [], unverified: true, action: warning }],
     acknowledgements: [], sessions: [], auto_audit_with_blockers: "Hold and alert",
   })
@@ -338,7 +338,8 @@ const kuwaitiLocale = async () => new Response(JSON.stringify({ message: { curre
 it.each([0, 1])("disables export while date field %i is reloading", async index => {
   await renderHistory(kuwaitiLocale)
   expect(button(/Export CSV/).disabled).toBe(false)
-  history.mockImplementationOnce(() => new Promise(() => {}))
+  let finish!: (rows: []) => void
+  history.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   const field = host.querySelectorAll("input[type=date]")[index]
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "2026-12-07")
@@ -346,6 +347,9 @@ it.each([0, 1])("disables export while date field %i is reloading", async index 
   })
   expect(history).toHaveBeenLastCalledWith("Hotel", 400, ...(index ? ["", "2026-12-07"] : ["2026-12-07", ""]))
   expect(button(/Export CSV/).disabled).toBe(true)
+  expect(host.querySelector("tbody")?.textContent).toContain("Loading…")
+  await act(async () => finish([]))
+  expect(host.querySelector("tbody")?.textContent).toContain("No audits found.")
 })
 
 it.each([true, false])("shows the recovery action according to recovery permission %s", async allowed => {
@@ -363,4 +367,74 @@ it("lets the operator retry a failed history currency lookup", async () => {
   await act(async () => button(/retry/i).click())
   expect(host.querySelector("thead")?.textContent).toContain("Posted KWD")
   expect(button(/Export CSV/).disabled).toBe(false)
+})
+
+it("preserves the typed handover after a failed save and retries it on Close", async () => {
+  const close = await renderWizard(0, false)
+  const field = host.querySelector("textarea")!
+  progress.mockRejectedValueOnce(new Error("Save failed"))
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Late arrival expected")
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => close.click())
+  expect(run).not.toHaveBeenCalled()
+  expect(field.value).toBe("Late arrival expected")
+  await act(async () => close.click())
+  expect(progress).toHaveBeenCalledTimes(2)
+  expect(run).toHaveBeenCalledOnce()
+})
+
+const openSession = { property: "A", business_date: "2026-12-06", server_date: "2026-12-07",
+  property_now: "2026-12-07 02:00", auto_audit_with_blockers: "Hold and alert", checks: [], acknowledgements: [], sessions: [] }
+
+async function renderRoutedWizard() {
+  run.mockResolvedValue({})
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root.render(<MemoryRouter initialEntries={["/eod/A"]}>
+    <Link to="/eod/B">Switch hotel</Link>
+    <Routes><Route path="/eod/:property" element={<EndOfDayWizard />} /></Routes>
+  </MemoryRouter>))
+}
+
+it.each([false, true])("blocks stale actions while switching hotels (GL blocker %s)", async variance => {
+  let resolveB!: (s: object) => void
+  session.mockImplementation((p) => p === "B" ? new Promise(resolve => { resolveB = resolve }) :
+    Promise.resolve({ ...openSession, checks: variance ? [{ key: "gl_control_tieout", title: "GL", action: "Review",
+      count: 1, items: [], severity: "block", can_override_gl_variance: true }] : [] }))
+  await renderRoutedWizard()
+  expect(host.querySelector("textarea")).toBeTruthy()
+  if (variance) expect(button(/Override with reason/)).toBeTruthy()
+  else expect(button(/^Close /).disabled).toBe(false)
+  await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/eod/B"]')!.click())
+  expect(session).toHaveBeenLastCalledWith("B", null)
+  expect(host.textContent).toContain("Preparing the night audit")
+  expect(host.querySelector("textarea:not(:disabled)")).toBeNull()
+  expect([...host.querySelectorAll("button:not(:disabled)")].some(b => /Close |Override with reason/.test(b.textContent!))).toBe(false)
+  expect(run).not.toHaveBeenCalled()
+  expect(progress).not.toHaveBeenCalled()
+  expect(acknowledge).not.toHaveBeenCalled()
+  await act(async () => resolveB({ ...openSession, property: "B", business_date: "2026-12-07" }))
+  await act(async () => button(/^Close /).click())
+  expect(run).toHaveBeenCalledWith("B", { business_date: "2026-12-07" })
+})
+
+it.each([false, true])("requires session recovery permission for Advance date (%s)", async allowed => {
+  session.mockResolvedValue({ ...openSession, stuck_date: { business_date: openSession.business_date }, can_recover: allowed })
+  await renderRoutedWizard()
+  expect(host.textContent).toContain("Date stuck")
+  expect([...host.querySelectorAll("button")].some(b => b.textContent === "Advance date")).toBe(allowed)
+})
+
+it("identifies a replay as already closed and reports the current open date", async () => {
+  session.mockImplementation((_p, audit) => Promise.resolve({ ...openSession, audit, ran: !!audit }))
+  await renderRoutedWizard()
+  run.mockResolvedValue({ already_ran: true, audit: "Prior audit", next_business_date: "2026-12-09",
+    room_charges_posted: 3, amount_posted: 420 })
+  await act(async () => button(/^Close /).click())
+  expect(host.textContent).toMatch(/already closed/i)
+  expect(host.textContent).toMatch(/09 Dec|Dec 09/)
+  expect(host.textContent).not.toMatch(/Posted 3 room nights/)
 })
