@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server"
-import { expect, it } from "vitest"
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { call } from "../src/lib/api"
+import { expect, it, vi } from "vitest"
 
 it.each([[80, "Estimated balance due"], [-15, "Credit on stay"]] as const)("prints the estimate at balance %s", async (balance, label) => {
   const { ProformaDocument } = await import("../src/components/ProformaDocument")
@@ -19,4 +22,29 @@ it.each([[80, "Estimated balance due"], [-15, "Credit on stay"]] as const)("prin
   expect(html).not.toMatch(/ORIGINAL|COPY \d+/)
   expect(html).not.toContain("VAT UGX 0")
   expect(html).not.toContain("-15")
+})
+
+vi.mock("../src/lib/api", async (original) => ({ ...await original<typeof import("../src/lib/api")>(), call: vi.fn() }))
+
+it("downloads the issued PDF and reports email resend refusal", async () => {
+  const { ProformaDocument } = await import("../src/components/ProformaDocument")
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.mocked(call).mockRejectedValue({ status: 417, body: JSON.stringify({ exception: "ValidationError: Already emailed within 60 seconds" }) })
+  try {
+    await act(async () => root.render(<ProformaDocument payload={{ proforma: "PF-7", invoice: {
+      property: {}, stay: {}, guest: { name: "Guest" }, folio: { name: "F", payments_total: 0, charges: [] },
+      projected_lines: [], estimate: { balance: 0, grand_total: 0 },
+    } }} />))
+    expect(host.querySelector<HTMLAnchorElement>("a")?.href).toContain("download_proforma_pdf?proforma=PF-7")
+    const email = [...host.querySelectorAll("button")].find(b => b.textContent === "Email")
+    expect(email).toBeDefined()
+    await act(async () => email!.click())
+    expect(call).toHaveBeenCalledWith("kamra.api.email_proforma", { proforma: "PF-7" })
+    expect(host.textContent).toContain("Already emailed within 60 seconds")
+  } finally {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
 })
