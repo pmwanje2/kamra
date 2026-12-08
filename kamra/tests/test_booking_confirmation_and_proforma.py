@@ -1,4 +1,5 @@
 """Reservation confirmation and delivery of an issued proforma snapshot."""
+import json
 from unittest.mock import patch
 
 import frappe
@@ -49,7 +50,7 @@ class BookingDocuments(AuditTestCase):
 		bill.append("payments", {"mode": "Cash", "reference": "PE-7", "payment_kind": "Advance",
 			"amount": 110, "posting_date": self.res.check_in_date})
 		bill.save(ignore_permissions=True)
-		with patch("kamra.receipts._native_link", return_value=("PE-7", True)):
+		with patch("kamra.receipt_voucher.receipt_voucher", return_value=("PE-7", True, False, self.folio)):
 			confirmation = self.as_user(quotation.DESK, api.booking_quotation, self.res.name)["confirmation"]
 		self.assertEqual(confirmation["deposits"], [{"receipt_no": "PE-7", "amount": 110}])
 
@@ -86,3 +87,115 @@ class BookingDocuments(AuditTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "QUOTE_RECENTLY_SENT"):
 				api.email_proforma(pf)
 		self.assertEqual(before, counts())
+
+	def test_confirmation_net_of_unlinked_deposit_refund(self):
+		from kamra import cashier
+		cashier.open_session(self.res.property, 0)
+		api.add_folio_payment(self.folio, "Cash", 200, kind="Advance")
+		api.add_folio_payment(self.folio, "Cash", 30, kind="Security Deposit")
+		api.refund_folio_payment(self.folio, 200, "Cash", reason="Return advance")
+		confirmation = api.booking_quotation(self.res.name)["confirmation"]
+		self.assertEqual(confirmation["received"], 0)
+		self.assertEqual(confirmation["balance_due"], self.res.amount_after_tax)
+		self.assertEqual([r["amount"] for r in confirmation["deposits"]], [200, -200])
+
+	def test_changed_guest_requires_reissue(self):
+		from kamra.tests.audit_fixtures import make_guest
+		pf = ledger.generate_proforma(self.folio)["proforma"]
+		self.outgoing_account()
+		frappe.db.set_value("Reservation", self.res.name, "guest", make_guest("Replacement", email="another@guest.test"))
+		with patch("frappe.utils.pdf.get_pdf", return_value=quotation._blank_pdf()), self.assertRaisesRegex(frappe.ValidationError, "reissue|new proforma"):
+			api.email_proforma(pf)
+		self.assertFalse(frappe.db.exists("Communication", {"reference_doctype": "Proforma Folio", "reference_name": pf}))
+
+	def test_unbound_snapshot_requires_reissue(self):
+		pf = ledger.generate_proforma(self.folio)["proforma"]
+		invoice = json.loads(frappe.db.get_value("Proforma Folio", pf, "payload"))
+		invoice.pop("delivery_party", None)
+		frappe.db.set_value("Proforma Folio", pf, "payload", json.dumps(invoice))
+		self.outgoing_account()
+		with patch("frappe.utils.pdf.get_pdf", return_value=quotation._blank_pdf()), self.assertRaisesRegex(frappe.ValidationError, "reissue|new proforma"):
+			api.email_proforma(pf)
+
+	def test_folio_capabilities_match_role_gates(self):
+		from kamra.tests.audit_fixtures import ensure_user
+		pf = ledger.generate_proforma(self.folio)["proforma"]
+		for role in ("Finance", "Kamra Agent", "Night Auditor", "Front Desk", "Revenue Manager"):
+			user = "ut.document." + role.replace(" ", "").lower() + "@test.local"
+			ensure_user(user, [role])
+			generate = role in ("Finance", "Kamra Agent", "Front Desk")
+			deliver = role in ("Revenue Manager", "Front Desk")
+			with self.subTest(role=role):
+				if role == "Revenue Manager":
+					with self.assertRaises(frappe.PermissionError):
+						self.as_user(user, api.folio_invoice, self.folio)
+				else:
+					invoice = self.as_user(user, api.folio_invoice, self.folio)
+					self.assertEqual(invoice["can_generate_proforma"], generate)
+					self.assertEqual(invoice["can_deliver_proforma"], deliver)
+				if generate:
+					self.as_user(user, ledger.generate_proforma, self.folio)
+				else:
+					with self.assertRaises(frappe.PermissionError):
+						self.as_user(user, ledger.generate_proforma, self.folio)
+				with patch("frappe.utils.pdf.get_pdf", return_value=b"pdf"):
+					if deliver:
+						self.as_user(user, api.download_proforma_pdf, pf)
+					else:
+						with self.assertRaises(frappe.PermissionError):
+							self.as_user(user, api.download_proforma_pdf, pf)
+
+	def test_reservation_document_eligibility(self):
+		for status in ("Held", "Confirmed", "Checked In", "Cancelled"):
+			frappe.db.set_value("Reservation", self.res.name, "status", status)
+			self.assertEqual(api.reservation_detail(self.res.name)["actions"]["can_quote"], status != "Cancelled")
+
+	def test_company_remittance_currency(self):
+		banks = [frappe._dict(bank="Bank", account_name=name, bank_account_no=name, account=name,
+			company=company, disabled=disabled, is_company_account=1, is_credit_card=0)
+			for name, company, disabled in (("Local", "H", 0), ("Foreign", "H", 0), ("Closed", "H", 1), ("Private", "X", 0))]
+		def query(doctype, filters, **kwargs):
+			if doctype == "Bank Account":
+				return [b for b in banks if all(b.get(k) == v for k, v in filters.items())]
+			if doctype == "Account":
+				self.assertEqual(filters["company"], "H")
+				return [frappe._dict(name=k, account_currency=v) for k, v in (("Local", "UGX"), ("Foreign", "USD"))]
+			return []
+		with patch("frappe.db.exists", return_value=True), patch("frappe.get_all", side_effect=query):
+			lines = api._booking_payment_instructions("H")
+		self.assertEqual(len(lines), 2)
+		self.assertTrue(any("Local" in line and "UGX" in line for line in lines))
+		self.assertTrue(any("Foreign" in line and "USD" in line for line in lines))
+
+	def test_pdf_escapes_guest_without_evaluating_a_template(self):
+		from html import escape
+		doc = frappe.get_doc("Proforma Folio", ledger.generate_proforma(self.folio)["proforma"])
+		invoice = json.loads(doc.payload)
+		invoice["guest"]["name"] = '<script>&"'
+		doc.payload = json.dumps(invoice)
+		with patch("frappe.render_template", side_effect=AssertionError("PDF must render directly")), patch("frappe.utils.pdf.get_pdf") as pdf:
+			api._proforma_pdf(doc)
+		self.assertIn(escape(invoice["guest"]["name"]), pdf.call_args.args[0])
+
+	def test_pdf_tax_basis(self):
+		doc = frappe.get_doc("Proforma Folio", ledger.generate_proforma(self.folio)["proforma"])
+		invoice = json.loads(doc.payload)
+		for inclusive, amount in ((True, 14), (False, 14), (True, 0)):
+			with self.subTest(inclusive=inclusive, amount=amount):
+				invoice["tax_display"] = {"label": "VAT-X", "inclusive": inclusive, "amount": amount}
+				doc.payload = json.dumps(invoice)
+				with patch("frappe.utils.pdf.get_pdf") as pdf:
+					api._proforma_pdf(doc)
+				html = pdf.call_args.args[0]
+				self.assertEqual("of which VAT-X" in html, bool(inclusive and amount))
+				self.assertEqual("VAT-X" in html, bool(amount))
+
+	def test_confirmation_respects_partial_legacy_allocation(self):
+		from kamra.tests.audit_fixtures import post_legacy_advance
+		name = post_legacy_advance(frappe.get_doc("Folio", self.folio), 100)
+		basis = json.dumps({"receipts": {name: "40"}})
+		frappe.db.set_value("Reservation", self.res.name, "legacy_advance_basis", basis)
+		q = api.booking_quotation(self.res.name)
+		self.assertEqual(q["confirmation"]["received"], 40)
+		self.assertEqual(sum(r["amount"] for r in q["confirmation"]["deposits"]), 40)
+		self.assertEqual(frappe.db.get_value("Reservation", self.res.name, "legacy_advance_basis"), basis)

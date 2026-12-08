@@ -33,7 +33,7 @@ it("downloads the issued PDF and reports email resend refusal", async () => {
   const root = createRoot(host)
   vi.mocked(call).mockRejectedValue({ status: 417, body: JSON.stringify({ exception: "ValidationError: Already emailed within 60 seconds" }) })
   try {
-    await act(async () => root.render(<ProformaDocument payload={{ proforma: "PF-7", invoice: {
+    await act(async () => root.render(<ProformaDocument payload={{ proforma: "PF-7", invoice: { can_deliver_proforma: true,
       property: {}, stay: {}, guest: { name: "Guest" }, folio: { name: "F", payments_total: 0, charges: [] },
       projected_lines: [], estimate: { balance: 0, grand_total: 0 },
     } }} />))

@@ -15,11 +15,11 @@ vi.mock("../src/lib/api", async original => ({
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Finance"] }) }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-async function openBill(currency: string, balance: number, status = "Checked Out", kind = "Guest") {
+async function openBill(currency: string, balance: number, status = "Checked Out", kind = "Guest", generate = true, deliver = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const folio = { name: "R11", property: "Hotel", status: "Open", folio_type: kind, balance: 0,
     window_no: 1, charges: [], payments: [], charges_total: 99, grand_total: 99, payments_total: 99, tax_total: 0 }
-  const invoice = { folio, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
+  const invoice = { folio, can_generate_proforma: generate, can_deliver_proforma: deliver, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
     property: { name: "Hotel", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
   rpc.mockImplementation(async (method: string) => {
@@ -71,3 +71,16 @@ it.each(["UGX", "USD", "KWD"])("restricts final closure on %s settled and in-hou
   }
 })
 
+
+it.each([[true, false], [true, true], [false, false]])("uses server generation %s and delivery %s permissions", async (generate, deliver) => {
+  const view = await openBill("USD", 20, "Confirmed", "Guest", generate, deliver)
+  try {
+    expect(!!view.button("View proforma")).toBe(generate)
+    expect(!!view.button("Pro forma (stay estimate)")).toBe(generate)
+    if (generate) {
+      await act(async () => view.button("View proforma").click())
+      expect(!!view.button("Email")).toBe(deliver)
+      expect(!!view.host.querySelector('a[download]')).toBe(deliver)
+    }
+  } finally { await view.close() }
+})
