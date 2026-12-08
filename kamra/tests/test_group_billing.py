@@ -89,6 +89,35 @@ class GroupBillingTestCase(AuditTestCase):
 		folio_lock = next(i for i, query in enumerate(locks) if "`tabfolio`" in query)
 		self.assertLess(group_lock, folio_lock)
 
+	def test_extending_shared_advance_bill_locks_group_before_folio_and_charge(self):
+		group, (_, stay, _) = self.group()
+		stay.db_set({"share_group_id": "UT-SHARED", "share_rate_mode": "Split Equal", "is_share_primary": 1})
+		bill = folio_mod.open_group_folio(group.name)
+		first = ledger.force_advance_bill(stay.name, "tonight")
+		self.assertEqual((first["folio"], first["nights_posted"]), (bill, [TODAY]))
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			extended = ledger.force_advance_bill(stay.name, "entire")
+		self.assertEqual((extended["folio"], extended["nights_posted"]), (bill, [d(1)]))
+		locks = [str(call.args[0]).lower() for call in sql.call_args_list
+		         if call.args and "for update" in str(call.args[0]).lower()]
+		group_lock = next(i for i, query in enumerate(locks) if "`tabgroup booking`" in query)
+		folio_lock = next(i for i, query in enumerate(locks)
+		                  if "`tabfolio`" in query or "`tabfolio charge`" in query)
+		self.assertLess(group_lock, folio_lock, locks)
+
+	def test_legacy_group_settlement_does_not_lock_lead_after_group(self):
+		group, (lead, stay, _) = self.group()
+		bill = self.post(stay, "Room", "Legacy group night")["folio"]
+		frappe.db.set_value("Folio", bill, "reservation", lead.name)
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			settled = api.settle_group_bill(group.name, mode="Cash")
+		self.assertTrue(settled["closed"])
+		locks = [str(call.args[0]).lower() for call in sql.call_args_list
+		         if call.args and "for update" in str(call.args[0]).lower()]
+		group_lock = next(i for i, query in enumerate(locks) if "`tabgroup booking`" in query)
+		self.assertFalse(any("`tabproperty`" in query or "`tabreservation`" in query
+		                     for query in locks[group_lock + 1:]), locks)
+
 	def post(self, res, charge_type, desc, amount=1000, alcohol=0):
 		return api.post_stay_charge(res.name, charge_type, desc, amount,
 		                            is_alcohol=alcohol)
