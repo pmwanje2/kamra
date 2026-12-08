@@ -1340,6 +1340,78 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			moved.append(row.name)
 		self._assert_recovered_dinner(res, package, key, moved)
 
+	def test_legacy_package_moved_to_another_stay_keeps_original_allowance(self):
+		from kamra import api, packages
+		from kamra.patches.v48.recover_package_posting_keys import execute
+
+		stay, package, first, element = self._posted_dinner_package()
+		payer = make_reservation(PROP_A, self.rt, TODAY, d(2), status="Checked In",
+		                         room=make_room(PROP_A, self.rt, "102"))
+		other = frappe.copy_doc(package)
+		other.package_name = "Payer's dinner package"
+		other.elements[0].element_name = "Second dinner"
+		other.insert(ignore_permissions=True)
+		provision, = packages.split_package_night(payer, other, 0, TODAY)["elements"]
+		packages._ensure_allowance_record(payer, other, provision, str(TODAY))
+		target = api.transfer_folio_charges(first, [element.name], to_reservation=payer.name,
+		                                    reason="Second stay pays for dinner")["to_folio"]
+		moved, = frappe.get_doc("Folio", target).charges
+		self.assertEqual(moved.reservation, payer.name)
+		self._clear_legacy_transfer_fields(first, target, element.name, moved.name)
+		execute()
+		execute()
+		self.assertEqual(frappe.db.get_value("Folio Charge", moved.name, "idempotency_key"), element.idempotency_key)
+		self.assertEqual(self._post_dinner_night(stay, package), 0)
+		self.assertEqual(self._post_dinner_night(payer, other), 1)
+		self.assertEqual(self._post_dinner_night(payer, other), 0)
+
+	def test_legacy_voided_package_move_does_not_block_replacement(self):
+		res, package, first, element = self._posted_dinner_package()
+		second = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charges(first, [element.name], second)
+		voided, = frappe.get_doc("Folio", second).charges
+		self._clear_legacy_transfer_fields(first, second, element.name, voided.name)
+		folio_mod.void_charge(second, voided.name, "Replace this dinner")
+		self.assertEqual(self._post_dinner_night(res, package), 1)
+		replacement, = [c for c in frappe.get_doc("Folio", first).charges if c.amount == 30]
+		folio_mod.transfer_charges(first, [replacement.name], second)
+		standing, = [c for c in frappe.get_doc("Folio", second).charges if c.amount == 30 and c.name != voided.name]
+		self._clear_legacy_transfer_fields(first, second, replacement.name, standing.name)
+		self._assert_recovered_dinner(res, package, element.idempotency_key, [standing.name])
+		self.assertFalse(frappe.db.get_value("Folio Charge", voided.name, "idempotency_key"))
+
+	def _replay_legacy_room_charge_move(self, rate, key):
+		from kamra import api
+		from kamra.ledger import save_folio
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		res, first = self._daily_folio()
+		doc = frappe.get_doc("Folio", first)
+		charge = doc.append("charges", {"posting_date": TODAY, "charge_type": "Room", "description": "Room night",
+		                                "reservation": res.name, "qty": 1, "rate": rate, "amount": rate})
+		save_folio(doc)
+		second = folio_mod.open_window(res.name, window_no=2)
+		args = {"to_folio": second, "idempotency_key": key}
+		original = api.transfer_folio_charges(first, [charge.name], **args)
+		moved, = frappe.get_doc("Folio", second).charges
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": second, "transfer_group_key": key})
+		frappe.db.set_value("Agent Action Log", receipt, {"transfer_group_key": None, "after_snapshot": None})
+		self._clear_legacy_transfer_fields(first, second, charge.name, moved.name, key)
+		if rate == 0:
+			self.assertFalse(frappe.db.exists("Folio Ledger Entry", {"source_name": charge.name,
+			                                                        "description": "TRANSFER: to " + second}))
+		execute()
+		execute()
+		third = folio_mod.open_window(res.name, window_no=3)
+		api.transfer_folio_charges(second, [moved.name], to_folio=third, idempotency_key="move-B")
+		self.assertEqual(api.transfer_folio_charges(first, [charge.name], **args), dict(original, idempotent_replay=1))
+
+	def test_legacy_zero_rate_transfer_replays_after_next_move(self):
+		self._replay_legacy_room_charge_move(0, "move-A")
+
+	def test_legacy_transfer_retry_key_with_package_prefix_replays(self):
+		self._replay_legacy_room_charge_move(30, "pkg:move-A")
+
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
 		from kamra.patches.v48 import backfill_charge_transfer_receipts as receipts
