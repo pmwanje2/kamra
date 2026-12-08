@@ -33,6 +33,10 @@ export interface ReconcilingItem {
   reason: string
 }
 
+export function reconcilingItems(items: unknown): ReconcilingItem[] {
+  return Array.isArray(items) ? items.filter(item => item !== null && typeof item === "object" && !Array.isArray(item)) : []
+}
+
 export const TIEOUT_REASON_GROUPS = {
   till: new Set(["open_till", "later_posting_date_unconsolidated"]),
   merge: new Set(["merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender"]),
@@ -54,7 +58,7 @@ export function tieOutItemState(reason: string) {
 
 export function tieOutState(summary?: ControlTieOutSummary | null): TieOutState {
   if (!summary || summary.status === "Unverified" || summary.category === "1a") return "unverified"
-  const itemStates = (summary.reconciling_items ?? []).map(item => tieOutItemState(item.reason))
+  const itemStates = reconcilingItems(summary.reconciling_items).map(item => tieOutItemState(item.reason))
   if (summary.category === "2-hard" || itemStates.includes("merge_failed")) return "merge_failed"
   if (String(summary.category) === "3") {
     return summary.status === "Balanced" && summary.reconciliation === "explained" &&

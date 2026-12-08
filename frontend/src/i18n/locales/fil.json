@@ -1963,5 +1963,14 @@
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Hindi maberipika ang mga balanse ng control account para sa {date}. Aling mga kaugnay na account o pahintulot sa pag-access ang dapat kong suriin?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Hindi matutuloy ang audit hanggang sa matapos ang pagsasanib sa POS. Maaaring aprubahan ng Pananalapi ang pagsasara kahit may agwat sa oras. Magbigay ng tala na may hindi bababa sa 10 character.",
   "Accounting GL control tie-out figures are restricted.": "Limitado ang pag-access sa mga halaga ng pagtutugma ng mga control account sa pangkalahatang ledger.",
-  "Control Tie-Out: Not verified": "Pagtutugma ng control account: hindi pa naberipika"
+  "Control Tie-Out: Not verified": "Pagtutugma ng control account: hindi pa naberipika",
+  "Accounting GL Control Tie-Out": "Pagtutugma ng mga control account sa pangkalahatang ledger",
+  "Tolerance {amount}": "Pinapayagang diperensiya: {amount}",
+  "Control bucket": "Pangkat ng mga control account",
+  "Guest Ledger": "Talaan ng mga account ng bisita",
+  "Guest Advance Received": "Natanggap na paunang bayad ng bisita",
+  "Guest Ledger Clearing": "Clearing account ng mga bisita",
+  "Room & Tax Revenue": "Kita sa kuwarto at buwis",
+  "City Ledger AR": "Mga singilin sa mga kompanya",
+  "Accounting GL control tie-out could not be verified.": "Hindi napatunayan ang pagtutugma ng mga control account sa pangkalahatang ledger."
 }

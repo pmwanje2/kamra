@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, Clock, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { tieOutItemState, tieOutState, tieOutLabels, tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
+import { reconcilingItems, tieOutItemState, tieOutState, tieOutLabels, tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
 import { keptInErp, outletTillUrl } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
@@ -585,14 +585,15 @@ function tieOutPresentation(tieout?: ControlTieOutSummary | null, actions = fals
   const verified = tieout?.figures_hidden !== true && completeTieOut(tieout)
   const hiddenCutoff = tieout?.figures_hidden === true && tieout.ok !== false && classification === "explained" && tieout.in_balance === true
     && !tieout.controls && Array.isArray(tieout.reconciled_timing?.items)
-  const operationalOnly = actions && !tieout?.controls && tieout?.status === "Variance" && !!tieout.reconciling_items?.length
+  const items = reconcilingItems(tieout?.reconciling_items)
+  const operationalOnly = actions && !tieout?.controls && tieout?.status === "Variance" && items.length > 0
   const unverified = tieout?.status === "Unverified" || tieout?.category === "1a"
   const available = !!tieout && (unverified || verified || operationalOnly || hiddenCutoff)
   const state = available ? classification : "unverified"
   const timing = state === "pending_till" || state === "pending_merge" || state === "posted_cutoff"
   const isBalanced = state === "balanced" || state === "explained"
   const tone: "green" | "amber" | "rose" = isBalanced ? "green" : timing || state === "unverified" ? "amber" : "rose"
-  return {state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available}
+  return {items, state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available}
 }
 
 export function ControlTieOutCard({
@@ -613,7 +614,7 @@ export function ControlTieOutCard({
   const { t } = useT()
   const packMoney = usePackMoney()
   const controls = Array.isArray(tieout?.controls) ? tieout.controls : []
-  const { state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available } = tieOutPresentation(tieout, actions)
+  const { items, state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available } = tieOutPresentation(tieout, actions)
   if (!tieout || !available) {
     return (
       <p className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-secondary-ink">
@@ -633,7 +634,6 @@ export function ControlTieOutCard({
   const toneClass = isBalanced ? "border-success-line bg-success-subtle/40"
     : tone === "amber" ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/40"
   const varianceInk = state === "explained" ? "text-secondary-ink" : timing ? "text-warning-ink" : "text-danger-ink"
-  const items = tieout.reconciling_items ?? []
   const showBreakdown = state === "variance" && verified &&
     (tieout.timing_variance != null || tieout.unexplained_variance != null)
   const lead = state === "pending_till" ? t("Timing only. It clears when the till closes and its bills post.")

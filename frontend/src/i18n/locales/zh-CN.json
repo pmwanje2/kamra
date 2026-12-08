@@ -7819,5 +7819,13 @@
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "无法核实 {date} 的控制账户余额。我应检查哪些账户映射或访问权限设置？",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "销售终端合并完成前，此差额会阻止夜审。财务部门可批准带此时间差结账，请填写至少 10 个字符的说明。",
   "Accounting GL control tie-out figures are restricted.": "会计总账控制账户核对金额的访问权限受限。",
-  "Control Tie-Out: Not verified": "控制账户核对：未核实"
+  "Control Tie-Out: Not verified": "控制账户核对：未核实",
+  "Accounting GL Control Tie-Out": "总账控制账户核对",
+  "Tolerance {amount}": "容差 {amount}",
+  "Control bucket": "控制账户组",
+  "Guest Advance Received": "已收客人预付款",
+  "Guest Ledger Clearing": "客账清算账户",
+  "Room & Tax Revenue": "客房收入及税费",
+  "City Ledger AR": "挂账应收款",
+  "Accounting GL control tie-out could not be verified.": "无法验证总账控制账户的核对结果。"
 }

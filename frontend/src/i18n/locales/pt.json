@@ -7744,5 +7744,13 @@
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Em {date}, não foi possível verificar os saldos de controle. Quais mapeamentos de contas ou permissões de acesso devo conferir?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Isso bloqueia a auditoria até a conclusão da consolidação do PDV. O financeiro pode aprovar o fechamento com a diferença temporal. Informe uma justificativa de pelo menos 10 caracteres.",
   "Accounting GL control tie-out figures are restricted.": "O acesso aos valores da conciliação de controle do razão contábil é restrito.",
-  "Control Tie-Out: Not verified": "Conciliação de controle: não verificada"
+  "Control Tie-Out: Not verified": "Conciliação de controle: não verificada",
+  "Accounting GL Control Tie-Out": "Conciliação das contas de controle do razão geral",
+  "Tolerance {amount}": "Tolerância {amount}",
+  "Control bucket": "Grupo de contas de controle",
+  "Guest Advance Received": "Adiantamentos recebidos de hóspedes",
+  "Guest Ledger Clearing": "Conta de compensação de hóspedes",
+  "Room & Tax Revenue": "Receita de quartos e impostos",
+  "City Ledger AR": "Contas a receber de empresas",
+  "Accounting GL control tie-out could not be verified.": "Não foi possível verificar a conciliação das contas de controle do razão geral."
 }

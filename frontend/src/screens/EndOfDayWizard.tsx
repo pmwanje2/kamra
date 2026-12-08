@@ -25,7 +25,7 @@ import CheckInDialog from "../components/CheckInDialog"
 import NoShowDialog from "../components/NoShowDialog"
 import AuditSummaryCard from "../components/AuditSummaryCard"
 import {
-  tieOutState, tieOutLabels,
+  reconcilingItems, tieOutState, tieOutLabels,
   eodAcknowledge,
   eodProgress,
   eodSession,
@@ -373,9 +373,9 @@ function requiresFinanceOverride(check: Check) {
 }
 
 function isCutoffTiming(summary?: ControlTieOutSummary | null) {
-  const items = summary?.reconciling_items
-  return summary?.variance_kind === "timing" && Array.isArray(items) && items.length > 0 &&
-    items.every(item => item?.reason === "consolidated_after_as_of_date" || item?.reason === "later_posting_date_unconsolidated")
+  const items = reconcilingItems(summary?.reconciling_items)
+  return summary?.variance_kind === "timing" && items.length > 0 &&
+    items.every(item => item.reason === "consolidated_after_as_of_date" || item.reason === "later_posting_date_unconsolidated")
 }
 
 function tieOutPermitsOverride(check: Check) {
@@ -649,7 +649,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         : undefined
       const acknowledge = ["gl_control_tieout"]
       const tills = state.checks.find(c => c.key === "open_tills")
-      if (glTieOutCheck?.summary?.reconciling_items?.some(item => item.till) &&
+      if (reconcilingItems(glTieOutCheck?.summary?.reconciling_items).some(item => item.till) &&
           (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
       const out = await runNightAudit(state.property, {
         business_date: state.business_date,

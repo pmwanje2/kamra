@@ -1254,5 +1254,14 @@
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Für den {date} konnten die Kontrollsalden nicht bestätigt werden. Welche Kontenzuordnungen oder Zugriffsrechte soll ich prüfen?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Die Prüfung ist bis zum Abschluss der Belegzusammenführung gesperrt. Die Finanzabteilung kann den Abschluss mit der zeitlichen Differenz genehmigen. Geben Sie eine Begründung mit mindestens 10 Zeichen ein.",
   "Accounting GL control tie-out figures are restricted.": "Der Zugriff auf die Beträge des Kontrollkontenabgleichs im Hauptbuch ist eingeschränkt.",
-  "Control Tie-Out: Not verified": "Kontenabgleich: nicht überprüft"
+  "Control Tie-Out: Not verified": "Kontenabgleich: nicht überprüft",
+  "Accounting GL Control Tie-Out": "Abstimmung der Hauptbuchkontrollkonten",
+  "Tolerance {amount}": "Toleranz {amount}",
+  "Control bucket": "Kontengruppe",
+  "Guest Ledger": "Gästebuchhaltung",
+  "Guest Advance Received": "Erhaltene Gästeanzahlungen",
+  "Guest Ledger Clearing": "Verrechnungskonto der Gästebuchhaltung",
+  "Room & Tax Revenue": "Zimmererlöse und Steuern",
+  "City Ledger AR": "Debitorenforderungen",
+  "Accounting GL control tie-out could not be verified.": "Die Abstimmung der Hauptbuchkontrollkonten konnte nicht überprüft werden."
 }

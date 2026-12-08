@@ -1254,5 +1254,14 @@
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Saldo akun kontrol untuk {date} tidak dapat diverifikasi. Pemetaan akun atau pengaturan akses mana yang perlu saya periksa?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Audit tertahan sampai penggabungan transaksi POS selesai. Bagian keuangan dapat menyetujui penutupan dengan selisih waktu. Berikan catatan minimal 10 karakter.",
   "Accounting GL control tie-out figures are restricted.": "Akses ke angka rekonsiliasi akun kontrol buku besar dibatasi.",
-  "Control Tie-Out: Not verified": "Rekonsiliasi akun kontrol: belum diverifikasi"
+  "Control Tie-Out: Not verified": "Rekonsiliasi akun kontrol: belum diverifikasi",
+  "Accounting GL Control Tie-Out": "Rekonsiliasi akun kontrol buku besar",
+  "Tolerance {amount}": "Toleransi {amount}",
+  "Control bucket": "Kelompok akun kontrol",
+  "Guest Ledger": "Buku besar tamu",
+  "Guest Advance Received": "Uang muka tamu yang diterima",
+  "Guest Ledger Clearing": "Akun kliring buku besar tamu",
+  "Room & Tax Revenue": "Pendapatan kamar dan pajak",
+  "City Ledger AR": "Piutang perusahaan",
+  "Accounting GL control tie-out could not be verified.": "Rekonsiliasi akun kontrol buku besar tidak dapat diverifikasi."
 }
