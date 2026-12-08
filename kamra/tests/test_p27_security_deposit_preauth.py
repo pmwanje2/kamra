@@ -749,6 +749,21 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 				state = self.deposit.deposit_state("RES-USD-1")
 				self.assertEqual((state["receipt_folio"], state["payment"]), expected)
 
+	def test_text_only_capture_checks_voucher_backlink(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		folio["payments"][-1].update(name="CAPTURE", parent=folio["name"], payment_entry=None)
+		meta = self.deposit.frappe.get_meta
+		with patch.object(self.deposit.frappe, "get_meta", side_effect=lambda dt:
+				SimpleNamespace(has_field=lambda field: field == "kamra_ref") if dt == "Payment Entry" else meta(dt)):
+			for backlink in ("", "  ", folio["name"], "OTHER"):
+				with self.subTest(backlink=backlink):
+					self.site.payment_entries[0]["kamra_ref"] = backlink
+					state = self.deposit.deposit_state("RES-USD-1")
+					expected = (None, None) if backlink == "OTHER" else (folio["name"], "CAPTURE")
+					self.assertEqual((state["receipt_folio"], state["payment"]), expected)
+
 	def test_stale_capture_link_on_first_window_is_skipped(self):
 		self._authorize_usd()
 		self._capture_usd()

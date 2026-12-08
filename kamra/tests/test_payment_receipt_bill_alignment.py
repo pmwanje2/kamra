@@ -11,6 +11,26 @@ class TestBillAlignment(ReceiptFixture):
 	def receipt(self):
 		return receipts.payment_receipt(self.folio, self.a)
 
+	def test_reference_only_receipt_follows_transfer_without_bridge_column(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		receipts.record_receipt_print(dest, child)
+		has_column = frappe.db.has_column
+		def standalone(dt, field):
+			if (dt, field) == ("Folio Payment", "payment_entry"):
+				return False
+			return has_column(dt, field)
+
+		with self.bridge() as (row, pe, _), patch.object(frappe.db, "has_column", side_effect=standalone):
+			row.payment_entry = None
+			row.reference = pe.name
+			header = self.receipt()["header"]
+			self.assertEqual((header["receipt_no"], header["legend"]), (pe.name, "COPY 1"))
+
 	def test_customer_reference(self):
 		with self.bridge() as (row, pe, _):
 			pe.kamra_idempotency_key = "retry-123"

@@ -105,6 +105,24 @@ class TestPaymentReceipt(ReceiptFixture):
 			permission.return_value = False
 			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
 
+	def test_cancelled_transfer_is_void_when_source_folio_is_hidden(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		with self.bridge() as (row, pe, _):
+			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		dest_doc = frappe.get_doc("Folio", dest)
+		with self.bridge() as (_, pe, permission), patch.object(receipts, "_read_folio", return_value=dest_doc):
+			pe.docstatus = 2
+			permission.return_value = False
+			header = receipts.payment_receipt(dest, child)["header"]
+			self.assertEqual(header["status"], "void")
+			self.assertNotEqual(header["receipt_no"], pe.name)
+			self.assertEqual(receipts.record_receipt_print(dest, child)["legend"], "VOID")
+
 	def test_hidden_source_print_advances_destination_copy(self):
 		from kamra.folio import open_window
 		from kamra.payment_transfers import transfer_folio_payment
