@@ -3249,6 +3249,7 @@ Balance due,Saldo pendiente
 Booking Confirmation,Confirmación de reserva
 Booking Quotation,Presupuesto de reserva
 Credit on stay,Saldo a favor de la estancia
+Deposit adjustment,Ajuste del anticipo
 Deposits and payments received,Depósitos y pagos recibidos
 Deposits received,Anticipos recibidos
 Estimated balance due,Saldo pendiente estimado
@@ -3258,5 +3259,8 @@ Payment instructions,Instrucciones de pago
 "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Proforma – solo una estimación, no es una factura fiscal. La factura fiscal se emite a la salida."
 Proforma,Proforma
 Projected,Proyectado
+The recipient could not be verified. Please issue a new proforma.,No se pudo verificar el destinatario. Emita una nueva proforma.
 This proforma was emailed less than a minute ago.,Esta proforma se envió hace menos de un minuto.
 Total deposits received,Total de anticipos recibidos
+of which {0} ≈,de los cuales {0} ≈
+{0} ≈,{0} ≈

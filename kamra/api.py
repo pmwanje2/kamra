@@ -17,6 +17,7 @@ from frappe.utils import add_days, cint, flt, get_datetime, getdate, now_datetim
 from kamra.ownership import local_only, require_local_fiscal, require_local_tax
 from kamra.labels import meal_plan_label, room_type_label
 from kamra.branding import product_name, public_url
+from kamra.authz import PROFORMA_DELIVERY_ROLES, proforma_capabilities
 from kamra.authz import act_as, assert_property_access, require_it_admin, require_roles, scrub_pin_arguments
 from kamra.install import AGENT_EMAIL
 
@@ -5677,6 +5678,31 @@ def _invoice_has_vat(si, tax_label):
 	return vat > 0
 
 
+def _folio_bill_company(doc, res):
+	# a guest's own bill in a shared room is made out to that guest, never
+	# the company
+	bill_company = None if doc.get("bill_to_name") or not res else res.company
+	if doc.folio_type == "Group" and doc.get("group_booking"):
+		bill_company = frappe.db.get_value(
+			"Group Booking", doc.group_booking, "company") or bill_company
+	# a billing window is made out to its own payee (OPERA: each window's
+	# payee profile): a company, a travel agent, or the guest
+	if doc.get("payee_type") == "Company":
+		bill_company = doc.payee_company
+	elif doc.get("payee_type"):
+		bill_company = None
+	if doc.folio_type == "Account":
+		# billed to the account it was raised on (as zatca._folio_buyer), or the event's company
+		account = frappe.db.get_value(
+			"City Ledger Entry", {"folio": doc.name, "kind": "Invoice"},
+			"account", order_by="creation asc")
+		bill_company = account and frappe.db.get_value(
+			"City Ledger Account", account, "company")
+		if not bill_company and doc.get("venue_booking"):
+			bill_company = frappe.db.get_value("Venue Booking", doc.venue_booking, "company")
+	return bill_company
+
+
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent")
 def folio_invoice(folio: str):
@@ -5736,27 +5762,7 @@ def folio_invoice(folio: str):
 	# B2B: corporate bookings carry the buyer's GSTIN on the invoice.
 	# A group master folio bills to the GROUP's company.
 	bill_to = None
-	# a guest's own bill in a shared room is made out to that guest, never
-	# the company
-	bill_company = None if doc.get("bill_to_name") or not res else res.company
-	if doc.folio_type == "Group" and doc.get("group_booking"):
-		bill_company = frappe.db.get_value(
-			"Group Booking", doc.group_booking, "company") or bill_company
-	# a billing window is made out to its own payee (OPERA: each window's
-	# payee profile): a company, a travel agent, or the guest
-	if doc.get("payee_type") == "Company":
-		bill_company = doc.payee_company
-	elif doc.get("payee_type"):
-		bill_company = None
-	if doc.folio_type == "Account":
-		# billed to the account it was raised on (as zatca._folio_buyer), or the event's company
-		account = frappe.db.get_value(
-			"City Ledger Entry", {"folio": doc.name, "kind": "Invoice"},
-			"account", order_by="creation asc")
-		bill_company = account and frappe.db.get_value(
-			"City Ledger Account", account, "company")
-		if not bill_company and doc.get("venue_booking"):
-			bill_company = frappe.db.get_value("Venue Booking", doc.venue_booking, "company")
+	bill_company = _folio_bill_company(doc, res)
 	if bill_company:
 		company = frappe.db.get_value(
 			"Corporate Account", bill_company, ["company_name", "gstin"], as_dict=True)
@@ -6026,8 +6032,12 @@ def folio_invoice(folio: str):
 			"folio": doc.name, "original_invoice": number, "status": "Issued",
 		}, pluck="amount")
 		is_void = is_void or sum(map(_money, notes)) >= _money(doc.grand_total)
+	guest = _invoice_guest(res) if res else {"name": doc.guest_name}
+	party, _recipient = _proforma_party(doc, res, bill_company, guest.get("email"))
 	return {
 		"folio": folio_dict,
+		"delivery_party": party,
+		**proforma_capabilities(),
 		**credit,
 		"currency_decimals": _settlement_places(raw_places, credit.get("settlement_balance", doc.balance)),
 		"lines": lines,
@@ -6099,7 +6109,7 @@ def folio_invoice(folio: str):
 			"tax_id_label": _loc_ctx["tax_id_label"],
 			"tax_note": loc.invoice_tax_note(pack),
 		},
-		"guest": _invoice_guest(res) if res else {"name": doc.guest_name},
+		"guest": guest,
 		"stay": {"reservation": None, "company": bill_company} if not res else {
 			"reservation": res.name, "status": res.status,
 			**billing_contract,
@@ -7319,6 +7329,7 @@ def reservation_detail(reservation: str):
 			# an arrival due on or before the business date (eod_mark_no_show)
 			"can_no_show": res.status == "Confirmed"
 			and getdate(res.check_in_date) <= getdate(get_business_date(res.property)),
+			"can_quote": res.status in _QUOTE_STATUSES,
 			"can_amend": res.status in ("Confirmed", "Checked In"),
 			# may fix a rate over a plan that takes no discount (_can_set_rate)
 			"can_set_rate": _can_set_rate(),
@@ -14116,6 +14127,11 @@ def _booking_payment_instructions(company):
 		return []
 	accounts = frappe.get_all("Bank Account", filters={"company": company, "is_company_account": 1, "disabled": 0, "is_credit_card": 0},
 		fields=["account_name", "bank", "bank_account_no", "iban", "account"], order_by="name")
+	linked = {a.account for a in accounts if a.account}
+	currencies = {}
+	if linked:
+		currencies = {row.name: row.account_currency for row in frappe.get_all("Account",
+			filters={"company": company, "name": ("in", sorted(linked))}, fields=["name", "account_currency"])}
 	modes = {}
 	if any(account.account for account in accounts) and frappe.db.exists("DocType", "Mode of Payment Account"):
 		enabled = frappe.get_all("Mode of Payment", filters={"enabled": 1}, pluck="name")
@@ -14125,42 +14141,25 @@ def _booking_payment_instructions(company):
 					order_by="parent"):
 				modes.setdefault(row.default_account, []).append(row.parent)
 	return [" · ".join(dict.fromkeys(x for x in (*modes.get(a.account, []), a.bank, a.account_name,
-		a.bank_account_no, a.iban) if x)) for a in accounts if a.bank_account_no or a.iban]
+		a.bank_account_no, a.iban, currencies.get(a.account)) if x)) for a in accounts
+		if (a.bank_account_no or a.iban) and (not a.account or currencies.get(a.account))]
 
 
 def _booking_confirmation(res, prop):
-	from kamra.folio import _security_deposit_row_ids
-	from kamra.ledger import _money, deposit_receipt_credits
-	from kamra.receipts import _native_link
+	from kamra.folio import reservation_advance_position
+	from kamra.ledger import _money
+	from kamra.receipt_voucher import receipt_voucher
 
-	rows = []
-	for name in frappe.get_all("Folio", filters={"property": prop.name, "reservation": res.name,
-			"folio_type": ("!=", "Group")}, pluck="name", order_by="name"):
-		doc = frappe.get_doc("Folio", name)
-		security = _security_deposit_row_ids(doc)
-		rows.extend(row for i, row in enumerate(doc.payments) if i not in security)
-	credits = deposit_receipt_credits(rows)
-	vouchers = {row.get("payment_entry") for row in rows if row.name in credits and row.get("payment_entry")}
+	net, lines, _stale = reservation_advance_position(res.name, res.property, res.get("legacy_advance_basis"))
 	deposits = []
-	received = _money(0)
-	for row in rows:
-		amount = credits.get(row.name)
-		if amount is None:
-			if _money(row.amount) >= 0 or not (row.get("refund_of") in credits or
-				row.get("reversal_of") in vouchers or (row.payment_kind == "Advance" and row.get("transferred_to"))):
-				continue
-			amount = _money(row.amount)
-		number = f"{row.parent}/{row.idx}"
-		if amount > 0:
-			link = row.get("payment_entry")
-			voucher, owned = _native_link(row.parent, link, row.reference)
-			if owned and (link or not any(other.name != row.name and other.parent == row.parent
-					and voucher in (other.get("payment_entry"), other.reference) for other in rows)):
-				number = voucher
+	for row, amount in lines:
+		if row is None:
+			number = _("Deposit adjustment")
+		else:
+			voucher, owned, _cancelled, _origin = receipt_voucher(row.parent, row)
+			number = voucher if owned else f"{row.parent}/{row.idx}"
 		deposits.append({"receipt_no": number, "amount": float(amount)})
-		received += amount
-	return {"deposits": deposits, "received": float(received),
-		"balance_due": float(_money(res.amount_after_tax) - received),
+	return {"deposits": deposits, "received": net, "balance_due": float(_money(res.amount_after_tax) - _money(net)),
 		"instructions": _booking_payment_instructions(prop.get("company"))}
 
 
@@ -14380,7 +14379,8 @@ def _booking_quotation_html(q: dict) -> str:
 		if confirmation["instructions"]:
 			body += "<h2>" + esc(_("Payment instructions")) + "</h2>"
 			body += "".join(f"<p>{esc(line)}</p>" for line in confirmation["instructions"])
-	return _page_html(_(q.get("title", "Booking Quotation")), meta, body, lang)
+	title = _("Booking Confirmation") if q.get("confirmation") else _("Booking Quotation")
+	return _page_html(title, meta, body, lang)
 
 
 def _sent_recently(res, version: str) -> bool:
@@ -14477,51 +14477,107 @@ def _issued_proforma(name, *, lock=False):
 
 
 def _proforma_pdf(doc):
+	from html import escape
+
 	from frappe.utils.pdf import get_pdf
 
+	from kamra.custom_reports import _page_html
+	from kamra.pricing import _minor_unit
+
 	invoice = json.loads(doc.payload)
-	invoice.setdefault("estimate", {"grand_total": doc.get("grand_total"), "balance": doc.get("balance") or 0})
-	html = frappe.render_template("templates/proforma_estimate.html", {
-		"invoice": invoice, "number": doc.name, "issued": str(doc.generated_on)[:10],
-		"currency": invoice["property"].get("currency") or "",
-	})
-	return get_pdf(html)
+	prop, guest = invoice["property"], invoice["guest"]
+	folio, stay = invoice["folio"], invoice.get("stay") or {}
+	estimate = invoice.get("estimate") or {"grand_total": doc.grand_total, "balance": doc.balance}
+	currency = prop.get("currency") or ""
+	places = _minor_unit(currency)
+
+	def text(value):
+		return escape(str(value if value is not None else ""))
+
+	def money(value):
+		return text(f"{currency} {flt(value):,.{places}f}".strip())
+
+	def total(label, value):
+		return f"<p>{text(label)}: {money(value)}</p>"
+
+	hotel = prop.get("legal_name") or prop.get("name")
+	stay_details = [stay.get(key) for key in ("reservation", "room_number", "room_type_name", "check_in", "check_out")]
+	body = [f"<h2>{text(hotel)}</h2><p>{text(prop.get('address'))}</p>",
+		f"<p>{text(guest.get('name'))} · {text(' · '.join(str(v) for v in stay_details if v))}</p>",
+		f"<table><thead><tr><th>{text(_('Date'))}</th><th>{text(_('Description'))}</th>",
+		f"<th>{text(_('Amount'))}</th></tr></thead><tbody>"]
+	posted = invoice.get("lines", folio.get("charges") or [])
+	for index, line in enumerate([*posted, *(invoice.get("projected_lines") or [])]):
+		description = text(line.get("description") or line.get("charge_type"))
+		if index >= len(posted):
+			description += f" ({text(_('Projected'))})"
+		body.append(f"<tr><td>{text(line.get('posting_date'))}</td><td>{description}</td><td>{money(line['total'])}</td></tr>")
+	body.append(f"</tbody></table><h2>{text(_('Deposits and payments received'))}</h2>")
+	for row in invoice.get("payments") or []:
+		details = (row.get("posting_date"), row.get("receipt_no"), row.get("mode_label") or row.get("mode"), row.get("reference"))
+		body.append(f"<p>{text(' · '.join(str(v) for v in details if v))} · {money(row['amount'])}</p>")
+	body.append(total(_("Estimated total"), estimate["grand_total"]))
+	tax = invoice.get("tax_display")
+	if tax and flt(tax.get("amount")) > 0:
+		label = _("of which {0} ≈") if tax.get("inclusive") else _("{0} ≈")
+		body.append(total(label.format(tax["label"]), tax["amount"]))
+	body.append(total(_("Less received"), folio["payments_total"]))
+	balance = flt(estimate["balance"])
+	body.append(total(_("Estimated balance due"), max(0, balance)))
+	if balance < 0:
+		body.append(total(_("Credit on stay"), -balance))
+	body.append("<footer>" + text(_("Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.")) + "</footer>")
+	meta = f"{doc.name} · {str(doc.generated_on)[:10]}"
+	return get_pdf(_page_html(_("Proforma"), meta, "".join(body), getattr(frappe.local, "lang", "en")))
 
 
 @frappe.whitelist(methods=["GET"])
-@require_roles("Front Desk", "Revenue Manager", "Hotel Admin")
+@require_roles(*PROFORMA_DELIVERY_ROLES)
 def download_proforma_pdf(proforma: str):
 	doc = _issued_proforma(proforma)
 	frappe.local.response.update(filename=f"{doc.name}.pdf", filecontent=_proforma_pdf(doc), type="download")
 
 
-def _proforma_recipient(doc):
-	if doc.reservation:
-		res = frappe.get_doc("Reservation", doc.reservation)
-		if res.property != doc.property:
-			return None
-		booker = res.get("booking_contact_email")
-		if res.get("contact_preference") == "Booker":
-			return booker
-		recipient = _quotation_recipient(res) or booker
-		if recipient:
-			return recipient
-		company = res.company
+def _proforma_party(bill, res, company, guest_email):
+	"""Fingerprint the payee and contact used for this particular estimate."""
+	import hashlib
+
+	if bill.reservation and not res:
+		return None, None
+	booker = res.get("booking_contact_email") if res else None
+	preference = res.get("contact_preference") if res else None
+	if company and (bill.payee_type == "Company" or bill.folio_type in ("Group", "Company", "Account")):
+		email = frappe.db.get_value("Corporate Account", company, "contact_email")
+	elif preference == "Booker":
+		email = booker
 	else:
-		folio = frappe.get_doc("Folio", doc.folio)
-		if folio.property != doc.property:
-			return None
-		company = (json.loads(doc.payload).get("stay") or {}).get("company") or folio.get("payee_company")
-		if folio.guest:
-			email = frappe.db.get_value("Guest", folio.guest, "email")
-			if email:
-				return email
-	if company:
-		return frappe.db.get_value("Corporate Account", company, "contact_email")
+		if not res and bill.guest:
+			guest_email = frappe.db.get_value("Guest", bill.guest, "email")
+		email = guest_email or booker
+		if not email and company:
+			email = frappe.db.get_value("Corporate Account", company, "contact_email")
+	email = (email or "").strip()
+	identity = [bill.property, bill.name, bill.reservation, bill.guest, res.guest if res else None,
+		company, bill.payee_type, bill.payee_agent, bill.get("bill_to_name"), bill.get("group_booking"),
+		res.get("booked_by_name") if res else None, preference, email]
+	return hashlib.sha256(json.dumps(identity).encode()).hexdigest(), email
+
+
+def _verified_proforma_recipient(doc):
+	issued = json.loads(doc.payload).get("delivery_party")
+	bill = frappe.get_doc("Folio", doc.folio, for_update=True)
+	if issued and doc.property == bill.property and doc.reservation == bill.reservation:
+		res = frappe.get_doc("Reservation", bill.reservation, for_update=True) if bill.reservation else None
+		if not res or res.property == doc.property:
+			guest_email = frappe.db.get_value("Guest", res.guest, "email") if res and res.guest else None
+			live, recipient = _proforma_party(bill, res, _folio_bill_company(bill, res), guest_email)
+			if issued == live:
+				return recipient
+	frappe.throw(_("The recipient could not be verified. Please issue a new proforma."))
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Revenue Manager", "Hotel Admin")
+@require_roles(*PROFORMA_DELIVERY_ROLES)
 def email_proforma(proforma: str):
 	from frappe.core.doctype.communication.email import _make
 	from frappe.email.doctype.email_account.email_account import EmailAccount
@@ -14535,7 +14591,7 @@ def email_proforma(proforma: str):
 		frappe.throw("QUOTE_RECENTLY_SENT: " + _("This proforma was emailed less than a minute ago."))
 	if not EmailAccount.find_outgoing(match_by_doctype=doc.doctype):
 		_refuse_quote("QUOTE_NO_EMAIL_ACCOUNT")
-	email = _proforma_recipient(doc)
+	email = _verified_proforma_recipient(doc)
 	if not email:
 		_refuse_quote("QUOTE_NO_RECIPIENT_EMAIL")
 	subject = _("Proforma") + f" · {doc.name}"

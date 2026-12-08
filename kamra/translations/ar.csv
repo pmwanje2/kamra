@@ -3249,6 +3249,7 @@ Balance due,الرصيد المستحق
 Booking Confirmation,تأكيد الحجز
 Booking Quotation,عرض سعر الحجز
 Credit on stay,رصيد دائن للإقامة
+Deposit adjustment,تسوية الدفعة المقدمة
 Deposits and payments received,العربون والمدفوعات المستلمة
 Deposits received,الدفعات المقدمة المستلمة
 Estimated balance due,الرصيد التقديري المستحق
@@ -3258,5 +3259,8 @@ Payment instructions,تعليمات الدفع
 "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.",فاتورة أولية – تقدير فقط وليست فاتورة ضريبية. تُصدر الفاتورة الضريبية عند المغادرة.
 Proforma,فاتورة أولية
 Projected,متوقع
+The recipient could not be verified. Please issue a new proforma.,تعذر التحقق من المستلم. يُرجى إصدار فاتورة أولية جديدة.
 This proforma was emailed less than a minute ago.,أُرسلت الفاتورة الأولية بالبريد منذ أقل من دقيقة.
 Total deposits received,إجمالي الدفعات المقدمة المستلمة
+of which {0} ≈,منه {0} ≈
+{0} ≈,{0} ≈

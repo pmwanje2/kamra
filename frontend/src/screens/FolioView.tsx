@@ -57,6 +57,8 @@ interface ChargedNightPreview {
 }
 
 interface InvoiceData {
+  can_generate_proforma: boolean
+  can_deliver_proforma: boolean
   currency_decimals?: number
   folio: {
     name: string
@@ -784,7 +786,7 @@ export default function FolioView() {
   if (proforma && proforma.invoice.folio.name === name) {
     return <>
       <Button variant="outline" className="print:hidden" onClick={() => setProforma(null)}>{t("Back")}</Button>
-      <ProformaDocument payload={proforma} />
+      <ProformaDocument payload={proforma} canDeliver={data?.can_deliver_proforma === true} />
     </>
   }
 
@@ -891,10 +893,10 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
-          {roles.some(role => ["Front Desk", "Hotel Admin", "Revenue Manager", "System Manager"].includes(role)) &&
+          {data.can_generate_proforma && <>
             <Button variant="outline" disabled={busy} onClick={() => act(async () => {
               setProforma(await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name }))
-            })}>{t("View proforma")}</Button>}
+            })}>{t("View proforma")}</Button>
           <Button className="min-h-11 sm:min-h-0" variant={preArrival ? "primary" : "outline"} disabled={busy} onClick={() =>
               act(async () => {
                 const result = await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name })
@@ -911,7 +913,7 @@ export default function FolioView() {
               })
             }>
             {preArrival ? t("Pro forma (stay estimate)") : t("Proforma")}
-          </Button>
+          </Button></>}
           {!open && invoiced && (folio.sales_invoice
             ? canCreditInvoice && data.bridge_credit_and_rebill !== false
             : canCreditInvoice || (folio.folio_type !== "Account" && roles.includes("Front Desk"))) ? (

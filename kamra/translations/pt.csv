@@ -216,6 +216,7 @@ Accounting GL control rows and summary could not be reconciled.,Não foi possív
 Booking Confirmation,Confirmação da reserva
 Booking Quotation,Orçamento da reserva
 Credit on stay,Crédito da estadia
+Deposit adjustment,Ajuste de adiantamento
 Deposits and payments received,Depósitos e pagamentos recebidos
 Deposits received,Adiantamentos recebidos
 Estimated balance due,Saldo estimado a pagar
@@ -225,5 +226,8 @@ Payment instructions,Instruções de pagamento
 "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Pro forma – apenas uma estimativa, não é uma fatura fiscal. A fatura fiscal é emitida no check-out."
 Proforma,Pró-forma
 Projected,Projetado
+The recipient could not be verified. Please issue a new proforma.,Não foi possível verificar o destinatário. Emita uma nova proforma.
 This proforma was emailed less than a minute ago.,Esta proforma foi enviada por e-mail há menos de um minuto.
 Total deposits received,Total de adiantamentos recebidos
+of which {0} ≈,dos quais {0} ≈
+{0} ≈,{0} ≈

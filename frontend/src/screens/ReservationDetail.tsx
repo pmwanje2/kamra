@@ -1157,7 +1157,7 @@ export default function ReservationDetail({
           className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-secondary-ink hover:border-accent-control hover:text-accent-ink sm:min-h-9"
         >
           <FileText className="size-4" />{translate(" Registration card")}</Link>
-        {(d.actions.can_amend || d.status === "Checked In") && canQuote && (
+        {d.actions.can_quote && canQuote && (
           <Link
             to={`/booking-quote/${encodeURIComponent(name)}`}
             onClick={onClose}

@@ -165,6 +165,7 @@ Accounting GL control rows and summary could not be reconciled.,Hindi maitugma a
 Booking Confirmation,Kumpirmasyon ng booking
 Booking Quotation,Tantiyang presyo ng booking
 Credit on stay,Kredito sa pananatili
+Deposit adjustment,Pagsasaayos ng deposito
 Deposits and payments received,Mga natanggap na deposito at bayad
 Deposits received,Mga natanggap na paunang bayad
 Estimated balance due,Tinatayang natitirang bayarin
@@ -172,5 +173,10 @@ Estimated total,Tinatayang kabuuan
 Less received,Ibawas ang natanggap
 Payment instructions,Mga tagubilin sa pagbabayad
 "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.",Pro forma – tantiya lamang ito at hindi isang invoice sa buwis. Ibinibigay ang invoice sa buwis sa pag-check out.
+Proforma,Proforma
+Projected,Tinataya
+The recipient could not be verified. Please issue a new proforma.,Hindi makumpirma ang tatanggap. Mag-isyu ng bagong proforma.
 This proforma was emailed less than a minute ago.,Ipinadala ang proforma wala pang isang minuto ang nakalipas.
 Total deposits received,Kabuuang natanggap na deposito
+of which {0} ≈,kasama rito ang {0} ≈
+{0} ≈,{0} ≈

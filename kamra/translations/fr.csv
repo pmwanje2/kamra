@@ -3303,68 +3303,22 @@ Inventory details of a released room block cannot be changed.,Les données d’i
 Room block changes cannot alter closed business dates.,La modification d’un blocage de chambre ne peut pas affecter les dates d’exploitation clôturées.
 Missing ledger posting,Écriture manquante au grand livre
 Accounting GL control rows and summary could not be reconciled.,Les lignes de contrôle du grand livre n’ont pas pu être rapprochées du récapitulatif.
-A rate plan is required for this property.,Un plan tarifaire est requis pour cet établissement.
-Agreed rate currency must be {0}.,La devise du tarif convenu doit être {0}.
-Alcohol ({0}) can't be billed to {1} - it will have to settle separately.,L’alcool ({0}) ne peut pas être facturé à {1}. Il doit être réglé séparément.
-Alcohol can't ride a company bill - settle those lines separately.,L’alcool doit être réglé séparément de la facture société.
-Alcohol cannot be billed to a company folio.,L’alcool ne peut pas être facturé sur un folio société.
-An AI agent can't approve or reject an allowance. Ask a manager.,Un agent IA ne peut ni approuver ni refuser une remise. Adressez-vous à un responsable.
 Balance due,Solde dû
-Banquets,Banquets
-Bill-to for {0}: {1}. Alcohol always bills the guest.,Destinataire de la facture pour {0} : {1}. L’alcool est toujours facturé au client.
-Billed this month,Facturé ce mois-ci
-Bills paid,Factures réglées
 Booking Confirmation,Confirmation de réservation
 Booking Quotation,Devis de réservation
-Brought forward,Report antérieur
-Cleaning fee,Frais de ménage
-Collect {0}{1} before departure.,Encaisser {0}{1} avant le départ.
 Credit on stay,Crédit sur le séjour
-Day-use stays check out the same day.,Les séjours à la journée se terminent le jour même.
+Deposit adjustment,Ajustement des acomptes
 Deposits and payments received,Acomptes et paiements reçus
 Deposits received,Acomptes reçus
-Discounts and allowances,Réductions et remises
-Early Check-in,Arrivée anticipée
-Early Departure,Départ anticipé
 Estimated balance due,Solde estimé à payer
 Estimated total,Total estimé
-Extend unchecked-out departures one night,Prolonger d'une nuit les départs non effectués
-Extra Guests,Occupants supplémentaires
-Extra guests by arrangement,Clients supplémentaires sur demande
-Food and beverage on folios,Restauration imputée sur folios
-Instruction must be for one of: {0}.,La consigne doit concerner l’un des éléments suivants : {0}.
-Late Checkout,Départ tardif
 Less received,Moins les sommes reçues
-Meal plans and minibar,Formules repas et minibar
-Misc,Divers
-Monthly,Mensuel
-"Off for a dry property: every alcohol field, tick box and label is hidden, in every language. Nothing posted before changes.","Désactivé pour un établissement sans alcool : tous les champs, cases et libellés liés à l'alcool sont masqués dans toutes les langues. Les écritures antérieures ne sont pas modifiées."
-"On: a guest still Checked In past their departure date is extended by one night when the audit runs, and that night is posted like any other. A stay that can't be extended (the room is booked) stays on the checklist.","Activé : tout client encore présent après sa date de départ est prolongé d'une nuit lors de l'audit, et cette nuit est imputée normalement. Un séjour non prolongeable (chambre déjà réservée) reste sur la liste de contrôle."
-Paid this month,Réglé ce mois-ci
 Payment instructions,Modalités de paiement
-Pick a Rate Change reason code for the agreed rate.,Sélectionnez un motif de modification tarifaire pour le tarif convenu.
-"Pick a month, like 2026-10.","Sélectionnez un mois, par exemple 2026-10."
 "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Pro forma – estimation uniquement, sans valeur de facture fiscale. La facture fiscale est émise au départ."
 Proforma,Proforma
 Projected,Prévisionnel
-Refund {0}{1} before departure.,Rembourser {0}{1} avant le départ.
-Room levy,Taxe de séjour
-Room prices exclude meals and extras unless stated. Tax as applicable on the day of stay.,Les tarifs des chambres excluent les repas et extras sauf mention contraire. Taxes applicables le jour du séjour.
-"Rooms, each outlet, banquets and each minor department (laundry, spa, taxi...), as on the night audit report.","Chambres, chaque point de vente, banquets et chaque petit département (blanchisserie, spa, taxi…), comme sur le rapport d'audit de nuit."
-Sells alcohol,Vend de l'alcool
-Settle separately (alcohol can't ride a company bill): {0},À régler séparément (l’alcool ne peut pas figurer sur une facture société) : {0}
-Shop,Boutique
-Slab Threshold (₹/night),Seuil de tranche (₹/nuit)
-Spa,Spa
-Stay as booked,Séjour tel que réservé
-Taxable value,Base imposable
-Taxi,Taxi
-That instruction is not on this stay.,Cette consigne ne figure pas sur ce séjour.
-The security deposit of {0}{1} still held counts toward the bill; check-out records it as applied.,Le dépôt de garantie de {0}{1} encore détenu est imputable sur la facture. Son utilisation est enregistrée au départ.
-There are no room nights on this bill yet. A discount comes off posted nights: give it after night audit or at check-out.,Aucune nuitée n'est encore portée sur cette note. Une remise s'applique sur des nuits comptabilisées : accordez-la après l'audit de nuit ou au départ.
+The recipient could not be verified. Please issue a new proforma.,Impossible de vérifier le destinataire. Veuillez émettre une nouvelle pro forma.
 This proforma was emailed less than a minute ago.,Cette pro forma a été envoyée par e-mail il y a moins d’une minute.
-This quotation was emailed less than a minute ago. Wait a minute before sending the same quotation again.,Ce devis a été envoyé par e-mail il y a moins d’une minute. Patientez une minute avant de le renvoyer.
-This stay is {0} - no new instructions.,Le statut de ce séjour est « {0} ». Aucune nouvelle consigne ne peut être ajoutée.
 Total deposits received,Total des acomptes reçus
-Write the instruction.,Saisissez la consigne.
-{0} is over this property's limit for one POS room charge ({1}). Settle it at the outlet or ask the front desk.,{0} dépasse la limite fixée par l’établissement pour une imputation en chambre au point de vente ({1}). Réglez sur place ou contactez la réception.
+of which {0} ≈,dont {0} ≈
+{0} ≈,{0} ≈

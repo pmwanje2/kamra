@@ -19,6 +19,7 @@ export interface Proforma {
   revision?: number
   is_void?: boolean
   invoice: {
+    can_deliver_proforma?: boolean
     folio: { name: string; payments_total: number; charges: EstimateLine[] }
     property: LetterheadProperty & MoneyContext
     guest: { name: string }
@@ -34,7 +35,7 @@ export interface Proforma {
   }
 }
 
-export function ProformaDocument({ payload }: { payload: Proforma }) {
+export function ProformaDocument({ payload, canDeliver = payload.invoice.can_deliver_proforma }: { payload: Proforma; canDeliver?: boolean }) {
   const { t } = useT()
   const { property, guest, stay, folio, estimate, payments, tax_display: tax } = payload.invoice
   const [sending, setSending] = useState(false)
@@ -55,12 +56,12 @@ export function ProformaDocument({ payload }: { payload: Proforma }) {
   const posted = payload.invoice.lines ?? folio.charges
   const lines = [...posted, ...payload.invoice.projected_lines]
   return <article className="space-y-5 rounded-lg bg-surface p-4 text-ink sm:p-6 print:p-0">
-    <div className="flex flex-wrap items-center gap-3 print:hidden">
+    {canDeliver && <div className="flex flex-wrap items-center gap-3 print:hidden">
       <a className="font-medium text-accent-ink underline" download
         href={`/api/method/kamra.api.download_proforma_pdf?proforma=${encodeURIComponent(payload.proforma)}`}>{t("Download PDF")}</a>
       <Button variant="outline" disabled={sending} onClick={() => void email()}>{sending ? t("Sending…") : t("Email")}</Button>
       <span role="status">{feedback}</span>
-    </div>
+    </div>}
     <DocumentLetterhead property={property} />
     <header className="flex flex-wrap items-center gap-3 border-y border-line py-3">
       <h1 className="text-xl font-semibold">{t("Proforma")} · {payload.proforma}</h1>

@@ -170,13 +170,13 @@ def _legacy_payment_balances(payments, allocations):
 	return balances
 
 
-def _remaining_legacy_advance(basis, payments, balances):
+def _allocated_legacy_balances(basis, payments, balances):
 	"""Apply linked refunds to the portion of each receipt backing the advance."""
 	from kamra.ledger import _money
 
 	credits = basis.get("receipts") or {}
 	if not credits:
-		return Decimal(0)
+		return {}
 	unallocated = basis.get("unallocated")
 	if unallocated is None:
 		# R4/R5 allocated oldest first, so only the last backed receipt
@@ -187,46 +187,46 @@ def _remaining_legacy_advance(basis, payments, balances):
 		if last and basis.get("deposit_returns"):
 			face = next(_money(p.amount) for p in payments if p.name == last)
 			unallocated[last] = min(_money(basis["deposit_returns"]), max(Decimal(0), face - _money(credits[last])))
-	remaining = Decimal(0)
+	remaining = {}
 	for name, credit in credits.items():
 		available = balances.get(name, Decimal(0)) - _money(unallocated.get(name))
-		remaining += min(_money(credit), max(Decimal(0), available))
+		remaining[name] = min(_money(credit), max(Decimal(0), available))
 	return remaining
 
 
-def _typed_advance_total(payments):
+def _typed_advance_rows(payments):
 	"""Signed advances, including window transfers and returns linked to a typed receipt."""
 	from kamra.ledger import _money
 
 	advances = [p for p in payments if p.get("payment_kind") == "Advance" and _money(p.amount) > 0]
 	rows = {p.name for p in advances if p.get("name")}
 	entries = {p.payment_entry for p in advances if p.get("payment_entry")}
-	total = Decimal(0)
 	for payment in payments:
 		amount = _money(payment.amount)
 		if payment.get("payment_kind") == "Advance" and (amount > 0 or payment.get("transferred_to")):
-			total += amount
+			yield payment, amount
 		elif amount < 0 and (payment.get("refund_of") in rows or (
 			not payment.get("refund_of") and payment.get("reversal_of") in entries
 		)):
-			total += amount
-	return total
+			yield payment, amount
 
 
-def reconcile_reservation_advance(reservation: str, property: str, *, changed_folio=None, returned=0, new_payments=()) -> None:
-	"""Replay the receipts and ledger. Older callers may also supply their payment deltas."""
+def _typed_advance_total(payments):
+	return sum((amount for _, amount in _typed_advance_rows(payments)), Decimal(0))
+
+
+def reservation_advance_position(reservation, property, legacy_basis, *, changed_folio=None, lock=False):
+	"""Replay signed Deposit receipts and allocations without changing the reservation."""
 	from kamra.ledger import _currency_places, _money, _round_currency
 
-	counter = frappe.db.get_value("Reservation", reservation, ["advance_paid", "legacy_advance_basis"],
-	                              as_dict=True, for_update=True)
-	paid = _money(counter.advance_paid)
-	names = set(frappe.get_all("Folio", filters={"reservation": reservation, "folio_type": ["!=", "Group"]}, pluck="name"))
+	names = set(frappe.get_all("Folio", filters={"property": property, "reservation": reservation,
+		"folio_type": ["!=", "Group"]}, pluck="name"))
 	if changed_folio is not None and changed_folio.get("folio_type") != "Group":
 		names.add(changed_folio.name)
 	payments = []
 	for name in sorted(names):
 		doc = changed_folio if changed_folio is not None and name == changed_folio.name else (
-			frappe.get_doc("Folio", name, for_update=True)
+			frappe.get_doc("Folio", name, for_update=lock)
 		)
 		security_rows = _security_deposit_row_ids(doc)
 		payments.extend(
@@ -240,34 +240,54 @@ def reconcile_reservation_advance(reservation: str, property: str, *, changed_fo
 	# Guest settlements and their refunds do not establish an advance balance.
 	unlinked = [p.name for p in payments if p.get("name") and p.get("payment_kind") == "Refund"
 	            and not (p.get("refund_of") or p.get("reversal_of")) and _money(p.amount) < 0]
-	deposit_returns = Decimal(0)
+	debits = defaultdict(Decimal)
 	if unlinked:
-		debits = frappe.get_all("Folio Ledger Entry", filters={
-			"folio": ["in", sorted(names)], "ledger": "Deposit",
-			"source_doctype": "Folio Payment", "source_name": ["in", unlinked],
-		}, pluck="debit")
-		deposit_returns = sum((_money(debit) for debit in debits), Decimal(0))
+		for entry in frappe.get_all("Folio Ledger Entry", filters={
+				"folio": ["in", sorted(names)], "ledger": "Deposit", "source_doctype": "Folio Payment",
+				"source_name": ["in", unlinked]}, fields=["source_name", "debit"]):
+			debits[entry.source_name] += _money(entry.debit)
 
 	# The old reservation counter may already have been zeroed by a refund of
 	# a different, typed receipt. Start with the actual unrefunded Deposit credits.
-	basis = frappe.parse_json(counter.legacy_advance_basis) or {}
+	basis = frappe.parse_json(legacy_basis) or {}
 	receipts = basis.get("receipts") or {}
 	balances = _legacy_payment_balances(payments, receipts)
-	legacy = sum(balances.values(), Decimal(0))
-	if receipts and receipts.keys() <= balances.keys():
-		# Earlier versions persisted partial receipt allocations. Their caps may
-		# already absorb unlinked returns, which must only be deducted once.
-		legacy = _remaining_legacy_advance(basis, payments, balances)
-		deposit_returns = max(Decimal(0), deposit_returns - _money(basis.get("deposit_returns")))
-	elif receipts:
-		# A basis pointing at a Guest settlement cannot constrain genuine deposits.
-		frappe.db.set_value("Reservation", reservation, "legacy_advance_basis", None, update_modified=False)
+	stale_basis = bool(receipts.keys() - balances.keys())
+	covered = Decimal(0)
+	if receipts and not stale_basis:
+		balances = _allocated_legacy_balances(basis, payments, balances)
+		covered = _money(basis.get("deposit_returns"))
 
-	remaining = min(collected, _typed_advance_total(payments) + legacy - deposit_returns)
+	amounts = {row.name: amount for row, amount in _typed_advance_rows(payments)}
+	amounts.update(balances)
+	for row in payments:
+		if row.name in debits:
+			# Historical allocations may already include some of these returns.
+			absorbed = min(covered, debits[row.name])
+			covered -= absorbed
+			amounts[row.name] = absorbed - debits[row.name]
+	lines = [(row, amounts[row.name]) for row in payments if amounts.get(row.name)]
+	subtotal = sum((amount for _, amount in lines), Decimal(0))
+	remaining = min(collected, subtotal)
 	# Preserve fractional receipts already accepted by the advance desk.
 	places = _currency_places(property)
 	net = _round_currency(max(Decimal(0), remaining), max(places, 2) if has_typed_advance else places)
-	if _money(net) != paid:
+	if _money(net) != subtotal:
+		lines.append((None, _money(net) - subtotal))
+	return net, lines, stale_basis
+
+
+def reconcile_reservation_advance(reservation: str, property: str, *, changed_folio=None, returned=0, new_payments=()) -> None:
+	"""Update the counter using the same read model as guest confirmations."""
+	from kamra.ledger import _money
+
+	counter = frappe.db.get_value("Reservation", reservation, ["advance_paid", "legacy_advance_basis"],
+		as_dict=True, for_update=True)
+	net, _, stale_basis = reservation_advance_position(reservation, property, counter.legacy_advance_basis,
+		changed_folio=changed_folio, lock=True)
+	if stale_basis:
+		frappe.db.set_value("Reservation", reservation, "legacy_advance_basis", None, update_modified=False)
+	if _money(net) != _money(counter.advance_paid):
 		frappe.db.set_value("Reservation", reservation, "advance_paid", net, update_modified=False)
 
 

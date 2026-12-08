@@ -2430,6 +2430,7 @@ Balance due,应收余额
 Booking Confirmation,预订确认函
 Booking Quotation,预订报价单
 Credit on stay,住宿贷方余额
+Deposit adjustment,订金调整
 Deposits and payments received,已收押金和付款
 Deposits received,已收预付款
 Estimated balance due,预计应付余额
@@ -2439,5 +2440,8 @@ Payment instructions,付款说明
 "Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.",形式发票仅作估算用途，并非税务发票。税务发票将在退房时开具。
 Proforma,形式发票
 Projected,预计
+The recipient could not be verified. Please issue a new proforma.,无法核实收件人。请重新开具形式账单。
 This proforma was emailed less than a minute ago.,此形式账单已在一分钟内通过电子邮件发送。
 Total deposits received,已收订金总额
+of which {0} ≈,其中{0} ≈
+{0} ≈,{0} ≈
