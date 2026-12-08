@@ -98,7 +98,7 @@ class UiLanguageLogicTest(unittest.TestCase):
 		for locale in (ROOT / "kamra" / "translations").glob("*.csv"):
 			with self.subTest(locale=locale.stem), locale.open(encoding="utf-8", newline="") as handle:
 				messages = {row[0]: row[1] for row in csv.reader(handle)}
-				for message in ("Select a property.", "Unknown property.", "Finance or Hotel Admin must close"):
+				for message in ("Select a property.", "Unknown property.", "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."):
 					self.assertTrue(messages.get(message))
 				self.assertEqual(re.findall(r"\{[^{}]*\}", messages["Night audit is blocked: {0}"]), ["{0}"])
 
@@ -106,7 +106,7 @@ class UiLanguageLogicTest(unittest.TestCase):
 		directory = ROOT / "frontend" / "src" / "i18n"
 		with (directory / "catalog.csv").open(encoding="utf-8-sig", newline="") as handle:
 			catalog = {row["key"] for row in csv.DictReader(handle)}
-		for message in ("Timing variance", "Unexplained variance", "Wait for the POS merge", "Retry the POS merge", "Reconcile the variance before closing.", "Finance or Hotel Admin must close"):
+		for message in ("Remedy", "Fingerprint", "Explained: consolidated after cutoff", "POS Invoice", "Consolidated Sales Invoice", "Timing variance", "Unexplained variance", "Wait for the POS merge", "Retry the POS merge", "Reconcile the variance before closing.", "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."):
 			self.assertIn(message, catalog)
 			for locale in (directory / "locales").glob("*.json"):
 				with self.subTest(locale=locale.stem, message=message):
@@ -119,7 +119,7 @@ class UiLanguageLogicTest(unittest.TestCase):
 		self.assertIn("maximale", labels["Maximum Stay Through"])
 
 	def test_chinese_cutoff_message_refers_to_day_close(self):
-		key = "Finance or Hotel Admin must close"
+		key = "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."
 		ui = ROOT / "frontend/src/i18n"
 		label = json.loads((ui / "locales/zh-CN.json").read_text(encoding="utf-8"))[key]
 		self.assertIn("日结", label)

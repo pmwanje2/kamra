@@ -6251,17 +6251,21 @@ def _invoice_guest(res) -> dict:
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
+@require_roles("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Kamra Agent")
 def run_night_audit(property: str, business_date: str | None = None,
-                    acknowledge=None, note: str | None = None):
+                    acknowledge=None, note: str | None = None, expected_evidence: str | None = None,
+                    gl_variance_fingerprint: str | None = None):
 	"""Close the current business date. Refused while a blocking pre-check
 	has items, unless each is
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
 	# Night audit is a front-desk / night-auditor ritual, not admin-only.
 	from kamra.folio import run_night_audit as _run
 	from kamra.night_audit import record_run
+	evidence = {"expected_evidence": expected_evidence} if expected_evidence is not None else {}
+	if gl_variance_fingerprint is not None:
+		evidence["gl_variance_fingerprint"] = gl_variance_fingerprint
 	return record_run(property, "Manual", lambda: _run(
-		property, business_date, acknowledge=acknowledge, note=note, mode="manual"))
+		property, business_date, acknowledge=acknowledge, note=note, mode="manual", **evidence))
 
 
 @frappe.whitelist()
@@ -15456,8 +15460,8 @@ def linked_records(doctype: str, name: str):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Night Auditor", "Finance", "Revenue Manager", "Housekeeping", "Kamra Agent",
-               "F&B Manager")
+@require_roles("Front Desk", "Night Auditor", "Finance", "Accounts Manager", "Revenue Manager", "Housekeeping",
+               "Kamra Agent", "F&B Manager")
 def property_locale(property: str | None = None):
 	"""Currency, number locale and tax vocabulary for this property, from its
 	localization pack. Drives the frontend's money formatting and tax dropdowns

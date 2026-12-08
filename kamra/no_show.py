@@ -67,21 +67,32 @@ def policy(property: str) -> frappe._dict:
 
 # --- clocks ------------------------------------------------------------------
 
-def property_now(property: str) -> datetime:
-	"""Wall-clock time at the property (naive). The site clock is converted
-	when the property sets a time zone different from the site's."""
-	from frappe.utils import get_system_timezone, now_datetime
-	now = now_datetime()
-	tz = (frappe.db.get_value("Property", property, "timezone") or "").strip()
-	site = get_system_timezone()
-	if not tz or tz == site:
-		return now
+def property_timezone(property: str):
+	"""Configured property zone; an unset or invalid zone uses the site clock."""
+	from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+	name = (frappe.db.get_value("Property", property, "timezone") or "").strip()
 	try:
-		from zoneinfo import ZoneInfo
-		return (now.replace(tzinfo=ZoneInfo(site))
-		        .astimezone(ZoneInfo(tz)).replace(tzinfo=None))
-	except Exception:
-		return now
+		return ZoneInfo(name) if name else None
+	except (ZoneInfoNotFoundError, ValueError):
+		return None
+
+
+def site_time_utc(value):
+	"""Convert a Frappe site timestamp to an elapsed-time reference."""
+	from datetime import timezone
+	from zoneinfo import ZoneInfo
+	from frappe.utils import get_datetime, get_system_timezone
+
+	return get_datetime(value).replace(tzinfo=ZoneInfo(get_system_timezone())).astimezone(timezone.utc)
+
+
+def property_now(property: str) -> datetime:
+	"""Naive wall-clock time at the property, preserving the repeated hour's fold."""
+	from frappe.utils import now_datetime
+	now = now_datetime()
+	zone = property_timezone(property)
+	return site_time_utc(now).astimezone(zone).replace(tzinfo=None) if zone else now
 
 
 def _as_time(v) -> time | None:

@@ -359,9 +359,10 @@ export const chargesTax = () =>
 export const instantLabel = () => (cache.instant_payment_modes ?? []).join(" / ")
 
 /** The property's locale, re-rendering when the country pack resolves. */
-export function useLocale(property?: string): Locale {
+export function useLocale(property?: string): Locale & { error?: boolean; retry?: () => void } {
   const [l, setL] = useState(cache)
-  const [scoped, setScoped] = useState<{ property: string; locale: Locale }>()
+  const [scoped, setScoped] = useState<{ property: string; locale: Locale & { error?: boolean; retry?: () => void } }>()
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (property !== undefined) {
       let active = true
@@ -369,9 +370,12 @@ export function useLocale(property?: string): Locale {
       if (property) {
         call<Locale>("kamra.api.property_locale", { property })
           .then(locale => {
-            if (active && locale?.currency) setScoped({ property, locale: { ...neutralLocale, ...locale } })
+            if (!locale?.currency) throw new Error("Missing billing currency")
+            if (active) setScoped({ property, locale: { ...neutralLocale, ...locale } })
           })
-          .catch(() => { /* Keep tenders disabled until the property's locale is available. */ })
+          .catch(() => {
+            if (active) setScoped({ property, locale: { ...pendingLocale, error: true, retry: () => setAttempt(n => n + 1) } })
+          })
       }
       return () => { active = false }
     }
@@ -381,7 +385,7 @@ export function useLocale(property?: string): Locale {
     return () => {
       listeners.delete(fn)
     }
-  }, [property])
+  }, [property, attempt])
   if (property !== undefined) return scoped?.property === property ? scoped.locale : pendingLocale
   return l
 }

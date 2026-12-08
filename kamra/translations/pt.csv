@@ -188,7 +188,7 @@ Outlet verification unavailable. Figures shown are partial.,Não foi possível v
 Select a property.,Selecione um estabelecimento.
 Unknown property.,Estabelecimento desconhecido.
 Night audit is blocked: {0},A auditoria noturna está bloqueada: {0}
-Finance or Hotel Admin must close,O financeiro ou o administrador do hotel deve fechar o dia
+Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.,O financeiro ou a administração do hotel deve aprovar a exceção à conciliação contábil na etapa 4 antes do fechamento do dia.
 Property is required.,É necessário selecionar um estabelecimento.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Confirme sua identidade por meio do login centralizado para configurar um PIN.
 No foreign cash payment method is enabled at this property.,Nenhuma forma de pagamento em dinheiro em moeda estrangeira está habilitada neste estabelecimento.
@@ -211,6 +211,11 @@ Folios with charge transfer history cannot be merged.,Não é possível mesclar 
 Create a new room block after the release date.,Crie um novo bloqueio de quarto após a data de liberação.
 Inventory details of a released room block cannot be changed.,Os dados de inventário de um bloqueio de quarto já liberado não podem ser alterados.
 Room block changes cannot alter closed business dates.,Alterações no bloqueio do quarto não podem afetar datas operacionais encerradas.
+Fingerprint,Impressão digital
+Review the business date before approving the GL variance.,Revise a data operacional antes de aprovar a divergência no razão geral.
+Started At (UTC),Hora de início (UTC)
+The business date has changed. Reload the night audit before saving.,A data operacional mudou. Recarregue a auditoria noturna antes de salvar.
+[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] A divergência mudou. Revise-a e aprove a impressão digital atual.
 Missing ledger posting,Lançamento ausente no razão
 Accounting GL control rows and summary could not be reconciled.,Não foi possível conciliar as linhas de controle do razão geral com o resumo.
 Booking Confirmation,Confirmação da reserva
