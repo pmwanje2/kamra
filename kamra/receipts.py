@@ -445,9 +445,7 @@ def _customer_recipients(voucher, window, customer):
 	if _dedicated_customer(customer, doctype, name):
 		if addresses or (doctype == "Guest" and bill_to):
 			return addresses
-		if doctype == "Corporate Account" and (
-			_contact_linked_to(contact, doctype, name) or _contact_linked_to(contact, "Customer", customer)
-		):
+		if doctype == "Corporate Account" and _contact_linked_to(contact, doctype, name):
 			return _recipient_list([frappe.db.get_value("Contact", contact, "email_id")])
 	elif doctype == "Guest" and bill_to:
 		return []
