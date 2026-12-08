@@ -433,7 +433,7 @@ function CheckBlock({
   check?: Check
   children?: ReactNode
   state: EodState
-  onAck: (key: string, reason: string) => Promise<void>
+  onAck: (key: string, reason: string, evidence?: string | null) => Promise<void>
 }) {
   const { t } = useT()
   const [reason, setReason] = useState("")
@@ -501,7 +501,7 @@ function CheckBlock({
               onClick={async () => {
                 setBusy(true)
                 try {
-                  await onAck(check.key, reason.trim())
+                  await onAck(check.key, reason.trim(), financeOverride ? check.fingerprint : undefined)
                   setReason("")
                 } finally {
                   setBusy(false)
@@ -596,12 +596,25 @@ export default function EndOfDayWizard() {
     }
   }
 
-  const ack = (key: string, reason: string) =>
-    act("ack", () => eodAcknowledge(property, key, reason))
+  const ack = (key: string, reason: string, evidence?: string | null) =>
+    act("ack", () => eodAcknowledge(property, key, reason, evidence))
 
-  const saveNotes = () => {
-    if (!state || state.ran || notes === (state.notes ?? "")) return
-    void eodProgress(property, { notes }).catch((e) => setErr(serverError(e)))
+  const pendingNotes = useRef<{ property: string; date: string; notes: string; saved: Promise<void> } | null>(null)
+  function saveNotes() {
+    if (!state || state.ran) return
+    const date = state.business_date
+    const pending = pendingNotes.current
+    if (pending?.property === property && pending.date === date && pending.notes === notes) return pending.saved
+    if (!pending && notes === (state.notes ?? "")) return
+    // Blur and Close can arrive together. Queue edits in order and await the same save.
+    const saved = (pending?.saved ?? Promise.resolve()).catch(() => {}).then(async () => {
+      await eodProgress(property, { notes })
+      setState(s => s?.property === state.property && s?.business_date === date ? { ...s, notes } : s)
+    }).finally(() => {
+      if (pendingNotes.current?.saved === saved) pendingNotes.current = null
+    })
+    pendingNotes.current = { property, date, notes, saved }
+    return saved
   }
 
   async function runAudit() {
@@ -609,7 +622,7 @@ export default function EndOfDayWizard() {
     setBusy("run")
     setErr(null)
     try {
-      await eodProgress(property, { notes })
+      await saveNotes()
       const out = await runNightAudit(property)
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
@@ -637,8 +650,9 @@ export default function EndOfDayWizard() {
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
   const savedGlApproval = state.acknowledgements.some(a => a.key === "gl_control_tieout" && a.gl_variance_override)
   const cutoffCloseBlocked = !savedGlApproval && glTieOutCheck?.summary?.status === "Variance" && isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
-  const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(c =>
-    requiresFinanceOverride(c) && (c.unverified || c.can_override_gl_variance !== true || !tieOutPermitsOverride(c)),
+  const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(requiresFinanceOverride)
+  const awaitingGlApproval = ownerBlocker && !ownerBlocker.unverified && tieOutPermitsOverride(ownerBlocker) && (
+    ownerBlocker.approvable === true || ownerBlocker.can_override_gl_variance || (cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role)
   )
   const balancedGlTieOut =
     glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
@@ -1076,7 +1090,7 @@ export default function EndOfDayWizard() {
       {!state.ran && ownerBlocker && (
         <div id="audit-blocker-owner" className="print:hidden">
           <Message tone="block">
-            {cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role ? t("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.") : <>
+            {awaitingGlApproval ? t("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.") : <>
               <strong>{t(ownerBlocker.title)}</strong>{" — "}
               {ownerBlocker.unverified
                 ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
@@ -1240,7 +1254,7 @@ export default function EndOfDayWizard() {
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                onBlur={saveNotes}
+                onBlur={() => void saveNotes()?.catch(e => setErr(serverError(e)))}
                 rows={3}
                 className="w-full rounded-lg border border-control bg-surface p-3 text-sm"
               />

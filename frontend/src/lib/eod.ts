@@ -243,8 +243,8 @@ export const eodProgress = (
   args: { step?: number; key?: string; status?: string; notes?: string },
 ) => call("kamra.night_audit.eod_progress", { property, ...args })
 
-export const eodAcknowledge = (property: string, key: string, reason: string) =>
-  call("kamra.night_audit.eod_acknowledge", { property, key, reason })
+export const eodAcknowledge = (property: string, key: string, reason: string, expectedEvidence?: string | null) =>
+  call("kamra.night_audit.eod_acknowledge", { property, key, reason, expected_evidence: expectedEvidence })
 
 function businessDateChanged<T>(result: T): T {
   window.dispatchEvent(new Event("kamra:business-date"))

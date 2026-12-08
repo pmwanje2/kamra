@@ -26,20 +26,20 @@ MODULE_ROLES = {
 	"operations": {"Front Desk"},
 	"fnb": {"Front Desk", "Finance", "F&B Manager"},
 	"events": {"Front Desk", "Revenue Manager"},
-	"finance": {"Finance", "Front Desk", "Night Auditor"},
+	"finance": {"Finance", "Accounts Manager", "Front Desk", "Night Auditor"},
 	"revenue": {"Revenue Manager"},
 }
 
 STAFF = ("Front Desk", "Night Auditor", "Housekeeping", "Housekeeping Supervisor",
-         "Finance", "F&B Manager", "Revenue Manager")
+         "Finance", "Accounts Manager", "F&B Manager", "Revenue Manager")
 
 
 def record(property: str | None, module: str, subject: str, *,
            doctype: str | None = None, name: str | None = None,
-           route: str | None = None) -> None:
+           route: str | None = None) -> bool:
 	"""Add one line to the bell of everyone working in `module`."""
 	if not property or module not in MODULE_ROLES:
-		return
+		return False
 	try:
 		# the reference is plain text, not a link: a notification must never
 		# stop its booking or task from being deleted
@@ -51,6 +51,8 @@ def record(property: str | None, module: str, subject: str, *,
 		}).insert(ignore_permissions=True)
 	except Exception:
 		frappe.log_error(title=f"Notification not recorded: {subject[:80]}")
+		return False
+	return True
 
 
 def room_no(room: str | None) -> str:

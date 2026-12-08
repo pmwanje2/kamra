@@ -4026,10 +4026,6 @@ def run_night_audit(property: str, business_date: str | None = None,
 		drafted = {a["key"]: a for a in na.draft_acknowledgements(property, checks, raw_acks)}
 		saved_gl = next((row for row in na._loads(raw_acks, [])
 		                 if row.get("key") == "gl_control_tieout" and row.get("gl_variance_override") is True), {})
-		if gl_blocker and not gl_blocker.get("fingerprint"):
-			# A legacy bridge cannot bind a saved approval to the current variance.
-			# Validate any explicitly supplied inline approval below, under this caller.
-			drafted.pop("gl_control_tieout", None)
 		if gl_blocker and saved_gl and na._approval_evidence_changed(gl_blocker, saved_gl):
 			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
 		if (gl_blocker and gl_blocker["key"] not in drafted and na.is_cutoff_timing(gl_blocker.get("summary") or {})
@@ -4433,9 +4429,9 @@ def nightly_audit_all_properties():
 			local_now = audit_clock(p)
 			today = local_now.date()
 			due = audit_due_at(p, today)
-			if local_now < due:
-				continue
 			bd = frappe.db.get_value("Property", p, "business_date")
+			if local_now < due and (not bd or scheduled_attempt_made(p, bd, local_now, due)):
+				continue
 			if bd and getdate(bd) >= today:
 				continue
 			# a fresh snapshot, then a row lock on the property: a second

@@ -37,6 +37,7 @@ Money and the date roll still go only through `kamra.folio.run_night_audit`.
 from __future__ import annotations
 
 import inspect
+from decimal import Decimal, InvalidOperation
 from html import escape
 import hashlib
 import json
@@ -137,6 +138,25 @@ def _hold_item_digest(items: list) -> str:
 		identity = {key: item[key] for key in keys if item.get(key) is not None}
 		rows.append(json.dumps(identity or item, sort_keys=True, default=str))
 	return hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
+
+
+def _legacy_gl_amounts(gl: dict) -> list:
+	"""Bind a fingerprintless hold to the total and each control's signed variance."""
+	def amount(value):
+		try:
+			number = Decimal(str(value))
+		except InvalidOperation:
+			return str(value)
+		if not number.is_finite():
+			return str(number)
+		return str(number.normalize()) if number else "0"
+
+	summary = gl.get("summary") or {}
+	controls = summary.get("controls") or gl.get("items") or []
+	return [amount(summary.get("total_variance")), sorted(
+		(str(row.get("account") or ""), str(row.get("key") or ""), amount(row.get("variance")))
+		for row in controls if isinstance(row, dict)
+	)]
 
 
 def _check(key: str, title: str, severity: str, items: list, action: str,
@@ -949,11 +969,14 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 		)
 	status = str(result.get("status") or "").strip()
 	if status not in ("Balanced", "Variance", "Unverified"):
-		return _unverified_gl_tieout(
+		unverified = _unverified_gl_tieout(
 			property, bd,
 			str(result.get("reason") or "").strip()
 			or "Accounting GL control tie-out could not be verified.",
 		)
+		unverified.update({key: result[key] for key in ("error_code", "refusal_code", "remedy", "fingerprint", "category")
+		                   if result.get(key)})
+		return unverified
 	return result
 
 
@@ -1826,24 +1849,23 @@ def next_auto_run(property: str, bd, now) -> str | None:
 	if not _setting(property, "night_audit_auto"):
 		return None
 	due = audit_due_at(property, now.date())
-	if now >= due:
-		if getdate(bd) >= now.date():
-			due += timedelta(days=1)
-		else:
-			retry = _scheduled_retry_at(property, bd, now, due)
-			next_tick = (now + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
-			while next_tick < retry:
-				next_tick += timedelta(minutes=15)
-			due = next_tick
-	return str(due)
+	if getdate(bd) >= now.date():
+		return str(due + timedelta(days=1) if now >= due else due)
+	retry = _scheduled_retry_at(property, bd, now, due)
+	if now < due and retry == due:
+		return str(due)
+	next_tick = (now + timedelta(minutes=15 - now.minute % 15)).replace(second=0, microsecond=0)
+	while next_tick < retry:
+		next_tick += timedelta(minutes=15)
+	return str(next_tick)
 
 
 # --- scheduled hold ------------------------------------------------------------
 
-def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) -> int:
+def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) -> bool:
 	"""In-app notification (the bell) plus email to every enabled user holding
 	one of `roles`. WhatsApp is deliberately not used here. Best effort: one
-	recipient failing never stops the rest. Returns the recipient count."""
+	recipient failing never stops the rest. Returns whether any channel accepted the alert."""
 	users = set(frappe.get_all("Has Role", filters={
 		"role": ("in", list(roles)), "parenttype": "User"}, pluck="parent"))
 	users = frappe.get_all("User", filters={
@@ -1851,6 +1873,7 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 		"user_type": "System User"}, fields=["name", "email"])
 	from kamra.authz import restricted_properties
 	users = [u for u in users if (scope := restricted_properties(u.name)) is None or property in scope]
+	delivered = False
 	for u in users:
 		try:
 			frappe.get_doc({"doctype": "Notification Log", "for_user": u.name,
@@ -1858,19 +1881,20 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 			                "email_content": body,
 			                "document_type": "Property", "document_name": property,
 			                }).insert(ignore_permissions=True)
+			delivered = True
 		except Exception:
 			frappe.log_error(title=f"Night audit alert (in-app) failed: {u.name}")
 		if u.email:
 			try:
-				frappe.sendmail(recipients=[u.email], subject=subject,
-				                message=body, delayed=True)
+				if frappe.sendmail(recipients=[u.email], subject=subject, message=body, delayed=True):
+					delivered = True
 			except Exception:
 				frappe.log_error(title=f"Night audit alert (email) failed: {u.name}")
 	# and the Kamra bell, for the finance team of this property
 	from kamra.notifications import record
-	record(property, "finance", subject, doctype="Property", name=property,
-	       route="/end-of-day")
-	return len(users)
+	bell_recorded = record(property, "finance", subject, doctype="Property", name=property,
+	                       route="/end-of-day")
+	return delivered or bell_recorded
 
 
 def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
@@ -1887,6 +1911,8 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 		for c in blockers
 	]
 	state = [sorted(states), gl.get("fingerprint"), gl.get("category"), gl.get("refusal_code")]
+	if gl and not gl.get("fingerprint"):
+		state.append(_legacy_gl_amounts(gl))
 	fingerprint = hashlib.sha256(json.dumps(state).encode()).hexdigest()
 	guidance = ("Resolve the checks and run the audit from End of Day."
 	            if any(blocker_requires_resolution(c) for c in blockers)
@@ -1904,8 +1930,10 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	if fingerprint != previous:
 		try:
 			name = frappe.db.get_value("Property", property, "property_name") or property
-			alert_staff(property, ("Night Auditor", *GL_VARIANCE_OVERRIDE_ROLES),
-			            f"Night audit held - {name}", escape(f"{name}: {msg}"))
+			delivered = alert_staff(property, ("Night Auditor", *GL_VARIANCE_OVERRIDE_ROLES),
+			                        f"Night audit held - {name}", escape(f"{name}: {msg}"))
+			if not delivered:
+				fingerprint = None
 		except Exception:
 			fingerprint = None
 			frappe.log_error(title=f"Night audit hold alert failed: {property}")
@@ -2510,7 +2538,7 @@ def eod_progress(property: str, step: int | None = None,
 
 @frappe.whitelist(methods=["POST"])
 @require_roles(*AUDIT_ROLES, "Accounts Manager")
-def eod_acknowledge(property: str, key: str, reason: str):
+def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str | None = None):
 	"""Acknowledge a blocking check with a reason so End of Day can go on.
 	Who and when are recorded on the run and in the Activity log."""
 	from kamra.business_date import get_business_date
@@ -2526,8 +2554,11 @@ def eod_acknowledge(property: str, key: str, reason: str):
 		frappe.throw(_("Unknown check: {0}").format(key))
 	if _unverified_outlet(check):
 		frappe.throw(check["action"])
-	if key == "gl_control_tieout" and (check.get("unverified") or check["count"]):
-		validate_gl_variance_override(property, check, reason)
+	if key == "gl_control_tieout":
+		if (expected_evidence or None) != (check.get("fingerprint") or None):
+			frappe.throw(_("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
+		if check.get("unverified") or check["count"]:
+			validate_gl_variance_override(property, check, reason)
 	if check["severity"] != "block" or not check["count"]:
 		frappe.throw(_("{0} is not blocking the audit - nothing to "
 		               "acknowledge.").format(check["title"]))
