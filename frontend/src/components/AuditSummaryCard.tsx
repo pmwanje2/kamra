@@ -41,7 +41,7 @@ export default function AuditSummaryCard({
       label: translate("Package element splits"),
       value: String(Number(summary.package_elements_posted ?? 0)),
       sub:
-        summary.package_elements_amount !== undefined
+        summary.package_elements_amount != null
           ? fmt(summary.package_elements_amount)
           : undefined,
       icon: Layers,
@@ -50,13 +50,13 @@ export default function AuditSummaryCard({
       key: "fixed",
       label: translate("Fixed charges posted"),
       value: String(Number(summary.fixed_charges_posted ?? 0)),
-      sub: fmt(summary.fixed_charges_amount ?? 0),
+      sub: summary.fixed_charges_amount != null ? fmt(summary.fixed_charges_amount) : undefined,
       icon: Repeat,
     },
     {
       key: "breakage",
       label: translate("Package breakage settled"),
-      value: fmt(summary.package_breakage_total ?? 0),
+      value: summary.package_breakage_total != null ? fmt(summary.package_breakage_total) : undefined,
       sub:
         summary.package_breakage_count !== undefined
           ? translate("{n} settled", { n: Number(summary.package_breakage_count) })
@@ -74,14 +74,14 @@ export default function AuditSummaryCard({
         <h2 className="text-sm font-semibold text-ink">
           {translate("Night audit posting summary")}
         </h2>
-        {summary.amount_posted !== undefined && (
+        {summary.amount_posted != null && (
           <span className="text-sm font-semibold tabular-nums text-ink">
             {translate("Total posted")}: {fmt(summary.amount_posted)}
           </span>
         )}
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {items.map((item) => {
+        {items.filter(item => item.value != null || item.sub != null).map((item) => {
           const Icon = item.icon
           return (
             <div
@@ -93,9 +93,9 @@ export default function AuditSummaryCard({
                 <span>{item.label}</span>
               </div>
               <div className="mt-1 text-lg font-semibold tabular-nums text-ink">
-                {item.value}
+                {item.value ?? item.sub}
               </div>
-              {item.sub && (
+              {item.value != null && item.sub && (
                 <div className="mt-0.5 text-xs tabular-nums text-muted-ink">{item.sub}</div>
               )}
             </div>

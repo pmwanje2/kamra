@@ -429,10 +429,12 @@ function CheckBlock({
   children,
   state,
   onAck,
+  locked,
 }: {
   check?: Check
   children?: ReactNode
   state: EodState
+  locked: boolean
   onAck: (key: string, reason: string, evidence?: string | null) => Promise<boolean>
 }) {
   const { t } = useT()
@@ -497,7 +499,7 @@ function CheckBlock({
             <Button
               variant="outline"
               className="min-h-11 md:min-h-9"
-              disabled={busy || reason.trim().length < minReasonLen}
+              disabled={locked || busy || reason.trim().length < minReasonLen}
               onClick={async () => {
                 setBusy(true)
                 try {
@@ -603,7 +605,10 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const [checkingIn, setCheckingIn] = useState<string | null>(null)
   const [markingNoShow, setMarkingNoShow] = useState<string | null>(null)
 
+  const mutationPending = !!busy || closing
+
   async function act(label: string, fn: () => Promise<unknown>) {
+    if (mutationPending) return false
     setBusy(label)
     setErr(null)
     let refusal: string | undefined
@@ -645,7 +650,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   }
 
   async function runAudit() {
-    if (!state || state.property !== property || !canClose) return
+    if (!state || state.property !== property || mutationPending || !canClose) return
     setClosing(true)
     setErr(null)
     try {
@@ -768,10 +773,10 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
               state.ran ? null : (
                 <div className="flex flex-col items-stretch gap-1.5 md:gap-1">
                   <Button variant="outline" className="min-h-11 px-3 text-xs md:min-h-7 md:px-2"
-                    onClick={() => setCheckingIn(String(r.reservation))}>
+                    disabled={mutationPending} onClick={() => setCheckingIn(String(r.reservation))}>
                     {t("Check in")}
                   </Button>
-                  <Button variant="ghost" className="min-h-11 px-3 text-xs text-danger-ink md:min-h-7 md:px-2" disabled={!!busy}
+                  <Button variant="ghost" className="min-h-11 px-3 text-xs text-danger-ink md:min-h-7 md:px-2" disabled={mutationPending}
                     onClick={() => setMarkingNoShow(String(r.reservation))}>
                     {t("Mark no-show")}
                   </Button>
@@ -786,7 +791,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           <>
             {!state.ran && zero.length > 0 && (
               <div className="flex justify-end">
-                <Button variant="outline" className="min-h-11 md:min-h-9" disabled={!!busy}
+                <Button variant="outline" className="min-h-11 md:min-h-9" disabled={mutationPending}
                   onClick={() =>
                     act("bulk", () =>
                       withPin(async (pin) => {
@@ -807,7 +812,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
               actions={(r) =>
                 state.ran ? null : (
                   <div className="flex flex-wrap justify-end gap-1.5 md:gap-1">
-                    <Button variant="outline" className="min-h-11 px-3 text-xs md:min-h-7 md:px-2" disabled={!!busy}
+                    <Button variant="outline" className="min-h-11 px-3 text-xs md:min-h-7 md:px-2" disabled={mutationPending}
                       onClick={() => setCheckingOut(String(r.reservation))}>
                       {t("Check out")}
                     </Button>
@@ -1008,7 +1013,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
                     className="min-h-11 w-full rounded-md border border-control px-2 text-xs md:min-h-7 md:w-28"
                   />
                   <Button variant="outline" className="min-h-11 px-3 text-xs md:min-h-7 md:px-2"
-                    disabled={!!busy || !Number.isFinite(cash(counted[String(r.session)]))}
+                    disabled={mutationPending || !Number.isFinite(cash(counted[String(r.session)]))}
                     onClick={() =>
                       act("close", () =>
                         withPin((pin) =>
@@ -1038,7 +1043,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
 
   const checkCard = (c: Check) => (
     <Card key={c.key} className="p-4">
-      <CheckBlock check={c} state={state} onAck={ack}>
+      <CheckBlock check={c} state={state} onAck={ack} locked={mutationPending}>
         {body(c)}
       </CheckBlock>
     </Card>
@@ -1123,7 +1128,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
             )}
           </Badge>
           {!state.ran && (
-            <Button className="min-h-11 md:min-h-9" disabled={closing || !!busy || !canClose} onClick={runAudit}
+            <Button className="min-h-11 md:min-h-9" disabled={mutationPending || !canClose} onClick={runAudit}
               aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
               {closing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
               {closing ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
@@ -1158,7 +1163,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           {state.can_recover && <Button
             variant="outline"
             className="min-h-11 md:min-h-9"
-            disabled={busy === "recover"}
+            disabled={mutationPending}
             onClick={() =>
               act("recover", async () => {
                 await recoverStuckBusinessDate(property)
@@ -1177,7 +1182,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           <Message tone="ok">
             {runOut?.already_ran
               ? t("This audit was already closed. The business date is now {next}.", { next: fmtDay(runOut.next_business_date) })
-              : runOut ? t("Posted {n} room nights, {pkg} package splits, {fc} fixed charges ({amount}), {ns} no-shows. The business date is now {next}.", {
+              : runOut?.amount_posted != null ? t("Posted {n} room nights, {pkg} package splits, {fc} fixed charges ({amount}), {ns} no-shows. The business date is now {next}.", {
                   n: Number(runOut.room_charges_posted ?? 0),
                   pkg: Number(runOut.package_elements_posted ?? 0),
                   fc: Number(runOut.fixed_charges_posted ?? 0),
@@ -1187,26 +1192,8 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
                 })
               : t("Room and tax were posted and the business date rolled.")}
           </Message>
-          {runOut && (!runOut.already_ran || runOut.fixed_charges_posted !== undefined) && (
-            <AuditSummaryCard
-              currency={state.currency}
-              summary={{
-                room_charges_posted: Number(runOut.room_charges_posted ?? 0),
-                package_elements_posted: Number(runOut.package_elements_posted ?? 0),
-                package_elements_amount:
-                  runOut.package_elements_amount !== undefined
-                    ? Number(runOut.package_elements_amount)
-                    : undefined,
-                fixed_charges_posted: Number(runOut.fixed_charges_posted ?? 0),
-                fixed_charges_amount: Number(runOut.fixed_charges_amount ?? 0),
-                package_breakage_count:
-                  runOut.package_breakage_count !== undefined
-                    ? Number(runOut.package_breakage_count)
-                    : undefined,
-                package_breakage_total: Number(runOut.package_breakage_total ?? 0),
-                amount_posted: Number(runOut.amount_posted ?? 0),
-              }}
-            />
+          {runOut && (!runOut.already_ran || runOut.room_charges_posted != null || runOut.fixed_charges_posted != null) && (
+            <AuditSummaryCard currency={state.currency} summary={runOut} />
           )}
           <AuditPackView audit={state.audit} embedded />
         </>

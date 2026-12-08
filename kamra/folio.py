@@ -4026,9 +4026,15 @@ def run_night_audit(property: str, business_date: str | None = None,
 		frappe.local.lang = "en"
 	from kamra import night_audit as na
 	from kamra.business_date import ensure_business_date
+	keys = na.parse_keys(acknowledge) if mode == "manual" else []
+	inline_gl = "gl_control_tieout" in keys
+	if inline_gl and not (business_date or "").strip():
+		frappe.throw(frappe._("Review the business date before approving the GL variance."))
 	current = frappe.db.get_value("Property", property, "business_date", for_update=True)
 	if not current:
 		current = ensure_business_date(property)
+	if inline_gl and business_date != str(current):
+		frappe.throw(frappe._("The business date has changed. Reload the night audit before saving."))
 	business_date = str(getdate(business_date or current))
 	# look the run up per property AND date - a global per-date lookup would
 	# make the second property's audit silently no-op every night. Checked
@@ -4094,6 +4100,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 			if gl_blocker.get("unverified"):
 				message += " " + frappe._(gl_blocker["action"])
 			frappe.throw(message)
+		if inline_gl and expected_evidence and expected_evidence != na._gl_approval_evidence(gl_blocker or {}):
+			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
 		if (gl_blocker and gl_blocker["key"] not in drafted and na.is_cutoff_timing(gl_blocker.get("summary") or {})
 		        and not gl_blocker.get("can_override_gl_variance")):
 			if gl_blocker.get("has_cutoff_close_role"):
@@ -4102,14 +4110,13 @@ def run_night_audit(property: str, business_date: str | None = None,
 					frappe.PermissionError,
 				)
 			frappe.throw(frappe._("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."), frappe.PermissionError)
-		keys = na.parse_keys(acknowledge)
 		if gl_blocker and gl_blocker["key"] in keys and gl_blocker["key"] not in drafted:
 			reason = (note or "").strip()
 			if saved_gl and saved_gl.get("by") != frappe.session.user and reason == saved_gl.get("note"):
 				# Older wizard clients echo the previous approver's note on Close.
 				frappe.throw(frappe._("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed."))
 			na.validate_gl_variance_override(property, gl_blocker, reason)
-			if not expected_evidence or expected_evidence != na._gl_approval_evidence(gl_blocker):
+			if not expected_evidence:
 				frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
 		missing = [c for c in blockers
 		           if c["key"] not in keys and c["key"] not in drafted]
