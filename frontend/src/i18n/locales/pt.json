@@ -7743,5 +7743,6 @@
   "Check the control account mappings and access to the general ledger, then reload End of Day.": "Confira o mapeamento das contas de controle e o acesso ao razão contábil. Depois, recarregue o fechamento do dia.",
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Em {date}, não foi possível verificar os saldos de controle. Quais mapeamentos de contas ou permissões de acesso devo conferir?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Isso bloqueia a auditoria até a conclusão da consolidação do PDV. O financeiro pode aprovar o fechamento com a diferença temporal. Informe uma justificativa de pelo menos 10 caracteres.",
-  "Accounting GL control tie-out figures are restricted.": "O acesso aos valores da conciliação de controle do razão contábil é restrito."
+  "Accounting GL control tie-out figures are restricted.": "O acesso aos valores da conciliação de controle do razão contábil é restrito.",
+  "Control Tie-Out: Not verified": "Conciliação de controle: não verificada"
 }

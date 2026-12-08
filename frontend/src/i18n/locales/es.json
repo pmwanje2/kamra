@@ -7885,5 +7885,6 @@
   "Check the control account mappings and access to the general ledger, then reload End of Day.": "Compruebe la asignación de las cuentas de control y el acceso al libro mayor. Luego vuelva a cargar el cierre del día.",
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Para el {date}, no se pudieron verificar los saldos de control. ¿Qué asignaciones de cuentas o permisos de acceso debo revisar?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Esto bloquea la auditoría hasta que termine la consolidación del TPV. Finanzas puede aprobar el cierre con este desfase. Escriba una nota de al menos 10 caracteres.",
-  "Accounting GL control tie-out figures are restricted.": "El acceso a los importes de la conciliación de control del libro mayor está restringido."
+  "Accounting GL control tie-out figures are restricted.": "El acceso a los importes de la conciliación de control del libro mayor está restringido.",
+  "Control Tie-Out: Not verified": "Conciliación de control: no verificada"
 }

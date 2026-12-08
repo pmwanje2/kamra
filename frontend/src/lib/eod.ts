@@ -204,6 +204,7 @@ export interface Check extends TieOutEvidence {
   front_desk_count?: number
   truncated?: boolean
   action: string
+  action_key?: string
   resolve?: string | null
   amount?: number
   threshold?: number

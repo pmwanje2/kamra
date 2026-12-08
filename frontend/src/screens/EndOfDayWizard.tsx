@@ -434,7 +434,7 @@ function CheckBlock({
   const minReasonLen = financeOverride ? 10 : 3
   const glState = financeOverride && check.summary ? tieOutState(check.summary) : undefined
   // Older saved checks used one accounting instruction for every variance.
-  const legacyCutoff = glState === "posted_cutoff" && check.summary?.category == null && check.category == null &&
+  const legacyCutoff = !check.action_key && glState === "posted_cutoff" && check.summary?.category == null && check.category == null &&
     check.action === "Reconcile the control account variance in Accounting before closing the business date."
   const timing = glState === "pending_till" || glState === "pending_merge" || glState === "posted_cutoff"
   const needsAttention = check.count > 0 || !!check.unverified
@@ -455,7 +455,7 @@ function CheckBlock({
       </div>
       {outletUnavailable && <Message tone="block">{t(check.action)}</Message>}
       {needsAttention && !outletUnavailable && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
-        <p className="text-xs text-muted-ink">{legacyCutoff ? t("Review the invoice posted after cutoff") : t(check.action)}</p>
+        <p className="text-xs text-muted-ink">{legacyCutoff ? t("Review the invoice posted after cutoff") : t(check.action_key ?? check.action)}</p>
       )}
       {needsAttention && !outletUnavailable && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
         <FixHelp tills={tillJoin(state.checks)} check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
@@ -865,7 +865,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         )
       case "gl_control_tieout":
         if (c.unverified && !c.summary) {
-          return <Message tone="block">{t("Control Tie-Out: Not verified")} — {t(c.action)}</Message>
+          return <Message tone="block">{t("Control Tie-Out: Not verified")} — {t(c.action_key ?? c.action)}</Message>
         }
         return c.severity !== "info" && (
           <ControlTieOutCard tieout={c.summary ?? null} currency={wizardCurrency} symbol={wizardSymbol} tills={tillJoin(state.checks)} actions />

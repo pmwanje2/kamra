@@ -1127,20 +1127,28 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
 
-def _tieout_action(result: dict) -> str:
+_RETRY_POS_MERGE = "Retry the failed POS merge named below before closing the business date."
+_CLOSE_OUTLET_TILL = "Close the outlet till named below. Its bills then post to the general ledger and the control account balances."
+_REVIEW_POSTED_INVOICE = "Review the invoice posted after cutoff"
+_WAIT_FOR_POS_MERGE = "Wait for the POS merge to finish, then reload End of Day."
+
+
+def _tieout_action(result: dict) -> tuple[str, str]:
+	"""Return the Desk translation key and the existing session-language action."""
 	category = result.get("category")
 	reasons = {item.get("reason") for item in result.get("reconciling_items") or [] if isinstance(item, dict)}
 	if category == "2-hard" or "merge_failed" in reasons:
-		return _("Retry the failed POS merge named below before closing the business date.")
+		return _RETRY_POS_MERGE, _(_RETRY_POS_MERGE)
 	if str(category) == "2" or (category is None and result.get("variance_kind") == "timing"):
 		if reasons & {"open_till", "later_posting_date_unconsolidated"}:
-			return _("Close the outlet till named below. Its bills then post to the general ledger and the control account balances.")
+			return _CLOSE_OUTLET_TILL, _(_CLOSE_OUTLET_TILL)
 		outstanding = reasons - {"consolidated_after_as_of_date"}
 		if reasons and not outstanding:
-			return _("Review the invoice posted after cutoff")
+			return _REVIEW_POSTED_INVOICE, _(_REVIEW_POSTED_INVOICE)
 		if outstanding and outstanding <= {"merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender"}:
-			return _("Wait for the POS merge to finish, then reload End of Day.")
-	return "Reconcile the control account variance in Accounting before closing the business date."
+			return _WAIT_FOR_POS_MERGE, _(_WAIT_FOR_POS_MERGE)
+	action = "Reconcile the control account variance in Accounting before closing the business date."
+	return action, action
 
 
 def check_gl_control_tieout(property: str, bd: str) -> dict:
@@ -1185,10 +1193,10 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	assigned = has_cutoff_close_role(property)
 	policy_enabled = _setting(property, "allow_na_gl_variance_override") == 1
 	can_override = eligible and assigned and policy_enabled
+	action_key, action = _tieout_action(result)
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
-		_tieout_action(result),
-		None, unverified=False, summary=result,
+		action, None, action_key=action_key, unverified=False, summary=result,
 		can_override_gl_variance=can_override, has_cutoff_close_role=assigned,
 		gl_override_policy_enabled=policy_enabled, **metadata)
 
@@ -1766,7 +1774,7 @@ def _strip_figures(pack: dict) -> dict:
 	if "prechecks" in pack:
 		view["prechecks"] = []
 		for row in _redact_check_figures(pack.get("prechecks")):
-			check = _operational_fields(row, ("key", "title", "severity", "count", "truncated", "action", "resolve",
+			check = _operational_fields(row, ("key", "title", "severity", "count", "truncated", "action", "action_key", "resolve",
 			                                  "exception", "acknowledgement", "unverified", "can_override_gl_variance"))
 			check["items"] = _operational_rows(row.get("items"), (*_DESK_STAY_FIELDS, "name", "key", "ledger",
 			                                                   "outlet", "bill", "till", "cashier"))

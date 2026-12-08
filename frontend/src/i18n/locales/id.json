@@ -1253,5 +1253,6 @@
   "Check the control account mappings and access to the general ledger, then reload End of Day.": "Periksa pemetaan akun kontrol dan akses ke buku besar, lalu muat ulang Tutup Hari.",
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Saldo akun kontrol untuk {date} tidak dapat diverifikasi. Pemetaan akun atau pengaturan akses mana yang perlu saya periksa?",
   "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "Audit tertahan sampai penggabungan transaksi POS selesai. Bagian keuangan dapat menyetujui penutupan dengan selisih waktu. Berikan catatan minimal 10 karakter.",
-  "Accounting GL control tie-out figures are restricted.": "Akses ke angka rekonsiliasi akun kontrol buku besar dibatasi."
+  "Accounting GL control tie-out figures are restricted.": "Akses ke angka rekonsiliasi akun kontrol buku besar dibatasi.",
+  "Control Tie-Out: Not verified": "Rekonsiliasi akun kontrol: belum diverifikasi"
 }
