@@ -282,7 +282,7 @@ it("formats and exports the selected history property's posted amounts on a fres
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const locales = {
     "Dollar Hotel": { currency: "USD", currency_symbol: "$", decimals: 2, locale: "en-US" },
-    "Dinar Hotel": { currency: "KWD", currency_symbol: "KD", decimals: 3, locale: "en-GB" },
+    "Dinar Hotel": { currency: "KWD", currency_symbol: "€", decimals: 3, locale: "en-GB" },
   }
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
     const property = JSON.parse(init.body).property as keyof typeof locales
@@ -306,7 +306,61 @@ it("formats and exports the selected history property's posted amounts on a fres
   })
   expect(history).toHaveBeenLastCalledWith("Dinar Hotel", 60, "", "")
   expect.soft(host.querySelector("table")?.textContent).toContain("42.125")
-  expect.soft(host.querySelector("thead")?.textContent).toMatch(/Posted (KD|KWD)/)
+  expect.soft(host.querySelector("thead")?.textContent).toContain("Posted KWD")
   await act(async () => button(/Export CSV/).click())
   expect(csv).toHaveBeenCalledWith("night-audits-Dinar Hotel", expect.arrayContaining(["Posted KWD"]), expect.any(Array))
+})
+
+it("saves manager notes against the date reviewed before close", async () => {
+  const close = await renderWizard(0, false)
+  const field = host.querySelector("textarea")!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Late checkout")
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => close.click())
+  expect(progress).toHaveBeenCalledWith("", { notes: "Late checkout", business_date: "2026-11-24" })
+})
+
+async function renderHistory(localeResponse: () => Promise<Response>, canRecover = false) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  vi.stubGlobal("fetch", localeResponse)
+  overview.mockResolvedValue([{ property: "Hotel", property_name: "Hotel", business_date: "2026-12-06",
+    property_now: "2026-12-07 02:00", stuck_date: { business_date: "2026-12-06" }, can_recover: canRecover }])
+  history.mockResolvedValue([{ name: "Run", business_date: "2026-12-06", status: "Completed", amount_posted: 4.125 }])
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root.render(<MemoryRouter><EndOfDay /></MemoryRouter>))
+}
+
+const kuwaitiLocale = async () => new Response(JSON.stringify({ message: { currency: "KWD", decimals: 3 } }))
+
+it.each([0, 1])("disables export while date field %i is reloading", async index => {
+  await renderHistory(kuwaitiLocale)
+  expect(button(/Export CSV/).disabled).toBe(false)
+  history.mockImplementationOnce(() => new Promise(() => {}))
+  const field = host.querySelectorAll("input[type=date]")[index]
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "2026-12-07")
+    field.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  expect(history).toHaveBeenLastCalledWith("Hotel", 400, ...(index ? ["", "2026-12-07"] : ["2026-12-07", ""]))
+  expect(button(/Export CSV/).disabled).toBe(true)
+})
+
+it.each([true, false])("shows the recovery action according to recovery permission %s", async allowed => {
+  await renderHistory(kuwaitiLocale, allowed)
+  expect(host.textContent).toContain("Date stuck")
+  expect([...host.querySelectorAll("button")].some(b => b.textContent === "Advance date")).toBe(allowed)
+})
+
+it("lets the operator retry a failed history currency lookup", async () => {
+  let available = false
+  await renderHistory(async () => available ? kuwaitiLocale() : new Response("Currency lookup unavailable", { status: 417 }))
+  expect(button(/Export CSV/).disabled).toBe(true)
+  expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/currency/i)
+  available = true
+  await act(async () => button(/retry/i).click())
+  expect(host.querySelector("thead")?.textContent).toContain("Posted KWD")
+  expect(button(/Export CSV/).disabled).toBe(false)
 })

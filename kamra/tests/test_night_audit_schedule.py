@@ -469,16 +469,41 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		self.assertEqual(self.calls.count(PROP_A), 2)
 
 	def test_midnight_grace_deadline_across_two_days_of_ticks(self):
+		self.assert_midnight_schedule(30, "00:15")
+
+	def test_last_quarter_hour_grace_across_two_days_of_ticks(self):
+		self.assert_midnight_schedule(10, "00:00")
+
+	def assert_midnight_schedule(self, grace, expected):
 		self.setting("night_audit_time", "23:45")
-		self.setting("night_audit_grace_minutes", 30)
+		self.setting("night_audit_grace_minutes", grace)
 		self.setting("night_audit_auto", 0, PROP_B)
+		predicted = na_mod.next_auto_run(PROP_A, YESTERDAY, get_datetime(f"{YESTERDAY} 23:45:00"))
 		for day in (TODAY, d(1)):
 			with patch(__name__ + ".TODAY", day):
 				for minute in range(0, 24 * 60, 15):
 					self.tick(f"{minute // 60:02d}:{minute % 60:02d}")
 		starts = frappe.get_all("Night Audit Log", filters={"property": PROP_A, "status": "Closed"},
 		                        pluck="started_at", order_by="started_at")
-		self.assertEqual(starts, [get_datetime(f"{day} 00:15:00") for day in (TODAY, d(1))])
+		self.assertEqual(starts, [get_datetime(f"{day} {expected}:00") for day in (TODAY, d(1))])
+		self.assertEqual(get_datetime(predicted), starts[0])
+
+	def test_close_replay_logs_the_closed_business_date(self):
+		self.tick("03:00")
+		result = na_mod.record_run(PROP_A, "Manual", lambda: folio_mod.run_night_audit(PROP_A, YESTERDAY))
+		self.assertTrue(result["already_ran"])
+		log = next(row for row in self.logs() if row.status == "Skipped")
+		self.assertEqual((str(log.business_date), log.audit), (YESTERDAY, result["audit"]))
+		self.assertEqual(result["business_date"], YESTERDAY)
+		self.assertEqual(self.bd(), TODAY)
+
+	def test_late_manager_notes_leave_current_draft_intact(self):
+		self.tick("03:00")
+		na_mod.eod_progress(PROP_A, notes="Current notes")
+		with self.assertRaises(frappe.ValidationError):
+			na_mod.eod_progress(PROP_A, notes="Earlier notes", business_date=YESTERDAY)
+		draft = na_mod._draft(PROP_A, TODAY)
+		self.assertEqual(frappe.db.get_value("Night Audit Run", draft, "auditor_notes"), "Current notes")
 
 	def test_next_run_shows_spilled_grace_for_current_and_overdue_dates(self):
 		self.setting("night_audit_time", "23:45")
