@@ -539,3 +539,13 @@ it("extracts approval labels and the shared hint from settings without shipping 
     fs.rmSync(temp, { recursive: true, force: true })
   }
 })
+
+
+it("includes the night audit evidence labels in the French import source", () => {
+  const [header, ...records] = parseCsv(fs.readFileSync(catalogPath, "utf8"))
+  const french = new Map(records.map(row => [row[0], row[header.indexOf("french")]]))
+  const dictionary = JSON.parse(fs.readFileSync(frPath, "utf8"))
+  for (const key of ["Fingerprint", "Remedy", "POS Invoice", "Consolidated Sales Invoice", "Explained: consolidated after cutoff"]) {
+    expect(french.get(key)).toEqual(dictionary[key])
+  }
+})

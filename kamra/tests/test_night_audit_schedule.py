@@ -411,9 +411,38 @@ class NightAuditScheduleTestCase(AuditTestCase):
 					self.assertTrue(out["held"])
 					self.assertIn(code, out["message"])
 				args = self.alert.call_args.args
-				self.assertEqual(set(args[1]), {"Night Auditor", "Finance", "Hotel Admin"})
+				self.assertEqual(set(args[1]), {"Night Auditor", "Accounts Manager", "Finance", "Hotel Admin"})
 				for field in (code, check["category"], check["fingerprint"], check["remedy"]):
 					self.assertIn(field, args[-1])
 				check["fingerprint"] = "fedcba9876543210"
 		self.assertEqual(self.alert.call_count, 2)
 		self.assertEqual([r.status for r in self.logs()], ["Held"] * 4)
+
+	def test_hold_state_only_suppresses_consecutive_identical_blockers(self):
+		till = dict(key="open_tills", title="Tills", action="Close till", count=1, items=[])
+		gl = dict(key="gl_control_tieout", title="GL", action="Review", count=1, fingerprint="proof", category="2")
+		for include_gl, session, expected in [
+			(False, "A", 1), (False, "A", 1), (True, "A", 2), (True, "B", 3), (True, "A", 4)
+		]:
+			till["items"] = [{"session": session}]
+			blockers = [till, gl] if include_gl else [till]
+			na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, blockers))
+			with self.subTest(include_gl=include_gl, session=session, expected=expected):
+				self.assertEqual(self.alert.call_count, expected)
+
+	def test_bridge_refusal_code_is_in_precheck_hold(self):
+		payload = {"status": "Variance", "controls": [{"status": "Variance"}], "category": "2",
+		           "approvable": True, "error_code": "HSP-NA-GL-004"}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=payload):
+			check = na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)
+			result = na_mod.hold_and_alert(PROP_A, YESTERDAY, [check])
+		self.assertIn(payload["error_code"], result["message"])
+		self.assertIn(payload["error_code"], self.alert.call_args.args[-1])
+
+	def test_closed_log_allows_recovery_without_reposting(self):
+		self.tick("03:00")
+		frappe.db.set_value("Property", PROP_A, "business_date", YESTERDAY)
+		self.tick("03:15")
+		self.assertEqual(self.bd(), TODAY)
+		self.assertEqual(self.calls.count(PROP_A), 1)
+		self.assertEqual(self.closed(), [YESTERDAY])

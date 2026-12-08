@@ -149,6 +149,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		self.tieout_handler = lambda form: None
 		super().setUp()
 		self.roles = ["Finance", "Hotel Admin", "Night Auditor"]
+		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
 		self.authz.restricted_properties = lambda user=None: None
 		self.frappe.local.message_log = []
 		self.frappe.db.count = lambda doctype, filters=None: 10
@@ -241,6 +242,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 			for enabled in (0, 1):
 				with self.subTest(role=role, enabled=enabled):
 					self.roles = [role]
+					self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role=role)]
 					self.set_override_policy(enabled)
 					allowed = enabled == 1 and role in ("Finance", "Hotel Admin")
 					draft = self.add("Night Audit Run", "DRAFT", acknowledgements=None, save=lambda **_: None)
@@ -304,14 +306,15 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def test_unapproved_cutoff_requires_authorized_closing_user(self):
 		self.set_override_policy(1)
 		self.roles = ["Front Desk"]
-		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+		self.records["Has Role"] = []
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.")
 
 	def test_cutoff_close_requires_assigned_finance_role_even_for_administrator(self):
 		self.set_override_policy(1)
 		self.frappe.session.user = "Administrator"
 		self.roles = ["Administrator", "Finance"]
 		self.records["Has Role"] = []
-		self._assert_cutoff_close_refused("Finance or Hotel Admin must close")
+		self._assert_cutoff_close_refused("Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.")
 
 	def test_cutoff_close_explains_disabled_policy_to_assigned_finance_user(self):
 		self.set_override_policy(0)
@@ -645,3 +648,53 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					self.assertEqual(self.logged_actions[-1][1]["after_snapshot"]["evidence"], fp)
 					for change in ({"fingerprint": "new"}, {"approvable": False}, {"unverified": True}):
 						self.assertFalse(self.night_audit.draft_acknowledgements(prop, [dict(check, **change)], draft.acknowledgements))
+
+	def test_one_sided_approval_evidence_resets(self):
+		for live, stored in (("current", None), (None, "prior"), ("", "prior"), ("current", "")):
+			with self.subTest(live=live, stored=stored):
+				self.assertTrue(self.night_audit._approval_evidence_changed({"fingerprint": live}, {"evidence": stored}))
+		self.assertFalse(self.night_audit._approval_evidence_changed({}, {}))
+
+	def test_effective_finance_roles_require_an_assignment(self):
+		self.set_override_policy(1)
+		self.roles = ["Administrator", "Finance"]
+		self.records["Has Role"] = []
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="2", approvable=True)
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		row = dict(key=check["key"], by=self.frappe.session.user, note="Reviewed by Finance", gl_variance_override=True)
+		with self.subTest(stage="create"):
+			self.assertFalse(check["can_override_gl_variance"])
+		with self.subTest(stage="revalidate"):
+			self.assertFalse(self.night_audit.draft_acknowledgements("USD Hotel", [check], json.dumps([row])))
+
+	def test_legacy_approval_without_evidence_is_personal(self):
+		self.set_override_policy(1)
+		other = "finance2@example.test"
+		self.records["Has Role"] = [Doc(parenttype="User", parent=other, role="Finance")]
+		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=1)
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		raw = json.dumps([dict(key=check["key"], by=other, gl_variance_override=True, note="Reviewed GL totals")])
+		self.assertFalse(self.night_audit.draft_acknowledgements("USD Hotel", [check], raw))
+
+	def test_legacy_close_needs_explicit_approval_in_the_closing_request(self):
+		self.set_override_policy(1)
+		key = "gl_control_tieout"
+		row = dict(key=key, count=1, title="GL control tie-out", auto=0, by=self.frappe.session.user, note="Reviewed GL totals", gl_variance_override=True)
+		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=json.dumps([row]),
+		                 save=lambda **_: self.fail("Reached audit save without current approval"))
+		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=1)
+
+		def get_value(doctype, name, *args, **kwargs):
+			if doctype == "Night Audit Run" and isinstance(name, dict) and name["status"] == "Draft":
+				return draft.name
+			return self.get_value(doctype, name, *args, **kwargs)
+
+		with (
+			patch.object(self.frappe.db, "get_value", side_effect=get_value),
+			patch.object(self.night_audit, "run_checks", side_effect=self.live_gl_checks),
+			patch.object(self.night_audit, "auto_extend_departures"),
+			patch.object(self.folio, "audit_clock"),
+			patch.object(self.folio, "nowdate", return_value="2026-11-24"),
+			self.assertRaisesRegex(ValidationError, "Night audit is blocked"),
+		):
+			self.folio.run_night_audit("USD Hotel", mode="manual")

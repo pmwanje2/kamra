@@ -80,7 +80,7 @@ class TestApprovedClose(AuditTestCase):
 		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "1")
 		settings.clear_cache(PROP_A)
 		self.addCleanup(settings.clear_cache)
-		finance = ensure_user("finance.k1@test.local", ["Finance"])
+		finance = ensure_user("accounts.k1@test.local", ["Accounts Manager"])
 		suzanne = ensure_user("suzanne.k1@test.local", ["Night Auditor"])
 		key = "gl_control_tieout"
 		note = "Finance reviewed the invoice"
@@ -104,3 +104,20 @@ class TestApprovedClose(AuditTestCase):
 			payload["fingerprint"] = "0123456789abcdef"
 			result = folio.run_night_audit(PROP_A, mode="manual")
 			self.assertEqual(result["acknowledged"], [key])
+
+	def test_alert_delivery_respects_recipient_property_scope(self):
+		from unittest.mock import patch
+		from kamra import night_audit
+
+		users = [frappe._dict(name=n, email=n) for n in ("allowed", "other", "unrestricted")]
+		scopes = {"allowed": {PROP_A}, "other": {"Property B"}, "unrestricted": None}
+		with (
+			patch.object(frappe, "get_all", side_effect=[[u.name for u in users], users]),
+			patch("kamra.authz.restricted_properties", side_effect=scopes.get),
+			patch.object(frappe, "get_doc") as notification,
+			patch.object(frappe, "sendmail") as mail,
+			patch("kamra.notifications.record"),
+		):
+			night_audit.alert_staff(PROP_A, ("Accounts Manager",), "Test", "Test")
+		self.assertEqual({c.args[0]["for_user"] for c in notification.call_args_list}, {"allowed", "unrestricted"})
+		self.assertEqual({c.kwargs["recipients"][0] for c in mail.call_args_list}, {"allowed", "unrestricted"})

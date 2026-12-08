@@ -111,7 +111,7 @@ it("shows a Finance reminder and a currency-specific FX desk link without disabl
   expect(button(/^Close /)).not.toBeDisabled()
 })
 
-it("sends the saved cutoff acknowledgement to the final close gate", async () => {
+it("closes using the persisted approval without submitting a fresh approval", async () => {
   const close = await renderWizard(1, true, "block", {
     status: "Variance", variance_kind: "timing", override_allowed: false,
     reconciling_items: [{ reason: "consolidated_after_as_of_date", pos_invoice: "POS-1", sales_invoice: "SI-1" }],
@@ -125,7 +125,7 @@ it("sends the saved cutoff acknowledgement to the final close gate", async () =>
   })
   await act(async () => button(/Override with reason/).click())
   await act(async () => close.click())
-  expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout"], note })
+  expect(run).toHaveBeenCalledWith("")
 })
 
 it.each([
@@ -155,11 +155,11 @@ it.each([
   expect(close.disabled).toBe(test.disabled)
   if (!test.canOverride && test.disabled) {
     expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent)
-      .toContain(test.hasRole ? "only when property policy allows it" : "Finance or Hotel Admin must close")
+      .toContain(test.hasRole ? "only when property policy allows it" : "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.")
   }
   await act(async () => close.click())
   if (test.disabled) expect(run).not.toHaveBeenCalled()
-  else expect(run).toHaveBeenCalledWith("", { acknowledge: ["gl_control_tieout", "open_tills"], note })
+  else expect(run).toHaveBeenCalledWith("")
 })
 
 it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
@@ -215,4 +215,16 @@ it("shows the live approval evidence and remedy", async () => {
     { category: "1b", remedy: "Review Pool till", fingerprint: "abcdef0123456789", approvable: true })
   for (const text of ["1b", "Review Pool till", "abcdef0123456789"]) expect(host.textContent).toContain(text)
   expect(button(/Override with reason/)).toBeTruthy()
+})
+
+it("keeps an explained balanced cutoff eligible for close", async () => {
+  const close = await renderWizard(0, false, "block", { status: "Balanced", in_balance: true, variance_kind: "timing",
+    reconciling_items: [{ reason: "consolidated_after_as_of_date" }] }, { category: 3, reconciled_timing: { items: [] } })
+  expect(close.disabled).toBe(false)
+})
+
+it("directs a cutoff awaiting approval to Step 4", async () => {
+  const close = await renderWizard(1, false, "block", { status: "Variance", variance_kind: "timing",
+    reconciling_items: [{ reason: "consolidated_after_as_of_date" }] })
+  expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent).toContain("approve the GL tie-out override in Step 4")
 })
