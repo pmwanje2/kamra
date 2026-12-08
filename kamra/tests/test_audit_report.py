@@ -660,6 +660,44 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		room = audit_report._period(PROP_A, "Day", TODAY, TODAY, 2)["room_summary"]
 		self.assertEqual((room["sold"], room["complimentary"]), (1, 1))
 
+	def test_off_sale_holds_reduce_sellable_supply_in_all_periods(self):
+		from kamra import api
+
+		def inventory():
+			return [tuple(p["room_summary"][k] for k in ("available_sellable", "available_usali", "ooo_nights"))
+			        for p in audit_report.build(PROP_A, TODAY)["periods"]]
+
+		before = inventory()
+		for reason in ("Owner", "House Use", "VIP Hold", "Other"):
+			with self.subTest(reason=reason):
+				hold = api.create_room_block(PROP_A, self.room, TODAY, d(2), reason)
+				self.assertEqual(inventory(), [(sellable - 1, usali, ooo) for sellable, usali, ooo in before])
+				api.release_room_block(hold["name"])
+		# Adjacent long owner use must not extend a short maintenance interval into a USALI exclusion.
+		api.create_room_block(PROP_A, self.room, TODAY, d(2), "Maintenance")
+		api.create_room_block(PROP_A, self.room, d(1), d(220), "Owner")
+		self.assertEqual(inventory(), [(sellable - 1, usali, ooo + 1) for sellable, usali, ooo in before])
+
+	def test_after_midnight_maintenance_release_uses_open_business_date(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+
+		def sellable():
+			return [p["room_summary"]["available_sellable"] for p in audit_report.build(PROP_A, TODAY)["periods"]]
+
+		before = sellable()
+		block = api.create_room_block(PROP_A, self.room, TODAY, d(2), "Maintenance")["name"]
+		self.assertEqual(sellable(), [n - 1 for n in before])
+		with patch("frappe.utils.now_datetime", return_value=frappe.utils.get_datetime(d(1) + " 00:30:00")):
+			api.release_room_block(block)
+		self.assertEqual(sellable(), before)
+		advance_business_date(PROP_A)
+		api.release_room_block(block)
+		self.assertEqual(sellable(), before)
+		# An older release only recorded its wall-clock timestamp.
+		frappe.db.set_value("Room Block", block, "released_business_date", None)
+		self.assertEqual(sellable(), [n - 1 for n in before])
+
 	def test_usali_six_month_maintenance_boundary(self):
 		from frappe.utils import add_months
 		for offset, room in ((0, self.room), (1, make_room(PROP_A, self.rt, "103"))):
@@ -1895,6 +1933,51 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			with self.subTest(selection=selection):
 				with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
 					api.transfer_folio_charges(src, selection, **args)
+		# Once proven, a conflict remains closed even after the contradictory snapshot is pruned.
+		frappe.db.sql("""DELETE FROM `tabVersion` WHERE ref_doctype='Folio' AND docname=%s
+		                 AND JSON_LENGTH(data,'$.removed')>0""", target)
+		execute()
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, originals, **args)
+
+	def test_removed_transfer_digest_cannot_drop_another_observed_member(self):
+		from kamra import api
+		from kamra.charge_transfer_receipts import selection_digest
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		src, args, originals, _, _ = self._preupgrade_onward_batch(2, digest=False, keep_added=True)
+		dst = args["to_folio"]
+		snapshot = frappe.db.get_value("Version", {"ref_doctype": "Folio", "docname": dst}, "data")
+		first, second = frappe.parse_json(snapshot)["added"]
+		onward = frappe.db.get_value("Folio", {"reservation": frappe.db.get_value("Folio", src, "reservation"),
+		                                      "window_no": 3})
+		api.transfer_folio_charges(dst, [first[1]["name"]], to_folio=onward)
+		frappe.db.set_value("Folio", src, "charge_transfer_history", None)
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": dst})
+		origin = frappe.parse_json(second[1]["transfer_origin"])
+		origin["batch"] = selection_digest([origin["charge"]])
+		second[1]["transfer_origin"] = frappe.as_json(origin)
+		for row in (first, second):
+			frappe.get_doc({"doctype": "Version", "ref_doctype": "Folio", "docname": dst,
+			                "data": frappe.as_json({"removed": [row]})}).db_insert()
+		for _ in range(2):
+			execute()
+		for selection in ([origin["charge"]], originals):
+			with self.subTest(selection=selection):
+				with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+					api.transfer_folio_charges(src, selection, **args)
+
+	def test_old_unresolved_transfer_recovers_from_proven_addition(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		src, args, originals, _, replay = self._preupgrade_onward_batch(1, digest=True, keep_added=True)
+		# Older backfills stored JSON null for an uncorroborated count-only receipt.
+		key = args["idempotency_key"]
+		frappe.db.set_value("Folio", src, "charge_transfer_history", frappe.as_json({key: None}))
+		for _ in range(2):
+			execute()
+			self.assertEqual(api.transfer_folio_charges(src, originals, **args), replay)
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
