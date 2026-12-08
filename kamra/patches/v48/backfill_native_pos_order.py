@@ -4,20 +4,50 @@ from collections import Counter
 
 import frappe
 
-from kamra.audit_report import _ORDER_PATTERN, _legacy_pos_charge, _legacy_pos_lineage
+from kamra.audit_report import _NATIVE_OUTLET_PREFIX, _ORDER_PATTERN, _legacy_pos_charge, _legacy_pos_lineage
+
+
+# post_pos_order is emitted after the room debits, in the delivery transaction.
+_DELIVERY_LOG = """
+	LEFT JOIN `tabAgent Action Log` delivery ON delivery.name=(
+	    SELECT a.name FROM `tabAgent Action Log` a WHERE a.property=bill.property
+	      AND a.reference_doctype='POS Order' AND a.reference_name=bill.name
+	      AND a.action_type='post_pos_order' ORDER BY a.creation,a.name LIMIT 1)
+	LEFT JOIN `tabVersion` delivered ON delivery.name IS NULL AND delivered.name=(
+	    SELECT v.name FROM `tabVersion` v WHERE v.ref_doctype='POS Order' AND v.docname=bill.name
+	      AND EXISTS (SELECT 1 FROM JSON_TABLE(v.data,'$.changed[*]' COLUMNS (
+	          fieldname VARCHAR(140) PATH '$[0]', value_after VARCHAR(140) PATH '$[2]'
+	      )) AS change_row WHERE change_row.fieldname='status' AND change_row.value_after='Delivered')
+	    ORDER BY v.creation,v.name LIMIT 1)
+"""
 
 
 def execute():
-	# Repair a previously inferred target if its underlying sale did not yet exist at the move.
+	# An open order may already exist when a different charge moves. Its initial delivery cannot be that move.
 	frappe.db.sql("""UPDATE `tabFolio Ledger Entry` rev
 		JOIN `tabFolio Ledger Entry` dst ON dst.source_name=rev.transfer_target_charge
 		  AND dst.property=rev.property AND dst.source_doctype='Folio Charge' AND dst.ledger='Guest'
 		  AND rev.description=CONCAT('TRANSFER: to ',dst.folio) AND IFNULL(dst.reversal_of,'')=''
 		JOIN `tabPOS Order` bill ON bill.property=dst.property AND bill.posted_to_folio=1
-		  AND bill.name=REGEXP_SUBSTR(dst.description, %(pattern)s) AND bill.creation>rev.creation
+		  AND bill.name=REGEXP_SUBSTR(dst.description, %(pattern)s)
+		JOIN `tabFolio Ledger Entry` src ON src.name=rev.reversal_of AND src.source_name=rev.source_name
+		  AND src.property=rev.property AND src.folio=rev.folio
+		""" + _DELIVERY_LOG + """
 		SET rev.transfer_target_charge=NULL, rev.transfer_source_total=0
 		WHERE rev.source_doctype='Folio Charge' AND rev.ledger='Guest' AND IFNULL(rev.reversal_of,'')!=''
-		  AND IFNULL(rev.transfer_source_ref,'')=''""", {"pattern": _ORDER_PATTERN})
+		  AND IFNULL(rev.transfer_source_ref,'')=''
+		  AND (bill.creation>rev.creation OR bill.business_date>src.business_date
+		       OR (COALESCE(delivery.creation,delivered.creation)>=rev.creation
+		           AND dst.creation<=COALESCE(delivery.creation,delivered.creation))
+		       OR (delivery.name IS NULL AND delivered.name IS NULL AND bill.modified>=rev.creation
+		           AND EXISTS (
+		               SELECT 1 FROM `tabFolio Charge` copy
+		               WHERE copy.parent=dst.folio AND copy.name!=dst.source_name AND copy.auto_posted=0
+		                 AND copy.description=src.description AND copy.transaction_code=src.transaction_code
+		                 AND copy.posting_date=src.business_date AND COALESCE(NULLIF(copy.total,0),copy.amount)=src.debit-src.credit
+		                 AND NOT EXISTS (SELECT 1 FROM `tabFolio Ledger Entry` e WHERE e.property=src.property
+		                     AND e.folio=copy.parent AND e.ledger='Guest' AND e.source_doctype='Folio Charge'
+		                     AND e.source_name=copy.name))))""", {"pattern": _ORDER_PATTERN})
 	# Earlier runs could stamp a scheduled charge (or its void) from text.
 	frappe.db.sql("""UPDATE `tabFolio Charge` fc
 		LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of AND orig.parent=fc.parent
@@ -34,8 +64,11 @@ def execute():
 		  AND posted.ledger='Guest' AND posted.source_doctype='Folio Charge'
 		  AND posted.source_name=COALESCE(orig.name, fc.name) AND IFNULL(posted.reversal_of,'')=''
 		JOIN `tabPOS Order` bill ON bill.property=f.property AND bill.posted_to_folio=1
-		  AND bill.name=COALESCE(NULLIF(REGEXP_SUBSTR(posted.description, %(pattern)s),''),
-		                         REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(pattern)s))
+		  AND bill.name=COALESCE(
+		      IF(LOCATE(""" + _NATIVE_OUTLET_PREFIX + """,posted.description)=1,
+		         NULLIF(REGEXP_SUBSTR(posted.description, %(pattern)s),''),NULL),
+		      IF(LOCATE(""" + _NATIVE_OUTLET_PREFIX + """,COALESCE(orig.description,fc.description))=1,
+		         REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(pattern)s),NULL))
 		SET fc.native_pos_order=bill.name
 		WHERE fc.parenttype='Folio' AND """ + _legacy_pos_lineage() + """
 		  AND IFNULL(fc.native_pos_order,'')=''""", {"pattern": _ORDER_PATTERN})
@@ -62,7 +95,26 @@ def _recover_window_transfers():
 	edges = frappe.db.sql("""
 		SELECT rev.name AS reversal, src.source_name AS old_charge, dst.source_name AS new_charge,
 		       rev.transfer_target_charge AS recorded_target, src.debit-src.credit AS total,
-		       bill.name AS original_order, fc.name AS surviving_charge, fc.native_pos_order
+		       CASE WHEN bill.business_date<=src.business_date
+		            AND COALESCE(delivery.creation,delivered.creation)<rev.creation
+		            AND src.creation<=COALESCE(delivery.creation,delivered.creation)
+		            AND (delivery.name IS NULL OR
+		                 FIND_IN_SET(src.folio, REPLACE(SUBSTRING_INDEX(delivery.rationale,' → ',-1),', ',',')))
+		            -- A desk entry with identical text may predate the real delivery debit.
+		            AND NOT EXISTS (SELECT 1 FROM `tabFolio Ledger Entry` other
+		                WHERE other.property=src.property AND other.folio=src.folio AND other.ledger=src.ledger
+		                  AND other.source_doctype=src.source_doctype AND other.source_name!=src.source_name
+		                  AND IFNULL(other.reversal_of,'')='' AND other.transaction_code=src.transaction_code
+		                  AND other.description=src.description AND other.debit=src.debit AND other.credit=src.credit
+		                  AND other.creation BETWEEN src.creation AND COALESCE(delivery.creation,delivered.creation))
+		            THEN bill.name END AS original_order,
+		       fc.name AS surviving_charge, fc.native_pos_order, fc.split_of,
+		       JSON_CONTAINS(JSON_EXTRACT(saved.data, '$.added[*][1].name'),JSON_QUOTE(dst.source_name))
+		         AND EXISTS (SELECT 1 FROM JSON_TABLE(removed.data, '$.removed[*][1]' COLUMNS (
+		               child VARCHAR(140) PATH '$.name', auto_posted INT PATH '$.auto_posted',
+		               kind VARCHAR(140) PATH '$.charge_type', description VARCHAR(140) PATH '$.description'
+		           )) AS old WHERE old.child=src.source_name AND old.description=dst.description
+		               AND old.auto_posted=1 AND old.kind='Food & Beverage') AS versioned
 		FROM `tabFolio Ledger Entry` rev
 		JOIN `tabFolio Ledger Entry` src ON src.name=rev.reversal_of
 		  AND src.property=rev.property AND src.folio=rev.folio AND src.ledger=rev.ledger
@@ -89,6 +141,8 @@ def _recover_window_transfers():
 		  AND fc.parenttype='Folio' AND """ + _legacy_pos_charge() + """
 		LEFT JOIN `tabPOS Order` bill ON bill.property=src.property AND bill.posted_to_folio=1
 		  AND bill.name=REGEXP_SUBSTR(src.description, %(pattern)s) AND bill.creation<=src.creation
+		  AND LOCATE(""" + _NATIVE_OUTLET_PREFIX + """,src.description)=1
+		""" + _DELIVERY_LOG + """
 		WHERE rev.source_doctype='Folio Charge' AND rev.ledger='Guest'
 		  AND rev.description LIKE 'TRANSFER: to %%'
 		  AND (rev.transfer_target_charge=dst.source_name
@@ -130,6 +184,10 @@ def _recover_window_transfers():
 			continue
 		orders = {edge.original_order for edge in path if edge.original_order}
 		if leaf.native_pos_order:
+			# A matching receiving sale alone says nothing about the removed
+			# source. Its split parent or a verified move can establish origin.
+			if not orders and not (leaf.split_of or all(e.versioned for e in path)):
+				continue
 			orders.add(leaf.native_pos_order)
 		if len(orders) != 1:
 			continue

@@ -2806,7 +2806,9 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			"split_of": row.get("split_of"),
 			"tax_as_posted": row.get("tax_as_posted"),
 			"gst_amount": row.gst_amount,
-			"idempotency_key": key,
+			# Package posting and transfer retries have independent identities.
+			"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else key,
+			"transfer_group_key": key,
 			"fixed_charge_key": row.fixed_charge_key,
 		})
 		moved.append(dst.charges[-1])

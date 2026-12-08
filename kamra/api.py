@@ -3427,14 +3427,23 @@ def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = 
 			reservations=[to_reservation] if to_reservation else (),
 			folios=[f for f in (from_folio, to_folio) if f],
 		)
+		src = frappe.get_doc("Folio", from_folio)
 		if key:
-			done = frappe.get_all("Folio Charge", pluck="parent", filters={
-				"parenttype": "Folio", "idempotency_key": key})
+			# Old moves used the posting key for retries. A retained package
+			# key identifies an entitlement and must never acknowledge a move.
+			done = frappe.db.sql("""SELECT c.parent FROM `tabFolio Charge` c
+				JOIN `tabFolio` f ON f.name=c.parent AND f.property=%s
+				WHERE c.parenttype='Folio' AND (c.transfer_group_key=%s OR
+				      (IFNULL(c.transfer_group_key,'')='' AND c.idempotency_key=%s
+				       AND (c.idempotency_key NOT LIKE 'pkg:%%' OR EXISTS (
+				           SELECT 1 FROM `tabFolio Ledger Entry` moved WHERE moved.property=f.property
+				             AND moved.folio=%s AND moved.source_name IN %s AND moved.source_doctype='Folio Charge'
+				             AND moved.description=CONCAT('TRANSFER: to ',c.parent)))))
+				""", (src.property, key, key, from_folio, tuple(charge_rows)), pluck=True)
 			if done:
 				return {"ok": True, "idempotent_replay": 1, "moved": len(done),
 				        "to_folio": done[0]}
 		from kamra.folio import _assert_same_stay, move_charges, open_company_folio
-		src = frappe.get_doc("Folio", from_folio)
 		new_res = None
 		if to_folio:
 			dst = frappe.get_doc("Folio", to_folio)

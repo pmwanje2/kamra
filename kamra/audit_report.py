@@ -80,10 +80,15 @@ _ORDER_PATTERN = r"(?s)^.*[(]\KORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
 # Restrict marker inference to the same auto-posted room-delivery rows as the
 # native_pos_order backfill. A desk charge can mention any order on the guest's bill.
 _NATIVE_MARKER = "REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(order_pattern)s)"
+# The native writer prefixes the bill detail with the outlet label. An order
+# suffix on an unlinked package/desk line alone is not delivery evidence.
+_NATIVE_OUTLET_PREFIX = "CONCAT(SUBSTRING_INDEX(bill.outlet,'-',-1),': ')"
+
 
 def _legacy_pos_charge():
 	"""Only the native room-delivery writer may supply an order through its marker."""
 	predicate = """fc.auto_posted=1 AND fc.charge_type='Food & Beverage'
+		AND (fc.stay_date IS NULL OR (fc.corrects_row=fc.reversal_of AND NULLIF(fc.corrects_row,'') IS NOT NULL))
 		AND IFNULL(fc.fixed_charge_key,'')='' AND IFNULL(fc.allowance_serial,'')=''
 		AND IFNULL(fc.experience,'')='' AND (IFNULL(fc.corrects_row,'')='' OR IFNULL(fc.reversal_of,'')!='')
 		AND IFNULL(fc.idempotency_key,'') NOT REGEXP '^(fc:|pkg:|import:|early-checkin:)'"""
@@ -102,7 +107,8 @@ def _native_bill_match():
 	return """bill.name = COALESCE(NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
 		""" + _NATIVE_MARKER + """)
 		AND (IFNULL(fc.native_pos_order,'')!='' OR IFNULL(orig.native_pos_order,'')!=''
-		     OR (bill.posted_to_folio=1 AND """ + _legacy_pos_lineage() + """))"""
+		     OR (bill.posted_to_folio=1 AND LOCATE(""" + _NATIVE_OUTLET_PREFIX + """, COALESCE(orig.description,fc.description))=1
+		         AND """ + _legacy_pos_lineage() + """))"""
 
 
 # outlet bills and banquets are counted from their own records, so the folio
@@ -539,13 +545,16 @@ def _unposted_sources(params):
 		        AND old.debit=sent.credit AND old.credit=sent.debit
 		        AND old.debit-old.credit=COALESCE(NULLIF(fc.total,0),fc.amount)
 		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Ledger Entry` received
-		            WHERE received.property=f.property AND received.folio=f.name AND received.ledger=sent.ledger
+		            LEFT JOIN `tabFolio Charge` posted ON posted.name=received.source_name AND posted.parent=received.folio
+		            WHERE (posted.name IS NULL OR posted.auto_posted=fc.auto_posted)
+		              AND received.property=f.property AND received.folio=f.name AND received.ledger=sent.ledger
 		              AND received.source_doctype=sent.source_doctype AND IFNULL(received.reversal_of,'')=''
 		              AND received.business_date=sent.business_date AND received.creation>=sent.creation
 		              AND received.transaction_code=old.transaction_code AND received.description=old.description
 		              AND received.debit=old.debit AND received.credit=old.credit)
 		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` other
 		            WHERE other.parent=fc.parent AND other.name!=fc.name AND other.posting_date=fc.posting_date
+		              AND other.auto_posted=fc.auto_posted
 		              AND other.transaction_code=fc.transaction_code AND other.description=fc.description
 		              AND COALESCE(NULLIF(other.total,0),other.amount)=COALESCE(NULLIF(fc.total,0),fc.amount))
 		  ),fc.posting_date) BETWEEN %(s)s AND %(e)s
