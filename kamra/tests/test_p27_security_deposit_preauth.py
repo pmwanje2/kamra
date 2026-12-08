@@ -723,6 +723,20 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 		state = self.deposit.deposit_state("RES-USD-1")
 		self.assertEqual((state["receipt_folio"], state["payment"]), (folio["name"], "EXACT"))
 
+	def test_stale_capture_link_on_first_window_is_skipped(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		stale = folio["payments"][-1]
+		stale.update(name="STALE", parent=folio["name"])
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**folio, "name": later, "payments": [
+			_Doc({**stale, "name": "CAPTURE", "parent": later})]}
+		with patch.object(self.deposit, "_verified_receipt_number", side_effect=lambda window, row:
+				row.payment_entry if window == later else None):
+			state = self.deposit.deposit_state("RES-USD-1")
+		self.assertEqual((state["receipt_folio"], state["payment"]), (later, "CAPTURE"))
+
 	def test_hidden_folio_masks_history_and_capture_receipt_identifiers(self):
 		self._authorize_usd()
 		self._capture_usd()

@@ -151,10 +151,18 @@ it.each([
 ])("shows the matching status and print action for %s", async (state, status, label) => {
   await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
     folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-1",
-    fiscal_state: state, fiscal_is_final: false,
+    fiscal_state: state, fiscal_is_final: false, accounting_invoice_resolved: true,
   }]}, /Invoice/)
   expect(host.textContent).toContain(status)
   expect([...host.querySelectorAll("a")].map(link => link.textContent?.trim())).toContain(label)
+})
+
+it("prints a folio when the stored invoice failed payer validation", async () => {
+  await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
+    folio: "F", folio_type: "Guest", status: "Closed", charges: [], invoice_number: "OLD",
+    sales_invoice: null, accounting_invoice_resolved: false,
+  }]}, /Invoice/)
+  expect(host.textContent).toContain("Print folio")
 })
 
 it.each(["pending", "sandbox"])("prints a folio for a %s fiscal document", async scenario => {

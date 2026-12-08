@@ -111,18 +111,19 @@ class TestPaymentReceipt(ReceiptFixture):
 
 		source = frappe.get_doc("Folio", self.folio)
 		dest = open_window(reservation=source.reservation)
-		receipts.record_receipt_print(source.name, self.a)
+		original = receipts.record_receipt_print(source.name, self.a)
 		with self.bridge() as (row, pe, _):
 			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
 		move = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)
 		child = move["target_row"]
-		receipts.record_receipt_print(dest, child)
+		copy = receipts.record_receipt_print(dest, child)
 		dest_doc = frappe.get_doc("Folio", dest)
 		with self.bridge() as (_, pe, _):
 			with patch.object(receipts, "_read_folio", return_value=dest_doc):
 				first = receipts.record_receipt_print(dest, child)
 			second = receipts.record_receipt_print(source.name, self.a)
-			self.assertEqual((first["revision"], second["revision"]), (3, 4))
+			self.assertEqual([r["legend"] for r in (original, copy, first, second)],
+			                 ["ORIGINAL", "COPY 1", "COPY 2", "COPY 3"])
 			self.assertEqual((first["receipt_no"], second["receipt_no"]), (pe.name, pe.name))
 
 	def test_deposit_history_checks_voucher_and_keeps_row_route(self):
@@ -136,6 +137,13 @@ class TestPaymentReceipt(ReceiptFixture):
 					pe.kamra_ref = owner
 					event = next(h for h in deposit_state(res)["history"] if h.get("payment") == row.name)
 					self.assertEqual((event["folio"], event.get("payment_entry")), (self.folio, expected))
+
+	def test_applied_tax_invoice_excludes_levy_with_fixed_heading(self):
+		from kamra.localization import india
+		si = frappe._dict(name="INV", taxes=[{"description": "Tourism Levy", "tax_amount": 2}])
+		with patch("kamra.fiscal.fiscal_status", return_value=None), \
+				patch("kamra.api._resolve_billing_invoice", return_value=(si, si, "submitted")):
+			self.assertIsNone(receipts._applied_tax_invoice({}, ["INV"], {}, india, {"tax_label": "GST"}, "INR"))
 
 	def test_native_advance(self):
 		with self.bridge() as (_, pe, _):

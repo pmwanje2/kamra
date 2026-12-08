@@ -207,6 +207,8 @@ class FiscalFolioTests(FiscalStayFixture):
 	def test_a_closed_folio_whose_invoice_is_not_issued_yet_shows_pending_not_the_internal_number(self):
 		internal = self.settle()
 		with fiscal_reader({"state": "pending", "sales_invoice": None}):
+			row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+			self.assertEqual(row["fiscal_state"], "pending")
 			document = api.folio_invoice(self.folio)["document"]
 		self.assertFalse(document["is_final"])
 		self.assertNotEqual(document["number"], internal)

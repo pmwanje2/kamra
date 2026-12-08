@@ -50,6 +50,13 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 			printed = api.folio_invoice(self.name)
 		self.assertEqual((printed["sales_invoice"], printed["settlement_balance"]), ("R8-ROOT", 80))
 
+		from kamra.checkout import settlement_position
+		stay = frappe.db.get_value("Folio", self.name, "reservation")
+		with fiscal_reader({**FISCALISED, "sales_invoice": "OTHER-REBILL"}):
+			history = ledger.record_folio_reprint(self.name)["reprint"]
+		self.assertEqual((settlement_position(stay)["owed"],
+		                  frappe.db.get_value("Folio Reprint", history, "invoice_number")), (80, self.name))
+
 	def test_repriced_bill_applies_only_active_credits_and_counts_collections_once(self):
 		self.si("R8-REVERSAL", grand_total=-80, is_return=1, return_against="R8-ROOT")
 		self.si("R8-LEAF", grand_total=55, kamra_rebill_of="R8-ROOT")
