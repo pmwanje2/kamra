@@ -2740,7 +2740,7 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 			frappe.db.get_value("Folio Charge", charge_row, "reservation"),
 		) if r
 	]
-	_lock_folio_scope(reservations=lock_res, folios=[folio])
+	_lock_folio_scope(reservations=lock_res, folios=[folio], lock_groups=True)
 	doc = frappe.get_doc("Folio", folio)
 	if key:
 		done = [c for c in doc.charges if c.get("idempotency_key") == key]
@@ -3018,9 +3018,9 @@ def post_stay_charge(reservation: str, charge_type: str, description: str,
 def _post_stay_charge_once(reservation: str, charge_type: str, description: str,
                            amount: float, gst_rate: float = 0, is_alcohol: int = 0,
                            transaction_code: str | None = None):
-	# Lock Reservation -> every open/target Folio (incl. Group Master & Room targets)
+	# Lock Reservation -> Group Booking -> every open or routed Folio
 	# before any read or write so concurrent posts/corrections serialize cleanly.
-	_lock_folio_scope(reservations=[reservation])
+	_lock_folio_scope(reservations=[reservation], lock_groups=True)
 	res = frappe.get_doc("Reservation", reservation)
 	if res.status not in ("Confirmed", "Checked In", "Checked Out"):
 		frappe.throw("Reservation is not active.")
@@ -3833,7 +3833,7 @@ def group_master_folio(group_booking: str):
 
 def _select_group_folio(group_booking: str, *, open_only: bool = False,
                         window_no: int | None = None,
-                        property: str | None = None):
+                        property: str | None = None, for_update: bool = False):
 	"""Deterministically select a Group Master folio window.
 
 	When `window_no` is given, match that exact window (1..window_cap) only
@@ -3851,19 +3851,10 @@ def _select_group_folio(group_booking: str, *, open_only: bool = False,
 		if not 1 <= win <= cap:
 			frappe.throw(_("Window must be from 1 to {0}.").format(cap))
 		filters["window_no"] = ("in", [0, 1]) if win == 1 else win
-		rows = frappe.get_all(
-			"Folio",
-			filters=filters,
-			fields=["name", "status", "balance", "window_no"],
-			order_by="creation desc",
-			limit=1,
-		)
-		return rows[0] if rows else None
-	rows = frappe.get_all(
-		"Folio",
-		filters=filters,
-		fields=["name", "status", "balance", "window_no"],
-		order_by="creation desc",
+	rows = frappe.db.get_values(
+		"Folio", filters, ["name", "status", "balance", "window_no"],
+		order_by="creation desc, name desc", limit=1 if window_no is not None else None,
+		as_dict=True, for_update=for_update,
 	)
 	if not rows:
 		return None
@@ -3961,14 +3952,13 @@ def _lock_group_settlement(group_booking, window_no, idempotency_key):
 	assert_property_access(gb.property)
 	key = None
 	from kamra.folio import current_locking_read
-	if idempotency_key:
-		from hashlib import sha256
-		scope = json.dumps([gb.name, window_no, idempotency_key])
-		key = "group:" + sha256(scope.encode()).hexdigest()
-		# Concurrent settlements can select different windows from their snapshots.
-		# Serialize on the group and look for the receipt in its current folios.
-		with current_locking_read():
-			frappe.db.get_value("Group Booking", gb.name, "name", for_update=True)
+	with current_locking_read():
+		frappe.db.get_value("Group Booking", gb.name, "name", for_update=True)
+		if idempotency_key:
+			from hashlib import sha256
+			scope = json.dumps([gb.name, window_no, idempotency_key])
+			key = "group:" + sha256(scope.encode()).hexdigest()
+			# A replay follows its receipt even if another window is preferred now.
 			replay = frappe.db.sql("""
 				SELECT p.name, p.payment_kind, p.parent
 				FROM `tabFolio Payment` p
@@ -3982,13 +3972,15 @@ def _lock_group_settlement(group_booking, window_no, idempotency_key):
 				row = replay[0]
 				parent = frappe.db.get_value("Folio", row.parent, "*", as_dict=True, for_update=True)
 				return gb, frappe.get_doc({"doctype": "Folio", **parent}), key, row
-	selected = _select_group_folio(gb.name, open_only=True, window_no=window_no)
-	if not selected:
-		frappe.throw(_("This group has no open group bill."))
-	folio = selected.name
-	with current_locking_read():
+		selected = _select_group_folio(gb.name, open_only=True, window_no=window_no)
+		current = _select_group_folio(gb.name, open_only=True, window_no=window_no, for_update=True)
+		if (current and current.name) != (selected and selected.name):
+			frappe.throw(_("The folio changed in another transaction. Retry the payment in a new transaction."), frappe.TimestampMismatchError)
+		if not selected:
+			frappe.throw(_("This group has no open group bill."))
+		folio = selected.name
 		_lock_folio_scope(folios=[folio])
-	locked = frappe.get_doc("Folio", folio, for_update=True)
+		locked = frappe.get_doc("Folio", folio, for_update=True)
 	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
 		frappe.throw(_("This group has no open group bill."))
 	if locked.status != "Open":

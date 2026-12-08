@@ -1038,6 +1038,9 @@ def window_folio(reservation: str | None = None, group_booking: str | None = Non
 	(invoiced), a new one opens for it with the same payee; a window never
 	used opens now (a stay's window 1 through open_folio, with its one-time
 	fees)."""
+	if group_booking:
+		# Direct routed postings also serialize on the group before its window.
+		frappe.db.get_value("Group Booking", group_booking, "name", for_update=True)
 	key = _window_key(reservation, group_booking)
 	n = int(window_no or 1)
 	open_filters = {**key, "window_no": n, "status": "Open", "invoice_number": ("is", "not set")}
@@ -2186,6 +2189,9 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 		lock_property_for_inventory(reservation.property)
 		reservation = frappe.get_doc("Reservation", reservation.name, for_update=True)
 		shared = bool(reservation.get("share_group_id"))
+	if reservation.get("group_booking"):
+		# The shared-night duplicate check locks charge rows and their parent folios.
+		frappe.db.get_value("Group Booking", reservation.group_booking, "name", for_update=True)
 	if getdate(date) < getdate(reservation.check_in_date):
 		frappe.throw(frappe._("Cannot post a room night before check-in ({0}).").format(reservation.check_in_date))
 	dates = night_charge_dates(reservation.property, date)
