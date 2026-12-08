@@ -4,6 +4,8 @@ from collections import defaultdict
 
 import frappe
 
+from kamra.packages import PACKAGE_POSTING_KEY_SQL
+
 
 def execute():
 	# A transfer writes source reversals, saves the receiving children, posts
@@ -16,10 +18,7 @@ def execute():
 		           COALESCE(NULLIF(c.transfer_group_key,''),c.idempotency_key) AS retry_key
 		    FROM `tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent AND c.parenttype='Folio'
 		    WHERE IFNULL(c.transfer_group_key,'')!='' OR (IFNULL(c.idempotency_key,'')!=''
-		      AND NOT (COALESCE(c.auto_posted,0)=1 AND (EXISTS (
-		          SELECT 1 FROM `tabReservation Package Allowance` a
-		          WHERE a.property=f.property AND a.idempotency_key=c.idempotency_key)
-		          OR c.idempotency_key REGEXP '^pkg:[^:]+:[^:]+:(stay|[0-9]{4}-[0-9]{2}-[0-9]{2})$')))
+		      AND NOT """ + PACKAGE_POSTING_KEY_SQL + """)
 		), zero_arrivals AS (
 		    SELECT c.*,saved.owner AS actor,saved.creation AS arrived
 		    FROM candidates c JOIN `tabVersion` saved ON saved.ref_doctype='Folio' AND saved.docname=c.parent

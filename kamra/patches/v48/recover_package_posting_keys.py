@@ -82,7 +82,7 @@ def recover_package_posting_keys():
 		JOIN `tabFolio` f ON f.name=fc.parent AND f.property=a.property
 		LEFT JOIN `tabReservation Package Allowance` claimed ON claimed.property=a.property
 		  AND claimed.idempotency_key=fc.idempotency_key
-		WHERE (IFNULL(fc.idempotency_key,'') NOT LIKE 'pkg:%' OR claimed.reservation!=o.reservation)
+		WHERE (claimed.name IS NULL OR claimed.reservation!=o.reservation)
 		  AND (a.keyed IS NULL OR a.keyed<a.allocated_amount)
 		  AND fc.amount BETWEEN 0 AND a.allocated_amount-COALESCE(a.keyed,0)
 		  AND IFNULL(fc.split_of,'')='' AND IFNULL(fc.reversal_of,'')=''
