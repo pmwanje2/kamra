@@ -3223,7 +3223,7 @@ Default,افتراضي
 Outlet verification unavailable. Figures shown are partial.,تعذّر التحقق من بيانات منافذ البيع. الأرقام المعروضة جزئية.
 Select a property.,اختر منشأة.
 Night audit is blocked: {0},التدقيق الليلي متوقف: {0}
-Finance or Hotel Admin must close,يجب أن يُغلق اليوم أحد موظفي المالية أو مسؤول الفندق
+Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.,يجب أن يوافق فريق المالية أو مسؤول الفندق على تجاوز فرق مطابقة دفتر الأستاذ في الخطوة 4 قبل إقفال اليوم.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] أكّد هويتك عبر تسجيل الدخول المركزي لإعداد رمز PIN.
 No foreign cash payment method is enabled at this property.,لا توجد وسيلة دفع نقدي بالعملة الأجنبية مفعّلة في هذا الفندق.
 Fixed Charge Posting Key,مفتاح ترحيل الرسوم الثابتة
@@ -3243,6 +3243,11 @@ Folios with charge transfer history cannot be merged.,لا يمكن دمج حس�
 Create a new room block after the release date.,أنشئ حجزًا جديدًا للغرفة خارج المخزون بعد تاريخ رفع الحجز السابق.
 Inventory details of a released room block cannot be changed.,لا يمكن تغيير تفاصيل المخزون بعد رفع حظر الغرفة.
 Room block changes cannot alter closed business dates.,لا يمكن لتعديلات حجز الغرفة خارج المخزون أن تؤثر على تواريخ العمل المغلقة.
+Fingerprint,البصمة
+Review the business date before approving the GL variance.,راجع تاريخ العمل قبل الموافقة على فرق دفتر الأستاذ العام.
+Started At (UTC),وقت البدء (UTC)
+The business date has changed. Reload the night audit before saving.,تغيّر تاريخ العمل. أعد تحميل التدقيق الليلي قبل الحفظ.
+[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] تغيّر الفرق. راجعه ووافق على البصمة الحالية.
 Missing ledger posting,قيد دفتر الأستاذ مفقود
 Accounting GL control rows and summary could not be reconciled.,تعذرت مطابقة بنود رقابة دفتر الأستاذ العام مع الملخص.
 Document does not belong to this folio.,المستند لا ينتمي إلى هذا الحساب.

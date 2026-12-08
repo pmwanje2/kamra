@@ -2401,7 +2401,7 @@ Default,默认
 Outlet verification unavailable. Figures shown are partial.,无法核实各营业点的数据。此处仅显示部分数据。
 Select a property.,请选择酒店。
 Night audit is blocked: {0},夜审被阻断：{0}
-Finance or Hotel Admin must close,须由财务人员或酒店管理员日结
+Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.,财务人员或酒店管理员须在第 4 步批准总账对账差异后才能日结。
 Property is required.,必须选择酒店。
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] 请通过统一登录验证身份，以设置 PIN 码。
 No foreign cash payment method is enabled at this property.,此酒店未启用外币现金支付方式。
@@ -2424,6 +2424,11 @@ Folios with charge transfer history cannot be merged.,有费用转账记录的�
 Create a new room block after the release date.,请在解除锁房日期之后新建锁房记录。
 Inventory details of a released room block cannot be changed.,客房解除封锁后，不能更改该封锁记录的库存信息。
 Room block changes cannot alter closed business dates.,修改房间锁定记录不能影响已结账的营业日。
+Fingerprint,指纹
+Review the business date before approving the GL variance.,批准总账差异前，请核对营业日期。
+Started At (UTC),开始时间（UTC）
+The business date has changed. Reload the night audit before saving.,营业日期已更改。请重新加载夜审后再保存。
+[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] 差异已发生变化。请复核并批准当前指纹。
 Missing ledger posting,缺少分类账分录
 Accounting GL control rows and summary could not be reconciled.,总账控制明细与汇总数据无法核对一致。
 Document does not belong to this folio.,此单据不属于此账单。

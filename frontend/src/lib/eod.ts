@@ -22,7 +22,22 @@ export interface ControlTieOutRow {
   status: "Balanced" | "Variance" | "Unverified" | string
 }
 
-export interface ControlTieOutSummary {
+interface TieOutEvidence {
+  category?: 3 | "3" | "1a" | "1b" | "2" | "2-hard"
+  approvable?: boolean
+  remedy?: string | null
+  expected_evidence?: string | null
+  fingerprint?: string | null
+  reconciliation?: "explained"
+  reconciled_timing?: {
+    amount: number
+    proof: string
+    fingerprint: string
+    items: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
+  }
+}
+
+export interface ControlTieOutSummary extends TieOutEvidence {
   ok?: boolean
   status: "Balanced" | "Variance" | "Unverified" | string
   in_balance?: boolean
@@ -101,7 +116,7 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
     tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 
-export interface Check {
+export interface Check extends TieOutEvidence {
   key: string
   title: string
   severity: Severity
@@ -119,6 +134,7 @@ export interface Check {
   acknowledgement?: Acknowledgement | null
   exception?: boolean
   unverified?: boolean
+  gl_override_policy_enabled?: boolean
   has_cutoff_close_role?: boolean | null
   can_override_gl_variance?: boolean
   total?: number | null
@@ -133,6 +149,8 @@ export interface Acknowledgement {
   by: string
   by_name?: string
   at: string
+  evidence?: string | null
+  gl_variance_override?: boolean
   auto?: number
 }
 
@@ -170,6 +188,7 @@ export interface Session {
 }
 
 export interface EodState {
+  can_recover: boolean
   prechecks_source?: string
   prechecks_rebuilt_at?: string
   property: string
@@ -209,6 +228,7 @@ export interface EodState {
 }
 
 export interface OverviewRow {
+  can_recover: boolean
   property: string
   property_name: string
   business_date: string
@@ -278,18 +298,18 @@ export const eodSession = (property: string, audit?: string | null) =>
 
 export const eodProgress = (
   property: string,
-  args: { step?: number; key?: string; status?: string; notes?: string },
+  args: { step?: number; key?: string; status?: string; notes?: string; business_date?: string },
 ) => call("kamra.night_audit.eod_progress", { property, ...args })
 
-export const eodAcknowledge = (property: string, key: string, reason: string) =>
-  call("kamra.night_audit.eod_acknowledge", { property, key, reason })
+export const eodAcknowledge = (property: string, key: string, reason: string, expectedEvidence: string | null | undefined, businessDate: string) =>
+  call("kamra.night_audit.eod_acknowledge", { property, key, reason, expected_evidence: expectedEvidence, business_date: businessDate })
 
 function businessDateChanged<T>(result: T): T {
   window.dispatchEvent(new Event("kamra:business-date"))
   return result
 }
 
-export const runNightAudit = (property: string, cutoff?: { acknowledge: string[]; note: string }) =>
+export const runNightAudit = (property: string, close: { business_date: string; acknowledge?: string[]; note?: string; expected_evidence?: string }) =>
   call<{
     audit?: string
     already_ran?: boolean
@@ -304,7 +324,7 @@ export const runNightAudit = (property: string, cutoff?: { acknowledge: string[]
     amount_posted?: number
     no_shows_flagged?: number
     next_business_date?: string
-  }>("kamra.api.run_night_audit", { property, ...cutoff }).then(businessDateChanged)
+  }>("kamra.api.run_night_audit", { property, ...close }).then(businessDateChanged)
 
 export const auditHistory = (property: string, limit = 60, from_date?: string, to_date?: string) =>
   call<RunRow[]>("kamra.night_audit.night_audit_history", {

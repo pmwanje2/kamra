@@ -173,13 +173,14 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			self.tick("03:15")
 		self.assertTrue(any("FOR UPDATE" in str(c.args[0]) for c in sql.call_args_list))
 
-	def test_held_date_is_tried_once_a_day(self):
+	def test_held_date_is_retried_at_sixty_minutes(self):
 		self.result = {"held": True, "business_date": YESTERDAY, "message": "held: open tills"}
 		self.tick("03:00")
 		self.tick("03:15")
-		self.tick("08:00")
+		self.tick("03:59")
 		self.assertEqual(self.calls.count(PROP_A), 1)
-		self.assertEqual([r.status for r in self.logs()], ["Held"])
+		self.tick("04:00")
+		self.assertEqual([r.status for r in self.logs()], ["Held", "Held"])
 		self.assertEqual(self.logs()[0].message, "held: open tills")
 
 	# 5 - three days behind: one day per tick, never past today
@@ -397,3 +398,225 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		msg = self.logs()[0].message
 		self.assertIn(", 1 day behind today", msg)
 		self.assertIn("catches up 0 days on its own", msg)
+
+	def test_scheduled_gl_refusals_alert_once_per_fingerprint(self):
+		check = dict(key="gl_control_tieout", title="GL", action="Review", count=1,
+		             category="2", remedy="Close Pool till", fingerprint="abcdef0123456789")
+		with patch.object(na_mod, "check_gl_control_tieout", return_value=check):
+			for code in ("HSP-NA-GL-003", "HSP-TIEOUT-GATE-001"):
+				def refuse():
+					frappe.throw(f"[{code}] Refused")
+				for _ in range(2):
+					out = na_mod.record_run(PROP_A, "Scheduled", refuse)
+					self.assertTrue(out["held"])
+					self.assertIn(code, out["message"])
+				args = self.alert.call_args.args
+				self.assertEqual(set(args[1]), {"Night Auditor", "Accounts Manager", "Finance", "Hotel Admin"})
+				for field in (code, check["category"], check["fingerprint"], check["remedy"]):
+					self.assertIn(field, args[-1])
+				check["fingerprint"] = "fedcba9876543210"
+		self.assertEqual(self.alert.call_count, 2)
+		self.assertEqual([r.status for r in self.logs()], ["Held"] * 4)
+
+	def test_hold_state_only_suppresses_consecutive_identical_blockers(self):
+		till = dict(key="open_tills", title="Tills", action="Close till", count=1, items=[])
+		gl = dict(key="gl_control_tieout", title="GL", action="Review", count=1, fingerprint="proof", category="2")
+		for include_gl, session, expected in [
+			(False, "A", 1), (False, "A", 1), (True, "A", 2), (True, "B", 3), (True, "A", 4)
+		]:
+			till["items"] = [{"session": session}]
+			blockers = [till, gl] if include_gl else [till]
+			na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, blockers))
+			with self.subTest(include_gl=include_gl, session=session, expected=expected):
+				self.assertEqual(self.alert.call_count, expected)
+
+	def test_bridge_refusal_code_is_in_precheck_hold(self):
+		payload = {"status": "Variance", "controls": [{"status": "Variance"}], "category": "2",
+		           "approvable": True, "error_code": "HSP-NA-GL-004"}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=payload):
+			check = na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)
+			result = na_mod.hold_and_alert(PROP_A, YESTERDAY, [check])
+		self.assertIn(payload["error_code"], result["message"])
+		self.assertIn(payload["error_code"], self.alert.call_args.args[-1])
+
+	def test_closed_log_allows_recovery_without_reposting(self):
+		self.tick("03:00")
+		frappe.db.set_value("Property", PROP_A, "business_date", YESTERDAY)
+		self.tick("03:15")
+		self.assertEqual(self.bd(), TODAY)
+		self.assertEqual(self.calls.count(PROP_A), 1)
+		self.assertEqual(self.closed(), [YESTERDAY])
+
+	def test_legacy_hold_tracks_control_and_total_amounts(self):
+		summary = {"status": "Variance", "controls": [{"account": "Clearing", "key": "clearing", "status": "Variance", "variance": 1}], "total_variance": 1}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=summary):
+			for value, total, expected in [(1, 1, 1), ("1.00", "1.0", 1), (999, 1, 2), (999, 999, 3)]:
+				summary["controls"][0]["variance"] = value
+				summary["total_variance"] = total
+				check = na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)
+				na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, [check]))
+				with self.subTest(value=value, total=total):
+					self.assertEqual(self.alert.call_count, expected)
+
+	def test_held_retry_crosses_midnight_before_daily_due_time(self):
+		self.setting("night_audit_time", "23:45")
+		self.result = {"held": True, "business_date": YESTERDAY}
+		self.tick("23:45")
+		with patch(__name__ + ".TODAY", d(1)):
+			self.tick("00:30")
+			self.assertEqual(self.calls.count(PROP_A), 1)
+			self.tick("00:45")
+		self.assertEqual(self.calls.count(PROP_A), 2)
+
+	def test_midnight_grace_deadline_across_two_days_of_ticks(self):
+		self.assert_midnight_schedule(30, "00:15")
+
+	def test_last_quarter_hour_grace_across_two_days_of_ticks(self):
+		self.assert_midnight_schedule(10, "00:00")
+
+	def assert_midnight_schedule(self, grace, expected):
+		self.setting("night_audit_time", "23:45")
+		self.setting("night_audit_grace_minutes", grace)
+		self.setting("night_audit_auto", 0, PROP_B)
+		predicted = na_mod.next_auto_run(PROP_A, YESTERDAY, get_datetime(f"{YESTERDAY} 23:45:00"))
+		for day in (TODAY, d(1)):
+			with patch(__name__ + ".TODAY", day):
+				for minute in range(0, 24 * 60, 15):
+					self.tick(f"{minute // 60:02d}:{minute % 60:02d}")
+		starts = frappe.get_all("Night Audit Log", filters={"property": PROP_A, "status": "Closed"},
+		                        pluck="started_at", order_by="started_at")
+		self.assertEqual(starts, [get_datetime(f"{day} {expected}:00") for day in (TODAY, d(1))])
+		self.assertEqual(get_datetime(predicted), starts[0])
+
+	def test_close_replay_logs_the_closed_business_date(self):
+		self.tick("03:00")
+		result = na_mod.record_run(PROP_A, "Manual", lambda: folio_mod.run_night_audit(PROP_A, YESTERDAY))
+		self.assertTrue(result["already_ran"])
+		log = next(row for row in self.logs() if row.status == "Skipped")
+		self.assertEqual((str(log.business_date), log.audit), (YESTERDAY, result["audit"]))
+		self.assertEqual(result["business_date"], YESTERDAY)
+		self.assertEqual(self.bd(), TODAY)
+
+	def test_late_manager_notes_leave_current_draft_intact(self):
+		self.tick("03:00")
+		na_mod.eod_progress(PROP_A, notes="Current notes")
+		with self.assertRaises(frappe.ValidationError):
+			na_mod.eod_progress(PROP_A, notes="Earlier notes", business_date=YESTERDAY)
+		draft = na_mod._draft(PROP_A, TODAY)
+		self.assertEqual(frappe.db.get_value("Night Audit Run", draft, "auditor_notes"), "Current notes")
+
+	def test_next_run_shows_spilled_grace_for_current_and_overdue_dates(self):
+		self.setting("night_audit_time", "23:45")
+		self.setting("night_audit_grace_minutes", 30)
+		now = get_datetime(f"{TODAY} 00:00:00")
+		for bd, due_day in ((YESTERDAY, TODAY), (TODAY, d(1))):
+			with self.subTest(bd=bd):
+				self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), f"{due_day} 00:15:00")
+
+	def test_held_retry_uses_creation_when_start_time_is_missing(self):
+		self.result = {"held": True, "business_date": YESTERDAY}
+		self.tick("03:00")
+		log = frappe.db.get_value("Night Audit Log", {"property": PROP_A})
+		frappe.db.set_value("Night Audit Log", log, {"started_at": None, "creation": f"{TODAY} 03:00:00"})
+		now = get_datetime(f"{TODAY} 03:30:00")
+		with patch.object(folio_mod, "now_datetime", return_value=now):
+			self.assertEqual(na_mod.next_auto_run(PROP_A, YESTERDAY, now), f"{TODAY} 04:00:00")
+		self.tick("03:45")
+		self.assertEqual(self.calls.count(PROP_A), 1)
+		self.tick("04:00")
+		self.assertEqual(self.calls.count(PROP_A), 2)
+
+	def test_next_auto_run_waits_for_day_to_be_eligible(self):
+		now = get_datetime(f"{TODAY} 02:00:00")
+		for offset in (0, 2):
+			with self.subTest(offset=offset):
+				self.assertEqual(na_mod.next_auto_run(PROP_A, d(offset), now), f"{d(offset + 1)} 03:00:00")
+
+	def test_next_auto_run_shows_hourly_retry_after_midnight(self):
+		self.setting("night_audit_time", "23:45")
+		self.result = {"held": True, "business_date": YESTERDAY}
+		self.tick("23:45")
+		now = get_datetime(f"{d(1)} 00:15:00")
+		with patch.object(folio_mod, "now_datetime", return_value=now):
+			self.assertEqual(na_mod.next_auto_run(PROP_A, YESTERDAY, now), f"{d(1)} 00:45:00")
+
+	def test_unsent_hold_marker_is_retried_until_delivery(self):
+		block = dict(key="open_tills", title="Tills", action="Close till", count=1)
+		self.alert.side_effect = [0, 1]
+		for expected in (False, True, False):
+			result = na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, [block]))
+			self.assertEqual(bool(result["alert_fingerprint"]), expected)
+		self.assertEqual(self.alert.call_count, 2)
+
+	def test_gl_approval_refuses_a_previous_business_date(self):
+		self.tick("03:00")
+		draft = na_mod._draft(PROP_A, TODAY, create=True)
+		before = frappe.db.get_value("Night Audit Run", draft, "acknowledgements")
+		with self.assertRaisesRegex(frappe.ValidationError, "business date"):
+			na_mod.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed yesterday", business_date=YESTERDAY)
+		self.assertEqual(frappe.db.get_value("Night Audit Run", draft, "acknowledgements"), before)
+
+	def test_replayed_close_returns_prior_figures_and_current_open_date(self):
+		make_reservation(PROP_A, self.rt, d(-2), d(2), status="Checked In", room=self.room)
+		first = folio_mod.run_night_audit(PROP_A, YESTERDAY)
+		self.assertGreater(first["amount_posted"], 0)
+		frappe.db.set_value("Property", PROP_A, "business_date", d(1))
+		replay = folio_mod.run_night_audit(PROP_A, YESTERDAY)
+		self.assertEqual(replay["next_business_date"], d(1))
+		for key in ("audit", "business_date", "room_charges_posted", "amount_posted", "fixed_charges_posted",
+		            "package_elements_posted", "no_shows_flagged"):
+			self.assertEqual(replay[key], first[key], key)
+
+	def test_wizard_session_reports_recovery_permission(self):
+		for role, expected in (("Accounts Manager", False), ("Finance", True)):
+			with self.subTest(role=role), patch.object(frappe, "get_roles", return_value=[role]):
+				self.assertEqual(na_mod._eod_state(PROP_A)["can_recover"], expected)
+
+	def test_spring_gap_daily_deadline_for_display_and_execution(self):
+		day, bd = "2026-03-08", "2026-03-07"
+		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})
+		self.setting("night_audit_time", "02:30")
+		self.setting("night_audit_auto", 0, PROP_B)
+		self.result = {"held": True, "business_date": bd}
+		with patch(__name__ + ".TODAY", day), patch("frappe.utils.get_system_timezone", return_value="America/New_York"):
+			for now in (get_datetime(bd + " 18:00:00"), get_datetime(day + " 01:45:00")):
+				with self.subTest(now=now):
+					self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), day + " 03:00:00")
+			for tick in ("03:00", "03:15"):
+				frappe.db.delete("Night Audit Log", {"property": PROP_A})
+				self.calls.clear()
+				self.tick(tick)
+				with self.subTest(tick=tick):
+					self.assertEqual(self.calls, [PROP_A])
+
+	def test_held_retry_waits_sixty_elapsed_minutes_over_spring_forward(self):
+		day, bd = "2026-03-08", "2026-03-07"
+		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})
+		self.setting("night_audit_time", "01:45")
+		self.setting("night_audit_auto", 0, PROP_B)
+		self.result = {"held": True, "business_date": bd}
+		with patch(__name__ + ".TODAY", day), patch("frappe.utils.get_system_timezone", return_value="America/New_York"):
+			self.tick("01:45")
+			self.assertEqual(self.calls.count(PROP_A), 1)
+			now = get_datetime(day + " 01:45:00")
+			with patch.object(folio_mod, "now_datetime", return_value=now), self.subTest(display=True):
+				self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), day + " 03:45:00")
+			for tick in ("03:00", "03:15", "03:30"):
+				self.tick(tick)
+				with self.subTest(tick=tick):
+					self.assertEqual(self.calls.count(PROP_A), 1)
+			self.tick("03:45")
+			self.assertEqual(self.calls.count(PROP_A), 2)
+
+	def test_held_retry_remembers_which_repeated_hour_was_logged(self):
+		bd = "2026-10-31"
+		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})
+		self.setting("night_audit_time", "00:00")
+		now = datetime(2026, 11, 1, 1, 45, fold=1)
+		with patch("frappe.utils.get_system_timezone", return_value="America/New_York"):
+			for fold, expected in ((0, "02:00:00"), (1, "02:45:00")):
+				frappe.db.delete("Night Audit Log", {"property": PROP_A})
+				with patch.object(na_mod, "now_datetime", return_value=now.replace(fold=fold)):
+					na_mod.record_run(PROP_A, "Scheduled", lambda: {"held": True, "business_date": bd})
+				with patch.object(folio_mod, "now_datetime", return_value=now), self.subTest(fold=fold):
+					self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), "2026-11-01 " + expected)

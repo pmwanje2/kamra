@@ -132,6 +132,32 @@ describe("FixedChargesPanel & EndOfDayWizard Step 9 Summary (P29 + P41)", () => 
     )
   })
 
+  it("shows a packless package amount without inventing a split count", async () => {
+    adoptUiLocale({ currency: "USD", currency_symbol: "$", locale: "en-US" })
+    await act(async () => root.render(<AuditSummaryCard currency="USD" summary={{ package_elements_amount: 25 }} />))
+    const label = Array.from(host.querySelectorAll("span")).find(el => el.textContent === "Package element splits")
+    expect(label?.parentElement?.parentElement?.querySelector(".text-lg")?.textContent).toBe("$25.00")
+  })
+
+  it("uses the audit currency symbol when the cached property uses USD", async () => {
+    adoptUiLocale({ currency: "USD", currency_symbol: "$", locale: "en-US" })
+    await act(async () => root.render(
+      <AuditSummaryCard currency="EUR" currencySymbol="€" summary={{ amount_posted: 25 }} />,
+    ))
+    expect(host.textContent).toContain("€25.00")
+    expect(host.textContent).not.toContain("$25.00")
+  })
+
+  it("shows a known fixed amount without inventing a missing count", async () => {
+    await act(async () => {
+      root.render(<AuditSummaryCard summary={{ fixed_charges_amount: 35 }} />)
+    })
+    const label = Array.from(host.querySelectorAll("span")).find(el => el.textContent === "Fixed charges posted")
+    const tile = label?.parentElement?.parentElement
+    expect(tile?.textContent).toContain("35")
+    expect(tile?.querySelector(".text-lg")?.textContent).not.toBe("0")
+  })
+
   it("renders AuditSummaryCard and EndOfDayWizard with exact 0dp/3dp precision and Step 9 itemised counts", async () => {
     adoptUiLocale({ currency: "KWD", currency_symbol: "KD ", locale: "en-US" })
     await act(async () => {

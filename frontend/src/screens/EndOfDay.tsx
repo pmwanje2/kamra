@@ -18,13 +18,11 @@ import { serverError } from "../lib/resource"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
-import { cur, fmtAmount } from "../lib/money"
+import { fmtAmount, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { fmtDay } from "./AuditPack"
 import { downloadCsv } from "../lib/csv"
 
-
-const amount = (n: unknown) => fmtAmount(n ?? 0)
 
 function Count({ label, n, warn, unverified }: { label: string; n: number; warn?: boolean; unverified?: boolean }) {
   const { t } = useT()
@@ -44,9 +42,13 @@ export default function EndOfDay() {
   const [rows, setRows] = useState<OverviewRow[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [histProp, setHistProp] = useState(getCurrentProperty())
-  const [history, setHistory] = useState<RunRow[]>([])
+  const [historyError, setHistoryError] = useState<{ key: string; message: string }>()
+  const historyLocale = useLocale(histProp)
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
+  const historyKey = JSON.stringify([histProp, from, to])
+  const [loadedHistory, setLoadedHistory] = useState<{ key: string; rows: RunRow[] }>()
+  const history = loadedHistory?.key === historyKey ? loadedHistory.rows : []
   const [busy, setBusy] = useState<string | null>(null)
 
   const loadOverview = useCallback(() => {
@@ -65,12 +67,22 @@ export default function EndOfDay() {
   const limit = from || to ? 400 : 60
   const loadHistory = useCallback(() => {
     if (!histProp) return
+    setLoadedHistory(undefined)
+    setHistoryError(undefined)
     let stale = false
     auditHistory(histProp, limit, from, to)
-      .then((r) => { if (!stale) setHistory(r) })
-      .catch(() => { if (!stale) setHistory([]) })
+      .then((r) => {
+        if (stale) return
+        setLoadedHistory({ key: historyKey, rows: r })
+        setHistoryError(undefined)
+      })
+      .catch((e) => {
+        if (stale) return
+        setLoadedHistory(undefined)
+        setHistoryError({ key: historyKey, message: serverError(e) })
+      })
     return () => { stale = true }
-  }, [histProp, from, to, limit])
+  }, [histProp, from, to, limit, historyKey])
   useEffect(loadHistory, [loadHistory])
 
   async function recover(property: string) {
@@ -91,7 +103,6 @@ export default function EndOfDay() {
     setErr(null)
     try {
       await rebuildAuditPack(audit)
-      loadHistory()
       loadOverview()
       navigate(`/end-of-day/pack/${encodeURIComponent(audit)}`)
     } catch (e) {
@@ -105,7 +116,7 @@ export default function EndOfDay() {
   const exportHistory = () =>
     downloadCsv(
       `night-audits-${histProp}${from ? `-from-${from}` : ""}${to ? `-to-${to}` : ""}`,
-      [t("Business date"), t("Status"), t("Trigger"), t("Room nights"), t("Posted {cur}", { cur: cur() }), t("No-shows"), t("Exceptions")],
+      [t("Business date"), t("Status"), t("Trigger"), t("Room nights"), t("Posted {cur}", { cur: historyLocale.currency }), t("No-shows"), t("Exceptions")],
       history.map((r) => [r.business_date, r.status, r.run_trigger || "Manual", r.room_charges_posted,
         r.amount_posted, r.no_shows_flagged, r.exceptions || 0]),
     )
@@ -188,7 +199,7 @@ export default function EndOfDay() {
                   {r.last_run?.run_trigger ? ` · ${t(r.last_run.run_trigger)}` : ""}
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {r.stuck_date && (
+                  {r.stuck_date && r.can_recover && (
                     <Button
                       variant="outline"
                       disabled={busy === r.property}
@@ -243,13 +254,19 @@ export default function EndOfDay() {
               <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
                 className="rounded-lg border border-control bg-surface px-2 py-1 text-sm" />
             </label>
-            <Button variant="outline" disabled={!history.length} onClick={exportHistory}>
+            <Button variant="outline" disabled={!history.length || !historyLocale.currency} onClick={exportHistory}>
               <Download className="size-4" aria-hidden />
               {t("Export CSV")}
             </Button>
           </div>
         </CardHeader>
         <CardContent className="pt-2">
+          {historyLocale.error && (
+            <div role="alert" className="mb-2 flex items-center gap-2 text-sm text-danger-ink">
+              {t("Could not load the billing currency.")}
+              <Button variant="outline" onClick={historyLocale.retry}>{t("Retry")}</Button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -258,7 +275,7 @@ export default function EndOfDay() {
                   <th className="py-2 pe-3 text-start">{t("Status")}</th>
                   <th className="py-2 pe-3 text-start">{t("Trigger")}</th>
                   <th className="py-2 pe-3 text-end">{t("Room nights")}</th>
-                  <th className="py-2 pe-3 text-end">{t("Posted {cur}", { cur: cur() })}</th>
+                  <th className="py-2 pe-3 text-end">{t("Posted {cur}", { cur: historyLocale.currency })}</th>
                   <th className="py-2 pe-3 text-end">{t("No-shows")}</th>
                   <th className="py-2 pe-3 text-end">{t("Exceptions")}</th>
                   <th className="py-2 text-end">{t("Audit pack")}</th>
@@ -273,7 +290,9 @@ export default function EndOfDay() {
                     </td>
                     <td className="py-2 pe-3 text-muted-ink">{t(r.run_trigger || "Manual")}</td>
                     <td className="py-2 pe-3 text-end tabular-nums">{r.room_charges_posted}</td>
-                    <td className="py-2 pe-3 text-end tabular-nums">{amount(r.amount_posted)}</td>
+                    <td className="py-2 pe-3 text-end tabular-nums">{historyLocale.currency
+                      ? fmtAmount(r.amount_posted, historyLocale.currency, historyLocale.decimals, historyLocale.locale)
+                      : "—"}</td>
                     <td className="py-2 pe-3 text-end tabular-nums">{r.no_shows_flagged}</td>
                     <td className="py-2 pe-3 text-end tabular-nums">{r.exceptions || 0}</td>
                     <td className="py-2 text-end">
@@ -301,7 +320,8 @@ export default function EndOfDay() {
                 {history.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-muted-ink">
-                      {t("No audits found.")}
+                      {historyError?.key === historyKey ? historyError.message
+                        : histProp && loadedHistory?.key !== historyKey ? t("Loading…") : t("No audits found.")}
                     </td>
                   </tr>
                 )}
