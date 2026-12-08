@@ -2760,6 +2760,10 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 	pairs = void_pairs(src)
 	if charge_rows and all(r in pairs for r in charge_rows):
 		frappe.throw("A voided line and its reversal stay on the folio they were posted to.")
+	batch = {}
+	if key:
+		from kamra.charge_transfer_receipts import selection_digest
+		batch["batch"] = selection_digest(set(charge_rows) - pairs)
 	for charge_row in charge_rows:
 		if charge_row in pairs:
 			continue
@@ -2781,7 +2785,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		dst.append("charges", {
 			# Zero-price moves have no ledger reversal. Keep the same source
 			# identity for every receiving child, independent of price or payer.
-			"transfer_origin": frappe.as_json({"folio": src.name, "charge": row.name}),
+			"transfer_origin": frappe.as_json({"folio": src.name, "charge": row.name, **batch}),
 			"posting_date": row.posting_date,
 			"stay_date": row.get("stay_date"),
 			"charge_type": row.charge_type,

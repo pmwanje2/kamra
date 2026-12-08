@@ -1,5 +1,7 @@
 """Resolve legacy keyed charge moves from their surviving batch evidence."""
 
+import hashlib
+import json
 from collections import defaultdict
 
 import frappe
@@ -80,7 +82,7 @@ def _exclude_posting_keys(rows):
 	return [r for r in rows if not r.legacy_key or (r.charge, r.src) not in owned]
 
 
-def legacy_batches(property_name=None, source_folio=None, targets=None, selection=None):
+def legacy_batches(property_name=None, source_folio=None, targets=None):
 	"""Yield complete batches for migration, or for a retry on one property and source."""
 	# A transfer writes source reversals, saves the receiving children, posts
 	# them to the destination ledger, then records one audit event for the batch.
@@ -173,29 +175,41 @@ def legacy_batches(property_name=None, source_folio=None, targets=None, selectio
 		keys = {p.retry_key for p in parts}
 		moved = len({p.charge for p in parts})
 		originals = {p.original for p in parts}
-		if len(originals) != moved or (selection is not None and originals != selection):
+		if len(originals) != moved:
 			continue
 		summary = (parts[0].rationale or "").partition(": ")[0]
 		if len(keys) == 1 and summary == f"Moved {moved} charges {source} → {target}":
 			yield receipt, source, target, keys.pop(), originals
 
 
-def legacy_replay(property_name, source, charge_rows, key):
-	"""Look up a retry within its source folio, including when its audit log was pruned."""
-	if not charge_rows:
-		return None
+def selection_digest(charge_rows):
+	"""Order-independent identity for the whole standing batch on each receiving row."""
+	encoded = json.dumps(sorted(charge_rows), separators=(",", ":")).encode("utf-8")
+	return hashlib.sha256(encoded).hexdigest()
+
+
+def _conflict():
+	frappe.throw(frappe._("This retry key already belongs to a different transfer."))
+
+
+def _historical_batch(property_name, source, key, *, has_receipt):
+	"""Return verified destination, surviving original IDs and any whole-batch digest.
+
+	None means there is no evidence for this source and key. A proven but
+	inconsistent history is a conflict, never permission to start another move.
+	"""
 	# Look up the key first so a new move never scans the historical batches.
 	params = {"property": property_name, "source": source, "key": key}
 	rows = frappe.db.sql("""SELECT c.name AS charge,c.parent AS target,%(source)s AS src,
-		       c.transfer_origin,IF(IFNULL(c.transfer_group_key,'')='' AND c.auto_posted=1,c.idempotency_key,NULL) AS legacy_key
+		       c.transfer_origin,c.amount,c.total,IF(IFNULL(c.transfer_group_key,'')='' AND c.auto_posted=1,c.idempotency_key,NULL) AS legacy_key
 		FROM `tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent AND f.property=%(property)s
-		WHERE c.parenttype='Folio' AND (c.transfer_group_key=%(key)s OR
+		WHERE c.parenttype='Folio' AND c.parent!=%(source)s AND (c.transfer_group_key=%(key)s OR
 		      (IFNULL(c.transfer_origin,'')='' AND IFNULL(c.transfer_group_key,'')='' AND c.idempotency_key=%(key)s))""", params, as_dict=True)
 	candidates = _exclude_posting_keys(rows)
 	if not candidates:
 		return None
-	selection = charge_rows
 	edges = set()
+	digests = set()
 	legacy = []
 	for row in candidates:
 		origin = frappe.parse_json(row.transfer_origin)
@@ -203,18 +217,101 @@ def legacy_replay(property_name, source, charge_rows, key):
 			legacy.append(row)
 		elif origin["folio"] == source:
 			edges.add((origin["charge"], row.charge, row.target))
+			if origin.get("batch"):
+				digests.add(origin["batch"])
 	if legacy:
 		targets = {row.target for row in legacy}
-		batches = [(target, len(originals)) for _, _, target, batch_key, originals in
-		           legacy_batches(property_name, source, targets, selection) if batch_key == key]
+		batches = [(target, originals) for _, _, target, batch_key, originals in
+		           legacy_batches(property_name, source, targets) if batch_key == key]
 		if batches:
-			return batches[0] if len(batches) == 1 and not edges else None
+			if len(batches) != 1 or edges:
+				_conflict()
+			target, originals = batches[0]
+			return target, originals, None
 		edges.update(_legacy_ledger_edges(params, legacy))
+		zero_rows = [row.charge for row in legacy if not row.amount and not row.total]
+		if zero_rows and not has_receipt and _unresolved_zero_move(params, zero_rows):
+			_conflict()
+	if not edges:
+		return None
 	destinations = {target for _, _, target in edges}
 	originals = {old for old, _, _ in edges}
-	if len(destinations) == 1 and originals == selection and len({new for _, new, _ in edges}) == len(selection):
-		return destinations.pop(), len(selection)
-	return None
+	if len(destinations) != 1 or len(digests) > 1 or len({new for _, new, _ in edges}) != len(originals):
+		_conflict()
+	return destinations.pop(), originals, next(iter(digests), None)
+
+
+def transfer_replay(src, selection, key, *, to_folio, to_reservation):
+	"""Verify the selection and destination before replaying or allowing a new move."""
+	receipts = frappe.db.sql("""SELECT reference_name, after_snapshot
+		FROM `tabAgent Action Log`
+		WHERE transfer_group_key=%s AND property=%s AND action_type='transfer_charges'
+		  AND reference_doctype='Folio' AND JSON_VALUE(after_snapshot, '$.from_folio')=%s
+		ORDER BY creation, name LIMIT 2""", (key, src.property, src.name))
+	if len(receipts) > 1:
+		_conflict()
+	if receipts:
+		target, snapshot = receipts[0]
+		data = frappe.parse_json(snapshot)
+		if len(selection) != int(data["moved"]) or selection.intersection(row.name for row in src.charges):
+			_conflict()
+		if "charges" in data and set(data["charges"]) != selection:
+			_conflict()
+	else:
+		target, data = None, {}
+
+	if "charges" not in data:
+		evidence = _historical_batch(src.property, src.name, key, has_receipt=bool(receipts))
+		if evidence:
+			destination, originals, digest = evidence
+			if target and target != destination:
+				_conflict()
+			if digest and digest != selection_digest(selection):
+				_conflict()
+			# A count-only receipt or a digest can corroborate an original
+			# batch after some of its receiving children have moved onward.
+			if not originals.issubset(selection) or (not target and not digest and originals != selection):
+				_conflict()
+			target = destination
+	if not target:
+		return None
+	if to_folio:
+		matches = target == to_folio
+	else:
+		# Validate indirect destinations without opening a new billing window
+		# during a retry. The original destination may have closed since then.
+		folio = frappe.db.get_value("Folio", {"property": src.property, "name": target},
+		                            ["reservation", "folio_type", "payee_type", "payee_company"], as_dict=True)
+		if to_reservation:
+			matches = (folio and folio.reservation == to_reservation and to_reservation != src.reservation
+			           and folio.folio_type == "Guest")
+		else:
+			company = src.reservation and frappe.db.get_value("Reservation", src.reservation, "company")
+			matches = (folio and company and folio.reservation == src.reservation and (
+				(folio.payee_type == "Company" and folio.payee_company == company)
+				or (folio.folio_type == "Company" and not folio.payee_type)))
+	if not matches:
+		_conflict()
+	return {"ok": True, "idempotent_replay": 1, "moved": len(selection), "to_folio": target}
+
+
+def _unresolved_zero_move(params, candidates):
+	"""A possible missing zero-price source proves neither a replay nor a fresh key.
+
+	Old zero-price moves did not write reversals. Once the batch audit has been
+	pruned, equal postings on two windows cannot identify a particular move.
+	"""
+	return frappe.db.sql("""SELECT 1
+		FROM `tabFolio Charge` c
+		JOIN `tabFolio Ledger Entry` dst ON dst.property=%(property)s AND dst.folio=c.parent
+		  AND dst.ledger='Guest' AND dst.source_doctype='Folio Charge' AND dst.source_name=c.name
+		  AND dst.debit=0 AND dst.credit=0
+		JOIN `tabFolio Ledger Entry` old ON old.property=dst.property AND old.folio=%(source)s
+		  AND old.ledger=dst.ledger AND old.source_doctype=dst.source_doctype AND old.debit=0 AND old.credit=0
+		  AND old.creation<=dst.creation AND old.transaction_code=dst.transaction_code
+		WHERE c.name IN %(candidates)s AND NOT EXISTS (
+		    SELECT 1 FROM `tabFolio Charge` present WHERE present.name=old.source_name)
+		LIMIT 1""", dict(params, candidates=tuple(candidates)))
 
 
 def _legacy_ledger_edges(params, candidates):
