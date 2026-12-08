@@ -51,13 +51,17 @@ class ReceiptFixture(AuditTestCase):
 		def lookup(doctype, filters=None, *args, **kw):
 			if doctype == "Payment Entry" and filters == pe.name and kw.get("as_dict"):
 				return frappe._dict({field: pe.get(field) for field in args[0]})
+			if doctype == "Payment Entry" and isinstance(filters, str) and filters != pe.name:
+				return None
 			if doctype == "Payment Entry" and isinstance(filters, dict):
 				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
 			return get_value(doctype, filters, *args, **kw)
 		def voucher_exists(dt, name, *args, **kwargs):
 			if dt == "Payment Entry" and isinstance(name, dict):
 				return name == {"name": pe.name, "reference_no": pe.reference_no}
-			if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry"):
+			if dt == "Payment Entry":
+				return name == pe.name
+			if (dt, name) == ("DocType", "Payment Entry"):
 				return True
 			return exists(dt, name, *args, **kwargs)
 		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe, "get_doc", side_effect=read), \
@@ -69,20 +73,125 @@ class ReceiptFixture(AuditTestCase):
 
 
 class TestPaymentReceipt(ReceiptFixture):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from kamra.tests.bridge_fields import ensure_bridge_field
+		ensure_bridge_field("Folio Payment", "payment_entry")
+
+	def test_transferred_voucher_keeps_prior_issues(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		with self.bridge() as (row, pe, _):
+			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
+			receipts.record_receipt_print(source.name, row.name)
+		move = transfer_folio_payment(source.name, row.name, dest, "Split payment", 5)
+		dest_doc = frappe.get_doc("Folio", dest)
+		with self.bridge() as (_, pe, permission), patch.object(receipts, "_read_folio", return_value=dest_doc):
+			child = dest_doc.payments[-1]
+			self.assertEqual(child.name, move["target_row"])
+			comment = frappe.get_doc(dict(doctype="Comment", comment_type="Info", reference_doctype="Payment Entry",
+				reference_name=pe.name, content="[RCPT-ISSUE] Printed"))
+			comment.db_insert()
+			identifier = child.transfer_group_key
+			child.transfer_group_key = "unlinked"
+			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
+			child.transfer_group_key = identifier
+			header = receipts.payment_receipt(dest, child.name)["header"]
+			self.assertEqual((header["receipt_no"], header["revision"]), (pe.name, 3))
+			permission.return_value = False
+			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
+
+	def test_cancelled_transfer_is_void_when_source_folio_is_hidden(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		with self.bridge() as (row, pe, _):
+			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		dest_doc = frappe.get_doc("Folio", dest)
+		with self.bridge() as (_, pe, permission), patch.object(receipts, "_read_folio", return_value=dest_doc):
+			pe.docstatus = 2
+			permission.return_value = False
+			header = receipts.payment_receipt(dest, child)["header"]
+			self.assertEqual(header["status"], "void")
+			self.assertNotEqual(header["receipt_no"], pe.name)
+			self.assertEqual(receipts.record_receipt_print(dest, child)["legend"], "VOID")
+
+	def test_hidden_source_print_advances_destination_copy(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		receipts.record_receipt_print(source.name, self.a)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		native = frappe.has_permission
+		def permitted(dt=None, ptype="read", doc=None, **kw):
+			if dt == "Folio" and ptype == "read" and getattr(doc, "name", doc) == source.name:
+				return False
+			return native(dt, ptype, doc, **kw)
+		with patch.object(frappe, "has_permission", side_effect=permitted):
+			result = receipts.record_receipt_print(dest, child)
+			self.assertEqual(result["legend"], "COPY 1")
+			self.assertNotIn(source.name, str(receipts.payment_receipt(dest, child)))
+
+	def test_transfer_history_follows_both_legacy_numbers(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		original = receipts.record_receipt_print(source.name, self.a)
+		with self.bridge() as (row, pe, _):
+			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
+		move = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)
+		child = move["target_row"]
+		copy = receipts.record_receipt_print(dest, child)
+		dest_doc = frappe.get_doc("Folio", dest)
+		with self.bridge() as (_, pe, _):
+			with patch.object(receipts, "_read_folio", return_value=dest_doc):
+				first = receipts.record_receipt_print(dest, child)
+			second = receipts.record_receipt_print(source.name, self.a)
+			self.assertEqual([r["legend"] for r in (original, copy, first, second)],
+			                 ["ORIGINAL", "COPY 1", "COPY 2", "COPY 3"])
+			self.assertEqual((first["receipt_no"], second["receipt_no"]), (pe.name, pe.name))
+
+	def test_deposit_history_checks_voucher_and_keeps_row_route(self):
+		from kamra.deposit import deposit_state
+		with self.bridge() as (row, pe, _):
+			doc = receipts._read_folio(self.folio)
+			row.payment_kind = "Security Deposit"
+			res = frappe.get_doc("Reservation", doc.reservation)
+			for owner, expected in ((doc.name, pe.name), ("OTHER", None)):
+				with self.subTest(owner=owner):
+					pe.kamra_ref = owner
+					event = next(h for h in deposit_state(res)["history"] if h.get("payment") == row.name)
+					self.assertEqual((event["folio"], event.get("payment_entry")), (self.folio, expected))
+
+	def test_applied_tax_invoice_excludes_levy_with_fixed_heading(self):
+		from kamra.localization import india
+		si = frappe._dict(name="INV", taxes=[{"description": "Tourism Levy", "tax_amount": 2}])
+		with patch("kamra.fiscal.fiscal_status", return_value=None), \
+				patch("kamra.api._resolve_billing_invoice", return_value=(si, si, "submitted")):
+			self.assertIsNone(receipts._applied_tax_invoice({}, ["INV"], {}, india, {"tax_label": "GST"}, "INR"))
+
+	def test_fiscalised_levy_only_applied_reference_stays_neutral(self):
+		from kamra.localization import india
+		from kamra.tests.test_fiscal_folio import FISCALISED
+		si = frappe._dict(name="INV", taxes=[{"description": "Tourism Levy", "tax_amount": 2}])
+		with patch("kamra.fiscal.fiscal_status", return_value={**FISCALISED, "sales_invoice": si.name}), \
+				patch("kamra.api._resolve_billing_invoice", return_value=(si, si, "submitted")):
+			self.assertIsNone(receipts._applied_tax_invoice({}, [si.name], {}, india, {"tax_label": "GST"}, "INR"))
+
 	def test_native_advance(self):
-		doc = frappe.get_doc("Folio", self.folio)
-		doc.payments[-1].payment_entry = "ACC-PAY-001"
-		pe = frappe._dict(name="ACC-PAY-001", kamra_ref=self.folio, mode_of_payment="Mobile Money", creation="2026-01-01 09:30:05",
-			owner="Administrator", received_amount=35, paid_to_account_currency="USD", docstatus=1)
-		get_doc, exists = frappe.get_doc, frappe.db.exists
-		def read(dt, *args, **kw):
-			if dt == "Folio":
-				return doc
-			if dt == "Payment Entry":
-				return pe
-			return get_doc(dt, *args, **kw)
-		with patch.object(frappe, "get_doc", side_effect=read), patch.object(frappe.db, "exists",
-			side_effect=lambda dt, key, *a, **k: True if "Payment Entry" in (dt, key) else exists(dt, key, *a, **k)), patch.object(frappe, "has_permission", return_value=True):
+		with self.bridge() as (_, pe, _):
+			pe.creation = "2026-01-01 09:30:05"
 			result = receipts.payment_receipt(self.folio, self.a)
 			h = result["header"]
 			self.assertEqual((h["kind"], h["receipt_no"], h["status"], str(h["received_on"])),
@@ -135,16 +244,45 @@ class TestPaymentReceipt(ReceiptFixture):
 			receipts.payment_receipt(self.folio, "missing")
 
 	def test_unreadable_native_receipt(self):
-		doc = frappe.get_doc("Folio", self.folio)
-		row = doc.payments[0]
-		row.reference = row.payment_entry = "ACC-PAY-002"
-		exists = frappe.db.exists
-		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe.db, "exists",
-			side_effect=lambda dt, key, *a, **k: True if "Payment Entry" in (dt, key) else exists(dt, key, *a, **k)), patch.object(frappe, "has_permission", return_value=False):
+		with self.bridge() as (row, pe, permission):
+			permission.return_value = False
 			result = receipts.payment_receipt(self.folio, self.a)
-			self.assertEqual(result["header"]["receipt_no"], f"{self.folio}/1")
+			self.assertEqual(result["header"]["receipt_no"], pe.name)
 			self.assertEqual(result["payment"]["mode"], row.mode)
 			self.assertIsNone(result["payment"]["reference"])
+
+	def test_unverified_explicit_voucher(self):
+		for field in ("payment_entry", "reversal_of"):
+			for exists in (False, True):
+				with self.subTest(field=field, exists=exists), self.bridge() as (row, pe, permission):
+					row.payment_entry = row.reference = None
+					row.set(field, pe.name)
+					pe.kamra_ref = "OTHER"
+					pe.references = [frappe._dict(reference_doctype="Sales Invoice", reference_name="SI-OTHER")]
+					if not exists:
+						row.set(field, "NO-SUCH-VOUCHER")
+						permission.return_value = False
+					result = receipts.payment_receipt(self.folio, row.name)
+					self.assertEqual(result["header"]["receipt_no"], f"{self.folio}/{row.idx}")
+					self.assertEqual(result["payment"]["mode"], row.mode)
+					self.assertEqual(result["applied_to"], [])
+
+	def test_restricted_viewer_prints_void_for_cancelled_voucher(self):
+		with self.bridge() as (row, pe, permission):
+			pe.docstatus = 2
+			permission.return_value = False
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["header"]["legend"], "VOID")
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["legend"], "VOID")
+
+	def test_legacy_payment_keeps_issue_history_after_partial_transfer(self):
+		with self.bridge() as (row, pe, _):
+			row.payment_entry = None
+			receipts.record_receipt_print(self.folio, row.name)
+			doc = receipts._read_folio(self.folio)
+			out = doc.append("payments", {"name": "UT-OUT", "amount": -5, "transferred_to": "OTHER",
+				"payment_entry": pe.name, "mode": row.mode, "payment_kind": row.payment_kind})
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 2)
+			self.assertEqual(receipts.record_receipt_print(self.folio, out.name)["revision"], 1)
 
 	def test_other_property(self):
 		other = make_property(self.properties[1])
@@ -203,11 +341,27 @@ class TestPaymentReceipt(ReceiptFixture):
 			self.assertEqual((first["status"], first["receipt_no"]), ("original", pe.name))
 			permission.return_value = False
 			h = receipts.payment_receipt(self.folio, row.name)["header"]
-			self.assertEqual((h["status"], h["receipt_no"]), ("copy", f"{self.folio}/{row.idx}"))
+			self.assertEqual((h["status"], h["receipt_no"]), ("copy", pe.name))
 			second = receipts.record_receipt_print(self.folio, row.name)
 			self.assertEqual((second["status"], second["revision"]), ("copy", 2))
 			self.assertEqual(frappe.db.count("Folio Reprint", {"folio": self.folio,
 				"reprint_of": "Payment Receipt", "internal_number": pe.name}), 2)
+
+	def test_applied_invoices_require_individual_invoice_read(self):
+		with self.bridge() as (row, pe, permission):
+			pe.references = [frappe._dict(reference_doctype="Sales Invoice", reference_name=name)
+			                 for name in ("SI-readable", "SI-restricted", "SI-readable")]
+			permission.side_effect = lambda dt, ptype=None, doc=None, **kw: (
+				dt != "Sales Invoice" or doc == "SI-readable")
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["applied_to"], ["SI-readable"])
+
+	def test_applied_invoices_require_payment_entry_read(self):
+		with self.bridge() as (row, pe, permission):
+			pe.references = [frappe._dict(reference_doctype=dt, reference_name=name) for dt, name in
+			                 (("Sales Order", "SO-1"), ("Sales Invoice", "SI-1"), ("Sales Invoice", "SI-2"))]
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["applied_to"], ["SI-1", "SI-2"])
+			permission.return_value = False
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["applied_to"], [])
 
 	def test_native_refund_marks_the_original_void(self):
 		with self.bridge() as (row, pe, _):
@@ -240,6 +394,20 @@ class TestPaymentReceipt(ReceiptFixture):
 			keys = {row[0] for row in csv.reader(stream) if row}
 		self.assertTrue({"Choose gross or net for the fixed rate.", "Unknown salutation.",
 			"Group reservations must be Confirmed or Held.", "Enter a reason to reprint this receipt."} <= keys)
+
+	def test_print_snapshots_totals_after_refunds(self):
+		# The fixture already holds a 20 advance against the one-night stay.
+		api.add_folio_payment(self.folio, "Cash", 980, kind="Advance")
+		row = api.add_folio_payment(self.folio, "Cash", 100, kind="Advance")["payments"][-1]["name"]
+		opened = receipts.payment_receipt(self.folio, row)
+		self.assertEqual((opened["running"]["paid_to_date"], opened["running"]["credit"]), (1100, 100))
+		for amount in (35, 65):
+			api.refund_folio_payment(self.folio, amount, payment_row=row, reason="Return overpayment")
+
+		logged = receipts.record_receipt_print(self.folio, row)
+		printed = logged["receipt"]
+		self.assertEqual((printed["header"]["status"], printed["header"]["revision"]), ("void", logged["revision"]))
+		self.assertEqual((printed["running"]["paid_to_date"], printed["running"]["credit"]), (1000, 0))
 
 	def test_partial_then_full_advance_refund(self):
 		def header():
@@ -281,19 +449,17 @@ class TestPaymentReceipt(ReceiptFixture):
 
 	def test_sales_order_deposit_uses_explicit_entry(self):
 		with self.bridge() as (row, pe, _):
-			pe.kamra_ref = None
 			pe.creation = "2026-03-01 10:11:12"
 			self.assert_linked_source(row, pe)
 
 	def test_transferred_in_receipt_uses_explicit_entry(self):
 		with self.bridge() as (row, pe, _):
-			row.transferred_from = pe.kamra_ref = "OTHER-FOLIO"
+			row.transferred_from = "OTHER-FOLIO"
 			pe.creation = "2026-03-01 10:11:12"
 			self.assert_linked_source(row, pe)
 
 	def test_explicit_reversal_link_keeps_native_details_and_separate_history(self):
 		with self.bridge() as (row, pe, _):
-			pe.kamra_ref = None
 			doc = receipts._read_folio(self.folio)
 			out = doc.append("payments", {"name": "UT-REV", "reversal_of": pe.name,
 				"amount": -20, "mode": row.mode, "payment_kind": "Refund"})
@@ -309,13 +475,13 @@ class TestPaymentReceipt(ReceiptFixture):
 			self.assert_linked_source(row, pe)
 			permission.return_value = False
 			preview = receipts.payment_receipt(self.folio, row.name)["header"]
-			self.assertEqual((preview["receipt_no"], preview["status"]), (f"{self.folio}/{row.idx}", "copy"))
+			self.assertEqual((preview["receipt_no"], preview["status"]), (pe.name, "copy"))
 			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 2)
 
 	def test_partial_transfer_in_prints_five_from_twenty(self):
 		with self.bridge() as (row, pe, _):
 			row.amount = 5
-			row.transferred_from = pe.kamra_ref = "SOURCE-FOLIO"
+			row.transferred_from = "SOURCE-FOLIO"
 			pe.received_amount = 20
 			pe.mode_of_payment = "MTN Mobile Money"
 			pe.creation = "2026-03-01 10:11:12"

@@ -69,6 +69,8 @@ class FiscalStayFixture(AuditTestCase):
 		super().setUpClass()
 		from kamra.tests.bridge_fields import ensure_bridge_field
 		ensure_bridge_field("Folio", "sales_invoice")
+		ensure_bridge_field("Folio", "customer")
+		ensure_bridge_field("Corporate Account", "customer")
 		ensure_bridge_field("Property", "company")
 
 	def setUp(self):
@@ -127,6 +129,68 @@ class FiscalFolioTests(FiscalStayFixture):
 		self.assertEqual(fiscal["qr"], FISCALISED["qr"])
 		self.assertEqual(fiscal["issued"], "2031-03-12 10:04:00")
 
+	def test_closed_standalone_folio_needs_no_bridge_executor(self):
+		import sys
+		from types import SimpleNamespace
+		from kamra.fiscal import fiscal_status
+		standalone = SimpleNamespace(get_bridge_script=lambda method: None)
+		with patch.dict(sys.modules, {"kamra.erp_bridge": standalone}):
+			self.assertIsNone(fiscal_status(frappe._dict(status="Closed")))
+
+	def test_checkout_verifies_reader_invoice_after_stale_stored_link(self):
+		self.settle()
+		with self.owned_fiscal_reader(FISCALISED):
+			frappe.db.set_value("Folio", self.folio, "sales_invoice", "SI-STALE")
+			row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+			printed = api.folio_invoice(self.folio)["document"]
+		self.assertEqual((printed["number"], printed["is_final"]), (row["sales_invoice"], row["fiscal_is_final"]))
+		self.assertEqual(row["sales_invoice"], INVOICE)
+		self.assertEqual(row["fiscal_state"], "fiscalised")
+		self.assertTrue(row["fiscal_is_final"])
+
+	def test_checkout_and_print_verify_guest_and_company_customer(self):
+		from kamra.tests.test_group_billing import _corp
+
+		self.settle()
+		corp = _corp()
+		frappe.db.set_value("Corporate Account", corp, "customer", "Corporate payer")
+		with self.owned_fiscal_reader(FISCALISED):
+			si = frappe.get_doc("Sales Invoice", INVOICE)
+			for stored in (INVOICE, "SI-STALE"):
+				for corporate in (False, True):
+					payer = "Corporate payer" if corporate else "Guest payer"
+					frappe.db.set_value("Folio", self.folio, dict(customer="Guest payer", sales_invoice=stored,
+						payee_type="Company" if corporate else "Guest", payee_company=corp if corporate else None))
+					for customer in ("Different customer", payer):
+						with self.subTest(stored=stored, corporate=corporate, customer=customer):
+							si.customer = customer
+							row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+							printed = api.folio_invoice(self.folio)["document"]
+							self.assertEqual((row["sales_invoice"] == INVOICE, printed["number"] == INVOICE),
+							                 (customer == payer, customer == payer))
+
+	def test_inherited_window_customer_for_stored_and_reader_invoice(self):
+		from kamra.tests.test_group_billing import _corp
+
+		self.settle()
+		corp = _corp()
+		frappe.db.set_value("Corporate Account", corp, "customer", "Company payer")
+		frappe.db.set_value("Reservation", self.res.name, "company", corp)
+		group = frappe.get_doc(dict(doctype="Group Booking", property=PROP_A, group_name="Invoice group",
+			check_in_date=TODAY, check_out_date=d(1), status="Confirmed", company=corp)).insert()
+		with self.owned_fiscal_reader(FISCALISED):
+			si = frappe.get_doc("Sales Invoice", INVOICE)
+			for kind in ("Company", "Group"):
+				for stored in (INVOICE, None):
+					frappe.db.set_value("Folio", self.folio, dict(folio_type=kind, customer="Guest payer",
+						group_booking=group.name if kind == "Group" else None, payee_type="Company",
+						payee_company=None, sales_invoice=stored))
+					for customer in ("Company payer", "Guest payer"):
+						with self.subTest(kind=kind, stored=stored, customer=customer):
+							si.customer = customer
+							printed = api.folio_invoice(self.folio)
+							self.assertEqual(printed["document"]["is_final"], customer == "Company payer")
+
 	def test_efris_pending_is_never_presented_as_a_final_invoice(self):
 		internal = self.settle()
 		pending = {"state": "pending", "sales_invoice": INVOICE, "efris_status": "Failed"}
@@ -143,6 +207,8 @@ class FiscalFolioTests(FiscalStayFixture):
 	def test_a_closed_folio_whose_invoice_is_not_issued_yet_shows_pending_not_the_internal_number(self):
 		internal = self.settle()
 		with fiscal_reader({"state": "pending", "sales_invoice": None}):
+			row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+			self.assertEqual(row["fiscal_state"], "pending")
 			document = api.folio_invoice(self.folio)["document"]
 		self.assertFalse(document["is_final"])
 		self.assertNotEqual(document["number"], internal)
@@ -454,11 +520,14 @@ class FiscalFolioTests(FiscalStayFixture):
 				"tax_template": template,
 			}
 			with fiscal_reader(reader_ans), \
-					patch("frappe.get_doc", side_effect=lambda dt, nm=None, *a, **k:
-					      fake_si if dt == "Sales Invoice" and nm == INVOICE else real_get_doc(dt, nm, *a, **k)), \
+					patch("frappe.get_doc", side_effect=lambda dt, *a, **k:
+					      fake_si if dt == "Sales Invoice" and a == (INVOICE,) else real_get_doc(dt, *a, **k)), \
 					patch("frappe.db.exists", side_effect=lambda dt, nm=None, *a, **k:
 					      True if dt == "DocType" and nm == "Sales Invoice" else real_exists(dt, nm, *a, **k)):
-				return api.folio_invoice(self.folio)
+				printed = api.folio_invoice(self.folio)
+				row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+				self.assertEqual(row["fiscal_tax_invoice"], printed["document"]["title"] == "Tax Invoice")
+				return printed
 
 		# 2% Tourism Levy only (0% VAT): bridge reports charges_tax=1, yet title MUST stay neutral "Invoice".
 		levy_inv = _run(
@@ -677,7 +746,7 @@ class OwnedSalesInvoiceFixture:
 			if frappe.db.table_exists("Sales Invoice"):
 				raise RuntimeError("Cannot provision Sales Invoice over an existing table")
 			fields = (
-				("company", "Data"), ("currency", "Data"), ("kamra_ref", "Data"),
+				("company", "Data"), ("currency", "Data"), ("kamra_ref", "Data"), ("customer", "Data"),
 				("grand_total", "Currency"), ("rounded_total", "Currency"),
 				("return_against", "Data"), ("is_return", "Check"), ("update_outstanding_for_self", "Check"),
 			)
@@ -757,8 +826,8 @@ class RestrictedFiscalInvoiceTest(OwnedSalesInvoiceFixture, FiscalStayFixture):
 
 		self.assertEqual(data["tax_source"], "accounting_unavailable")
 		self.assertEqual(data["tax_summary"], [])
-		self.assertTrue(data["document"]["is_final"])
-		self.assertEqual(data["document"]["title"], "Invoice")
+		self.assertFalse(data["document"]["is_final"])
+		self.assertEqual(data["document"]["title"], "Fiscal status unavailable")
 		self.assertIsNone(data["fiscal"]["charges_tax"])
 		self.assertIsNone(data["fiscal"]["tax_template"])
 

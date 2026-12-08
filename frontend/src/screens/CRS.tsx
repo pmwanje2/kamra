@@ -1,4 +1,5 @@
 import { NoPaymentMethods } from "../components/TenderPicker"
+import { PostedReceiptLinks, reserveReceiptTab, type ReceiptLink, type ReceiptRow, usePostedReceipt } from "../components/DepositPanel"
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Search, BedDouble, MapPin, Loader2, Plus, X, Printer, ExternalLink } from "lucide-react"
@@ -82,6 +83,7 @@ interface ItineraryLeg extends QuotedLeg {
   cancellation_fee: number
 }
 export interface Itinerary {
+  receipts?: ReceiptRow[]
   name: string
   guest_name: string
   phone: string | null
@@ -98,6 +100,7 @@ export interface Itinerary {
   advance_held_cancelled: number | null
 }
 interface AdvancePlan {
+  print_preferences?: Record<string, string>
   currency_decimals?: number
   currency: string
   payment_modes: string[]
@@ -500,6 +503,8 @@ export default function CRS() {
  * changed, paid or cancelled from its own reservation. */
 function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => void; onChanged: () => void }) {
   const { t } = useT()
+  const { posted } = usePostedReceipt(null)
+  const [recent, setRecent] = useState<ReceiptLink[]>([])
   const [d, setD] = useState<Itinerary | null>(null)
   const [preview, setPreview] = useState<CancelPreview | null>(null)
   const [picked, setReason] = useState("")
@@ -562,20 +567,34 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
   async function takeAdvance() {
     if (!adv?.plan || !advanceMode || Number(adv.amount) !== adv.plan.amount) return
     const request = ++latestPlan.current
+    const tabs = new Map<string, Window | null>()
     setBusy(true)
     setError(null)
     try {
       const properties = new Set(adv.plan.legs.filter(leg => leg.share > 0).map(leg => leg.property))
       if (!properties.size || [...properties].some(property => !property)) throw new Error(t("Select a property."))
+      for (const leg of adv.plan.legs) {
+        if (leg.share > 0) tabs.set(leg.reservation, reserveReceiptTab(adv.plan.print_preferences?.[leg.property]))
+      }
       for (const property of properties) {
         await ensureUnlocked(property)
         if (request !== latestPlan.current) return
       }
-      setD(await call<Itinerary>("kamra.crs.record_trip_advance", {
-        itinerary: name, amount: adv.plan.amount, mode: advanceMode, idempotency_key: adv.key }))
+      const result = await call<Itinerary & {receipt_folios?: {reservation: string; folio: string}[]}>("kamra.crs.record_trip_advance", {
+        itinerary: name, amount: adv.plan.amount, mode: advanceMode, idempotency_key: adv.key })
+      setD(result)
+      const links = await Promise.all((result.receipt_folios ?? []).map(async ({reservation, folio}) => {
+        const link = await posted(folio, adv.key, tabs.get(reservation) ?? null)
+        tabs.delete(reservation)
+        return link
+      }))
+      setRecent(links.filter((link): link is ReceiptLink => !!link))
       setAdv(null)
       onChanged()
-    } catch (e) { setError(serverError(e)) } finally { setBusy(false) }
+    } catch (e) { setError(serverError(e)) } finally {
+      tabs.forEach(tab => tab?.close())
+      setBusy(false)
+    }
   }
 
   const liveLeg = d?.legs.find(l => ["Confirmed", "Checked In", "Held", "Pending Payment"].includes(l.status)) ?? d?.legs[0]
@@ -591,6 +610,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
           <Link to={`/trip/${encodeURIComponent(name)}`}>
             <Button variant="outline"><Printer className="size-4" />{t("Confirmation")}</Button>
           </Link>
+          <PostedReceiptLinks rows={d?.receipts} recent={recent} />
           {canAdvance && !adv && d?.total != null && (
             <Button variant="outline" onClick={() => planAdvance()}>{t("Take trip advance")}</Button>
           )}

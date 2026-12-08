@@ -1714,9 +1714,11 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 
 
 
-def _pin_guard(folio: str, pin=None):
+def _pin_guard(folio: str, pin=None, *, property=None):
 	from kamra.authz import require_cashier_pin
-	require_cashier_pin(frappe.db.get_value("Folio", folio, "property"), pin)
+	if property is None:
+		property = frappe.db.get_value("Folio", folio, "property")
+	require_cashier_pin(property, pin)
 
 
 _fresh_receipt = ContextVar("kamra_fresh_receipt", default=False)
@@ -1941,6 +1943,7 @@ def add_folio_payments(payments, pin: str | None = None):
 		if float(row.get("amount") or 0) <= 0:
 			frappe.throw(f"Payment {i}: the amount must be positive.")
 	folios: list[str] = []
+	rows = []
 	# a savepoint, so a refused row undoes the rows before it even when the
 	# caller keeps the transaction open (a request would roll back anyway)
 	_with_snapshot_retry(lambda: _lock_folio_scope(
@@ -1949,19 +1952,25 @@ def add_folio_payments(payments, pin: str | None = None):
 	frappe.db.savepoint("split_payment")
 	try:
 		for row in payments:
-			add_folio_payment(
+			posted = add_folio_payment(
 				row["folio"], row["mode"], float(row["amount"]),
 				reference=(row.get("reference") or "").strip() or None,
 				pin=pin, kind=row.get("kind") or "Payment",
 				currency=row.get("currency"),
 				idempotency_key=row.get("idempotency_key"),
 			)
+			if posted.get("idempotent_replay"):
+				key = row["idempotency_key"].strip()
+				payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key)
+			else:
+				payment = posted["payments"][-1]
+			rows.append(dict(folio=row["folio"], payment=payment["name"], kind=payment["payment_kind"]))
 			if row["folio"] not in folios:
 				folios.append(row["folio"])
 	except Exception:
 		frappe.db.rollback(save_point="split_payment")
 		raise
-	return {"posted": len(payments), "folios": folios}
+	return {"posted": len(payments), "folios": folios, "rows": rows}
 
 
 def _booked_correction_script(doc, row_name, method):
@@ -2543,9 +2552,9 @@ def _is_snapshot_conflict(exc: Exception) -> bool:
 	return "Record has changed since last read" in str(exc)
 
 
-def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False) -> None:
+def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False, lock_groups=False) -> None:
 	"""Lock Reservations and every Folio a posting/correction/split/move may
-	touch in one canonical order (Reservation ascending, then Folio ascending)
+	touch in one canonical order (Reservation, optional Group Booking, then Folio, each ascending)
 	before any write, so concurrent writers serialize cleanly without AB/BA
 	deadlocks or mid-transaction MariaDB 11.8 snapshot conflicts (1020)."""
 	res_ids = {r for r in (reservations or ()) if r}
@@ -2587,10 +2596,12 @@ def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False
 		                            pluck="property", distinct=True)
 		for property_name in sorted(p for p in properties if p):
 			lock_property_for_inventory(property_name)
-		frappe.db.sql(
-			"SELECT name FROM `tabReservation` WHERE name IN %s ORDER BY name FOR UPDATE",
+		locked_reservations = frappe.db.sql(
+			"SELECT group_booking FROM `tabReservation` WHERE name IN %s ORDER BY name FOR UPDATE",
 			(tuple(sorted(res_ids)),),
 		)
+		if lock_groups:
+			group_ids.update(group for (group,) in locked_reservations if group)
 		for fname in frappe.get_all(
 			"Folio",
 			filters={"reservation": ("in", sorted(res_ids)), "status": "Open"},
@@ -2598,6 +2609,12 @@ def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False
 		):
 			folio_ids.add(fname)
 	if group_ids:
+		if lock_groups:
+			# Keyed group settlement also takes the group lock before its folios.
+			frappe.db.sql(
+				"SELECT name FROM `tabGroup Booking` WHERE name IN %s ORDER BY name FOR UPDATE",
+				(tuple(sorted(group_ids)),),
+			)
 		for fname in frappe.get_all(
 			"Folio",
 			filters={
@@ -2723,7 +2740,7 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 			frappe.db.get_value("Folio Charge", charge_row, "reservation"),
 		) if r
 	]
-	_lock_folio_scope(reservations=lock_res, folios=[folio])
+	_lock_folio_scope(reservations=lock_res, folios=[folio], lock_groups=True)
 	doc = frappe.get_doc("Folio", folio)
 	if key:
 		done = [c for c in doc.charges if c.get("idempotency_key") == key]
@@ -3001,9 +3018,9 @@ def post_stay_charge(reservation: str, charge_type: str, description: str,
 def _post_stay_charge_once(reservation: str, charge_type: str, description: str,
                            amount: float, gst_rate: float = 0, is_alcohol: int = 0,
                            transaction_code: str | None = None):
-	# Lock Reservation -> every open/target Folio (incl. Group Master & Room targets)
+	# Lock Reservation -> Group Booking -> every open or routed Folio
 	# before any read or write so concurrent posts/corrections serialize cleanly.
-	_lock_folio_scope(reservations=[reservation])
+	_lock_folio_scope(reservations=[reservation], lock_groups=True)
 	res = frappe.get_doc("Reservation", reservation)
 	if res.status not in ("Confirmed", "Checked In", "Checked Out"):
 		frappe.throw("Reservation is not active.")
@@ -3795,6 +3812,13 @@ def reservation_folios(reservation: str):
 			r["company"] = r.payee_company or group_company or stay_company
 		if r.payee_type == "Travel Agent" and r.payee_agent:
 			r["agent_name"] = agent_names.get(r.payee_agent) or r.payee_agent
+	from kamra.folio import receipt_rows
+	by_name = {r.name: r for r in rows}
+	for r in rows:
+		r["receipts"] = []
+	if by_name:
+		for receipt in receipt_rows({"name": ("in", list(by_name)), "property": property}):
+			by_name[receipt.folio]["receipts"].append(receipt)
 	_filter_folio_invoice_refs(rows, property)
 	return rows
 
@@ -3809,7 +3833,7 @@ def group_master_folio(group_booking: str):
 
 def _select_group_folio(group_booking: str, *, open_only: bool = False,
                         window_no: int | None = None,
-                        property: str | None = None):
+                        property: str | None = None, for_update: bool = False):
 	"""Deterministically select a Group Master folio window.
 
 	When `window_no` is given, match that exact window (1..window_cap) only
@@ -3827,19 +3851,10 @@ def _select_group_folio(group_booking: str, *, open_only: bool = False,
 		if not 1 <= win <= cap:
 			frappe.throw(_("Window must be from 1 to {0}.").format(cap))
 		filters["window_no"] = ("in", [0, 1]) if win == 1 else win
-		rows = frappe.get_all(
-			"Folio",
-			filters=filters,
-			fields=["name", "status", "balance", "window_no"],
-			order_by="creation desc",
-			limit=1,
-		)
-		return rows[0] if rows else None
-	rows = frappe.get_all(
-		"Folio",
-		filters=filters,
-		fields=["name", "status", "balance", "window_no"],
-		order_by="creation desc",
+	rows = frappe.db.get_values(
+		"Folio", filters, ["name", "status", "balance", "window_no"],
+		order_by="creation desc, name desc", limit=1 if window_no is not None else None,
+		as_dict=True, for_update=for_update,
 	)
 	if not rows:
 		return None
@@ -3931,13 +3946,58 @@ def set_pays_own_charges(reservation: str, value: int = 1):
 	return {"ok": True, "reservation": res.name, "pays_own_charges": value}
 
 
+def _lock_group_settlement(group_booking, window_no, idempotency_key):
+	gb = frappe.get_doc("Group Booking", group_booking)
+	from kamra.authz import assert_property_access
+	assert_property_access(gb.property)
+	key = None
+	from kamra.folio import current_locking_read
+	with current_locking_read():
+		frappe.db.get_value("Group Booking", gb.name, "name", for_update=True)
+		if idempotency_key:
+			from hashlib import sha256
+			scope = json.dumps([gb.name, window_no, idempotency_key])
+			key = "group:" + sha256(scope.encode()).hexdigest()
+			# A replay follows its receipt even if another window is preferred now.
+			replay = frappe.db.sql("""
+				SELECT p.name, p.payment_kind, p.parent
+				FROM `tabFolio Payment` p
+				JOIN `tabFolio` f ON f.name = p.parent
+				WHERE f.group_booking = %s AND f.folio_type = 'Group' AND f.property = %s
+				  AND p.parenttype = 'Folio' AND p.parentfield = 'payments'
+				  AND p.payment_kind = 'Payment' AND p.idempotency_key = %s
+				ORDER BY p.creation, p.name LIMIT 1 FOR UPDATE
+			""", (gb.name, gb.property, key), as_dict=True)
+			if replay:
+				row = replay[0]
+				parent = frappe.db.get_value("Folio", row.parent, "*", as_dict=True, for_update=True)
+				return gb, frappe.get_doc({"doctype": "Folio", **parent}), key, row
+		selected = _select_group_folio(gb.name, open_only=True, window_no=window_no)
+		current = _select_group_folio(gb.name, open_only=True, window_no=window_no, for_update=True)
+		if (current and current.name) != (selected and selected.name):
+			frappe.throw(_("The folio changed in another transaction. Retry the payment in a new transaction."), frappe.TimestampMismatchError)
+		if not selected:
+			frappe.throw(_("This group has no open group bill."))
+		folio = selected.name
+		# The group and selected window are locked. Its legacy lead-room link
+		# does not put any guest window in the scope of this settlement.
+		locked = frappe.get_doc("Folio", folio, for_update=True)
+	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
+		frappe.throw(_("This group has no open group bill."))
+	if locked.status != "Open":
+		frappe.throw(_("This group has no open group bill."))
+	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
+		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."), frappe.TimestampMismatchError)
+	return gb, locked, key, None
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Finance", "Front Desk", "Kamra Agent")
 def settle_group_bill(group_booking: str, mode: str | None = None,
                       amount: float | None = None, to_city_ledger: int = 0,
                       reference: str | None = None, pin: str | None = None,
                       credit_override_reason: str | None = None,
-                      window_no: int | None = None):
+                      window_no: int | None = None, idempotency_key: str | None = None):
 	"""Settle the group's master bill: take a payment on it (`mode`, and
 	`amount`, default the whole balance) or, for a group whose company has
 	credit, move the balance to the city ledger. Pass `window_no` (1-8) to
@@ -3945,25 +4005,21 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	the lowest open window. The bill closes (and is invoiced) once nothing is
 	left on it. Allowed while rooms are still in house: the reply warns, and
 	their later charges open a new group bill."""
-	gb = frappe.get_doc("Group Booking", group_booking)
-	from kamra.authz import assert_property_access
-	assert_property_access(gb.property)
-	selected = _select_group_folio(gb.name, open_only=True, window_no=window_no)
-	folio = selected.name if selected else None
-	if not folio:
-		frappe.throw(_("This group has no open group bill."))
+	gb, locked, key, replay = _lock_group_settlement(
+		group_booking, window_no, None if int(to_city_ledger or 0) else idempotency_key,
+	)
+	folio = locked.name
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.folio import settlement_balance
 	places = _currency_places(gb.property)
 	eps = 0.5 * (10 ** -places)
-	_lock_folio_scope(folios=[folio])
-	locked = frappe.get_doc("Folio", folio, for_update=True)
-	if locked.status != "Open" or locked.property != gb.property:
-		frappe.throw(_("This group has no open group bill."))
-	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
-		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."))
-	balance = _round_currency(settlement_balance(locked), places)
-	if int(to_city_ledger or 0) and balance > eps:
+	rows = []
+	balance = _round_currency(settlement_balance(locked, for_update=bool(replay)), places)
+	if replay:
+		_pin_guard(folio, pin, property=locked.property)
+		if frappe.has_permission("Folio", "read", doc=locked):
+			rows.append(dict(folio=folio, payment=replay.name, kind=replay.payment_kind))
+	elif int(to_city_ledger or 0) and balance > eps:
 		company = locked.payee_company or gb.company
 		if not company:
 			frappe.throw(_("Only a company group can go to the city ledger."))
@@ -3973,16 +4029,22 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	elif balance > eps:
 		if not mode:
 			frappe.throw(_("Choose how the group bill is paid."))
-		add_folio_payment(folio, mode, flt(amount) or balance,
-		                  reference=reference, pin=pin)
-	balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
+		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin, idempotency_key=key)
+		if frappe.has_permission("Folio", "read", doc=locked):
+			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
+			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
+	if not replay:
+		balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
 	out = {
 		"folio": folio,
-		"window_no": int(selected.get("window_no") or 1),
+		"window_no": int(locked.get("window_no") or 1),
+		"rows": rows,
 		"balance": balance,
 		"closed": False,
 	}
-	if abs(balance) <= eps:
+	if replay and locked.status == "Closed":
+		out.update(closed=True, invoice_number=locked.invoice_number)
+	elif not replay and abs(balance) <= eps:
 		out["invoice_number"] = close_folio(folio, pin=pin)["invoice_number"]
 		out["closed"] = True
 	in_house = frappe.db.count("Reservation", {"group_booking": gb.name,
@@ -5017,17 +5079,48 @@ def _si_matches_folio_scope(si, prop, prop_currency: str | None) -> bool:
 	return True
 
 
-def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None):
+def _invoice_customer(doc, prop):
+	from kamra.payment_transfers import window_payer
+
+	stay_company = group_company = None
+	if not doc.get("payee_company") and doc.get("payee_type") in (None, "", "Company"):
+		if doc.get("folio_type") == "Company" and doc.get("reservation"):
+			stay_company = frappe.db.get_value("Reservation", doc.reservation, "company")
+		elif doc.get("folio_type") == "Group" and doc.get("group_booking"):
+			group_company = frappe.db.get_value("Group Booking", doc.group_booking, "company")
+	payee, company = window_payer(doc, stay_company, group_company)
+	if payee == "Company" and company and frappe.get_meta("Corporate Account").has_field("customer"):
+		customer = frappe.db.get_value("Corporate Account", company, "customer")
+		if customer:
+			return customer
+	if doc.get("customer"):
+		return doc.get("customer")
+	if doc.get("guest") and frappe.get_meta("Guest").has_field("customer"):
+		customer = frappe.db.get_value("Guest", doc.guest, "customer")
+		if customer:
+			return customer
+	if prop and prop.get("walk_in_customer"):
+		return prop.get("walk_in_customer")
+	if doc.get("reservation") and frappe.db.exists("DocType", "Customer"):
+		guest_name = frappe.db.get_value("Reservation", doc.reservation, "guest_name")
+		if guest_name:
+			return frappe.db.get_value("Customer", {"customer_name": guest_name}, "name")
+	return None
+
+
+def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None, *,
+                               candidate=None, for_update=False, saved_revision=False):
 	"""Resolve the active submitted accounting Sales Invoice for a bridged folio.
 
 	Enforces native Sales Invoice read permission (role, doc-level, and User
 	Permissions), Company/currency isolation, explicit bridge folio linkage
 	(`kamra_ref == doc.name`), and follows `kamra_rebill_of` when a linked
-	invoice was cancelled or credited and replaced. Never imports accounting
+	invoice was cancelled or credited and replaced. A saved revision stops at
+	the named invoice once its own ancestry has been verified. Never imports accounting
 	internals. Returns `(current_si, source_si, state)` where `state` is one of
-	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, or `"unavailable"`.
+	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, `"wrong_customer"`, or `"unavailable"`.
 	"""
-	si_name = doc.get("sales_invoice")
+	si_name = candidate or doc.get("sales_invoice")
 	if not si_name:
 		return None, None, "none"
 	try:
@@ -5035,13 +5128,19 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 			return None, None, "unavailable"
 		if not frappe.has_permission("Sales Invoice", ptype="read"):
 			return None, None, "unavailable"
-		si = frappe.get_doc("Sales Invoice", si_name)
-	except Exception:
+		lock = {"for_update": True} if for_update else {}
+		si = frappe.get_doc("Sales Invoice", si_name, **lock)
+	except Exception as exc:
+		if for_update and _is_snapshot_conflict(exc):
+			raise
 		return None, None, "unavailable"
 	if not frappe.has_permission("Sales Invoice", ptype="read", doc=si):
 		return None, None, "unavailable"
 	if not _si_matches_folio_scope(si, prop, prop_currency):
 		return None, None, "unavailable"
+	customer = _invoice_customer(doc, prop)
+	if (si.get("customer") or None) != (customer or None):
+		return None, None, "wrong_customer"
 	if si.docstatus == 0:
 		return None, None, "not_final"
 
@@ -5057,8 +5156,9 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 				pluck="name", order_by="docstatus asc, creation desc, name asc",
 			)
 			for candidate in candidates:
-				row = si if candidate == si.name else frappe.get_doc("Sales Invoice", candidate)
+				row = si if candidate == si.name else frappe.get_doc("Sales Invoice", candidate, **lock)
 				if (row.get(field) == name and row.docstatus in (1, 2) and not row.get("is_return")
+				        and (row.get("customer") or None) == (customer or None)
 				        and _si_matches_folio_scope(row, prop, prop_currency)):
 					rows.append(row)
 		return rows
@@ -5071,19 +5171,23 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 		scope = {"company": prop.get("company") if prop else None, "currency": prop_currency}
 		if indexed and not all(scope.values()):
 			return None, None, "unavailable"
+		if customer or (indexed and frappe.db.has_column("Sales Invoice", "customer")):
+			scope["customer"] = customer or ["is", "not set"]
 		active, paths = _active_folio_invoices(
-			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents,
+			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents, for_update=for_update,
+			saved_revision=saved_revision,
 		)
 		if doc.name not in active:
 			if doc.name in paths and si.docstatus == 2 and si.get("kamra_ref") == doc.name:
 				return None, None, "cancelled"
 			return None, None, "not_final" if doc.name in paths else "unavailable"
 		path = paths[doc.name]
-		if not _readable_invoice_names(path, filter_list=indexed).issuperset(path):
+		if not _readable_invoice_names(path, filter_list=indexed, for_update=for_update).issuperset(path):
 			return None, None, "unavailable"
 		current = active[doc.name].name
-		return (si if current == si.name else frappe.get_doc("Sales Invoice", current),
-		        si if path[0] == si.name else frappe.get_doc("Sales Invoice", path[0]), "submitted")
+		return (si if current == si.name else frappe.get_doc("Sales Invoice", current, **lock),
+		        si if path[0] == si.name else frappe.get_doc("Sales Invoice", path[0], **lock),
+		        "cancelled" if saved_revision and si.docstatus == 2 else "submitted")
 	except (frappe.DoesNotExistError, frappe.PermissionError, frappe.db.TableMissingError):
 		return None, None, "unavailable"
 
@@ -5096,47 +5200,66 @@ def _load_accounting_invoice(doc, prop=None, prop_currency: str | None = None):
 	return si
 
 
-def _erp_credited_total(si, folio, prop=None, prop_currency: str | None = None) -> float:
-	"""Sum submitted, readable ERP Credit Notes (Sales Invoice with is_return=1)
-	against the active accounting Sales Invoice."""
-	if si is None or not si.get("name"):
-		return 0.0
+def _resolve_billing_invoice(doc, prop, currency, reader_invoice, *, for_update=False):
+	"""Resolve the stored invoice first, then verify a distinct fiscal reader candidate."""
+	resolved = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency, for_update=for_update)
+	if resolved[0] is None and reader_invoice and reader_invoice != doc.get("sales_invoice"):
+		fallback = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency, candidate=reader_invoice, for_update=for_update)
+		if fallback[0] is not None or resolved[2] == "none" or fallback[2] == "wrong_customer":
+			return fallback
+	return resolved
+
+
+def _readable_invoice_returns(si, folio, *, for_update=False, require_complete=False):
+	"""Read submitted returns belonging to the verified invoice and its payer."""
+	def unavailable():
+		if require_complete:
+			frappe.throw(_("The folio balance could not be verified."))
+		return []
+
+	if not frappe.has_permission("Sales Invoice", ptype="read"):
+		return unavailable()
+	filters = {"return_against": si.name, "is_return": 1, "docstatus": 1}
 	try:
-		if not frappe.has_permission("Sales Invoice", ptype="read"):
-			return 0.0
-		names = frappe.get_all(
-			"Sales Invoice",
-			filters={"return_against": si.name, "is_return": 1, "docstatus": 1},
-			pluck="name",
-		)
-	except Exception:
-		return 0.0
-	from decimal import Decimal
-
-	from kamra.ledger import _round_currency
-	from kamra.pricing import _minor_unit
-
-	total = Decimal(0)
-	si_company = si.get("company")
-	si_currency = si.get("currency")
-	places = max(_minor_unit(si_currency or prop_currency), 2)
-	for ret_name in names or []:
+		if for_update:
+			names = [r.name for r in frappe.db.get_values("Sales Invoice", filters, "name", for_update=True, as_dict=True)]
+		else:
+			names = frappe.get_all("Sales Invoice", filters=filters, pluck="name")
+		if names and (require_complete or (getattr(si, "meta", None) and si.meta.has_field("kamra_ref"))):
+			from kamra.folio import _readable_invoice_names
+			visible = _readable_invoice_names(names, for_update=for_update)
+		else:
+			visible = names
+	except Exception as exc:
+		if for_update and _is_snapshot_conflict(exc):
+			raise
+		return unavailable()
+	if require_complete and set(names) != set(visible):
+		return unavailable()
+	returns = []
+	lock = {"for_update": True} if for_update else {}
+	for ret_name in visible or []:
 		try:
-			ret = frappe.get_doc("Sales Invoice", ret_name)
-		except Exception:
+			ret = frappe.get_doc("Sales Invoice", ret_name, **lock)
+		except Exception as exc:
+			if for_update and _is_snapshot_conflict(exc):
+				raise
+			unavailable()
 			continue
 		if not frappe.has_permission("Sales Invoice", ptype="read", doc=ret):
+			unavailable()
 			continue
 		if int(ret.get("docstatus") or 0) != 1 or not cint(ret.get("is_return")):
 			continue
 		if ret.get("return_against") != si.name or ret.get("kamra_ref") not in (None, "", folio):
 			continue
-		if si_company and ret.get("company") != si_company:
+		if si.get("company") and ret.get("company") != si.get("company"):
 			continue
-		if si_currency and ret.get("currency") != si_currency:
+		if si.get("currency") and ret.get("currency") != si.get("currency"):
 			continue
-		total += abs(Decimal(str(ret.get("grand_total") or 0)))
-	return _round_currency(total, places)
+		if (ret.get("customer") or None) == (si.get("customer") or None):
+			returns.append(ret)
+	return returns
 
 
 def _clean_accounting_tax_label(tx, rate: float, fallback: str) -> str:
@@ -5198,13 +5321,13 @@ def _provisional_tax_note(doc, prop, lines, voided, label):
 
 def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_dict: dict,
                                     lines: list[dict], pairs: set[str], split: list,
-                                    default_tax_label: str) -> dict:
+                                    default_tax_label: str, *, resolved=None) -> dict:
 	"""When a closed bridged folio carries a linked accounting Sales Invoice,
 	replace the 0% folio tax lines and summary with the accounting invoice's
 	own tax breakdown (single source of truth). If the accounting invoice
 	cannot be read, report tax_source='accounting_unavailable' and emit no
 	fake 0% summary rows."""
-	si, source_si, state = _resolve_accounting_invoice(doc, prop=prop, prop_currency=prop_currency)
+	si, source_si, state = resolved or _resolve_accounting_invoice(doc, prop=prop, prop_currency=prop_currency)
 	if state == "none":
 		note = _provisional_tax_note(doc, prop, lines, pairs, default_tax_label)
 		return {
@@ -5226,7 +5349,7 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 			"erp_credited": 0.0,
 		}
 
-	from kamra.ledger import _round_currency
+	from kamra.ledger import _money, _round_currency
 	from kamra.pricing import _minor_unit
 
 	places = max(_minor_unit(si.get("currency") or prop_currency), 2)
@@ -5493,6 +5616,7 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 		head["total"] = _round_currency(head["total"] + float(ln["total"] or 0), places)
 		head["lines"] += ln["row"] not in pairs
 
+	returns = _readable_invoice_returns(si, doc.name)
 	return {
 		"tax_source": "accounting",
 		"tax_summary": tax_summary,
@@ -5501,7 +5625,8 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 		"by_head": by_head,
 		"si": si,
 		"state": "submitted",
-		"erp_credited": _erp_credited_total(si, doc.name, prop=prop, prop_currency=prop_currency),
+		"erp_credited": _round_currency(sum(abs(_money(note.get("grand_total"))) for note in returns), places),
+		"returns": returns,
 	}
 
 
@@ -5526,6 +5651,30 @@ def _tax_summary_has_vat(tax_summary: list[dict] | None, tax_label: str) -> bool
 			if (norm_label and norm_label in lbl) or any(m in lbl for m in vat_markers):
 				return True
 	return False
+
+
+def _final_fiscal_invoice_title(fiscal, si, pack, tax_label):
+	from kamra.fiscal import fiscal_title
+	from kamra.localization import invoice_title
+
+	if fiscal.get("state") == "fiscalised":
+		return fiscal_title(fiscal)
+	return invoice_title(pack, tax_charged=_invoice_has_vat(si, tax_label))
+
+
+def _invoice_has_vat(si, tax_label):
+	from kamra.ledger import _money
+
+	vat = _money(0)
+	for tax in si.get("taxes") or ():
+		amount = tax.get("tax_amount_after_discount_amount")
+		if amount is None:
+			amount = tax.get("tax_amount") or 0
+		label = _clean_accounting_tax_label(tax, float(tax.get("rate") or 0), tax_label)
+		line = {"total_tax": amount, "parts": [{"label": label, "amount": amount}]}
+		if _tax_summary_has_vat([line], tax_label):
+			vat += _money(amount)
+	return vat > 0
 
 
 @frappe.whitelist()
@@ -5667,8 +5816,15 @@ def folio_invoice(folio: str):
 
 	prop_currency = prop.currency or loc.default_currency(pack)
 	folio_dict = _folio_dict_with_visible_payments(doc)
+	from kamra.fiscal import fiscal_status, fiscal_title, visible_fiscal_references
+	from kamra.fiscal import is_final as fiscal_final
+	fiscal = fiscal_status(doc)
+	can_read = frappe.has_permission("Folio", ptype="read", doc=doc)
+	reader_invoice = (fiscal or {}).get("sales_invoice")
+	resolved = (_resolve_billing_invoice(doc, prop, prop_currency, reader_invoice) if can_read
+	            else (None, None, "unavailable" if doc.get("sales_invoice") or reader_invoice else "none"))
 	acct_tax = _apply_accounting_invoice_taxes(
-		doc, prop, prop_currency, folio_dict, lines, pairs, split, _loc_ctx["tax_label"],
+		doc, prop, prop_currency, folio_dict, lines, pairs, split, _loc_ctx["tax_label"], resolved=resolved,
 	)
 	raw_places = _currency_places(doc.property)
 	unit = Decimal(1).scaleb(-raw_places)
@@ -5751,7 +5907,7 @@ def folio_invoice(folio: str):
 	if acct_state == "submitted" and acct_si is not None:
 		settled = True
 		doc_number = acct_si.name
-	elif acct_state in ("unavailable", "not_final", "cancelled"):
+	elif acct_state in ("wrong_customer", "unavailable", "not_final", "cancelled"):
 		settled = False
 		doc_number = doc.name
 	else:
@@ -5788,10 +5944,13 @@ def folio_invoice(folio: str):
 		]
 	)
 	credit, owned_invoice = ({}, None)
-	if frappe.has_permission("Folio", ptype="read", doc=doc):
-		credit, owned_invoice = _credit_projections([doc], doc.property)[0]
-		if acct_si is not None:
-			owned_invoice = acct_si.name
+	if can_read:
+		source = resolved[1]
+		returns = acct_tax.get("returns", [])
+		rebilled = bool(acct_si and source and acct_si.name != source.name)
+		credit, owned_invoice = _credit_projections([doc], doc.property, verified={
+			doc.name: (acct_si, returns, rebilled),
+		})[0]
 	if acct_state == "unavailable" and doc.invoice_number and (
 		owned_invoice or not frappe.db.exists("DocType", "Sales Invoice")
 	):
@@ -5809,9 +5968,6 @@ def folio_invoice(folio: str):
 	# under the ERPNext accounting bridge the tax invoice is the ERP Sales
 	# Invoice and its fiscal identifiers (EFRIS FDN, verification code, QR);
 	# this folio's own number is then an internal reference only
-	from kamra.fiscal import fiscal_status, fiscal_title, visible_fiscal_references
-	from kamra.fiscal import is_final as fiscal_final
-	fiscal = fiscal_status(doc)
 	number, final, internal_number = doc_number, settled, None
 	if fiscal:
 		owns_fiscal = bool(owned_invoice and owned_invoice == fiscal["sales_invoice"])
@@ -5828,12 +5984,11 @@ def folio_invoice(folio: str):
 			# _tax_summary_has_vat + pack invoice_title for final non-EFRIS
 			# invoices (so a 2% Tourism Levy with 0% VAT stays neutral "Invoice");
 			# fiscalised invoices keep their statutory "Tax Invoice" title.
-			if fiscal.get("state") == "fiscalised":
-				doc_title = _(fiscal_title(fiscal))
+			doc_title = _(_final_fiscal_invoice_title(fiscal, acct_si, pack, _loc_ctx["tax_label"]))
 		else:
 			doc_title = _(fiscal_title(fiscal))
 		matching_accounting_invoice = acct_si is not None and acct_si.name == fiscal["sales_invoice"]
-		fiscal = visible_fiscal_references(fiscal, credit, owned_invoice=owned_invoice)
+		fiscal = visible_fiscal_references(fiscal, credit)
 		if fiscal["state"] == "unverified" and not owns_fiscal:
 			doc_title = _(fiscal_title(fiscal))
 		elif final and not fiscal["sales_invoice"] and not matching_accounting_invoice:
@@ -5841,7 +5996,7 @@ def folio_invoice(folio: str):
 		number = fiscal["sales_invoice"] or doc.name
 	payments = [{
 		"row": p.name, "posting_date": str(p.posting_date),
-		"payment_kind": p.payment_kind, "mode": p.mode,
+		"payment_kind": p.payment_kind or "Payment", "mode": p.mode,
 		"amount": p.amount, "reference": p.reference,
 		"currency": p.currency, "fx_amount": p.get("fx_amount"),
 		"exchange_rate": p.get("exchange_rate"), "exchange_rate_date": p.get("exchange_rate_date"),
@@ -14486,7 +14641,7 @@ def group_detail(group_booking: str):
 		fields=["name", "phone"], as_list=True))
 	# each room's own bill (extras, and the room when it pays its own):
 	# what that guest still owes at check-out
-	from kamra.folio import credit_note_positions, sales_invoice_field
+	from kamra.folio import credit_note_positions, receipt_rows, sales_invoice_field
 	fields = ["name", "reservation", "payments_total", "grand_total", "balance", *sales_invoice_field()]
 	group_folios = frappe.get_all("Folio", filters={
 		"property": gb.property, "group_booking": gb.name, "folio_type": "Group"}, fields=fields)
@@ -14572,6 +14727,8 @@ def group_detail(group_booking: str):
 		"rooming_list": rooming,
 		"event": event,
 		"master_folio": master,
+		"receipts": receipt_rows({"group_booking": gb.name, "property": gb.property, "folio_type": "Group"},
+		                         kinds=("Advance", "Payment", "Refund")),
 		"master_folio_status": bill.status if bill else None,
 		"master_folio_balance": _round_currency(master_balance, places),
 	}

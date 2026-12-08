@@ -11,6 +11,52 @@ class TestBillAlignment(ReceiptFixture):
 	def receipt(self):
 		return receipts.payment_receipt(self.folio, self.a)
 
+	def test_reference_only_receipt_follows_transfer_without_bridge_column(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		receipts.record_receipt_print(dest, child)
+		has_column = frappe.db.has_column
+		def standalone(dt, field):
+			if (dt, field) == ("Folio Payment", "payment_entry"):
+				return False
+			return has_column(dt, field)
+
+		with self.bridge() as (row, pe, _), patch.object(frappe.db, "has_column", side_effect=standalone):
+			row.payment_entry = None
+			row.reference = pe.name
+			header = self.receipt()["header"]
+			self.assertEqual((header["receipt_no"], header["legend"]), (pe.name, "COPY 1"))
+
+	def reference_transfer(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		with self.bridge() as (_, pe, _):
+			frappe.db.set_value("Folio Payment", self.a, "reference", pe.name)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		return frappe.get_doc("Folio", dest), child
+
+	def test_cancelled_reference_transfer_is_void(self):
+		dest, child = self.reference_transfer()
+		with self.bridge() as (_, pe, _), patch.object(receipts, "_read_folio", return_value=dest):
+			pe.docstatus = 2
+			self.assertEqual(receipts.payment_receipt(dest.name, child)["header"]["status"], "void")
+
+	def test_source_voucher_print_advances_reference_transfer(self):
+		dest, child = self.reference_transfer()
+		with self.bridge() as (row, _, _):
+			row.payment_entry = None
+			self.assertEqual(receipts.record_receipt_print(self.folio, self.a)["legend"], "ORIGINAL")
+			with patch.object(receipts, "_read_folio", return_value=dest):
+				self.assertEqual(receipts.record_receipt_print(dest.name, child)["legend"], "COPY 1")
+			self.assertEqual(receipts.record_receipt_print(self.folio, self.a)["legend"], "COPY 2")
+
 	def test_customer_reference(self):
 		with self.bridge() as (row, pe, _):
 			pe.kamra_idempotency_key = "retry-123"
@@ -44,7 +90,7 @@ class TestBillAlignment(ReceiptFixture):
 				frappe.get_doc(dict(doctype="Comment", reference_doctype="Payment Entry", reference_name=name,
 					comment_type="Info", content=content)).db_insert()
 			permission.return_value = False
-			self.assertEqual(self.receipt()["header"]["status"], "original")
+			self.assertEqual(self.receipt()["header"]["legend"], "COPY 1")
 			permission.return_value = True
 			for revision in (2, 3):
 				h = self.receipt()["header"]
