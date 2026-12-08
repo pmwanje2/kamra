@@ -331,7 +331,10 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
   try {
     await act(async () => root.render(
       <MemoryRouter initialEntries={["/end-of-day/Hotel"]}>
-        <Routes><Route path="/end-of-day/:property" element={<EndOfDayWizard />} /></Routes>
+        <Routes>
+          <Route path="/end-of-day/:property" element={<EndOfDayWizard />} />
+          <Route path="/assistant" element={<AssistantPrompt />} />
+        </Routes>
       </MemoryRouter>,
     ))
     if (timing) {
@@ -342,7 +345,7 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
     if (test.redacted) {
       expect(host.textContent).not.toContain("Finance or Hotel Admin can override")
       expect(host.textContent).not.toContain("Unexplained variance")
-    } else if (test.kind === "mixed") {
+    } else if (test.kind === "mixed" || test.kind === "unexplained") {
       expect(host.textContent).toMatch(new RegExp("Unexplained variance[^0-9]*" + unexplained))
     }
     const closeTill = [...host.querySelectorAll("a")].find(a => a.textContent === "Close till")
@@ -351,6 +354,11 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
       test.kind === "unexplained" && test.allowed ||
       !test.extraReason && (test.reason === cutoff || test.reason === "later_posting_date_unconsolidated"),
     )
+    if (test.kind === "mixed") {
+      const ask = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Ask"))!
+      await act(async () => ask.click())
+      expect(host.textContent).toContain("unexplained variance of USD 7.00")
+    }
   } finally {
     await act(async () => root.unmount())
     delete window.kamra_erp_pos_url

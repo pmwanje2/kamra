@@ -29,6 +29,16 @@ class OperationalTiming(RateMatrixHarness):
 				self.assertEqual(self.night_audit._tieout_action({
 					"category": cat, "reconciling_items": [{"reason": r} for r in reasons]}), action)
 
+	def test_legacy_timing_check_directs_staff_to_review_the_posted_invoice(self):
+		summary = dict(p40._sample_tieout(clearing_variance=-50), variance_kind="timing",
+		               reconciling_items=[{"reason": "consolidated_after_as_of_date", "pos_invoice": "POS-LATE"}])
+		na = self.night_audit
+		with patch.object(na, "_fetch_gl_control_tieout", return_value=summary), patch.object(na, "has_cutoff_close_role", return_value=False):
+			check = na.check_gl_control_tieout("Hotel", "2026-01-03")
+		self.assertEqual(check["action"], POSTED)
+		self.assertIn(POSTED, na.blocker_summary([check]))
+		self.assertEqual(na._tieout_action(dict(summary, category="1b")), DEFAULT)
+
 	def test_hold_action_and_redaction(self):
 		item = dict(reason="open_till", pos_invoice="P1", pos_opening_entry="O1",
 		            pos_closing_entry="C1", till="T1", outlet="Grill", amount=50)

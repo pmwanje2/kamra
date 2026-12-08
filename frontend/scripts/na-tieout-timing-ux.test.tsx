@@ -154,6 +154,45 @@ describe("Operational GL tie-out", () => {
       in_balance: balanced, variance_kind: "timing", reconciling_items: reasons.map(reason => ({reason}))})).toBe(expected)
   })
 
+  it("assigns actions independently to failed and queued closings", async () => {
+    const summary = {...openTillTieOut(), category: "2-hard" as const, reconciling_items: [
+      {reason: "merge_failed", pos_closing_entry: "CLOSE-FAILED"},
+      {reason: "merge_queued", pos_closing_entry: "CLOSE-QUEUED"},
+    ]}
+    await renderVarianceCheck({summary, category: "2-hard"})
+    const rows = [...host.querySelectorAll('[aria-label="Cause of the difference"] li')]
+    expect(rows.map(row => row.textContent)).toEqual([
+      expect.stringMatching(/CLOSE-FAILED.*Retry the POS merge/),
+      expect.stringMatching(/CLOSE-QUEUED.*Wait for the POS merge/),
+    ])
+  })
+
+  it.each([
+    ["open_till", "consolidated_after_as_of_date"],
+    ["merge_queued", "consolidated_after_as_of_date"],
+    ["merge_failed", "merge_queued"],
+  ])("includes only the evidence for %s in the assistant prompt", async (reason, otherReason) => {
+    const summary = {...openTillTieOut(), reconciling_items: [
+      {reason, pos_invoice: "BILL-ACTION", till: "TILL-ACTION", pos_closing_entry: "CLOSE-ACTION"},
+      {reason: otherReason, pos_invoice: "BILL-OTHER", till: "TILL-OTHER", pos_closing_entry: "CLOSE-OTHER"},
+    ]}
+    await renderVarianceCheck({summary})
+    const heading = [...host.querySelectorAll("h3")].find(el => el.textContent?.includes("Accounting GL control tie-out"))!
+    const ask = [...heading.parentElement!.parentElement!.querySelectorAll("button")].find(b => b.textContent?.includes("Ask"))!
+    await act(async () => ask.click())
+    const prompt = host.querySelector("output")?.textContent
+    expect(prompt).toContain("BILL-ACTION")
+    expect(prompt).toContain(reason === "open_till" ? "TILL-ACTION" : "CLOSE-ACTION")
+    expect(prompt).not.toContain("-OTHER")
+  })
+
+  it("shows posted-invoice guidance for a legacy check saved with the generic accounting action", async () => {
+    await renderVarianceCheck({summary: {...openTillTieOut(), category: undefined, variance_kind: "timing",
+      reconciling_items: [{reason: "consolidated_after_as_of_date", sales_invoice: "SI-LATE"}]}})
+    expect(host.textContent).toContain("Review the invoice posted after cutoff")
+    expect(host.textContent).not.toContain("Reconcile the control account variance in Accounting before closing the business date.")
+  })
+
   it("directs a completed merge to the posted sales invoice", async () => {
     const summary = {...openTillTieOut(), reconciling_items: [{reason: "consolidated_after_as_of_date", sales_invoice: "SI-LATE"}]}
     await renderVarianceCheck({summary, category: "2"})
