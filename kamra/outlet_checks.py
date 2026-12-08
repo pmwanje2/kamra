@@ -296,7 +296,7 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "package_allowance_applied", "direct_payments",
 		          "to_rooms", "direct_bill"):
 			out[k] = _amount(row, k, places) if k in row else 0.0
-		for k in ("non_alcoholic_beverage", "alcohol"):
+		for k in ("non_alcoholic_beverage", "alcohol", "item_discount", "order_discount"):
 			if k in row:
 				out[k] = _amount(row, k, places)
 		components = ("food", "beverage", "other")
@@ -331,7 +331,10 @@ def _optional_lines(method, key, property, start, end, text, amounts, *, balance
 			return None
 		list(_records(payload[key], "reference"))
 		places = _places(property)
-		return {key: _lines(payload, key, places, text=text, amounts=amounts),
+		if key == "controls" and "detail" in payload and type(payload["detail"]) is not bool:
+			raise ValueError("Invalid controls detail flag.")
+		return {**({"detail": payload["detail"]} if key == "controls" and "detail" in payload else {}),
+		        key: _lines(payload, key, places, text=text, amounts=amounts),
 		        **{k: _amount(payload, k, places) for k in balance_fields if payload.get(k) is not None}}
 	result, warning = read_outlet_report(read, optional=True)
 	return warning or result

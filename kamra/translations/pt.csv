@@ -211,6 +211,8 @@ Folios with charge transfer history cannot be merged.,Não é possível mesclar 
 Create a new room block after the release date.,Crie um novo bloqueio de quarto após a data de liberação.
 Inventory details of a released room block cannot be changed.,Os dados de inventário de um bloqueio de quarto já liberado não podem ser alterados.
 Room block changes cannot alter closed business dates.,Alterações no bloqueio do quarto não podem afetar datas operacionais encerradas.
+Missing ledger posting,Lançamento ausente no razão
+Accounting GL control rows and summary could not be reconciled.,Não foi possível conciliar as linhas de controle do razão geral com o resumo.
 Document does not belong to this folio.,O documento não pertence a este fólio.
 Enter a recipient email address.,Insira o e-mail do destinatário.
 Select a billing document.,Selecione um documento de cobrança.
