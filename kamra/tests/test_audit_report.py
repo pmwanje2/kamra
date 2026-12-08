@@ -1200,7 +1200,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			save_folio(doc)
 		return result["elements_posted"]
 
-	def _posted_dinner_package(self):
+	def _dinner_package(self):
 		order, first, sale = self._deliver_tax_free_room_order()
 		res = frappe.get_doc("Reservation", sale.reservation)
 		package = frappe.get_doc({"doctype": "Holiday Package", "property": PROP_A,
@@ -1209,6 +1209,10 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				"element_name": f"Dinner supplement ({order})", "element_type": "Meal",
 				"transaction_code": sale.transaction_code, "allowance_basis": "Per Room Night",
 				"unit_allowance": 30, "included_in_rate": 0}]}).insert(ignore_permissions=True)
+		return res, package, first
+
+	def _posted_dinner_package(self):
+		res, package, first = self._dinner_package()
 		self.assertEqual(self._post_dinner_night(res, package), 1)
 		element, = [c for c in frappe.get_doc("Folio", first).charges if c.amount == 30]
 		return res, package, first, element
@@ -1285,6 +1289,84 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		package.save(ignore_permissions=True)
 		self.assertEqual(self._post_dinner_night(res, package), 1)
 		self.assertEqual(self._post_dinner_night(res, package), 0)
+
+	@staticmethod
+	def _clear_legacy_transfer_fields(source, target, original, moved, old_key=None):
+		frappe.db.set_value("Folio Charge", moved, {"idempotency_key": old_key, "transfer_group_key": None})
+		frappe.db.set_value("Folio Ledger Entry", {"folio": source, "source_name": original,
+			"description": "TRANSFER: to " + target}, {"transfer_target_charge": None, "transfer_source_total": 0})
+
+	def _assert_recovered_dinner(self, res, package, key, moved):
+		from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
+
+		for _ in range(2):
+			recover_package_posting_keys()
+		with self.subTest(check="recovered parts"):
+			self.assertEqual([frappe.db.get_value("Folio Charge", row, "idempotency_key") for row in moved],
+			                 [key] * len(moved))
+		with self.subTest(check="night retry"):
+			self.assertEqual(self._post_dinner_night(res, package), 0)
+		revenue = audit_report.build(PROP_A, TODAY)["periods"][0]["revenue_summary"]
+		self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
+
+	def test_legacy_moved_package_recovers_after_rename(self):
+		res, package, first, element = self._posted_dinner_package()
+		second = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charges(first, [element.name], second)
+		moved, = frappe.get_doc("Folio", second).charges
+		self._clear_legacy_transfer_fields(first, second, element.name, moved.name)
+		package.package_name = "Renamed dinner package"
+		package.save(ignore_permissions=True)
+		self._assert_recovered_dinner(res, package, element.idempotency_key, [moved.name])
+
+	def test_legacy_routed_package_recovers_both_moved_parts(self):
+		from kamra.tests.test_routing_instructions import route
+
+		res, package, first = self._dinner_package()
+		second = folio_mod.open_window(res.name, window_no=2)
+		route(["Food & Beverage"], reservation=res.name, target_type="Window", target_window=2,
+		      limit_type="Amount", limit_value=15)
+		self.assertEqual(self._post_dinner_night(res, package), 1)
+		parts = frappe.get_all("Folio Charge", filters={"reservation": res.name, "amount": 15},
+		                       fields=["name", "parent", "idempotency_key"], order_by="parent")
+		self.assertEqual({row.parent for row in parts}, {first, second})
+		key, = {row.idempotency_key for row in parts}
+		third = folio_mod.open_window(res.name, window_no=3)
+		moved = []
+		for part in parts:
+			folio_mod.transfer_charges(part.parent, [part.name], third)
+			row, = [c for c in frappe.get_doc("Folio", third).charges if c.name not in moved]
+			self._clear_legacy_transfer_fields(part.parent, third, part.name, row.name)
+			moved.append(row.name)
+		self._assert_recovered_dinner(res, package, key, moved)
+
+	def test_legacy_keyed_batch_replays_without_target_links(self):
+		from kamra import api
+		from kamra.patches.v48 import backfill_charge_transfer_receipts as receipts
+		from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
+
+		res, package, first, element = self._posted_dinner_package()
+		sale, = [c for c in frappe.get_doc("Folio", first).charges if c.native_pos_order]
+		request_rows = [element.name, sale.name]
+		second = folio_mod.open_window(res.name, window_no=2)
+		args = {"to_folio": second, "idempotency_key": "move-A"}
+		result = api.transfer_folio_charges(first, request_rows, **args)
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": second, "transfer_group_key": "move-A"})
+		dinner, posted = sorted(frappe.get_doc("Folio", second).charges, key=lambda row: row.amount)
+		for old, new in zip(request_rows, [dinner.name, posted.name]):
+			self._clear_legacy_transfer_fields(first, second, old, new, "move-A")
+		for restore_package in (False, True):
+			frappe.db.set_value("Agent Action Log", receipt, {"transfer_group_key": None, "after_snapshot": None})
+			if restore_package:
+				recover_package_posting_keys()
+				self.assertEqual(frappe.db.get_value("Folio Charge", dinner.name, "transfer_group_key"), "move-A")
+			receipts.execute()
+			receipts.execute()
+			with self.subTest(restore_package=restore_package):
+				self.assertEqual(frappe.db.get_value("Agent Action Log", receipt, "transfer_group_key"), "move-A")
+		third = folio_mod.open_window(res.name, window_no=3)
+		api.transfer_folio_charges(second, [dinner.name, posted.name], to_folio=third, idempotency_key="move-B")
+		self.assertEqual(api.transfer_folio_charges(first, request_rows, **args), dict(result, idempotent_replay=1))
 
 	def test_edited_order_marker_recovers_legacy_transfer_link(self):
 		from kamra.business_date import advance_business_date
