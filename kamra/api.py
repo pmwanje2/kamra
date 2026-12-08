@@ -2640,15 +2640,19 @@ def _first_read_transaction(db):
 	return len(counts) == 6 and not any(int(value) for _, value in counts)
 
 
-def _with_snapshot_retry(fn, *, receipt_lock=False):
+def _with_snapshot_retry(fn, *, receipt_lock=False, request_method=None):
 	"""Only restart a transaction we acquired with no caller work or savepoints."""
 	from kamra.folio import payment_savepoint
 
 	if getattr(frappe.db, "db_type", None) != "mariadb" or getattr(frappe.local, "_kamra_snapshot_retry_depth", 0):
 		return fn()
 	db = frappe.db
+	# Authentication can already have opened a read view for a direct RPC.
+	# Nested calls still belong to their caller's transaction.
+	direct_request = (request_method and getattr(frappe.local, "request", None)
+	                  and frappe.form_dict.get("cmd") == request_method)
 	owned = _at_transaction_start(db) or (
-		receipt_lock and _fresh_receipt.get() and not _has_transaction_effects(db)
+		receipt_lock and (_fresh_receipt.get() or direct_request) and not _has_transaction_effects(db)
 	)
 	only_reads = not receipt_lock and not owned and _first_read_transaction(db)
 	frappe.local._kamra_snapshot_retry_depth = 1
@@ -3940,7 +3944,38 @@ def set_pays_own_charges(reservation: str, value: int = 1):
 	return {"ok": True, "reservation": res.name, "pays_own_charges": value}
 
 
+def _lock_group_settlement(group_booking, window_no, idempotency_key):
+	gb = frappe.get_doc("Group Booking", group_booking)
+	from kamra.authz import assert_property_access
+	assert_property_access(gb.property)
+	key = None
+	previous = None
+	if idempotency_key:
+		from hashlib import sha256
+		scope = json.dumps([gb.name, window_no, idempotency_key])
+		key = "group:" + sha256(scope.encode()).hexdigest()
+		previous = frappe.db.get_value("Folio Payment", {
+			"parenttype": "Folio", "parentfield": "payments", "payment_kind": "Payment",
+			"idempotency_key": key,
+		}, "parent")
+	selected = None if previous else _select_group_folio(gb.name, open_only=True, window_no=window_no)
+	folio = previous or (selected.name if selected else None)
+	if not folio:
+		frappe.throw(_("This group has no open group bill."))
+	_lock_folio_scope(folios=[folio])
+	locked = frappe.get_doc("Folio", folio, for_update=True)
+	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
+		frappe.throw(_("This group has no open group bill."))
+	replay = next((p for p in locked.payments if p.get("idempotency_key") == key), None) if key else None
+	if locked.status != "Open" and not replay:
+		frappe.throw(_("This group has no open group bill."))
+	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
+		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."), frappe.TimestampMismatchError)
+	return gb, locked, key, replay
+
+
 @frappe.whitelist(methods=["POST"])
+@_receipt_transaction
 @require_roles("Finance", "Front Desk", "Kamra Agent")
 def settle_group_bill(group_booking: str, mode: str | None = None,
                       amount: float | None = None, to_city_ledger: int = 0,
@@ -3954,36 +3989,18 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	the lowest open window. The bill closes (and is invoiced) once nothing is
 	left on it. Allowed while rooms are still in house: the reply warns, and
 	their later charges open a new group bill."""
-	gb = frappe.get_doc("Group Booking", group_booking)
-	from kamra.authz import assert_property_access
-	assert_property_access(gb.property)
-	key = None
-	previous = None
 	if idempotency_key and not int(to_city_ledger or 0):
-		from hashlib import sha256
-		scope = json.dumps([gb.name, window_no, idempotency_key])
-		key = "group:" + sha256(scope.encode()).hexdigest()
-		previous = frappe.db.get_value("Folio Payment", {
-			"parenttype": "Folio", "parentfield": "payments", "payment_kind": "Payment",
-			"idempotency_key": key,
-		}, "parent")
-	selected = None if previous else _select_group_folio(gb.name, open_only=True, window_no=window_no)
-	folio = previous or (selected.name if selected else None)
-	if not folio:
-		frappe.throw(_("This group has no open group bill."))
+		gb, locked, key, replay = _with_snapshot_retry(
+			lambda: _lock_group_settlement(group_booking, window_no, idempotency_key),
+			receipt_lock=True, request_method="kamra.api.settle_group_bill",
+		)
+	else:
+		gb, locked, key, replay = _lock_group_settlement(group_booking, window_no, None)
+	folio = locked.name
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.folio import settlement_balance
 	places = _currency_places(gb.property)
 	eps = 0.5 * (10 ** -places)
-	_lock_folio_scope(folios=[folio])
-	locked = frappe.get_doc("Folio", folio, for_update=True)
-	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
-		frappe.throw(_("This group has no open group bill."))
-	replay = next((p for p in locked.payments if p.get("idempotency_key") == key), None) if key else None
-	if locked.status != "Open" and not replay:
-		frappe.throw(_("This group has no open group bill."))
-	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
-		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."))
 	rows = []
 	balance = _round_currency(settlement_balance(locked), places)
 	if replay:
@@ -5180,33 +5197,44 @@ def _resolve_billing_invoice(doc, prop, currency, reader_invoice, *, for_update=
 	return resolved
 
 
-def _readable_invoice_returns(si, folio, *, for_update=False):
+def _readable_invoice_returns(si, folio, *, for_update=False, require_complete=False):
 	"""Read submitted returns belonging to the verified invoice and its payer."""
+	def unavailable():
+		if require_complete:
+			frappe.throw(_("The folio balance could not be verified."))
+		return []
+
+	if not frappe.has_permission("Sales Invoice", ptype="read"):
+		return unavailable()
+	filters = {"return_against": si.name, "is_return": 1, "docstatus": 1}
 	try:
-		if not frappe.has_permission("Sales Invoice", ptype="read"):
-			return []
-		filters = {"return_against": si.name, "is_return": 1, "docstatus": 1}
 		if for_update:
 			names = [r.name for r in frappe.db.get_values("Sales Invoice", filters, "name", for_update=True, as_dict=True)]
 		else:
 			names = frappe.get_all("Sales Invoice", filters=filters, pluck="name")
-		if names and getattr(si, "meta", None) and si.meta.has_field("kamra_ref"):
+		if names and (require_complete or (getattr(si, "meta", None) and si.meta.has_field("kamra_ref"))):
 			from kamra.folio import _readable_invoice_names
-			names = _readable_invoice_names(names, for_update=for_update)
+			visible = _readable_invoice_names(names, for_update=for_update)
+		else:
+			visible = names
 	except Exception as exc:
 		if for_update and _is_snapshot_conflict(exc):
 			raise
-		return []
+		return unavailable()
+	if require_complete and set(names) != set(visible):
+		return unavailable()
 	returns = []
 	lock = {"for_update": True} if for_update else {}
-	for ret_name in names or []:
+	for ret_name in visible or []:
 		try:
 			ret = frappe.get_doc("Sales Invoice", ret_name, **lock)
 		except Exception as exc:
 			if for_update and _is_snapshot_conflict(exc):
 				raise
+			unavailable()
 			continue
 		if not frappe.has_permission("Sales Invoice", ptype="read", doc=ret):
+			unavailable()
 			continue
 		if int(ret.get("docstatus") or 0) != 1 or not cint(ret.get("is_return")):
 			continue

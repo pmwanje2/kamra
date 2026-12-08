@@ -3643,7 +3643,7 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 	return originals, notes, visible if read_note_numbers else set(), paths
 
 
-def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False, verified=None):
+def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False, verified=None, require_complete=False):
 	"""Project balances from ledger links or the invoices and returns verified for printing."""
 	if not folios:
 		return []
@@ -3683,7 +3683,7 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 			if not has_payer and not reader:
 				continue
 			invoice, root, _state = _resolve_billing_invoice(doc, prop, currency, reader, for_update=for_update)
-			returns = _readable_invoice_returns(invoice, doc.name, for_update=for_update) if invoice else []
+			returns = _readable_invoice_returns(invoice, doc.name, for_update=for_update, require_complete=require_complete) if invoice else []
 			verified[doc.name] = (invoice, returns, bool(invoice and root and invoice.name != root.name))
 		if not has_payer:
 			legacy = [row for row in folios if (row.get("name") or row.get("folio")) not in verified]
@@ -3745,7 +3745,7 @@ def settlement_balance(doc, *, for_update=False):
 	if not bridge_invoice(doc) and doc.get("status") != "Closed":
 		return doc.balance or 0
 	# A locked folio needs current reads of its invoice chain and returns as well.
-	position, verified_invoice = _credit_projections([doc], doc.property, read_note_numbers=False, for_update=for_update)[0]
+	position, verified_invoice = _credit_projections([doc], doc.property, read_note_numbers=False, for_update=for_update, require_complete=True)[0]
 	if bridge_invoice(doc) and not verified_invoice:
 		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
 	return position["settlement_balance"]

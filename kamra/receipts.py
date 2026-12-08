@@ -263,6 +263,7 @@ def payment_receipt(folio: str, payment: str) -> dict:
 		note = _("Payment received against guest folio.")
 	applied = list(dict.fromkeys(r.reference_name for r in (pe.get("references") or [])
 		if r.reference_doctype == "Sales Invoice" and r.reference_name)) if pe else []
+	applied = [name for name in applied if frappe.has_permission("Sales Invoice", "read", name)]
 	return {
 		"header": dict(kind=kind, title=title, receipt_no=source.number, revision=prior_prints + 1,
 			prior_issues=prior_prints, legend="VOID" if void else copy_legend(prior_prints + 1),
