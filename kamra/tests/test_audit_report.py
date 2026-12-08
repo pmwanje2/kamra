@@ -1365,6 +1365,56 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.assertEqual(self._post_dinner_night(payer, other), 1)
 		self.assertEqual(self._post_dinner_night(payer, other), 0)
 
+	def test_cross_stay_package_recovers_with_prefixed_transfer_key(self):
+		from kamra import api
+		from kamra.patches.v48 import backfill_charge_transfer_receipts, recover_package_posting_keys
+
+		stay, package, source, dinner = self._posted_dinner_package()
+		payer = make_reservation(PROP_A, self.rt, TODAY, d(2), status="Checked In",
+		                         room=make_room(PROP_A, self.rt, "102"))
+		retry = "pkg:move-A"
+		args = {"to_reservation": payer.name, "reason": "Second stay pays for dinner", "idempotency_key": retry}
+		original = api.transfer_folio_charges(source, [dinner.name], **args)
+		target = original["to_folio"]
+		moved, = frappe.get_doc("Folio", target).charges
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": target, "transfer_group_key": retry})
+		frappe.db.set_value("Agent Action Log", receipt, {"transfer_group_key": None, "after_snapshot": None})
+		self._clear_legacy_transfer_fields(source, target, dinner.name, moved.name, old_key=retry)
+		# The original receiving child can answer a retry before migration.
+		replayed = dict(original, idempotent_replay=1)
+		self.assertEqual(api.transfer_folio_charges(source, [dinner.name], **args), replayed)
+		for _ in range(2):
+			recover_package_posting_keys.execute()
+			backfill_charge_transfer_receipts.execute()
+		moved.reload()
+		with self.subTest(check="posting and transfer keys"):
+			self.assertEqual((moved.idempotency_key, moved.transfer_group_key), (dinner.idempotency_key, retry))
+		with self.subTest(check="original stay night retry"):
+			self.assertEqual(self._post_dinner_night(stay, package), 0)
+		second = folio_mod.open_window(payer.name, window_no=2)
+		api.transfer_folio_charges(target, [moved.name], to_folio=second, idempotency_key="move-B")
+		self.assertEqual(api.transfer_folio_charges(source, [dinner.name], **args), replayed)
+
+	def test_package_posting_key_cannot_replay_an_unkeyed_move(self):
+		from kamra import api
+
+		stay, _, source, dinner = self._posted_dinner_package()
+		second = folio_mod.open_window(stay.name, window_no=2)
+		third = folio_mod.open_window(stay.name, window_no=3)
+		api.transfer_folio_charges(source, [dinner.name], to_folio=second)
+		moved, = frappe.get_doc("Folio", second).charges
+		self.assertEqual(moved.idempotency_key, dinner.idempotency_key)
+		self.assertFalse(moved.transfer_group_key)
+		with self.assertRaisesRegex(frappe.ValidationError, f"Charge {dinner.name} not found on {source}"):
+			api.transfer_folio_charges(source, [dinner.name], to_folio=third, idempotency_key=dinner.idempotency_key)
+
+		# Explicitly supplying that same string on a later move creates a real retry key.
+		args = {"to_folio": third, "idempotency_key": dinner.idempotency_key}
+		result = api.transfer_folio_charges(second, [moved.name], **args)
+		self.assertEqual(result["to_folio"], third)
+		frappe.db.delete("Agent Action Log", {"reference_name": third, "transfer_group_key": dinner.idempotency_key})
+		self.assertEqual(api.transfer_folio_charges(second, [moved.name], **args), dict(result, idempotent_replay=1))
+
 	def test_legacy_voided_package_move_does_not_block_replacement(self):
 		res, package, first, element = self._posted_dinner_package()
 		second = folio_mod.open_window(res.name, window_no=2)
