@@ -42,6 +42,78 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.room = make_room(PROP_A, self.rt, "101")
 		make_room(PROP_A, self.rt, "102")
 
+	def test_manual_event_prefix_is_room_revenue(self):
+		from kamra import api, room_statistics
+		_, folio = self._daily_folio()
+		api.add_folio_charge(folio, "Room", "EVT-group room", 100, gst_rate=0)
+		booking = self._venue_booking()
+		booking.db_set({"folio": folio, "posted_to_folio": 1, "taxable_amount": 700})
+		api.add_folio_charge(folio, "Room", f"{booking.name} · Hall", 700, gst_rate=0)
+		day = audit_report.build(PROP_A, TODAY)["periods"][0]
+		self.assertEqual(day["banquets"], 700)
+		for figures in (room_statistics.posted_rooms(PROP_A, TODAY, TODAY),
+		                day):
+			self.assertEqual((figures["rooms_sold"], figures["room_revenue"]), (1, 100))
+
+	def test_room_property_move_preserves_prior_inventory(self):
+		from kamra.business_date import advance_business_date
+		target = make_property("UT R25 Property B", business_date=d(1))
+		advance_business_date(PROP_A)
+		def supply():
+			return [audit_report._room_nights(prop, TODAY, TODAY) for prop in (PROP_A, target)]
+		before = supply()
+		room = frappe.get_doc("Room", self.room)
+		room.property = target
+		with self.assertRaises(frappe.ValidationError):
+			room.save()
+		self.assertEqual(supply(), before)
+
+	def _check_renamed_transfer(self, rename, conflict):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+		src, dst, third, first, second, child = self._transfer_with_destination_snapshot()
+		if conflict:
+			row = child.as_dict()
+			row.update({"parent": third, "transfer_origin": frappe.as_json({"folio": src, "charge": second})})
+			frappe.get_doc({"doctype": "Version", "ref_doctype": "Folio", "docname": third,
+			                "data": frappe.as_json({"removed": [["charges", row]]})}).db_insert()
+		if rename in ("source", "both"):
+			src = frappe.rename_doc("Folio", src, src + "-renamed")
+		if rename in ("destination", "both"):
+			dst = frappe.rename_doc("Folio", dst, dst + "-renamed")
+		for stage in ("live", "backfilled", "pruned"):
+			if stage == "backfilled":
+				execute()
+				execute()
+			elif stage == "pruned":
+				frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [src, dst, third])})
+				frappe.db.delete("Agent Action Log", {"reference_name": dst, "transfer_group_key": "K1"})
+			with self.subTest(stage=stage):
+				if conflict:
+					with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+						api.transfer_folio_charges(src, [first], to_folio=dst, idempotency_key="K1")
+				else:
+					result = api.transfer_folio_charges(src, [first], to_folio=dst, idempotency_key="K1")
+					self.assertEqual(result, {"ok": True, "moved": 1, "to_folio": dst, "idempotent_replay": 1})
+
+	def test_rename_source_replay(self):
+		self._check_renamed_transfer("source", False)
+
+	def test_rename_source_conflict(self):
+		self._check_renamed_transfer("source", True)
+
+	def test_rename_destination_replay(self):
+		self._check_renamed_transfer("destination", False)
+
+	def test_rename_destination_conflict(self):
+		self._check_renamed_transfer("destination", True)
+
+	def test_rename_both_replay(self):
+		self._check_renamed_transfer("both", False)
+
+	def test_rename_both_conflict(self):
+		self._check_renamed_transfer("both", True)
+
 	def test_standalone_has_no_warning(self):
 		with patch("kamra.erp_books.erp_pos_url", return_value=None), patch.object(
 			audit_report, "_local_outlets", wraps=audit_report._local_outlets
@@ -57,7 +129,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 	def test_pms_sales_by_type(self):
 		from kamra import api
 		res, folio = self._daily_folio()
-		for kind, label in (("Room", "Night"), ("Laundry", "Desk"), ("Laundry", "EVT-fee"), ("Laundry", "POS"),
+		booking = self._venue_booking()
+		for kind, label in (("Room", "Night"), ("Laundry", "Desk"), ("Laundry", f"{booking.name} · Fee"), ("Laundry", "POS"),
 		                    ("Late Checkout", "Late"), ("Early Check-in", "Early")):
 			api.add_folio_charge(folio, kind, label, 10, gst_rate=0)
 		frappe.db.set_value("Folio Charge", {"parent": folio, "description": "POS"}, "source_ref", "B")
@@ -127,6 +200,11 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.assertEqual(row.room_revenue, 108)
 		self.assertEqual((row.room_revenue_base, row.adjustment), (100, 8))
 
+	def _venue_booking(self):
+		return frappe.get_doc({"doctype": "Venue Booking", "property": PROP_A,
+		                     "status": "Confirmed", "event_date": TODAY}
+		                    ).insert(ignore_permissions=True, ignore_mandatory=True)
+
 	def test_the_day_split_by_source(self):
 		outlet, dosa, gin = self.outlet()
 		res = make_reservation(PROP_A, self.rt, TODAY, d(2), status="Checked In",
@@ -140,9 +218,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		room_bill = pos.create_order(outlet, [{"menu_item": gin, "qty": 1}],
 		                             room=self.room, order_type="Room Service")
 		pos.deliver_order(room_bill["order"])
-		vb = frappe.get_doc({"doctype": "Venue Booking", "property": PROP_A,
-		                     "status": "Confirmed", "event_date": TODAY}
-		                    ).insert(ignore_permissions=True, ignore_mandatory=True)
+		vb = self._venue_booking()
 		# a function's totals as its quote left them
 		vb.db_set({"fnb_spend": 5000, "venue_rental": 2000, "taxable_amount": 7500})
 		r = audit_report.build(PROP_A, TODAY)
@@ -201,7 +277,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		# posted to the folio is already in the banquet figures
 		api.add_folio_charge(folio, "Food & Beverage", "UT room-service sandwich", 300,
 		                     gst_rate=0)
-		api.add_folio_charge(folio, "Misc", "EVT-2026-9999 · UT stage", 900, gst_rate=0)
+		api.add_folio_charge(folio, "Misc", f"{self._venue_booking().name} · UT stage", 900, gst_rate=0)
 		day = audit_report.build(PROP_A, TODAY)["periods"][0]
 		self.assertEqual(day["food"], 300)
 		self.assertEqual(day["other"], 0)
