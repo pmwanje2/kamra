@@ -81,3 +81,4 @@ kamra.patches.v48.recover_package_posting_keys # Recover package moves carrying 
 kamra.patches.v48.backfill_charge_transfer_receipts # Persist retry keys restored by package ownership recovery
 kamra.patches.v48.backfill_charge_transfer_receipts # Include unowned caller keys shaped like package posting keys
 kamra.patches.v48.backfill_charge_transfer_receipts # Resolve package ownership on the posting stay
+kamra.patches.v48.backfill_charge_transfer_receipts # Bind proven charge batches to their source folios

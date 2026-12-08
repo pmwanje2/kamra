@@ -118,6 +118,10 @@ class Folio(Document):
 		return super().precision(fieldname, parentfield)
 
 	def validate(self):
+		# Transfer history is server-owned. A Desk/API save can neither clear a
+		# used key nor assign it to another batch.
+		before = self.get_doc_before_save()
+		self.charge_transfer_history = before.charge_transfer_history if before else None
 		self.guard_closed()
 		self.validate_window()
 		self.validate_payment_modes()

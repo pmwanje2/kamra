@@ -82,7 +82,7 @@ def _exclude_posting_keys(rows):
 	return [r for r in rows if not r.legacy_key or (r.charge, r.src) not in owned]
 
 
-def legacy_batches(property_name=None, source_folio=None, targets=None):
+def legacy_batches(property_name=None, source_folio=None, targets=None, *, count_receipt=None):
 	"""Yield complete batches for migration, or for a retry on one property and source."""
 	# A transfer writes source reversals, saves the receiving children, posts
 	# them to the destination ledger, then records one audit event for the batch.
@@ -119,7 +119,8 @@ def legacy_batches(property_name=None, source_folio=None, targets=None):
 		    JOIN `tabFolio` src ON src.property=c.property AND src.name=SUBSTRING_INDEX(SUBSTRING_INDEX(
 		        SUBSTRING_INDEX(receipt.rationale,': ',1),' → ',1),' charges ',-1)
 		    WHERE receipt.action_type='transfer_charges' AND (%(source)s IS NULL OR src.name=%(source)s)
-		      AND IFNULL(receipt.transfer_group_key,'')='' AND IFNULL(receipt.after_snapshot,'')=''
+		      AND ((IFNULL(receipt.transfer_group_key,'')='' AND IFNULL(receipt.after_snapshot,'')='')
+		        OR receipt.name=%(count_receipt)s)
 		)
 		SELECT DISTINCT receipt.name AS receipt, receipt.rationale, rev.folio AS src,
 		       c.parent AS dst, c.name AS charge, c.retry_key, c.legacy_key, rev.source_name AS original
@@ -135,7 +136,8 @@ def legacy_batches(property_name=None, source_folio=None, targets=None):
 		WHERE rev.source_doctype='Folio Charge' AND rev.description LIKE 'TRANSFER: to %%'
 		  AND (%(source)s IS NULL OR rev.folio=%(source)s)
 		  AND IFNULL(rev.reversal_of,'')!='' AND receipt.action_type='transfer_charges'
-		  AND IFNULL(receipt.transfer_group_key,'')='' AND IFNULL(receipt.after_snapshot,'')=''
+		  AND ((IFNULL(receipt.transfer_group_key,'')='' AND IFNULL(receipt.after_snapshot,'')='')
+		        OR receipt.name=%(count_receipt)s)
 		  AND (rev.transfer_target_charge=c.name OR (IFNULL(rev.transfer_target_charge,'')='' AND (
 		      EXISTS (SELECT 1 FROM `tabFolio Ledger Entry` posted
 		          WHERE posted.source_doctype='Folio Charge' AND posted.source_name=c.name
@@ -163,7 +165,7 @@ def legacy_batches(property_name=None, source_folio=None, targets=None):
 		  AND old.creation<=z.arrived AND old.transaction_code=z.transaction_code AND old.description=z.description
 		WHERE z.arrived BETWEEN z.logged - INTERVAL 2 SECOND AND z.logged
 		  AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` present WHERE present.name=old.source_name)
-		""", {"property": property_name, "source": source_folio,
+		""", {"property": property_name, "source": source_folio, "count_receipt": count_receipt,
 		      "all_targets": targets is None, "targets": tuple(targets or ("",))}, as_dict=True)
 
 	# Membership of the whole batch is enough. Two equal-valued rows need
@@ -192,7 +194,7 @@ def _conflict():
 	frappe.throw(frappe._("This retry key already belongs to a different transfer."))
 
 
-def _historical_batch(property_name, source, key, *, has_receipt):
+def _historical_batch(property_name, source, key, *, count_receipt=None):
 	"""Return verified destination, surviving original IDs and any whole-batch digest.
 
 	None means there is no evidence for this source and key. A proven but
@@ -222,7 +224,7 @@ def _historical_batch(property_name, source, key, *, has_receipt):
 	if legacy:
 		targets = {row.target for row in legacy}
 		batches = [(target, originals) for _, _, target, batch_key, originals in
-		           legacy_batches(property_name, source, targets) if batch_key == key]
+		           legacy_batches(property_name, source, targets, count_receipt=count_receipt) if batch_key == key]
 		if batches:
 			if len(batches) != 1 or edges:
 				_conflict()
@@ -230,7 +232,7 @@ def _historical_batch(property_name, source, key, *, has_receipt):
 			return target, originals, None
 		edges.update(_legacy_ledger_edges(params, legacy))
 		zero_rows = [row.charge for row in legacy if not row.amount and not row.total]
-		if zero_rows and not has_receipt and _unresolved_zero_move(params, zero_rows):
+		if zero_rows and not count_receipt and _unresolved_zero_move(params, zero_rows):
 			_conflict()
 	if not edges:
 		return None
@@ -243,7 +245,7 @@ def _historical_batch(property_name, source, key, *, has_receipt):
 
 def transfer_replay(src, selection, key, *, to_folio, to_reservation):
 	"""Verify the selection and destination before replaying or allowing a new move."""
-	receipts = frappe.db.sql("""SELECT reference_name, after_snapshot
+	receipts = frappe.db.sql("""SELECT name, reference_name, after_snapshot
 		FROM `tabAgent Action Log`
 		WHERE transfer_group_key=%s AND property=%s AND action_type='transfer_charges'
 		  AND reference_doctype='Folio' AND JSON_VALUE(after_snapshot, '$.from_folio')=%s
@@ -251,30 +253,39 @@ def transfer_replay(src, selection, key, *, to_folio, to_reservation):
 	if len(receipts) > 1:
 		_conflict()
 	if receipts:
-		target, snapshot = receipts[0]
+		receipt, target, snapshot = receipts[0]
 		data = frappe.parse_json(snapshot)
 		if len(selection) != int(data["moved"]) or selection.intersection(row.name for row in src.charges):
 			_conflict()
-		if "charges" in data and set(data["charges"]) != selection:
+		if data.get("charges") is not None and set(data["charges"]) != selection:
 			_conflict()
 	else:
-		target, data = None, {}
+		receipt, target, data = None, None, {}
 
-	if "charges" not in data:
-		evidence = _historical_batch(src.property, src.name, key, has_receipt=bool(receipts))
-		if evidence:
-			destination, originals, digest = evidence
-			if target and target != destination:
+	history = frappe.parse_json(src.charge_transfer_history) or {}
+	if key in history:
+		binding = history[key]
+		# An ambiguous pre-upgrade key stays reserved and cannot authorize a move.
+		if not binding or binding["batch"] != selection_digest(selection):
+			_conflict()
+		if target and target != binding["to_folio"]:
+			_conflict()
+		target = binding["to_folio"]
+	elif data.get("charges") is None:
+		evidence = _historical_batch(src.property, src.name, key, count_receipt=receipt)
+		if evidence is None:
+			if receipts:
 				_conflict()
-			if digest and digest != selection_digest(selection):
+			return None
+		destination, originals, digest = evidence
+		if target and target != destination:
+			_conflict()
+		if digest:
+			if digest != selection_digest(selection) or not originals.issubset(selection):
 				_conflict()
-			# A count-only receipt or a digest can corroborate an original
-			# batch after some of its receiving children have moved onward.
-			if not originals.issubset(selection) or (not target and not digest and originals != selection):
-				_conflict()
-			target = destination
-	if not target:
-		return None
+		elif originals != selection:
+			_conflict()
+		target = destination
 	if to_folio:
 		matches = target == to_folio
 	else:

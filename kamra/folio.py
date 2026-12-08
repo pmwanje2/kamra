@@ -2826,6 +2826,12 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 	_recalculate(src)
 	_recalculate(dst)
 	src.save(ignore_permissions=True)
+	if key:
+		# The locked source survives every onward move. Bind the entire batch
+		# in the same savepoint as the charges, including zero-price lines.
+		history = frappe.parse_json(src.charge_transfer_history) or {}
+		history[key] = {"to_folio": dst.name, "batch": batch["batch"]}
+		src.db_set("charge_transfer_history", frappe.as_json(history), update_modified=False)
 	dst.save(ignore_permissions=True)
 	for reversal, target, original in transfer_records:
 		# The source child is deleted on a window transfer. Retain its posted
