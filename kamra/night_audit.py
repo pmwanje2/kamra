@@ -1850,17 +1850,24 @@ def _lock_for_review(property: str):
 		frappe.db.sql("SELECT name FROM `tabProperty` WHERE name = %s FOR UPDATE", property)
 
 
+def _rpc_method_name(path: str) -> str | None:
+	for prefix in ("/api/method/", "/api/v1/method/"):
+		if path.startswith(prefix):
+			return path[len(prefix):].partition("/")[0] or None
+	if path.startswith("/api/v2/method/"):
+		method = path.removeprefix("/api/v2/method/").removesuffix("/")
+		if method and "/" not in method:
+			return method
+	return None
+
+
 def prepare_review_request():
 	"""Refresh once at HTTP dispatch. Python callers own their outer transaction."""
 	request = getattr(frappe.local, "request", None)
-	if not request:
+	if not request or request.method == "OPTIONS":
 		return
 	# Frappe dispatches form_dict.cmd before consulting the API URL.
-	method = frappe.form_dict.get("cmd")
-	if not method:
-		prefix, _separator, method = request.path.rstrip("/").rpartition("/method/")
-		if prefix not in ("/api", "/api/v1", "/api/v2"):
-			return
+	method = frappe.form_dict.get("cmd") or _rpc_method_name(request.path)
 	if method == "kamra.night_audit.eod_acknowledge" and frappe.form_dict.get("key") == "gl_control_tieout":
 		endpoint = eod_acknowledge
 	elif method == "kamra.api.run_night_audit":
@@ -1870,6 +1877,11 @@ def prepare_review_request():
 	property = frappe.form_dict.get("property")
 	if not isinstance(property, str) or not property or not endpoint._kamra_roles.intersection(frappe.get_roles()):
 		return
+	refresh_review_snapshot(property)
+
+
+def refresh_review_snapshot(property: str):
+	"""Check property access before committing the interactive request's earlier work."""
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
 	# A before_commit hook can enqueue an after_commit hook. Either can leave

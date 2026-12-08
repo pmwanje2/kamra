@@ -1228,6 +1228,9 @@ def _run_tool(name: str, args: dict, property: str):
 	# booking duplicate guard read; create_booking stamps source AI Agent
 	prev, frappe.flags.kamra_agent_call = frappe.flags.kamra_agent_call, "Chat"
 	try:
+		if name == "run_night_audit":
+			from kamra.night_audit import refresh_review_snapshot
+			refresh_review_snapshot(property)
 		result = fn(**clean)
 	finally:
 		frappe.flags.kamra_agent_call = prev
