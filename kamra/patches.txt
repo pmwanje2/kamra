@@ -68,3 +68,4 @@ kamra.patches.v48.backfill_allowance_consumption_date # Preserve open legacy win
 kamra.patches.v48.backfill_fixed_charge_key # Recover pre-upgrade transfers including foreign currency
 kamra.patches.v48.backfill_room_inventory_date
 kamra.patches.v48.backfill_native_pos_order
+kamra.patches.v48.backfill_native_pos_order # Recover pre-upgrade POS window transfers
