@@ -156,11 +156,62 @@ class TestApprovalEvidence(AuditTestCase):
 	def test_legacy_step_four_approver_closes_using_saved_note(self):
 		from kamra import night_audit as na, folio
 		self.payload.pop("fingerprint")
-		saved = na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total")
+		check = na.check_gl_control_tieout(PROP_A, YESTERDAY)
+		saved = na.eod_acknowledge(PROP_A, check["key"], "Reviewed the clearing total", check.get("expected_evidence"))
 		result = folio.run_night_audit(PROP_A, mode="manual")
 		self.assertEqual(result["acknowledged"], ["gl_control_tieout"])
 		rows = frappe.parse_json(frappe.db.get_value("Night Audit Run", result["audit"], "acknowledgements"))
 		self.assertEqual(rows[0], saved["acknowledgement"])
+
+	def _display_legacy_variance(self):
+		from kamra import night_audit as na
+		self.payload.pop("fingerprint")
+		self.payload["controls"][0].update(key="clearing", variance=1)
+		return na.check_gl_control_tieout(PROP_A, YESTERDAY).get("expected_evidence")
+
+	def test_changed_legacy_variance_at_approval(self):
+		from kamra import night_audit as na
+		evidence = self._display_legacy_variance()
+		self.payload["controls"][0]["variance"] = 999
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence)
+		self.assertFalse(na._draft(PROP_A, YESTERDAY))
+
+	def test_changed_legacy_variance_at_close(self):
+		from kamra import folio, night_audit as na
+		evidence = self._display_legacy_variance()
+		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence)
+		self.payload["controls"][0]["variance"] = 999
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			folio.run_night_audit(PROP_A, mode="manual")
+		self.assertTrue(na._draft(PROP_A, YESTERDAY))
+
+	def _approve_then_switch_to_auditor(self):
+		from kamra import night_audit as na
+		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current")
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- maintain test personas
+		return ensure_user("close.r3@test.local", ["Night Auditor"])
+
+	def _assert_close_requires_new_approval(self, auditor):
+		from kamra import folio
+		frappe.set_user(auditor)  # nosemgrep: frappe-setuser -- close as another user
+		with self.assertRaisesRegex(frappe.ValidationError, "Night audit is blocked"):
+			folio.run_night_audit(PROP_A, mode="manual")
+
+	def test_disabled_approver_at_close(self):
+		auditor = self._approve_then_switch_to_auditor()
+		frappe.db.set_value("User", self.manager, "enabled", 0)
+		self._assert_close_requires_new_approval(auditor)
+
+	def test_reassigned_approver_at_close(self):
+		from kamra.tests.audit_fixtures import PROP_B
+		auditor = self._approve_then_switch_to_auditor()
+		make_property(PROP_B)
+		frappe.get_doc({"doctype": "User Permission", "user": self.manager,
+		                "allow": "Property", "for_value": PROP_B}).insert(ignore_permissions=True)
+		frappe.clear_cache(user=self.manager)
+		self.addCleanup(frappe.clear_cache, user=self.manager)
+		self._assert_close_requires_new_approval(auditor)
 
 	def test_accounts_manager_can_inspect_approval_figures(self):
 		from kamra import night_audit as na

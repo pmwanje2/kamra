@@ -66,8 +66,11 @@ it("disables Close and identifies the override owner at the action for Front Des
   expect(getComputedStyle(guidance!).display).not.toBe("none")
 })
 
-it("allows Finance to record an override reason and close the day", async () => {
-  const close = await renderWizard(1, true, "block", { status: "Variance" }, { fingerprint: "displayed" })
+it.each([
+  ["bridge fingerprint", { fingerprint: "displayed" }],
+  ["legacy control digest", { expected_evidence: "displayed" }],
+] as const)("submits the displayed %s with the Finance override", async (_source, evidence) => {
+  const close = await renderWizard(1, true, "block", { status: "Variance" }, evidence)
   const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')!
   const note = "Finance reviewed the variance"
   await act(async () => {

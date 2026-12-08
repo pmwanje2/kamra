@@ -1567,7 +1567,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		cutoff = {"status": "Variance", "controls": [{"status": "Variance"}], "variance_kind": "timing",
 		          "reconciling_items": [{"reason": "consolidated_after_as_of_date"}]}
 		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=cutoff) as provider:
-			saved = na_mod.eod_acknowledge(PROP_A, key, note)
+			saved = na_mod.eod_acknowledge(PROP_A, key, note, self.checks()[key].get("expected_evidence"))
 			self.assertTrue(saved["acknowledgement"]["gl_variance_override"])
 			provider.return_value = {"status": "Unverified"}
 			action = self.checks()[key]["action"]
@@ -1590,7 +1590,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=variance):
 			check = self.checks()["gl_control_tieout"]
 			with self.assertRaises(frappe.PermissionError) as caught:
-				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload")
+				na_mod.eod_acknowledge(PROP_A, check["key"], "Reviewed before reload", check.get("expected_evidence"))
 		self.assertIn(check["action"], str(caught.exception))
 
 	def test_eod_acknowledge_returns_live_outlet_action_after_reader_goes_offline(self):

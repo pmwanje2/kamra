@@ -150,6 +150,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		super().setUp()
 		self.roles = ["Finance", "Hotel Admin", "Night Auditor"]
 		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
+		self.add("User", self.frappe.session.user, enabled=1)
 		self.authz.restricted_properties = lambda user=None: None
 		self.frappe.local.message_log = []
 		self.frappe.db.count = lambda doctype, filters=None: 10
@@ -206,7 +207,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
 			self.night_audit, "run_checks", return_value=checks
 		):
-			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note)
+			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note, checks[0].get("expected_evidence"))
 		def saved():
 			return self.night_audit.draft_acknowledgements("USD Hotel", checks, draft.acknowledgements)
 		self.assertEqual(saved(), result["acknowledgements"])
@@ -250,13 +251,14 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 						patch.object(self.night_audit, "_draft", return_value=draft.name),
 						patch.object(self.night_audit, "run_checks", side_effect=self.live_gl_checks),
 					):
+						evidence = self.live_gl_checks("USD Hotel", "2026-11-24")[0].get("expected_evidence")
 						if allowed:
-							result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason)
+							result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence)
 							self.assertEqual(result["acknowledgement"]["note"], reason)
 							self.assertEqual(json.loads(draft.acknowledgements), result["acknowledgements"])
 						else:
 							with self.assertRaises(self.frappe.PermissionError):
-								self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason)
+								self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence)
 							self.assertIsNone(draft.acknowledgements)
 					check = self.live_gl_checks("USD Hotel", "2026-11-24")[0]
 					self.assertIs(check.get("can_override_gl_variance"), allowed)
