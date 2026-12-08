@@ -265,7 +265,7 @@ function countedDifference(session: Pack) {
 }
 function tenderDifference(row: Pack, currency: string) {
   return roundMoney(Number.isFinite(row.counted) && Number.isFinite(row.expected)
-    ? row.counted - row.expected : row.difference, currency)
+    ? row.counted - row.expected : row.difference, tieOutPrecision({ currency }))
 }
 function tenderCounts(p: Pack): Pack[] {
   const sessions: Pack[] = p.cashier_sessions || []
@@ -314,15 +314,17 @@ function tillProof(p: Pack, includeOutletChecks = false) {
   return status("Balanced")
 }
 function tillTables(p: Pack) {
+  const precision = tieOutPrecision({ currency: p.currency })
   const pos = p.pos_audit
   return (
     <>
       {warning(p.cashier_warning)}
-      <Table title="Tender" rows={tenderCounts(p)} fields="session mode expected counted difference" />
+      <Table title="Tender" precision={precision} rows={tenderCounts(p)} fields="session mode expected counted difference" />
       <Table title="Foreign drawers" rows={(p.cashier_sessions || []).flatMap((r: Pack) =>
         (r.foreign_drawers || []).map((drawer: Pack) => ({...drawer, session:r.session})))} fields="session currency expected_fx counted_fx variance_fx" />
       <Table
         title="Cashier sessions"
+        precision={precision}
         rows={p.cashier_sessions?.map((session: Pack) => {
           const difference = countedDifference(session)
           return difference == null ? session : {...session, difference}
@@ -331,6 +333,7 @@ function tillTables(p: Pack) {
       />
       <Table
         title="Till reconciliation"
+        precision={precision}
         rows={pos?.till_reconciliation}
         fields="session outlet mode direct_tenders expected difference"
       />
