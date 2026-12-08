@@ -199,3 +199,91 @@ class BookingDocuments(AuditTestCase):
 		self.assertEqual(q["confirmation"]["received"], 40)
 		self.assertEqual(sum(r["amount"] for r in q["confirmation"]["deposits"]), 40)
 		self.assertEqual(frappe.db.get_value("Reservation", self.res.name, "legacy_advance_basis"), basis)
+
+	def test_named_window_uses_verified_occupant_and_detects_reassignment(self):
+		from kamra.tests.audit_fixtures import make_guest
+
+		guest = make_guest("UT Second Occupant", phone="+12025550144", email="occupant@guest.test")
+		self.res.append("occupants", {"full_name": "UT Second Occupant", "phone": "+12025550144"})
+		self.res.save()
+		window = folio.open_window(self.res.name, payee_type="Guest", bill_to_name="UT Second Occupant")
+		issued = frappe.get_doc("Proforma Folio", ledger.generate_proforma(window)["proforma"])
+		self.assertEqual(api._verified_proforma_recipient(issued), "occupant@guest.test")
+
+		# A different profile that now has the same contact details is still a different payee.
+		frappe.db.set_value("Guest", guest, "phone", "+12025550145")
+		make_guest("UT Second Occupant", phone="+12025550144", email="occupant@guest.test")
+		with self.assertRaisesRegex(frappe.ValidationError, "new proforma"):
+			api._verified_proforma_recipient(issued)
+
+	def test_named_window_without_verified_contact_refuses_email(self):
+		from kamra.tests.audit_fixtures import make_guest
+
+		make_guest("UT Name Only", email="unrelated@guest.test")
+		self.res.append("occupants", {"full_name": "UT Name Only"})
+		self.res.save()
+		window = folio.open_window(self.res.name, payee_type="Guest", bill_to_name="UT Name Only")
+		issued = ledger.generate_proforma(window)["proforma"]
+		self.outgoing_account()
+		with patch("frappe.utils.pdf.get_pdf", return_value=quotation._blank_pdf()), self.assertRaises(frappe.ValidationError):
+			api.email_proforma(issued)
+		self.assertFalse(frappe.db.exists("Communication", {"reference_doctype": "Proforma Folio", "reference_name": issued}))
+
+	def test_agent_and_company_windows_require_their_own_contact(self):
+		self.outgoing_account()
+		for doctype, field, payee, link in (("Travel Agent", "agent_name", "Travel Agent", "payee_agent"),
+				("Corporate Account", "company_name", "Company", "payee_company")):
+			with self.subTest(payee=payee):
+				party = frappe.get_doc({"doctype": doctype, field: "UT Window Payee", "contact_email": "billing@payee.test"}).insert()
+				window = folio.open_window(self.res.name, payee_type=payee, **{link: party.name})
+				issued = frappe.get_doc("Proforma Folio", ledger.generate_proforma(window)["proforma"])
+				self.assertEqual(api._verified_proforma_recipient(issued), "billing@payee.test")
+				party.db_set("contact_email", "")
+				for name in (issued.name, ledger.generate_proforma(window)["proforma"]):
+					with patch("frappe.utils.pdf.get_pdf", return_value=quotation._blank_pdf()), self.assertRaises(frappe.ValidationError):
+						api.email_proforma(name)
+
+	def test_delivery_only_view_reads_latest_issued_estimate_with_property_scope(self):
+		from kamra.tests.audit_fixtures import ensure_user
+
+		user = "ut.document.revenue@test.local"
+		ensure_user(user, ["Revenue Manager"])
+		self.assertTrue(self.as_user(user, api.whoami)["proforma_delivery_only"])
+		self.assertFalse(self.as_user(quotation.DESK, api.whoami)["proforma_delivery_only"])
+		self.assertIsNone(self.as_user(user, api.latest_folio_proforma, self.folio))
+		ledger.generate_proforma(self.folio)
+		issued = ledger.generate_proforma(self.folio)
+		before = frappe.db.count("Proforma Folio")
+		found = self.as_user(user, api.latest_folio_proforma, self.folio)
+		self.assertEqual(found["proforma"], issued["proforma"])
+		self.assertEqual(found["invoice"]["estimate"], issued["invoice"]["estimate"])
+		self.assertNotIn("delivery_party", found["invoice"])
+		self.assertNotIn("email", found["invoice"]["guest"])
+		self.assertEqual(before, frappe.db.count("Proforma Folio"))
+		with self.assertRaises(frappe.PermissionError):
+			self.as_user(quotation.NIGHT, api.latest_folio_proforma, self.folio)
+		with patch("kamra.crs.assert_property_access", side_effect=frappe.PermissionError), self.assertRaises(frappe.PermissionError):
+			self.as_user(user, api.latest_folio_proforma, self.folio)
+
+	def test_confirmation_pdf_keeps_fractional_zero_decimal_units(self):
+		q = api.booking_quotation(self.res.name)
+		q["property"].update(currency="UGX", currency_symbol="UGX ")
+		q["confirmation"].update(deposits=[{"receipt_no": "R1", "amount": 99.75}, {"receipt_no": "R2", "amount": 10}],
+			received=109.75, balance_due=0.25)
+		html = api._booking_quotation_html(q)
+		for value in ("UGX 99.75", "UGX 10</td>", "UGX 109.75", "Balance due: UGX 0.25"):
+			self.assertIn(value, html)
+
+	def test_proforma_pdf_keeps_fractional_zero_decimal_units(self):
+		doc = frappe.get_doc("Proforma Folio", ledger.generate_proforma(self.folio)["proforma"])
+		invoice = json.loads(doc.payload)
+		invoice["property"]["currency"] = "UGX"
+		invoice["estimate"] = {"grand_total": 100, "balance": 0.25}
+		invoice["payments"] = [{"receipt_no": "R1", "amount": 99.75}]
+		invoice["folio"]["payments_total"] = 99.75
+		doc.payload = json.dumps(invoice)
+		with patch("frappe.utils.pdf.get_pdf") as pdf:
+			api._proforma_pdf(doc)
+		html = pdf.call_args.args[0]
+		for value in ("UGX 99.75", "Estimated total: UGX 100</p>", "Estimated balance due: UGX 0.25"):
+			self.assertIn(value, html)
