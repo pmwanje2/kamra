@@ -92,11 +92,11 @@ class TestApprovedClose(AuditTestCase):
 		):
 			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
 			with self.assertRaises(frappe.PermissionError):
-				na.eod_acknowledge(PROP_A, key, note)
+				na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"])
 			with self.assertRaises(frappe.PermissionError):
 				folio.run_night_audit(PROP_A, mode="manual", acknowledge=[key], note=note)
 			frappe.set_user(finance)  # nosemgrep: frappe-setuser -- test approval persona
-			na.eod_acknowledge(PROP_A, key, note)
+			na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"])
 			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
 			payload["fingerprint"] = "fedcba9876543210"
 			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
@@ -121,3 +121,76 @@ class TestApprovedClose(AuditTestCase):
 			night_audit.alert_staff(PROP_A, ("Accounts Manager",), "Test", "Test")
 		self.assertEqual({c.args[0]["for_user"] for c in notification.call_args_list}, {"allowed", "unrestricted"})
 		self.assertEqual({c.kwargs["recipients"][0] for c in mail.call_args_list}, {"allowed", "unrestricted"})
+
+
+class TestApprovalEvidence(AuditTestCase):
+	def setUp(self):
+		super().setUp()
+		from kamra import night_audit, settings
+		from unittest.mock import patch
+		self.at(TODAY)
+		make_property(PROP_A, business_date=YESTERDAY)
+		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "1")
+		settings.clear_cache(PROP_A)
+		self.addCleanup(settings.clear_cache)
+		self.manager = ensure_user("finance.r2@test.local", ["Accounts Manager"])
+		self.payload = dict(status="Variance", category="2", approvable=True,
+		                    fingerprint="current", controls=[{"status": "Variance", "variance": 999}])
+		self._stack.enter_context(patch.object(night_audit, "_fetch_gl_control_tieout", return_value=self.payload))
+		self._stack.enter_context(patch.object(night_audit, "run_checks", side_effect=lambda prop, bd, *args:
+			[night_audit.check_gl_control_tieout(prop, bd)]))
+		frappe.set_user(self.manager)  # nosemgrep: frappe-setuser -- assigned test approver
+
+	def test_changed_evidence_refuses_step_four_before_save(self):
+		from kamra import night_audit as na
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the original total", expected_evidence="shown")
+		self.assertFalse(na._draft(PROP_A, YESTERDAY))
+
+	def test_fingerprinted_variance_requires_evidence(self):
+		from kamra import night_audit as na
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the original total")
+		self.assertFalse(na._draft(PROP_A, YESTERDAY))
+
+	def test_legacy_step_four_approver_closes_using_saved_note(self):
+		from kamra import night_audit as na, folio
+		self.payload.pop("fingerprint")
+		saved = na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total")
+		result = folio.run_night_audit(PROP_A, mode="manual")
+		self.assertEqual(result["acknowledged"], ["gl_control_tieout"])
+		rows = frappe.parse_json(frappe.db.get_value("Night Audit Run", result["audit"], "acknowledgements"))
+		self.assertEqual(rows[0], saved["acknowledgement"])
+
+	def test_accounts_manager_can_inspect_approval_figures(self):
+		from kamra import night_audit as na
+		check, = na._redact_check_figures(na.run_checks(PROP_A, YESTERDAY))
+		self.assertEqual(check["summary"], self.payload)
+
+	def test_accounts_manager_reads_finance_hold_in_bell(self):
+		from kamra import notifications
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- create a scheduler notice
+		notifications.record(PROP_A, "finance", "GL hold", route="/end-of-day")
+		frappe.set_user(self.manager)  # nosemgrep: frappe-setuser -- read as assigned manager
+		response = notifications.bell(PROP_A)
+		self.assertIn("finance", response["modules"])
+		self.assertIn("GL hold", [item.subject for item in response["items"]])
+
+	def test_failed_recipient_and_bell_writes_report_no_delivery(self):
+		from unittest.mock import patch
+		from kamra import night_audit as na
+		user = frappe._dict(name=self.manager, email=self.manager)
+		with (
+			patch.object(frappe, "get_all", side_effect=[[self.manager], [user]]),
+			patch("kamra.authz.restricted_properties", return_value=None),
+			patch.object(frappe, "get_doc", side_effect=RuntimeError("queue unavailable")),
+			patch.object(frappe, "sendmail", side_effect=RuntimeError("queue unavailable")),
+			patch.object(frappe, "log_error"),
+		):
+			self.assertFalse(na.alert_staff(PROP_A, ("Accounts Manager",), "Held", "Review"))
+
+	def test_bell_only_delivery_counts(self):
+		from unittest.mock import patch
+		from kamra import night_audit as na
+		with patch.object(frappe, "get_all", return_value=[]):
+			self.assertTrue(na.alert_staff(PROP_A, ("Accounts Manager",), "Held", "Review"))

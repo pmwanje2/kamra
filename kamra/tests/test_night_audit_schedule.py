@@ -446,3 +446,40 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		self.assertEqual(self.bd(), TODAY)
 		self.assertEqual(self.calls.count(PROP_A), 1)
 		self.assertEqual(self.closed(), [YESTERDAY])
+
+	def test_legacy_hold_tracks_control_and_total_amounts(self):
+		summary = {"status": "Variance", "controls": [{"account": "Clearing", "key": "clearing", "status": "Variance", "variance": 1}], "total_variance": 1}
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=summary):
+			for value, total, expected in [(1, 1, 1), ("1.00", "1.0", 1), (999, 1, 2), (999, 999, 3)]:
+				summary["controls"][0]["variance"] = value
+				summary["total_variance"] = total
+				check = na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)
+				na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, [check]))
+				with self.subTest(value=value, total=total):
+					self.assertEqual(self.alert.call_count, expected)
+
+	def test_held_retry_crosses_midnight_before_daily_due_time(self):
+		self.setting("night_audit_time", "23:45")
+		self.result = {"held": True, "business_date": YESTERDAY}
+		self.tick("23:45")
+		with patch(__name__ + ".TODAY", d(1)):
+			self.tick("00:30")
+			self.assertEqual(self.calls.count(PROP_A), 1)
+			self.tick("00:45")
+		self.assertEqual(self.calls.count(PROP_A), 2)
+
+	def test_next_auto_run_shows_hourly_retry_after_midnight(self):
+		self.setting("night_audit_time", "23:45")
+		self.result = {"held": True, "business_date": YESTERDAY}
+		self.tick("23:45")
+		now = get_datetime(f"{d(1)} 00:15:00")
+		with patch.object(folio_mod, "now_datetime", return_value=now):
+			self.assertEqual(na_mod.next_auto_run(PROP_A, YESTERDAY, now), f"{d(1)} 00:45:00")
+
+	def test_unsent_hold_marker_is_retried_until_delivery(self):
+		block = dict(key="open_tills", title="Tills", action="Close till", count=1)
+		self.alert.side_effect = [0, 1]
+		for expected in (False, True, False):
+			result = na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, [block]))
+			self.assertEqual(bool(result["alert_fingerprint"]), expected)
+		self.assertEqual(self.alert.call_count, 2)

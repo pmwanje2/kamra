@@ -6,14 +6,14 @@ import { afterEach, expect, it, vi } from "vitest"
 import EndOfDay from "../src/screens/EndOfDay"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 
-const { overview, session, acknowledge, run } = vi.hoisted(() => {
+const { overview, session, acknowledge, progress, run } = vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
-  return { overview: vi.fn(), session: vi.fn(), acknowledge: vi.fn(), run: vi.fn() }
+  return { overview: vi.fn(), session: vi.fn(), acknowledge: vi.fn(), progress: vi.fn(), run: vi.fn() }
 })
 vi.mock("../src/lib/eod", async (original) => ({
   ...await original<typeof import("../src/lib/eod")>(),
   eodOverview: overview, auditHistory: vi.fn(async () => []),
-  eodSession: session, eodAcknowledge: acknowledge, eodProgress: vi.fn(), runNightAudit: run,
+  eodSession: session, eodAcknowledge: acknowledge, eodProgress: progress, runNightAudit: run,
 }))
 vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
 
@@ -67,7 +67,7 @@ it("disables Close and identifies the override owner at the action for Front Des
 })
 
 it("allows Finance to record an override reason and close the day", async () => {
-  const close = await renderWizard(1, true)
+  const close = await renderWizard(1, true, "block", { status: "Variance" }, { fingerprint: "displayed" })
   const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')!
   const note = "Finance reviewed the variance"
   await act(async () => {
@@ -75,7 +75,7 @@ it("allows Finance to record an override reason and close the day", async () => 
     reason.dispatchEvent(new Event("input", { bubbles: true }))
   })
   await act(async () => button(/Override with reason/).click())
-  expect(acknowledge).toHaveBeenCalledWith("", "gl_control_tieout", note)
+  expect(acknowledge).toHaveBeenCalledWith("", "gl_control_tieout", note, "displayed")
   await act(async () => close.click())
   expect(run).toHaveBeenCalledOnce()
 })
@@ -227,4 +227,17 @@ it("directs a cutoff awaiting approval to Step 4", async () => {
   const close = await renderWizard(1, false, "block", { status: "Variance", variance_kind: "timing",
     reconciling_items: [{ reason: "consolidated_after_as_of_date" }] })
   expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent).toContain("approve the GL tie-out override in Step 4")
+})
+
+it.each([true, false])("shows the Step 4 owner for category 2 when caller can approve: %s", async canApprove => {
+  const close = await renderWizard(1, canApprove, "block", { status: "Variance" }, { approvable: true, category: "2" })
+  expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent).toContain("approve the GL tie-out override in Step 4")
+})
+
+it("closes without saving unchanged progress", async () => {
+  const close = await renderWizard(0, false)
+  progress.mockRejectedValue(new Error("progress unavailable"))
+  await act(async () => close.click())
+  expect(progress).not.toHaveBeenCalled()
+  expect(run).toHaveBeenCalledWith("")
 })

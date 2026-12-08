@@ -171,12 +171,14 @@ class TestMoreNotifications(AuditTestCase):
 		self.assertEqual(len(_lines("fnb")), 1)
 
 	def test_low_stock_tells_only_when_it_crosses_the_minimum(self):
-		def value(doctype, name, field=None, *a, **k):
+		get_value = frappe.db.get_value
+
+		def value(doctype, *args, **kwargs):
 			if doctype == "Ingredient Stock":
 				return 5
 			if doctype == "Ingredient":
 				return ("Tomato", "kg")
-			return frappe.db.__class__.get_value(frappe.db, doctype, name, field, *a, **k)
+			return get_value(doctype, *args, **kwargs)
 
 		entry = dict(property=PROP_A, outlet="OUT-1", ingredient="ING-1")
 		with patch.object(frappe.db, "get_value", side_effect=value):

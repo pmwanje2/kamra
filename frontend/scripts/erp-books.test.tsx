@@ -1439,3 +1439,8 @@ describe("ERP-kept books", () => {
     }
   })
 })
+
+it("offers Night Audit in the finance navigation used by the launcher and palette for Accounts Manager", () => {
+  const apps = visibleApps(["Accounts Manager"], ["finance"])
+  expect(apps.flatMap(app => app.items.map(item => item.to))).toContain("/end-of-day")
+})

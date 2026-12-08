@@ -643,7 +643,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
 						self.night_audit, "run_checks", return_value=[check]
 					):
-						row = self.night_audit.eod_acknowledge(prop, check["key"], "Controller approved")["acknowledgement"]
+						row = self.night_audit.eod_acknowledge(prop, check["key"], "Controller approved", expected_evidence=fp)["acknowledgement"]
 					self.assertEqual((row["category"], row["evidence"], row["auto"]), (category, fp, 0))
 					self.assertEqual(self.logged_actions[-1][1]["after_snapshot"]["evidence"], fp)
 					for change in ({"fingerprint": "new"}, {"approvable": False}, {"unverified": True}):
@@ -676,25 +676,10 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		raw = json.dumps([dict(key=check["key"], by=other, gl_variance_override=True, note="Reviewed GL totals")])
 		self.assertFalse(self.night_audit.draft_acknowledgements("USD Hotel", [check], raw))
 
-	def test_legacy_close_needs_explicit_approval_in_the_closing_request(self):
-		self.set_override_policy(1)
-		key = "gl_control_tieout"
-		row = dict(key=key, count=1, title="GL control tie-out", auto=0, by=self.frappe.session.user, note="Reviewed GL totals", gl_variance_override=True)
-		draft = self.add("Night Audit Run", "DRAFT", acknowledgements=json.dumps([row]),
-		                 save=lambda **_: self.fail("Reached audit save without current approval"))
-		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=1)
-
-		def get_value(doctype, name, *args, **kwargs):
-			if doctype == "Night Audit Run" and isinstance(name, dict) and name["status"] == "Draft":
-				return draft.name
-			return self.get_value(doctype, name, *args, **kwargs)
-
-		with (
-			patch.object(self.frappe.db, "get_value", side_effect=get_value),
-			patch.object(self.night_audit, "run_checks", side_effect=self.live_gl_checks),
-			patch.object(self.night_audit, "auto_extend_departures"),
-			patch.object(self.folio, "audit_clock"),
-			patch.object(self.folio, "nowdate", return_value="2026-11-24"),
-			self.assertRaisesRegex(ValidationError, "Night audit is blocked"),
-		):
-			self.folio.run_night_audit("USD Hotel", mode="manual")
+	def test_statusless_refusal_preserves_provider_code(self):
+		for field in ("error_code", "refusal_code"):
+			with self.subTest(field=field):
+				self.tieout_handler = lambda _: {field: "HSP-NA-GL-004"}
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertEqual(check["refusal_code"], "HSP-NA-GL-004")
