@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { useParams } from "react-router-dom"
 import { frappeFetch, serverError } from "../lib/api"
@@ -48,15 +48,18 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     activeRef.current = true
     return () => { activeRef.current = false }
   }, [folio, payment])
-  const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    let active = true
-    const params = new URLSearchParams({ folio, payment, _lang: serverLang(lang) })
-    frappeFetch<{message: Receipt}>(`/api/method/kamra.receipts.payment_receipt?${params}`)
-      .then(({ message }) => { if (active) setDoc(message) })
-      .catch(e => { if (active) setError(serverError(e)) })
-    return () => { active = false }
-  }, [folio, payment, lang, refresh])
+  const seqRef = useRef(0)
+  const refreshReceipt = useCallback(async () => {
+    const seq = ++seqRef.current
+    const params = new URLSearchParams({ folio, payment, _lang: serverLang() })
+    try {
+      const { message } = await frappeFetch<{message: Receipt}>(`/api/method/kamra.receipts.payment_receipt?${params}`)
+      if (activeRef.current && seq === seqRef.current) setDoc(message)
+    } catch (e) {
+      if (activeRef.current && seq === seqRef.current) setError(serverError(e))
+    }
+  }, [folio, payment])
+  useEffect(() => { void refreshReceipt() }, [lang, refreshReceipt])
   if (!doc) return <p role="status">{error || t("Loading…")}</p>
   const { header, property, party, stay, running, payment: tender } = doc
   const money = (amount: number, currency = property.currency) => new Intl.NumberFormat(property.locale || undefined,
@@ -85,9 +88,10 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       if (!activeRef.current) return
       const printed = message?.receipt
       if (!printed) {
-        setRefresh(count => count + 1)
+        await refreshReceipt()
         return
       }
+      seqRef.current += 1
       flushSync(() => { if (activeRef.current) setDoc(printed) })
       if (!activeRef.current) return
       setReason("")
@@ -98,7 +102,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     } catch (e) {
       if (!activeRef.current) return
       setError(serverError(e))
-      setRefresh(count => count + 1)
+      await refreshReceipt()
     } finally { if (activeRef.current) setBusy(false) }
   }
   return <main className="mx-auto max-w-3xl p-4 text-ink print:p-0">
