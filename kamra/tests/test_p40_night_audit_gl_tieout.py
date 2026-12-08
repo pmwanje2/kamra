@@ -192,7 +192,10 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		self.assertTrue(self.night_audit._verified_gl_controls(payload))
 
 	def test_malformed_currency_with_explicit_precision(self):
-		for currency in (123, "", " "):
+		payload = dict(_sample_tieout(), precision=2)
+		del payload["currency"]
+		self.assertTrue(self.night_audit._verified_gl_controls(payload))
+		for currency in (None, 123, "", " "):
 			with self.subTest(currency=currency):
 				payload = dict(_sample_tieout(), currency=currency, precision=2)
 				self.assertFalse(self.night_audit._verified_gl_controls(payload))

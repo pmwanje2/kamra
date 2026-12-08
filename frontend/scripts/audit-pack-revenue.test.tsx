@@ -105,13 +105,13 @@ it("shows the recorded outlet warning and controls provider cause", () => {
   const html = structured({pos_audit:{outlets:[], warnings:[{reason:"timeout",message:"Request expired"}],
     controls:{status:"Unverified",reason:"controls_provider_missing"}}})
   for (const value of ["Unverified","Request expired","timeout","Controls provider not installed"]) expect(html).toContain(value)
-  expect(html).not.toContain("No outlets configured")
+  expect(html).not.toContain("No outlet activity")
 })
 
 it("distinguishes standalone and redacted sheets", () => {
-  expect(structured({pos_audit:{integrated:false,outlets:[],controls:null}})).toContain("No outlets configured")
+  expect(structured({pos_audit:{integrated:false,outlets:[],controls:null}})).toContain("No outlet activity")
   const redacted = structured({figures_hidden:true})
-  expect(redacted).not.toContain("No outlets configured")
+  expect(redacted).not.toContain("No outlet activity")
   expect(redacted).not.toContain("0.00")
 })
 
@@ -296,11 +296,29 @@ it("activates proof for a saved matched room posting", () => {
   expect(html).toContain("Check A")
 })
 
-it.each([1, 3])("confirms a closed Grill variance while Lounge is open on sheet %i", index => {
+it.each([[1, "LOUNGE"], [3, "LOUNGE"], [1, null], [3, null]] as const)(
+  "confirms the Grill variance on sheet %i with open shift outlet %s", (index, outlet) => {
   const row = {outlet: "GRILL", mode: "Card", direct_tenders: 100, expected: 93, difference: 7}
   const html = sheet(index, {cashier_sessions: [
     {session: "A", outlet: "GRILL", status: "Closed"},
-    {session: "B", outlet: "LOUNGE", status: "Open"},
+    {session: "B", outlet, status: "Open"},
   ], pos_audit: {integrated: true, status: "Provisional", till_reconciliation: [row], till_variance: [row]}})
   expect(html).toContain(">Out of Balance<")
+})
+
+it("prints the GL tie-out's saved precision in the proof total", () => {
+  const keys = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
+  const controls = keys.map((key, index) => {
+    const variance = index === 0 ? 0.01 : 0
+    return {key, subledger_balance: variance, gl_balance: 0, variance, status: "Balanced"}
+  })
+  const html = sheet(3, {currency: "UGX", gl_control_tieout: {currency: "UGX", precision: 2,
+    total_variance: 0.01, tolerance: 0.01, in_balance: true, status: "Balanced", controls}})
+  expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.01</td>")
+})
+
+it("describes empty outlet activity on the POS sheet", () => {
+  const html = sheet(1, {pos_audit: {integrated: false, outlets: [], controls: null}})
+  expect(html).toContain("No outlet activity")
+  expect(html).not.toContain("No outlets configured")
 })

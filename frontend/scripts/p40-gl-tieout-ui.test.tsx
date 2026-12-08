@@ -644,7 +644,12 @@ it("rejects a numeric saved GL currency with omitted precision", () => {
     tolerance: 0.01, total_variance: 0, currency: 123 as unknown as string})).toBe(false)
 })
 
-it.each([123, "", " "])("rejects malformed currency %j with explicit precision", currency => {
+it.each([null, 123, "", " "])("rejects malformed currency %j with explicit precision", currency => {
   expect(completeTieOut({controls: makeControls(), currency: currency as string, precision: 2,
     status: "Balanced", in_balance: true, tolerance: 0.01, total_variance: 0})).toBe(false)
+})
+
+it("accepts a historical tie-out with omitted currency and explicit precision", () => {
+  expect(completeTieOut({controls: makeControls(), precision: 2, status: "Balanced",
+    in_balance: true, tolerance: 0.01, total_variance: 0})).toBe(true)
 })

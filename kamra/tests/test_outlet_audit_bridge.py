@@ -715,6 +715,15 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(result["status"], "Out of Balance")
 		self.assertEqual(result["till_variance"], [row])
 
+	def test_open_front_desk_does_not_mask_closed_grill_variance(self):
+		sessions = [dict(session="A", outlet="GRILL", status="Closed"),
+		            dict(session="B", outlet=None, status="Open")]
+		row = dict(outlet="GRILL", mode="Card", direct_tenders=100, expected=93, difference=7)
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": sessions})
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertEqual(result["till_variance"], [row])
+
 	def test_uncounted_drawer_with_confirmed_tender_difference(self):
 		session = dict(session="A", status="Closed", foreign_drawers=[dict(currency="EUR", expected_fx=20)])
 		row = dict(session="B", mode="Card", difference=-7)
