@@ -1967,17 +1967,68 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
 					api.transfer_folio_charges(src, selection, **args)
 
-	def test_old_unresolved_transfer_recovers_from_proven_addition(self):
+	def test_legacy_null_transfer_stays_closed_after_conflicting_removal_pruned(self):
 		from kamra import api
 		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
 
-		src, args, originals, _, replay = self._preupgrade_onward_batch(1, digest=True, keep_added=True)
-		# Older backfills stored JSON null for an uncorroborated count-only receipt.
+		src, args, originals, _, _ = self._preupgrade_onward_batch(1, digest=True, keep_added=True)
+		# Legacy state after pruning the contradictory removal: the addition survives
+		# but the old patch's null does not say why the key was reserved.
 		key = args["idempotency_key"]
 		frappe.db.set_value("Folio", src, "charge_transfer_history", frappe.as_json({key: None}))
 		for _ in range(2):
 			execute()
-			self.assertEqual(api.transfer_folio_charges(src, originals, **args), replay)
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, originals, **args)
+
+	def test_unresolved_count_only_transfer_recovers_from_proven_addition(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		stay, src = self._daily_folio()
+		dst, onward = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3)]
+		first = self._append_transfer_line(src, 30)
+		args = {"to_folio": dst, "idempotency_key": "K1"}
+		api.transfer_folio_charges(src, [first], **args)
+		received, = frappe.get_doc("Folio", dst).charges
+		addition = frappe.as_json({"added": [["charges", received.as_dict()]]})
+		api.transfer_folio_charges(dst, [received.name], to_folio=onward)
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": dst, "transfer_group_key": "K1"})
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": dst})
+		frappe.db.set_value("Folio", src, "charge_transfer_history", None)
+		frappe.db.set_value("Agent Action Log", receipt, "after_snapshot",
+		                    frappe.as_json({"from_folio": src, "moved": 1}))
+		execute()
+		binding = frappe.parse_json(frappe.db.get_value("Folio", src, "charge_transfer_history"))["K1"]
+		self.assertTrue(binding.get("unresolved"))
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, [first], **args)
+		frappe.db.delete("Agent Action Log", {"name": receipt})
+		frappe.get_doc({"doctype": "Version", "ref_doctype": "Folio", "docname": dst,
+		                "data": addition}).db_insert()
+		for _ in range(2):
+			execute()
+			self.assertEqual(api.transfer_folio_charges(src, [first], **args),
+			                 {"ok": True, "moved": 1, "to_folio": dst, "idempotent_replay": 1})
+
+	def test_duplicate_transfer_receipts_stay_conflicted_after_pruning(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		src, dst, _, first, _, receipt = self._onward_transfer_fixture(30)
+		duplicate = frappe.copy_doc(frappe.get_doc("Agent Action Log", receipt))
+		duplicate.after_snapshot = frappe.as_json({"from_folio": src, "moved": 1})
+		duplicate.transfer_group_key = "K1"
+		duplicate.db_insert()
+		args = {"to_folio": dst, "idempotency_key": "K1"}
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, [first], **args)
+		execute()
+		execute()
+		frappe.db.delete("Agent Action Log", {"name": ("in", [receipt, duplicate.name])})
+		execute()
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, [first], **args)
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
