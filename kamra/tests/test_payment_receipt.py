@@ -105,6 +105,24 @@ class TestPaymentReceipt(ReceiptFixture):
 			permission.return_value = False
 			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
 
+	def test_hidden_source_print_advances_destination_copy(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		receipts.record_receipt_print(source.name, self.a)
+		child = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)["target_row"]
+		native = frappe.has_permission
+		def permitted(dt=None, ptype="read", doc=None, **kw):
+			if dt == "Folio" and ptype == "read" and getattr(doc, "name", doc) == source.name:
+				return False
+			return native(dt, ptype, doc, **kw)
+		with patch.object(frappe, "has_permission", side_effect=permitted):
+			result = receipts.record_receipt_print(dest, child)
+			self.assertEqual(result["legend"], "COPY 1")
+			self.assertNotIn(source.name, str(receipts.payment_receipt(dest, child)))
+
 	def test_transfer_history_follows_both_legacy_numbers(self):
 		from kamra.folio import open_window
 		from kamra.payment_transfers import transfer_folio_payment
@@ -144,6 +162,14 @@ class TestPaymentReceipt(ReceiptFixture):
 		with patch("kamra.fiscal.fiscal_status", return_value=None), \
 				patch("kamra.api._resolve_billing_invoice", return_value=(si, si, "submitted")):
 			self.assertIsNone(receipts._applied_tax_invoice({}, ["INV"], {}, india, {"tax_label": "GST"}, "INR"))
+
+	def test_fiscalised_levy_only_applied_reference_stays_neutral(self):
+		from kamra.localization import india
+		from kamra.tests.test_fiscal_folio import FISCALISED
+		si = frappe._dict(name="INV", taxes=[{"description": "Tourism Levy", "tax_amount": 2}])
+		with patch("kamra.fiscal.fiscal_status", return_value={**FISCALISED, "sales_invoice": si.name}), \
+				patch("kamra.api._resolve_billing_invoice", return_value=(si, si, "submitted")):
+			self.assertIsNone(receipts._applied_tax_invoice({}, [si.name], {}, india, {"tax_label": "GST"}, "INR"))
 
 	def test_native_advance(self):
 		with self.bridge() as (_, pe, _):

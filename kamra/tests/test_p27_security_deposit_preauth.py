@@ -723,6 +723,32 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 		state = self.deposit.deposit_state("RES-USD-1")
 		self.assertEqual((state["receipt_folio"], state["payment"]), (folio["name"], "EXACT"))
 
+	def test_capture_uses_original_instead_of_verified_transfer_in(self):
+		self._authorize_usd()
+		self._capture_usd()
+		first = self.site.folios["FOL-USD-1"]
+		payment = first["payments"][-1]
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**first, "name": later, "payments": [
+			_Doc({**payment, "name": "CAPTURE", "parent": later})]}
+		payment.update(name="TRANSFER-IN", parent=first["name"], amount=5, transferred_from=later)
+		with patch.object(self.deposit, "_verified_receipt_number", side_effect=lambda window, row: row.payment_entry):
+			state = self.deposit.deposit_state("RES-USD-1")
+		self.assertEqual((state["receipt_folio"], state["payment"]), (later, "CAPTURE"))
+
+	def test_capture_with_blank_voucher_backlink_preserves_local_receipt(self):
+		self._authorize_usd()
+		self._capture_usd()
+		first = self.site.folios["FOL-USD-1"]
+		first["payments"][-1].update(name="CAPTURE", parent=first["name"])
+		meta = self.deposit.frappe.get_meta
+		with patch.object(self.deposit.frappe, "get_meta", side_effect=lambda dt:
+				SimpleNamespace(has_field=lambda field: field == "kamra_ref") if dt == "Payment Entry" else meta(dt)):
+			for backlink, expected in (("", (first["name"], "CAPTURE")), ("OTHER", (None, None))):
+				self.site.payment_entries[0]["kamra_ref"] = backlink
+				state = self.deposit.deposit_state("RES-USD-1")
+				self.assertEqual((state["receipt_folio"], state["payment"]), expected)
+
 	def test_stale_capture_link_on_first_window_is_skipped(self):
 		self._authorize_usd()
 		self._capture_usd()

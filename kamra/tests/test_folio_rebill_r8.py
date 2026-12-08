@@ -42,6 +42,25 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 			"currency": "USD", "is_return": 0, "docstatus": 1, "grand_total": 80, **fields,
 		}).db_insert()
 
+	def test_reader_invoice_credit_reaches_checkout_and_summary(self):
+		from kamra.checkout import settlement_position
+
+		self.si("R8-APPLIED", is_return=1, grand_total=-25, return_against="R8-ROOT")
+		frappe.db.set_value("Folio", self.name, "sales_invoice", "STALE")
+		stay = frappe.db.get_value("Folio", self.name, "reservation")
+		with fiscal_reader({**FISCALISED, "sales_invoice": "R8-ROOT"}):
+			printed = api.folio_invoice(self.name)["settlement_balance"]
+			summary = folio.reconcile_credit_note_status(self.name)["settlement_balance"]
+			self.assertEqual((printed, summary, settlement_position(stay)["owed"]), (55, 55, 55))
+
+	def test_reprint_reads_saved_reader_invoice_with_stale_pointer(self):
+		frappe.db.set_value("Folio", self.name, "sales_invoice", "STALE")
+		with fiscal_reader({**FISCALISED, "sales_invoice": "R8-ROOT"}):
+			record = ledger.record_folio_reprint(self.name)["reprint"]
+		self.assertEqual(ledger.folio_reprint_details(record)["sales_invoice"], "R8-ROOT")
+		frappe.db.set_value("Sales Invoice", "R8-ROOT", "customer", "Another payer")
+		self.assertIsNone(ledger.folio_reprint_details(record)["sales_invoice"])
+
 	def test_print_excludes_foreign_rebill_from_verified_chain(self):
 		frappe.db.set_value("Sales Invoice", "R8-ROOT", "customer", "Guest payer")
 		frappe.db.set_value("Folio", self.name, "customer", "Guest payer")

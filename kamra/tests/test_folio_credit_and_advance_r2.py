@@ -136,14 +136,14 @@ class FolioCreditAndAdvanceR2Test(AuditTestCase):
 			self.assertEqual(bill["net_collectible_balance"], 100)
 			self.assertEqual(self._owing().get(local), 100)
 
-	def test_folio_summary_survives_native_permission_denial_but_credit_numbers_do_not(self):
+	def test_legacy_projection_omits_credit_when_invoice_read_is_denied(self):
 		name = self._departed_folio(PROP_A, "SI-PERMITTED")
 		original = self._invoice("SI-PERMITTED", name, outstanding_amount=75)
 		visible = self._invoice("CN-VISIBLE", name, is_return=1, return_against=original.name, grand_total=-15)
 		hidden = self._invoice("CN-RESTRICTED", name, is_return=1, return_against=original.name, grand_total=-10)
 		with self._erp([original, visible, hidden], can_read=False):
 			row = next(item for item in api.billing_folios(PROP_A) if item["name"] == name)
-			self.assertEqual(row["net_collectible_balance"], 75)
+			self.assertEqual((row["credited_amount"], row["settlement_balance"], row["credit_status"]), (0, 100, None))
 			self.assertEqual(row["credit_notes"], [])
 			self.assertNotIn("outstanding_amount", row)
 		with self._erp([original, visible, hidden], hidden=[hidden.name]):
