@@ -2,7 +2,7 @@ import { Fragment, useContext, createContext, type ReactNode } from "react"
 import { Badge } from "../ui/badge"
 import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
 import { t } from "../../lib/i18n"
-import { completeTieOut, type ControlTieOutSummary, type Pack } from "../../lib/eod"
+import { completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
 const Currency = createContext("")
 const labels: Record<string, string> = {
@@ -694,7 +694,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
       {gl && (
         <div>
           {renderGL(gl, p.currency)}
-          {completeTieOut(gl as ControlTieOutSummary) && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" currency={gl.currency} precision={gl.precision} />}
+          {completeTieOut(gl as ControlTieOutSummary) && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" currency={gl.currency} precision={tieOutPrecision(gl)} />}
           {[gl.cause,gl.variance_kind,gl.reason,gl.error_code].filter(Boolean).join(" · ")}
           <Table
             title="Details"

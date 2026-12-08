@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
+import { tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
 import { keptInErp } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
@@ -586,10 +586,8 @@ export function ControlTieOutCard({
     )
   }
   const resolvedCurrency = tieout.currency || overrideCurrency || packMoney.currency || undefined
-  const resolvedDigits =
-    typeof tieout.precision === "number" && Number.isInteger(tieout.precision) && tieout.precision >= 0
-      ? tieout.precision
-      : undefined
+  const places = tieOutPrecision(tieout)
+  const resolvedDigits = Number.isInteger(places) && places >= 0 && places <= 20 ? places : undefined
   const resolvedSymbol =
     overrideSymbol !== undefined
       ? overrideSymbol

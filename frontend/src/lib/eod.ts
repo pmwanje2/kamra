@@ -5,7 +5,6 @@
 
 import { call } from "./api"
 import { decimalRatio } from "./decimalRatio"
-import { moneyDigits } from "./money"
 
 export type Severity = "block" | "warn" | "info"
 export type StepStatus = "pending" | "running" | "done" | "blocked" | "skipped"
@@ -53,6 +52,20 @@ export interface ControlTieOutSummary {
 
 const requiredControls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
 
+// Non-default CLDR minor units from Babel 2.16, used by kamra.pricing._minor_unit.
+const zeroDigitCurrencies = new Set("ADP AFN ALL BIF BYR CLP DJF ESP GNF IQD IRR ISK ITL JPY KMF KPW KRW LAK LBP LUF MGA MGF MMK MRO PYG RSD RWF SLL SOS STD SYP TMM TRL UGX UYI VND VUV XAF XOF XPF YER ZMK ZWD".split(" "))
+const threeDigitCurrencies = new Set("BHD JOD KWD LYD OMR TND".split(" "))
+const fourDigitCurrencies = new Set("CLF UYW".split(" "))
+
+export function tieOutPrecision(tieout?: Pick<ControlTieOutSummary, "precision" | "currency"> | null) {
+  if (tieout?.precision != null) return tieout.precision
+  const currency = tieout?.currency ?? ""
+  if (zeroDigitCurrencies.has(currency)) return 0
+  if (threeDigitCurrencies.has(currency)) return 3
+  if (fourDigitCurrencies.has(currency)) return 4
+  return 2
+}
+
 export function completeTieOut(tieout?: ControlTieOutSummary | null) {
   if (tieout?.ok === false) return false
   const rows = tieout?.controls
@@ -64,7 +77,7 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
   const keys = new Set(rows.map(row => row?.key))
   if (!requiredControls.every(key => keys.has(key))) return false
   if (Object.prototype.hasOwnProperty.call(tieout, "currency") && (typeof tieout?.currency !== "string" || !tieout.currency.trim())) return false
-  const places = tieout?.precision ?? (tieout?.currency ? moneyDigits(tieout.currency) : 2)
+  const places = tieOutPrecision(tieout)
   if (!Number.isInteger(places) || places < 0 || places > 20) return false
   const scale = 10n ** BigInt(places)
   function minorUnits(value: number) {
