@@ -1292,6 +1292,9 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 
 	@staticmethod
 	def _clear_legacy_transfer_fields(source, target, original, moved, old_key=None):
+		# Remove the source-side batch record as well when modelling an old installation.
+		if frappe.get_meta("Folio").has_field("charge_transfer_history"):
+			frappe.db.set_value("Folio", source, "charge_transfer_history", None, update_modified=False)
 		fields = {"idempotency_key": old_key, "transfer_group_key": None}
 		if frappe.get_meta("Folio Charge").has_field("transfer_origin"):
 			fields["transfer_origin"] = None
@@ -1725,6 +1728,92 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		with self.subTest(case="surviving subset"):
 			with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
 				api.transfer_folio_charges(source, originals[1:], **args)
+
+	def _onward_transfer_fixture(self, rate, *, keyed_first=True):
+		from kamra import api
+
+		stay, source = self._daily_folio()
+		second, third, fourth = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3, 4)]
+		first, other = [self._append_transfer_line(source, rate) for _ in range(2)]
+		api.transfer_folio_charges(source, [first], to_folio=second, idempotency_key="K1" if keyed_first else None)
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": second, "action_type": "transfer_charges"})
+		for origin, destination, key in ((second, third, "onward" if rate else None),
+		                                 (third, fourth, None if rate else "onward")):
+			received, = frappe.get_doc("Folio", origin).charges
+			api.transfer_folio_charges(origin, [received.name], to_folio=destination, idempotency_key=key)
+		return source, second, third, first, other, receipt
+
+	def _check_onward_replay(self, rate):
+		from kamra import api
+
+		src, dst, third, first, other, receipt = self._onward_transfer_fixture(rate)
+		for state in ("present", "count only", "removed"):
+			if state == "count only":
+				frappe.db.set_value("Agent Action Log", receipt, "after_snapshot",
+				                    frappe.as_json({"from_folio": src, "moved": 1}))
+			elif state == "removed":
+				frappe.db.delete("Agent Action Log", {"name": receipt})
+			with self.subTest(state=state, case="original"):
+				self.assertEqual(api.transfer_folio_charges(src, [first], to_folio=dst, idempotency_key="K1"),
+				                 {"ok": True, "moved": 1, "to_folio": dst, "idempotent_replay": 1})
+			for selection, destination in (([other], dst), ([first, other], dst), ([first], third)):
+				with self.subTest(state=state, selection=selection, destination=destination):
+					frappe.db.savepoint("standing_retry")
+					try:
+						with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+							api.transfer_folio_charges(src, selection, to_folio=destination, idempotency_key="K1")
+						self.assertEqual(frappe.db.get_value("Folio Charge", other, "parent"), src)
+					finally:
+						frappe.db.rollback(save_point="standing_retry")
+			for other_key in ("K2", None):
+				with self.subTest(state=state, separately_moved=other_key):
+					frappe.db.savepoint("separate_move")
+					try:
+						api.transfer_folio_charges(src, [other], to_folio=dst, idempotency_key=other_key)
+						with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+							api.transfer_folio_charges(src, [other], to_folio=dst, idempotency_key="K1")
+					finally:
+						frappe.db.rollback(save_point="separate_move")
+
+	def test_transfer_identity_after_last_nonzero_receiver_moves_onward(self):
+		self._check_onward_replay(30)
+
+	def test_transfer_identity_after_last_zero_receiver_moves_onward(self):
+		self._check_onward_replay(0)
+
+	def test_legacy_count_only_receipt_requires_positive_key_evidence(self):
+		from kamra import api
+
+		# Model an old transfer whose only retained keyed record is a count.
+		src, dst, _, first, other, receipt = self._onward_transfer_fixture(30, keyed_first=False)
+		frappe.db.set_value("Agent Action Log", receipt, {
+			"transfer_group_key": "K1", "after_snapshot": frappe.as_json({"from_folio": src, "moved": 1})})
+		api.transfer_folio_charges(src, [other], to_folio=dst, idempotency_key="K2")
+		for charge in (first, other):
+			with self.subTest(charge=charge):
+				with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+					api.transfer_folio_charges(src, [charge], to_folio=dst, idempotency_key="K1")
+
+	def test_backfill_preserves_preupgrade_receiver_digest_after_onward_move(self):
+		from kamra import api
+		from kamra.charge_transfer_receipts import selection_digest
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		stay, src = self._daily_folio()
+		dst, onward = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3)]
+		first = self._append_transfer_line(src, 0)
+		api.transfer_folio_charges(src, [first], to_folio=dst)
+		received, = frappe.get_doc("Folio", dst).charges
+		# R18 stores the full digest on the child, even if its audit receipt was pruned.
+		frappe.db.set_value("Folio Charge", received.name, {
+			"transfer_group_key": "old-key", "transfer_origin": frappe.as_json({
+				"folio": src, "charge": first, "batch": selection_digest({first})})})
+		frappe.db.delete("Agent Action Log", {"reference_name": dst, "action_type": "transfer_charges"})
+		execute()
+		execute()
+		api.transfer_folio_charges(dst, [received.name], to_folio=onward)
+		self.assertEqual(api.transfer_folio_charges(src, [first], to_folio=dst, idempotency_key="old-key"),
+		                 {"ok": True, "moved": 1, "to_folio": dst, "idempotent_replay": 1})
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
