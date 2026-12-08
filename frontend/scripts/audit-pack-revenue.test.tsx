@@ -234,8 +234,9 @@ it("prints IDs for outlets with colliding names", () => {
 
 it.each([1, 3])("prints independently counted shortage on sheet %i", index => {
   const html = sheet(index, {cashier_sessions: [{session: "Till A", status: "Closed", expected_cash: 100, counted_cash: 93, variance: 0}],
-    pos_audit: {status: "Balanced", till_reconciliation_applicable: true, till_variance: []}})
+    pos_audit: {status: "Balanced", till_reconciliation_applicable: true, till_variance: [], mismatches: [], room_postings: [{name: "Check A", amount: 10}]}})
   expect(html).toContain(">Out of Balance<")
+  expect(html).toContain(">Room postings matched<")
   expect(html).toContain("-7.00")
   expect(html).not.toContain(">Balanced<")
 })
@@ -246,4 +247,22 @@ it("activates reconciliation proof from a closed saved session alone", () => {
   expect(html).toContain(">Out of Balance<")
   expect(html).toContain("Till A")
   expect(html).toContain("-7.00")
+})
+
+it.each([1, 3])("identifies an uncounted foreign drawer on sheet %i", index => {
+  const html = sheet(index, {cashier_sessions: [{session: "Till A", status: "Closed", expected_cash: 100, counted_cash: 100,
+    variance: 0, foreign_drawers: [{currency: "EUR", expected_fx: 100, counted_fx: null, variance_fx: null}]}],
+    pos_audit: {status: "Balanced", till_variance: []}})
+  expect(html).toContain("Till A · EUR")
+  expect(html).toContain(">Unverified<")
+  expect(html).not.toContain(">Balanced<")
+})
+
+it.each([undefined, "Provider offline"])("renders saved till evidence without provider data (%s)", error => {
+  const html = sheet(1, {cashier_sessions: [{session: "Till A", status: "Closed", expected_cash: 100, counted_cash: 93, variance: 0}],
+    errors: error ? {pos_audit: error} : {}})
+  expect(html).toContain(">Out of Balance<")
+  expect(html).toContain("Till A")
+  expect(html).toContain("-7.00")
+  expect(html).toContain(error || "Outlet totals unavailable")
 })

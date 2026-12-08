@@ -48,6 +48,12 @@ function makeControls(overrides: Partial<Record<string, { subledger: number; gl:
   })
 }
 
+it("accepts a billion-scale cent variance", () => {
+  const controls = makeControls({guest_ledger: {subledger: 5_000_000_000.01, gl: 5_000_000_000, variance: 0.01, status: "Balanced"}})
+  expect(completeTieOut({controls, currency: "UGX", precision: 2, status: "Balanced", in_balance: true,
+    tolerance: 0.01, total_variance: 0.01})).toBe(true)
+})
+
 it.each([50, -50])("checks signed GL variance %i against subledger less GL", variance => {
   const controls = makeControls({guest_ledger_clearing: {subledger: 50, gl: 0, variance, status: "Variance"}})
   expect(completeTieOut({controls, status: "Variance", in_balance: false, tolerance: 0.01, total_variance: 50})).toBe(variance === 50)

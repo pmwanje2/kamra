@@ -186,6 +186,11 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				row["variance"] = variance
 				self.assertEqual(self.night_audit._verified_gl_controls(payload), expected)
 
+	def test_billion_scale_cent_variance(self):
+		payload = _sample_tieout(currency="UGX", clearing_variance=0.01)
+		payload["controls"][2].update(subledger_balance=5_000_000_000.01, gl_balance=5_000_000_000)
+		self.assertTrue(self.night_audit._verified_gl_controls(payload))
+
 	def test_failed_bridge_invalidates_balanced_controls(self):
 		self.assertFalse(self.night_audit._verified_gl_controls(dict(_sample_tieout(), ok=False)))
 

@@ -697,6 +697,14 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(result["status"], "Out of Balance")
 		self.assertIs(result["integrated"], True)
 
+	def test_uncounted_foreign_drawer(self):
+		session = dict(session="Till A", outlet="GRILL", status="Closed", expected_cash=100, counted_cash=100, variance=0,
+		               foreign_drawers=[dict(currency="EUR", expected_fx=100, counted_fx=None, variance_fx=None)])
+		pack = {"cashier_sessions": [session], "revenue_centres": {"day": {"room_postings": []}}}
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			result = detail.pos_audit(PROP_A, TODAY, pack)
+		self.assertEqual(result["status"], "Unverified")
+
 	def test_physical_shortage_with_zero_saved_variance(self):
 		session = dict(session="Till 1", status="Closed", expected_cash=100, counted_cash=93, variance=0)
 		with patch.object(detail, "_till_reconciliation", return_value=[]):
