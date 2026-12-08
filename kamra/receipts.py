@@ -138,7 +138,7 @@ def _prior_issues(folio, source, lock=False):
 
 
 def _running(doc):
-	if doc.reservation:
+	if doc.folio_type != "Group" and doc.reservation:
 		try:
 			position = stay_position.stay_position(doc.reservation)
 		except Exception:
@@ -152,6 +152,20 @@ def _running(doc):
 	due = max(0, total - paid)
 	return dict(stay_total=total, paid_to_date=paid, received=paid, balance_due=due,
 		estimated_balance_due=due, credit=max(0, paid - total))
+
+
+def _bill_to(doc, res):
+	payee = doc.get("bill_to_name") or doc.get("payee_company") or doc.get("payee_agent")
+	if payee:
+		return payee
+	if doc.folio_type == "Group" and doc.group_booking:
+		guest = doc.guest_name or res.get("guest_name")
+		if doc.payee_type == "Guest" and guest:
+			return guest
+		group = frappe.db.get_value("Group Booking", doc.group_booking, ["company", "group_name"], as_dict=True)
+		if group:
+			return (group.company if doc.payee_type != "Guest" else None) or guest or group.group_name
+	return res.get("company") or doc.guest_name
 
 
 def _is_legacy_stay_payment(pe, res):
@@ -280,7 +294,7 @@ def payment_receipt(folio: str, payment: str) -> dict:
 			tax_id_label=loc.get("tax_id_label") or _("Tax ID"), currency=home, locale=loc.get("locale"),
 			address=", ".join(part for part in (prop.address_line, prop.city, prop.state, prop.pincode) if part),
 			phone=prop.phone, email=prop.email, logo_url=prop.logo_url),
-		"party": dict(guest_name=doc.guest_name or res.guest_name, bill_to=doc.get("bill_to_name") or res.get("company") or doc.guest_name),
+		"party": dict(guest_name=doc.guest_name or res.guest_name, bill_to=_bill_to(doc, res)),
 		"stay": dict(reservation=doc.reservation, room_label=frappe.db.get_value("Room", res.room, "room_number") if res.room else None,
 			room_type=res.room_type, check_in=res.check_in_date, check_out=res.check_out_date, nights=res.nights,
 			pax=cint(res.adults) + cint(res.children), meal_plan=res.meal_plan, group_booking=res.group_booking),
