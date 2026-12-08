@@ -201,7 +201,7 @@ describe("Bridged Tax Invoice VAT in FolioView", () => {
 
   it.each([null, "Acme"])("shows billing outputs and the applied advance for %s", async company => {
     const invoice = {doctype: "Sales Invoice", name: data.folio.sales_invoice,
-      advances: [{payment_entry: "DEP-7", allocated_amount: 25000}], outstanding_amount: 0}
+      advances: [{payment_entry: "DEP-7", allocated_amount: 25000}], outstanding: 0}
     const handler = rpc.getMockImplementation()!
     rpc.mockImplementation((method: string) => method.endsWith(".billing_documents")
       ? Promise.resolve({available: true, invoice, receipts: [], credit_notes: [{doctype: "Sales Invoice", name: "CN-1"}]})
@@ -211,6 +211,56 @@ describe("Bridged Tax Invoice VAT in FolioView", () => {
     await renderInvoice()
     for (const label of ["Email", "Download PDF", "Print credit note (PDF)", "Less: advance deposits applied", "DEP-7", "25,000",
       company ? "Charged to Acme account" : "Balance due"]) expect(host.textContent).toContain(label)
+  })
+
+  for (const inclusive of [false, true]) {
+    it.each([
+      ["zero", 0, 0], ["partial", 25000, 25000], ["full", 118000, 118000],
+      ["refunded", 25000, 10000], ["cancelled", 25000, 0],
+    ] as const)("shows the exact outstanding UGX for %s advances, inclusive=" + inclusive, async (kind, received, applied) => {
+      // The room rate is either gross or net of 18% VAT. The issued invoice
+      // has the same 118,000 gross and its own allocation in both cases.
+      Object.assign(data.property, {rates_include_tax: inclusive})
+      Object.assign(data.folio, {grand_total: 118000, charges_total: 100000, tax_total: 18000})
+      Object.assign(data.folio.charges[0], {amount: inclusive ? 118000 : 100000, gst_rate: 18, gst_amount: 18000, total: 118000})
+      const original = {...data.folio.payments[0], amount: received, reference: "PE-ORIGINAL"}
+      data.folio.payments = received ? [original] : []
+      if (kind === "refunded" || kind === "cancelled") {
+        data.folio.payments.push({...original, name: "reversal", payment_kind: "Refund",
+          amount: applied - received, reference: "PE-REVERSAL"})
+      }
+      const handler = rpc.getMockImplementation()!
+      const outstanding = 118000 - applied
+      rpc.mockImplementation((method: string) => method.endsWith(".billing_documents")
+        ? Promise.resolve({available: true, invoice: {name: data.folio.sales_invoice, outstanding,
+          advances: applied ? [{payment_entry: "PE-ORIGINAL", allocated_amount: applied}] : []}}) : handler(method))
+      await renderInvoice()
+      const balance = [...host.querySelectorAll("p")].find(p => p.textContent?.startsWith("Balance due:"))
+      expect(balance?.textContent).toBe("Balance due: UGX " + outstanding.toLocaleString("en-US"))
+      const summary = balance!.closest("section")!
+      expect(summary.textContent?.includes("PE-ORIGINAL")).toBe(Boolean(applied))
+      expect(summary.textContent).not.toContain("PE-REVERSAL")
+      if (applied) expect(summary.textContent).toContain("UGX " + applied.toLocaleString("en-US"))
+    })
+  }
+
+  it.each([["USD", 75.235, "75.24"], ["KWD", 75.235, "75.235"]] as const)("uses document precision for %s", async (currency, outstanding, expected) => {
+    Object.assign(data.property, {currency, currency_symbol: currency + " ", locale: "en-US"})
+    const handler = rpc.getMockImplementation()!
+    rpc.mockImplementation((method: string) => method.endsWith(".billing_documents")
+      ? Promise.resolve({available: true, invoice: {name: data.folio.sales_invoice, outstanding, advances: []}})
+      : handler(method))
+    await renderInvoice()
+    expect(host.textContent).toContain("Balance due: " + currency + " " + expected)
+  })
+
+  it("does not substitute the desk folio balance when the invoice outstanding field is missing", async () => {
+    const handler = rpc.getMockImplementation()!
+    rpc.mockImplementation((method: string) => method.endsWith(".billing_documents")
+      ? Promise.resolve({available: true, invoice: {name: data.folio.sales_invoice, advances: []}})
+      : handler(method))
+    await renderInvoice()
+    expect(host.textContent).not.toContain("Balance due: UGX 0")
   })
 
   it("shows the ERP invoice line rate/tax and VAT summary in whole shillings", async () => {

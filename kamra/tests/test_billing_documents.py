@@ -13,10 +13,18 @@ class TestBillingDocuments(ReceiptFixture):
 		self.invoice = dict(name="SI-1", outstanding=42, print_format="Hotel Invoice")
 		self.receipt = dict(payment_entry="PE-1", row=1, print_format="Customer Payment Receipt")
 		self.requested = [dict(doctype="Payment Entry", name="PE-1"), dict(doctype="Sales Invoice", name="SI-1")]
+		self.contacts = {"SI-1": "guest@example.org", "PE-1": "guest@example.org"}
+		self.email_permission = self._stack.enter_context(patch.object(frappe, "has_permission", wraps=frappe.has_permission))
+		original_permission = frappe.has_permission._mock_wraps
+		def permission(dt, *args, **kw):
+			if isinstance(dt, str) and dt in ("Sales Invoice", "Payment Entry") and kw.get("ptype") == "email":
+				return True
+			return original_permission(dt, *args, **kw)
+		self.email_permission.side_effect = permission
 		load = frappe.get_doc
 		def get_doc(dt, *args, **kw):
 			if isinstance(dt, str) and dt in ("Sales Invoice", "Payment Entry"):
-				return frappe._dict(flags=frappe._dict(customer_receipt={"legend": "COPY 9"}), run_method=lambda *args: None)
+				return frappe._dict(contact_email=self.contacts.get(args[0]), flags=frappe._dict(customer_receipt={"legend": "COPY 9"}), run_method=lambda *args: None)
 			return load(dt, *args, **kw)
 		self._stack.enter_context(patch.object(frappe, "get_doc", side_effect=get_doc))
 		entry = frappe.get_doc("Folio", self.folio)
@@ -71,7 +79,7 @@ class TestBillingDocuments(ReceiptFixture):
 			bridge.assert_not_called()
 
 	def test_email_receipt_after_download_renders_copy_and_links_payment(self):
-		self.result["invoice"] = None
+		self.contacts["PE-1"] = "desk@example.org"
 		legends = []
 		def render(dt, name, fmt, as_pdf, doc):
 			doc.run_method("before_print", {})
@@ -89,12 +97,111 @@ class TestBillingDocuments(ReceiptFixture):
 			self.assertFalse(receipts.billing_documents(self.folio)["available"])
 			bridge.assert_not_called()
 
-	def test_recipient_sources(self):
+	def test_recipient_sources_follow_vouchers_after_reassignment(self):
 		doc = receipts._read_folio(self.folio)
-		company = frappe.get_doc(dict(doctype="Corporate Account", company_name=self.folio, contact_email="billing@example.org")).insert()
-		frappe.db.set_value("Reservation", doc.reservation, {"company": company.name, "booking_contact_email": "booker@example.org"})
-		guest = frappe.db.get_value("Reservation", doc.reservation, "guest")
-		frappe.db.set_value("Guest", guest, "email", "guest@example.org")
-		with patch.object(erp_bridge, "bridge_call", return_value=self.result):
-			self.assertCountEqual(receipts.billing_documents(self.folio)["recipients"],
-				["guest@example.org", "booker@example.org", "billing@example.org"])
+		frappe.db.set_value("Reservation", doc.reservation, "booking_contact_email", "new@example.org")
+		self.contacts["PE-1"] = "original@example.org"
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print") as render:
+			catalog = receipts.billing_documents(self.folio)
+			self.assertEqual(catalog["receipts"][0]["recipients"], ["original@example.org"])
+			self.assertEqual(catalog["invoice"]["recipients"], ["guest@example.org"])
+			for to in ("new@example.org", "other@example.org"):
+				with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
+					receipts.email_billing_documents(self.folio, self.requested[:1], to)
+			with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
+				receipts.email_billing_documents(self.folio, self.requested)
+			render.assert_not_called()
+
+	def test_every_voucher_needs_email_permission_before_issue(self):
+		allowed = self.email_permission.side_effect
+		def deny(dt, *args, **kwargs):
+			if dt == "Payment Entry" and kwargs.get("ptype") == "email":
+				if kwargs.get("throw"):
+					raise frappe.PermissionError
+				return False
+			return allowed(dt, *args, **kwargs)
+		self.email_permission.side_effect = deny
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print") as render:
+			with self.assertRaises(frappe.PermissionError):
+				receipts.email_billing_documents(self.folio, self.requested[::-1], "guest@example.org")
+			render.assert_not_called()
+			self.assertFalse(frappe.db.exists("Folio Reprint", {"folio": self.folio}))
+
+	def test_explicit_blank_recipients(self):
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print") as render:
+			reservation = receipts._read_folio(self.folio).reservation
+			frappe.db.set_value("Reservation", reservation, "booking_contact_email", "guest@example.org")
+			for blank in ([], "", "  "):
+				with self.assertRaises(frappe.ValidationError):
+					receipts.email_billing_documents(self.folio, self.requested, blank)
+			render.assert_not_called()
+
+	def test_required_copy_reason_for_download_and_email(self):
+		from kamra.settings import clear_cache, write_kv
+		write_kv(self.prop, "receipt_reprint_reason_required", 1)
+		clear_cache(self.prop)
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print", return_value=b"%PDF") as render, patch("frappe.core.doctype.communication.email.make", return_value={"name":"COMM"}):
+			receipts.document_pdf(self.folio, "Payment Entry", "PE-1")
+			with self.assertRaises(frappe.ValidationError):
+				receipts.document_pdf(self.folio, "Payment Entry", "PE-1")
+			with self.assertRaises(frappe.ValidationError):
+				receipts.email_billing_documents(self.folio, self.requested[:1], "guest@example.org")
+			render.assert_called_once()
+			receipts.document_pdf(self.folio, "Payment Entry", "PE-1", reason="Printer jam")
+			receipts.email_billing_documents(self.folio, self.requested[:1], "guest@example.org", reason="Guest request")
+			for reason in ("Printer jam", "Guest request"):
+				self.assertTrue(frappe.db.exists("Folio Reprint", {"folio": self.folio, "reason": reason}))
+
+	def test_exclusions_and_retry(self):
+		a, b = "guest@example.org", "desk@example.org"
+		self.contacts["PE-1"] = a + ", " + b
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print", return_value=b"%PDF"), patch("frappe.core.doctype.communication.email.make") as mail:
+			mail.return_value = {"name":"COMM", "emails_not_sent_to": b.upper()}
+			result = receipts.email_billing_documents(self.folio, self.requested[:1], [a,b])
+			self.assertEqual((result["sent_to"], result["not_sent_to"]), ([a], [b]))
+			with self.assertRaises(frappe.ValidationError):
+				receipts.email_billing_documents(self.folio, self.requested[:1], [a])
+			result = receipts.email_billing_documents(self.folio, self.requested[:1], [b])
+			self.assertEqual((result["sent_to"], result["not_sent_to"]), ([], [b]))
+			mail.return_value = {"name":"COMM-2", "emails_not_sent_to": ""}
+			result = receipts.email_billing_documents(self.folio, self.requested[:1], [b])
+			self.assertEqual(result["sent_to"], [b])
+
+
+class TestCreditNoteOutput(ReceiptFixture):
+	def test_statutory_credit_note_pdf(self):
+		from io import BytesIO
+
+		from pypdf import PdfReader
+
+		if "erpnext" not in frappe.get_installed_apps() or not frappe.db.exists("Print Format", "Hotel Invoice"):
+			self.skipTest("Requires ERPNext and the SiteOps Hotel Invoice print format")
+
+		# Persist native ERP rows for rendering without posting accounting entries.
+		def store_doc(dt, name, **fields):
+			doc = frappe.new_doc(dt)
+			doc.update(fields)
+			doc.name = name
+			doc.db_insert()
+			return doc
+
+		company = store_doc("Company", "UT Output Seller", company_name="UT Output Seller", tax_id="SELLER-123", default_currency="USD")
+		customer = store_doc("Customer", "UT Output Buyer", customer_name="Buyer <b>A</b>", tax_id="BUYER-456")
+		values = dict(company=company.name, customer=customer.name, customer_name=customer.customer_name,
+			currency="USD", posting_date="2026-01-15", grand_total=118, net_total=100, docstatus=1)
+		invoice = store_doc("Sales Invoice", "UT-OUTPUT-INV", **values)
+		note = store_doc("Sales Invoice", "UT-OUTPUT-CN", **{**values, "is_return":1, "return_against":invoice.name,
+			"grand_total":-118, "net_total":-100, "total_taxes_and_charges":-18, "remarks":"Room rate correction"})
+		store_doc("Sales Invoice Item", "UT-OUTPUT-ITEM", parent=note.name, parenttype="Sales Invoice",
+			parentfield="items", idx=1, item_code="ROOM", description="Room &amp; breakfast <i>credit</i>", qty=-1,
+			rate=100, amount=-100, net_amount=-100, docstatus=1)
+		listing = dict(invoice=None, receipts=[], credit_notes=[dict(name=note.name, print_format="Hotel Invoice")])
+		with patch.object(erp_bridge, "bridge_call", return_value=listing):
+			for legend in ("ORIGINAL", "COPY 1"):
+				receipts.document_pdf(self.folio, "Sales Invoice", note.name)
+				pdf = frappe.local.response.filecontent
+				self.assertTrue(pdf.startswith(b"%PDF"))
+				content = " ".join(" ".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages).split())
+				for token in ("CREDIT NOTE", invoice.name, note.name, "2026-01-15", "USD", "SELLER-123",
+						"BUYER-456", "Buyer <b>A</b>", "Room & breakfast credit", "Room rate correction", "-118", "-100", legend):
+					self.assertIn(token, content)
