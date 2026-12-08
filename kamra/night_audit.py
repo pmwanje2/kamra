@@ -980,16 +980,18 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 	return result
 
 
-def has_cutoff_close_role(user: str | None = None) -> bool:
+def has_cutoff_close_role(property: str, user: str | None = None) -> bool:
+	from kamra.authz import enabled_at_property
+	user = user or frappe.session.user
 	# Administrator inherits all effective roles. Approval needs an actual assignment.
 	assigned_candidates = set(GL_VARIANCE_OVERRIDE_ROLES).intersection(frappe.get_roles(user))
 	return bool(assigned_candidates) and bool(frappe.db.exists("Has Role", {
-		"parenttype": "User", "parent": user or frappe.session.user, "role": ("in", tuple(assigned_candidates)),
-	}))
+		"parenttype": "User", "parent": user, "role": ("in", tuple(assigned_candidates)),
+	})) and enabled_at_property(user, property)
 
 
 def can_override_gl_variance(property: str, user: str | None = None) -> bool:
-	return has_cutoff_close_role(user) and (
+	return has_cutoff_close_role(property, user) and (
 		_setting(property, "allow_na_gl_variance_override") == 1
 	)
 
@@ -1064,7 +1066,12 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	eligible = _tieout_permits_override(result)
 	if "approvable" in result:
 		metadata["approvable"] = eligible
-	assigned = has_cutoff_close_role()
+	fingerprint = result.get("fingerprint")
+	if not isinstance(fingerprint, str) or not fingerprint.strip():
+		metadata.pop("fingerprint", None)
+		amounts = _legacy_gl_amounts({"summary": result})
+		metadata["expected_evidence"] = hashlib.sha256(json.dumps(amounts).encode()).hexdigest()
+	assigned = has_cutoff_close_role(property)
 	can_override = eligible and assigned and _setting(property, "allow_na_gl_variance_override") == 1
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
@@ -1406,7 +1413,7 @@ def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
 		"note": note, "by": by,
 		"by_name": frappe.db.get_value("User", by, "full_name") or by,
 		"at": at, "auto": 1 if auto else 0,
-		**({"gl_variance_override": True, "category": c.get("category"), "evidence": c.get("fingerprint")}
+		**({"gl_variance_override": True, "category": c.get("category"), "evidence": _gl_approval_evidence(c)}
 		   if c["key"] == "gl_control_tieout" and not auto else {}),
 	} for c in blockers if c["key"] in keys]
 
@@ -1420,8 +1427,12 @@ def _loads(raw, default):
 		return default
 
 
+def _gl_approval_evidence(check: dict) -> str | None:
+	return check.get("fingerprint") or check.get("expected_evidence") or None
+
+
 def _approval_evidence_changed(check: dict, row: dict) -> bool:
-	return (check.get("fingerprint") or None) != (row.get("evidence") or None)
+	return _gl_approval_evidence(check) != (row.get("evidence") or None)
 
 
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
@@ -2555,7 +2566,7 @@ def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str
 	if _unverified_outlet(check):
 		frappe.throw(check["action"])
 	if key == "gl_control_tieout":
-		if (expected_evidence or None) != (check.get("fingerprint") or None):
+		if (expected_evidence or None) != _gl_approval_evidence(check):
 			frappe.throw(_("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
 		if check.get("unverified") or check["count"]:
 			validate_gl_variance_override(property, check, reason)

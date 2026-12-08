@@ -4027,7 +4027,10 @@ def run_night_audit(property: str, business_date: str | None = None,
 		saved_gl = next((row for row in na._loads(raw_acks, [])
 		                 if row.get("key") == "gl_control_tieout" and row.get("gl_variance_override") is True), {})
 		if gl_blocker and saved_gl and na._approval_evidence_changed(gl_blocker, saved_gl):
-			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
+			message = frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.")
+			if gl_blocker.get("unverified"):
+				message += " " + frappe._(gl_blocker["action"])
+			frappe.throw(message)
 		if (gl_blocker and gl_blocker["key"] not in drafted and na.is_cutoff_timing(gl_blocker.get("summary") or {})
 		        and not gl_blocker.get("can_override_gl_variance")):
 			if gl_blocker.get("has_cutoff_close_role"):

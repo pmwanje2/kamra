@@ -501,7 +501,7 @@ function CheckBlock({
               onClick={async () => {
                 setBusy(true)
                 try {
-                  await onAck(check.key, reason.trim(), financeOverride ? check.fingerprint : undefined)
+                  await onAck(check.key, reason.trim(), financeOverride ? check.fingerprint ?? check.expected_evidence : undefined)
                   setReason("")
                 } finally {
                   setBusy(false)

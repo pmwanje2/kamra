@@ -25,6 +25,7 @@ interface TieOutEvidence {
   category?: 3 | "3" | "1a" | "1b" | "2" | "2-hard"
   approvable?: boolean
   remedy?: string | null
+  expected_evidence?: string | null
   fingerprint?: string | null
   reconciliation?: "explained"
   reconciled_timing?: {

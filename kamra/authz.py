@@ -166,6 +166,14 @@ def restricted_properties(user: str | None = None) -> set[str] | None:
 	return None
 
 
+def enabled_at_property(user: str, property: str) -> bool:
+	"""Whether a saved approver still has an active account with access to this hotel."""
+	if cint(frappe.db.get_value("User", user, "enabled")) != 1:
+		return False
+	allowed = restricted_properties(user)
+	return allowed is None or property in allowed
+
+
 def _strict_scope() -> bool:
 	return bool(cint(frappe.conf.get("kamra_strict_property_scope")))
 
