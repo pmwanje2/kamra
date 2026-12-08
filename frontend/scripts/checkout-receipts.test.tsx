@@ -338,3 +338,25 @@ it.each(["group", "settlement", "room", "trip"])("closes the reserved %s receipt
     expect(receiptLinks()).toHaveLength(0)
   } finally { open.mockRestore() }
 })
+
+it("reuses the group collection key after a lost response and renews it for the next collection", async () => {
+  const action = await openMoneyForm("settlement", Promise.resolve("ask"))
+  const handler = vi.mocked(call).getMockImplementation()!
+  const keys: unknown[] = []
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".settle_group_bill")) {
+      keys.push(args?.idempotency_key)
+      if (keys.length === 1) throw new Error("Lost response")
+      return { rows: [], closed: false }
+    }
+    return handler(method, args)
+  })
+  await act(async () => button(action).click())
+  await act(async () => button(action).click())
+  await click("Settle group bill")
+  await act(async () => button(action).click())
+  expect(keys).toHaveLength(3)
+  expect(keys[0]).toEqual(expect.any(String))
+  expect(keys[1]).toBe(keys[0])
+  expect(keys[2]).not.toBe(keys[0])
+})

@@ -90,6 +90,30 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(frappe.db.get_value("Folio", bill, "status"), "Open")
 		self.assertEqual(self.post(r2, "Room", "UT R2 late night")["folio"], bill)
 
+	def test_partial_collection_retry_returns_first_receipt(self):
+		gb, (_, res, _) = self.group()
+		bill = self.post(res, "Room", "Night")["folio"]
+		attempt = dict(mode="Cash", amount=100, idempotency_key="group-attempt")
+		first = api.settle_group_bill(gb.name, **attempt)
+		replay = api.settle_group_bill(gb.name, **attempt)
+		doc = frappe.get_doc("Folio", bill)
+		self.assertEqual((len(doc.payments), doc.balance, replay["balance"]), (1, 900, 900))
+		self.assertEqual(first["rows"], [dict(folio=bill, payment=doc.payments[0].name, kind="Payment")])
+		self.assertEqual(replay, first)
+
+	def test_city_transfer_has_no_payment_receipt(self):
+		from kamra import receipts
+		gb, (_, res, _) = self.group(company=_corp())
+		bill = self.post(res, "Room", "Night", amount=800)["folio"]
+		api.settle_group_bill(gb.name, to_city_ledger=1)
+		row = frappe.db.get_value("Folio Payment", {"parent": bill, "mode": "Company Credit"})
+		self.assertTrue(row)
+		with self.subTest(surface="group history"):
+			self.assertNotIn(dict(folio=bill, payment=row), api.group_detail(gb.name)["receipts"])
+		for action in (receipts.payment_receipt, receipts.record_receipt_print):
+			with self.subTest(action=action.__name__), self.assertRaises(frappe.ValidationError):
+				action(bill, row)
+
 	def test_settle_group_bill_closes_it(self):
 		gb, (_r1, r2, _r3) = self.group()
 		bill = self.post(r2, "Room", "UT R2 night")["folio"]
