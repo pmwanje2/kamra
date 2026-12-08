@@ -1714,9 +1714,11 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 
 
 
-def _pin_guard(folio: str, pin=None):
+def _pin_guard(folio: str, pin=None, *, property=None):
 	from kamra.authz import require_cashier_pin
-	require_cashier_pin(frappe.db.get_value("Folio", folio, "property"), pin)
+	if property is None:
+		property = frappe.db.get_value("Folio", folio, "property")
+	require_cashier_pin(property, pin)
 
 
 _fresh_receipt = ContextVar("kamra_fresh_receipt", default=False)
@@ -2550,9 +2552,9 @@ def _is_snapshot_conflict(exc: Exception) -> bool:
 	return "Record has changed since last read" in str(exc)
 
 
-def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False) -> None:
+def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False, lock_groups=False) -> None:
 	"""Lock Reservations and every Folio a posting/correction/split/move may
-	touch in one canonical order (Reservation ascending, then Folio ascending)
+	touch in one canonical order (Reservation, optional Group Booking, then Folio, each ascending)
 	before any write, so concurrent writers serialize cleanly without AB/BA
 	deadlocks or mid-transaction MariaDB 11.8 snapshot conflicts (1020)."""
 	res_ids = {r for r in (reservations or ()) if r}
@@ -2594,10 +2596,12 @@ def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False
 		                            pluck="property", distinct=True)
 		for property_name in sorted(p for p in properties if p):
 			lock_property_for_inventory(property_name)
-		frappe.db.sql(
-			"SELECT name FROM `tabReservation` WHERE name IN %s ORDER BY name FOR UPDATE",
+		locked_reservations = frappe.db.sql(
+			"SELECT group_booking FROM `tabReservation` WHERE name IN %s ORDER BY name FOR UPDATE",
 			(tuple(sorted(res_ids)),),
 		)
+		if lock_groups:
+			group_ids.update(group for (group,) in locked_reservations if group)
 		for fname in frappe.get_all(
 			"Folio",
 			filters={"reservation": ("in", sorted(res_ids)), "status": "Open"},
@@ -2605,6 +2609,12 @@ def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False
 		):
 			folio_ids.add(fname)
 	if group_ids:
+		if lock_groups:
+			# Keyed group settlement also takes the group lock before its folios.
+			frappe.db.sql(
+				"SELECT name FROM `tabGroup Booking` WHERE name IN %s ORDER BY name FOR UPDATE",
+				(tuple(sorted(group_ids)),),
+			)
 		for fname in frappe.get_all(
 			"Folio",
 			filters={
@@ -4013,7 +4023,7 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	rows = []
 	balance = _round_currency(settlement_balance(locked, for_update=bool(replay)), places)
 	if replay:
-		_pin_guard(folio, pin)
+		_pin_guard(folio, pin, property=locked.property)
 		if frappe.has_permission("Folio", "read", doc=locked):
 			rows.append(dict(folio=folio, payment=replay.name, kind=replay.payment_kind))
 	elif int(to_city_ledger or 0) and balance > eps:
