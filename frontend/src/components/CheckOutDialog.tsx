@@ -335,7 +335,8 @@ export default function CheckOutDialog(props: {
   // per-step desk input
   // the payment lines to collect with: one or several modes (#597). Each line
   // keeps its idempotency key across retries until the collect succeeds (#550)
-  const { resolvePreference, prepare } = usePostedReceipt(ctx?.property || props.property || null)
+  const { preference, prepare } = usePostedReceipt(ctx?.property || props.property || null)
+  const [popupBlocked, setPopupBlocked] = useState(false)
   const [postedRows, setPostedRows] = useState<ReceiptRow[]>([])
   const [payLines, setPayLines] = useState<PayLine[]>([])
   const [refundModes, setRefundModes] = useState<Record<string, string>>({})
@@ -546,7 +547,7 @@ export default function CheckOutDialog(props: {
   const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency, ctx?.currency_decimals)
   const splitIssue = splitProblem(payLines, collectTotal, t, ctx?.currency, ctx?.currency_decimals)
 
-  const collectReady = !!ctx && !splitIssue && payLines.every(line => ctx.payment_modes.includes(line.mode))
+  const collectReady = !!ctx && preference !== undefined && !splitIssue && payLines.every(line => ctx.payment_modes.includes(line.mode))
   const refundReady = !!ctx?.refunds.length &&
     ctx.refunds.every(r => ctx.payment_modes.includes(refundModes[r.kind + r.folio]))
 
@@ -569,31 +570,22 @@ export default function CheckOutDialog(props: {
 
   function collect() {
     if (!collectReady) return
+    const payments = allocate(payLines, ctx.collect, ctx.currency, ctx.currency_decimals)
+    // Reserve the receipt windows on the click, before a cashier PIN or posting can suspend it.
+    const tabs = payments.map(() => prepare())
     return run(async () => {
-      // every line is posted in one request: all of them or none
-      const payments = allocate(payLines, ctx?.collect ?? [], ctx?.currency, ctx?.currency_decimals)
-      const setting = resolvePreference()
-      const tabs = payments.map(() => prepare())
-      try {
-        const result = await call<{rows: ReceiptRow[]}>("kamra.api.add_folio_payments", { payments })
-        const rows = result?.rows ?? []
-        const preference = await setting
-        if (preference !== "never") setPostedRows(previous => [...previous, ...rows])
-        for (const [i, row] of rows.entries()) {
-          if (preference !== "always") continue
-          const tab = tabs[i] || window.open("about:blank", "_blank")
-          if (tab) {
-            tab.opener = null
-            tab.location.replace(receiptPath(row.folio, row.payment))
-          }
+      const result = await call<{rows: ReceiptRow[]}>("kamra.api.add_folio_payments", { payments })
+      const rows = result?.rows ?? []
+      if (preference !== "never") setPostedRows(previous => [...previous, ...rows])
+      if (preference === "always") {
+        setPopupBlocked(rows.some((_, i) => !tabs[i]))
+        rows.forEach((row, i) => {
+          tabs[i]?.location.replace(receiptPath(row.folio, row.payment))
           tabs[i] = null
-        }
-      } finally {
-        tabs.forEach(tab => tab?.close())
+        })
       }
-      // a fresh single line for whatever is owed next
       setPayLines([])
-    })
+    }).finally(() => tabs.forEach(tab => tab?.close()))
   }
 
   function refund() {
@@ -854,6 +846,9 @@ export default function CheckOutDialog(props: {
       onClose={close}
       footer={footer}
     >
+      {popupBlocked && <p role="status" className="text-sm text-warning-ink">
+        {t("Your browser blocked a receipt window. Use Print receipt below.")}
+      </p>}
       {postedRows.map(row => <a key={row.payment} href={receiptPath(row.folio, row.payment)}
         className="me-3 inline-block text-accent-ink underline" target="_blank" rel="noreferrer">
         {row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")}

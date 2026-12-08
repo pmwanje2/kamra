@@ -531,9 +531,8 @@ def _checkout_context(reservation: str) -> dict:
 					display.append({**m, "balance": _r(m.balance, places),
 					                "city_ledger_company": None, "_group_only": True})
 		from kamra.folio import _legacy_security_deposit_refunded, _security_deposit_row_ids
-		from kamra.erp_bridge import get_bridge_script
-		from kamra.fiscal import fiscal_status, fiscal_title, is_final
-		reader_lookup = cache(get_bridge_script)
+		from kamra.fiscal import fiscal_status, fiscal_title, is_final, lookup_fiscal_reader
+		reader_lookup = cache(lookup_fiscal_reader)
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
 			sec_idx = _security_deposit_row_ids(doc)
@@ -565,15 +564,18 @@ def _checkout_context(reservation: str) -> dict:
 					g["lines"].append(line)
 			company = f.get("city_ledger_company")
 			fiscal = fiscal_status(doc, reader_lookup=reader_lookup) or {}
+			can_read = frappe.has_permission("Folio", "read", doc)
 			si = None
-			if (doc.get("sales_invoice") or fiscal.get("sales_invoice")) and frappe.has_permission("Folio", "read", doc):
+			reader_invoice = fiscal.get("sales_invoice")
+			if can_read:
 				from kamra.api import _load_accounting_invoice
-				# The reader can have the invoice before the folio link is populated.
-				# Use the same ownership and native permission checks for either candidate.
-				candidate = doc if doc.get("sales_invoice") else frappe._dict(
-					name=doc.name, sales_invoice=fiscal["sales_invoice"])
-				si = _load_accounting_invoice(candidate, prop, currency)
-			matches = bool(si and si.name == fiscal.get("sales_invoice"))
+				stored_invoice = doc.get("sales_invoice")
+				if stored_invoice:
+					si = _load_accounting_invoice(doc, prop, currency)
+				if not si and reader_invoice and reader_invoice != stored_invoice:
+					candidate = frappe._dict(name=doc.name, sales_invoice=reader_invoice)
+					si = _load_accounting_invoice(candidate, prop, currency)
+			matches = bool(si and si.name == reader_invoice)
 			final = matches and is_final(fiscal)
 			folio_rows.append({
 				"folio": doc.name, "name": doc.name,
@@ -585,7 +587,8 @@ def _checkout_context(reservation: str) -> dict:
 				"fiscal_is_final": final,
 				"fiscal_sandbox": matches and bool(fiscal.get("sandbox")),
 				"fiscal_tax_invoice": final and fiscal_title(fiscal) == "Tax Invoice",
-				"receipts": [dict(folio=doc.name, payment=p.get("name"), kind=p.get("payment_kind")) for p in doc.payments if p.get("name")],
+				"receipts": [dict(folio=doc.name, payment=p.name, kind=p.get("payment_kind"))
+				             for p in doc.payments if p.name] if can_read else [],
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),
 				"paid_total": _r(doc.payments_total, places),

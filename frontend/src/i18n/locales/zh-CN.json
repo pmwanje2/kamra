@@ -6993,6 +6993,7 @@
   "Your AI, acting as you": "你的 AI，以你的身份操作",
   "Your API key, the REST surface, and how to connect AI agents. Every call runs with your roles and lands in the audit log.": "你的 API 密钥、REST 接口以及如何连接 AI 智能体。每次调用都以你的角色运行并记入审计日志。",
   "Your apps": "你的应用",
+  "Your browser blocked a receipt window. Use Print receipt below.": "浏览器已阻止打开收据窗口。请点击下方的“打印收据”。",
   "Your cashier PIN": "你的收银 PIN",
   "Your chats will show up here.": "你的对话将显示在此。",
   "Your configured endpoint processes chat messages and tool results under that provider's terms and region.": "你配置的端点按该提供商的服务条款与区域处理对话消息与工具结果。",

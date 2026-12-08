@@ -66,6 +66,21 @@ def _unverified() -> dict:
 	}
 
 
+_LOOKUP_FAILED = object()
+
+
+def lookup_fiscal_reader(method):
+	"""Distinguish a missing bridge from a lookup failure that checkout can cache."""
+	import frappe
+	from kamra.erp_bridge import get_bridge_script
+
+	try:
+		return get_bridge_script(method)
+	except Exception:
+		frappe.log_error(title="fiscal status read failed")
+		return _LOOKUP_FAILED
+
+
 def fiscal_status(folio, *, reader_lookup=None) -> dict | None:
 	"""The fiscal document of a closed folio, or None where there is none to read:
 	an open folio (a provisional bill) or a site without the bridge."""
@@ -73,13 +88,14 @@ def fiscal_status(folio, *, reader_lookup=None) -> dict | None:
 		return None
 	import frappe
 
-	from kamra.erp_bridge import get_bridge_script
+	from kamra.erp_bridge import call_bridge_script
 
 	try:
-		script = (reader_lookup or get_bridge_script)(FISCAL_DOCUMENT)
+		script = (reader_lookup or lookup_fiscal_reader)(FISCAL_DOCUMENT)
+		if script is _LOOKUP_FAILED:
+			return _unverified()
 		if script is None:
 			return None
-		from kamra.erp_bridge import call_bridge_script
 		answer = call_bridge_script(script, {"folio": folio.name})
 	except Exception:
 		frappe.log_error(title="fiscal status read failed")

@@ -6966,6 +6966,7 @@
   "Your API key, the REST surface, and how to connect AI agents. Every call runs with your roles and lands in the audit log.": "مفتاح API الخاص بك، وواجهة REST، وكيفية ربط وكلاء الذكاء الاصطناعي. كل استدعاء يعمل بصلاحياتك ويُسجَّل في سجل التدقيق.",
   "Your apps": "تطبيقاتك",
   "Your booking cart is empty.": "سلة الحجز فارغة.",
+  "Your browser blocked a receipt window. Use Print receipt below.": "حظر المتصفح فتح نافذة الإيصال. استخدم «طباعة الإيصال» أدناه.",
   "Your cashier PIN": "رمز PIN الخاص بك للصندوق",
   "Your chats will show up here.": "ستظهر محادثاتك هنا.",
   "Your configured endpoint processes chat messages and tool results under that provider's terms and region.": "تعالج نقطة النهاية التي ضبطتها رسائل المحادثة ونتائج الأدوات وفق شروط ذلك المزوّد ومنطقته.",

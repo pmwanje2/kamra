@@ -6,7 +6,7 @@ import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, te
     the reservation drawer and on the booking-confirmed screen. */
 
 import { receiptPath } from "../lib/routing"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
@@ -50,21 +50,16 @@ export function PostedReceiptLinks({ rows = [], recent = [] }: { rows?: ReceiptR
 }
 
 export function usePostedReceipt(property: string | null) {
-  const lookup = useRef<Promise<string> | null>(null)
   const [setting, setSetting] = useState<{property: string; value: string} | null>(null)
   useEffect(() => {
     let active = true
     if (!property) return
     const request = call<string>("kamra.receipts.receipt_print_preference", { property })
       .then(value => value || "ask", () => "ask")
-    lookup.current = request
     request.then(value => { if (active) setSetting({property, value}) })
-    return () => { active = false; lookup.current = null }
+    return () => { active = false }
   }, [property])
-  const preference = setting?.property === property ? setting?.value : undefined
-  function resolvePreference() {
-    return lookup.current ?? Promise.resolve("ask")
-  }
+  const preference = property ? (setting?.property === property ? setting.value : undefined) : "ask"
   function prepare() {
     const tab = preference === "always" ? window.open("about:blank", "_blank") : null
     if (tab) tab.opener = null
@@ -89,7 +84,7 @@ export function usePostedReceipt(property: string | null) {
     setReceipt({ folio, href })
     return { folio, href }
   }
-  return { receipt, prepare, posted, resolvePreference, clear: () => setReceipt(null) }
+  return { receipt, prepare, posted, preference, clear: () => setReceipt(null) }
 }
 
 export default function DepositPanel(props: {

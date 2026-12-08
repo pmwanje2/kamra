@@ -6916,6 +6916,7 @@
   "Your AI, acting as you": "Sua IA agindo como você",
   "Your API key, the REST surface, and how to connect AI agents. Every call runs with your roles and lands in the audit log.": "Sua chave de API, a superfície REST e como conectar agentes de IA. Cada chamada é executada com suas funções e chega ao log de auditoria.",
   "Your apps": "Seus aplicativos",
+  "Your browser blocked a receipt window. Use Print receipt below.": "O navegador bloqueou uma janela de recibo. Selecione «Imprimir recibo» abaixo.",
   "Your cashier PIN": "Seu PIN de caixa",
   "Your chats will show up here.": "Seus bate-papos aparecerão aqui.",
   "Your configured endpoint processes chat messages and tool results under that provider's terms and region.": "Seu endpoint configurado processa mensagens de chat e resultados de ferramentas de acordo com os termos e a região desse provedor.",

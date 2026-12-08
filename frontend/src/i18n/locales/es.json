@@ -6987,6 +6987,7 @@
   "Your API key, the REST surface, and how to connect AI agents. Every call runs with your roles and lands in the audit log.": "Su clave de API, los servicios REST y la conexión de agentes de IA. Cada solicitud usa sus permisos y queda en el registro de auditoría.",
   "Your apps": "Tus aplicaciones",
   "Your booking cart is empty.": "Tu cesta de reservas está vacía.",
+  "Your browser blocked a receipt window. Use Print receipt below.": "El navegador bloqueó una ventana de recibo. Seleccione «Imprimir recibo» a continuación.",
   "Your cashier PIN": "Su PIN de cajero",
   "Your chats will show up here.": "Sus conversaciones aparecerán aquí.",
   "Your configured endpoint processes chat messages and tool results under that provider's terms and region.": "El servicio configurado procesa los mensajes y resultados de herramientas según las condiciones y región de ese proveedor.",
