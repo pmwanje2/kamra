@@ -3429,18 +3429,24 @@ def transfer_folio_charges(from_folio: str, charge_rows: list[str] | str, to_fol
 		)
 		src = frappe.get_doc("Folio", from_folio)
 		if key:
+			from kamra.charge_transfer_receipts import legacy_replay
+			from kamra.folio import void_pairs
+
+			selection = set(charge_rows) - void_pairs(src)
 			# The receiving child can itself be moved. Use the original operation's
 			# receipt for both the destination and the full batch count.
-			receipt = frappe.db.sql("""SELECT reference_name, JSON_VALUE(after_snapshot, '$.moved')
+			receipt = frappe.db.sql("""SELECT reference_name, after_snapshot
 				FROM `tabAgent Action Log`
 				WHERE transfer_group_key=%s AND property=%s AND action_type='transfer_charges'
 				  AND reference_doctype='Folio' AND JSON_VALUE(after_snapshot, '$.from_folio')=%s
 				ORDER BY creation, name LIMIT 1""", (key, src.property, from_folio))
 			if receipt:
-				target, count = receipt[0]
-				return {"ok": True, "idempotent_replay": 1, "moved": cint(count), "to_folio": target}
-			from kamra.charge_transfer_receipts import legacy_replay
-			replay = legacy_replay(src.property, from_folio, charge_rows, key)
+				target, snapshot = receipt[0]
+				receipt_data = frappe.parse_json(snapshot)
+				if "charges" in receipt_data and set(receipt_data["charges"]) != selection:
+					frappe.throw(_("This retry key already belongs to a different transfer."))
+				return {"ok": True, "idempotent_replay": 1, "moved": cint(receipt_data["moved"]), "to_folio": target}
+			replay = legacy_replay(src.property, from_folio, selection, key)
 			if replay:
 				target, count = replay
 				return {"ok": True, "idempotent_replay": 1, "moved": count, "to_folio": target}
@@ -3483,7 +3489,7 @@ def transfer_folio_charges(from_folio: str, charge_rows: list[str] | str, to_fol
 		log_action("transfer_charges", "Folio", dst.name, src.property,
 		           rationale=f"Moved {len(moved)} charges {src.name} → {dst.name}"
 		                     + (f": {reason.strip()}" if (reason or "").strip() else ""),
-		           after_snapshot={"from_folio": src.name, "moved": len(moved)} if key else None,
+		           after_snapshot={"from_folio": src.name, "moved": len(moved), "charges": sorted(selection)} if key else None,
 		           transfer_group_key=key, strict=bool(key))
 		return {"ok": True, "moved": len(moved), "to_folio": dst.name}
 

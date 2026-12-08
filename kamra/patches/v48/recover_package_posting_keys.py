@@ -5,6 +5,8 @@ from decimal import Decimal
 
 import frappe
 
+from kamra.charge_transfer_receipts import LEGACY_TRANSFER_ORIGINS
+
 
 def recover_package_posting_keys():
 	from kamra.folio import STANDS_ON_ITS_DATE
@@ -12,45 +14,7 @@ def recover_package_posting_keys():
 	# Follow window moves back to the charge's stay. A cross-stay transfer
 	# rewrites the receiving child's reservation to the new payer. A split
 	# still represents its parent provision while any descendant stands.
-	rows = frappe.db.sql("""
-		WITH RECURSIVE moves AS (
-		    SELECT rev.property, rev.source_name AS old_charge,
-		           COALESCE(NULLIF(rev.transfer_target_charge,''), dst.source_name) AS new_charge,
-		           COALESCE((SELECT removed.reservation FROM `tabVersion` v
-		               JOIN JSON_TABLE(v.data, '$.removed[*][1]' COLUMNS (
-		                   child VARCHAR(140) PATH '$.name', reservation VARCHAR(140) PATH '$.reservation'
-		               )) removed ON removed.child=rev.source_name
-		               WHERE v.ref_doctype='Folio' AND v.docname=rev.folio AND v.creation>=rev.creation
-		               ORDER BY v.creation,v.name LIMIT 1), home.reservation) AS source_stay
-		    FROM `tabFolio Ledger Entry` rev
-		    JOIN `tabFolio` home ON home.name=rev.folio AND home.property=rev.property
-		    JOIN `tabFolio Ledger Entry` src ON src.name=rev.reversal_of AND src.folio=rev.folio
-		      AND src.property=rev.property AND src.source_name=rev.source_name
-		    LEFT JOIN `tabFolio Ledger Entry` dst ON IFNULL(rev.transfer_target_charge,'')=''
-		      AND dst.folio=SUBSTRING(rev.description,CHAR_LENGTH('TRANSFER: to ')+1)
-		      AND dst.property=rev.property AND dst.source_doctype=rev.source_doctype AND dst.ledger=rev.ledger
-		      AND IFNULL(dst.reversal_of,'')='' AND dst.business_date=rev.business_date AND dst.owner=rev.owner
-		      AND dst.transaction_code=rev.transaction_code AND dst.debit=rev.credit AND dst.credit=rev.debit
-		      AND dst.creation>=rev.creation AND dst.description=src.description
-		      AND (dst.creation<=rev.creation + INTERVAL 2 SECOND OR EXISTS (
-		          SELECT 1 FROM `tabVersion` v WHERE v.ref_doctype='Folio' AND v.docname=dst.folio
-		            AND v.name=(SELECT first_save.name FROM `tabVersion` first_save
-		                WHERE first_save.ref_doctype='Folio' AND first_save.docname=dst.folio
-		                  AND first_save.creation BETWEEN rev.creation AND dst.creation
-		                ORDER BY first_save.creation,first_save.name LIMIT 1)
-		            AND v.owner=rev.owner AND JSON_CONTAINS(
-		                JSON_EXTRACT(v.data,'$.added[*][1].name'),JSON_QUOTE(dst.source_name))))
-		    WHERE rev.source_doctype='Folio Charge' AND rev.ledger='Guest' AND rev.description LIKE 'TRANSFER: to %'
-		), origins(property, charge, reservation) AS (
-		    SELECT m.property,m.new_charge,m.source_stay FROM moves m
-		    WHERE m.new_charge IS NOT NULL AND NOT EXISTS (SELECT 1 FROM moves prev WHERE prev.property=m.property AND prev.new_charge=m.old_charge)
-		    UNION DISTINCT
-		    SELECT m.property,m.new_charge,o.reservation FROM origins o
-		    JOIN moves m ON m.property=o.property AND m.old_charge=o.charge
-		), origin_stays AS (
-		    SELECT property,charge,MIN(reservation) AS reservation FROM origins GROUP BY property,charge
-		    HAVING COUNT(*)=COUNT(reservation) AND COUNT(DISTINCT reservation)=1
-		), active_splits(ancestor) AS (
+	rows = frappe.db.sql(LEGACY_TRANSFER_ORIGINS + """, active_splits(ancestor) AS (
 		    SELECT part.split_of FROM `tabFolio Charge` part WHERE IFNULL(part.split_of,'')!=''
 		      AND IFNULL(part.reversal_of,'')=''
 		      AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v WHERE v.reversal_of=part.name)

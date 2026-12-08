@@ -40,14 +40,6 @@ POSTING_RHYTHMS = ("Every Night", "First Night", "Last Night")
 DISPLAY_MODES = ("Inclusive", "Separate Add-on")
 BREAKAGE_TRANSACTION_CODE = "1410"
 
-# Static SQL for Folio Charge c joined to Folio f. Legacy caller keys
-# share the posting-key column, so check the property's actual allowance.
-PACKAGE_POSTING_KEY_SQL = """(COALESCE(c.auto_posted,0)=1 AND EXISTS (
-	SELECT 1 FROM `tabReservation Package Allowance` a
-	WHERE a.property=f.property AND (a.idempotency_key=c.idempotency_key
-	  OR (c.charge_type='Room' AND c.stay_date=a.business_date
-	      AND c.idempotency_key=CONCAT('pkg:',a.reservation,':room:',a.business_date)))))"""
-
 _ELEMENT_TYPE_CHARGE_TYPE = {
 	"Meal": "Meal Plan",
 	"Spa": "Spa",

@@ -2779,6 +2779,9 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		reversal = reverse_ledger_for_charge(src.property, src.name, row.name, f"to {dst.name}",
 		                                     prefix="TRANSFER", require_posting=bool(row.total or row.amount))
 		dst.append("charges", {
+			# Zero-price moves have no ledger reversal. Keep the same source
+			# identity for every receiving child, independent of price or payer.
+			"transfer_origin": frappe.as_json({"folio": src.name, "charge": row.name}),
 			"posting_date": row.posting_date,
 			"stay_date": row.get("stay_date"),
 			"charge_type": row.charge_type,

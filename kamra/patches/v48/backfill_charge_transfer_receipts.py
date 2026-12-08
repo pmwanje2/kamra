@@ -6,8 +6,8 @@ from kamra.charge_transfer_receipts import legacy_batches
 
 
 def execute():
-	for receipt, source, target, key, moved in legacy_batches():
+	for receipt, source, target, key, originals in legacy_batches():
 		frappe.db.set_value("Agent Action Log", receipt, {
 			"transfer_group_key": key,
-			"after_snapshot": frappe.as_json({"from_folio": source, "moved": moved}),
+			"after_snapshot": frappe.as_json({"from_folio": source, "moved": len(originals), "charges": sorted(originals)}),
 		}, update_modified=False)

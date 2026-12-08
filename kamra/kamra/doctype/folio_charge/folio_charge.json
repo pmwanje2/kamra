@@ -15,6 +15,7 @@
   "corrects_row",
   "idempotency_key",
   "transfer_group_key",
+  "transfer_origin",
   "fixed_charge_key",
   "native_pos_order",
   "description",
@@ -119,6 +120,14 @@
    "hidden": 1,
    "search_index": 1,
    "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "transfer_origin",
+   "fieldtype": "Long Text",
+   "label": "Transferred From",
+   "read_only": 1,
+   "hidden": 1,
    "no_copy": 1
   },
   {
