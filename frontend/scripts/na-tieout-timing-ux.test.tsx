@@ -3,11 +3,12 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, useLocation, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ControlTieOutCard } from "../src/screens/AuditPack"
+import { AuditPackView, ControlTieOutCard } from "../src/screens/AuditPack"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 import { adoptUiLocale } from "../src/lib/money"
 import { tieOutState, type ControlTieOutSummary } from "../src/lib/eod"
 import { CHECK_FIXES } from "../src/lib/eodFixes"
+import { t } from "../src/lib/i18n"
 import { setLang } from "../src/lib/dir"
 import { ensureDictionary } from "../src/lib/locales"
 
@@ -138,7 +139,7 @@ describe("Operational GL tie-out", () => {
         </MemoryRouter>,
       )
     })
-    await vi.waitFor(() => expect(host.textContent).toContain("Accounting GL control tie-out"))
+    await vi.waitFor(() => expect(host.textContent).toContain(t("Accounting GL control tie-out")))
   }
 
   function Prompt() { return <output>{useLocation().state?.prompt}</output> }
@@ -152,6 +153,38 @@ describe("Operational GL tie-out", () => {
     const balanced = ["balanced", "explained"].includes(expected)
     expect(tieOutState({...explainedCutoff(), category, status: balanced ? "Balanced" : "Variance",
       in_balance: balanced, variance_kind: "timing", reconciling_items: reasons.map(reason => ({reason}))})).toBe(expected)
+  })
+
+  it.each([true, false])("verifies the executive GL badge against the detail evidence (complete=%s)", async complete => {
+    const tieout = openTillTieOut()
+    if (!complete) tieout.controls.pop()
+    rpc.mockReset().mockResolvedValue({
+      audit: "AUDIT-TEST", run: {status: "Completed with Warnings"}, has_pack: true,
+      pack: {business_date: "2026-11-24", statistics: {occupancy_pct: 75},
+        reports: [{key: "trial_balance", title: "Trial balance"}], gl_control_tieout: tieout},
+    })
+    await act(async () => root.render(<MemoryRouter><AuditPackView audit="AUDIT-TEST" /></MemoryRouter>))
+    const badge = [...host.querySelectorAll("span")].find(el => el.textContent?.startsWith("GL control · "))
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')
+    if (complete) {
+      expect(card?.getAttribute("data-tieout-state")).toBe("pending_till")
+      expect(card?.querySelector(".text-warning-ink")?.textContent).toContain("Pending till close")
+    } else {
+      expect(card).toBeNull()
+    }
+    expect(badge?.textContent).toBe(complete ? "GL control · Pending till close" : "GL control · Not verified")
+    expect(badge?.classList.contains("text-warning-ink")).toBe(true)
+  })
+
+  it("renders a French session's action in the active German Desk language", async () => {
+    await ensureDictionary("de")
+    setLang("de")
+    const key = "Close the outlet till named below. Its bills then post to the general ledger and the control account balances."
+    const french = "Fermez la caisse du point de vente indiquée ci-dessous. Ses tickets seront alors comptabilisés au grand livre et le compte de contrôle sera équilibré."
+    await renderVarianceCheck({summary: openTillTieOut(), action: french, action_key: key})
+    expect(t(key)).toMatch(/^Schließen Sie/)
+    expect(host.textContent).toContain(t(key))
+    expect(host.textContent).not.toContain(french)
   })
 
   it("assigns actions independently to failed and queued closings", async () => {
@@ -303,7 +336,7 @@ describe("Operational GL tie-out", () => {
     const guidance = fixes.flatMap(fix => [fix.why, ...fix.steps.map(step => step.text), ...(fix.override ? [fix.override] : []), fix.ask(1, "2026-11-24")])
     for (const dict of Object.values(dictionaries)) for (const key of [...guidance, CHECK_FIXES.gl_control_tieout.ask(1, "2026-11-24"),
       "POS Opening Entry", "POS Closing Entry", "Posted after cutoff", "held by {name}", "Timing only. It clears when the till closes and its bills post.", "Timing only. It clears when the POS merge finishes.",
-      "The POS merge failed. Retry it; the difference then clears.","Balanced","Variance","Subledger","Accounting GL","Control Tie-Out: Balanced","Control Tie-Out: Variance ({amount})","Control Tie-Out: {state} ({amount})","Pending till close","Pending POS merge","POS consolidation failed","Explained cutoff","Cause of the difference","Accounting GL minus subledger"]) {
+      "The POS merge failed. Retry it; the difference then clears.","Balanced","Variance","Subledger","Accounting GL","Control Tie-Out: Balanced","Control Tie-Out: Not verified","Control Tie-Out: Variance ({amount})","Control Tie-Out: {state} ({amount})","Pending till close","Pending POS merge","POS consolidation failed","Explained cutoff","Cause of the difference","Accounting GL minus subledger"]) {
       expect(dict[key], key).toBeTruthy()
       expect(dict[key]).not.toBe(key)
       expect(dict[key]).not.toMatch(FORBIDDEN_VENDOR_RE)

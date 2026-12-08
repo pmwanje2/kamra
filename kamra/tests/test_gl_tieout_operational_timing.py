@@ -27,7 +27,7 @@ class OperationalTiming(RateMatrixHarness):
 		]:
 			with self.subTest(category=cat, reasons=reasons):
 				self.assertEqual(self.night_audit._tieout_action({
-					"category": cat, "reconciling_items": [{"reason": r} for r in reasons]}), action)
+					"category": cat, "reconciling_items": [{"reason": r} for r in reasons]}), (action, action))
 
 	def test_legacy_timing_check_directs_staff_to_review_the_posted_invoice(self):
 		summary = dict(p40._sample_tieout(clearing_variance=-50), variance_kind="timing",
@@ -37,7 +37,19 @@ class OperationalTiming(RateMatrixHarness):
 			check = na.check_gl_control_tieout("Hotel", "2026-01-03")
 		self.assertEqual(check["action"], POSTED)
 		self.assertIn(POSTED, na.blocker_summary([check]))
-		self.assertEqual(na._tieout_action(dict(summary, category="1b")), DEFAULT)
+		self.assertEqual(na._tieout_action(dict(summary, category="1b")), (DEFAULT, DEFAULT))
+
+	def test_till_action_key_is_independent_of_session_language(self):
+		summary = dict(p40._sample_tieout(clearing_variance=-50), category="2",
+		               reconciling_items=[{"reason": "open_till"}])
+		na = self.night_audit
+		french = "Fermez la caisse du point de vente indiquée ci-dessous."
+		with patch.object(na, "_fetch_gl_control_tieout", return_value=summary), \
+		     patch.object(na, "has_cutoff_close_role", return_value=False), \
+		     patch.object(na, "_", side_effect=lambda text: french if text == TILL else text):
+			check = na.check_gl_control_tieout("Hotel", "2026-01-03")
+		self.assertEqual(check["action"], french)
+		self.assertEqual(check.get("action_key"), TILL)
 
 	def test_hold_action_and_redaction(self):
 		item = dict(reason="open_till", pos_invoice="P1", pos_opening_entry="O1",
