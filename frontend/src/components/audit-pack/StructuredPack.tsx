@@ -1,0 +1,736 @@
+import { Fragment, useContext, createContext, type ReactNode } from "react"
+import { Badge } from "../ui/badge"
+import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
+import { t } from "../../lib/i18n"
+import { erpPosUrl } from "../../lib/erpBooks"
+import type { Pack } from "../../lib/eod"
+
+const Currency = createContext("")
+const labels: Record<string, string> = {
+  no_shows: "No-shows",
+  walk_ins: "Walk-ins",
+  room: "Room",
+  day_use: "Day use",
+  no_show: "No-show",
+  cancellation: "Cancellation",
+  late_checkout: "Late checkout",
+  early_checkin: "Early check-in",
+  incidental: "Incidental",
+  txns: "Transactions",
+  guest_name: "Guest",
+  pos_invoice: "POS invoice",
+  pos_to_house: "POS to house",
+  property_tax: "Property tax",
+  property_gross: "Gross property revenue",
+  front_desk: "Front desk",
+  house_use: "House use",
+  checked_out_rooms: "Departures",
+  arrived_rooms: "Arrivals",
+  stayover_rooms: "Stayovers",
+  standard_total: "Total",
+  collection_total: "Total",
+  standard_rate: "Published rate",
+  booked_rate: "Booked rate",
+  rack_variance_pct: "Rack variance %",
+  posted_rate: "Posted",
+  posting_variance: "Posting variance",
+  checked_in_by: "Checked in by",
+  name: "Name",
+  posted_at: "Time",
+  received_by: "Cashier",
+  posting_date: "Posting date",
+  fx_amount: "Foreign amount",
+  mode: "Tender",
+  total: "Net",
+  gross_total: "Gross",
+  non_alcoholic_beverage: "Non-alcoholic beverages",
+  alcohol: "Alcohol",
+  round_off: "Rounding",
+  direct_bill: "Direct bill",
+  direct_payments: "Direct payment",
+  to_rooms: "Room postings",
+  posted_by: "User",
+  home_amount: "Home amount",
+  property_net: "Total Net Revenue",
+  pos_to_pms: "POS to PMS · excluded from revenue, included in Guest Ledger debits",
+  available_usali: "Available (USALI)",
+  available_sellable: "Sellable",
+  adr: "ADR",
+  trevpar: "TRevPAR",
+  revpar: "RevPAR",
+  vat: "VAT",
+  vat_pms: "PMS VAT",
+  levy: "Room levy",
+  tax: "Tax",
+  lhs: "Revenue and pass-through",
+  rhs: "Collections and movement",
+  variance: "Variance",
+  unexplained: "Unexplained",
+  room_revenue_base: "Room revenue",
+  bill_no: "Bill",
+  pos_net: "POS net",
+  pms_net: "PMS net",
+  banquet_net: "Banquet revenue",
+  ooo_nights: "Out of order",
+  avg_guests_per_room: "Average guests per room",
+  occupancy_pct: "Occ %",
+  pax_by_rate_plan: "Rate plan",
+}
+const name = (key: string) => t(labels[key] || key.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()))
+const counts = new Set(
+  "covers bills txns total_rooms sellable occupied due_out reserved vacant out_of_order adults children room_nights ooo_nights available_usali available_sellable sold day_use complimentary house_use no_shows reservations_confirmed reservations_unconfirmed walk_ins avg_guests_per_room occupancy_pct nights exchange_rate".split(
+    " ",
+  ),
+)
+function status(value: string, cause?: string) {
+  return (
+    <span role="status">
+      <Badge
+        tone={
+          value === "Balanced" ? "green" : ["Variance", "Out of Balance"].includes(value) ? "rose" : "amber"
+        }
+      >
+        {t(value)}
+      </Badge>
+      {cause && <> {cause}</>}
+    </span>
+  )
+}
+function warning(w?: Pack) {
+  return w && <p>{status(w.status || "Unverified", [w.reason, w.message].filter(Boolean).join(" · "))}</p>
+}
+function cell(key: string, value: unknown, currency: string, row: Pack): ReactNode {
+  if (value == null) return "—"
+  if (key === "status")
+    return ["Closed", "Open"].includes(String(value)) ? t(String(value)) : status(String(value))
+  if (key === "rack_variance_pct")
+    return new Intl.NumberFormat(moneyLocale(), { style: "percent", maximumFractionDigits: 2 }).format(
+      Number(value),
+    )
+  if (typeof value === "number") {
+    if (counts.has(key) || (/_(rooms|adults|children)$/.test(key) && key !== "to_rooms")) return String(value)
+    return fmtAmount(value, key === "fx_amount" ? row.currency || currency : currency)
+  }
+  return key === "type" ? name(String(value)) : String(value)
+}
+function Table({ title, rows = [], fields }: { title: string; rows?: Pack[]; fields: string }) {
+  const currency = useContext(Currency)
+  if (!rows.length) return null
+  const keys = fields.split(" ").filter((k) => rows.some((r) => k in r))
+  if (!keys.length) return null
+  return (
+    <div className="audit-block">
+      <h4>{t(title)}</h4>
+      <div className="audit-scroll">
+        <table>
+          <thead>
+            <tr>
+              {keys.map((k) => (
+                <th key={k}>{name(k)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                {keys.map((k) => (
+                  <td key={k}>{cell(k, r[k], currency, r)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+const sales = "net vat levy discount adjustment gross"
+const outletFields = "food non_alcoholic_beverage alcohol beverage other unclassified total tax gross_total"
+const settlements =
+  "discounts item_discount order_discount service_charge tips round_off direct_payments room_postings direct_bill bills covers average_check"
+function outlets(rows: Pack[] = []): Pack[] {
+  return rows.map((r) => ({
+    ...r,
+    item_discount: r.item_discount,
+    order_discount: r.order_discount,
+    room_postings: r.room_postings ?? r.to_rooms,
+    average_check: r.bills && r.gross_total != null ? r.gross_total / r.bills : null,
+    unclassified:
+      r.unclassified ??
+      (r.beverage == null ? undefined : r.beverage - (r.alcohol || 0) - (r.non_alcoholic_beverage || 0)),
+  }))
+}
+function Day({ p }: { p: Pack }) {
+  const receipts = p.receipt_detail
+  const rooms = p.room_status
+  const roomByFolio = new Map<string, string>()
+  for (const row of [
+    ...(p.journal?.lines || []),
+    ...(p.in_house || []),
+    ...(p.checked_out_settlements || []),
+  ]) {
+    if (row.room && (row.folio || row.name)) roomByFolio.set(row.folio || row.name, row.room)
+  }
+  return (
+    <>
+      <Table
+        title="Room charges"
+        rows={p.room_charges?.map((r: Pack) => ({ ...r, standard_total: r.total }))}
+        fields="room guest_name folio standard_rate booked_rate rack_variance_pct posted_rate posting_variance tax standard_total"
+      />
+      <Table
+        title="Booking details"
+        rows={p.room_charges}
+        fields="room reservation source company rate_plan rate_category checked_in_by"
+      />
+      <Table
+        title="Checked-out folios"
+        rows={p.checked_out_settlements}
+        fields="name invoice_number room guest_name arrival departure nights room_revenue_base adjustment discount extras tax payment balance"
+      />
+      <Table title="PMS sales by type" rows={p.pms_sales_by_type} fields={"type " + sales} />
+      <Table
+        title="Receipt detail"
+        rows={receipts?.receipts?.map((r: Pack) => ({ ...r, room: r.room || roomByFolio.get(r.folio) }))}
+        fields="posted_at receipt folio room mode currency fx_amount exchange_rate home_amount received_by posted_by posting_date"
+      />
+      <Table
+        title="Collections by cashier"
+        rows={receipts?.by_cashier_tender}
+        fields="posted_by mode home_amount"
+      />
+      <Table
+        title="Collections by currency"
+        rows={receipts?.by_tender_currency}
+        fields="mode currency fx_amount home_amount"
+      />
+      <Table
+        title="Room status"
+        rows={rooms ? [rooms] : []}
+        fields="total_rooms sellable occupied due_out reserved vacant out_of_order"
+      />
+      <Table
+        title="Movement"
+        rows={rooms ? [rooms] : []}
+        fields="arrived_rooms arrived_adults arrived_children stayover_rooms stayover_adults stayover_children checked_out_rooms checked_out_adults checked_out_children"
+      />
+      <Table title="Pax by rate plan" rows={rooms?.pax_by_rate_plan} fields="rate_plan adults children" />
+    </>
+  )
+}
+function openTill(p: Pack) {
+  return p.pos_audit?.status === "Provisional" || p.cashier_sessions?.some((r: Pack) => r.status === "Open")
+}
+function tillTables(p: Pack) {
+  const pos = p.pos_audit
+  return (
+    <>
+      <Table
+        title="Cashier sessions"
+        rows={p.cashier_sessions}
+        fields="session outlet user status expected_cash counted_cash variance"
+      />
+      <Table
+        title="Till reconciliation"
+        rows={pos?.till_reconciliation}
+        fields="session outlet mode direct_tenders expected difference"
+      />
+      {pos?.till_reconciliation?.some((r: Pack) => r.mode_breakdown_unverified) &&
+        status("Unverified", t("Tender breakdown unavailable"))}
+    </>
+  )
+}
+function Pos({ p }: { p: Pack }) {
+  const currency = useContext(Currency)
+  const pos = p.pos_audit
+  if (!pos) return warning({ message: p.errors?.pos_audit || t("Outlet totals unavailable") })
+  const controls = pos.controls
+  const rows = outlets(pos.outlets)
+  const payments: Pack[] = pos.payments_by_mode || []
+  const modes = [...new Set(payments.map((r) => r.mode))]
+  const venues = [...new Set(payments.map((r) => r.outlet))]
+  const provisional = openTill(p)
+  return (
+    <>
+      {provisional && status("Provisional", t("Open till"))}
+      {!provisional && pos.status && status(pos.status)}
+      {(pos.warnings || []).map((w: Pack, i: number) => (
+        <Fragment key={i}>{warning(w)}</Fragment>
+      ))}
+      {!rows.length && !erpPosUrl() && !controls && !pos.warnings?.length && (
+        <p>{t("No outlets configured")}</p>
+      )}
+      <Table
+        title="Outlet sales summary"
+        rows={rows}
+        fields={
+          "name " +
+          (rows.some((r) => r.unclassified) ? outletFields : outletFields.replace(" unclassified", ""))
+        }
+      />
+      {rows.some((r) => r.discounts && (r.item_discount == null || r.order_discount == null)) &&
+        status("Unverified", t("Discount breakdown unavailable"))}
+      <Table title="Settlement" rows={rows} fields={"name " + settlements} />
+      {!!payments.length && (
+        <div className="audit-block">
+          <h4>{t("Collections by mode and outlet")}</h4>
+          <div className="audit-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("Tender")}</th>
+                  {venues.map((v) => (
+                    <th key={v}>{payments.find((r) => r.outlet === v)?.outlet_name || v}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {modes.map((m) => (
+                  <tr key={m}>
+                    <th>{m}</th>
+                    {venues.map((v) => {
+                      const group = payments.filter((r) => r.mode === m && r.outlet === v)
+                      return (
+                        <td key={v}>
+                          {group.length
+                            ? fmtAmount(
+                                group.reduce((sum, r) => sum + r.amount, 0),
+                                currency,
+                              )
+                            : "—"}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {tillTables(p)}
+      <Table
+        title="Outlet postings to rooms"
+        rows={pos.room_postings?.map((r: Pack) => ({
+          ...r,
+          bill_no: r.bill_no || r.name,
+          amount: r.total ?? r.amount,
+          status:
+            pos.mismatches?.some((m: Pack) => m.reference === (r.bill_no || r.name)) ||
+            r.mismatch ||
+            r.room_mismatch
+              ? "Out of Balance"
+              : pos.warnings?.length || !Array.isArray(pos.mismatches)
+                ? "Unverified"
+                : "Balanced",
+        }))}
+        fields="outlet bill_no room folio guest_name amount folio_charge status"
+      />
+      <Table
+        title="Mismatch"
+        rows={pos.mismatches}
+        fields="reference outlet folio expected posted amount difference reason"
+      />
+      {Object.entries(pos.house_postings || {}).map(([group, items]) => (
+        <Table
+          key={group}
+          title={group}
+          rows={items as Pack[]}
+          fields="outlet reference posting_type party amount"
+        />
+      ))}
+      {controls?.detail === false || pos.detail === false ? (
+        <p>{t("Detail withheld for your role")}</p>
+      ) : controls?.reason === "controls_provider_missing" || (!controls && erpPosUrl()) ? (
+        <>
+          {status("Unverified", t("Controls provider not installed"))}
+          {warning(controls)}
+        </>
+      ) : controls?.status === "Unverified" ? (
+        warning(controls)
+      ) : controls?.controls?.length === 0 ? (
+        <p>
+          {t("POS controls")} · {t("Nil activity")}
+        </p>
+      ) : (
+        <Table title="POS controls" rows={controls?.controls} fields="control outlet reference amount" />
+      )}
+    </>
+  )
+}
+
+const periodLabels = ["Today", "MTD", "YTD"]
+type Measure = { group?: string; field: string; value: unknown; currency?: string }
+function measures(row: Pack | undefined, fields: string, group?: string): Measure[] {
+  return row
+    ? fields
+        .split(" ")
+        .filter((field) => row[field] != null)
+        .map((field) => ({ field, value: row[field], group, currency: row.currency }))
+    : []
+}
+function series(
+  title: string,
+  periods: Pack[],
+  read: (period: Pack, index: number) => Measure[],
+  currency: string,
+) {
+  const values = new Map<string, { label: string; cells: ReactNode[] }>()
+  periods.forEach((period, index) => {
+    const occurrences = new Map<string, number>()
+    for (const m of read(period, index)) {
+      const identity = JSON.stringify([m.group, m.field])
+      const occurrence = occurrences.get(identity) || 0
+      occurrences.set(identity, occurrence + 1)
+      const key = JSON.stringify([identity, occurrence])
+      const row = values.get(key) || {
+        label: [m.group, name(m.field)].filter(Boolean).join(" · "),
+        cells: ["—", "—", "—"],
+      }
+      row.cells[index] = cell(m.field, m.value, currency, m)
+      values.set(key, row)
+    }
+  })
+  return (
+    values.size > 0 && (
+      <div className="audit-block">
+        <h4>{t(title)}</h4>
+        <table>
+          <thead>
+            <tr>
+              <th>{t("Description")}</th>
+              {periodLabels.map((l) => (
+                <th key={l}>{t(l)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {[...values].map(([key, row]) => (
+              <tr key={key}>
+                <th>{row.label}</th>
+                {row.cells.map((c, i) => (
+                  <td key={i}>{c}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )
+  )
+}
+function departmentNet(period: Pack) {
+  const departments: Pack[] | undefined = period.usali_departments
+  if (!departments?.length || departments.some((d) => d.net == null)) return undefined
+  return departments.reduce((total, d) => total + Number(d.net), 0)
+}
+function managerBlocks(p: Pack) {
+  const periods: Pack[] = p.audit_report?.periods || []
+  const block = (title: string, read: (period: Pack, index: number) => Measure[]) =>
+    series(title, periods, read, p.currency)
+  return (
+    <>
+      {openTill(p) && (
+        <p>
+          {t("Today")} · {status("Provisional", t("Open till"))}
+        </p>
+      )}
+      {periods.map((r, i) => (
+        <Fragment key={i}>
+          {r.outlet_warning && (
+            <div>
+              {t(periodLabels[i])}
+              {warning(r.outlet_warning)}
+            </div>
+          )}
+        </Fragment>
+      ))}
+      {block("PMS sales by type", (r) =>
+        (r.pms_sales_by_type || []).flatMap((s: Pack) => measures(s, sales, name(s.type))),
+      )}
+      {block("USALI departments", (r) => [
+        ...(r.usali_departments || []).flatMap((d: Pack) => [
+          ...measures(d, "net tax gross", t(d.name)),
+          ...(d.children || []).flatMap((c: Pack) => measures(c, "net tax gross", d.name + " / " + c.name)),
+        ]),
+        ...measures({ property_net: departmentNet(r) }, "property_net"),
+      ])}
+      {block("Taxes & levies", (r) => [
+        ...measures(r.taxes, "vat_pms levy"),
+        ...(r.taxes?.vat_pos || []).flatMap((v: Pack) =>
+          measures(v, "amount", t("POS VAT") + " · " + v.account),
+        ),
+      ])}
+      {block("Transfers", (r) => measures(r.transfers, "pos_to_pms pos_to_house allowance_applied"))}
+      {block("Revenue by source", (r) =>
+        measures(r.revenue_summary, "pms_net pos_net banquet_net property_net property_tax property_gross"),
+      )}
+      {block("Collections", (r) => [
+        ...(r.collections?.modes || []).flatMap((m: Pack) =>
+          measures({ ...m, collection_total: m.total }, "front_desk outlets collection_total", m.mode),
+        ),
+        ...(r.collections?.transfers || []).flatMap((m: Pack) =>
+          measures(m, "amount", [t("Transfers"), m.outlet, m.mode].filter(Boolean).join(" · ")),
+        ),
+        ...measures(r.collections, "grand_total"),
+      ])}
+      {block("Collections by currency", (_, i) =>
+        i
+          ? []
+          : (p.receipt_detail?.by_tender_currency || []).flatMap((m: Pack) =>
+              measures(m, "fx_amount home_amount", m.mode + " · " + m.currency),
+            ),
+      )}
+      {block("Room statistics", (r) =>
+        measures(
+          r.room_summary,
+          "room_nights ooo_nights available_usali available_sellable sold day_use complimentary house_use no_shows adults children avg_guests_per_room reservations_confirmed reservations_unconfirmed walk_ins occupancy_pct adr revpar trevpar",
+        ),
+      )}
+      {block("Outlet sales summary", (r) =>
+        outlets(r.outlets).flatMap((o) => measures(o, outletFields + " " + settlements, o.name)),
+      )}
+      {block("Collections by mode and outlet", (r) =>
+        (r.payments_by_mode || []).flatMap((m: Pack) =>
+          measures(m, "amount", (m.outlet_name || m.outlet) + " · " + m.mode),
+        ),
+      )}
+      {block("Ledger continuity", (r) =>
+        (r.ledger_continuity || []).flatMap((l: Pack) => [
+          ...measures(l, "source opening", l.ledger),
+          ...(l.components || []).flatMap((c: Pack) => measures(c, "amount", l.ledger + " · " + c.key)),
+          ...measures(l, "closing unexplained status", l.ledger),
+        ]),
+      )}
+    </>
+  )
+}
+function proof(p: Pack) {
+  const periods: Pack[] = p.audit_report?.periods || []
+  const pos = p.pos_audit
+  const gl = p.gl_control_tieout
+  return (
+    <>
+      {(periods.length ? periods : [{}]).map((r, i) => {
+        const dept = r.departmental_reconciliation || (!i && p.departmental_reconciliation)
+        const net = departmentNet(r)
+        const property = r.revenue_summary?.property_net
+        const diff = net == null || property == null ? null : roundMoney(net - property, p.currency)
+        return (
+          <div key={i}>
+            <h4>{t(periodLabels[i])}</h4>
+            {r.usali_departments && (
+              <Table
+                title="USALI departments"
+                rows={[
+                  {
+                    net,
+                    property_net: property,
+                    difference: diff,
+                    status:
+                      r.outlet_warning || diff == null
+                        ? "Unverified"
+                        : diff === 0
+                          ? "Balanced"
+                          : "Out of Balance",
+                  },
+                ]}
+                fields="net property_net difference status"
+              />
+            )}
+            {dept ? (
+              <Table title="Departmental reconciliation" rows={[dept]} fields="lhs rhs variance status" />
+            ) : (
+              status("Unverified", t("Departmental reconciliation unavailable"))
+            )}
+            {warning(r.outlet_warning)}
+            <Table
+              title="Gross + allowance = direct tenders + room postings + house postings"
+              rows={r.outlet_reconciliation}
+              fields="outlet gross allowance direct_tenders room_postings house_postings difference status"
+            />
+            <Table
+              title="Ledger continuity"
+              rows={r.ledger_continuity}
+              fields="ledger source opening closing unexplained status"
+            />
+          </div>
+        )
+      })}
+      {pos && !standaloneWithoutOutlets(p) && (
+        <>
+          {(pos.warnings || []).map((w: Pack, i: number) => (
+            <Fragment key={i}>{warning(w)}</Fragment>
+          ))}
+          <h4>{t("Outlet postings to rooms")}</h4>
+          {status(
+            pos.mismatches?.length
+              ? "Out of Balance"
+              : Array.isArray(pos.mismatches) && !pos.warnings?.length
+                ? "Balanced"
+                : "Unverified",
+          )}
+          <Table
+            title="Mismatch"
+            rows={pos.mismatches}
+            fields="reference outlet folio expected posted difference reason"
+          />
+          {pos.till_reconciliation_applicable && (
+            <>
+              <h4>{t("Till reconciliation")}</h4>
+              {status(
+                openTill(p)
+                  ? "Provisional"
+                  : pos.till_variance?.length
+                    ? "Out of Balance"
+                    : pos.warnings?.length || !pos.till_variance
+                      ? "Unverified"
+                      : "Balanced",
+              )}
+            </>
+          )}
+          {tillTables(p)}
+        </>
+      )}
+      {!gl && erpPosUrl() && status("Unverified", t("Accounting GL control tie-out figures are restricted."))}
+      {gl && (
+        <div>
+          <h4>{t("GL control")}</h4>
+          {status(
+            gl.status === "Balanced" &&
+              (!gl.in_balance || !gl.controls?.length || !Number.isFinite(gl.total_variance))
+              ? "Unverified"
+              : gl.status || "Unverified",
+            [gl.variance_kind, gl.reason, gl.error_code].filter(Boolean).join(" · "),
+          )}
+          <Table
+            title="Details"
+            rows={gl.reconciling_items}
+            fields="outlet pos_invoice till sales_invoice reason"
+          />
+        </div>
+      )}
+    </>
+  )
+}
+function standaloneWithoutOutlets(p: Pack) {
+  const pos = p.pos_audit
+  return (
+    !erpPosUrl() &&
+    Array.isArray(pos?.outlets) &&
+    !pos.outlets.length &&
+    !pos.controls &&
+    !pos.warnings?.length &&
+    !pos.payments_by_mode?.length &&
+    !pos.room_postings?.length &&
+    !pos.mismatches?.length &&
+    !pos.till_reconciliation?.length &&
+    !p.cashier_sessions?.length &&
+    !Object.keys(pos.house_postings || {}).length
+  )
+}
+export const structuredTitles = ["Night Audit", "POS & Outlets", "Manager's Report", "Reconciliation Proof"]
+const sources = [
+  ["room_status", "room_charges", "checked_out_settlements", "pms_sales_by_type", "receipt_detail"],
+  ["pos_audit", "cashier_sessions"],
+  ["audit_report"],
+  ["departmental_reconciliation", "gl_control_tieout"],
+]
+const hasRows = (v: unknown): boolean =>
+  Array.isArray(v)
+    ? v.length > 0
+    : !!v && typeof v === "object" && Object.values(v).some((x) => typeof x === "number" || hasRows(x))
+
+// CSS string escapes also prevent user-controlled names from terminating the style element.
+function quoted(value: string) {
+  return '"' + value.replace(/["\\<>\u0000-\u001f]/g, (c) => "\\" + c.charCodeAt(0).toString(16) + " ") + '"'
+}
+export function StructuredPack({
+  p,
+  printedBy,
+  selected,
+  printedAt = new Date(),
+}: {
+  p: Pack
+  printedBy: string
+  selected?: number
+  printedAt?: Date
+}) {
+  if (p.figures_hidden) return <p>{t("Detail withheld for your role")}</p>
+  const periods: Pack[] = p.audit_report?.periods || []
+  const active = [
+    sources[0].some((k) => hasRows(p[k])),
+    !!p.pos_audit && (!standaloneWithoutOutlets(p) || selected === 1),
+    periods.some(
+      (r) =>
+        r.outlet_warning ||
+        [
+          "pms_sales_by_type",
+          "usali_departments",
+          "taxes",
+          "transfers",
+          "revenue_summary",
+          "collections",
+          "room_summary",
+          "outlets",
+          "ledger_continuity",
+          "payments_by_mode",
+        ].some((k) => hasRows(r[k])),
+    ),
+    !!(
+      p.departmental_reconciliation ||
+      p.gl_control_tieout ||
+      p.pos_audit?.till_reconciliation?.length ||
+      p.pos_audit?.mismatches?.length ||
+      periods.some((r) => r.usali_departments?.length || r.ledger_continuity?.length || r.outlet_reconciliation?.length)
+    ),
+  ]
+  sources.forEach((keys, i) => {
+    if (keys.some((k) => p.errors?.[k])) active[i] = true
+  })
+  const nil = structuredTitles.filter((_, i) => !active[i])
+  const first = selected ?? Math.max(0, active.indexOf(true))
+  const stamp = t("Printed on {when} by {user}", {
+    when: printedAt.toISOString().slice(0, 19).replace("T", " ") + " UTC",
+    user: printedBy,
+  })
+  const footer =
+    "@bottom-left { content: " +
+    quoted(stamp) +
+    "; font: 8pt sans-serif } @bottom-right { content: " +
+    quoted(t("Page")) +
+    ' " " counter(page) " ' +
+    t("of") +
+    ' " counter(pages); font: 8pt sans-serif }'
+  return (
+    <Currency.Provider value={p.currency}>
+      <div className="structured-pack">
+        <style>{"@page audit {" + footer + "} @page wide {" + footer + "}"}</style>
+        {structuredTitles.map((title, i) => {
+          if ((selected != null && i !== selected) || (!active[i] && first !== i)) return null
+          return (
+            <section className={"structured-sheet " + ([1, 2].includes(i) ? "wide" : "portrait")} key={title}>
+              <header>
+                <span>
+                  {p.property_name} · {p.business_date} · {p.currency}
+                </span>
+                <h3>{t(title)}</h3>
+              </header>
+              {first === i && nil.length > 0 && (
+                <p>
+                  {t("Nil activity")} · {nil.map((k) => t(k)).join(", ")}
+                  {standaloneWithoutOutlets(p) && <> · {t("No outlets configured")}</>}
+                </p>
+              )}
+              {sources[i].map(
+                (k) => p.errors?.[k] && <p key={k}>{status("Unverified", k + " · " + p.errors[k])}</p>,
+              )}
+              {active[i] &&
+                [() => <Day p={p} />, () => <Pos p={p} />, () => managerBlocks(p), () => proof(p)][i]()}
+            </section>
+          )
+        })}
+      </div>
+    </Currency.Provider>
+  )
+}

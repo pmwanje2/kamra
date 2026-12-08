@@ -8175,3 +8175,101 @@ Close outlet tills in the outlet POS.,Close outlet tills in the outlet POS.,أغ
 How to close front-desk tills,How to close front-desk tills,كيفية إغلاق أدراج الاستقبال,Cómo cerrar las cajas de recepción,Como fechar os caixas da recepção,如何关闭前台钱箱,Comment clôturer les caisses de réception,screens/EndOfDayWizard.tsx,,translated
 "For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.","For {date}, review the open front-desk tills (count: {n}). Show who holds each till, its expected balance, and who should count and close it.",راجع أدراج الاستقبال المفتوحة ليوم {date} (العدد: {n}). بيّن من يتولى كل درج ورصيده المتوقع ومن عليه عدّ النقد وإغلاق الدرج.,"Revise las cajas de recepción abiertas el {date} (total: {n}). Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla.","Revise os caixas da recepção abertos em {date} (total: {n}). Indique quem responde por cada caixa, o saldo esperado e quem deve contá-lo e fechá-lo.",请核查 {date} 尚未关闭的前台钱箱（共 {n} 个）。列出每个钱箱的负责人、预计余额，以及应负责清点和关闭钱箱的人员。,"Examinez les caisses de réception ouvertes le {date} (nombre : {n}). Indiquez qui détient chaque caisse, son solde attendu et qui doit la compter et la clôturer.",lib/eodFixes.ts,date n,translated
 "For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.","For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.",راجع أدراج الاستقبال المفتوحة ليوم {date}. بيّن من يتولى كل درج ورصيده المتوقع ومن عليه عدّ النقد وإغلاق الدرج.,"Revise las cajas de recepción abiertas el {date}. Indique quién tiene cada caja, su saldo previsto y quién debe contarla y cerrarla.","Revise os caixas da recepção abertos em {date}. Indique quem responde por cada caixa, o saldo esperado e quem deve contá-lo e fechá-lo.",请核查 {date} 尚未关闭的前台钱箱。列出每个钱箱的负责人、预计余额，以及应负责清点和关闭钱箱的人员。,"Examinez les caisses de réception ouvertes le {date}. Indiquez qui détient chaque caisse, son solde attendu et qui doit la compter et la clôturer.",screens/EndOfDayWizard.tsx,date,translated
+Allowance applied,Allowance applied,الخصم المطبق,Bonificación aplicada,Abatimento aplicado,已抵扣金额,Abattement appliqué,components/audit-pack/StructuredPack.tsx,,translated
+Arrived adults,Arrived adults,البالغون الواصلون,Adultos llegados,Adultos que chegaram,抵店成人,Adultes arrivés,components/audit-pack/StructuredPack.tsx,,translated
+Arrived children,Arrived children,الأطفال الواصلون,Niños llegados,Crianças que chegaram,抵店儿童,Enfants arrivés,components/audit-pack/StructuredPack.tsx,,translated
+Available (USALI),Available (USALI),المتاح (USALI),Disponibles (USALI),Disponíveis (USALI),可用（USALI）,Disponibles (USALI),components/audit-pack/StructuredPack.tsx,,translated
+Average check,Average check,متوسط الفاتورة,Cuenta media,Conta média,平均账单,Ticket moyen,components/audit-pack/StructuredPack.tsx,,translated
+Average guests per room,Average guests per room,متوسط النزلاء لكل غرفة,Huéspedes medios por habitación,Média de hóspedes por quarto,每间客房平均客数,Clients moyens par chambre,components/audit-pack/StructuredPack.tsx,,translated
+Banquet revenue,Banquet revenue,إيرادات الولائم,Ingresos de banquetes,Receita de banquetes,宴会收入,Recettes des banquets,components/audit-pack/StructuredPack.tsx,,translated
+Booking details,Booking details,تفاصيل الحجز,Detalles de reserva,Detalhes da reserva,预订详情,Détails de réservation,components/audit-pack/StructuredPack.tsx,,translated
+Cashier sessions,Cashier sessions,ورديات الصندوق,Turnos de caja,Turnos de caixa,收银班次,Sessions de caisse,components/audit-pack/StructuredPack.tsx,,translated
+Checked in by,Checked in by,مسجل الوصول,Registro de entrada por,Entrada registrada por,入住办理人,Arrivée enregistrée par,components/audit-pack/StructuredPack.tsx,,translated
+Checked out adults,Checked out adults,البالغون المغادرون,Adultos salidos,Adultos que saíram,离店成人,Adultes partis,components/audit-pack/StructuredPack.tsx,,translated
+Checked out children,Checked out children,الأطفال المغادرون,Niños salidos,Crianças que saíram,离店儿童,Enfants partis,components/audit-pack/StructuredPack.tsx,,translated
+Checked-out folios,Checked-out folios,حسابات المغادرين,Folios de salidas,Fólios de saídas,离店账单,Folios des départs,components/audit-pack/StructuredPack.tsx,,translated
+Closing,Closing,الرصيد الختامي,Cierre,Fechamento,期末,Clôture,components/audit-pack/StructuredPack.tsx,,translated
+Collections and movement,Collections and movement,المقبوضات والحركات,Cobros y movimientos,Recebimentos e movimentos,收款及变动,Encaissements et mouvements,components/audit-pack/StructuredPack.tsx,,translated
+Collections by cashier,Collections by cashier,المقبوضات حسب أمين الصندوق,Cobros por cajero,Recebimentos por operador,按收银员汇总收款,Encaissements par caissier,components/audit-pack/StructuredPack.tsx,,translated
+Collections by currency,Collections by currency,المقبوضات حسب العملة,Cobros por moneda,Recebimentos por moeda,按币种汇总收款,Encaissements par devise,components/audit-pack/StructuredPack.tsx,,translated
+Collections by mode and outlet,Collections by mode and outlet,المقبوضات حسب الطريقة والمنفذ,Cobros por medio y punto de venta,Recebimentos por meio e ponto de venda,按支付方式及营业点汇总收款,Encaissements par mode et point de vente,components/audit-pack/StructuredPack.tsx,,translated
+Controls provider not installed,Controls provider not installed,موفر الضوابط غير مثبت,Proveedor de controles sin instalar,Provedor de controles não instalado,未安装稽核服务,Fournisseur de contrôles non installé,components/audit-pack/StructuredPack.tsx,,translated
+Departmental reconciliation,Departmental reconciliation,مطابقة الأقسام,Conciliación departamental,Conciliação departamental,部门对账,Rapprochement par département,components/audit-pack/StructuredPack.tsx,,translated
+Departmental reconciliation unavailable,Departmental reconciliation unavailable,مطابقة الأقسام غير متاحة,Conciliación departamental no disponible,Conciliação departamental indisponível,无部门对账数据,Rapprochement par département indisponible,components/audit-pack/StructuredPack.tsx,,translated
+Detail withheld for your role,Detail withheld for your role,التفاصيل محجوبة عن دورك,Detalles ocultos para su rol,Detalhes ocultos para sua função,当前角色无权查看明细,Détails masqués pour votre rôle,components/audit-pack/StructuredPack.tsx,,translated
+Direct bill,Direct bill,فوترة آجلة,Facturación a crédito,Faturamento direto,挂账结算,Facturation à terme,components/audit-pack/StructuredPack.tsx,,translated
+Direct payment,Direct payment,دفع مباشر,Pago directo,Pagamento direto,直接付款,Paiement direct,components/audit-pack/StructuredPack.tsx,,translated
+Direct tenders,Direct tenders,المدفوعات المباشرة,Cobros directos,Recebimentos diretos,直接收款,Règlements directs,components/audit-pack/StructuredPack.tsx,,translated
+Folio charge,Folio charge,قيد الحساب,Cargo al folio,Lançamento no fólio,客账费用,Écriture de folio,components/audit-pack/StructuredPack.tsx,,translated
+GL control,GL control,ضبط الأستاذ العام,Control del mayor,Controle do razão,总账控制,Contrôle du grand livre,components/audit-pack/StructuredPack.tsx,,translated
+Gross + allowance = direct tenders + room postings + house postings,Gross + allowance = direct tenders + room postings + house postings,الإجمالي + التسوية = المدفوعات المباشرة + قيود الغرف + قيود الحسابات الداخلية,Bruto + ajuste = cobros directos + cargos a habitación + cargos a cuentas internas,Bruto + abatimento = recebimentos diretos + lançamentos em quartos + lançamentos internos,总额＋折让＝直接收款＋客房挂账＋内部挂账,Brut + abattement = règlements directs + imputations chambre + imputations maison,components/audit-pack/StructuredPack.tsx,,translated
+Gross property revenue,Gross property revenue,إجمالي إيرادات المنشأة,Ingresos brutos del establecimiento,Receita bruta do estabelecimento,酒店总收入,Recettes brutes de l’établissement,components/audit-pack/StructuredPack.tsx,,translated
+Home amount,Home amount,المبلغ بالعملة المحلية,Importe en moneda local,Valor em moeda local,本币金额,Montant en devise locale,components/audit-pack/StructuredPack.tsx,,translated
+House postings,House postings,قيود الحسابات الداخلية,Cargos a cuentas internas,Lançamentos internos,内部挂账,Imputations maison,components/audit-pack/StructuredPack.tsx,,translated
+Incidental,Incidental,رسوم عرضية,Gastos adicionales,Despesas incidentais,杂费,Frais annexes,components/audit-pack/StructuredPack.tsx,,translated
+Invoice number,Invoice number,رقم الفاتورة,Número de factura,Número da fatura,发票号码,Numéro de facture,components/audit-pack/StructuredPack.tsx,,translated
+Item discount,Item discount,خصم الصنف,Descuento por artículo,Desconto por item,单品折扣,Remise sur article,components/audit-pack/StructuredPack.tsx,,translated
+Ledger continuity,Ledger continuity,استمرارية الأرصدة,Continuidad de saldos,Continuidade dos saldos,账簿余额连续性,Continuité des soldes,components/audit-pack/StructuredPack.tsx,,translated
+MTD,MTD,من بداية الشهر,Mes a la fecha,Acumulado do mês,本月累计,Cumul mensuel,components/audit-pack/StructuredPack.tsx,,translated
+Manager's Report,Manager's Report,تقرير المدير,Informe de gerencia,Relatório gerencial,经理报告,Rapport de direction,components/audit-pack/StructuredPack.tsx,,translated
+Mismatch,Mismatch,عدم تطابق,Discrepancia,Divergência,不匹配,Écart,components/audit-pack/StructuredPack.tsx,,translated
+Nil activity,Nil activity,لا يوجد نشاط,Sin actividad,Sem atividade,无业务,Aucune activité,components/audit-pack/StructuredPack.tsx,,translated
+No outlets configured,No outlets configured,لم تُضبط منافذ بيع,Sin puntos de venta configurados,Nenhum ponto de venda configurado,未设置营业点,Aucun point de vente configuré,components/audit-pack/StructuredPack.tsx,,translated
+Non-alcoholic beverages,Non-alcoholic beverages,مشروبات غير كحولية,Bebidas sin alcohol,Bebidas sem álcool,非酒精饮料,Boissons sans alcool,components/audit-pack/StructuredPack.tsx,,translated
+Opening,Opening,الرصيد الافتتاحي,Apertura,Abertura,期初,Ouverture,components/audit-pack/StructuredPack.tsx,,translated
+Order discount,Order discount,خصم الطلب,Descuento del pedido,Desconto do pedido,整单折扣,Remise sur commande,components/audit-pack/StructuredPack.tsx,,translated
+Out of Balance,Out of Balance,غير متوازن,Descuadrado,Não conciliado,不平,Déséquilibré,components/audit-pack/StructuredPack.tsx,,translated
+Outlet postings to rooms,Outlet postings to rooms,قيود المنافذ على الغرف,Cargos de puntos de venta a habitaciones,Lançamentos dos pontos de venda em quartos,营业点转客房账,Imputations des points de vente aux chambres,components/audit-pack/StructuredPack.tsx,,translated
+Outlet sales summary,Outlet sales summary,ملخص مبيعات المنافذ,Resumen de ventas por punto,Resumo de vendas por ponto,营业点销售汇总,Synthèse des ventes par point de vente,components/audit-pack/StructuredPack.tsx,,translated
+Outlet totals unavailable,Outlet totals unavailable,إجماليات المنافذ غير متاحة,Totales de puntos de venta no disponibles,Totais dos pontos de venda indisponíveis,无法取得营业点合计,Totaux des points de vente indisponibles,components/audit-pack/StructuredPack.tsx,,translated
+PMS VAT,PMS VAT,ضريبة القيمة المضافة لنظام الفندق,IVA del PMS,IVA do PMS,酒店系统增值税,TVA du PMS,components/audit-pack/StructuredPack.tsx,,translated
+PMS net,PMS net,صافي نظام الفندق,Neto del PMS,Líquido do PMS,酒店系统净额,Net PMS,components/audit-pack/StructuredPack.tsx,,translated
+PMS sales by type,PMS sales by type,مبيعات نظام الفندق حسب النوع,Ventas del PMS por tipo,Vendas do PMS por tipo,酒店系统分类销售,Ventes PMS par type,components/audit-pack/StructuredPack.tsx,,translated
+POS & Outlets,POS & Outlets,الصناديق ومنافذ البيع,TPV y puntos de venta,PDV e pontos de venda,收银与营业点,Caisses et points de vente,components/audit-pack/StructuredPack.tsx,,translated
+POS VAT,POS VAT,ضريبة القيمة المضافة للمنافذ,IVA del TPV,IVA do PDV,收银系统增值税,TVA des points de vente,components/audit-pack/StructuredPack.tsx,,translated
+POS controls,POS controls,ضوابط نقاط البيع,Controles del TPV,Controles do PDV,收银稽核,Contrôles des points de vente,components/audit-pack/StructuredPack.tsx,,translated
+POS invoice,POS invoice,فاتورة نقطة البيع,Factura del TPV,Fatura do PDV,收银发票,Facture du point de vente,components/audit-pack/StructuredPack.tsx,,translated
+POS net,POS net,صافي المنافذ,Neto del TPV,Líquido do PDV,收银净额,Net des points de vente,components/audit-pack/StructuredPack.tsx,,translated
+"POS to PMS · excluded from revenue, included in Guest Ledger debits","POS to PMS · excluded from revenue, included in Guest Ledger debits",من نقاط البيع إلى نظام الفندق · مستبعد من الإيرادات ومدرج في مدين حسابات النزلاء,"TPV a PMS · excluido de ingresos, incluido en los débitos del huésped",PDV para PMS · excluído da receita e incluído nos débitos do hóspede,收银转酒店系统·不计收入，计入客账借方,"Transfert caisse vers PMS · exclu des recettes, inclus aux débits du compte clients",components/audit-pack/StructuredPack.tsx,,translated
+POS to house,POS to house,من نقاط البيع إلى الحساب الداخلي,TPV a cuentas internas,PDV para contas internas,收银转内部账,Transfert caisse vers comptes maison,components/audit-pack/StructuredPack.tsx,,translated
+Page,Page,صفحة,Página,Página,页,Page,components/audit-pack/StructuredPack.tsx,,translated
+Pax by rate plan,Pax by rate plan,النزلاء حسب خطة السعر,Huéspedes por plan tarifario,Hóspedes por plano tarifário,按房价方案统计客数,Clients par plan tarifaire,components/audit-pack/StructuredPack.tsx,,translated
+Posting date,Posting date,تاريخ القيد,Fecha de contabilización,Data de lançamento,入账日期,Date de comptabilisation,components/audit-pack/StructuredPack.tsx,,translated
+Posting type,Posting type,نوع القيد,Tipo de asiento,Tipo de lançamento,入账类型,Type d’écriture,components/audit-pack/StructuredPack.tsx,,translated
+Posting variance,Posting variance,فرق الترحيل,Diferencia de contabilización,Variação de lançamento,入账差额,Écart de comptabilisation,components/audit-pack/StructuredPack.tsx,,translated
+Printed on {when} by {user},Printed on {when} by {user},طُبع في {when} بواسطة {user},Impreso el {when} por {user},Impresso em {when} por {user},打印时间 {when}，打印人 {user},Imprimé le {when} par {user},components/audit-pack/StructuredPack.tsx,user when,translated
+Property tax,Property tax,ضرائب المنشأة,Impuestos del establecimiento,Tributos do estabelecimento,酒店税额,Taxes de l’établissement,components/audit-pack/StructuredPack.tsx,,translated
+Provisional,Provisional,مؤقت,Provisional,Provisório,暂定,Provisoire,components/audit-pack/StructuredPack.tsx,,translated
+Rack variance %,Rack variance %,نسبة الفرق عن السعر المعلن,Variación de tarifa pública (%),Variação da tarifa pública (%),门市价差异率,Écart au tarif public (%),components/audit-pack/StructuredPack.tsx,,translated
+Receipt detail,Receipt detail,تفاصيل الإيصالات,Detalle de recibos,Detalhes dos recibos,收据明细,Détail des reçus,components/audit-pack/StructuredPack.tsx,,translated
+Reconciliation Proof,Reconciliation Proof,إثبات المطابقة,Comprobante de conciliación,Comprovante de conciliação,对账凭证,Justificatif de rapprochement,components/audit-pack/StructuredPack.tsx,,translated
+Reservations confirmed,Reservations confirmed,الحجوزات المؤكدة,Reservas confirmadas,Reservas confirmadas,已确认预订,Réservations confirmées,components/audit-pack/StructuredPack.tsx,,translated
+Reservations unconfirmed,Reservations unconfirmed,الحجوزات غير المؤكدة,Reservas sin confirmar,Reservas não confirmadas,未确认预订,Réservations non confirmées,components/audit-pack/StructuredPack.tsx,,translated
+Revenue and pass-through,Revenue and pass-through,الإيرادات والمبالغ المحولة,Ingresos e importes de tránsito,Receitas e valores de repasse,收入及代收款,Recettes et montants de passage,components/audit-pack/StructuredPack.tsx,,translated
+Room charges,Room charges,رسوم الغرف,Cargos de habitación,Diárias de quartos,房费,Frais de chambre,components/audit-pack/StructuredPack.tsx,,translated
+Room postings,Room postings,قيود الغرف,Cargos a habitaciones,Lançamentos em quartos,客房挂账,Imputations aux chambres,components/audit-pack/StructuredPack.tsx,,translated
+Room statistics,Room statistics,إحصاءات الغرف,Estadísticas de habitaciones,Estatísticas de quartos,客房统计,Statistiques des chambres,components/audit-pack/StructuredPack.tsx,,translated
+Sales invoice,Sales invoice,فاتورة مبيعات,Factura de venta,Fatura de venda,销售发票,Facture de vente,components/audit-pack/StructuredPack.tsx,,translated
+Sellable,Sellable,قابل للبيع,Vendibles,Vendáveis,可售,Vendables,components/audit-pack/StructuredPack.tsx,,translated
+Sold,Sold,مباع,Vendidas,Vendidos,已售,Vendues,components/audit-pack/StructuredPack.tsx,,translated
+Stayover adults,Stayover adults,البالغون المستمرون بالإقامة,Adultos que continúan alojados,Adultos que permanecem,续住成人,Adultes en continuation,components/audit-pack/StructuredPack.tsx,,translated
+Stayover children,Stayover children,الأطفال المستمرون بالإقامة,Niños que continúan alojados,Crianças que permanecem,续住儿童,Enfants en continuation,components/audit-pack/StructuredPack.tsx,,translated
+Stayovers,Stayovers,الإقامات المستمرة,Estancias en curso,Estadias em andamento,续住,Séjours en continuation,components/audit-pack/StructuredPack.tsx,,translated
+TRevPAR,TRevPAR,إجمالي الإيراد لكل غرفة متاحة,TRevPAR,TRevPAR,每间可售房总收入,TRevPAR,components/audit-pack/StructuredPack.tsx,,translated
+Taxes & levies,Taxes & levies,الضرائب والرسوم,Impuestos y gravámenes,Impostos e taxas,税费,Taxes et prélèvements,components/audit-pack/StructuredPack.tsx,,translated
+Tender,Tender,وسيلة الدفع,Medio de pago,Meio de pagamento,支付方式,Moyen de paiement,components/audit-pack/StructuredPack.tsx,,translated
+Tender breakdown unavailable,Tender breakdown unavailable,تفصيل وسائل الدفع غير متاح,Desglose por medio de pago no disponible,Detalhamento por meio de pagamento indisponível,无支付方式明细,Ventilation par moyen de paiement indisponible,components/audit-pack/StructuredPack.tsx,,translated
+Till reconciliation,Till reconciliation,مطابقة الصندوق,Conciliación de caja,Conciliação de caixa,钱箱对账,Rapprochement de caisse,components/audit-pack/StructuredPack.tsx,,translated
+Tips,Tips,الإكراميات,Propinas,Gorjetas,小费,Pourboires,components/audit-pack/StructuredPack.tsx,,translated
+Total Net Revenue,Total Net Revenue,إجمالي صافي الإيرادات,Ingresos netos totales,Receita líquida total,净收入合计,Recettes nettes totales,components/audit-pack/StructuredPack.tsx,,translated
+Total rooms,Total rooms,إجمالي الغرف,Total de habitaciones,Total de quartos,客房总数,Total des chambres,components/audit-pack/StructuredPack.tsx,,translated
+Transfers,Transfers,التحويلات,Transferencias,Transferências,转账,Transferts,components/audit-pack/StructuredPack.tsx,,translated
+USALI departments,USALI departments,أقسام USALI,Departamentos USALI,Departamentos USALI,USALI 部门,Départements USALI,components/audit-pack/StructuredPack.tsx,,translated
+Unclassified,Unclassified,غير مصنف,Sin clasificar,Não classificado,未分类,Non classé,components/audit-pack/StructuredPack.tsx,,translated
+Unexplained,Unexplained,غير مفسر,Sin explicar,Sem explicação,未解释,Inexpliqué,components/audit-pack/StructuredPack.tsx,,translated
+Unverified,Unverified,غير متحقق منه,Sin verificar,Não verificado,未核实,Non vérifié,components/audit-pack/StructuredPack.tsx,,translated
+VAT,VAT,ضريبة القيمة المضافة,IVA,IVA,增值税,TVA,components/audit-pack/StructuredPack.tsx,,translated
+Walk-ins,Walk-ins,الوصول دون حجز,Llegadas sin reserva,Chegadas sem reserva,无预订入住,Arrivées sans réservation,components/audit-pack/StructuredPack.tsx,,translated
+YTD,YTD,من بداية السنة,Año a la fecha,Acumulado do ano,本年累计,Cumul annuel,components/audit-pack/StructuredPack.tsx,,translated
+Discount breakdown unavailable,Discount breakdown unavailable,تفصيل الخصومات غير متاح,Desglose de descuentos no disponible,Detalhamento de descontos indisponível,无折扣明细,Détail des remises indisponible,components/audit-pack/StructuredPack.tsx,,translated
+as at print time,as at print time,وقت الطباعة,al momento de imprimir,no momento da impressão,截至打印时,au moment de l’impression,components/audit-pack/StructuredPack.tsx,,translated
