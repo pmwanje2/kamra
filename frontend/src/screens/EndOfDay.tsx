@@ -44,10 +44,11 @@ export default function EndOfDay() {
   const [histProp, setHistProp] = useState(getCurrentProperty())
   const [historyError, setHistoryError] = useState<string | null>(null)
   const historyLocale = useLocale(histProp)
-  const [loadedHistory, setLoadedHistory] = useState<{ property: string; rows: RunRow[] }>()
-  const history = loadedHistory?.property === histProp ? loadedHistory.rows : []
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
+  const historyKey = JSON.stringify([histProp, from, to])
+  const [loadedHistory, setLoadedHistory] = useState<{ key: string; rows: RunRow[] }>()
+  const history = loadedHistory?.key === historyKey ? loadedHistory.rows : []
   const [busy, setBusy] = useState<string | null>(null)
 
   const loadOverview = useCallback(() => {
@@ -66,11 +67,13 @@ export default function EndOfDay() {
   const limit = from || to ? 400 : 60
   const loadHistory = useCallback(() => {
     if (!histProp) return
+    setLoadedHistory(undefined)
+    setHistoryError(null)
     let stale = false
     auditHistory(histProp, limit, from, to)
       .then((r) => {
         if (stale) return
-        setLoadedHistory({ property: histProp, rows: r })
+        setLoadedHistory({ key: historyKey, rows: r })
         setHistoryError(null)
       })
       .catch((e) => {
@@ -79,7 +82,7 @@ export default function EndOfDay() {
         setHistoryError(serverError(e))
       })
     return () => { stale = true }
-  }, [histProp, from, to, limit])
+  }, [histProp, from, to, limit, historyKey])
   useEffect(loadHistory, [loadHistory])
 
   async function recover(property: string) {
@@ -100,7 +103,6 @@ export default function EndOfDay() {
     setErr(null)
     try {
       await rebuildAuditPack(audit)
-      loadHistory()
       loadOverview()
       navigate(`/end-of-day/pack/${encodeURIComponent(audit)}`)
     } catch (e) {
@@ -197,7 +199,7 @@ export default function EndOfDay() {
                   {r.last_run?.run_trigger ? ` · ${t(r.last_run.run_trigger)}` : ""}
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {r.stuck_date && (
+                  {r.stuck_date && r.can_recover && (
                     <Button
                       variant="outline"
                       disabled={busy === r.property}
@@ -259,6 +261,12 @@ export default function EndOfDay() {
           </div>
         </CardHeader>
         <CardContent className="pt-2">
+          {historyLocale.error && (
+            <div role="alert" className="mb-2 flex items-center gap-2 text-sm text-danger-ink">
+              {t("Could not load the billing currency.")}
+              <Button variant="outline" onClick={historyLocale.retry}>{t("Retry")}</Button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -267,7 +275,7 @@ export default function EndOfDay() {
                   <th className="py-2 pe-3 text-start">{t("Status")}</th>
                   <th className="py-2 pe-3 text-start">{t("Trigger")}</th>
                   <th className="py-2 pe-3 text-end">{t("Room nights")}</th>
-                  <th className="py-2 pe-3 text-end">{t("Posted {cur}", { cur: historyLocale.currency_symbol.trim() || historyLocale.currency })}</th>
+                  <th className="py-2 pe-3 text-end">{t("Posted {cur}", { cur: historyLocale.currency })}</th>
                   <th className="py-2 pe-3 text-end">{t("No-shows")}</th>
                   <th className="py-2 pe-3 text-end">{t("Exceptions")}</th>
                   <th className="py-2 text-end">{t("Audit pack")}</th>

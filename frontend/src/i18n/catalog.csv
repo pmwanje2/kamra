@@ -2263,6 +2263,7 @@ Cost / unit,Cost / unit,التكلفة / وحدة,Costo / unidad,Custo/unidade,�
 Cost/unit,Cost/unit,التكلفة/وحدة,Costo/unidad,Custo/unidade,单位成本,Coût/unité,screens/Inventory.tsx,,translated
 Costs {v0} a portion,Costs {v0} a portion,تكلفة الحصة {v0},Costo de {v0} por porción,Custa {v0} uma parcela,每份成本 {v0},Coûte {v0} par portion,screens/BanquetCatalogue.tsx,v0,translated
 "Cottage 1, Cottage 2","Cottage 1, Cottage 2",كوخ 1، كوخ 2,"Cabaña 1, Cabaña 2","Chalé 1, Chalé 2",小屋 1、小屋 2,"Chalet 1, Chalet 2",screens/Setup.tsx,,translated
+Could not load the billing currency.,Could not load the billing currency.,,,,,Impossible de charger la devise de facturation.,screens/EndOfDay.tsx,,translated
 Could not load contract tariffs.,Could not load contract tariffs.,تعذر تحميل التعرفة التعاقدية.,No se pudieron cargar las tarifas contractuales.,Não foi possível carregar as tarifas contratuais.,无法加载合同价格。,Impossible de charger les tarifs contractuels.,components/RoomTypeTariffs.tsx; screens/ContractTariffs.tsx,,translated
 Could not load reports.,Could not load reports.,تعذر تحميل التقارير.,No se pudieron cargar los informes.,Não foi possível carregar os relatórios.,无法加载报表。,Impossible de charger les rapports.,screens/Reports.tsx,,translated
 Could not load system health.,Could not load system health.,,,,,Impossible de charger l'état du système.,screens/SystemHealth.tsx,,needs_translation

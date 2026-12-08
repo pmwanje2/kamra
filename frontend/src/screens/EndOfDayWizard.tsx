@@ -612,7 +612,7 @@ export default function EndOfDayWizard() {
     if (!pending && notes === (state.notes ?? "")) return
     // Blur and Close can arrive together. Queue edits in order and await the same save.
     const saved = (pending?.saved ?? Promise.resolve()).catch(() => {}).then(async () => {
-      await eodProgress(property, { notes })
+      await eodProgress(property, { notes, business_date: date })
       setState(s => s?.property === state.property && s?.business_date === date ? { ...s, notes } : s)
     }).finally(() => {
       if (pendingNotes.current?.saved === saved) pendingNotes.current = null

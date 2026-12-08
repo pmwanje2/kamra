@@ -2518,14 +2518,20 @@ def eod_session(property: str, audit: str | None = None):
 @require_roles(*AUDIT_ROLES)
 def eod_progress(property: str, step: int | None = None,
                  status: str | None = None, key: str | None = None,
-                 notes: str | None = None):
+                 notes: str | None = None, business_date: str | None = None):
 	"""Save the wizard's place: the current step (1-based), a step's status
 	(`key` + `status`: done | skipped | pending) and the manager notes.
 	A blocked step cannot be marked done - acknowledge it first."""
 	from kamra.business_date import get_business_date
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
-	draft = _draft(property, get_business_date(property), create=True)
+	bd = get_business_date(property)
+	if business_date is not None:
+		# Serialize the review-date check and note write with the close.
+		bd = str(frappe.db.get_value("Property", property, "business_date", for_update=True) or bd)
+		if business_date != bd:
+			frappe.throw(_("The business date has changed. Reload before saving your notes."))
+	draft = _draft(property, bd, create=True)
 	doc = frappe.get_doc("Night Audit Run", draft)
 	state = _loads(doc.eod_state, {})
 	if key:
@@ -2535,7 +2541,6 @@ def eod_progress(property: str, step: int | None = None,
 			frappe.throw(_("Step status must be done, skipped or pending."))
 		if status in ("done", "skipped"):
 			checks = dict((k, c) for k, _t, c in STEPS)[key]
-			bd = get_business_date(property)
 			live = {c["key"]: c for c in run_checks(property, bd)} if checks else {}
 			acked = {a["key"] for a in draft_acknowledgements(
 				property, list(live.values()), doc.acknowledgements)}
@@ -2738,6 +2743,7 @@ def eod_overview():
 	from kamra.business_date import get_business_date
 	from kamra.no_show import property_now
 	allowed = restricted_properties()
+	can_recover = bool(recover_stuck_business_date._kamra_roles.intersection(frappe.get_roles()))
 	props = frappe.get_all("Property", filters={"disabled": 0},
 	                       fields=["name", "property_name"], order_by="property_name")
 	out = []
@@ -2779,7 +2785,7 @@ def eod_overview():
 			"blocker_keys": [c["key"] for c in blockers],
 			"draft_step": cint(draft.eod_step) if draft else None,
 			"held": held,
-			"stuck_date": stuck,
+			"stuck_date": stuck, "can_recover": can_recover,
 			"last_run": {"audit": last.name,
 			             "business_date": _iso(last.business_date),
 			             "status": last.status,

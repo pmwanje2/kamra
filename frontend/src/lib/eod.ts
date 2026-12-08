@@ -173,6 +173,7 @@ export interface EodState {
 }
 
 export interface OverviewRow {
+  can_recover: boolean
   property: string
   property_name: string
   business_date: string
@@ -242,7 +243,7 @@ export const eodSession = (property: string, audit?: string | null) =>
 
 export const eodProgress = (
   property: string,
-  args: { step?: number; key?: string; status?: string; notes?: string },
+  args: { step?: number; key?: string; status?: string; notes?: string; business_date?: string },
 ) => call("kamra.night_audit.eod_progress", { property, ...args })
 
 export const eodAcknowledge = (property: string, key: string, reason: string, expectedEvidence?: string | null) =>

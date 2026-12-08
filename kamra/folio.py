@@ -3986,7 +3986,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		{"property": property, "business_date": business_date,
 		 "status": ("!=", "Draft")}, "name", for_update=True)
 	if done:
-		return {"already_ran": True, "audit": done}
+		return {"already_ran": True, "audit": done, "business_date": business_date}
 	draft_name = frappe.db.get_value(
 		"Night Audit Run",
 		{"property": property, "business_date": business_date,
@@ -4383,7 +4383,7 @@ def _catch_up_limit(property: str) -> int | None:
 
 def audit_due_at(property: str, day):
 	"""When the automatic audit is due on `day`, on the property's clock:
-	night_audit_time plus the grace minutes."""
+	the first quarter-hour tick at or after cutoff plus grace."""
 	from datetime import datetime, timedelta
 
 	from kamra.settings import get_setting
@@ -4391,8 +4391,10 @@ def audit_due_at(property: str, day):
 	grace = int(get_setting(property, "night_audit_grace_minutes") or 0)
 	day = getdate(day)
 	deadline = datetime.combine(day, at) + timedelta(minutes=grace)
-	# If grace crosses midnight, today's deadline belongs to yesterday's cutoff.
-	return datetime.combine(day, deadline.time())
+	# Round before selecting the tick on this calendar day. A tick at or
+	# after midnight can belong to the previous evening's cutoff.
+	tick = deadline + timedelta(minutes=-deadline.minute % 15)
+	return datetime.combine(day, tick.time())
 
 
 def _scheduled_retry_at(property: str, business_date, local_now, due):

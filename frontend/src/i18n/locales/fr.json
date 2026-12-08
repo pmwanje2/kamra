@@ -1829,6 +1829,7 @@
   "Cost/unit": "Coût/unité",
   "Costs {v0} a portion": "Coûte {v0} par portion",
   "Cottage 1, Cottage 2": "Chalet 1, Chalet 2",
+  "Could not load the billing currency.": "Impossible de charger la devise de facturation.",
   "Could not load contract tariffs.": "Impossible de charger les tarifs contractuels.",
   "Could not load reports.": "Impossible de charger les rapports.",
   "Could not load system health.": "Impossible de charger l'état du système.",

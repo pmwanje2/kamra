@@ -3287,3 +3287,4 @@ No foreign cash payment method is enabled at this property.,Aucun mode de paieme
 Fixed Charge Posting Key,Clé de comptabilisation des frais fixes
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] L’écart a changé. Vérifiez-le et approuvez l’empreinte actuelle.
 Fingerprint,Empreinte
+The business date has changed. Reload before saving your notes.,La date d’exploitation a changé. Rechargez la page avant d’enregistrer vos notes.
