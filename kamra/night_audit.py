@@ -1858,7 +1858,7 @@ def prepare_review_request():
 	# Frappe dispatches form_dict.cmd before consulting the API URL.
 	method = frappe.form_dict.get("cmd")
 	if not method:
-		prefix, _, method = request.path.rstrip("/").rpartition("/method/")
+		prefix, _separator, method = request.path.rstrip("/").rpartition("/method/")
 		if prefix not in ("/api", "/api/v1", "/api/v2"):
 			return
 	if method == "kamra.night_audit.eod_acknowledge" and frappe.form_dict.get("key") == "gl_control_tieout":
@@ -1872,7 +1872,16 @@ def prepare_review_request():
 		return
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
-	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- ends the auth preamble so the review reads a fresh snapshot; a rollback could discard hook writes hidden by a savepoint rollback
+	# A before_commit hook can enqueue an after_commit hook. Either can leave
+	# work for the next commit, and after_commit SQL can open its snapshot.
+	for _attempt in range(5):
+		has_hooks = bool(frappe.db.before_commit._functions or frappe.db.after_commit._functions)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- preserve preamble writes and close callback snapshots before the review lock
+		if not has_hooks:
+			break
+	else:
+		raise frappe.TimestampMismatchError(
+			_("End of Day changed in another session. Reload the night audit and try again."))
 	_lock_for_review(property)
 
 
@@ -2483,6 +2492,13 @@ def _draft(property: str, bd: str, create: bool = False, *, accept_newer: bool =
 	from kamra.folio import current_locking_read
 	filters = {"property": property, "business_date": bd, "status": "Draft"}
 	name = frappe.db.get_value("Night Audit Run", filters, "name")
+	if name and create and not accept_newer:
+		visible_modified = frappe.db.get_value("Night Audit Run", name, "modified")
+		with current_locking_read():
+			current_modified = frappe.db.get_value("Night Audit Run", name, "modified", for_update=True)
+		if current_modified is None or current_modified != visible_modified:
+			raise frappe.TimestampMismatchError(
+				_("End of Day changed in another session. Reload the night audit and try again."))
 	if name or not create:
 		return name
 	doc = frappe.get_doc({

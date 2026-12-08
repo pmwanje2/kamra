@@ -748,6 +748,7 @@ Encode {0} key card(s) for room {1} at the encoder.,Encodez {0} carte(s) clé(s)
 End Date,Date de fin
 End date cannot be before start date.,La date de fin ne peut pas être antérieure à la date de début.
 End of Day,Clôture de journée
+End of Day changed in another session. Reload the night audit and try again.,La clôture de journée a été modifiée dans une autre session. Rechargez l’audit de nuit et réessayez.
 End of Day needs attention.,La clôture de journée requiert votre attention.
 End of Day Progress (JSON),Avancement de la clôture de journée (JSON)
 End of Day Step,Étape de clôture de journée
