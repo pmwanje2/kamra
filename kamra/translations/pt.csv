@@ -243,3 +243,10 @@ Retry the failed POS merge named below before closing the business date.,Tente n
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Feche o caixa do ponto de venda indicado abaixo. Os cupons serão lançados no razão e a conta de controle ficará conciliada.
 "Wait for the POS merge to finish, then reload End of Day.",Aguarde a conclusão da consolidação do PDV e recarregue o fechamento do dia.
 Review the invoice posted after cutoff,Revise a fatura lançada após o fechamento
+Document does not belong to this folio.,O documento não pertence a este fólio.
+Enter a recipient email address.,Insira o e-mail do destinatário.
+Select a billing document.,Selecione um documento de cobrança.
+These documents were emailed within the last 60 seconds.,Estes documentos foram enviados nos últimos 60 segundos.
+Billing documents for {0},Documentos de cobrança de {0}
+These billing documents have no permitted recipient in common.,Estes documentos de cobrança não têm um destinatário autorizado em comum.
+Choose only recipients linked to every selected document.,Escolha apenas destinatários vinculados a todos os documentos selecionados.

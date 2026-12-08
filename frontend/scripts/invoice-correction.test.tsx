@@ -143,6 +143,24 @@ describe("Invoice corrections on the folio screen", () => {
       { folio: "FOLIO-1", amount: 100, reason: "Short stay" })
   })
 
+  it("offers the submitted credit note PDF in the correction result", async () => {
+    data = invoice({sales_invoice: DOCUMENT})
+    const handler = rpc.getMockImplementation()!
+    rpc.mockImplementation((method: string) => {
+      if (method.endsWith(".issue_credit_note")) return Promise.resolve({credit_note: "CN-42"})
+      if (method.endsWith(".billing_documents")) return Promise.resolve({available: true,
+        credit_notes: [{doctype: "Sales Invoice", name: "CN-42"}]})
+      return handler(method)
+    })
+    await render()
+    await openPartial()
+    await type("Partial credit amount", "100")
+    await type("Credit & Rebill reason", "Short stay")
+    await press("Draft Partial Credit Note")
+    expect(dialog()?.textContent).toContain("CN-42")
+    expect(dialog()?.textContent).toContain("Print credit note (PDF)")
+  })
+
   it("never offers to reopen an invoice the accounting system issued", async () => {
     data = invoice({ sales_invoice: DOCUMENT })
     await render()

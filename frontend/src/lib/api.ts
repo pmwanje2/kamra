@@ -354,7 +354,7 @@ export async function call<T = unknown>(
   }
   const data = await frappeFetch<{ message: T }>(`/api/method/${method}`, {
     method: "POST",
-    allowRetry: method !== "kamra.checkin.key_operation" && (method !== "kamra.api.set_cashier_pin" || Boolean(params.current_password)),
+    allowRetry: method !== "kamra.receipts.email_billing_documents" && method !== "kamra.checkin.key_operation" && (method !== "kamra.api.set_cashier_pin" || Boolean(params.current_password)),
     body: JSON.stringify(params),
   })
   return data.message

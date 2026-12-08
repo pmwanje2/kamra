@@ -3334,3 +3334,10 @@ Retry the failed POS merge named below before closing the business date.,Relance
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Fermez la caisse du point de vente indiquée ci-dessous. Ses tickets seront alors comptabilisés au grand livre et le compte de contrôle sera équilibré.
 "Wait for the POS merge to finish, then reload End of Day.","Attendez la fin du regroupement des tickets, puis rechargez la clôture de journée."
 Review the invoice posted after cutoff,Vérifiez la facture comptabilisée après la clôture
+Document does not belong to this folio.,Ce document ne relève pas de ce folio.
+Enter a recipient email address.,Saisissez l’adresse e-mail d’un destinataire.
+Select a billing document.,Sélectionnez un document de facturation.
+These documents were emailed within the last 60 seconds.,Ces documents ont été envoyés par e-mail au cours des 60 dernières secondes.
+Billing documents for {0},Documents de facturation pour {0}
+These billing documents have no permitted recipient in common.,Ces documents de facturation n’ont aucun destinataire autorisé en commun.
+Choose only recipients linked to every selected document.,Choisissez uniquement des destinataires associés à chaque document sélectionné.

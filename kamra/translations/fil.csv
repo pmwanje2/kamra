@@ -192,3 +192,10 @@ Retry the failed POS merge named below before closing the business date.,Ulitin 
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Isara ang kaha ng outlet na nakasaad sa ibaba. Maitatala sa pangkalahatang ledger ang mga singil nito at magiging balanse ang control account.
 "Wait for the POS merge to finish, then reload End of Day.","Hintaying matapos ang pagsasanib sa POS, saka i-reload ang Pagtatapos ng Araw."
 Review the invoice posted after cutoff,Suriin ang invoice na itinala pagkatapos ng cutoff
+Document does not belong to this folio.,Hindi kabilang ang dokumento sa folio na ito.
+Enter a recipient email address.,Ilagay ang email ng tatanggap.
+Select a billing document.,Pumili ng dokumento ng pagsingil.
+These documents were emailed within the last 60 seconds.,Na-email ang mga dokumentong ito sa nakaraang 60 segundo.
+Billing documents for {0},Mga dokumento ng pagsingil para sa {0}
+These billing documents have no permitted recipient in common.,Walang iisang tatanggap na awtorisadong tumanggap ng lahat ng dokumentong ito.
+Choose only recipients linked to every selected document.,Piliin lamang ang mga tatanggap na nakaugnay sa lahat ng napiling dokumento.

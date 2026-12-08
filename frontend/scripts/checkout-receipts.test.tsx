@@ -87,8 +87,9 @@ function checkout(modes: string[]) {
 const rows = ["P1", "P2"].map(payment => ({folio: "F", payment, kind: "Payment"}))
 const receiptLinks = () => [...host.querySelectorAll("a")].filter(a => a.pathname.startsWith("/receipt/"))
 
-async function checkoutStep(ctx: object, step: RegExp) {
+async function checkoutStep(ctx: object, step: RegExp, billing = false) {
   vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".billing_documents")) return {available: billing, invoice: {doctype: "Sales Invoice", name: "SI-42"}, receipts: [], credit_notes: []}
     if (method.endsWith(".checkout_context")) return ctx
     if (method.endsWith(".add_folio_payments")) return {rows}
     if (method.endsWith(".refund_folio_payment")) return {refund: "R1"}
@@ -133,11 +134,12 @@ it("offers the posted refund voucher", async () => {
   expect(receiptLinks().map(a => [a.textContent, a.pathname])).toContainEqual(["Print refund voucher", "/receipt/F/R1"])
 })
 
-it("shows the ERP tax invoice and its folio receipts", async () => {
+it.each([true, false])("shows the ERP tax invoice with email capability %s", async available => {
   await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
     folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-42",
     invoice_number: "INV-99", fiscal_state: "fiscalised", fiscal_is_final: true, receipts: rows,
-  }]}, /Invoice/)
+  }]}, /Invoice/, available)
+  expect(host.textContent?.includes("Email invoice and receipts")).toBe(available)
   for (const label of ["SI-42", "Issued", "Receipts (2)", "Print tax invoice"]) expect(host.textContent).toContain(label)
   expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1", "/receipt/F/P2"])
 })

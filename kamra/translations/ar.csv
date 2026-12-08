@@ -3275,3 +3275,10 @@ Retry the failed POS merge named below before closing the business date.,أعد 
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,أغلق صندوق المنفذ المذكور أدناه. ستُرحّل فواتيره بعدها إلى دفتر الأستاذ العام ويتوازن حساب المراقبة.
 "Wait for the POS merge to finish, then reload End of Day.",انتظر اكتمال الدمج في نقطة البيع، ثم أعد تحميل صفحة نهاية اليوم.
 Review the invoice posted after cutoff,راجع الفاتورة المرحّلة بعد موعد الإقفال
+Document does not belong to this folio.,المستند لا ينتمي إلى هذا الحساب.
+Enter a recipient email address.,أدخل بريد المستلم الإلكتروني.
+Select a billing document.,اختر مستند فوترة.
+These documents were emailed within the last 60 seconds.,أُرسلت هذه المستندات خلال آخر 60 ثانية.
+Billing documents for {0},مستندات الفوترة لـ {0}
+These billing documents have no permitted recipient in common.,لا يوجد مستلم مشترك مسموح له بتلقي مستندات الفوترة هذه.
+Choose only recipients linked to every selected document.,اختر فقط المستلمين المرتبطين بكل المستندات المحددة.

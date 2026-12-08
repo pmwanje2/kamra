@@ -124,3 +124,10 @@ Retry the failed POS merge named below before closing the business date.,Ulangi 
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Tutup kas gerai yang disebutkan di bawah. Tagihannya kemudian dibukukan ke buku besar sehingga akun kontrol menjadi seimbang.
 "Wait for the POS merge to finish, then reload End of Day.","Tunggu hingga penggabungan transaksi POS selesai, lalu muat ulang Tutup Hari."
 Review the invoice posted after cutoff,Periksa faktur yang dibukukan setelah batas waktu
+Document does not belong to this folio.,Dokumen ini bukan milik folio ini.
+Enter a recipient email address.,Masukkan alamat email penerima.
+Select a billing document.,Pilih dokumen penagihan.
+These documents were emailed within the last 60 seconds.,Dokumen ini telah dikirim lewat email dalam 60 detik terakhir.
+Billing documents for {0},Dokumen penagihan untuk {0}
+These billing documents have no permitted recipient in common.,Tidak ada penerima yang berwenang menerima semua dokumen penagihan ini.
+Choose only recipients linked to every selected document.,Pilih hanya penerima yang terkait dengan semua dokumen yang dipilih.

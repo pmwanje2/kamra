@@ -124,3 +124,10 @@ Retry the failed POS merge named below before closing the business date.,"Wieder
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Schließen Sie die unten genannte Kasse der Verkaufsstelle. Danach werden ihre Belege im Hauptbuch gebucht und das Kontrollkonto ist ausgeglichen.
 "Wait for the POS merge to finish, then reload End of Day.","Warten Sie, bis die Kassenbelege zusammengeführt sind, und laden Sie den Tagesabschluss neu."
 Review the invoice posted after cutoff,Nach dem Stichtag gebuchte Rechnung prüfen
+Document does not belong to this folio.,Dieses Dokument gehört nicht zu diesem Folio.
+Enter a recipient email address.,Geben Sie eine Empfängeradresse ein.
+Select a billing document.,Wählen Sie einen Abrechnungsbeleg.
+These documents were emailed within the last 60 seconds.,Diese Belege wurden in den letzten 60 Sekunden per E-Mail versendet.
+Billing documents for {0},Abrechnungsbelege für {0}
+These billing documents have no permitted recipient in common.,Für diese Abrechnungsbelege gibt es keinen gemeinsamen berechtigten Empfänger.
+Choose only recipients linked to every selected document.,"Wählen Sie nur Empfänger, die allen ausgewählten Belegen zugeordnet sind."

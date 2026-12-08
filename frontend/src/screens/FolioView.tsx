@@ -1,3 +1,4 @@
+import { BillingActions, useBillingDocuments } from "../components/BillingOutput"
 import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
 import { usePostedReceipt } from "../components/DepositPanel"
@@ -415,6 +416,12 @@ function LiveFolioView() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const [data, setData] = useState<InvoiceData | null>(null)
+  const billing = useBillingDocuments(
+    data?.folio.name === name && data?.folio.status === "Closed" ? name : undefined,
+    JSON.stringify([data?.folio.sales_invoice, data?.credit_notes]),
+  )
+  const chargedCompany = billing?.charged_company || (data?.folio.payee_type === "Company" && data.folio.payee_company)
+  const invoice = billing?.invoice
   const [proforma, setProforma] = useState<Proforma | null>(null)
   useEffect(() => {
     const restore = () => setProforma(null)
@@ -972,6 +979,7 @@ function LiveFolioView() {
             </Button>
           ) : null}
           {!preArrival && printFolio}
+          {isFinal && invoice && <BillingActions key={folio.name} folio={folio.name} documents={[invoice]} />}
           {open && stay.reservation && <details className="relative">
             <summary className="cursor-pointer rounded-lg border border-control px-3 py-1.5 text-sm">{t("More")}</summary>
             <div className="absolute end-0 z-10 whitespace-nowrap rounded-lg bg-surface p-1 shadow">
@@ -1827,6 +1835,17 @@ function LiveFolioView() {
               <p className="text-lg font-semibold">
                 {t("Grand total")}: {amount(folio.grand_total)}
               </p>
+              {isFinal && invoice && <section>
+                {!!invoice.advances?.length && <>
+                  <h3>{t("Less: advance deposits applied")}</h3>
+                  {invoice.advances.map((advance, index) => <p key={advance.payment_entry + index}>
+                    {advance.payment_entry} · {amount(advance.allocated_amount)}
+                  </p>)}
+                </>}
+                {chargedCompany
+                  ? <p>{t("Charged to {company} account", {company: chargedCompany})}</p>
+                  : invoice.outstanding != null && <p>{t("Balance due")}: {amount(invoice.outstanding)}</p>}
+              </section>}
               {data.credit_status || data.credit_notes?.length ? (
                 <div className="space-y-1">
                   {data.credit_status && (
@@ -1837,7 +1856,8 @@ function LiveFolioView() {
                   <p>{t("Credited amount")}: {amount(data.credited_amount ?? 0)}</p>
                   {Boolean(data.credit_notes?.length) && (
                     <p>{t("Credit notes")}: {data.credit_notes?.map((number, i) => (
-                      <span key={number}>{i > 0 && ", "}<bdi className="font-mono">{number}</bdi></span>
+                      <span key={number}>{i > 0 && ", "}<bdi className="font-mono">{number}</bdi>
+                        <BillingActions folio={folio.name} mode="credit" documents={billing?.credit_notes?.filter(d => d.name === number) ?? []} /></span>
                     ))}</p>
                   )}
                 </div>

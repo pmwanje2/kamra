@@ -1,3 +1,4 @@
+import { CheckoutEmail } from "./BillingOutput"
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { erpPosUrl } from "../lib/erpBooks"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
@@ -1691,6 +1692,8 @@ export default function CheckOutDialog(props: {
                               : f.fiscal_state === "fiscalised" && f.fiscal_is_final ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
                               ? t("Fiscal document pending") : t("Not fiscal")}
                           </span>}
+                          {f.status === "Closed" && (f.fiscal_is_final || (!f.fiscal_state && f.accounting_invoice_resolved)) &&
+                            <CheckoutEmail folio={f.folio} />}
                           <details>
                             <summary>{t("Receipts ({n})", {n: f.receipts?.length ?? 0})}</summary>
                             {f.receipts?.map(row => <a className="block text-accent-ink underline" key={row.payment}

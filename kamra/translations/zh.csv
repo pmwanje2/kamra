@@ -2456,3 +2456,10 @@ Retry the failed POS merge named below before closing the business date.,请在�
 Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,请关闭下方所列的营业点收银班次。账单随后将过入总账，控制账户即可平衡。
 "Wait for the POS merge to finish, then reload End of Day.",请等待销售终端完成单据合并，然后重新加载日结页面。
 Review the invoice posted after cutoff,核查截止时间后过账的发票
+Document does not belong to this folio.,此单据不属于此账单。
+Enter a recipient email address.,请输入收件人邮箱。
+Select a billing document.,请选择账单文件。
+These documents were emailed within the last 60 seconds.,这些单据已在过去 60 秒内通过邮件发送。
+Billing documents for {0},{0} 的账单文件
+These billing documents have no permitted recipient in common.,这些账单文件没有共同的授权收件人。
+Choose only recipients linked to every selected document.,只能选择与所有选定文件都有关联的收件人。
