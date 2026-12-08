@@ -50,14 +50,14 @@ class SnapshotScenarios:
 	def _todo(self, db, name):
 		return db.sql("SELECT description FROM `tabToDo` WHERE name=%s", name)
 
-	def _marker(self, hidden=False):
+	def _marker(self, hidden=False, draft=None):
 		self.reader.sql("INSERT INTO `tabToDo` (name, description) VALUES (%s, 'original')", self.marker)
 		self.reader.savepoint("caller_outer")
 		if hidden:
 			self.reader.savepoint("after_marker")
 			self.reader.rollback(save_point="after_marker")
 		self.assertEqual(self.reader.transaction_writes, 0 if hidden else 1)
-		self.assertIsNone(audit._draft(self.prop, TODAY))
+		self.assertEqual(audit._draft(self.prop, TODAY), draft)
 
 	def _assert_intact(self, writes):
 		self.assertEqual(self.reader.transaction_writes, writes)
@@ -106,6 +106,52 @@ class SnapshotScenarios:
 		self.reader.after_commit.add(lambda: calls.append("committed"))
 		self._dispatch()
 		self.assertEqual(calls, ["committed"])
+
+	def test_after_commit_snapshot_sees_changed_gl_evidence(self):
+		key = "gl_control_tieout"
+		self.writer.sql("INSERT INTO `tabToDo` (name, description) VALUES (%s, 'old')", self.fresh)
+		self.writer.commit()
+
+		def evidence():
+			return self._todo(self.reader, self.fresh)[0][0]
+
+		def after_commit():
+			self.assertEqual(evidence(), "old")
+			self.writer.sql("UPDATE `tabToDo` SET description='new' WHERE name=%s", self.fresh)
+			self.writer.commit()
+
+		self.reader.after_commit.add(after_commit)
+		self._dispatch("/api/method/kamra.night_audit.eod_acknowledge", key=key)
+		observed = []
+
+		def checks(*args):
+			observed.append(evidence())
+			return [dict(key=key, title="GL variance", count=1, severity="block", action="Review variance", fingerprint=observed[-1])]
+
+		with patch.object(audit, "run_checks", checks), patch.object(audit, "can_override_gl_variance", return_value=True):
+			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+				audit.eod_acknowledge(self.prop, key, "Reviewed GL variance", expected_evidence="old",
+				                      business_date=TODAY)
+		self.assertEqual(observed, ["new"])
+
+	def _visible_draft_changed(self):
+		with patch.object(frappe.local, "db", self.writer):
+			name = audit.eod_session(self.prop)["audit"]
+			self.writer.commit()
+		self._marker(draft=name)
+		self.assertEqual(self._other_tab(), name)
+
+	def test_progress_after_visible_draft_changed(self):
+		self._visible_draft_changed()
+		with self.assertRaises(frappe.TimestampMismatchError):
+			audit.eod_progress(self.prop, step=2, business_date=TODAY)
+		self._assert_intact(1)
+
+	def test_ack_after_visible_draft_changed(self):
+		self._visible_draft_changed()
+		with self.assertRaises(frappe.TimestampMismatchError):
+			audit.eod_acknowledge(self.prop, "arrivals", "Reviewed arrivals", business_date=TODAY)
+		self._assert_intact(1)
 
 	def test_dispatch_gates_commit_and_lock(self):
 		close = "kamra.api.run_night_audit"
