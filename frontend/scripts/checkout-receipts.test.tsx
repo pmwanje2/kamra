@@ -157,13 +157,14 @@ it.each(["pending", "sandbox"])("prints a folio for a %s fiscal document", async
   expect(host.textContent).not.toContain("Issued")
 })
 
-it.each(["always", "never"])("reconciles delayed %s preference after collection", async preference => {
+it.each(["always", "never"])("waits for the %s preference before enabling collection", async preference => {
   let resolve!: (value: string) => void
   const setting = new Promise<string>(done => { resolve = done })
   const redirect = vi.fn()
   const open = vi.spyOn(window, "open").mockReturnValue({location: {replace: redirect}} as unknown as Window)
   vi.mocked(call).mockImplementation(async method => {
-    if (method.endsWith(".checkout_context")) return {...checkout(["Cash"]), property: "Stay Hotel"}
+    if (method.endsWith(".checkout_context")) return {...checkout(["Cash"]), property: "Stay Hotel",
+      pin_required: true, collect: [{folio: "F", folio_type: "Guest", amount: 50}, {folio: "G", folio_type: "Guest", amount: 50}]}
     if (method.endsWith(".add_folio_payments")) return {rows}
     if (method.endsWith(".receipt_print_preference")) return setting
     return null
@@ -171,12 +172,38 @@ it.each(["always", "never"])("reconciles delayed %s preference after collection"
   try {
     await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
     await act(async () => button(/Payment/).click())
-    await act(async () => button(/^Collect UGX/).click())
-    expect(call).toHaveBeenCalledWith("kamra.api.add_folio_payments", expect.anything())
+    const collect = button(/^Collect UGX/)
+    expect(collect.disabled).toBe(true)
+    await act(async () => collect.click())
+    expect(call).not.toHaveBeenCalledWith("kamra.api.add_folio_payments", expect.anything())
     expect(receiptLinks()).toHaveLength(0)
     await act(async () => resolve(preference))
+    expect(collect.disabled).toBe(false)
+    await act(async () => {
+      collect.click()
+      expect(open).toHaveBeenCalledTimes(preference === "always" ? 2 : 0)
+    })
     expect(redirect.mock.calls.flat()).toEqual(preference === "always" ? ["/receipt/F/P1", "/receipt/F/P2"] : [])
     if (preference === "never") expect(receiptLinks()).toHaveLength(0)
+  } finally { open.mockRestore() }
+})
+
+it("keeps a printable link and explains a blocked receipt popup", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null)
+  const ctx = {...checkout(["Cash"]), property: "Stay Hotel"}
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".checkout_context")) return ctx
+    if (method.endsWith(".receipt_print_preference")) return "always"
+    if (method.endsWith(".add_folio_payments")) return {rows: rows.slice(0, 1)}
+    return null
+  })
+  try {
+    await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+    await act(async () => button(/Payment/).click())
+    await act(async () => button(/^Collect UGX/).click())
+    expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1"])
+    expect(host.querySelector('[role="status"]')?.textContent).toMatch(/blocked.*Print receipt/i)
+    expect(open).toHaveBeenCalledTimes(1)
   } finally { open.mockRestore() }
 })
 

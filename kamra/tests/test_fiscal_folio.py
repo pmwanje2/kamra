@@ -127,6 +127,15 @@ class FiscalFolioTests(FiscalStayFixture):
 		self.assertEqual(fiscal["qr"], FISCALISED["qr"])
 		self.assertEqual(fiscal["issued"], "2031-03-12 10:04:00")
 
+	def test_checkout_verifies_reader_invoice_after_stale_stored_link(self):
+		self.settle()
+		with self.owned_fiscal_reader(FISCALISED):
+			frappe.db.set_value("Folio", self.folio, "sales_invoice", "SI-STALE")
+			row = next(f for f in api.checkout_context(self.res.name)["folios"] if f["folio"] == self.folio)
+		self.assertEqual(row["sales_invoice"], INVOICE)
+		self.assertEqual(row["fiscal_state"], "fiscalised")
+		self.assertTrue(row["fiscal_is_final"])
+
 	def test_efris_pending_is_never_presented_as_a_final_invoice(self):
 		internal = self.settle()
 		pending = {"state": "pending", "sales_invoice": INVOICE, "efris_status": "Failed"}

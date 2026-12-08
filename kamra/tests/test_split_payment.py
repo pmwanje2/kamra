@@ -108,6 +108,43 @@ class TestSplitPayment(AuditTestCase):
 			api.checkout_context(res)
 			self.assertEqual(sum(call.args == (FISCAL_DOCUMENT,) for call in lookup.call_args_list), 1)
 
+	def test_checkout_hides_receipt_rows_when_folio_read_is_denied(self):
+		from unittest.mock import patch
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		posted = api.add_folio_payments([self.line("Cash", 100)])["rows"]
+		def receipts():
+			return next(f["receipts"] for f in api.checkout_context(res)["folios"] if f["folio"] == self.folio)
+
+		self.assertEqual(receipts(), posted)
+		allowed = frappe.has_permission
+		def restricted(doctype, ptype="read", *args, **kwargs):
+			if doctype == "Folio" and ptype == "read":
+				return False
+			return allowed(doctype, ptype, *args, **kwargs)
+
+		with patch.object(frappe, "has_permission", side_effect=restricted):
+			self.assertEqual(receipts(), [])
+
+	def test_checkout_remembers_failed_fiscal_reader_lookup(self):
+		from unittest.mock import patch
+		from kamra import erp_bridge
+		from kamra.fiscal import FISCAL_DOCUMENT
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		other = api.open_folio_window(reservation=res)["folio"]
+		for name in (self.folio, other):
+			frappe.db.set_value("Folio", name, "status", "Closed")
+		lookup = erp_bridge.get_bridge_script
+		def lookup_with_failure(method):
+			if method == FISCAL_DOCUMENT:
+				raise RuntimeError("Fiscal reader unavailable")
+			return lookup(method)
+
+		with patch.object(erp_bridge, "get_bridge_script", side_effect=lookup_with_failure) as read:
+			folios = api.checkout_context(res)["folios"]
+		states = {f["folio"]: f["fiscal_state"] for f in folios}
+		self.assertEqual((states[self.folio], states[other]), ("unverified", "unverified"))
+		self.assertEqual(sum(call.args == (FISCAL_DOCUMENT,) for call in read.call_args_list), 1)
+
 	def test_each_mode_reaches_the_till_separately(self):
 		api.add_folio_payments([self.line("Cash", 400), self.line("Card", 600, "C-1")])
 		by_mode = dict(frappe.db.sql(
