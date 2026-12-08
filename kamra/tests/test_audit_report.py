@@ -2030,6 +2030,89 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
 			api.transfer_folio_charges(src, [first], **args)
 
+	def test_live_replay_rejects_replaced_backfilled_receipt(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		src, dst, _, first, _, receipt = self._onward_transfer_fixture(30)
+		args = {"to_folio": dst, "idempotency_key": "K1"}
+		execute()
+		self.assertEqual(api.transfer_folio_charges(src, [first], **args)["idempotent_replay"], 1)
+		replacement = frappe.copy_doc(frappe.get_doc("Agent Action Log", receipt))
+		replacement.after_snapshot = frappe.as_json({"from_folio": src, "moved": 1})
+		replacement.transfer_group_key = "K1"
+		replacement.db_insert()
+		frappe.db.delete("Agent Action Log", {"name": receipt})
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, [first], **args)
+
+	def test_receiver_snapshots_require_one_to_one_charge_mapping(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		stay, src = self._daily_folio()
+		dst, onward = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3)]
+		a, b, c = [self._append_transfer_line(src, 30) for _ in range(3)]
+		args = {"to_folio": dst, "idempotency_key": "batch"}
+		api.transfer_folio_charges(src, [a, b], **args)
+		receivers = {frappe.parse_json(r.transfer_origin)["charge"]: r.name for r in frappe.get_doc("Folio", dst).charges}
+		x, y = receivers[a], receivers[b]
+		api.transfer_folio_charges(dst, [x, y], to_folio=onward)
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": dst, "transfer_group_key": "batch"})
+		frappe.db.set_value("Agent Action Log", receipt, "after_snapshot", frappe.as_json({"from_folio": src, "moved": 2}))
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": dst})
+
+		def snapshot(section, pairs):
+			rows = [["charges", {"name": child, "transfer_group_key": "batch",
+			                     "transfer_origin": frappe.as_json({"folio": src, "charge": original})}]
+			        for child, original in pairs]
+			frappe.get_doc({"doctype": "Version", "ref_doctype": "Folio", "docname": dst,
+			                "data": frappe.as_json({section: rows})}).db_insert()
+
+		for case, first_section, first_pairs, second_pair, bad_selection in (
+			("one receiver names two originals", "removed", [(x, a)], (x, c), [a, c]),
+			("one original names two receivers", "added", [(x, a), (y, b)], (y, a), [a, b]),
+		):
+			frappe.db.savepoint("receiver_evidence")
+			try:
+				snapshot(first_section, first_pairs)
+				snapshot("removed", [second_pair])
+				with self.subTest(case=case, stage="live"):
+					with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+						api.transfer_folio_charges(src, [a, b], **args)
+				# Simulate a pre-upgrade count-only receipt. Nothing else names the full batch.
+				frappe.db.set_value("Folio", src, "charge_transfer_history", None)
+				execute()
+				execute()
+				frappe.db.delete("Agent Action Log", {"name": receipt})
+				frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": dst})
+				with self.subTest(case=case, stage="after pruning"):
+					with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+						api.transfer_folio_charges(src, bad_selection, **args)
+			finally:
+				frappe.db.rollback(save_point="receiver_evidence")
+
+		# The two observations can also be separated by pruning between backfills.
+		frappe.db.savepoint("pruned_receiver")
+		try:
+			frappe.db.set_value("Folio", src, "charge_transfer_history", None)
+			snapshot("removed", [(x, a)])
+			execute()
+			frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": dst})
+			snapshot("removed", [(x, c)])
+			execute()
+			frappe.db.delete("Agent Action Log", {"name": receipt})
+			with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+				api.transfer_folio_charges(src, [a, c], **args)
+		finally:
+			frappe.db.rollback(save_point="pruned_receiver")
+
+		# Seeing the same pair on arrival and departure corroborates the transfer.
+		snapshot("added", [(x, a), (y, b)])
+		snapshot("removed", [(x, a), (y, b)])
+		execute()
+		self.assertEqual(api.transfer_folio_charges(src, [a, b], **args)["idempotent_replay"], 1)
+
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
 		from kamra.patches.v48 import backfill_charge_transfer_receipts as receipts
