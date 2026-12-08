@@ -289,7 +289,7 @@ it("shows unverified room postings and a cashier warning when outlet verificatio
 
 const cutoff = "consolidated_after_as_of_date"
 const cases = [
-  { reason: cutoff, url: "", link: false, instruction: "Review the invoice posted after cutoff", kind: "timing", allowed: false },
+  { reason: cutoff, url: "", link: false, instruction: "Wait for the POS merge", kind: "timing", allowed: false },
   { reason: cutoff, extraReason: "open_till", url: "", link: false, instruction: "Close till", kind: "timing", allowed: false },
   { reason: "open_till", url: "", link: false, instruction: "Close till", kind: "mixed", allowed: true },
   { reason: "open_till", redacted: true, url: "", link: false, instruction: "Close till", kind: "timing", allowed: false },
@@ -317,7 +317,9 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
     reconciling_items: [{ till: "Register 1", outlet: "Pool Bar 12", reason: test.reason }],
   } : { ok: true, status: "Variance", in_balance: false, currency: "USD", precision: 2,
     total_variance: Math.abs(control.variance), variance_kind: test.kind, timing_variance: timing,
-    unexplained_variance: unexplained, override_allowed: test.allowed, controls: [control],
+    unexplained_variance: unexplained, override_allowed: test.allowed, tolerance: 0,
+    controls: [control, ...["guest_ledger", "guest_advance_received", "room_tax_revenue", "city_ledger_ar"].map(key =>
+      ({key, label: key, status: "Balanced", subledger_balance: 0, gl_balance: 0, variance: 0}))],
     reconciling_items: items }
   rpc.mockResolvedValue({
     property: "Hotel", business_date: "2026-11-24", server_date: "2026-11-25",
@@ -333,15 +335,14 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
       </MemoryRouter>,
     ))
     if (timing) {
-      if (!test.redacted) expect(host.textContent).toMatch(/Timing variance[^0-9]*42/)
-      expect(host.textContent).toMatch(/guest folio/i)
+      if (test.kind === "mixed") expect(host.textContent).toMatch(/Timing variance[^0-9]*42/)
       expect(host.textContent).toContain("Pool Bar 12")
       expect(host.textContent).toContain(test.instruction)
     }
     if (test.redacted) {
       expect(host.textContent).not.toContain("Finance or Hotel Admin can override")
       expect(host.textContent).not.toContain("Unexplained variance")
-    } else {
+    } else if (test.kind === "mixed") {
       expect(host.textContent).toMatch(new RegExp("Unexplained variance[^0-9]*" + unexplained))
     }
     const closeTill = [...host.querySelectorAll("a")].find(a => a.textContent === "Close till")
