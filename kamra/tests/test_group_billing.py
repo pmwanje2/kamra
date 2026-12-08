@@ -164,6 +164,32 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(first["rows"], [dict(folio=bill, payment=doc.payments[0].name, kind="Payment")])
 		self.assertEqual(replay, first)
 
+	def test_legacy_group_receipt_uses_its_own_balance(self):
+		from kamra.receipts import payment_receipt
+
+		group, (lead, stay, _) = self.group()
+		bill = self.post(stay, "Room", "Group night", amount=1000)["folio"]
+		frappe.db.set_value("Folio", bill, "reservation", lead.name)
+		settled = api.settle_group_bill(group.name, mode="Cash", amount=100)
+		running = payment_receipt(bill, settled["rows"][0]["payment"])["running"]
+		self.assertEqual((running["stay_total"], running["paid_to_date"], running["balance_due"]),
+		                 (1000, 100, 900))
+
+	def test_company_group_receipt_names_the_billed_party(self):
+		from kamra.receipts import payment_receipt
+
+		group, (_, stay, _) = self.group(company=_corp(), master=False)
+		bill = self.post(stay, "Room", "Company night")["folio"]
+		doc = frappe.get_doc("Folio", bill)
+		self.assertFalse(doc.reservation)
+		self.assertFalse(doc.bill_to_name)
+		self.assertEqual(doc.payee_company, COMPANY)
+		settled = api.settle_group_bill(group.name, mode="Cash", amount=100)
+		payment = settled["rows"][0]["payment"]
+		self.assertEqual(payment_receipt(bill, payment)["party"]["bill_to"], COMPANY)
+		frappe.db.set_value("Folio", bill, "bill_to_name", "Events Department")
+		self.assertEqual(payment_receipt(bill, payment)["party"]["bill_to"], "Events Department")
+
 	def test_city_transfer_has_no_payment_receipt(self):
 		from kamra import receipts
 		gb, (_, res, _) = self.group(company=_corp())

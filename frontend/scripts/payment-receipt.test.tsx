@@ -37,6 +37,20 @@ it.each([["original", 1, "ORIGINAL"], ["copy", 2, "COPY 1"], ["copy", 4, "COPY 3
     expect(node.querySelector("button")?.closest('[class~="print:hidden"]')).toBeTruthy()
   } finally { await act(async () => root.unmount()) }
 })
+it("prints the billed company once when a group has no guest", async () => {
+  const company = "UT Group Billing Corp"
+  read.mockResolvedValue({ message: { header: {status: "original", revision: 1, title: "Payment Receipt"},
+    property: {currency: "USD"}, party: {bill_to: company, guest_name: null}, stay: {}, running: {}, payment: {} } })
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  try {
+    await act(async () => root.render(<MemoryRouter><PaymentReceipt /></MemoryRouter>))
+    const labels = [...node.querySelectorAll("article dt")]
+    expect(labels.find(label => label.textContent === "Bill to")?.nextElementSibling?.textContent).toBe(company)
+    expect(labels.some(label => label.textContent === "Guest")).toBe(false)
+    expect([...node.querySelectorAll("article dd")].filter(value => value.textContent === company)).toHaveLength(1)
+  } finally { await act(async () => root.unmount()) }
+})
 it.each(["ask", "always", "never", "lookup failure", "PIN"])("honours %s after an advance posts", async preference => {
   const deposit = { pct: 20, expected: 10, paid: 0, due: 10, link_url: null, link_amount: null, can_take: true }
   const preferenceValue = preference === "PIN" ? "always" : preference
