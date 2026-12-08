@@ -125,13 +125,22 @@ _FOLIO_FILTER = """
 """
 
 
+def _exclude_venue_postings():
+	# Banquet billing writes "<booking name> · <item>". Use the booking at
+	# this property, including the original line when reporting a reversal.
+	return """
+		  AND NOT EXISTS (SELECT 1 FROM `tabVenue Booking` booking WHERE booking.property=f.property
+		      AND (LOCATE(CONCAT(booking.name, ' · '), fc.description)=1
+		        OR LOCATE(CONCAT(booking.name, ' · '), orig.description)=1))
+"""
+
+
 def _folio_revenue_origin():
 	return """
 		  AND NOT EXISTS (
 		      SELECT 1 FROM `tabPOS Order` bill
 		      WHERE bill.property=f.property AND """ + _native_bill_match() + """)
-		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%' AND IFNULL(orig.description, '') NOT LIKE 'EVT-%%'
-"""
+""" + _exclude_venue_postings()
 
 
 def departments(property: str, start, end) -> list[dict]:

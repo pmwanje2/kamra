@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections import defaultdict
 
 import frappe
@@ -443,3 +444,62 @@ def _legacy_ledger_edges(params, candidates):
 		        AND dst.transaction_code=rev.transaction_code AND dst.debit=rev.credit AND dst.credit=rev.debit
 		        AND dst.creation BETWEEN rev.creation AND rev.creation + INTERVAL 2 SECOND)))""",
 		params)
+
+
+def rename_transfer_references(property_name, old, new):
+	"""Frappe renames Link columns and Version.docname before after_rename.
+	Move the embedded identities in the same transaction, leaving charge IDs,
+	retry keys, free-text reasons and batch digests intact.
+	"""
+	params = {"property": property_name, "old": old, "new": new}
+	frappe.db.sql("""UPDATE `tabFolio Charge` c JOIN `tabFolio` f ON f.name=c.parent
+		SET c.transfer_origin=JSON_SET(c.transfer_origin,'$.folio',%(new)s)
+		WHERE f.property=%(property)s AND c.parenttype='Folio'
+		  AND JSON_VALUE(c.transfer_origin,'$.folio')=%(old)s""", params)
+	frappe.db.sql("""UPDATE `tabAgent Action Log`
+		SET after_snapshot=JSON_SET(after_snapshot,'$.from_folio',%(new)s)
+		WHERE property=%(property)s AND reference_doctype='Folio' AND action_type='transfer_charges'
+		  AND JSON_VALUE(after_snapshot,'$.from_folio')=%(old)s""", params)
+	frappe.db.sql("""UPDATE `tabFolio Ledger Entry` SET description=CONCAT('TRANSFER: to ',%(new)s)
+		WHERE property=%(property)s AND source_doctype='Folio Charge' AND IFNULL(reversal_of,'')!=''
+		  AND description=CONCAT('TRANSFER: to ',%(old)s)""", params)
+
+	for name, raw in frappe.db.sql("""SELECT name, charge_transfer_history FROM `tabFolio`
+			WHERE property=%(property)s AND charge_transfer_history IS NOT NULL FOR UPDATE""", params):
+		history = frappe.parse_json(raw) or {}
+		bindings = [v for v in history.values() if v and v.get("to_folio") == old]
+		for binding in bindings:
+			binding["to_folio"] = new
+		if bindings:
+			frappe.db.set_value("Folio", name, "charge_transfer_history", frappe.as_json(history), update_modified=False)
+
+	for name, rationale in frappe.db.sql("""SELECT name, rationale FROM `tabAgent Action Log`
+			WHERE property=%(property)s AND reference_doctype='Folio'
+			  AND action_type IN ('transfer_charges','transfer_charge') AND LOCATE(%(old)s,rationale)>0 FOR UPDATE""", params):
+		header, separator, reason = rationale.partition(": ")
+		match = re.fullmatch(r"(Moved (?:[0-9]+ charges|charge \S+) )(.+?) → (.+)", header)
+		if match and old in match.groups()[1:]:
+			prefix, source, destination = match.groups()
+			route = f"{new if source == old else source} → {new if destination == old else destination}"
+			frappe.db.set_value("Agent Action Log", name, "rationale", prefix + route + separator + reason,
+			                    update_modified=False)
+
+	for name, raw in frappe.db.sql("""SELECT v.name, v.data FROM `tabVersion` v
+			JOIN `tabFolio` f ON f.name=v.docname AND f.property=%(property)s
+			WHERE v.ref_doctype='Folio' AND LOCATE('transfer_origin',v.data)>0 FOR UPDATE""", params):
+		data = frappe.parse_json(raw)
+		changed = False
+		for section in ("added", "removed"):
+			for field, row in data.get(section) or ():
+				if field != "charges":
+					continue
+				origin = frappe.parse_json(row.get("transfer_origin"))
+				if origin and origin.get("folio") == old:
+					origin["folio"] = new
+					row["transfer_origin"] = frappe.as_json(origin)
+					changed = True
+				if row.get("parent") == old:
+					row["parent"] = new
+					changed = True
+		if changed:
+			frappe.db.set_value("Version", name, "data", frappe.as_json(data), update_modified=False)

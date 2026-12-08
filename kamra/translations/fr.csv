@@ -3295,3 +3295,4 @@ Package Elements Amount,Montant des éléments du forfait
 Package Breakage Total,Valeur totale des prestations de forfait non consommées
 Close Totals Recorded,Totaux de clôture enregistrés
 Native POS Order,Commande du point de vente intégré
+A room with historical inventory cannot change property.,Une chambre déjà comptabilisée dans l’inventaire historique ne peut pas changer d’établissement.

@@ -12,6 +12,11 @@ def charges_frozen(folio):
 
 
 class Folio(Document):
+	def after_rename(self, old, new, merge):
+		if not merge:
+			from kamra.charge_transfer_receipts import rename_transfer_references
+			rename_transfer_references(self.property, old, new)
+
 	def load_from_db(self):
 		# Frappe also requests a locked document for its before-save snapshot.
 		if not self.flags.for_update or frappe.db.db_type != "mariadb":

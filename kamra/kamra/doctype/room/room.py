@@ -32,16 +32,23 @@ class Room(Document):
 		if self.floor and (self.is_new() or self.has_value_changed("floor")):
 			ensure_floor(self.property, self.floor)
 
+		from kamra.business_date import get_business_date
+		from frappe.utils import getdate
+
 		previous = self.get_doc_before_save()
 		if self.is_new():
-			from kamra.business_date import get_business_date
-			from frappe.utils import getdate
 			open_day = get_business_date(self.property)
 			if self.inventory_from_date and getdate(self.inventory_from_date) != getdate(open_day):
 				frappe.only_for(("System Manager", "Hotel Admin"))
 			self.inventory_from_date = self.inventory_from_date or open_day
 		elif previous:
 			self.inventory_from_date = previous.inventory_from_date or legacy_inventory_date(previous.property, previous.creation)
+			if previous.property != self.property:
+				# Serialize the move with either property's business-date roll.
+				for prop in sorted((previous.property, self.property)):
+					open_day = frappe.db.get_value("Property", prop, "business_date", for_update=True)
+					if getdate(self.inventory_from_date) < getdate(open_day or get_business_date(prop)):
+						frappe.throw(frappe._("A room with historical inventory cannot change property."))
 		if self.is_new() or previous and previous.property != self.property:
 			from kamra.arrival_rooms import backfill_property
 			properties = {self.property}

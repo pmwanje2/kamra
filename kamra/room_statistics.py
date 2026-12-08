@@ -255,12 +255,13 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 	exclude = " AND IFNULL(fc.source_ref, '') NOT IN %(refs)s " if exclude_source_refs else ""
 	params = {"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES,
 	          "refs": tuple(exclude_source_refs)}
-	original_join = ""
+	from kamra.audit_report import _exclude_venue_postings
 	if audit_origin:
 		from kamra.audit_report import _folio_revenue_origin, _ORDER_PATTERN, _exclude_refs
-		original_join = " LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of "
 		exclude = _folio_revenue_origin() + _exclude_refs(exclude_source_refs) + " AND fc.posting_date <= %(e)s "
 		params["order_pattern"] = _ORDER_PATTERN
+	else:
+		exclude += _exclude_venue_postings()
 	by: dict = {}
 	for category, rooms, revenue, adr_revenue in frappe.db.sql(
 			"""
@@ -274,7 +275,7 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
-			""" + original_join + """
+			LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of
 			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
 			       OR fc.stay_date BETWEEN %(s)s AND %(e)s)
 			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
