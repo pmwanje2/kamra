@@ -1292,7 +1292,10 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 
 	@staticmethod
 	def _clear_legacy_transfer_fields(source, target, original, moved, old_key=None):
-		frappe.db.set_value("Folio Charge", moved, {"idempotency_key": old_key, "transfer_group_key": None})
+		fields = {"idempotency_key": old_key, "transfer_group_key": None}
+		if frappe.get_meta("Folio Charge").has_field("transfer_origin"):
+			fields["transfer_origin"] = None
+		frappe.db.set_value("Folio Charge", moved, fields)
 		frappe.db.set_value("Folio Ledger Entry", {"folio": source, "source_name": original,
 			"description": "TRANSFER: to " + target}, {"transfer_target_charge": None, "transfer_source_total": 0})
 
@@ -1499,6 +1502,119 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				with self.subTest(source=source, legacy=legacy):
 					self.assertEqual(api.transfer_folio_charges(source, [original], **args),
 					                 dict(result, idempotent_replay=1))
+
+	def test_package_room_retry_without_allowance_on_service_night(self):
+		from kamra import api, packages
+		from kamra.ledger import save_folio
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		stay, package, source = self._dinner_package()
+		package.elements[0].posting_rhythm = "Last Night"
+		package.save(ignore_permissions=True)
+		folios = {}
+		packages.post_package_night_split(stay, package, 100, 0, TODAY, folios=folios, room_desc="Room")
+		for doc in folios.values():
+			save_folio(doc)
+		room, = [c for c in frappe.get_doc("Folio", source).charges if c.charge_type == "Room"]
+		self.assertFalse(frappe.db.exists("Reservation Package Allowance",
+		                                  {"reservation": stay.name, "business_date": TODAY}))
+		second = folio_mod.open_window(stay.name, window_no=2)
+		third = folio_mod.open_window(stay.name, window_no=3)
+		api.transfer_folio_charges(source, [room.name], to_folio=second)
+		moved, = frappe.get_doc("Folio", second).charges
+		self._clear_legacy_transfer_fields(source, second, room.name, moved.name, old_key=room.idempotency_key)
+		for migrated in (False, True):
+			if migrated:
+				execute()
+				execute()
+			with self.subTest(migrated=migrated), self.assertRaisesRegex(frappe.ValidationError, "not found"):
+				api.transfer_folio_charges(source, [room.name], to_folio=third, idempotency_key=room.idempotency_key)
+
+	def test_other_stays_allowance_key_can_replay_cross_stay_transfer(self):
+		from kamra import api
+		from kamra.ledger import save_folio
+		from kamra.tests.audit_fixtures import guest_folio
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		payer, _, target, dinner = self._posted_dinner_package()
+		stay = make_reservation(PROP_A, self.rt, TODAY, d(2), status="Checked In",
+		                        room=make_room(PROP_A, self.rt, "102"))
+		source = guest_folio(stay.name)
+		doc = frappe.get_doc("Folio", source)
+		charge = doc.append("charges", {"posting_date": TODAY, "charge_type": "Room", "description": "Room",
+		                                "reservation": stay.name, "qty": 1, "rate": 30, "amount": 30, "auto_posted": 1})
+		save_folio(doc)
+		key = dinner.idempotency_key
+		args = {"to_reservation": payer.name, "reason": "Second stay pays", "idempotency_key": key}
+		original = api.transfer_folio_charges(source, [charge.name], **args)
+		moved = frappe.db.get_value("Folio Charge", {"parent": target, "transfer_group_key": key})
+		receipt = frappe.db.get_value("Agent Action Log", {"reference_name": target, "transfer_group_key": key})
+		frappe.db.set_value("Agent Action Log", receipt, {"transfer_group_key": None, "after_snapshot": None})
+		self._clear_legacy_transfer_fields(source, target, charge.name, moved, old_key=key)
+		with self.subTest(check="legacy"):
+			self.assertEqual(api.transfer_folio_charges(source, [charge.name], **args), dict(original, idempotent_replay=1))
+		execute()
+		execute()
+		with self.subTest(check="backfill"):
+			self.assertEqual(frappe.db.get_value("Agent Action Log", receipt, "transfer_group_key"), key)
+		third = folio_mod.open_window(payer.name, window_no=2)
+		api.transfer_folio_charges(target, [moved], to_folio=third, idempotency_key="move-again")
+		self.assertEqual(api.transfer_folio_charges(source, [charge.name], **args), dict(original, idempotent_replay=1))
+
+	def _append_transfer_line(self, source, rate):
+		from kamra.ledger import save_folio
+
+		doc = frappe.get_doc("Folio", source)
+		row = doc.append("charges", {"posting_date": TODAY, "charge_type": "Laundry", "description": "Laundry",
+		                             "qty": 1, "rate": rate, "amount": rate, "reservation": doc.reservation})
+		save_folio(doc)
+		return row.name
+
+	def test_receipt_free_replay_skips_void_pairs(self):
+		self._check_void_pair_replay(False)
+
+	def test_receipt_free_replay_of_mixed_zero_and_nonzero_batch(self):
+		self._check_void_pair_replay(True)
+
+	def _check_void_pair_replay(self, include_zero):
+		from kamra import api
+
+		stay, source = self._daily_folio()
+		target = folio_mod.open_window(stay.name, window_no=2)
+		voided = self._append_transfer_line(source, 15)
+		folio_mod.void_charge(source, voided, "No service")
+		standing = self._append_transfer_line(source, 30)
+		if include_zero:
+			self._append_transfer_line(source, 0)
+		selection = [c.name for c in frappe.get_doc("Folio", source).charges]
+		args = {"to_folio": target, "idempotency_key": "mixed"}
+		result = api.transfer_folio_charges(source, selection, **args)
+		self.assertEqual(result["moved"], 2 if include_zero else 1)
+		replay = dict(result, idempotent_replay=1)
+		self.assertEqual(api.transfer_folio_charges(source, selection, **args), replay)
+		frappe.db.delete("Agent Action Log", {"reference_name": target, "transfer_group_key": "mixed"})
+		self.assertEqual(api.transfer_folio_charges(source, selection, **args), replay)
+		with self.assertRaisesRegex(frappe.ValidationError, "not found"):
+			api.transfer_folio_charges(source, [standing, "missing-line"], **args)
+
+	def test_zero_price_replay_keeps_source_and_selection_identity(self):
+		from kamra import api
+
+		stay, first = self._daily_folio()
+		second, third, fourth = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3, 4)]
+		requests = []
+		for source, target in ((first, second), (third, fourth)):
+			row = self._append_transfer_line(source, 0)
+			args = {"to_folio": target, "idempotency_key": "zero"}
+			result = api.transfer_folio_charges(source, [row], **args)
+			self.assertEqual(result, {"ok": True, "moved": 1, "to_folio": target})
+			requests.append((source, row, args, result))
+			frappe.db.delete("Agent Action Log", {"reference_name": target, "transfer_group_key": "zero"})
+		for source, row, args, result in requests:
+			with self.subTest(source=source):
+				self.assertEqual(api.transfer_folio_charges(source, [row], **args), dict(result, idempotent_replay=1))
+			with self.assertRaisesRegex(frappe.ValidationError, "not found"):
+				api.transfer_folio_charges(source, ["unknown-charge"], **args)
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
