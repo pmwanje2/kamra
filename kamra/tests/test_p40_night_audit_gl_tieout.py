@@ -221,7 +221,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def test_explained_cutoff_checks_supplied_variances(self):
 		for field, values in (
-			("unexplained_variance", (100, False, float("nan"), 10**309, "0")),
+			("unexplained_variance", (100, 0.49, -0.49, False, float("nan"), 10**309, "0")),
 			("timing_variance", (1, 60000, True, float("inf"), 10**309, "-60000")),
 		):
 			for value in values:
@@ -243,11 +243,28 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def test_explained_cutoff_reconciles_in_currency_minor_units(self):
 		payload = self.siteops_payload(3)
 		payload["reconciled_timing"]["items"] = [{"amount": 20000.49}, {"amount": 40000.49}]
-		for timing, unexplained in ((-60000.49, 0.49), (None, None)):
+		for timing, unexplained in ((-60000.49, 0), (-60000.49, -0.0), (None, None)):
 			with self.subTest(timing=timing, unexplained=unexplained):
 				payload.update(timing_variance=timing, unexplained_variance=unexplained)
 				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 				self.assertFalse(check["unverified"])
+
+	def test_explained_cutoff_invoice_minor_unit_range(self):
+		limit = 2**53 - 1
+		for places, amounts, valid in (
+			(0, [9007199254740993, -9007199254740992, 60000], False),
+			(0, [-limit + 1, limit, 59999], False),  # item outside range, totals inside
+			(0, [limit - 1, 1, -(limit - 1), 59999], False),
+			(0, [1 - limit, -1, limit - 1, 60001], False),
+			(0, [limit - 1, 1 - limit, 60000], True),
+			(2, [10**14, -(10**14), 60000], False),
+		):
+			with self.subTest(places=places, amounts=amounts):
+				payload = self.siteops_payload(3)
+				payload["precision"] = places
+				payload["reconciled_timing"]["items"] = [{"amount": value} for value in amounts]
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertEqual(check["unverified"], not valid)
 
 	def test_explained_cutoff_requires_object_items_when_present(self):
 		for items in (None, {}, [None], [1], ["invoice"], [[]]):

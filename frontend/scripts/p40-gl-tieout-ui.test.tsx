@@ -97,7 +97,7 @@ it.each([null, {}, [null], [1], ["invoice"], [[]]].map(items => ({items})))(
   })
 
 it.each([
-  {unexplained_variance: 100}, {unexplained_variance: false}, {unexplained_variance: NaN},
+  {unexplained_variance: 100}, {unexplained_variance: 0.49}, {unexplained_variance: -0.49}, {unexplained_variance: false}, {unexplained_variance: NaN},
   {unexplained_variance: "0"}, {timing_variance: 1}, {timing_variance: 60000},
   {timing_variance: true}, {timing_variance: Infinity}, {timing_variance: "-60000"},
 ])("rejects contradictory or nonnumeric cutoff components %o", fields => {
@@ -113,13 +113,30 @@ it.each([[], [{}], [{amount: 1}], [{amount: true}], [{amount: NaN}], [{amount: 1
   expect(completeTieOut(payload)).toBe(false)
 })
 
-it.each([{timing_variance: -60000.49, unexplained_variance: 0.49},
+it.each([{timing_variance: -60000.49, unexplained_variance: 0},
+  {timing_variance: -60000.49, unexplained_variance: -0},
   {timing_variance: null, unexplained_variance: null}])("reconciles each invoice in UGX minor units %o", fields => {
   const payload = explainedCutoff()
   const [invoice] = payload.reconciled_timing.items
   payload.reconciled_timing.items = [{...invoice, amount: 20000.49}, {...invoice, amount: 40000.49}]
   Object.assign(payload, fields)
   expect(completeTieOut(payload)).toBe(true)
+})
+
+const limit = Number.MAX_SAFE_INTEGER
+it.each([
+  {precision: 0, amounts: JSON.parse("[9007199254740993,-9007199254740992,60000]") as number[], valid: false},
+  {precision: 0, amounts: [1 - limit, limit, 59999], valid: false},
+  {precision: 0, amounts: [limit - 1, 1, 1 - limit, 59999], valid: false},
+  {precision: 0, amounts: [1 - limit, -1, limit - 1, 60001], valid: false},
+  {precision: 0, amounts: [limit - 1, 1 - limit, 60000], valid: true},
+  {precision: 2, amounts: [1e14, -1e14, 60000], valid: false},
+])("checks invoice and running total bounds in minor units %o", ({precision, amounts, valid}) => {
+  const payload = explainedCutoff()
+  payload.precision = precision
+  const [invoice] = payload.reconciled_timing.items
+  payload.reconciled_timing.items = amounts.map(amount => ({...invoice, amount}))
+  expect(completeTieOut(payload)).toBe(valid)
 })
 
 it("accepts an explained cutoff with omitted items", () => {
