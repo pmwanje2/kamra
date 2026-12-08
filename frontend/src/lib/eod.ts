@@ -65,6 +65,9 @@ export interface ControlTieOutSummary extends TieOutEvidence {
   controls?: ControlTieOutRow[]
 }
 
+// Match Python str.strip() and U+FEFF when checking whether a fingerprint has content.
+const fingerprintContent = /[^\p{White_Space}\u001c-\u001f\ufeff]/u
+
 const requiredControls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
 
 // Non-default CLDR minor units from Babel 2.16, used by kamra.pricing._minor_unit.
@@ -122,12 +125,12 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
     const timing = tieout?.reconciled_timing
     if (!category3 || tieout?.reconciliation !== "explained" ||
         timing == null || typeof timing !== "object" || Array.isArray(timing) || timing.proof !== "P" ||
-        typeof tieout.fingerprint !== "string" || !tieout.fingerprint.trim() ||
+        typeof tieout.fingerprint !== "string" || !fingerprintContent.test(tieout.fingerprint) ||
         timing.fingerprint !== tieout.fingerprint || !Number.isFinite(timing.amount)) return false
     const amountUnits = minorUnits(timing.amount)
     const {unexplained_variance, timing_variance} = tieout
-    if (unexplained_variance != null && unexplained_variance !== 0) return false
-    if (timing_variance != null &&
+    if (Object.hasOwn(tieout, "unexplained_variance") && unexplained_variance !== undefined && unexplained_variance !== 0) return false
+    if (Object.hasOwn(tieout, "timing_variance") && timing_variance !== undefined &&
         (!Number.isFinite(timing_variance) || minorUnits(timing_variance) !== clearingUnits)) return false
     if ("items" in timing) {
       if (!Array.isArray(timing.items)) return false

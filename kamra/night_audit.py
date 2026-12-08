@@ -996,10 +996,10 @@ def _verified_gl_controls(result):
 			return False
 		amount_units = minor_units(timing["amount"])
 		unexplained = result.get("unexplained_variance")
-		if unexplained is not None and (not finite(unexplained) or unexplained != 0):
+		if "unexplained_variance" in result and (not finite(unexplained) or unexplained != 0):
 			return False
 		timing_variance = result.get("timing_variance")
-		if timing_variance is not None and (not finite(timing_variance) or minor_units(timing_variance) != clearing_units):
+		if "timing_variance" in result and (not finite(timing_variance) or minor_units(timing_variance) != clearing_units):
 			return False
 		if "items" in timing:
 			if not isinstance(timing["items"], list):
