@@ -74,8 +74,6 @@ Property is required.,Eine Unterkunft ist erforderlich.
 No foreign cash payment method is enabled at this property.,Für diesen Betrieb ist keine Zahlungsart für Bargeld in Fremdwährung aktiviert.
 Fixed Charge Posting Key,Buchungsschlüssel für Festgebühren
 The folio balance could not be verified.,Der Saldo des Folios konnte nicht überprüft werden.
-Transferred From,Übertragen von
-Transfer Group Key,Gruppenschlüssel der Übertragung
 Audit Status History,Statusverlauf für die Prüfung
 Transferred Charge,Übertragene Belastung
 Transferred Source Reference,Referenz der übertragenen Ursprungsbuchung

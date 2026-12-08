@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { useParams } from "react-router-dom"
 import { frappeFetch, serverError } from "../lib/api"
@@ -43,6 +43,11 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const activeRef = useRef(false)
+  useLayoutEffect(() => {
+    activeRef.current = true
+    return () => { activeRef.current = false }
+  }, [folio, payment])
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     let active = true
@@ -73,20 +78,28 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     setBusy(true)
     setError("")
     try {
-      const { message } = await frappeFetch<{message: {receipt: Receipt}}>(
+      const { message } = await frappeFetch<{message?: {receipt?: Receipt | null}}>(
         "/api/method/kamra.receipts.record_receipt_print", {
           method: "POST", body: JSON.stringify({ folio, payment, reason, _lang: serverLang(lang) }), allowRetry: false,
         })
-      const printed = message.receipt
-      flushSync(() => setDoc(printed))
+      if (!activeRef.current) return
+      const printed = message?.receipt
+      if (!printed) {
+        setRefresh(count => count + 1)
+        return
+      }
+      flushSync(() => { if (activeRef.current) setDoc(printed) })
+      if (!activeRef.current) return
       setReason("")
       window.print()
+      if (!activeRef.current) return
       setDoc(prev => prev && ({ ...prev, header: { ...prev.header,
         status: printed.header.status === "void" ? "void" : "copy", revision: printed.header.revision + 1 } }))
     } catch (e) {
+      if (!activeRef.current) return
       setError(serverError(e))
       setRefresh(count => count + 1)
-    } finally { setBusy(false) }
+    } finally { if (activeRef.current) setBusy(false) }
   }
   return <main className="mx-auto max-w-3xl p-4 text-ink print:p-0">
     <style>{thermal ? "@page { size: auto; margin: 0 }" : "@page { size: A4; margin: 15mm }"}</style>

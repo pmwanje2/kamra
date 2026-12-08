@@ -194,8 +194,6 @@ Property is required.,É necessário selecionar um estabelecimento.
 No foreign cash payment method is enabled at this property.,Nenhuma forma de pagamento em dinheiro em moeda estrangeira está habilitada neste estabelecimento.
 Fixed Charge Posting Key,Chave de lançamento da cobrança fixa
 The folio balance could not be verified.,Não foi possível verificar o saldo do fólio.
-Transferred From,Transferido de
-Transfer Group Key,Chave do grupo de transferência
 Audit Status History,Histórico de estados para auditoria
 Transferred Charge,Cobrança transferida
 Transferred Source Reference,Referência do lançamento original transferido
