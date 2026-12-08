@@ -49,14 +49,51 @@ function makeControls(overrides: Partial<Record<string, { subledger: number; gl:
 }
 
 it("accepts a billion-scale cent variance", () => {
-  const controls = makeControls({guest_ledger: {subledger: 5_000_000_000.01, gl: 5_000_000_000, variance: 0.01, status: "Balanced"}})
+  const controls = makeControls({guest_ledger: {subledger: 5_000_000_000.01, gl: 5_000_000_000, variance: -0.01, status: "Balanced"}})
   expect(completeTieOut({controls, currency: "UGX", precision: 2, status: "Balanced", in_balance: true,
     tolerance: 0.01, total_variance: 0.01})).toBe(true)
 })
 
-it.each([50, -50])("checks signed GL variance %i against subledger less GL", variance => {
+it.each([50, -50])("checks signed GL variance %i against GL less subledger", variance => {
   const controls = makeControls({guest_ledger_clearing: {subledger: 50, gl: 0, variance, status: "Variance"}})
-  expect(completeTieOut({controls, status: "Variance", in_balance: false, tolerance: 0.01, total_variance: 50})).toBe(variance === 50)
+  expect(completeTieOut({controls, status: "Variance", in_balance: false, tolerance: 0.01, total_variance: 50})).toBe(variance === -50)
+})
+
+function openTillTieOut() {
+  return {
+    status: "Variance", in_balance: false, category: "2" as const, fingerprint: "fp-cat2",
+    approvable: true, currency: "UGX", precision: 0, tolerance: 0, total_variance: 60000,
+    controls: makeControls({guest_ledger_clearing: {subledger: 226000, gl: 166000, variance: -60000, status: "Variance"}}),
+    reconciling_items: [{pos_invoice: "INV-TEST-0001", till: "POS-OPE-TEST-0001", amount: 60000, reason: "open_till"}],
+  }
+}
+
+function explainedCutoff() {
+  return {...openTillTieOut(), status: "Balanced", in_balance: true, category: 3 as const,
+    approvable: false, reconciliation: "explained" as const, fingerprint: "fp-cat3",
+    reconciled_timing: {proof: "P", fingerprint: "fp-cat3", amount: 60000, items: [
+      {reason: "consolidated_after_as_of_date", pos_invoice: "INV-TEST-0001", consolidated_invoice: "SI-1", amount: 60000},
+    ]}}
+}
+
+it("verifies the open till and the cutoff explained by its consolidation", () => {
+  expect(completeTieOut(openTillTieOut())).toBe(true)
+  expect(completeTieOut(explainedCutoff())).toBe(true)
+  expect(completeTieOut({...explainedCutoff(), category: "3"})).toBe(true)
+})
+
+it.each([{fingerprint: ""}, {fingerprint: "other"}, {proof: "X"}, {amount: 59999}, {amount: -60000}])(
+  "rejects invalid cutoff evidence %o", fields => {
+    const payload = explainedCutoff()
+    Object.assign(payload.reconciled_timing, fields)
+    expect(completeTieOut(payload)).toBe(false)
+  })
+
+it("rejects an explained cutoff with a second bucket in variance", () => {
+  const payload = explainedCutoff()
+  Object.assign(payload.controls[0], {subledger_balance: 250, gl_balance: 251, variance: 1, status: "Variance"})
+  payload.total_variance += 1
+  expect(completeTieOut(payload)).toBe(false)
 })
 
 it.each([{ok: false}, {total_variance: 0.01}])("rejects contradictory balanced GL summary %o", fields => {
@@ -188,7 +225,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
         controls: makeControls({
           guest_ledger: { subledger: 250000, gl: 250000, ple: 250000, variance: 0, status: "Balanced" },
           guest_advance_received: { subledger: 100000, gl: 100000, ple: 100000, variance: 0, status: "Balanced" },
-          guest_ledger_clearing: { subledger: 50000, gl: 49999, ple: 0, variance: 1, status: "Variance" },
+          guest_ledger_clearing: { subledger: 50000, gl: 49999, ple: 0, variance: -1, status: "Variance" },
           room_tax_revenue: { subledger: 200000, gl: 200000, ple: 0, variance: 0, status: "Balanced" },
           city_ledger_ar: { subledger: 300000, gl: 300000, ple: 300000, variance: 0, status: "Balanced" },
         }),
@@ -259,7 +296,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     const varianceControls = makeControls({
       guest_ledger: { subledger: 400, gl: 400, ple: 400, variance: 0, status: "Balanced" },
       guest_advance_received: { subledger: 150, gl: 150, ple: 150, variance: 0, status: "Balanced" },
-      guest_ledger_clearing: { subledger: 80, gl: 79.95, ple: 0, variance: 0.05, status: "Variance" },
+      guest_ledger_clearing: { subledger: 80, gl: 79.95, ple: 0, variance: -0.05, status: "Variance" },
       room_tax_revenue: { subledger: 320, gl: 320, ple: 0, variance: 0, status: "Balanced" },
       city_ledger_ar: { subledger: 500, gl: 500, ple: 500, variance: 0, status: "Balanced" },
     })
@@ -367,7 +404,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
   async function renderVarianceCheck(overrides: Record<string, unknown> = {}) {
     adoptUiLocale({ currency: "USD", currency_symbol: "$", locale: "en-GB", decimals: 2 })
     const controls = makeControls({
-      guest_ledger_clearing: { subledger: 80, gl: 79.95, variance: 0.05, status: "Variance" },
+      guest_ledger_clearing: { subledger: 80, gl: 79.95, variance: -0.05, status: "Variance" },
     })
     rpc.mockReset().mockResolvedValue({
       property: "Grand Plaza",
@@ -414,6 +451,15 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     })
     await vi.waitFor(() => expect(host.textContent).toContain("Accounting GL control tie-out"))
   }
+
+  it("shows the Category 2 clearing figures on the wizard card", async () => {
+    const summary = openTillTieOut()
+    await renderVarianceCheck({summary, category: summary.category, items: [summary.controls[2]]})
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')!
+    expect(card.textContent).toContain("Guest Ledger Clearing")
+    expect(card.textContent).toContain("166,000")
+    expect(card.textContent).not.toMatch(/could not be verified|figures are restricted/i)
+  })
 
   it.each(["/end-of-day", "/end-of-day/Grand%20Plaza", "/%65nd-of-day/Hotel"])("suppresses legacy Resolve to %s", async resolve => {
     await renderVarianceCheck({ resolve })
