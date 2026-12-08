@@ -73,7 +73,8 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Active\nReleased"
+   "options": "Active\nReleased",
+   "reqd": 1
   },
   {
    "fieldname": "sb_detail",

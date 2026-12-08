@@ -24,7 +24,7 @@ _DELIVERY_LOG = """
 """
 
 
-def _recover_delivery_renames():
+def _folio_renames():
 	"""Replay Frappe's dated rename comments for receipts predating structured destinations."""
 	from frappe.translate import get_user_lang
 
@@ -43,6 +43,16 @@ def _recover_delivery_renames():
 			if content == pattern.format(frappe.bold(old), frappe.bold(new)):
 				renames[prop][unescape(old)].append((at, unescape(new)))
 				break
+	return renames
+
+
+def _current_name(renames, name, since):
+	while change := next((c for c in renames.get(name, ()) if c[0] > since), None):
+		since, name = change
+	return name
+
+
+def _recover_delivery_renames(renames):
 	if not renames:
 		return
 	for name, prop, at, rationale, raw in frappe.db.sql("""SELECT name,property,creation,rationale,after_snapshot
@@ -52,12 +62,7 @@ def _recover_delivery_renames():
 		if not separator:
 			continue
 		original = targets.split(", ")
-		folios = []
-		for target in original:
-			since = at
-			while change := next((c for c in renames[prop].get(target, ()) if c[0] > since), None):
-				since, target = change
-			folios.append(target)
+		folios = [_current_name(renames[prop], target, at) for target in original]
 		if original != folios:
 			snapshot = frappe.parse_json(raw) or {}
 			snapshot["folios"] = folios
@@ -66,11 +71,30 @@ def _recover_delivery_renames():
 			}, update_modified=False)
 
 
+def _dated_transfer_routes(renames):
+	"""Resolve the source at the receipt date while preserving the original audit text."""
+	from kamra.charge_transfer_receipts import _transfer_route
+
+	routes = {}
+	if renames:
+		for name, prop, at, target, rationale in frappe.db.sql("""SELECT name, property, creation, reference_name, rationale
+				FROM `tabAgent Action Log` WHERE reference_doctype='Folio'
+				AND action_type IN ('transfer_charges','transfer_charge') AND property IN %s""", (tuple(renames),)):
+			route = _transfer_route(rationale, target)
+			if route:
+				source = _current_name(renames[prop], route["source"], at)
+				if source != route["source"]:
+					routes[name] = rationale[:route.start("source")] + source + rationale[route.end("source"):]
+	return routes
+
+
 def execute():
 	from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
 
 	recover_package_posting_keys()
-	_recover_delivery_renames()
+	renames = _folio_renames()
+	_recover_delivery_renames(renames)
+	routes = _dated_transfer_routes(renames)
 	# An open order may already exist when a different charge moves. Its initial delivery cannot be that move.
 	frappe.db.sql("""UPDATE `tabFolio Ledger Entry` rev
 		JOIN `tabFolio Ledger Entry` dst ON dst.source_name=rev.transfer_target_charge
@@ -123,7 +147,7 @@ def execute():
 
 	# A split can precede or follow a move. Each pass only fills empty origins.
 	while True:
-		_recover_window_transfers()
+		_recover_window_transfers(routes)
 		frappe.db.sql("""UPDATE `tabFolio Charge` fc
 			JOIN `tabFolio` f ON f.name=fc.parent
 			JOIN `tabFolio Charge` parent ON parent.name=COALESCE(NULLIF(fc.reversal_of,''),fc.split_of)
@@ -136,7 +160,7 @@ def execute():
 			break
 
 
-def _recover_window_transfers():
+def _recover_window_transfers(routes):
 	"""Reconstruct unambiguous transfer chains ending at an automatic POS charge."""
 	# move_charges saves the receiving folio before posting its new debits. If
 	# that version survives, reject later unrelated debits on the same window.
@@ -182,7 +206,9 @@ def _recover_window_transfers():
 		LEFT JOIN `tabVersion` removed ON removed.name=(
 		    SELECT v.name FROM `tabVersion` v WHERE v.ref_doctype='Folio' AND v.docname=src.folio
 		      AND v.creation BETWEEN rev.creation AND saved.creation ORDER BY v.creation, v.name LIMIT 1)
-		LEFT JOIN `tabAgent Action Log` action ON saved.name IS NULL AND action.name=(
+		LEFT JOIN (SELECT name, creation, action_type,
+		                  COALESCE(JSON_VALUE(%(routes)s,CONCAT('$.',JSON_QUOTE(name))),rationale) AS rationale
+		           FROM `tabAgent Action Log`) action ON saved.name IS NULL AND action.name=(
 		    SELECT a.name FROM `tabAgent Action Log` a WHERE a.reference_doctype='Folio'
 		      AND a.reference_name=dst.folio AND a.actor=rev.owner AND a.creation>=rev.creation
 		      AND a.action_type IN ('transfer_charge','transfer_charges') ORDER BY a.creation,a.name LIMIT 1)
@@ -214,7 +240,7 @@ def _recover_window_transfers():
 		                        AND action.rationale REGEXP '^Moved [0-9]+ charges '
 		                        AND LOCATE(CONCAT(src.folio,' → ',dst.folio,': '),
 		                            CONCAT(SUBSTR(action.rationale,LOCATE(' charges ',action.rationale)
-		                                + CHAR_LENGTH(' charges ')),': '))=1))))))""", {"pattern": _ORDER_PATTERN}, as_dict=True)
+		                                + CHAR_LENGTH(' charges ')),': '))=1))))))""", {"pattern": _ORDER_PATTERN, "routes": frappe.as_json(routes)}, as_dict=True)
 
 	# Old reversals identify a destination window, not a child. Include *all*
 	# competing postings in both counts, including manual rows and deleted hops.

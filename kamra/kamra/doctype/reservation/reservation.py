@@ -733,6 +733,12 @@ class Reservation(Document):
 			from kamra.reservation_state import audit_status_change
 			self.audit_status_history = audit_status_change(self.audit_status_history, get_business_date(self.property),
 			                                               prev_doc.status if prev_doc else None, self.status)
+		self.audit_pax_history = prev_doc.audit_pax_history if prev_doc else None
+		if prev_doc and (prev_doc.adults, prev_doc.children) != (self.adults, self.children):
+			from kamra.business_date import get_business_date
+			from kamra.reservation_state import audit_status_change
+			self.audit_pax_history = audit_status_change(self.audit_pax_history, get_business_date(self.property),
+			                                            [prev_doc.adults, prev_doc.children], [self.adults, self.children])
 		# Arrival owns this snapshot, including during ordinary Desk/REST edits.
 		self.set("occupied_members", prev_doc.get("occupied_members") if prev_doc else [])
 		if prev_doc and prev_doc.status == "Checked In" and self.status == "Confirmed":

@@ -3299,3 +3299,4 @@ A room with historical inventory cannot change property.,Une chambre déjà comp
 Folios with charge transfer history cannot be merged.,Les folios ayant un historique de transferts de frais ne peuvent pas être fusionnés.
 Create a new room block after the release date.,Créez un nouveau blocage de chambre après la date de libération.
 Inventory details of a released room block cannot be changed.,Les données d’inventaire d’un blocage de chambre levé ne peuvent pas être modifiées.
+Room block changes cannot alter closed business dates.,La modification d’un blocage de chambre ne peut pas affecter les dates d’exploitation clôturées.

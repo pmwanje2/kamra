@@ -182,7 +182,8 @@
   "relocation_cost_minor",
   "relocation_currency",
   "relocation_recovery_reference",
-  "audit_status_history"
+  "audit_status_history",
+  "audit_pax_history"
  ],
  "fields": [
   {
@@ -1340,6 +1341,14 @@
    "fieldname": "audit_status_history",
    "fieldtype": "Long Text",
    "label": "Audit Status History",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "audit_pax_history",
+   "fieldtype": "Long Text",
+   "label": "Adults",
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1

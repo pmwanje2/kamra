@@ -2143,6 +2143,31 @@ def _bill_tax_at_rate(total, rate, nc=False, places=2):
 	return rate, _round_currency(Decimal(str(total or 0)) * Decimal(str(rate)) / 100, places)
 
 
+def _settlement_gross(doc):
+	if doc.settled_bill_gross or not doc.order_total:
+		return float(doc.settled_bill_gross or 0)
+	if doc.paid:
+		gross = frappe.db.sql("""SELECT SUM(amount) FROM `tabCashier Transaction`
+			WHERE property=%s AND pos_order=%s AND kind='Payment'""", (doc.property, doc.name))[0][0]
+		if gross is not None:
+			return float(gross)
+		if doc.non_till_payment:
+			return float(doc.non_till_payment)
+		gross = frappe.db.sql("""SELECT SUM(p.amount) FROM `tabFolio Payment` p
+			JOIN `tabFolio` f ON f.name=p.parent AND f.property=%s
+			WHERE p.parenttype='Folio' AND p.reference=%s""", (doc.property, f"POS {doc.name}"))[0][0]
+		if gross is not None:
+			return float(gross)
+	elif doc.posted_to_folio:
+		net, tax = frappe.db.sql("""SELECT SUM(c.amount), SUM(c.gst_amount) FROM `tabFolio Charge` c
+			JOIN `tabFolio` f ON f.name=c.parent AND f.property=%s
+			WHERE c.native_pos_order=%s AND c.auto_posted=1 AND IFNULL(c.reversal_of,'')=''""",
+			(doc.property, doc.name))[0]
+		if net is not None and float(net) == float(doc.order_total):
+			return float(net + (tax or 0))
+	return None
+
+
 @frappe.whitelist()
 @require_roles(*POS_ROLES)
 @local_only(require_local_pos)
@@ -2157,10 +2182,11 @@ def bill_data(order: str):
 	taxable = float(doc.order_total or 0)
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(doc.property)
-	if (doc.paid or doc.posted_to_folio) and (doc.settled_bill_gross or not taxable):
-		gross = float(doc.settled_bill_gross or 0)
+	gross = _settlement_gross(doc) if doc.paid or doc.posted_to_folio else None
+	if gross is not None:
 		gst_amount = _round_currency(gross - taxable, places)
-		gst_rate = round(100 * gst_amount / taxable, 4) if taxable else 0
+		gst_rate = (float(doc.settled_tax_rate) if doc.settled_tax_rate else
+		            round(100 * gst_amount / taxable, 4) if taxable else 0)
 	else:
 		gst_rate, gst_amount = _bill_tax(doc, places)
 		gross = _round_currency(taxable + gst_amount, places)

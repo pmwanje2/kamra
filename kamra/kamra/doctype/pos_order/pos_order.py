@@ -70,12 +70,15 @@ class POSOrder(Document):
 		# A later outlet rate change must not change the historical bill.
 		previous = self.get_doc_before_save()
 		self.settled_bill_gross = previous.settled_bill_gross if previous else 0
+		self.settled_tax_rate = previous.settled_tax_rate if previous else None
 		self.non_till_payment = previous.non_till_payment if previous and self.paid else 0
 		if self.paid and self.status == "Delivered" and not (previous and previous.paid):
 			from kamra.ledger import _currency_places, _round_currency
 			from kamra.pos import _bill_tax
 			places = _currency_places(self.property)
-			self.settled_bill_gross = _round_currency(self.order_total + _bill_tax(self, places)[1], places)
+			rate, tax = _bill_tax(self, places)
+			self.settled_tax_rate = str(rate)
+			self.settled_bill_gross = _round_currency(self.order_total + tax, places)
 		self.guard_room_posting()
 		self.guard_bill_close()
 		self.stamp_cashier()
@@ -311,8 +314,11 @@ class POSOrder(Document):
 			_recalculate(fdoc)
 			save_folio(fdoc)
 		from kamra.ledger import _currency_places, _round_currency
-		tax = sum(float(folios[target].charges[idx].gst_amount or 0) for target, idx in appended)
-		self.db_set({"posted_to_folio": 1,
+		posted = [folios[target].charges[idx] for target, idx in appended]
+		tax = sum(float(row.gst_amount or 0) for row in posted)
+		weighted_rate = sum(float(row.amount) * float(row.gst_rate or 0) for row in posted)
+		rate = round(weighted_rate / self.order_total, 6) if self.order_total else 0
+		self.db_set({"posted_to_folio": 1, "settled_tax_rate": str(rate),
 		             "settled_bill_gross": _round_currency(self.order_total + tax, _currency_places(self.property))},
 		            update_modified=False)
 		from kamra.webhooks import emit_folio_posted

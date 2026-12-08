@@ -31,7 +31,7 @@ def _room_block_spans(property, end):
 		          LEAST(b.to_date, COALESCE(b.released_business_date,DATE(b.released_on))), b.to_date),
 		       b.reason
 		FROM `tabRoom Block` b JOIN `tabRoom` r ON r.name=b.room AND r.property=b.property
-		WHERE b.property=%s AND b.from_date<=%s
+		WHERE b.property=%s AND b.from_date<=%s AND b.block_status IN ('Active','Released')
 		ORDER BY b.room, start_day""", (end, property, end))
 
 	def append_span(spans, room, lo, hi):
@@ -91,27 +91,35 @@ def room_summary(property, start, end, inventory, rooms, rules, total, places):
 	for key in ("occupancy_pct", "revpar", "adr"):
 		data[key] = figures[key]
 	rows = frappe.db.sql("""
-		SELECT status,
-		       SUM(check_in_date BETWEEN %(s)s AND %(e)s) AS in_period,
-		       SUM(is_day_use AND check_in_date >= %(s)s) AS day_use,
-		       SUM(source='Walk-in' AND check_in_date >= %(s)s) AS walk_ins,
-		       SUM(adults * nights) AS adults, SUM(children * nights) AS children
-		FROM (SELECT """ + STATUS_AT_PERIOD_END + """ AS status,
-		             adults, children, is_day_use, source, check_in_date,
-		             GREATEST(0, DATEDIFF(LEAST(DATE_ADD(%(e)s, INTERVAL 1 DAY),
-		                      COALESCE(check_out_business_date,check_out_date)),
-		                      GREATEST(check_in_date,%(s)s))) AS nights
-		      FROM `tabReservation` r WHERE property=%(p)s AND check_in_date <= %(e)s
+		SELECT """ + STATUS_AT_PERIOD_END + """ AS status, adults, children, audit_pax_history,
+		       check_in_date BETWEEN %(s)s AND %(e)s AS in_period,
+		       is_day_use AND check_in_date >= %(s)s AS day_use,
+		       source='Walk-in' AND check_in_date >= %(s)s AS walk_ins,
+		       GREATEST(check_in_date,%(s)s) AS first_day,
+		       LEAST(DATE_ADD(%(e)s, INTERVAL 1 DAY),COALESCE(check_out_business_date,check_out_date)) AS stop_day
+		FROM `tabReservation` r WHERE property=%(p)s AND check_in_date <= %(e)s
 		      AND (DATE(r.creation) <= %(e)s OR JSON_VALUE(r.audit_status_history,'$[0].before')='')
-		      AND GREATEST(check_in_date,COALESCE(check_out_business_date,check_out_date)) >= %(s)s) stays
-		WHERE status!='' GROUP BY status""", {"p": property, "s": start, "e": end}, as_dict=True)
+		      AND GREATEST(check_in_date,COALESCE(check_out_business_date,check_out_date)) >= %(s)s""",
+		{"p": property, "s": start, "e": end}, as_dict=True)
 	for row in rows:
+		if not row.status:
+			continue
 		if row.status != "Cancelled":
 			data["day_use"] += int(row.day_use or 0)
 			data["walk_ins"] += int(row.walk_ins or 0)
 		if row.status in ("Checked In", "Checked Out"):
-			data["adults"] += int(row.adults or 0)
-			data["children"] += int(row.children or 0)
+			first, stop = getdate(row.first_day), getdate(row.stop_day)
+			for event in frappe.parse_json(row.audit_pax_history) or []:
+				boundary = min(stop, getdate(event["day"]))
+				if boundary > first:
+					nights = (boundary - first).days
+					adults, children = event["before"]
+					data["adults"] += int(adults or 0) * nights
+					data["children"] += int(children or 0) * nights
+					first = boundary
+			nights = max(0, (stop - first).days)
+			data["adults"] += int(row.adults or 0) * nights
+			data["children"] += int(row.children or 0) * nights
 		elif row.status == "Confirmed":
 			data["reservations_confirmed"] += int(row.in_period)
 		elif row.status == "No Show":
