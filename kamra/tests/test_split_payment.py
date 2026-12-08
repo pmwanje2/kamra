@@ -24,7 +24,7 @@ from kamra.tests.audit_fixtures import (
 
 def _payments(folio: str) -> list:
 	return frappe.get_all("Folio Payment", filters={"parent": folio},
-	                      fields=["mode", "amount", "reference", "payment_kind"],
+	                      fields=["name", "mode", "amount", "reference", "payment_kind"],
 	                      order_by="idx")
 
 
@@ -54,10 +54,20 @@ class TestSplitPayment(AuditTestCase):
 		self.assertEqual(out["posted"], 3)
 		self.assertEqual(out["folios"], [self.folio])
 		rows = _payments(self.folio)
+		self.assertEqual(out["rows"], [dict(folio=self.folio, payment=r.name, kind=r.payment_kind) for r in rows])
 		self.assertEqual([r.mode for r in rows], ["Cash", "Card", "UPI"])
 		self.assertEqual([float(r.amount) for r in rows], [1000.0, 1500.0, 500.5])
 		self.assertEqual([r.reference for r in rows], [None, "CARD-7781", "UPI-42"])
 		self.assertEqual(float(frappe.db.get_value("Folio", self.folio, "payments_total") or 0), 3000.5)
+
+	def test_checkout_invoice_status(self):
+		from unittest.mock import patch
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		for fiscal in (None, {"state": "fiscalised", "sales_invoice": "SI-1"}):
+			with self.subTest(fiscal=fiscal), patch("kamra.fiscal.fiscal_status", return_value=fiscal):
+				row = next(f for f in api.checkout_context(res)["folios"] if f["folio"] == self.folio)
+				self.assertEqual(row["sales_invoice"], (fiscal or {}).get("sales_invoice"))
+				self.assertEqual(row["fiscal_state"], (fiscal or {}).get("state"))
 
 	def test_each_mode_reaches_the_till_separately(self):
 		api.add_folio_payments([self.line("Cash", 400), self.line("Card", 600, "C-1")])

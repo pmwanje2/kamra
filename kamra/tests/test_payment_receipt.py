@@ -142,7 +142,7 @@ class TestPaymentReceipt(ReceiptFixture):
 		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe.db, "exists",
 			side_effect=lambda dt, key, *a, **k: True if "Payment Entry" in (dt, key) else exists(dt, key, *a, **k)), patch.object(frappe, "has_permission", return_value=False):
 			result = receipts.payment_receipt(self.folio, self.a)
-			self.assertEqual(result["header"]["receipt_no"], f"{self.folio}/1")
+			self.assertEqual(result["header"]["receipt_no"], "ACC-PAY-002")
 			self.assertEqual(result["payment"]["mode"], row.mode)
 			self.assertIsNone(result["payment"]["reference"])
 
@@ -203,11 +203,19 @@ class TestPaymentReceipt(ReceiptFixture):
 			self.assertEqual((first["status"], first["receipt_no"]), ("original", pe.name))
 			permission.return_value = False
 			h = receipts.payment_receipt(self.folio, row.name)["header"]
-			self.assertEqual((h["status"], h["receipt_no"]), ("copy", f"{self.folio}/{row.idx}"))
+			self.assertEqual((h["status"], h["receipt_no"]), ("copy", pe.name))
 			second = receipts.record_receipt_print(self.folio, row.name)
 			self.assertEqual((second["status"], second["revision"]), ("copy", 2))
 			self.assertEqual(frappe.db.count("Folio Reprint", {"folio": self.folio,
 				"reprint_of": "Payment Receipt", "internal_number": pe.name}), 2)
+
+	def test_applied_invoices_require_payment_entry_read(self):
+		with self.bridge() as (row, pe, permission):
+			pe.references = [frappe._dict(reference_doctype=dt, reference_name=name) for dt, name in
+			                 (("Sales Order", "SO-1"), ("Sales Invoice", "SI-1"), ("Sales Invoice", "SI-2"))]
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["applied_to"], ["SI-1", "SI-2"])
+			permission.return_value = False
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["applied_to"], [])
 
 	def test_native_refund_marks_the_original_void(self):
 		with self.bridge() as (row, pe, _):
@@ -309,7 +317,7 @@ class TestPaymentReceipt(ReceiptFixture):
 			self.assert_linked_source(row, pe)
 			permission.return_value = False
 			preview = receipts.payment_receipt(self.folio, row.name)["header"]
-			self.assertEqual((preview["receipt_no"], preview["status"]), (f"{self.folio}/{row.idx}", "copy"))
+			self.assertEqual((preview["receipt_no"], preview["status"]), (pe.name, "copy"))
 			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 2)
 
 	def test_partial_transfer_in_prints_five_from_twenty(self):

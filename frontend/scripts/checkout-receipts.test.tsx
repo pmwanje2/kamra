@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import SecurityDepositPanel, { type SecurityDepositState } from "../src/components/SecurityDepositPanel"
+import GroupControl from "../src/components/GroupControl"
+import { StayBilling } from "../src/components/RoomStayPanels"
+import type { RoomDetail } from "../src/lib/rooms"
+import { call } from "../src/lib/api"
+
+import CheckOutDialog from "../src/components/CheckOutDialog"
+
+const offered = ["Cash", "Card", "MTN MOMO", "AIRTEL MONEY"]
+let mapped = offered
+vi.mock("../src/lib/money", async (original) => {
+  const money = await original<typeof import("../src/lib/money")>()
+  const locale = () => ({
+    ...money.locale(), currency: "UGX",
+    outlet_payment_modes: ["Cash", "Card", "Mobile Money"],
+    payment_modes: ["Bank Transfer", "Cash", "Card", "Mobile Money"],
+    tender_modes: [...mapped.map(mode => ({ mode, currencies: ["UGX"] })),
+      { mode: "Foreign Cash", currencies: ["USD"] }],
+  })
+  return { ...money, locale, useLocale: locale }
+})
+vi.mock("../src/lib/api", async (original) => ({
+  ...await original<typeof import("../src/lib/api")>(), call: vi.fn(),
+}))
+vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Hotel Admin"] }) }))
+const { unlock } = vi.hoisted(() => ({ unlock: vi.fn(async (_property?: string) => {}) }))
+vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: (property?: string) => ({ ensureUnlocked: (target = property) => unlock(target) }) }))
+
+let host: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  mapped = offered
+  vi.clearAllMocks()
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  host = document.createElement("div")
+  root = createRoot(host)
+  vi.mocked(call).mockImplementation(async (method) => {
+    if (method.endsWith(".no_show_preview")) return { paid: 100, credit_default: "Refund" }
+    if (method.endsWith(".eod_mark_no_show")) return { credit: 100 }
+    if (method.endsWith(".reservation_folios")) return []
+    if (method.endsWith(".group_detail")) return {
+      group: { name: "G", property: "Group Hotel", status: "Confirmed", group_name: "Conference", rooms_total: 1 },
+      pickup: [], money: { due: 100, deposits: 0, deposit_due: 30 }, attrition: {}, room_types: [], rooming_list: [],
+      master_folio: "F", master_folio_status: "Open", master_folio_balance: 100,
+    }
+    if (method.endsWith(".group_master_folio")) return {folio: "F"}
+    if (method.endsWith(".posted_receipt_action")) return {payment: "P", preference: "ask"}
+    return null
+  })
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  vi.unstubAllGlobals()
+})
+
+async function render(panel: ReactNode) {
+  await act(async () => root.render(<MemoryRouter>{panel}</MemoryRouter>))
+}
+async function click(label: string) {
+  const button = [...host.querySelectorAll("button")].find(b => b.textContent === label)
+  expect(button, label).toBeDefined()
+  await act(async () => button!.click())
+}
+function button(pattern: RegExp) {
+  const match = [...host.querySelectorAll("button")].find(el => pattern.test(el.textContent ?? ""))
+  expect(match, String(pattern)).toBeDefined()
+  return match!
+}
+
+function checkout(modes: string[]) {
+  return {
+    reservation: { name: "R", status: "Checked In" }, currency: "UGX", currency_symbol: "UGX ",
+    payment_modes: modes, till_open: true, till: { open: true }, folios: [], groups: {},
+    totals: { owed: 100, refund_due: 30 }, billing: { rules: [] }, actions: {}, sop: { steps: [] },
+    collect: [{ folio: "F", folio_type: "Guest", amount: 100 }],
+    refunds: [{ kind: "deposit", folio: "G", source: "security_deposit", amount: 30, mode: modes[0] ?? null }],
+    pending_bills: [], blockers: [], notices: [], companions: [], city_ledger: [],
+  }
+}
+
+const rows = ["P1", "P2"].map(payment => ({folio: "F", payment, kind: "Payment"}))
+const receiptLinks = () => [...host.querySelectorAll("a")].filter(a => a.pathname.startsWith("/receipt/"))
+
+async function checkoutStep(ctx: object, step: RegExp) {
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".checkout_context")) return ctx
+    if (method.endsWith(".add_folio_payments")) return {rows}
+    if (method.endsWith(".refund_folio_payment")) return {refund: "R1"}
+    return "ask"
+  })
+  await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+  await act(async () => button(step).click())
+}
+
+it("offers each posted split payment separately", async () => {
+  await checkoutStep(checkout(["Cash"]), /Payment/)
+  await act(async () => button(/^Collect UGX/).click())
+  expect(receiptLinks().map(a => [a.textContent, a.pathname])).toEqual(
+    rows.map(r => ["Print receipt", "/receipt/F/" + r.payment]))
+})
+
+it("offers the posted refund voucher", async () => {
+  await checkoutStep({...checkout(["Cash"]), refunds: [{kind: "credit", folio: "F", amount: 30, mode: "Cash"}]}, /Payment/)
+  await act(async () => button(/^Refund UGX/).click())
+  expect(receiptLinks().map(a => [a.textContent, a.pathname])).toContainEqual(["Print refund voucher", "/receipt/F/R1"])
+})
+
+it("shows the ERP tax invoice and its folio receipts", async () => {
+  await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
+    folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-42",
+    invoice_number: "INV-99", fiscal_state: "fiscalised", receipts: rows,
+  }]}, /Invoice/)
+  for (const label of ["SI-42", "Issued", "Receipts (2)", "Print tax invoice"]) expect(host.textContent).toContain(label)
+  expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1", "/receipt/F/P2"])
+})
+
+it("links a recorded security deposit", async () => {
+  const deposit = { history: [{kind: "Collected", amount: 30, folio: "F", payment: "P"}],
+    status: "Collected", held: 30 } as unknown as SecurityDepositState
+  await render(<SecurityDepositPanel reservation="R" deposit={deposit} canStart onChanged={vi.fn()} />)
+  expect(receiptLinks().map(a => a.pathname)).toContain("/receipt/F/P")
+})
+
+it("offers the receipt for a group advance", async () => {
+  await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+  await click("Take deposit")
+  await click("Receive")
+  expect(receiptLinks().map(a => a.pathname)).toContain("/receipt/F/P")
+})
+
+it("offers the receipt after a room stay payment", async () => {
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".reservation_folios")) return [{name: "F", status: "Open", folio_type: "Guest", balance: 100}]
+    if (method.endsWith(".posted_receipt_action")) return {payment: "P", preference: "ask"}
+    return null
+  })
+  await render(<StayBilling d={{ stay: { name: "R" } } as RoomDetail} onChanged={vi.fn()} />)
+  await click("Record payment")
+  expect(receiptLinks().map(a => a.pathname)).toContain("/receipt/F/P")
+})

@@ -44,7 +44,7 @@ class TestBillAlignment(ReceiptFixture):
 				frappe.get_doc(dict(doctype="Comment", reference_doctype="Payment Entry", reference_name=name,
 					comment_type="Info", content=content)).db_insert()
 			permission.return_value = False
-			self.assertEqual(self.receipt()["header"]["status"], "original")
+			self.assertEqual(self.receipt()["header"]["legend"], "COPY 1")
 			permission.return_value = True
 			for revision in (2, 3):
 				h = self.receipt()["header"]

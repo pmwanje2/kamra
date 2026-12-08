@@ -92,6 +92,9 @@ class TestAdvancePrecisionR4(AuditTestCase):
 				# A subsequent, individually recorded return must appear exactly once.
 				api.refund_security_deposit(res.name, returned, "Cash")
 				history = deposit.deposit_state(res)["history"]
+				for event in (h for h in history if h["date"] and h["kind"] in ("Collected", "Refunded")):
+					self.assertEqual(event["folio"], folio)
+					self.assertEqual(frappe.db.get_value("Folio Payment", event["payment"], "parent"), folio)
 				refunds = [h for h in history if h["kind"] == "Refunded"]
 				self.assertEqual(sorted((bool(h["date"]), h["amount"]) for h in refunds),
 				                 [(False, returned), (True, returned)])
