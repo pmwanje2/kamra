@@ -15009,8 +15009,8 @@ def linked_records(doctype: str, name: str):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Night Auditor", "Finance", "Revenue Manager", "Housekeeping", "Kamra Agent",
-               "F&B Manager")
+@require_roles("Front Desk", "Night Auditor", "Finance", "Accounts Manager", "Revenue Manager", "Housekeeping",
+               "Kamra Agent", "F&B Manager")
 def property_locale(property: str | None = None):
 	"""Currency, number locale and tax vocabulary for this property, from its
 	localization pack. Drives the frontend's money formatting and tax dropdowns

@@ -4389,22 +4389,34 @@ def audit_due_at(property: str, day):
 	from kamra.settings import get_setting
 	at = datetime.strptime(get_setting(property, "night_audit_time"), "%H:%M").time()
 	grace = int(get_setting(property, "night_audit_grace_minutes") or 0)
-	return datetime.combine(getdate(day), at) + timedelta(minutes=grace)
+	day = getdate(day)
+	deadline = datetime.combine(day, at) + timedelta(minutes=grace)
+	# If grace crosses midnight, today's deadline belongs to yesterday's cutoff.
+	return datetime.combine(day, deadline.time())
 
 
 def _scheduled_retry_at(property: str, business_date, local_now, due):
 	"""Earliest eligible retry on the property clock, based on the latest attempt."""
 	from datetime import timedelta
 
-	last = frappe.db.get_value("Night Audit Log", {
-		"property": property, "run_trigger": "Scheduled", "business_date": business_date,
-	}, ["status", "started_at"], order_by="started_at desc, creation desc", as_dict=True)
-	if not last or frappe.db.exists("Night Audit Run", {
+	from frappe.utils import get_datetime
+
+	attempts = frappe.db.sql("""
+		SELECT status, COALESCE(started_at, creation, modified) AS attempt_time
+		FROM `tabNight Audit Log`
+		WHERE property = %s AND run_trigger = 'Scheduled' AND business_date = %s
+		ORDER BY attempt_time DESC, creation DESC LIMIT 1
+	""", (property, business_date), as_dict=True)
+	if not attempts or frappe.db.exists("Night Audit Run", {
 		"property": property, "business_date": business_date, "status": ("in", ("Completed", "Completed with Warnings")),
 	}):
 		# Let the scheduler advance a stuck business date from its completed run.
 		return due
-	started = local_now - (now_datetime() - last.started_at)
+	last = attempts[0]
+	attempt_time = last.attempt_time and get_datetime(last.attempt_time)
+	if not attempt_time:
+		return due
+	started = local_now - (now_datetime() - attempt_time)
 	if last.status == "Held":
 		return started + timedelta(hours=1)
 	if last.status == "Closed" or started >= due:

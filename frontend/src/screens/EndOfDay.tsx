@@ -18,13 +18,11 @@ import { serverError } from "../lib/resource"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
-import { cur, fmtAmount } from "../lib/money"
+import { fmtAmount, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { fmtDay } from "./AuditPack"
 import { downloadCsv } from "../lib/csv"
 
-
-const amount = (n: unknown) => fmtAmount(n ?? 0)
 
 function Count({ label, n, warn, unverified }: { label: string; n: number; warn?: boolean; unverified?: boolean }) {
   const { t } = useT()
@@ -45,7 +43,9 @@ export default function EndOfDay() {
   const [err, setErr] = useState<string | null>(null)
   const [histProp, setHistProp] = useState(getCurrentProperty())
   const [historyError, setHistoryError] = useState<string | null>(null)
-  const [history, setHistory] = useState<RunRow[]>([])
+  const historyLocale = useLocale(histProp)
+  const [loadedHistory, setLoadedHistory] = useState<{ property: string; rows: RunRow[] }>()
+  const history = loadedHistory?.property === histProp ? loadedHistory.rows : []
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
@@ -70,12 +70,12 @@ export default function EndOfDay() {
     auditHistory(histProp, limit, from, to)
       .then((r) => {
         if (stale) return
-        setHistory(r)
+        setLoadedHistory({ property: histProp, rows: r })
         setHistoryError(null)
       })
       .catch((e) => {
         if (stale) return
-        setHistory([])
+        setLoadedHistory(undefined)
         setHistoryError(serverError(e))
       })
     return () => { stale = true }
@@ -114,7 +114,7 @@ export default function EndOfDay() {
   const exportHistory = () =>
     downloadCsv(
       `night-audits-${histProp}${from ? `-from-${from}` : ""}${to ? `-to-${to}` : ""}`,
-      [t("Business date"), t("Status"), t("Trigger"), t("Room nights"), t("Posted {cur}", { cur: cur() }), t("No-shows"), t("Exceptions")],
+      [t("Business date"), t("Status"), t("Trigger"), t("Room nights"), t("Posted {cur}", { cur: historyLocale.currency }), t("No-shows"), t("Exceptions")],
       history.map((r) => [r.business_date, r.status, r.run_trigger || "Manual", r.room_charges_posted,
         r.amount_posted, r.no_shows_flagged, r.exceptions || 0]),
     )
@@ -252,7 +252,7 @@ export default function EndOfDay() {
               <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
                 className="rounded-lg border border-control bg-surface px-2 py-1 text-sm" />
             </label>
-            <Button variant="outline" disabled={!history.length} onClick={exportHistory}>
+            <Button variant="outline" disabled={!history.length || !historyLocale.currency} onClick={exportHistory}>
               <Download className="size-4" aria-hidden />
               {t("Export CSV")}
             </Button>
@@ -267,7 +267,7 @@ export default function EndOfDay() {
                   <th className="py-2 pe-3 text-start">{t("Status")}</th>
                   <th className="py-2 pe-3 text-start">{t("Trigger")}</th>
                   <th className="py-2 pe-3 text-end">{t("Room nights")}</th>
-                  <th className="py-2 pe-3 text-end">{t("Posted {cur}", { cur: cur() })}</th>
+                  <th className="py-2 pe-3 text-end">{t("Posted {cur}", { cur: historyLocale.currency_symbol.trim() || historyLocale.currency })}</th>
                   <th className="py-2 pe-3 text-end">{t("No-shows")}</th>
                   <th className="py-2 pe-3 text-end">{t("Exceptions")}</th>
                   <th className="py-2 text-end">{t("Audit pack")}</th>
@@ -282,7 +282,9 @@ export default function EndOfDay() {
                     </td>
                     <td className="py-2 pe-3 text-muted-ink">{t(r.run_trigger || "Manual")}</td>
                     <td className="py-2 pe-3 text-end tabular-nums">{r.room_charges_posted}</td>
-                    <td className="py-2 pe-3 text-end tabular-nums">{amount(r.amount_posted)}</td>
+                    <td className="py-2 pe-3 text-end tabular-nums">{historyLocale.currency
+                      ? fmtAmount(r.amount_posted, historyLocale.currency, historyLocale.decimals, historyLocale.locale)
+                      : "—"}</td>
                     <td className="py-2 pe-3 text-end tabular-nums">{r.no_shows_flagged}</td>
                     <td className="py-2 pe-3 text-end tabular-nums">{r.exceptions || 0}</td>
                     <td className="py-2 text-end">

@@ -635,9 +635,10 @@ export default function EndOfDayWizard() {
       const tills = state.checks.find(c => c.key === "open_tills")
       if (glTieOutCheck?.summary?.reconciling_items?.some(item => item.till) &&
           (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
-      const out = cutoff
-        ? await runNightAudit(property, { acknowledge, note: cutoff.note })
-        : await runNightAudit(property)
+      const out = await runNightAudit(property, {
+        business_date: state.business_date,
+        ...(cutoff && { acknowledge, note: cutoff.note }),
+      })
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
         setParams({ audit: out.audit })
