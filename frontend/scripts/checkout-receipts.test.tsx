@@ -145,6 +145,18 @@ it("offers the receipt after a room stay payment", async () => {
   expect(receiptLinks().map(a => a.pathname)).toContain("/receipt/F/P")
 })
 
+it.each([
+  [null, "Not fiscal", "Print invoice"],
+  ["unverified", "Fiscal status unavailable", "Print folio"],
+])("shows the matching status and print action for %s", async (state, status, label) => {
+  await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
+    folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-1",
+    fiscal_state: state, fiscal_is_final: false,
+  }]}, /Invoice/)
+  expect(host.textContent).toContain(status)
+  expect([...host.querySelectorAll("a")].map(link => link.textContent?.trim())).toContain(label)
+})
+
 it.each(["pending", "sandbox"])("prints a folio for a %s fiscal document", async scenario => {
   await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
     folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-1",

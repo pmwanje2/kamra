@@ -105,6 +105,38 @@ class TestPaymentReceipt(ReceiptFixture):
 			permission.return_value = False
 			self.assertEqual(receipts._source(dest_doc, child.name).number, f"{dest}/{child.idx}")
 
+	def test_transfer_history_follows_both_legacy_numbers(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		source = frappe.get_doc("Folio", self.folio)
+		dest = open_window(reservation=source.reservation)
+		receipts.record_receipt_print(source.name, self.a)
+		with self.bridge() as (row, pe, _):
+			frappe.db.set_value("Folio Payment", row.name, "payment_entry", pe.name)
+		move = transfer_folio_payment(source.name, self.a, dest, "Split payment", 5)
+		child = move["target_row"]
+		receipts.record_receipt_print(dest, child)
+		dest_doc = frappe.get_doc("Folio", dest)
+		with self.bridge() as (_, pe, _):
+			with patch.object(receipts, "_read_folio", return_value=dest_doc):
+				first = receipts.record_receipt_print(dest, child)
+			second = receipts.record_receipt_print(source.name, self.a)
+			self.assertEqual((first["revision"], second["revision"]), (3, 4))
+			self.assertEqual((first["receipt_no"], second["receipt_no"]), (pe.name, pe.name))
+
+	def test_deposit_history_checks_voucher_and_keeps_row_route(self):
+		from kamra.deposit import deposit_state
+		with self.bridge() as (row, pe, _):
+			doc = receipts._read_folio(self.folio)
+			row.payment_kind = "Security Deposit"
+			res = frappe.get_doc("Reservation", doc.reservation)
+			for owner, expected in ((doc.name, pe.name), ("OTHER", None)):
+				with self.subTest(owner=owner):
+					pe.kamra_ref = owner
+					event = next(h for h in deposit_state(res)["history"] if h.get("payment") == row.name)
+					self.assertEqual((event["folio"], event.get("payment_entry")), (self.folio, expected))
+
 	def test_native_advance(self):
 		with self.bridge() as (_, pe, _):
 			pe.creation = "2026-01-01 09:30:05"

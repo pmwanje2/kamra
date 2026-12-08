@@ -79,7 +79,7 @@ class FolioCreditR5Test(AuditTestCase):
 					self.assertEqual(data["fiscal"]["sales_invoice"], shown_invoice)
 					self.assertEqual(data["fiscal"]["credit_notes"], notes)
 					self.assertIsNone(data["fiscal"]["replaced_by"])
-					if owner == "FOREIGN-FOLIO":
+					if not shown_invoice:
 						self.assertIsNone(data["fiscal"]["outstanding_amount"])
 						self.assertIs(data["document"]["is_final"], False)
 					else:

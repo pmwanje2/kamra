@@ -32,7 +32,7 @@ it.each([["original", 1, "ORIGINAL"], ["copy", 2, "COPY 1"], ["copy", 4, "COPY 3
   try {
     await act(async () => root.render(<MemoryRouter initialEntries={["/receipt/F/A"]}><Routes>
       <Route path="/receipt/:folio/:payment" element={<PaymentReceipt />} /></Routes></MemoryRouter>))
-    expect(node.textContent).toContain("Applied to Tax Invoice SI-42")
+    expect(node.textContent).toContain("Applied to Invoice SI-42")
     expect(node.querySelector("strong[role=status]")?.textContent).toBe(label)
     expect(node.querySelector("button")?.closest('[class~="print:hidden"]')).toBeTruthy()
   } finally { await act(async () => root.unmount()) }

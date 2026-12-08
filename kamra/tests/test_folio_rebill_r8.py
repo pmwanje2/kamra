@@ -12,6 +12,8 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		from kamra.tests.bridge_fields import ensure_bridge_field
+		ensure_bridge_field("Folio", "customer")
 		if not frappe.get_meta("Sales Invoice").has_field("kamra_rebill_of"):
 			from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 			field = create_custom_field("Sales Invoice", {
@@ -39,6 +41,14 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 			"doctype": "Sales Invoice", "name": name, "company": self.company,
 			"currency": "USD", "is_return": 0, "docstatus": 1, "grand_total": 80, **fields,
 		}).db_insert()
+
+	def test_print_excludes_foreign_rebill_from_verified_chain(self):
+		frappe.db.set_value("Sales Invoice", "R8-ROOT", "customer", "Guest payer")
+		frappe.db.set_value("Folio", self.name, "customer", "Guest payer")
+		self.si("OTHER-REBILL", customer="Other payer", grand_total=777, kamra_rebill_of="R8-ROOT")
+		with fiscal_reader({**FISCALISED, "sales_invoice": "R8-ROOT"}):
+			printed = api.folio_invoice(self.name)
+		self.assertEqual((printed["sales_invoice"], printed["settlement_balance"]), ("R8-ROOT", 80))
 
 	def test_repriced_bill_applies_only_active_credits_and_counts_collections_once(self):
 		self.si("R8-REVERSAL", grand_total=-80, is_return=1, return_against="R8-ROOT")
@@ -80,7 +90,7 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 
 	def test_unowned_fiscal_answer_cannot_supply_outstanding_or_finality(self):
 		answer = {**FISCALISED, "sales_invoice": "R8-ROOT", "outstanding_amount": 55}
-		for owner, verified in ((self.name, True), ("FOREIGN", False)):
+		for owner in (self.name, "FOREIGN"):
 			with self.subTest(owner=owner), fiscal_reader(answer):
 				frappe.db.set_value("Sales Invoice", "R8-ROOT", "kamra_ref", owner)
 				native = frappe.has_permission
@@ -89,8 +99,8 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 					printed = api.folio_invoice(self.name)
 				self.assertEqual(printed["net_collectible_balance"], 80)
 				self.assertIsNone(printed["fiscal"]["sales_invoice"])
-				self.assertEqual(printed["document"]["is_final"], verified)
-				self.assertEqual(printed["fiscal"]["outstanding_amount"], 55 if verified else None)
+				self.assertFalse(printed["document"]["is_final"])
+				self.assertIsNone(printed["fiscal"]["outstanding_amount"])
 
 	def group_bills(self):
 		self.si("R8-GUEST-CREDIT", is_return=1, grand_total=-25, return_against="R8-ROOT")

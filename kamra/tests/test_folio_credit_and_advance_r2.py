@@ -48,6 +48,14 @@ class FolioCreditAndAdvanceR2Test(AuditTestCase):
 		get_all, get_list, has_permission = frappe.get_all, frappe.get_list, frappe.has_permission
 		exists, has_column = frappe.db.exists, frappe.db.has_column
 
+		get_doc = frappe.get_doc
+		def read(doctype, *args, **kwargs):
+			if doctype == "Sales Invoice" and len(args) == 1:
+				for invoice in invoices:
+					if invoice.name == args[0]:
+						return invoice
+			return get_doc(doctype, *args, **kwargs)
+
 		def query(doctype, *args, **kwargs):
 			if doctype != "Sales Invoice":
 				return get_all(doctype, *args, **kwargs)
@@ -88,6 +96,7 @@ class FolioCreditAndAdvanceR2Test(AuditTestCase):
 			return field in invoices[0] if doctype == "Sales Invoice" else has_column(doctype, field)
 
 		with (
+			patch.object(frappe, "get_doc", side_effect=read),
 			patch.object(frappe, "get_all", side_effect=query),
 			patch.object(frappe, "get_list", side_effect=scoped_query),
 			patch.object(frappe, "has_permission", side_effect=permitted),
