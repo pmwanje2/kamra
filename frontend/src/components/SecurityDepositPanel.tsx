@@ -49,6 +49,7 @@ export interface SecurityDepositState {
   expires_on?: string | null
   payment_entry?: string | null
   payment?: string | null
+  receipt_number?: string | null
   receipt_folio?: string | null
   pending_capture_payment_entry?: string | null
   preauth_available?: boolean
@@ -390,9 +391,9 @@ export default function SecurityDepositPanel(props: {
               {t("Expires")}: {d.expires_on}
             </span>
           )}
-          {d.payment_entry && d.payment && (d.receipt_folio || d.folio) && (
+          {d.payment && (d.receipt_folio || d.folio) && (
             <a className="font-mono underline" href={receiptPath((d.receipt_folio || d.folio)!, d.payment)}>
-              {t("Receipt")}: {d.payment_entry}
+              {t("Receipt")}{d.receipt_number && " · " + d.receipt_number}
             </a>
           )}
         </div>

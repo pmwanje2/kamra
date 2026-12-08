@@ -723,6 +723,7 @@
   "Appearance": "Apparence",
   "Applied oldest bill first": "Appliqué sur la plus ancienne facture d'abord",
   "Applied to a new function; each can be changed on the function.": "Appliqué à tout nouvel événement ; modifiable sur chaque événement.",
+  "Applied to Invoice {n}": "Imputé sur la facture {n}",
   "Applied to Tax Invoice {n}": "Imputé sur la facture fiscale {n}",
   "Applied to the folios you picked": "Appliqué aux folios sélectionnés",
   "Applies from the current business date for remaining nights; posted nights keep their rate.": "S'applique à compter de la date d'exploitation courante pour les nuits restantes ; les nuits comptabilisées conservent leur tarif.",

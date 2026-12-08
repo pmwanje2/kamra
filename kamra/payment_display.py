@@ -5,7 +5,8 @@ from frappe.utils import get_datetime, getdate
 
 from kamra.authz import require_roles
 from kamra.masters import effective_payment_methods
-from kamra.receipts import _native_link, customer_reference
+from kamra.receipt_voucher import receipt_voucher
+from kamra.receipts import customer_reference
 
 
 def _entry(folio, row):
@@ -13,7 +14,7 @@ def _entry(folio, row):
 	messages = frappe.local.message_log
 	saved = list(messages)
 	try:
-		key, belongs, _, _ = _native_link(folio, row)
+		key, belongs, _, _ = receipt_voucher(folio, row)
 		if belongs and frappe.has_permission("Payment Entry", "read", key):
 			return key, frappe.get_doc("Payment Entry", key)
 	except (frappe.DoesNotExistError, frappe.PermissionError):

@@ -5031,13 +5031,16 @@ def _si_matches_folio_scope(si, prop, prop_currency: str | None) -> bool:
 
 
 def _invoice_customer(doc, prop):
-	company = doc.get("payee_company") if doc.get("payee_type") == "Company" else None
-	if not doc.get("payee_type"):
-		if doc.get("folio_type") == "Group" and doc.get("group_booking"):
-			company = frappe.db.get_value("Group Booking", doc.group_booking, "company")
-		elif doc.get("folio_type") == "Company" and doc.get("reservation"):
-			company = frappe.db.get_value("Reservation", doc.reservation, "company")
-	if company and frappe.get_meta("Corporate Account").has_field("customer"):
+	from kamra.payment_transfers import window_payer
+
+	stay_company = group_company = None
+	if not doc.get("payee_company") and doc.get("payee_type") in (None, "", "Company"):
+		if doc.get("folio_type") == "Company" and doc.get("reservation"):
+			stay_company = frappe.db.get_value("Reservation", doc.reservation, "company")
+		elif doc.get("folio_type") == "Group" and doc.get("group_booking"):
+			group_company = frappe.db.get_value("Group Booking", doc.group_booking, "company")
+	payee, company = window_payer(doc, stay_company, group_company)
+	if payee == "Company" and company and frappe.get_meta("Corporate Account").has_field("customer"):
 		customer = frappe.db.get_value("Corporate Account", company, "customer")
 		if customer:
 			return customer
@@ -5151,30 +5154,22 @@ def _resolve_billing_invoice(doc, prop, currency, reader_invoice):
 	return resolved
 
 
-def _erp_credited_total(si, folio, prop=None, prop_currency: str | None = None) -> float:
-	"""Sum submitted, readable ERP Credit Notes (Sales Invoice with is_return=1)
-	against the active accounting Sales Invoice."""
-	if si is None or not si.get("name"):
-		return 0.0
+def _readable_invoice_returns(si, folio):
+	"""Read submitted returns belonging to the verified invoice and its payer."""
 	try:
 		if not frappe.has_permission("Sales Invoice", ptype="read"):
-			return 0.0
+			return []
 		names = frappe.get_all(
 			"Sales Invoice",
 			filters={"return_against": si.name, "is_return": 1, "docstatus": 1},
 			pluck="name",
 		)
+		if names and getattr(si, "meta", None) and si.meta.has_field("kamra_ref"):
+			from kamra.folio import _readable_invoice_names
+			names = _readable_invoice_names(names)
 	except Exception:
-		return 0.0
-	from decimal import Decimal
-
-	from kamra.ledger import _round_currency
-	from kamra.pricing import _minor_unit
-
-	total = Decimal(0)
-	si_company = si.get("company")
-	si_currency = si.get("currency")
-	places = max(_minor_unit(si_currency or prop_currency), 2)
+		return []
+	returns = []
 	for ret_name in names or []:
 		try:
 			ret = frappe.get_doc("Sales Invoice", ret_name)
@@ -5186,12 +5181,13 @@ def _erp_credited_total(si, folio, prop=None, prop_currency: str | None = None) 
 			continue
 		if ret.get("return_against") != si.name or ret.get("kamra_ref") not in (None, "", folio):
 			continue
-		if si_company and ret.get("company") != si_company:
+		if si.get("company") and ret.get("company") != si.get("company"):
 			continue
-		if si_currency and ret.get("currency") != si_currency:
+		if si.get("currency") and ret.get("currency") != si.get("currency"):
 			continue
-		total += abs(Decimal(str(ret.get("grand_total") or 0)))
-	return _round_currency(total, places)
+		if (ret.get("customer") or None) == (si.get("customer") or None):
+			returns.append(ret)
+	return returns
 
 
 def _clean_accounting_tax_label(tx, rate: float, fallback: str) -> str:
@@ -5281,7 +5277,7 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 			"erp_credited": 0.0,
 		}
 
-	from kamra.ledger import _round_currency
+	from kamra.ledger import _money, _round_currency
 	from kamra.pricing import _minor_unit
 
 	places = max(_minor_unit(si.get("currency") or prop_currency), 2)
@@ -5548,6 +5544,7 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 		head["total"] = _round_currency(head["total"] + float(ln["total"] or 0), places)
 		head["lines"] += ln["row"] not in pairs
 
+	returns = _readable_invoice_returns(si, doc.name)
 	return {
 		"tax_source": "accounting",
 		"tax_summary": tax_summary,
@@ -5556,7 +5553,8 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 		"by_head": by_head,
 		"si": si,
 		"state": "submitted",
-		"erp_credited": _erp_credited_total(si, doc.name, prop=prop, prop_currency=prop_currency),
+		"erp_credited": _round_currency(sum(abs(_money(note.get("grand_total"))) for note in returns), places),
+		"returns": returns,
 	}
 
 
@@ -5867,14 +5865,12 @@ def folio_invoice(folio: str):
 	)
 	credit, owned_invoice = ({}, None)
 	if can_read:
-		projection = doc
 		source = resolved[1]
-		if acct_state == "wrong_customer" or (source and source.name != doc.get("sales_invoice")):
-			projection = frappe._dict(name=doc.name, sales_invoice=source.name if source else None,
-			                          balance=doc.balance, grand_total=doc.grand_total)
-		credit, owned_invoice = _credit_projections([projection], doc.property)[0]
-		if acct_si is not None:
-			owned_invoice = credit["sales_invoice"] = acct_si.name
+		returns = acct_tax.get("returns", [])
+		rebilled = bool(acct_si and source and acct_si.name != source.name)
+		credit, owned_invoice = _credit_projections([doc], doc.property, verified={
+			doc.name: (acct_si, returns, rebilled),
+		})[0]
 	if acct_state == "unavailable" and doc.invoice_number and (
 		owned_invoice or not frappe.db.exists("DocType", "Sales Invoice")
 	):
@@ -5912,7 +5908,7 @@ def folio_invoice(folio: str):
 		else:
 			doc_title = _(fiscal_title(fiscal))
 		matching_accounting_invoice = acct_si is not None and acct_si.name == fiscal["sales_invoice"]
-		fiscal = visible_fiscal_references(fiscal, credit, owned_invoice=owned_invoice)
+		fiscal = visible_fiscal_references(fiscal, credit)
 		if fiscal["state"] == "unverified" and not owns_fiscal:
 			doc_title = _(fiscal_title(fiscal))
 		elif final and not fiscal["sales_invoice"] and not matching_accounting_invoice:

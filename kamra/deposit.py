@@ -1212,6 +1212,13 @@ def _has_permission(doctype: str, ptype: str, doc=None) -> bool:
 	return False
 
 
+def _verified_receipt_number(folio, payment):
+	from kamra.receipt_voucher import receipt_voucher
+
+	number, belongs = receipt_voucher(folio, payment)[:2]
+	return number if belongs else None
+
+
 def deposit_state(res) -> dict:
 	"""What the deposit panel shows: the policy, what is held or authorized,
 	what came out, and which actions are open right now."""
@@ -1288,7 +1295,9 @@ def deposit_state(res) -> dict:
 					legacy_capture_row = (window.name, payment)
 		for idx in sorted(_security_deposit_row_ids(folio_doc)):
 			p = folio_doc.payments[idx]
-			route = {"folio": window.name, "payment": p.name, "payment_entry": p.get("payment_entry")} if can_read else {}
+			route = {}
+			if can_read:
+				route = {"folio": window.name, "payment": p.name, "payment_entry": _verified_receipt_number(window.name, p)}
 			if p.payment_kind == "Security Deposit":
 				history.append({"kind": "Collected", **route, "date": str(p.posting_date),
 				                "mode": p.mode, "amount": flt(p.amount)})
@@ -1372,6 +1381,7 @@ def deposit_state(res) -> dict:
 		"payment_entry": eff["payment_entry"] if capture_visible else None,
 		"payment": capture_payment.get("name") if capture_payment and capture_visible else None,
 		"receipt_folio": capture_folio if capture_visible else None,
+		"receipt_number": _verified_receipt_number(capture_folio, capture_payment) if capture_visible and capture_payment else None,
 		"pending_capture_payment_entry": pending if guest_visible else None,
 		"preauth_available": preauth_available,
 		"history": history,

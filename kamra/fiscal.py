@@ -141,15 +141,13 @@ def fiscal_status(folio, *, reader_lookup=None) -> dict | None:
 	return out
 
 
-def visible_fiscal_references(fiscal: dict, credit: dict, *, owned_invoice=None) -> dict:
+def visible_fiscal_references(fiscal: dict, credit: dict) -> dict:
 	"""Expose bridge references only when the folio's accounting projection verifies them."""
 	invoice = credit.get("sales_invoice")
 	if not invoice or invoice != fiscal["sales_invoice"]:
 		safe = _unverified()
 		safe["sandbox"] = fiscal["sandbox"]
-		if owned_invoice and owned_invoice == fiscal["sales_invoice"]:
-			safe.update(state=fiscal["state"], outstanding_amount=fiscal["outstanding_amount"])
-		elif fiscal["state"] == "pending":
+		if fiscal["state"] == "pending":
 			safe["state"] = "pending"
 		return safe
 	allowed = set(credit.get("credit_notes", []))

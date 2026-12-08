@@ -693,6 +693,7 @@
   "Appearance": "المظهر",
   "Applied oldest bill first": "طُبّق على أقدم فاتورة أولًا",
   "Applied to a new function; each can be changed on the function.": "تُطبَّق على المناسبات الجديدة، ويمكن تغييرها في كل مناسبة.",
+  "Applied to Invoice {n}": "طُبّق على الفاتورة {n}",
   "Applied to Tax Invoice {n}": "طُبّق على الفاتورة الضريبية {n}",
   "Applied to the folios you picked": "طُبِّق على الفواتير التي اخترتها",
   "Applies from the current business date for remaining nights; posted nights keep their rate.": "يسري من تاريخ العمل الحالي على الليالي المتبقية؛ وتحتفظ الليالي المرحّلة بسعرها.",

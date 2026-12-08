@@ -18,6 +18,7 @@ interface Receipt {
   payment: { amount: number; currency: string; mode: string; reference?: string; received_by: string;
     fx_currency?: string; fx_amount?: number; exchange_rate?: number; exchange_rate_date?: string }
   running: { stay_total: number; paid_to_date: number; balance_due: number; credit?: number }
+  applied_tax_invoice?: string | null
   applied_to?: string[]
   legal_note: string
 }
@@ -116,7 +117,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       <dl>{[[t("Stay total"), running.stay_total], [t("Paid to date"), running.paid_to_date],
         [t("Balance due"), running.balance_due], ...(running.credit ? [[t("Credit"), running.credit]] : [])].map(([label, value]) =>
         <div key={label} className="flex justify-between gap-2"><dt>{label}</dt><dd>{money(Number(value))}</dd></div>)}</dl>
-      {doc.applied_to?.map(n => <p key={n}>{t("Applied to Tax Invoice {n}", { n })}</p>)}
+      {doc.applied_to?.map(n => <p key={n}>{n === doc.applied_tax_invoice ? t("Applied to Tax Invoice {n}", { n }) : t("Applied to Invoice {n}", { n })}</p>)}
       <p>{header.kind === "refund" ? t("Refund paid by {mode}.", {mode: tender.mode}) : doc.legal_note && t(doc.legal_note)}</p>
       <footer><p>{t("Received by {name}", { name: tender.received_by })}</p>
         <p className="mt-10 max-w-64 border-t border-control text-sm text-muted-ink">{t("Signature")}</p></footer>

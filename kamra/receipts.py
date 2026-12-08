@@ -11,6 +11,7 @@ from frappe.utils import cint, get_fullname, getdate, now_datetime
 from kamra import localization, stay_position
 from kamra.authz import require_roles
 from kamra.ledger import _money, copy_legend, round_money
+from kamra.receipt_voucher import receipt_voucher
 from kamra.settings import get_setting
 
 
@@ -29,32 +30,6 @@ def _read_folio(name, lock=False):
 	doc = frappe.get_doc("Folio", name, for_update=lock)
 	doc.check_permission("read")
 	return doc
-
-
-def _native_link(folio, row):
-	"""Read only the voucher identity and lifecycle until PE read access is established."""
-	key = row.get("payment_entry") or row.get("reversal_of") or row.reference
-	if not key or not frappe.db.exists("DocType", "Payment Entry"):
-		return None, False, False, None
-	if not frappe.get_meta("Payment Entry").has_field("kamra_ref"):
-		return (key if frappe.db.exists("Payment Entry", key) else None), False, False, None
-	voucher = frappe.db.get_value("Payment Entry", key, ["name", "kamra_ref", "docstatus"], as_dict=True)
-	if not voucher:
-		return None, False, False, None
-	owned = voucher.kamra_ref == folio
-	transfer_source = None
-	if not owned and row.get("payment_entry") == voucher.name and voucher.kamra_ref and (
-		row.get("transferred_from") == voucher.kamra_ref and row.get("transfer_group_key")
-		and row.parent == folio and row.amount > 0 and frappe.has_permission("Folio", "read", voucher.kamra_ref)
-	):
-		owned = bool(frappe.db.exists("Folio Payment", {
-			"parenttype": "Folio", "parentfield": "payments", "parent": voucher.kamra_ref,
-			"transferred_to": folio, "transfer_group_key": row.transfer_group_key,
-			"payment_entry": voucher.name, "amount": -row.amount,
-		}))
-		if owned:
-			transfer_source = voucher.kamra_ref
-	return voucher.name, owned, owned and voucher.docstatus == 2, transfer_source
 
 
 def _closing_reversal(doc, row, originals):
@@ -76,7 +51,7 @@ def _source(doc, payment):
 	if not row:
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
 	link = row.get("payment_entry") or row.get("reversal_of")
-	native_key, belongs, cancelled, transfer_source = _native_link(doc.name, row)
+	native_key, belongs, cancelled, transfer_source = receipt_voucher(doc.name, row)
 	pe = None
 	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
 		pe = frappe.get_doc("Payment Entry", native_key)
@@ -107,6 +82,34 @@ def _history(folio, number):
 	return {"folio": folio, "reprint_of": "Payment Receipt", "internal_number": number}
 
 
+def _transfer_history_keys(folio, source, native):
+	"""All receipt aliases for the original payment and its paired transfer legs."""
+	row = source.row
+	if row.get("transferred_to") or row.get("reversal_of") or not frappe.get_meta("Folio Payment").has_field("payment_entry"):
+		return
+	origin = source.transfer_source or folio
+	payment = row.name
+	if source.transfer_source:
+		key = row.transfer_group_key
+		payment = key.removeprefix("PT:").rpartition(":")[0]
+		idx = frappe.db.get_value("Folio Payment", {"name": payment, "parent": origin,
+			"parenttype": "Folio", "parentfield": "payments", "payment_entry": native}, "idx")
+		if not idx or not key.startswith("PT:"):
+			return
+		yield origin, f"{origin}/{idx}"
+	common = {"parenttype": "Folio", "parentfield": "payments", "payment_entry": native}
+	outgoing = frappe.get_all("Folio Payment", filters={**common, "parent": origin,
+		"transferred_to": ("is", "set"), "amount": ("<", 0)}, fields=["transfer_group_key", "transferred_to", "amount"])
+	legs = {(leg.transfer_group_key, leg.transferred_to, -leg.amount) for leg in outgoing
+	        if (leg.transfer_group_key or "").startswith(f"PT:{payment}:")}
+	if legs:
+		incoming = frappe.get_all("Folio Payment", filters={**common, "transferred_from": origin,
+			"transfer_group_key": ("in", [key for key, _, _ in legs])}, fields=["transfer_group_key", "parent", "amount", "idx"])
+		for leg in incoming:
+			if (leg.transfer_group_key, leg.parent, leg.amount) in legs:
+				yield leg.parent, f"{leg.parent}/{leg.idx}"
+
+
 def _prior_issues(folio, source, lock=False):
 	# A reversal/transfer-out has its own receipt even if it points to the original PE.
 	native = source.native_key if source.native_key in source.history_numbers else None
@@ -115,8 +118,9 @@ def _prior_issues(folio, source, lock=False):
 
 	rows = frappe.qb.DocType("Folio Reprint")
 	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
-	if native and source.transfer_source:
-		scope |= (rows.folio == source.transfer_source) & (rows.internal_number == native)
+	if native:
+		for parent, fallback in _transfer_history_keys(folio, source, native):
+			scope |= (rows.folio == parent) & rows.internal_number.isin((native, fallback))
 	history = frappe.qb.from_(rows).select(rows.name).where((rows.reprint_of == "Payment Receipt") & scope)
 	prior = len((history.for_update() if lock else history).run())
 	if native and frappe.db.table_exists("Comment"):
@@ -210,6 +214,24 @@ def _payment(row, pe, native_key, home):
 	return result
 
 
+def _applied_tax_invoice(doc, applied, prop, pack, locale, currency):
+	"""Use the printed folio's verified invoice when naming an applied reference."""
+	if not applied:
+		return None
+	from kamra.api import _final_fiscal_invoice_title, _resolve_billing_invoice
+	from kamra.fiscal import fiscal_status, is_final
+
+	fiscal = fiscal_status(doc) or {}
+	reader = fiscal.get("sales_invoice")
+	if fiscal and not is_final(fiscal):
+		return None
+	si = _resolve_billing_invoice(doc, prop, currency, reader)[0]
+	if not si or si.name not in applied or (fiscal and reader != si.name):
+		return None
+	title = _final_fiscal_invoice_title(fiscal, si, pack, locale.get("tax_label") or "")
+	return si.name if title == "Tax Invoice" else None
+
+
 @frappe.whitelist(methods=["GET"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
 def payment_receipt(folio: str, payment: str) -> dict:
@@ -235,6 +257,8 @@ def payment_receipt(folio: str, payment: str) -> dict:
 	else:
 		kind, title = ("security_deposit", _("Security Deposit Receipt")) if row.payment_kind == "Security Deposit" else ("payment", _("Payment Receipt"))
 		note = _("Payment received against guest folio.")
+	applied = list(dict.fromkeys(r.reference_name for r in (pe.get("references") or [])
+		if r.reference_doctype == "Sales Invoice" and r.reference_name)) if pe else []
 	return {
 		"header": dict(kind=kind, title=title, receipt_no=source.number, revision=prior_prints + 1,
 			prior_issues=prior_prints, legend="VOID" if void else copy_legend(prior_prints + 1),
@@ -256,8 +280,8 @@ def payment_receipt(folio: str, payment: str) -> dict:
 			room_type=res.room_type, check_in=res.check_in_date, check_out=res.check_out_date, nights=res.nights,
 			pax=cint(res.adults) + cint(res.children), meal_plan=res.meal_plan, group_booking=res.group_booking),
 		"payment": tender, "running": _running(doc),
-		"applied_to": list(dict.fromkeys(r.reference_name for r in (pe.get("references") or [])
-			if r.reference_doctype == "Sales Invoice" and r.reference_name)) if pe else [],
+		"applied_to": applied,
+		"applied_tax_invoice": _applied_tax_invoice(doc, applied, prop, pack, loc, home),
 		"legal_note": note,
 	}
 

@@ -3629,8 +3629,8 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 	return originals, notes, visible, paths
 
 
-def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False):
-	"""Project collectible balances at the property currency's precision."""
+def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False, verified=None):
+	"""Project balances from ledger links or the invoices and returns verified for printing."""
 	if not folios:
 		return []
 	from kamra.ledger import _money
@@ -3638,9 +3638,10 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 
 	currency = property_currency(property)
 	unit = Decimal(1).scaleb(-_minor_unit(currency))
-	originals, notes, visible, paths = _linked_sales_credit_notes(
-		folios, property, currency, read_note_numbers=read_note_numbers, for_update=for_update,
-	)
+	if verified is None:
+		originals, notes, visible, paths = _linked_sales_credit_notes(
+			folios, property, currency, read_note_numbers=read_note_numbers, for_update=for_update,
+		)
 
 	def rounded(value):
 		return _money(value).quantize(unit, rounding=ROUND_HALF_UP)
@@ -3648,25 +3649,32 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 	positions = []
 	for row in folios:
 		name = row.get("name") or row.get("folio")
-		invoice = originals.get(name)
-		returns = notes.get(name, [])
+		if verified is None:
+			invoice = originals.get(name)
+			returns = notes.get(name, [])
+			rebilled = len(paths.get(name, ())) > 1
+		else:
+			invoice, returns, rebilled = verified[name]
+			visible = {note.name for note in returns}
+			if invoice:
+				visible.add(invoice.name)
 		# ERP posts these self-updating returns to their own receivable.
 		# Issuing one does not apply it to the original invoice.
 		credited = rounded(sum(
-			(max(Decimal(0), -_money(n.rounded_total or n.grand_total)) for n in returns
+			(max(Decimal(0), -_money(n.get("rounded_total") or n.grand_total)) for n in returns
 			 if not cint(n.get("update_outstanding_for_self"))),
 			Decimal(0),
 		))
 		posted = rounded(row.get("balance")) if invoice else _money(row.get("balance"))
-		if invoice and len(paths[name]) > 1:
+		if invoice and rebilled:
 			# The original reversal retires the old bill. Carry its net collections
 			# onto the replacement once; only credits on the active bill reduce it.
 			collected = rounded(row.get("grand_total")) - posted
-			posted = rounded(invoice.rounded_total or invoice.grand_total) - collected
+			posted = rounded(invoice.get("rounded_total") or invoice.grand_total) - collected
 		balance = posted - credited
 		status = None
 		if credited:
-			invoice_total = invoice.rounded_total or invoice.grand_total if invoice else row.get("grand_total")
+			invoice_total = invoice.get("rounded_total") or invoice.grand_total if invoice else row.get("grand_total")
 			status = "Credited" if credited >= rounded(invoice_total) else "Partially credited"
 		positions.append(({
 			"sales_invoice": invoice.name if invoice and invoice.name in visible else None,

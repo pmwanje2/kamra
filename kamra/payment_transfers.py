@@ -370,6 +370,20 @@ def transfer_folio_payment(
 	return _with_snapshot_retry(_transfer_once)
 
 
+def window_payer(window, stay_company=None, group_company=None):
+	"""Return the window payee and its explicit or inherited company."""
+	payee_type = window.get("payee_type") or (
+		"Company" if window.get("folio_type") in ("Company", "Group") and (window.get("payee_company") or stay_company or group_company)
+		else "Guest"
+	)
+	eff_company = (
+		window.get("payee_company")
+		or (group_company if window.get("folio_type") == "Group" else None)
+		or (stay_company if window.get("folio_type") == "Company" else None)
+	)
+	return payee_type, eff_company
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor")
 def folio_windows_overview(folio: str) -> dict:
@@ -503,15 +517,7 @@ def folio_windows_overview(folio: str) -> dict:
 	for r, position in zip(rows, positions, strict=True):
 		wn = cint(r.get("window_no"))
 		is_group = r.folio_type == "Group"
-		payee_type = r.get("payee_type") or (
-			"Company" if r.folio_type in ("Company", "Group") and (r.get("payee_company") or stay_company or group_company)
-			else "Guest"
-		)
-		eff_company = (
-			r.get("payee_company")
-			or (group_company if is_group else None)
-			or (stay_company if r.folio_type == "Company" else None)
-		)
+		payee_type, eff_company = window_payer(r, stay_company, group_company)
 		if r.get("bill_to_name"):
 			payee_name = r.bill_to_name
 		elif payee_type == "Company" and eff_company:

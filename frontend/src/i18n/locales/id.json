@@ -81,6 +81,7 @@
   "Amount change ({currency})": "Perubahan jumlah ({currency})",
   "Amount to credit, tax included": "Jumlah yang dikreditkan, termasuk pajak",
   "Amount {cur}": "Jumlah {cur}",
+  "Applied to Invoice {n}": "Diterapkan ke faktur {n}",
   "Applied to Tax Invoice {n}": "Diterapkan pada faktur pajak {n}",
   "Applies from the current business date for remaining nights; posted nights keep their rate.": "Berlaku mulai tanggal bisnis saat ini untuk malam yang tersisa; malam yang sudah diposting tetap memakai tarifnya.",
   "Apply to future nights": "Terapkan ke malam berikutnya",

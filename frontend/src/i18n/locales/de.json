@@ -81,6 +81,7 @@
   "Amount change ({currency})": "Betragsänderung ({currency})",
   "Amount to credit, tax included": "Gutschriftsbetrag inkl. Steuer",
   "Amount {cur}": "Betrag {cur}",
+  "Applied to Invoice {n}": "Angerechnet auf Rechnung {n}",
   "Applied to Tax Invoice {n}": "Auf Steuerrechnung {n} angerechnet",
   "Applies from the current business date for remaining nights; posted nights keep their rate.": "Gilt ab dem aktuellen Geschäftsdatum für die verbleibenden Nächte; bereits gebuchte Nächte behalten ihren Preis.",
   "Apply to future nights": "Auf folgende Nächte anwenden",

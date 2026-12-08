@@ -1679,7 +1679,8 @@ export default function CheckOutDialog(props: {
                             ) : null}
                           </span>
                           {f.status === "Closed" && <span className="rounded bg-surface-raised px-2 py-1 text-xs">
-                            {f.fiscal_sandbox ? t("Test fiscal number - not a valid tax invoice")
+                            {f.fiscal_state === "unverified" ? t("Fiscal status unavailable")
+                              : f.fiscal_sandbox ? t("Test fiscal number - not a valid tax invoice")
                               : f.fiscal_state === "fiscalised" && f.fiscal_is_final ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
                               ? t("Fiscal document pending") : t("Not fiscal")}
                           </span>}
@@ -1695,7 +1696,7 @@ export default function CheckOutDialog(props: {
                               className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline">
                               <Printer className="size-4" aria-hidden />
                               {f.fiscal_is_final && (f.fiscal_state === "fiscalised" || f.fiscal_tax_invoice) ? t("Print tax invoice")
-                                : (f.sales_invoice || f.fiscal_state) && !f.fiscal_is_final ? t("Print folio") : t("Print invoice")}
+                                : f.fiscal_state && !f.fiscal_is_final ? t("Print folio") : t("Print invoice")}
                             </a>
                           ) : !f.has_charges ? (
                             <span className="text-xs text-muted-ink">{t("Nothing to invoice")}</span>

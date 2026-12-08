@@ -688,6 +688,7 @@
   "Appearance": "外观",
   "Applied oldest bill first": "已优先核销最早账单",
   "Applied to a new function; each can be changed on the function.": "应用于新活动；可在各活动上单独修改。",
+  "Applied to Invoice {n}": "已用于发票 {n}",
   "Applied to Tax Invoice {n}": "已用于税务发票 {n}",
   "Applied to the folios you picked": "已应用到所选客账",
   "Applies from the current business date for remaining nights; posted nights keep their rate.": "自当前营业日起适用于剩余晚数；已入账的晚数保持原价。",
