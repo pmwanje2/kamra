@@ -73,6 +73,7 @@ Property is required.,Properti wajib diisi.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Konfirmasikan identitas Anda melalui login terpusat untuk menetapkan PIN.
 No foreign cash payment method is enabled at this property.,Tidak ada metode pembayaran tunai dalam mata uang asing yang diaktifkan di properti ini.
 Fixed Charge Posting Key,Kunci pembukuan biaya tetap
+The folio balance could not be verified.,Saldo folio tidak dapat diverifikasi.
 Audit Status History,Riwayat status untuk audit
 Transferred Charge,Biaya yang dipindahkan
 Transferred Source Reference,Referensi transaksi asal yang dipindahkan

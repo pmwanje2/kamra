@@ -12,7 +12,12 @@ and its advances alone, and only the group's own settlement closes it.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+
 import frappe
+from frappe.tests import IntegrationTestCase
+from werkzeug.wrappers import Request
 
 from kamra import api, ledger
 from kamra import folio as folio_mod
@@ -55,6 +60,64 @@ class GroupBillingTestCase(AuditTestCase):
 			gb.db_set({"master_reservation": stays[0].name, "master_pays": pays})
 		return gb, stays
 
+	def test_pos_group_master_locks_group_before_folios(self):
+		from kamra.pos_interface import pos_post_room_charge
+		from kamra.tests.test_routing_instructions import route
+
+		group, stays = self.group()
+		bill = folio_mod.open_group_folio(group.name)
+		route(["Food & Beverage"], reservation=stays[1].name, target_type="Group Master")
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			posted = pos_post_room_charge(PROP_A, "UT-lock-order", 20, "Dinner", reservation=stays[1].name)
+		self.assertEqual(posted["folio"], bill)
+		locks = [str(call.args[0]).lower() for call in sql.call_args_list
+		         if call.args and "for update" in str(call.args[0]).lower()]
+		group_lock = next(i for i, query in enumerate(locks) if "`tabgroup booking`" in query)
+		folio_lock = next(i for i, query in enumerate(locks) if "`tabfolio`" in query)
+		self.assertLess(group_lock, folio_lock)
+
+	def test_shared_stay_charge_locks_group_before_folios(self):
+		group, stays = self.group()
+		bill = folio_mod.open_group_folio(group.name)
+		stays[1].db_set("share_group_id", "UT-SHARED")
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			posted = self.post(stays[1], "Room", "Shared room night")
+		self.assertEqual(posted["folio"], bill)
+		locks = [str(call.args[0]).lower() for call in sql.call_args_list
+		         if call.args and "for update" in str(call.args[0]).lower()]
+		group_lock = next(i for i, query in enumerate(locks) if "`tabgroup booking`" in query)
+		folio_lock = next(i for i, query in enumerate(locks) if "`tabfolio`" in query)
+		self.assertLess(group_lock, folio_lock)
+
+	def test_extending_shared_advance_bill_locks_group_before_folio_and_charge(self):
+		group, (_, stay, _) = self.group()
+		stay.db_set({"share_group_id": "UT-SHARED", "share_rate_mode": "Split Equal", "is_share_primary": 1})
+		bill = folio_mod.open_group_folio(group.name)
+		first = ledger.force_advance_bill(stay.name, "tonight")
+		self.assertEqual((first["folio"], first["nights_posted"]), (bill, [TODAY]))
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			extended = ledger.force_advance_bill(stay.name, "entire")
+		self.assertEqual((extended["folio"], extended["nights_posted"]), (bill, [d(1)]))
+		locks = [str(call.args[0]).lower() for call in sql.call_args_list
+		         if call.args and "for update" in str(call.args[0]).lower()]
+		group_lock = next(i for i, query in enumerate(locks) if "`tabgroup booking`" in query)
+		folio_lock = next(i for i, query in enumerate(locks)
+		                  if "`tabfolio`" in query or "`tabfolio charge`" in query)
+		self.assertLess(group_lock, folio_lock, locks)
+
+	def test_legacy_group_settlement_does_not_lock_lead_after_group(self):
+		group, (lead, stay, _) = self.group()
+		bill = self.post(stay, "Room", "Legacy group night")["folio"]
+		frappe.db.set_value("Folio", bill, "reservation", lead.name)
+		with patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			settled = api.settle_group_bill(group.name, mode="Cash")
+		self.assertTrue(settled["closed"])
+		locks = [str(call.args[0]).lower() for call in sql.call_args_list
+		         if call.args and "for update" in str(call.args[0]).lower()]
+		group_lock = next(i for i, query in enumerate(locks) if "`tabgroup booking`" in query)
+		self.assertFalse(any("`tabproperty`" in query or "`tabreservation`" in query
+		                     for query in locks[group_lock + 1:]), locks)
+
 	def post(self, res, charge_type, desc, amount=1000, alcohol=0):
 		return api.post_stay_charge(res.name, charge_type, desc, amount,
 		                            is_alcohol=alcohol)
@@ -90,6 +153,69 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(frappe.db.get_value("Folio", bill, "status"), "Open")
 		self.assertEqual(self.post(r2, "Room", "UT R2 late night")["folio"], bill)
 
+	def test_partial_collection_retry_returns_first_receipt(self):
+		gb, (_, res, _) = self.group()
+		bill = self.post(res, "Room", "Night")["folio"]
+		attempt = dict(mode="Cash", amount=100, idempotency_key="group-attempt")
+		first = api.settle_group_bill(gb.name, **attempt)
+		replay = api.settle_group_bill(gb.name, **attempt)
+		doc = frappe.get_doc("Folio", bill)
+		self.assertEqual((len(doc.payments), doc.balance, replay["balance"]), (1, 900, 900))
+		self.assertEqual(first["rows"], [dict(folio=bill, payment=doc.payments[0].name, kind="Payment")])
+		self.assertEqual(replay, first)
+
+	def test_legacy_group_receipt_uses_its_own_balance(self):
+		from kamra.receipts import payment_receipt
+
+		group, (lead, stay, _) = self.group()
+		bill = self.post(stay, "Room", "Group night", amount=1000)["folio"]
+		frappe.db.set_value("Folio", bill, "reservation", lead.name)
+		settled = api.settle_group_bill(group.name, mode="Cash", amount=100)
+		running = payment_receipt(bill, settled["rows"][0]["payment"])["running"]
+		self.assertEqual((running["stay_total"], running["paid_to_date"], running["balance_due"]),
+		                 (1000, 100, 900))
+
+	def test_corporate_reservation_guest_window_receipt(self):
+		from kamra.receipts import payment_receipt
+
+		stay = make_reservation(PROP_A, self.rt, TODAY, d(1), status="Checked In",
+			room=self.rooms[0], company=_corp())
+		window = folio_mod.open_window(reservation=stay.name, window_no=2, payee_type="Guest")
+		payment = api.add_folio_payment(window, "Cash", 20)["payments"][-1]["name"]
+		party = payment_receipt(window, payment)["party"]
+		self.assertTrue(party["guest_name"])
+		self.assertEqual(party["bill_to"], party["guest_name"])
+		frappe.db.set_value("Folio", window, "bill_to_name", "Events Department")
+		self.assertEqual(payment_receipt(window, payment)["party"]["bill_to"], "Events Department")
+
+	def test_company_group_receipt_names_the_billed_party(self):
+		from kamra.receipts import payment_receipt
+
+		group, (_, stay, _) = self.group(company=_corp(), master=False)
+		bill = self.post(stay, "Room", "Company night")["folio"]
+		doc = frappe.get_doc("Folio", bill)
+		self.assertFalse(doc.reservation)
+		self.assertFalse(doc.bill_to_name)
+		self.assertEqual(doc.payee_company, COMPANY)
+		settled = api.settle_group_bill(group.name, mode="Cash", amount=100)
+		payment = settled["rows"][0]["payment"]
+		self.assertEqual(payment_receipt(bill, payment)["party"]["bill_to"], COMPANY)
+		frappe.db.set_value("Folio", bill, "bill_to_name", "Events Department")
+		self.assertEqual(payment_receipt(bill, payment)["party"]["bill_to"], "Events Department")
+
+	def test_city_transfer_has_no_payment_receipt(self):
+		from kamra import receipts
+		gb, (_, res, _) = self.group(company=_corp())
+		bill = self.post(res, "Room", "Night", amount=800)["folio"]
+		api.settle_group_bill(gb.name, to_city_ledger=1)
+		row = frappe.db.get_value("Folio Payment", {"parent": bill, "mode": "Company Credit"})
+		self.assertTrue(row)
+		with self.subTest(surface="group history"):
+			self.assertNotIn(dict(folio=bill, payment=row), api.group_detail(gb.name)["receipts"])
+		for action in (receipts.payment_receipt, receipts.record_receipt_print):
+			with self.subTest(action=action.__name__), self.assertRaises(frappe.ValidationError):
+				action(bill, row)
+
 	def test_settle_group_bill_closes_it(self):
 		gb, (_r1, r2, _r3) = self.group()
 		bill = self.post(r2, "Room", "UT R2 night")["folio"]
@@ -99,6 +225,27 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(frappe.db.get_value("Folio", bill, "status"), "Closed")
 		self.assertTrue(out["invoice_number"])
 		self.assertIn("still in house", out["warning"])
+
+	def test_cash_group_settlement_returns_new_row_and_keeps_bill_receipts(self):
+		gb, (_r1, r2, _r3) = self.group()
+		bill = self.post(r2, "Room", "UT R2 night")["folio"]
+		received = api.add_folio_payment(bill, "Cash", 1020)["payments"][-1]
+		api.refund_folio_payment(bill, amount=10, reason="Guest request", payment_row=received["name"])
+		self.post(r2, "Room", "UT second night")
+		out = api.settle_group_bill(gb.name, mode="Cash")
+		payments = frappe.get_doc("Folio", bill).payments
+		links = [dict(folio=bill, payment=p.name) for p in payments]
+		self.assertEqual(out.get("rows"), [dict(**links[-1], kind="Payment")])
+		self.assertEqual(api.group_detail(gb.name)["receipts"], links)
+
+	def test_reopened_group_includes_legacy_payments(self):
+		gb, (_, res, _) = self.group()
+		bill = self.post(res, "Room", "Legacy receipt")["folio"]
+		row = api.add_folio_payment(bill, "Cash", 20)["payments"][-1]
+		for blank in ("", None):
+			with self.subTest(blank=blank):
+				frappe.db.set_value("Folio Payment", row["name"], "payment_kind", blank)
+				self.assertIn(dict(folio=bill, payment=row["name"]), api.group_detail(gb.name)["receipts"])
 
 	def test_company_group_settles_to_the_city_ledger(self):
 		gb, (_r1, r2, _r3) = self.group(company=_corp())
@@ -145,6 +292,8 @@ class GroupBillingTestCase(AuditTestCase):
 		api.add_folio_payment(bill, "Cash", 500, kind="Advance")
 		own = folio_mod.open_folio(r1)
 		api.add_folio_payment(own, "Cash", 300, kind="Advance")
+		detail = api.group_detail(gb.name)
+		self.assertEqual(detail["receipts"], [{"folio": bill, "payment": frappe.db.get_value("Folio Payment", {"parent": bill})}])
 		self.assertEqual((_held(bill), _held(own)), (500, 300))
 		# the first room never arrives; another room of the group does
 		_check_in(r2)
@@ -321,6 +470,134 @@ class GroupBillingTestCase(AuditTestCase):
 		detail_all_closed = api.group_detail(gb.name)
 		self.assertEqual(detail_all_closed["master_folio_status"], "Closed")
 		self.assertEqual(detail_all_closed["master_folio_balance"], 0.0)
+
+
+def _commit_group_payment(site, group, attempt, *, create_first_window=False):
+	frappe.init(site=site)
+	try:
+		frappe.connect()
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- independent test cashier
+		if create_first_window:
+			first_window = folio_mod.open_group_folio(group)
+			api.add_folio_charge(first_window, "Room", "Night", 1000, gst_rate=0)
+		first = api.settle_group_bill(group, **attempt) if attempt is not None else first_window
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the winner's receipt
+		return first
+	finally:
+		frappe.destroy()
+
+
+class TestGroupReplay(IntegrationTestCase):
+	def test_replay_finds_window_one_when_snapshot_selects_window_two(self):
+		from kamra.tests.test_advance_3dp_precision_r12 import receipt_fixture
+
+		with receipt_fixture("USD") as (_, _, second_window):
+			from kamra.authz import resolve_property_for_pos_profile
+			make_property("UT replay " + frappe.generate_hash(length=8))
+			self.assertIsNone(resolve_property_for_pos_profile(None))
+			group = frappe.get_doc({
+				"doctype": "Group Booking", "property": frappe.db.get_value("Folio", second_window, "property"),
+				"group_name": "Window replay", "check_in_date": TODAY, "check_out_date": d(2),
+				"status": "Confirmed",
+			}).insert()
+			frappe.db.set_value("Folio", second_window, {
+				"folio_type": "Group", "group_booking": group.name, "window_no": 2,
+			})
+			api.add_folio_charge(second_window, "Room", "Night", 1000, gst_rate=0)
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the test folios
+			frappe.db.sql("INSERT INTO `tabToDo` (name, description) VALUES (%s, %s)", (second_window, "caller"))
+			self.assertEqual(api._select_group_folio(group.name, open_only=True).name, second_window)
+			attempt = dict(mode="Cash", amount=100, idempotency_key="window-replay")
+			# Window 1 and its receipt become visible together after our snapshot.
+			with ThreadPoolExecutor(1) as worker:
+				first = worker.submit(
+					_commit_group_payment, frappe.local.site, group.name, attempt, create_first_window=True,
+				).result(timeout=30)
+			first_window = first["rows"][0]["folio"]
+			self.assertNotEqual(first_window, second_window)
+			self.assertIsNone(frappe.db.get_value("Folio", first_window, "property"))
+			with patch.object(frappe.local, "form_dict", frappe._dict()), \
+					patch.object(api, "add_folio_payment", side_effect=frappe.ValidationError("unexpected payment")) as writer:
+				try:
+					replay = api.settle_group_bill(group.name, **attempt)
+				finally:
+					writer.assert_not_called()
+			self.assertEqual(replay, first)
+			self.assertEqual(frappe.db.get_value("ToDo", second_window, "description"), "caller")
+
+	def test_fresh_settlement_rejects_new_preferred_window(self):
+		from kamra.tests.test_advance_3dp_precision_r12 import receipt_fixture
+
+		with receipt_fixture("USD") as (_, _, second_window):
+			group = frappe.get_doc({
+				"doctype": "Group Booking", "property": frappe.db.get_value("Folio", second_window, "property"),
+				"group_name": "Window replay", "check_in_date": TODAY, "check_out_date": d(2),
+				"status": "Confirmed",
+			}).insert()
+			frappe.db.set_value("Folio", second_window, {
+				"folio_type": "Group", "group_booking": group.name, "window_no": 2,
+			})
+			api.add_folio_charge(second_window, "Room", "Night", 1000, gst_rate=0)
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the test folios
+			frappe.db.sql("INSERT INTO `tabToDo` (name, description) VALUES (%s, %s)", (second_window, "caller"))
+			self.assertEqual(api._select_group_folio(group.name, open_only=True).name, second_window)
+			frappe.db.savepoint("caller")
+			with ThreadPoolExecutor(1) as worker:
+				first_window = worker.submit(
+					_commit_group_payment, frappe.local.site, group.name, None, create_first_window=True,
+				).result(timeout=30)
+			self.assertIsNone(frappe.db.get_value("Folio", first_window, "name"))
+			with self.assertRaises(frappe.TimestampMismatchError):
+				api.settle_group_bill(group.name, mode="Cash", amount=100, idempotency_key="fresh-window")
+			self.assertEqual(frappe.db.count("Folio Payment", {"parent": second_window}), 0)
+			frappe.db.rollback(save_point="caller")
+			self.assertEqual(frappe.db.get_value("ToDo", second_window, "description"), "caller")
+
+	def test_v1_replay_preserves_pre_savepoint_insert(self):
+		self._replay(v1=True)
+
+	def test_v2_replay_with_existing_snapshot(self):
+		self._replay(v1=False)
+
+	def _replay(self, *, v1):
+		from kamra.tests.test_advance_3dp_precision_r12 import receipt_fixture
+
+		with receipt_fixture("USD") as (_, bill, _):
+			doc = frappe.get_doc("Folio", bill)
+			group = frappe.get_doc({
+				"doctype": "Group Booking", "property": doc.property, "group_name": "Replay",
+				"check_in_date": TODAY, "check_out_date": d(2), "status": "Confirmed",
+			}).insert()
+			doc.update({"folio_type": "Group", "group_booking": group.name})
+			doc.append("charges", {"posting_date": TODAY, "charge_type": "Room",
+			                       "description": "Night", "qty": 1, "amount": 1000, "gst_rate": 0})
+			folio_mod._recalculate(doc)
+			doc.save()
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the test bill
+			self.assertEqual(frappe.db.sql("SELECT @@tx_isolation")[0][0], "REPEATABLE-READ")
+			if v1:
+				frappe.db.sql("INSERT INTO `tabToDo` (name, description) VALUES (%s, %s)", (bill, "caller"))
+				frappe.db.savepoint("caller")
+				frappe.db.rollback(save_point="caller")
+			self.assertEqual(frappe.db.get_value("Folio", bill, "balance"), 1000)
+			attempt = dict(mode="Cash", amount=100, idempotency_key="same-key")
+			with ThreadPoolExecutor(1) as worker:
+				first = worker.submit(_commit_group_payment, frappe.local.site, group.name, attempt).result(timeout=30)
+			self.assertEqual(frappe.db.count("Folio Payment", {"parent": bill}), 0)
+			method = "kamra.api.settle_group_bill"
+			path = "/api/method/" if v1 else "/api/v2/method/"
+			request = Request.from_values(path=path + method, method="POST")
+			with patch.object(frappe.local, "request", request, create=True), \
+					patch.object(frappe.local, "form_dict", frappe._dict(cmd=method) if v1 else frappe._dict()):
+				replay = api.settle_group_bill(group.name, **attempt)
+			self.assertEqual(replay, first)
+			self.assertEqual(replay["balance"], 900)
+			with folio_mod.current_locking_read():
+				payments = frappe.db.sql("SELECT name FROM `tabFolio Payment` WHERE parent=%s FOR UPDATE", bill)
+			self.assertEqual(list(payments), [(first["rows"][0]["payment"],)])
+			if v1:
+				self.assertEqual(frappe.db.get_value("ToDo", bill, "description"), "caller")
+				frappe.db.release_savepoint("caller")
 
 
 def _check_in(res):

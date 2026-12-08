@@ -711,6 +711,106 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 	def _capture_usd(self, amount=50, **kwargs):
 		return self.deposit.capture_deposit_auth("RES-USD-1", amount, "Damage", **kwargs)
 
+	def test_capture_receipt_prefers_exact_entry_across_windows(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		original = folio["payments"][-1]
+		original.update(name="EXACT", parent=folio["name"])
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**folio, "name": later, "payments": [
+			_Doc({**original, "name": "TEXT", "parent": later, "payment_entry": None})]}
+		state = self.deposit.deposit_state("RES-USD-1")
+		self.assertEqual((state["receipt_folio"], state["payment"]), (folio["name"], "EXACT"))
+
+	def test_capture_uses_original_instead_of_verified_transfer_in(self):
+		self._authorize_usd()
+		self._capture_usd()
+		first = self.site.folios["FOL-USD-1"]
+		payment = first["payments"][-1]
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**first, "name": later, "payments": [
+			_Doc({**payment, "name": "CAPTURE", "parent": later})]}
+		payment.update(name="TRANSFER-IN", parent=first["name"], amount=5, transferred_from=later)
+		with patch.object(self.deposit, "_verified_receipt_number", side_effect=lambda window, row: row.payment_entry):
+			state = self.deposit.deposit_state("RES-USD-1")
+		self.assertEqual((state["receipt_folio"], state["payment"]), (later, "CAPTURE"))
+
+	def test_capture_with_blank_voucher_backlink_preserves_local_receipt(self):
+		self._authorize_usd()
+		self._capture_usd()
+		first = self.site.folios["FOL-USD-1"]
+		first["payments"][-1].update(name="CAPTURE", parent=first["name"])
+		meta = self.deposit.frappe.get_meta
+		with patch.object(self.deposit.frappe, "get_meta", side_effect=lambda dt:
+				SimpleNamespace(has_field=lambda field: field == "kamra_ref") if dt == "Payment Entry" else meta(dt)):
+			for backlink, expected in (("", (first["name"], "CAPTURE")), ("OTHER", (None, None))):
+				self.site.payment_entries[0]["kamra_ref"] = backlink
+				state = self.deposit.deposit_state("RES-USD-1")
+				self.assertEqual((state["receipt_folio"], state["payment"]), expected)
+
+	def test_hold_hides_entry_with_foreign_backlink(self):
+		self._authorize_usd()
+		self._capture_usd()
+		self.site.payment_entries[0]["kamra_ref"] = "OTHER"
+		meta = self.deposit.frappe.get_meta
+		with patch.object(self.deposit.frappe, "get_meta", side_effect=lambda dt:
+				SimpleNamespace(has_field=lambda field: field == "kamra_ref") if dt == "Payment Entry" else meta(dt)):
+			self.assertIsNone(self.deposit.deposit_state("RES-USD-1")["payment_entry"])
+
+	def test_text_only_capture_checks_voucher_backlink(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		folio["payments"][-1].update(name="CAPTURE", parent=folio["name"], payment_entry=None)
+		meta = self.deposit.frappe.get_meta
+		with patch.object(self.deposit.frappe, "get_meta", side_effect=lambda dt:
+				SimpleNamespace(has_field=lambda field: field == "kamra_ref") if dt == "Payment Entry" else meta(dt)):
+			for backlink in ("", "  ", folio["name"], "OTHER"):
+				with self.subTest(backlink=backlink):
+					self.site.payment_entries[0]["kamra_ref"] = backlink
+					state = self.deposit.deposit_state("RES-USD-1")
+					expected = (None, None) if backlink == "OTHER" else (folio["name"], "CAPTURE")
+					self.assertEqual((state["receipt_folio"], state["payment"]), expected)
+
+	def test_stale_capture_link_on_first_window_is_skipped(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		stale = folio["payments"][-1]
+		stale.update(name="STALE", parent=folio["name"])
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**folio, "name": later, "payments": [
+			_Doc({**stale, "name": "CAPTURE", "parent": later})]}
+		with patch.object(self.deposit, "_verified_receipt_number", side_effect=lambda window, row:
+				row.payment_entry if window == later else None):
+			state = self.deposit.deposit_state("RES-USD-1")
+		self.assertEqual((state["receipt_folio"], state["payment"]), (later, "CAPTURE"))
+
+	def test_hidden_folio_masks_history_and_capture_receipt_identifiers(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		original = folio["payments"][-1]
+		original.update(name="CAPTURE", parent=folio["name"], payment_kind="Security Deposit")
+		folio["payments"].append(_Doc({**original, "name": "REFUND", "payment_kind": "Refund", "amount": -5}))
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**folio, "name": later, "payments": [
+			_Doc({**original, "name": "TEXT", "parent": later, "payment_entry": None})]}
+		def permitted(doctype, ptype="read", doc=None, **kw):
+			return not (doctype == "Folio" and ptype == "read" and doc and doc.name == folio["name"])
+
+		with patch.object(self.deposit.frappe, "has_permission", side_effect=permitted), patch.object(
+			sys.modules["kamra.folio"], "_security_deposit_row_ids", lambda f: range(len(f.payments))
+		):
+			state = self.deposit.deposit_state("RES-USD-1")
+		for field in ("payment", "payment_entry", "receipt_folio", "folio"):
+			self.assertIsNone(state.get(field), field)
+		events = [r for r in state["history"] if r["kind"] in ("Collected", "Refunded")]
+		self.assertEqual([r.get("payment") for r in events], [None, None, "TEXT"])
+		for event in events[:2]:
+			self.assertFalse(any(event.get(k) for k in ("folio", "payment", "payment_entry")))
+
 	def test_capture_draft_is_reported_after_refresh_without_posting(self):
 		self._authorize_usd()
 		self.site.permissions["Payment Entry", "submit"] = False

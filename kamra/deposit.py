@@ -1157,6 +1157,7 @@ def refund_deposit(reservation: str, amount: float | None = None,
 	savepoint = "deposit_refund_" + frappe.generate_hash(length=8)
 	frappe.db.savepoint(savepoint)
 	details = []
+	rows = []
 	try:
 		for name, part in allocations:
 			tender = mode or _last_mode(name) or "Cash"
@@ -1169,13 +1170,15 @@ def refund_deposit(reservation: str, amount: float | None = None,
 				_money(dep.collected_amount) - _money(dep.withheld_amount) - _money(dep.refunded_amount), rplaces)
 			_settle_status(dep, res)
 			dep.save(ignore_permissions=True)
-			_refund_folio_payment(name, float(part), tender, text[:140], pin=pin,
+			posted = _refund_folio_payment(name, float(part), tender, text[:140], pin=pin,
 			                      ledger="Deposit", allow_closed=True, security_deposit_refund=True,
 			                      tender_validated=True)
+			rows.append(dict(folio=name, payment=posted.get("refund") or posted.get("reversal"), kind="Refund"))
 			details.append(f"{tender} deposit refund {_fmt_currency(part, display)}")
 		log_action("refund_security_deposit", "Reservation", res.name, res.property,
 		           rationale=", ".join(details))
 		state = deposit_state(res)
+		state["rows"] = rows
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise
@@ -1207,6 +1210,23 @@ def _has_permission(doctype: str, ptype: str, doc=None) -> bool:
 	if frappe.has_permission(doctype, ptype):
 		return True
 	return False
+
+
+def _verified_receipt_number(folio, payment):
+	from kamra.receipt_voucher import receipt_voucher
+
+	number, belongs = receipt_voucher(folio, payment)[:2]
+	return number if belongs else None
+
+
+def _capture_voucher_matches_folio(entry, folio):
+	if not frappe.db.exists("DocType", "Payment Entry"):
+		return False
+	fields = ["docstatus"]
+	if frappe.get_meta("Payment Entry").has_field("kamra_ref"):
+		fields.append("kamra_ref")
+	voucher = frappe.db.get_value("Payment Entry", entry, fields, as_dict=True)
+	return bool(voucher and voucher.docstatus == 1 and (voucher.get("kamra_ref") or "").strip() in ("", folio))
 
 
 def deposit_state(res) -> dict:
@@ -1266,18 +1286,43 @@ def deposit_state(res) -> dict:
 	in_play = res.status in COLLECT_STATUSES
 	history = []
 	from kamra.folio import _security_deposit_row_ids
+	readable_folios = set()
+	capture_row = legacy_capture_row = None
 	identified_refunds = _money(0)
 	for window in frappe.get_all("Folio", filters={"reservation": res.name},
 	                             fields=["name"], order_by="creation asc"):
 		folio_doc = frappe.get_doc("Folio", window.name)
+		can_read = frappe.has_permission("Folio", "read", doc=folio_doc)
+		if can_read:
+			readable_folios.add(window.name)
+		if eff.get("payment_entry") and capture_row is None:
+			for payment in folio_doc.payments:
+				if payment.get("transferred_from") or payment.get("transferred_to") or payment.get("reversal_of"):
+					continue
+				if (payment.get("payment_entry") == eff["payment_entry"]
+						and _verified_receipt_number(window.name, payment) == eff["payment_entry"]):
+					capture_row = (window.name, payment)
+					break
+				if payment.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}":
+					if (not payment.get("payment_entry") and legacy_capture_row is None
+							and _capture_voucher_matches_folio(eff["payment_entry"], window.name)):
+						legacy_capture_row = (window.name, payment)
+					elif (payment.get("payment_entry") == eff["payment_entry"]
+							and _capture_voucher_matches_folio(eff["payment_entry"], window.name)):
+						# Older capture vouchers have no folio backlink. The hold
+						# reference plus entry is stronger than a text-only match.
+						legacy_capture_row = (window.name, payment)
 		for idx in sorted(_security_deposit_row_ids(folio_doc)):
 			p = folio_doc.payments[idx]
+			route = {}
+			if can_read:
+				route = {"folio": window.name, "payment": p.name, "payment_entry": _verified_receipt_number(window.name, p)}
 			if p.payment_kind == "Security Deposit":
-				history.append({"kind": "Collected", "date": str(p.posting_date),
+				history.append({"kind": "Collected", **route, "date": str(p.posting_date),
 				                "mode": p.mode, "amount": flt(p.amount)})
 			elif p.payment_kind == "Refund":
 				identified_refunds -= _money(p.amount)
-				history.append({"kind": "Refunded", "date": str(p.posting_date),
+				history.append({"kind": "Refunded", **route, "date": str(p.posting_date),
 				                "mode": p.mode, "amount": -flt(p.amount)})
 		for c in frappe.get_all(
 				"Folio Charge",
@@ -1318,6 +1363,11 @@ def deposit_state(res) -> dict:
 				"note": ev.get("note") or None,
 			})
 
+	guest_visible = bool(folio and folio.name in readable_folios)
+	capture_folio, capture_payment = capture_row or legacy_capture_row or (None, None)
+	capture_visible = capture_folio in readable_folios if capture_folio else (
+		guest_visible and eff.get("payment_entry") and _capture_voucher_matches_folio(eff["payment_entry"], folio.name)
+	)
 	if status in ("Waived", "Refunded"):
 		due = 0.0
 	elif active_preauth:
@@ -1342,15 +1392,18 @@ def deposit_state(res) -> dict:
 		"held": held,
 		"due": due,
 		"reason": row.reason if row else None,
-		"folio": folio.name if folio else None,
+		"folio": folio.name if guest_visible else None,
 		"folio_credit": max(0.0, -flt(folio.balance)) if folio else 0.0,
 		"preauth_hold": eff["preauth_hold"],
 		"gateway_auth_ref": eff["gateway_auth_ref"],
 		"card_brand": eff["card_brand"],
 		"card_last4": eff["card_last4"],
 		"expires_on": eff["expires_on"],
-		"payment_entry": eff["payment_entry"],
-		"pending_capture_payment_entry": pending,
+		"payment_entry": eff["payment_entry"] if capture_visible else None,
+		"payment": capture_payment.get("name") if capture_payment and capture_visible else None,
+		"receipt_folio": capture_folio if capture_visible else None,
+		"receipt_number": _verified_receipt_number(capture_folio, capture_payment) if capture_visible and capture_payment else None,
+		"pending_capture_payment_entry": pending if guest_visible else None,
 		"preauth_available": preauth_available,
 		"history": history,
 		"can_collect": in_play and status not in ("Waived", "Refunded") and not active_preauth,

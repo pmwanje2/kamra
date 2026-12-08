@@ -2376,7 +2376,7 @@ def _advance_bill_locked(reservation, nights, pin):
 	from frappe.utils import add_days, date_diff, getdate
 
 	from kamra.authz import require_cashier_pin
-	from kamra.folio import open_folio, post_room_night
+	from kamra.folio import lock_room_night_group, open_folio, post_room_night
 
 	# Reservation.load_from_db takes the property inventory lock before the
 	# locking read, including when another transaction just added the first peer.
@@ -2384,6 +2384,7 @@ def _advance_bill_locked(reservation, nights, pin):
 	require_cashier_pin(res.property, pin)
 	if res.status not in ("Confirmed", "Checked In", "Held", "Pending Payment"):
 		frappe.throw("Advance bill only for active reservations.")
+	lock_room_night_group(res)
 	folio_name = open_folio(res)
 	ci = getdate(res.check_in_date)
 	co = getdate(res.check_out_date)
@@ -2739,13 +2740,17 @@ def record_folio_reprint(folio: str, document: str = "Guest Folio",
 	fdoc.check_permission("read")
 	invoice = None
 	if fdoc.status == "Closed" and document not in ("Proforma", "Interim Folio"):
-		from kamra.fiscal import assert_reprintable, fiscal_status, visible_fiscal_references
-		from kamra.folio import reconcile_credit_note_status
+		from kamra.api import _resolve_billing_invoice
+		from kamra.fiscal import assert_reprintable, fiscal_status
+		from kamra.pricing import property_currency
 
 		fiscal = fiscal_status(fdoc)
 		assert_reprintable(fiscal)
-		if fiscal:
-			invoice = visible_fiscal_references(fiscal, reconcile_credit_note_status(fdoc))["sales_invoice"]
+		if fiscal and fiscal.get("sales_invoice"):
+			prop = frappe.get_cached_doc("Property", fdoc.property)
+			si = _resolve_billing_invoice(fdoc, prop, property_currency(fdoc.property), fiscal["sales_invoice"])[0]
+			if si and si.name == fiscal["sales_invoice"]:
+				invoice = si.name
 	number = fdoc.invoice_number
 	if internal_number and document in ("Proforma", "Credit Note"):
 		doctype, field = ("Proforma Folio", "name") if document == "Proforma" else ("Credit Note", "credit_note_number")
@@ -2818,7 +2823,7 @@ def _insert_folio_reprint(folio, property, internal_number, verified_invoice, do
 @require_roles("Front Desk", "Finance", "Kamra Agent", scope={"reprint": "Folio Reprint"})
 def folio_reprint_details(reprint: str) -> dict:
 	"""Read a saved revision with the accounting reference visible to the current reader."""
-	from kamra.folio import _active_folio_invoices, _readable_invoice_names
+	from kamra.api import _resolve_accounting_invoice
 	from kamra.pricing import property_currency
 
 	record = frappe.get_doc("Folio Reprint", reprint)
@@ -2827,22 +2832,16 @@ def folio_reprint_details(reprint: str) -> dict:
 	record.apply_fieldlevel_read_permissions()
 	result = record.as_dict()
 	result["sales_invoice"] = None
-	if snapshot and snapshot != record.internal_number:
+	if not snapshot:
+		result["invoice_number"] = record.internal_number
+	elif snapshot != record.internal_number:
 		folio = frappe.get_doc("Folio", record.folio)
-		if folio.property == record.property and folio.has_permission("read"):
-			company = frappe.get_cached_doc("Property", folio.property).get("company")
-			if company and folio.get("sales_invoice") and frappe.db.exists("DocType", "Sales Invoice"):
-				paths = {}
-				try:
-					if frappe.db.has_column("Sales Invoice", "kamra_ref"):
-						_, paths = _active_folio_invoices(
-							{folio.name: folio.sales_invoice},
-							{"company": company, "currency": property_currency(folio.property)}, ["name"],
-						)
-				except (frappe.DoesNotExistError, frappe.db.TableMissingError):
-					pass
-				if snapshot in paths.get(folio.name, ()) and snapshot in _readable_invoice_names([snapshot]):
-					result["sales_invoice"] = snapshot
+		if folio.property == record.property and folio.has_permission("read") and record.reprint_of != "Payment Receipt":
+			prop = frappe.get_cached_doc("Property", folio.property)
+			invoice, _root, _state = _resolve_accounting_invoice(
+				folio, prop, property_currency(folio.property), candidate=snapshot, saved_revision=True,
+			)
+			result["sales_invoice"] = invoice.name if invoice else None
 		if not result["sales_invoice"]:
 			result["invoice_number"] = record.internal_number
 	return result

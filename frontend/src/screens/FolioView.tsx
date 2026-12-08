@@ -1904,7 +1904,7 @@ export default function FolioView() {
                         <span className={Number(p.amount) < 0 ? "font-medium text-danger-text" : ""}>
                           <span dir="ltr" className="inline-block tabular-nums">{docCurrency} {fmt(p.amount)}</span>
                         </span>
-                        <Link className="text-accent-ink underline print:hidden" to={`/receipt/${encodeURIComponent(folio.name)}/${encodeURIComponent(p.name)}`}>{t("Receipt")}</Link>
+                        {p.mode !== "Company Credit" && <Link className="text-accent-ink underline print:hidden" to={`/receipt/${encodeURIComponent(folio.name)}/${encodeURIComponent(p.name)}`}>{t("Receipt")}</Link>}
                         {canTransferRow && (
                           <button
                             type="button"

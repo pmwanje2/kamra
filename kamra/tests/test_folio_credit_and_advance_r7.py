@@ -99,12 +99,12 @@ class RebillCreditTest(OwnedSalesInvoiceFixture, AuditTestCase):
 		for key in ("sales_invoice", "fdn", "verification_code", "qr", "issued", "efris_status"):
 			self.assertIsNone(printed["fiscal"].get(key), key)
 
-	def test_front_desk_sees_credit_position_without_accounting_identifiers(self):
+	def test_front_desk_without_invoice_read_sees_only_folio_balance(self):
 		user = ensure_user("r7-desk@example.test", ["Front Desk"])
 		frappe.set_user(user)  # nosemgrep: frappe-setuser -- verify the desk's public print projection
-		self.check_restricted_print(25, 55)
+		self.check_restricted_print(0, 80)
 
-	def test_document_denial_on_any_ancestor_preserves_only_the_credit_position(self):
+	def test_document_denial_on_any_ancestor_excludes_invoice_amounts(self):
 		native = frappe.has_permission
 		for denied in ("R7-ROOT", "R7-FIRST", "R7-LATEST"):
 			def permitted(doctype=None, *args, doc=None, **kwargs):
@@ -113,7 +113,7 @@ class RebillCreditTest(OwnedSalesInvoiceFixture, AuditTestCase):
 				return native(doctype, *args, doc=doc, **kwargs)
 
 			with self.subTest(denied=denied), patch.object(frappe, "has_permission", side_effect=permitted):
-				self.check_restricted_print(25, 55)
+				self.check_restricted_print(0, 80)
 
 	def test_invalid_ancestry_cannot_establish_ownership_even_with_a_backlink_on_the_tip(self):
 		for name, field, invalid in (

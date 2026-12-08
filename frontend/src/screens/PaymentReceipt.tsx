@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { useParams } from "react-router-dom"
 import { frappeFetch, serverError } from "../lib/api"
@@ -18,6 +18,8 @@ interface Receipt {
   payment: { amount: number; currency: string; mode: string; reference?: string; received_by: string;
     fx_currency?: string; fx_amount?: number; exchange_rate?: number; exchange_rate_date?: string }
   running: { stay_total: number; paid_to_date: number; balance_due: number; credit?: number }
+  applied_tax_invoice?: string | null
+  applied_to?: string[]
   legal_note: string
 }
 
@@ -41,15 +43,23 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    let active = true
-    const params = new URLSearchParams({ folio, payment, _lang: serverLang(lang) })
-    frappeFetch<{message: Receipt}>(`/api/method/kamra.receipts.payment_receipt?${params}`)
-      .then(({ message }) => { if (active) setDoc(message) })
-      .catch(e => { if (active) setError(serverError(e)) })
-    return () => { active = false }
-  }, [folio, payment, lang, refresh])
+  const activeRef = useRef(false)
+  useLayoutEffect(() => {
+    activeRef.current = true
+    return () => { activeRef.current = false }
+  }, [folio, payment])
+  const seqRef = useRef(0)
+  const refreshReceipt = useCallback(async () => {
+    const seq = ++seqRef.current
+    const params = new URLSearchParams({ folio, payment, _lang: serverLang() })
+    try {
+      const { message } = await frappeFetch<{message: Receipt}>(`/api/method/kamra.receipts.payment_receipt?${params}`)
+      if (activeRef.current && seq === seqRef.current) setDoc(message)
+    } catch (e) {
+      if (activeRef.current && seq === seqRef.current) setError(serverError(e))
+    }
+  }, [folio, payment])
+  useEffect(() => { void refreshReceipt() }, [lang, refreshReceipt])
   if (!doc) return <p role="status">{error || t("Loading…")}</p>
   const { header, property, party, stay, running, payment: tender } = doc
   const money = (amount: number, currency = property.currency) => new Intl.NumberFormat(property.locale || undefined,
@@ -71,19 +81,29 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     setBusy(true)
     setError("")
     try {
-      const { message } = await frappeFetch<{message: Pick<Receipt["header"], "status" | "revision">}>(
+      const { message } = await frappeFetch<{message?: {receipt?: Receipt | null}}>(
         "/api/method/kamra.receipts.record_receipt_print", {
-          method: "POST", body: JSON.stringify({ folio, payment, reason }), allowRetry: false,
+          method: "POST", body: JSON.stringify({ folio, payment, reason, _lang: serverLang(lang) }), allowRetry: false,
         })
-      flushSync(() => setDoc(prev => prev && ({ ...prev, header: { ...prev.header, ...message } })))
+      if (!activeRef.current) return
+      const printed = message?.receipt
+      if (!printed) {
+        await refreshReceipt()
+        return
+      }
+      seqRef.current += 1
+      flushSync(() => { if (activeRef.current) setDoc(printed) })
+      if (!activeRef.current) return
       setReason("")
       window.print()
+      if (!activeRef.current) return
       setDoc(prev => prev && ({ ...prev, header: { ...prev.header,
-        status: message.status === "void" ? "void" : "copy", revision: message.revision + 1 } }))
+        status: printed.header.status === "void" ? "void" : "copy", revision: printed.header.revision + 1 } }))
     } catch (e) {
+      if (!activeRef.current) return
       setError(serverError(e))
-      setRefresh(count => count + 1)
-    } finally { setBusy(false) }
+      await refreshReceipt()
+    } finally { if (activeRef.current) setBusy(false) }
   }
   return <main className="mx-auto max-w-3xl p-4 text-ink print:p-0">
     <style>{thermal ? "@page { size: auto; margin: 0 }" : "@page { size: A4; margin: 15mm }"}</style>
@@ -115,6 +135,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       <dl>{[[t("Stay total"), running.stay_total], [t("Paid to date"), running.paid_to_date],
         [t("Balance due"), running.balance_due], ...(running.credit ? [[t("Credit"), running.credit]] : [])].map(([label, value]) =>
         <div key={label} className="flex justify-between gap-2"><dt>{label}</dt><dd>{money(Number(value))}</dd></div>)}</dl>
+      {doc.applied_to?.map(n => <p key={n}>{n === doc.applied_tax_invoice ? t("Applied to Tax Invoice {n}", { n }) : t("Applied to Invoice {n}", { n })}</p>)}
       <p>{header.kind === "refund" ? t("Refund paid by {mode}.", {mode: tender.mode}) : doc.legal_note && t(doc.legal_note)}</p>
       <footer><p>{t("Received by {name}", { name: tender.received_by })}</p>
         <p className="mt-10 max-w-64 border-t border-control text-sm text-muted-ink">{t("Signature")}</p></footer>

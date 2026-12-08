@@ -54,6 +54,17 @@ class SettlementActions(OwnedSalesInvoiceFixture):
 		self.rebill(110, 80)
 		self.check_departure(30, 0)
 
+	def test_cashier_cannot_close_underpaid_rebill_without_invoice_access(self):
+		self.rebill(110, 80)
+		has_permission = frappe.has_permission
+		def cashier_permission(doctype, *args, **kwargs):
+			return False if doctype == "Sales Invoice" else has_permission(doctype, *args, **kwargs)
+
+		with patch.object(frappe, "has_permission", side_effect=cashier_permission):
+			with self.assertRaises((frappe.ValidationError, frappe.PermissionError)):
+				folio.close_folio(self.bill)
+		self.assertEqual(frappe.db.get_value("Folio", self.bill, "status"), "Open")
+
 	def test_checkout_with_negative_posted_balance(self):
 		self.rebill(110, 85)
 		self.check_departure(25, 0)

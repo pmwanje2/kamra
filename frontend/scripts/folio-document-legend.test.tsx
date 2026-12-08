@@ -78,7 +78,8 @@ it("labels the closed invoice action at checkout", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   rpc.mockImplementation(async (method: string) => method.endsWith("checkout_context") ? {
     reservation: { name: "S1", status: "Checked Out" }, currency: "UGX",
-    folios: [{ folio: "R11", folio_type: "Guest", status: "Closed", invoice_number: "INV" }],
+    folios: [{ folio: "R11", folio_type: "Guest", status: "Closed", invoice_number: "INV",
+      sales_invoice: "SI-1", accounting_invoice_resolved: true }],
     groups: {}, totals: {}, billing: { rules: [] }, actions: {}, sop: { steps: [] },
     collect: [], refunds: [], notices: [], pending_bills: [], blockers: [], companions: [],
     city_ledger: [], payment_modes: [], settled: true, till: { open: true },

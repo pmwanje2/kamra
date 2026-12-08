@@ -420,8 +420,11 @@ def payment_folio_for_update(name, *, lock_standalone=False):
 	from kamra.api import _with_snapshot_retry
 
 	def load_locked():
-		reservation = frappe.db.get_value("Folio", name, "reservation")
-		if not reservation and (not lock_standalone or not hasattr(frappe.db, "transaction_writes")):
+		# A legacy Group folio can name its lead room without owning its guest deposits.
+		scope = frappe.db.get_value("Folio", name, ["folio_type", "reservation"], as_dict=True)
+		group_bill = scope and scope.folio_type == "Group"
+		reservation = scope.reservation if scope and not group_bill else None
+		if not reservation and not group_bill and (not lock_standalone or not hasattr(frappe.db, "transaction_writes")):
 			return frappe.get_doc("Folio", name)
 		if _snapshot_isolation_enabled():
 			if reservation:
@@ -1038,6 +1041,9 @@ def window_folio(reservation: str | None = None, group_booking: str | None = Non
 	(invoiced), a new one opens for it with the same payee; a window never
 	used opens now (a stay's window 1 through open_folio, with its one-time
 	fees)."""
+	if group_booking:
+		# Direct routed postings also serialize on the group before its window.
+		frappe.db.get_value("Group Booking", group_booking, "name", for_update=True)
 	key = _window_key(reservation, group_booking)
 	n = int(window_no or 1)
 	open_filters = {**key, "window_no": n, "status": "Open", "invoice_number": ("is", "not set")}
@@ -2169,6 +2175,15 @@ def provision_same_day_allowances(res, date):
 	void_unsold_same_day(res, day=day, keep=keep)
 
 
+def lock_room_night_group(reservation):
+	"""Lock share payers and the posting master before opening or checking any bill."""
+	if reservation.get("group_booking"):
+		if reservation.get("share_group_id"):
+			from kamra.shares import _member_rows
+			_member_rows(reservation, lock=True)
+		frappe.db.get_value("Group Booking", reservation.group_booking, "name", for_update=True)
+
+
 def post_room_night(reservation, date, folios=None, *, room_posted: list | None = None,
                     package_stats: dict | None = None, advance_bill: bool = False) -> bool:
 	"""Post one night's room (and meal plan / package elements) charge, routed by the
@@ -2186,6 +2201,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 		lock_property_for_inventory(reservation.property)
 		reservation = frappe.get_doc("Reservation", reservation.name, for_update=True)
 		shared = bool(reservation.get("share_group_id"))
+	lock_room_night_group(reservation)
 	if getdate(date) < getdate(reservation.check_in_date):
 		frappe.throw(frappe._("Cannot post a room night before check-in ({0}).").format(reservation.check_in_date))
 	dates = night_charge_dates(reservation.property, date)
@@ -3293,7 +3309,7 @@ def close_folio(folio_name: str) -> str:
 		if hasattr(_ledger_mod, "sync_folio_rounding_ledger"):
 			_ledger_mod.sync_folio_rounding_ledger(folio)
 	from kamra.ledger import _format_currency_amount
-	balance = settlement_balance(folio)
+	balance = settlement_balance(folio, for_update=True)
 	if balance:
 		if balance > 0:
 			frappe.throw(frappe._(
@@ -3564,7 +3580,7 @@ def _settlement_invoice_rows(*, filters, fields, order_by, for_update):
 	return frappe.get_all("Sales Invoice", filters=filters, fields=fields, order_by=order_by)
 
 
-def _active_folio_invoices(links, scope, fields, *, fetch=None, for_update=False):
+def _active_folio_invoices(links, scope, fields, *, fetch=None, for_update=False, saved_revision=False):
 	"""Choose submitted descendants only after verifying every edge from the owned root."""
 	try:
 		has_rebill = frappe.db.has_column("Sales Invoice", "kamra_rebill_of")
@@ -3583,6 +3599,9 @@ def _active_folio_invoices(links, scope, fields, *, fetch=None, for_update=False
 			)
 
 	anchors, paths = _verified_invoice_anchors(links, fetch)
+	if saved_revision:
+		# A historical revision belongs to its original invoice even after a rebill.
+		return anchors, paths
 	active = {folio: si for folio, si in anchors.items() if si.docstatus == 1}
 	frontier = {si.name: (folio, paths[folio]) for folio, si in anchors.items()} if has_rebill else {}
 	invalid = set()
@@ -3610,13 +3629,24 @@ def _active_folio_invoices(links, scope, fields, *, fetch=None, for_update=False
 	return active, paths
 
 
-def _readable_invoice_names(names, *, filter_list=True):
+def _readable_invoice_names(names, *, filter_list=True, for_update=False):
 	"""Apply list restrictions and native document-read hooks before exposing a reference."""
 	try:
 		if filter_list and names:
-			names = frappe.get_list("Sales Invoice", filters={"name": ("in", list(names))},
-			                        pluck="name", limit=0)
-		return {name for name in names if frappe.has_permission("Sales Invoice", ptype="read", doc=name)}
+			filters = {"name": ("in", list(names))}
+			if for_update:
+				# A retry can see a newly committed rebill or return. Use a current
+				# read for the permission-filtered list as well as the amounts.
+				names = frappe.qb.get_query("Sales Invoice", fields=["name"], filters=filters,
+				                            ignore_permissions=False, for_update=True).run(pluck="name")
+			else:
+				names = frappe.get_list("Sales Invoice", filters=filters, pluck="name", limit=0)
+		readable = set()
+		for name in names:
+			doc = frappe.get_doc("Sales Invoice", name, for_update=True) if for_update else name
+			if frappe.has_permission("Sales Invoice", ptype="read", doc=doc):
+				readable.add(name)
+		return readable
 	except (frappe.PermissionError, frappe.DoesNotExistError, frappe.db.TableMissingError):
 		return set()
 
@@ -3664,7 +3694,7 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 		for folio, invoice in links.items()
 	}
 	visible = set()
-	if read_note_numbers and frappe.has_permission("Sales Invoice", ptype="read"):
+	if read_note_numbers:
 		names = set(links.values()) | {note.name for linked_notes in notes.values() for note in linked_notes}
 		for path in paths.values():
 			names.update(path)
@@ -3675,11 +3705,11 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 			if has_backlink:
 				visible.add(invoice)
 			visible.update(note.name for note in notes[folio] if note.name in readable)
-	return originals, notes, visible, paths
+	return originals, notes, visible if read_note_numbers else set(), paths
 
 
-def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False):
-	"""Project collectible balances at the property currency's precision."""
+def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False, verified=None, require_complete=False):
+	"""Project balances from ledger links or the invoices and returns verified for printing."""
 	if not folios:
 		return []
 	from kamra.ledger import _money
@@ -3687,9 +3717,44 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 
 	currency = property_currency(property)
 	unit = Decimal(1).scaleb(-_minor_unit(currency))
-	originals, notes, visible, paths = _linked_sales_credit_notes(
-		folios, property, currency, read_note_numbers=read_note_numbers, for_update=for_update,
-	)
+	originals, notes, visible, paths = {}, {}, set(), {}
+	if not frappe.db.exists("DocType", "Sales Invoice") or not frappe.has_permission("Sales Invoice", ptype="read"):
+		verified = {}
+	elif verified is None:
+		from functools import cache
+		from kamra.api import _readable_invoice_returns, _resolve_billing_invoice
+		from kamra.fiscal import fiscal_status, lookup_fiscal_reader
+
+		try:
+			has_payer = frappe.db.has_column("Sales Invoice", "customer")
+		except (frappe.DoesNotExistError, frappe.db.TableMissingError):
+			has_payer = False
+		names = [row.get("name") or row.get("folio") for row in folios]
+		fields = ["name", "status", "reservation", "folio_type", "guest", "group_booking", "payee_company", "payee_type",
+		          *sales_invoice_field()]
+		if frappe.get_meta("Folio").has_field("customer"):
+			fields.append("customer")
+		filters = {"property": property, "name": ("in", names)}
+		if for_update:
+			docs = frappe.db.get_values("Folio", filters, fields, as_dict=True, for_update=True)
+		else:
+			docs = frappe.get_all("Folio", filters=filters, fields=fields, limit=0)
+		prop = frappe.get_cached_doc("Property", property)
+		reader_lookup = cache(lookup_fiscal_reader)
+		verified = {}
+		for doc in docs:
+			fiscal = fiscal_status(doc, reader_lookup=reader_lookup) or {}
+			reader = fiscal.get("sales_invoice")
+			if not has_payer and not reader:
+				continue
+			invoice, root, _state = _resolve_billing_invoice(doc, prop, currency, reader, for_update=for_update)
+			returns = _readable_invoice_returns(invoice, doc.name, for_update=for_update, require_complete=require_complete) if invoice else []
+			verified[doc.name] = (invoice, returns, bool(invoice and root and invoice.name != root.name))
+		if not has_payer:
+			legacy = [row for row in folios if (row.get("name") or row.get("folio")) not in verified]
+			originals, notes, visible, paths = _linked_sales_credit_notes(
+				legacy, property, currency, read_note_numbers=read_note_numbers, for_update=for_update,
+			)
 
 	def rounded(value):
 		return _money(value).quantize(unit, rounding=ROUND_HALF_UP)
@@ -3697,25 +3762,33 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 	positions = []
 	for row in folios:
 		name = row.get("name") or row.get("folio")
-		invoice = originals.get(name)
-		returns = notes.get(name, [])
+		if name not in verified:
+			invoice = originals.get(name)
+			returns = notes.get(name, [])
+			rebilled = len(paths.get(name, ())) > 1
+		else:
+			invoice, returns, rebilled = verified[name]
+			if read_note_numbers:
+				visible.update(note.name for note in returns)
+				if invoice:
+					visible.add(invoice.name)
 		# ERP posts these self-updating returns to their own receivable.
 		# Issuing one does not apply it to the original invoice.
 		credited = rounded(sum(
-			(max(Decimal(0), -_money(n.rounded_total or n.grand_total)) for n in returns
+			(max(Decimal(0), -_money(n.get("rounded_total") or n.grand_total)) for n in returns
 			 if not cint(n.get("update_outstanding_for_self"))),
 			Decimal(0),
 		))
 		posted = rounded(row.get("balance")) if invoice else _money(row.get("balance"))
-		if invoice and len(paths[name]) > 1:
+		if invoice and rebilled:
 			# The original reversal retires the old bill. Carry its net collections
 			# onto the replacement once; only credits on the active bill reduce it.
 			collected = rounded(row.get("grand_total")) - posted
-			posted = rounded(invoice.rounded_total or invoice.grand_total) - collected
+			posted = rounded(invoice.get("rounded_total") or invoice.grand_total) - collected
 		balance = posted - credited
 		status = None
 		if credited:
-			invoice_total = invoice.rounded_total or invoice.grand_total if invoice else row.get("grand_total")
+			invoice_total = invoice.get("rounded_total") or invoice.grand_total if invoice else row.get("grand_total")
 			status = "Credited" if credited >= rounded(invoice_total) else "Partially credited"
 		positions.append(({
 			"sales_invoice": invoice.name if invoice and invoice.name in visible else None,
@@ -3734,21 +3807,22 @@ def credit_note_positions(folios, property: str, *, read_note_numbers: bool = Tr
 
 def settlement_balance(doc, *, for_update=False):
 	"""Amount to collect (positive) or refund (negative) after applied credits and rebills."""
-	if not bridge_invoice(doc):
+	if not bridge_invoice(doc) and doc.get("status") != "Closed":
 		return doc.balance or 0
 	# A locked folio needs current reads of its invoice chain and returns as well.
-	position, _ = _credit_projections([doc], doc.property, read_note_numbers=False, for_update=for_update)[0]
+	position, verified_invoice = _credit_projections([doc], doc.property, read_note_numbers=False, for_update=for_update, require_complete=True)[0]
+	if bridge_invoice(doc) and not verified_invoice:
+		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
 	return position["settlement_balance"]
 
 
 def project_settlement_balances(rows, property):
 	"""Replace posted balances on transient report rows with their signed settlement amounts."""
-	if not rows or not sales_invoice_field():
+	if not rows or not frappe.db.exists("DocType", "Sales Invoice"):
 		return
 	linked = frappe.get_all(
-		"Folio", filters={"property": property, "name": ("in", [row.name for row in rows]),
-		                  "sales_invoice": ("is", "set")},
-		fields=["name", "balance", "grand_total", "sales_invoice"], limit=0,
+		"Folio", filters={"property": property, "name": ("in", [row.name for row in rows])},
+		fields=["name", "balance", "grand_total", *sales_invoice_field()], limit=0,
 	)
 	positions = credit_note_positions(linked, property, read_note_numbers=False)
 	balances = {row.name: position["settlement_balance"] for row, position in zip(linked, positions, strict=True)}
@@ -3772,6 +3846,24 @@ def invoiced(folio) -> bool:
 	"""The bill was invoiced: here (invoice_number) or by the bridge, whose
 	check-out close sets only its Sales Invoice (sales_invoice)."""
 	return bool(folio.get("invoice_number") or bridge_invoice(folio))
+
+
+def receipt_rows(folio_filters, *, kinds=()):
+	"""Return receipt route identifiers for payment rows on readable folios."""
+	if not frappe.has_permission("Folio", "read"):
+		return []
+	folios = frappe.get_list("Folio", filters=folio_filters, pluck="name", limit_page_length=0)
+	if not folios:
+		return []
+	filters = {"parenttype": "Folio", "parentfield": "payments", "parent": ("in", folios)}
+	filters["mode"] = ("!=", "Company Credit")
+	or_filters = []
+	if kinds:
+		or_filters.append(["payment_kind", "in", list(kinds)])
+		if "Payment" in kinds:
+			or_filters.append(["payment_kind", "is", "not set"])
+	return frappe.get_all("Folio Payment", filters=filters, or_filters=or_filters, fields=["parent as folio", "name as payment"],
+	                      order_by="parent asc, idx asc", limit_page_length=0)
 
 
 def visible_payment_rows(payments):
