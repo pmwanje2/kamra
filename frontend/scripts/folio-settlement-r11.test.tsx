@@ -106,3 +106,17 @@ it("lets a Revenue Manager open and deliver the issued snapshot without generati
     expect(rpc.mock.calls.map(([method]) => method)).not.toContain("kamra.api.folio_invoice")
   } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
 })
+
+it("shows the empty state when Frappe returns {} for an unissued proforma", async () => {
+  const api = await vi.importActual<typeof import("../src/lib/api")>("../src/lib/api")
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})))
+  rpc.mockImplementationOnce(api.call)
+  auth.roles = ["Revenue Manager"]
+  auth.proformaDeliveryOnly = true
+  const view = await openBill("UGX", 0)
+  try {
+    expect(fetch).toHaveBeenCalledWith("/api/method/kamra.api.latest_folio_proforma", expect.anything())
+    expect(view.host.querySelector('[role="status"]')?.textContent).toBe("Nothing to show.")
+    expect(view.button("Email")).toBeUndefined()
+  } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
+})

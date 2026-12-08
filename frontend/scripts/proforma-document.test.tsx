@@ -48,3 +48,39 @@ it("downloads the issued PDF and reports email resend refusal", async () => {
     vi.unstubAllGlobals()
   }
 })
+
+const windowInvoice = {
+  property: { name: "Hotel", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG" },
+  folio: { name: "F-7", payments_total: 99.75, charges: [] },
+  stay: {}, guest: { name: "Stay Guest" }, projected_lines: [],
+  payments: [{ row: "R-1", posting_date: "2026-12-01", amount: 99.75, mode: "Cash" }],
+  estimate: { balance: 0.25, grand_total: 100 },
+}
+
+it("preserves recorded UGX receipts and outstanding fractions alongside whole totals", async () => {
+  const { ProformaDocument } = await import("../src/components/ProformaDocument")
+  const host = document.createElement("div")
+  host.innerHTML = renderToStaticMarkup(<ProformaDocument payload={{ proforma: "PF-7", invoice: windowInvoice }} />)
+  expect([...host.querySelectorAll("dd")].map(cell => cell.textContent)).toEqual(["UGX 100", "UGX 99.75", "UGX 0.25"])
+  expect(host.querySelector("li")?.textContent).toContain("UGX 99.75")
+})
+
+it.each([["Billing Company", true], ["Stay Guest", false]])("addresses the estimate to %s", async (name, separateGuest) => {
+  const { ProformaDocument } = await import("../src/components/ProformaDocument")
+  const invoice = { ...windowInvoice, bill_to: { name } }
+  const host = document.createElement("div")
+  host.innerHTML = renderToStaticMarkup(<ProformaDocument payload={{ proforma: "PF-7", invoice }} />)
+  const addressee = host.querySelector("section")?.textContent
+  expect(addressee).toContain(`Bill to: ${name}`)
+  expect(addressee?.includes("Guest: Stay Guest")).toBe(separateGuest)
+  expect(addressee?.match(/Stay Guest/g)).toHaveLength(1)
+})
+
+it.each([["UGX", "0.125"], ["USD", "0.13"], ["KWD", "0.125"]])("uses the saved credit and %s precision", async (currency, expected) => {
+  const { ProformaDocument } = await import("../src/components/ProformaDocument")
+  const invoice = { ...windowInvoice, property: { name: "Hotel", currency, currency_symbol: currency + " ", locale: "en-GB" },
+    estimate: { balance: -0.125, grand_total: 0 } }
+  const host = document.createElement("div")
+  host.innerHTML = renderToStaticMarkup(<ProformaDocument payload={{ proforma: "PF-7", invoice }} />)
+  expect(host.querySelector("dd:last-child")?.textContent).toBe(currency + " " + expected)
+})

@@ -287,3 +287,31 @@ class BookingDocuments(AuditTestCase):
 		html = pdf.call_args.args[0]
 		for value in ("UGX 99.75", "Estimated total: UGX 100</p>", "Estimated balance due: UGX 0.25"):
 			self.assertIn(value, html)
+
+	def test_reopened_window_keeps_issued_bill_to_name(self):
+		agent = frappe.get_doc({"doctype": "Travel Agent", "agent_name": "UT Issued Payee"}).insert()
+		window = folio.open_window(self.res.name, payee_type="Travel Agent", payee_agent=agent.name)
+		issued = ledger.generate_proforma(window)
+		agent.db_set("agent_name", "UT New Payee")
+		reopened = api.latest_folio_proforma(window)
+		self.assertEqual(reopened["proforma"], issued["proforma"])
+		self.assertEqual(reopened["invoice"]["bill_to"], {"name": "UT Issued Payee"})
+		self.assertEqual(reopened["invoice"]["guest"]["name"], issued["invoice"]["guest"]["name"])
+
+	def test_pdf_labels_issued_billing_party_and_distinct_stay_guest(self):
+		from html import escape
+
+		doc = frappe.get_doc("Proforma Folio", ledger.generate_proforma(self.folio)["proforma"])
+		invoice = json.loads(doc.payload)
+		guest = invoice["guest"]["name"]
+		for payee in ("UT Buyer <A&B>", guest, None):
+			with self.subTest(payee=payee):
+				invoice["bill_to"] = {"name": payee} if payee else None
+				doc.payload = json.dumps(invoice)
+				with patch("frappe.utils.pdf.get_pdf") as pdf:
+					api._proforma_pdf(doc)
+				header = pdf.call_args.args[0].split("<table>", 1)[0].split("<body>", 1)[-1]
+				if payee:
+					self.assertIn("Bill to: " + escape(payee), header)
+				self.assertEqual("Guest: " + escape(guest) in header, bool(payee and payee != guest))
+				self.assertEqual(header.count(escape(guest)), 1)
