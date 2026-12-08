@@ -3029,6 +3029,8 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		"transaction_code": row.get("transaction_code"),
 		"gl_code": row.get("gl_code"),
 		"split_of": row.name,
+		# The key identifies one package entitlement shared by all its parts.
+		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else None,
 		"native_pos_order": row.get("native_pos_order"),
 		"fixed_charge_key": row.fixed_charge_key,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},

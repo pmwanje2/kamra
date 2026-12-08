@@ -71,3 +71,5 @@ kamra.patches.v48.backfill_native_pos_order
 kamra.patches.v48.backfill_native_pos_order # Recover pre-upgrade POS window transfers
 kamra.patches.v48.backfill_native_pos_order # Validate legacy transfer evidence and recover split descendants
 kamra.patches.v48.backfill_native_pos_order # Separate original POS deliveries from legacy package and window moves
+kamra.patches.v48.backfill_native_pos_order # Recover moved package entitlements and edited POS transfer markers
+kamra.patches.v48.backfill_charge_transfer_receipts

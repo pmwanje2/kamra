@@ -23,6 +23,9 @@ _DELIVERY_LOG = """
 
 
 def execute():
+	from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
+
+	recover_package_posting_keys()
 	# An open order may already exist when a different charge moves. Its initial delivery cannot be that move.
 	frappe.db.sql("""UPDATE `tabFolio Ledger Entry` rev
 		JOIN `tabFolio Ledger Entry` dst ON dst.source_name=rev.transfer_target_charge
@@ -154,7 +157,9 @@ def _recover_window_transfers():
 		           -- A new checkout always posts with its own order marker. A move copies the
 		           -- line (possibly edited) and cannot introduce a different order here.
 		           AND (NULLIF(REGEXP_SUBSTR(dst.description, %(pattern)s),'') IS NULL
-		                OR (bill.name=REGEXP_SUBSTR(dst.description, %(pattern)s) AND dst.description=src.description))
+		                OR (bill.name=REGEXP_SUBSTR(dst.description, %(pattern)s)
+		                    AND (dst.description=src.description
+		                         OR COALESCE(delivery.creation,delivered.creation)<rev.creation)))
 		           AND (dst.description=src.description OR bill.name IS NOT NULL)
 		           AND (dst.creation BETWEEN rev.creation AND rev.creation + INTERVAL 2 SECOND
 		                OR (dst.creation<=action.creation AND (

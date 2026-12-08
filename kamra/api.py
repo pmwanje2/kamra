@@ -3404,7 +3404,7 @@ def transfer_folio_charge(from_folio: str, charge_row: str, to_folio: str):
 
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Kamra Agent")
-def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = None,
+def transfer_folio_charges(from_folio: str, charge_rows: list[str] | str, to_folio: str | None = None,
                            to_company: int = 0, to_reservation: str | None = None,
                            reason: str | None = None,
                            idempotency_key: str | None = None):
@@ -3429,6 +3429,16 @@ def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = 
 		)
 		src = frappe.get_doc("Folio", from_folio)
 		if key:
+			# The receiving child can itself be moved. Use the original operation's
+			# receipt for both the destination and the full batch count.
+			receipt = frappe.db.sql("""SELECT reference_name, JSON_VALUE(after_snapshot, '$.moved')
+				FROM `tabAgent Action Log`
+				WHERE transfer_group_key=%s AND property=%s AND action_type='transfer_charges'
+				  AND reference_doctype='Folio' AND JSON_VALUE(after_snapshot, '$.from_folio')=%s
+				ORDER BY creation, name LIMIT 1""", (key, src.property, from_folio))
+			if receipt:
+				target, count = receipt[0]
+				return {"ok": True, "idempotent_replay": 1, "moved": cint(count), "to_folio": target}
 			# Old moves used the posting key for retries. A retained package
 			# key identifies an entitlement and must never acknowledge a move.
 			done = frappe.db.sql("""SELECT c.parent FROM `tabFolio Charge` c
@@ -3481,7 +3491,9 @@ def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = 
 		from kamra.savings import log_action
 		log_action("transfer_charges", "Folio", dst.name, src.property,
 		           rationale=f"Moved {len(moved)} charges {src.name} → {dst.name}"
-		                     + (f": {reason.strip()}" if (reason or "").strip() else ""))
+		                     + (f": {reason.strip()}" if (reason or "").strip() else ""),
+		           after_snapshot={"from_folio": src.name, "moved": len(moved)} if key else None,
+		           transfer_group_key=key, strict=bool(key))
 		return {"ok": True, "moved": len(moved), "to_folio": dst.name}
 
 	return _with_snapshot_retry(_transfer_once)
