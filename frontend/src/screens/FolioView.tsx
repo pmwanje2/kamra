@@ -58,6 +58,8 @@ interface ChargedNightPreview {
 }
 
 interface InvoiceData {
+  can_generate_proforma: boolean
+  can_deliver_proforma: boolean
   currency_decimals?: number
   folio: {
     name: string
@@ -382,7 +384,33 @@ function settlementPrecision(invoice: InvoiceData, locale?: ReturnType<typeof us
   }
 }
 
+function latestProforma(folio: string) {
+  return call<Proforma | null | undefined>("kamra.api.latest_folio_proforma", { folio })
+}
+
+function IssuedFolioProforma({ folio }: { folio: string }) {
+  const { t } = useT()
+  const [doc, setDoc] = useState<Proforma | null | undefined>(undefined)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    let active = true
+    latestProforma(folio).then(result => { if (active) setDoc(result ?? null) })
+      .catch(e => { if (active) setError(serverError(e)) })
+    return () => { active = false }
+  }, [folio])
+  if (error) return <p role="alert">{error}</p>
+  if (doc) return <ProformaDocument payload={doc} canDeliver />
+  return <p role="status">{doc === undefined ? t("Loading…") : t("Nothing to show.")}</p>
+}
+
 export default function FolioView() {
+  const { proformaDeliveryOnly } = useAuth()
+  const { name } = useParams()
+  if (proformaDeliveryOnly && name) return <IssuedFolioProforma key={name} folio={name} />
+  return <LiveFolioView />
+}
+
+function LiveFolioView() {
   const { t } = useT()
   const { name } = useParams()
   const [searchParams] = useSearchParams()
@@ -791,7 +819,7 @@ export default function FolioView() {
   if (proforma && proforma.invoice.folio.name === name) {
     return <>
       <Button variant="outline" className="print:hidden" onClick={() => setProforma(null)}>{t("Back")}</Button>
-      <ProformaDocument payload={proforma} />
+      <ProformaDocument payload={proforma} canDeliver={data?.can_deliver_proforma === true} />
     </>
   }
 
@@ -898,6 +926,29 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
+          {(data.can_generate_proforma || data.can_deliver_proforma) &&
+            <Button variant="outline" disabled={busy} onClick={async () => {
+              const request = latestLoad.current
+              setBusy(true)
+              setError(null)
+              try {
+                let result = data.can_deliver_proforma ? await latestProforma(folio.name) : null
+                if (request !== latestLoad.current) return
+                if (!result && data.can_generate_proforma) {
+                  await ensureUnlocked()
+                  if (request !== latestLoad.current) return
+                  result = await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name })
+                }
+                if (request !== latestLoad.current) return
+                if (result) setProforma(result)
+                else setError(t("Nothing to show."))
+              } catch (e) {
+                if (request === latestLoad.current) setError(serverError(e))
+              } finally {
+                setBusy(false)
+              }
+            }}>{t("View proforma")}</Button>}
+          {data.can_generate_proforma &&
           <Button className="min-h-11 sm:min-h-0" variant={preArrival ? "primary" : "outline"} disabled={busy} onClick={() =>
               act(async () => {
                 const result = await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name })
@@ -914,7 +965,7 @@ export default function FolioView() {
               })
             }>
             {preArrival ? t("Pro forma (stay estimate)") : t("Proforma")}
-          </Button>
+          </Button>}
           {!open && invoiced && (folio.sales_invoice
             ? canCreditInvoice && data.bridge_credit_and_rebill !== false
             : canCreditInvoice || (folio.folio_type !== "Account" && roles.includes("Front Desk"))) ? (

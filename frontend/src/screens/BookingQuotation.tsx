@@ -14,6 +14,13 @@ import { t as translate, useUILanguage } from "../lib/i18n"
  *  address on record only. Nothing is posted. */
 
 interface Quote {
+  title?: string
+  confirmation?: {
+    deposits: { receipt_no: string; amount: number }[]
+    received: number
+    balance_due: number
+    instructions: string[]
+  }
   property: {
     property_name: string
     logo_url: string | null
@@ -124,7 +131,7 @@ export default function BookingQuotation() {
       </div>
       {(sent || error || !d.email_to) && (
         <div className="mb-4 space-y-1 text-sm print:hidden">
-          {sent && <p className="text-success-ink">{translate("Quotation queued for sending to {email}.", { email: sent })}</p>}
+          {sent && <p className="text-success-ink">{d.confirmation ? translate("Email queued for {email}.", { email: sent }) : translate("Quotation queued for sending to {email}.", { email: sent })}</p>}
           {error && <p className="text-danger-text">{translate(error)}</p>}
           {!d.email_to && <p className="text-muted-ink">{translate("No email address on record for the booker.")}</p>}
         </div>
@@ -140,7 +147,7 @@ export default function BookingQuotation() {
             {p.tax_id && <div className="text-muted-ink">{translate(p.tax_id_label)}: {p.tax_id}</div>}
           </div>
           <div className="min-w-0 max-w-full text-start sm:text-end">
-            <div className="text-xl font-semibold tracking-tight text-ink">{translate("Quotation")}</div>
+            <div className="text-xl font-semibold tracking-tight text-ink">{d.title === "Booking Confirmation" ? translate("Booking Confirmation") : translate("Booking Quotation")}</div>
             <div className="text-muted-ink">{b.name}</div>
             <div className="text-muted-ink">{translate("Issued {v0}", { v0: d.issued_on })}</div>
           </div>
@@ -208,11 +215,22 @@ export default function BookingQuotation() {
               <td className="pt-1 text-end">{translate("Total in rate currency")}</td>
               <td className="pt-1 text-end" colSpan={2}>≈ {contractMoney(reference.contract_totals.total)}</td>
             </tr>}
-            {totals.deposit_due > 0 && (
+            {!d.confirmation && totals.deposit_due > 0 && (
               <tr><td className="pt-2 text-end text-secondary-ink">{translate("Deposit to confirm")}</td><td className="pt-2 text-end font-medium" colSpan={reference ? 2 : 1}>{money(totals.deposit_due)}</td></tr>
             )}
           </tfoot>
         </table>
+
+        {d.confirmation && <section>
+          <h2 className="font-semibold">{translate("Deposits received")}</h2>
+          <ul>{d.confirmation.deposits.map((row, i) => <li key={i}>{row.receipt_no} · {money(row.amount)}</li>)}</ul>
+          <p>{translate("Total deposits received")}: {money(d.confirmation.received)}</p>
+          <p>{translate("Balance due")}: {money(d.confirmation.balance_due)}</p>
+          {d.confirmation.instructions.length > 0 && <>
+            <h2 className="mt-3 font-semibold">{translate("Payment instructions")}</h2>
+            {d.confirmation.instructions.map(text => <p key={text}>{text}</p>)}
+          </>}
+        </section>}
 
         <section className="space-y-1 text-secondary-ink">
           <div className="font-medium text-ink">{translate("Terms")}</div>

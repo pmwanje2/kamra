@@ -98,6 +98,27 @@ The business date has changed. Reload the night audit before saving.,Das Geschä
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] Die Abweichung hat sich geändert. Prüfen Sie sie und genehmigen Sie den aktuellen Fingerabdruck.
 Missing ledger posting,Fehlende Hauptbuchbuchung
 Accounting GL control rows and summary could not be reconciled.,Die Kontrollposten des Hauptbuchs konnten nicht mit der Zusammenfassung abgestimmt werden.
+Balance due,Offener Saldo
+Booking Confirmation,Buchungsbestätigung
+Booking Quotation,Buchungsangebot
+Credit on stay,Guthaben für den Aufenthalt
+Deposit adjustment,Anzahlungskorrektur
+Deposits and payments received,Erhaltene Anzahlungen und Zahlungen
+Deposits received,Erhaltene Anzahlungen
+Estimated balance due,Geschätzter Restbetrag
+Estimated total,Geschätzter Gesamtbetrag
+Less received,Abzüglich erhaltener Zahlungen
+Payment instructions,Zahlungshinweise
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Pro forma – nur eine Schätzung, keine Steuerrechnung. Die Steuerrechnung wird bei der Abreise ausgestellt."
+Proforma,Pro-forma-Beleg
+Projected,Voraussichtlich
+The recipient could not be verified. Please issue a new proforma.,Der Empfänger konnte nicht bestätigt werden. Bitte erstellen Sie einen neuen Pro-forma-Beleg.
+This proforma was emailed less than a minute ago.,Dieser Pro-forma-Beleg wurde vor weniger als einer Minute per E-Mail verschickt.
+Total deposits received,Erhaltene Anzahlungen gesamt
+of which {0} ≈,davon {0} ≈
+{0} ≈,{0} ≈
+Bill to,Rechnungsempfänger
+Guest,Gast
 Document does not belong to this folio.,Dieses Dokument gehört nicht zu diesem Folio.
 Enter a recipient email address.,Geben Sie eine Empfängeradresse ein.
 Select a billing document.,Wählen Sie einen Abrechnungsbeleg.

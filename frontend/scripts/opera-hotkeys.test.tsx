@@ -193,6 +193,7 @@ const RESERVATION_DETAIL_FIXTURE = {
   warnings: { id_unverified: false, id_document_missing: false },
   actions: {
     can_amend: true,
+    can_quote: true,
     can_check_in: true,
     can_check_out: false,
     can_no_show: true,
@@ -451,6 +452,15 @@ describe("P56 OPERA hotkeys, CommandPalette room search, EndOfDayWizard & Reserv
     expect(host.textContent).toContain("12.500")
     expect(host.textContent).toContain("Quick check out 1 zero-balance departures")
     expect(host.textContent).not.toContain("Quick check out 2 zero-balance departures")
+  })
+
+  it.each(["Held", "Confirmed", "Checked In"])("opens the document for a %s reservation", async status => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (method: string, ...args: unknown[]) => method === "kamra.api.reservation_detail"
+      ? { ...RESERVATION_DETAIL_FIXTURE, status, actions: { ...RESERVATION_DETAIL_FIXTURE.actions, can_amend: false, can_quote: true } }
+      : original(method, ...args))
+    await act(async () => root.render(<MemoryRouter><ReservationDetail row={{ name: "RES-56" }} reload={vi.fn()} onClose={vi.fn()} /></MemoryRouter>))
+    expect(host.querySelector('a[href="/booking-quote/RES-56"]')?.textContent).toContain(status === "Held" ? "Booking Quotation" : "Booking Confirmation")
   })
 
   it("renders ReservationDetail with 44px touch targets, KWD 3dp, ms-2 RTL, translated Finish check-in, and Alt+C check-in", async () => {
