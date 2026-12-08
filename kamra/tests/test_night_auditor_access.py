@@ -324,6 +324,22 @@ class TestApprovalEvidence(AuditTestCase):
 				                   expected_evidence="current", **fields)
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
+	def test_internal_review_lock_preserves_writes_before_savepoint(self):
+		from unittest.mock import patch
+		from kamra import night_audit
+		from kamra.tests.test_invoice_corrections import _second_connection
+
+		db = _second_connection()
+		self.addCleanup(db.close)
+		marker = frappe.generate_hash(length=16)
+		with patch.object(frappe.local, "db", db), patch.object(frappe, "in_test", False):
+			db.sql("INSERT INTO `tabToDo` (name) VALUES (%s)", marker)
+			db.savepoint("after_marker")
+			db.rollback(save_point="after_marker")
+			self.assertEqual(db.transaction_writes, 0)
+			night_audit._lock_for_review(marker)
+			self.assertEqual(db.sql("SELECT name FROM `tabToDo` WHERE name=%s", marker), ((marker,),))
+
 	def test_request_snapshot_is_renewed_before_property_lock(self):
 		from unittest.mock import patch
 		from kamra import night_audit
@@ -335,7 +351,7 @@ class TestApprovalEvidence(AuditTestCase):
 			night_audit.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed evidence", business_date=TODAY)
 
 		sql = frappe.db.sql
-		for endpoint in (close, approve):
+		for endpoint, method in ((close, "kamra.api.run_night_audit"), (approve, "kamra.night_audit.eod_acknowledge")):
 			events = []
 			def trace(query, *args, **kwargs):
 				statement = str(query).upper()
@@ -344,8 +360,13 @@ class TestApprovalEvidence(AuditTestCase):
 				return sql(query, *args, **kwargs)
 
 			with (self.subTest(endpoint=endpoint.__name__), patch.object(frappe, "in_test", False),
+			      patch.object(frappe.local, "request", frappe._dict(path=f"/api/method/{method}"), create=True),
+			      patch.object(frappe.local, "form_dict", frappe._dict(property=PROP_A, key="gl_control_tieout")),
 			      patch.object(frappe.db, "transaction_writes", 0), patch.object(frappe.db, "sql", side_effect=trace),
 			      patch.object(frappe.db, "rollback", side_effect=lambda **kw: events.append("savepoint" if kw.get("save_point") else "refresh"))):
+				for hook in frappe.get_hooks("auth_hooks"):
+					if hook.startswith("kamra.night_audit."):
+						frappe.call(hook)
 				with self.assertRaises(frappe.ValidationError):
 					endpoint()
 				self.assertIn("refresh", events)

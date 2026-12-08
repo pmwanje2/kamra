@@ -2717,6 +2717,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		      patch("kamra.fixed_charges.post_fixed_charges_for_date", return_value={"count": 1, "amount": 35})):
 			run = folio_mod.run_night_audit(PROP_A)
 		self.assertEqual(build.call_count, 2)
+		frappe.db.set_value("Night Audit Run", run["audit"], "package_elements_amount", 25)
+		run["package_elements_amount"] = 25
 		fields = ("fixed_charges_amount", "package_elements_amount", "package_breakage_total")
 		for role in ("Finance", "Front Desk"):
 			user = ensure_user("ut-replay-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
@@ -2727,6 +2729,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 					self.assertEqual({k: result[k] for k in fields if k in result},
 					                 {k: run[k] for k in fields} if role == "Finance" else {})
 					self.assertNotIn("fixed_charges_posted", result)
+					self.assertNotIn("package_elements_posted", result)
 			finally:
 				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore the fixture
 
