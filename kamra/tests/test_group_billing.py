@@ -12,7 +12,12 @@ and its advances alone, and only the group's own settlement closes it.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+
 import frappe
+from frappe.tests import IntegrationTestCase
+from werkzeug.wrappers import Request
 
 from kamra import api, ledger
 from kamra import folio as folio_mod
@@ -100,37 +105,6 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual((len(doc.payments), doc.balance, replay["balance"]), (1, 900, 900))
 		self.assertEqual(first["rows"], [dict(folio=bill, payment=doc.payments[0].name, kind="Payment")])
 		self.assertEqual(replay, first)
-
-	def test_waiting_duplicate_reloads_receipt_after_timestamp_conflict(self):
-		from unittest.mock import patch
-
-		gb, (_, res, _) = self.group()
-		bill = self.post(res, "Room", "Night")["folio"]
-		attempt = dict(mode="Cash", amount=100, idempotency_key="waiting-duplicate")
-		first = api.settle_group_bill(gb.name, **attempt)
-		get_doc = frappe.get_doc
-		get_value = frappe.db.get_value
-		# Model the waiter's read view until a transaction restart. Preserve the
-		# Bench runner's outer savepoint and the winning payment in this fixture.
-		with patch.object(frappe.db, "rollback") as restart:
-			def waiting_value(dt, *args, **kwargs):
-				if dt == "Folio Payment" and not restart.called:
-					return None
-				return get_value(dt, *args, **kwargs)
-
-			def waiting_doc(dt, *args, **kwargs):
-				if dt == "Folio" and kwargs.get("for_update") and not restart.called:
-					raise frappe.TimestampMismatchError
-				return get_doc(dt, *args, **kwargs)
-
-			with patch.object(api, "_at_transaction_start", return_value=True), \
-					patch.object(frappe.db, "get_value", side_effect=waiting_value), \
-					patch.object(frappe, "get_doc", side_effect=waiting_doc):
-				replay = api.settle_group_bill(gb.name, **attempt)
-			restart.assert_called_once_with()
-		self.assertEqual(replay, first)
-		doc = frappe.get_doc("Folio", bill)
-		self.assertEqual((len(doc.payments), doc.balance), (1, 900))
 
 	def test_city_transfer_has_no_payment_receipt(self):
 		from kamra import receipts
@@ -399,6 +373,65 @@ class GroupBillingTestCase(AuditTestCase):
 		detail_all_closed = api.group_detail(gb.name)
 		self.assertEqual(detail_all_closed["master_folio_status"], "Closed")
 		self.assertEqual(detail_all_closed["master_folio_balance"], 0.0)
+
+
+def _commit_group_payment(site, group, attempt):
+	frappe.init(site=site)
+	try:
+		frappe.connect()
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- independent test cashier
+		first = api.settle_group_bill(group, **attempt)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the winner's receipt
+		return first
+	finally:
+		frappe.destroy()
+
+
+class TestGroupReplay(IntegrationTestCase):
+	def test_v1_replay_preserves_pre_savepoint_insert(self):
+		self._replay(v1=True)
+
+	def test_v2_replay_with_existing_snapshot(self):
+		self._replay(v1=False)
+
+	def _replay(self, *, v1):
+		from kamra.tests.test_advance_3dp_precision_r12 import receipt_fixture
+
+		with receipt_fixture("USD") as (_, bill, _):
+			doc = frappe.get_doc("Folio", bill)
+			group = frappe.get_doc({
+				"doctype": "Group Booking", "property": doc.property, "group_name": "Replay",
+				"check_in_date": TODAY, "check_out_date": d(2), "status": "Confirmed",
+			}).insert()
+			doc.update({"folio_type": "Group", "group_booking": group.name})
+			doc.append("charges", {"posting_date": TODAY, "charge_type": "Room",
+			                       "description": "Night", "qty": 1, "amount": 1000, "gst_rate": 0})
+			folio_mod._recalculate(doc)
+			doc.save()
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish the test bill
+			self.assertEqual(frappe.db.sql("SELECT @@tx_isolation")[0][0], "REPEATABLE-READ")
+			if v1:
+				frappe.db.sql("INSERT INTO `tabToDo` (name, description) VALUES (%s, %s)", (bill, "caller"))
+				frappe.db.savepoint("caller")
+				frappe.db.rollback(save_point="caller")
+			self.assertEqual(frappe.db.get_value("Folio", bill, "balance"), 1000)
+			attempt = dict(mode="Cash", amount=100, idempotency_key="same-key")
+			with ThreadPoolExecutor(1) as worker:
+				first = worker.submit(_commit_group_payment, frappe.local.site, group.name, attempt).result(timeout=30)
+			self.assertEqual(frappe.db.count("Folio Payment", {"parent": bill}), 0)
+			method = "kamra.api.settle_group_bill"
+			path = "/api/method/" if v1 else "/api/v2/method/"
+			request = Request.from_values(path=path + method, method="POST")
+			with patch.object(frappe.local, "request", request, create=True), \
+					patch.object(frappe.local, "form_dict", frappe._dict(cmd=method) if v1 else frappe._dict()):
+				replay = api.settle_group_bill(group.name, **attempt)
+			self.assertEqual(replay, first)
+			self.assertEqual(replay["balance"], 900)
+			payments = frappe.db.sql("SELECT name FROM `tabFolio Payment` WHERE parent=%s FOR UPDATE", bill)
+			self.assertEqual(list(payments), [(first["rows"][0]["payment"],)])
+			if v1:
+				self.assertEqual(frappe.db.get_value("ToDo", bill, "description"), "caller")
+				frappe.db.release_savepoint("caller")
 
 
 def _check_in(res):
