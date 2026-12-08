@@ -1038,6 +1038,71 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				self.assertEqual(sum(r["net"] for r in period["usali_departments"]), 200)
 				self.assertFalse(period["pms_sales_by_type"])
 
+	def _deliver_tax_free_room_order(self):
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		_, folio = self._daily_folio()
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                         room=self.room, order_type="Room Service")["order"]
+		pos.deliver_order(order)
+		charge, = frappe.get_doc("Folio", folio).charges
+		return order, folio, charge
+
+	def test_native_void_revenue_survives_edited_description(self):
+		from kamra.business_date import advance_business_date
+
+		_, folio, charge = self._deliver_tax_free_room_order()
+		frappe.db.set_value("Folio Charge", charge.name, "description", "Lunch")
+		advance_business_date(PROP_A)
+		folio_mod.void_charge(folio, charge.name, "Returned lunch")
+		sale_day = audit_report.build(PROP_A, TODAY)["periods"][0]
+		void_day, mtd, ytd = audit_report.build(PROP_A, d(1))["periods"]
+		for period, net in ((sale_day, 200), (void_day, -200), (mtd, 0), (ytd, 0)):
+			with self.subTest(start=period["from_date"], end=period["to_date"]):
+				revenue = period["revenue_summary"]
+				self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (0, net, net))
+				row, = period["outlet_reconciliation"]
+				self.assertEqual((row["gross"], row["room_postings"], row["difference"]), (net, 0, net))
+				self.assertEqual(row["status"], "Out of Balance" if net else "Balanced")
+
+	def test_manual_charge_referencing_real_order_stays_pms_revenue(self):
+		from kamra import api, night_audit
+
+		order, folio, charge = self._deliver_tax_free_room_order()
+		api.add_folio_charge(folio, "Laundry", f"Laundry ({order})", 30, gst_rate=0)
+		laundry_total = frappe.db.get_value("Folio Charge", {"parent": folio, "charge_type": "Laundry"}, "total")
+		for origin in (order, None):
+			with self.subTest(origin=origin):
+				frappe.db.set_value("Folio Charge", charge.name, "native_pos_order", origin)
+				day = audit_report.build(PROP_A, TODAY)["periods"][0]
+				revenue = day["revenue_summary"]
+				self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
+				row, = day["outlet_reconciliation"]
+				self.assertEqual((row["room_postings"], row["difference"], row["status"]), (200, 0, "Balanced"))
+				postings, _ = night_audit._local_room_postings(PROP_A, TODAY)
+				self.assertEqual([r["total"] for r in postings], [200])
+				guest = next(r for r in day["ledger_continuity"] if r["ledger"] == "Guest")
+				self.assertEqual({r["key"]: r["amount"] for r in guest["components"]},
+				                 {"charges_posted": laundry_total, "pos_transfers": 200})
+
+	def test_moved_room_and_laundry_charges_keep_their_ledger_origins(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+
+		order, folio, charge = self._deliver_tax_free_room_order()
+		api.add_folio_charge(folio, "Laundry", f"Laundry ({order})", 30, gst_rate=0)
+		laundry_total = frappe.db.get_value("Folio Charge", {"parent": folio, "charge_type": "Laundry"}, "total")
+		frappe.db.set_value("Folio Charge", charge.name, "description", "Lunch")
+		advance_business_date(PROP_A)
+		for window in (2, 3):
+			destination = folio_mod.open_window(charge.reservation, window_no=window)
+			rows = frappe.get_all("Folio Charge", filters={"parent": folio}, pluck="name")
+			folio_mod.transfer_charges(folio, rows, destination)
+			folio = destination
+		guest = self._guest_proof()
+		self.assertEqual({r["key"]: r["amount"] for r in guest["components"]},
+		                 {"charges_posted": laundry_total, "pos_transfers": 200})
+
 	def test_upgrade_recovers_native_origin_from_posted_ledger(self):
 		from kamra.patches.v48.backfill_native_pos_order import execute
 		outlet, item, _ = self.outlet()
@@ -1100,7 +1165,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		recorded = {"fixed_charges_amount": 105, "package_elements_amount": 25, "package_breakage_total": 7}
 		run.db_set({"close_totals_recorded": 1, **recorded})
 		for saved, expected in ((dict.fromkeys(recorded), recorded),
-		                        (dict.fromkeys(recorded, 0), dict.fromkeys(recorded, 0))):
+		                        (dict.fromkeys(recorded, 0), dict.fromkeys(recorded, 0)),
+		                        (dict.fromkeys(recorded, "12.345"), dict.fromkeys(recorded, 12.345))):
 			with self.subTest(saved=saved):
 				run.db_set("report_pack", json.dumps({"run": saved}))
 				summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
