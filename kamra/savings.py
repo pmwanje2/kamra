@@ -34,6 +34,7 @@ def log_action(
 	executed_at=None,
 	*,
 	strict: bool = False,
+	transfer_group_key: str | None = None,
 ) -> str | None:
 	"""Write one row to the savings ledger. By default, report an insert
 	failure and retry with minimal fields. Return None if both inserts fail.
@@ -68,6 +69,8 @@ def log_action(
 		"after_snapshot": _serialise_snapshot(after_snapshot),
 		"executed_at": executed_at,
 	}
+	if transfer_group_key:
+		row["transfer_group_key"] = transfer_group_key
 	try:
 		return _insert(row)
 	except Exception as exc:

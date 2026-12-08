@@ -452,8 +452,7 @@ class VenueBooking(Document):
 		block = self.green_room_block
 		if not self.green_room or self.status in ("Cancelled", "Lost"):
 			if block and frappe.db.exists("Room Block", block):
-				frappe.db.set_value("Room Block", block, "block_status",
-				                    "Released", update_modified=False)
+				frappe.get_doc("Room Block", block).release(ignore_permissions=True)
 			if block:
 				self.db_set("green_room_block", None, update_modified=False)
 			return

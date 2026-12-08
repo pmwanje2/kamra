@@ -12,6 +12,16 @@ def charges_frozen(folio):
 
 
 class Folio(Document):
+	def before_rename(self, old, new, merge=False):
+		if merge:
+			from kamra.charge_transfer_receipts import guard_folio_merge
+			guard_folio_merge(old, new)
+
+	def after_rename(self, old, new, merge):
+		if not merge:
+			from kamra.charge_transfer_receipts import rename_transfer_references
+			rename_transfer_references(self.property, old, new)
+
 	def load_from_db(self):
 		# Frappe also requests a locked document for its before-save snapshot.
 		if not self.flags.for_update or frappe.db.db_type != "mariadb":
@@ -118,6 +128,10 @@ class Folio(Document):
 		return super().precision(fieldname, parentfield)
 
 	def validate(self):
+		# Transfer history is server-owned. A Desk/API save can neither clear a
+		# used key nor assign it to another batch.
+		before = self.get_doc_before_save()
+		self.charge_transfer_history = before.charge_transfer_history if before else None
 		self.guard_closed()
 		self.validate_window()
 		self.validate_payment_modes()

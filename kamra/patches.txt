@@ -66,3 +66,27 @@ kamra.patches.v48.reconcile_reposted_legacy_deposits
 kamra.patches.v48.backfill_allowance_consumption_date
 kamra.patches.v48.backfill_allowance_consumption_date # Preserve open legacy windows on sites running the first K2 backfill
 kamra.patches.v48.backfill_fixed_charge_key # Recover pre-upgrade transfers including foreign currency
+kamra.patches.v48.backfill_room_inventory_date
+kamra.patches.v48.backfill_native_pos_order
+kamra.patches.v48.backfill_native_pos_order # Recover pre-upgrade POS window transfers
+kamra.patches.v48.backfill_native_pos_order # Validate legacy transfer evidence and recover split descendants
+kamra.patches.v48.backfill_native_pos_order # Separate original POS deliveries from legacy package and window moves
+kamra.patches.v48.backfill_native_pos_order # Recover moved package entitlements and edited POS transfer markers
+kamra.patches.v48.backfill_charge_transfer_receipts
+kamra.patches.v48.recover_package_posting_keys
+kamra.patches.v48.backfill_charge_transfer_receipts # Include legacy batches without receiving child links
+kamra.patches.v48.recover_package_posting_keys # Resolve the original stay and standing provision
+kamra.patches.v48.backfill_charge_transfer_receipts # Include zero-rate moves and caller keys with package prefixes
+kamra.patches.v48.recover_package_posting_keys # Recover package moves carrying unowned caller retry keys
+kamra.patches.v48.backfill_charge_transfer_receipts # Persist retry keys restored by package ownership recovery
+kamra.patches.v48.backfill_charge_transfer_receipts # Include unowned caller keys shaped like package posting keys
+kamra.patches.v48.backfill_charge_transfer_receipts # Resolve package ownership on the posting stay
+kamra.patches.v48.backfill_charge_transfer_receipts # Bind proven charge batches to their source folios
+kamra.patches.v48.backfill_charge_transfer_receipts # Recover full batches from retained receiver additions
+kamra.patches.v48.backfill_charge_transfer_receipts # Retain known members and distinguish incomplete evidence from conflicts
+kamra.patches.v48.backfill_charge_transfer_receipts # Reserve ambiguous legacy bindings and duplicate receipt identities
+kamra.patches.v48.backfill_charge_transfer_receipts # Verify one-to-one receiver identities across retained snapshots
+kamra.patches.v48.backfill_venue_booking_on_charges
+kamra.patches.v48.backfill_venue_booking_on_charges # Verify the billing batch before assigning venue charges
+kamra.patches.v48.backfill_native_pos_order # Recover transfers with punctuation in folio names
+kamra.patches.v48.backfill_native_pos_order # Resolve dated transfer sources after folio renames

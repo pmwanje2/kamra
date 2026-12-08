@@ -43,6 +43,7 @@ RECEIVABLES = {"label": "Accounts Receivable", "url": "/app/query-report/Account
 
 EXPECTED_RAW_CLE_COUNTS: dict[tuple[str, str], int] = {
 	("kamra/audit_report.py", "_city_ledger"): 1,
+	("kamra/audit_report.py", "_city_period"): 1,
 	("kamra/books.py", "balance_sheet"): 1,
 	("kamra/credit.py", "check_company_credit"): 1,
 	("kamra/custom_reports.py", "_fetch_dso"): 1,
@@ -1089,7 +1090,7 @@ class ERPBooksFenceTestCase(AuditTestCase):
 			("kamra/credit.py", "company_credit_terms"),
 			("kamra/night_audit.py", "check_credit_limit"),
 			("kamra/night_audit.py", "check_overdue_ar"),
-			("kamra/audit_report.py", "_balances"),
+			("kamra/audit_report.py", "_city_period"),
 			("kamra/custom_reports.py", "_fetch_dso"),
 			("kamra/ledger.py", "ledger_balances"),
 		}
@@ -1133,6 +1134,10 @@ class ERPBooksFenceTestCase(AuditTestCase):
 			ar = next(b for b in audit_report._balances(PROP_A, TODAY) if b["ledger"] == "AR")
 			self.assertTrue(ar.get("unverified"))
 			self.assertIsNone(ar["carried_forward"])
+			with patch("kamra.outlet_checks.receivables_movement") as movement:
+				city = next(r for r in audit_report._balances(PROP_A, TODAY, TODAY) if r["ledger"] == "City")
+				self.assertEqual((city["status"], city["opening"], city["closing"]), ("Unverified", None, None))
+				movement.assert_not_called()
 			lb = ledger.ledger_balances(PROP_A)
 			lb_ar = next(r for r in lb["ledgers"] if r["ledger"] == "AR")
 			self.assertTrue(lb_ar.get("unverified"))

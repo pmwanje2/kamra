@@ -2067,7 +2067,7 @@ def _legacy_source_assignment(reservation, source, target, effective, date):
 	return False
 
 
-def _night_room_description(reservation, date):
+def _night_room_assignment(reservation, date):
 	"""Replay physical assignments backwards. Rates can belong to a different type."""
 	room, room_type = reservation.room, reservation.room_type
 	changes = frappe.get_all("Agent Action Log", filters={"action_type": "room_move",
@@ -2097,6 +2097,11 @@ def _night_room_description(reservation, date):
 		room = None
 		# A billing type can differ from the physical assignment after a comp.
 		room_type = None
+	return room, room_type
+
+
+def _night_room_description(reservation, date, *, assignment=None):
+	room, room_type = assignment or _night_room_assignment(reservation, date)
 	number = frappe.db.get_value("Room", {"name": room, "property": reservation.property}, "room_number") if room else None
 	return (f"Room {number}" if number else "Room") + (f" · {room_type_label(room_type, reservation.property)}" if room_type else "")
 
@@ -2199,7 +2204,8 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 	# has not already been sold and posted in full.
 	holiday_split = pkg_doc is not None and pkg_doc.get("doctype") != "Meal Plan"
 	if holiday_split or not _charge_posted(reservation.name, "Room", date, **lock_options):
-		room_label = _night_room_description(reservation, date)
+		assignment = _night_room_assignment(reservation, date)
+		room_label = _night_room_description(reservation, date, assignment=assignment)
 		day_use = _day_use_room_charge(reservation, date)
 		current = None
 		share = None
@@ -2327,6 +2333,15 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 			if share:
 				components["share"] = share
 			_post_room_levy(folios, reservation, dates, night_rate, gst_rate, **components)
+
+		# A historical occupied night is evidence the assigned room was already
+		# in service. Record it while the physical room of this posting is known.
+		if (room_gst is not None and reservation.status == "Checked In" and not advance_bill
+				and prop.business_date and getdate(date) < getdate(prop.business_date)):
+			room = share["room"] if share else assignment[0]
+			frappe.db.sql("""UPDATE `tabRoom` SET inventory_from_date=%s
+				WHERE property=%s AND name=%s AND inventory_from_date>%s""",
+				(date, reservation.property, room, date))
 
 	# Its own charge type, not the shared Misc bucket: dedupe is by type and
 	# date, so a sundry the desk had already typed as Misc that day would
@@ -2727,6 +2742,7 @@ def _contract_fx_trail(row) -> dict:
 	return {field: row.get(field) for field in CONTRACT_FX_FIELDS}
 
 
+@payment_savepoint()
 def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
                  key: str | None = None, routing_instruction: str | None = None):
 	"""Take charge lines off one open folio and put them on another, ledger
@@ -2737,12 +2753,17 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		frappe.throw("Both folios must be open to transfer charges.")
 	from kamra.ledger import ledger_charges, reverse_ledger_for_charge
 	moved = []
+	transfer_records = []
 	# a voided line and its reversal (a split's too) net to nothing and stay
 	# on the folio they were posted to, as the bridge's void fences need: a
 	# move of the whole bill leaves them, and moves what stands in their place
 	pairs = void_pairs(src)
 	if charge_rows and all(r in pairs for r in charge_rows):
 		frappe.throw("A voided line and its reversal stay on the folio they were posted to.")
+	batch = {}
+	if key:
+		from kamra.charge_transfer_receipts import selection_digest
+		batch["batch"] = selection_digest(set(charge_rows) - pairs)
 	for charge_row in charge_rows:
 		if charge_row in pairs:
 			continue
@@ -2759,7 +2780,12 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		if row.auto_posted and row.charge_type in ("Cleaning Fee", "Pet Charge", "Opening Balance"):
 			# A transfer changes the payer. Legacy charges take their origin from the source window.
 			charge_reservation = row.get("reservation") or src.reservation or reservation
+		reversal = reverse_ledger_for_charge(src.property, src.name, row.name, f"to {dst.name}",
+		                                     prefix="TRANSFER", require_posting=bool(row.total or row.amount))
 		dst.append("charges", {
+			# Zero-price moves have no ledger reversal. Keep the same source
+			# identity for every receiving child, independent of price or payer.
+			"transfer_origin": frappe.as_json({"folio": src.name, "charge": row.name, **batch}),
 			"posting_date": row.posting_date,
 			"stay_date": row.get("stay_date"),
 			"charge_type": row.charge_type,
@@ -2780,24 +2806,41 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			# and its outlet reference, so the hotel invoice never bills an
 			# outlet charge again (the source row is saved away first)
 			"source_ref": row.get("source_ref"),
+			"native_pos_order": row.get("native_pos_order"),
+			"venue_booking": row.get("venue_booking"),
 			# routed there now (pos.move_room_bill); a hand move is no routing
 			"routing_instruction": routing_instruction,
 			# a split part keeps its lineage and the tax it was split with
 			"split_of": row.get("split_of"),
 			"tax_as_posted": row.get("tax_as_posted"),
 			"gst_amount": row.gst_amount,
-			"idempotency_key": key,
+			# Package posting and transfer retries have independent identities.
+			"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else key,
+			"transfer_group_key": key,
 			"fixed_charge_key": row.fixed_charge_key,
 		})
 		moved.append(dst.charges[-1])
 		src.charges.remove(row)
 		# the line leaves this folio's ledger and joins the target's
-		reverse_ledger_for_charge(src.property, src.name, row.name,
-		                          f"to {dst.name}", prefix="TRANSFER")
+		if reversal:
+			transfer_records.append((reversal, moved[-1], row))
 	_recalculate(src)
 	_recalculate(dst)
 	src.save(ignore_permissions=True)
+	if key:
+		# The locked source survives every onward move. Bind the entire batch
+		# in the same savepoint as the charges, including zero-price lines.
+		history = frappe.parse_json(src.charge_transfer_history) or {}
+		history[key] = {"to_folio": dst.name, "batch": batch["batch"]}
+		src.db_set("charge_transfer_history", frappe.as_json(history), update_modified=False)
 	dst.save(ignore_permissions=True)
+	for reversal, target, original in transfer_records:
+		# The source child is deleted on a window transfer. Retain its posted
+		# amount and identity on the reversal that links both window postings.
+		frappe.db.set_value("Folio Ledger Entry", reversal, {
+			"transfer_target_charge": target.name, "transfer_source_total": original.total or original.amount,
+			"transfer_source_ref": original.get("source_ref"),
+		}, update_modified=False)
 	ledger_charges(dst, moved)
 	import kamra.ledger as _ledger_mod
 	if hasattr(_ledger_mod, "sync_folio_rounding_ledger"):
@@ -3000,6 +3043,10 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		"transaction_code": row.get("transaction_code"),
 		"gl_code": row.get("gl_code"),
 		"split_of": row.name,
+		# The key identifies one package entitlement shared by all its parts.
+		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else None,
+		"native_pos_order": row.get("native_pos_order"),
+		"venue_booking": row.get("venue_booking"),
 		"fixed_charge_key": row.fixed_charge_key,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 	}
@@ -3383,6 +3430,8 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 		"auto_posted": row.auto_posted,
 		"is_alcohol": row.get("is_alcohol"),
 		"reversal_of": row.name,
+		"native_pos_order": row.get("native_pos_order"),
+		"venue_booking": row.get("venue_booking"),
 		"void_reason": reason.strip(),
 		"voided_by": frappe.session.user,
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
@@ -3828,7 +3877,11 @@ def apply_no_show(res, pol, decision, business_date) -> dict:
 	the night audit and by the End of Day "Mark no-show" action, so both
 	charge the same way. Returns the audit pack's no-show row."""
 	before = res.status
-	frappe.db.set_value("Reservation", res.name, "status", "No Show")
+	from kamra.reservation_state import audit_status_change
+	history = res.get("audit_status_history")
+	frappe.db.set_value("Reservation", res.name, {
+		"status": "No Show", "audit_status_history": audit_status_change(history, business_date, before, "No Show"),
+	})
 	# a direct status write skips the Reservation doc events, so tell the
 	# webhook subscribers here
 	from kamra.webhooks import emit, reservation_payload
@@ -4253,6 +4306,10 @@ def run_night_audit(property: str, business_date: str | None = None,
 		"status": "Completed with Warnings" if blockers else "Completed",
 		"room_charges_posted": charges_posted,
 		"amount_posted": float(amount_posted),
+		"close_totals_recorded": 1,
+		"fixed_charges_amount": summary["fixed_charges_amount"],
+		"package_elements_amount": summary["package_elements_amount"],
+		"package_breakage_total": summary["package_breakage_total"],
 		"no_shows_flagged": no_shows,
 		"late_arrivals_held": len(held_late),
 		"no_show_fees_waived": fees_waived,
@@ -4267,9 +4324,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 	}
 	if draft_name:
 		# the wizard's draft becomes the run: its notes and progress stay
-		audit = frappe.get_doc("Night Audit Run", draft_name)
+		audit = na.audit_run_access.load_for_operation(draft_name)
 		audit.update(values)
-		audit.save(ignore_permissions=True)
+		na.audit_run_access.save_for_operation(audit)
 	else:
 		audit = frappe.get_doc({"doctype": "Night Audit Run",
 		                        "property": property,
@@ -4322,7 +4379,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		"amount_posted": float(amount_posted), "no_shows_flagged": no_shows,
 		"exceptions": len(blockers)})
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persists the completed operation before returning to an external/public caller; reviewed as intentional
-	return {
+	return na.visible_close_result({
 		"audit": audit.name,
 		"status": audit.status,
 		"exceptions": len(blockers),
@@ -4343,7 +4400,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		"folios_opened": folios_opened,
 		"business_date": business_date,
 		"next_business_date": new_bd,
-	}
+	})
 
 
 # The scheduler closes at most this many overdue days on its own (the

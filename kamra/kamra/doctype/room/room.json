@@ -25,7 +25,8 @@
   "hk_section",
   "turndown_requested",
   "turndown_status",
-  "turndown_business_date"
+  "turndown_business_date",
+  "inventory_from_date"
  ],
  "fields": [
   {
@@ -144,6 +145,14 @@
    "label": "Turndown Business Date",
    "fieldtype": "Date",
    "read_only": 1
+  },
+  {
+   "fieldname": "inventory_from_date",
+   "fieldtype": "Date",
+   "label": "From Date",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "grid_page_length": 50,

@@ -1644,7 +1644,7 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
                        posting_date: str | None = None, is_alcohol: int = 0,
                        reservation: str | None = None,
                        routing_instruction: str | None = None, tax: float | None = None,
-                       transaction_code: str | None = None):
+                       transaction_code: str | None = None, venue_booking: str | None = None):
 	"""Put one charge on a bill. Not whitelisted and does no amount or rate
 	check: a caller that takes an amount or rate from outside calls
 	_check_charge_amount_and_tax on it first. Code that posts rates the
@@ -1678,6 +1678,7 @@ def _post_folio_charge(folio: str, charge_type: str, description: str,
 		"posting_date": bd,
 		"charge_type": charge_type,
 		"transaction_code": code,
+		"venue_booking": venue_booking,
 		"reservation": reservation or doc.reservation,
 		"description": description,
 		"qty": 1,
@@ -3404,7 +3405,7 @@ def transfer_folio_charge(from_folio: str, charge_row: str, to_folio: str):
 
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Kamra Agent")
-def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = None,
+def transfer_folio_charges(from_folio: str, charge_rows: list[str] | str, to_folio: str | None = None,
                            to_company: int = 0, to_reservation: str | None = None,
                            reason: str | None = None,
                            idempotency_key: str | None = None):
@@ -3427,14 +3428,16 @@ def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = 
 			reservations=[to_reservation] if to_reservation else (),
 			folios=[f for f in (from_folio, to_folio) if f],
 		)
-		if key:
-			done = frappe.get_all("Folio Charge", pluck="parent", filters={
-				"parenttype": "Folio", "idempotency_key": key})
-			if done:
-				return {"ok": True, "idempotent_replay": 1, "moved": len(done),
-				        "to_folio": done[0]}
-		from kamra.folio import _assert_same_stay, move_charges, open_company_folio
 		src = frappe.get_doc("Folio", from_folio)
+		if key:
+			from kamra.charge_transfer_receipts import transfer_replay
+			from kamra.folio import void_pairs
+
+			selection = set(charge_rows) - void_pairs(src)
+			replay = transfer_replay(src, selection, key, to_folio=to_folio, to_reservation=to_reservation)
+			if replay:
+				return replay
+		from kamra.folio import _assert_same_stay, move_charges, open_company_folio
 		new_res = None
 		if to_folio:
 			dst = frappe.get_doc("Folio", to_folio)
@@ -3472,7 +3475,9 @@ def transfer_folio_charges(from_folio: str, charge_rows, to_folio: str | None = 
 		from kamra.savings import log_action
 		log_action("transfer_charges", "Folio", dst.name, src.property,
 		           rationale=f"Moved {len(moved)} charges {src.name} → {dst.name}"
-		                     + (f": {reason.strip()}" if (reason or "").strip() else ""))
+		                     + (f": {reason.strip()}" if (reason or "").strip() else ""),
+		           after_snapshot={"from_folio": src.name, "moved": len(moved), "charges": sorted(selection)} if key else None,
+		           transfer_group_key=key, strict=bool(key))
 		return {"ok": True, "moved": len(moved), "to_folio": dst.name}
 
 	return _with_snapshot_retry(_transfer_once)
@@ -13470,13 +13475,10 @@ def create_room_block(property: str, room: str, from_date: str,
 def release_room_block(name: str):
 	"""Free a held room before its end date (the room returns to sale)."""
 	doc = frappe.get_doc("Room Block", name)
-	doc.block_status = "Released"
-	doc.released_by = frappe.session.user
-	doc.released_on = frappe.utils.now_datetime()
-	doc.save()
-	from kamra.savings import log_action
-	log_action("room_unblock", "Room Block", doc.name, doc.property,
-	           rationale=f"released {doc.room}")
+	if doc.release():
+		from kamra.savings import log_action
+		log_action("room_unblock", "Room Block", doc.name, doc.property,
+		           rationale=f"released {doc.room}")
 	return {"name": doc.name, "block_status": "Released"}
 
 

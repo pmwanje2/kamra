@@ -29,6 +29,7 @@
   "invoice_number",
   "sb_charges",
   "charges",
+  "charge_transfer_history",
   "sb_payments",
   "payments",
   "sb_totals",
@@ -43,6 +44,15 @@
   "payment_link_amount"
  ],
  "fields": [
+  {
+   "fieldname": "charge_transfer_history",
+   "fieldtype": "Long Text",
+   "label": "Transferred To",
+   "hidden": 1,
+   "read_only": 1,
+   "print_hide": 1,
+   "no_copy": 1
+  },
   {
    "fieldname": "share_prearrival",
    "fieldtype": "Check",

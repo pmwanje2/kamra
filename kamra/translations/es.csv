@@ -3227,3 +3227,18 @@ Finance or Hotel Admin must close,Finanzas o el administrador del hotel deben ce
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] Confirme su identidad mediante el inicio de sesión centralizado para configurar un PIN.
 No foreign cash payment method is enabled at this property.,No hay ningún método de pago en efectivo en moneda extranjera habilitado en este establecimiento.
 Fixed Charge Posting Key,Clave de contabilización del cargo fijo
+Audit Status History,Historial de estados de auditoría
+Transferred Charge,Cargo transferido
+Transferred Source Reference,Referencia del cargo original transferido
+Transferred Source Total,Total del cargo original transferido
+Reconcile the missing ledger posting before transferring this charge.,Concilie el asiento contable faltante antes de transferir este cargo.
+Fixed Charges Amount,Importe de los cargos fijos
+Package Elements Amount,Importe de los elementos del paquete
+Package Breakage Total,Total de prestaciones del paquete no utilizadas
+Close Totals Recorded,Totales de cierre registrados
+Native POS Order,Pedido del punto de venta interno
+A room with historical inventory cannot change property.,Una habitación con historial de inventario no puede trasladarse a otro establecimiento.
+Folios with charge transfer history cannot be merged.,No se pueden fusionar folios con historial de transferencias de cargos.
+Create a new room block after the release date.,Cree un nuevo bloqueo de habitación después de la fecha de liberación.
+Inventory details of a released room block cannot be changed.,No se pueden cambiar los datos de inventario de un bloqueo de habitación ya liberado.
+Room block changes cannot alter closed business dates.,Los cambios en un bloqueo de habitación no pueden alterar fechas operativas cerradas.

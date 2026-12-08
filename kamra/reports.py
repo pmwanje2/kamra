@@ -358,9 +358,9 @@ def _collection_summary(property, start, end, outlet_data=None):
 		slot[source] += float(row["amount"])
 		slot["txns"] += row["txns"]
 
-	from kamra.masters import payment_tender_type
-	credit_modes = {mode for mode in {r.mode for r in desk}
-	                if payment_tender_type(mode, property) == "Company Credit"}
+	from kamra.masters import payment_tender_types
+	tenders = payment_tender_types(property, include_disabled=True) if desk else {}
+	credit_modes = {mode for mode, tender in tenders.items() if tender == "Company Credit"}
 	for row in desk:
 		if row.internal_transfer or row.mode in credit_modes:
 			transfers.append({**row, "is_direct_bill": row.mode in credit_modes})

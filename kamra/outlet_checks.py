@@ -323,14 +323,16 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 	return summary
 
 
-def _optional_lines(method, key, property, start, end, text, amounts):
+def _optional_lines(method, key, property, start, end, text, amounts, *, balance_fields=()):
 	def read():
 		payload = _report("hospitality_kamra." + method, key, property,
 		                  from_date=str(start), to_date=str(end))
 		if payload is None:
 			return None
 		list(_records(payload[key], "reference"))
-		return {key: _lines(payload, key, _places(property), text=text, amounts=amounts)}
+		places = _places(property)
+		return {key: _lines(payload, key, places, text=text, amounts=amounts),
+		        **{k: _amount(payload, k, places) for k in balance_fields if payload.get(k) is not None}}
 	result, warning = read_outlet_report(read, optional=True)
 	return warning or result
 
@@ -342,7 +344,7 @@ def outlet_controls(property, from_date, to_date):
 
 def receivables_movement(property, from_date, to_date):
 	return _optional_lines("receivables_movement", "movements", property, from_date, to_date,
-	                       ("reference", "party", "customer_group"), ("amount",))
+	                       ("reference", "party", "customer_group"), ("amount",), balance_fields=("opening", "closing"))
 
 
 def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
