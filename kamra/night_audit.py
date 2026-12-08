@@ -995,18 +995,25 @@ def _verified_gl_controls(result):
 		        and timing.get("fingerprint") == fingerprint and finite(timing.get("amount"))):
 			return False
 		amount_units = minor_units(timing["amount"])
-		for field, expected in (("unexplained_variance", 0), ("timing_variance", clearing_units)):
-			value = result.get(field)
-			if value is not None and (not finite(value) or minor_units(value) != expected):
-				return False
+		unexplained = result.get("unexplained_variance")
+		if unexplained is not None and (not finite(unexplained) or unexplained != 0):
+			return False
+		timing_variance = result.get("timing_variance")
+		if timing_variance is not None and (not finite(timing_variance) or minor_units(timing_variance) != clearing_units):
+			return False
 		if "items" in timing:
 			if not isinstance(timing["items"], list):
 				return False
+			# Keep invoice units and partial sums strictly below JavaScript MAX_SAFE_INTEGER in magnitude.
+			unit_limit = 2**53 - 1
 			item_total = 0
 			for item in timing["items"]:
 				if not isinstance(item, dict) or not finite(item.get("amount")):
 					return False
-				item_total += minor_units(item["amount"])
+				units = minor_units(item["amount"])
+				item_total += units
+				if abs(units) >= unit_limit or abs(item_total) >= unit_limit:
+					return False
 			if item_total != amount_units:
 				return False
 		return (clearing_units + amount_units == 0 and other_balanced

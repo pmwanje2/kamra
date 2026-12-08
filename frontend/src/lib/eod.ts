@@ -126,18 +126,20 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
         timing.fingerprint !== tieout.fingerprint || !Number.isFinite(timing.amount)) return false
     const amountUnits = minorUnits(timing.amount)
     const {unexplained_variance, timing_variance} = tieout
-    if (unexplained_variance != null &&
-        (!Number.isFinite(unexplained_variance) || minorUnits(unexplained_variance) !== 0n)) return false
+    if (unexplained_variance != null && unexplained_variance !== 0) return false
     if (timing_variance != null &&
         (!Number.isFinite(timing_variance) || minorUnits(timing_variance) !== clearingUnits)) return false
     if ("items" in timing) {
       if (!Array.isArray(timing.items)) return false
+      const unitLimit = BigInt(Number.MAX_SAFE_INTEGER)
       let itemTotal = 0n
       for (const item of timing.items) {
         if (item === null || typeof item !== "object") return false
         const prototype = Object.getPrototypeOf(item)
         if ((prototype !== Object.prototype && prototype !== null) || !Number.isFinite(item.amount)) return false
-        itemTotal += minorUnits(item.amount)
+        const units = minorUnits(item.amount)
+        itemTotal += units
+        if (units <= -unitLimit || units >= unitLimit || itemTotal <= -unitLimit || itemTotal >= unitLimit) return false
       }
       if (itemTotal !== amountUnits) return false
     }
