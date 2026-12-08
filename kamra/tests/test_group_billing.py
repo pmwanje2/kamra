@@ -145,6 +145,8 @@ class GroupBillingTestCase(AuditTestCase):
 		api.add_folio_payment(bill, "Cash", 500, kind="Advance")
 		own = folio_mod.open_folio(r1)
 		api.add_folio_payment(own, "Cash", 300, kind="Advance")
+		detail = api.group_detail(gb.name)
+		self.assertEqual(detail["receipts"], [{"folio": bill, "payment": frappe.db.get_value("Folio Payment", {"parent": bill})}])
 		self.assertEqual((_held(bill), _held(own)), (500, 300))
 		# the first room never arrives; another room of the group does
 		_check_in(r2)

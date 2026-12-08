@@ -711,6 +711,18 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 	def _capture_usd(self, amount=50, **kwargs):
 		return self.deposit.capture_deposit_auth("RES-USD-1", amount, "Damage", **kwargs)
 
+	def test_capture_receipt_prefers_exact_entry_across_windows(self):
+		self._authorize_usd()
+		self._capture_usd()
+		folio = self.site.folios["FOL-USD-1"]
+		original = folio["payments"][-1]
+		original.update(name="EXACT", parent=folio["name"])
+		later = "FOL-USD-2"
+		self.site.folios[later] = {**folio, "name": later, "payments": [
+			_Doc({**original, "name": "TEXT", "parent": later, "payment_entry": None})]}
+		state = self.deposit.deposit_state("RES-USD-1")
+		self.assertEqual((state["receipt_folio"], state["payment"]), (folio["name"], "EXACT"))
+
 	def test_capture_draft_is_reported_after_refresh_without_posting(self):
 		self._authorize_usd()
 		self.site.permissions["Payment Entry", "submit"] = False

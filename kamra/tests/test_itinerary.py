@@ -394,9 +394,12 @@ class TripAdvanceTestCase(_TripBase):
 		out = crs.record_trip_advance(itn["name"], amount, mode="Cash")
 		self.assertAlmostEqual(out["advance_paid"], amount)
 		self.assertEqual(out["advance_due"], 0)
+		receipts = crs.get_itinerary(itn["name"])["receipts"]
+		self.assertEqual(len(receipts), len(out["legs"]))
 		for leg, share in zip(out["legs"], [x["share"] for x in preview["legs"]]):
 			folio = frappe.get_doc("Folio", {"reservation": leg["reservation"],
 			                                 "folio_type": "Guest"})
+			self.assertIn(dict(folio=folio.name, payment=folio.payments[0].name), receipts)
 			self.assertEqual(folio.property, leg["property"])
 			self.assertEqual([(p.payment_kind, p.amount) for p in folio.payments],
 			                 [("Advance", share)])

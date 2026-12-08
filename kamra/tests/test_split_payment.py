@@ -55,6 +55,9 @@ class TestSplitPayment(AuditTestCase):
 		self.assertEqual(out["folios"], [self.folio])
 		rows = _payments(self.folio)
 		self.assertEqual(out["rows"], [dict(folio=self.folio, payment=r.name, kind=r.payment_kind) for r in rows])
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		window = next(f for f in api.reservation_folios(res) if f.name == self.folio)
+		self.assertEqual(window["receipts"], [dict(folio=self.folio, payment=r.name) for r in rows])
 		self.assertEqual([r.mode for r in rows], ["Cash", "Card", "UPI"])
 		self.assertEqual([float(r.amount) for r in rows], [1000.0, 1500.0, 500.5])
 		self.assertEqual([r.reference for r in rows], [None, "CARD-7781", "UPI-42"])
@@ -63,11 +66,47 @@ class TestSplitPayment(AuditTestCase):
 	def test_checkout_invoice_status(self):
 		from unittest.mock import patch
 		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		frappe.db.set_value("Folio", self.folio, "status", "Closed")
 		for fiscal in (None, {"state": "fiscalised", "sales_invoice": "SI-1"}):
-			with self.subTest(fiscal=fiscal), patch("kamra.fiscal.fiscal_status", return_value=fiscal):
+			with self.subTest(fiscal=fiscal), patch("kamra.fiscal.fiscal_status", return_value=fiscal), \
+			     patch.object(api, "_resolve_accounting_invoice", return_value=(frappe._dict(name="SI-1") if fiscal else None, None, "submitted")):
 				row = next(f for f in api.checkout_context(res)["folios"] if f["folio"] == self.folio)
 				self.assertEqual(row["sales_invoice"], (fiscal or {}).get("sales_invoice"))
 				self.assertEqual(row["fiscal_state"], (fiscal or {}).get("state"))
+
+	def test_checkout_withholds_unverified_invoice(self):
+		from unittest.mock import patch
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		frappe.db.set_value("Folio", self.folio, "status", "Closed")
+		with patch("kamra.fiscal.fiscal_status", return_value={"state": "pending", "sales_invoice": "SI-OTHER"}), \
+		     patch.object(api, "_resolve_accounting_invoice", return_value=(None, None, "unavailable")):
+			row = next(f for f in api.checkout_context(res)["folios"] if f["folio"] == self.folio)
+			self.assertIsNone(row["sales_invoice"])
+
+	def test_checkout_exposes_fiscal_finality(self):
+		from unittest.mock import patch
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		frappe.db.set_value("Folio", self.folio, "status", "Closed")
+		for sandbox in (True, False):
+			fiscal = dict(state="fiscalised", sales_invoice="SI-1", sandbox=sandbox, fdn="FDN",
+			              verification_code="V", charges_tax=True, efris_enrolled=True)
+			with self.subTest(sandbox=sandbox), patch("kamra.fiscal.fiscal_status", return_value=fiscal), \
+			     patch.object(api, "_resolve_accounting_invoice", return_value=(frappe._dict(name="SI-1"), None, "submitted")):
+				row = next(f for f in api.checkout_context(res)["folios"] if f["folio"] == self.folio)
+				self.assertEqual(row["fiscal_is_final"], not sandbox)
+				self.assertEqual(row["fiscal_sandbox"], sandbox)
+
+	def test_checkout_checks_for_fiscal_reader_once(self):
+		from unittest.mock import patch
+		from kamra import erp_bridge
+		from kamra.fiscal import FISCAL_DOCUMENT
+		res = frappe.db.get_value("Folio", self.folio, "reservation")
+		other = api.open_folio_window(reservation=res)["folio"]
+		for name in (self.folio, other):
+			frappe.db.set_value("Folio", name, "status", "Closed")
+		with patch.object(erp_bridge, "get_bridge_script", wraps=erp_bridge.get_bridge_script) as lookup:
+			api.checkout_context(res)
+			self.assertEqual(sum(call.args == (FISCAL_DOCUMENT,) for call in lookup.call_args_list), 1)
 
 	def test_each_mode_reaches_the_till_separately(self):
 		api.add_folio_payments([self.line("Cash", 400), self.line("Card", 600, "C-1")])

@@ -9,6 +9,7 @@ import { StayBilling } from "../src/components/RoomStayPanels"
 import type { RoomDetail } from "../src/lib/rooms"
 import { call } from "../src/lib/api"
 
+import CRS from "../src/screens/CRS"
 import CheckOutDialog from "../src/components/CheckOutDialog"
 
 const offered = ["Cash", "Card", "MTN MOMO", "AIRTEL MONEY"]
@@ -113,7 +114,7 @@ it("offers the posted refund voucher", async () => {
 it("shows the ERP tax invoice and its folio receipts", async () => {
   await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
     folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-42",
-    invoice_number: "INV-99", fiscal_state: "fiscalised", receipts: rows,
+    invoice_number: "INV-99", fiscal_state: "fiscalised", fiscal_is_final: true, receipts: rows,
   }]}, /Invoice/)
   for (const label of ["SI-42", "Issued", "Receipts (2)", "Print tax invoice"]) expect(host.textContent).toContain(label)
   expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1", "/receipt/F/P2"])
@@ -142,4 +143,59 @@ it("offers the receipt after a room stay payment", async () => {
   await render(<StayBilling d={{ stay: { name: "R" } } as RoomDetail} onChanged={vi.fn()} />)
   await click("Record payment")
   expect(receiptLinks().map(a => a.pathname)).toContain("/receipt/F/P")
+})
+
+it.each(["pending", "sandbox"])("prints a folio for a %s fiscal document", async scenario => {
+  await checkoutStep({...checkout(["Cash"]), reservation: {status: "Checked Out"}, folios: [{
+    folio: "F", folio_type: "Guest", status: "Closed", charges: [], sales_invoice: "SI-1",
+    fiscal_state: scenario === "sandbox" ? "fiscalised" : "pending", fiscal_is_final: false,
+    fiscal_sandbox: scenario === "sandbox",
+  }]}, /Invoice/)
+  expect(host.textContent).toContain(scenario === "sandbox" ? "Test fiscal number - not a valid tax invoice" : "Fiscal document pending")
+  expect(host.textContent).toContain("Print folio")
+  expect(host.textContent).not.toContain("Print tax invoice")
+  expect(host.textContent).not.toContain("Issued")
+})
+
+it.each(["always", "never"])("reconciles delayed %s preference after collection", async preference => {
+  let resolve!: (value: string) => void
+  const setting = new Promise<string>(done => { resolve = done })
+  const redirect = vi.fn()
+  const open = vi.spyOn(window, "open").mockReturnValue({location: {replace: redirect}} as unknown as Window)
+  vi.mocked(call).mockImplementation(async method => {
+    if (method.endsWith(".checkout_context")) return {...checkout(["Cash"]), property: "Stay Hotel"}
+    if (method.endsWith(".add_folio_payments")) return {rows}
+    if (method.endsWith(".receipt_print_preference")) return setting
+    return null
+  })
+  try {
+    await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+    await act(async () => button(/Payment/).click())
+    await act(async () => button(/^Collect UGX/).click())
+    expect(call).toHaveBeenCalledWith("kamra.api.add_folio_payments", expect.anything())
+    expect(receiptLinks()).toHaveLength(0)
+    await act(async () => resolve(preference))
+    expect(redirect.mock.calls.flat()).toEqual(preference === "always" ? ["/receipt/F/P1", "/receipt/F/P2"] : [])
+    if (preference === "never") expect(receiptLinks()).toHaveLength(0)
+  } finally { open.mockRestore() }
+})
+
+it.each(["group", "room", "trip"])("restores receipt links on opening an already-paid %s", async panel => {
+  const mock = vi.mocked(call).getMockImplementation()!
+  const trip = {name: "ITN-1", status: "Confirmed", guest_name: "Guest", total: 100,
+    legs: [{reservation: "R", property: "P", status: "Confirmed"}], receipts: rows}
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".list_itineraries")) return [trip]
+    if (method.endsWith(".get_itinerary")) return trip
+    if (method.endsWith(".reservation_folios")) return [{name: "F", status: "Open", folio_type: "Guest", receipts: rows}]
+    if (method.endsWith(".group_detail")) return {...await mock(method, args) as object, receipts: rows}
+    return mock(method, args)
+  })
+  if (panel === "group") await render(<GroupControl row={{name: "G"}} reload={vi.fn()} />)
+  if (panel === "room") await render(<StayBilling d={{stay: {name: "R"}} as RoomDetail} onChanged={vi.fn()} />)
+  if (panel === "trip") {
+    await render(<CRS />)
+    await act(async () => button(/ITN-1/).click())
+  }
+  expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1", "/receipt/F/P2"])
 })

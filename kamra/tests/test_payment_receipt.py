@@ -51,13 +51,17 @@ class ReceiptFixture(AuditTestCase):
 		def lookup(doctype, filters=None, *args, **kw):
 			if doctype == "Payment Entry" and filters == pe.name and kw.get("as_dict"):
 				return frappe._dict({field: pe.get(field) for field in args[0]})
+			if doctype == "Payment Entry" and filters == "NO-SUCH-VOUCHER":
+				return None
 			if doctype == "Payment Entry" and isinstance(filters, dict):
 				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
 			return get_value(doctype, filters, *args, **kw)
 		def voucher_exists(dt, name, *args, **kwargs):
 			if dt == "Payment Entry" and isinstance(name, dict):
 				return name == {"name": pe.name, "reference_no": pe.reference_no}
-			if dt == "Payment Entry" or (dt, name) == ("DocType", "Payment Entry"):
+			if dt == "Payment Entry":
+				return name == pe.name
+			if (dt, name) == ("DocType", "Payment Entry"):
 				return True
 			return exists(dt, name, *args, **kwargs)
 		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe, "get_doc", side_effect=read), \
@@ -70,19 +74,8 @@ class ReceiptFixture(AuditTestCase):
 
 class TestPaymentReceipt(ReceiptFixture):
 	def test_native_advance(self):
-		doc = frappe.get_doc("Folio", self.folio)
-		doc.payments[-1].payment_entry = "ACC-PAY-001"
-		pe = frappe._dict(name="ACC-PAY-001", kamra_ref=self.folio, mode_of_payment="Mobile Money", creation="2026-01-01 09:30:05",
-			owner="Administrator", received_amount=35, paid_to_account_currency="USD", docstatus=1)
-		get_doc, exists = frappe.get_doc, frappe.db.exists
-		def read(dt, *args, **kw):
-			if dt == "Folio":
-				return doc
-			if dt == "Payment Entry":
-				return pe
-			return get_doc(dt, *args, **kw)
-		with patch.object(frappe, "get_doc", side_effect=read), patch.object(frappe.db, "exists",
-			side_effect=lambda dt, key, *a, **k: True if "Payment Entry" in (dt, key) else exists(dt, key, *a, **k)), patch.object(frappe, "has_permission", return_value=True):
+		with self.bridge() as (_, pe, _):
+			pe.creation = "2026-01-01 09:30:05"
 			result = receipts.payment_receipt(self.folio, self.a)
 			h = result["header"]
 			self.assertEqual((h["kind"], h["receipt_no"], h["status"], str(h["received_on"])),
@@ -135,16 +128,45 @@ class TestPaymentReceipt(ReceiptFixture):
 			receipts.payment_receipt(self.folio, "missing")
 
 	def test_unreadable_native_receipt(self):
-		doc = frappe.get_doc("Folio", self.folio)
-		row = doc.payments[0]
-		row.reference = row.payment_entry = "ACC-PAY-002"
-		exists = frappe.db.exists
-		with patch.object(receipts, "_read_folio", return_value=doc), patch.object(frappe.db, "exists",
-			side_effect=lambda dt, key, *a, **k: True if "Payment Entry" in (dt, key) else exists(dt, key, *a, **k)), patch.object(frappe, "has_permission", return_value=False):
+		with self.bridge() as (row, pe, permission):
+			permission.return_value = False
 			result = receipts.payment_receipt(self.folio, self.a)
-			self.assertEqual(result["header"]["receipt_no"], "ACC-PAY-002")
+			self.assertEqual(result["header"]["receipt_no"], pe.name)
 			self.assertEqual(result["payment"]["mode"], row.mode)
 			self.assertIsNone(result["payment"]["reference"])
+
+	def test_unverified_explicit_voucher(self):
+		for field in ("payment_entry", "reversal_of"):
+			for exists in (False, True):
+				with self.subTest(field=field, exists=exists), self.bridge() as (row, pe, permission):
+					row.payment_entry = row.reference = None
+					row.set(field, pe.name)
+					pe.kamra_ref = "OTHER"
+					pe.references = [frappe._dict(reference_doctype="Sales Invoice", reference_name="SI-OTHER")]
+					if not exists:
+						row.set(field, "NO-SUCH-VOUCHER")
+						permission.return_value = False
+					result = receipts.payment_receipt(self.folio, row.name)
+					self.assertEqual(result["header"]["receipt_no"], f"{self.folio}/{row.idx}")
+					self.assertEqual(result["payment"]["mode"], row.mode)
+					self.assertEqual(result["applied_to"], [])
+
+	def test_restricted_viewer_prints_void_for_cancelled_voucher(self):
+		with self.bridge() as (row, pe, permission):
+			pe.docstatus = 2
+			permission.return_value = False
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["header"]["legend"], "VOID")
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["legend"], "VOID")
+
+	def test_legacy_payment_keeps_issue_history_after_partial_transfer(self):
+		with self.bridge() as (row, pe, _):
+			row.payment_entry = None
+			receipts.record_receipt_print(self.folio, row.name)
+			doc = receipts._read_folio(self.folio)
+			out = doc.append("payments", {"name": "UT-OUT", "amount": -5, "transferred_to": "OTHER",
+				"payment_entry": pe.name, "mode": row.mode, "payment_kind": row.payment_kind})
+			self.assertEqual(receipts.record_receipt_print(self.folio, row.name)["revision"], 2)
+			self.assertEqual(receipts.record_receipt_print(self.folio, out.name)["revision"], 1)
 
 	def test_other_property(self):
 		other = make_property(self.properties[1])
@@ -289,19 +311,17 @@ class TestPaymentReceipt(ReceiptFixture):
 
 	def test_sales_order_deposit_uses_explicit_entry(self):
 		with self.bridge() as (row, pe, _):
-			pe.kamra_ref = None
 			pe.creation = "2026-03-01 10:11:12"
 			self.assert_linked_source(row, pe)
 
 	def test_transferred_in_receipt_uses_explicit_entry(self):
 		with self.bridge() as (row, pe, _):
-			row.transferred_from = pe.kamra_ref = "OTHER-FOLIO"
+			row.transferred_from = "OTHER-FOLIO"
 			pe.creation = "2026-03-01 10:11:12"
 			self.assert_linked_source(row, pe)
 
 	def test_explicit_reversal_link_keeps_native_details_and_separate_history(self):
 		with self.bridge() as (row, pe, _):
-			pe.kamra_ref = None
 			doc = receipts._read_folio(self.folio)
 			out = doc.append("payments", {"name": "UT-REV", "reversal_of": pe.name,
 				"amount": -20, "mode": row.mode, "payment_kind": "Refund"})
@@ -323,7 +343,7 @@ class TestPaymentReceipt(ReceiptFixture):
 	def test_partial_transfer_in_prints_five_from_twenty(self):
 		with self.bridge() as (row, pe, _):
 			row.amount = 5
-			row.transferred_from = pe.kamra_ref = "SOURCE-FOLIO"
+			row.transferred_from = "SOURCE-FOLIO"
 			pe.received_amount = 20
 			pe.mode_of_payment = "MTN Mobile Money"
 			pe.creation = "2026-03-01 10:11:12"
