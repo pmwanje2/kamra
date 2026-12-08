@@ -1634,8 +1634,11 @@ def rebuild_audit_pack(audit: str):
 		}]
 	summary = _pack_summary_from_run(run)
 	if isinstance((prior or {}).get("run"), dict):
-		summary.update({key: value for key, value in prior["run"].items()
-		                if key not in _CLOSE_TOTAL_FIELDS or value is not None})
+		for key, value in prior["run"].items():
+			if key not in _CLOSE_TOTAL_FIELDS:
+				summary[key] = value
+			elif value is not None:
+				summary[key] = flt(value)
 	pack = build_pack(
 		run.property, bd, checks=checks, acknowledgements=acks,
 		summary=summary, no_shows=_no_shows_for_pack(run.property, bd),

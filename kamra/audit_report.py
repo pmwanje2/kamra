@@ -77,6 +77,15 @@ def _folio(property: str, start, end, exclude_source_refs=()) -> dict:
 _ORDER_PATTERN = r"(?s)^.*[(]\KORD-[^()[:space:]]+(?=[)](?:[[:space:]]*$| - ))"
 
 
+# Restrict marker inference to the same auto-posted room-delivery rows as the
+# native_pos_order backfill. A desk charge can mention any order on the guest's bill.
+_NATIVE_MARKER = "REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(order_pattern)s)"
+_NATIVE_BILL_MATCH = """bill.name = COALESCE(NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
+	""" + _NATIVE_MARKER + """)
+	AND (IFNULL(fc.native_pos_order,'')!='' OR IFNULL(orig.native_pos_order,'')!=''
+	     OR (fc.auto_posted=1 AND fc.charge_type='Food & Beverage' AND bill.posted_to_folio=1))"""
+
+
 # outlet bills and banquets are counted from their own records, so the folio
 # lines they post are left out here
 _FOLIO_JOINS = """
@@ -91,10 +100,8 @@ _FOLIO_FILTER = """
 """
 _FOLIO_REVENUE_ORIGIN = """
 		  AND NOT EXISTS (
-		      SELECT 1 FROM `tabPOS Order` native_order
-		      WHERE native_order.property = f.property AND native_order.name = COALESCE(
-		          NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
-		          REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(order_pattern)s)))
+		      SELECT 1 FROM `tabPOS Order` bill
+		      WHERE bill.property=f.property AND """ + _NATIVE_BILL_MATCH + """)
 		  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%' AND IFNULL(orig.description, '') NOT LIKE 'EVT-%%'
 """
 _FOLIO_FILTER += _FOLIO_REVENUE_ORIGIN
@@ -156,14 +163,15 @@ def _outlet_data(property, start, end):
 
 # Reconciliation and posting detail verify the marker on signed folio rows.
 # The stored order identifies revenue origin even when that marker is missing.
-_NATIVE_POSTING_JOINS = """
+_NATIVE_REVENUE_JOINS = """
 	FROM `tabFolio Charge` fc
 	JOIN `tabFolio` f ON f.name = fc.parent AND f.property = %(p)s
 	LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of AND orig.parent = fc.parent
 	JOIN `tabPOS Order` bill ON bill.property = f.property AND bill.status = 'Delivered'
 	  AND bill.nc = 0 AND bill.paid = 0
-	  AND bill.name = REGEXP_SUBSTR(COALESCE(orig.description,fc.description), %(order_pattern)s)
-"""
+	  AND """ + _NATIVE_BILL_MATCH
+_NATIVE_POSTING_MATCH = "bill.name = " + _NATIVE_MARKER
+_NATIVE_POSTING_JOINS = _NATIVE_REVENUE_JOINS + " AND " + _NATIVE_POSTING_MATCH
 _NATIVE_POSTING_PERIOD = """
 	WHERE fc.parenttype = 'Folio' AND fc.posting_date >= %(start)s AND fc.posting_date <= %(end)s
 """
@@ -178,22 +186,24 @@ def _local_outlets(property, start, end):
 	# marker even when the reversal's description was truncated.
 	rows = frappe.db.sql(
 		"""
-		WITH room_movements AS (
-		    SELECT bill.name AS bill, SUM(fc.gst_amount) AS tax,
-		           SUM(fc.amount) AS principal,
-		           SUM(CASE WHEN orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name
-		                     AND IFNULL(orig.is_alcohol, 0) = 0 THEN fc.amount ELSE 0 END) AS food_voids,
-		           SUM(CASE WHEN orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name
-		                     AND orig.is_alcohol = 1 THEN fc.amount ELSE 0 END) AS beverage_voids,
-		           SUM(CASE WHEN orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name
-		                      THEN fc.gst_amount ELSE 0 END) AS void_tax
-		    """ + _NATIVE_POSTING_JOINS + _NATIVE_POSTING_PERIOD + """
-		    GROUP BY bill.name
+		WITH native_lines AS (
+		    SELECT bill.name AS bill, fc.amount, fc.gst_amount, orig.is_alcohol,
+		           orig.name IS NOT NULL AND COALESCE(fc.split_of, '') != orig.name AS guest_void,
+		           """ + _NATIVE_POSTING_MATCH + """ AS matched
+		    """ + _NATIVE_REVENUE_JOINS + _NATIVE_POSTING_PERIOD + """
+		), room_movements AS (
+		    SELECT fc.bill AS bill, SUM(fc.gst_amount) AS revenue_tax,
+		           SUM(IF(fc.matched, fc.gst_amount, 0)) AS tax,
+		           SUM(IF(fc.matched, fc.amount, 0)) AS principal,
+		           SUM(IF(fc.guest_void AND IFNULL(fc.is_alcohol,0)=0, fc.amount, 0)) AS food_voids,
+		           SUM(IF(fc.guest_void AND fc.is_alcohol=1, fc.amount, 0)) AS beverage_voids,
+		           SUM(IF(fc.guest_void, fc.gst_amount, 0)) AS void_tax
+		    FROM native_lines fc GROUP BY fc.bill
 		)
 		SELECT o.outlet, o.name AS bill, o.discount_amount, o.paid, o.payment_mode, o.guests,
 		       o.order_total, o.settled_bill_gross, o.non_till_payment, o.customer_name, o.room,
 		       COALESCE(o.business_date, DATE(o.creation)) BETWEEN %(start)s AND %(end)s AS sold,
-		       m.principal, m.tax, m.void_tax, m.food_voids, m.beverage_voids,
+		       m.principal, m.tax, m.revenue_tax, m.void_tax, m.food_voids, m.beverage_voids,
 		       COALESCE(SUM(CASE WHEN mi.is_alcohol = 1 OR IFNULL(tc.is_alcohol, 0) = 1 THEN i.amount END), 0) AS bev,
 		       COALESCE(SUM(CASE WHEN IFNULL(mi.is_alcohol, 0) = 0 AND IFNULL(tc.is_alcohol, 0) = 0 THEN i.amount END), 0) AS food
 		FROM `tabPOS Order` o
@@ -249,7 +259,7 @@ def _local_outlets(property, start, end):
 				tax = sale_tax + flt(r.void_tax)
 			else:
 				# Older room orders only retained the posted line taxes.
-				tax = flt(r.tax)
+				tax = flt(r.revenue_tax)
 		mode = r.payment_mode if r.paid else "Room Charge"
 		direct_bill = bool(r.paid and mode in direct_bill_modes)
 		key = (r.outlet, mode, not r.paid)
@@ -482,14 +492,12 @@ def _unposted_sources(params):
 	ref = "COALESCE(NULLIF(orig.source_ref,''),fc.source_ref) IN %(refs)s OR " if params["refs"] else ""
 	return frappe.db.sql("""
 		SELECT 'Guest' AS ledger,
-		       IF(""" + ref + """ native.name IS NOT NULL, 'pos_transfers','charges_posted') AS component,
+		       IF(""" + ref + """ bill.name IS NOT NULL, 'pos_transfers','charges_posted') AS component,
 		       SUM(COALESCE(NULLIF(fc.total,0),fc.amount)) AS amount
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON f.name=fc.parent AND f.property=%(p)s
 		LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of AND orig.parent=fc.parent
-		LEFT JOIN `tabPOS Order` native ON native.property=f.property
-			AND native.name=COALESCE(NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
-			                        REGEXP_SUBSTR(COALESCE(orig.description,fc.description),%(pattern)s))
+		LEFT JOIN `tabPOS Order` bill ON bill.property=f.property AND """ + _NATIVE_BILL_MATCH + """
 		LEFT JOIN `tabFolio Ledger Entry` moved ON moved.property=f.property AND moved.transfer_target_charge=fc.name
 		""" + _SPLIT_POSTING + """
 		WHERE fc.parenttype='Folio' AND fc.docstatus!=2 AND f.docstatus!=2
@@ -550,7 +558,7 @@ def _period_balances(property, start, end, refs):
 	from kamra.outlet_checks import read_outlet_report, receivables_movement
 
 	places = _currency_places(property)
-	params = {"p": property, "s": start, "e": end, "refs": tuple(refs), "pattern": _ORDER_PATTERN}
+	params = {"p": property, "s": start, "e": end, "refs": tuple(refs), "order_pattern": _ORDER_PATTERN}
 	def cumulative(bound):
 		return dict(frappe.db.sql("""
 			SELECT ledger, SUM(debit-credit) FROM `tabFolio Ledger Entry`
@@ -563,9 +571,20 @@ def _period_balances(property, start, end, refs):
 	                 "sent.transfer_source_ref, e.transfer_source_ref) IN %(refs)s OR ") if refs else ""
 	from kamra.ledger import ADVANCE_APPLIED
 	params["advance_applied"] = ADVANCE_APPLIED
+	# A move deletes the source child. Trace the surviving POS child's native
+	# origin back over recorded window moves, including multi-window transfers.
 	movements = frappe.db.sql("""
+		WITH RECURSIVE moved_pos(source_name) AS (
+		    SELECT moved.source_name
+		    """ + _NATIVE_REVENUE_JOINS + """
+		    JOIN `tabFolio Ledger Entry` moved ON moved.transfer_target_charge=fc.name AND moved.property=f.property
+		    UNION DISTINCT
+		    SELECT moved.source_name FROM `tabFolio Ledger Entry` moved
+		    JOIN moved_pos child ON child.source_name=moved.transfer_target_charge
+		    WHERE moved.property=%(p)s
+		)
 		SELECT e.ledger, CASE
-		    WHEN e.source_doctype='Folio Charge' AND (""" + ref_condition + """ native.name IS NOT NULL)
+		    WHEN e.source_doctype='Folio Charge' AND (""" + ref_condition + """ bill.name IS NOT NULL OR moved_pos.source_name IS NOT NULL)
 		         THEN 'pos_transfers'
 		    WHEN e.source_doctype='Folio Charge' THEN 'charges_posted'
 		    ELSE COALESCE(NULLIF(e.source_doctype,''),'ledger_entry') END AS kind,
@@ -613,9 +632,8 @@ def _period_balances(property, start, end, refs):
 			AND partner.property=e.property AND partner.folio=e.folio AND partner.source_name=fp.name
 			AND partner.source_doctype='Folio Payment' AND partner.ledger!=e.ledger
 			AND partner.business_date=e.business_date AND partner.description=e.description
-		LEFT JOIN `tabPOS Order` native ON native.property=e.property
-			AND native.name=COALESCE(NULLIF(fc.native_pos_order,''), NULLIF(orig.native_pos_order,''),
-			                        REGEXP_SUBSTR(COALESCE(orig.description,fc.description,prior.description,e.description),%(pattern)s))
+		LEFT JOIN `tabPOS Order` bill ON bill.property=e.property AND """ + _NATIVE_BILL_MATCH + """
+		LEFT JOIN moved_pos ON moved_pos.source_name=e.source_name AND e.source_doctype='Folio Charge'
 		WHERE e.property=%(p)s AND e.business_date BETWEEN %(s)s AND %(e)s AND e.ledger!='AR'
 		GROUP BY e.ledger, e.source_doctype, kind, side ORDER BY e.ledger, kind, side""", params)
 	src, city = _city_period(property, start, end)
