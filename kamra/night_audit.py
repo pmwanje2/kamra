@@ -879,6 +879,9 @@ def _unverified_gl_tieout(property: str, bd: str, reason: str,
 def _verified_gl_controls(result):
 	from math import isfinite
 
+	if result.get("ok") is False:
+		return False
+
 	def finite(value):
 		return type(value) in (float, int) and isfinite(value)
 
@@ -900,14 +903,14 @@ def _verified_gl_controls(result):
 			return False
 		seen.add(key)
 		variance = row["variance"]
-		if abs(row["gl_balance"] - row["subledger_balance"] - variance) > 1e-8:
+		if abs(row["subledger_balance"] - row["gl_balance"] - variance) > 1e-8:
 			return False
 		within = abs(variance) <= tolerance
 		if row.get("status") != ("Balanced" if within else "Variance"):
 			return False
 		balanced = balanced and within
 		absolute_total += abs(variance)
-	return (abs(absolute_total - total) <= tolerance + 1e-8
+	return (abs(absolute_total - total) <= 1e-8
 	        and (balanced == (total <= tolerance))
 	        and result.get("in_balance") is balanced
 	        and result.get("status") == ("Balanced" if balanced else "Variance"))

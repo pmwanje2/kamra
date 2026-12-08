@@ -572,11 +572,12 @@ def pos_audit(property, bd, pack):
 		by_group[row.get("customer_group") or groups.get(row.get("party")) or "Unclassified"].append(row)
 	saved_sessions = pack.get("cashier_sessions") or sessions
 	def short_or_over(session):
-		variance = session.get("variance")
-		if variance is None and session.get("counted_cash") is not None and session.get("expected_cash") is not None:
-			variance = flt(session["counted_cash"]) - flt(session["expected_cash"])
-		return session.get("status") == "Closed" and (
-			flt(variance) != 0 or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
+		if session.get("status") != "Closed":
+			return False
+		counted, expected = session.get("counted_cash"), session.get("expected_cash")
+		difference = flt(counted) - flt(expected) if counted is not None and expected is not None else 0
+		return (difference != 0 or flt(session.get("variance")) != 0
+		        or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
 
 	if any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"

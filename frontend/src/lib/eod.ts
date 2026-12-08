@@ -52,6 +52,7 @@ export interface ControlTieOutSummary {
 const requiredControls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
 
 export function completeTieOut(tieout?: ControlTieOutSummary | null) {
+  if (tieout?.ok === false) return false
   const rows = tieout?.controls
   const tolerance = tieout?.tolerance
   const total = tieout?.total_variance
@@ -64,13 +65,13 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
   let balanced = true
   for (const row of rows) {
     if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite) ||
-        Math.abs(row.gl_balance - row.subledger_balance - row.variance) > 1e-8) return false
+        Math.abs(row.subledger_balance - row.gl_balance - row.variance) > 1e-8) return false
     const within = Math.abs(row.variance) <= tolerance
     if (row.status !== (within ? "Balanced" : "Variance")) return false
     balanced &&= within
     absoluteTotal += Math.abs(row.variance)
   }
-  return Math.abs(absoluteTotal - total) <= tolerance + 1e-8 && (balanced === (total <= tolerance)) &&
+  return Math.abs(absoluteTotal - total) <= 1e-8 && (balanced === (total <= tolerance)) &&
     tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 

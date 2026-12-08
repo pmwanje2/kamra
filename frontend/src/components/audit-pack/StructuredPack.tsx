@@ -253,14 +253,19 @@ function Day({ p }: { p: Pack }) {
 function openTill(p: Pack) {
   return p.pos_audit?.status === "Provisional" || p.cashier_sessions?.some((r: Pack) => r.status === "Open")
 }
+function hasTillEvidence(p: Pack) {
+  return Boolean(p.cashier_sessions?.length || p.pos_audit?.till_reconciliation_applicable || p.pos_audit?.till_reconciliation?.length)
+}
+function countedDifference(session: Pack) {
+  if (session.status === "Closed" && session.counted_cash != null && session.expected_cash != null)
+    return Number(session.counted_cash) - Number(session.expected_cash)
+}
 function tillProof(p: Pack, includeOutletChecks = false) {
-  const pos = p.pos_audit
+  const pos = p.pos_audit || {}
   const rows: Pack[] = pos.till_reconciliation || []
   const counted = (p.cashier_sessions || []).filter((r: Pack) => {
     if (r.status !== "Closed") return false
-    const variance = r.variance ?? (r.counted_cash != null && r.expected_cash != null
-      ? Number(r.counted_cash) - Number(r.expected_cash) : 0)
-    return Number(variance) !== 0 || r.foreign_drawers?.some((d: Pack) =>
+    return Number(r.variance ?? 0) !== 0 || (countedDifference(r) ?? 0) !== 0 || r.foreign_drawers?.some((d: Pack) =>
       d.variance_fx != null && Number(d.variance_fx) !== 0)
   })
   const affected = [
@@ -286,8 +291,11 @@ function tillTables(p: Pack) {
         (r.foreign_drawers || []).map((drawer: Pack) => ({...drawer, session:r.session})))} fields="session currency expected_fx counted_fx variance_fx" />
       <Table
         title="Cashier sessions"
-        rows={p.cashier_sessions}
-        fields="session outlet user status expected_cash counted_cash variance"
+        rows={p.cashier_sessions?.map((session: Pack) => {
+          const difference = countedDifference(session)
+          return difference == null ? session : {...session, difference}
+        })}
+        fields="session outlet user status expected_cash counted_cash difference variance"
       />
       <Table
         title="Till reconciliation"
@@ -309,10 +317,9 @@ function Pos({ p }: { p: Pack }) {
   const rows = outlets(pos.outlets).map(r => ({...r, name:label(r)} as Pack))
   const modes = [...new Set(payments.map((r) => r.mode))]
   const venues = [...new Set(payments.map((r) => r.outlet))]
-  const checkTill = p.cashier_sessions?.length || pos.till_reconciliation_applicable || pos.till_reconciliation?.length
   return (
     <>
-      {checkTill ? tillProof(p, true) : pos.status && status(pos.status)}
+      {hasTillEvidence(p) ? tillProof(p, true) : pos.status && status(pos.status)}
       {pos.integrated == null && <p>{t("Provider state not recorded")}</p>}
       {(pos.warnings || []).map((w: Pack, i: number) => (
         <Fragment key={i}>{warning(w)}</Fragment>
@@ -634,12 +641,12 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
           />
           <Table title="Folio charges" rows={(pos.mismatches || []).flatMap((m: Pack) =>
             (m.folio_charges || []).map((c: Pack) => ({reference:m.reference,...c})))} fields="reference charge folio amount" />
-          {pos.till_reconciliation_applicable && (
-            <>
-              <h4>{t("Till reconciliation")}</h4>
-              {tillProof(p)}
-            </>
-          )}
+        </>
+      )}
+      {hasTillEvidence(p) && (
+        <>
+          <h4>{t("Till reconciliation")}</h4>
+          {tillProof(p)}
           {tillTables(p)}
         </>
       )}
@@ -727,8 +734,7 @@ export function StructuredPack({
     ),
     !!(
       p.departmental_reconciliation ||
-      p.gl_control_tieout || p.gl_control_tieout_cause || p.pos_audit?.till_reconciliation_applicable ||
-      p.pos_audit?.till_reconciliation?.length ||
+      p.gl_control_tieout || p.gl_control_tieout_cause || hasTillEvidence(p) ||
       p.pos_audit?.mismatches?.length ||
       periods.some((r) => r.departmental_reconciliation || r.usali_departments?.length || r.ledger_continuity?.length || r.outlet_reconciliation?.length)
     ),
