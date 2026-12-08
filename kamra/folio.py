@@ -420,8 +420,11 @@ def payment_folio_for_update(name, *, lock_standalone=False):
 	from kamra.api import _with_snapshot_retry
 
 	def load_locked():
-		reservation = frappe.db.get_value("Folio", name, "reservation")
-		if not reservation and (not lock_standalone or not hasattr(frappe.db, "transaction_writes")):
+		# A legacy Group folio can name its lead room without owning its guest deposits.
+		scope = frappe.db.get_value("Folio", name, ["folio_type", "reservation"], as_dict=True)
+		group_bill = scope and scope.folio_type == "Group"
+		reservation = scope.reservation if scope and not group_bill else None
+		if not reservation and not group_bill and (not lock_standalone or not hasattr(frappe.db, "transaction_writes")):
 			return frappe.get_doc("Folio", name)
 		if _snapshot_isolation_enabled():
 			if reservation:
@@ -2172,6 +2175,15 @@ def provision_same_day_allowances(res, date):
 	void_unsold_same_day(res, day=day, keep=keep)
 
 
+def lock_room_night_group(reservation):
+	"""Lock share payers and the posting master before opening or checking any bill."""
+	if reservation.get("group_booking"):
+		if reservation.get("share_group_id"):
+			from kamra.shares import _member_rows
+			_member_rows(reservation, lock=True)
+		frappe.db.get_value("Group Booking", reservation.group_booking, "name", for_update=True)
+
+
 def post_room_night(reservation, date, folios=None, *, room_posted: list | None = None,
                     package_stats: dict | None = None, advance_bill: bool = False) -> bool:
 	"""Post one night's room (and meal plan / package elements) charge, routed by the
@@ -2189,9 +2201,7 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 		lock_property_for_inventory(reservation.property)
 		reservation = frappe.get_doc("Reservation", reservation.name, for_update=True)
 		shared = bool(reservation.get("share_group_id"))
-	if reservation.get("group_booking"):
-		# The shared-night duplicate check locks charge rows and their parent folios.
-		frappe.db.get_value("Group Booking", reservation.group_booking, "name", for_update=True)
+	lock_room_night_group(reservation)
 	if getdate(date) < getdate(reservation.check_in_date):
 		frappe.throw(frappe._("Cannot post a room night before check-in ({0}).").format(reservation.check_in_date))
 	dates = night_charge_dates(reservation.property, date)

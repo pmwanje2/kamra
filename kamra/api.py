@@ -3979,7 +3979,8 @@ def _lock_group_settlement(group_booking, window_no, idempotency_key):
 		if not selected:
 			frappe.throw(_("This group has no open group bill."))
 		folio = selected.name
-		_lock_folio_scope(folios=[folio])
+		# The group and selected window are locked. Its legacy lead-room link
+		# does not put any guest window in the scope of this settlement.
 		locked = frappe.get_doc("Folio", folio, for_update=True)
 	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
 		frappe.throw(_("This group has no open group bill."))

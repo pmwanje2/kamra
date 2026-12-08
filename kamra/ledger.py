@@ -2376,7 +2376,7 @@ def _advance_bill_locked(reservation, nights, pin):
 	from frappe.utils import add_days, date_diff, getdate
 
 	from kamra.authz import require_cashier_pin
-	from kamra.folio import open_folio, post_room_night
+	from kamra.folio import lock_room_night_group, open_folio, post_room_night
 
 	# Reservation.load_from_db takes the property inventory lock before the
 	# locking read, including when another transaction just added the first peer.
@@ -2384,6 +2384,7 @@ def _advance_bill_locked(reservation, nights, pin):
 	require_cashier_pin(res.property, pin)
 	if res.status not in ("Confirmed", "Checked In", "Held", "Pending Payment"):
 		frappe.throw("Advance bill only for active reservations.")
+	lock_room_night_group(res)
 	folio_name = open_folio(res)
 	ci = getdate(res.check_in_date)
 	co = getdate(res.check_out_date)
