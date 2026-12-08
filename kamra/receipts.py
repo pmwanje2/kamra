@@ -403,9 +403,22 @@ def _contact_linked_to(contact, doctype, name):
 		"link_doctype": doctype, "link_name": name})
 
 
-def _walk_in_recipients(voucher, window, customer):
-	"""Corroborate the issued voucher against this billing window's payer.
-	ERPNext can copy both contact fields from the property's shared Customer."""
+def _dedicated_customer(customer, doctype, name):
+	"""Require a direct link from this payer and no competing payer profile."""
+	if not frappe.get_meta(doctype).has_field("customer") or frappe.db.get_value(doctype, name, "customer") != customer:
+		return False
+	for profile_type in ("Guest", "Corporate Account", "Travel Agent"):
+		if frappe.get_meta(profile_type).has_field("customer"):
+			filters = {"customer": customer}
+			if profile_type == doctype:
+				filters["name"] = ("!=", name)
+			if frappe.db.exists(profile_type, filters):
+				return False
+	return True
+
+
+def _customer_recipients(voucher, window, customer):
+	"""The property's current walk-in mapping says nothing about an issued voucher."""
 	bill_to = (window.bill_to_name or "").strip().casefold()
 	issued_guest = voucher.get("kamra_guest")
 	if window.payee_type == "Travel Agent":
@@ -426,7 +439,8 @@ def _walk_in_recipients(voucher, window, customer):
 	if not profile or (bill_to and bill_to != (profile.get(label) or "").strip().casefold()):
 		return []
 	addresses = _recipient_list([profile.get(email)])
-	if doctype == "Guest" and issued_guest:
+	if (doctype == "Guest" and issued_guest) or (addresses and _dedicated_customer(customer, doctype, name)):
+		# The payer owns this address independently of ERPNext's Customer defaults.
 		return addresses
 	contact = voucher.get("contact_person")
 	if _contact_linked_to(contact, doctype, name):
@@ -451,24 +465,19 @@ def _walk_in_recipients(voucher, window, customer):
 	return [a for a in addresses if a.casefold() not in inherited]
 
 
-def _voucher_recipients(doctype, name, walk_in_customer, window):
+def _voucher_recipients(doctype, name, window):
 	voucher = frappe.get_doc(doctype, name)
 	customer = voucher.get("customer") if doctype == "Sales Invoice" else (
 		voucher.get("party") if voucher.get("party_type") == "Customer" else None)
-	if walk_in_customer and customer == walk_in_customer:
-		return _walk_in_recipients(voucher, window, customer)
+	if customer:
+		return _customer_recipients(voucher, window, customer)
 	addresses = _recipient_list([voucher.get("contact_email")])
 	if addresses:
 		return addresses
 	guest = voucher.get("party") if voucher.get("party_type") == "Guest" else voucher.get("kamra_guest")
 	if guest:
 		return _recipient_list([frappe.db.get_value("Guest", guest, "email")])
-	if not customer:
-		return []
-	contact = voucher.get("contact_person")
-	if _contact_linked_to(contact, "Customer", customer):
-		return _recipient_list([frappe.db.get_value("Contact", contact, "email_id")])
-	return _recipient_list([frappe.db.get_value("Customer", customer, "email_id")])
+	return []
 
 
 @frappe.whitelist()
@@ -494,12 +503,11 @@ def billing_documents(folio: str):
 			receipts.append(dict(receipt, doctype="Payment Entry", name=name, payment=payment))
 	if invoice:
 		invoice = dict(invoice, doctype="Sales Invoice")
-	walk_in = frappe.get_cached_doc("Property", doc.property).get("walk_in_customer")
 	reason_policy = cint(get_setting(doc.property, "receipt_reprint_reason_required"))
 	for item in receipts:
 		item["reprint_reason_required"] = reason_policy
 	for item in [*receipts, *notes, *([invoice] if invoice else [])]:
-		item["recipients"] = _voucher_recipients(item["doctype"], item["name"], walk_in, doc)
+		item["recipients"] = _voucher_recipients(item["doctype"], item["name"], doc)
 	return dict(available=True, charged_company=_charged_company(doc), invoice=invoice, credit_notes=notes, receipts=receipts)
 
 
