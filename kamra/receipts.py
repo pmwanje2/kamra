@@ -62,7 +62,7 @@ def _source(doc, payment):
 		if voucher:
 			originals.add(voucher)
 	reversal = _closing_reversal(doc, row, originals)
-	void = bool(cancelled or reversal or row.get("transferred_to"))
+	void = bool(cancelled or (pe and pe.docstatus == 2) or reversal or row.get("transferred_to"))
 
 	fallback = f"{doc.name}/{row.idx}"
 	number = native_key if belongs else None
@@ -88,7 +88,7 @@ def _transfer_history_keys(folio, source, native):
 		return
 	origin = row.get("transferred_from") or folio
 	common = {"parenttype": "Folio", "parentfield": "payments"}
-	if native:
+	if native and frappe.db.has_column("Folio Payment", "payment_entry"):
 		common["payment_entry"] = native
 	payment = row.name
 	if origin != folio:

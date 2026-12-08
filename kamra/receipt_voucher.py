@@ -17,7 +17,7 @@ def receipt_voucher(folio, row, *, for_history=False):
 	transfer_source = None
 	if not owned and row.get("payment_entry") == voucher.name and voucher.kamra_ref and (
 		row.get("transferred_from") == voucher.kamra_ref and row.get("transfer_group_key")
-		and row.parent == folio and row.amount > 0 and (for_history or frappe.has_permission("Folio", "read", voucher.kamra_ref))
+		and row.parent == folio and row.amount > 0 and frappe.db.has_column("Folio Payment", "payment_entry")
 	):
 		owned = bool(frappe.db.exists("Folio Payment", {
 			"parenttype": "Folio", "parentfield": "payments", "parent": voucher.kamra_ref,
@@ -26,4 +26,8 @@ def receipt_voucher(folio, row, *, for_history=False):
 		}))
 		if owned:
 			transfer_source = voucher.kamra_ref
-	return voucher.name, owned, owned and voucher.docstatus == 2, transfer_source
+	cancelled = owned and voucher.docstatus == 2
+	if transfer_source and not for_history and not frappe.has_permission("Folio", "read", transfer_source):
+		# Suppress source identifiers while preserving the verified lifecycle.
+		return voucher.name, False, cancelled, None
+	return voucher.name, owned, cancelled, transfer_source

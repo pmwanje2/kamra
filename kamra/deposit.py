@@ -1219,14 +1219,14 @@ def _verified_receipt_number(folio, payment):
 	return number if belongs else None
 
 
-def _legacy_capture_voucher(entry):
+def _capture_voucher_matches_folio(entry, folio):
 	if not frappe.db.exists("DocType", "Payment Entry"):
 		return False
 	fields = ["docstatus"]
 	if frappe.get_meta("Payment Entry").has_field("kamra_ref"):
 		fields.append("kamra_ref")
 	voucher = frappe.db.get_value("Payment Entry", entry, fields, as_dict=True)
-	return bool(voucher and voucher.docstatus == 1 and not (voucher.get("kamra_ref") or "").strip())
+	return bool(voucher and voucher.docstatus == 1 and (voucher.get("kamra_ref") or "").strip() in ("", folio))
 
 
 def deposit_state(res) -> dict:
@@ -1304,10 +1304,11 @@ def deposit_state(res) -> dict:
 					capture_row = (window.name, payment)
 					break
 				if payment.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}":
-					if not payment.get("payment_entry") and legacy_capture_row is None:
+					if (not payment.get("payment_entry") and legacy_capture_row is None
+							and _capture_voucher_matches_folio(eff["payment_entry"], window.name)):
 						legacy_capture_row = (window.name, payment)
 					elif (payment.get("payment_entry") == eff["payment_entry"]
-							and _legacy_capture_voucher(eff["payment_entry"])):
+							and _capture_voucher_matches_folio(eff["payment_entry"], window.name)):
 						# Older capture vouchers have no folio backlink. The hold
 						# reference plus entry is stronger than a text-only match.
 						legacy_capture_row = (window.name, payment)
