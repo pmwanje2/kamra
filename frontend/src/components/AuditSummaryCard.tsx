@@ -3,12 +3,12 @@
     settled package breakage formatted at the property's ISO 4217 digits. */
 
 import { BedDouble, Layers, Repeat, Scale } from "lucide-react"
-import { cur, fmtAmount } from "../lib/money"
+import { fmtMoney } from "../lib/money"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
 export interface AuditPostingSummary {
   room_charges_posted?: number
-  package_elements_posted?: number
+  package_elements_posted?: number | null
   package_elements_amount?: number
   fixed_charges_posted?: number | null
   fixed_charges_amount?: number
@@ -20,13 +20,14 @@ export interface AuditPostingSummary {
 export default function AuditSummaryCard({
   summary,
   currency,
+  currencySymbol,
 }: {
   summary: AuditPostingSummary
   currency?: string
+  currencySymbol?: string | null
 }) {
   useUILanguage()
-  const sym = cur()
-  const fmt = (n: unknown) => `${sym}${fmtAmount(n, currency || undefined)}`
+  const fmt = (n: unknown) => fmtMoney(n, { currency, currency_symbol: currencySymbol })
 
   const items = [
     {
@@ -39,7 +40,7 @@ export default function AuditSummaryCard({
     {
       key: "packages",
       label: translate("Package element splits"),
-      value: String(Number(summary.package_elements_posted ?? 0)),
+      value: summary.package_elements_posted != null ? String(summary.package_elements_posted) : undefined,
       sub:
         summary.package_elements_amount != null
           ? fmt(summary.package_elements_amount)

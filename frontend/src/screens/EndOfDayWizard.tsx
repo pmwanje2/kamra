@@ -1193,7 +1193,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
               : t("Room and tax were posted and the business date rolled.")}
           </Message>
           {runOut && (!runOut.already_ran || runOut.room_charges_posted != null || runOut.fixed_charges_posted != null) && (
-            <AuditSummaryCard currency={state.currency} summary={runOut} />
+            <AuditSummaryCard currency={wizardCurrency} currencySymbol={wizardSymbol} summary={runOut} />
           )}
           <AuditPackView audit={state.audit} embedded />
         </>

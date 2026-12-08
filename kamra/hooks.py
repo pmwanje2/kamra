@@ -551,6 +551,7 @@ auth_hooks = [
 	# a service account key reaches only its scoped endpoints (after the
 	# key has been resolved to its user, before the endpoint runs)
 	"kamra.service_accounts.enforce_scope",
+	"kamra.night_audit.prepare_review_request",
 ]
 
 # Automatically update python controller files with type annotations for this app.

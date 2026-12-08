@@ -1844,13 +1844,34 @@ def night_audit_history(property: str, limit: int = 20, from_date: str | None = 
 # --- run log (scheduled and manual) -------------------------------------------
 
 def _lock_for_review(property: str):
-	"""Start the request's read view after waiting for any concurrent close."""
-	if getattr(frappe, "in_test", False) or getattr(frappe.db, "transaction_writes", None) != 0:
-		# Preserve the Bench fixture transaction or a caller's uncommitted changes.
-		return
-	frappe.db.rollback()
 	# A plain read (including a metadata lookup) could open the view too early.
 	frappe.db.sql("SELECT name FROM `tabProperty` WHERE name = %s FOR UPDATE", property)
+
+
+def prepare_review_request():
+	"""Refresh once at HTTP dispatch. Python callers own their outer transaction."""
+	request = getattr(frappe.local, "request", None)
+	if not request:
+		return
+	path = request.path.rstrip("/")
+	prefix, _, method = path.rpartition("/method/")
+	if prefix not in ("/api", "/api/v1", "/api/v2"):
+		return
+	if method == "kamra.night_audit.eod_acknowledge" and frappe.form_dict.get("key") == "gl_control_tieout":
+		endpoint = eod_acknowledge
+	elif method == "kamra.api.run_night_audit":
+		from kamra.api import run_night_audit as endpoint
+	else:
+		return
+	property = frappe.form_dict.get("property")
+	if not isinstance(property, str) or not property or not endpoint._kamra_roles.intersection(frappe.get_roles()):
+		return
+	from kamra.crs import assert_property_access
+	assert_property_access(property)
+	if frappe.db.transaction_writes:
+		return
+	frappe.db.rollback()
+	_lock_for_review(property)
 
 
 def record_run(property: str, trigger: str, fn):
@@ -1860,8 +1881,6 @@ def record_run(property: str, trigger: str, fn):
 	rolled back, logged, alerted to Hotel Admin (scheduled runs) and raised."""
 	from kamra.business_date import get_business_date
 	started = now_datetime()
-	if trigger == "Manual":
-		_lock_for_review(property)
 	frappe.db.savepoint("kamra_na_run")
 	try:
 		out = fn()
@@ -2672,8 +2691,6 @@ def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str
 		frappe.throw(_("Give a reason for acknowledging this check."))
 	if key == "gl_control_tieout" and not (business_date or "").strip():
 		frappe.throw(_("Review the business date before approving the GL variance."))
-	if key == "gl_control_tieout":
-		_lock_for_review(property)
 	bd = _reviewed_business_date(property, business_date)
 	check = next((c for c in run_checks(property, bd) if c["key"] == key), None)
 	if not check:
