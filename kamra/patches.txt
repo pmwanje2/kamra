@@ -84,3 +84,4 @@ kamra.patches.v48.backfill_charge_transfer_receipts # Resolve package ownership 
 kamra.patches.v48.backfill_charge_transfer_receipts # Bind proven charge batches to their source folios
 kamra.patches.v48.backfill_charge_transfer_receipts # Recover full batches from retained receiver additions
 kamra.patches.v48.backfill_charge_transfer_receipts # Retain known members and distinguish incomplete evidence from conflicts
+kamra.patches.v48.backfill_charge_transfer_receipts # Reserve ambiguous legacy bindings and duplicate receipt identities

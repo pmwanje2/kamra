@@ -17,12 +17,14 @@ def execute():
 
 
 def _merge_binding(previous, incoming):
-	"""Combine independent constraints. Old JSON null means no usable proof was saved."""
-	previous = previous or {}
-	if previous.get("conflict") or incoming.get("conflict"):
+	"""Merge evidence for one source and retry key without reopening an ambiguous legacy binding."""
+	# A legacy JSON null could mean either missing evidence or a proven conflict.
+	if previous is None or previous.get("conflict") or incoming.get("conflict"):
+		return {"conflict": True}
+	if previous and not (previous.get("batch") or previous.get("unresolved")):
 		return {"conflict": True}
 	binding = dict(previous)
-	for field in ("to_folio", "batch", "moved"):
+	for field in ("to_folio", "batch", "moved", "receipt"):
 		value = incoming.get(field)
 		if value is not None:
 			if binding.get(field) not in (None, value):
@@ -41,6 +43,10 @@ def _merge_binding(previous, incoming):
 			if binding.get("batch") not in (None, digest):
 				return {"conflict": True}
 			binding["batch"] = digest
+	if binding.get("batch"):
+		binding.pop("unresolved", None)
+	else:
+		binding["unresolved"] = True
 	return binding
 
 
@@ -50,7 +56,7 @@ def _backfill_source_history():
 
 	def collect(source, key, **evidence):
 		history = bindings[source]
-		history[key] = _merge_binding(history.get(key), evidence)
+		history[key] = _merge_binding(history.get(key, {}), evidence)
 
 	count_only = []
 	for property_name, source, key, target, receipt, snapshot in frappe.db.sql("""
@@ -64,10 +70,10 @@ def _backfill_source_history():
 		data = frappe.parse_json(snapshot)
 		charges = data.get("charges")
 		if charges is None:
-			collect(source, key, to_folio=target, moved=data["moved"])
+			collect(source, key, to_folio=target, moved=data["moved"], receipt=receipt)
 			count_only.append((property_name, source, key, receipt))
 		elif len(charges) == len(set(charges)) == data["moved"]:
-			collect(source, key, to_folio=target, moved=len(charges), members=charges)
+			collect(source, key, to_folio=target, moved=len(charges), members=charges, receipt=receipt)
 		else:
 			collect(source, key, conflict=True)
 
@@ -95,6 +101,6 @@ def _backfill_source_history():
 		history = frappe.parse_json(raw) or {}
 		merged = dict(history)
 		for key, binding in found.items():
-			merged[key] = _merge_binding(history.get(key), binding)
+			merged[key] = _merge_binding(history.get(key, {}), binding)
 		if merged != history:
 			frappe.db.set_value("Folio", source, "charge_transfer_history", frappe.as_json(merged), update_modified=False)
