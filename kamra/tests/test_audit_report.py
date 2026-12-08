@@ -1144,6 +1144,97 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			self.assertFalse(frappe.db.get_value("Folio Ledger Entry", reversal, "transfer_target_charge"))
 		self.assertEqual(self._guest_proof()["components"], [{"key": "charges_posted", "amount": 200}])
 
+	def test_open_order_delivered_after_failed_manual_transfer(self):
+		from datetime import timedelta
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		from kamra.kamra.doctype.pos_order.pos_order import _folio_charge_description
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		res, first = self._daily_folio()
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                         room=self.room, order_type="Room Service")["order"]
+		line, = frappe.get_doc("POS Order", order).items
+		label = _folio_charge_description(outlet.split("-")[-1], f"{line.item_name} ×1", order)
+		api._post_folio_charge(first, "Food & Beverage", label, 200, tax=0)
+		manual, = frappe.get_doc("Folio", first).charges
+		advance_business_date(PROP_A)
+		with patch("kamra.ledger.record_charge_ledger", side_effect=RuntimeError("receiving write failed")):
+			second = self._legacy_window_move(first, res.name, 2)
+		self.assertFalse(frappe.db.exists("Folio Ledger Entry", {"ledger": "Guest", "folio": second}))
+		rev = frappe.db.get_value("Folio Ledger Entry", {"folio": first, "source_name": manual.name,
+			"description": "TRANSFER: to " + second}, ["name", "creation"], as_dict=True)
+		delivered = rev.creation + timedelta(seconds=1)
+		with patch("frappe.model.document.now", return_value=str(delivered)), patch.object(
+			folio_mod, "routed_target", return_value=(second, None)):
+			pos.deliver_order(order)
+		sale, = frappe.get_all("Folio Ledger Entry", filters={"folio": second, "ledger": "Guest"},
+		                       fields=["description", "transaction_code", "debit", "creation", "source_name"])
+		self.assertEqual((sale.description, sale.transaction_code, sale.debit, sale.creation),
+		                 (label, manual.transaction_code, 200, delivered))
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [first, second])})
+		frappe.db.set_value("Folio Charge", sale.source_name, "native_pos_order", None)
+		for stale in (False, True):
+			if stale:
+				frappe.db.set_value("Folio Ledger Entry", rev.name, {
+					"transfer_target_charge": sale.source_name, "transfer_source_total": 200})
+			execute()
+			with self.subTest(stale=stale, check="transfer"):
+				self.assertFalse(frappe.db.get_value("Folio Ledger Entry", rev.name, "transfer_target_charge"))
+			with self.subTest(stale=stale, check="original day"):
+				self.assertEqual(self._guest_proof()["components"], [{"key": "charges_posted", "amount": 200}])
+			with self.subTest(stale=stale, check="revenue"):
+				mtd = audit_report.build(PROP_A, d(1))["periods"][1]["revenue_summary"]
+				self.assertEqual((mtd["pms_net"], mtd["pos_net"], mtd["property_net"]), (200, 200, 400))
+
+	def test_package_element_with_order_marker_keeps_origin_after_move(self):
+		from kamra import api, packages
+		from kamra.ledger import save_folio
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		order, first, sale = self._deliver_tax_free_room_order()
+		res = frappe.get_doc("Reservation", sale.reservation)
+		package = frappe.get_doc({"doctype": "Holiday Package", "property": PROP_A,
+			"package_name": "Dinner package", "room_type": self.rt, "start_date": TODAY,
+			"end_date": d(1), "package_nights": 2, "price_2_pax": 200, "elements": [{
+				"element_name": f"Dinner supplement ({order})", "element_type": "Meal",
+				"transaction_code": sale.transaction_code, "allowance_basis": "Per Room Night",
+				"unit_allowance": 30, "included_in_rate": 0}]}).insert(ignore_permissions=True)
+		folios = {}
+		packages.post_package_night_split(res, package, 0, 0, TODAY, folios=folios, room_desc="Room")
+		for doc in folios.values():
+			save_folio(doc)
+		element, = [c for c in frappe.get_doc("Folio", first).charges if c.amount == 30]
+		key = element.idempotency_key
+		self.assertTrue(key.startswith("pkg:"))
+		second = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charges(first, [element.name], second)
+		moved, = frappe.get_doc("Folio", second).charges
+		with self.subTest(check="unkeyed move"):
+			self.assertEqual(moved.idempotency_key, key)
+		third = folio_mod.open_window(res.name, window_no=3)
+		args = {"to_folio": third, "idempotency_key": "r11-move-dinner"}
+		api.transfer_folio_charges(second, [moved.name], **args)
+		self.assertTrue(api.transfer_folio_charges(second, [moved.name], **args)["idempotent_replay"])
+		moved, = frappe.get_doc("Folio", third).charges
+		with self.subTest(check="keyed move"):
+			self.assertEqual(moved.idempotency_key, key)
+		for legacy in (False, True):
+			if legacy:
+				# Earlier moves discarded the package key and carried only the text and service date.
+				frappe.db.set_value("Folio Charge", moved.name, {"idempotency_key": None, "native_pos_order": None})
+			for migrated in (False, True):
+				if migrated:
+					execute()
+				with self.subTest(legacy=legacy, migrated=migrated):
+					self.assertFalse(frappe.db.get_value("Folio Charge", moved.name, "native_pos_order"))
+					day = audit_report.build(PROP_A, TODAY)["periods"][0]
+					revenue = day["revenue_summary"]
+					self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
+					self.assertEqual(day["outlet_reconciliation"][0]["room_postings"], 200)
+
 	def test_legacy_fixed_dinner_mentioning_order_stays_pms_after_move(self):
 		from kamra.fixed_charges import post_fixed_charges_for_date, save_fixed_charge
 		from kamra.patches.v48.backfill_native_pos_order import execute
