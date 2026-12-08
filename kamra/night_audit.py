@@ -1874,6 +1874,8 @@ def prepare_review_request():
 		from kamra.api import run_night_audit as endpoint
 	else:
 		return
+	if request.method not in frappe.allowed_http_methods_for_whitelisted_func[endpoint]:
+		return
 	property = frappe.form_dict.get("property")
 	if not isinstance(property, str) or not property or not endpoint._kamra_roles.intersection(frappe.get_roles()):
 		return

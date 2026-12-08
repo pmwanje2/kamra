@@ -4038,8 +4038,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 	current = frappe.db.get_value("Property", property, "business_date", for_update=True)
 	if not current:
 		current = ensure_business_date(property)
-	if inline_gl and business_date != str(current):
-		frappe.throw(frappe._("The business date has changed. Reload the night audit before saving."))
+	stale_inline_date = inline_gl and business_date != str(current)
 	business_date = str(getdate(business_date or current))
 	# look the run up per property AND date - a global per-date lookup would
 	# make the second property's audit silently no-op every night. Checked
@@ -4067,6 +4066,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 			"amount_posted": done.amount_posted, "no_shows_flagged": done.no_shows_flagged,
 			**{key: summary[key] for key in extras if key in summary},
 		})
+	if stale_inline_date:
+		frappe.throw(frappe._("The business date has changed. Reload the night audit before saving."))
 	draft_name = frappe.db.get_value(
 		"Night Audit Run",
 		{"property": property, "business_date": business_date,
