@@ -215,6 +215,12 @@ it("shows explained invoice pairs at property precision", async () => {
   for (const text of ["Explained: consolidated after cutoff", "POS-1", "SI-1", "4.125"]) expect(host.textContent).toContain(text)
 })
 
+it("shows Close when balanced reconciled timing omits items", async () => {
+  const close = await renderWizard(0, false, "block", { status: "Balanced", in_balance: true },
+    { reconciled_timing: {} })
+  expect(close.disabled).toBe(false)
+})
+
 it("shows the live approval evidence and remedy", async () => {
   await renderWizard(1, true, "block", { status: "Variance", override_allowed: false },
     { category: "1b", remedy: "Review Pool till", fingerprint: "abcdef0123456789", approvable: true })
