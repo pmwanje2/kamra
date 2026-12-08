@@ -79,3 +79,4 @@ kamra.patches.v48.recover_package_posting_keys # Resolve the original stay and s
 kamra.patches.v48.backfill_charge_transfer_receipts # Include zero-rate moves and caller keys with package prefixes
 kamra.patches.v48.recover_package_posting_keys # Recover package moves carrying unowned caller retry keys
 kamra.patches.v48.backfill_charge_transfer_receipts # Persist retry keys restored by package ownership recovery
+kamra.patches.v48.backfill_charge_transfer_receipts # Include unowned caller keys shaped like package posting keys

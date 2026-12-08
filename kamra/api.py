@@ -3429,8 +3429,6 @@ def transfer_folio_charges(from_folio: str, charge_rows: list[str] | str, to_fol
 		)
 		src = frappe.get_doc("Folio", from_folio)
 		if key:
-			from kamra.packages import PACKAGE_POSTING_KEY_SQL
-
 			# The receiving child can itself be moved. Use the original operation's
 			# receipt for both the destination and the full batch count.
 			receipt = frappe.db.sql("""SELECT reference_name, JSON_VALUE(after_snapshot, '$.moved')
@@ -3441,21 +3439,11 @@ def transfer_folio_charges(from_folio: str, charge_rows: list[str] | str, to_fol
 			if receipt:
 				target, count = receipt[0]
 				return {"ok": True, "idempotent_replay": 1, "moved": cint(count), "to_folio": target}
-			# Old moves used the posting key for retries. A retained package
-			# key identifies an entitlement and must never acknowledge a move.
-			done = frappe.db.sql("""SELECT c.parent FROM `tabFolio Charge` c
-				JOIN `tabFolio` f ON f.name=c.parent AND f.property=%s
-				WHERE c.parenttype='Folio' AND (c.transfer_group_key=%s OR
-				      (IFNULL(c.transfer_group_key,'')='' AND c.idempotency_key=%s
-				       AND NOT """ + PACKAGE_POSTING_KEY_SQL + """
-				       AND (c.idempotency_key NOT LIKE 'pkg:%%' OR EXISTS (
-				           SELECT 1 FROM `tabFolio Ledger Entry` moved WHERE moved.property=f.property
-				             AND moved.folio=%s AND moved.source_name IN %s AND moved.source_doctype='Folio Charge'
-				             AND moved.description=CONCAT('TRANSFER: to ',c.parent)))))
-				""", (src.property, key, key, from_folio, tuple(charge_rows)), pluck=True)
-			if done:
-				return {"ok": True, "idempotent_replay": 1, "moved": len(done),
-				        "to_folio": done[0]}
+			from kamra.charge_transfer_receipts import legacy_replay
+			replay = legacy_replay(src.property, from_folio, charge_rows, key)
+			if replay:
+				target, count = replay
+				return {"ok": True, "idempotent_replay": 1, "moved": count, "to_folio": target}
 		from kamra.folio import _assert_same_stay, move_charges, open_company_folio
 		new_res = None
 		if to_folio:
