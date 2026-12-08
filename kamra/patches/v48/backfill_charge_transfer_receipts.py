@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import frappe
 
-from kamra.charge_transfer_receipts import _historical_batch, legacy_batches, receiver_batches, selection_digest
+from kamra.charge_transfer_receipts import _historical_batch, legacy_batches, receiver_batches, receiver_mapping, selection_digest
 
 
 def execute():
@@ -34,6 +34,14 @@ def _merge_binding(previous, incoming):
 	members = set(previous.get("members", ())).union(incoming.get("members", ()))
 	if members:
 		binding["members"] = sorted(members)
+	# Keep the observed pairs as well as their members: later scans can lose
+	# a Version to pruning before they see a contradictory row.
+	pairs = previous.get("receivers", {}).items() | incoming.get("receivers", {}).items()
+	if pairs:
+		mapping = receiver_mapping(pairs)
+		if mapping is None:
+			return {"conflict": True}
+		binding["receivers"] = mapping
 	count = binding.get("moved")
 	if count is not None:
 		if len(members) > count:
@@ -77,9 +85,9 @@ def _backfill_source_history():
 		else:
 			collect(source, key, conflict=True)
 
-	for source, key, target, members, digest in receiver_batches():
+	for source, key, target, mapping, digest in receiver_batches():
 		if target:
-			collect(source, key, to_folio=target, members=members, batch=digest)
+			collect(source, key, to_folio=target, receivers=mapping, members=mapping.values(), batch=digest)
 		else:
 			collect(source, key, conflict=True)
 

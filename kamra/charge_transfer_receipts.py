@@ -190,6 +190,16 @@ def selection_digest(charge_rows):
 	return hashlib.sha256(encoded).hexdigest()
 
 
+def receiver_mapping(pairs):
+	"""Return a one-to-one child -> original map, allowing repeated observations of a pair."""
+	pairs = set(pairs)
+	mapping = dict(pairs)
+	if (not all(mapping) or not all(mapping.values()) or len(mapping) != len(pairs)
+	    or len(set(mapping.values())) != len(pairs)):
+		return None
+	return mapping
+
+
 def receiver_batches(source=None, key=None, targets=None):
 	"""Resolve keyed receiver evidence from current rows and retained Folio saves.
 
@@ -234,7 +244,8 @@ def receiver_batches(source=None, key=None, targets=None):
 		for part in parts:
 			if part.addition:
 				additions[part.addition].append(part)
-		consistent = len(destinations) == 1 and all(originals)
+		mapping = receiver_mapping((p.child, p.original) for p in parts)
+		consistent = len(destinations) == 1 and mapping is not None
 		for added in additions.values():
 			# Count before filtering by source/key. An incomplete or mixed save
 			# cannot upgrade a subset of its rows into a complete selection.
@@ -246,20 +257,20 @@ def receiver_batches(source=None, key=None, targets=None):
 				if all(members):
 					digests.add(selection_digest(members))
 		target = next(iter(destinations)) if consistent and len(digests) <= 1 else None
-		yield src, retry_key, target, originals, next(iter(digests), None)
+		yield src, retry_key, target, mapping, next(iter(digests), None)
 
 
 def _conflict():
 	frappe.throw(frappe._("This retry key already belongs to a different transfer."))
 
 
-def _historical_batch(property_name, source, key, *, count_receipt=None):
+def _historical_batch(property_name, source, key, *, count_receipt=None, target_hint=None):
 	"""Return verified destination, surviving original IDs and any whole-batch digest.
 
 	None means there is no evidence for this source and key. A proven but
 	inconsistent history is a conflict, never permission to start another move.
 	"""
-	# Look up the key first so a new move never scans the historical batches.
+	# Restrict legacy evidence to the source key and candidate destination folios.
 	params = {"property": property_name, "source": source, "key": key}
 	rows = frappe.db.sql("""SELECT c.name AS charge,c.parent AS target,%(source)s AS src,
 		       c.transfer_origin,c.amount,c.total,IF(IFNULL(c.transfer_group_key,'')='' AND c.auto_posted=1,c.idempotency_key,NULL) AS legacy_key
@@ -267,8 +278,6 @@ def _historical_batch(property_name, source, key, *, count_receipt=None):
 		WHERE c.parenttype='Folio' AND c.parent!=%(source)s AND (c.transfer_group_key=%(key)s OR
 		      (IFNULL(c.transfer_origin,'')='' AND IFNULL(c.transfer_group_key,'')='' AND c.idempotency_key=%(key)s))""", params, as_dict=True)
 	candidates = _exclude_posting_keys(rows)
-	if not candidates:
-		return None
 	edges = set()
 	digests = set()
 	legacy = []
@@ -280,37 +289,44 @@ def _historical_batch(property_name, source, key, *, count_receipt=None):
 			edges.add((origin["charge"], row.charge, row.target))
 			if origin.get("batch"):
 				digests.add(origin["batch"])
+	destinations = set()
+	originals = set()
 	if legacy:
 		targets = {row.target for row in legacy}
-		batches = [(target, originals) for _, _, target, batch_key, originals in
+		batches = [(target, members) for _, _, target, batch_key, members in
 		           legacy_batches(property_name, source, targets, count_receipt=count_receipt) if batch_key == key]
 		if batches:
 			if len(batches) != 1 or edges:
 				_conflict()
-			target, originals = batches[0]
-			return target, originals, None
-		edges.update(_legacy_ledger_edges(params, legacy))
-		zero_rows = [row.charge for row in legacy if not row.amount and not row.total]
-		if zero_rows and not count_receipt and _unresolved_zero_move(params, zero_rows):
-			_conflict()
-	if not edges:
+			destination, originals = batches[0]
+			destinations.add(destination)
+			digests.add(selection_digest(originals))
+		else:
+			edges.update(_legacy_ledger_edges(params, legacy))
+			zero_rows = [row.charge for row in legacy if not row.amount and not row.total]
+			if zero_rows and not count_receipt and _unresolved_zero_move(params, zero_rows):
+				_conflict()
+	destinations.update(target for _, _, target in edges)
+	if len(destinations) > 1 or len(digests) > 1:
+		_conflict()
+	target = next(iter(destinations), None)
+	if not target and not target_hint:
 		return None
-	destinations = {target for _, _, target in edges}
-	originals = {old for old, _, _ in edges}
-	if len(destinations) != 1 or len(digests) > 1 or len({new for _, new, _ in edges}) != len(originals):
-		_conflict()
-	target = destinations.pop()
-	digest = next(iter(digests), None)
-	# A digest identifies a batch but does not reveal its members. Retained
-	# receiver rows (including removals) constrain any selection using it.
-	for _, _, saved_target, members, saved_digest in receiver_batches(source, key, [target]):
-		if saved_target != target or (digest and saved_digest and digest != saved_digest):
+	pairs = {(child, original) for original, child, _ in edges}
+	for _, _, saved_target, mapping, saved_digest in receiver_batches(source, key, [target or target_hint]):
+		if not saved_target or (target and saved_target != target):
 			_conflict()
-		originals.update(members)
-		digest = saved_digest or digest
-	if not digest and not count_receipt:
+		target = saved_target
+		pairs.update(mapping.items())
+		if saved_digest:
+			digests.add(saved_digest)
+	if not target:
+		return None
+	mapping = receiver_mapping(pairs)
+	if mapping is None or len(digests) > 1 or (not digests and not count_receipt):
 		_conflict()
-	return target, originals, digest
+	originals.update(mapping.values())
+	return target, originals, next(iter(digests), None)
 
 
 def transfer_replay(src, selection, key, *, to_folio, to_reservation):
@@ -340,11 +356,22 @@ def transfer_replay(src, selection, key, *, to_folio, to_reservation):
 		    or not selection.issuperset(binding.get("members", ()))
 		    or binding.get("moved", len(selection)) != len(selection)):
 			_conflict()
+		if receipt and binding.get("receipt") not in (None, receipt):
+			_conflict()
 		if target and target != binding["to_folio"]:
 			_conflict()
 		target = binding["to_folio"]
-	elif data.get("charges") is None:
-		evidence = _historical_batch(src.property, src.name, key, count_receipt=receipt)
+	# A saved batch or a named receipt is itself proof of membership. Check
+	# any surviving receiver evidence against it before acknowledging the retry.
+	if key in history or data.get("charges") is not None:
+		known = (history.get(key) or {}).get("receivers", {})
+		for _, _, saved_target, mapping, digest in receiver_batches(src.name, key, [target]):
+			if (saved_target != target or not selection.issuperset(mapping.values())
+			    or (digest and digest != selection_digest(selection))
+			    or receiver_mapping(known.items() | mapping.items()) is None):
+				_conflict()
+	else:
+		evidence = _historical_batch(src.property, src.name, key, count_receipt=receipt, target_hint=target or to_folio)
 		if evidence is None:
 			if receipts:
 				_conflict()
