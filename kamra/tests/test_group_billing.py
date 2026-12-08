@@ -175,6 +175,19 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual((running["stay_total"], running["paid_to_date"], running["balance_due"]),
 		                 (1000, 100, 900))
 
+	def test_corporate_reservation_guest_window_receipt(self):
+		from kamra.receipts import payment_receipt
+
+		stay = make_reservation(PROP_A, self.rt, TODAY, d(1), status="Checked In",
+			room=self.rooms[0], company=_corp())
+		window = folio_mod.open_window(reservation=stay.name, window_no=2, payee_type="Guest")
+		payment = api.add_folio_payment(window, "Cash", 20)["payments"][-1]["name"]
+		party = payment_receipt(window, payment)["party"]
+		self.assertTrue(party["guest_name"])
+		self.assertEqual(party["bill_to"], party["guest_name"])
+		frappe.db.set_value("Folio", window, "bill_to_name", "Events Department")
+		self.assertEqual(payment_receipt(window, payment)["party"]["bill_to"], "Events Department")
+
 	def test_company_group_receipt_names_the_billed_party(self):
 		from kamra.receipts import payment_receipt
 

@@ -155,11 +155,35 @@ it.each(["ask", "lookup failure", "PIN"])("links each folio row and handles %s a
   } finally { await act(async () => root.unmount()) }
 })
 
+it("prints the refunded totals from the logged revision in an already-open tab", async () => {
+  const receipt = { header: {status: "original", revision: 1, title: "Payment Receipt"},
+    property: {currency: "USD", locale: "en-US"}, payment: {amount: 100}, party: {}, stay: {},
+    running: {stay_total: 1000, balance_due: 0, paid_to_date: 1100, credit: 100} }
+  read.mockResolvedValueOnce({message: receipt})
+  const header = {...receipt.header, status: "void"}
+  read.mockResolvedValueOnce({message: {...header, receipt: {...receipt, header,
+    running: {...receipt.running, paid_to_date: 1000, credit: 0}}}})
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  const total = (label: string) => [...node.querySelectorAll("dt")].find(dt => dt.textContent === label)
+    ?.nextElementSibling?.textContent?.replace(/\s/g, " ")
+  const snapshot = () => [node.querySelector("strong[role=status]")?.textContent, total("Paid to date"), total("Credit")]
+  const print = vi.spyOn(window, "print").mockImplementation(snapshot)
+  try {
+    await act(async () => root.render(<MemoryRouter><PaymentReceipt /></MemoryRouter>))
+    expect(snapshot()).toEqual(["ORIGINAL", "USD 1,100.00", "USD 100.00"])
+    await act(async () => node.querySelector("button")!.click())
+    expect(print).toHaveReturnedWith(["VOID", "USD 1,000.00", undefined])
+  } finally { await act(async () => root.unmount()) }
+})
+
 it("prints the logged revision and requires a reason on the next print", async () => {
-  read.mockResolvedValueOnce({message: {header: {status: "original", revision: 0,
+  const receipt = {header: {status: "original", revision: 0,
     title: "Payment Receipt", reprint_reason_required: 1}, property: {currency: "USD"},
-    party: {}, stay: {}, running: {}, payment: {} }})
-  read.mockResolvedValueOnce({message: {status: "original", revision: 1}})
+    party: {}, stay: {}, running: {}, payment: {} }
+  read.mockResolvedValueOnce({message: receipt})
+  read.mockResolvedValueOnce({message: {status: "original", revision: 1,
+    receipt: {...receipt, header: {...receipt.header, revision: 1}}}})
   const print = vi.spyOn(window, "print").mockImplementation(() => {})
   const node = document.createElement("div")
   const root = createRoot(node)
@@ -169,7 +193,7 @@ it("prints the logged revision and requires a reason on the next print", async (
     expect(node.querySelector("input")).toBeNull()
     await act(async () => node.querySelector("button")!.click())
     expect(read).toHaveBeenLastCalledWith("/api/method/kamra.receipts.record_receipt_print", {
-      method: "POST", body: JSON.stringify({folio: "F", payment: "A", reason: ""}), allowRetry: false,
+      method: "POST", body: JSON.stringify({folio: "F", payment: "A", reason: "", _lang: "en"}), allowRetry: false,
     })
     expect(print).toHaveBeenCalledOnce()
     expect(node.textContent).toContain("COPY 1")

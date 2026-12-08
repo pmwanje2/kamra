@@ -395,6 +395,20 @@ class TestPaymentReceipt(ReceiptFixture):
 		self.assertTrue({"Choose gross or net for the fixed rate.", "Unknown salutation.",
 			"Group reservations must be Confirmed or Held.", "Enter a reason to reprint this receipt."} <= keys)
 
+	def test_print_snapshots_totals_after_refunds(self):
+		# The fixture already holds a 20 advance against the one-night stay.
+		api.add_folio_payment(self.folio, "Cash", 980, kind="Advance")
+		row = api.add_folio_payment(self.folio, "Cash", 100, kind="Advance")["payments"][-1]["name"]
+		opened = receipts.payment_receipt(self.folio, row)
+		self.assertEqual((opened["running"]["paid_to_date"], opened["running"]["credit"]), (1100, 100))
+		for amount in (35, 65):
+			api.refund_folio_payment(self.folio, amount, payment_row=row, reason="Return overpayment")
+
+		logged = receipts.record_receipt_print(self.folio, row)
+		printed = logged["receipt"]
+		self.assertEqual((printed["header"]["status"], printed["header"]["revision"]), ("void", logged["revision"]))
+		self.assertEqual((printed["running"]["paid_to_date"], printed["running"]["credit"]), (1000, 0))
+
 	def test_partial_then_full_advance_refund(self):
 		def header():
 			return receipts.payment_receipt(self.folio, self.a)["header"]
