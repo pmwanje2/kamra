@@ -84,3 +84,32 @@ it.each([
   const html = renderToStaticMarkup(<Body p={pack}/>)
   expect(html).toMatch(new RegExp('<p role="status"><span[^>]*>Unverified</span> ' + message + '</p>'))
 })
+
+import { StructuredPack } from "../src/screens/AuditPack"
+
+function structured(pack: Record<string, unknown>) {
+  return renderToStaticMarkup(<StructuredPack p={{version:2, ...pack}} printedBy="Auditor" />)
+}
+
+it("prints the four v2 sheets with the saved precision and period labels", () => {
+  const html = structured({currency:"KWD", room_charges:[{standard_rate:1.234, rack_variance_pct:-0.125}],
+    pos_audit:{outlets:[{name:"Grill Room"}], controls:{detail:false}},
+    audit_report:{periods:["Day","Month to date","Year to date"].map((label,i)=>({label,revenue_summary:{property_net:10+i}}))},
+    departmental_reconciliation:{status:"Balanced", variance:0}})
+  for (const value of ["Night Audit", "1.234", "-12.5%", "Grill Room", "Detail withheld for your role",
+    "Today","MTD","YTD","10.000","11.000","12.000","Reconciliation Proof"]) expect(html).toContain(value)
+})
+
+it("shows the recorded outlet warning and controls provider cause", () => {
+  const html = structured({pos_audit:{outlets:[], warnings:[{reason:"timeout",message:"Request expired"}],
+    controls:{status:"Unverified",reason:"controls_provider_missing"}}})
+  for (const value of ["Unverified","Request expired","timeout","Controls provider not installed"]) expect(html).toContain(value)
+  expect(html).not.toContain("No outlets configured")
+})
+
+it("distinguishes standalone and redacted sheets", () => {
+  expect(structured({pos_audit:{outlets:[],controls:null}})).toContain("No outlets configured")
+  const redacted = structured({figures_hidden:true})
+  expect(redacted).not.toContain("No outlets configured")
+  expect(redacted).not.toContain("0.00")
+})
