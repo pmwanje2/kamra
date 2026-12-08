@@ -23,7 +23,6 @@ class ReceiptSource(NamedTuple):
 	void: bool
 	reversal: Document | None
 	native_key: str | None
-	transfer_source: str | None
 
 
 def _read_folio(name, lock=False):
@@ -51,7 +50,7 @@ def _source(doc, payment):
 	if not row:
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
 	link = row.get("payment_entry") or row.get("reversal_of")
-	native_key, belongs, cancelled, transfer_source = receipt_voucher(doc.name, row)
+	native_key, belongs, cancelled, _origin = receipt_voucher(doc.name, row)
 	pe = None
 	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
 		pe = frappe.get_doc("Payment Entry", native_key)
@@ -75,7 +74,7 @@ def _source(doc, payment):
 	)
 	owns_history = number and (not shared or (link and not outgoing))
 	numbers = (number, fallback) if owns_history else (fallback,)
-	return ReceiptSource(row, pe, number or fallback, numbers, void, reversal, native_key, transfer_source)
+	return ReceiptSource(row, pe, number or fallback, numbers, void, reversal, native_key)
 
 
 def _history(folio, number):
@@ -87,14 +86,14 @@ def _transfer_history_keys(folio, source, native):
 	row = source.row
 	if row.get("transferred_to") or row.get("reversal_of"):
 		return
-	origin = (source.transfer_source if native else row.get("transferred_from")) or folio
+	origin = row.get("transferred_from") or folio
 	common = {"parenttype": "Folio", "parentfield": "payments"}
 	if native:
 		common["payment_entry"] = native
 	payment = row.name
 	if origin != folio:
 		key = row.get("transfer_group_key") or ""
-		if not key.startswith("PT:") or not frappe.has_permission("Folio", "read", origin):
+		if not key.startswith("PT:"):
 			return
 		payment = key.removeprefix("PT:").rpartition(":")[0]
 		if row.amount <= 0 or not frappe.db.exists("Folio Payment", {
@@ -120,11 +119,17 @@ def _transfer_history_keys(folio, source, native):
 def _prior_issues(folio, source, lock=False):
 	# A reversal/transfer-out has its own receipt even if it points to the original PE.
 	native = source.native_key if source.native_key in source.history_numbers else None
+	if not native and source.row.get("transferred_from") and source.native_key:
+		# Only use this alias in the internal issue count. The receipt payload
+		# still uses the caller-visible voucher from _source.
+		key, owned, _, origin = receipt_voucher(folio, source.row, for_history=True)
+		if owned and origin:
+			native = key
 	if lock and native and frappe.db.table_exists("Payment Entry"):
 		frappe.db.get_value("Payment Entry", native, "name", for_update=True)
 
 	rows = frappe.qb.DocType("Folio Reprint")
-	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
+	scope = (rows.folio == folio) & rows.internal_number.isin((*source.history_numbers, native) if native else source.history_numbers)
 	for parent, fallback in _transfer_history_keys(folio, source, native):
 		numbers = (native, fallback) if native else (fallback,)
 		scope |= (rows.folio == parent) & rows.internal_number.isin(numbers)
@@ -235,7 +240,7 @@ def _applied_tax_invoice(doc, applied, prop, pack, locale, currency):
 	si = _resolve_billing_invoice(doc, prop, currency, reader)[0]
 	if not si or si.name not in applied or (fiscal and reader != si.name):
 		return None
-	return si.name if fiscal.get("state") == "fiscalised" or _invoice_has_vat(si, locale.get("tax_label")) else None
+	return si.name if _invoice_has_vat(si, locale.get("tax_label")) else None
 
 
 @frappe.whitelist(methods=["GET"])

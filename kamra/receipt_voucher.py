@@ -1,7 +1,7 @@
 """Verify native Payment Entry links for folio receipts and deposit history."""
 
 
-def receipt_voucher(folio, row):
+def receipt_voucher(folio, row, *, for_history=False):
 	"""Read only the voucher identity and lifecycle until PE read access is established."""
 	import frappe
 
@@ -17,7 +17,7 @@ def receipt_voucher(folio, row):
 	transfer_source = None
 	if not owned and row.get("payment_entry") == voucher.name and voucher.kamra_ref and (
 		row.get("transferred_from") == voucher.kamra_ref and row.get("transfer_group_key")
-		and row.parent == folio and row.amount > 0 and frappe.has_permission("Folio", "read", voucher.kamra_ref)
+		and row.parent == folio and row.amount > 0 and (for_history or frappe.has_permission("Folio", "read", voucher.kamra_ref))
 	):
 		owned = bool(frappe.db.exists("Folio Payment", {
 			"parenttype": "Folio", "parentfield": "payments", "parent": voucher.kamra_ref,

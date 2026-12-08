@@ -5059,13 +5059,15 @@ def _invoice_customer(doc, prop):
 	return None
 
 
-def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None, *, candidate=None):
+def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None, *,
+                               candidate=None, for_update=False, saved_revision=False):
 	"""Resolve the active submitted accounting Sales Invoice for a bridged folio.
 
 	Enforces native Sales Invoice read permission (role, doc-level, and User
 	Permissions), Company/currency isolation, explicit bridge folio linkage
 	(`kamra_ref == doc.name`), and follows `kamra_rebill_of` when a linked
-	invoice was cancelled or credited and replaced. Never imports accounting
+	invoice was cancelled or credited and replaced. A saved revision stops at
+	the named invoice once its own ancestry has been verified. Never imports accounting
 	internals. Returns `(current_si, source_si, state)` where `state` is one of
 	`"none"`, `"submitted"`, `"cancelled"`, `"not_final"`, `"wrong_customer"`, or `"unavailable"`.
 	"""
@@ -5077,8 +5079,11 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 			return None, None, "unavailable"
 		if not frappe.has_permission("Sales Invoice", ptype="read"):
 			return None, None, "unavailable"
-		si = frappe.get_doc("Sales Invoice", si_name)
-	except Exception:
+		lock = {"for_update": True} if for_update else {}
+		si = frappe.get_doc("Sales Invoice", si_name, **lock)
+	except Exception as exc:
+		if for_update and _is_snapshot_conflict(exc):
+			raise
 		return None, None, "unavailable"
 	if not frappe.has_permission("Sales Invoice", ptype="read", doc=si):
 		return None, None, "unavailable"
@@ -5102,7 +5107,7 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 				pluck="name", order_by="docstatus asc, creation desc, name asc",
 			)
 			for candidate in candidates:
-				row = si if candidate == si.name else frappe.get_doc("Sales Invoice", candidate)
+				row = si if candidate == si.name else frappe.get_doc("Sales Invoice", candidate, **lock)
 				if (row.get(field) == name and row.docstatus in (1, 2) and not row.get("is_return")
 				        and (row.get("customer") or None) == (customer or None)
 				        and _si_matches_folio_scope(row, prop, prop_currency)):
@@ -5120,18 +5125,20 @@ def _resolve_accounting_invoice(doc, prop=None, prop_currency: str | None = None
 		if customer or (indexed and frappe.db.has_column("Sales Invoice", "customer")):
 			scope["customer"] = customer or ["is", "not set"]
 		active, paths = _active_folio_invoices(
-			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents,
+			{doc.name: si.name}, scope, ["name"], fetch=None if indexed else fetch_documents, for_update=for_update,
+			saved_revision=saved_revision,
 		)
 		if doc.name not in active:
 			if doc.name in paths and si.docstatus == 2 and si.get("kamra_ref") == doc.name:
 				return None, None, "cancelled"
 			return None, None, "not_final" if doc.name in paths else "unavailable"
 		path = paths[doc.name]
-		if not _readable_invoice_names(path, filter_list=indexed).issuperset(path):
+		if not _readable_invoice_names(path, filter_list=indexed, for_update=for_update).issuperset(path):
 			return None, None, "unavailable"
 		current = active[doc.name].name
-		return (si if current == si.name else frappe.get_doc("Sales Invoice", current),
-		        si if path[0] == si.name else frappe.get_doc("Sales Invoice", path[0]), "submitted")
+		return (si if current == si.name else frappe.get_doc("Sales Invoice", current, **lock),
+		        si if path[0] == si.name else frappe.get_doc("Sales Invoice", path[0], **lock),
+		        "cancelled" if saved_revision and si.docstatus == 2 else "submitted")
 	except (frappe.DoesNotExistError, frappe.PermissionError, frappe.db.TableMissingError):
 		return None, None, "unavailable"
 
@@ -5144,36 +5151,41 @@ def _load_accounting_invoice(doc, prop=None, prop_currency: str | None = None):
 	return si
 
 
-def _resolve_billing_invoice(doc, prop, currency, reader_invoice):
+def _resolve_billing_invoice(doc, prop, currency, reader_invoice, *, for_update=False):
 	"""Resolve the stored invoice first, then verify a distinct fiscal reader candidate."""
-	resolved = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency)
+	resolved = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency, for_update=for_update)
 	if resolved[0] is None and reader_invoice and reader_invoice != doc.get("sales_invoice"):
-		fallback = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency, candidate=reader_invoice)
+		fallback = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency, candidate=reader_invoice, for_update=for_update)
 		if fallback[0] is not None or resolved[2] == "none" or fallback[2] == "wrong_customer":
 			return fallback
 	return resolved
 
 
-def _readable_invoice_returns(si, folio):
+def _readable_invoice_returns(si, folio, *, for_update=False):
 	"""Read submitted returns belonging to the verified invoice and its payer."""
 	try:
 		if not frappe.has_permission("Sales Invoice", ptype="read"):
 			return []
-		names = frappe.get_all(
-			"Sales Invoice",
-			filters={"return_against": si.name, "is_return": 1, "docstatus": 1},
-			pluck="name",
-		)
+		filters = {"return_against": si.name, "is_return": 1, "docstatus": 1}
+		if for_update:
+			names = [r.name for r in frappe.db.get_values("Sales Invoice", filters, "name", for_update=True, as_dict=True)]
+		else:
+			names = frappe.get_all("Sales Invoice", filters=filters, pluck="name")
 		if names and getattr(si, "meta", None) and si.meta.has_field("kamra_ref"):
 			from kamra.folio import _readable_invoice_names
-			names = _readable_invoice_names(names)
-	except Exception:
+			names = _readable_invoice_names(names, for_update=for_update)
+	except Exception as exc:
+		if for_update and _is_snapshot_conflict(exc):
+			raise
 		return []
 	returns = []
+	lock = {"for_update": True} if for_update else {}
 	for ret_name in names or []:
 		try:
-			ret = frappe.get_doc("Sales Invoice", ret_name)
-		except Exception:
+			ret = frappe.get_doc("Sales Invoice", ret_name, **lock)
+		except Exception as exc:
+			if for_update and _is_snapshot_conflict(exc):
+				raise
 			continue
 		if not frappe.has_permission("Sales Invoice", ptype="read", doc=ret):
 			continue

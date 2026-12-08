@@ -1219,6 +1219,16 @@ def _verified_receipt_number(folio, payment):
 	return number if belongs else None
 
 
+def _legacy_capture_voucher(entry):
+	if not frappe.db.exists("DocType", "Payment Entry"):
+		return False
+	fields = ["docstatus"]
+	if frappe.get_meta("Payment Entry").has_field("kamra_ref"):
+		fields.append("kamra_ref")
+	voucher = frappe.db.get_value("Payment Entry", entry, fields, as_dict=True)
+	return bool(voucher and voucher.docstatus == 1 and not (voucher.get("kamra_ref") or "").strip())
+
+
 def deposit_state(res) -> dict:
 	"""What the deposit panel shows: the policy, what is held or authorized,
 	what came out, and which actions are open right now."""
@@ -1287,6 +1297,8 @@ def deposit_state(res) -> dict:
 			readable_folios.add(window.name)
 		if eff.get("payment_entry") and capture_row is None:
 			for payment in folio_doc.payments:
+				if payment.get("transferred_from") or payment.get("transferred_to") or payment.get("reversal_of"):
+					continue
 				if (payment.get("payment_entry") == eff["payment_entry"]
 						and _verified_receipt_number(window.name, payment) == eff["payment_entry"]):
 					capture_row = (window.name, payment)
@@ -1295,8 +1307,7 @@ def deposit_state(res) -> dict:
 					if not payment.get("payment_entry") and legacy_capture_row is None:
 						legacy_capture_row = (window.name, payment)
 					elif (payment.get("payment_entry") == eff["payment_entry"]
-							and frappe.db.exists("DocType", "Payment Entry")
-							and not frappe.get_meta("Payment Entry").has_field("kamra_ref")):
+							and _legacy_capture_voucher(eff["payment_entry"])):
 						# Older capture vouchers have no folio backlink. The hold
 						# reference plus entry is stronger than a text-only match.
 						legacy_capture_row = (window.name, payment)

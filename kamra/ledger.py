@@ -2821,7 +2821,7 @@ def _insert_folio_reprint(folio, property, internal_number, verified_invoice, do
 @require_roles("Front Desk", "Finance", "Kamra Agent", scope={"reprint": "Folio Reprint"})
 def folio_reprint_details(reprint: str) -> dict:
 	"""Read a saved revision with the accounting reference visible to the current reader."""
-	from kamra.folio import _active_folio_invoices, _readable_invoice_names
+	from kamra.api import _resolve_accounting_invoice
 	from kamra.pricing import property_currency
 
 	record = frappe.get_doc("Folio Reprint", reprint)
@@ -2830,22 +2830,14 @@ def folio_reprint_details(reprint: str) -> dict:
 	record.apply_fieldlevel_read_permissions()
 	result = record.as_dict()
 	result["sales_invoice"] = None
-	if snapshot and snapshot != record.internal_number:
+	if snapshot != record.internal_number or not snapshot:
 		folio = frappe.get_doc("Folio", record.folio)
-		if folio.property == record.property and folio.has_permission("read"):
-			company = frappe.get_cached_doc("Property", folio.property).get("company")
-			if company and folio.get("sales_invoice") and frappe.db.exists("DocType", "Sales Invoice"):
-				paths = {}
-				try:
-					if frappe.db.has_column("Sales Invoice", "kamra_ref"):
-						_, paths = _active_folio_invoices(
-							{folio.name: folio.sales_invoice},
-							{"company": company, "currency": property_currency(folio.property)}, ["name"],
-						)
-				except (frappe.DoesNotExistError, frappe.db.TableMissingError):
-					pass
-				if snapshot in paths.get(folio.name, ()) and snapshot in _readable_invoice_names([snapshot]):
-					result["sales_invoice"] = snapshot
+		if folio.property == record.property and folio.has_permission("read") and record.reprint_of != "Payment Receipt":
+			prop = frappe.get_cached_doc("Property", folio.property)
+			invoice, _root, _state = _resolve_accounting_invoice(
+				folio, prop, property_currency(folio.property), candidate=snapshot, saved_revision=bool(snapshot),
+			)
+			result["sales_invoice"] = invoice.name if invoice else None
 		if not result["sales_invoice"]:
 			result["invoice_number"] = record.internal_number
 	return result
