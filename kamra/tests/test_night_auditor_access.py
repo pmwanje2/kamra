@@ -430,3 +430,68 @@ class TestApprovalEvidence(AuditTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
 			folio.run_night_audit(PROP_A, business_date=YESTERDAY, mode="manual", acknowledge=["gl_control_tieout"],
 			                     note="Reviewed the clearing total", expected_evidence=evidence)
+
+
+class TestReviewTransactions(IntegrationTestCase):
+	def setUp(self):
+		super().setUp()
+		from unittest.mock import patch
+		from kamra.tests.test_invoice_corrections import _second_connection
+
+		self.writer = _second_connection()
+		self.addCleanup(self.writer.close)
+		self.reader = _second_connection()
+		self.prop = "Test Review " + frappe.generate_hash(length=12)
+		self.marker = frappe.generate_hash(length=16)
+		self.addCleanup(self._clean_committed_rows)
+		self.addCleanup(self.reader.close)
+		self.enterContext(patch.object(frappe.local, "db", self.reader))
+		self.enterContext(patch.object(frappe, "in_test", False))
+		self.writer.sql("INSERT INTO `tabProperty` (name, business_date) VALUES (%s, %s)", (self.prop, TODAY))
+		self.writer.commit()
+		self.reader.sql("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+		self.reader.begin()
+
+	def _clean_committed_rows(self):
+		self.writer.sql("DELETE FROM `tabNight Audit Run` WHERE property=%s", self.prop)
+		self.writer.sql("DELETE FROM `tabProperty` WHERE name=%s", self.prop)
+		self.writer.sql("DELETE FROM `tabToDo` WHERE name=%s", self.marker)
+		self.writer.commit()
+
+	def test_draft_collision_preserves_pre_savepoint_marker(self):
+		from unittest.mock import patch
+		from kamra import night_audit
+
+		self.reader.sql("INSERT INTO `tabToDo` (name) VALUES (%s)", self.marker)
+		self.reader.savepoint("after_caller_write")
+		self.reader.rollback(save_point="after_caller_write")
+		self.assertIsNone(night_audit._draft(self.prop, TODAY))
+		with patch.object(frappe.local, "db", self.writer):
+			draft = night_audit._draft(self.prop, TODAY, create=True)
+			self.writer.commit()
+
+		check = dict(key="arrivals", title="Outstanding arrivals", count=1, severity="block")
+		with patch.object(night_audit, "run_checks", return_value=[check]):
+			try:
+				result = night_audit.eod_acknowledge(self.prop, check["key"], "Reviewed arrivals", business_date=TODAY)
+			except frappe.TimestampMismatchError:
+				pass  # A retry is safe only while the caller still owns its transaction.
+			else:
+				self.assertEqual(result["audit"], draft)
+		self.assertEqual(self.reader.sql("SELECT name FROM `tabToDo` WHERE name=%s", self.marker), ((self.marker,),))
+
+	def test_post_cmd_refreshes_snapshot(self):
+		from unittest.mock import patch
+		from kamra import night_audit
+
+		read = "SELECT name FROM `tabToDo` WHERE name=%s"
+		self.assertEqual(self.reader.sql(read, self.marker), ())
+		self.writer.sql("INSERT INTO `tabToDo` (name) VALUES (%s)", self.marker)
+		self.writer.commit()
+		self.assertEqual(self.reader.sql(read, self.marker), ())
+		with (
+			patch.object(frappe.local, "request", frappe._dict(path="/", method="POST"), create=True),
+			patch.object(frappe.local, "form_dict", frappe._dict(cmd="kamra.api.run_night_audit", property=self.prop)),
+		):
+			night_audit.prepare_review_request()
+		self.assertEqual(self.reader.sql(read, self.marker), ((self.marker,),))
