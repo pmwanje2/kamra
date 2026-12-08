@@ -61,6 +61,11 @@ class RebillSettlementTest(OwnedSalesInvoiceFixture, AuditTestCase):
 		frappe.db.set_value("Sales Invoice", "R8-ROOT", "customer", "Another payer")
 		self.assertIsNone(ledger.folio_reprint_details(record)["sales_invoice"])
 
+	def test_historical_proforma_without_invoice_keeps_blank_snapshot(self):
+		record = ledger.record_folio_reprint(self.name, document="Proforma")["reprint"]
+		frappe.db.set_value("Folio Reprint", record, "invoice_number", None)
+		self.assertIsNone(ledger.folio_reprint_details(record)["sales_invoice"])
+
 	def test_print_excludes_foreign_rebill_from_verified_chain(self):
 		frappe.db.set_value("Sales Invoice", "R8-ROOT", "customer", "Guest payer")
 		frappe.db.set_value("Folio", self.name, "customer", "Guest payer")

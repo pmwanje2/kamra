@@ -105,6 +105,28 @@ it("offers each posted split payment separately", async () => {
     rows.map(r => ["Print receipt", "/receipt/F/" + r.payment]))
 })
 
+it("clears receipt links and the popup notice when switching reservations", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null)
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".checkout_context")) return {...checkout(["Cash"]), property: "Stay Hotel",
+      reservation: {name: args?.reservation, status: "Checked In"}}
+    if (method.endsWith(".receipt_print_preference")) return "always"
+    if (method.endsWith(".add_folio_payments")) return {rows: rows.slice(0, 1)}
+    return null
+  })
+  try {
+    await render(<CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} />)
+    await act(async () => button(/Payment/).click())
+    await act(async () => button(/^Collect UGX/).click())
+    expect(receiptLinks().map(a => a.pathname)).toEqual(["/receipt/F/P1"])
+    expect(host.textContent).toMatch(/blocked a receipt window/i)
+    await render(<CheckOutDialog reservation="COMPANION" onDone={vi.fn()} onClose={vi.fn()} />)
+    await act(async () => button(/Payment/).click())
+    expect(receiptLinks()).toHaveLength(0)
+    expect(host.textContent).not.toMatch(/blocked a receipt window/i)
+  } finally { open.mockRestore() }
+})
+
 it("offers the posted refund voucher", async () => {
   await checkoutStep({...checkout(["Cash"]), refunds: [{kind: "credit", folio: "F", amount: 30, mode: "Cash"}]}, /Payment/)
   await act(async () => button(/^Refund UGX/).click())

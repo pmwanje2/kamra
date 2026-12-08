@@ -749,6 +749,15 @@ class P27SecurityDepositPreauthTest(unittest.TestCase):
 				state = self.deposit.deposit_state("RES-USD-1")
 				self.assertEqual((state["receipt_folio"], state["payment"]), expected)
 
+	def test_hold_hides_entry_with_foreign_backlink(self):
+		self._authorize_usd()
+		self._capture_usd()
+		self.site.payment_entries[0]["kamra_ref"] = "OTHER"
+		meta = self.deposit.frappe.get_meta
+		with patch.object(self.deposit.frappe, "get_meta", side_effect=lambda dt:
+				SimpleNamespace(has_field=lambda field: field == "kamra_ref") if dt == "Payment Entry" else meta(dt)):
+			self.assertIsNone(self.deposit.deposit_state("RES-USD-1")["payment_entry"])
+
 	def test_text_only_capture_checks_voucher_backlink(self):
 		self._authorize_usd()
 		self._capture_usd()

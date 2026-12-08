@@ -51,7 +51,7 @@ class ReceiptFixture(AuditTestCase):
 		def lookup(doctype, filters=None, *args, **kw):
 			if doctype == "Payment Entry" and filters == pe.name and kw.get("as_dict"):
 				return frappe._dict({field: pe.get(field) for field in args[0]})
-			if doctype == "Payment Entry" and filters == "NO-SUCH-VOUCHER":
+			if doctype == "Payment Entry" and isinstance(filters, str) and filters != pe.name:
 				return None
 			if doctype == "Payment Entry" and isinstance(filters, dict):
 				return pe.name if filters == {"kamra_ref": doc.name, "reference_no": key, "docstatus": 1} else None
