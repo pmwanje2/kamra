@@ -246,11 +246,45 @@ it("keeps the preview visible and refreshes once after a revision-only print res
       expect.stringContaining(".payment_receipt?"), expect.stringContaining(".record_receipt_print"),
       expect.stringContaining(".payment_receipt?"),
     ])
+    expect(node.querySelector("button")!.disabled).toBe(true)
     await act(async () => finishRefresh({message: {...preview, header: {...preview.header, revision: 2}}}))
     expect(node.querySelector("strong[role=status]")?.textContent).toBe("COPY 1")
+    expect(node.querySelector("button")!.disabled).toBe(false)
     expect(read).toHaveBeenCalledTimes(3)
     expect(print).not.toHaveBeenCalled()
   } finally { read.mockReset(); await act(async () => root.unmount()) }
+})
+
+it("keeps COPY 2 when an earlier language refresh resolves with COPY 1", async () => {
+  const copy = {...preview, header: {...preview.header, status: "copy", revision: 2}}
+  let finishRefresh!: (value: unknown) => void
+  read.mockResolvedValueOnce({message: preview})
+    .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+    .mockResolvedValueOnce({message: {receipt: copy}})
+  const print = vi.spyOn(window, "print").mockImplementation(() => {})
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  const legend = () => node.querySelector("strong[role=status]")?.textContent
+  const previousLang = localStorage.getItem("kamra-lang")
+  try {
+    localStorage.setItem("kamra-lang", "es")
+    await act(async () => root.render(<MemoryRouter><PaymentReceipt /></MemoryRouter>))
+    await act(async () => {
+      localStorage.setItem("kamra-lang", "en")
+      window.dispatchEvent(new Event("kamra:lang"))
+    })
+    expect(read).toHaveBeenLastCalledWith(expect.stringContaining("_lang=en"))
+    await act(async () => node.querySelector("button")!.click())
+    expect(print).toHaveBeenCalledOnce()
+    expect(legend()).toBe("COPY 2")
+    await act(async () => finishRefresh({message: copy}))
+    expect(legend()).toBe("COPY 2")
+  } finally {
+    await act(async () => root.unmount())
+    if (previousLang === null) localStorage.removeItem("kamra-lang")
+    else localStorage.setItem("kamra-lang", previousLang)
+    read.mockReset()
+  }
 })
 
 it("ignores a pending print response after unmount", async () => {
