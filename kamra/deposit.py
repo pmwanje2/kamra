@@ -1287,12 +1287,19 @@ def deposit_state(res) -> dict:
 			readable_folios.add(window.name)
 		if eff.get("payment_entry") and capture_row is None:
 			for payment in folio_doc.payments:
-				if payment.get("payment_entry") == eff["payment_entry"]:
+				if (payment.get("payment_entry") == eff["payment_entry"]
+						and _verified_receipt_number(window.name, payment) == eff["payment_entry"]):
 					capture_row = (window.name, payment)
 					break
-				if (legacy_capture_row is None and not payment.get("payment_entry")
-						and payment.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}"):
-					legacy_capture_row = (window.name, payment)
+				if payment.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}":
+					if not payment.get("payment_entry") and legacy_capture_row is None:
+						legacy_capture_row = (window.name, payment)
+					elif (payment.get("payment_entry") == eff["payment_entry"]
+							and frappe.db.exists("DocType", "Payment Entry")
+							and not frappe.get_meta("Payment Entry").has_field("kamra_ref")):
+						# Older capture vouchers have no folio backlink. The hold
+						# reference plus entry is stronger than a text-only match.
+						legacy_capture_row = (window.name, payment)
 		for idx in sorted(_security_deposit_row_ids(folio_doc)):
 			p = folio_doc.payments[idx]
 			route = {}

@@ -5587,14 +5587,22 @@ def _final_fiscal_invoice_title(fiscal, si, pack, tax_label):
 
 	if fiscal.get("state") == "fiscalised":
 		return fiscal_title(fiscal)
-	summary = []
+	return invoice_title(pack, tax_charged=_invoice_has_vat(si, tax_label))
+
+
+def _invoice_has_vat(si, tax_label):
+	from kamra.ledger import _money
+
+	vat = _money(0)
 	for tax in si.get("taxes") or ():
 		amount = tax.get("tax_amount_after_discount_amount")
 		if amount is None:
 			amount = tax.get("tax_amount") or 0
 		label = _clean_accounting_tax_label(tax, float(tax.get("rate") or 0), tax_label)
-		summary.append({"total_tax": amount, "parts": [{"label": label, "amount": amount}]})
-	return invoice_title(pack, tax_charged=_tax_summary_has_vat(summary, tax_label))
+		line = {"total_tax": amount, "parts": [{"label": label, "amount": amount}]}
+		if _tax_summary_has_vat([line], tax_label):
+			vat += _money(amount)
+	return vat > 0
 
 
 @frappe.whitelist()

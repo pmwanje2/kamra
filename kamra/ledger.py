@@ -2738,13 +2738,17 @@ def record_folio_reprint(folio: str, document: str = "Guest Folio",
 	fdoc.check_permission("read")
 	invoice = None
 	if fdoc.status == "Closed" and document not in ("Proforma", "Interim Folio"):
-		from kamra.fiscal import assert_reprintable, fiscal_status, visible_fiscal_references
-		from kamra.folio import reconcile_credit_note_status
+		from kamra.api import _resolve_billing_invoice
+		from kamra.fiscal import assert_reprintable, fiscal_status
+		from kamra.pricing import property_currency
 
 		fiscal = fiscal_status(fdoc)
 		assert_reprintable(fiscal)
-		if fiscal:
-			invoice = visible_fiscal_references(fiscal, reconcile_credit_note_status(fdoc))["sales_invoice"]
+		if fiscal and fiscal.get("sales_invoice"):
+			prop = frappe.get_cached_doc("Property", fdoc.property)
+			si = _resolve_billing_invoice(fdoc, prop, property_currency(fdoc.property), fiscal["sales_invoice"])[0]
+			if si and si.name == fiscal["sales_invoice"]:
+				invoice = si.name
 	number = fdoc.invoice_number
 	if internal_number and document in ("Proforma", "Credit Note"):
 		doctype, field = ("Proforma Folio", "name") if document == "Proforma" else ("Credit Note", "credit_note_number")

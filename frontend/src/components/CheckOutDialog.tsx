@@ -59,6 +59,7 @@ interface ChargeLine {
 type ReceiptRow = { folio: string; payment: string; kind: string }
 
 interface FolioRow {
+  accounting_invoice_resolved?: boolean
   sales_invoice?: string | null
   fiscal_state?: string | null
   fiscal_is_final?: boolean
@@ -1696,7 +1697,7 @@ export default function CheckOutDialog(props: {
                               className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline">
                               <Printer className="size-4" aria-hidden />
                               {f.fiscal_is_final && (f.fiscal_state === "fiscalised" || f.fiscal_tax_invoice) ? t("Print tax invoice")
-                                : f.fiscal_state && !f.fiscal_is_final ? t("Print folio") : t("Print invoice")}
+                                : f.fiscal_is_final || (!f.fiscal_state && f.accounting_invoice_resolved) ? t("Print invoice") : t("Print folio")}
                             </a>
                           ) : !f.has_charges ? (
                             <span className="text-xs text-muted-ink">{t("Nothing to invoice")}</span>

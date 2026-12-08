@@ -85,19 +85,26 @@ def _history(folio, number):
 def _transfer_history_keys(folio, source, native):
 	"""All receipt aliases for the original payment and its paired transfer legs."""
 	row = source.row
-	if row.get("transferred_to") or row.get("reversal_of") or not frappe.get_meta("Folio Payment").has_field("payment_entry"):
+	if row.get("transferred_to") or row.get("reversal_of"):
 		return
-	origin = source.transfer_source or folio
+	origin = (source.transfer_source if native else row.get("transferred_from")) or folio
+	common = {"parenttype": "Folio", "parentfield": "payments"}
+	if native:
+		common["payment_entry"] = native
 	payment = row.name
-	if source.transfer_source:
-		key = row.transfer_group_key
+	if origin != folio:
+		key = row.get("transfer_group_key") or ""
+		if not key.startswith("PT:") or not frappe.has_permission("Folio", "read", origin):
+			return
 		payment = key.removeprefix("PT:").rpartition(":")[0]
-		idx = frappe.db.get_value("Folio Payment", {"name": payment, "parent": origin,
-			"parenttype": "Folio", "parentfield": "payments", "payment_entry": native}, "idx")
-		if not idx or not key.startswith("PT:"):
+		if row.amount <= 0 or not frappe.db.exists("Folio Payment", {
+			**common, "parent": origin, "transferred_to": folio, "transfer_group_key": key, "amount": -row.amount,
+		}):
+			return
+		idx = frappe.db.get_value("Folio Payment", {**common, "parent": origin, "name": payment}, "idx")
+		if not idx:
 			return
 		yield origin, f"{origin}/{idx}"
-	common = {"parenttype": "Folio", "parentfield": "payments", "payment_entry": native}
 	outgoing = frappe.get_all("Folio Payment", filters={**common, "parent": origin,
 		"transferred_to": ("is", "set"), "amount": ("<", 0)}, fields=["transfer_group_key", "transferred_to", "amount"])
 	legs = {(leg.transfer_group_key, leg.transferred_to, -leg.amount) for leg in outgoing
@@ -118,9 +125,9 @@ def _prior_issues(folio, source, lock=False):
 
 	rows = frappe.qb.DocType("Folio Reprint")
 	scope = (rows.folio == folio) & rows.internal_number.isin(source.history_numbers)
-	if native:
-		for parent, fallback in _transfer_history_keys(folio, source, native):
-			scope |= (rows.folio == parent) & rows.internal_number.isin((native, fallback))
+	for parent, fallback in _transfer_history_keys(folio, source, native):
+		numbers = (native, fallback) if native else (fallback,)
+		scope |= (rows.folio == parent) & rows.internal_number.isin(numbers)
 	history = frappe.qb.from_(rows).select(rows.name).where((rows.reprint_of == "Payment Receipt") & scope)
 	prior = len((history.for_update() if lock else history).run())
 	if native and frappe.db.table_exists("Comment"):
@@ -218,7 +225,7 @@ def _applied_tax_invoice(doc, applied, prop, pack, locale, currency):
 	"""Use the printed folio's verified invoice when naming an applied reference."""
 	if not applied:
 		return None
-	from kamra.api import _final_fiscal_invoice_title, _resolve_billing_invoice
+	from kamra.api import _invoice_has_vat, _resolve_billing_invoice
 	from kamra.fiscal import fiscal_status, is_final
 
 	fiscal = fiscal_status(doc) or {}
@@ -228,8 +235,7 @@ def _applied_tax_invoice(doc, applied, prop, pack, locale, currency):
 	si = _resolve_billing_invoice(doc, prop, currency, reader)[0]
 	if not si or si.name not in applied or (fiscal and reader != si.name):
 		return None
-	title = _final_fiscal_invoice_title(fiscal, si, pack, locale.get("tax_label") or "")
-	return si.name if title == "Tax Invoice" else None
+	return si.name if fiscal.get("state") == "fiscalised" or _invoice_has_vat(si, locale.get("tax_label")) else None
 
 
 @frappe.whitelist(methods=["GET"])

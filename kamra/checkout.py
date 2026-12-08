@@ -567,22 +567,27 @@ def _checkout_context(reservation: str) -> dict:
 			fiscal = fiscal_status(doc, reader_lookup=reader_lookup) or {}
 			can_read = frappe.has_permission("Folio", "read", doc)
 			si = None
+			invoice_state = None
 			reader_invoice = fiscal.get("sales_invoice")
 			if can_read and (doc.get("sales_invoice") or reader_invoice):
-				from kamra.api import _final_fiscal_invoice_title, _resolve_billing_invoice
-				si = _resolve_billing_invoice(doc, prop, currency, reader_invoice)[0]
+				from kamra.api import _invoice_has_vat, _resolve_billing_invoice
+				si, _source_invoice, invoice_state = _resolve_billing_invoice(doc, prop, currency, reader_invoice)
 			matches = bool(si and si.name == reader_invoice)
 			final = matches and is_final(fiscal)
+			state = fiscal.get("state")
+			if fiscal and ((reader_invoice and not matches) or invoice_state == "wrong_customer"):
+				state = "unverified"
 			folio_rows.append({
 				"folio": doc.name, "name": doc.name,
 				"folio_type": doc.folio_type or "Guest",
 				"status": doc.status or "Open",
 				"invoice_number": doc.invoice_number,
 				"sales_invoice": si.name if si else None,
-				"fiscal_state": fiscal.get("state") if matches or not fiscal else "unverified",
+				"fiscal_state": state,
+				"accounting_invoice_resolved": si is not None,
 				"fiscal_is_final": final,
 				"fiscal_sandbox": matches and bool(fiscal.get("sandbox")),
-				"fiscal_tax_invoice": final and _final_fiscal_invoice_title(fiscal, si, pack, loc.get("tax_label") or "") == "Tax Invoice",
+				"fiscal_tax_invoice": final and (fiscal.get("state") == "fiscalised" or _invoice_has_vat(si, loc.get("tax_label"))),
 				"receipts": [dict(folio=doc.name, payment=p.name, kind=p.get("payment_kind") or "Payment")
 				             for p in doc.payments if p.name] if can_read else [],
 				"balance": f["balance"],

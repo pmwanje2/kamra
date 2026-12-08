@@ -3572,9 +3572,11 @@ def _readable_invoice_names(names, *, filter_list=True):
 		return set()
 
 
-def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_note_numbers: bool, for_update=False):
+def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_note_numbers: bool, for_update=False, payer_scope=None):
 	"""Read returns against verified links and check native access before displaying identifiers."""
 	links = {row.get("name") or row.get("folio"): bridge_invoice(row) for row in folios if bridge_invoice(row)}
+	if payer_scope and not frappe.has_permission("Sales Invoice", ptype="read"):
+		return {}, {}, set(), {}
 	if not links or not frappe.db.exists("DocType", "Sales Invoice"):
 		return {}, {}, set(), {}
 
@@ -3587,7 +3589,7 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 	if (has_company or has_backlink) and not (company and has_backlink):
 		return {}, {}, set(), {}
 
-	scope = {"currency": currency, "company": company or ["is", "not set"]}
+	scope = {"currency": currency, "company": company or ["is", "not set"], **(payer_scope or {})}
 	amount_fields = ["name", "grand_total", "rounded_total"]
 	originals, paths = {}, {}
 	try:
@@ -3615,7 +3617,7 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 		for folio, invoice in links.items()
 	}
 	visible = set()
-	if read_note_numbers and frappe.has_permission("Sales Invoice", ptype="read"):
+	if (read_note_numbers or payer_scope) and frappe.has_permission("Sales Invoice", ptype="read"):
 		names = set(links.values()) | {note.name for linked_notes in notes.values() for note in linked_notes}
 		for path in paths.values():
 			names.update(path)
@@ -3626,7 +3628,10 @@ def _linked_sales_credit_notes(folios, property: str, currency: str, *, read_not
 			if has_backlink:
 				visible.add(invoice)
 			visible.update(note.name for note in notes[folio] if note.name in readable)
-	return originals, notes, visible, paths
+	if payer_scope:
+		originals = {folio: si for folio, si in originals.items() if si.name in visible}
+		notes = {folio: [note for note in notes[folio] if note.name in visible] for folio in originals}
+	return originals, notes, visible if read_note_numbers else set(), paths
 
 
 def _credit_projections(folios, property, *, read_note_numbers=True, for_update=False, verified=None):
@@ -3639,9 +3644,37 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 	currency = property_currency(property)
 	unit = Decimal(1).scaleb(-_minor_unit(currency))
 	if verified is None:
-		originals, notes, visible, paths = _linked_sales_credit_notes(
-			folios, property, currency, read_note_numbers=read_note_numbers, for_update=for_update,
-		)
+		from kamra.api import _invoice_customer
+
+		linked = {row.get("name") or row.get("folio"): row for row in folios if bridge_invoice(row)}
+		by_payer = {}
+		try:
+			has_payer = (linked and frappe.db.exists("DocType", "Sales Invoice")
+			             and frappe.db.has_column("Sales Invoice", "customer"))
+		except (frappe.DoesNotExistError, frappe.db.TableMissingError):
+			has_payer = False
+		if has_payer:
+			payer_fields = ["name", "reservation", "folio_type", "guest", "group_booking", "payee_company", "payee_type"]
+			if frappe.get_meta("Folio").has_field("customer"):
+				payer_fields.append("customer")
+			prop = frappe.get_cached_doc("Property", property)
+			# Report projections often carry only the folio name and posted totals.
+			for doc in frappe.get_all("Folio", filters={"name": ("in", list(linked)), "property": property},
+			                          fields=payer_fields, limit=0):
+				payer = _invoice_customer(doc, prop)
+				by_payer.setdefault(payer, []).append(linked[doc.name])
+		else:
+			by_payer[None] = folios
+		originals, notes, visible, paths = {}, {}, set(), {}
+		for payer, rows in by_payer.items():
+			active, returns, readable, chains = _linked_sales_credit_notes(
+				rows, property, currency, read_note_numbers=read_note_numbers, for_update=for_update,
+				payer_scope={"customer": payer or ["is", "not set"]} if has_payer else None,
+			)
+			originals.update(active)
+			notes.update(returns)
+			visible.update(readable)
+			paths.update(chains)
 
 	def rounded(value):
 		return _money(value).quantize(unit, rounding=ROUND_HALF_UP)
