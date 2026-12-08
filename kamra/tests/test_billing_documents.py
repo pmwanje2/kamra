@@ -14,6 +14,7 @@ class TestBillingDocuments(ReceiptFixture):
 		self.receipt = dict(payment_entry="PE-1", row=1, print_format="Customer Payment Receipt")
 		self.requested = [dict(doctype="Payment Entry", name="PE-1"), dict(doctype="Sales Invoice", name="SI-1")]
 		self.contacts = {"SI-1": "guest@example.org", "PE-1": "guest@example.org"}
+		self.voucher_fields = {}
 		self.email_permission = self._stack.enter_context(patch.object(frappe, "has_permission", wraps=frappe.has_permission))
 		original_permission = frappe.has_permission._mock_wraps
 		def permission(dt, *args, **kw):
@@ -24,7 +25,7 @@ class TestBillingDocuments(ReceiptFixture):
 		load = frappe.get_doc
 		def get_doc(dt, *args, **kw):
 			if isinstance(dt, str) and dt in ("Sales Invoice", "Payment Entry"):
-				return frappe._dict(contact_email=self.contacts.get(args[0]), flags=frappe._dict(customer_receipt={"legend": "COPY 9"}), run_method=lambda *args: None)
+				return frappe._dict(**self.voucher_fields.get(args[0], {}), contact_email=self.contacts.get(args[0]), flags=frappe._dict(customer_receipt={"legend": "COPY 9"}), run_method=lambda *args: None)
 			return load(dt, *args, **kw)
 		self._stack.enter_context(patch.object(frappe, "get_doc", side_effect=get_doc))
 		entry = frappe.get_doc("Folio", self.folio)
@@ -136,6 +137,86 @@ class TestBillingDocuments(ReceiptFixture):
 					receipts.email_billing_documents(self.folio, self.requested, blank)
 			render.assert_not_called()
 
+	def test_shared_customer_requires_window_payer_for_each_voucher(self):
+		window = receipts._read_folio(self.folio)
+		prop = frappe.get_cached_doc("Property", self.prop)
+		shared = "UT shared customer"
+		unrelated = "default@example.org"
+		self.voucher_fields = {
+			"SI-1": dict(customer=shared, contact_person="Shared default"),
+			"PE-1": dict(party_type="Customer", party=shared, contact_person="Shared default"),
+		}
+		self.contacts = dict.fromkeys(self.voucher_fields, unrelated)
+		frappe.db.set_value("Guest", window.guest, "email", "lead@example.org")
+		agent = frappe.get_doc(dict(doctype="Travel Agent", agent_name="UT billing agency",
+			contact_email="agency@example.org")).insert()
+		company = frappe.get_doc(dict(doctype="Corporate Account", company_name="UT billing company",
+			contact_email="company@example.org")).insert()
+		get_value = frappe.db.get_value
+		def payer_data(doctype, *args, **kwargs):
+			if doctype == "Customer" and args and args[0] == shared:
+				return frappe._dict(email_id=unrelated, customer_primary_contact=None)
+			return get_value(doctype, *args, **kwargs)
+		self._stack.enter_context(patch.object(frappe.db, "get_value", side_effect=payer_data))
+		with patch.dict(prop.__dict__, walk_in_customer=shared), patch.object(erp_bridge, "bridge_call", return_value=self.result):
+			occupant = frappe.get_doc(dict(doctype="Guest", first_name="Second", last_name="Occupant",
+				email="occupant@example.org")).insert()
+			window.update(dict(window_no=2, payee_type="Guest", bill_to_name=occupant.full_name))
+			# The second guest's window inherits the lead guest's profile at creation.
+			self.voucher_fields["PE-1"]["kamra_guest"] = window.guest
+			for payee, link, address in (("Guest", None, "lead@example.org"),
+					("Travel Agent", ("payee_agent", agent.name), "agency@example.org"),
+					("Company", ("payee_company", company.name), "company@example.org")):
+				window.payee_type = payee
+				if link:
+					window.bill_to_name = None
+					window.set(*link)
+				self.contacts = dict.fromkeys(self.voucher_fields, unrelated)
+				with self.subTest(payee=payee):
+					result = receipts.billing_documents(self.folio)
+					self.assertEqual(result["invoice"]["recipients"], [])
+					self.assertEqual(result["receipts"][0]["recipients"], [])
+					with self.assertRaises(frappe.PermissionError):
+						receipts.email_billing_documents(self.folio, self.requested, unrelated)
+					self.contacts["PE-1"] = address
+					# Only a voucher addressed to the verified window payer is eligible.
+					receipt = receipts.billing_documents(self.folio)["receipts"][0]
+					self.assertEqual(receipt["recipients"], [address] if link else [])
+					if payee == "Guest":
+						self.voucher_fields["PE-1"]["kamra_guest"] = occupant.name
+						self.contacts["PE-1"] = unrelated
+						self.assertEqual(receipts.billing_documents(self.folio)["receipts"][0]["recipients"], [occupant.email])
+
+	def test_fiscal_gate_precedes_pdf_and_all_bundle_attachments(self):
+		window = receipts._read_folio(self.folio)
+		window.status = "Closed"
+		final = dict(state="fiscalised", sales_invoice="SI-1", fdn="UT-FDN", verification_code="UT-VC",
+			charges_tax=True, efris_enrolled=True)
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print", return_value=b"%PDF") as render, patch("frappe.core.doctype.communication.email.make", return_value={"name":"COMM"}) as mail:
+			for state, message in ((dict(state="pending"), "still pending"),
+					(dict(final, sandbox=True), "test fiscal service"), (dict(state="unverified"), "status is unavailable")):
+				for output in ("pdf", "email"):
+					with self.subTest(state=state, output=output), patch("kamra.fiscal.fiscal_status", return_value=state):
+						with self.assertRaisesRegex(frappe.ValidationError, message):
+							if output == "pdf":
+								receipts.document_pdf(self.folio, "Sales Invoice", "SI-1")
+							else:
+								receipts.email_billing_documents(self.folio, self.requested)
+						self.assertFalse(frappe.db.exists("Folio Reprint", {"folio": self.folio}))
+						render.assert_not_called()
+						mail.assert_not_called()
+			with patch("kamra.fiscal.fiscal_status", return_value=final):
+				receipts.document_pdf(self.folio, "Sales Invoice", "SI-1")
+				render.assert_called_once()
+
+	def test_explicit_json_null_is_different_from_omission(self):
+		with patch.object(erp_bridge, "bridge_call", return_value=self.result), patch.object(frappe, "get_print", return_value=b"%PDF") as render, patch("frappe.core.doctype.communication.email.make", return_value={"name":"COMM"}) as mail:
+			with self.assertRaises(frappe.ValidationError):
+				receipts.email_billing_documents(self.folio, self.requested, recipients=None)
+			render.assert_not_called()
+			mail.assert_not_called()
+			self.assertEqual(receipts.email_billing_documents(self.folio, self.requested)["sent_to"], ["guest@example.org"])
+
 	def test_required_copy_reason_for_download_and_email(self):
 		from kamra.settings import clear_cache, write_kv
 		write_kv(self.prop, "receipt_reprint_reason_required", 1)
@@ -168,22 +249,57 @@ class TestBillingDocuments(ReceiptFixture):
 			self.assertEqual(result["sent_to"], [b])
 
 
-class TestCreditNoteOutput(ReceiptFixture):
+# Persist native ERP rows for rendering without posting accounting entries.
+def store_doc(dt, name, **fields):
+	doc = frappe.new_doc(dt)
+	doc.update(fields)
+	doc.name = name
+	doc.db_insert()
+	return doc
+
+
+class TestNativeBillingOutput(ReceiptFixture):
+	def test_shared_default_contact_on_native_sales_invoice(self):
+		if "erpnext" not in frappe.get_installed_apps():
+			self.skipTest("Requires ERPNext Customer and Sales Invoice")
+		unrelated = "walk-in-default@example.org"
+		contact = store_doc("Contact", "UT Shared Contact", first_name="Shared", email_id=unrelated)
+		customer = store_doc("Customer", "UT Shared Customer", customer_name="UT Shared Customer",
+			customer_primary_contact=contact.name, email_id=unrelated)
+		store_doc("Dynamic Link", "UT Shared Contact Link", parent=contact.name, parenttype="Contact",
+			parentfield="links", link_doctype="Customer", link_name=customer.name)
+		invoice = store_doc("Sales Invoice", "UT-OUTPUT-SHARED", customer=customer.name,
+			contact_person=contact.name, contact_email=unrelated)
+		prop = frappe.get_cached_doc("Property", self.prop)
+		window = frappe.get_doc("Folio", self.folio)
+		window.update(dict(window_no=2, payee_type="Guest", bill_to_name="Second occupant"))
+		listing = dict(invoice=dict(name=invoice.name, print_format="Hotel Invoice"))
+		with patch.dict(prop.__dict__, walk_in_customer=customer.name), patch.object(receipts, "_read_folio", return_value=window), patch.object(erp_bridge, "bridge_call", return_value=listing):
+			for captured in (unrelated, ""):
+				frappe.db.set_value("Sales Invoice", invoice.name, "contact_email", captured)
+				with self.subTest(captured=captured):
+					self.assertEqual(receipts.billing_documents(self.folio)["invoice"]["recipients"], [])
+			# A later payee can even own the address ERPNext copied. Only
+			# independent evidence on the issued voucher authorizes that payee.
+			agent = frappe.get_doc(dict(doctype="Travel Agent", agent_name="UT Default Agency",
+				contact_email=unrelated)).insert()
+			store_doc("Dynamic Link", "UT Shared Agency Contact", parent=contact.name, parenttype="Contact",
+				parentfield="links", link_doctype="Travel Agent", link_name=agent.name)
+			window.update(dict(payee_type="Travel Agent", payee_agent=agent.name, bill_to_name=None))
+			for person in (contact.name, None):
+				frappe.db.set_value("Sales Invoice", invoice.name, {"contact_email": unrelated, "contact_person": person})
+				with self.subTest(default_contact=person):
+					self.assertEqual(receipts.billing_documents(self.folio)["invoice"]["recipients"], [])
+
 	def test_statutory_credit_note_pdf(self):
 		from io import BytesIO
 
+		from frappe.core.doctype.server_script.server_script_utils import run_server_script_for_doc_event
+		from frappe.model import document
 		from pypdf import PdfReader
 
 		if "erpnext" not in frappe.get_installed_apps() or not frappe.db.exists("Print Format", "Hotel Invoice"):
 			self.skipTest("Requires ERPNext and the SiteOps Hotel Invoice print format")
-
-		# Persist native ERP rows for rendering without posting accounting entries.
-		def store_doc(dt, name, **fields):
-			doc = frappe.new_doc(dt)
-			doc.update(fields)
-			doc.name = name
-			doc.db_insert()
-			return doc
 
 		company = store_doc("Company", "UT Output Seller", company_name="UT Output Seller", tax_id="SELLER-123", default_currency="USD")
 		customer = store_doc("Customer", "UT Output Buyer", customer_name="Buyer <b>A</b>", tax_id="BUYER-456")
@@ -195,8 +311,22 @@ class TestCreditNoteOutput(ReceiptFixture):
 		store_doc("Sales Invoice Item", "UT-OUTPUT-ITEM", parent=note.name, parenttype="Sales Invoice",
 			parentfield="items", idx=1, item_code="ROOM", description="Room &amp; breakfast <i>credit</i>", qty=-1,
 			rate=100, amount=-100, net_amount=-100, docstatus=1)
+		store_doc("Sales Taxes and Charges", "UT-OUTPUT-VAT", parent=note.name, parenttype="Sales Invoice",
+			parentfield="taxes", idx=1, charge_type="On Net Total", account_head="VAT", rate=18,
+			tax_amount=-18, tax_amount_after_discount_amount=-18, docstatus=1)
+		# Observe what SiteOps supplies before Kamra assigns the locked copy legend.
+		lines = []
+		fixture_dispatch = document.run_server_script_for_doc_event
+		def observe_event(doc, event):
+			if event == "before_print" and doc.doctype == "Sales Invoice" and doc.name == note.name:
+				# AuditTestCase pauses ERP scripts while creating its hotel fixtures.
+				run_server_script_for_doc_event(doc, event)
+				lines.append(doc.flags.hotel_invoice_lines)
+			else:
+				fixture_dispatch(doc, event)
+
 		listing = dict(invoice=None, receipts=[], credit_notes=[dict(name=note.name, print_format="Hotel Invoice")])
-		with patch.object(erp_bridge, "bridge_call", return_value=listing):
+		with patch.object(erp_bridge, "bridge_call", return_value=listing), patch.object(document, "run_server_script_for_doc_event", side_effect=observe_event):
 			for legend in ("ORIGINAL", "COPY 1"):
 				receipts.document_pdf(self.folio, "Sales Invoice", note.name)
 				pdf = frappe.local.response.filecontent
@@ -205,3 +335,4 @@ class TestCreditNoteOutput(ReceiptFixture):
 				for token in ("CREDIT NOTE", invoice.name, note.name, "2026-01-15", "USD", "SELLER-123",
 						"BUYER-456", "Buyer <b>A</b>", "Room & breakfast credit", "Room rate correction", "-118", "-100", legend):
 					self.assertIn(token, content)
+		self.assertEqual(lines, [[{"tax": -18, "gross": -118}]] * 2)
