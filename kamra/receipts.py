@@ -155,17 +155,23 @@ def _running(doc):
 
 
 def _bill_to(doc, res):
-	payee = doc.get("bill_to_name") or doc.get("payee_company") or doc.get("payee_agent")
+	if doc.bill_to_name:
+		return doc.bill_to_name
+	guest = doc.guest_name or res.get("guest_name")
+	group = doc.folio_type == "Group" and doc.group_booking
+	if doc.payee_type == "Guest":
+		if guest or not group:
+			return guest
+		return frappe.db.get_value("Group Booking", group, "group_name")
+	payee = doc.payee_company or doc.payee_agent
 	if payee:
 		return payee
-	if doc.folio_type == "Group" and doc.group_booking:
-		guest = doc.guest_name or res.get("guest_name")
-		if doc.payee_type == "Guest" and guest:
-			return guest
-		group = frappe.db.get_value("Group Booking", doc.group_booking, ["company", "group_name"], as_dict=True)
-		if group:
-			return (group.company if doc.payee_type != "Guest" else None) or guest or group.group_name
-	return res.get("company") or doc.guest_name
+	if group:
+		booking = frappe.db.get_value("Group Booking", group, ["company", "group_name"], as_dict=True)
+		if booking:
+			return booking.company or guest or booking.group_name
+	return res.get("company") or guest
+
 
 
 def _is_legacy_stay_payment(pe, res):
@@ -255,9 +261,12 @@ def _applied_tax_invoice(doc, applied, prop, pack, locale, currency):
 def payment_receipt(folio: str, payment: str) -> dict:
 	doc = _read_folio(folio)
 	source = _source(doc, payment)
+	return _receipt_payload(doc, source, _prior_issues(folio, source))
+
+
+def _receipt_payload(doc, source, prior_prints):
 	row, pe = source.row, source.entry
 	void, reversal = source.void, source.reversal
-	prior_prints = _prior_issues(folio, source)
 	prop = frappe.get_cached_doc("Property", doc.property)
 	pack = localization.pack_for(doc.property)
 	loc = pack.locale(prop)
@@ -316,16 +325,18 @@ def record_receipt_print(folio: str, payment: str, reason: str | None = None) ->
 		reason = (reason or "").strip()
 		if revision > 1 and cint(get_setting(doc.property, "receipt_reprint_reason_required")) and not reason:
 			frappe.throw(_("Enter a reason to reprint this receipt."))
+		receipt = _receipt_payload(doc, source, revision - 1)
+		header = receipt["header"]
 		frappe.get_doc(dict(doctype="Folio Reprint", **history, property=doc.property, invoice_number=source.number,
-			printed_by=frappe.session.user, printed_on=now_datetime(), reason=reason, revision=revision)).insert(ignore_permissions=True)
+			printed_by=frappe.session.user, printed_on=header["printed_on"], reason=reason, revision=revision)).insert(ignore_permissions=True)
 	except Exception as exc:
 		from kamra.api import _is_snapshot_conflict
 
 		if not _is_snapshot_conflict(exc):
 			raise
 		frappe.throw(_("The print station could not print.") + " " + _("Try again"))
-	return dict(receipt_no=source.number, revision=revision, legend="VOID" if source.void else copy_legend(revision),
-		status="void" if source.void else "original" if revision == 1 else "copy")
+	return dict(receipt=receipt, receipt_no=header["receipt_no"], revision=revision,
+		legend=header["legend"], status=header["status"])
 
 
 @frappe.whitelist()

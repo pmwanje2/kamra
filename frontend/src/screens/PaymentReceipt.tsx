@@ -73,15 +73,16 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     setBusy(true)
     setError("")
     try {
-      const { message } = await frappeFetch<{message: Pick<Receipt["header"], "status" | "revision">}>(
+      const { message } = await frappeFetch<{message: {receipt: Receipt}}>(
         "/api/method/kamra.receipts.record_receipt_print", {
-          method: "POST", body: JSON.stringify({ folio, payment, reason }), allowRetry: false,
+          method: "POST", body: JSON.stringify({ folio, payment, reason, _lang: serverLang(lang) }), allowRetry: false,
         })
-      flushSync(() => setDoc(prev => prev && ({ ...prev, header: { ...prev.header, ...message } })))
+      const printed = message.receipt
+      flushSync(() => setDoc(printed))
       setReason("")
       window.print()
       setDoc(prev => prev && ({ ...prev, header: { ...prev.header,
-        status: message.status === "void" ? "void" : "copy", revision: message.revision + 1 } }))
+        status: printed.header.status === "void" ? "void" : "copy", revision: printed.header.revision + 1 } }))
     } catch (e) {
       setError(serverError(e))
       setRefresh(count => count + 1)
