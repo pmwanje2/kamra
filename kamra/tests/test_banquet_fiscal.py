@@ -55,6 +55,36 @@ class BanquetFiscalCase(IntegrationTestCase):
 
 
 class TestEventFolio(BanquetFiscalCase):
+	def test_venue_backfill_preserves_earlier_manual_room_charge(self):
+		from kamra import api, room_statistics
+		from kamra.business_date import get_business_date
+		from kamra.patches.v48.backfill_venue_booking_on_charges import execute
+		frappe.db.savepoint("early_manual_charge")
+		self.addCleanup(frappe.db.rollback, save_point="early_manual_charge")
+		day = get_business_date(PROPERTY)
+		prior = room_statistics.posted_rooms(PROPERTY, day, day)["room_revenue"]
+		fn = confirmed(self.f, event_date=day)
+		folio = frappe.get_doc({"doctype": "Folio", "property": PROPERTY, "folio_type": "Account",
+		                        "guest_name": "Billing test", "status": "Open"}).insert()
+		frappe.db.delete("Banquet Revenue Mapping", {"property": PROPERTY})
+		mapping("Venue Rental", revenue_code("UT-BQ-ROOM", charge_type="Room"))
+		mapping("Menu", revenue_code("UT-BQ-MENU", charge_type="Food & Beverage"))
+		api.add_folio_charge(folio.name, "Room", f"{fn} · Test Hall rental", 100, gst_rate=0)
+		manual, = frappe.get_doc("Folio", folio.name).charges
+		with accounting_bridge():
+			bq.post_to_folio(fn, folio.name)
+		genuine = frappe.get_all("Folio Charge", filters={"parent": folio.name, "venue_booking": fn}, pluck="name")
+		self.assertEqual(len(genuine), 2)
+		frappe.db.set_value("Folio Charge", {"parent": folio.name}, "venue_booking", None)
+		for previous_link in (None, fn):
+			with self.subTest(previous_link=previous_link):
+				frappe.db.set_value("Folio Charge", manual.name, "venue_booking", previous_link)
+				execute()
+				self.assertFalse(frappe.db.get_value("Folio Charge", manual.name, "venue_booking"))
+				for name in genuine:
+					self.assertEqual(frappe.db.get_value("Folio Charge", name, "venue_booking"), fn)
+				self.assertEqual(room_statistics.posted_rooms(PROPERTY, day, day)["room_revenue"], prior + 100)
+
 	def test_billed_venue_rename_keeps_room_revenue_excluded(self):
 		from kamra import api, audit_report, folio as folio_mod, room_statistics
 		from kamra.business_date import get_business_date
