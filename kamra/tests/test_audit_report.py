@@ -1114,6 +1114,81 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			(PROP_A, source, tuple(rows), "TRANSFER: to " + target))
 		return target
 
+	def test_missing_transfer_debit_cannot_claim_later_pos_sale(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		res, folio = self._daily_folio()
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 0)
+		api._post_folio_charge(folio, "Food & Beverage", "Manual meal", 200, tax=0)
+		manual, = frappe.get_doc("Folio", folio).charges
+		advance_business_date(PROP_A)
+		with patch("kamra.ledger.record_charge_ledger", side_effect=RuntimeError("receiving write failed")):
+			target = self._legacy_window_move(folio, res.name, 2)
+		self.assertFalse(frappe.db.exists("Folio Ledger Entry", {"folio": target, "ledger": "Guest"}))
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                         room=self.room, order_type="Room Service")["order"]
+		with patch.object(folio_mod, "routed_target", return_value=(target, None)):
+			pos.deliver_order(order)
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [folio, target])})
+		sale, = frappe.get_all("Folio Ledger Entry", filters={"folio": target, "ledger": "Guest"},
+		                       fields=["transaction_code", "debit", "source_name"])
+		self.assertEqual((sale.transaction_code, sale.debit), (manual.transaction_code, 200))
+		# A legacy sale has its posting marker but no stored order link.
+		frappe.db.set_value("Folio Charge", sale.source_name, "native_pos_order", None)
+		execute()
+		reversal = {"folio": folio, "source_name": manual.name, "description": "TRANSFER: to " + target}
+		with self.subTest(check="unrelated debit"):
+			self.assertFalse(frappe.db.get_value("Folio Ledger Entry", reversal, "transfer_target_charge"))
+		self.assertEqual(self._guest_proof()["components"], [{"key": "charges_posted", "amount": 200}])
+
+	def test_legacy_fixed_dinner_mentioning_order_stays_pms_after_move(self):
+		from kamra.fixed_charges import post_fixed_charges_for_date, save_fixed_charge
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		order, folio, sale = self._deliver_tax_free_room_order()
+		res = frappe.get_doc("Reservation", sale.reservation)
+		label = f"Dinner supplement ({order})"
+		save_fixed_charge(res.name, {"transaction_code": sale.transaction_code, "description": label,
+		                             "unit_price": 30, "frequency": "On Arrival"})
+		self.assertEqual(post_fixed_charges_for_date(res, TODAY, trigger="arrival")["count"], 1)
+		for window in (1, 2):
+			if window == 2:
+				folio = self._legacy_window_move(folio, res.name, window)
+			fixed = frappe.db.get_value("Folio Charge", {"parent": folio, "description": label},
+			                            ["name", "fixed_charge_key", "auto_posted"], as_dict=True)
+			self.assertTrue(fixed.fixed_charge_key and fixed.auto_posted)
+			for migrated in (False, True):
+				if migrated:
+					execute()
+				with self.subTest(window=window, migrated=migrated):
+					self.assertFalse(frappe.db.get_value("Folio Charge", fixed.name, "native_pos_order"))
+					day = audit_report.build(PROP_A, TODAY)["periods"][0]
+					revenue = day["revenue_summary"]
+					self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
+					self.assertEqual(day["outlet_reconciliation"][0]["room_postings"], 200)
+
+	def test_legacy_edited_transfer_then_split_recovers_all_parts(self):
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		order, folio, charge = self._deliver_tax_free_room_order()
+		frappe.db.set_value("Folio Charge", charge.name, {"description": "Lunch", "native_pos_order": None})
+		target = self._legacy_window_move(folio, charge.reservation, 2)
+		parent, = frappe.get_doc("Folio", target).charges
+		folio_mod.split_charge(target, parent.name, folio, percent=50)
+		for attempt in (1, 2):
+			execute()
+			parts = frappe.get_all("Folio Charge", filters={"split_of": parent.name},
+			                       fields=["amount", "native_pos_order"])
+			with self.subTest(attempt=attempt, check="origin"):
+				self.assertEqual(sorted(p.amount for p in parts), [-200, 100, 100])
+				self.assertEqual({p.native_pos_order for p in parts}, {order})
+			with self.subTest(attempt=attempt, check="revenue"):
+				revenue = audit_report.build(PROP_A, TODAY)["periods"][0]["revenue_summary"]
+				self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (0, 200, 200))
+
 	def test_backfill_edited_legacy_pos_across_two_windows(self):
 		from kamra.business_date import advance_business_date
 		from kamra.patches.v48.backfill_native_pos_order import execute
