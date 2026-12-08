@@ -3270,6 +3270,7 @@ Total deposits received,إجمالي الدفعات المقدمة المستل�
 of which {0} ≈,منه {0} ≈
 {0} ≈,{0} ≈
 Bill to,فوترة إلى
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,يُفسَّر الفرق في حساب مقاصة أستاذ النزلاء بالتجميع بعد وقت الإقفال.
 Document does not belong to this folio.,المستند لا ينتمي إلى هذا الحساب.
 Enter a recipient email address.,أدخل بريد المستلم الإلكتروني.
 Select a billing document.,اختر مستند فوترة.

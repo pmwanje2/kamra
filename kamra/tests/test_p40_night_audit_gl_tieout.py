@@ -73,7 +73,7 @@ def _sample_tieout(
 			"label": "Guest Ledger Clearing",
 			"account": "Guest Ledger Clearing - DH",
 			"subledger_balance": 50.0,
-			"gl_balance": round(50.0 - clearing_variance, precision),
+			"gl_balance": round(50.0 + clearing_variance, precision),
 			"ple_balance": 0.0,
 			"variance": clearing_variance,
 			"status": clearing_status,
@@ -180,16 +180,141 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
 
 	def test_control_variance_sign(self):
-		payload = _sample_tieout(clearing_variance=50)
+		payload = _sample_tieout(clearing_variance=-50)
 		row = payload["controls"][2]
 		self.assertEqual((row["subledger_balance"], row["gl_balance"]), (50, 0))
-		for variance, expected in ((50, True), (-50, False)):
+		for variance, expected in ((-50, True), (50, False)):
 			with self.subTest(variance=variance):
 				row["variance"] = variance
 				self.assertEqual(self.night_audit._verified_gl_controls(payload), expected)
 
+	def siteops_payload(self, category):
+		payload = _sample_tieout(currency="UGX", precision=0, tolerance=0, clearing_variance=-60000)
+		payload["controls"][2].update(subledger_balance=226000, gl_balance=166000)
+		item = dict(pos_invoice="INV-TEST-0001", amount=60000)
+		if category == "2":
+			payload.update(category="2", approvable=True, fingerprint="fp-cat2", reconciling_items=[
+				dict(item, till="POS-OPE-TEST-0001", reason="open_till")])
+		else:
+			payload.update(category=category, fingerprint="fp-cat3", reconciliation="explained",
+			               status="Balanced", in_balance=True, reconciled_timing=dict(
+				               proof="P", fingerprint="fp-cat3", amount=60000, items=[
+					               dict(item, reason="consolidated_after_as_of_date", consolidated_invoice="SI-1")]))
+		self.tieout_handler = lambda _: payload
+		return payload
+
+	def test_siteops_category2_open_till_payload_is_verified(self):
+		self.siteops_payload("2")
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertIs(check["unverified"], False)
+		self.assertEqual(check["summary"]["status"], "Variance")
+		self.assertEqual(check["category"], "2")
+
+	def test_siteops_category3_explained_cutoff_is_verified(self):
+		for category in (3, "3"):
+			with self.subTest(category=category):
+				self.siteops_payload(category)
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertIs(check["unverified"], False)
+				self.assertEqual(check["count"], 0)
+				self.assertEqual(check["action"], "The Guest Ledger Clearing difference is explained by post-cutoff consolidation.")
+
+	def test_explained_cutoff_checks_supplied_variances(self):
+		for field, values in (
+			("unexplained_variance", (None, 100, 0.49, -0.49, False, float("nan"), 10**309, "0")),
+			("timing_variance", (None, 1, 60000, True, float("inf"), 10**309, "-60000")),
+		):
+			for value in values:
+				with self.subTest(field=field, value=value):
+					payload = self.siteops_payload(3)
+					payload[field] = value
+					check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+					self.assertTrue(check["unverified"])
+
+	def test_explained_cutoff_checks_invoice_amounts(self):
+		for items in ([], [{}], [{"amount": 1}], [{"amount": True}], [{"amount": float("inf")}],
+		              [{"amount": 10**309}], [{"amount": "60000"}]):
+			with self.subTest(items=items):
+				payload = self.siteops_payload(3)
+				payload["reconciled_timing"]["items"] = items
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+
+	def test_explained_cutoff_reconciles_in_currency_minor_units(self):
+		payload = self.siteops_payload(3)
+		payload["reconciled_timing"]["items"] = [{"amount": 20000.49}, {"amount": 40000.49}]
+		for timing, unexplained in ((-60000.49, 0), (-60000.49, -0.0)):
+			with self.subTest(timing=timing, unexplained=unexplained):
+				payload.update(timing_variance=timing, unexplained_variance=unexplained)
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertFalse(check["unverified"])
+
+	def test_explained_cutoff_invoice_minor_unit_range(self):
+		limit = 2**53 - 1
+		for places, amounts, valid in (
+			(0, [9007199254740993, -9007199254740992, 60000], False),
+			(0, [-limit + 1, limit, 59999], False),  # item outside range, totals inside
+			(0, [limit - 1, 1, -(limit - 1), 59999], False),
+			(0, [1 - limit, -1, limit - 1, 60001], False),
+			(0, [limit - 1, 1 - limit, 60000], True),
+			(2, [10**14, -(10**14), 60000], False),
+		):
+			with self.subTest(places=places, amounts=amounts):
+				payload = self.siteops_payload(3)
+				payload["precision"] = places
+				payload["reconciled_timing"]["items"] = [{"amount": value} for value in amounts]
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertEqual(check["unverified"], not valid)
+
+	def test_explained_cutoff_requires_object_items_when_present(self):
+		for items in (None, {}, [None], [1], ["invoice"], [[]]):
+			with self.subTest(items=items):
+				payload = self.siteops_payload(3)
+				payload["reconciled_timing"]["items"] = items
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+		payload = self.siteops_payload(3)
+		del payload["reconciled_timing"]["items"]
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertFalse(check["unverified"])
+
+	def test_explained_cutoff_rejects_oversized_amount(self):
+		payload = self.siteops_payload(3)
+		payload["reconciled_timing"]["amount"] = 10**309
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertTrue(check["unverified"])
+
+	def test_explained_cutoff_fingerprint_whitespace(self):
+		for fingerprint, proof_fingerprint, valid in (
+			("\ufeff", "\ufeff", False), ("\u0085", "\u0085", False),
+			(" \u0085\ufeff\u001c", " \u0085\ufeff\u001c", False),
+			("\u0085fp", "\u0085fp", True), ("\u0085fp", "fp", False),
+		):
+			with self.subTest(fingerprint=fingerprint, proof_fingerprint=proof_fingerprint):
+				payload = self.siteops_payload(3)
+				payload["fingerprint"] = fingerprint
+				payload["reconciled_timing"]["fingerprint"] = proof_fingerprint
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertEqual(check["unverified"], not valid)
+
+	def test_siteops_category3_rejects_invalid_evidence(self):
+		for fields in ({"fingerprint": ""}, {"fingerprint": "other"}, {"proof": "X"},
+		               {"amount": 59999}, {"amount": -60000}):
+			with self.subTest(fields=fields):
+				payload = self.siteops_payload(3)
+				payload["reconciled_timing"].update(fields)
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+
+	def test_siteops_category3_rejects_another_variance(self):
+		payload = self.siteops_payload(3)
+		payload["controls"][0].update(gl_balance=251, variance=1, status="Variance")
+		payload["total_variance"] += 1
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertTrue(check["unverified"])
+
 	def test_billion_scale_cent_variance(self):
-		payload = _sample_tieout(currency="UGX", clearing_variance=0.01)
+		payload = _sample_tieout(currency="UGX", clearing_variance=-0.01)
 		payload["controls"][2].update(subledger_balance=5_000_000_000.01, gl_balance=5_000_000_000)
 		self.assertTrue(self.night_audit._verified_gl_controls(payload))
 
@@ -514,7 +639,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				rows = payload["controls"]
 				if defect == "missing":
 					payload.update(controls=[dict(rows[0], subledger_balance=50, gl_balance=0,
-					                             variance=50, status="Variance")], total_variance=50)
+					                             variance=-50, status="Variance")], total_variance=50)
 				elif defect == "duplicate":
 					rows[0]["key"] = rows[1]["key"]
 				elif defect == "arithmetic":
@@ -675,11 +800,11 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		for category in (3, "2", "2-hard", "1a", "1b"):
 			with self.subTest(category=category):
 				allowed = category in ("1b", "2")
-				payload = dict(_sample_tieout(clearing_variance=0 if category == 3 else 42),
+				payload = dict(_sample_tieout(clearing_variance=-42 if category == 3 else 42),
 					category=category, approvable=allowed, fingerprint=fp,
 					remedy=None if category == 3 else "Review till Pool", override_allowed=False)
 				if category == 3:
-					payload.update(reconciliation="explained", reconciled_timing=timing)
+					payload.update(status="Balanced", in_balance=True, reconciliation="explained", reconciled_timing=timing)
 				if category == "1a":
 					payload["status"] = "Unverified"
 				self.tieout_handler = lambda _: payload

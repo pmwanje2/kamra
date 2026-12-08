@@ -3329,6 +3329,7 @@ Total deposits received,Total des acomptes reçus
 of which {0} ≈,dont {0} ≈
 {0} ≈,{0} ≈
 Bill to,Facturer à
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,L’écart du compte de compensation du grand livre clients s’explique par la consolidation après la clôture.
 Document does not belong to this folio.,Ce document ne relève pas de ce folio.
 Enter a recipient email address.,Saisissez l’adresse e-mail d’un destinataire.
 Select a billing document.,Sélectionnez un document de facturation.

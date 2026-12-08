@@ -929,7 +929,10 @@ def _verified_gl_controls(result):
 		return False
 
 	def finite(value):
-		return type(value) in (float, int) and isfinite(value)
+		try:
+			return type(value) in (float, int) and isfinite(value)
+		except OverflowError:
+			return False
 
 	required = {"guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"}
 	rows = result.get("controls")
@@ -957,6 +960,8 @@ def _verified_gl_controls(result):
 
 	seen = set()
 	absolute_total = 0
+	clearing_units = 0
+	other_balanced = True
 	balanced = True
 	for row in rows:
 		if not isinstance(row, dict) or not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
@@ -967,15 +972,53 @@ def _verified_gl_controls(result):
 		seen.add(key)
 		variance = row["variance"]
 		units = minor_units(variance)
-		if minor_units(row["subledger_balance"]) - minor_units(row["gl_balance"]) != units:
+		if minor_units(row["gl_balance"]) - minor_units(row["subledger_balance"]) != units:
 			return False
 		within = abs(variance) <= tolerance
 		if row.get("status") != ("Balanced" if within else "Variance"):
 			return False
+		if key == "guest_ledger_clearing":
+			clearing_units = units
+		else:
+			other_balanced = other_balanced and within
 		balanced = balanced and within
 		absolute_total += abs(units)
-	return (absolute_total == minor_units(total)
-	        and (balanced == (total <= tolerance))
+	if absolute_total != minor_units(total):
+		return False
+	category = result.get("category")
+	if category in (3, "3") or result.get("reconciliation") == "explained":
+		timing = result.get("reconciled_timing")
+		fingerprint = result.get("fingerprint")
+		if not (category in (3, "3") and result.get("reconciliation") == "explained"
+		        and isinstance(timing, dict) and timing.get("proof") == "P"
+		        and isinstance(fingerprint, str) and fingerprint.replace("\ufeff", "").strip()
+		        and timing.get("fingerprint") == fingerprint and finite(timing.get("amount"))):
+			return False
+		amount_units = minor_units(timing["amount"])
+		unexplained = result.get("unexplained_variance")
+		if "unexplained_variance" in result and (not finite(unexplained) or unexplained != 0):
+			return False
+		timing_variance = result.get("timing_variance")
+		if "timing_variance" in result and (not finite(timing_variance) or minor_units(timing_variance) != clearing_units):
+			return False
+		if "items" in timing:
+			if not isinstance(timing["items"], list):
+				return False
+			# Keep invoice units and partial sums strictly below JavaScript MAX_SAFE_INTEGER in magnitude.
+			unit_limit = 2**53 - 1
+			item_total = 0
+			for item in timing["items"]:
+				if not isinstance(item, dict) or not finite(item.get("amount")):
+					return False
+				units = minor_units(item["amount"])
+				item_total += units
+				if abs(units) >= unit_limit or abs(item_total) >= unit_limit:
+					return False
+			if item_total != amount_units:
+				return False
+		return (clearing_units + amount_units == 0 and other_balanced
+		        and result.get("in_balance") is True and result.get("status") == "Balanced")
+	return ((balanced == (total <= tolerance))
 	        and result.get("in_balance") is balanced
 	        and result.get("status") == ("Balanced" if balanced else "Variance"))
 
@@ -1103,7 +1146,9 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	if result.get("in_balance") is True and status == "Balanced":
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
-			"All five accounting GL control buckets agree within currency tolerance.",
+			_("The Guest Ledger Clearing difference is explained by post-cutoff consolidation.")
+			if result.get("reconciliation") == "explained" and result["reconciled_timing"]["amount"] != 0
+			else "All five accounting GL control buckets agree within currency tolerance.",
 			None, unverified=False, summary=result, can_override_gl_variance=False, **metadata)
 	variances = [row for row in controls if row.get("status") != "Balanced"]
 	if not variances and status == "Variance" and result.get("category") in ("1b", "2", "2-hard"):

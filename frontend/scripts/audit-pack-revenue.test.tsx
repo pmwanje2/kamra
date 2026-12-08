@@ -199,7 +199,7 @@ it("prints the physical till shortage above the outlet tables", () => {
 
 it("rejects contradictory GL proof and suppresses unmeasured totals", () => {
   const gl = {status:"Balanced",in_balance:true,tolerance:0.01,total_variance:50,
-    controls:[{key:"guest_ledger",subledger_balance:50,gl_balance:0,variance:50,status:"Variance"}]}
+    controls:[{key:"guest_ledger",subledger_balance:50,gl_balance:0,variance:-50,status:"Variance"}]}
   expect(sheet(3,{gl_control_tieout:gl})).not.toContain("Control Tie-Out: Balanced")
 })
 
@@ -312,7 +312,7 @@ it("prints the GL tie-out's saved precision in the proof total", () => {
   const keys = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
   const controls = keys.map((key, index) => {
     const variance = index === 0 ? 0.01 : 0
-    return {key, subledger_balance: variance, gl_balance: 0, variance, status: "Balanced"}
+    return {key, subledger_balance: 0, gl_balance: variance, variance, status: "Balanced"}
   })
   const html = sheet(3, {currency: "UGX", gl_control_tieout: {currency: "UGX", precision: 2,
     total_variance: 0.01, tolerance: 0.01, in_balance: true, status: "Balanced", controls}})
@@ -335,7 +335,7 @@ function savedVariance(subledger: number, gl: number, variance: number) {
 }
 
 it("prints the historical two-decimal proof total in a UGX pack", () => {
-  const html = sheet(3, {currency: "UGX", gl_control_tieout: savedVariance(0.01, 0, 0.01)})
+  const html = sheet(3, {currency: "UGX", gl_control_tieout: savedVariance(0, 0.01, 0.01)})
   expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.01</td>")
 })
 
@@ -344,7 +344,7 @@ it("verifies and prints a saved USD variance when the display uses whole dollars
   const previous = settings.currency_decimals
   try {
     settings.currency_decimals = {...previous, USD: 0}
-    const tieOut = {...savedVariance(0.60, 0.40, 0.20), currency: "USD"}
+    const tieOut = {...savedVariance(0.40, 0.60, 0.20), currency: "USD"}
     expect(completeTieOut(tieOut)).toBe(true)
     const html = sheet(3, {currency: "USD", gl_control_tieout: tieOut})
     expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.20</td>")

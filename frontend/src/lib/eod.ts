@@ -33,7 +33,7 @@ interface TieOutEvidence {
     amount: number
     proof: string
     fingerprint: string
-    items: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
+    items?: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
   }
 }
 
@@ -64,6 +64,9 @@ export interface ControlTieOutSummary extends TieOutEvidence {
   reason?: string
   controls?: ControlTieOutRow[]
 }
+
+// Match Python str.strip() and U+FEFF when checking whether a fingerprint has content.
+const fingerprintContent = /[^\p{White_Space}\u001c-\u001f\ufeff]/u
 
 const requiredControls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
 
@@ -101,18 +104,52 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
     const units = (digits * scale + divisor / 2n) / divisor
     return value < 0 ? -units : units
   }
+  let clearingUnits = 0n
+  let otherBalanced = true
   let absoluteTotal = 0n
   let balanced = true
   for (const row of rows) {
     if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite)) return false
     const units = minorUnits(row.variance)
-    if (minorUnits(row.subledger_balance) - minorUnits(row.gl_balance) !== units) return false
+    if (minorUnits(row.gl_balance) - minorUnits(row.subledger_balance) !== units) return false
     const within = Math.abs(row.variance) <= tolerance
     if (row.status !== (within ? "Balanced" : "Variance")) return false
+    if (row.key === "guest_ledger_clearing") clearingUnits = units
+    else otherBalanced &&= within
     balanced &&= within
     absoluteTotal += units < 0n ? -units : units
   }
-  return absoluteTotal === minorUnits(total) && (balanced === (total <= tolerance)) &&
+  if (absoluteTotal !== minorUnits(total)) return false
+  const category3 = tieout?.category === 3 || tieout?.category === "3"
+  if (category3 || tieout?.reconciliation === "explained") {
+    const timing = tieout?.reconciled_timing
+    if (!category3 || tieout?.reconciliation !== "explained" ||
+        timing == null || typeof timing !== "object" || Array.isArray(timing) || timing.proof !== "P" ||
+        typeof tieout.fingerprint !== "string" || !fingerprintContent.test(tieout.fingerprint) ||
+        timing.fingerprint !== tieout.fingerprint || !Number.isFinite(timing.amount)) return false
+    const amountUnits = minorUnits(timing.amount)
+    const {unexplained_variance, timing_variance} = tieout
+    if (Object.hasOwn(tieout, "unexplained_variance") && unexplained_variance !== undefined && unexplained_variance !== 0) return false
+    if (Object.hasOwn(tieout, "timing_variance") && timing_variance !== undefined &&
+        (!Number.isFinite(timing_variance) || minorUnits(timing_variance) !== clearingUnits)) return false
+    if ("items" in timing) {
+      if (!Array.isArray(timing.items)) return false
+      const unitLimit = BigInt(Number.MAX_SAFE_INTEGER)
+      let itemTotal = 0n
+      for (const item of timing.items) {
+        if (item === null || typeof item !== "object") return false
+        const prototype = Object.getPrototypeOf(item)
+        if ((prototype !== Object.prototype && prototype !== null) || !Number.isFinite(item.amount)) return false
+        const units = minorUnits(item.amount)
+        itemTotal += units
+        if (units <= -unitLimit || units >= unitLimit || itemTotal <= -unitLimit || itemTotal >= unitLimit) return false
+      }
+      if (itemTotal !== amountUnits) return false
+    }
+    return clearingUnits + amountUnits === 0n && otherBalanced &&
+      tieout.in_balance === true && tieout.status === "Balanced"
+  }
+  return (balanced === (total <= tolerance)) &&
     tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 

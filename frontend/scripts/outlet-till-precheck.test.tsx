@@ -309,7 +309,7 @@ it.each(cases)("shows the v8 action for $reason / $kind (POS $url, override $all
   const timing = test.reason ? -42 : 0
   const unexplained = test.kind === "timing" ? 0 : 7
   const control = { key: "guest_ledger_clearing", label: "Guest Ledger Clearing", status: "Variance",
-    subledger_balance: 100 + timing + unexplained, gl_balance: 100, variance: timing + unexplained }
+    subledger_balance: 100, gl_balance: 100 + timing + unexplained, variance: timing + unexplained }
   const items = test.reason ? [{ till: "Pool Bar 12", pos_invoice: "POS-1", reason: test.reason, amount: 42 }] : []
   if (test.extraReason) items.push({ till: "Lobby", pos_invoice: "POS-2", reason: test.extraReason, amount: 10 })
   const summary = test.redacted ? {
