@@ -190,6 +190,65 @@ def selection_digest(charge_rows):
 	return hashlib.sha256(encoded).hexdigest()
 
 
+def receiver_batches(source=None, key=None, targets=None):
+	"""Resolve keyed receiver evidence from current rows and retained Folio saves.
+
+	One destination save adds the whole transfer. Removals and surviving
+	children can identify individual members, but only their stored digest
+	can identify the whole batch. row_changed contains edits, never arrivals.
+	"""
+	rows = frappe.db.sql("""
+		WITH snapshots AS (
+		    SELECT v.name AS event, v.docname AS target, p.*,
+		           COUNT(*) OVER (PARTITION BY v.name,p.section_no) AS charge_count
+		    FROM `tabVersion` v
+		    JOIN JSON_TABLE(JSON_ARRAY(JSON_QUERY(v.data,'$.added'),JSON_QUERY(v.data,'$.removed')),
+		        '$[*]' COLUMNS (section_no FOR ORDINALITY, NESTED PATH '$[*]' COLUMNS (
+		            fieldname VARCHAR(140) PATH '$[0]', child VARCHAR(140) PATH '$[1].name',
+		            retry_key VARCHAR(140) PATH '$[1].transfer_group_key', origin TEXT PATH '$[1].transfer_origin'
+		        ))) p ON p.fieldname='charges'
+		    WHERE v.ref_doctype='Folio' AND (%(all_targets)s OR v.docname IN %(targets)s)
+		), receivers AS (
+		    SELECT parent AS target, name AS child, transfer_group_key AS retry_key, transfer_origin AS origin,
+		           NULL AS addition, 0 AS charge_count
+		    FROM `tabFolio Charge` WHERE parenttype='Folio' AND IFNULL(transfer_group_key,'')!=''
+		      AND (%(all_targets)s OR parent IN %(targets)s)
+		    UNION ALL
+		    SELECT target,child,retry_key,origin,IF(section_no=1,event,NULL),charge_count FROM snapshots
+		)
+		SELECT src.name AS source,r.retry_key,r.target,r.child,r.addition,r.charge_count,
+		       JSON_VALUE(r.origin,'$.charge') AS original,JSON_VALUE(r.origin,'$.batch') AS digest
+		FROM receivers r JOIN `tabFolio` dst ON dst.name=r.target
+		JOIN `tabFolio` src ON src.property=dst.property AND src.name=JSON_VALUE(r.origin,'$.folio')
+		WHERE IFNULL(r.retry_key,'')!='' AND (%(key)s IS NULL OR r.retry_key=%(key)s)
+		  AND (%(source)s IS NULL OR src.name=%(source)s)
+	""", {"source": source, "key": key, "all_targets": targets is None, "targets": tuple(targets or ("",))}, as_dict=True)
+	batches = defaultdict(list)
+	for row in rows:
+		batches[row.source, row.retry_key].append(row)
+	for (src, retry_key), parts in batches.items():
+		destinations = {p.target for p in parts}
+		originals = {p.original for p in parts}
+		digests = {p.digest for p in parts if p.digest}
+		additions = defaultdict(list)
+		for part in parts:
+			if part.addition:
+				additions[part.addition].append(part)
+		consistent = len(destinations) == 1 and all(originals)
+		for added in additions.values():
+			# Count before filtering by source/key. An incomplete or mixed save
+			# cannot upgrade a subset of its rows into a complete selection.
+			members = {p.original for p in added}
+			if len(added) == added[0].charge_count:
+				if (members != originals or len(members) != len(added)
+				    or len({p.child for p in added}) != len(added)):
+					consistent = False
+				if all(members):
+					digests.add(selection_digest(members))
+		target = next(iter(destinations)) if consistent and len(digests) <= 1 else None
+		yield src, retry_key, target, originals, next(iter(digests), None)
+
+
 def _conflict():
 	frappe.throw(frappe._("This retry key already belongs to a different transfer."))
 
@@ -240,7 +299,19 @@ def _historical_batch(property_name, source, key, *, count_receipt=None):
 	originals = {old for old, _, _ in edges}
 	if len(destinations) != 1 or len(digests) > 1 or len({new for _, new, _ in edges}) != len(originals):
 		_conflict()
-	return destinations.pop(), originals, next(iter(digests), None)
+	target = destinations.pop()
+	digest = next(iter(digests), None)
+	if not digest:
+		# Older receiver edges establish a lower bound. Only corroborating
+		# batch evidence (or the matching receipt's count) proves completeness.
+		for _, _, saved_target, members, saved_digest in receiver_batches(source, key, [target]):
+			if saved_target != target:
+				_conflict()
+			originals.update(members)
+			digest = saved_digest
+		if not digest and not count_receipt:
+			_conflict()
+	return target, originals, digest
 
 
 def transfer_replay(src, selection, key, *, to_folio, to_reservation):

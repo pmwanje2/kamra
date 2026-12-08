@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import frappe
 
-from kamra.charge_transfer_receipts import _historical_batch, legacy_batches, selection_digest
+from kamra.charge_transfer_receipts import _historical_batch, legacy_batches, receiver_batches, selection_digest
 
 
 def execute():
@@ -26,6 +26,7 @@ def _backfill_source_history():
 		# A reused historical key cannot identify either move unambiguously.
 		history[key] = binding if history.get(key, binding) == binding else None
 
+	receipt_members = {}
 	count_only = []
 	for property_name, source, key, target, receipt, snapshot in frappe.db.sql("""
 		SELECT src.property, src.name, a.transfer_group_key, dst.name, a.name, a.after_snapshot
@@ -39,36 +40,35 @@ def _backfill_source_history():
 		if data.get("charges") is None:
 			count_only.append((property_name, source, key, target, receipt, data["moved"]))
 		elif len(data["charges"]) == len(set(data["charges"])) == data["moved"]:
+			receipt_members[source, key] = set(data["charges"])
 			collect(source, key, target, selection_digest(data["charges"]))
 		else:
 			bindings[source][key] = None
 
-	# R18 also put the complete selection digest on each receiving child.
-	# Its removal snapshot can still prove the move after the last child left.
-	for source, key, target, digest in frappe.db.sql("""
-		WITH receivers AS (
-		    SELECT parent AS target, transfer_group_key AS retry_key, transfer_origin AS origin
-		    FROM `tabFolio Charge` WHERE parenttype='Folio' AND IFNULL(transfer_group_key,'')!=''
-		    UNION ALL
-		    SELECT v.docname, gone.retry_key, gone.origin
-		    FROM `tabVersion` v
-		    JOIN JSON_TABLE(v.data,'$.removed[*][1]' COLUMNS (
-		        retry_key VARCHAR(140) PATH '$.transfer_group_key', origin TEXT PATH '$.transfer_origin'
-		    )) gone ON IFNULL(gone.retry_key,'')!=''
-		    WHERE v.ref_doctype='Folio'
-		)
-		SELECT DISTINCT src.name, r.retry_key, dst.name, JSON_VALUE(r.origin,'$.batch')
-		FROM receivers r JOIN `tabFolio` dst ON dst.name=r.target
-		JOIN `tabFolio` src ON src.property=dst.property AND src.name=JSON_VALUE(r.origin,'$.folio')
-		WHERE JSON_VALUE(r.origin,'$.batch') REGEXP '^[0-9a-f]{64}$'
-	"""):
-		collect(source, key, target, digest)
+	reserved = defaultdict(set)
+	receivers = {}
+	for source, key, target, members, digest in receiver_batches():
+		reserved[source].add(key)
+		receivers[source, key] = target, members
+		history = bindings[source]
+		if not target or not members.issubset(receipt_members.get((source, key), members)):
+			history[key] = None
+		elif key in history and history[key] and history[key]["to_folio"] != target:
+			history[key] = None
+		elif digest:
+			collect(source, key, target, digest)
 
 	# A count reserves a key but cannot prove which charge IDs to acknowledge.
 	# Capture any remaining legacy evidence while the receiver still exists.
-	reserved = defaultdict(set)
 	for property_name, source, key, target, receipt, count in count_only:
 		reserved[source].add(key)
+		if (source, key) in receivers:
+			destination, members = receivers[source, key]
+			if destination != target or len(members) > count:
+				bindings[source][key] = None
+				continue
+			if len(members) == count:
+				collect(source, key, target, selection_digest(members))
 		if key in bindings[source]:
 			binding = bindings[source][key]
 			if binding and binding["to_folio"] != target:
@@ -93,6 +93,9 @@ def _backfill_source_history():
 		for key, binding in found.items():
 			merged[key] = binding if history.get(key, binding) == binding else None
 		for key in reserved[source]:
-			merged.setdefault(key, None)
+			binding = merged.setdefault(key, None)
+			observed = receivers.get((source, key))
+			if binding and observed and observed[0] != binding["to_folio"]:
+				merged[key] = None
 		if merged != history:
 			frappe.db.set_value("Folio", source, "charge_transfer_history", frappe.as_json(merged), update_modified=False)
