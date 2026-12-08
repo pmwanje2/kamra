@@ -94,6 +94,24 @@ class UGXRebillTest(RebillCases, AuditTestCase):
 
 
 class USDRebillTest(RebillCases, AuditTestCase):
+	def test_incomplete_return_visibility_blocks_close(self):
+		from unittest.mock import patch
+
+		api.add_folio_payment(self.bill, "Cash", 80)
+		note = "R9-SCOPED-RETURN"
+		frappe.get_doc({
+			"doctype": "Sales Invoice", "name": note, "docstatus": 1, "is_return": 1,
+			"company": self.company, "currency": self.currency, "return_against": "R9-ROOT",
+			"grand_total": -10,
+		}).db_insert()
+		self.assertEqual(folio.settlement_balance(frappe.get_doc("Folio", self.bill)), -10)
+		readable = folio._readable_invoice_names
+		with patch.object(folio, "_readable_invoice_names", side_effect=lambda *a, **kw: readable(*a, **kw) - {note}):
+			with self.assertRaisesRegex(frappe.ValidationError, "(?i)balance") as error:
+				api.close_folio(self.bill)
+		self.assertNotIn(note, str(error.exception))
+		self.assertEqual(frappe.db.get_value("Folio", self.bill, "status"), "Open")
+
 	currency = "USD"
 
 

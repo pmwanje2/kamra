@@ -101,6 +101,37 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(first["rows"], [dict(folio=bill, payment=doc.payments[0].name, kind="Payment")])
 		self.assertEqual(replay, first)
 
+	def test_waiting_duplicate_reloads_receipt_after_timestamp_conflict(self):
+		from unittest.mock import patch
+
+		gb, (_, res, _) = self.group()
+		bill = self.post(res, "Room", "Night")["folio"]
+		attempt = dict(mode="Cash", amount=100, idempotency_key="waiting-duplicate")
+		first = api.settle_group_bill(gb.name, **attempt)
+		get_doc = frappe.get_doc
+		get_value = frappe.db.get_value
+		# Model the waiter's read view until a transaction restart. Preserve the
+		# Bench runner's outer savepoint and the winning payment in this fixture.
+		with patch.object(frappe.db, "rollback") as restart:
+			def waiting_value(dt, *args, **kwargs):
+				if dt == "Folio Payment" and not restart.called:
+					return None
+				return get_value(dt, *args, **kwargs)
+
+			def waiting_doc(dt, *args, **kwargs):
+				if dt == "Folio" and kwargs.get("for_update") and not restart.called:
+					raise frappe.TimestampMismatchError
+				return get_doc(dt, *args, **kwargs)
+
+			with patch.object(api, "_at_transaction_start", return_value=True), \
+					patch.object(frappe.db, "get_value", side_effect=waiting_value), \
+					patch.object(frappe, "get_doc", side_effect=waiting_doc):
+				replay = api.settle_group_bill(gb.name, **attempt)
+			restart.assert_called_once_with()
+		self.assertEqual(replay, first)
+		doc = frappe.get_doc("Folio", bill)
+		self.assertEqual((len(doc.payments), doc.balance), (1, 900))
+
 	def test_city_transfer_has_no_payment_receipt(self):
 		from kamra import receipts
 		gb, (_, res, _) = self.group(company=_corp())

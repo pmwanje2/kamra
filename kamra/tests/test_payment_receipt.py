@@ -347,6 +347,14 @@ class TestPaymentReceipt(ReceiptFixture):
 			self.assertEqual(frappe.db.count("Folio Reprint", {"folio": self.folio,
 				"reprint_of": "Payment Receipt", "internal_number": pe.name}), 2)
 
+	def test_applied_invoices_require_individual_invoice_read(self):
+		with self.bridge() as (row, pe, permission):
+			pe.references = [frappe._dict(reference_doctype="Sales Invoice", reference_name=name)
+			                 for name in ("SI-readable", "SI-restricted", "SI-readable")]
+			permission.side_effect = lambda dt, ptype=None, doc=None, **kw: (
+				dt != "Sales Invoice" or doc == "SI-readable")
+			self.assertEqual(receipts.payment_receipt(self.folio, row.name)["applied_to"], ["SI-readable"])
+
 	def test_applied_invoices_require_payment_entry_read(self):
 		with self.bridge() as (row, pe, permission):
 			pe.references = [frappe._dict(reference_doctype=dt, reference_name=name) for dt, name in
