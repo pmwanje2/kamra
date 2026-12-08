@@ -698,6 +698,7 @@ App settings > Basic. Required: inbound messages are signature-checked with it -
 Appearance,Appearance,المظهر,Apariencia,Aparência,外观,Apparence,screens/settings/cards.tsx,,translated
 Applied oldest bill first,Applied oldest bill first,طُبّق على أقدم فاتورة أولًا,Aplicado primero a la factura más antigua,Aplicado à fatura mais antiga primeiro,已优先核销最早账单,Appliqué sur la plus ancienne facture d'abord,screens/CityLedgerPayment.tsx,,translated
 Applied to a new function; each can be changed on the function.,Applied to a new function; each can be changed on the function.,تُطبَّق على المناسبات الجديدة، ويمكن تغييرها في كل مناسبة.,Se aplican a los eventos nuevos y pueden modificarse en cada evento.,Aplicado a uma nova função; cada um pode ser alterado na função.,应用于新活动；可在各活动上单独修改。,Appliqué à tout nouvel événement ; modifiable sur chaque événement.,,,translated
+Applied to Tax Invoice {n},Applied to Tax Invoice {n},طُبّق على الفاتورة الضريبية {n},Aplicado a la factura fiscal {n},Aplicado à fatura fiscal {n},已用于税务发票 {n},Imputé sur la facture fiscale {n},screens/PaymentReceipt.tsx,n,translated
 Applied to the folios you picked,Applied to the folios you picked,طُبِّق على الفواتير التي اخترتها,Aplicado a los folios seleccionados,Aplicado aos fólios que você escolheu,已应用到所选客账,Appliqué aux folios sélectionnés,screens/CityLedgerPayment.tsx,,translated
 Applies from the current business date for remaining nights; posted nights keep their rate.,Applies from the current business date for remaining nights; posted nights keep their rate.,يسري من تاريخ العمل الحالي على الليالي المتبقية؛ وتحتفظ الليالي المرحّلة بسعرها.,Se aplica desde la fecha operativa actual a las noches restantes; las noches ya cargadas conservan su tarifa.,Aplica-se a partir da data contábil atual às noites restantes; as noites já lançadas mantêm a tarifa.,自当前营业日起适用于剩余晚数；已入账的晚数保持原价。,S'applique à compter de la date d'exploitation courante pour les nuits restantes ; les nuits comptabilisées conservent leur tarif.,screens/ReservationDetail.tsx,,translated
 Applies to,Applies to,ينطبق على,Se aplica a,Aplica-se a,适用范围,S'applique à,components/FolioDiscount.tsx,,translated
@@ -2028,7 +2029,7 @@ Departures not checked out exist. Check them out or extend the stay.,Departures 
 Departures pending,Departures pending,مغادرة معلّقة,Salidas pendientes,Saídas pendentes,待离店,Départs en attente,screens/EndOfDay.tsx,,translated
 Departures still in house,Departures still in house,مغادرون ما زالوا في الفندق,Huéspedes con salida prevista que siguen alojados,Saídas pendentes no hotel,仍在住的应离店宾客,Départs encore présents,,,translated
 Departures still in house block the audit,Departures still in house block the audit,المغادرون المقيمون يوقفون التدقيق,Las salidas pendientes de registrar bloquean la auditoría,Saídas ainda no hotel bloqueiam a auditoria,仍在住的应离店宾客会阻断夜审,Les départs encore présents bloquent l'audit,,,translated
-Deposit,Deposit,عربون,Anticipo de reserva,Adiantamento,预付款,Acompte / Caution,components/DepositPanel.tsx; screens/FolioView.tsx,,translated
+Deposit,Deposit,عربون,Anticipo de reserva,Adiantamento,预付款,Acompte / Caution,components/CheckOutDialog.tsx; components/DepositPanel.tsx; components/GroupControl.tsx; components/RoomStayPanels.tsx; screens/CRS.tsx; screens/FolioView.tsx,,translated
 Deposit & close-out,Deposit & close-out,العربون والإقفال,Depósito y cierre del evento,Depósito e encerramento,押金与结算,Caution et clôture,screens/BanquetFunction.tsx,,translated
 Deposit amount,Deposit amount,,Importe del anticipo,Valor do sinal / adiantamento,押金金额,Montant de la caution,components/GroupControl.tsx,,needs_translation
 Deposit and advance,Deposit and advance,التأمين والدفعة المقدمة,Depósito de garantía y anticipo,Depósito e adiantamento,押金与预付款,Caution et acompte,components/CheckInDialog.tsx; screens/settings/cards.tsx,,translated
@@ -2597,7 +2598,7 @@ First response,First response,أول رد,Primera respuesta,Primeira resposta,�
 First stay,First stay,الإقامة الأولى,Primera estancia,Primeira estadia,首次入住,Premier séjour,,,translated
 First visit here.,First visit here.,أول زيارة هنا.,Primera visita aquí.,Primeira visita aqui.,首次到店。,Première visite ici.,screens/pos/PosSidePanel.tsx,,translated
 Fiscal Document Number (FDN),Fiscal Document Number (FDN),رقم المستند الضريبي (FDN),Número de documento fiscal (FDN),Número do documento fiscal (FDN),税务凭证编号（FDN）,Numéro de document fiscal (FDN),components/FiscalDocument.tsx,,translated
-Fiscal document pending,Fiscal document pending,المستند الضريبي قيد الانتظار,Documento fiscal pendiente,Documento fiscal pendente,税务凭证待签发,Document fiscal en attente,components/FiscalDocument.tsx,,translated
+Fiscal document pending,Fiscal document pending,المستند الضريبي قيد الانتظار,Documento fiscal pendiente,Documento fiscal pendente,税务凭证待签发,Document fiscal en attente,components/CheckOutDialog.tsx; components/FiscalDocument.tsx,,translated
 Fiscal QR code,Fiscal QR code,رمز QR الضريبي,Código QR fiscal,Código QR fiscal,税务二维码,Code QR fiscal,components/FiscalDocument.tsx,,translated
 Fiscal status unavailable,Fiscal status unavailable,الحالة الضريبية غير متاحة,Estado fiscal no disponible,Estado fiscal indisponível,税务状态暂不可用,Statut fiscal indisponible,components/FiscalDocument.tsx,,translated
 Fish,Fish,سمك,Pescado,Peixe,鱼类,Poisson,../../kamra/settings.py,,translated
@@ -3280,6 +3281,7 @@ Issue credit note,Issue credit note,إصدار إشعار دائن,Emitir nota d
 Issue event order,Issue event order,إصدار أمر الفعالية,Emitir orden del evento,Emitir ordem de eventos,签发宴会执行单,Émettre la fiche de fonction,screens/BanquetFunction.tsx,,translated
 Issue from,Issue from,الصرف من,Retirar de,Emissão de,签发方,Sortir de,screens/banquet/Economics.tsx,,translated
 Issue the stock,Issue the stock,صرف المخزون,Registrar salida de existencias,Emitir o estoque,出库,Sortir le stock,screens/banquet/Economics.tsx,,translated
+Issued,Issued,صادر,Emitida,Emitida,已开具,Émise,components/CheckOutDialog.tsx,,translated
 Issued {v0},Issued {v0},صدر في {v0},Emitido el {v0},Emitida em {v0},已发放 {v0},Émis le {v0},screens/BookingQuotation.tsx; screens/GroupQuotation.tsx,v0,translated
 Issued {when},Issued {when},صدرت في {when},Emitido el {when},Emitido em {when},签发时间 {when},Émis le {when},components/FiscalDocument.tsx,when,translated
 Issues,Issues,المشكلات,Incidencias,Problemas,异常,Anomalies,screens/ChannelHealth.tsx,,translated
@@ -4202,6 +4204,7 @@ Not counted yet,Not counted yet,لم يُجرد بعد,Aún sin recuento,Ainda n
 not done,not done,لم تنجز,sin completar,não feito,未完成,non fait,components/CheckInDialog.tsx,,translated
 Not due,Not due,غير مستحق,Por vencer,Não devido,未到期,Non échu,screens/Receivables.tsx,,translated
 Not fired,Not fired,لم يُرسل,Sin enviar a preparación,Não demitido,未起菜,Non envoyé,,,translated
+Not fiscal,Not fiscal,غير ضريبي,No fiscal,Não fiscal,非税务凭证,Non fiscal,components/CheckOutDialog.tsx,,translated
 "Not included: payroll, rent and other costs that are not entered as supplier bills, and extras guests may still spend.","Not included: payroll, rent and other costs that are not entered as supplier bills, and extras guests may still spend.",غير مشمول: الرواتب والإيجار والتكاليف الأخرى غير المدخلة كفواتير موردين، والإضافات التي قد ينفقها النزلاء.,"No incluye: nómina, alquiler y otros costos que no se registran como facturas de proveedores, ni los extras que los huéspedes aún puedan gastar.","Não inclui: folha de pagamento, aluguel e custos não lançados como faturas de fornecedores, nem consumos extras futuros dos hóspedes.",不含：人工、租金及未以供应商账单录入的其他成本，以及宾客后续可能产生的额外消费。,"Non inclus : salaires, loyer et autres frais non saisis en factures fournisseurs, ainsi que les extras que les clients peuvent encore consommer.",screens/CashForecast.tsx,,translated
 Not listed? Add it under Companies first. Opening an account puts the company on credit.,Not listed? Add it under Companies first. Opening an account puts the company on credit.,غير مدرجة؟ أضفها أولًا في الشركات. فتح حساب يجعل الشركة بالآجل.,¿No aparece? Agrégala primero en Empresas. Abrir una cuenta pone a la empresa a crédito.,Não aparece? Adicione primeiro em Empresas. Abrir uma conta coloca a empresa a crédito.,未列出？请先在「公司」中添加。开户即为该公司开通赊账。,Absent de la liste ? Ajoutez-la d'abord sous Sociétés. L'ouverture d'un compte place la société en compte débiteur.,screens/Receivables.tsx,,translated
 Not offered online: {v0},Not offered online: {v0},غير متاحة عبر الإنترنت: {v0},No disponibles en línea: {v0},Não disponíveis online: {v0},未在线提供：{v0},Non proposé en ligne : {v0},screens/CurrencyDesk.tsx,v0,translated
@@ -5046,10 +5049,12 @@ Print KOT,Print KOT,طباعة أمر المطبخ,Imprimir comandas,Imprimir KO
 Print or save PDF,Print or save PDF,طباعة أو حفظ PDF,Imprimir o guardar PDF,Imprimir ou salvar PDF,,Imprimer ou enregistrer en PDF,screens/Receivables.tsx,,needs_translation
 Print pack,Print pack,طباعة الحزمة,Imprimir paquete,Imprimir pacote,打印报表包,Imprimer le dossier,screens/EndOfDay.tsx,,translated
 Print quotation,Print quotation,,Imprimir cotización,Imprimir orçamento,打印报价单,Imprimer le devis,components/GroupControl.tsx,,needs_translation
+Print refund voucher,Print refund voucher,طباعة سند الاسترداد,Imprimir comprobante de reembolso,Imprimir comprovante de reembolso,打印退款凭证,Imprimer le bon de remboursement,components/CheckOutDialog.tsx,,translated
 Print registration card,Print registration card,اطبع بطاقة التسجيل,Imprimir ficha de registro,Imprimir ficha de registro,打印入住登记卡,Imprimer la fiche d'enregistrement,components/CheckInDialog.tsx,,translated
 Print sheet,Print sheet,طباعة الورقة,Imprimir hoja,Imprimir folha,打印执行单,Imprimer la feuille,,,translated
 Print station,Print station,محطة الطباعة,Estación de impresión,Estação de impressão,打印档口,Poste d'impression,screens/KitchenPrinters.tsx,,translated
 Print station (a kitchen screen prints it),Print station (a kitchen screen prints it),محطة الطباعة (تطبع من شاشة المطبخ),Estación de impresión (imprime desde una pantalla de cocina),Estação de impressão (uma tela de cozinha imprime),打印档口（由厨房屏打印）,Poste d'impression (un écran cuisine l'imprime),screens/KitchenPrinters.tsx,,translated
+Print tax invoice,Print tax invoice,طباعة الفاتورة الضريبية,Imprimir factura fiscal,Imprimir fatura fiscal,打印税务发票,Imprimer la facture fiscale,components/CheckOutDialog.tsx,,translated
 Print this receipt,Print this receipt,طباعة هذا الإيصال,Imprimir este recibo,Imprima este recibo,打印此收据,Imprimer ce reçu,screens/BanquetFunction.tsx,,translated
 Print void slips in the kitchen,Print void slips in the kitchen,طباعة قسائم الإلغاء في المطبخ,Imprimir anulaciones en cocina,Imprimir boletos anulados na cozinha,在厨房打印作废单,Imprimer les bons d'annulation en cuisine,,,translated
 Print voucher,Print voucher,طباعة القسيمة,Imprimir vale,Imprimir comprovante,打印凭证,Imprimer le bon,components/AllowanceRequests.tsx; screens/AllowanceApprovals.tsx; screens/AllowanceVoucher.tsx; screens/FolioView.tsx; screens/VoidAllowanceReport.tsx,,translated
@@ -5263,6 +5268,7 @@ Recall,Recall,استدعاء,Recuperar,Lembre-se,撤回,Rappeler,screens/Kitchen
 Receipt,Receipt,إيصال,Recibo,Recibo,收据,Reçu,components/SecurityDepositPanel.tsx; screens/BanquetFunction.tsx; screens/FolioView.tsx,,translated
 Receipt no,Receipt no,رقم الإيصال,N.º de recibo,Número do recibo,收据编号,N° de reçu,,,translated
 Receipts,Receipts,الإيصالات,Recibos,Receitas,收据,Encaissements,screens/BanquetFunction.tsx; screens/CashierShiftReport.tsx,,translated
+Receipts ({n}),Receipts ({n}),الإيصالات ({n}),Recibos ({n}),Recibos ({n}),收据（{n}）,Reçus ({n}),components/CheckOutDialog.tsx,n,translated
 Receipts (FX),Receipts (FX),المقبوضات (أجنبية),Cobros (FX),Recebimentos (FX),收款（外币）,Encaissements (devises),screens/CashierShiftReport.tsx; screens/CashierTill.tsx,,translated
 receivable,receivable,مستحقات,por cobrar,a receber,应收,à recevoir,screens/Dashboard.tsx,,translated
 Receivables,Receivables,الذمم المدينة,Cuentas por cobrar,Contas a receber,应收,Comptes clients,screens/Receivables.tsx,,translated

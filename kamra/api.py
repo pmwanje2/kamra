@@ -1940,6 +1940,7 @@ def add_folio_payments(payments, pin: str | None = None):
 		if float(row.get("amount") or 0) <= 0:
 			frappe.throw(f"Payment {i}: the amount must be positive.")
 	folios: list[str] = []
+	rows = []
 	# a savepoint, so a refused row undoes the rows before it even when the
 	# caller keeps the transaction open (a request would roll back anyway)
 	_with_snapshot_retry(lambda: _lock_folio_scope(
@@ -1948,19 +1949,25 @@ def add_folio_payments(payments, pin: str | None = None):
 	frappe.db.savepoint("split_payment")
 	try:
 		for row in payments:
-			add_folio_payment(
+			posted = add_folio_payment(
 				row["folio"], row["mode"], float(row["amount"]),
 				reference=(row.get("reference") or "").strip() or None,
 				pin=pin, kind=row.get("kind") or "Payment",
 				currency=row.get("currency"),
 				idempotency_key=row.get("idempotency_key"),
 			)
+			if posted.get("idempotent_replay"):
+				key = row["idempotency_key"].strip()
+				payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key)
+			else:
+				payment = posted["payments"][-1]
+			rows.append(dict(folio=row["folio"], payment=payment["name"], kind=payment["payment_kind"]))
 			if row["folio"] not in folios:
 				folios.append(row["folio"])
 	except Exception:
 		frappe.db.rollback(save_point="split_payment")
 		raise
-	return {"posted": len(payments), "folios": folios}
+	return {"posted": len(payments), "folios": folios, "rows": rows}
 
 
 def _booked_correction_script(doc, row_name, method):

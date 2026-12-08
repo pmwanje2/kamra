@@ -75,17 +75,16 @@ def _source(doc, payment):
 	void = bool((pe and pe.docstatus == 2) or reversal or row.get("transferred_to"))
 
 	fallback = f"{doc.name}/{row.idx}"
-	numbers = (fallback,)
-	if not outgoing:
-		if link:
-			# Earlier printers without PE read access used the child number.
-			numbers = (link, fallback)
-		elif native_key and belongs and not any(
-			r.name != row.name and native_key in (r.get("payment_entry"), r.reference) for r in doc.payments
-		):
-			# Keep both historical numbers, and issue readable vouchers under their ERP key.
-			numbers = (native_key, fallback) if pe else (fallback, native_key)
-	return ReceiptSource(row, pe, pe.name if pe else fallback, numbers, void, reversal, native_key)
+	number = link or (native_key if belongs else None)
+	# A transfer or reversal can point back to the original voucher. Keep
+	# that child’s issue history separate when the voucher number is shared.
+	shared = number and any(
+		r.name != row.name and number in (r.get("payment_entry"), r.reference)
+		for r in doc.payments
+	)
+	owns_history = number and (not shared or (link and not outgoing))
+	numbers = (number, fallback) if owns_history else (fallback,)
+	return ReceiptSource(row, pe, number or fallback, numbers, void, reversal, native_key)
 
 
 def _history(folio, number):
@@ -94,8 +93,7 @@ def _history(folio, number):
 
 def _prior_issues(folio, source, lock=False):
 	# A reversal/transfer-out has its own receipt even if it points to the original PE.
-	entry = source.entry
-	native = entry.name if entry and entry.name in source.history_numbers else None
+	native = source.native_key if source.native_key in source.history_numbers else None
 	if lock and native and frappe.db.table_exists("Payment Entry"):
 		frappe.db.get_value("Payment Entry", native, "name", for_update=True)
 
@@ -239,6 +237,8 @@ def payment_receipt(folio: str, payment: str) -> dict:
 			room_type=res.room_type, check_in=res.check_in_date, check_out=res.check_out_date, nights=res.nights,
 			pax=cint(res.adults) + cint(res.children), meal_plan=res.meal_plan, group_booking=res.group_booking),
 		"payment": tender, "running": _running(doc),
+		"applied_to": list(dict.fromkeys(r.reference_name for r in (pe.get("references") or [])
+			if r.reference_doctype == "Sales Invoice" and r.reference_name)) if pe else [],
 		"legal_note": note,
 	}
 

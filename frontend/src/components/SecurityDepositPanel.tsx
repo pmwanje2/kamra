@@ -5,6 +5,7 @@
     server call; cashier PIN is checked where money or holds move. */
 
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import { receiptPath } from "../lib/routing"
 import { useState } from "react"
 import { CreditCard, ShieldCheck } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
@@ -47,9 +48,11 @@ export interface SecurityDepositState {
   card_last4?: string | null
   expires_on?: string | null
   payment_entry?: string | null
+  payment?: string | null
+  receipt_folio?: string | null
   pending_capture_payment_entry?: string | null
   preauth_available?: boolean
-  history: { kind: string; date: string; amount: number; mode?: string; note?: string }[]
+  history: { kind: string; date: string; amount: number; mode?: string; note?: string; folio?: string; payment?: string; payment_entry?: string | null }[]
   can_collect: boolean
   can_waive: boolean
   can_withhold: boolean
@@ -387,10 +390,10 @@ export default function SecurityDepositPanel(props: {
               {t("Expires")}: {d.expires_on}
             </span>
           )}
-          {d.payment_entry && (
-            <span className="font-mono">
+          {d.payment_entry && d.payment && (d.receipt_folio || d.folio) && (
+            <a className="font-mono underline" href={receiptPath((d.receipt_folio || d.folio)!, d.payment)}>
               {t("Receipt")}: {d.payment_entry}
-            </span>
+            </a>
           )}
         </div>
       )}
@@ -416,6 +419,7 @@ export default function SecurityDepositPanel(props: {
               <span className="min-w-0 truncate">
                 {h.date && `${h.date} · `}{t(h.kind)}
                 {h.mode ? ` · ${t(h.mode)}` : ""}
+                {h.folio && h.payment && <a className="ms-2 underline" href={receiptPath(h.folio, h.payment)}>{t("Receipt")}{h.payment_entry && " · " + h.payment_entry}</a>}
                 {h.note ? ` · ${h.note}` : ""}
               </span>
               <span className="shrink-0 tabular-nums">{fmt(h.amount)}</span>

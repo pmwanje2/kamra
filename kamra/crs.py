@@ -598,12 +598,14 @@ def _trip_advance(itinerary: str, amount=None) -> dict:
 			f"{amount:,.{places}f}", f"{unpaid:,.{places}f}"))
 	shares = allocate_trip_advance(rows, amount, places)
 	paying_properties = dict.fromkeys(leg["property"] for leg, share in zip(legs, shares) if share > 0)
+	from kamra.settings import get_setting
+	print_preferences = {prop: get_setting(prop, "print_receipt_after_payment") for prop in paying_properties}
 	common_modes = None
 	for prop in paying_properties:
 		modes = folio_payment_modes(prop, legs[0]["currency"])
 		common_modes = modes if common_modes is None else [m for m in common_modes if m in modes]
 	return {
-		"itinerary": trip["name"], "amount": amount,
+		"itinerary": trip["name"], "amount": amount, "print_preferences": print_preferences,
 		"currency": legs[0]["currency"],
 		"currency_symbol": legs[0]["currency_symbol"],
 		"advance_required": trip["advance_required"],
@@ -656,8 +658,10 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 		"SELECT name FROM `tabReservation` WHERE itinerary = %s "
 		"ORDER BY name FOR UPDATE", (itn.name,), pluck=True)
 	key = (idempotency_key or "").strip() or None
-	if key and any(_paid_with_key(key, reservation=r) for r in legs):
-		return {"idempotent_replay": 1, **get_itinerary(itn.name)}
+	if key:
+		receipt_folios = [dict(folio=folio, reservation=r) for r in legs if (folio := _paid_with_key(key, reservation=r))]
+		if receipt_folios:
+			return {"idempotent_replay": 1, "receipt_folios": receipt_folios, **get_itinerary(itn.name)}
 	plan = _trip_advance(itn.name, amount)
 	paying = [leg for leg in plan["legs"] if leg["share"] > 0]
 	# every money guard of every hotel before the first write
@@ -667,7 +671,7 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 		require_cashier_pin(prop, pin)
 		require_open_session(prop)
 	ref = reference or f"trip:{plan['itinerary']}"
-	_savepoint(lambda: [
+	posted = _savepoint(lambda: [
 		record_advance(reservation=leg["reservation"], amount=leg["share"],
 		               mode=mode, reference=ref, pin=pin, idempotency_key=key)
 		for leg in paying])
@@ -676,5 +680,5 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 	           paying[0]["property"],
 	           rationale=f"{mode} trip advance {plan['amount']:,.{plan['currency_decimals']}f}: " + ", ".join(
 	               f"{leg['reservation']} {leg['share']:,.{plan['currency_decimals']}f}" for leg in paying))
-	return {"allocation": plan["legs"], "amount": plan["amount"],
+	return {"receipt_folios": [dict(folio=payment["folio"], reservation=leg["reservation"]) for leg, payment in zip(paying, posted)], "allocation": plan["legs"], "amount": plan["amount"],
 	        **get_itinerary(plan["itinerary"])}

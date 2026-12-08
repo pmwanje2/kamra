@@ -13,3 +13,7 @@ export function toFullPath(path: string): string {
   const base = ROUTER_BASENAME === "/" ? "" : ROUTER_BASENAME
   return base + (path.startsWith("/") ? path : "/" + path)
 }
+
+export function receiptPath(folio: string, payment: string) {
+  return toFullPath("/receipt/" + encodeURIComponent(folio) + "/" + encodeURIComponent(payment))
+}

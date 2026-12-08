@@ -1157,6 +1157,7 @@ def refund_deposit(reservation: str, amount: float | None = None,
 	savepoint = "deposit_refund_" + frappe.generate_hash(length=8)
 	frappe.db.savepoint(savepoint)
 	details = []
+	rows = []
 	try:
 		for name, part in allocations:
 			tender = mode or _last_mode(name) or "Cash"
@@ -1169,13 +1170,15 @@ def refund_deposit(reservation: str, amount: float | None = None,
 				_money(dep.collected_amount) - _money(dep.withheld_amount) - _money(dep.refunded_amount), rplaces)
 			_settle_status(dep, res)
 			dep.save(ignore_permissions=True)
-			_refund_folio_payment(name, float(part), tender, text[:140], pin=pin,
+			posted = _refund_folio_payment(name, float(part), tender, text[:140], pin=pin,
 			                      ledger="Deposit", allow_closed=True, security_deposit_refund=True,
 			                      tender_validated=True)
+			rows.append(dict(folio=name, payment=posted.get("refund") or posted.get("reversal"), kind="Refund"))
 			details.append(f"{tender} deposit refund {_fmt_currency(part, display)}")
 		log_action("refund_security_deposit", "Reservation", res.name, res.property,
 		           rationale=", ".join(details))
 		state = deposit_state(res)
+		state["rows"] = rows
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise
@@ -1266,18 +1269,24 @@ def deposit_state(res) -> dict:
 	in_play = res.status in COLLECT_STATUSES
 	history = []
 	from kamra.folio import _security_deposit_row_ids
+	capture_row = None
 	identified_refunds = _money(0)
 	for window in frappe.get_all("Folio", filters={"reservation": res.name},
 	                             fields=["name"], order_by="creation asc"):
 		folio_doc = frappe.get_doc("Folio", window.name)
+		if eff.get("payment_entry"):
+			capture_row = next((p for p in folio_doc.payments if p.get("payment_entry") == eff["payment_entry"]
+			                    or p.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}"), capture_row)
 		for idx in sorted(_security_deposit_row_ids(folio_doc)):
 			p = folio_doc.payments[idx]
 			if p.payment_kind == "Security Deposit":
-				history.append({"kind": "Collected", "date": str(p.posting_date),
+				history.append({"kind": "Collected", "folio": window.name, "payment": p.name,
+				                "payment_entry": p.get("payment_entry"), "date": str(p.posting_date),
 				                "mode": p.mode, "amount": flt(p.amount)})
 			elif p.payment_kind == "Refund":
 				identified_refunds -= _money(p.amount)
-				history.append({"kind": "Refunded", "date": str(p.posting_date),
+				history.append({"kind": "Refunded", "folio": window.name, "payment": p.name,
+				                "payment_entry": p.get("payment_entry"), "date": str(p.posting_date),
 				                "mode": p.mode, "amount": -flt(p.amount)})
 		for c in frappe.get_all(
 				"Folio Charge",
@@ -1350,6 +1359,8 @@ def deposit_state(res) -> dict:
 		"card_last4": eff["card_last4"],
 		"expires_on": eff["expires_on"],
 		"payment_entry": eff["payment_entry"],
+		"payment": capture_row.get("name") if capture_row else None,
+		"receipt_folio": capture_row.get("parent") if capture_row else None,
 		"pending_capture_payment_entry": pending,
 		"preauth_available": preauth_available,
 		"history": history,

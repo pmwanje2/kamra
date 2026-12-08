@@ -530,6 +530,7 @@ def _checkout_context(reservation: str) -> dict:
 					display.append({**m, "balance": _r(m.balance, places),
 					                "city_ledger_company": None, "_group_only": True})
 		from kamra.folio import _legacy_security_deposit_refunded, _security_deposit_row_ids
+		from kamra.fiscal import fiscal_status
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
 			sec_idx = _security_deposit_row_ids(doc)
@@ -560,11 +561,15 @@ def _checkout_context(reservation: str) -> dict:
 					g["count"] += 1
 					g["lines"].append(line)
 			company = f.get("city_ledger_company")
+			fiscal = fiscal_status(doc) or {}
 			folio_rows.append({
 				"folio": doc.name, "name": doc.name,
 				"folio_type": doc.folio_type or "Guest",
 				"status": doc.status or "Open",
 				"invoice_number": doc.invoice_number,
+				"sales_invoice": fiscal.get("sales_invoice") or doc.get("sales_invoice"),
+				"fiscal_state": fiscal.get("state"),
+				"receipts": [dict(folio=doc.name, payment=p.get("name"), kind=p.get("payment_kind")) for p in doc.payments if p.get("name")],
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),
 				"paid_total": _r(doc.payments_total, places),
@@ -788,6 +793,7 @@ def _checkout_context(reservation: str) -> dict:
 		"currency_symbol": symbol,
 		"currency_decimals": display_places,
 		"payment_modes": modes,
+		"property": res.property,
 		"pin_required": needs_pin,
 		"till_open": till_open,
 		"till": till,

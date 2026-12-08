@@ -7,6 +7,7 @@
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
+import { usePostedReceipt } from "./DepositPanel"
 import { call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { fmtMoney, sellsAlcohol, useLocale } from "../lib/money"
@@ -265,6 +266,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
   const [pay, setPay] = useState({ folio: "", mode: modes[0] ?? "", amount: "", reference: "" })
   const payMode = modes.includes(pay.mode) ? pay.mode : modes[0] ?? ""
   // one key per Collect press: a retry after a lost response replays (#550)
+  const { receipt, posted, prepare } = usePostedReceipt(d.room?.property || null)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
 
   const load = useCallback(() => {
@@ -334,6 +336,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
           )}
         </Note>
       )}
+      {receipt && <a className="text-accent-ink underline" href={receipt.href}>{t("Print receipt")}</a>}
       {ok && <Note tone="ok">{ok}</Note>}
 
       <h3 className="mb-2 text-sm font-semibold text-ink">{t("Folios")}</h3>
@@ -555,14 +558,21 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
           disabled={busy || !payMode || !pay.folio || !(Number(pay.amount) > 0)}
           onClick={() =>
             act(async () => {
-              await call("kamra.api.add_folio_payment", {
-                folio: pay.folio,
-                mode: payMode,
-                kind: "Payment",
-                amount: Number(pay.amount),
-                reference: pay.reference || undefined,
-                idempotency_key: payKey,
-              })
+              const pending = prepare()
+              try {
+                await call("kamra.api.add_folio_payment", {
+                  folio: pay.folio,
+                  mode: payMode,
+                  kind: "Payment",
+                  amount: Number(pay.amount),
+                  reference: pay.reference || undefined,
+                  idempotency_key: payKey,
+                })
+              } catch (error) {
+                pending?.close()
+                throw error
+              }
+              await posted(pay.folio, payKey, pending)
               setPayKey(newIdempotencyKey())
               setPay({ ...pay, amount: "", reference: "" })
             }, t("Payment recorded."))

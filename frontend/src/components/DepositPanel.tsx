@@ -5,7 +5,7 @@ import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, te
     guest folio as an Advance, so the balance at check-in is right. Used in
     the reservation drawer and on the booking-confirmed screen. */
 
-import { toFullPath } from "../lib/routing"
+import { receiptPath } from "../lib/routing"
 import { useEffect, useState } from "react"
 import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
@@ -37,16 +37,17 @@ function fractionalPlaces(amount: number) {
 }
 
 export function usePostedReceipt(property: string | null) {
-  const [autoOpen, setAutoOpen] = useState<string | null>(null)
+  const [setting, setSetting] = useState<{property: string; value: string} | null>(null)
   useEffect(() => {
     let active = true
     if (property) call<string>("kamra.receipts.receipt_print_preference", { property })
-      .then(value => { if (active) setAutoOpen(value === "always" ? property : null) })
-      .catch(() => { if (active) setAutoOpen(null) })
+      .then(value => { if (active) setSetting({property, value}) })
+      .catch(() => { if (active) setSetting(null) })
     return () => { active = false }
   }, [property])
+  const preference = setting?.property === property ? setting?.value : undefined
   function prepare() {
-    const tab = property && autoOpen === property ? window.open("about:blank", "_blank") : null
+    const tab = preference === "always" ? window.open("about:blank", "_blank") : null
     if (tab) tab.opener = null
     return tab
   }
@@ -61,14 +62,15 @@ export function usePostedReceipt(property: string | null) {
     }
     if (result.preference !== "always" || !result.payment) pending?.close()
     if (!result.payment || result.preference === "never") return
-    const href = toFullPath(`/receipt/${encodeURIComponent(folio)}/${encodeURIComponent(result.payment)}`)
+    const href = receiptPath(folio, result.payment)
     if (result.preference === "always") {
       const tab = pending || window.open("about:blank", "_blank")
       if (tab) { tab.opener = null; tab.location.replace(href); return }
     }
     setReceipt({ folio, href })
+    return { folio, href }
   }
-  return { receipt, prepare, posted, clear: () => setReceipt(null) }
+  return { receipt, prepare, posted, preference, clear: () => setReceipt(null) }
 }
 
 export default function DepositPanel(props: {

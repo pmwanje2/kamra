@@ -9,7 +9,8 @@ import { useCashierAuth } from "../lib/cashierAuth"
 import { lateFeeDefault, lateFeeExceedsNight } from "../lib/lateFee"
 import { serverError } from "../lib/resource"
 import { ruleKey, ruleLabel, type BillingRuleRow } from "../lib/billingRules"
-import { toFullPath } from "../lib/routing"
+import { usePostedReceipt } from "./DepositPanel"
+import { receiptPath, toFullPath } from "../lib/routing"
 import { useLocale, fmtAmount, moneyEps, moneyStep, roundMoney } from "../lib/money"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { cn } from "../lib/utils"
@@ -55,7 +56,12 @@ interface ChargeLine {
   posts_at_checkout?: boolean
 }
 
+type ReceiptRow = { folio: string; payment: string; kind: string }
+
 interface FolioRow {
+  sales_invoice?: string | null
+  fiscal_state?: string | null
+  receipts?: ReceiptRow[]
   folio: string
   name: string
   folio_type: string
@@ -155,6 +161,7 @@ interface RefundAction {
 }
 
 export interface CheckoutContext {
+  property?: string
   reservation: {
     name: string
     status: string
@@ -325,6 +332,8 @@ export default function CheckOutDialog(props: {
   // per-step desk input
   // the payment lines to collect with: one or several modes (#597). Each line
   // keeps its idempotency key across retries until the collect succeeds (#550)
+  const { preference, prepare } = usePostedReceipt(ctx?.property || props.property || null)
+  const [postedRows, setPostedRows] = useState<ReceiptRow[]>([])
   const [payLines, setPayLines] = useState<PayLine[]>([])
   const [refundModes, setRefundModes] = useState<Record<string, string>>({})
   const [refundReason, setRefundReason] = useState("")
@@ -559,9 +568,19 @@ export default function CheckOutDialog(props: {
     if (!collectReady) return
     return run(async () => {
       // every line is posted in one request: all of them or none
-      await call("kamra.api.add_folio_payments", {
-        payments: allocate(payLines, ctx?.collect ?? [], ctx?.currency, ctx?.currency_decimals),
-      })
+      const payments = allocate(payLines, ctx?.collect ?? [], ctx?.currency, ctx?.currency_decimals)
+      const tabs = payments.map(() => prepare())
+      try {
+        const result = await call<{rows: ReceiptRow[]}>("kamra.api.add_folio_payments", { payments })
+        const rows = result?.rows ?? []
+        if (preference !== "never") setPostedRows(previous => [...previous, ...rows])
+        for (const [i, row] of rows.entries()) {
+          tabs[i]?.location.replace(receiptPath(row.folio, row.payment))
+          tabs[i] = null
+        }
+      } finally {
+        tabs.forEach(tab => tab?.close())
+      }
       // a fresh single line for whatever is owed next
       setPayLines([])
     })
@@ -574,13 +593,16 @@ export default function CheckOutDialog(props: {
       for (const r of ctx?.refunds ?? []) {
         const mode = refundModes[r.kind + r.folio]
         if (r.kind === "deposit") {
-          await call("kamra.api.refund_security_deposit", {
+          const result = await call<{rows: ReceiptRow[]}>("kamra.api.refund_security_deposit", {
             reservation: props.reservation, amount: r.amount, mode, note: reason,
           })
+          if (result?.rows) setPostedRows(previous => [...previous, ...result.rows])
         } else {
-          await call("kamra.api.refund_folio_payment", {
+          const result = await call<{refund?: string; reversal?: string}>("kamra.api.refund_folio_payment", {
             folio: r.folio, amount: r.amount, mode, reason,
           })
+          const payment = result?.refund || result?.reversal
+          if (payment) setPostedRows(previous => [...previous, {folio: r.folio, payment, kind: "Refund"}])
         }
       }
     })
@@ -822,6 +844,10 @@ export default function CheckOutDialog(props: {
       onClose={close}
       footer={footer}
     >
+      {postedRows.map(row => <a key={row.payment} href={receiptPath(row.folio, row.payment)}
+        className="me-3 inline-block text-accent-ink underline" target="_blank" rel="noreferrer">
+        {row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")}
+      </a>)}
       <RevocationWarnings warnings={revocations} />
       {!ctx && !loadError && (
         <p className="flex items-center gap-2 text-sm text-muted-ink">
@@ -1643,15 +1669,26 @@ export default function CheckOutDialog(props: {
                         <li key={f.folio} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
                           <span>
                             {t("{type} folio", { type: t(f.folio_type) })} · {f.folio}
-                            {f.invoice_number ? (
-                              <span className="ms-2 font-medium text-success-ink">{f.invoice_number}</span>
+                            {(f.sales_invoice || (!f.fiscal_state && f.invoice_number)) ? (
+                              <span className="ms-2 font-medium text-success-ink">{f.sales_invoice || f.invoice_number}</span>
                             ) : null}
                           </span>
+                          {f.status === "Closed" && <span className="rounded bg-surface-raised px-2 py-1 text-xs">
+                            {f.fiscal_state === "fiscalised" ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
+                              ? t("Fiscal document pending") : t("Not fiscal")}
+                          </span>}
+                          <details>
+                            <summary>{t("Receipts ({n})", {n: f.receipts?.length ?? 0})}</summary>
+                            {f.receipts?.map(row => <a className="block text-accent-ink underline" key={row.payment}
+                              href={receiptPath(f.folio, row.payment)} target="_blank" rel="noreferrer">
+                              {row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")} · {row.payment}
+                            </a>)}
+                          </details>
                           {f.status === "Closed" ? (
                             <a href={folioLink(f.folio)} target="_blank" rel="noreferrer"
                               className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline">
                               <Printer className="size-4" aria-hidden />
-                              {t("Print invoice")}
+                              {f.sales_invoice ? t("Print tax invoice") : t("Print invoice")}
                             </a>
                           ) : !f.has_charges ? (
                             <span className="text-xs text-muted-ink">{t("Nothing to invoice")}</span>

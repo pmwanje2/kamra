@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
 
+import { usePostedReceipt } from "./DepositPanel"
 import { call, newIdempotencyKey } from "../lib/api"
 import { useRealtime } from "../lib/realtime"
 import { serverError, type Row } from "../lib/resource"
@@ -190,6 +191,7 @@ export default function GroupControl({
   // rooms checked in by the group button that still have steps to finish
   const [unfinished, setUnfinished] = useState<Set<string>>(new Set())
   const property = d?.group.name === name ? d.group.property ?? "" : ""
+  const { receipt, posted, prepare } = usePostedReceipt(property || null)
   const loc = useLocale(property)
   const formatMoney = (n: number) => loc.currency ? fmtMoney(n || 0, loc) : "—"
   const modes = homeTenderModeNames(loc, loc.currency)
@@ -277,10 +279,17 @@ export default function GroupControl({
   /** an advance for the whole group, paid into the group bill */
   const takeDeposit = (amount: number, mode: string) =>
     act(async () => {
-      const { folio } = await call<{ folio: string }>("kamra.api.group_master_folio", { group_booking: name })
-      await call("kamra.api.add_folio_payment", {
-        folio, mode, amount, kind: "Advance", idempotency_key: depositKey,
-      })
+      const pending = prepare()
+      try {
+        const { folio } = await call<{ folio: string }>("kamra.api.group_master_folio", { group_booking: name })
+        await call("kamra.api.add_folio_payment", {
+          folio, mode, amount, kind: "Advance", idempotency_key: depositKey,
+        })
+        await posted(folio, depositKey, pending)
+      } catch (error) {
+        pending?.close()
+        throw error
+      }
       setDepositKey(newIdempotencyKey())
       setDeposit(null)
       setNotice(translate("Deposit of {v0} received on the group bill.", { v0: formatMoney(amount) }))
@@ -569,6 +578,7 @@ export default function GroupControl({
       )}
 
       {error && <div className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">{translate(error)}</div>}
+      {receipt && <a className="text-accent-ink underline" href={receipt.href}>{translate("Print receipt")}</a>}
       {notice && <div className="rounded-lg border border-success-line bg-success-subtle px-3 py-2 text-sm text-success-ink">{notice}</div>}
 
       {/* tabs */}
