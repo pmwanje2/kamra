@@ -293,6 +293,21 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		 "order_pattern": audit_report._ORDER_PATTERN}, as_dict=True)
 
 
+def period_receipt_currencies(property, start, end):
+	from kamra.masters import payment_tender_types
+	from kamra.pricing import property_currency
+	modes = payment_tender_types(property, include_disabled=True)
+	home = property_currency(property)
+	rows = frappe.db.sql("""
+		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%s) AS currency,
+		       SUM(COALESCE(NULLIF(fp.fx_amount,0), fp.amount)) AS fx_amount, SUM(fp.amount) AS home_amount
+		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		WHERE f.property=%s AND fp.posting_date BETWEEN %s AND %s AND IFNULL(fp.transfer_group_key,'')=''
+		GROUP BY fp.mode, COALESCE(NULLIF(fp.currency,''),%s)
+		ORDER BY fp.mode, currency""", (home, property, start, end, home), as_dict=True)
+	return [row for row in rows if modes.get(row.mode) != "Company Credit"]
+
+
 def receipt_detail(property, bd):
 	from decimal import Decimal
 	from kamra.masters import payment_tender_type

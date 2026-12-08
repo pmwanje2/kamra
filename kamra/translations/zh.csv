@@ -2423,3 +2423,4 @@ Folios with charge transfer history cannot be merged.,有费用转账记录的�
 Create a new room block after the release date.,请在解除锁房日期之后新建锁房记录。
 Inventory details of a released room block cannot be changed.,客房解除封锁后，不能更改该封锁记录的库存信息。
 Room block changes cannot alter closed business dates.,修改房间锁定记录不能影响已结账的营业日。
+Missing ledger posting,缺少分类账分录

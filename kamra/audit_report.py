@@ -268,7 +268,7 @@ def _local_outlets(property, start, end):
 		keep = 1 - (flt(r.discount_amount) / gross) if gross else 0
 		o = out.setdefault(r.outlet, {"outlet": r.outlet, "bills": 0, "food": 0.0,
 		                              "beverage": 0.0, "to_rooms": 0.0, "tax": 0.0, "other": 0.0,
-		                              "covers": 0, "discounts": 0.0, "direct_payments": 0.0, "direct_bill": 0.0,
+		                              "covers": 0, "item_discount": 0.0, "order_discount": 0.0, "discounts": 0.0, "direct_payments": 0.0, "direct_bill": 0.0,
 		                              "usali_department": "Food & Beverage"})
 		net = flt(r.order_total)
 		if r.paid:
@@ -327,6 +327,7 @@ def _local_outlets(property, start, end):
 		o["total"] = o["food"] + o["beverage"] + o["other"]
 		for k in ("food", "beverage", "other", "to_rooms", "total", "tax", "discounts", "direct_payments"):
 			o[k] = _round_currency(o[k], places)
+		o["order_discount"] = o["discounts"]
 		o["gross_total"] = _round_currency(o["total"] + o["tax"], places)
 	for row in [*payments.values(), *direct_postings]:
 		row["outlet_name"] = out[row["outlet"]]["name"]
@@ -419,7 +420,7 @@ def _available_room_nights(property, start, end, room_nights, spans):
 	return max(0, room_nights - excluded)
 
 
-def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_data=None, continuity=None) -> dict:
+def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_data=None, balances_and_continuity=None) -> dict:
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.room_statistics import category_rules, posted_rooms, room_figures
 	places = _currency_places(property)
@@ -474,7 +475,8 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	pos_net = sum(o["total"] for o in outlets)
 	reconciliation = outlet_reconciliation(outlets, places)
 	trevpar = _round_currency(total / available, places) if available else 0
-	return {
+	balances, continuity = balances_and_continuity or _period_balances(property, start, end, refs)
+	period = {
 		"outlet_warning": summary.get("outlet_warning"),
 		"label": label, "from_date": str(start), "to_date": str(end),
 		"rooms_sold": nights, "available_rooms": available,
@@ -493,7 +495,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		"collections": {k: collections[k] for k in ("modes", "transfers", "grand_total")},
 		"outlet_reconciliation": reconciliation,
 		"room_summary": room_summary(property, start, end, inventory, rooms, rules, total, places),
-		"ledger_continuity": continuity if continuity is not None else _balances(property, start, end, refs=refs),
+		"ledger_continuity": continuity,
 		"usali_departments": tree, "tax": _round_currency(tax, places),
 		"gross_revenue": _round_currency(total + tax, places), "pass_through": _round_currency(pass_through, places),
 		**{key: summary.get(key, []) for key in ("payments_by_mode", "taxes_by_account", "direct_postings")},
@@ -508,6 +510,53 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		"total_revenue": _round_currency(total, places),
 		"outlets": outlets, "banquet": banq,
 	}
+	period["departmental_reconciliation"] = settlement_proof(period, balances, collections, places)
+	period["collections"]["by_tender_currency"] = audit_pack_details.period_receipt_currencies(property, start, end)
+	return period
+
+
+def settlement_proof(day, ledger_rows, collections, places):
+	from kamra.ledger import _round_currency
+	balances = {r["ledger"]: r for r in ledger_rows}
+	p = day["pass_through"]
+	lhs = _round_currency(day["total_revenue"] + day["tax"] + p, places)
+	transfers = [r for r in collections["transfers"] if r.get("is_direct_bill")]
+	result = {"departments": day["usali_departments"], "net": day["total_revenue"], "tax": day["tax"],
+	          "gross": day["gross_revenue"], "pass_through": p, "payments": collections["grand_total"],
+	          "city_transfers": sum(r["amount"] for r in transfers if not r.get("outlet")),
+	          "lhs": lhs, "rhs": None, "variance": None, "net_ledger_movement": None, "status": "Unverified"}
+	package = balances.get("Package")
+	if package and all(package.get(k) is not None for k in ("brought_forward", "debit", "credit", "carried_forward")):
+		# Entitlements are credit-positive. Their sale already debits Guest and earns revenue.
+		result["package_entitlement"] = {"opening": -package["brought_forward"],
+		                                 "movement": _round_currency(package["credit"] - package["debit"], places),
+		                                 "closing": -package["carried_forward"]}
+	if day.get("outlet_warning") or collections.get("outlet_warning") or any(
+		key not in balances or balances[key].get("kept_in_erp") or balances[key].get("unverified")
+		or balances[key]["debit"] is None or balances[key]["credit"] is None
+		for key in ("Guest", "AR", "Deposit")
+	):
+		return result
+
+	city_receipts = balances["AR"].get("city_receipts")
+	write_offs = balances["AR"].get("write_offs")
+	if city_receipts is None or write_offs is None:
+		return result
+	# Debtor increases are debit-positive. Deposits increase on credit.
+	# A guest-to-city transfer is already in G and A.
+	def movement(key):
+		return balances[key]["debit"] - balances[key]["credit"]
+	g, ar = movement("Guest"), movement("AR")
+	d = -movement("Deposit")
+	x = sum(r["amount"] for r in transfers if r.get("outlet"))
+	c = collections["grand_total"] + flt(city_receipts)
+	change = g + ar + x - d
+	rhs = _round_currency(c + change + flt(write_offs), places)
+	variance = _round_currency(lhs - rhs, places)
+	return {**result, "city_receipts":flt(city_receipts), "write_offs":flt(write_offs),
+	        "payments":_round_currency(c, places), "delta_g":g, "delta_a":ar, "delta_x":x, "delta_d":d,
+	        "net_ledger_movement":_round_currency(change, places), "rhs":rhs, "variance":variance,
+	        "status":"Balanced" if variance == 0 else "Out of Balance"}
 
 
 def _balances(property, start, end=None, *, refs=()):
@@ -748,6 +797,7 @@ def _period_balances(property, start, end, refs):
 		lines = [{"key": k, "amount": _round_currency(v, places)} for k, v in sorted(components[ledger].items())]
 		diff = None if op is None or cl is None else _round_currency(cl - op - sum(c["amount"] for c in lines), places)
 		proof.append({"ledger": "City" if ledger == "AR" else ledger, "source": "erp" if is_erp else "kamra",
+		              **({"reason": "posting_missing", "message": frappe._("Missing ledger posting")} if ledger in missing else {}),
 		              "opening": op, "closing": cl, "components": lines, "unexplained": diff,
 		              "status": "Unverified" if diff is None else "Out of Balance" if diff or ledger in missing else "Balanced"})
 		legacy.append({"ledger": ledger, "label": label, "brought_forward": op, "carried_forward": legacy_closing,
@@ -762,7 +812,7 @@ def _city_period(property, start, end):
 	if src.in_erp:
 		return src, None
 	before = _city_ledger(property, add_days(start, -1))
-	after = _city_ledger(property, end)
+	after = _city_ledger(property, end, start)
 	movements = frappe.db.sql("""
 		SELECT 'AR', kind, IF(credit != 0,'credit','debit') AS side, SUM(debit), SUM(credit), SUM(debit-credit)
 		FROM `tabCity Ledger Entry` WHERE property=%s AND posting_date BETWEEN %s AND %s
@@ -770,19 +820,19 @@ def _city_period(property, start, end):
 	return src, (before, after, movements)
 
 
-def _city_ledger(property: str, d) -> dict:
+def _city_ledger(property: str, d, start=None) -> dict:
 	# Cumulative asset balance and the day's settlement components share the
 	# same read, behind _city_period's ownership check.
 	debit, credit, receipts, write_offs = frappe.db.sql("""
 		SELECT COALESCE(SUM(e.debit), 0), COALESCE(SUM(e.credit), 0),
-		       COALESCE(SUM(CASE WHEN e.posting_date=%(d)s AND e.kind='Payment' THEN e.credit-e.debit END),0),
-		       COALESCE(SUM(CASE WHEN e.posting_date=%(d)s AND e.kind='Credit Note' AND NOT EXISTS (
+		       COALESCE(SUM(CASE WHEN e.posting_date BETWEEN %(s)s AND %(d)s AND e.kind='Payment' THEN e.credit-e.debit END),0),
+		       COALESCE(SUM(CASE WHEN e.posting_date BETWEEN %(s)s AND %(d)s AND e.kind='Credit Note' AND NOT EXISTS (
 		           SELECT 1 FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
 		           WHERE f.property=e.property AND fp.parent=e.folio AND fp.posting_date=e.posting_date
 		             AND fp.reference=CONCAT('city-ledger-back:',e.account) AND fp.amount=e.debit-e.credit
 		       ) THEN e.credit-e.debit END),0)
 		FROM `tabCity Ledger Entry` e WHERE e.property=%(p)s AND e.posting_date<=%(d)s""",
-		{"p": property, "d": str(d)})[0]
+		{"p": property, "d": str(d), "s": str(start or d)})[0]
 	return {"debit": flt(debit), "credit": flt(credit), "balance": flt(debit) - flt(credit),
 	        "city_receipts": flt(receipts), "write_offs": flt(write_offs)}
 
@@ -797,7 +847,7 @@ def build(property: str, d) -> dict:
 		"business_date": str(d),
 		"total_rooms": total_rooms,
 		"periods": [
-			_period(property, "Day", d, d, total_rooms, outlet_data=day_outlets, continuity=continuity),
+			_period(property, "Day", d, d, total_rooms, outlet_data=day_outlets, balances_and_continuity=(balances, continuity)),
 			_period(property, "Month to date", d.replace(day=1), d, total_rooms),
 			_period(property, "Year to date", financial_year_start(pack_for(property), d), d,
 			        total_rooms),

@@ -1148,6 +1148,7 @@ export default function EndOfDayWizard() {
               }}
             />
           )}
+          {state.prechecks_source === "live_rebuild" && <p>{t("Pre-checks rebuilt from live data")} · {state.prechecks_rebuilt_at}</p>}
           <AuditPackView audit={state.audit} embedded />
         </>
       ) : (

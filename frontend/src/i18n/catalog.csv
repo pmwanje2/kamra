@@ -8273,3 +8273,26 @@ Walk-ins,Walk-ins,الوصول دون حجز,Llegadas sin reserva,Chegadas sem r
 YTD,YTD,من بداية السنة,Año a la fecha,Acumulado do ano,本年累计,Cumul annuel,components/audit-pack/StructuredPack.tsx,,translated
 Discount breakdown unavailable,Discount breakdown unavailable,تفصيل الخصومات غير متاح,Desglose de descuentos no disponible,Detalhamento de descontos indisponível,无折扣明细,Détail des remises indisponible,components/audit-pack/StructuredPack.tsx,,translated
 as at print time,as at print time,وقت الطباعة,al momento de imprimir,no momento da impressão,截至打印时,au moment de l’impression,components/audit-pack/StructuredPack.tsx,,translated
+Currency breakdown unavailable,Currency breakdown unavailable,تفصيل العملات غير متاح,Desglose por moneda no disponible,Detalhamento por moeda indisponível,无币种明细,Ventilation par devise indisponible,components/audit-pack/StructuredPack.tsx,,translated
+Pre-checks rebuilt from live data,Pre-checks rebuilt from live data,أعيد تكوين الفحوص الأولية من البيانات الحالية,Comprobaciones previas reconstruidas con datos actuales,Verificações prévias reconstruídas com dados atuais,已根据实时数据重建预检记录,Contrôles préalables reconstitués à partir des données actuelles,components/audit-pack/StructuredPack.tsx,,translated
+Internal transfer,Internal transfer,تحويل داخلي,Transferencia interna,Transferência interna,内部转账,Transfert interne,components/audit-pack/StructuredPack.tsx,,translated
+Room charge,Room charge,رسوم الغرفة,Cargo a la habitación,Lançamento no quarto,转挂房账,Imputation à la chambre,components/audit-pack/StructuredPack.tsx,,translated
+Total variance,Total variance,إجمالي الفرق,Diferencia total,Variação total,差异合计,Écart total,components/audit-pack/StructuredPack.tsx,,translated
+Guest ledger movement,Guest ledger movement,حركة دفتر النزلاء,Movimiento del mayor de huéspedes,Movimento do razão de hóspedes,宾客分类账变动,Mouvement du grand livre clients,components/audit-pack/StructuredPack.tsx,,translated
+City ledger movement,City ledger movement,حركة دفتر الذمم المدينة,Movimiento del mayor de deudores,Movimento do razão de devedores,挂账应收分类账变动,Mouvement du grand livre débiteurs,components/audit-pack/StructuredPack.tsx,,translated
+Deposit ledger movement,Deposit ledger movement,حركة دفتر الودائع,Movimiento del mayor de depósitos,Movimento do razão de depósitos,预收款分类账变动,Mouvement du grand livre des dépôts,components/audit-pack/StructuredPack.tsx,,translated
+External receivables,External receivables,الذمم المدينة الخارجية,Cuentas por cobrar externas,Recebíveis externos,外部应收款,Créances externes,components/audit-pack/StructuredPack.tsx,,translated
+Write-offs,Write-offs,المبالغ المشطوبة,Castigos de deuda,Baixas de créditos,核销款项,Créances radiées,components/audit-pack/StructuredPack.tsx,,translated
+Pass through,Pass through,المبالغ المحصلة لحساب الغير,Importes por cuenta de terceros,Valores de terceiros,代收代付款,Fonds de tiers,components/audit-pack/StructuredPack.tsx,,translated
+Component,Component,عنصر,Componente,Componente,组成项,Composante,components/audit-pack/StructuredPack.tsx,,translated
+City receipts,City receipts,متحصلات الذمم المدينة,Cobros de deudores,Recebimentos de devedores,挂账收款,Encaissements débiteurs,components/audit-pack/StructuredPack.tsx,,translated
+Missing ledger posting,Missing ledger posting,قيد دفتر الأستاذ مفقود,Falta un asiento contable,Lançamento ausente no razão,缺少分类账分录,Écriture manquante au grand livre,components/audit-pack/StructuredPack.tsx,,translated
+Base room revenue,Base room revenue,إيرادات الغرف الأساسية,Ingreso base por habitaciones,Receita base de hospedagem,基础客房收入,Recettes de base des chambres,components/audit-pack/StructuredPack.tsx,,translated
+City ledger transfers,City ledger transfers,تحويلات دفتر الذمم المدينة,Traspasos al mayor de deudores,Transferências para o razão de devedores,挂账应收分类账转账,Transferts au grand livre débiteurs,components/audit-pack/StructuredPack.tsx,,translated
+Package entitlement ledger,Package entitlement ledger,دفتر استحقاقات الباقات,Mayor de derechos de paquetes,Razão de benefícios de pacotes,套餐权益分类账,Grand livre des droits à prestations forfaitaires,components/audit-pack/StructuredPack.tsx,,translated
+Net ledger movement,Net ledger movement,صافي حركة دفتر الأستاذ,Movimiento neto del mayor,Movimento líquido do razão,分类账净变动,Mouvement net du grand livre,components/audit-pack/StructuredPack.tsx,,translated
+Message,Message,رسالة,Mensaje,Mensagem,消息,Message,components/audit-pack/StructuredPack.tsx,,translated
+absent,absent,غير مثبت,no instalado,não instalado,未安装,non installé,components/audit-pack/StructuredPack.tsx,,translated
+disabled,disabled,معطّل,deshabilitado,desativado,已停用,désactivé,components/audit-pack/StructuredPack.tsx,,translated
+restricted,restricted,مقيّد,restringido,restrito,权限受限,accès restreint,components/audit-pack/StructuredPack.tsx,,translated
+unavailable,unavailable,غير متاح,no disponible,indisponível,不可用,indisponible,components/audit-pack/StructuredPack.tsx,,translated

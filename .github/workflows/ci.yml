@@ -30,6 +30,8 @@ jobs:
         working-directory: frontend
       - run: npm run languages:check
         working-directory: frontend
+      - name: Install PDF utilities
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - name: Install Chromium for synthetic browser checks
         working-directory: frontend
         run: npx playwright install --with-deps chromium

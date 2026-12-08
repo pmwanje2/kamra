@@ -1,12 +1,25 @@
 import { Fragment, useContext, createContext, type ReactNode } from "react"
 import { Badge } from "../ui/badge"
-import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
+import { fmtAmount, moneyLocale } from "../../lib/money"
 import { t } from "../../lib/i18n"
 import { erpPosUrl } from "../../lib/erpBooks"
 import type { Pack } from "../../lib/eod"
 
 const Currency = createContext("")
 const labels: Record<string, string> = {
+  stay_date: "Night",
+  variance_pct: "Var %",
+  key: "Component",
+  expected_fx: "Expected",
+  counted_fx: "Counted",
+  variance_fx: "Variance",
+  delta_g: "Guest ledger movement",
+  delta_a: "City ledger movement",
+  delta_d: "Deposit ledger movement",
+  delta_x: "External receivables",
+  delta_k: "Package entitlement ledger",
+  city_transfers: "City ledger transfers",
+  write_offs: "Write-offs",
   no_shows: "No-shows",
   walk_ins: "Walk-ins",
   room: "Room",
@@ -66,7 +79,7 @@ const labels: Record<string, string> = {
   rhs: "Collections and movement",
   variance: "Variance",
   unexplained: "Unexplained",
-  room_revenue_base: "Room revenue",
+  room_revenue_base: "Base room revenue",
   bill_no: "Bill",
   pos_net: "POS net",
   pms_net: "PMS net",
@@ -77,11 +90,6 @@ const labels: Record<string, string> = {
   pax_by_rate_plan: "Rate plan",
 }
 const name = (key: string) => t(labels[key] || key.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()))
-const counts = new Set(
-  "covers bills txns total_rooms sellable occupied due_out reserved vacant out_of_order adults children room_nights ooo_nights available_usali available_sellable sold day_use complimentary house_use no_shows reservations_confirmed reservations_unconfirmed walk_ins avg_guests_per_room occupancy_pct nights exchange_rate".split(
-    " ",
-  ),
-)
 function status(value: string, cause?: string) {
   return (
     <span role="status">
@@ -99,6 +107,14 @@ function status(value: string, cause?: string) {
 function warning(w?: Pack) {
   return w && <p>{status(w.status || "Unverified", [w.reason, w.message].filter(Boolean).join(" · "))}</p>
 }
+const monetary = new Set((
+  "standard_rate booked_rate posted_rate posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
+  "net vat levy gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected difference amount posted food beverage other " +
+  "non_alcoholic_beverage alcohol unclassified total gross_total discounts item_discount order_discount service_charge tips round_off direct_payments " +
+  "room_postings direct_bill average_check pos_to_pms pos_to_house allowance_applied pms_net pos_net banquet_net property_net property_tax property_gross " +
+  "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms lhs rhs payments pass_through city_transfers " +
+  "city_receipts write_offs delta_g delta_a delta_d delta_x delta_k net_ledger_movement movement house_postings allowance expected_fx counted_fx variance_fx"
+).split(" "))
 function cell(key: string, value: unknown, currency: string, row: Pack): ReactNode {
   if (value == null) return "—"
   if (key === "status")
@@ -107,9 +123,10 @@ function cell(key: string, value: unknown, currency: string, row: Pack): ReactNo
     return new Intl.NumberFormat(moneyLocale(), { style: "percent", maximumFractionDigits: 2 }).format(
       Number(value),
     )
-  if (typeof value === "number") {
-    if (counts.has(key) || (/_(rooms|adults|children)$/.test(key) && key !== "to_rooms")) return String(value)
-    return fmtAmount(value, key === "fx_amount" ? row.currency || currency : currency)
+  if (key === "variance_pct") return Number.isFinite(Number(value)) ? Number(value) + "%" : "—"
+  if (monetary.has(key) && (typeof value === "number" || (typeof value === "string" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())))) {
+    const amount = Number(value)
+    return Number.isFinite(amount) ? fmtAmount(amount, key === "fx_amount" || key.endsWith("_fx") ? row.currency || currency : currency) : "—"
   }
   return key === "type" ? name(String(value)) : String(value)
 }
@@ -176,7 +193,7 @@ function Day({ p }: { p: Pack }) {
       <Table
         title="Room charges"
         rows={p.room_charges?.map((r: Pack) => ({ ...r, standard_total: r.total }))}
-        fields="room guest_name folio standard_rate booked_rate rack_variance_pct posted_rate posting_variance tax standard_total"
+        fields="stay_date room guest_name folio standard_rate booked_rate rack_variance_pct posted_rate posting_variance variance_pct tax standard_total"
       />
       <Table
         title="Booking details"
@@ -186,13 +203,13 @@ function Day({ p }: { p: Pack }) {
       <Table
         title="Checked-out folios"
         rows={p.checked_out_settlements}
-        fields="name invoice_number room guest_name arrival departure nights room_revenue_base adjustment discount extras tax payment balance"
+        fields="name reservation invoice_number room guest_name arrival departure nights room_revenue room_revenue_base adjustment discount extras tax payment balance"
       />
       <Table title="PMS sales by type" rows={p.pms_sales_by_type} fields={"type " + sales} />
       <Table
         title="Receipt detail"
         rows={receipts?.receipts?.map((r: Pack) => ({ ...r, room: r.room || roomByFolio.get(r.folio) }))}
-        fields="posted_at receipt folio room mode currency fx_amount exchange_rate home_amount received_by posted_by posting_date"
+        fields="posted_at receipt reference payment_kind session folio room mode currency fx_amount exchange_rate home_amount received_by posted_by posting_date"
       />
       <Table
         title="Collections by cashier"
@@ -207,7 +224,7 @@ function Day({ p }: { p: Pack }) {
       <Table
         title="Room status"
         rows={rooms ? [rooms] : []}
-        fields="total_rooms sellable occupied due_out reserved vacant out_of_order"
+        fields="total_rooms sellable occupied due_out reserved vacant out_of_order out_of_service"
       />
       <Table
         title="Movement"
@@ -221,10 +238,34 @@ function Day({ p }: { p: Pack }) {
 function openTill(p: Pack) {
   return p.pos_audit?.status === "Provisional" || p.cashier_sessions?.some((r: Pack) => r.status === "Open")
 }
+function tillProof(p: Pack) {
+  const pos = p.pos_audit
+  const rows: Pack[] = pos.till_reconciliation || []
+  const counted = (p.cashier_sessions || []).filter((r: Pack) => {
+    if (r.status !== "Closed") return false
+    const variance = r.variance ?? (r.counted_cash != null && r.expected_cash != null
+      ? Number(r.counted_cash) - Number(r.expected_cash) : 0)
+    return Number(variance) !== 0 || r.foreign_drawers?.some((d: Pack) =>
+      d.variance_fx != null && Number(d.variance_fx) !== 0)
+  })
+  const affected = [
+    ...counted.map((r: Pack) => r.session),
+    ...rows.filter(r => r.mode_breakdown_unverified || Number(r.difference))
+      .map(r => [r.session || r.outlet, r.mode].filter(Boolean).join(" · ")),
+  ].filter(Boolean).join(", ")
+  if (counted.length || pos.till_variance?.length || rows.some(r => Number(r.difference))) return status("Out of Balance", affected)
+  if (openTill(p)) return status("Provisional", affected)
+  if (pos.warnings?.length || p.cashier_warning || !pos.till_variance || rows.some(r => r.mode_breakdown_unverified))
+    return status("Unverified", affected)
+  return status("Balanced")
+}
 function tillTables(p: Pack) {
   const pos = p.pos_audit
   return (
     <>
+      {warning(p.cashier_warning)}
+      <Table title="Foreign drawers" rows={(p.cashier_sessions || []).flatMap((r: Pack) =>
+        (r.foreign_drawers || []).map((drawer: Pack) => ({...drawer, session:r.session})))} fields="session currency expected_fx counted_fx variance_fx" />
       <Table
         title="Cashier sessions"
         rows={p.cashier_sessions}
@@ -268,7 +309,7 @@ function Pos({ p }: { p: Pack }) {
           (rows.some((r) => r.unclassified) ? outletFields : outletFields.replace(" unclassified", ""))
         }
       />
-      {rows.some((r) => r.discounts && (r.item_discount == null || r.order_discount == null)) &&
+      {rows.some((r) => r.discounts != null && (r.item_discount == null || r.order_discount == null)) &&
         status("Unverified", t("Discount breakdown unavailable"))}
       <Table title="Settlement" rows={rows} fields={"name " + settlements} />
       {!!payments.length && (
@@ -294,7 +335,7 @@ function Pos({ p }: { p: Pack }) {
                         <td key={v}>
                           {group.length
                             ? fmtAmount(
-                                group.reduce((sum, r) => sum + r.amount, 0),
+                                group.reduce((sum, r) => sum + Number(r.amount), 0),
                                 currency,
                               )
                             : "—"}
@@ -336,7 +377,7 @@ function Pos({ p }: { p: Pack }) {
           key={group}
           title={group}
           rows={items as Pack[]}
-          fields="outlet reference posting_type party amount"
+          fields="outlet reference posting_type party room folio amount"
         />
       ))}
       {controls?.detail === false || pos.detail === false ? (
@@ -360,13 +401,13 @@ function Pos({ p }: { p: Pack }) {
 }
 
 const periodLabels = ["Today", "MTD", "YTD"]
-type Measure = { group?: string; field: string; value: unknown; currency?: string }
-function measures(row: Pack | undefined, fields: string, group?: string): Measure[] {
+type Measure = { group?: string; id?: string; field: string; value: unknown; currency?: string }
+function measures(row: Pack | undefined, fields: string, group?: string, id?: string): Measure[] {
   return row
     ? fields
         .split(" ")
         .filter((field) => row[field] != null)
-        .map((field) => ({ field, value: row[field], group, currency: row.currency }))
+        .map((field) => ({ field, value: row[field], group, id, currency: row.currency }))
     : []
 }
 function series(
@@ -379,7 +420,7 @@ function series(
   periods.forEach((period, index) => {
     const occurrences = new Map<string, number>()
     for (const m of read(period, index)) {
-      const identity = JSON.stringify([m.group, m.field])
+      const identity = JSON.stringify([m.id ?? m.group, m.field])
       const occurrence = occurrences.get(identity) || 0
       occurrences.set(identity, occurrence + 1)
       const key = JSON.stringify([identity, occurrence])
@@ -437,6 +478,7 @@ function managerBlocks(p: Pack) {
       )}
       {periods.map((r, i) => (
         <Fragment key={i}>
+          {r.outlets?.some((o: Pack) => o.discounts != null && (o.item_discount == null || o.order_discount == null)) && <p>{t(periodLabels[i])} · {t("Discount breakdown unavailable")}</p>}
           {r.outlet_warning && (
             <div>
               {t(periodLabels[i])}
@@ -451,7 +493,7 @@ function managerBlocks(p: Pack) {
       {block("USALI departments", (r) => [
         ...(r.usali_departments || []).flatMap((d: Pack) => [
           ...measures(d, "net tax gross", t(d.name)),
-          ...(d.children || []).flatMap((c: Pack) => measures(c, "net tax gross", d.name + " / " + c.name)),
+          ...(d.children || []).flatMap((c: Pack) => measures(c, "net tax gross", d.name + " / " + c.name, c.key)),
         ]),
         ...measures({ property_net: departmentNet(r) }, "property_net"),
       ])}
@@ -467,20 +509,18 @@ function managerBlocks(p: Pack) {
       )}
       {block("Collections", (r) => [
         ...(r.collections?.modes || []).flatMap((m: Pack) =>
-          measures({ ...m, collection_total: m.total }, "front_desk outlets collection_total", m.mode),
+          measures({ ...m, collection_total: m.total }, "front_desk outlets collection_total txns", m.mode),
         ),
         ...(r.collections?.transfers || []).flatMap((m: Pack) =>
-          measures(m, "amount", [t("Transfers"), m.outlet, m.mode].filter(Boolean).join(" · ")),
+          measures(m, "amount txns", [t("Transfers"), m.outlet, m.mode, m.internal_transfer ? t("Internal transfer") : m.is_direct_bill ? t("Direct bill") : m.is_room_charge ? t("Room charge") : ""].filter(Boolean).join(" · ")),
         ),
         ...measures(r.collections, "grand_total"),
       ])}
-      {block("Collections by currency", (_, i) =>
-        i
-          ? []
-          : (p.receipt_detail?.by_tender_currency || []).flatMap((m: Pack) =>
-              measures(m, "fx_amount home_amount", m.mode + " · " + m.currency),
-            ),
-      )}
+      {block("Collections by currency", (period, i) => {
+        const rows = period.collections?.by_tender_currency ?? (i === 0 ? p.receipt_detail?.by_tender_currency : undefined)
+        if (!rows?.length) return measures({status:rows ? "Nil activity" : "Currency breakdown unavailable"}, "status")
+        return rows.flatMap((m: Pack) => measures(m, "fx_amount home_amount", m.mode + " · " + m.currency))
+      })}
       {block("Room statistics", (r) =>
         measures(
           r.room_summary,
@@ -488,24 +528,24 @@ function managerBlocks(p: Pack) {
         ),
       )}
       {block("Outlet sales summary", (r) =>
-        outlets(r.outlets).flatMap((o) => measures(o, outletFields + " " + settlements, o.name)),
+        outlets(r.outlets).flatMap((o) => measures(o, outletFields + " " + settlements, o.name, o.outlet)),
       )}
       {block("Collections by mode and outlet", (r) =>
         (r.payments_by_mode || []).flatMap((m: Pack) =>
-          measures(m, "amount", (m.outlet_name || m.outlet) + " · " + m.mode),
+          measures(m, "amount txns", (m.outlet_name || m.outlet) + " · " + m.mode, JSON.stringify([m.outlet,m.mode])),
         ),
       )}
       {block("Ledger continuity", (r) =>
         (r.ledger_continuity || []).flatMap((l: Pack) => [
           ...measures(l, "source opening", l.ledger),
           ...(l.components || []).flatMap((c: Pack) => measures(c, "amount", l.ledger + " · " + c.key)),
-          ...measures(l, "closing unexplained status", l.ledger),
+          ...measures(l, "closing unexplained status reason message", l.ledger),
         ]),
       )}
     </>
   )
 }
-function proof(p: Pack) {
+function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
   const periods: Pack[] = p.audit_report?.periods || []
   const pos = p.pos_audit
   const gl = p.gl_control_tieout
@@ -513,33 +553,15 @@ function proof(p: Pack) {
     <>
       {(periods.length ? periods : [{}]).map((r, i) => {
         const dept = r.departmental_reconciliation || (!i && p.departmental_reconciliation)
-        const net = departmentNet(r)
-        const property = r.revenue_summary?.property_net
-        const diff = net == null || property == null ? null : roundMoney(net - property, p.currency)
         return (
           <div key={i}>
             <h4>{t(periodLabels[i])}</h4>
-            {r.usali_departments && (
-              <Table
-                title="USALI departments"
-                rows={[
-                  {
-                    net,
-                    property_net: property,
-                    difference: diff,
-                    status:
-                      r.outlet_warning || diff == null
-                        ? "Unverified"
-                        : diff === 0
-                          ? "Balanced"
-                          : "Out of Balance",
-                  },
-                ]}
-                fields="net property_net difference status"
-              />
-            )}
             {dept ? (
-              <Table title="Departmental reconciliation" rows={[dept]} fields="lhs rhs variance status" />
+              <>
+                <Table title="Departmental reconciliation" rows={[dept]} fields="net tax gross pass_through lhs" />
+                <Table title="Settlement" rows={[dept]} fields="payments city_receipts city_transfers write_offs delta_g delta_a delta_x delta_d delta_k net_ledger_movement rhs variance status" />
+                {dept.package_entitlement && <Table title="Package entitlement ledger" rows={[dept.package_entitlement]} fields="opening movement closing" />}
+              </>
             ) : (
               status("Unverified", t("Departmental reconciliation unavailable"))
             )}
@@ -552,8 +574,10 @@ function proof(p: Pack) {
             <Table
               title="Ledger continuity"
               rows={r.ledger_continuity}
-              fields="ledger source opening closing unexplained status"
+              fields="ledger source opening closing unexplained status reason message"
             />
+            <Table title="Ledger continuity" rows={(r.ledger_continuity || []).flatMap((l: Pack) =>
+              (l.components || []).map((c: Pack) => ({ledger:l.ledger, ...c})))} fields="ledger key amount" />
           </div>
         )
       })}
@@ -573,36 +597,25 @@ function proof(p: Pack) {
           <Table
             title="Mismatch"
             rows={pos.mismatches}
-            fields="reference outlet folio expected posted difference reason"
+            fields="reference outlet folio expected posted amount difference reason"
           />
+          <Table title="Folio charges" rows={(pos.mismatches || []).flatMap((m: Pack) =>
+            (m.folio_charges || []).map((c: Pack) => ({reference:m.reference,...c})))} fields="reference charge folio amount" />
           {pos.till_reconciliation_applicable && (
             <>
               <h4>{t("Till reconciliation")}</h4>
-              {status(
-                openTill(p)
-                  ? "Provisional"
-                  : pos.till_variance?.length
-                    ? "Out of Balance"
-                    : pos.warnings?.length || !pos.till_variance
-                      ? "Unverified"
-                      : "Balanced",
-              )}
+              {tillProof(p)}
             </>
           )}
           {tillTables(p)}
         </>
       )}
-      {!gl && erpPosUrl() && status("Unverified", t("Accounting GL control tie-out figures are restricted."))}
+      {!gl && (p.gl_control_tieout_cause || erpPosUrl()) && status("Unverified", t(p.gl_control_tieout_cause) || t("Accounting GL control tie-out could not be verified."))}
       {gl && (
         <div>
-          <h4>{t("GL control")}</h4>
-          {status(
-            gl.status === "Balanced" &&
-              (!gl.in_balance || !gl.controls?.length || !Number.isFinite(gl.total_variance))
-              ? "Unverified"
-              : gl.status || "Unverified",
-            [gl.variance_kind, gl.reason, gl.error_code].filter(Boolean).join(" · "),
-          )}
+          {renderGL(gl, p.currency)}
+          {gl.total_variance != null && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" />}
+          {[gl.cause,gl.variance_kind,gl.reason,gl.error_code].filter(Boolean).join(" · ")}
           <Table
             title="Details"
             rows={gl.reconciling_items}
@@ -639,7 +652,7 @@ const sources = [
 const hasRows = (v: unknown): boolean =>
   Array.isArray(v)
     ? v.length > 0
-    : !!v && typeof v === "object" && Object.values(v).some((x) => typeof x === "number" || hasRows(x))
+    : !!v && typeof v === "object" && Object.values(v).some((x) => typeof x === "number" || (typeof x === "string" && x.length > 0) || hasRows(x))
 
 // CSS string escapes also prevent user-controlled names from terminating the style element.
 function quoted(value: string) {
@@ -648,11 +661,13 @@ function quoted(value: string) {
 export function StructuredPack({
   p,
   printedBy,
+  renderGL,
   selected,
   printedAt = new Date(),
 }: {
   p: Pack
   printedBy: string
+  renderGL: (gl: Pack, currency: string) => ReactNode
   selected?: number
   printedAt?: Date
 }) {
@@ -679,10 +694,10 @@ export function StructuredPack({
     ),
     !!(
       p.departmental_reconciliation ||
-      p.gl_control_tieout ||
+      p.gl_control_tieout || p.gl_control_tieout_cause || p.pos_audit?.till_reconciliation_applicable ||
       p.pos_audit?.till_reconciliation?.length ||
       p.pos_audit?.mismatches?.length ||
-      periods.some((r) => r.usali_departments?.length || r.ledger_continuity?.length || r.outlet_reconciliation?.length)
+      periods.some((r) => r.departmental_reconciliation || r.usali_departments?.length || r.ledger_continuity?.length || r.outlet_reconciliation?.length)
     ),
   ]
   sources.forEach((keys, i) => {
@@ -726,7 +741,7 @@ export function StructuredPack({
                 (k) => p.errors?.[k] && <p key={k}>{status("Unverified", k + " · " + p.errors[k])}</p>,
               )}
               {active[i] &&
-                [() => <Day p={p} />, () => <Pos p={p} />, () => managerBlocks(p), () => proof(p)][i]()}
+                [() => <Day p={p} />, () => <Pos p={p} />, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
             </section>
           )
         })}

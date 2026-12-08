@@ -867,6 +867,7 @@ def _unverified_gl_tieout(property: str, bd: str, reason: str,
 		"status": "Unverified",
 		"in_balance": False,
 		"error_code": error_code,
+		"cause": "restricted" if error_code == "HSP-TIEOUT-PERM-001" else "unavailable",
 		"reason": reason,
 		"property": property,
 		"business_date": bd,
@@ -916,6 +917,16 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 			str(result.get("reason") or "").strip()
 			or "Accounting GL control tie-out could not be verified.",
 		)
+	if status in ("Balanced", "Variance"):
+		from math import isfinite
+		def finite(value):
+			return type(value) in (float, int) and isfinite(value)
+		controls = result.get("controls")
+		if not (finite(result.get("total_variance")) and isinstance(controls, list) and controls and all(
+			isinstance(row, dict) and all(finite(row.get(key)) for key in ("subledger_balance", "gl_balance", "variance"))
+			for row in controls
+		)):
+			return _unverified_gl_tieout(property, bd, result.get("reason") or "Accounting GL control tie-out could not be verified.")
 	return result
 
 
@@ -1527,7 +1538,7 @@ def _strip_figures(pack: dict) -> dict:
 		return pack
 	view = _operational_fields(pack, ("version", "property", "property_name", "legal_name", "city",
 	                                 "currency", "currency_symbol", "business_date", "generated_at",
-	                                 "generated_by", "rebuilt_at", "rebuilt_by", "prechecks_source", "notes"))
+	                                 "generated_by", "rebuilt_at", "rebuilt_by", "prechecks_source", "prechecks_rebuilt_at", "notes"))
 	if isinstance(pack.get("run"), dict):
 		view["run"] = _operational_fields(pack["run"], _DESK_RUN_FIELDS)
 	for key in ("in_house", "arrivals", "departures", "no_shows", "held_late_arrivals", "cancellations"):
@@ -1646,7 +1657,10 @@ def rebuild_audit_pack(audit: str):
 	pack["rebuilt_at"] = str(now_datetime())
 	pack["rebuilt_by"] = frappe.session.user
 	pack["prechecks_source"] = (
-		"original" if (prior or {}).get("prechecks") else "live_rebuild")
+		(prior.get("prechecks_source") or "original") if (prior or {}).get("prechecks") else "live_rebuild")
+	if pack["prechecks_source"] == "live_rebuild":
+		pack["prechecks_rebuilt_at"] = ((prior.get("prechecks_rebuilt_at") or prior.get("rebuilt_at"))
+		                               if (prior or {}).get("prechecks") else pack["rebuilt_at"])
 	run.report_pack = json.dumps(pack, default=str)
 	audit_run_access.save_for_operation(run)
 	from kamra.savings import log_action
@@ -2041,49 +2055,9 @@ def _revenue_centres(property, bd, periods):
 
 
 def _departmental_reconciliation(pack):
-	day = pack["audit_report"]["periods"][0]
-	balances = {r["ledger"]: r for r in pack["audit_report"]["balances"]}
-	collections = pack["manager_flash"]["collections"]
-	places = _places(pack["property"])
-	p = day["pass_through"]
-	lhs = _r(day["total_revenue"] + day["tax"] + p, places)
-	transfers = [r for r in collections["transfers"] if r.get("is_direct_bill")]
-	result = {"departments": day["usali_departments"], "net": day["total_revenue"], "tax": day["tax"],
-	          "gross": day["gross_revenue"], "pass_through": p, "payments": collections["grand_total"],
-	          "city_transfers": sum(r["amount"] for r in transfers if not r.get("outlet")),
-	          "lhs": lhs, "rhs": None, "variance": None, "net_ledger_movement": None, "status": "Unverified"}
-	package = balances.get("Package")
-	if package and all(package.get(k) is not None for k in ("brought_forward", "debit", "credit", "carried_forward")):
-		# Entitlements are credit-positive. Their sale already debits Guest and earns revenue.
-		result["package_entitlement"] = {"opening": -package["brought_forward"],
-		                                 "movement": _r(package["credit"] - package["debit"], places),
-		                                 "closing": -package["carried_forward"]}
-	if day.get("outlet_warning") or collections.get("outlet_warning") or any(
-		key not in balances or balances[key].get("kept_in_erp") or balances[key].get("unverified")
-		or balances[key]["debit"] is None or balances[key]["credit"] is None
-		for key in ("Guest", "AR", "Deposit")
-	):
-		return result
-
-	city_receipts = balances["AR"].get("city_receipts")
-	write_offs = balances["AR"].get("write_offs")
-	if city_receipts is None or write_offs is None:
-		return result
-	# Debtor increases are debit-positive. Deposits increase on credit.
-	# A guest-to-city transfer is already in G and A.
-	def movement(key):
-		return balances[key]["debit"] - balances[key]["credit"]
-	g, ar = movement("Guest"), movement("AR")
-	d = -movement("Deposit")
-	x = sum(r["amount"] for r in transfers if r.get("outlet"))
-	c = collections["grand_total"] + flt(city_receipts)
-	change = g + ar + x - d
-	rhs = _r(c + change + flt(write_offs), places)
-	variance = _r(lhs - rhs, places)
-	return {**result, "city_receipts":flt(city_receipts), "write_offs":flt(write_offs),
-	        "payments":_r(c, places), "delta_g":g, "delta_a":ar, "delta_x":x, "delta_d":d,
-	        "net_ledger_movement":_r(change, places), "rhs":rhs, "variance":variance,
-	        "status":"Balanced" if variance == 0 else "Out of Balance"}
+	from kamra.audit_report import settlement_proof
+	return settlement_proof(pack["audit_report"]["periods"][0], pack["audit_report"]["balances"],
+	                        pack["manager_flash"]["collections"], _places(pack["property"]))
 
 
 @pack_outlet_cache()
@@ -2139,6 +2113,16 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	         lambda: _raw(ledger.ledger_balances)(property, bd))
 	_section(pack, "gl_control_tieout",
 	         lambda: _fetch_gl_control_tieout(property, bd))
+	if pack.get("gl_control_tieout") is None:
+		def bridge_cause():
+			if "gl_control_tieout" in pack.get("errors", {}):
+				return "unavailable"
+			disabled = frappe.db.get_value("Server Script", {"script_type": "API", "api_method": GL_CONTROL_TIEOUT_METHOD}, "disabled")
+			if disabled is None:
+				return "absent"
+			return "disabled" if disabled else "unavailable"
+		_section(pack, "gl_control_tieout_cause", bridge_cause)
+
 	_section(pack, "in_house", lambda: _in_house(property, bd))
 	_section(pack, "departures", lambda: _movement(property, "check_out_date", bd))
 	_section(pack, "arrivals", lambda: _movement(property, "check_in_date", bd))
@@ -2416,7 +2400,8 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 			        "audit": run.name, "ran": True, "status": run.status,
 			        "current_step": max(cint(run.eod_step), RUN_STEP + 1),
 			        "notes": run.auditor_notes, "acknowledgements": acks,
-			        "checks": checks, "has_pack": bool(pack),
+			        "checks": checks, "has_pack": bool(pack), "prechecks_source": pack.get("prechecks_source"),
+			        "prechecks_rebuilt_at": pack.get("prechecks_rebuilt_at") or pack.get("rebuilt_at"),
 			        "steps": _step_rows(checks, state, acks, True),
 			        "sessions": _visible_cashier_sessions(pack.get("cashier_sessions") or []), "cashier_warning": pack.get("cashier_warning")}
 	bd = get_business_date(property)

@@ -118,6 +118,8 @@ export interface Session {
 }
 
 export interface EodState {
+  prechecks_source?: string
+  prechecks_rebuilt_at?: string
   property: string
   property_name: string
   currency?: string
