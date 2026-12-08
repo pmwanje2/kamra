@@ -398,16 +398,27 @@ def _charged_company(doc):
 	return doc.payee_company if doc.payee_type == "Company" else None
 
 
-def _default_recipients(doc, charged_company):
-	from kamra.ledger import _transfer_company
-
-	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else frappe._dict()
-	company = charged_company or _transfer_company(doc)
-	return _recipient_list([
-		frappe.db.get_value("Guest", res.guest, "email") if res.get("guest") else None,
-		res.get("booking_contact_email"),
-		frappe.db.get_value("Corporate Account", company, "contact_email") if company else None,
-	])
+def _voucher_recipients(doctype, name, walk_in_customer):
+	"""Use the voucher's recorded contact first. A shared walk-in customer
+	cannot identify the guest who paid for a particular stay."""
+	voucher = frappe.get_doc(doctype, name)
+	addresses = _recipient_list([voucher.get("contact_email")])
+	if addresses:
+		return addresses
+	guest = voucher.get("party") if voucher.get("party_type") == "Guest" else voucher.get("kamra_guest")
+	if guest:
+		return _recipient_list([frappe.db.get_value("Guest", guest, "email")])
+	customer = voucher.get("customer") if doctype == "Sales Invoice" else (
+		voucher.get("party") if voucher.get("party_type") == "Customer" else None)
+	if not customer:
+		return []
+	contact = voucher.get("contact_person")
+	if contact and frappe.db.exists("Dynamic Link", {"parenttype": "Contact", "parent": contact,
+			"link_doctype": "Customer", "link_name": customer}):
+		return _recipient_list([frappe.db.get_value("Contact", contact, "email_id")])
+	if customer == walk_in_customer:
+		return []
+	return _recipient_list([frappe.db.get_value("Customer", customer, "email_id")])
 
 
 @frappe.whitelist()
@@ -431,9 +442,15 @@ def billing_documents(folio: str):
 		payment = rows.get((receipt.get("row"), name))
 		if name and payment:
 			receipts.append(dict(receipt, doctype="Payment Entry", name=name, payment=payment))
-	company = _charged_company(doc)
-	return dict(available=True, charged_company=company, invoice=dict(invoice, doctype="Sales Invoice") if invoice else None,
-		credit_notes=notes, receipts=receipts, recipients=_default_recipients(doc, company))
+	if invoice:
+		invoice = dict(invoice, doctype="Sales Invoice")
+	walk_in = frappe.get_cached_doc("Property", doc.property).get("walk_in_customer")
+	reason_policy = cint(get_setting(doc.property, "receipt_reprint_reason_required"))
+	for item in receipts:
+		item["reprint_reason_required"] = reason_policy
+	for item in [*receipts, *notes, *([invoice] if invoice else [])]:
+		item["recipients"] = _voucher_recipients(item["doctype"], item["name"], walk_in)
+	return dict(available=True, charged_company=_charged_company(doc), invoice=invoice, credit_notes=notes, receipts=receipts)
 
 
 def _selected_documents(folio, requested):
@@ -453,16 +470,16 @@ def _selected_documents(folio, requested):
 	return catalog, list(selected.values())
 
 
-def _issue_pdf(doc, item, invoice):
+def _issue_pdf(doc, item, invoice, reason):
 	from kamra.ledger import _insert_folio_reprint
 
 	dt, name = item["doctype"], item["name"]
 	if dt == "Payment Entry":
 		payment = item["payment"]
-		issue = record_receipt_print(doc.name, payment, reason="pdf")
+		issue = record_receipt_print(doc.name, payment, reason=reason)
 	else:
 		internal = doc.invoice_number if invoice and name == invoice["name"] else name
-		issue = _insert_folio_reprint(doc.name, doc.property, internal, name, "Guest Folio", "pdf")
+		issue = _insert_folio_reprint(doc.name, doc.property, internal, name, "Guest Folio", reason)
 	# SiteOps Before Print computes its preview legend from the history count.
 	# This issue has already been inserted. Apply its locked revision after
 	# the native hook populates the rest of the print context.
@@ -491,17 +508,17 @@ def _issue_pdf(doc, item, invoice):
 
 @frappe.whitelist(methods=["POST"])
 @require_roles(*_OUTPUT_ROLES)
-def document_pdf(folio: str, doctype: str, name: str):
+def document_pdf(folio: str, doctype: str, name: str, reason: str | None = None):
 	doc = _read_folio(folio, lock=True)
 	catalog, selected = _selected_documents(folio, [dict(doctype=doctype, name=name)])
-	file = _issue_pdf(doc, selected[0], catalog.get("invoice"))
+	file = _issue_pdf(doc, selected[0], catalog.get("invoice"), reason)
 	frappe.local.response.update(type="download", filename=file["fname"], filecontent=file["fcontent"],
 		content_type="application/pdf")
 
 
 @frappe.whitelist(methods=["POST"])
 @require_roles(*_OUTPUT_ROLES)
-def email_billing_documents(folio: str, documents, recipients=None):
+def email_billing_documents(folio: str, documents, recipients=None, reason: str | None = None):
 	import hashlib
 	import json
 
@@ -511,21 +528,42 @@ def email_billing_documents(folio: str, documents, recipients=None):
 
 	doc = _read_folio(folio, lock=True)
 	catalog, selected = _selected_documents(folio, frappe.parse_json(documents))
-	addresses = _recipient_list(recipients or [], explicit=True) or catalog["recipients"]
-	if not addresses:
-		frappe.throw(_("Enter a recipient email address."))
-	signature = json.dumps([sorted(a.casefold() for a in addresses), sorted((d["doctype"], d["name"]) for d in selected)])
-	key = hashlib.sha256(signature.encode()).hexdigest()
-	if frappe.db.get_value("Agent Action Log", {"reference_doctype": "Folio", "reference_name": folio,
-			"action_type": "billing_documents_emailed", "rationale": key,
-			"executed_at": (">", add_to_date(now_datetime(), seconds=-60))}, "name", for_update=True):
-		frappe.throw(_("These documents were emailed within the last 60 seconds."))
+	for item in selected:
+		frappe.has_permission(item["doctype"], ptype="email", doc=item["name"], throw=True)
+	allowed = set.intersection(*[{a.casefold() for a in item["recipients"]} for item in selected])
+	if recipients is None:
+		addresses = [a for a in selected[0]["recipients"] if a.casefold() in allowed]
+		if not addresses:
+			frappe.throw(_("These billing documents have no permitted recipient in common."))
+	else:
+		addresses = _recipient_list(recipients, explicit=True)
+		if not addresses:
+			frappe.throw(_("Enter a recipient email address."))
+		if any(a.casefold() not in allowed for a in addresses):
+			frappe.throw(_("Choose only recipients linked to every selected document."), frappe.PermissionError)
+	document_set = sorted((d["doctype"], d["name"]) for d in selected)
+	key = hashlib.sha256(json.dumps(document_set).encode()).hexdigest()
+	recent = {"reference_doctype": "Folio", "reference_name": folio, "action_type": "billing_documents_emailed",
+		"executed_at": (">", add_to_date(now_datetime(), seconds=-60))}
+	# Keep delivery addresses on the Communication. The audit log only needs
+	# fingerprints of recipients actually queued for this document set.
+	fingerprints = {a: hashlib.sha256((key + a.casefold()).encode()).hexdigest() for a in addresses}
+	requested = set(fingerprints.values())
+	# A locking read under the folio lock also sees the previous sender's commit.
+	for snapshot in frappe.db.get_values("Agent Action Log", {**recent, "rationale": key},
+			"after_snapshot", pluck=True, for_update=True):
+		if requested.intersection(json.loads(snapshot)["queued_recipients"]):
+			frappe.throw(_("These documents were emailed within the last 60 seconds."))
 	invoice = catalog.get("invoice")
-	attachments = [_issue_pdf(doc, item, invoice) for item in selected]
-	primary = invoice or next((d for d in selected if d["doctype"] == "Sales Invoice"), selected[0])
+	attachments = [_issue_pdf(doc, item, invoice, reason) for item in selected]
+	primary = invoice if invoice in selected else next((d for d in selected if d["doctype"] == "Sales Invoice"), selected[0])
 	subject = _("Billing documents for {0}").format(folio)
 	comm = make(doctype=primary["doctype"], name=primary["name"], subject=subject, content=frappe.utils.escape_html(subject),
 		recipients=addresses, attachments=attachments, send_email=1)
+	excluded = {a.casefold() for a in _recipient_list(comm.get("emails_not_sent_to") or [])}
+	sent = [a for a in addresses if a.casefold() not in excluded]
+	not_sent = [a for a in addresses if a.casefold() in excluded]
+	result = {"communication": comm["name"], "sent_to": sent, "not_sent_to": not_sent}
 	log_action("billing_documents_emailed", "Folio", folio, doc.property, rationale=key,
-		after_snapshot={"communication": comm["name"]}, strict=True)
-	return {"communication": comm["name"], "sent_to": addresses}
+		after_snapshot={"communication": comm["name"], "queued_recipients": [fingerprints[a] for a in sent]}, strict=True)
+	return result

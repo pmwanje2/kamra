@@ -111,7 +111,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     <style>{thermal ? "@page { size: auto; margin: 0 }" : "@page { size: A4; margin: 15mm }"}</style>
     <div className="mb-4 flex flex-wrap items-end justify-end gap-3 print:hidden">
       <BillingActions folio={folio} documents={billing?.receipts?.filter(d => d.name === header.receipt_no && (!d.payment || d.payment === payment)) ?? []}
-        recipients={billing?.recipients} onIssued={() => void refreshReceipt()} />
+        reason={reason} onIssued={() => void refreshReceipt()} />
       {needsReason && <label>{t("Reprint reason")}<input className="ms-2 rounded border border-control bg-surface p-2"
         value={reason} onChange={event => setReason(event.target.value)} /></label>}
       <Button disabled={busy || (needsReason && !reason.trim())} onClick={print}>{t("Print")}</Button>

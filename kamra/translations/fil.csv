@@ -167,3 +167,5 @@ Enter a recipient email address.,Ilagay ang email ng tatanggap.
 Select a billing document.,Pumili ng dokumento ng pagsingil.
 These documents were emailed within the last 60 seconds.,Na-email ang mga dokumentong ito sa nakaraang 60 segundo.
 Billing documents for {0},Mga dokumento ng pagsingil para sa {0}
+These billing documents have no permitted recipient in common.,Walang iisang tatanggap na awtorisadong tumanggap ng lahat ng dokumentong ito.
+Choose only recipients linked to every selected document.,Piliin lamang ang mga tatanggap na nakaugnay sa lahat ng napiling dokumento.

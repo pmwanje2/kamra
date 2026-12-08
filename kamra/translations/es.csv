@@ -3250,3 +3250,5 @@ Enter a recipient email address.,Introduzca el correo del destinatario.
 Select a billing document.,Seleccione un documento de facturación.
 These documents were emailed within the last 60 seconds.,Estos documentos se enviaron en los últimos 60 segundos.
 Billing documents for {0},Documentos de facturación de {0}
+These billing documents have no permitted recipient in common.,Estos documentos de facturación no tienen ningún destinatario autorizado en común.
+Choose only recipients linked to every selected document.,Elija únicamente destinatarios vinculados a todos los documentos seleccionados.

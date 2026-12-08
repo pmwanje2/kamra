@@ -7,6 +7,8 @@ interface OutputDocument {
   doctype: "Sales Invoice" | "Payment Entry"
   name: string
   kind?: string
+  recipients?: string[]
+  reprint_reason_required?: number
   payment?: string
   advances?: {payment_entry: string; allocated_amount: number}[]
   outstanding?: number
@@ -17,7 +19,6 @@ interface Catalog {
   invoice?: OutputDocument
   receipts?: OutputDocument[]
   credit_notes?: OutputDocument[]
-  recipients?: string[]
 }
 
 export function useBillingDocuments(folio?: string, revision?: unknown) {
@@ -35,30 +36,38 @@ export function useBillingDocuments(folio?: string, revision?: unknown) {
   return result && result.folio === folio && result.revision === revision ? result.catalog : undefined
 }
 
-export function BillingActions({folio, documents, recipients = [], mode = "document", onIssued}: {
-  folio: string; documents: OutputDocument[]; recipients?: string[]
+export function BillingActions({folio, documents, reason: deskReason, mode = "document", onIssued}: {
+  folio: string; documents: OutputDocument[]; reason?: string
   mode?: "document" | "checkout" | "credit"; onIssued?: () => void
 }) {
   const { t } = useT()
   const [to, setTo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
+  const [reason, setReason] = useState("")
   if (!documents.length) return null
+  const recipients = (documents[0].recipients ?? []).filter(address => documents.every(doc =>
+    doc.recipients?.some(other => other.toLowerCase() === address.toLowerCase())))
+  const issueReason = deskReason ?? reason
   async function issue(email: boolean) {
     setBusy(true)
     setMessage("")
-    const viewer = mode === "credit" ? window.open("", "_blank") : null
+    const viewer = !email && mode === "credit" ? window.open("", "_blank") : null
     if (viewer) viewer.opener = null
     try {
       if (email) {
-        await call("kamra.receipts.email_billing_documents", {folio,
+        const outcome = await call<{sent_to: string[]; not_sent_to: string[]}>("kamra.receipts.email_billing_documents", {folio, reason: issueReason,
           documents: documents.map(({doctype, name}) => ({doctype, name})), recipients: to})
-        setTo(null)
-        setMessage(t("Queued"))
+        setTo(outcome.not_sent_to.length ? outcome.not_sent_to.join(", ") : null)
+        setMessage([
+          outcome.sent_to.length && t("Queued") + ": " + outcome.sent_to.join(", "),
+          outcome.not_sent_to.length && t("Not sent") + ": " + outcome.not_sent_to.join(", "),
+        ].filter(Boolean).join(" · "))
       } else {
         const {doctype, name} = documents[0]
-        const response = await postRaw("/api/method/kamra.receipts.document_pdf", {folio, doctype, name})
-        if (!response.ok || !response.headers.get("content-type")?.includes("application/pdf")) throw new Error(t("Download failed"))
+        const response = await postRaw("/api/method/kamra.receipts.document_pdf", {folio, doctype, name, reason: issueReason})
+        if (!response.ok) throw {status: response.status, body: await response.text()}
+        if (!response.headers.get("content-type")?.includes("application/pdf")) throw new Error(t("Download failed"))
         const url = URL.createObjectURL(await response.blob())
         if (viewer && !viewer.closed) {
           viewer.location.replace(url)
@@ -78,14 +87,16 @@ export function BillingActions({folio, documents, recipients = [], mode = "docum
     finally { setBusy(false) }
   }
   return <span className="inline-flex flex-wrap items-center gap-2 print:hidden">
-    {mode !== "credit" && to === null && <Button type="button" variant="outline" disabled={busy}
+    {deskReason === undefined && documents.some(d => d.reprint_reason_required) && <label>{t("Reprint reason")}
+      <input value={reason} onChange={event => setReason(event.target.value)} className="rounded border border-control bg-surface p-2" /></label>}
+    {to === null && <Button type="button" variant="outline" disabled={busy}
       onClick={() => { setMessage(""); setTo(recipients.join(", ")) }}>
       {mode === "checkout" ? t("Email invoice and receipts") : t("Email")}</Button>}
     {mode !== "checkout" && <Button type="button" variant="outline" disabled={busy} onClick={() => void issue(false)}>
       {mode === "credit" ? t("Print credit note (PDF)") : t("Download PDF")}</Button>}
     {to !== null && <><label>{t("Recipients")} <input value={to} disabled={busy}
       onChange={event => setTo(event.target.value)} className="rounded border border-control bg-surface p-2" /></label>
-      <Button type="button" disabled={busy} onClick={() => void issue(true)}>{t("Send")}</Button>
+      <Button type="button" disabled={busy || !to.trim()} onClick={() => void issue(true)}>{t("Send")}</Button>
       <Button type="button" disabled={busy} variant="outline" onClick={() => setTo(null)}>{t("Cancel")}</Button></>}
     {message && <span role="status">{message}</span>}
   </span>
@@ -95,6 +106,6 @@ export function CheckoutEmail({folio}: {folio: string}) {
   const catalog = useBillingDocuments(folio)
   if (!catalog?.invoice) return null
   const receipts = catalog.receipts?.filter(row => row.kind !== "Refund" && row.kind !== "Security Deposit") ?? []
-  return <BillingActions folio={folio} mode="checkout" recipients={catalog.recipients}
+  return <BillingActions folio={folio} mode="checkout"
     documents={[catalog.invoice, ...receipts]} />
 }

@@ -928,7 +928,7 @@ export default function FolioView() {
             </Button>
           ) : null}
           {!preArrival && printFolio}
-          {isFinal && invoice && <BillingActions key={folio.name} folio={folio.name} documents={[invoice]} recipients={billing?.recipients} />}
+          {isFinal && invoice && <BillingActions key={folio.name} folio={folio.name} documents={[invoice]} />}
           {open && stay.reservation && <details className="relative">
             <summary className="cursor-pointer rounded-lg border border-control px-3 py-1.5 text-sm">{t("More")}</summary>
             <div className="absolute end-0 z-10 whitespace-nowrap rounded-lg bg-surface p-1 shadow">
@@ -1793,7 +1793,7 @@ export default function FolioView() {
                 </>}
                 {chargedCompany
                   ? <p>{t("Charged to {company} account", {company: chargedCompany})}</p>
-                  : <p>{t("Balance due")}: {amount(invoice.outstanding ?? displayedBalance)}</p>}
+                  : invoice.outstanding != null && <p>{t("Balance due")}: {amount(invoice.outstanding)}</p>}
               </section>}
               {data.credit_status || data.credit_notes?.length ? (
                 <div className="space-y-1">

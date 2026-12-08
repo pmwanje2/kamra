@@ -98,3 +98,5 @@ Enter a recipient email address.,Masukkan alamat email penerima.
 Select a billing document.,Pilih dokumen penagihan.
 These documents were emailed within the last 60 seconds.,Dokumen ini telah dikirim lewat email dalam 60 detik terakhir.
 Billing documents for {0},Dokumen penagihan untuk {0}
+These billing documents have no permitted recipient in common.,Tidak ada penerima yang berwenang menerima semua dokumen penagihan ini.
+Choose only recipients linked to every selected document.,Pilih hanya penerima yang terkait dengan semua dokumen yang dipilih.

@@ -2431,3 +2431,5 @@ Enter a recipient email address.,请输入收件人邮箱。
 Select a billing document.,请选择账单文件。
 These documents were emailed within the last 60 seconds.,这些单据已在过去 60 秒内通过邮件发送。
 Billing documents for {0},{0} 的账单文件
+These billing documents have no permitted recipient in common.,这些账单文件没有共同的授权收件人。
+Choose only recipients linked to every selected document.,只能选择与所有选定文件都有关联的收件人。

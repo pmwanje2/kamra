@@ -3250,3 +3250,5 @@ Enter a recipient email address.,أدخل بريد المستلم الإلكتر
 Select a billing document.,اختر مستند فوترة.
 These documents were emailed within the last 60 seconds.,أُرسلت هذه المستندات خلال آخر 60 ثانية.
 Billing documents for {0},مستندات الفوترة لـ {0}
+These billing documents have no permitted recipient in common.,لا يوجد مستلم مشترك مسموح له بتلقي مستندات الفوترة هذه.
+Choose only recipients linked to every selected document.,اختر فقط المستلمين المرتبطين بكل المستندات المحددة.
