@@ -336,3 +336,89 @@ class TestNativeBillingOutput(ReceiptFixture):
 						"BUYER-456", "Buyer <b>A</b>", "Room & breakfast credit", "Room rate correction", "-118", "-100", legend):
 					self.assertIn(token, content)
 		self.assertEqual(lines, [[{"tax": -18, "gross": -118}]] * 2)
+
+
+class TestHistoricalCustomerBilling(ReceiptFixture):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if "erpnext" not in frappe.get_installed_apps():
+			return
+		from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+		# Standalone ERPNext test sites lack these optional bridge links.
+		fields = {}
+		for dt, field in (("Property", "walk_in_customer"), ("Guest", "customer"), ("Corporate Account", "customer")):
+			if not frappe.get_meta(dt).has_field(field):
+				fields[dt] = [dict(fieldname=field, label=field, fieldtype="Link", options="Customer")]
+		create_custom_fields(fields)
+
+	def setUp(self):
+		if "erpnext" not in frappe.get_installed_apps():
+			self.skipTest("Requires native ERPNext billing vouchers")
+		super().setUp()
+
+	def test_submitted_invoice_after_walk_in_customer_changes(self):
+		from frappe.utils import today
+		from erpnext.setup.setup_wizard.operations.install_fixtures import install, install_company
+
+		year = today()[:4]
+		install("Uganda")
+		install_company(frappe._dict(fy_start_date=f"{year}-01-01", fy_end_date=f"{year}-12-31",
+			company_name="UT Historical Seller", company_abbr="UTHS", currency="USD", country="Uganda",
+			chart_of_accounts="Standard"))
+		seller = frappe.get_doc("Company", "UT Historical Seller")
+		prices = frappe.get_doc(dict(doctype="Price List", price_list_name="UT Historical Prices",
+			enabled=1, selling=1, currency="USD")).insert()
+		shared_email = "shared-default@example.org"
+		contact = store_doc("Contact", "UT Historical Contact", first_name="Shared", email_id=shared_email)
+		old = store_doc("Customer", "UT Counter A", customer_name="UT Counter A",
+			customer_primary_contact=contact.name, email_id=shared_email)
+		new = store_doc("Customer", "UT Counter B", customer_name="UT Counter B")
+		store_doc("Dynamic Link", "UT Historical Customer Link", parent=contact.name, parenttype="Contact",
+			parentfield="links", link_doctype="Customer", link_name=old.name)
+		frappe.db.set_value("Property", self.prop, "walk_in_customer", old.name)
+		invoice = frappe.get_doc(dict(doctype="Sales Invoice", customer=old.name, company=seller.name,
+			contact_person=contact.name, contact_email=shared_email, currency="USD", posting_date=today(),
+			selling_price_list=prices.name, price_list_currency="USD", plc_conversion_rate=1,
+			items=[dict(item_name="Room", description="Room", qty=1, rate=100, uom="Nos",
+				income_account=seller.default_income_account, cost_center=seller.cost_center)])).insert()
+		invoice.submit()
+		self.assertEqual(invoice.reload().docstatus, 1)
+		self.assertEqual(invoice.contact_email, shared_email)
+
+		listing = dict(invoice=dict(name=invoice.name, print_format="Hotel Invoice"))
+		documents = [dict(doctype="Sales Invoice", name=invoice.name)]
+		with patch.object(erp_bridge, "bridge_call", return_value=listing), patch.object(frappe, "get_print", return_value=b"%PDF") as render, patch("frappe.core.doctype.communication.email.make", return_value={"name":"COMM"}) as mail:
+			self.assertEqual(receipts.billing_documents(self.folio)["invoice"]["recipients"], [])
+			frappe.db.set_value("Property", self.prop, "walk_in_customer", new.name)
+			self.assertEqual(frappe.get_cached_doc("Property", self.prop).walk_in_customer, new.name)
+			with self.subTest(operation="catalog"):
+				self.assertEqual(receipts.billing_documents(self.folio)["invoice"]["recipients"], [])
+			with self.subTest(operation="email"), self.assertRaises(frappe.PermissionError):
+				receipts.email_billing_documents(self.folio, documents, [shared_email])
+			render.assert_not_called()
+			mail.assert_not_called()
+
+	def test_dedicated_payer_receives_own_customer_voucher(self):
+		window = frappe.get_doc("Folio", self.folio)
+		for dt, address in (("Guest", "guest@example.org"), ("Corporate Account", "billing@example.org")):
+			customer = store_doc("Customer", f"UT Dedicated {dt}", customer_name=f"UT Dedicated {dt}", email_id=address)
+			payment = store_doc("Payment Entry", f"UT-DEDICATED-{dt}", party_type="Customer", party=customer.name)
+			row = window.payments[0]
+			row.payment_entry = payment.name
+			listing = dict(receipts=[dict(payment_entry=payment.name, row=row.idx, print_format="Customer Payment Receipt")])
+			with self.subTest(payer=dt), patch.object(receipts, "_read_folio", return_value=window), patch.object(erp_bridge, "bridge_call", return_value=listing):
+				with self.subTest(linked=False):
+					self.assertEqual(receipts.billing_documents(self.folio)["receipts"][0]["recipients"], [])
+				if dt == "Guest":
+					frappe.db.set_value("Guest", window.guest, {"customer": customer.name, "email": address})
+					window.payee_type = "Guest"
+				else:
+					company = frappe.get_doc(dict(doctype=dt, company_name="UT Dedicated Payer", customer=customer.name,
+						contact_email=address)).insert()
+					window.update(dict(payee_type="Company", payee_company=company.name))
+				self.assertEqual(receipts.billing_documents(self.folio)["receipts"][0]["recipients"], [address])
+				# A second registered payer makes the ERP account ambiguous.
+				frappe.get_doc(dict(doctype="Guest", first_name=f"Other {dt}", customer=customer.name)).insert()
+				self.assertEqual(receipts.billing_documents(self.folio)["receipts"][0]["recipients"], [])
