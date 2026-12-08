@@ -2566,7 +2566,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		day = audit_report.build(PROP_A, TODAY)["periods"][0]
 		self.assertEqual(day["room_summary"]["available_sellable"], 1)
 
-	def _legacy_pos_recovery_after_rename(self, rename_source, pre_upgrade=False):
+	def _legacy_pos_recovery_after_rename(self, rename_source, pre_upgrade=False, delayed=False):
 		from datetime import timedelta
 		from kamra import api
 		from kamra.patches.v48.backfill_native_pos_order import execute
@@ -2580,6 +2580,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		reversal = frappe.db.get_value("Folio Ledger Entry", {"source_name": charge.name,
 		                              "description": "TRANSFER: to " + target}, ["name", "creation"], as_dict=True)
 		frappe.db.set_value("Folio Ledger Entry", reversal.name, "transfer_target_charge", None)
+		action = frappe.db.get_value("Agent Action Log", {"reference_name": target, "action_type": "transfer_charges"},
+		                             ["name", "rationale"], as_dict=True)
 		if rename_source:
 			receipt = frappe.db.get_value("Agent Action Log", {"reference_name": order, "action_type": "post_pos_order"},
 			                              ["name", "rationale"], as_dict=True)
@@ -2588,7 +2590,12 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			if pre_upgrade:
 				# Older rename hooks left the delivery receipt at its original folio name.
 				frappe.db.set_value("Agent Action Log", receipt.name, {"after_snapshot": None, "rationale": receipt.rationale})
-		else:
+			if delayed:
+				frappe.db.set_value("Agent Action Log", action.name, "rationale", action.rationale)
+				comment = frappe.db.get_value("Comment", {"reference_doctype": "Folio", "reference_name": source,
+				                              "comment_type": "Edit", "content": ("like", "%<strong>%")})
+				frappe.db.set_value("Comment", comment, "creation", reversal.creation + timedelta(seconds=7))
+		if delayed or not rename_source:
 			frappe.db.set_value("Folio Ledger Entry", {"source_name": moved.name}, "creation",
 			                    reversal.creation + timedelta(seconds=5))
 			frappe.db.set_value("Agent Action Log", {"reference_name": target, "action_type": "transfer_charges"},
@@ -2607,6 +2614,71 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 
 	def test_legacy_pos_transfer_after_pre_upgrade_source_rename(self):
 		self._legacy_pos_recovery_after_rename(True, pre_upgrade=True)
+
+	def test_delayed_transfer_after_preupgrade_source_rename(self):
+		self._legacy_pos_recovery_after_rename(True, pre_upgrade=True, delayed=True)
+
+	def test_active_block_preserves_closed_nights(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		name = api.create_room_block(PROP_A, self.room, TODAY, d(4), "Maintenance")["name"]
+		advance_business_date(PROP_A)
+		advance_business_date(PROP_A)
+		for field, value in (("from_date", d(1)), ("to_date", d(1)), ("reason", "Owner"),
+		                     ("room", make_room(PROP_A, self.rt, "102"))):
+			with self.subTest(field=field), self.assertRaises(frappe.ValidationError):
+				block = frappe.get_doc("Room Block", name)
+				block.set(field, value)
+				block.save()
+		block = frappe.get_doc("Room Block", name)
+		block.to_date = d(5)
+		block.save()
+		api.release_room_block(name)
+		self.assertEqual(audit_report.build(PROP_A, TODAY)["periods"][0]["room_summary"]["available_sellable"], 1)
+
+	def test_cleared_release_status_after_rollover(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		name = api.create_room_block(PROP_A, self.room, TODAY, d(4), "Maintenance")["name"]
+		api.release_room_block(name)
+		advance_business_date(PROP_A)
+		for status in ("", None):
+			with self.subTest(status=status), self.assertRaises(frappe.ValidationError):
+				block = frappe.get_doc("Room Block", name)
+				block.block_status = status
+				block.save()
+
+	def _paid_cash_bill(self, price):
+		from kamra import cashier
+		outlet, item, _ = self.outlet()
+		frappe.db.set_value("Menu Item", item, "price", price)
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 5)
+		cashier.open_session(PROP_A)
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}], table_no="T1")["order"]
+		pos.pay_order(order, "Cash")
+		frappe.db.set_value("POS Outlet", outlet, "gst_rate", 10)
+		return order
+
+	def test_legacy_paid_bill_reads_receipt(self):
+		order = self._paid_cash_bill(200)
+		frappe.db.set_value("POS Order", order, "settled_bill_gross", 0)
+		self.assertEqual(pos.bill_data(order)["grand_total"], 210)
+
+	def test_rounded_bill_preserves_applied_rate(self):
+		bill = pos.bill_data(self._paid_cash_bill(0.30))
+		self.assertEqual((bill["grand_total"], bill["gst_rate"]), (0.32, 5))
+
+	def test_closed_night_preserves_guest_counts(self):
+		from kamra.business_date import advance_business_date
+		res, _ = self._daily_folio()
+		res.children = 1
+		res.save()
+		advance_business_date(PROP_A)
+		res.adults, res.children = 1, 0
+		res.save()
+		for day, counts in ((TODAY, (2, 1)), (d(1), (1, 0))):
+			room = audit_report.build(PROP_A, day)["periods"][0]["room_summary"]
+			self.assertEqual((room["adults"], room["children"]), counts)
 
 	def test_kwd_checkout_precision(self):
 		from kamra import cashier
