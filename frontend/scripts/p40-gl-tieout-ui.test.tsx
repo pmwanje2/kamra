@@ -89,6 +89,31 @@ it.each([{fingerprint: ""}, {fingerprint: "other"}, {proof: "X"}, {amount: 59999
     expect(completeTieOut(payload)).toBe(false)
   })
 
+it.each([null, {}, [null], [1], ["invoice"], [[]]].map(items => ({items})))(
+  "rejects malformed explained cutoff items $items", ({items}) => {
+    const payload = explainedCutoff()
+    Object.assign(payload.reconciled_timing, {items})
+    expect(completeTieOut(payload)).toBe(false)
+  })
+
+it("accepts an explained cutoff with omitted items", () => {
+  const payload = explainedCutoff()
+  Reflect.deleteProperty(payload.reconciled_timing, "items")
+  expect(completeTieOut(payload)).toBe(true)
+})
+
+it("rejects an oversized JSON timing amount", () => {
+  const payload = explainedCutoff()
+  payload.reconciled_timing.amount = JSON.parse("1e309")
+  expect(completeTieOut(payload)).toBe(false)
+})
+
+it("rejects a matching blank cutoff fingerprint", () => {
+  const payload = explainedCutoff()
+  payload.fingerprint = payload.reconciled_timing.fingerprint = "\ufeff"
+  expect(completeTieOut(payload)).toBe(false)
+})
+
 it("rejects an explained cutoff with a second bucket in variance", () => {
   const payload = explainedCutoff()
   Object.assign(payload.controls[0], {subledger_balance: 250, gl_balance: 251, variance: 1, status: "Variance"})

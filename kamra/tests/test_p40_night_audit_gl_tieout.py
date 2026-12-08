@@ -217,6 +217,31 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 				self.assertIs(check["unverified"], False)
 				self.assertEqual(check["count"], 0)
+				self.assertEqual(check["action"], "The Guest Ledger Clearing difference is explained by post-cutoff consolidation.")
+
+	def test_explained_cutoff_requires_object_items_when_present(self):
+		for items in (None, {}, [None], [1], ["invoice"], [[]]):
+			with self.subTest(items=items):
+				payload = self.siteops_payload(3)
+				payload["reconciled_timing"]["items"] = items
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+		payload = self.siteops_payload(3)
+		del payload["reconciled_timing"]["items"]
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertFalse(check["unverified"])
+
+	def test_explained_cutoff_rejects_oversized_amount(self):
+		payload = self.siteops_payload(3)
+		payload["reconciled_timing"]["amount"] = 10**309
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertTrue(check["unverified"])
+
+	def test_explained_cutoff_rejects_blank_fingerprint(self):
+		payload = self.siteops_payload(3)
+		payload["fingerprint"] = payload["reconciled_timing"]["fingerprint"] = "\ufeff"
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertTrue(check["unverified"])
 
 	def test_siteops_category3_rejects_invalid_evidence(self):
 		for fields in ({"fingerprint": ""}, {"fingerprint": "other"}, {"proof": "X"},
