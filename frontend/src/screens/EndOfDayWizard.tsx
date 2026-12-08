@@ -534,8 +534,6 @@ const SEVERITY_ORDER: Record<string, number> = { block: 0, warn: 1, info: 2 }
 const cash = (v?: string) => (v && v.trim() ? Number(v.trim().replace(/\s/g, "").replace(",", ".")) : NaN)
 
 export default function EndOfDayWizard() {
-  const { t } = useT()
-  const navigate = useNavigate()
   const { property: rawProperty = "" } = useParams()
   const property = decodeURIComponent(rawProperty)
   const syncedPropRef = useRef<string | null>(null)
@@ -552,6 +550,17 @@ export default function EndOfDayWizard() {
     syncedPropRef.current = property
   }, [property])
   const loc = useLocale()
+  return <WizardSession key={property} property={property} loc={loc} />
+}
+
+function WizardSession({ property, loc }: { property: string; loc: ReturnType<typeof useLocale> }) {
+  const { t } = useT()
+  const navigate = useNavigate()
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [params, setParams] = useSearchParams()
   const audit = params.get("audit")
   const { withPin } = useCashierAuth()
@@ -563,11 +572,13 @@ export default function EndOfDayWizard() {
   const [counted, setCounted] = useState<Record<string, string>>({})
   const [runOut, setRunOut] = useState<Record<string, unknown> | null>(null)
 
-  const load = useCallback(async (refusal?: string) => {
+  const load = useCallback(async (refusal?: string, keepNotesFor?: EodState) => {
     try {
       const s = await eodSession(property, audit)
       setState(s)
-      setNotes(s.notes ?? "")
+      if (!keepNotesFor || s.property !== keepNotesFor.property || s.business_date !== keepNotesFor.business_date) {
+        setNotes(s.notes ?? "")
+      }
       setErr(refusal ?? null)
     } catch (e) {
       setErr(refusal ?? serverError(e))
@@ -601,18 +612,20 @@ export default function EndOfDayWizard() {
   }
 
   const ack = (key: string, reason: string, evidence?: string | null) =>
-    act("ack", () => eodAcknowledge(property, key, reason, evidence))
+    state?.property === property
+      ? act("ack", () => eodAcknowledge(state.property, key, reason, evidence, state.business_date))
+      : Promise.resolve(false)
 
   const pendingNotes = useRef<{ property: string; date: string; notes: string; saved: Promise<void> } | null>(null)
   function saveNotes() {
-    if (!state || state.ran) return
+    if (!state || state.property !== property || state.ran) return
     const date = state.business_date
     const pending = pendingNotes.current
     if (pending?.property === property && pending.date === date && pending.notes === notes) return pending.saved
     if (!pending && notes === (state.notes ?? "")) return
     // Blur and Close can arrive together. Queue edits in order and await the same save.
     const saved = (pending?.saved ?? Promise.resolve()).catch(() => {}).then(async () => {
-      await eodProgress(property, { notes, business_date: date })
+      await eodProgress(state.property, { notes, business_date: date })
       setState(s => s?.property === state.property && s?.business_date === date ? { ...s, notes } : s)
     }).finally(() => {
       if (pendingNotes.current?.saved === saved) pendingNotes.current = null
@@ -622,11 +635,12 @@ export default function EndOfDayWizard() {
   }
 
   async function runAudit() {
-    if (!state || !canClose) return
+    if (!state || state.property !== property || !canClose) return
     setBusy("run")
     setErr(null)
     try {
       await saveNotes()
+      if (!mounted.current) return
       // Older outlet gates read the approved cutoff and till keys from the request.
       const cutoff = isCutoffTiming(glTieOutCheck?.summary)
         ? state.acknowledgements.find(a => a.key === "gl_control_tieout" && a.gl_variance_override)
@@ -635,27 +649,31 @@ export default function EndOfDayWizard() {
       const tills = state.checks.find(c => c.key === "open_tills")
       if (glTieOutCheck?.summary?.reconciling_items?.some(item => item.till) &&
           (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
-      const out = await runNightAudit(property, {
+      const out = await runNightAudit(state.property, {
         business_date: state.business_date,
         ...(cutoff && { acknowledge, note: cutoff.note }),
       })
+      if (!mounted.current) return
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
-        setParams({ audit: out.audit })
-        setState(await eodSession(property, out.audit))
+        if (out.audit === audit) await load()
+        else {
+          setState(null)
+          setParams({ audit: out.audit })
+        }
       }
     } catch (e) {
       const refusal = serverError(e)
       setErr(refusal)
-      await load(refusal)
+      await load(refusal, notes !== (state.notes ?? "") ? state : undefined)
     } finally {
       setBusy(null)
     }
   }
 
-  if (err && !state)
+  if (err && state?.property !== property)
     return <p className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">{translate(err)}</p>
-  if (!state) return <p className="text-sm text-muted-ink">{t("Preparing the night audit…")}</p>
+  if (!state || state.property !== property) return <p className="text-sm text-muted-ink">{t("Preparing the night audit…")}</p>
 
   const acked = new Set(state.acknowledgements.map((a) => a.key))
   for (const check of state.checks) {
@@ -1126,7 +1144,7 @@ export default function EndOfDayWizard() {
               d: fmtDay(state.stuck_date.business_date),
             })}
           </p>
-          <Button
+          {state.can_recover && <Button
             variant="outline"
             className="min-h-11 md:min-h-9"
             disabled={busy === "recover"}
@@ -1138,7 +1156,7 @@ export default function EndOfDayWizard() {
             }
           >
             {busy === "recover" ? t("Saving…") : t("Advance date")}
-          </Button>
+          </Button>}
         </div>
       )}
       {err && <p className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink print:hidden">{translate(err)}</p>}
@@ -1146,8 +1164,9 @@ export default function EndOfDayWizard() {
       {state.ran ? (
         <>
           <Message tone="ok">
-            {runOut
-              ? t("Posted {n} room nights, {pkg} package splits, {fc} fixed charges ({amount}), {ns} no-shows. The business date is now {next}.", {
+            {runOut?.already_ran
+              ? t("This audit was already closed. The business date is now {next}.", { next: fmtDay(runOut.next_business_date) })
+              : runOut ? t("Posted {n} room nights, {pkg} package splits, {fc} fixed charges ({amount}), {ns} no-shows. The business date is now {next}.", {
                   n: Number(runOut.room_charges_posted ?? 0),
                   pkg: Number(runOut.package_elements_posted ?? 0),
                   fc: Number(runOut.fixed_charges_posted ?? 0),
@@ -1157,7 +1176,7 @@ export default function EndOfDayWizard() {
                 })
               : t("Room and tax were posted and the business date rolled.")}
           </Message>
-          {runOut && (
+          {runOut && (!runOut.already_ran || runOut.fixed_charges_posted !== undefined) && (
             <AuditSummaryCard
               currency={state.currency}
               summary={{

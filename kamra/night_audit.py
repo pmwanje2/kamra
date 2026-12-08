@@ -1691,6 +1691,10 @@ def rebuild_audit_pack(audit: str):
 	return night_audit_pack(audit)
 
 
+def _can_recover_business_date():
+	return bool(recover_stuck_business_date._kamra_roles.intersection(frappe.get_roles()))
+
+
 def stuck_business_date(property: str) -> dict | None:
 	"""A Completed (or Warnings) run exists for the *current* business date —
 	the roll did not stick after a successful audit. Returns the run, or None."""
@@ -2388,6 +2392,8 @@ def _draft(property: str, bd: str, create: bool = False) -> str | None:
 		if not _lost_create_race(e):
 			raise
 		frappe.db.rollback()
+		# The rollback released any property lock held by a wizard write.
+		_reviewed_business_date(property, str(bd))
 		name = frappe.db.get_value(
 			"Night Audit Run",
 			{"property": property, "business_date": bd, "status": "Draft"},
@@ -2451,6 +2457,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		"reports": _visible_reports(),
 		"stuck_date": stuck,
 		"open_business_date": get_business_date(property),
+		"can_recover": _can_recover_business_date(),
 	}
 	if audit:
 		# a finished run: the wizard resumes at its reports
@@ -2514,6 +2521,18 @@ def eod_session(property: str, audit: str | None = None):
 	return _eod_state(property, audit)
 
 
+def _reviewed_business_date(property: str, reviewed: str | None) -> str:
+	from kamra.business_date import get_business_date
+	if reviewed is None:
+		return get_business_date(property)
+	# Hold the same property lock as close until the draft write completes.
+	open_date = frappe.db.get_value("Property", property, "business_date", for_update=True)
+	current = str(open_date or get_business_date(property))
+	if reviewed != current:
+		frappe.throw(_("The business date has changed. Reload the night audit before saving."))
+	return current
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles(*AUDIT_ROLES)
 def eod_progress(property: str, step: int | None = None,
@@ -2522,15 +2541,9 @@ def eod_progress(property: str, step: int | None = None,
 	"""Save the wizard's place: the current step (1-based), a step's status
 	(`key` + `status`: done | skipped | pending) and the manager notes.
 	A blocked step cannot be marked done - acknowledge it first."""
-	from kamra.business_date import get_business_date
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
-	bd = get_business_date(property)
-	if business_date is not None:
-		# Serialize the review-date check and note write with the close.
-		bd = str(frappe.db.get_value("Property", property, "business_date", for_update=True) or bd)
-		if business_date != bd:
-			frappe.throw(_("The business date has changed. Reload before saving your notes."))
+	bd = _reviewed_business_date(property, business_date)
 	draft = _draft(property, bd, create=True)
 	doc = frappe.get_doc("Night Audit Run", draft)
 	state = _loads(doc.eod_state, {})
@@ -2564,17 +2577,17 @@ def eod_progress(property: str, step: int | None = None,
 
 @frappe.whitelist(methods=["POST"])
 @require_roles(*AUDIT_ROLES)
-def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str | None = None):
+def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str | None = None,
+                    business_date: str | None = None):
 	"""Acknowledge a blocking check with a reason so End of Day can go on.
 	Who and when are recorded on the run and in the Activity log."""
-	from kamra.business_date import get_business_date
 	from kamra.crs import assert_property_access
 	from kamra.savings import log_action
 	assert_property_access(property)
 	reason = (reason or "").strip()
 	if len(reason) < 3:
 		frappe.throw(_("Give a reason for acknowledging this check."))
-	bd = get_business_date(property)
+	bd = _reviewed_business_date(property, business_date)
 	check = next((c for c in run_checks(property, bd) if c["key"] == key), None)
 	if not check:
 		frappe.throw(_("Unknown check: {0}").format(key))
@@ -2743,7 +2756,7 @@ def eod_overview():
 	from kamra.business_date import get_business_date
 	from kamra.no_show import property_now
 	allowed = restricted_properties()
-	can_recover = bool(recover_stuck_business_date._kamra_roles.intersection(frappe.get_roles()))
+	can_recover = _can_recover_business_date()
 	props = frappe.get_all("Property", filters={"disabled": 0},
 	                       fields=["name", "property_name"], order_by="property_name")
 	out = []

@@ -371,6 +371,7 @@
   "Accounting Export": "Export comptable",
   "Accounting export": "Export comptable",
   "Settle the balance before closing this folio.": "Soldez le compte avant de clôturer ce folio.",
+  "This audit was already closed. The business date is now {next}.": "Cet audit était déjà clôturé. La date d’exploitation est maintenant {next}.",
   "This guest is still in house. Use Settle & continue stay.": "Ce client séjourne encore sur place. Utilisez « Régler et poursuivre le séjour ».",
   "accounting export": "export comptable",
   "Accounting GL": "Grand livre comptable",

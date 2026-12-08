@@ -3971,6 +3971,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 	# UnboundLocalError. Default it so the audit runs everywhere.
 	if not getattr(frappe.local, "lang", None):
 		frappe.local.lang = "en"
+	from kamra import night_audit as na
 	from kamra.business_date import ensure_business_date
 	current = frappe.db.get_value("Property", property, "business_date", for_update=True)
 	if not current:
@@ -3984,9 +3985,19 @@ def run_night_audit(property: str, business_date: str | None = None,
 	done = frappe.db.get_value(
 		"Night Audit Run",
 		{"property": property, "business_date": business_date,
-		 "status": ("!=", "Draft")}, "name", for_update=True)
+		 "status": ("!=", "Draft")}, ["name", "room_charges_posted", "amount_posted", "no_shows_flagged", "report_pack"],
+		as_dict=True, for_update=True)
 	if done:
-		return {"already_ran": True, "audit": done, "business_date": business_date}
+		pack = na._loads(done.report_pack, {})
+		summary = pack.get("run") or {}
+		extras = ("fixed_charges_posted", "fixed_charges_amount", "package_elements_posted",
+		          "package_elements_amount", "package_breakage_count", "package_breakage_total")
+		return {
+			"already_ran": True, "audit": done.name, "business_date": business_date,
+			"next_business_date": str(current), "room_charges_posted": done.room_charges_posted,
+			"amount_posted": done.amount_posted, "no_shows_flagged": done.no_shows_flagged,
+			**{key: summary[key] for key in extras if key in summary},
+		}
 	draft_name = frappe.db.get_value(
 		"Night Audit Run",
 		{"property": property, "business_date": business_date,
@@ -4006,7 +4017,6 @@ def run_night_audit(property: str, business_date: str | None = None,
 		               "started.").format(business_date, nowdate()))
 
 	# the checklist, as it stands before anything is posted
-	from kamra import night_audit as na
 	run_at = audit_clock(property)
 	# guests still in past their departure, with na_auto_extend on, stay one
 	# more night before the checklist and the posting run (so it is posted)

@@ -136,6 +136,7 @@ export interface Session {
 }
 
 export interface EodState {
+  can_recover: boolean
   property: string
   property_name: string
   currency?: string
@@ -246,8 +247,8 @@ export const eodProgress = (
   args: { step?: number; key?: string; status?: string; notes?: string; business_date?: string },
 ) => call("kamra.night_audit.eod_progress", { property, ...args })
 
-export const eodAcknowledge = (property: string, key: string, reason: string, expectedEvidence?: string | null) =>
-  call("kamra.night_audit.eod_acknowledge", { property, key, reason, expected_evidence: expectedEvidence })
+export const eodAcknowledge = (property: string, key: string, reason: string, expectedEvidence: string | null | undefined, businessDate: string) =>
+  call("kamra.night_audit.eod_acknowledge", { property, key, reason, expected_evidence: expectedEvidence, business_date: businessDate })
 
 function businessDateChanged<T>(result: T): T {
   window.dispatchEvent(new Event("kamra:business-date"))

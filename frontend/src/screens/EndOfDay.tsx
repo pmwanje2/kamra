@@ -42,7 +42,7 @@ export default function EndOfDay() {
   const [rows, setRows] = useState<OverviewRow[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [histProp, setHistProp] = useState(getCurrentProperty())
-  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyError, setHistoryError] = useState<{ key: string; message: string }>()
   const historyLocale = useLocale(histProp)
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
@@ -68,18 +68,18 @@ export default function EndOfDay() {
   const loadHistory = useCallback(() => {
     if (!histProp) return
     setLoadedHistory(undefined)
-    setHistoryError(null)
+    setHistoryError(undefined)
     let stale = false
     auditHistory(histProp, limit, from, to)
       .then((r) => {
         if (stale) return
         setLoadedHistory({ key: historyKey, rows: r })
-        setHistoryError(null)
+        setHistoryError(undefined)
       })
       .catch((e) => {
         if (stale) return
         setLoadedHistory(undefined)
-        setHistoryError(serverError(e))
+        setHistoryError({ key: historyKey, message: serverError(e) })
       })
     return () => { stale = true }
   }, [histProp, from, to, limit, historyKey])
@@ -320,7 +320,8 @@ export default function EndOfDay() {
                 {history.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-muted-ink">
-                      {historyError ?? t("No audits found.")}
+                      {historyError?.key === historyKey ? historyError.message
+                        : histProp && loadedHistory?.key !== historyKey ? t("Loading…") : t("No audits found.")}
                     </td>
                   </tr>
                 )}
