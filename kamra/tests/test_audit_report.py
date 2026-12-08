@@ -1103,6 +1103,83 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self.assertEqual({r["key"]: r["amount"] for r in guest["components"]},
 		                 {"charges_posted": laundry_total, "pos_transfers": 200})
 
+	def _legacy_window_move(self, source, reservation, window):
+		target = folio_mod.open_window(reservation, window_no=window)
+		rows = frappe.get_all("Folio Charge", filters={"parent": source}, pluck="name")
+		folio_mod.transfer_charges(source, rows, target)
+		# Before K-2, a transfer reversal named the old child and target folio only.
+		frappe.db.sql("""UPDATE `tabFolio Ledger Entry` SET transfer_target_charge=NULL,
+			transfer_source_total=0, transfer_source_ref=NULL
+			WHERE property=%s AND folio=%s AND source_name IN %s AND description=%s""",
+			(PROP_A, source, tuple(rows), "TRANSFER: to " + target))
+		return target
+
+	def test_backfill_edited_legacy_pos_across_two_windows(self):
+		from kamra.business_date import advance_business_date
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		order, folio, charge = self._deliver_tax_free_room_order()
+		frappe.db.set_value("Folio Charge", charge.name, {"description": "Lunch", "native_pos_order": None})
+		advance_business_date(PROP_A)
+		second = self._legacy_window_move(folio, charge.reservation, 2)
+		last = self._legacy_window_move(second, charge.reservation, 3)
+		execute()
+		execute()
+		moved, = frappe.get_doc("Folio", last).charges
+		with self.subTest(check="recovered order"):
+			self.assertEqual(moved.native_pos_order, order)
+		folio_mod.void_charge(last, moved.name, "Returned lunch")
+		day1 = audit_report.build(PROP_A, TODAY)["periods"][0]
+		day2, mtd, ytd = audit_report.build(PROP_A, d(1))["periods"]
+		for period, net, movement in ((day1, 200, 200), (day2, -200, -200), (mtd, 0, 0), (ytd, 0, 0)):
+			with self.subTest(period=period["label"], day=period["to_date"]):
+				revenue = period["revenue_summary"]
+				self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (0, net, net))
+				guest = next(row for row in period["ledger_continuity"] if row["ledger"] == "Guest")
+				self.assertEqual((guest["status"], guest["unexplained"]), ("Balanced", 0))
+				self.assertEqual(guest["components"], [{"key": "pos_transfers", "amount": movement}])
+
+	def test_preupgrade_move_separates_pos_from_manual_order_reference(self):
+		from kamra import api
+		from kamra.business_date import advance_business_date
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		order, folio, charge = self._deliver_tax_free_room_order()
+		frappe.db.set_value("Folio Charge", charge.name, "native_pos_order", None)
+		api.add_folio_charge(folio, "Laundry", f"Laundry ({order})", 200, gst_rate=0)
+		advance_business_date(PROP_A)
+		target = self._legacy_window_move(folio, charge.reservation, 2)
+		execute()
+		execute()
+		self.assertFalse(frappe.db.get_value("Folio Charge", {"parent": target, "charge_type": "Laundry"},
+		                                    "native_pos_order"))
+		day1 = audit_report.build(PROP_A, TODAY)["periods"][0]
+		day2, mtd, ytd = audit_report.build(PROP_A, d(1))["periods"]
+		for period, net in ((day1, 200), (day2, 0), (mtd, 200), (ytd, 200)):
+			with self.subTest(period=period["label"], day=period["to_date"]):
+				revenue = period["revenue_summary"]
+				self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (net, net, 2 * net))
+				guest = next(row for row in period["ledger_continuity"] if row["ledger"] == "Guest")
+				self.assertEqual({r["key"]: r["amount"] for r in guest["components"]},
+				                 {"charges_posted": net, "pos_transfers": net})
+				self.assertEqual(guest["unexplained"], 0)
+
+	def test_legacy_backfill_leaves_indistinguishable_batch_unlinked(self):
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		_, folio, charge = self._deliver_tax_free_room_order()
+		outlet, item, _ = self.outlet()
+		order = pos.create_order(outlet, [{"menu_item": item, "qty": 1}],
+		                         room=self.room, order_type="Room Service")["order"]
+		pos.deliver_order(order)
+		for row in frappe.get_doc("Folio", folio).charges:
+			frappe.db.set_value("Folio Charge", row.name, {"native_pos_order": None, "description": "Lunch"})
+		target = self._legacy_window_move(folio, charge.reservation, 2)
+		execute()
+		self.assertFalse(any(c.native_pos_order for c in frappe.get_doc("Folio", target).charges))
+		self.assertFalse(any(frappe.get_all("Folio Ledger Entry", filters={
+			"folio": folio, "description": "TRANSFER: to " + target}, pluck="transfer_target_charge")))
+
 	def test_upgrade_recovers_native_origin_from_posted_ledger(self):
 		from kamra.patches.v48.backfill_native_pos_order import execute
 		outlet, item, _ = self.outlet()
