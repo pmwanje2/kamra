@@ -113,3 +113,75 @@ it("distinguishes standalone and redacted sheets", () => {
   expect(redacted).not.toContain("No outlets configured")
   expect(redacted).not.toContain("0.00")
 })
+
+function sheet(index: number, pack: Record<string, unknown>) {
+  return renderToStaticMarkup(<StructuredPack selected={index} p={{currency:"USD", ...pack}} printedBy="Auditor" />)
+}
+
+it.each([["UGX","1,235"], ["USD","1,234.56"], ["KWD","1,234.560"]])("formats saved %s decimals", (currency, expected) => {
+  const html = sheet(0, {currency,room_charges:[{room:"00123",standard_rate:"1234.560000000"}]})
+  expect(html).toContain(expected)
+  expect(html).toContain(">00123<")
+})
+
+it.each([[true, 0, "Unverified"], [false, -7, "Out of Balance"]] as const)("checks both tender verification and counted cash (%s, %i)", (unverified, variance, expected) => {
+  const html = sheet(3, {pos_audit:{till_reconciliation_applicable:true,till_variance:[],till_reconciliation:[{mode:"Card",mode_breakdown_unverified:unverified}]},
+    cashier_sessions:[{session:"Shift 9",status:"Closed",variance}]})
+  const till = html.split("<h4>Till reconciliation</h4>")[1]
+  expect(till.match(/<span class="[^"]*">([^<]+)/)?.[1]).toBe(expected)
+  expect(html).toContain("Shift 9")
+})
+
+it("prints settlement inputs and entitlement for each period", () => {
+  const periods = [1,2,3].map(i => ({departmental_reconciliation:{payments:i*91,pass_through:i*92,
+    city_receipts:i*93,write_offs:i*94,delta_g:i*95,delta_a:i*96,delta_x:i*97,delta_d:i*98,
+    package_entitlement:{opening:i*99,movement:i*90,closing:i*89}}}))
+  const html = sheet(3,{audit_report:{periods}})
+  for (const i of [1,2,3]) for (let n=89;n<=99;n++) expect(html).toContain('>'+i*n+'.00<')
+})
+
+it("rejects incomplete GL evidence and renders complete balances", () => {
+  const gl = {status:"Balanced",in_balance:true,total_variance:0,controls:[{}]}
+  expect(sheet(3,{gl_control_tieout:gl})).not.toContain(">Balanced<")
+  expect(sheet(3,{gl_control_tieout:{...gl,controls:[{subledger_balance:102,gl_balance:102,variance:0}]}})).toContain("102.00")
+})
+it.each(["absent","disabled","restricted","unavailable"])("preserves recorded GL cause %s", cause => {
+  expect(sheet(3,{gl_control_tieout:null,gl_control_tieout_cause:cause})).toContain(cause)
+})
+
+it("renders mismatch charge evidence and ledger movements with cause", () => {
+  const pack = {pos_audit:{mismatches:[{reference:"B-9",amount:123,folio_charges:[{charge:"FC-7",folio:"F-9",amount:88}]}]},
+    audit_report:{periods:[{ledger_continuity:[{ledger:"Guest",components:[{key:"deposit_credit",amount:76}],reason:"posting_missing",unexplained:0,status:"Out of Balance"}]}]}}
+  for (const value of ["FC-7","F-9","88.00","123.00","deposit_credit","76.00","posting_missing"]) expect(sheet(3,pack)).toContain(value)
+  expect(sheet(2,pack)).toContain("posting_missing")
+})
+
+it("keeps period currency activity, transfer kinds and counts", () => {
+  const collections = {by_tender_currency:[{mode:"Wire",currency:"KWD",fx_amount:92.123}],modes:[{mode:"Wire",txns:14}],transfers:[{mode:"Internal",internal_transfer:1,amount:8}]}
+  const html = sheet(2,{audit_report:{periods:[{collections:{}},{collections},{collections:{...collections,by_tender_currency:[]}}]}})
+  for (const value of ["92.123",">14<","Internal transfer","Currency breakdown unavailable","Nil activity"]) expect(html).toContain(value)
+})
+
+it("aligns same-name outlet IDs and discloses historical discounts per period", () => {
+  const outlet = (outlet:string,total:number) => ({outlet,name:"Lobby",total,discounts:3})
+  const periods = [[outlet("A",1),outlet("B",2)],[outlet("B",22),outlet("A",11)],[outlet("A",111)]].map(outlets => ({outlets}))
+  const html = sheet(2,{audit_report:{periods}})
+  expect(html).toContain("<td>1.00</td><td>11.00</td><td>111.00</td>")
+  expect(html.match(/Discount breakdown unavailable/g)).toHaveLength(3)
+})
+
+it("retains daily, house posting and drawer detail", () => {
+  const daily = sheet(0,{room_charges:[{stay_date:"2026-03-19",variance_pct:17}],checked_out_settlements:[{reservation:"RES-99",room_revenue:53}],
+    receipt_detail:{receipts:[{reference:"REF-13",payment_kind:"Advance",session:"Till-13"}]},room_status:{out_of_service:4}})
+  for (const s of ["2026-03-19","17","RES-99","53.00","REF-13","Advance","Till-13","Out of service"]) expect(daily).toContain(s)
+  const pos = sheet(1,{cashier_warning:{message:"Till offline"},cashier_sessions:[{foreign_drawers:[{currency:"KWD",variance_fx:1.123}]}],
+    pos_audit:{house_postings:{house:[{room:"101A",folio:"HOUSE-9"}]}}})
+  for (const s of ["Till offline","1.123","101A","HOUSE-9"]) expect(pos).toContain(s)
+})
+
+it("dates live-rebuilt prechecks on the saved exceptions sheet", () => {
+  const Body = REPORTS.find(r=>r.key==="exceptions")!.Body
+  const html = renderToStaticMarkup(<Body p={{prechecks_source:"live_rebuild",rebuilt_at:"2026-06-22 12:34:56"}}/>)
+  expect(html).toContain("2026-06-22 12:34:56")
+  expect(html.toLowerCase()).toContain("rebuilt")
+})

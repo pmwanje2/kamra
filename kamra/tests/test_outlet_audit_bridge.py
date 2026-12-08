@@ -42,6 +42,22 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			self.assertEqual(form["business_date"], TODAY)
 		return self.answers[method]
 
+	def test_optional_discount_split(self):
+		self.answers[outlet_checks.OUTLET_REVENUE] = {"outlets": [{**OUTLET, "discounts": 5, "item_discount": 2, "order_discount": 3}]}
+		row, = outlet_checks.outlet_revenue_summary(PROP_A, TODAY, TODAY)["outlets"]
+		self.assertEqual((row.get("item_discount"), row.get("order_discount")), (2, 3))
+
+	def test_controls_visibility(self):
+		with patch.object(outlet_checks, "_report", return_value={"controls": [], "detail": False}):
+			self.assertIs(outlet_checks.outlet_controls(PROP_A, TODAY, TODAY).get("detail"), False)
+
+	def test_period_settlement_evidence(self):
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			for period in audit_report.build(PROP_A, TODAY)["periods"]:
+				self.assertIn("by_tender_currency", period["collections"])
+				for key in ("payments", "pass_through", "city_receipts", "write_offs", "delta_g", "package_entitlement"):
+					self.assertIn(key, period["departmental_reconciliation"])
+
 	def test_revenue(self):
 		rt = make_room_type(PROP_A, "STD", base_price=1000)
 		res = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In",
