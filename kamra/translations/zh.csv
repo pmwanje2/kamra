@@ -2424,3 +2424,8 @@ Folios with charge transfer history cannot be merged.,有费用转账记录的�
 Create a new room block after the release date.,请在解除锁房日期之后新建锁房记录。
 Inventory details of a released room block cannot be changed.,客房解除封锁后，不能更改该封锁记录的库存信息。
 Room block changes cannot alter closed business dates.,修改房间锁定记录不能影响已结账的营业日。
+Document does not belong to this folio.,此单据不属于此账单。
+Enter a recipient email address.,请输入收件人邮箱。
+Select a billing document.,请选择账单文件。
+These documents were emailed within the last 60 seconds.,这些单据已在过去 60 秒内通过邮件发送。
+Billing documents for {0},{0} 的账单文件

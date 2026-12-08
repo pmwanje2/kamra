@@ -3301,3 +3301,8 @@ Folios with charge transfer history cannot be merged.,Les folios ayant un histor
 Create a new room block after the release date.,Créez un nouveau blocage de chambre après la date de libération.
 Inventory details of a released room block cannot be changed.,Les données d’inventaire d’un blocage de chambre levé ne peuvent pas être modifiées.
 Room block changes cannot alter closed business dates.,La modification d’un blocage de chambre ne peut pas affecter les dates d’exploitation clôturées.
+Document does not belong to this folio.,Ce document ne relève pas de ce folio.
+Enter a recipient email address.,Saisissez l’adresse e-mail d’un destinataire.
+Select a billing document.,Sélectionnez un document de facturation.
+These documents were emailed within the last 60 seconds.,Ces documents ont été envoyés par e-mail au cours des 60 dernières secondes.
+Billing documents for {0},Documents de facturation pour {0}

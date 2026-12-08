@@ -360,3 +360,172 @@ def posted_receipt_action(folio: str, idempotency_key: str) -> dict:
 def receipt_print_preference(property: str) -> str:
 	"""The desk needs this before the click to open a browser print tab."""
 	return get_setting(property, "print_receipt_after_payment")
+
+
+_OUTPUT_ROLES = ("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
+_OUTPUT_FORMATS = {"Sales Invoice": "Hotel Invoice", "Payment Entry": "Customer Payment Receipt"}
+
+
+def _recipient_list(values, explicit=False):
+	from frappe.utils import validate_email_address
+
+	if isinstance(values, str):
+		values = [values]
+	if not isinstance(values, (list, tuple)) or any(v is not None and not isinstance(v, str) for v in values):
+		frappe.throw(_("Enter a valid email address."))
+	addresses = {}
+	for value in (part for v in values if v for part in re.split("[,;]", v)):
+		email = value.strip()
+		if not email:
+			continue
+		if validate_email_address(email) != email or any(c in email for c in "\r\n<>,; "):
+			if explicit:
+				frappe.throw(_("Enter a valid email address."))
+			continue
+		addresses.setdefault(email.casefold(), email)
+	return list(addresses.values())
+
+
+def _charged_company(doc):
+	accounts = {}
+	for row in doc.payments:
+		prefix, _, account = (row.reference or "").partition(":")
+		if row.mode == "Company Credit" and prefix in ("city-ledger", "city-ledger-back"):
+			accounts[account] = accounts.get(account, 0) + _money(row.amount)
+	for account, balance in accounts.items():
+		if balance > 0:
+			return frappe.db.get_value("City Ledger Account", {"name": account, "property": doc.property}, "company")
+	return doc.payee_company if doc.payee_type == "Company" else None
+
+
+def _default_recipients(doc, charged_company):
+	from kamra.ledger import _transfer_company
+
+	res = frappe.get_doc("Reservation", doc.reservation) if doc.reservation else frappe._dict()
+	company = charged_company or _transfer_company(doc)
+	return _recipient_list([
+		frappe.db.get_value("Guest", res.guest, "email") if res.get("guest") else None,
+		res.get("booking_contact_email"),
+		frappe.db.get_value("Corporate Account", company, "contact_email") if company else None,
+	])
+
+
+@frappe.whitelist()
+@require_roles(*_OUTPUT_ROLES)
+def billing_documents(folio: str):
+	from frappe.utils.safe_exec import is_safe_exec_enabled
+	from kamra import erp_bridge
+	from kamra.crs import assert_property_access
+
+	doc = _read_folio(folio)
+	assert_property_access(doc.property)
+	result = erp_bridge.bridge_call("hospitality_kamra.billing_documents", folio=folio) if is_safe_exec_enabled() else None
+	if not result or result.get("available") is False:
+		return dict(available=False, invoice=None, receipts=[], credit_notes=[])
+	invoice = result.get("invoice")
+	notes = [dict(note, doctype="Sales Invoice") for note in result.get("credit_notes") or []]
+	rows = {(r.idx, r.get("payment_entry")): r.name for r in doc.payments if r.mode != "Company Credit"}
+	receipts = []
+	for receipt in result.get("receipts") or []:
+		name = receipt.get("payment_entry")
+		payment = rows.get((receipt.get("row"), name))
+		if name and payment:
+			receipts.append(dict(receipt, doctype="Payment Entry", name=name, payment=payment))
+	company = _charged_company(doc)
+	return dict(available=True, charged_company=company, invoice=dict(invoice, doctype="Sales Invoice") if invoice else None,
+		credit_notes=notes, receipts=receipts, recipients=_default_recipients(doc, company))
+
+
+def _selected_documents(folio, requested):
+	catalog = billing_documents(folio)
+	invoice = catalog.get("invoice")
+	choices = [invoice, *(catalog.get("receipts") or []), *(catalog.get("credit_notes") or [])]
+	owned = {(d["doctype"], d["name"]): d for d in choices if d and d.get("doctype") in _OUTPUT_FORMATS
+		and d.get("name") and d.get("print_format") == _OUTPUT_FORMATS[d["doctype"]]}
+	if not isinstance(requested, list) or not requested:
+		frappe.throw(_("Select a billing document."))
+	selected = {}
+	for item in requested:
+		key = (item.get("doctype"), item.get("name")) if isinstance(item, dict) else None
+		if not key or not all(isinstance(s, str) for s in key) or key not in owned:
+			frappe.throw(_("Document does not belong to this folio."), frappe.PermissionError)
+		selected[key] = owned[key]
+	return catalog, list(selected.values())
+
+
+def _issue_pdf(doc, item, invoice):
+	from kamra.ledger import _insert_folio_reprint
+
+	dt, name = item["doctype"], item["name"]
+	if dt == "Payment Entry":
+		payment = item["payment"]
+		issue = record_receipt_print(doc.name, payment, reason="pdf")
+	else:
+		internal = doc.invoice_number if invoice and name == invoice["name"] else name
+		issue = _insert_folio_reprint(doc.name, doc.property, internal, name, "Guest Folio", "pdf")
+	# SiteOps Before Print computes its preview legend from the history count.
+	# This issue has already been inserted. Apply its locked revision after
+	# the native hook populates the rest of the print context.
+	voucher = frappe.get_doc(dt, name)
+	run_method = voucher.run_method
+
+	def run_print_event(method, *args, **kwargs):
+		result = run_method(method, *args, **kwargs)
+		if method == "before_print":
+			if dt == "Sales Invoice":
+				voucher.flags.hotel_invoice_legend = issue["legend"]
+			else:
+				context = voucher.flags.customer_receipt or {}
+				context["legend"] = issue["legend"]
+				voucher.flags.customer_receipt = context
+		return result
+
+	voucher.run_method = run_print_event
+	try:
+		pdf = frappe.get_print(dt, name, item["print_format"], as_pdf=True, doc=voucher)
+	finally:
+		voucher.run_method = run_method
+	filename = re.sub(r"[^a-zA-Z0-9._-]+", "-", name).strip(".-") or "document"
+	return {"fname": filename + ".pdf", "fcontent": pdf}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles(*_OUTPUT_ROLES)
+def document_pdf(folio: str, doctype: str, name: str):
+	doc = _read_folio(folio, lock=True)
+	catalog, selected = _selected_documents(folio, [dict(doctype=doctype, name=name)])
+	file = _issue_pdf(doc, selected[0], catalog.get("invoice"))
+	frappe.local.response.update(type="download", filename=file["fname"], filecontent=file["fcontent"],
+		content_type="application/pdf")
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles(*_OUTPUT_ROLES)
+def email_billing_documents(folio: str, documents, recipients=None):
+	import hashlib
+	import json
+
+	from frappe.core.doctype.communication.email import make
+	from frappe.utils import add_to_date
+	from kamra.savings import log_action
+
+	doc = _read_folio(folio, lock=True)
+	catalog, selected = _selected_documents(folio, frappe.parse_json(documents))
+	addresses = _recipient_list(recipients or [], explicit=True) or catalog["recipients"]
+	if not addresses:
+		frappe.throw(_("Enter a recipient email address."))
+	signature = json.dumps([sorted(a.casefold() for a in addresses), sorted((d["doctype"], d["name"]) for d in selected)])
+	key = hashlib.sha256(signature.encode()).hexdigest()
+	if frappe.db.get_value("Agent Action Log", {"reference_doctype": "Folio", "reference_name": folio,
+			"action_type": "billing_documents_emailed", "rationale": key,
+			"executed_at": (">", add_to_date(now_datetime(), seconds=-60))}, "name", for_update=True):
+		frappe.throw(_("These documents were emailed within the last 60 seconds."))
+	invoice = catalog.get("invoice")
+	attachments = [_issue_pdf(doc, item, invoice) for item in selected]
+	primary = invoice or next((d for d in selected if d["doctype"] == "Sales Invoice"), selected[0])
+	subject = _("Billing documents for {0}").format(folio)
+	comm = make(doctype=primary["doctype"], name=primary["name"], subject=subject, content=frappe.utils.escape_html(subject),
+		recipients=addresses, attachments=attachments, send_email=1)
+	log_action("billing_documents_emailed", "Folio", folio, doc.property, rationale=key,
+		after_snapshot={"communication": comm["name"]}, strict=True)
+	return {"communication": comm["name"], "sent_to": addresses}

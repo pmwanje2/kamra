@@ -1,3 +1,4 @@
+import { BillingActions, useBillingDocuments } from "./BillingOutput"
 import { useState } from "react"
 import { call, type InvoiceCorrectionResult } from "../lib/api"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -57,6 +58,7 @@ export default function CreditRebillDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<CreditRebillResult | null>(null)
+  const billing = useBillingDocuments(result?.credit_note ? folio.name : undefined, result)
 
   const val = Number(amount)
   const validDecimals =
@@ -133,6 +135,7 @@ export default function CreditRebillDialog({
               {result.credit_note && (
                 <p className="font-mono text-xs text-ink">
                   {t("Credit note")}: {result.credit_note}
+                  <BillingActions folio={folio.name} mode="credit" documents={billing?.credit_notes?.filter(d => d.name === result.credit_note) ?? []} />
                 </p>
               )}
               {result.number && result.number !== result.credit_note && (

@@ -91,3 +91,8 @@ Folios with charge transfer history cannot be merged.,Gästekonten mit früheren
 Create a new room block after the release date.,Legen Sie nach dem Freigabedatum eine neue Zimmersperre an.
 Inventory details of a released room block cannot be changed.,Die Bestandsdaten einer aufgehobenen Zimmersperre können nicht geändert werden.
 Room block changes cannot alter closed business dates.,Änderungen an einer Zimmersperre dürfen abgeschlossene Geschäftstage nicht verändern.
+Document does not belong to this folio.,Dieses Dokument gehört nicht zu diesem Folio.
+Enter a recipient email address.,Geben Sie eine Empfängeradresse ein.
+Select a billing document.,Wählen Sie einen Abrechnungsbeleg.
+These documents were emailed within the last 60 seconds.,Diese Belege wurden in den letzten 60 Sekunden per E-Mail versendet.
+Billing documents for {0},Abrechnungsbelege für {0}
