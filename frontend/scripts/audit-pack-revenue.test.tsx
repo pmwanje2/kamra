@@ -269,7 +269,7 @@ it.each([undefined, "Provider offline"])("renders saved till evidence without pr
 
 it.each([1, 3])("itemizes a closed card count on sheet %i", index => {
   const html = sheet(index, {cashier_sessions: [{session: "Shift B", status: "Closed", variance: 0,
-    expected_cash: 10, counted_cash: 10, payment_modes: [{mode: "Card", expected: 100, counted: 93, difference: -7}]}],
+    expected_cash: 10, counted_cash: 10, payment_modes: [{mode: "Card", expected: 100, counted: 93, difference: 0}]}],
     pos_audit: {status: "Balanced", till_variance: [], till_reconciliation: [{mode: "Card", direct_tenders: 100, expected: 100, difference: 0}]}})
   expect(html).toContain(">Out of Balance<")
   expect(html).toContain("<td>Shift B</td><td>Card</td><td>100.00</td><td>93.00</td><td>-7.00</td>")
@@ -294,4 +294,13 @@ it("activates proof for a saved matched room posting", () => {
   const html = sheet(3, {pos_audit: {room_postings: [{name: "Check A", amount: 10}], mismatches: []}})
   expect(html).toContain(">Room postings matched<")
   expect(html).toContain("Check A")
+})
+
+it.each([1, 3])("confirms a closed Grill variance while Lounge is open on sheet %i", index => {
+  const row = {outlet: "GRILL", mode: "Card", direct_tenders: 100, expected: 93, difference: 7}
+  const html = sheet(index, {cashier_sessions: [
+    {session: "A", outlet: "GRILL", status: "Closed"},
+    {session: "B", outlet: "LOUNGE", status: "Open"},
+  ], pos_audit: {integrated: true, status: "Provisional", till_reconciliation: [row], till_variance: [row]}})
+  expect(html).toContain(">Out of Balance<")
 })

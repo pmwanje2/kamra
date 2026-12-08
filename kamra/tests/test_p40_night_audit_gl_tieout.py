@@ -191,6 +191,12 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		payload["controls"][2].update(subledger_balance=5_000_000_000.01, gl_balance=5_000_000_000)
 		self.assertTrue(self.night_audit._verified_gl_controls(payload))
 
+	def test_malformed_currency_with_explicit_precision(self):
+		for currency in (123, "", " "):
+			with self.subTest(currency=currency):
+				payload = dict(_sample_tieout(), currency=currency, precision=2)
+				self.assertFalse(self.night_audit._verified_gl_controls(payload))
+
 	def test_failed_bridge_invalidates_balanced_controls(self):
 		self.assertFalse(self.night_audit._verified_gl_controls(dict(_sample_tieout(), ok=False)))
 

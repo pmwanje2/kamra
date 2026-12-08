@@ -698,13 +698,22 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertIs(result["integrated"], True)
 
 	def test_closed_card_count_in_discrepancy_summary(self):
-		mode = dict(mode="Card", expected=100, counted=93, difference=-7)
+		mode = dict(mode="Card", expected=100, counted=93, difference=0)
 		session = dict(session="B", status="Closed", expected_cash=10, counted_cash=10, payment_modes=[mode])
 		row = dict(mode="Card", expected=100, direct_tenders=100, difference=0)
 		with patch.object(detail, "_till_reconciliation", return_value=[row]):
 			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": [session]})
 		self.assertEqual(result["status"], "Out of Balance")
-		self.assertIn(dict(session="B", **mode), result["till_variance"])
+		self.assertIn(dict(mode, session="B", difference=-7), result["till_variance"])
+
+	def test_open_lounge_does_not_mask_closed_grill_variance(self):
+		sessions = [dict(session="A", outlet="GRILL", status="Closed"),
+		            dict(session="B", outlet="LOUNGE", status="Open")]
+		row = dict(outlet="GRILL", mode="Card", direct_tenders=100, expected=93, difference=7)
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": sessions})
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertEqual(result["till_variance"], [row])
 
 	def test_uncounted_drawer_with_confirmed_tender_difference(self):
 		session = dict(session="A", status="Closed", foreign_drawers=[dict(currency="EUR", expected_fx=20)])
