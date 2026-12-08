@@ -535,7 +535,7 @@ def pos_audit(property, bd, pack):
 	from kamra import audit_report, outlet_checks
 	from kamra.cashier import tills_required
 	from kamra.erp_books import erp_pos_url
-	from kamra.ledger import _currency_places
+	from kamra.ledger import _currency_places, _round_currency
 
 	integrated = bool(erp_pos_url())
 	summary = audit_report._outlet_data(property, bd, bd)
@@ -571,6 +571,19 @@ def pos_audit(property, bd, pack):
 	for row in house:
 		by_group[row.get("customer_group") or groups.get(row.get("party")) or "Unclassified"].append(row)
 	saved_sessions = pack.get("cashier_sessions") or sessions
+	count_discrepancies = []
+	for session in saved_sessions:
+		if session.get("status") != "Closed":
+			continue
+		for mode in session.get("payment_modes") or []:
+			if mode.get("counted") is None:
+				continue
+			difference = mode.get("difference")
+			if difference is None:
+				difference = flt(mode["counted"]) - flt(mode["expected"])
+			difference = _round_currency(difference, places)
+			if difference:
+				count_discrepancies.append({**mode, "session": session.get("session"), "difference": difference})
 	uncounted = [
 		{"session": session.get("session"), "currency": drawer.get("currency")}
 		for session in saved_sessions if session.get("status") == "Closed"
@@ -586,11 +599,14 @@ def pos_audit(property, bd, pack):
 		return (difference != 0 or flt(session.get("variance")) != 0
 		        or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
 
-	if any(short_or_over(s) for s in saved_sessions):
+	open_session = any(s["status"] == "Open" for s in saved_sessions)
+	closed_sessions = {s["session"] for s in saved_sessions if s.get("session") and s["status"] == "Closed"}
+	confirmed_variance = variance and (not open_session or any(r.get("session") in closed_sessions for r in variance))
+	if count_discrepancies or confirmed_variance or any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"
 	elif uncounted:
 		status = "Unverified"
-	elif any(s["status"] == "Open" for s in saved_sessions):
+	elif open_session:
 		status = "Provisional"
 	elif variance or mismatches:
 		status = "Out of Balance"
@@ -600,5 +616,5 @@ def pos_audit(property, bd, pack):
 	else:
 		status = "Balanced"
 	return {"status": status, "integrated": integrated, "uncounted_foreign_drawers": uncounted, "warnings": warnings, "outlets": summary["outlets"], "payments_by_mode": tenders,
-	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance, "room_postings": postings,
+	        "till_reconciliation_applicable": applicable, "till_reconciliation": tills, "till_variance": variance + count_discrepancies, "room_postings": postings,
 	        "mismatches": mismatches, "house_postings": dict(by_group), "controls": controls}

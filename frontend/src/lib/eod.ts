@@ -63,6 +63,7 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
       total == null || !Number.isFinite(total) || total < 0) return false
   const keys = new Set(rows.map(row => row?.key))
   if (!requiredControls.every(key => keys.has(key))) return false
+  if (tieout?.precision == null && tieout?.currency != null && typeof tieout.currency !== "string") return false
   const places = tieout?.precision ?? (tieout?.currency ? moneyDigits(tieout.currency) : 2)
   if (!Number.isInteger(places) || places < 0 || places > 20) return false
   const scale = 10n ** BigInt(places)

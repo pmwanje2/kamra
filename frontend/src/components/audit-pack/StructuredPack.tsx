@@ -1,6 +1,6 @@
 import { Fragment, useContext, createContext, type ReactNode } from "react"
 import { Badge } from "../ui/badge"
-import { fmtAmount, moneyLocale } from "../../lib/money"
+import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
 import { t } from "../../lib/i18n"
 import { completeTieOut, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
@@ -108,7 +108,7 @@ function warning(w?: Pack) {
 }
 const monetary = new Set((
   "standard_rate booked_rate posted_rate posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
-  "net vat levy gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected difference amount posted food beverage other " +
+  "net vat levy gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected counted difference amount posted food beverage other " +
   "non_alcoholic_beverage alcohol unclassified total gross_total discounts item_discount order_discount service_charge tips round_off direct_payments " +
   "room_postings direct_bill average_check pos_to_pms pos_to_house allowance_applied pms_net pos_net banquet_net property_net property_tax property_gross " +
   "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms lhs rhs payments pass_through city_transfers " +
@@ -254,11 +254,21 @@ function openTill(p: Pack) {
   return p.pos_audit?.status === "Provisional" || p.cashier_sessions?.some((r: Pack) => r.status === "Open")
 }
 function hasTillEvidence(p: Pack) {
+  if (p.pos_audit?.till_reconciliation_applicable === false) return false
   return Boolean(p.cashier_sessions?.length || p.pos_audit?.till_reconciliation_applicable || p.pos_audit?.till_reconciliation?.length)
 }
 function countedDifference(session: Pack) {
   if (session.status === "Closed" && session.counted_cash != null && session.expected_cash != null)
     return Number(session.counted_cash) - Number(session.expected_cash)
+}
+function tenderCounts(p: Pack): Pack[] {
+  const sessions: Pack[] = p.cashier_sessions || []
+  if (!sessions.length) return (p.pos_audit?.till_variance || []).filter((row: Pack) => row.counted != null)
+  return sessions.filter(session => session.status === "Closed").flatMap(session =>
+    (session.payment_modes || []).filter((mode: Pack) => mode.counted != null).map((mode: Pack) => ({
+      ...mode, session: session.session,
+      difference: roundMoney(mode.difference ?? (mode.counted - mode.expected), p.currency),
+    })))
 }
 function tillProof(p: Pack, includeOutletChecks = false) {
   const pos = p.pos_audit || {}
@@ -268,20 +278,25 @@ function tillProof(p: Pack, includeOutletChecks = false) {
     return Number(r.variance ?? 0) !== 0 || (countedDifference(r) ?? 0) !== 0 || r.foreign_drawers?.some((d: Pack) =>
       d.variance_fx != null && Number(d.variance_fx) !== 0)
   })
+  const shortages = tenderCounts(p).filter(mode => mode.difference)
   const affected = [
+    ...shortages.map(r => [r.session, r.mode].filter(Boolean).join(" · ")),
     ...counted.map((r: Pack) => r.session),
     ...rows.filter(r => r.mode_breakdown_unverified || Number(r.difference))
       .map(r => [r.session || r.outlet, r.mode].filter(Boolean).join(" · ")),
   ].filter(Boolean).join(", ")
-  if (counted.length) return status("Out of Balance", affected)
   const uncounted = p.cashier_sessions?.length ? p.cashier_sessions.filter((r: Pack) => r.status === "Closed")
     .flatMap((r: Pack) => (r.foreign_drawers || [])
       .filter((d: Pack) => Number(d.expected_fx ?? 0) !== 0 && d.counted_fx == null)
       .map((d: Pack) => [r.session, d.currency].filter(Boolean).join(" · ")))
     : (pos.uncounted_foreign_drawers || []).map((d: Pack) => [d.session, d.currency].filter(Boolean).join(" · "))
+  const open = openTill(p)
+  const closed = new Set((p.cashier_sessions || []).filter((r: Pack) => r.status === "Closed").map((r: Pack) => r.session).filter(Boolean))
+  const variances = [...(pos.till_variance || []), ...rows.filter(r => Number(r.difference))]
+  if (counted.length || shortages.length || variances.some(r => !open || closed.has(r.session)))
+    return <>{status("Out of Balance", affected)}{uncounted.length > 0 && status("Unverified", uncounted.join(", "))}</>
   if (uncounted.length) return status("Unverified", uncounted.join(", "))
-  if (openTill(p)) return status("Provisional", affected || t("Open till"))
-  if (pos.till_variance?.length || rows.some(r => Number(r.difference))) return status("Out of Balance", affected)
+  if (open) return status("Provisional", affected || t("Open till"))
   if (includeOutletChecks && (pos.mismatches?.length || pos.status === "Out of Balance")) return status("Out of Balance", affected)
   if (includeOutletChecks && (pos.controls?.status === "Unverified" || pos.status === "Unverified")) return status("Unverified", affected)
   if (pos.warnings?.length || p.cashier_warning || !pos.till_variance || rows.some(r => r.mode_breakdown_unverified))
@@ -293,6 +308,7 @@ function tillTables(p: Pack) {
   return (
     <>
       {warning(p.cashier_warning)}
+      <Table title="Tender" rows={tenderCounts(p)} fields="session mode expected counted difference" />
       <Table title="Foreign drawers" rows={(p.cashier_sessions || []).flatMap((r: Pack) =>
         (r.foreign_drawers || []).map((drawer: Pack) => ({...drawer, session:r.session})))} fields="session currency expected_fx counted_fx variance_fx" />
       <Table
@@ -311,6 +327,27 @@ function tillTables(p: Pack) {
       {pos?.till_reconciliation?.some((r: Pack) => r.mode_breakdown_unverified) &&
         status("Unverified", t("Tender breakdown unavailable"))}
     </>
+  )
+}
+function roomPostingTable(pos: Pack) {
+  return (
+    <Table
+      title="Outlet postings to rooms"
+      rows={pos.room_postings?.map((r: Pack) => ({
+        ...r,
+        bill_no: r.bill_no || r.name,
+        amount: r.total ?? r.amount,
+        status:
+          pos.mismatches?.some((m: Pack) => m.reference === (r.bill_no || r.name)) ||
+          r.mismatch ||
+          r.room_mismatch
+            ? "Out of Balance"
+            : pos.warnings?.length || !Array.isArray(pos.mismatches)
+              ? "Unverified"
+              : "Room postings matched",
+      }))}
+      fields="outlet bill_no room folio guest_name amount folio_charge status"
+    />
   )
 }
 function Pos({ p }: { p: Pack }) {
@@ -385,23 +422,7 @@ function Pos({ p }: { p: Pack }) {
         </div>
       )}
       {tillTables(p)}
-      <Table
-        title="Outlet postings to rooms"
-        rows={pos.room_postings?.map((r: Pack) => ({
-          ...r,
-          bill_no: r.bill_no || r.name,
-          amount: r.total ?? r.amount,
-          status:
-            pos.mismatches?.some((m: Pack) => m.reference === (r.bill_no || r.name)) ||
-            r.mismatch ||
-            r.room_mismatch
-              ? "Out of Balance"
-              : pos.warnings?.length || !Array.isArray(pos.mismatches)
-                ? "Unverified"
-                : "Room postings matched",
-        }))}
-        fields="outlet bill_no room folio guest_name amount folio_charge status"
-      />
+      {roomPostingTable(pos)}
       <Table
         title="Mismatch"
         rows={pos.mismatches}
@@ -635,7 +656,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
           {(pos.warnings || []).map((w: Pack, i: number) => (
             <Fragment key={i}>{warning(w)}</Fragment>
           ))}
-          <h4>{t("Outlet postings to rooms")}</h4>
+          {pos.room_postings?.length ? roomPostingTable(pos) : <h4>{t("Outlet postings to rooms")}</h4>}
           {status(
             pos.mismatches?.length
               ? "Out of Balance"
@@ -744,7 +765,7 @@ export function StructuredPack({
     !!(
       p.departmental_reconciliation ||
       p.gl_control_tieout || p.gl_control_tieout_cause || hasTillEvidence(p) ||
-      p.pos_audit?.mismatches?.length ||
+      p.pos_audit?.room_postings?.length || p.pos_audit?.mismatches?.length ||
       periods.some((r) => r.departmental_reconciliation || r.usali_departments?.length || r.ledger_continuity?.length || r.outlet_reconciliation?.length)
     ),
   ]
