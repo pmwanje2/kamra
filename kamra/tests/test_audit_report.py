@@ -2708,6 +2708,28 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				self.assertEqual((period["tax"], row["gross"], row["direct_tenders"], row["difference"]),
 				                 (tax, expected, expected, 0))
 
+	def test_packless_replay_uses_recorded_amounts_and_preserves_redaction(self):
+		from kamra import api, night_audit
+		from kamra.tests.audit_fixtures import ensure_user
+		self._daily_folio()
+		with (patch.object(night_audit, "build_pack", side_effect=RuntimeError("Pack unavailable")) as build,
+		      patch.object(frappe, "log_error"),
+		      patch("kamra.fixed_charges.post_fixed_charges_for_date", return_value={"count": 1, "amount": 35})):
+			run = folio_mod.run_night_audit(PROP_A)
+		self.assertEqual(build.call_count, 2)
+		fields = ("fixed_charges_amount", "package_elements_amount", "package_breakage_total")
+		for role in ("Finance", "Front Desk"):
+			user = ensure_user("ut-replay-" + role.lower().replace(" ", "-") + "@kamra.local", [role])
+			frappe.set_user(user)  # nosemgrep: frappe-setuser -- exercise replay as the assigned role
+			try:
+				result = api.run_night_audit(PROP_A, run["business_date"])
+				with self.subTest(role=role):
+					self.assertEqual({k: result[k] for k in fields if k in result},
+					                 {k: run[k] for k in fields} if role == "Finance" else {})
+					self.assertNotIn("fixed_charges_posted", result)
+			finally:
+				frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore the fixture
+
 	def test_close_totals_rebuilt_without_pack_summary(self):
 		import json
 		from kamra import night_audit

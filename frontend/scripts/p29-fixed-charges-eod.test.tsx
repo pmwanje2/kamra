@@ -132,6 +132,16 @@ describe("FixedChargesPanel & EndOfDayWizard Step 9 Summary (P29 + P41)", () => 
     )
   })
 
+  it("shows a known fixed amount without inventing a missing count", async () => {
+    await act(async () => {
+      root.render(<AuditSummaryCard summary={{ fixed_charges_amount: 35 }} />)
+    })
+    const label = Array.from(host.querySelectorAll("span")).find(el => el.textContent === "Fixed charges posted")
+    const tile = label?.parentElement?.parentElement
+    expect(tile?.textContent).toContain("35")
+    expect(tile?.querySelector(".text-lg")?.textContent).not.toBe("0")
+  })
+
   it("renders AuditSummaryCard and EndOfDayWizard with exact 0dp/3dp precision and Step 9 itemised counts", async () => {
     adoptUiLocale({ currency: "KWD", currency_symbol: "KD ", locale: "en-US" })
     await act(async () => {

@@ -572,6 +572,23 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			with self.subTest(role=role), patch.object(frappe, "get_roles", return_value=[role]):
 				self.assertEqual(na_mod._eod_state(PROP_A)["can_recover"], expected)
 
+	def test_spring_gap_daily_deadline_for_display_and_execution(self):
+		day, bd = "2026-03-08", "2026-03-07"
+		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})
+		self.setting("night_audit_time", "02:30")
+		self.setting("night_audit_auto", 0, PROP_B)
+		self.result = {"held": True, "business_date": bd}
+		with patch(__name__ + ".TODAY", day), patch("frappe.utils.get_system_timezone", return_value="America/New_York"):
+			for now in (get_datetime(bd + " 18:00:00"), get_datetime(day + " 01:45:00")):
+				with self.subTest(now=now):
+					self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), day + " 03:00:00")
+			for tick in ("03:00", "03:15"):
+				frappe.db.delete("Night Audit Log", {"property": PROP_A})
+				self.calls.clear()
+				self.tick(tick)
+				with self.subTest(tick=tick):
+					self.assertEqual(self.calls, [PROP_A])
+
 	def test_held_retry_waits_sixty_elapsed_minutes_over_spring_forward(self):
 		day, bd = "2026-03-08", "2026-03-07"
 		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})

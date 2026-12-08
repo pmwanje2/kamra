@@ -324,6 +324,54 @@ class TestApprovalEvidence(AuditTestCase):
 				                   expected_evidence="current", **fields)
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
+	def test_request_snapshot_is_renewed_before_property_lock(self):
+		from unittest.mock import patch
+		from kamra import night_audit
+
+		def close():
+			api.run_night_audit(PROP_A, TODAY)
+
+		def approve():
+			night_audit.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed evidence", business_date=TODAY)
+
+		sql = frappe.db.sql
+		for endpoint in (close, approve):
+			events = []
+			def trace(query, *args, **kwargs):
+				statement = str(query).upper()
+				if "SELECT" in statement:
+					events.append("lock" if "TABPROPERTY" in statement and "FOR UPDATE" in statement else "read")
+				return sql(query, *args, **kwargs)
+
+			with (self.subTest(endpoint=endpoint.__name__), patch.object(frappe, "in_test", False),
+			      patch.object(frappe.db, "transaction_writes", 0), patch.object(frappe.db, "sql", side_effect=trace),
+			      patch.object(frappe.db, "rollback", side_effect=lambda **kw: events.append("savepoint" if kw.get("save_point") else "refresh"))):
+				with self.assertRaises(frappe.ValidationError):
+					endpoint()
+				self.assertIn("refresh", events)
+				self.assertEqual(events[events.index("refresh") + 1], "lock")
+
+	def test_whitelisted_close_fingerprint_alias(self):
+		args = dict(property=PROP_A, business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
+		            note="Reviewed the current evidence", gl_variance_fingerprint="current")
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			frappe.call(api.run_night_audit, **args, expected_evidence="different")
+		self.payload.update(category="2-hard", approvable=False, fingerprint="changed")
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+			frappe.call(api.run_night_audit, **args)
+		self.payload.update(category="2", approvable=True, fingerprint="current")
+		self.assertEqual(frappe.call(api.run_night_audit, **args)["acknowledged"], ["gl_control_tieout"])
+
+	def test_inline_review_supersedes_stale_draft(self):
+		from kamra import night_audit
+		key = "gl_control_tieout"
+		night_audit.eod_acknowledge(PROP_A, key, "Reviewed earlier evidence", "current", YESTERDAY)
+		self.payload["fingerprint"] = "updated"
+		note = "Reviewed the updated evidence"
+		result = api.run_night_audit(PROP_A, YESTERDAY, acknowledge=[key], note=note, expected_evidence="updated")
+		row, = frappe.parse_json(frappe.db.get_value("Night Audit Run", result["audit"], "acknowledgements"))
+		self.assertEqual((row["by"], row["note"], row["evidence"]), (self.manager, note, "updated"))
+
 	def test_inline_close_requires_matching_displayed_evidence(self):
 		args = dict(property=PROP_A, business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
 		            note="Reviewed the clearing total")
