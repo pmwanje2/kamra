@@ -989,13 +989,27 @@ def _verified_gl_controls(result):
 	if category in (3, "3") or result.get("reconciliation") == "explained":
 		timing = result.get("reconciled_timing")
 		fingerprint = result.get("fingerprint")
-		return (category in (3, "3") and result.get("reconciliation") == "explained"
+		if not (category in (3, "3") and result.get("reconciliation") == "explained"
 		        and isinstance(timing, dict) and timing.get("proof") == "P"
-		        and isinstance(timing.get("items", []), list)
-		        and all(isinstance(item, dict) for item in timing.get("items", []))
-		        and isinstance(fingerprint, str) and bool(fingerprint.replace("\ufeff", "").strip())
-		        and timing.get("fingerprint") == fingerprint and finite(timing.get("amount"))
-		        and clearing_units + minor_units(timing["amount"]) == 0 and other_balanced
+		        and isinstance(fingerprint, str) and fingerprint.replace("\ufeff", "").strip()
+		        and timing.get("fingerprint") == fingerprint and finite(timing.get("amount"))):
+			return False
+		amount_units = minor_units(timing["amount"])
+		for field, expected in (("unexplained_variance", 0), ("timing_variance", clearing_units)):
+			value = result.get(field)
+			if value is not None and (not finite(value) or minor_units(value) != expected):
+				return False
+		if "items" in timing:
+			if not isinstance(timing["items"], list):
+				return False
+			item_total = 0
+			for item in timing["items"]:
+				if not isinstance(item, dict) or not finite(item.get("amount")):
+					return False
+				item_total += minor_units(item["amount"])
+			if item_total != amount_units:
+				return False
+		return (clearing_units + amount_units == 0 and other_balanced
 		        and result.get("in_balance") is True and result.get("status") == "Balanced")
 	return ((balanced == (total <= tolerance))
 	        and result.get("in_balance") is balanced

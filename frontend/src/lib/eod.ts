@@ -120,14 +120,28 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
   const category3 = tieout?.category === 3 || tieout?.category === "3"
   if (category3 || tieout?.reconciliation === "explained") {
     const timing = tieout?.reconciled_timing
-    return category3 && tieout?.reconciliation === "explained" &&
-      timing != null && typeof timing === "object" && !Array.isArray(timing) && timing.proof === "P" &&
-      (!("items" in timing) || (Array.isArray(timing.items) && timing.items.every(item =>
-        item !== null && typeof item === "object" &&
-        (Object.getPrototypeOf(item) === Object.prototype || Object.getPrototypeOf(item) === null)))) &&
-      typeof tieout.fingerprint === "string" && tieout.fingerprint.trim().length > 0 &&
-      timing.fingerprint === tieout.fingerprint && Number.isFinite(timing.amount) &&
-      clearingUnits + minorUnits(timing.amount) === 0n && otherBalanced &&
+    if (!category3 || tieout?.reconciliation !== "explained" ||
+        timing == null || typeof timing !== "object" || Array.isArray(timing) || timing.proof !== "P" ||
+        typeof tieout.fingerprint !== "string" || !tieout.fingerprint.trim() ||
+        timing.fingerprint !== tieout.fingerprint || !Number.isFinite(timing.amount)) return false
+    const amountUnits = minorUnits(timing.amount)
+    const {unexplained_variance, timing_variance} = tieout
+    if (unexplained_variance != null &&
+        (!Number.isFinite(unexplained_variance) || minorUnits(unexplained_variance) !== 0n)) return false
+    if (timing_variance != null &&
+        (!Number.isFinite(timing_variance) || minorUnits(timing_variance) !== clearingUnits)) return false
+    if ("items" in timing) {
+      if (!Array.isArray(timing.items)) return false
+      let itemTotal = 0n
+      for (const item of timing.items) {
+        if (item === null || typeof item !== "object") return false
+        const prototype = Object.getPrototypeOf(item)
+        if ((prototype !== Object.prototype && prototype !== null) || !Number.isFinite(item.amount)) return false
+        itemTotal += minorUnits(item.amount)
+      }
+      if (itemTotal !== amountUnits) return false
+    }
+    return clearingUnits + amountUnits === 0n && otherBalanced &&
       tieout.in_balance === true && tieout.status === "Balanced"
   }
   return (balanced === (total <= tolerance)) &&
