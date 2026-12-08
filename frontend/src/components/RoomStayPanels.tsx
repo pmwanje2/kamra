@@ -7,7 +7,7 @@
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
-import { usePostedReceipt } from "./DepositPanel"
+import { PostedReceiptLinks, type ReceiptRow, usePostedReceipt } from "./DepositPanel"
 import { call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { fmtMoney, sellsAlcohol, useLocale } from "../lib/money"
@@ -221,6 +221,7 @@ export function GuestRequests({ d, onChanged }: { d: RoomDetail; onChanged: () =
 // --- Folio and billing ------------------------------------------------------
 
 interface FolioRow {
+  receipts?: ReceiptRow[]
   name: string
   folio_type: string
   status: string
@@ -336,7 +337,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
           )}
         </Note>
       )}
-      {receipt && <a className="text-accent-ink underline" href={receipt.href}>{t("Print receipt")}</a>}
+      <PostedReceiptLinks rows={folios?.flatMap(f => f.receipts ?? [])} recent={receipt && folios?.some(f => f.name === receipt.folio) ? [receipt] : []} />
       {ok && <Note tone="ok">{ok}</Note>}
 
       <h3 className="mb-2 text-sm font-semibold text-ink">{t("Folios")}</h3>

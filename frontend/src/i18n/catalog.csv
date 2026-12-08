@@ -2029,7 +2029,7 @@ Departures not checked out exist. Check them out or extend the stay.,Departures 
 Departures pending,Departures pending,مغادرة معلّقة,Salidas pendientes,Saídas pendentes,待离店,Départs en attente,screens/EndOfDay.tsx,,translated
 Departures still in house,Departures still in house,مغادرون ما زالوا في الفندق,Huéspedes con salida prevista que siguen alojados,Saídas pendentes no hotel,仍在住的应离店宾客,Départs encore présents,,,translated
 Departures still in house block the audit,Departures still in house block the audit,المغادرون المقيمون يوقفون التدقيق,Las salidas pendientes de registrar bloquean la auditoría,Saídas ainda no hotel bloqueiam a auditoria,仍在住的应离店宾客会阻断夜审,Les départs encore présents bloquent l'audit,,,translated
-Deposit,Deposit,عربون,Anticipo de reserva,Adiantamento,预付款,Acompte / Caution,components/CheckOutDialog.tsx; components/DepositPanel.tsx; components/GroupControl.tsx; components/RoomStayPanels.tsx; screens/CRS.tsx; screens/FolioView.tsx,,translated
+Deposit,Deposit,عربون,Anticipo de reserva,Adiantamento,预付款,Acompte / Caution,components/DepositPanel.tsx; screens/FolioView.tsx,,translated
 Deposit & close-out,Deposit & close-out,العربون والإقفال,Depósito y cierre del evento,Depósito e encerramento,押金与结算,Caution et clôture,screens/BanquetFunction.tsx,,translated
 Deposit amount,Deposit amount,,Importe del anticipo,Valor do sinal / adiantamento,押金金额,Montant de la caution,components/GroupControl.tsx,,needs_translation
 Deposit and advance,Deposit and advance,التأمين والدفعة المقدمة,Depósito de garantía y anticipo,Depósito e adiantamento,押金与预付款,Caution et acompte,components/CheckInDialog.tsx; screens/settings/cards.tsx,,translated
@@ -5040,7 +5040,7 @@ Print all,Print all,طباعة الكل,Imprimir todo,Imprimir tudo,全部打印
 Print an invoice,Print an invoice,طباعة فاتورة,Imprimir una factura,Imprimir uma fatura,打印发票,Imprimer une facture,,,translated
 Print bill,Print bill,طباعة الفاتورة,Imprimir cuenta,Imprimir fatura,打印账单,Imprimer la note,screens/POS.tsx; screens/pos/PosSidePanel.tsx,,translated
 Print final reports,Print final reports,طباعة التقارير النهائية,Imprimir informes finales,Imprimir relatórios finais,打印最终报表,Imprimer les rapports finaux,,,translated
-Print folio,Print folio,طباعة كشف الحساب,Imprimir folio,Imprimir extrato,打印客账,Imprimer le folio,screens/FolioView.tsx,,translated
+Print folio,Print folio,طباعة كشف الحساب,Imprimir folio,Imprimir extrato,打印客账,Imprimer le folio,components/CheckOutDialog.tsx; screens/FolioView.tsx,,translated
 Print for {printer},Print for {printer},طباعة لـ {printer},Imprimir para {printer},Imprimir para {printer},打印到 {printer},Imprimer pour {printer},screens/Kitchen.tsx,printer,translated
 Print GRC,Print GRC,طباعة بطاقة التسجيل,Imprimir ficha de registro,Imprimir GRC,打印入住登记卡,Imprimer la fiche de police,screens/RegistrationCard.tsx,,translated
 Print invoice,Print invoice,طباعة الفاتورة,Imprimir factura,Imprimir fatura,打印发票,Imprimer la facture,components/CheckOutDialog.tsx; screens/FolioView.tsx; screens/Receivables.tsx,,translated
@@ -6497,7 +6497,7 @@ Test,Test,اختبار,Prueba,Teste,测试,Tester,,,translated
 Test connection,Test connection,اختبار الاتصال,Probar conexión,Conexão de teste,测试连接,Tester la connexion,screens/settings/cards.tsx,,translated
 Test event delivered.,Test event delivered.,تم تسليم حدث الاختبار.,Evento de prueba entregado.,Evento de teste entregue.,测试事件已投递。,Événement de test livré.,screens/settings/WebhooksPage.tsx,,translated
 Test failed,Test failed,فشل الاختبار,Prueba fallida,Teste falhou,测试失败,Échec du test,screens/settings/WebhooksPage.tsx,,translated
-Test fiscal number - not a valid tax invoice,Test fiscal number - not a valid tax invoice,رقم ضريبي تجريبي - ليست فاتورة ضريبية صالحة,Número fiscal de prueba - no es una factura fiscal válida,Número fiscal de teste - não é uma fatura fiscal válida,测试税号 - 非有效税务发票,Numéro fiscal de test — facture fiscale non valide,components/FiscalDocument.tsx,,translated
+Test fiscal number - not a valid tax invoice,Test fiscal number - not a valid tax invoice,رقم ضريبي تجريبي - ليست فاتورة ضريبية صالحة,Número fiscal de prueba - no es una factura fiscal válida,Número fiscal de teste - não é uma fatura fiscal válida,测试税号 - 非有效税务发票,Numéro fiscal de test — facture fiscale non valide,components/CheckOutDialog.tsx; components/FiscalDocument.tsx,,translated
 Test mode,Test mode,وضع الاختبار,Modo de prueba,Modo de teste,测试模式,Mode test,,,translated
 TEST PAGE,TEST PAGE,صفحة اختبار,PÁGINA DE PRUEBA,PÁGINA DE TESTE,测试页,PAGE DE TEST,lib/thermal.ts,,translated
 Test page sent to {ip}.,Test page sent to {ip}.,أُرسلت صفحة الاختبار إلى {ip}.,Página de prueba enviada a {ip}.,Página de teste enviada para {ip}.,测试页已发送至 {ip}。,Page de test envoyée à {ip}.,screens/KitchenPrinters.tsx,ip,translated
@@ -8042,7 +8042,7 @@ ORIGINAL,ORIGINAL,أصل,ORIGINAL,ORIGINAL,原件,ORIGINAL,screens/PaymentReceip
 Paid to date,Paid to date,إجمالي المدفوع حتى الآن,Total pagado hasta la fecha,Total pago até à data,累计已付,Total versé à ce jour,screens/PaymentReceipt.tsx,,translated
 Payment Receipt,Payment Receipt,إيصال دفع,Recibo de pago,Recibo de pagamento,付款收据,Reçu de paiement,screens/PaymentReceipt.tsx,,translated
 Payment received against guest folio.,Payment received against guest folio.,تم استلام الدفعة لحساب النزيل.,Pago recibido para la cuenta del huésped.,Pagamento recebido para a conta do hóspede.,已收到客账付款。,Paiement reçu pour le folio du client.,screens/PaymentReceipt.tsx,,translated
-Print receipt,Print receipt,طباعة الإيصال,Imprimir recibo,Imprimir recibo,打印收据,Imprimer le reçu,components/DepositPanel.tsx; screens/FolioView.tsx,,translated
+Print receipt,Print receipt,طباعة الإيصال,Imprimir recibo,Imprimir recibo,打印收据,Imprimer le reçu,components/CheckOutDialog.tsx; components/DepositPanel.tsx; screens/FolioView.tsx,,translated
 Print receipt after payment,Print receipt after payment,طباعة الإيصال بعد الدفع,Imprimir recibo después del pago,Imprimir recibo após o pagamento,收款后打印收据,Imprimer le reçu après le paiement,settings.py,,translated
 Receipt No.,Receipt No.,رقم الإيصال,N.º de recibo,N.º do recibo,收据编号,N° de reçu,screens/PaymentReceipt.tsx,,translated
 Receipt paper,Receipt paper,ورق الإيصال,Papel del recibo,Papel do recibo,收据纸张,Papier du reçu,settings.py,,translated

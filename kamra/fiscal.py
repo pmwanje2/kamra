@@ -66,7 +66,7 @@ def _unverified() -> dict:
 	}
 
 
-def fiscal_status(folio) -> dict | None:
+def fiscal_status(folio, *, reader_lookup=None) -> dict | None:
 	"""The fiscal document of a closed folio, or None where there is none to read:
 	an open folio (a provisional bill) or a site without the bridge."""
 	if folio.status != "Closed":
@@ -76,7 +76,7 @@ def fiscal_status(folio) -> dict | None:
 	from kamra.erp_bridge import get_bridge_script
 
 	try:
-		script = get_bridge_script(FISCAL_DOCUMENT)
+		script = (reader_lookup or get_bridge_script)(FISCAL_DOCUMENT)
 		if script is None:
 			return None
 		from kamra.erp_bridge import call_bridge_script

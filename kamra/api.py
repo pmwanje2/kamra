@@ -3797,6 +3797,13 @@ def reservation_folios(reservation: str):
 			r["company"] = r.payee_company or group_company or stay_company
 		if r.payee_type == "Travel Agent" and r.payee_agent:
 			r["agent_name"] = agent_names.get(r.payee_agent) or r.payee_agent
+	from kamra.folio import receipt_rows
+	by_name = {r.name: r for r in rows}
+	for r in rows:
+		r["receipts"] = []
+	if by_name:
+		for receipt in receipt_rows({"name": ("in", list(by_name)), "property": property}):
+			by_name[receipt.folio]["receipts"].append(receipt)
 	_filter_folio_invoice_refs(rows, property)
 	return rows
 
@@ -14343,7 +14350,7 @@ def group_detail(group_booking: str):
 		fields=["name", "phone"], as_list=True))
 	# each room's own bill (extras, and the room when it pays its own):
 	# what that guest still owes at check-out
-	from kamra.folio import credit_note_positions, sales_invoice_field
+	from kamra.folio import credit_note_positions, receipt_rows, sales_invoice_field
 	fields = ["name", "reservation", "payments_total", "grand_total", "balance", *sales_invoice_field()]
 	group_folios = frappe.get_all("Folio", filters={
 		"property": gb.property, "group_booking": gb.name, "folio_type": "Group"}, fields=fields)
@@ -14429,6 +14436,7 @@ def group_detail(group_booking: str):
 		"rooming_list": rooming,
 		"event": event,
 		"master_folio": master,
+		"receipts": receipt_rows({"group_booking": gb.name, "property": gb.property, "folio_type": "Group"}, advances_only=True),
 		"master_folio_status": bill.status if bill else None,
 		"master_folio_balance": _round_currency(master_balance, places),
 	}

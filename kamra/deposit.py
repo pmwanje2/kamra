@@ -1269,14 +1269,19 @@ def deposit_state(res) -> dict:
 	in_play = res.status in COLLECT_STATUSES
 	history = []
 	from kamra.folio import _security_deposit_row_ids
-	capture_row = None
+	capture_row = legacy_capture_row = None
 	identified_refunds = _money(0)
 	for window in frappe.get_all("Folio", filters={"reservation": res.name},
 	                             fields=["name"], order_by="creation asc"):
 		folio_doc = frappe.get_doc("Folio", window.name)
-		if eff.get("payment_entry"):
-			capture_row = next((p for p in folio_doc.payments if p.get("payment_entry") == eff["payment_entry"]
-			                    or p.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}"), capture_row)
+		if eff.get("payment_entry") and capture_row is None:
+			for payment in folio_doc.payments:
+				if payment.get("payment_entry") == eff["payment_entry"]:
+					capture_row = payment
+					break
+				if (legacy_capture_row is None and not payment.get("payment_entry")
+						and payment.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}"):
+					legacy_capture_row = payment
 		for idx in sorted(_security_deposit_row_ids(folio_doc)):
 			p = folio_doc.payments[idx]
 			if p.payment_kind == "Security Deposit":
@@ -1327,6 +1332,7 @@ def deposit_state(res) -> dict:
 				"note": ev.get("note") or None,
 			})
 
+	capture_row = capture_row or legacy_capture_row
 	if status in ("Waived", "Refunded"):
 		due = 0.0
 	elif active_preauth:

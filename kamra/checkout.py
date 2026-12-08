@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
+from functools import cache
 
 import frappe
 from frappe import _
@@ -530,7 +531,9 @@ def _checkout_context(reservation: str) -> dict:
 					display.append({**m, "balance": _r(m.balance, places),
 					                "city_ledger_company": None, "_group_only": True})
 		from kamra.folio import _legacy_security_deposit_refunded, _security_deposit_row_ids
-		from kamra.fiscal import fiscal_status
+		from kamra.erp_bridge import get_bridge_script
+		from kamra.fiscal import fiscal_status, fiscal_title, is_final
+		reader_lookup = cache(get_bridge_script)
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
 			sec_idx = _security_deposit_row_ids(doc)
@@ -561,14 +564,27 @@ def _checkout_context(reservation: str) -> dict:
 					g["count"] += 1
 					g["lines"].append(line)
 			company = f.get("city_ledger_company")
-			fiscal = fiscal_status(doc) or {}
+			fiscal = fiscal_status(doc, reader_lookup=reader_lookup) or {}
+			si = None
+			if (doc.get("sales_invoice") or fiscal.get("sales_invoice")) and frappe.has_permission("Folio", "read", doc):
+				from kamra.api import _load_accounting_invoice
+				# The reader can have the invoice before the folio link is populated.
+				# Use the same ownership and native permission checks for either candidate.
+				candidate = doc if doc.get("sales_invoice") else frappe._dict(
+					name=doc.name, sales_invoice=fiscal["sales_invoice"])
+				si = _load_accounting_invoice(candidate, prop, currency)
+			matches = bool(si and si.name == fiscal.get("sales_invoice"))
+			final = matches and is_final(fiscal)
 			folio_rows.append({
 				"folio": doc.name, "name": doc.name,
 				"folio_type": doc.folio_type or "Guest",
 				"status": doc.status or "Open",
 				"invoice_number": doc.invoice_number,
-				"sales_invoice": fiscal.get("sales_invoice") or doc.get("sales_invoice"),
-				"fiscal_state": fiscal.get("state"),
+				"sales_invoice": si.name if si else None,
+				"fiscal_state": fiscal.get("state") if matches or not fiscal else "unverified",
+				"fiscal_is_final": final,
+				"fiscal_sandbox": matches and bool(fiscal.get("sandbox")),
+				"fiscal_tax_invoice": final and fiscal_title(fiscal) == "Tax Invoice",
 				"receipts": [dict(folio=doc.name, payment=p.get("name"), kind=p.get("payment_kind")) for p in doc.payments if p.get("name")],
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),

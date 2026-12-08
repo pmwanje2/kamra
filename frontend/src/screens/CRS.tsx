@@ -1,5 +1,5 @@
 import { NoPaymentMethods } from "../components/TenderPicker"
-import { usePostedReceipt } from "../components/DepositPanel"
+import { PostedReceiptLinks, type ReceiptRow, usePostedReceipt } from "../components/DepositPanel"
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Search, BedDouble, MapPin, Loader2, Plus, X, Printer, ExternalLink } from "lucide-react"
@@ -83,6 +83,7 @@ interface ItineraryLeg extends QuotedLeg {
   cancellation_fee: number
 }
 export interface Itinerary {
+  receipts?: ReceiptRow[]
   name: string
   guest_name: string
   phone: string | null
@@ -503,7 +504,6 @@ export default function CRS() {
 function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => void; onChanged: () => void }) {
   const { t } = useT()
   const { posted } = usePostedReceipt(null)
-  const [receipts, setReceipts] = useState<{folio: string; href: string}[]>([])
   const [d, setD] = useState<Itinerary | null>(null)
   const [preview, setPreview] = useState<CancelPreview | null>(null)
   const [picked, setReason] = useState("")
@@ -586,12 +586,10 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
       const result = await call<Itinerary & {receipt_folios?: {reservation: string; folio: string}[]}>("kamra.crs.record_trip_advance", {
         itinerary: name, amount: adv.plan.amount, mode: advanceMode, idempotency_key: adv.key })
       setD(result)
-      const links = await Promise.all((result.receipt_folios ?? []).map(async ({reservation, folio}) => {
-        const link = await posted(folio, adv.key, tabs.get(reservation) ?? null)
+      await Promise.all((result.receipt_folios ?? []).map(async ({reservation, folio}) => {
+        await posted(folio, adv.key, tabs.get(reservation) ?? null)
         tabs.delete(reservation)
-        return link
       }))
-      setReceipts(links.filter(link => !!link))
       setAdv(null)
       onChanged()
     } catch (e) { setError(serverError(e)) } finally {
@@ -613,7 +611,7 @@ function TripSheet({ name, onClose, onChanged }: { name: string; onClose: () => 
           <Link to={`/trip/${encodeURIComponent(name)}`}>
             <Button variant="outline"><Printer className="size-4" />{t("Confirmation")}</Button>
           </Link>
-          {receipts.map(link => <a className="underline" key={link.folio} href={link.href}>{t("Print receipt")} · {link.folio}</a>)}
+          <PostedReceiptLinks rows={d?.receipts} />
           {canAdvance && !adv && d?.total != null && (
             <Button variant="outline" onClick={() => planAdvance()}>{t("Take trip advance")}</Button>
           )}

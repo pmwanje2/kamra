@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
 
-import { usePostedReceipt } from "./DepositPanel"
+import { PostedReceiptLinks, type ReceiptRow, usePostedReceipt } from "./DepositPanel"
 import { call, newIdempotencyKey } from "../lib/api"
 import { useRealtime } from "../lib/realtime"
 import { serverError, type Row } from "../lib/resource"
@@ -51,6 +51,7 @@ interface Guest {
   amount: number
 }
 interface Detail {
+  receipts?: ReceiptRow[]
   business_date?: string
   group: {
     property: string
@@ -578,7 +579,7 @@ export default function GroupControl({
       )}
 
       {error && <div className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">{translate(error)}</div>}
-      {receipt && <a className="text-accent-ink underline" href={receipt.href}>{translate("Print receipt")}</a>}
+      <PostedReceiptLinks rows={d.receipts} recent={receipt && receipt.folio === d.master_folio ? [receipt] : []} />
       {notice && <div className="rounded-lg border border-success-line bg-success-subtle px-3 py-2 text-sm text-success-ink">{notice}</div>}
 
       {/* tabs */}

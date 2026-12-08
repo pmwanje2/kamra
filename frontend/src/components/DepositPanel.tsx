@@ -6,7 +6,7 @@ import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, te
     the reservation drawer and on the booking-confirmed screen. */
 
 import { receiptPath } from "../lib/routing"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Check, Copy, Link2, MessageCircle } from "lucide-react"
 import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
 import { serverError } from "../lib/resource"
@@ -36,16 +36,35 @@ function fractionalPlaces(amount: number) {
   return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent))
 }
 
+export type ReceiptRow = { folio: string; payment: string }
+type ReceiptLink = { folio: string; href: string }
+
+export function PostedReceiptLinks({ rows = [], recent = [] }: { rows?: ReceiptRow[]; recent?: ReceiptLink[] }) {
+  const { t } = useT()
+  const links = new Map<string, string>()
+  for (const row of rows) links.set(receiptPath(row.folio, row.payment), row.payment)
+  for (const link of recent) if (!links.has(link.href)) links.set(link.href, link.folio)
+  return <>{[...links].map(([href, label]) => <a key={href} className="me-2 text-accent-ink underline" href={href}>
+    {t("Print receipt")}{links.size > 1 && " · " + label}
+  </a>)}</>
+}
+
 export function usePostedReceipt(property: string | null) {
+  const lookup = useRef<Promise<string> | null>(null)
   const [setting, setSetting] = useState<{property: string; value: string} | null>(null)
   useEffect(() => {
     let active = true
-    if (property) call<string>("kamra.receipts.receipt_print_preference", { property })
-      .then(value => { if (active) setSetting({property, value}) })
-      .catch(() => { if (active) setSetting(null) })
-    return () => { active = false }
+    if (!property) return
+    const request = call<string>("kamra.receipts.receipt_print_preference", { property })
+      .then(value => value || "ask", () => "ask")
+    lookup.current = request
+    request.then(value => { if (active) setSetting({property, value}) })
+    return () => { active = false; lookup.current = null }
   }, [property])
   const preference = setting?.property === property ? setting?.value : undefined
+  function resolvePreference() {
+    return lookup.current ?? Promise.resolve("ask")
+  }
   function prepare() {
     const tab = preference === "always" ? window.open("about:blank", "_blank") : null
     if (tab) tab.opener = null
@@ -70,7 +89,7 @@ export function usePostedReceipt(property: string | null) {
     setReceipt({ folio, href })
     return { folio, href }
   }
-  return { receipt, prepare, posted, preference, clear: () => setReceipt(null) }
+  return { receipt, prepare, posted, resolvePreference, clear: () => setReceipt(null) }
 }
 
 export default function DepositPanel(props: {

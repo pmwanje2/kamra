@@ -31,14 +31,17 @@ def _read_folio(name, lock=False):
 
 
 def _native_link(folio, link, reference):
-	"""Resolve a bridge link or verify ownership of a free-text voucher number."""
+	"""Read only the voucher identity and lifecycle until PE read access is established."""
 	key = link or reference
 	if not key or not frappe.db.exists("DocType", "Payment Entry"):
-		return None, False
-	if not link and frappe.get_meta("Payment Entry").has_field("kamra_ref"):
-		voucher = frappe.db.get_value("Payment Entry", key, ["name", "kamra_ref"], as_dict=True)
-		return (voucher.name, voucher.kamra_ref == folio) if voucher else (None, False)
-	return (key, bool(link)) if frappe.db.exists("Payment Entry", key) else (None, False)
+		return None, False, False
+	if not frappe.get_meta("Payment Entry").has_field("kamra_ref"):
+		return (key if frappe.db.exists("Payment Entry", key) else None), False, False
+	voucher = frappe.db.get_value("Payment Entry", key, ["name", "kamra_ref", "docstatus"], as_dict=True)
+	if not voucher:
+		return None, False, False
+	owned = voucher.kamra_ref == folio
+	return voucher.name, owned, owned and voucher.docstatus == 2
 
 
 def _closing_reversal(doc, row, originals):
@@ -60,7 +63,7 @@ def _source(doc, payment):
 	if not row:
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
 	link = row.get("payment_entry") or row.get("reversal_of")
-	native_key, belongs = _native_link(doc.name, link, row.reference)
+	native_key, belongs, cancelled = _native_link(doc.name, link, row.reference)
 	pe = None
 	if native_key and belongs and frappe.has_permission("Payment Entry", "read", native_key):
 		pe = frappe.get_doc("Payment Entry", native_key)
@@ -68,18 +71,18 @@ def _source(doc, payment):
 	outgoing = row.get("transferred_to") or row.get("reversal_of")
 	originals = {row.name}
 	if not outgoing:
-		voucher = link or (native_key if belongs else None)
+		voucher = native_key if belongs else None
 		if voucher:
 			originals.add(voucher)
 	reversal = _closing_reversal(doc, row, originals)
-	void = bool((pe and pe.docstatus == 2) or reversal or row.get("transferred_to"))
+	void = bool(cancelled or reversal or row.get("transferred_to"))
 
 	fallback = f"{doc.name}/{row.idx}"
-	number = link or (native_key if belongs else None)
+	number = native_key if belongs else None
 	# A transfer or reversal can point back to the original voucher. Keep
 	# that child’s issue history separate when the voucher number is shared.
 	shared = number and any(
-		r.name != row.name and number in (r.get("payment_entry"), r.reference)
+		r.name != row.name and (outgoing or not (r.get("transferred_to") or r.get("reversal_of"))) and number in (r.get("payment_entry"), r.reference)
 		for r in doc.payments
 	)
 	owns_history = number and (not shared or (link and not outgoing))

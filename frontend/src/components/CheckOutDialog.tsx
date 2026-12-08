@@ -61,6 +61,9 @@ type ReceiptRow = { folio: string; payment: string; kind: string }
 interface FolioRow {
   sales_invoice?: string | null
   fiscal_state?: string | null
+  fiscal_is_final?: boolean
+  fiscal_tax_invoice?: boolean
+  fiscal_sandbox?: boolean
   receipts?: ReceiptRow[]
   folio: string
   name: string
@@ -332,7 +335,7 @@ export default function CheckOutDialog(props: {
   // per-step desk input
   // the payment lines to collect with: one or several modes (#597). Each line
   // keeps its idempotency key across retries until the collect succeeds (#550)
-  const { preference, prepare } = usePostedReceipt(ctx?.property || props.property || null)
+  const { resolvePreference, prepare } = usePostedReceipt(ctx?.property || props.property || null)
   const [postedRows, setPostedRows] = useState<ReceiptRow[]>([])
   const [payLines, setPayLines] = useState<PayLine[]>([])
   const [refundModes, setRefundModes] = useState<Record<string, string>>({})
@@ -569,13 +572,20 @@ export default function CheckOutDialog(props: {
     return run(async () => {
       // every line is posted in one request: all of them or none
       const payments = allocate(payLines, ctx?.collect ?? [], ctx?.currency, ctx?.currency_decimals)
+      const setting = resolvePreference()
       const tabs = payments.map(() => prepare())
       try {
         const result = await call<{rows: ReceiptRow[]}>("kamra.api.add_folio_payments", { payments })
         const rows = result?.rows ?? []
+        const preference = await setting
         if (preference !== "never") setPostedRows(previous => [...previous, ...rows])
         for (const [i, row] of rows.entries()) {
-          tabs[i]?.location.replace(receiptPath(row.folio, row.payment))
+          if (preference !== "always") continue
+          const tab = tabs[i] || window.open("about:blank", "_blank")
+          if (tab) {
+            tab.opener = null
+            tab.location.replace(receiptPath(row.folio, row.payment))
+          }
           tabs[i] = null
         }
       } finally {
@@ -1674,7 +1684,8 @@ export default function CheckOutDialog(props: {
                             ) : null}
                           </span>
                           {f.status === "Closed" && <span className="rounded bg-surface-raised px-2 py-1 text-xs">
-                            {f.fiscal_state === "fiscalised" ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
+                            {f.fiscal_sandbox ? t("Test fiscal number - not a valid tax invoice")
+                              : f.fiscal_state === "fiscalised" && f.fiscal_is_final ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
                               ? t("Fiscal document pending") : t("Not fiscal")}
                           </span>}
                           <details>
@@ -1688,7 +1699,8 @@ export default function CheckOutDialog(props: {
                             <a href={folioLink(f.folio)} target="_blank" rel="noreferrer"
                               className="inline-flex items-center gap-1 font-medium text-accent-ink hover:underline">
                               <Printer className="size-4" aria-hidden />
-                              {f.sales_invoice ? t("Print tax invoice") : t("Print invoice")}
+                              {f.fiscal_is_final && (f.fiscal_state === "fiscalised" || f.fiscal_tax_invoice) ? t("Print tax invoice")
+                                : (f.sales_invoice || f.fiscal_state) && !f.fiscal_is_final ? t("Print folio") : t("Print invoice")}
                             </a>
                           ) : !f.has_charges ? (
                             <span className="text-xs text-muted-ink">{t("Nothing to invoice")}</span>

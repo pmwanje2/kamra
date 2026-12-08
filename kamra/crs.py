@@ -427,6 +427,7 @@ def get_itinerary(itinerary: str):
 	status, price, advance paid and deposit still due, plus the combined
 	total (live legs) - what the combined confirmation prints."""
 	from kamra.api import _deposit_state
+	from kamra.folio import receipt_rows
 	from kamra.ledger import round_cents
 	from kamra.reservation_state import LIVE_STATUSES
 
@@ -462,6 +463,8 @@ def get_itinerary(itinerary: str):
 		"check_in_date": str(live[0]["check_in_date"]) if live else None,
 		"check_out_date": str(live[-1]["check_out_date"]) if live else None,
 		"legs": legs,
+		"receipts": receipt_rows({"reservation": ("in", [leg["reservation"] for leg in legs]),
+		                          "folio_type": "Guest"}, advances_only=True) if legs else [],
 		"total": _sum(live, "amount_after_tax"),
 		"advance_paid": _sum(live, "advance_paid"),
 		"advance_required": _sum(live, "advance_required"),
