@@ -1189,11 +1189,18 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				mtd = audit_report.build(PROP_A, d(1))["periods"][1]["revenue_summary"]
 				self.assertEqual((mtd["pms_net"], mtd["pos_net"], mtd["property_net"]), (200, 200, 400))
 
-	def test_package_element_with_order_marker_keeps_origin_after_move(self):
-		from kamra import api, packages
+	@staticmethod
+	def _post_dinner_night(res, package):
+		from kamra import packages
 		from kamra.ledger import save_folio
-		from kamra.patches.v48.backfill_native_pos_order import execute
 
+		folios = {}
+		result = packages.post_package_night_split(res, package, 0, 0, TODAY, folios=folios, room_desc="Room")
+		for doc in folios.values():
+			save_folio(doc)
+		return result["elements_posted"]
+
+	def _posted_dinner_package(self):
 		order, first, sale = self._deliver_tax_free_room_order()
 		res = frappe.get_doc("Reservation", sale.reservation)
 		package = frappe.get_doc({"doctype": "Holiday Package", "property": PROP_A,
@@ -1202,11 +1209,15 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 				"element_name": f"Dinner supplement ({order})", "element_type": "Meal",
 				"transaction_code": sale.transaction_code, "allowance_basis": "Per Room Night",
 				"unit_allowance": 30, "included_in_rate": 0}]}).insert(ignore_permissions=True)
-		folios = {}
-		packages.post_package_night_split(res, package, 0, 0, TODAY, folios=folios, room_desc="Room")
-		for doc in folios.values():
-			save_folio(doc)
+		self.assertEqual(self._post_dinner_night(res, package), 1)
 		element, = [c for c in frappe.get_doc("Folio", first).charges if c.amount == 30]
+		return res, package, first, element
+
+	def test_package_element_with_order_marker_keeps_origin_after_move(self):
+		from kamra import api
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		res, package, first, element = self._posted_dinner_package()
 		key = element.idempotency_key
 		self.assertTrue(key.startswith("pkg:"))
 		second = folio_mod.open_window(res.name, window_no=2)
@@ -1234,6 +1245,76 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 					revenue = day["revenue_summary"]
 					self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
 					self.assertEqual(day["outlet_reconciliation"][0]["room_postings"], 200)
+
+	def test_package_split_after_move_remains_posted(self):
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		res, package, first, element = self._posted_dinner_package()
+		second = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charges(first, [element.name], second)
+		moved, = frappe.get_doc("Folio", second).charges
+		parts = folio_mod.split_charge(second, moved.name, first, percent=50)
+		self.assertEqual((parts["kept"], parts["moved"]), (15, 15))
+		execute()
+		self.assertEqual(self._post_dinner_night(res, package), 0)
+		for row in (parts["moved_row"], parts["kept_row"]):
+			self.assertFalse(frappe.db.get_value("Folio Charge", row, "native_pos_order"))
+		revenue = audit_report.build(PROP_A, TODAY)["periods"][0]["revenue_summary"]
+		self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
+
+	def test_legacy_package_move_prevents_reposting(self):
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		res, package, first, element = self._posted_dinner_package()
+		second = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charges(first, [element.name], second)
+		moved, = frappe.get_doc("Folio", second).charges
+		frappe.db.set_value("Folio Charge", moved.name, "idempotency_key", None)
+		frappe.db.set_value("Folio Ledger Entry", {"source_name": element.name,
+			"description": "TRANSFER: to " + second}, "transfer_target_charge", None)
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [first, second])})
+		execute()
+		self.assertEqual(self._post_dinner_night(res, package), 0)
+		revenue = audit_report.build(PROP_A, TODAY)["periods"][0]["revenue_summary"]
+		self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
+		# A second element with the same code, amount and service date is a separate entitlement.
+		other = package.elements[0].as_dict()
+		package.append("elements", {k: other[k] for k in (
+			"element_type", "transaction_code", "allowance_basis", "unit_allowance", "included_in_rate")})
+		package.elements[-1].element_name = "Lunch supplement"
+		package.save(ignore_permissions=True)
+		self.assertEqual(self._post_dinner_night(res, package), 1)
+		self.assertEqual(self._post_dinner_night(res, package), 0)
+
+	def test_edited_order_marker_recovers_legacy_transfer_link(self):
+		from kamra.business_date import advance_business_date
+		from kamra.patches.v48.backfill_native_pos_order import execute
+
+		order, first, charge = self._deliver_tax_free_room_order()
+		label = charge.description.split(": ", 1)[0] + f": Guest dinner ({order})"
+		frappe.db.set_value("Folio Charge", charge.name, {"description": label, "native_pos_order": None})
+		advance_business_date(PROP_A)
+		second = self._legacy_window_move(first, charge.reservation, 2)
+		moved, = frappe.get_doc("Folio", second).charges
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": ("in", [first, second])})
+		execute()
+		self.assertEqual(frappe.db.get_value("Folio Ledger Entry", {"source_name": charge.name,
+			"description": "TRANSFER: to " + second}, "transfer_target_charge"), moved.name)
+		self.assertEqual({r["key"]: r["amount"] for r in self._guest_proof()["components"]}, {"pos_transfers": 200})
+
+	def test_replay_first_package_transfer_after_second_move(self):
+		from kamra import api
+
+		res, package, first, element = self._posted_dinner_package()
+		second = folio_mod.open_window(res.name, window_no=2)
+		third = folio_mod.open_window(res.name, window_no=3)
+		args = {"to_folio": second, "idempotency_key": "move-A"}
+		result = api.transfer_folio_charges(first, [element.name], **args)
+		moved, = frappe.get_doc("Folio", second).charges
+		api.transfer_folio_charges(second, [moved.name], to_folio=third, idempotency_key="move-B")
+		self.assertEqual(api.transfer_folio_charges(first, [element.name], **args), dict(result, idempotent_replay=1))
+		final, = frappe.get_doc("Folio", third).charges
+		self.assertEqual((final.amount, final.idempotency_key), (30, element.idempotency_key))
 
 	def test_legacy_fixed_dinner_mentioning_order_stays_pms_after_move(self):
 		from kamra.fixed_charges import post_fixed_charges_for_date, save_fixed_charge
