@@ -1128,11 +1128,11 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 
 
 def _tieout_action(result: dict) -> str:
-	category = str(result.get("category"))
+	category = result.get("category")
 	reasons = {item.get("reason") for item in result.get("reconciling_items") or [] if isinstance(item, dict)}
 	if category == "2-hard" or "merge_failed" in reasons:
 		return _("Retry the failed POS merge named below before closing the business date.")
-	if category == "2":
+	if str(category) == "2" or (category is None and result.get("variance_kind") == "timing"):
 		if reasons & {"open_till", "later_posting_date_unconsolidated"}:
 			return _("Close the outlet till named below. Its bills then post to the general ledger and the control account balances.")
 		outstanding = reasons - {"consolidated_after_as_of_date"}

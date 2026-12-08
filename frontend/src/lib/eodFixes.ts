@@ -1,4 +1,4 @@
-import { tieOutState, type Check } from "./eod"
+import { tieOutItemState, tieOutState, type Check } from "./eod"
 import { fmtAmount } from "./money"
 
 /** How to clear each End of Day (night audit) check. Shown under a check
@@ -36,11 +36,13 @@ export function fixFor(check: Check) {
 }
 
 export function askVars(check: Check, date: string, n: number, tills: Record<string, {outlet?: string}> = {}) {
-  const items = check.summary?.reconciling_items ?? []
-  const list = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean))].join(", ") || "—"
   const summary = check.summary
-  return {date, n, amount: summary?.total_variance == null ? "—" :
-    [summary.currency, fmtAmount(summary.total_variance, summary.currency, summary.precision)].filter(Boolean).join(" "),
+  const state = tieOutState(summary)
+  const items = (summary?.reconciling_items ?? []).filter(item => tieOutItemState(item.reason) === state)
+  const amount = state === "variance" ? summary?.unexplained_variance ?? summary?.total_variance : summary?.total_variance
+  const list = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean))].join(", ") || "—"
+  return {date, n, amount: amount == null ? "—" :
+    [summary?.currency, fmtAmount(amount, summary?.currency, summary?.precision)].filter(Boolean).join(" "),
     invoices: list(items.map(item => item.pos_invoice)), tills: list(items.map(item => item.till ?? item.pos_opening_entry)),
     closings: list(items.map(item => item.pos_closing_entry)),
     outlets: list(items.map(item => item.outlet || tills[item.till ?? item.pos_opening_entry ?? ""]?.outlet))}

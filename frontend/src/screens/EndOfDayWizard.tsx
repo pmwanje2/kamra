@@ -433,6 +433,9 @@ function CheckBlock({
   const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check)))
   const minReasonLen = financeOverride ? 10 : 3
   const glState = financeOverride && check.summary ? tieOutState(check.summary) : undefined
+  // Older saved checks used one accounting instruction for every variance.
+  const legacyCutoff = glState === "posted_cutoff" && check.summary?.category == null && check.category == null &&
+    check.action === "Reconcile the control account variance in Accounting before closing the business date."
   const timing = glState === "pending_till" || glState === "pending_merge" || glState === "posted_cutoff"
   const needsAttention = check.count > 0 || !!check.unverified
   return (
@@ -452,7 +455,7 @@ function CheckBlock({
       </div>
       {outletUnavailable && <Message tone="block">{t(check.action)}</Message>}
       {needsAttention && !outletUnavailable && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
-        <p className="text-xs text-muted-ink">{t(check.action)}</p>
+        <p className="text-xs text-muted-ink">{legacyCutoff ? t("Review the invoice posted after cutoff") : t(check.action)}</p>
       )}
       {needsAttention && !outletUnavailable && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
         <FixHelp tills={tillJoin(state.checks)} check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />

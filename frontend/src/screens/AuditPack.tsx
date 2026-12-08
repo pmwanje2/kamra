@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, Clock, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { TIEOUT_REASON_GROUPS, tieOutState, tieOutLabels, tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
+import { tieOutItemState, tieOutState, tieOutLabels, tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
 import { keptInErp, outletTillUrl } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
@@ -564,6 +564,13 @@ function DepositLedger({ p }: { p: Pack }) {
   )
 }
 
+const itemActionLabels = {
+  pending_till: "Close till",
+  pending_merge: "Wait for the POS merge",
+  merge_failed: "Retry the POS merge",
+  posted_cutoff: "Review the invoice posted after cutoff",
+} as const
+
 function PosEntryReferences({ opening, closing }: { opening?: string | null; closing?: string | null }) {
   const { t } = useT()
   return <>
@@ -620,6 +627,8 @@ export function ControlTieOutCard({
     : tone === "amber" ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/40"
   const varianceInk = state === "explained" ? "text-secondary-ink" : timing ? "text-warning-ink" : "text-danger-ink"
   const items = tieout.reconciling_items ?? []
+  const showBreakdown = state === "variance" && verified &&
+    (tieout.timing_variance != null || tieout.unexplained_variance != null)
   const lead = state === "pending_till" ? t("Timing only. It clears when the till closes and its bills post.")
     : state === "pending_merge" ? t("Timing only. It clears when the POS merge finishes.")
     : state === "merge_failed" ? t("The POS merge failed. Retry it; the difference then clears.") : null
@@ -655,22 +664,20 @@ export function ControlTieOutCard({
           {state === "explained" && <Badge tone="green">{t("Explained cutoff")}</Badge>}
         </div>
       </div>
-      {!isBalanced && !isUnverified && items.length > 0 && (
+      {!isBalanced && !isUnverified && (items.length > 0 || showBreakdown) && (
         <section role="region" aria-label={t("Cause of the difference")} className={cn("rounded-lg border p-3 text-sm", toneClass)}>
           {lead && <p className="font-medium">{lead}</p>}
-          {state === "variance" && verified && <dl className="grid grid-cols-[auto_1fr] gap-x-3 tabular-nums">
+          {showBreakdown && <dl className="grid grid-cols-[auto_1fr] gap-x-3 tabular-nums">
             {tieout.timing_variance != null && <><dt>{t("Timing variance")}</dt><dd>{fmtWithCur(tieout.timing_variance)}</dd></>}
             {tieout.unexplained_variance != null && <><dt>{t("Unexplained variance")}</dt><dd>{fmtWithCur(tieout.unexplained_variance)}</dd></>}
           </dl>}
-          <ul>{items.map((item, index) => {
+          {items.length > 0 && <ul>{items.map((item, index) => {
             const till = item.till || item.pos_opening_entry
             const session = till ? tills[till] : undefined
             const outlet = item.outlet || session?.outlet
-            const open = TIEOUT_REASON_GROUPS.till.has(item.reason)
-            const url = open && actions && outletTillUrl(till)
-            const posted = item.reason === "consolidated_after_as_of_date"
-            const action = open ? t("Close till") : posted ? t("Review the invoice posted after cutoff") : item.reason === "merge_failed" || state === "merge_failed"
-              ? t("Retry the POS merge") : t("Wait for the POS merge")
+            const itemState = tieOutItemState(item.reason)
+            const url = itemState === "pending_till" && actions && outletTillUrl(till)
+            const action = t(itemState ? itemActionLabels[itemState] : "Check POS consolidation")
             return <li key={index}>
               {item.pos_closing_entry
                 ? <PosEntryReferences opening={item.pos_opening_entry || till} closing={item.pos_closing_entry} />
@@ -678,11 +685,11 @@ export function ControlTieOutCard({
               {outlet && <> · {outlet}</>}
               {session?.user_name && <> · {t("held by {name}", {name: session.user_name})}</>}
               {item.pos_invoice && <> · <bdi>{item.pos_invoice}</bdi></>}
-              {posted && item.sales_invoice && <> · <bdi>{item.sales_invoice}</bdi></>}
+              {itemState === "posted_cutoff" && item.sales_invoice && <> · <bdi>{item.sales_invoice}</bdi></>}
               {verified && item.amount != null && <> · <span className="tabular-nums">{fmtWithCur(item.amount)}</span></>}
               {" → "}{url ? <a href={url} className="inline-flex min-h-11 items-center underline md:min-h-8">{action}</a> : action}
             </li>
-          })}</ul>
+          })}</ul>}
         </section>
       )}
 

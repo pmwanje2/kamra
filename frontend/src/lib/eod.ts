@@ -45,20 +45,27 @@ export const tieOutLabels = {
 } as const
 export type TieOutState = keyof typeof tieOutLabels
 
+export function tieOutItemState(reason: string) {
+  if (TIEOUT_REASON_GROUPS.till.has(reason)) return "pending_till"
+  if (TIEOUT_REASON_GROUPS.merge.has(reason)) return "pending_merge"
+  if (reason === "merge_failed") return "merge_failed"
+  if (reason === "consolidated_after_as_of_date") return "posted_cutoff"
+}
+
 export function tieOutState(summary?: ControlTieOutSummary | null): TieOutState {
   if (!summary || summary.status === "Unverified" || summary.category === "1a") return "unverified"
-  const reasons = (summary.reconciling_items ?? []).map(item => item.reason)
-  if (summary.category === "2-hard" || reasons.includes("merge_failed")) return "merge_failed"
+  const itemStates = (summary.reconciling_items ?? []).map(item => tieOutItemState(item.reason))
+  if (summary.category === "2-hard" || itemStates.includes("merge_failed")) return "merge_failed"
   if (String(summary.category) === "3") {
     return summary.status === "Balanced" && summary.reconciliation === "explained" &&
       summary.reconciled_timing?.proof === "P" ? "explained" : "unverified"
   }
   if (summary.category == null && summary.status === "Balanced" && summary.in_balance) return "balanced"
   if (String(summary.category) === "2" || (summary.category == null && summary.variance_kind === "timing")) {
-    if (reasons.some(reason => TIEOUT_REASON_GROUPS.till.has(reason))) return "pending_till"
-    const outstanding = reasons.filter(reason => reason !== "consolidated_after_as_of_date")
-    if (reasons.length && !outstanding.length) return "posted_cutoff"
-    if (outstanding.length && outstanding.every(reason => TIEOUT_REASON_GROUPS.merge.has(reason))) return "pending_merge"
+    if (itemStates.includes("pending_till")) return "pending_till"
+    const outstanding = itemStates.filter(state => state !== "posted_cutoff")
+    if (itemStates.length && !outstanding.length) return "posted_cutoff"
+    if (outstanding.length && outstanding.every(state => state === "pending_merge")) return "pending_merge"
   }
   return "variance"
 }
