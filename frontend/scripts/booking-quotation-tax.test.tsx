@@ -44,3 +44,24 @@ it.each([
     vi.unstubAllGlobals()
   }
 })
+
+it("prints the confirmed booking, advance receipt, balance and payment instructions", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.mocked(call).mockResolvedValue({
+    title: "Booking Confirmation", property: { currency: "USD", tax_label: "Tax" },
+    booking: { name: "R1", status: "Confirmed" }, nights: [], lines: [], terms: [],
+    totals: { total: 240 }, confirmation: { deposits: [{ receipt_no: "PE-7", amount: 40 }],
+      received: 40, balance_due: 200, instructions: ["Example Bank · 123"] },
+  })
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={["/R1"]}><Routes>
+      <Route path="/:name" element={<BookingQuotation />} /></Routes></MemoryRouter>))
+    for (const label of ["Booking Confirmation", "Deposits received", "PE-7", "40", "Balance due", "200", "Example Bank · 123"])
+      expect(host.textContent).toContain(label)
+  } finally {
+    await act(async () => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

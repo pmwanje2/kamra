@@ -22,6 +22,18 @@ from kamra.branding import role_label
 
 ADMIN = ("System Manager", "Administrator", "Hotel Admin")
 
+PROFORMA_GENERATION_ROLES = ("Front Desk", "Finance", "Kamra Agent")
+PROFORMA_DELIVERY_ROLES = ("Front Desk", "Revenue Manager", "Hotel Admin")
+
+
+def proforma_capabilities():
+	roles = set(frappe.get_roles())
+	return {
+		"can_generate_proforma": bool(roles.intersection(ADMIN + PROFORMA_GENERATION_ROLES)),
+		"can_deliver_proforma": bool(roles.intersection(ADMIN + PROFORMA_DELIVERY_ROLES)),
+	}
+
+
 # IT / site admins only - deliberately EXCLUDES the Hotel Admin business role.
 # For user management, developer settings and API keys.
 IT_ADMIN = ("System Manager", "Administrator")

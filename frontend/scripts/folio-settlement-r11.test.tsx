@@ -5,25 +5,31 @@ import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
 import FolioView from "../src/screens/FolioView"
 
-const { rpc } = vi.hoisted(() => {
+const { rpc, auth } = vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
-  return { rpc: vi.fn() }
+  return { rpc: vi.fn(), auth: { roles: ["Finance"], proformaDeliveryOnly: false } }
 })
 vi.mock("../src/lib/api", async original => ({
   ...await original<typeof import("../src/lib/api")>(), call: rpc, getCurrentProperty: () => "Hotel",
 }))
-vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Finance"] }) }))
+vi.mock("../src/lib/auth", () => ({ useAuth: () => auth }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-async function openBill(currency: string, balance: number, status = "Checked Out", kind = "Guest") {
+async function openBill(currency: string, balance: number, status = "Checked Out", kind = "Guest", generate = true, deliver = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const folio = { name: "R11", property: "Hotel", status: "Open", folio_type: kind, balance: 0,
     window_no: 1, charges: [], payments: [], charges_total: 99, grand_total: 99, payments_total: 99, tax_total: 0 }
-  const invoice = { folio, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
+  const invoice = { folio, can_generate_proforma: generate, can_deliver_proforma: deliver, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
     property: { name: "Hotel", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
   rpc.mockImplementation(async (method: string) => {
-    if (method.endsWith("folio_invoice")) return invoice
+    if (method.endsWith("folio_invoice")) {
+      if (auth.roles.includes("Revenue Manager")) throw Object.assign(new Error("Forbidden"), { status: 403 })
+      return invoice
+    }
+    if (method.endsWith("latest_folio_proforma")) return { proforma: "PF-SAVED", invoice: { ...invoice,
+      projected_lines: [], estimate: { grand_total: 211, balance: 122 },
+    } }
     if (method.endsWith("generate_proforma")) return { proforma: "PF-11", invoice: { ...invoice,
       projected_lines: [{ posting_date: "2031-01-02", charge_type: "Room", description: "Projected suite night", total: 20 }],
       estimate: { posted_total: 99, projected_total: 20, grand_total: 119, balance: 75 },
@@ -71,3 +77,46 @@ it.each(["UGX", "USD", "KWD"])("restricts final closure on %s settled and in-hou
   }
 })
 
+
+it.each([[true, false], [true, true], [false, false], [false, true]])("uses server generation %s and delivery %s permissions", async (generate, deliver) => {
+  const view = await openBill("USD", 20, "Confirmed", "Guest", generate, deliver)
+  try {
+    expect(!!view.button("View proforma")).toBe(generate || deliver)
+    expect(!!view.button("Pro forma (stay estimate)")).toBe(generate)
+    if (generate || deliver) {
+      await act(async () => view.button("View proforma").click())
+      expect(!!view.button("Email")).toBe(deliver)
+      expect(!!view.host.querySelector('a[download]')).toBe(deliver)
+    }
+  } finally { await view.close() }
+})
+
+it("lets a Revenue Manager open and deliver the issued snapshot without generating or reading the live folio", async () => {
+  auth.roles = ["Revenue Manager"]
+  auth.proformaDeliveryOnly = true
+  rpc.mockClear()
+  const view = await openBill("USD", 20, "Confirmed", "Guest", false, true)
+  try {
+    const open = view.button("View proforma")
+    if (open) await act(async () => open.click())
+    expect(view.host.textContent).toContain("PF-SAVED")
+    expect(view.host.querySelector("a[download]")?.getAttribute("href")).toContain("PF-SAVED")
+    expect(view.button("Email")).toBeTruthy()
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain("kamra.ledger.generate_proforma")
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain("kamra.api.folio_invoice")
+  } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
+})
+
+it("shows the empty state when Frappe returns {} for an unissued proforma", async () => {
+  const api = await vi.importActual<typeof import("../src/lib/api")>("../src/lib/api")
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})))
+  rpc.mockImplementationOnce(api.call)
+  auth.roles = ["Revenue Manager"]
+  auth.proformaDeliveryOnly = true
+  const view = await openBill("UGX", 0)
+  try {
+    expect(fetch).toHaveBeenCalledWith("/api/method/kamra.api.latest_folio_proforma", expect.anything())
+    expect(view.host.querySelector('[role="status"]')?.textContent).toBe("Nothing to show.")
+    expect(view.button("Email")).toBeUndefined()
+  } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
+})

@@ -409,6 +409,7 @@ export interface WhoAmI {
   full_name: string
   roles: string[]
   can_manage_approval_pin?: boolean
+  proforma_delivery_only?: boolean
 }
 
 export const whoami = () => call<WhoAmI>("kamra.api.whoami")
@@ -2179,6 +2180,7 @@ export interface ReservationDetail extends TariffReference {
     can_check_out: boolean
     can_cancel: boolean
     can_no_show?: boolean
+    can_quote: boolean
     can_amend: boolean
     /** may fix a rate over a plan that takes no discount (kamra.api._can_set_rate) */
     can_set_rate?: boolean

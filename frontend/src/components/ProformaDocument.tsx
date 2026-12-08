@@ -1,5 +1,9 @@
+import { useState } from "react"
+import { call, serverError } from "../lib/api"
+import { Button } from "./ui/button"
 import { useT } from "../lib/i18n"
-import { fmtMoney, type MoneyContext } from "../lib/money"
+import { decimalRatio } from "../lib/decimalRatio"
+import { fmtMoney, moneyDigits, type MoneyContext } from "../lib/money"
 import { formatDate } from "../lib/utils"
 import { DocumentLetterhead, type LetterheadProperty } from "./DocumentLetterhead"
 
@@ -16,9 +20,11 @@ export interface Proforma {
   revision?: number
   is_void?: boolean
   invoice: {
+    can_deliver_proforma?: boolean
     folio: { name: string; payments_total: number; charges: EstimateLine[] }
     property: LetterheadProperty & MoneyContext
     guest: { name: string }
+    bill_to?: { name?: string | null } | null
     stay: { reservation?: string | null; room?: string | null; room_number?: string | null; room_type?: string | null
       room_type_name?: string | null; check_in?: string; check_out?: string; nights?: number }
     document?: { date: string }
@@ -31,20 +37,50 @@ export interface Proforma {
   }
 }
 
-export function ProformaDocument({ payload }: { payload: Proforma }) {
+export function ProformaDocument({ payload, canDeliver = payload.invoice.can_deliver_proforma }: { payload: Proforma; canDeliver?: boolean }) {
   const { t } = useT()
   const { property, guest, stay, folio, estimate, payments, tax_display: tax } = payload.invoice
-  const amount = (value: number) => fmtMoney(value, property)
+  const [sending, setSending] = useState(false)
+  const [feedback, setFeedback] = useState("")
+  async function email() {
+    setSending(true)
+    setFeedback("")
+    try {
+      const result = await call<{ sent_to: string }>("kamra.api.email_proforma", { proforma: payload.proforma })
+      setFeedback(t("Email queued for {email}.", { email: result.sent_to }))
+    } catch (error) {
+      setFeedback(serverError(error))
+    } finally {
+      setSending(false)
+    }
+  }
+  const payee = payload.invoice.bill_to?.name?.trim()
+  const guestName = guest.name?.trim()
+  const currencyDigits = moneyDigits(property.currency, property.decimals ?? undefined)
+  const amount = (value: number) => {
+    const n = Number(value)
+    if (currencyDigits || !Number.isFinite(n) || Number.isInteger(n)) return fmtMoney(value, property, currencyDigits)
+    // Historic receipts can carry subunits even when the currency normally prints whole amounts.
+    const [, scale] = decimalRatio(n)
+    return fmtMoney(n, property, scale.toString().length - 1)
+  }
   const posted = payload.invoice.lines ?? folio.charges
   const lines = [...posted, ...payload.invoice.projected_lines]
   return <article className="space-y-5 rounded-lg bg-surface p-4 text-ink sm:p-6 print:p-0">
+    {canDeliver && <div className="flex flex-wrap items-center gap-3 print:hidden">
+      <a className="font-medium text-accent-ink underline" download
+        href={`/api/method/kamra.api.download_proforma_pdf?proforma=${encodeURIComponent(payload.proforma)}`}>{t("Download PDF")}</a>
+      <Button variant="outline" disabled={sending} onClick={() => void email()}>{sending ? t("Sending…") : t("Email")}</Button>
+      <span role="status">{feedback}</span>
+    </div>}
     <DocumentLetterhead property={property} />
     <header className="flex flex-wrap items-center gap-3 border-y border-line py-3">
       <h1 className="text-xl font-semibold">{t("Proforma")} · {payload.proforma}</h1>
       <span>{formatDate(payload.issued_on || payload.invoice.document?.date)}</span>
     </header>
     <section>
-      <p className="font-semibold">{guest.name}</p>
+      <p className="font-semibold">{payee ? <>{t("Bill to")}: {payee}</> : guestName}</p>
+      {payee && guestName && payee !== guestName && <p>{t("Guest")}: {guestName}</p>}
       <p>{[stay.reservation, stay.room_number || stay.room, stay.room_type_name || stay.room_type].filter(Boolean).join(" · ")}</p>
       {stay.reservation && <p>{formatDate(stay.check_in)} → {formatDate(stay.check_out)} · {t("Nights")}: {stay.nights}</p>}
     </section>

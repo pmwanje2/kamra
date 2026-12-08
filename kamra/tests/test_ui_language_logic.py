@@ -56,6 +56,21 @@ class UiLanguageLogicTest(unittest.TestCase):
 		self.assertEqual(language_label("fr", rows), "French")
 		self.assertEqual(language_label("nope", rows), "nope")
 
+	def test_backend_document_labels_cover_every_locale(self):
+		for path in (ROOT / "kamra" / "translations").glob("*.csv"):
+			with self.subTest(locale=path.stem), path.open(encoding="utf-8", newline="") as handle:
+				messages = {row[0]: row[1] for row in csv.reader(handle)}
+				for source in ("Booking Confirmation", "Booking Quotation", "Deposit adjustment",
+					"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out."):
+					self.assertTrue(messages.get(source))
+				self.assertIn("{0}", messages["of which {0} ≈"])
+
+	def test_backend_catalogues_have_unique_source_keys(self):
+		for path in (ROOT / "kamra" / "translations").glob("*.csv"):
+			with self.subTest(locale=path.stem), path.open(encoding="utf-8", newline="") as handle:
+				keys = [row[0] for row in csv.reader(handle) if row]
+				self.assertEqual(len(keys), len(set(keys)))
+
 	def test_backend_french_translations_are_complete_and_white_label_clean(self):
 		fr_csv = ROOT / "kamra" / "translations" / "fr.csv"
 		self.assertTrue(fr_csv.is_file(), "kamra/translations/fr.csv must exist")

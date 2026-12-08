@@ -98,3 +98,24 @@ The business date has changed. Reload the night audit before saving.,Tanggal bis
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] Selisih telah berubah. Periksa kembali dan setujui sidik jari saat ini.
 Missing ledger posting,Pencatatan buku besar hilang
 Accounting GL control rows and summary could not be reconciled.,Baris kontrol buku besar tidak dapat direkonsiliasi dengan ringkasan.
+Balance due,Saldo jatuh tempo
+Booking Confirmation,Konfirmasi pemesanan
+Booking Quotation,Penawaran pemesanan
+Credit on stay,Saldo kredit untuk masa inap
+Deposit adjustment,Penyesuaian uang muka
+Deposits and payments received,Deposit dan pembayaran yang diterima
+Deposits received,Uang muka yang diterima
+Estimated balance due,Estimasi sisa tagihan
+Estimated total,Estimasi total
+Less received,Dikurangi pembayaran diterima
+Payment instructions,Petunjuk pembayaran
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Proforma – hanya estimasi, bukan faktur pajak. Faktur pajak diterbitkan saat check-out."
+Proforma,Proforma
+Projected,Perkiraan
+The recipient could not be verified. Please issue a new proforma.,Penerima tidak dapat diverifikasi. Harap terbitkan proforma baru.
+This proforma was emailed less than a minute ago.,Proforma ini dikirim kurang dari semenit yang lalu.
+Total deposits received,Total uang muka diterima
+of which {0} ≈,termasuk {0} ≈
+{0} ≈,{0} ≈
+Bill to,Penerima tagihan
+Guest,Tamu
