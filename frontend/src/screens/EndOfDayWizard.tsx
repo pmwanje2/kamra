@@ -25,6 +25,7 @@ import CheckInDialog from "../components/CheckInDialog"
 import NoShowDialog from "../components/NoShowDialog"
 import AuditSummaryCard from "../components/AuditSummaryCard"
 import {
+  reconcilingItems, tieOutState, tieOutLabels,
   eodAcknowledge,
   eodProgress,
   eodSession,
@@ -37,7 +38,7 @@ import {
 } from "../lib/eod"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
-import { CHECK_FIXES } from "../lib/eodFixes"
+import { fixFor, askVars } from "../lib/eodFixes"
 import { outletTillUrl } from "../lib/erpBooks"
 import AppLink from "../components/AppLink"
 import { Badge } from "../components/ui/badge"
@@ -318,15 +319,15 @@ function Message({ tone, children }: { tone: "info" | "warn" | "block" | "ok"; c
 }
 
 /** What to do about a check: usual fixes, ask the agent, or override. */
-function FixHelp({ check, count, date, canOverride }: { check: Check; count: number | null; date: string; canOverride: boolean }) {
+function FixHelp({ check, count, date, canOverride, tills }: { check: Check; count: number | null; date: string; canOverride: boolean; tills: ReturnType<typeof tillJoin> }) {
   const property = decodeURIComponent(useParams().property ?? "")
   const { t } = useT()
   const navigate = useNavigate()
-  const fix = CHECK_FIXES[check.key]
+  const fix = fixFor(check)
   if (!fix) return null
   const prompt = count === null
     ? t("For {date}, review the open front-desk tills. Show who holds each till, its expected balance, and who should count and close it.", { date })
-    : t(fix.ask(count, date), { n: count, date })
+    : t(fix.ask(count, date), askVars(check, date, count, tills))
   return (
     <div className="rounded-lg border border-line bg-surface p-3 text-sm">
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-ink">
@@ -372,48 +373,28 @@ function requiresFinanceOverride(check: Check) {
 }
 
 function isCutoffTiming(summary?: ControlTieOutSummary | null) {
-  const items = summary?.reconciling_items
-  return summary?.variance_kind === "timing" && Array.isArray(items) && items.length > 0 &&
-    items.every(item => item?.reason === "consolidated_after_as_of_date" || item?.reason === "later_posting_date_unconsolidated")
+  const items = reconcilingItems(summary?.reconciling_items)
+  return summary?.variance_kind === "timing" && items.length > 0 &&
+    items.every(item => item.reason === "consolidated_after_as_of_date" || item.reason === "later_posting_date_unconsolidated")
 }
 
 function tieOutPermitsOverride(check: Check) {
+  if (check.category === "2-hard" || tieOutState(check.summary) === "merge_failed") return false
   if (check.approvable !== undefined) return check.approvable
   const summary = check.summary
   if (!summary || (summary.variance_kind == null && summary.timing_variance == null && summary.override_allowed === undefined)) return true // pre-v8
   return isCutoffTiming(summary) || (summary.override_allowed === true && summary.variance_kind === "unexplained")
 }
 
-function VarianceDetails({ summary }: { summary: ControlTieOutSummary }) {
-  const { t } = useT()
-  if (summary.status !== "Variance") return null
-  const items = summary.reconciling_items ?? []
-  const timing = !!summary.timing_variance || ["timing", "mixed"].includes(summary.variance_kind ?? "") || items.length > 0
-  if (!timing && summary.unexplained_variance == null) return null
-  const amount = (value: number) => [summary.currency, fmtAmount(value, summary.currency, summary.precision)].filter(Boolean).join(" ")
-  return (
-    <Message tone="warn">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 font-medium tabular-nums">
-        {timing && <><dt>{t("Timing variance")}</dt><dd>{summary.timing_variance == null ? "—" : amount(summary.timing_variance)}</dd></>}
-        {summary.unexplained_variance != null && <><dt>{t("Unexplained variance")}</dt><dd>{amount(summary.unexplained_variance)}</dd></>}
-      </dl>
-      {timing && <p>{t("Outlet room charges are on the guest folio before their consolidated general ledger entry for this business date.")}</p>}
-      <ul className="mt-2 space-y-1">
-        {items.map((item, index) => {
-          const open = item.reason === "open_till" || item.reason === "later_posting_date_unconsolidated"
-          let action
-          if (open) {
-            const closeUrl = outletTillUrl(item.till)
-            action = closeUrl ? <a className="font-medium underline" href={closeUrl}>{t("Close till")}</a> : t("Close till")
-          } else if (item.reason === "merge_queued") action = t("Wait for the POS merge")
-          else if (item.reason === "merge_failed") action = t("Retry the POS merge")
-          else if (item.reason === "consolidated_after_as_of_date") action = t("Review the invoice posted after cutoff")
-          else action = t("Check POS consolidation")
-          return <li key={item.pos_invoice ?? index}>{[item.outlet, item.till, item.pos_closing_entry, item.pos_invoice, item.sales_invoice].filter(Boolean).join(" · ")} — {action}</li>
-        })}
-      </ul>
-    </Message>
-  )
+function tillJoin(checks: Check[]) {
+  const result: Record<string, {outlet?: string; user_name?: string}> = {}
+  for (const row of checks.find(check => check.key === "open_tills")?.items ?? []) {
+    if (row.source === "outlet" && typeof row.session === "string") {
+      result[row.session] = {outlet: typeof row.outlet === "string" ? row.outlet : undefined,
+        user_name: typeof row.user_name === "string" ? row.user_name : undefined}
+    }
+  }
+  return result
 }
 
 function isHubOrSelf(to: string) {
@@ -451,13 +432,18 @@ function CheckBlock({
   const financeOverride = requiresFinanceOverride(check)
   const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check)))
   const minReasonLen = financeOverride ? 10 : 3
+  const glState = financeOverride && check.summary ? tieOutState(check.summary) : undefined
+  // Older saved checks used one accounting instruction for every variance.
+  const legacyCutoff = !check.action_key && glState === "posted_cutoff" && check.summary?.category == null && check.category == null &&
+    check.action === "Reconcile the control account variance in Accounting before closing the business date."
+  const timing = glState === "pending_till" || glState === "pending_merge" || glState === "posted_cutoff"
   const needsAttention = check.count > 0 || !!check.unverified
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">
           {t(check.title)}{" "}
-          <Badge tone={check.unverified ? "amber" : check.count === 0 ? "green" : check.severity === "block" ? "rose" : check.severity === "warn" ? "amber" : "zinc"}>
+          <Badge tone={timing || glState === "unverified" || check.unverified ? "amber" : check.count === 0 ? "green" : check.severity === "block" ? "rose" : check.severity === "warn" ? "amber" : "zinc"}>
             {check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
@@ -469,23 +455,24 @@ function CheckBlock({
       </div>
       {outletUnavailable && <Message tone="block">{t(check.action)}</Message>}
       {needsAttention && !outletUnavailable && !isTillCheck && (check.key !== "fx_expiry" || check.unverified) && (
-        <p className="text-xs text-muted-ink">{t(check.action)}</p>
+        <p className="text-xs text-muted-ink">{legacyCutoff ? t("Review the invoice posted after cutoff") : t(check.action_key ?? check.action)}</p>
       )}
       {needsAttention && !outletUnavailable && localTillCount !== 0 && !state.ran && check.severity !== "info" && (
-        <FixHelp check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
+        <FixHelp tills={tillJoin(state.checks)} check={check} count={unknownTillBreakdown ? null : localTillCount ?? check.count} date={state.business_date} canOverride={canOverride} />
       )}
       {financeOverride && needsAttention && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
-          {check.category && <><dt>{t("Category")}</dt><dd>{check.category}</dd></>}
-          {check.remedy && <><dt>{t("Remedy")}</dt><dd>{check.remedy}</dd></>}
+          {check.category && <><dt>{t("Category")}</dt><dd>{check.category}{glState && ` · ${t(tieOutLabels[glState])}`}</dd></>}
+          {check.remedy && !["2", "2-hard"].includes(String(check.category)) && <><dt>{t("Remedy")}</dt><dd>{check.remedy}</dd></>}
           {check.fingerprint && <><dt>{t("Fingerprint")}</dt><dd><code>{check.fingerprint}</code></dd></>}
         </dl>
       )}
       {children}
       {blocking && !ack && !state.ran && canOverride && (
-        <div className="rounded-lg border border-danger-line bg-danger-subtle/60 p-3">
-          <p className="text-xs text-danger-ink">
-            {minReasonLen >= 10
+        <div className={cn("rounded-lg border p-3", timing ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/60")}>
+          <p className={cn("text-xs", timing ? "text-warning-ink" : "text-danger-ink")}>
+            {glState === "pending_merge" ? t("This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.")
+              : glState === "pending_till" ? t("This blocks the audit until the till closes. Finance can approve closing with the timing difference: give a note of at least 10 characters.") : minReasonLen >= 10
               ? t("This blocks the audit. Reconcile the variance above, or override with an explanatory note of at least 10 characters if policy permits.")
               : t("This blocks the audit. Fix it above, or override it with a reason - your name and the time are recorded on the audit.")}
           </p>
@@ -662,7 +649,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         : undefined
       const acknowledge = ["gl_control_tieout"]
       const tills = state.checks.find(c => c.key === "open_tills")
-      if (glTieOutCheck?.summary?.reconciling_items?.some(item => item.till) &&
+      if (reconcilingItems(glTieOutCheck?.summary?.reconciling_items).some(item => item.till) &&
           (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
       const out = await runNightAudit(state.property, {
         business_date: state.business_date,
@@ -878,13 +865,10 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         )
       case "gl_control_tieout":
         if (c.unverified && !c.summary) {
-          return <Message tone="block">{t("Control Tie-Out: Not verified")} — {t(c.action)}</Message>
+          return <Message tone="block">{t("Control Tie-Out: Not verified")} — {t(c.action_key ?? c.action)}</Message>
         }
         return c.severity !== "info" && (
-          <>
-            <ControlTieOutCard tieout={c.summary ?? null} currency={wizardCurrency} symbol={wizardSymbol} />
-            {c.summary && <VarianceDetails summary={c.summary} />}
-          </>
+          <ControlTieOutCard tieout={c.summary ?? null} currency={wizardCurrency} symbol={wizardSymbol} tills={tillJoin(state.checks)} actions />
         )
       case "open_pos_bills":
         return <StepTable currency={wizardCurrency} cols={POS_COLS} rows={items} empty={c.unverified ? undefined : translate("Every outlet bill is settled.")} />
@@ -1237,19 +1221,6 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
                 currency={wizardCurrency}
                 symbol={wizardSymbol}
               />
-              {Array.isArray(glTieOutCheck?.reconciled_timing?.items) && glTieOutCheck.reconciled_timing.items.length > 0 && (
-                <Card>
-                  <h3 className="font-semibold">{t("Explained: consolidated after cutoff")}</h3>
-                  <table className="w-full text-start text-sm">
-                    <thead><tr>{[t("POS Invoice"), t("Consolidated Sales Invoice"), t("Amount")].map(label =>
-                      <th key={label} className="text-start">{label}</th>)}</tr></thead>
-                    <tbody>{glTieOutCheck.reconciled_timing.items.map((item, index) =>
-                      <tr key={index}><td>{item.pos_invoice}</td><td>{item.consolidated_invoice}</td>
-                        <td>{balancedGlTieOut.currency ?? wizardCurrency} {fmtAmount(item.amount, balancedGlTieOut.currency ?? wizardCurrency, balancedGlTieOut.precision)}</td>
-                      </tr>)}</tbody>
-                  </table>
-                </Card>
-              )}
             </section>
           )}
 

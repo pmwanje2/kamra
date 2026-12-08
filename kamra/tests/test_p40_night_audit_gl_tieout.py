@@ -148,6 +148,13 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def setUp(self):
 		self.tieout_handler = lambda form: None
 		super().setUp()
+		# The integration suites can import this helper before our Frappe stub is installed.
+		access = patch.object(self.night_audit.audit_run_access, "frappe", self.frappe)
+		access.start()
+		self.addCleanup(access.stop)
+		package_module = patch.object(kamra, "night_audit", self.night_audit, create=True)
+		package_module.start()
+		self.addCleanup(package_module.stop)
 		self.roles = ["Finance", "Hotel Admin", "Night Auditor"]
 		self.records["Has Role"] = [Doc(parenttype="User", parent=self.frappe.session.user, role="Finance")]
 		self.add("User", self.frappe.session.user, enabled=1)
@@ -387,7 +394,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				self.assertFalse(check["can_override_gl_variance"])
 				self.assertEqual(check["summary"], {
 					"status": "Variance", "variance_kind": "timing", "override_allowed": eligible,
-					"reconciling_items": [{"till": "Pool", "outlet": "Bar", "reason": reason}],
+					"reconciling_items": [{"till": "Pool", "outlet": "Bar", "reason": reason, "pos_invoice": "INV-17"}],
 				})
 
 	def test_eod_gl_variance_override_requires_policy_and_role(self):

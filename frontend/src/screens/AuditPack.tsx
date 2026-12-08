@@ -5,10 +5,10 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { createPortal, flushSync } from "react-dom"
-import { ArrowLeft, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
+import { ArrowLeft, Clock, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
-import { tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
-import { keptInErp } from "../lib/erpBooks"
+import { reconcilingItems, tieOutItemState, tieOutState, tieOutLabels, tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
+import { keptInErp, outletTillUrl } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { Card } from "../components/ui/card"
@@ -564,13 +564,49 @@ function DepositLedger({ p }: { p: Pack }) {
   )
 }
 
+const itemActionLabels = {
+  pending_till: "Close till",
+  pending_merge: "Wait for the POS merge",
+  merge_failed: "Retry the POS merge",
+  posted_cutoff: "Review the invoice posted after cutoff",
+} as const
+
+function PosEntryReferences({ opening, closing }: { opening?: string | null; closing?: string | null }) {
+  const { t } = useT()
+  return <>
+    {opening && <>{t("POS Opening Entry")}: <bdi>{opening}</bdi></>}
+    {opening && closing && " · "}
+    {closing && <>{t("POS Closing Entry")}: <bdi>{closing}</bdi></>}
+  </>
+}
+
+function tieOutPresentation(tieout?: ControlTieOutSummary | null, actions = false) {
+  const classification = tieOutState(tieout)
+  const verified = tieout?.figures_hidden !== true && completeTieOut(tieout)
+  const hiddenCutoff = tieout?.figures_hidden === true && tieout.ok !== false && classification === "explained" && tieout.in_balance === true
+    && !tieout.controls && Array.isArray(tieout.reconciled_timing?.items)
+  const items = reconcilingItems(tieout?.reconciling_items)
+  const operationalOnly = actions && !tieout?.controls && tieout?.status === "Variance" && items.length > 0
+  const unverified = tieout?.status === "Unverified" || tieout?.category === "1a"
+  const available = !!tieout && (unverified || verified || operationalOnly || hiddenCutoff)
+  const state = available ? classification : "unverified"
+  const timing = state === "pending_till" || state === "pending_merge" || state === "posted_cutoff"
+  const isBalanced = state === "balanced" || state === "explained"
+  const tone: "green" | "amber" | "rose" = isBalanced ? "green" : timing || state === "unverified" ? "amber" : "rose"
+  return {items, state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available}
+}
+
 export function ControlTieOutCard({
   tieout,
   saved = false,
+  actions = false,
+  tills = {},
   currency: overrideCurrency,
   symbol: overrideSymbol,
 }: {
   tieout: ControlTieOutSummary | null
+  actions?: boolean
+  tills?: Record<string, {outlet?: string; user_name?: string}>
   saved?: boolean
   currency?: string
   symbol?: string
@@ -578,7 +614,8 @@ export function ControlTieOutCard({
   const { t } = useT()
   const packMoney = usePackMoney()
   const controls = Array.isArray(tieout?.controls) ? tieout.controls : []
-  if (!tieout || (tieout.status !== "Unverified" && !completeTieOut(tieout))) {
+  const { items, state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available } = tieOutPresentation(tieout, actions)
+  if (!tieout || !available) {
     return (
       <p className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-secondary-ink">
         {saved ? t("Accounting GL control tie-out could not be verified.") : t("Accounting GL control tie-out figures are restricted.")}
@@ -588,33 +625,25 @@ export function ControlTieOutCard({
   const resolvedCurrency = tieout.currency || overrideCurrency || packMoney.currency || undefined
   const places = tieOutPrecision(tieout)
   const resolvedDigits = Number.isInteger(places) && places >= 0 && places <= 20 ? places : undefined
-  const resolvedSymbol =
-    overrideSymbol !== undefined
-      ? overrideSymbol
-      : resolvedCurrency && packMoney.currency && resolvedCurrency !== packMoney.currency
-        ? `${resolvedCurrency} `
-        : packMoney.symbol || (resolvedCurrency ? `${resolvedCurrency} ` : "")
+  const symbolCurrency = overrideSymbol !== undefined ? overrideCurrency : packMoney.currency
+  const resolvedSymbol = resolvedCurrency && resolvedCurrency !== symbolCurrency
+    ? `${resolvedCurrency} ` : (overrideSymbol ?? packMoney.symbol ?? "")
   const fmt = (n: unknown) => fmtAmount(n, resolvedCurrency, resolvedDigits)
   const fmtWithCur = (n: unknown) => `${resolvedSymbol}${fmt(n)}`
-  const isBalanced = tieout.in_balance === true && tieout.status === "Balanced"
-  const isUnverified = tieout.status === "Unverified"
-  const toneClass = isBalanced
-    ? "border-success-line bg-success-subtle/40"
-    : isUnverified
-      ? "border-warning-line bg-warning-subtle/50"
-      : "border-danger-line bg-danger-subtle/40"
-
-  const rowStatusTone = (status: string): "green" | "rose" | "amber" =>
-    status === "Balanced" ? "green" : status === "Unverified" ? "amber" : "rose"
-  const rowStatusLabel = (status: string) =>
-    status === "Balanced"
-      ? t("Balanced")
-      : status === "Unverified"
-        ? t("Not verified")
-        : t("Variance")
+  const isUnverified = state === "unverified"
+  const toneClass = isBalanced ? "border-success-line bg-success-subtle/40"
+    : tone === "amber" ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/40"
+  const varianceInk = state === "explained" ? "text-secondary-ink" : timing ? "text-warning-ink" : "text-danger-ink"
+  const showBreakdown = state === "variance" && verified &&
+    (tieout.timing_variance != null || tieout.unexplained_variance != null)
+  const lead = state === "pending_till" ? t("Timing only. It clears when the till closes and its bills post.")
+    : state === "pending_merge" ? t("Timing only. It clears when the POS merge finishes.")
+    : state === "merge_failed" ? t("The POS merge failed. Retry it; the difference then clears.") : null
+  const StateIcon = isBalanced ? CheckCircle2 : timing ? Clock : TriangleAlert
 
   return (
     <section
+      data-tieout-state={state}
       data-testid="gl-control-tieout-card"
       aria-label={t("Accounting GL Control Tie-Out")}
       className={cn("mb-4 space-y-3 rounded-xl border p-4 text-start", toneClass)}
@@ -626,32 +655,52 @@ export function ControlTieOutCard({
           </h4>
           <p className="text-xs text-muted-ink">
             {tieout.business_date && fmtDay(tieout.business_date)}
-            {Number.isFinite(tieout.tolerance) && (
+            {!hiddenCutoff && Number.isFinite(tieout.tolerance) && (
               <>{tieout.business_date && " · "}{t("Tolerance {amount}", { amount: fmtWithCur(tieout.tolerance) })}</>
             )}
           </p>
         </div>
-        {isBalanced ? (
-          <Badge tone="green">
-            <CheckCircle2 className="me-1 size-3.5 shrink-0" aria-hidden />
-            {t("Control Tie-Out: Balanced")}
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={tone}>
+            <StateIcon className="me-1 size-3.5 shrink-0" aria-hidden />
+            {isBalanced ? t("Control Tie-Out: Balanced") : isUnverified ? t("Control Tie-Out: Not verified")
+              : !verified ? t(tieOutLabels[state])
+              : state === "variance" ? t("Control Tie-Out: Variance ({amount})", {amount: fmtWithCur(tieout.total_variance)})
+              : t("Control Tie-Out: {state} ({amount})", {state: t(tieOutLabels[state]), amount: fmtWithCur(tieout.total_variance)})}
           </Badge>
-        ) : isUnverified ? (
-          <Badge tone="amber" className="dark:text-amber-800">
-            <TriangleAlert className="me-1 size-3.5 shrink-0" aria-hidden />
-            {t("Control Tie-Out: Not verified")}
-          </Badge>
-        ) : (
-          <Badge tone="rose">
-            <TriangleAlert className="me-1 size-3.5 shrink-0" aria-hidden />
-            {t("Control Tie-Out: Variance ({amount})", {
-              amount: fmtWithCur(tieout.total_variance),
-            })}
-          </Badge>
-        )}
+          {state === "explained" && <Badge tone="green">{t("Explained cutoff")}</Badge>}
+        </div>
       </div>
+      {!isBalanced && !isUnverified && (items.length > 0 || showBreakdown) && (
+        <section role="region" aria-label={t("Cause of the difference")} className={cn("rounded-lg border p-3 text-sm", toneClass)}>
+          {lead && <p className="font-medium">{lead}</p>}
+          {showBreakdown && <dl className="grid grid-cols-[auto_1fr] gap-x-3 tabular-nums">
+            {tieout.timing_variance != null && <><dt>{t("Timing variance")}</dt><dd>{fmtWithCur(tieout.timing_variance)}</dd></>}
+            {tieout.unexplained_variance != null && <><dt>{t("Unexplained variance")}</dt><dd>{fmtWithCur(tieout.unexplained_variance)}</dd></>}
+          </dl>}
+          {items.length > 0 && <ul>{items.map((item, index) => {
+            const till = item.till || item.pos_opening_entry
+            const session = till ? tills[till] : undefined
+            const outlet = item.outlet || session?.outlet
+            const itemState = tieOutItemState(item.reason)
+            const url = itemState === "pending_till" && actions && outletTillUrl(till)
+            const action = t(itemState ? itemActionLabels[itemState] : "Check POS consolidation")
+            return <li key={index}>
+              {item.pos_closing_entry
+                ? <PosEntryReferences opening={item.pos_opening_entry || till} closing={item.pos_closing_entry} />
+                : till && <bdi>{till}</bdi>}
+              {outlet && <> · {outlet}</>}
+              {session?.user_name && <> · {t("held by {name}", {name: session.user_name})}</>}
+              {item.pos_invoice && <> · <bdi>{item.pos_invoice}</bdi></>}
+              {itemState === "posted_cutoff" && item.sales_invoice && <> · <bdi>{item.sales_invoice}</bdi></>}
+              {verified && item.amount != null && <> · <span className="tabular-nums">{fmtWithCur(item.amount)}</span></>}
+              {" → "}{url ? <a href={url} className="inline-flex min-h-11 items-center underline md:min-h-8">{action}</a> : action}
+            </li>
+          })}</ul>}
+        </section>
+      )}
 
-      {isUnverified ? (
+      {operationalOnly || hiddenCutoff ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified ? (
         <div className="rounded-lg border border-warning-line bg-surface px-3 py-2.5 text-sm text-warning-ink">
           {tieout.reason
             ? t(tieout.reason)
@@ -661,14 +710,14 @@ export function ControlTieOutCard({
         <>
           <div className="space-y-2 md:hidden print:hidden">
             {controls.map((row) => {
-              const isRowBad = row.status !== "Balanced"
+              const showState = row.status !== "Balanced" || (state === "explained" && row.key === "guest_ledger_clearing")
               return (
                 <div
                   key={row.key}
                   data-control-key={row.key}
                   className={cn(
                     "space-y-2 rounded-lg border bg-surface p-3",
-                    isRowBad ? "border-danger-line bg-danger-subtle/30" : "border-line",
+                    showState ? toneClass : "border-line",
                   )}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -679,10 +728,10 @@ export function ControlTieOutCard({
                       )}
                     </div>
                     <Badge
-                      tone={rowStatusTone(row.status)}
+                      tone={showState ? tone : "green"}
                       className={row.status === "Unverified" ? "dark:text-amber-800" : undefined}
                     >
-                      {rowStatusLabel(row.status)}
+                      {showState ? t(tieOutLabels[state]) : t("Balanced")}
                     </Badge>
                   </div>
                   <dl className="grid grid-cols-3 gap-2 border-t border-line-subtle pt-2 text-xs">
@@ -699,11 +748,11 @@ export function ControlTieOutCard({
                       </dd>
                     </div>
                     <div className="min-w-0 text-end">
-                      <dt className="text-muted-ink">{t("Variance")}</dt>
+                      <dt title={t("Accounting GL minus subledger")} aria-description={t("Accounting GL minus subledger")} className="text-muted-ink">{t("Variance")}</dt>
                       <dd
                         className={cn(
                           "mt-0.5 font-semibold tabular-nums",
-                          isRowBad ? "text-danger-ink" : "text-success-ink",
+                          showState ? varianceInk : "text-success-ink",
                         )}
                       >
                         {fmt(row.variance)}
@@ -722,18 +771,18 @@ export function ControlTieOutCard({
                   <th className="px-3 py-2 text-start">{t("Control bucket")}</th>
                   <th className="px-3 py-2 text-end">{t("Subledger")}</th>
                   <th className="px-3 py-2 text-end">{t("Accounting GL")}</th>
-                  <th className="px-3 py-2 text-end">{t("Variance")}</th>
+                  <th title={t("Accounting GL minus subledger")} aria-description={t("Accounting GL minus subledger")} className="px-3 py-2 text-end">{t("Variance")}</th>
                   <th className="px-3 py-2 text-end">{t("Status")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-subtle">
                 {controls.map((row) => {
-                  const isRowBad = row.status !== "Balanced"
+                  const showState = row.status !== "Balanced" || (state === "explained" && row.key === "guest_ledger_clearing")
                   return (
                     <tr
                       key={row.key}
                       data-control-key={row.key}
-                      className={cn("break-inside-avoid", isRowBad && "bg-danger-subtle/40")}
+                      className={cn("break-inside-avoid", showState && toneClass)}
                     >
                       <td className="px-3 py-2 align-top text-start">
                         <div className="font-medium text-ink">{t(row.label || row.key || "—")}</div>
@@ -750,17 +799,17 @@ export function ControlTieOutCard({
                       <td
                         className={cn(
                           "px-3 py-2 align-top text-end font-semibold tabular-nums",
-                          isRowBad ? "text-danger-ink" : "text-success-ink",
+                          showState ? varianceInk : "text-success-ink",
                         )}
                       >
                         {fmt(row.variance)}
                       </td>
                       <td className="px-3 py-2 align-top text-end">
                         <Badge
-                          tone={rowStatusTone(row.status)}
+                          tone={showState ? tone : "green"}
                           className={row.status === "Unverified" ? "dark:text-amber-800" : undefined}
                         >
-                          {rowStatusLabel(row.status)}
+                          {showState ? t(tieOutLabels[state]) : t("Balanced")}
                         </Badge>
                       </td>
                     </tr>
@@ -770,6 +819,25 @@ export function ControlTieOutCard({
             </table>
           </div>
         </>
+      )}
+      {state === "explained" && !!tieout.reconciled_timing?.items?.length && (
+        <details open={saved || undefined} className="print:[&::details-content]:contents print:[&::details-content]:[content-visibility:visible]">
+          <summary>{t("Explained: consolidated after cutoff")}</summary>
+          {hiddenCutoff ? (
+            <ul>{tieout.reconciled_timing.items.map((item, index) => <li key={index}>
+              {item.pos_invoice && <>{t("POS Invoice")}: <bdi>{item.pos_invoice}</bdi></>}
+              {item.pos_invoice && (item.till || item.pos_opening_entry || item.pos_closing_entry) && " · "}
+              <PosEntryReferences opening={item.pos_opening_entry || item.till} closing={item.pos_closing_entry} />
+            </li>)}</ul>
+          ) : <table className="w-full text-start text-sm">
+            <thead><tr><th className="text-start">{t("POS Invoice")}</th><th className="text-start">{t("Consolidated Sales Invoice")}</th>
+              <th className="text-end">{t("Amount")}</th></tr></thead>
+            <tbody>{tieout.reconciled_timing.items.map((item, index) => <tr key={index}>
+              <td><bdi>{item.pos_invoice}</bdi></td><td><bdi>{item.sales_invoice ?? item.consolidated_invoice}</bdi></td>
+              <td className="text-end tabular-nums">{fmtWithCur(item.amount)}</td>
+            </tr>)}</tbody>
+          </table>}
+        </details>
       )}
     </section>
   )
@@ -810,7 +878,7 @@ function TrialBalance({ p }: { p: Pack }) {
           amountCol("net","Net revenue"),amountCol("tax","Taxes"),amountCol("payments","Payments"),amountCol("net_ledger_movement","Net ledger movement"),
         ]}/>
       </>}
-      {tieout && <ControlTieOutCard tieout={tieout} />}
+      {tieout && <ControlTieOutCard tieout={tieout} saved />}
       <DataTable
         cols={[
           { key: "ledger", label: "Ledger" },
@@ -1240,12 +1308,9 @@ function ExecutiveStrip({ p }: { p: Pack }) {
   const { money } = usePackMoney()
   const day = p.manager_flash?.today || p.statistics
   if (!day || p.figures_hidden) return null
-  const gl = p.gl_control_tieout
-  const verified = completeTieOut(gl)
-  const status = verified && gl.in_balance && gl.status === "Balanced" ? "Balanced"
-    : verified && gl.status === "Variance" ? "Variance" : "Not verified"
+  const {state, tone} = tieOutPresentation(p.gl_control_tieout)
   return <div className="mb-4 space-y-2 print:hidden">
-    <Badge tone={status === "Balanced" ? "green" : status === "Variance" ? "rose" : "amber"}>{t("GL control")} · {t(status)}</Badge>
+    <Badge tone={tone}>{t("GL control")} · {t(tieOutLabels[state])}</Badge>
     <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
       <Stat label="Occupancy" value={day.occupancy_pct == null ? "—" : day.occupancy_pct + "%"}/>
       <Stat label="ADR / RevPAR" value={money(day.adr) + " / " + money(day.revpar)}/>
