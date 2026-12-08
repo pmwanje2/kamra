@@ -655,13 +655,14 @@ def _compute_insights(property: str, days: int, today, money: bool,
 			"Room Block",
 			filters={"property": property, "from_date": ("<", end),
 			         "to_date": (">", start)},
-			fields=["room", "from_date", "to_date", "block_status", "released_on"]):
+			fields=["room", "from_date", "to_date", "block_status", "released_on", "released_business_date"]):
 		row = stats.get(b.room)
 		if not row:
 			continue
 		stop = getdate(b.to_date)
-		if b.block_status == "Released" and b.released_on:
-			stop = min(stop, getdate(b.released_on))
+		release_date = b.released_business_date or b.released_on
+		if b.block_status == "Released" and release_date:
+			stop = min(stop, getdate(release_date))
 		row["out_of_service_nights"] += _overlap(b.from_date, stop, start, end)
 
 	# cleaning time: from In Progress to Done, out of the task change log

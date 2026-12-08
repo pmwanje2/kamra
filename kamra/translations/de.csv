@@ -73,3 +73,25 @@ Property is required.,Eine Unterkunft ist erforderlich.
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,"[KMR-PIN-STEPUP-REQUIRED] Bestätigen Sie Ihre Identität über die zentrale Anmeldung, um eine PIN einzurichten."
 No foreign cash payment method is enabled at this property.,Für diesen Betrieb ist keine Zahlungsart für Bargeld in Fremdwährung aktiviert.
 Fixed Charge Posting Key,Buchungsschlüssel für Festgebühren
+Audit Status History,Statusverlauf für die Prüfung
+Transferred Charge,Übertragene Belastung
+Transferred Source Reference,Referenz der übertragenen Ursprungsbuchung
+Transferred Source Total,Gesamtbetrag der übertragenen Ursprungsbuchung
+Reconcile the missing ledger posting before transferring this charge.,"Gleichen Sie die fehlende Hauptbuchbuchung ab, bevor Sie diese Belastung übertragen."
+Fixed Charges Amount,Betrag der Fixkostenbuchungen
+Package Elements Amount,Betrag der Paketbestandteile
+Package Breakage Total,Gesamtwert nicht genutzter Paketleistungen
+Close Totals Recorded,Abschlusssummen erfasst
+Native POS Order,Interne POS-Bestellung
+Transfer Group Key,Schlüssel der Übertragungsgruppe
+Transferred From,Übertragen von
+A room with historical inventory cannot change property.,Ein Zimmer mit historischen Bestandsdaten kann nicht in einen anderen Betrieb verschoben werden.
+Folios with charge transfer history cannot be merged.,Gästekonten mit früheren Leistungsumbuchungen können nicht zusammengeführt werden.
+Create a new room block after the release date.,Legen Sie nach dem Freigabedatum eine neue Zimmersperre an.
+Inventory details of a released room block cannot be changed.,Die Bestandsdaten einer aufgehobenen Zimmersperre können nicht geändert werden.
+Room block changes cannot alter closed business dates.,Änderungen an einer Zimmersperre dürfen abgeschlossene Geschäftstage nicht verändern.
+Fingerprint,Fingerabdruck
+Review the business date before approving the GL variance.,"Prüfen Sie das Geschäftsdatum, bevor Sie die Abweichung im Hauptbuch genehmigen."
+Started At (UTC),Beginn (UTC)
+The business date has changed. Reload the night audit before saving.,Das Geschäftsdatum hat sich geändert. Laden Sie den Nachtabschluss vor dem Speichern erneut.
+[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] Die Abweichung hat sich geändert. Prüfen Sie sie und genehmigen Sie den aktuellen Fingerabdruck.

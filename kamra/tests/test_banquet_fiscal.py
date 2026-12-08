@@ -55,6 +55,73 @@ class BanquetFiscalCase(IntegrationTestCase):
 
 
 class TestEventFolio(BanquetFiscalCase):
+	def test_venue_backfill_preserves_earlier_manual_room_charge(self):
+		from kamra import api, room_statistics
+		from kamra.business_date import get_business_date
+		from kamra.patches.v48.backfill_venue_booking_on_charges import execute
+		frappe.db.savepoint("early_manual_charge")
+		self.addCleanup(frappe.db.rollback, save_point="early_manual_charge")
+		day = get_business_date(PROPERTY)
+		prior = room_statistics.posted_rooms(PROPERTY, day, day)["room_revenue"]
+		fn = confirmed(self.f, event_date=day)
+		folio = frappe.get_doc({"doctype": "Folio", "property": PROPERTY, "folio_type": "Account",
+		                        "guest_name": "Billing test", "status": "Open"}).insert()
+		frappe.db.delete("Banquet Revenue Mapping", {"property": PROPERTY})
+		mapping("Venue Rental", revenue_code("UT-BQ-ROOM", charge_type="Room"))
+		mapping("Menu", revenue_code("UT-BQ-MENU", charge_type="Food & Beverage"))
+		api.add_folio_charge(folio.name, "Room", f"{fn} · Test Hall rental", 100, gst_rate=0)
+		manual, = frappe.get_doc("Folio", folio.name).charges
+		with accounting_bridge():
+			bq.post_to_folio(fn, folio.name)
+		genuine = frappe.get_all("Folio Charge", filters={"parent": folio.name, "venue_booking": fn}, pluck="name")
+		self.assertEqual(len(genuine), 2)
+		frappe.db.set_value("Folio Charge", {"parent": folio.name}, "venue_booking", None)
+		for previous_link in (None, fn):
+			with self.subTest(previous_link=previous_link):
+				frappe.db.set_value("Folio Charge", manual.name, "venue_booking", previous_link)
+				execute()
+				self.assertFalse(frappe.db.get_value("Folio Charge", manual.name, "venue_booking"))
+				for name in genuine:
+					self.assertEqual(frappe.db.get_value("Folio Charge", name, "venue_booking"), fn)
+				self.assertEqual(room_statistics.posted_rooms(PROPERTY, day, day)["room_revenue"], prior + 100)
+
+	def test_billed_venue_rename_keeps_room_revenue_excluded(self):
+		from kamra import api, audit_report, folio as folio_mod, room_statistics
+		from kamra.business_date import get_business_date
+		from kamra.tests.audit_fixtures import guest_folio, make_reservation, make_room, make_room_type
+		frappe.db.savepoint("venue_charge_origin")
+		self.addCleanup(frappe.db.rollback, save_point="venue_charge_origin")
+		day = get_business_date(PROPERTY)
+		prior = audit_report.build(PROPERTY, day)["periods"][0]
+		from kamra.settings import clear_cache, write_kv
+		write_kv(PROPERTY, "rate_plan_required", 0)
+		clear_cache(PROPERTY)
+		rt = make_room_type(PROPERTY, "EVT")
+		stay = make_reservation(PROPERTY, rt, day, add_days(day, 2), status="Checked In",
+		                        room=make_room(PROPERTY, rt, "EVT-101"))
+		fn = confirmed(self.f, event_date=day)
+		mapping("Venue Rental", revenue_code("UT-BQ-ROOM", charge_type="Room"))
+		mapping("Menu", revenue_code("UT-BQ-MENU", charge_type="Food & Beverage"))
+		with accounting_bridge():
+			out = bq.post_to_folio(fn, guest_folio(stay.name))
+		folio = frappe.get_doc("Folio", out["folio"])
+		row, = [c for c in folio.charges if c.charge_type == "Room"]
+		day = row.posting_date
+		before = audit_report.build(PROPERTY, day)["periods"][0]
+		self.assertEqual(before["banquets"] - prior["banquets"], 290000)
+		part = folio_mod.split_charge(folio.name, row.name, folio.name, percent=50)
+		dst = folio_mod.open_window(stay.name, window_no=2)
+		api.transfer_folio_charges(folio.name, [part["moved_row"]], to_folio=dst)
+		frappe.rename_doc("Venue Booking", fn, fn + "-renamed")
+		after = audit_report.build(PROPERTY, day)["periods"][0]
+		self.assertEqual(after["banquets"], before["banquets"])
+		for report in (after, room_statistics.posted_rooms(PROPERTY, day, day)):
+			self.assertEqual(report["room_revenue"], before["room_revenue"])
+		# A memo can name even a billed event without being posted by the event.
+		api.add_folio_charge(folio.name, "Room", f"{fn}-renamed · Manual", 100, gst_rate=0)
+		self.assertEqual(room_statistics.posted_rooms(PROPERTY, day, day)["room_revenue"],
+		                 before["room_revenue"] + 100)
+
 	def test_a_standalone_deposit_lands_on_the_event_folio(self):
 		fn = confirmed(self.f)
 		with accounting_bridge():

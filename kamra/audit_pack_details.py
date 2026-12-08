@@ -259,11 +259,13 @@ def cashier_breakdown(property, bd, sessions, collections):
 	}
 
 
-def pms_sales_by_type(property, start, end):
+def pms_sales_by_type(property, start, end, *, refs=None):
 	"""Net includes signed discounts and adjustments. Levy and VAT are separate."""
 	from kamra import audit_report
+	from kamra.manager_period import STATUS_AT_POSTING
 
-	refs = audit_report._outlet_data(property, start, end)["folio_source_refs"]
+	if refs is None:
+		refs = audit_report._outlet_data(property, start, end)["folio_source_refs"]
 	return frappe.db.sql("""
 		SELECT CASE
 		  WHEN fc.charge_type='Early Check-in' OR COALESCE(orig.description,fc.description)='Early Check-In Fee' THEN 'early_checkin'
@@ -271,8 +273,9 @@ def pms_sales_by_type(property, start, end):
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation'
 		  WHEN fc.charge_type IN ('Room','Rate Adjustment','Room Levy') THEN
-		    CASE WHEN r.status='No Show' THEN 'no_show' WHEN r.status='Cancelled' THEN 'cancellation'
-		         WHEN r.is_day_use=1 THEN 'day_use' ELSE 'room' END
+		    CASE """ + STATUS_AT_POSTING + """
+		      WHEN 'No Show' THEN 'no_show'
+		      ELSE IF(r.is_day_use=1,'day_use','room') END
 		  ELSE 'incidental' END AS type,
 		  SUM(IF(fc.charge_type='Room Levy',0,fc.amount)) AS net,
 		  SUM(IFNULL(fc.gst_amount,0)) AS vat,
@@ -283,11 +286,8 @@ def pms_sales_by_type(property, start, end):
 		""" + audit_report._FOLIO_JOINS + """
 		LEFT JOIN `tabReservation` r ON r.property=f.property
 		  AND r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation)
-		""" + audit_report._FOLIO_FILTER + audit_report._exclude_refs(refs) + (
-		" AND IFNULL(orig.source_ref, '') NOT IN %(refs)s " if refs else ""
-	) + """
+		""" + audit_report._FOLIO_FILTER + audit_report._folio_revenue_origin() + audit_report._exclude_refs(refs) + """
 		  AND fc.charge_type!='Opening Balance'
-		  AND IFNULL(orig.description,'') NOT LIKE 'EVT-%%'
 		GROUP BY type ORDER BY type""",
 		{"p": property, "s": start, "e": end, "refs": tuple(refs),
 		 "order_pattern": audit_report._ORDER_PATTERN}, as_dict=True)

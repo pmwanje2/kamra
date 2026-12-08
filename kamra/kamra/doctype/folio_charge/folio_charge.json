@@ -14,7 +14,11 @@
   "gl_code",
   "corrects_row",
   "idempotency_key",
+  "transfer_group_key",
+  "transfer_origin",
   "fixed_charge_key",
+  "native_pos_order",
+  "venue_booking",
   "description",
   "allowance_serial",
   "qty",
@@ -120,6 +124,23 @@
    "no_copy": 1
   },
   {
+   "fieldname": "transfer_origin",
+   "fieldtype": "Long Text",
+   "label": "Transferred From",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "transfer_group_key",
+   "fieldtype": "Data",
+   "label": "Transfer Group Key",
+   "hidden": 1,
+   "search_index": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
    "fieldname": "fixed_charge_key",
    "fieldtype": "Data",
    "label": "Fixed Charge Posting Key",
@@ -128,6 +149,14 @@
    "search_index": 1,
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "native_pos_order",
+   "fieldtype": "Link",
+   "options": "POS Order",
+   "label": "Native POS Order",
+   "hidden": 1,
+   "read_only": 1
   },
   {
    "fieldname": "description",
@@ -309,6 +338,14 @@
    "label": "Experience",
    "options": "Experience",
    "read_only": 1
+  },
+  {
+   "fieldname": "venue_booking",
+   "fieldtype": "Link",
+   "options": "Venue Booking",
+   "label": "Venue Booking",
+   "read_only": 1,
+   "hidden": 1
   }
  ],
  "grid_page_length": 50,

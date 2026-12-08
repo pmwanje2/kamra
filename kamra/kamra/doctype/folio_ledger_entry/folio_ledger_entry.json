@@ -19,7 +19,10 @@
   "source_doctype",
   "source_name",
   "posted_by",
-  "posted_at"
+  "posted_at",
+  "transfer_target_charge",
+  "transfer_source_total",
+  "transfer_source_ref"
  ],
  "fields": [
   {
@@ -101,7 +104,8 @@
    "fieldname": "reversal_of",
    "fieldtype": "Link",
    "label": "Reversal Of",
-   "options": "Folio Ledger Entry"
+   "options": "Folio Ledger Entry",
+   "search_index": 1
   },
   {
    "fieldname": "source_doctype",
@@ -111,7 +115,8 @@
   {
    "fieldname": "source_name",
    "fieldtype": "Data",
-   "label": "Source Name"
+   "label": "Source Name",
+   "search_index": 1
   },
   {
    "fieldname": "posted_by",
@@ -123,6 +128,29 @@
    "fieldname": "posted_at",
    "fieldtype": "Datetime",
    "label": "Posted At"
+  },
+  {
+   "fieldname": "transfer_target_charge",
+   "fieldtype": "Data",
+   "label": "Transferred Charge",
+   "hidden": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "transfer_source_total",
+   "fieldtype": "Currency",
+   "label": "Transferred Source Total",
+   "precision": "6",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "transfer_source_ref",
+   "fieldtype": "Data",
+   "label": "Transferred Source Reference",
+   "hidden": 1,
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 0,

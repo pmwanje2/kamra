@@ -3227,3 +3227,23 @@ Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End
 [KMR-PIN-STEPUP-REQUIRED] Confirm your identity with central login to enroll a PIN.,[KMR-PIN-STEPUP-REQUIRED] أكّد هويتك عبر تسجيل الدخول المركزي لإعداد رمز PIN.
 No foreign cash payment method is enabled at this property.,لا توجد وسيلة دفع نقدي بالعملة الأجنبية مفعّلة في هذا الفندق.
 Fixed Charge Posting Key,مفتاح ترحيل الرسوم الثابتة
+Audit Status History,سجل حالات التدقيق
+Transferred Charge,الرسم المحوّل
+Transferred Source Reference,مرجع القيد الأصلي المحوّل
+Transferred Source Total,إجمالي القيد الأصلي المحوّل
+Reconcile the missing ledger posting before transferring this charge.,سوِّ القيد المفقود في دفتر الأستاذ قبل تحويل هذه الرسوم.
+Fixed Charges Amount,مبلغ الرسوم الثابتة
+Package Elements Amount,مبلغ عناصر الباقة
+Package Breakage Total,إجمالي قيمة الباقة غير المستخدمة
+Close Totals Recorded,تم تسجيل إجماليات الإقفال
+Native POS Order,طلب نقطة البيع الداخلي
+A room with historical inventory cannot change property.,لا يمكن نقل غرفة لها سجل سابق في مخزون الغرف إلى منشأة أخرى.
+Folios with charge transfer history cannot be merged.,لا يمكن دمج حسابات النزلاء التي لها سجل بنقل الرسوم.
+Create a new room block after the release date.,أنشئ حجزًا جديدًا للغرفة خارج المخزون بعد تاريخ رفع الحجز السابق.
+Inventory details of a released room block cannot be changed.,لا يمكن تغيير تفاصيل المخزون بعد رفع حظر الغرفة.
+Room block changes cannot alter closed business dates.,لا يمكن لتعديلات حجز الغرفة خارج المخزون أن تؤثر على تواريخ العمل المغلقة.
+Fingerprint,البصمة
+Review the business date before approving the GL variance.,راجع تاريخ العمل قبل الموافقة على فرق دفتر الأستاذ العام.
+Started At (UTC),وقت البدء (UTC)
+The business date has changed. Reload the night audit before saving.,تغيّر تاريخ العمل. أعد تحميل التدقيق الليلي قبل الحفظ.
+[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] تغيّر الفرق. راجعه ووافق على البصمة الحالية.

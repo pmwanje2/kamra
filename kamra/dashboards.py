@@ -12,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal
 import frappe
 from frappe.utils import add_days, add_years, getdate
 
+from kamra.audit_run_access import READ_ONLY_ROLES
 from kamra.authz import ADMIN, require_roles
 
 
@@ -64,7 +65,7 @@ def _finance_slice(property: str, date: str):
 # who sees the money on the dashboard; the front desk sees arrivals,
 # departures, in house, rooms and occupancy (now and on the books), never
 # revenue, ADR, RevPAR, collections or outstanding
-FIGURE_ROLES = ("Finance", "Accounts Manager", "Revenue Manager", "Night Auditor", "Kamra Agent", *ADMIN)
+FIGURE_ROLES = ("Finance", "Night Auditor", "Kamra Agent", *READ_ONLY_ROLES, *ADMIN)
 FIGURE_KEYS = ("occupancy_pct", "revenue_today", "revpar", "adr", "room_revenue_today",
                "collections_today", "statistics", "finance", "outlook", "comparison")
 FORECAST_DAYS = 90

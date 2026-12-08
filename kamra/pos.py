@@ -1318,9 +1318,12 @@ def pay_order(order: str, mode: str, pin: str | None = None):
 	doc.save()
 	_flag_cleaning_if_freed(doc)
 	# the till takes what the guest paid: the bill with its tax
-	record_cashier_txn(
-		prop, "Payment", mode, round(float(doc.order_total or 0) + _bill_tax(doc)[1], 2),
+	posted_session = record_cashier_txn(
+		prop, "Payment", mode, doc.settled_bill_gross,
 		pos_order=doc.name, reference=f"POS {doc.name}", session=sess)
+	if not posted_session:
+		# The paid order itself is the payment record when this checkout uses no till.
+		doc.db_set("non_till_payment", doc.settled_bill_gross, update_modified=False)
 	# a paid outlet bill is a (simplified) tax invoice where the pack says so
 	from kamra import localization as loc
 	loc.on_pos_bill_paid(
@@ -2125,16 +2128,44 @@ def _outlet_history(outlet: str, order: str | None, g, stay) -> dict:
 	}
 
 
-def _bill_tax(doc) -> tuple[float, float]:
+def _bill_tax(doc, places=None) -> tuple[float, float]:
 	"""The outlet's tax rate on this bill and the tax amount, as the bill
 	prints it. The guest pays order_total plus this tax."""
+	from kamra.ledger import _currency_places
 	rate = frappe.db.get_value("POS Outlet", doc.outlet, "gst_rate")
-	return _bill_tax_at_rate(doc.order_total, rate, doc.nc)
+	return _bill_tax_at_rate(doc.order_total, rate, doc.nc, _currency_places(doc.property) if places is None else places)
 
 
-def _bill_tax_at_rate(total, rate, nc=False):
+def _bill_tax_at_rate(total, rate, nc=False, places=2):
+	from decimal import Decimal
+	from kamra.ledger import _round_currency
 	rate = 0.0 if nc else float(5 if rate is None else rate)
-	return rate, round(float(total or 0) * rate / 100, 2)
+	return rate, _round_currency(Decimal(str(total or 0)) * Decimal(str(rate)) / 100, places)
+
+
+def _settlement_gross(doc):
+	if doc.settled_bill_gross or not doc.order_total:
+		return float(doc.settled_bill_gross or 0)
+	if doc.paid:
+		gross = frappe.db.sql("""SELECT SUM(amount) FROM `tabCashier Transaction`
+			WHERE property=%s AND pos_order=%s AND kind='Payment'""", (doc.property, doc.name))[0][0]
+		if gross is not None:
+			return float(gross)
+		if doc.non_till_payment:
+			return float(doc.non_till_payment)
+		gross = frappe.db.sql("""SELECT SUM(p.amount) FROM `tabFolio Payment` p
+			JOIN `tabFolio` f ON f.name=p.parent AND f.property=%s
+			WHERE p.parenttype='Folio' AND p.reference=%s""", (doc.property, f"POS {doc.name}"))[0][0]
+		if gross is not None:
+			return float(gross)
+	elif doc.posted_to_folio:
+		net, tax = frappe.db.sql("""SELECT SUM(c.amount), SUM(c.gst_amount) FROM `tabFolio Charge` c
+			JOIN `tabFolio` f ON f.name=c.parent AND f.property=%s
+			WHERE c.native_pos_order=%s AND c.auto_posted=1 AND IFNULL(c.reversal_of,'')=''""",
+			(doc.property, doc.name))[0]
+		if net is not None and float(net) == float(doc.order_total):
+			return float(net + (tax or 0))
+	return None
 
 
 @frappe.whitelist()
@@ -2149,7 +2180,16 @@ def bill_data(order: str):
 	property_name = frappe.db.get_value(
 		"Property", doc.property, "property_name") or doc.property
 	taxable = float(doc.order_total or 0)
-	gst_rate, gst_amount = _bill_tax(doc)
+	from kamra.ledger import _currency_places, _round_currency
+	places = _currency_places(doc.property)
+	gross = _settlement_gross(doc) if doc.paid or doc.posted_to_folio else None
+	if gross is not None:
+		gst_amount = _round_currency(gross - taxable, places)
+		gst_rate = (float(doc.settled_tax_rate) if doc.settled_tax_rate else
+		            round(100 * gst_amount / taxable, 4) if taxable else 0)
+	else:
+		gst_rate, gst_amount = _bill_tax(doc, places)
+		gross = _round_currency(taxable + gst_amount, places)
 	# the tax is named and split the country's way (CGST+SGST in India,
 	# a single VAT line in the Gulf)
 	from kamra import localization as loc
@@ -2157,14 +2197,19 @@ def bill_data(order: str):
 	prop_doc = frappe.get_cached_doc("Property", doc.property)
 	tax_label = pack.locale(prop_doc).get("tax_label") or "Tax"
 	split = loc.tax_split(pack, prop_doc, None)
+	tax_parts = []
+	allocated = 0
+	for index, (label, share) in enumerate(split):
+		amount = _round_currency(gst_amount - allocated if index == len(split) - 1
+		                         else gst_amount * float(share), places)
+		tax_parts.append({"label": label.upper(), "rate": round(gst_rate * float(share), 4), "amount": amount})
+		allocated += amount
+	half_tax = _round_currency(gst_amount / 2, places)
 	return {
 		"tax_label": tax_label,
 		# no tax lines on a bill that carries no tax (a 0% outlet, a hotel in
 		# a country without hotel tax); both printers print what is here
-		"tax_parts": [
-			{"label": label.upper(), "rate": round(gst_rate * float(share), 4),
-			 "amount": round(gst_amount * float(share), 2)}
-			for label, share in split] if gst_amount else [],
+		"tax_parts": tax_parts if gst_amount else [],
 		"statutory": loc.invoice_print_block(pack, "POS Order", doc.name)
 		             if doc.paid else None,
 		"order": doc.name, "kot_no": doc.kot_no, "status": doc.status,
@@ -2182,8 +2227,8 @@ def bill_data(order: str):
 			for it in doc.items if not it.voided],
 		"subtotal": doc.subtotal, "discount_amount": doc.discount_amount,
 		"taxable": taxable, "gst_rate": gst_rate,
-		"cgst": round(gst_amount / 2, 2), "sgst": round(gst_amount / 2, 2),
-		"grand_total": round(taxable + gst_amount, 2),
+		"cgst": half_tax, "sgst": _round_currency(gst_amount - half_tax, places),
+		"grand_total": gross,
 		"paid": doc.paid, "payment_mode": doc.payment_mode,
 		"nc": doc.nc, "nc_authorized_by": doc.nc_authorized_by,
 		"nc_note": doc.nc_note,

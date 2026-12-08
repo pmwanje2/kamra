@@ -20,6 +20,9 @@
   "items",
   "sb_totals",
   "order_total",
+  "settled_bill_gross",
+  "settled_tax_rate",
+  "non_till_payment",
   "column_break_b",
   "posted_to_folio",
   "notes",
@@ -130,6 +133,30 @@
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Order Total",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settled_bill_gross",
+   "fieldtype": "Currency",
+   "hidden": 1,
+   "label": "Grand Total",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "settled_tax_rate",
+   "fieldtype": "Data",
+   "label": "Tax Rate",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "non_till_payment",
+   "fieldtype": "Currency",
+   "hidden": 1,
+   "label": "Payment",
+   "no_copy": 1,
    "read_only": 1
   },
   {
