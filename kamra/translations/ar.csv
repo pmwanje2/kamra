@@ -3247,3 +3247,5 @@ Review the business date before approving the GL variance.,راجع تاريخ �
 Started At (UTC),وقت البدء (UTC)
 The business date has changed. Reload the night audit before saving.,تغيّر تاريخ العمل. أعد تحميل التدقيق الليلي قبل الحفظ.
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] تغيّر الفرق. راجعه ووافق على البصمة الحالية.
+Missing ledger posting,قيد دفتر الأستاذ مفقود
+Accounting GL control rows and summary could not be reconciled.,تعذرت مطابقة بنود رقابة دفتر الأستاذ العام مع الملخص.

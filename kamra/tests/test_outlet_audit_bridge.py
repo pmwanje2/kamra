@@ -42,6 +42,22 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			self.assertEqual(form["business_date"], TODAY)
 		return self.answers[method]
 
+	def test_optional_discount_split(self):
+		self.answers[outlet_checks.OUTLET_REVENUE] = {"outlets": [{**OUTLET, "discounts": 5, "item_discount": 2, "order_discount": 3}]}
+		row, = outlet_checks.outlet_revenue_summary(PROP_A, TODAY, TODAY)["outlets"]
+		self.assertEqual((row.get("item_discount"), row.get("order_discount")), (2, 3))
+
+	def test_controls_visibility(self):
+		with patch.object(outlet_checks, "_report", return_value={"controls": [], "detail": False}):
+			self.assertIs(outlet_checks.outlet_controls(PROP_A, TODAY, TODAY).get("detail"), False)
+
+	def test_period_settlement_evidence(self):
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			for period in audit_report.build(PROP_A, TODAY)["periods"]:
+				self.assertIn("by_tender_currency", period["collections"])
+				for key in ("payments", "pass_through", "city_receipts", "write_offs", "delta_g", "package_entitlement"):
+					self.assertIn(key, period["departmental_reconciliation"])
+
 	def test_revenue(self):
 		rt = make_room_type(PROP_A, "STD", base_price=1000)
 		res = make_reservation(PROP_A, rt, TODAY, d(2), status="Checked In",
@@ -664,6 +680,72 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(result["status"], "Provisional")
 		self.assertEqual(result["till_variance"][0]["difference"], 3)
 
+	def test_outlet_only_period_records_base_currency_collections(self):
+		self.answers[outlet_checks.OUTLET_REVENUE] = {"outlets": [OUTLET], "payments_by_mode": [
+			dict(outlet="GRILL", outlet_name="Grill", mode="Card", amount=77, txns=1,
+			     is_room_charge=False, is_direct_bill=False)]}
+		pack = self.pack()
+		for period in pack["audit_report"]["periods"]:
+			rows = period["collections"]["by_tender_currency"]
+			self.assertIn(("Card", pack["currency"], 77), [(r["mode"], r["currency"], r["home_amount"]) for r in rows])
+
+	def test_closed_till_shortage_and_unverified_card_in_saved_pos_summary(self):
+		row = dict(outlet="GRILL", mode="Card", difference=0, mode_breakdown_unverified=True)
+		pack = {"cashier_sessions": [dict(session="Till 1", status="Closed", variance=-7)]}
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, pack)
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertIs(result["integrated"], True)
+
+	def test_closed_card_count_in_discrepancy_summary(self):
+		mode = dict(mode="Card", expected=100, counted=93, difference=0)
+		session = dict(session="B", status="Closed", expected_cash=10, counted_cash=10, payment_modes=[mode])
+		row = dict(mode="Card", expected=100, direct_tenders=100, difference=0)
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": [session]})
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertIn(dict(mode, session="B", difference=-7), result["till_variance"])
+
+	def test_open_lounge_does_not_mask_closed_grill_variance(self):
+		sessions = [dict(session="A", outlet="GRILL", status="Closed"),
+		            dict(session="B", outlet="LOUNGE", status="Open")]
+		row = dict(outlet="GRILL", mode="Card", direct_tenders=100, expected=93, difference=7)
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": sessions})
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertEqual(result["till_variance"], [row])
+
+	def test_open_front_desk_does_not_mask_closed_grill_variance(self):
+		sessions = [dict(session="A", outlet="GRILL", status="Closed"),
+		            dict(session="B", outlet=None, status="Open")]
+		row = dict(outlet="GRILL", mode="Card", direct_tenders=100, expected=93, difference=7)
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": sessions})
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertEqual(result["till_variance"], [row])
+
+	def test_uncounted_drawer_with_confirmed_tender_difference(self):
+		session = dict(session="A", status="Closed", foreign_drawers=[dict(currency="EUR", expected_fx=20)])
+		row = dict(session="B", mode="Card", difference=-7)
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": [session]})
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertEqual(result["uncounted_foreign_drawers"], [dict(session="A", currency="EUR")])
+
+	def test_uncounted_foreign_drawer(self):
+		session = dict(session="Till A", outlet="GRILL", status="Closed", expected_cash=100, counted_cash=100, variance=0,
+		               foreign_drawers=[dict(currency="EUR", expected_fx=100, counted_fx=None, variance_fx=None)])
+		pack = {"cashier_sessions": [session], "revenue_centres": {"day": {"room_postings": []}}}
+		with patch("kamra.erp_books.erp_pos_url", return_value=None):
+			result = detail.pos_audit(PROP_A, TODAY, pack)
+		self.assertEqual(result["status"], "Unverified")
+
+	def test_physical_shortage_with_zero_saved_variance(self):
+		session = dict(session="Till 1", status="Closed", expected_cash=100, counted_cash=93, variance=0)
+		with patch.object(detail, "_till_reconciliation", return_value=[]):
+			result = detail.pos_audit(PROP_A, TODAY, {"cashier_sessions": [session]})
+		self.assertEqual(result["status"], "Out of Balance")
+
 	def test_cache_rechecks_provider_after_user_switch(self):
 		def read(*args):
 			if frappe.session.user == "Guest":
@@ -756,7 +838,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		cashier.close_session(session, counted_cash=20)
 
 		audit = self.pack()["pos_audit"]
-		self.assertEqual(audit["status"], "Balanced")
+		self.assertEqual(audit["status"], "Unverified")
 		row, = audit["till_reconciliation"]
 		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (cafe[0], 20, 20, 0))
 
@@ -775,7 +857,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 
 		first = close_shift()
 		audit = self.pack()["pos_audit"]
-		self.assertEqual(audit["status"], "Balanced")
+		self.assertEqual(audit["status"], "Unverified")
 		row, = audit["till_reconciliation"]
 		self.assertEqual((row["session"], row["direct_tenders"], row["expected"], row["difference"]), (first, 35, 35, 0))
 		self.assertCountEqual([(t["outlet"], t["amount"]) for t in audit["payments_by_mode"]], [(cafe[0], 20), (grill[0], 15)])

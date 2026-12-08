@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AuditPackView } from "../src/screens/AuditPack"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 import { adoptUiLocale } from "../src/lib/money"
+import { completeTieOut } from "../src/lib/eod"
 import { setLang } from "../src/lib/dir"
 import { ensureDictionary } from "../src/lib/locales"
 
@@ -46,6 +47,22 @@ function makeControls(overrides: Partial<Record<string, { subledger: number; gl:
     }
   })
 }
+
+it("accepts a billion-scale cent variance", () => {
+  const controls = makeControls({guest_ledger: {subledger: 5_000_000_000.01, gl: 5_000_000_000, variance: 0.01, status: "Balanced"}})
+  expect(completeTieOut({controls, currency: "UGX", precision: 2, status: "Balanced", in_balance: true,
+    tolerance: 0.01, total_variance: 0.01})).toBe(true)
+})
+
+it.each([50, -50])("checks signed GL variance %i against subledger less GL", variance => {
+  const controls = makeControls({guest_ledger_clearing: {subledger: 50, gl: 0, variance, status: "Variance"}})
+  expect(completeTieOut({controls, status: "Variance", in_balance: false, tolerance: 0.01, total_variance: 50})).toBe(variance === 50)
+})
+
+it.each([{ok: false}, {total_variance: 0.01}])("rejects contradictory balanced GL summary %o", fields => {
+  expect(completeTieOut({controls: makeControls(), status: "Balanced", in_balance: true,
+    tolerance: 0.01, total_variance: 0, ...fields})).toBe(false)
+})
 
 describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", () => {
   let host: HTMLDivElement
@@ -171,7 +188,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
         controls: makeControls({
           guest_ledger: { subledger: 250000, gl: 250000, ple: 250000, variance: 0, status: "Balanced" },
           guest_advance_received: { subledger: 100000, gl: 100000, ple: 100000, variance: 0, status: "Balanced" },
-          guest_ledger_clearing: { subledger: 50000, gl: 50001, ple: 0, variance: 1, status: "Variance" },
+          guest_ledger_clearing: { subledger: 50000, gl: 49999, ple: 0, variance: 1, status: "Variance" },
           room_tax_revenue: { subledger: 200000, gl: 200000, ple: 0, variance: 0, status: "Balanced" },
           city_ledger_ar: { subledger: 300000, gl: 300000, ple: 300000, variance: 0, status: "Balanced" },
         }),
@@ -190,8 +207,8 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     })
     const varCard = host.querySelector('[data-testid="gl-control-tieout-card"]')!
     expect(varCard.textContent).toContain("Control Tie-Out: Variance (UGX 1)")
-    expect(varCard.textContent).toContain("50,001")
-    expect(varCard.textContent).not.toContain("50,001.00")
+    expect(varCard.textContent).toContain("49,999")
+    expect(varCard.textContent).not.toContain("49,999.00")
     expect(varCard.textContent).not.toMatch(FORBIDDEN_VENDOR_RE)
 
     // 2. Unverified state (fail-closed amber card, never Balanced)
@@ -242,7 +259,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     const varianceControls = makeControls({
       guest_ledger: { subledger: 400, gl: 400, ple: 400, variance: 0, status: "Balanced" },
       guest_advance_received: { subledger: 150, gl: 150, ple: 150, variance: 0, status: "Balanced" },
-      guest_ledger_clearing: { subledger: 80, gl: 80.05, ple: 0, variance: 0.05, status: "Variance" },
+      guest_ledger_clearing: { subledger: 80, gl: 79.95, ple: 0, variance: 0.05, status: "Variance" },
       room_tax_revenue: { subledger: 320, gl: 320, ple: 0, variance: 0, status: "Balanced" },
       city_ledger_ar: { subledger: 500, gl: 500, ple: 500, variance: 0, status: "Balanced" },
     })
@@ -316,7 +333,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     })
     expect(host.textContent).toContain("Control Tie-Out: Variance ($0.05)")
     expect(host.textContent).toContain("Guest Ledger Clearing")
-    expect(host.textContent).toContain("80.05")
+    expect(host.textContent).toContain("79.95")
     expect(host.textContent).not.toMatch(FORBIDDEN_VENDOR_RE)
 
     // Close button MUST be disabled while gl_control_tieout blocks
@@ -350,7 +367,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
   async function renderVarianceCheck(overrides: Record<string, unknown> = {}) {
     adoptUiLocale({ currency: "USD", currency_symbol: "$", locale: "en-GB", decimals: 2 })
     const controls = makeControls({
-      guest_ledger_clearing: { subledger: 80, gl: 80.05, variance: 0.05, status: "Variance" },
+      guest_ledger_clearing: { subledger: 80, gl: 79.95, variance: 0.05, status: "Variance" },
     })
     rpc.mockReset().mockResolvedValue({
       property: "Grand Plaza",
@@ -620,4 +637,19 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     expect(arCard.innerHTML).not.toMatch(/\b(?:text-left|text-right|ml-|mr-|pl-|pr-)\b/)
     expect(arCard.textContent).not.toMatch(FORBIDDEN_VENDOR_RE)
   })
+})
+
+it("rejects a numeric saved GL currency with omitted precision", () => {
+  expect(completeTieOut({controls: makeControls(), status: "Balanced", in_balance: true,
+    tolerance: 0.01, total_variance: 0, currency: 123 as unknown as string})).toBe(false)
+})
+
+it.each([null, 123, "", " "])("rejects malformed currency %j with explicit precision", currency => {
+  expect(completeTieOut({controls: makeControls(), currency: currency as string, precision: 2,
+    status: "Balanced", in_balance: true, tolerance: 0.01, total_variance: 0})).toBe(false)
+})
+
+it("accepts a historical tie-out with omitted currency and explicit precision", () => {
+  expect(completeTieOut({controls: makeControls(), precision: 2, status: "Balanced",
+    in_balance: true, tolerance: 0.01, total_variance: 0})).toBe(true)
 })

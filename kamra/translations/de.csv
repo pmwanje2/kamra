@@ -95,3 +95,5 @@ Review the business date before approving the GL variance.,"Prüfen Sie das Gesc
 Started At (UTC),Beginn (UTC)
 The business date has changed. Reload the night audit before saving.,Das Geschäftsdatum hat sich geändert. Laden Sie den Nachtabschluss vor dem Speichern erneut.
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] Die Abweichung hat sich geändert. Prüfen Sie sie und genehmigen Sie den aktuellen Fingerabdruck.
+Missing ledger posting,Fehlende Hauptbuchbuchung
+Accounting GL control rows and summary could not be reconciled.,Die Kontrollposten des Hauptbuchs konnten nicht mit der Zusammenfassung abgestimmt werden.

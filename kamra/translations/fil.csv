@@ -164,3 +164,5 @@ Review the business date before approving the GL variance.,Suriin ang petsa ng o
 Started At (UTC),Oras ng pagsisimula (UTC)
 The business date has changed. Reload the night audit before saving.,Nagbago ang petsa ng operasyon. I-reload ang night audit bago i-save.
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] Nagbago ang pagkakaiba. Suriin ito at aprubahan ang kasalukuyang fingerprint.
+Missing ledger posting,Nawawalang tala sa ledger
+Accounting GL control rows and summary could not be reconciled.,Hindi maitugma ang mga tala ng kontrol sa pangkalahatang ledger sa buod.

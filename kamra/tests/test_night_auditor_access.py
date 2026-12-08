@@ -361,7 +361,7 @@ class TestApprovalEvidence(AuditTestCase):
 				return sql(query, *args, **kwargs)
 
 			with (self.subTest(endpoint=endpoint.__name__), patch.object(frappe, "in_test", False),
-			      patch.object(frappe.local, "request", frappe._dict(path=f"/api/method/{method}"), create=True),
+			      patch.object(frappe.local, "request", frappe._dict(path=f"/api/method/{method}", method="POST"), create=True),
 			      patch.object(frappe.local, "form_dict", frappe._dict(property=PROP_A, key="gl_control_tieout")),
 			      patch.object(frappe.db, "sql", side_effect=trace),
 			      patch.object(frappe.db, "before_commit", CallbackManager()),

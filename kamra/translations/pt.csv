@@ -215,3 +215,5 @@ Review the business date before approving the GL variance.,Revise a data operaci
 Started At (UTC),Hora de início (UTC)
 The business date has changed. Reload the night audit before saving.,A data operacional mudou. Recarregue a auditoria noturna antes de salvar.
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] A divergência mudou. Revise-a e aprove a impressão digital atual.
+Missing ledger posting,Lançamento ausente no razão
+Accounting GL control rows and summary could not be reconciled.,Não foi possível conciliar as linhas de controle do razão geral com o resumo.

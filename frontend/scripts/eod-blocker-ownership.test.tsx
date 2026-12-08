@@ -16,6 +16,7 @@ vi.mock("../src/lib/eod", async (original) => ({
   eodSession: session, eodAcknowledge: acknowledge, eodProgress: progress, runNightAudit: run,
 }))
 vi.mock("../src/lib/csv", () => ({ downloadCsv: csv }))
+vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ user: "desk@example.test" }) }))
 vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
 
 expect.extend({

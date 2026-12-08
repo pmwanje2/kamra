@@ -2428,3 +2428,5 @@ Review the business date before approving the GL variance.,批准总账差异前
 Started At (UTC),开始时间（UTC）
 The business date has changed. Reload the night audit before saving.,营业日期已更改。请重新加载夜审后再保存。
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] 差异已发生变化。请复核并批准当前指纹。
+Missing ledger posting,缺少分类账分录
+Accounting GL control rows and summary could not be reconciled.,总账控制明细与汇总数据无法核对一致。

@@ -234,7 +234,7 @@ export function moneyDigits(currency?: string | null, decimals?: number): number
   if (typeof decimals === "number" && Number.isInteger(decimals) && decimals >= 0) {
     return decimals
   }
-  const code = (currency || cache.currency || "").trim().toUpperCase()
+  const code = ((typeof currency === "string" && currency) || cache.currency || "").trim().toUpperCase()
   const mapped = code ? cache.currency_decimals?.[code] : undefined
   if (typeof mapped === "number" && Number.isInteger(mapped) && mapped >= 0) {
     return mapped

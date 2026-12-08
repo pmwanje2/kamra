@@ -1044,6 +1044,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const checkCard = (c: Check) => (
     <Card key={c.key} className="p-4">
       <CheckBlock check={c} state={state} onAck={ack} locked={mutationPending}>
+        {!state.ran && ["open_pos_bills","credit_limit"].includes(c.key) && <p className="text-xs text-muted-ink">{t("as at print time")}</p>}
         {body(c)}
       </CheckBlock>
     </Card>
@@ -1195,6 +1196,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           {runOut && (!runOut.already_ran || runOut.room_charges_posted != null || runOut.fixed_charges_posted != null) && (
             <AuditSummaryCard currency={wizardCurrency} currencySymbol={wizardSymbol} summary={runOut} />
           )}
+          {state.prechecks_source === "live_rebuild" && <p>{t("Pre-checks rebuilt from live data")} · {state.prechecks_rebuilt_at}</p>}
           <AuditPackView audit={state.audit} embedded />
         </>
       ) : (

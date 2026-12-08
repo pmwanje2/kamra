@@ -4,6 +4,7 @@
     no-show costs and what the pack holds. */
 
 import { call } from "./api"
+import { decimalRatio } from "./decimalRatio"
 
 export type Severity = "block" | "warn" | "info"
 export type StepStatus = "pending" | "running" | "done" | "blocked" | "skipped"
@@ -58,10 +59,61 @@ export interface ControlTieOutSummary extends TieOutEvidence {
     sales_invoice?: string | null
     reason: string
   }[]
-  total_variance?: number
+  total_variance?: number | null
   error_code?: string
   reason?: string
   controls?: ControlTieOutRow[]
+}
+
+const requiredControls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"]
+
+// Non-default CLDR minor units from Babel 2.16, used by kamra.pricing._minor_unit.
+const zeroDigitCurrencies = new Set("ADP AFN ALL BIF BYR CLP DJF ESP GNF IQD IRR ISK ITL JPY KMF KPW KRW LAK LBP LUF MGA MGF MMK MRO PYG RSD RWF SLL SOS STD SYP TMM TRL UGX UYI VND VUV XAF XOF XPF YER ZMK ZWD".split(" "))
+const threeDigitCurrencies = new Set("BHD JOD KWD LYD OMR TND".split(" "))
+const fourDigitCurrencies = new Set("CLF UYW".split(" "))
+
+export function tieOutPrecision(tieout?: Pick<ControlTieOutSummary, "precision" | "currency"> | null) {
+  if (tieout?.precision != null) return tieout.precision
+  const currency = tieout?.currency ?? ""
+  if (zeroDigitCurrencies.has(currency)) return 0
+  if (threeDigitCurrencies.has(currency)) return 3
+  if (fourDigitCurrencies.has(currency)) return 4
+  return 2
+}
+
+export function completeTieOut(tieout?: ControlTieOutSummary | null) {
+  if (tieout?.ok === false) return false
+  const rows = tieout?.controls
+  const tolerance = tieout?.tolerance
+  const total = tieout?.total_variance
+  if (!Array.isArray(rows) || rows.length !== requiredControls.length ||
+      tolerance == null || !Number.isFinite(tolerance) || tolerance < 0 ||
+      total == null || !Number.isFinite(total) || total < 0) return false
+  const keys = new Set(rows.map(row => row?.key))
+  if (!requiredControls.every(key => keys.has(key))) return false
+  if (Object.prototype.hasOwnProperty.call(tieout, "currency") && (typeof tieout?.currency !== "string" || !tieout.currency.trim())) return false
+  const places = tieOutPrecision(tieout)
+  if (!Number.isInteger(places) || places < 0 || places > 20) return false
+  const scale = 10n ** BigInt(places)
+  function minorUnits(value: number) {
+    const [digits, divisor] = decimalRatio(Math.abs(value))
+    // Round half up, matching the ledger, before restoring the sign.
+    const units = (digits * scale + divisor / 2n) / divisor
+    return value < 0 ? -units : units
+  }
+  let absoluteTotal = 0n
+  let balanced = true
+  for (const row of rows) {
+    if (![row.subledger_balance, row.gl_balance, row.variance].every(Number.isFinite)) return false
+    const units = minorUnits(row.variance)
+    if (minorUnits(row.subledger_balance) - minorUnits(row.gl_balance) !== units) return false
+    const within = Math.abs(row.variance) <= tolerance
+    if (row.status !== (within ? "Balanced" : "Variance")) return false
+    balanced &&= within
+    absoluteTotal += units < 0n ? -units : units
+  }
+  return absoluteTotal === minorUnits(total) && (balanced === (total <= tolerance)) &&
+    tieout?.in_balance === balanced && tieout.status === (balanced ? "Balanced" : "Variance")
 }
 
 export interface Check extends TieOutEvidence {
@@ -137,6 +189,8 @@ export interface Session {
 
 export interface EodState {
   can_recover: boolean
+  prechecks_source?: string
+  prechecks_rebuilt_at?: string
   property: string
   property_name: string
   currency?: string
