@@ -1853,10 +1853,12 @@ def prepare_review_request():
 	request = getattr(frappe.local, "request", None)
 	if not request:
 		return
-	path = request.path.rstrip("/")
-	prefix, _, method = path.rpartition("/method/")
-	if prefix not in ("/api", "/api/v1", "/api/v2"):
-		return
+	# Frappe dispatches form_dict.cmd before consulting the API URL.
+	method = frappe.form_dict.get("cmd")
+	if not method:
+		prefix, _, method = request.path.rstrip("/").rpartition("/method/")
+		if prefix not in ("/api", "/api/v1", "/api/v2"):
+			return
 	if method == "kamra.night_audit.eod_acknowledge" and frappe.form_dict.get("key") == "gl_control_tieout":
 		endpoint = eod_acknowledge
 	elif method == "kamra.api.run_night_audit":
@@ -2464,15 +2466,19 @@ def _lost_create_race(e: Exception) -> bool:
 	"""True when an insert failed because a concurrent request created the
 	same row first: a duplicate key, or MariaDB's snapshot-isolation error
 	1020 (raised by Frappe as QueryDeadlockError)."""
-	return isinstance(e, (frappe.DuplicateEntryError, frappe.QueryDeadlockError)) \
+	if isinstance(e, frappe.QueryDeadlockError):
+		# A real deadlock (1213) rolls back the transaction at the server.
+		# Only a snapshot conflict (1020) can retain our savepoint.
+		cause = e.__cause__ or e
+		return bool(cause.args and str(cause.args[0]) == "1020")
+	return isinstance(e, frappe.DuplicateEntryError) \
 		or bool(getattr(frappe.db, "is_duplicate_entry", None)
 		        and frappe.db.is_duplicate_entry(e))
 
 
 def _draft(property: str, bd: str, create: bool = False) -> str | None:
-	name = frappe.db.get_value(
-		"Night Audit Run",
-		{"property": property, "business_date": bd, "status": "Draft"}, "name")
+	filters = {"property": property, "business_date": bd, "status": "Draft"}
+	name = frappe.db.get_value("Night Audit Run", filters, "name")
 	if name or not create:
 		return name
 	doc = frappe.get_doc({
@@ -2481,28 +2487,23 @@ def _draft(property: str, bd: str, create: bool = False) -> str | None:
 		"run_trigger": "Manual", "run_by": frappe.session.user,
 		"log": "End of Day started.",
 	})
+	savepoint = "audit_draft_" + frappe.generate_hash(length=12)
+	frappe.db.savepoint(savepoint)
 	try:
 		doc.insert(ignore_permissions=True)
 	except Exception as e:
-		# The run's name is AUDIT-<date>-<property>: two first loads of the
-		# wizard at once (a double render, two tabs) both try to create it.
-		# The loser fails on the key - MariaDB's snapshot isolation reports
-		# that as 1020 "Record has changed since last read" - and the draft
-		# it wanted now exists. Nothing was written before this point, so
-		# drop the transaction (a fresh one sees the winner's row) and use
-		# the row the other request made.
 		if not _lost_create_race(e):
 			raise
-		frappe.db.rollback()
-		# The rollback released any property lock held by a wizard write.
+		frappe.db.rollback(save_point=savepoint)
+		frappe.db.release_savepoint(savepoint)
 		_reviewed_business_date(property, str(bd))
-		name = frappe.db.get_value(
-			"Night Audit Run",
-			{"property": property, "business_date": bd, "status": "Draft"},
-			"name")
-		if not name:
-			raise
+		name = frappe.db.get_value("Night Audit Run", filters, "name", for_update=True)
+		# The locking read sees the winner. The document loader and the
+		# checks used for approval still read from the caller's snapshot.
+		if not name or frappe.db.get_value("Night Audit Run", filters, "name") != name:
+			raise frappe.TimestampMismatchError(doc.name) from e
 		return name
+	frappe.db.release_savepoint(savepoint)
 	return doc.name
 
 
