@@ -88,14 +88,13 @@ def fiscal_status(folio, *, reader_lookup=None) -> dict | None:
 		return None
 	import frappe
 
-	from kamra.erp_bridge import call_bridge_script
-
 	try:
 		script = (reader_lookup or lookup_fiscal_reader)(FISCAL_DOCUMENT)
 		if script is _LOOKUP_FAILED:
 			return _unverified()
 		if script is None:
 			return None
+		from kamra.erp_bridge import call_bridge_script
 		answer = call_bridge_script(script, {"folio": folio.name})
 	except Exception:
 		frappe.log_error(title="fiscal status read failed")

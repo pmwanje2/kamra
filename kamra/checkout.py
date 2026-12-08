@@ -567,14 +567,9 @@ def _checkout_context(reservation: str) -> dict:
 			can_read = frappe.has_permission("Folio", "read", doc)
 			si = None
 			reader_invoice = fiscal.get("sales_invoice")
-			if can_read:
-				from kamra.api import _load_accounting_invoice
-				stored_invoice = doc.get("sales_invoice")
-				if stored_invoice:
-					si = _load_accounting_invoice(doc, prop, currency)
-				if not si and reader_invoice and reader_invoice != stored_invoice:
-					candidate = frappe._dict(name=doc.name, sales_invoice=reader_invoice)
-					si = _load_accounting_invoice(candidate, prop, currency)
+			if can_read and (doc.get("sales_invoice") or reader_invoice):
+				from kamra.api import _resolve_billing_invoice
+				si = _resolve_billing_invoice(doc, prop, currency, reader_invoice)[0]
 			matches = bool(si and si.name == reader_invoice)
 			final = matches and is_final(fiscal)
 			folio_rows.append({

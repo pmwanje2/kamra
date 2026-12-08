@@ -464,7 +464,7 @@ def get_itinerary(itinerary: str):
 		"check_out_date": str(live[-1]["check_out_date"]) if live else None,
 		"legs": legs,
 		"receipts": receipt_rows({"reservation": ("in", [leg["reservation"] for leg in legs]),
-		                          "folio_type": "Guest"}, advances_only=True) if legs else [],
+		                          "folio_type": "Guest"}, kinds=("Advance",)) if legs else [],
 		"total": _sum(live, "amount_after_tax"),
 		"advance_paid": _sum(live, "advance_paid"),
 		"advance_required": _sum(live, "advance_required"),

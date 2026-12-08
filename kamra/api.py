@@ -3971,6 +3971,7 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		frappe.throw(_("This group has no open group bill."))
 	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
 		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."))
+	rows = []
 	balance = _round_currency(settlement_balance(locked), places)
 	if int(to_city_ledger or 0) and balance > eps:
 		company = locked.payee_company or gb.company
@@ -3982,12 +3983,15 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	elif balance > eps:
 		if not mode:
 			frappe.throw(_("Choose how the group bill is paid."))
-		add_folio_payment(folio, mode, flt(amount) or balance,
-		                  reference=reference, pin=pin)
+		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin)
+		if frappe.has_permission("Folio", "read", doc=locked):
+			payment = posted["payments"][-1]
+			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
 	balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
 	out = {
 		"folio": folio,
 		"window_no": int(selected.get("window_no") or 1),
+		"rows": rows,
 		"balance": balance,
 		"closed": False,
 	}
@@ -5105,6 +5109,17 @@ def _load_accounting_invoice(doc, prop=None, prop_currency: str | None = None):
 	return si
 
 
+def _resolve_billing_invoice(doc, prop, currency, reader_invoice):
+	"""Resolve the stored invoice first, then verify a distinct fiscal reader candidate."""
+	resolved = _resolve_accounting_invoice(doc, prop=prop, prop_currency=currency)
+	if resolved[0] is None and reader_invoice and reader_invoice != doc.get("sales_invoice"):
+		candidate = frappe._dict(name=doc.name, sales_invoice=reader_invoice)
+		fallback = _resolve_accounting_invoice(candidate, prop=prop, prop_currency=currency)
+		if fallback[0] is not None or resolved[2] == "none":
+			return fallback
+	return resolved
+
+
 def _erp_credited_total(si, folio, prop=None, prop_currency: str | None = None) -> float:
 	"""Sum submitted, readable ERP Credit Notes (Sales Invoice with is_return=1)
 	against the active accounting Sales Invoice."""
@@ -5207,13 +5222,13 @@ def _provisional_tax_note(doc, prop, lines, voided, label):
 
 def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_dict: dict,
                                     lines: list[dict], pairs: set[str], split: list,
-                                    default_tax_label: str) -> dict:
+                                    default_tax_label: str, *, resolved=None) -> dict:
 	"""When a closed bridged folio carries a linked accounting Sales Invoice,
 	replace the 0% folio tax lines and summary with the accounting invoice's
 	own tax breakdown (single source of truth). If the accounting invoice
 	cannot be read, report tax_source='accounting_unavailable' and emit no
 	fake 0% summary rows."""
-	si, source_si, state = _resolve_accounting_invoice(doc, prop=prop, prop_currency=prop_currency)
+	si, source_si, state = resolved or _resolve_accounting_invoice(doc, prop=prop, prop_currency=prop_currency)
 	if state == "none":
 		note = _provisional_tax_note(doc, prop, lines, pairs, default_tax_label)
 		return {
@@ -5676,8 +5691,15 @@ def folio_invoice(folio: str):
 
 	prop_currency = prop.currency or loc.default_currency(pack)
 	folio_dict = _folio_dict_with_visible_payments(doc)
+	from kamra.fiscal import fiscal_status, fiscal_title, visible_fiscal_references
+	from kamra.fiscal import is_final as fiscal_final
+	fiscal = fiscal_status(doc)
+	can_read = frappe.has_permission("Folio", ptype="read", doc=doc)
+	reader_invoice = (fiscal or {}).get("sales_invoice")
+	resolved = (_resolve_billing_invoice(doc, prop, prop_currency, reader_invoice) if can_read
+	            else (None, None, "unavailable" if doc.get("sales_invoice") or reader_invoice else "none"))
 	acct_tax = _apply_accounting_invoice_taxes(
-		doc, prop, prop_currency, folio_dict, lines, pairs, split, _loc_ctx["tax_label"],
+		doc, prop, prop_currency, folio_dict, lines, pairs, split, _loc_ctx["tax_label"], resolved=resolved,
 	)
 	raw_places = _currency_places(doc.property)
 	unit = Decimal(1).scaleb(-raw_places)
@@ -5797,10 +5819,15 @@ def folio_invoice(folio: str):
 		]
 	)
 	credit, owned_invoice = ({}, None)
-	if frappe.has_permission("Folio", ptype="read", doc=doc):
-		credit, owned_invoice = _credit_projections([doc], doc.property)[0]
+	if can_read:
+		projection = doc
+		source = resolved[1]
+		if source and source.name != doc.get("sales_invoice"):
+			projection = frappe._dict(name=doc.name, sales_invoice=source.name,
+			                          balance=doc.balance, grand_total=doc.grand_total)
+		credit, owned_invoice = _credit_projections([projection], doc.property)[0]
 		if acct_si is not None:
-			owned_invoice = acct_si.name
+			owned_invoice = credit["sales_invoice"] = acct_si.name
 	if acct_state == "unavailable" and doc.invoice_number and (
 		owned_invoice or not frappe.db.exists("DocType", "Sales Invoice")
 	):
@@ -5818,9 +5845,6 @@ def folio_invoice(folio: str):
 	# under the ERPNext accounting bridge the tax invoice is the ERP Sales
 	# Invoice and its fiscal identifiers (EFRIS FDN, verification code, QR);
 	# this folio's own number is then an internal reference only
-	from kamra.fiscal import fiscal_status, fiscal_title, visible_fiscal_references
-	from kamra.fiscal import is_final as fiscal_final
-	fiscal = fiscal_status(doc)
 	number, final, internal_number = doc_number, settled, None
 	if fiscal:
 		owns_fiscal = bool(owned_invoice and owned_invoice == fiscal["sales_invoice"])
@@ -14436,7 +14460,8 @@ def group_detail(group_booking: str):
 		"rooming_list": rooming,
 		"event": event,
 		"master_folio": master,
-		"receipts": receipt_rows({"group_booking": gb.name, "property": gb.property, "folio_type": "Group"}, advances_only=True),
+		"receipts": receipt_rows({"group_booking": gb.name, "property": gb.property, "folio_type": "Group"},
+		                         kinds=("Advance", "Payment", "Refund")),
 		"master_folio_status": bill.status if bill else None,
 		"master_folio_balance": _round_currency(master_balance, places),
 	}

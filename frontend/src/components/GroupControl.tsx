@@ -192,7 +192,7 @@ export default function GroupControl({
   // rooms checked in by the group button that still have steps to finish
   const [unfinished, setUnfinished] = useState<Set<string>>(new Set())
   const property = d?.group.name === name ? d.group.property ?? "" : ""
-  const { receipt, posted, prepare } = usePostedReceipt(property || null)
+  const { receipt, posted, prepare, preference, show } = usePostedReceipt(property || null, name)
   const loc = useLocale(property)
   const formatMoney = (n: number) => loc.currency ? fmtMoney(n || 0, loc) : "—"
   const modes = homeTenderModeNames(loc, loc.currency)
@@ -242,7 +242,7 @@ export default function GroupControl({
   useEffect(load, [load])
   useRealtime(load)
 
-  async function act(fn: () => Promise<unknown>, money = false) {
+  async function act(fn: () => Promise<unknown>, money = false, pending?: Window | null) {
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -252,6 +252,7 @@ export default function GroupControl({
       load()
       reload()
     } catch (e) {
+      pending?.close()
       setError(serverError(e))
     } finally {
       setBusy(false)
@@ -278,23 +279,37 @@ export default function GroupControl({
     })
 
   /** an advance for the whole group, paid into the group bill */
-  const takeDeposit = (amount: number, mode: string) =>
-    act(async () => {
-      const pending = prepare()
-      try {
-        const { folio } = await call<{ folio: string }>("kamra.api.group_master_folio", { group_booking: name })
-        await call("kamra.api.add_folio_payment", {
-          folio, mode, amount, kind: "Advance", idempotency_key: depositKey,
-        })
-        await posted(folio, depositKey, pending)
-      } catch (error) {
-        pending?.close()
-        throw error
-      }
+  function takeDeposit(amount: number, mode: string) {
+    const pending = prepare()
+    return act(async () => {
+      const { folio } = await call<{ folio: string }>("kamra.api.group_master_folio", { group_booking: name })
+      await call("kamra.api.add_folio_payment", {
+        folio, mode, amount, kind: "Advance", idempotency_key: depositKey,
+      })
+      await posted(folio, depositKey, pending)
       setDepositKey(newIdempotencyKey())
       setDeposit(null)
       setNotice(translate("Deposit of {v0} received on the group bill.", { v0: formatMoney(amount) }))
-    }, true)
+    }, true, pending)
+  }
+
+  function settleBill() {
+    if (!settle) return
+    const pending = settle.cityLedger ? null : prepare()
+    return act(async () => {
+      const out = await call<{ closed: boolean; invoice_number?: string; warning?: string; rows?: ReceiptRow[] }>(
+        "kamra.api.settle_group_bill", {
+          group_booking: name, mode: settle.cityLedger ? null : settleMode,
+          amount: settle.cityLedger ? null : Number(settle.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
+        })
+      const payment = out.rows?.[0]
+      if (payment && preference) show(payment.folio, payment.payment, preference, pending)
+      else pending?.close()
+      setSettle(null)
+      setNotice([out.closed ? translate("Group bill closed, invoice {v0}.", { v0: out.invoice_number ?? "" }) : "",
+        out.warning ?? ""].filter(Boolean).join(" ") || null)
+    }, true, pending)
+  }
 
   if (!d || d.group.name !== name)
     return (
@@ -579,7 +594,7 @@ export default function GroupControl({
       )}
 
       {error && <div className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">{translate(error)}</div>}
-      <PostedReceiptLinks rows={d.receipts} recent={receipt && receipt.folio === d.master_folio ? [receipt] : []} />
+      <PostedReceiptLinks rows={d.receipts} recent={receipt ? [receipt] : []} />
       {notice && <div className="rounded-lg border border-success-line bg-success-subtle px-3 py-2 text-sm text-success-ink">{notice}</div>}
 
       {/* tabs */}
@@ -1090,7 +1105,7 @@ export default function GroupControl({
                       {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                     </select>
                     {!modes.length && <NoPaymentMethods currency={loc.currency} />}
-                    <Button disabled={busy || !depositMode || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), depositMode)}>
+                    <Button disabled={busy || !preference || !depositMode || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), depositMode)}>
                       {translate("Receive")}
                     </Button>
                     <Button variant="outline" onClick={() => setDeposit(null)}>{translate("Cancel")}</Button>
@@ -1138,25 +1153,8 @@ export default function GroupControl({
                     )}
                     {!settle.cityLedger && !modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button
-                      disabled={busy || !loc.currency || (!settle.cityLedger && !settleMode)}
-                      onClick={() =>
-                        act(async () => {
-                          const out = await call<{ closed: boolean; invoice_number?: string; warning?: string }>(
-                            "kamra.api.settle_group_bill",
-                            {
-                              group_booking: name,
-                              mode: settle.cityLedger ? null : settleMode,
-                              amount: settle.cityLedger ? null : Number(settle.amount) || null,
-                              to_city_ledger: settle.cityLedger ? 1 : 0,
-                            },
-                          )
-                          setSettle(null)
-                          setNotice(
-                            [out.closed ? translate("Group bill closed, invoice {v0}.", { v0: out.invoice_number ?? "" }) : "",
-                             out.warning ?? ""].filter(Boolean).join(" ") || null,
-                          )
-                        }, true)
-                      }
+                      disabled={busy || !loc.currency || (!settle.cityLedger && (!settleMode || !preference))}
+                      onClick={settleBill}
                     >{settle.cityLedger ? translate("Send to company") : translate("Collect and close")}</Button>
                     <Button variant="outline" onClick={() => setSettle(null)}>{translate("Cancel")}</Button>
                   </div>

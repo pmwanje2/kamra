@@ -37,19 +37,27 @@ function fractionalPlaces(amount: number) {
 }
 
 export type ReceiptRow = { folio: string; payment: string }
-type ReceiptLink = { folio: string; href: string }
+export type ReceiptLink = { folio: string; href: string; blocked: boolean }
+
+export function reserveReceiptTab(preference?: string) {
+  const tab = preference === "always" ? window.open("about:blank", "_blank") : null
+  if (tab) tab.opener = null
+  return tab
+}
 
 export function PostedReceiptLinks({ rows = [], recent = [] }: { rows?: ReceiptRow[]; recent?: ReceiptLink[] }) {
   const { t } = useT()
   const links = new Map<string, string>()
   for (const row of rows) links.set(receiptPath(row.folio, row.payment), row.payment)
   for (const link of recent) if (!links.has(link.href)) links.set(link.href, link.folio)
-  return <>{[...links].map(([href, label]) => <a key={href} className="me-2 text-accent-ink underline" href={href}>
+  return <>{recent.some(link => link.blocked) && <p role="status" className="text-sm text-warning-ink">
+    {t("Your browser blocked a receipt window. Use Print receipt below.")}
+  </p>}{[...links].map(([href, label]) => <a key={href} className="me-2 text-accent-ink underline" href={href}>
     {t("Print receipt")}{links.size > 1 && " · " + label}
   </a>)}</>
 }
 
-export function usePostedReceipt(property: string | null) {
+export function usePostedReceipt(property: string | null, scope = property) {
   const [setting, setSetting] = useState<{property: string; value: string} | null>(null)
   useEffect(() => {
     let active = true
@@ -60,31 +68,31 @@ export function usePostedReceipt(property: string | null) {
     return () => { active = false }
   }, [property])
   const preference = property ? (setting?.property === property ? setting.value : undefined) : "ask"
-  function prepare() {
-    const tab = preference === "always" ? window.open("about:blank", "_blank") : null
-    if (tab) tab.opener = null
-    return tab
+  const [last, setLast] = useState<{scope: typeof scope; link: ReceiptLink} | null>(null)
+  function show(folio: string, payment: string | null, setting: string, tab: Window | null) {
+    if (!payment || setting !== "always") tab?.close()
+    if (!payment || setting === "never") return
+    const href = receiptPath(folio, payment)
+    if (setting === "always" && tab) {
+      tab.location.replace(href)
+      return
+    }
+    const link = {folio, href, blocked: setting === "always"}
+    setLast({scope, link})
+    return link
   }
-  const [receipt, setReceipt] = useState<{folio: string; href: string} | null>(null)
   async function posted(folio: string, key: string, pending: Window | null) {
-    setReceipt(null)
+    setLast(null)
     const result = await call<{payment: string | null; preference: string}>("kamra.receipts.posted_receipt_action",
       { folio, idempotency_key: key }).catch(() => null)
     if (!result) {
       pending?.close()
       return
     }
-    if (result.preference !== "always" || !result.payment) pending?.close()
-    if (!result.payment || result.preference === "never") return
-    const href = receiptPath(folio, result.payment)
-    if (result.preference === "always") {
-      const tab = pending || window.open("about:blank", "_blank")
-      if (tab) { tab.opener = null; tab.location.replace(href); return }
-    }
-    setReceipt({ folio, href })
-    return { folio, href }
+    return show(folio, result.payment, result.preference, pending)
   }
-  return { receipt, prepare, posted, preference, clear: () => setReceipt(null) }
+  return { receipt: last?.scope === scope ? last?.link : null, prepare: () => reserveReceiptTab(preference),
+    posted, show, preference, clear: () => setLast(null) }
 }
 
 export default function DepositPanel(props: {

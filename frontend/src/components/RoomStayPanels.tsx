@@ -267,7 +267,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
   const [pay, setPay] = useState({ folio: "", mode: modes[0] ?? "", amount: "", reference: "" })
   const payMode = modes.includes(pay.mode) ? pay.mode : modes[0] ?? ""
   // one key per Collect press: a retry after a lost response replays (#550)
-  const { receipt, posted, prepare } = usePostedReceipt(d.room?.property || null)
+  const { receipt, posted, prepare, preference } = usePostedReceipt(d.room?.property || null)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
 
   const load = useCallback(() => {
@@ -289,7 +289,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
   }, [stay.name])
   useEffect(load, [load])
 
-  async function act(fn: () => Promise<unknown>, done: string) {
+  async function act(fn: () => Promise<unknown>, done: string, pending?: Window | null) {
     setBusy(true)
     setError(null)
     setOk(null)
@@ -300,6 +300,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
       load()
       onChanged()
     } catch (e) {
+      pending?.close()
       setError(serverError(e))
     } finally {
       setBusy(false)
@@ -556,28 +557,19 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
         {!modes.length && <NoPaymentMethods currency={loc.currency} />}
         <Button
           className="min-h-11 px-4"
-          disabled={busy || !payMode || !pay.folio || !(Number(pay.amount) > 0)}
-          onClick={() =>
-            act(async () => {
-              const pending = prepare()
-              try {
-                await call("kamra.api.add_folio_payment", {
-                  folio: pay.folio,
-                  mode: payMode,
-                  kind: "Payment",
-                  amount: Number(pay.amount),
-                  reference: pay.reference || undefined,
-                  idempotency_key: payKey,
-                })
-              } catch (error) {
-                pending?.close()
-                throw error
-              }
+          disabled={busy || !preference || !payMode || !pay.folio || !(Number(pay.amount) > 0)}
+          onClick={() => {
+            const pending = prepare()
+            void act(async () => {
+              await call("kamra.api.add_folio_payment", {
+                folio: pay.folio, mode: payMode, kind: "Payment", amount: Number(pay.amount),
+                reference: pay.reference || undefined, idempotency_key: payKey,
+              })
               await posted(pay.folio, payKey, pending)
               setPayKey(newIdempotencyKey())
               setPay({ ...pay, amount: "", reference: "" })
-            }, t("Payment recorded."))
-          }
+            }, t("Payment recorded."), pending)
+          }}
         >
           {t("Record payment")}
         </Button>

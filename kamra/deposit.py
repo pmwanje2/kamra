@@ -1269,29 +1269,32 @@ def deposit_state(res) -> dict:
 	in_play = res.status in COLLECT_STATUSES
 	history = []
 	from kamra.folio import _security_deposit_row_ids
+	readable_folios = set()
 	capture_row = legacy_capture_row = None
 	identified_refunds = _money(0)
 	for window in frappe.get_all("Folio", filters={"reservation": res.name},
 	                             fields=["name"], order_by="creation asc"):
 		folio_doc = frappe.get_doc("Folio", window.name)
+		can_read = frappe.has_permission("Folio", "read", doc=folio_doc)
+		if can_read:
+			readable_folios.add(window.name)
 		if eff.get("payment_entry") and capture_row is None:
 			for payment in folio_doc.payments:
 				if payment.get("payment_entry") == eff["payment_entry"]:
-					capture_row = payment
+					capture_row = (window.name, payment)
 					break
 				if (legacy_capture_row is None and not payment.get("payment_entry")
 						and payment.reference == f"{PREAUTH_CAPTURE_PREFIX}: {eff['preauth_hold']}"):
-					legacy_capture_row = payment
+					legacy_capture_row = (window.name, payment)
 		for idx in sorted(_security_deposit_row_ids(folio_doc)):
 			p = folio_doc.payments[idx]
+			route = {"folio": window.name, "payment": p.name, "payment_entry": p.get("payment_entry")} if can_read else {}
 			if p.payment_kind == "Security Deposit":
-				history.append({"kind": "Collected", "folio": window.name, "payment": p.name,
-				                "payment_entry": p.get("payment_entry"), "date": str(p.posting_date),
+				history.append({"kind": "Collected", **route, "date": str(p.posting_date),
 				                "mode": p.mode, "amount": flt(p.amount)})
 			elif p.payment_kind == "Refund":
 				identified_refunds -= _money(p.amount)
-				history.append({"kind": "Refunded", "folio": window.name, "payment": p.name,
-				                "payment_entry": p.get("payment_entry"), "date": str(p.posting_date),
+				history.append({"kind": "Refunded", **route, "date": str(p.posting_date),
 				                "mode": p.mode, "amount": -flt(p.amount)})
 		for c in frappe.get_all(
 				"Folio Charge",
@@ -1332,7 +1335,9 @@ def deposit_state(res) -> dict:
 				"note": ev.get("note") or None,
 			})
 
-	capture_row = capture_row or legacy_capture_row
+	guest_visible = bool(folio and folio.name in readable_folios)
+	capture_folio, capture_payment = capture_row or legacy_capture_row or (None, None)
+	capture_visible = capture_folio in readable_folios if capture_folio else guest_visible
 	if status in ("Waived", "Refunded"):
 		due = 0.0
 	elif active_preauth:
@@ -1357,17 +1362,17 @@ def deposit_state(res) -> dict:
 		"held": held,
 		"due": due,
 		"reason": row.reason if row else None,
-		"folio": folio.name if folio else None,
+		"folio": folio.name if guest_visible else None,
 		"folio_credit": max(0.0, -flt(folio.balance)) if folio else 0.0,
 		"preauth_hold": eff["preauth_hold"],
 		"gateway_auth_ref": eff["gateway_auth_ref"],
 		"card_brand": eff["card_brand"],
 		"card_last4": eff["card_last4"],
 		"expires_on": eff["expires_on"],
-		"payment_entry": eff["payment_entry"],
-		"payment": capture_row.get("name") if capture_row else None,
-		"receipt_folio": capture_row.get("parent") if capture_row else None,
-		"pending_capture_payment_entry": pending,
+		"payment_entry": eff["payment_entry"] if capture_visible else None,
+		"payment": capture_payment.get("name") if capture_payment and capture_visible else None,
+		"receipt_folio": capture_folio if capture_visible else None,
+		"pending_capture_payment_entry": pending if guest_visible else None,
 		"preauth_available": preauth_available,
 		"history": history,
 		"can_collect": in_play and status not in ("Waived", "Refunded") and not active_preauth,

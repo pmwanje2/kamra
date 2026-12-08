@@ -3725,7 +3725,7 @@ def invoiced(folio) -> bool:
 	return bool(folio.get("invoice_number") or bridge_invoice(folio))
 
 
-def receipt_rows(folio_filters, *, advances_only=False):
+def receipt_rows(folio_filters, *, kinds=()):
 	"""Return receipt route identifiers for payment rows on readable folios."""
 	if not frappe.has_permission("Folio", "read"):
 		return []
@@ -3733,8 +3733,8 @@ def receipt_rows(folio_filters, *, advances_only=False):
 	if not folios:
 		return []
 	filters = {"parenttype": "Folio", "parentfield": "payments", "parent": ("in", folios)}
-	if advances_only:
-		filters["payment_kind"] = "Advance"
+	if kinds:
+		filters["payment_kind"] = ("in", kinds)
 	return frappe.get_all("Folio Payment", filters=filters, fields=["parent as folio", "name as payment"],
 	                      order_by="parent asc, idx asc", limit_page_length=0)
 
