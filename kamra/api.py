@@ -3950,34 +3950,34 @@ def _lock_group_settlement(group_booking, window_no, idempotency_key):
 	from kamra.authz import assert_property_access
 	assert_property_access(gb.property)
 	key = None
-	previous = None
+	from kamra.folio import current_locking_read
 	if idempotency_key:
 		from hashlib import sha256
 		scope = json.dumps([gb.name, window_no, idempotency_key])
 		key = "group:" + sha256(scope.encode()).hexdigest()
-		previous = frappe.db.get_value("Folio Payment", {
-			"parenttype": "Folio", "parentfield": "payments", "payment_kind": "Payment",
-			"idempotency_key": key,
-		}, "parent")
-	selected = None if previous else _select_group_folio(gb.name, open_only=True, window_no=window_no)
-	folio = previous or (selected.name if selected else None)
-	if not folio:
+		# Concurrent settlements can select different windows from their snapshots.
+		# Serialize on the group and look for the receipt in its current folios.
+		with current_locking_read():
+			frappe.db.get_value("Group Booking", gb.name, "name", for_update=True)
+			replay = frappe.db.sql("""
+				SELECT p.name, p.payment_kind, p.parent
+				FROM `tabFolio Payment` p
+				JOIN `tabFolio` f ON f.name = p.parent
+				WHERE f.group_booking = %s AND f.folio_type = 'Group' AND f.property = %s
+				  AND p.parenttype = 'Folio' AND p.parentfield = 'payments'
+				  AND p.payment_kind = 'Payment' AND p.idempotency_key = %s
+				ORDER BY p.creation, p.name LIMIT 1 FOR UPDATE
+			""", (gb.name, gb.property, key), as_dict=True)
+			if replay:
+				row = replay[0]
+				parent = frappe.db.get_value("Folio", row.parent, "*", as_dict=True, for_update=True)
+				return gb, frappe.get_doc({"doctype": "Folio", **parent}), key, row
+	selected = _select_group_folio(gb.name, open_only=True, window_no=window_no)
+	if not selected:
 		frappe.throw(_("This group has no open group bill."))
-	# A duplicate can arrive with an older consistent read view. Serialize on
-	# the parent, then read the receipt and balance from the same locked bill.
-	from kamra.folio import current_locking_read
+	folio = selected.name
 	with current_locking_read():
 		_lock_folio_scope(folios=[folio])
-		if key:
-			parent = frappe.db.get_value("Folio", folio, "*", as_dict=True, for_update=True)
-			replay = frappe.db.get_value("Folio Payment", {
-				"parenttype": "Folio", "parentfield": "payments", "parent": folio,
-				"payment_kind": "Payment", "idempotency_key": key,
-			}, ["name", "payment_kind"], as_dict=True, for_update=True)
-			if parent and replay and (parent.group_booking, parent.folio_type, parent.property) == (
-				gb.name, "Group", gb.property
-			):
-				return gb, frappe.get_doc({"doctype": "Folio", **parent}), key, replay
 	locked = frappe.get_doc("Folio", folio, for_update=True)
 	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
 		frappe.throw(_("This group has no open group bill."))
