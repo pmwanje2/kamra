@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { font: 12pt sans-serif; color: #242424; }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: start; border-bottom: 1px solid #ddd; padding: 5px; }
+.amount { text-align: right; }
+</style></head><body>
+{% macro money(value) %}{{ frappe.utils.fmt_money(value, currency=currency) | e }}{% endmacro %}
+<h1>{{ _("Proforma") | e }} · {{ number | e }}</h1>
+<p>{{ issued | e }}</p>
+<h2>{{ (invoice.property.legal_name or invoice.property.name) | e }}</h2>
+<p>{{ invoice.property.address | e }}</p>
+<p>{{ invoice.guest.name | e }} · {{ (invoice.stay.reservation or "") | e }}
+{{ (invoice.stay.room_number or invoice.stay.room or "") | e }}
+{{ (invoice.stay.check_in or "") | e }} – {{ (invoice.stay.check_out or "") | e }}</p>
+<table><thead><tr><th>{{ _("Date") | e }}</th><th>{{ _("Description") | e }}</th><th>{{ _("Amount") | e }}</th></tr></thead><tbody>
+{% for line in (invoice.lines | default(invoice.folio.charges or [])) + (invoice.projected_lines or []) %}
+<tr><td>{{ line.posting_date | e }}</td><td>{{ (line.description or line.charge_type) | e }}
+{% if line.projected %}({{ _("Projected") | e }}){% endif %}</td><td class="amount">{{ money(line.total) }}</td></tr>
+{% endfor %}</tbody></table>
+<h2>{{ _("Deposits and payments received") | e }}</h2>
+{% for payment in invoice.payments or [] %}
+<p>{{ (payment.receipt_no or "") | e }} {{ (payment.mode_label or payment.mode or "") | e }}
+{{ (payment.reference or "") | e }} {{ money(payment.amount) }}</p>
+{% endfor %}
+<p>{{ _("Estimated total") | e }}: {{ money(invoice.estimate.grand_total) }}</p>
+{% if invoice.tax_display %}<p>{{ invoice.tax_display.label | e }} ≈ {{ money(invoice.tax_display.amount) }}</p>{% endif %}
+<p>{{ _("Less received") | e }}: {{ money(invoice.folio.payments_total) }}</p>
+<p>{{ _("Estimated balance due") | e }}: {{ money([0, invoice.estimate.balance] | max) }}</p>
+{% if invoice.estimate.balance < 0 %}<p>{{ _("Credit on stay") | e }}: {{ money(-invoice.estimate.balance) }}</p>{% endif %}
+<footer>{{ _("Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.") | e }}</footer>
+</body></html>

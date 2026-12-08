@@ -92,3 +92,16 @@ Inventory details of a released room block cannot be changed.,Die Bestandsdaten 
 Room block changes cannot alter closed business dates.,Änderungen an einer Zimmersperre dürfen abgeschlossene Geschäftstage nicht verändern.
 Missing ledger posting,Fehlende Hauptbuchbuchung
 Accounting GL control rows and summary could not be reconciled.,Die Kontrollposten des Hauptbuchs konnten nicht mit der Zusammenfassung abgestimmt werden.
+Balance due,Offener Saldo
+Booking Confirmation,Buchungsbestätigung
+Booking Quotation,Buchungsangebot
+Credit on stay,Guthaben für den Aufenthalt
+Deposits and payments received,Erhaltene Anzahlungen und Zahlungen
+Deposits received,Erhaltene Anzahlungen
+Estimated balance due,Geschätzter Restbetrag
+Estimated total,Geschätzter Gesamtbetrag
+Less received,Abzüglich erhaltener Zahlungen
+Payment instructions,Zahlungshinweise
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Pro forma – nur eine Schätzung, keine Steuerrechnung. Die Steuerrechnung wird bei der Abreise ausgestellt."
+This proforma was emailed less than a minute ago.,Dieser Pro-forma-Beleg wurde vor weniger als einer Minute per E-Mail verschickt.
+Total deposits received,Erhaltene Anzahlungen gesamt

@@ -1,3 +1,6 @@
+import { useState } from "react"
+import { call, serverError } from "../lib/api"
+import { Button } from "./ui/button"
 import { useT } from "../lib/i18n"
 import { fmtMoney, type MoneyContext } from "../lib/money"
 import { formatDate } from "../lib/utils"
@@ -34,10 +37,30 @@ export interface Proforma {
 export function ProformaDocument({ payload }: { payload: Proforma }) {
   const { t } = useT()
   const { property, guest, stay, folio, estimate, payments, tax_display: tax } = payload.invoice
+  const [sending, setSending] = useState(false)
+  const [feedback, setFeedback] = useState("")
+  async function email() {
+    setSending(true)
+    setFeedback("")
+    try {
+      const result = await call<{ sent_to: string }>("kamra.api.email_proforma", { proforma: payload.proforma })
+      setFeedback(t("Email queued for {email}.", { email: result.sent_to }))
+    } catch (error) {
+      setFeedback(serverError(error))
+    } finally {
+      setSending(false)
+    }
+  }
   const amount = (value: number) => fmtMoney(value, property)
   const posted = payload.invoice.lines ?? folio.charges
   const lines = [...posted, ...payload.invoice.projected_lines]
   return <article className="space-y-5 rounded-lg bg-surface p-4 text-ink sm:p-6 print:p-0">
+    <div className="flex flex-wrap items-center gap-3 print:hidden">
+      <a className="font-medium text-accent-ink underline" download
+        href={`/api/method/kamra.api.download_proforma_pdf?proforma=${encodeURIComponent(payload.proforma)}`}>{t("Download PDF")}</a>
+      <Button variant="outline" disabled={sending} onClick={() => void email()}>{sending ? t("Sending…") : t("Email")}</Button>
+      <span role="status">{feedback}</span>
+    </div>
     <DocumentLetterhead property={property} />
     <header className="flex flex-wrap items-center gap-3 border-y border-line py-3">
       <h1 className="text-xl font-semibold">{t("Proforma")} · {payload.proforma}</h1>

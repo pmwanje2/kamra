@@ -13862,7 +13862,7 @@ QUOTE_REFUSALS = {
 	                       "minute before sending the same quotation again.",
 }
 QUOTE_RESEND_SECONDS = 60
-_QUOTE_STATUSES = ("Requested", "Held", "Pending Payment", "Waitlist", "Confirmed",
+_QUOTE_STATUSES = ("Inquiry", "Quoted", "Requested", "Held", "Pending Payment", "Waitlist", "Confirmed",
                    "Checked In")
 
 
@@ -13955,6 +13955,60 @@ def _quotation_terms(cancellation: dict, meal_label: str | None, included_levy_l
 	return terms
 
 
+def _booking_payment_instructions(company):
+	"""Publish only remittance identifiers on the property's own enabled bank accounts."""
+	if not company or not frappe.db.exists("DocType", "Bank Account"):
+		return []
+	accounts = frappe.get_all("Bank Account", filters={"company": company, "is_company_account": 1, "disabled": 0, "is_credit_card": 0},
+		fields=["account_name", "bank", "bank_account_no", "iban", "account"], order_by="name")
+	modes = {}
+	if any(account.account for account in accounts) and frappe.db.exists("DocType", "Mode of Payment Account"):
+		enabled = frappe.get_all("Mode of Payment", filters={"enabled": 1}, pluck="name")
+		if enabled:
+			for row in frappe.get_all("Mode of Payment Account", filters={"company": company,
+					"parenttype": "Mode of Payment", "parent": ("in", enabled)}, fields=["parent", "default_account"],
+					order_by="parent"):
+				modes.setdefault(row.default_account, []).append(row.parent)
+	return [" · ".join(dict.fromkeys(x for x in (*modes.get(a.account, []), a.bank, a.account_name,
+		a.bank_account_no, a.iban) if x)) for a in accounts if a.bank_account_no or a.iban]
+
+
+def _booking_confirmation(res, prop):
+	from kamra.folio import _security_deposit_row_ids
+	from kamra.ledger import _money, deposit_receipt_credits
+	from kamra.receipts import _native_link
+
+	rows = []
+	for name in frappe.get_all("Folio", filters={"property": prop.name, "reservation": res.name,
+			"folio_type": ("!=", "Group")}, pluck="name", order_by="name"):
+		doc = frappe.get_doc("Folio", name)
+		security = _security_deposit_row_ids(doc)
+		rows.extend(row for i, row in enumerate(doc.payments) if i not in security)
+	credits = deposit_receipt_credits(rows)
+	vouchers = {row.get("payment_entry") for row in rows if row.name in credits and row.get("payment_entry")}
+	deposits = []
+	received = _money(0)
+	for row in rows:
+		amount = credits.get(row.name)
+		if amount is None:
+			if _money(row.amount) >= 0 or not (row.get("refund_of") in credits or
+				row.get("reversal_of") in vouchers or (row.payment_kind == "Advance" and row.get("transferred_to"))):
+				continue
+			amount = _money(row.amount)
+		number = f"{row.parent}/{row.idx}"
+		if amount > 0:
+			link = row.get("payment_entry")
+			voucher, owned = _native_link(row.parent, link, row.reference)
+			if owned and (link or not any(other.name != row.name and other.parent == row.parent
+					and voucher in (other.get("payment_entry"), other.reference) for other in rows)):
+				number = voucher
+		deposits.append({"receipt_no": number, "amount": float(amount)})
+		received += amount
+	return {"deposits": deposits, "received": float(received),
+		"balance_due": float(_money(res.amount_after_tax) - received),
+		"instructions": _booking_payment_instructions(prop.get("company"))}
+
+
 def _booking_quotation(res) -> dict:
 	import hashlib
 	from decimal import Decimal
@@ -14004,6 +14058,10 @@ def _booking_quotation(res) -> dict:
 		"terms": _quotation_terms(cancellation, meal_label, included_levy_label),
 		"email_to": _quotation_recipient(res),
 	}
+	q["title"] = "Booking Quotation"
+	if res.status in ("Confirmed", "Checked In"):
+		q["title"] = "Booking Confirmation"
+		q["confirmation"] = _booking_confirmation(res, prop)
 	snapshot = saved_contract_tariff(res)
 	tariff = snapshot.get("tariff") or snapshot
 	currency = tariff.get("currency")
@@ -14152,13 +14210,22 @@ def _booking_quotation_html(q: dict) -> str:
 		+ tax_row
 		+ f"<tr><td><b>{esc(_('Total'))}</b></td><td {right}><b>{money(t['total'])}</b></td></tr>"
 		+ (f"<tr><td>{esc(_('Deposit to confirm'))}</td><td {right}>{money(t['deposit_due'])}</td></tr>"
-		   if t["deposit_due"] > 0 else "")
+		   if t["deposit_due"] > 0 and not q.get("confirmation") else "")
 		+ (f"<tr><td>{esc(_('Total in rate currency'))}</td>"
 		   f"{contract_cell({'contract_rate': ref['contract_totals']['total'], 'estimated': True})}</tr>" if ref else "")
 		+ "</tbody></table><h2>" + esc(_("Terms")) + "</h2><ul>"
 		+ "".join(f"<li>{esc(x)}</li>" for x in q["terms"]) + "</ul>")
 	meta = " · ".join([p["property_name"], b["name"], _("Issued {0}").format(q["issued_on"])])
-	return _page_html(_("Quotation"), meta, body, lang)
+	if confirmation := q.get("confirmation"):
+		body += "<h2>" + esc(_("Deposits received")) + "</h2><table>"
+		for row in confirmation["deposits"]:
+			body += f"<tr><td>{esc(row['receipt_no'])}</td><td>{money(row['amount'])}</td></tr>"
+		body += f"</table><p>{esc(_('Total deposits received'))}: {money(confirmation['received'])}</p>"
+		body += f"<p>{esc(_('Balance due'))}: {money(confirmation['balance_due'])}</p>"
+		if confirmation["instructions"]:
+			body += "<h2>" + esc(_("Payment instructions")) + "</h2>"
+			body += "".join(f"<p>{esc(line)}</p>" for line in confirmation["instructions"])
+	return _page_html(_(q.get("title", "Booking Quotation")), meta, body, lang)
 
 
 def _sent_recently(res, version: str) -> bool:
@@ -14226,11 +14293,16 @@ def email_booking_quotation(reservation: str):
 	            "Reference {3}.").format(res.guest_name or _("Guest"),
 	                                     q["booking"]["check_in_date"],
 	                                     q["booking"]["check_out_date"], res.name)
+	filename = f"Quotation-{res.name}.pdf"
+	if q.get("confirmation"):
+		subject = _("Booking Confirmation") + f" · {res.name} · " + q["property"]["property_name"]
+		message = f"{subject}\n{q['booking']['check_in_date']} → {q['booking']['check_out_date']}"
+		filename = f"Booking Confirmation-{res.name}.pdf"
 	pdf = get_pdf(_booking_quotation_html(q))
 	comm = make(doctype="Reservation", name=res.name, subject=subject,
 	            content=frappe.utils.escape_html(message), recipients=[email],
 	            send_email=1,
-	            attachments=[{"fname": f"Quotation-{res.name}.pdf", "fcontent": pdf}])
+	            attachments=[{"fname": filename, "fcontent": pdf}])
 	from kamra.savings import log_action
 	log_action("quotation_emailed", "Reservation", res.name, res.property,
 	           rationale=f"Quotation PDF to {email} ({comm['name']})",
@@ -14240,6 +14312,82 @@ def email_booking_quotation(reservation: str):
 	return {"ok": True, "status": "Queued", "sent_to": email,
 	        "communication": comm["name"]}
 
+
+def _issued_proforma(name, *, lock=False):
+	from kamra.crs import assert_property_access
+
+	doc = frappe.get_doc("Proforma Folio", name, for_update=lock)
+	assert_property_access(doc.property)
+	return doc
+
+
+def _proforma_pdf(doc):
+	from frappe.utils.pdf import get_pdf
+
+	invoice = json.loads(doc.payload)
+	invoice.setdefault("estimate", {"grand_total": doc.get("grand_total"), "balance": doc.get("balance") or 0})
+	html = frappe.render_template("templates/proforma_estimate.html", {
+		"invoice": invoice, "number": doc.name, "issued": str(doc.generated_on)[:10],
+		"currency": invoice["property"].get("currency") or "",
+	})
+	return get_pdf(html)
+
+
+@frappe.whitelist(methods=["GET"])
+@require_roles("Front Desk", "Revenue Manager", "Hotel Admin")
+def download_proforma_pdf(proforma: str):
+	doc = _issued_proforma(proforma)
+	frappe.local.response.update(filename=f"{doc.name}.pdf", filecontent=_proforma_pdf(doc), type="download")
+
+
+def _proforma_recipient(doc):
+	if doc.reservation:
+		res = frappe.get_doc("Reservation", doc.reservation)
+		if res.property != doc.property:
+			return None
+		booker = res.get("booking_contact_email")
+		if res.get("contact_preference") == "Booker":
+			return booker
+		recipient = _quotation_recipient(res) or booker
+		if recipient:
+			return recipient
+		company = res.company
+	else:
+		folio = frappe.get_doc("Folio", doc.folio)
+		if folio.property != doc.property:
+			return None
+		company = (json.loads(doc.payload).get("stay") or {}).get("company") or folio.get("payee_company")
+		if folio.guest:
+			email = frappe.db.get_value("Guest", folio.guest, "email")
+			if email:
+				return email
+	if company:
+		return frappe.db.get_value("Corporate Account", company, "contact_email")
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Revenue Manager", "Hotel Admin")
+def email_proforma(proforma: str):
+	from frappe.core.doctype.communication.email import _make
+	from frappe.email.doctype.email_account.email_account import EmailAccount
+	from frappe.utils import add_to_date
+
+	doc = _issued_proforma(proforma, lock=True)
+	since = add_to_date(now_datetime(), seconds=-QUOTE_RESEND_SECONDS)
+	if frappe.db.get_value("Communication", {"reference_doctype": doc.doctype, "reference_name": doc.name,
+			"communication_medium": "Email", "sent_or_received": "Sent", "creation": (">", since)},
+			"name", for_update=True):
+		frappe.throw("QUOTE_RECENTLY_SENT: " + _("This proforma was emailed less than a minute ago."))
+	if not EmailAccount.find_outgoing(match_by_doctype=doc.doctype):
+		_refuse_quote("QUOTE_NO_EMAIL_ACCOUNT")
+	email = _proforma_recipient(doc)
+	if not email:
+		_refuse_quote("QUOTE_NO_RECIPIENT_EMAIL")
+	subject = _("Proforma") + f" · {doc.name}"
+	# The endpoint authorizes delivery for the quotation roles, including Revenue Manager.
+	comm = _make(doctype=doc.doctype, name=doc.name, subject=subject, content=frappe.utils.escape_html(subject),
+		recipients=[email], send_email=1, attachments=[{"fname": f"{doc.name}.pdf", "fcontent": _proforma_pdf(doc)}])
+	return {"ok": True, "status": "Queued", "sent_to": email, "communication": comm["name"]}
 
 def _group_money(gb, prices, rooming, group_folios, member_folios) -> dict:
 	"""The group's room money: what the block is worth, what the named

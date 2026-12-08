@@ -3244,3 +3244,18 @@ Inventory details of a released room block cannot be changed.,لا يمكن تغ
 Room block changes cannot alter closed business dates.,لا يمكن لتعديلات حجز الغرفة خارج المخزون أن تؤثر على تواريخ العمل المغلقة.
 Missing ledger posting,قيد دفتر الأستاذ مفقود
 Accounting GL control rows and summary could not be reconciled.,تعذرت مطابقة بنود رقابة دفتر الأستاذ العام مع الملخص.
+Balance due,الرصيد المستحق
+Booking Confirmation,تأكيد الحجز
+Booking Quotation,عرض سعر الحجز
+Credit on stay,رصيد دائن للإقامة
+Deposits and payments received,العربون والمدفوعات المستلمة
+Deposits received,الدفعات المقدمة المستلمة
+Estimated balance due,الرصيد التقديري المستحق
+Estimated total,الإجمالي التقديري
+Less received,ناقص المبالغ المستلمة
+Payment instructions,تعليمات الدفع
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.",فاتورة أولية – تقدير فقط وليست فاتورة ضريبية. تُصدر الفاتورة الضريبية عند المغادرة.
+Proforma,فاتورة أولية
+Projected,متوقع
+This proforma was emailed less than a minute ago.,أُرسلت الفاتورة الأولية بالبريد منذ أقل من دقيقة.
+Total deposits received,إجمالي الدفعات المقدمة المستلمة

@@ -891,6 +891,10 @@ export default function FolioView() {
                 {t("Group folio")}
               </Button>
             )}
+          {roles.some(role => ["Front Desk", "Hotel Admin", "Revenue Manager", "System Manager"].includes(role)) &&
+            <Button variant="outline" disabled={busy} onClick={() => act(async () => {
+              setProforma(await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name }))
+            })}>{t("View proforma")}</Button>}
           <Button className="min-h-11 sm:min-h-0" variant={preArrival ? "primary" : "outline"} disabled={busy} onClick={() =>
               act(async () => {
                 const result = await call<Proforma>("kamra.ledger.generate_proforma", { folio: folio.name })

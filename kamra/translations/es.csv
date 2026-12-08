@@ -3244,3 +3244,18 @@ Inventory details of a released room block cannot be changed.,No se pueden cambi
 Room block changes cannot alter closed business dates.,Los cambios en un bloqueo de habitación no pueden alterar fechas operativas cerradas.
 Missing ledger posting,Falta un asiento contable
 Accounting GL control rows and summary could not be reconciled.,No se pudieron conciliar las partidas de control del libro mayor con el resumen.
+Balance due,Saldo pendiente
+Booking Confirmation,Confirmación de reserva
+Booking Quotation,Presupuesto de reserva
+Credit on stay,Saldo a favor de la estancia
+Deposits and payments received,Depósitos y pagos recibidos
+Deposits received,Anticipos recibidos
+Estimated balance due,Saldo pendiente estimado
+Estimated total,Total estimado
+Less received,Menos lo recibido
+Payment instructions,Instrucciones de pago
+"Pro forma – estimate only, not a tax invoice. The tax invoice is issued at check-out.","Proforma – solo una estimación, no es una factura fiscal. La factura fiscal se emite a la salida."
+Proforma,Proforma
+Projected,Proyectado
+This proforma was emailed less than a minute ago.,Esta proforma se envió hace menos de un minuto.
+Total deposits received,Total de anticipos recibidos
