@@ -3240,3 +3240,4 @@ Native POS Order,Pedido del punto de venta interno
 A room with historical inventory cannot change property.,Una habitación con historial de inventario no puede trasladarse a otro establecimiento.
 Folios with charge transfer history cannot be merged.,No se pueden fusionar folios con historial de transferencias de cargos.
 Create a new room block after the release date.,Cree un nuevo bloqueo de habitación después de la fecha de liberación.
+Inventory details of a released room block cannot be changed.,No se pueden cambiar los datos de inventario de un bloqueo de habitación ya liberado.

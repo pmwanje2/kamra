@@ -1,6 +1,8 @@
 """Recover the order on existing native POS charges before their descriptions change."""
 
-from collections import Counter
+import re
+from collections import Counter, defaultdict
+from html import unescape
 
 import frappe
 
@@ -22,10 +24,53 @@ _DELIVERY_LOG = """
 """
 
 
+def _recover_delivery_renames():
+	"""Replay Frappe's dated rename comments for receipts predating structured destinations."""
+	from frappe.translate import get_user_lang
+
+	renames = defaultdict(lambda: defaultdict(list))
+	template = "renamed from {0} to {1}"
+	for prop, at, owner, content in frappe.db.sql("""SELECT f.property,c.creation,c.owner,c.content
+			FROM `tabComment` c JOIN `tabFolio` f ON f.name=c.reference_name
+			WHERE c.reference_doctype='Folio' AND c.comment_type='Edit' AND c.content LIKE '%<strong>%'
+			ORDER BY c.creation,c.name"""):
+		names = re.findall(r"<strong>([^<]+)</strong>", content)
+		if len(names) != 2:
+			continue
+		# A merge also has two bold names. Require the framework's ordinary rename message.
+		for pattern in (template, frappe._(template, lang=get_user_lang(owner))):
+			old, new = names if pattern.find("{0}") < pattern.find("{1}") else reversed(names)
+			if content == pattern.format(frappe.bold(old), frappe.bold(new)):
+				renames[prop][unescape(old)].append((at, unescape(new)))
+				break
+	if not renames:
+		return
+	for name, prop, at, rationale, raw in frappe.db.sql("""SELECT name,property,creation,rationale,after_snapshot
+			FROM `tabAgent Action Log` WHERE action_type='post_pos_order' AND reference_doctype='POS Order'
+			  AND property IN %s AND JSON_EXTRACT(after_snapshot,'$.folios') IS NULL""", (tuple(renames),)):
+		detail, separator, targets = (rationale or "").rpartition(" → ")
+		if not separator:
+			continue
+		original = targets.split(", ")
+		folios = []
+		for target in original:
+			since = at
+			while change := next((c for c in renames[prop].get(target, ()) if c[0] > since), None):
+				since, target = change
+			folios.append(target)
+		if original != folios:
+			snapshot = frappe.parse_json(raw) or {}
+			snapshot["folios"] = folios
+			frappe.db.set_value("Agent Action Log", name, {
+				"after_snapshot": frappe.as_json(snapshot), "rationale": detail + separator + ", ".join(folios),
+			}, update_modified=False)
+
+
 def execute():
 	from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
 
 	recover_package_posting_keys()
+	_recover_delivery_renames()
 	# An open order may already exist when a different charge moves. Its initial delivery cannot be that move.
 	frappe.db.sql("""UPDATE `tabFolio Ledger Entry` rev
 		JOIN `tabFolio Ledger Entry` dst ON dst.source_name=rev.transfer_target_charge
@@ -102,7 +147,8 @@ def _recover_window_transfers():
 		            AND COALESCE(delivery.creation,delivered.creation)<rev.creation
 		            AND src.creation<=COALESCE(delivery.creation,delivered.creation)
 		            AND (delivery.name IS NULL OR
-		                 FIND_IN_SET(src.folio, REPLACE(SUBSTRING_INDEX(delivery.rationale,' → ',-1),', ',',')))
+		                 COALESCE(JSON_CONTAINS(JSON_EXTRACT(delivery.after_snapshot,'$.folios'),JSON_QUOTE(src.folio)),
+		                          FIND_IN_SET(src.folio, REPLACE(SUBSTRING_INDEX(delivery.rationale,' → ',-1),', ',','))))
 		            -- A desk entry with identical text may predate the real delivery debit.
 		            AND NOT EXISTS (SELECT 1 FROM `tabFolio Ledger Entry` other
 		                WHERE other.property=src.property AND other.folio=src.folio AND other.ledger=src.ledger
@@ -165,9 +211,10 @@ def _recover_window_transfers():
 		                OR (dst.creation<=action.creation AND (
 		                    action.rationale=CONCAT('Moved charge ',src.source_name,' ',src.folio,' → ',dst.folio)
 		                    OR (action.action_type='transfer_charges'
-		                        AND SUBSTRING_INDEX(action.rationale,': ',1) REGEXP '^Moved [0-9]+ charges '
-		                        AND SUBSTRING_INDEX(SUBSTRING_INDEX(action.rationale,': ',1),' charges ',-1)
-		                            =CONCAT(src.folio,' → ',dst.folio)))))))""", {"pattern": _ORDER_PATTERN}, as_dict=True)
+		                        AND action.rationale REGEXP '^Moved [0-9]+ charges '
+		                        AND LOCATE(CONCAT(src.folio,' → ',dst.folio,': '),
+		                            CONCAT(SUBSTR(action.rationale,LOCATE(' charges ',action.rationale)
+		                                + CHAR_LENGTH(' charges ')),': '))=1))))))""", {"pattern": _ORDER_PATTERN}, as_dict=True)
 
 	# Old reversals identify a destination window, not a child. Include *all*
 	# competing postings in both counts, including manual rows and deleted hops.

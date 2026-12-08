@@ -21,6 +21,11 @@ class RoomBlock(Document):
 			frappe.throw(_("The block's 'To' date must be after its 'From' date."))
 		self.validate_room_property()
 		previous = self.get_doc_before_save()
+		if previous and previous.block_status == "Released":
+			historical_fields = ("from_date", "to_date", "room", "property", "reason",
+			                     "released_by", "released_on", "released_business_date")
+			if any(self.has_value_changed(field) for field in historical_fields):
+				frappe.throw(_("Inventory details of a released room block cannot be changed."))
 		if previous and self.block_status == "Released" and previous.block_status != "Released":
 			from kamra.business_date import get_business_date
 			self.released_business_date = get_business_date(self.property)

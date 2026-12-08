@@ -2157,7 +2157,13 @@ def bill_data(order: str):
 	taxable = float(doc.order_total or 0)
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(doc.property)
-	gst_rate, gst_amount = _bill_tax(doc, places)
+	if (doc.paid or doc.posted_to_folio) and (doc.settled_bill_gross or not taxable):
+		gross = float(doc.settled_bill_gross or 0)
+		gst_amount = _round_currency(gross - taxable, places)
+		gst_rate = round(100 * gst_amount / taxable, 4) if taxable else 0
+	else:
+		gst_rate, gst_amount = _bill_tax(doc, places)
+		gross = _round_currency(taxable + gst_amount, places)
 	# the tax is named and split the country's way (CGST+SGST in India,
 	# a single VAT line in the Gulf)
 	from kamra import localization as loc
@@ -2196,7 +2202,7 @@ def bill_data(order: str):
 		"subtotal": doc.subtotal, "discount_amount": doc.discount_amount,
 		"taxable": taxable, "gst_rate": gst_rate,
 		"cgst": half_tax, "sgst": _round_currency(gst_amount - half_tax, places),
-		"grand_total": _round_currency(taxable + gst_amount, places),
+		"grand_total": gross,
 		"paid": doc.paid, "payment_mode": doc.payment_mode,
 		"nc": doc.nc, "nc_authorized_by": doc.nc_authorized_by,
 		"nc_note": doc.nc_note,

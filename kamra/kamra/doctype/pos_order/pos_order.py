@@ -330,4 +330,5 @@ class POSOrder(Document):
 		log_action("post_pos_order", "POS Order", self.name, self.property,
 		           minutes_saved=5 if self.source in ("AI Agent", "QR") else 0,
 		           rationale=f"{money_text(self.property, round(self.order_total or 0))} {detail} → {targets_str}",
+		           after_snapshot={"folios": list(folios)},
 		           channel="API")

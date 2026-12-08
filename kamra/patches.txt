@@ -87,3 +87,5 @@ kamra.patches.v48.backfill_charge_transfer_receipts # Retain known members and d
 kamra.patches.v48.backfill_charge_transfer_receipts # Reserve ambiguous legacy bindings and duplicate receipt identities
 kamra.patches.v48.backfill_charge_transfer_receipts # Verify one-to-one receiver identities across retained snapshots
 kamra.patches.v48.backfill_venue_booking_on_charges
+kamra.patches.v48.backfill_venue_booking_on_charges # Verify the billing batch before assigning venue charges
+kamra.patches.v48.backfill_native_pos_order # Recover transfers with punctuation in folio names

@@ -465,6 +465,23 @@ def rename_transfer_references(property_name, old, new):
 		WHERE property=%(property)s AND source_doctype='Folio Charge' AND IFNULL(reversal_of,'')!=''
 		  AND description=CONCAT('TRANSFER: to ',%(old)s)""", params)
 
+	for name, rationale, raw in frappe.db.sql("""SELECT name, rationale, after_snapshot FROM `tabAgent Action Log`
+			WHERE property=%(property)s AND reference_doctype='POS Order' AND action_type='post_pos_order'
+			  AND (LOCATE(%(old)s,rationale)>0 OR JSON_CONTAINS(JSON_EXTRACT(after_snapshot,'$.folios'),
+			       JSON_QUOTE(%(old)s))) FOR UPDATE""", params):
+		snapshot = frappe.parse_json(raw) or {}
+		folios = snapshot.get("folios")
+		if folios is None:
+			_, separator, targets = (rationale or "").rpartition(" → ")
+			folios = targets.split(", ") if separator else []
+		if folios and old in folios:
+			snapshot["folios"] = [new if target == old else target for target in folios]
+			values = {"after_snapshot": frappe.as_json(snapshot)}
+			suffix = " → " + ", ".join(folios)
+			if (rationale or "").endswith(suffix):
+				values["rationale"] = rationale.removesuffix(suffix) + " → " + ", ".join(snapshot["folios"])
+			frappe.db.set_value("Agent Action Log", name, values, update_modified=False)
+
 	for name, raw in frappe.db.sql("""SELECT name, charge_transfer_history FROM `tabFolio`
 			WHERE property=%(property)s AND charge_transfer_history IS NOT NULL FOR UPDATE""", params):
 		history = frappe.parse_json(raw) or {}
