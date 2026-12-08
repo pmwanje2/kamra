@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
+import * as erpBooks from "../src/lib/erpBooks"
 import { REPORTS } from "../src/screens/AuditPack"
 
 describe("saved audit pack reports", () => {
@@ -88,7 +89,7 @@ it.each([
 import { StructuredPack } from "../src/screens/AuditPack"
 
 function structured(pack: Record<string, unknown>) {
-  return renderToStaticMarkup(<StructuredPack p={{version:2, ...pack}} printedBy="Auditor" />)
+  return renderToStaticMarkup(<StructuredPack p={{version:2, ...pack}} printedBy="Auditor" printedAt={new Date("2026-01-01T00:00:00Z")} />)
 }
 
 it("prints the four v2 sheets with the saved precision and period labels", () => {
@@ -108,14 +109,14 @@ it("shows the recorded outlet warning and controls provider cause", () => {
 })
 
 it("distinguishes standalone and redacted sheets", () => {
-  expect(structured({pos_audit:{outlets:[],controls:null}})).toContain("No outlets configured")
+  expect(structured({pos_audit:{integrated:false,outlets:[],controls:null}})).toContain("No outlets configured")
   const redacted = structured({figures_hidden:true})
   expect(redacted).not.toContain("No outlets configured")
   expect(redacted).not.toContain("0.00")
 })
 
 function sheet(index: number, pack: Record<string, unknown>) {
-  return renderToStaticMarkup(<StructuredPack selected={index} p={{currency:"USD", ...pack}} printedBy="Auditor" />)
+  return renderToStaticMarkup(<StructuredPack selected={index} p={{currency:"USD", ...pack}} printedBy="Auditor" printedAt={new Date("2026-01-01T00:00:00Z")} />)
 }
 
 it.each([["UGX","1,235"], ["USD","1,234.56"], ["KWD","1,234.560"]])("formats saved %s decimals", (currency, expected) => {
@@ -143,7 +144,7 @@ it("prints settlement inputs and entitlement for each period", () => {
 it("rejects incomplete GL evidence and renders complete balances", () => {
   const gl = {status:"Balanced",in_balance:true,total_variance:0,controls:[{}]}
   expect(sheet(3,{gl_control_tieout:gl})).not.toContain(">Balanced<")
-  expect(sheet(3,{gl_control_tieout:{...gl,controls:[{subledger_balance:102,gl_balance:102,variance:0}]}})).toContain("102.00")
+  expect(sheet(3,{gl_control_tieout:{...gl,tolerance:0.01,controls:["guest_ledger","guest_advance_received","guest_ledger_clearing","room_tax_revenue","city_ledger_ar"].map(key => ({key,status:"Balanced",subledger_balance:102,gl_balance:102,variance:0}))}})).toContain("102.00")
 })
 it.each(["absent","disabled","restricted","unavailable"])("preserves recorded GL cause %s", cause => {
   expect(sheet(3,{gl_control_tieout:null,gl_control_tieout_cause:cause})).toContain(cause)
@@ -184,4 +185,49 @@ it("dates live-rebuilt prechecks on the saved exceptions sheet", () => {
   const html = renderToStaticMarkup(<Body p={{prechecks_source:"live_rebuild",rebuilt_at:"2026-06-22 12:34:56"}}/>)
   expect(html).toContain("2026-06-22 12:34:56")
   expect(html.toLowerCase()).toContain("rebuilt")
+})
+
+it("prints the physical till shortage above the outlet tables", () => {
+  const html = sheet(1,{cashier_sessions:[{session:"S",status:"Closed",variance:-7}],
+    pos_audit:{status:"Balanced",till_reconciliation_applicable:true,till_variance:[],
+      till_reconciliation:[{mode:"Card",difference:0,mode_breakdown_unverified:true}]}})
+  expect(html).toContain(">Out of Balance<")
+  expect(html).not.toContain(">Balanced<")
+})
+
+it("rejects contradictory GL proof and suppresses unmeasured totals", () => {
+  const gl = {status:"Balanced",in_balance:true,tolerance:0.01,total_variance:50,
+    controls:[{key:"guest_ledger",subledger_balance:50,gl_balance:0,variance:50,status:"Variance"}]}
+  expect(sheet(3,{gl_control_tieout:gl})).not.toContain("Control Tie-Out: Balanced")
+})
+
+it("prints the recorded GL failure without a zero variance", () => {
+  const html = sheet(3,{gl_control_tieout:{status:"Unverified",reason:"Restricted",controls:[],total_variance:0}})
+  expect(html).toContain("Restricted")
+  expect(html).not.toContain(">Total variance<")
+})
+
+it("discloses uncovered direct tenders on the period currency table", () => {
+  const html = sheet(2,{audit_report:{periods:[{collections:{modes:[{mode:"Card",outlets:77,front_desk:0}],
+    by_tender_currency:[],grand_total:77}}]}})
+  const currencyTable = html.split("Collections by currency").pop()!
+  expect(currencyTable).not.toContain("Nil activity")
+  expect(currencyTable).toContain("77.00")
+})
+
+it("renders saved provider state independently of the current site", () => {
+  const pack = {pos_audit:{outlets:[],integrated:false,controls:null}}
+  const saved = structured(pack)
+  const live = vi.spyOn(erpBooks,"erpPosUrl").mockReturnValue("/erp")
+  try {
+    expect(structured(pack)).toBe(saved)
+    expect(structured({pos_audit:{outlets:[]}})).toContain("Provider state not recorded")
+  } finally { live.mockRestore() }
+})
+
+it("prints IDs for outlets with colliding names", () => {
+  const outlets = ["A","B"].map(outlet => ({name:"Lobby",outlet,total:1}))
+  for (const html of [sheet(1,{pos_audit:{outlets}}),sheet(2,{audit_report:{periods:[{outlets}]}})]) {
+    for (const id of ["A","B"]) expect(html).toContain("Lobby (" + id + ")")
+  }
 })

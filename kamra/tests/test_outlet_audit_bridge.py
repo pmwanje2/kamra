@@ -680,6 +680,23 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(result["status"], "Provisional")
 		self.assertEqual(result["till_variance"][0]["difference"], 3)
 
+	def test_outlet_only_period_records_base_currency_collections(self):
+		self.answers[outlet_checks.OUTLET_REVENUE] = {"outlets": [OUTLET], "payments_by_mode": [
+			dict(outlet="GRILL", outlet_name="Grill", mode="Card", amount=77, txns=1,
+			     is_room_charge=False, is_direct_bill=False)]}
+		pack = self.pack()
+		for period in pack["audit_report"]["periods"]:
+			rows = period["collections"]["by_tender_currency"]
+			self.assertIn(("Card", pack["currency"], 77), [(r["mode"], r["currency"], r["home_amount"]) for r in rows])
+
+	def test_closed_till_shortage_and_unverified_card_in_saved_pos_summary(self):
+		row = dict(outlet="GRILL", mode="Card", difference=0, mode_breakdown_unverified=True)
+		pack = {"cashier_sessions": [dict(session="Till 1", status="Closed", variance=-7)]}
+		with patch.object(detail, "_till_reconciliation", return_value=[row]):
+			result = detail.pos_audit(PROP_A, TODAY, pack)
+		self.assertEqual(result["status"], "Out of Balance")
+		self.assertIs(result["integrated"], True)
+
 	def test_cache_rechecks_provider_after_user_switch(self):
 		def read(*args):
 			if frappe.session.user == "Guest":
@@ -772,7 +789,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		cashier.close_session(session, counted_cash=20)
 
 		audit = self.pack()["pos_audit"]
-		self.assertEqual(audit["status"], "Balanced")
+		self.assertEqual(audit["status"], "Unverified")
 		row, = audit["till_reconciliation"]
 		self.assertEqual((row["outlet"], row["direct_tenders"], row["expected"], row["difference"]), (cafe[0], 20, 20, 0))
 
@@ -791,7 +808,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 
 		first = close_shift()
 		audit = self.pack()["pos_audit"]
-		self.assertEqual(audit["status"], "Balanced")
+		self.assertEqual(audit["status"], "Unverified")
 		row, = audit["till_reconciliation"]
 		self.assertEqual((row["session"], row["direct_tenders"], row["expected"], row["difference"]), (first, 35, 35, 0))
 		self.assertCountEqual([(t["outlet"], t["amount"]) for t in audit["payments_by_mode"]], [(cafe[0], 20), (grill[0], 15)])

@@ -473,6 +473,27 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				self.assertNotRegex(check["title"], FORBIDDEN_VENDOR_RE)
 				self.assertNotRegex(check["action"], FORBIDDEN_VENDOR_RE)
 
+	def test_contradictory_gl_summary_blocks_close(self):
+		for defect in ("missing", "duplicate", "arithmetic", "status", "total"):
+			with self.subTest(defect=defect):
+				payload = _sample_tieout()
+				rows = payload["controls"]
+				if defect == "missing":
+					payload.update(controls=[dict(rows[0], subledger_balance=50, gl_balance=0,
+					                             variance=50, status="Variance")], total_variance=50)
+				elif defect == "duplicate":
+					rows[0]["key"] = rows[1]["key"]
+				elif defect == "arithmetic":
+					rows[0]["gl_balance"] += 50
+				elif defect == "status":
+					rows[0]["status"] = "Variance"
+				else:
+					payload["total_variance"] = 50
+				self.tieout_handler = lambda _form: payload
+				check = self.night_audit.check_gl_control_tieout("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertTrue(self.night_audit.open_blockers([check]))
+
 	def test_check_gl_control_tieout_unverified_and_bridge_error_fail_closed(self):
 		# 1. Explicit Unverified payload with empty controls[] must still block!
 		unverified_payload = {
@@ -509,6 +530,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		perm_check = self.night_audit.check_gl_control_tieout("USD Hotel", "2026-11-24")
 		self.assertEqual(perm_check["severity"], "block")
 		self.assertTrue(perm_check.get("unverified"))
+		self.assertIsNone(perm_check["summary"]["total_variance"])
 		self.assertEqual([b["key"] for b in self.night_audit.open_blockers([perm_check])], ["gl_control_tieout"])
 		self.assertEqual(self.frappe.local.message_log, ["keep-me"])
 		self.assertNotRegex(perm_check["action"], FORBIDDEN_VENDOR_RE)
