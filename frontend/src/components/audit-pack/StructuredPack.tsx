@@ -114,7 +114,7 @@ const monetary = new Set((
   "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms lhs rhs payments pass_through city_transfers " +
   "city_receipts write_offs delta_g delta_a delta_d delta_x delta_k net_ledger_movement movement house_postings allowance expected_fx counted_fx variance_fx"
 ).split(" "))
-function cell(key: string, value: unknown, currency: string, row: Pack): ReactNode {
+function cell(key: string, value: unknown, currency: string, row: Pack, precision?: number): ReactNode {
   if (value == null) return "—"
   if (key === "status")
     return ["Closed", "Open"].includes(String(value)) ? t(String(value)) : status(String(value))
@@ -125,12 +125,14 @@ function cell(key: string, value: unknown, currency: string, row: Pack): ReactNo
   if (key === "variance_pct") return Number.isFinite(Number(value)) ? Number(value) + "%" : "—"
   if (monetary.has(key) && (typeof value === "number" || (typeof value === "string" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())))) {
     const amount = Number(value)
-    return Number.isFinite(amount) ? fmtAmount(amount, key === "fx_amount" || key.endsWith("_fx") ? row.currency || currency : currency) : "—"
+    return Number.isFinite(amount) ? fmtAmount(amount, key === "fx_amount" || key.endsWith("_fx") ? row.currency || currency : currency, precision) : "—"
   }
   return key === "type" ? name(String(value)) : String(value)
 }
-function Table({ title, rows = [], fields }: { title: string; rows?: Pack[]; fields: string }) {
-  const currency = useContext(Currency)
+function Table({ title, rows = [], fields, currency, precision }: {
+  title: string; rows?: Pack[]; fields: string; currency?: string; precision?: number
+}) {
+  const packCurrency = useContext(Currency)
   if (!rows.length) return null
   const keys = fields.split(" ").filter((k) => rows.some((r) => k in r))
   if (!keys.length) return null
@@ -150,7 +152,7 @@ function Table({ title, rows = [], fields }: { title: string; rows?: Pack[]; fie
             {rows.map((r, i) => (
               <tr key={i}>
                 {keys.map((k) => (
-                  <td key={k}>{cell(k, r[k], currency, r)}</td>
+                  <td key={k}>{cell(k, r[k], currency || packCurrency, r, precision)}</td>
                 ))}
               </tr>
             ))}
@@ -296,11 +298,12 @@ function tillProof(p: Pack, includeOutletChecks = false) {
     : (pos.uncounted_foreign_drawers || []).map((d: Pack) => [d.session, d.currency].filter(Boolean).join(" · "))
   const open = openTill(p)
   const closed = new Set((p.cashier_sessions || []).filter((r: Pack) => r.status === "Closed").map((r: Pack) => r.session).filter(Boolean))
-  const openOutlets = new Set((p.cashier_sessions || []).filter((r: Pack) => r.status === "Open").map((r: Pack) => r.outlet || null))
+  const openSessions = (p.cashier_sessions || []).filter((r: Pack) => r.status === "Open")
+  const openOutlets = new Set(openSessions.map((r: Pack) => r.outlet).filter(Boolean))
   const variances = [...(pos.till_variance || []).filter((r: Pack) => r.counted == null || tenderDifference(r, p.currency)), ...rows.filter(r => Number(r.difference))]
   if (counted.length || shortages.length || variances.some(r => !open || closed.has(r.session) ||
-      (pos.integrated && !r.session && r.outlet && r.outlet !== "Unassigned" && openOutlets.size > 0 &&
-       !openOutlets.has(null) && !openOutlets.has(r.outlet))))
+      (pos.integrated && !r.session && r.outlet && r.outlet !== "Unassigned" && openSessions.length > 0 &&
+        !openOutlets.has(r.outlet))))
     return <>{status("Out of Balance", affected)}{uncounted.length > 0 && status("Unverified", uncounted.join(", "))}</>
   if (uncounted.length) return status("Unverified", uncounted.join(", "))
   if (open) return status("Provisional", affected || t("Open till"))
@@ -378,7 +381,7 @@ function Pos({ p }: { p: Pack }) {
         <Fragment key={i}>{warning(w)}</Fragment>
       ))}
       {!rows.length && pos?.integrated === false && !controls && !pos.warnings?.length && (
-        <p>{t("No outlets configured")}</p>
+        <p>{t("No outlet activity")}</p>
       )}
       <Table
         title="Outlet sales summary"
@@ -691,7 +694,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
       {gl && (
         <div>
           {renderGL(gl, p.currency)}
-          {completeTieOut(gl as ControlTieOutSummary) && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" />}
+          {completeTieOut(gl as ControlTieOutSummary) && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" currency={gl.currency} precision={gl.precision} />}
           {[gl.cause,gl.variance_kind,gl.reason,gl.error_code].filter(Boolean).join(" · ")}
           <Table
             title="Details"
@@ -810,7 +813,7 @@ export function StructuredPack({
               {first === i && nil.length > 0 && (
                 <p>
                   {t("Nil activity")} · {nil.map((k) => t(k)).join(", ")}
-                  {standaloneWithoutOutlets(p) && <> · {t("No outlets configured")}</>}
+                  {standaloneWithoutOutlets(p) && <> · {t("No outlet activity")}</>}
                 </p>
               )}
               {sources[i].map(

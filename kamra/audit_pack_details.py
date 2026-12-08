@@ -603,23 +603,23 @@ def pos_audit(property, bd, pack):
 		return (difference != 0 or flt(session.get("variance")) != 0
 		        or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
 
-	open_outlets = {s.get("outlet") or None for s in saved_sessions if s["status"] == "Open"}
-	open_session = bool(open_outlets)
+	open_sessions = [s for s in saved_sessions if s["status"] == "Open"]
+	open_outlets = {s["outlet"] for s in open_sessions if s.get("outlet")}
 	closed_sessions = {s["session"] for s in saved_sessions if s.get("session") and s["status"] == "Closed"}
 	def confirmed(row):
-		if not open_session:
+		if not open_sessions:
 			return True
 		if row.get("session"):
 			return row["session"] in closed_sessions
 		outlet = row.get("outlet")
-		return integrated and outlet not in (None, "", "Unassigned") and None not in open_outlets and outlet not in open_outlets
+		return integrated and outlet not in (None, "", "Unassigned") and outlet not in open_outlets
 
 	confirmed_variance = any(confirmed(row) for row in variance)
 	if count_discrepancies or confirmed_variance or any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"
 	elif uncounted:
 		status = "Unverified"
-	elif open_session:
+	elif open_sessions:
 		status = "Provisional"
 	elif variance or mismatches:
 		status = "Out of Balance"

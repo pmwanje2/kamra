@@ -8214,7 +8214,7 @@ MTD,MTD,من بداية الشهر,Mes a la fecha,Acumulado do mês,本月累计
 Manager's Report,Manager's Report,تقرير المدير,Informe de gerencia,Relatório gerencial,经理报告,Rapport de direction,components/audit-pack/StructuredPack.tsx,,translated
 Mismatch,Mismatch,عدم تطابق,Discrepancia,Divergência,不匹配,Écart,components/audit-pack/StructuredPack.tsx,,translated
 Nil activity,Nil activity,لا يوجد نشاط,Sin actividad,Sem atividade,无业务,Aucune activité,components/audit-pack/StructuredPack.tsx,,translated
-No outlets configured,No outlets configured,لم تُضبط منافذ بيع,Sin puntos de venta configurados,Nenhum ponto de venda configurado,未设置营业点,Aucun point de vente configuré,components/audit-pack/StructuredPack.tsx,,translated
+No outlet activity,No outlet activity,لا يوجد نشاط لمنافذ البيع,Sin actividad en los puntos de venta,Nenhuma atividade nos pontos de venda,营业点无营业活动,Aucune activité dans les points de vente,components/audit-pack/StructuredPack.tsx,,translated
 Non-alcoholic beverages,Non-alcoholic beverages,مشروبات غير كحولية,Bebidas sin alcohol,Bebidas sem álcool,非酒精饮料,Boissons sans alcool,components/audit-pack/StructuredPack.tsx,,translated
 Opening,Opening,الرصيد الافتتاحي,Apertura,Abertura,期初,Ouverture,components/audit-pack/StructuredPack.tsx,,translated
 Order discount,Order discount,خصم الطلب,Descuento del pedido,Desconto do pedido,整单折扣,Remise sur commande,components/audit-pack/StructuredPack.tsx,,translated
