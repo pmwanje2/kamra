@@ -358,7 +358,7 @@ class TestHistoricalCustomerBilling(ReceiptFixture):
 			self.skipTest("Requires native ERPNext billing vouchers")
 		super().setUp()
 
-	def test_submitted_invoice_after_walk_in_customer_changes(self):
+	def _submit_invoice(self, customer, contact):
 		from frappe.utils import today
 		from erpnext.setup.setup_wizard.operations.install_fixtures import install, install_company
 
@@ -370,6 +370,16 @@ class TestHistoricalCustomerBilling(ReceiptFixture):
 		seller = frappe.get_doc("Company", "UT Historical Seller")
 		prices = frappe.get_doc(dict(doctype="Price List", price_list_name="UT Historical Prices",
 			enabled=1, selling=1, currency="USD")).insert()
+		invoice = frappe.get_doc(dict(doctype="Sales Invoice", customer=customer.name, company=seller.name,
+			contact_person=contact.name, contact_email=contact.email_id, currency="USD", posting_date=today(),
+			selling_price_list=prices.name, price_list_currency="USD", plc_conversion_rate=1,
+			items=[dict(item_name="Room", description="Room", qty=1, rate=100, uom="Nos",
+				income_account=seller.default_income_account, cost_center=seller.cost_center)])).insert()
+		invoice.submit()
+		self.assertEqual(invoice.reload().docstatus, 1)
+		return invoice
+
+	def test_submitted_invoice_after_walk_in_customer_changes(self):
 		shared_email = "shared-default@example.org"
 		contact = store_doc("Contact", "UT Historical Contact", first_name="Shared", email_id=shared_email)
 		old = store_doc("Customer", "UT Counter A", customer_name="UT Counter A",
@@ -378,13 +388,7 @@ class TestHistoricalCustomerBilling(ReceiptFixture):
 		store_doc("Dynamic Link", "UT Historical Customer Link", parent=contact.name, parenttype="Contact",
 			parentfield="links", link_doctype="Customer", link_name=old.name)
 		frappe.db.set_value("Property", self.prop, "walk_in_customer", old.name)
-		invoice = frappe.get_doc(dict(doctype="Sales Invoice", customer=old.name, company=seller.name,
-			contact_person=contact.name, contact_email=shared_email, currency="USD", posting_date=today(),
-			selling_price_list=prices.name, price_list_currency="USD", plc_conversion_rate=1,
-			items=[dict(item_name="Room", description="Room", qty=1, rate=100, uom="Nos",
-				income_account=seller.default_income_account, cost_center=seller.cost_center)])).insert()
-		invoice.submit()
-		self.assertEqual(invoice.reload().docstatus, 1)
+		invoice = self._submit_invoice(old, contact)
 		self.assertEqual(invoice.contact_email, shared_email)
 
 		listing = dict(invoice=dict(name=invoice.name, print_format="Hotel Invoice"))
@@ -422,3 +426,37 @@ class TestHistoricalCustomerBilling(ReceiptFixture):
 				# A second registered payer makes the ERP account ambiguous.
 				frappe.get_doc(dict(doctype="Guest", first_name=f"Other {dt}", customer=customer.name)).insert()
 				self.assertEqual(receipts.billing_documents(self.folio)["receipts"][0]["recipients"], [])
+
+	def test_dedicated_guest_named_on_invoice_window(self):
+		email = "guest-payer@example.org"
+		contact = store_doc("Contact", "UT Guest Contact", first_name="Guest", email_id=email)
+		customer = store_doc("Customer", "UT Guest Customer", customer_name="UT Guest Customer",
+			customer_primary_contact=contact.name, email_id=email)
+		store_doc("Dynamic Link", "UT Guest Customer Link", parent=contact.name, parenttype="Contact",
+			parentfield="links", link_doctype="Customer", link_name=customer.name)
+		window = frappe.get_doc("Folio", self.folio)
+		frappe.db.set_value("Guest", window.guest, {"customer": customer.name, "email": email})
+		window.update(dict(payee_type="Guest", bill_to_name="Third Party"))
+		invoice = self._submit_invoice(customer, contact)
+		self.assertFalse(invoice.get("kamra_guest"))
+		self.assertEqual(invoice.contact_email, email)
+		self.assertEqual(receipts._voucher_recipients("Sales Invoice", invoice.name, window), [])
+		window.bill_to_name = frappe.db.get_value("Guest", window.guest, "full_name")
+		self.assertEqual(receipts._voucher_recipients("Sales Invoice", invoice.name, window), [email])
+
+	def test_dedicated_company_invoice_names_linked_contact(self):
+		email = "accounts-payable@example.org"
+		contact = store_doc("Contact", "UT Company Contact", first_name="Accounts", email_id=email)
+		customer = store_doc("Customer", "UT Company Customer", customer_name="UT Company Customer",
+			customer_primary_contact=contact.name, email_id=email)
+		company = frappe.get_doc(dict(doctype="Corporate Account", company_name="UT Company Payer",
+			customer=customer.name)).insert()
+		self.assertFalse(company.contact_email)
+		for dt, name in (("Customer", customer.name), ("Corporate Account", company.name)):
+			store_doc("Dynamic Link", f"UT Company Contact {dt}", parent=contact.name, parenttype="Contact",
+				parentfield="links", link_doctype=dt, link_name=name)
+		window = frappe.get_doc("Folio", self.folio)
+		window.update(dict(payee_type="Company", payee_company=company.name))
+		invoice = self._submit_invoice(customer, contact)
+		self.assertEqual(invoice.contact_person, contact.name)
+		self.assertEqual(receipts._voucher_recipients("Sales Invoice", invoice.name, window), [email])
