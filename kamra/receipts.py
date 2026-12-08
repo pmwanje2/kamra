@@ -428,7 +428,7 @@ def _customer_recipients(voucher, window, customer):
 	elif window.payee_type == "Guest" or (not window.payee_type and window.folio_type == "Guest"):
 		# Named occupant windows can inherit the lead guest's profile. A name
 		# alone cannot identify another Guest, even if a directory entry matches.
-		if (bill_to and not issued_guest) or (not bill_to and issued_guest and issued_guest != window.guest):
+		if not bill_to and issued_guest and issued_guest != window.guest:
 			return []
 		doctype, name, label, email = "Guest", issued_guest or window.guest, "full_name", "email"
 	else:
@@ -439,10 +439,18 @@ def _customer_recipients(voucher, window, customer):
 	if not profile or (bill_to and bill_to != (profile.get(label) or "").strip().casefold()):
 		return []
 	addresses = _recipient_list([profile.get(email)])
-	if (doctype == "Guest" and issued_guest) or (addresses and _dedicated_customer(customer, doctype, name)):
-		# The payer owns this address independently of ERPNext's Customer defaults.
+	if doctype == "Guest" and issued_guest:
 		return addresses
 	contact = voucher.get("contact_person")
+	if _dedicated_customer(customer, doctype, name):
+		if addresses or (doctype == "Guest" and bill_to):
+			return addresses
+		if doctype == "Corporate Account" and (
+			_contact_linked_to(contact, doctype, name) or _contact_linked_to(contact, "Customer", customer)
+		):
+			return _recipient_list([frappe.db.get_value("Contact", contact, "email_id")])
+	elif doctype == "Guest" and bill_to:
+		return []
 	if _contact_linked_to(contact, doctype, name):
 		addresses = _recipient_list([frappe.db.get_value("Contact", contact, "email_id")])
 	else:
