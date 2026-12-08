@@ -207,7 +207,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
 			self.night_audit, "run_checks", return_value=checks
 		):
-			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note, checks[0].get("expected_evidence"))
+			result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", note, checks[0].get("expected_evidence"), business_date="2026-11-24")
 		def saved():
 			return self.night_audit.draft_acknowledgements("USD Hotel", checks, draft.acknowledgements)
 		self.assertEqual(saved(), result["acknowledgements"])
@@ -253,12 +253,12 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					):
 						evidence = self.live_gl_checks("USD Hotel", "2026-11-24")[0].get("expected_evidence")
 						if allowed:
-							result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence)
+							result = self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence, business_date="2026-11-24")
 							self.assertEqual(result["acknowledgement"]["note"], reason)
 							self.assertEqual(json.loads(draft.acknowledgements), result["acknowledgements"])
 						else:
 							with self.assertRaises(self.frappe.PermissionError):
-								self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence)
+								self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", reason, evidence, business_date="2026-11-24")
 							self.assertIsNone(draft.acknowledgements)
 					check = self.live_gl_checks("USD Hotel", "2026-11-24")[0]
 					self.assertIs(check.get("can_override_gl_variance"), allowed)
@@ -536,6 +536,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					"USD Hotel",
 					"gl_control_tieout",
 					"Attempting to override unverified control tie-out",
+					business_date="2026-11-24",
 				)
 
 		# Variance tie-out requires explanatory note of at least 10 chars
@@ -550,7 +551,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		}
 		with patch.object(self.night_audit, "run_checks", return_value=[variance_check]):
 			with self.assertRaisesRegex(ValidationError, "10"):
-				self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", "too short")
+				self.night_audit.eod_acknowledge("USD Hotel", "gl_control_tieout", "too short", business_date="2026-11-24")
 
 	def test_build_pack_persists_gl_control_tieout_and_strip_figures_redacts_for_front_desk(self):
 		kwd_payload = _sample_tieout(
@@ -645,7 +646,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					with patch.object(self.night_audit, "_draft", return_value=draft.name), patch.object(
 						self.night_audit, "run_checks", return_value=[check]
 					):
-						row = self.night_audit.eod_acknowledge(prop, check["key"], "Controller approved", expected_evidence=fp)["acknowledgement"]
+						row = self.night_audit.eod_acknowledge(prop, check["key"], "Controller approved", expected_evidence=fp, business_date="2026-11-24")["acknowledgement"]
 					self.assertEqual((row["category"], row["evidence"], row["auto"]), (category, fp, 0))
 					self.assertEqual(self.logged_actions[-1][1]["after_snapshot"]["evidence"], fp)
 					for change in ({"fingerprint": "new"}, {"approvable": False}, {"unverified": True}):

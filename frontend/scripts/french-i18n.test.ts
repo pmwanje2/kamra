@@ -549,3 +549,14 @@ it("includes the night audit evidence labels in the French import source", () =>
     expect(french.get(key)).toEqual(dictionary[key])
   }
 })
+
+it.each([["ar", "arabic"], ["de", "german"], ["es", "spanish"], ["fil", "filipino"],
+  ["id", "indonesian"], ["pt", "portuguese"], ["zh-CN", "chinese"]])("ships both audit messages from the %s catalog column", (code, column) => {
+  const [header, ...records] = parseCsv(fs.readFileSync(catalogPath, "utf8"))
+  const dictionary = JSON.parse(fs.readFileSync(path.join(root, "src/i18n/locales", code + ".json"), "utf8"))
+  for (const key of ["Could not load the billing currency.", "This audit was already closed. The business date is now {next}."]) {
+    expect(dictionary[key]?.trim()).toBeTruthy()
+    expect(dictionary[key]).not.toBe(key)
+    expect(dictionary[key]).toBe(records.find(row => row[0] === key)?.[header.indexOf(column)])
+  }
+})

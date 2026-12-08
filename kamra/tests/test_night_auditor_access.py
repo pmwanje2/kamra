@@ -92,11 +92,11 @@ class TestApprovedClose(AuditTestCase):
 		):
 			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
 			with self.assertRaises(frappe.PermissionError):
-				na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"])
+				na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"], business_date=YESTERDAY)
 			with self.assertRaises(frappe.PermissionError):
 				folio.run_night_audit(PROP_A, mode="manual", acknowledge=[key], note=note)
 			frappe.set_user(finance)  # nosemgrep: frappe-setuser -- test approval persona
-			na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"])
+			na.eod_acknowledge(PROP_A, key, note, expected_evidence=payload["fingerprint"], business_date=YESTERDAY)
 			frappe.set_user(suzanne)  # nosemgrep: frappe-setuser -- test executor persona
 			payload["fingerprint"] = "fedcba9876543210"
 			with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
@@ -144,20 +144,20 @@ class TestApprovalEvidence(AuditTestCase):
 	def test_changed_evidence_refuses_step_four_before_save(self):
 		from kamra import night_audit as na
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
-			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the original total", expected_evidence="shown")
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the original total", expected_evidence="shown", business_date=YESTERDAY)
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
 	def test_fingerprinted_variance_requires_evidence(self):
 		from kamra import night_audit as na
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
-			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the original total")
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the original total", business_date=YESTERDAY)
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
 	def test_legacy_step_four_approver_closes_using_saved_note(self):
 		from kamra import night_audit as na, folio
 		self.payload.pop("fingerprint")
 		check = na.check_gl_control_tieout(PROP_A, YESTERDAY)
-		saved = na.eod_acknowledge(PROP_A, check["key"], "Reviewed the clearing total", check.get("expected_evidence"))
+		saved = na.eod_acknowledge(PROP_A, check["key"], "Reviewed the clearing total", check.get("expected_evidence"), business_date=YESTERDAY)
 		result = folio.run_night_audit(PROP_A, mode="manual")
 		self.assertEqual(result["acknowledged"], ["gl_control_tieout"])
 		rows = frappe.parse_json(frappe.db.get_value("Night Audit Run", result["audit"], "acknowledgements"))
@@ -174,13 +174,13 @@ class TestApprovalEvidence(AuditTestCase):
 		evidence = self._display_legacy_variance()
 		self.payload["controls"][0]["variance"] = 999
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
-			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence)
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence, business_date=YESTERDAY)
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
 	def test_changed_legacy_variance_at_close(self):
 		from kamra import folio, night_audit as na
 		evidence = self._display_legacy_variance()
-		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence)
+		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence, business_date=YESTERDAY)
 		self.payload["controls"][0]["variance"] = 999
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
 			folio.run_night_audit(PROP_A, mode="manual")
@@ -201,14 +201,14 @@ class TestApprovalEvidence(AuditTestCase):
 		self.payload.update(variance_kind="unexplained", timing_variance=0,
 		                    unexplained_variance=42, reconciling_items=[])
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
-			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence)
+			na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence, business_date=YESTERDAY)
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
 	def test_legacy_approval_is_bound_to_each_piece_of_evidence_at_close(self):
 		from unittest.mock import patch
 		from kamra import folio, night_audit as na
 		evidence = self._display_timing_evidence()
-		saved = na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence)
+		saved = na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence, business_date=YESTERDAY)
 		raw = frappe.as_json(saved["acknowledgements"])
 		for change in ({"variance_kind": "mixed"}, {"category": "1b"}, {"timing_variance": 0},
 		               {"unexplained_variance": 42}, {"cutoff_variance": 7},
@@ -238,7 +238,7 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_accounts_manager_reads_history_and_pack_after_close(self):
 		from kamra import folio, night_audit as na
-		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current")
+		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current", business_date=YESTERDAY)
 		audit = folio.run_night_audit(PROP_A, mode="manual")["audit"]
 		with self.subTest(reader="history"):
 			self.assertIn(audit, [row.name for row in na.night_audit_history(PROP_A)])
@@ -257,7 +257,7 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def _approve_then_switch_to_auditor(self):
 		from kamra import night_audit as na
-		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current")
+		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current", business_date=YESTERDAY)
 		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- maintain test personas
 		return ensure_user("close.r3@test.local", ["Night Auditor"])
 
@@ -314,3 +314,22 @@ class TestApprovalEvidence(AuditTestCase):
 		from kamra import night_audit as na
 		with patch.object(frappe, "get_all", return_value=[]):
 			self.assertTrue(na.alert_staff(PROP_A, ("Accounts Manager",), "Held", "Review"))
+
+	def test_gl_override_requires_a_reviewed_business_date(self):
+		from kamra import night_audit as na
+
+		for fields in ({}, {"business_date": " "}):
+			with self.subTest(fields=fields), self.assertRaisesRegex(frappe.ValidationError, "business date"):
+				na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total",
+				                   expected_evidence="current", **fields)
+		self.assertFalse(na._draft(PROP_A, YESTERDAY))
+
+	def test_inline_close_requires_matching_displayed_evidence(self):
+		args = dict(property=PROP_A, business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
+		            note="Reviewed the clearing total")
+		for fields in ({}, {"expected_evidence": "outdated"}):
+			with self.subTest(fields=fields), self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
+				api.run_night_audit(**args, **fields)
+		self.assertFalse(frappe.db.exists("Night Audit Run", {"property": PROP_A, "status": "Completed"}))
+		out = api.run_night_audit(**args, expected_evidence="current")
+		self.assertEqual(out["acknowledged"], ["gl_control_tieout"])

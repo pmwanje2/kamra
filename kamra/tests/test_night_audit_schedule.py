@@ -571,3 +571,35 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		for role, expected in (("Accounts Manager", False), ("Finance", True)):
 			with self.subTest(role=role), patch.object(frappe, "get_roles", return_value=[role]):
 				self.assertEqual(na_mod._eod_state(PROP_A)["can_recover"], expected)
+
+	def test_held_retry_waits_sixty_elapsed_minutes_over_spring_forward(self):
+		day, bd = "2026-03-08", "2026-03-07"
+		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})
+		self.setting("night_audit_time", "01:45")
+		self.setting("night_audit_auto", 0, PROP_B)
+		self.result = {"held": True, "business_date": bd}
+		with patch(__name__ + ".TODAY", day), patch("frappe.utils.get_system_timezone", return_value="America/New_York"):
+			self.tick("01:45")
+			self.assertEqual(self.calls.count(PROP_A), 1)
+			now = get_datetime(day + " 01:45:00")
+			with patch.object(folio_mod, "now_datetime", return_value=now), self.subTest(display=True):
+				self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), day + " 03:45:00")
+			for tick in ("03:00", "03:15", "03:30"):
+				self.tick(tick)
+				with self.subTest(tick=tick):
+					self.assertEqual(self.calls.count(PROP_A), 1)
+			self.tick("03:45")
+			self.assertEqual(self.calls.count(PROP_A), 2)
+
+	def test_held_retry_remembers_which_repeated_hour_was_logged(self):
+		bd = "2026-10-31"
+		frappe.db.set_value("Property", PROP_A, {"business_date": bd, "timezone": "America/New_York"})
+		self.setting("night_audit_time", "00:00")
+		now = datetime(2026, 11, 1, 1, 45, fold=1)
+		with patch("frappe.utils.get_system_timezone", return_value="America/New_York"):
+			for fold, expected in ((0, "02:00:00"), (1, "02:45:00")):
+				frappe.db.delete("Night Audit Log", {"property": PROP_A})
+				with patch.object(na_mod, "now_datetime", return_value=now.replace(fold=fold)):
+					na_mod.record_run(PROP_A, "Scheduled", lambda: {"held": True, "business_date": bd})
+				with patch.object(folio_mod, "now_datetime", return_value=now), self.subTest(fold=fold):
+					self.assertEqual(na_mod.next_auto_run(PROP_A, bd, now), "2026-11-01 " + expected)

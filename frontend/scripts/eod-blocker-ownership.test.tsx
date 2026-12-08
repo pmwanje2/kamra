@@ -146,7 +146,7 @@ it.each([
     property: "", business_date: "2026-11-24", server_date: "2026-11-25", property_now: "2026-11-25 02:00",
     checks: [
       { key: "gl_control_tieout", title: "GL tie-out", action: "Reconcile", severity: "block", count: 1,
-        items: [], can_override_gl_variance: test.canOverride, has_cutoff_close_role: test.hasRole, summary: { status: "Variance", variance_kind: "timing",
+        items: [], fingerprint: "displayed", can_override_gl_variance: test.canOverride, has_cutoff_close_role: test.hasRole, summary: { status: "Variance", variance_kind: "timing",
           reconciling_items: [{ reason: "later_posting_date_unconsolidated", till: "Register 1" }] } },
       { key: "open_tills", title: "Open tills", action: "Review", severity: test.tillSeverity, count: 1, items: [] },
     ],
@@ -163,7 +163,7 @@ it.each([
   }
   await act(async () => close.click())
   if (test.disabled) expect(run).not.toHaveBeenCalled()
-  else expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", acknowledge: ["gl_control_tieout", "open_tills"], note })
+  else expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", acknowledge: ["gl_control_tieout", "open_tills"], note, expected_evidence: "displayed" })
 })
 
 it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
@@ -394,6 +394,7 @@ async function renderRoutedWizard() {
   document.body.append(host)
   root = createRoot(host)
   await act(async () => root.render(<MemoryRouter initialEntries={["/eod/A"]}>
+    <Link to="/eod/A?audit=PAST">Past audit</Link>
     <Link to="/eod/B">Switch hotel</Link>
     <Routes><Route path="/eod/:property" element={<EndOfDayWizard />} /></Routes>
   </MemoryRouter>))
@@ -437,4 +438,33 @@ it("identifies a replay as already closed and reports the current open date", as
   expect(host.textContent).toMatch(/already closed/i)
   expect(host.textContent).toMatch(/09 Dec|Dec 09/)
   expect(host.textContent).not.toMatch(/Posted 3 room nights/)
+})
+
+it("discards a late open session after selecting a historical audit at the same hotel", async () => {
+  let finishOpen!: (state: object) => void
+  session.mockImplementation((_property, audit) => audit
+    ? Promise.resolve({ ...openSession, business_date: "2026-12-01", audit, ran: true })
+    : new Promise(resolve => { finishOpen = resolve }))
+  await renderRoutedWizard()
+  await act(async () => host.querySelector<HTMLAnchorElement>('a[href*="audit=PAST"]')!.click())
+  expect(host.querySelector("h1")?.textContent).toMatch(/closed/i)
+  await act(async () => finishOpen(openSession))
+  expect(host.querySelector("h1")?.textContent).toMatch(/closed/i)
+  expect(host.querySelector("textarea")).toBeNull()
+})
+
+it("locks manager notes while Close awaits the reviewed note save", async () => {
+  const close = await renderWizard(0, false)
+  const field = host.querySelector("textarea")!
+  let finish!: () => void
+  progress.mockImplementation(() => new Promise<void>(resolve => { finish = resolve }))
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Hand over room 21")
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => close.click())
+  expect(field.readOnly || field.disabled).toBe(true)
+  expect(run).not.toHaveBeenCalled()
+  await act(async () => finish())
+  expect(run).toHaveBeenCalledOnce()
 })
