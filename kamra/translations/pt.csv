@@ -218,3 +218,4 @@ The business date has changed. Reload the night audit before saving.,A data oper
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] A divergência mudou. Revise-a e aprove a impressão digital atual.
 Missing ledger posting,Lançamento ausente no razão
 Accounting GL control rows and summary could not be reconciled.,Não foi possível conciliar as linhas de controle do razão geral com o resumo.
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,A diferença na conta de compensação do razão de hóspedes decorre da consolidação após o horário de corte.

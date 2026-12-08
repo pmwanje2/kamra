@@ -3250,3 +3250,4 @@ The business date has changed. Reload the night audit before saving.,تغيّر 
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] تغيّر الفرق. راجعه ووافق على البصمة الحالية.
 Missing ledger posting,قيد دفتر الأستاذ مفقود
 Accounting GL control rows and summary could not be reconciled.,تعذرت مطابقة بنود رقابة دفتر الأستاذ العام مع الملخص.
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,يُفسَّر الفرق في حساب مقاصة أستاذ النزلاء بالتجميع بعد وقت الإقفال.

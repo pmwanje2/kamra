@@ -3250,3 +3250,4 @@ The business date has changed. Reload the night audit before saving.,La fecha op
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] La diferencia ha cambiado. Revísela y apruebe la huella digital actual.
 Missing ledger posting,Falta un asiento contable
 Accounting GL control rows and summary could not be reconciled.,No se pudieron conciliar las partidas de control del libro mayor con el resumen.
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,La diferencia en la cuenta de compensación del libro mayor de huéspedes se debe a la consolidación posterior al cierre.

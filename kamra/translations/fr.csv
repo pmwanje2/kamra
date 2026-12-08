@@ -3309,3 +3309,4 @@ Inventory details of a released room block cannot be changed.,Les données d’i
 Room block changes cannot alter closed business dates.,La modification d’un blocage de chambre ne peut pas affecter les dates d’exploitation clôturées.
 Missing ledger posting,Écriture manquante au grand livre
 Accounting GL control rows and summary could not be reconciled.,Les lignes de contrôle du grand livre n’ont pas pu être rapprochées du récapitulatif.
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,L’écart du compte de compensation du grand livre clients s’explique par la consolidation après la clôture.

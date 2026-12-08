@@ -98,3 +98,4 @@ The business date has changed. Reload the night audit before saving.,Tanggal bis
 [HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.,[HSP-NA-GL-003] Selisih telah berubah. Periksa kembali dan setujui sidik jari saat ini.
 Missing ledger posting,Pencatatan buku besar hilang
 Accounting GL control rows and summary could not be reconciled.,Baris kontrol buku besar tidak dapat direkonsiliasi dengan ringkasan.
+The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,Selisih pada akun kliring buku besar tamu disebabkan oleh konsolidasi setelah batas waktu.

@@ -929,7 +929,10 @@ def _verified_gl_controls(result):
 		return False
 
 	def finite(value):
-		return type(value) in (float, int) and isfinite(value)
+		try:
+			return type(value) in (float, int) and isfinite(value)
+		except OverflowError:
+			return False
 
 	required = {"guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"}
 	rows = result.get("controls")
@@ -988,7 +991,9 @@ def _verified_gl_controls(result):
 		fingerprint = result.get("fingerprint")
 		return (category in (3, "3") and result.get("reconciliation") == "explained"
 		        and isinstance(timing, dict) and timing.get("proof") == "P"
-		        and isinstance(fingerprint, str) and bool(fingerprint.strip())
+		        and isinstance(timing.get("items", []), list)
+		        and all(isinstance(item, dict) for item in timing.get("items", []))
+		        and isinstance(fingerprint, str) and bool(fingerprint.replace("\ufeff", "").strip())
 		        and timing.get("fingerprint") == fingerprint and finite(timing.get("amount"))
 		        and clearing_units + minor_units(timing["amount"]) == 0 and other_balanced
 		        and result.get("in_balance") is True and result.get("status") == "Balanced")
@@ -1120,7 +1125,9 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	if result.get("in_balance") is True and status == "Balanced":
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
-			"All five accounting GL control buckets agree within currency tolerance.",
+			_("The Guest Ledger Clearing difference is explained by post-cutoff consolidation.")
+			if result.get("reconciliation") == "explained" and result["reconciled_timing"]["amount"] != 0
+			else "All five accounting GL control buckets agree within currency tolerance.",
 			None, unverified=False, summary=result, can_override_gl_variance=False, **metadata)
 	variances = [row for row in controls if row.get("status") != "Balanced"]
 	if not variances and status == "Variance" and result.get("category") in ("1b", "2", "2-hard"):

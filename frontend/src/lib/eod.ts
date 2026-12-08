@@ -33,7 +33,7 @@ interface TieOutEvidence {
     amount: number
     proof: string
     fingerprint: string
-    items: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
+    items?: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
   }
 }
 
@@ -122,6 +122,9 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
     const timing = tieout?.reconciled_timing
     return category3 && tieout?.reconciliation === "explained" &&
       timing != null && typeof timing === "object" && !Array.isArray(timing) && timing.proof === "P" &&
+      (!("items" in timing) || (Array.isArray(timing.items) && timing.items.every(item =>
+        item !== null && typeof item === "object" &&
+        (Object.getPrototypeOf(item) === Object.prototype || Object.getPrototypeOf(item) === null)))) &&
       typeof tieout.fingerprint === "string" && tieout.fingerprint.trim().length > 0 &&
       timing.fingerprint === tieout.fingerprint && Number.isFinite(timing.amount) &&
       clearingUnits + minorUnits(timing.amount) === 0n && otherBalanced &&
