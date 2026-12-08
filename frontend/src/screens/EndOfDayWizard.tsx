@@ -1237,7 +1237,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
                 currency={wizardCurrency}
                 symbol={wizardSymbol}
               />
-              {!!glTieOutCheck?.reconciled_timing?.items.length && (
+              {Array.isArray(glTieOutCheck?.reconciled_timing?.items) && glTieOutCheck.reconciled_timing.items.length > 0 && (
                 <Card>
                   <h3 className="font-semibold">{t("Explained: consolidated after cutoff")}</h3>
                   <table className="w-full text-start text-sm">
