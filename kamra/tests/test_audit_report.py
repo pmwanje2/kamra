@@ -1430,7 +1430,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		self._assert_recovered_dinner(res, package, element.idempotency_key, [standing.name])
 		self.assertFalse(frappe.db.get_value("Folio Charge", voided.name, "idempotency_key"))
 
-	def _replay_legacy_room_charge_move(self, rate, key):
+	def _replay_legacy_room_charge_move(self, rate, key, *, auto_posted=False):
 		from kamra import api
 		from kamra.ledger import save_folio
 		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
@@ -1438,7 +1438,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		res, first = self._daily_folio()
 		doc = frappe.get_doc("Folio", first)
 		charge = doc.append("charges", {"posting_date": TODAY, "charge_type": "Room", "description": "Room night",
-		                                "reservation": res.name, "qty": 1, "rate": rate, "amount": rate})
+		                                "reservation": res.name, "qty": 1, "rate": rate, "amount": rate,
+		                                "auto_posted": int(auto_posted)})
 		save_folio(doc)
 		second = folio_mod.open_window(res.name, window_no=2)
 		args = {"to_folio": second, "idempotency_key": key}
@@ -1450,8 +1451,13 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		if rate == 0:
 			self.assertFalse(frappe.db.exists("Folio Ledger Entry", {"source_name": charge.name,
 			                                                        "description": "TRANSFER: to " + second}))
+		with self.subTest(check="legacy fallback before backfill"):
+			self.assertEqual(api.transfer_folio_charges(first, [charge.name], **args),
+			                 dict(original, idempotent_replay=1))
 		execute()
 		execute()
+		with self.subTest(check="durable receipt"):
+			self.assertEqual(frappe.db.get_value("Agent Action Log", receipt, "transfer_group_key"), key)
 		third = folio_mod.open_window(res.name, window_no=3)
 		api.transfer_folio_charges(second, [moved.name], to_folio=third, idempotency_key="move-B")
 		self.assertEqual(api.transfer_folio_charges(first, [charge.name], **args), dict(original, idempotent_replay=1))
@@ -1461,6 +1467,38 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 
 	def test_legacy_transfer_retry_key_with_package_prefix_replays(self):
 		self._replay_legacy_room_charge_move(30, "pkg:move-A")
+
+	def test_auto_posted_transfer_with_unowned_package_shaped_retry_key(self):
+		key = "pkg:batch:meal:stay"
+		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"idempotency_key": key}))
+		self._replay_legacy_room_charge_move(30, key, auto_posted=True)
+
+	def test_transfer_retry_key_is_scoped_to_its_source_folio(self):
+		from kamra import api
+
+		stay, first = self._daily_folio()
+		second, third, fourth = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3, 4)]
+		requests = []
+		for source, target in ((first, second), (third, fourth)):
+			api.add_folio_charge(source, "Laundry", "Laundry", 30, gst_rate=0)
+			row, = frappe.get_doc("Folio", source).charges
+			args = {"to_folio": target, "idempotency_key": "retry-A"}
+			result = api.transfer_folio_charges(source, [row.name], **args)
+			self.assertEqual(result, {"ok": True, "moved": 1, "to_folio": target})
+			self.assertFalse(frappe.get_doc("Folio", source).charges)
+			self.assertEqual(len(frappe.get_doc("Folio", target).charges), 1)
+			requests.append((source, row.name, args, result))
+		# Both current and legacy receiving rows can answer retries without the receipts.
+		frappe.db.delete("Agent Action Log", {"property": PROP_A, "transfer_group_key": "retry-A"})
+		for source, original, args, result in requests:
+			target = result["to_folio"]
+			moved, = frappe.get_doc("Folio", target).charges
+			for legacy in (False, True):
+				if legacy:
+					self._clear_legacy_transfer_fields(source, target, original, moved.name, old_key="retry-A")
+				with self.subTest(source=source, legacy=legacy):
+					self.assertEqual(api.transfer_folio_charges(source, [original], **args),
+					                 dict(result, idempotent_replay=1))
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
