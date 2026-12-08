@@ -47,7 +47,7 @@ def _closing_reversal(doc, row, originals):
 
 def _source(doc, payment):
 	row = next((r for r in doc.payments if r.name == payment and r.parent == doc.name), None)
-	if not row:
+	if not row or row.mode == "Company Credit":
 		frappe.throw(_("KMR-RCPT-001: Payment row not found on this folio."))
 	link = row.get("payment_entry") or row.get("reversal_of")
 	native_key, belongs, cancelled, _origin = receipt_voucher(doc.name, row)
@@ -326,7 +326,7 @@ def posted_receipt_action(folio: str, idempotency_key: str) -> dict:
 		}, "name")
 		if entry:
 			row = next((r for r in doc.payments if r.get("payment_entry") == entry), None)
-	return dict(payment=row.name if row else None, preference=get_setting(doc.property, "print_receipt_after_payment"))
+	return dict(payment=row.name if row and row.mode != "Company Credit" else None, preference=get_setting(doc.property, "print_receipt_after_payment"))
 
 
 @frappe.whitelist()

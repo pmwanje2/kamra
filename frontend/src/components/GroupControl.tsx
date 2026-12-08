@@ -186,7 +186,7 @@ export default function GroupControl({
     setCompSupervisor("")
     setCompPin("")
   }, [name])
-  const [settle, setSettle] = useState<{ mode: string; amount: string; cityLedger: boolean } | null>(null)
+  const [settle, setSettle] = useState<{ mode: string; amount: string; cityLedger: boolean; key: string } | null>(null)
   const [checkingIn, setCheckingIn] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<string | null>(null)
   // rooms checked in by the group button that still have steps to finish
@@ -299,7 +299,7 @@ export default function GroupControl({
     return act(async () => {
       const out = await call<{ closed: boolean; invoice_number?: string; warning?: string; rows?: ReceiptRow[] }>(
         "kamra.api.settle_group_bill", {
-          group_booking: name, mode: settle.cityLedger ? null : settleMode,
+          group_booking: name, idempotency_key: settle.cityLedger ? undefined : settle.key, mode: settle.cityLedger ? null : settleMode,
           amount: settle.cityLedger ? null : Number(settle.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
         })
       const payment = out.rows?.[0]
@@ -389,6 +389,7 @@ export default function GroupControl({
     setTab("bill")
     const due = roundMoney(groupBillDue, loc.currency, loc.decimals)
     setSettle({
+      key: newIdempotencyKey(),
       mode: modes[0] ?? "",
       amount: due > eps ? due.toFixed(moneyDigits(loc.currency, loc.decimals)) : "",
       cityLedger: !!g.company,
@@ -1137,18 +1138,18 @@ export default function GroupControl({
                   )}
                   {g.company && (
                     <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={settle.cityLedger} onChange={(e) => setSettle({ ...settle, cityLedger: e.target.checked })} />
+                      <input type="checkbox" checked={settle.cityLedger} onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), cityLedger: e.target.checked })} />
                       {translate("Send to the company account (they pay later)")}
                     </label>
                   )}
                   <div className="flex flex-wrap items-center gap-2">
                     {!settle.cityLedger && (
                       <>
-                        <select className={inputSm} value={settleMode} onChange={(e) => setSettle({ ...settle, mode: e.target.value })}>
+                        <select className={inputSm} value={settleMode} onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), mode: e.target.value })}>
                           {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
                         </select>
                         <input type="number" min={0} step={step} inputMode="decimal" className={`${inputSm} w-32`} value={settle.amount}
-                          onChange={(e) => setSettle({ ...settle, amount: e.target.value })} />
+                          onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), amount: e.target.value })} />
                       </>
                     )}
                     {!settle.cityLedger && !modes.length && <NoPaymentMethods currency={loc.currency} />}

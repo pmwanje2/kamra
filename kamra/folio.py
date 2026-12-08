@@ -3246,7 +3246,7 @@ def close_folio(folio_name: str) -> str:
 		if hasattr(_ledger_mod, "sync_folio_rounding_ledger"):
 			_ledger_mod.sync_folio_rounding_ledger(folio)
 	from kamra.ledger import _format_currency_amount
-	balance = settlement_balance(folio)
+	balance = settlement_balance(folio, for_update=True)
 	if balance:
 		if balance > 0:
 			frappe.throw(frappe._(
@@ -3745,7 +3745,9 @@ def settlement_balance(doc, *, for_update=False):
 	if not bridge_invoice(doc) and doc.get("status") != "Closed":
 		return doc.balance or 0
 	# A locked folio needs current reads of its invoice chain and returns as well.
-	position, _ = _credit_projections([doc], doc.property, read_note_numbers=False, for_update=for_update)[0]
+	position, verified_invoice = _credit_projections([doc], doc.property, read_note_numbers=False, for_update=for_update)[0]
+	if bridge_invoice(doc) and not verified_invoice:
+		frappe.throw(frappe._("Not permitted"), frappe.PermissionError)
 	return position["settlement_balance"]
 
 
@@ -3789,6 +3791,7 @@ def receipt_rows(folio_filters, *, kinds=()):
 	if not folios:
 		return []
 	filters = {"parenttype": "Folio", "parentfield": "payments", "parent": ("in", folios)}
+	filters["mode"] = ("!=", "Company Credit")
 	or_filters = []
 	if kinds:
 		or_filters.append(["payment_kind", "in", list(kinds)])

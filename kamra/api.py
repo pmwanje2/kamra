@@ -3946,7 +3946,7 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
                       amount: float | None = None, to_city_ledger: int = 0,
                       reference: str | None = None, pin: str | None = None,
                       credit_override_reason: str | None = None,
-                      window_no: int | None = None):
+                      window_no: int | None = None, idempotency_key: str | None = None):
 	"""Settle the group's master bill: take a payment on it (`mode`, and
 	`amount`, default the whole balance) or, for a group whose company has
 	credit, move the balance to the city ledger. Pass `window_no` (1-8) to
@@ -3957,8 +3957,18 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	gb = frappe.get_doc("Group Booking", group_booking)
 	from kamra.authz import assert_property_access
 	assert_property_access(gb.property)
-	selected = _select_group_folio(gb.name, open_only=True, window_no=window_no)
-	folio = selected.name if selected else None
+	key = None
+	previous = None
+	if idempotency_key and not int(to_city_ledger or 0):
+		from hashlib import sha256
+		scope = json.dumps([gb.name, window_no, idempotency_key])
+		key = "group:" + sha256(scope.encode()).hexdigest()
+		previous = frappe.db.get_value("Folio Payment", {
+			"parenttype": "Folio", "parentfield": "payments", "payment_kind": "Payment",
+			"idempotency_key": key,
+		}, "parent")
+	selected = None if previous else _select_group_folio(gb.name, open_only=True, window_no=window_no)
+	folio = previous or (selected.name if selected else None)
 	if not folio:
 		frappe.throw(_("This group has no open group bill."))
 	from kamra.ledger import _currency_places, _round_currency
@@ -3967,13 +3977,20 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	eps = 0.5 * (10 ** -places)
 	_lock_folio_scope(folios=[folio])
 	locked = frappe.get_doc("Folio", folio, for_update=True)
-	if locked.status != "Open" or locked.property != gb.property:
+	if locked.group_booking != gb.name or locked.folio_type != "Group" or locked.property != gb.property:
+		frappe.throw(_("This group has no open group bill."))
+	replay = next((p for p in locked.payments if p.get("idempotency_key") == key), None) if key else None
+	if locked.status != "Open" and not replay:
 		frappe.throw(_("This group has no open group bill."))
 	if locked.modified != frappe.db.get_value("Folio", folio, "modified"):
 		frappe.throw(_("This bill changed while it was being moved to the company's account. Try again."))
 	rows = []
 	balance = _round_currency(settlement_balance(locked), places)
-	if int(to_city_ledger or 0) and balance > eps:
+	if replay:
+		_pin_guard(folio, pin)
+		if frappe.has_permission("Folio", "read", doc=locked):
+			rows.append(dict(folio=folio, payment=replay.name, kind=replay.payment_kind))
+	elif int(to_city_ledger or 0) and balance > eps:
 		company = locked.payee_company or gb.company
 		if not company:
 			frappe.throw(_("Only a company group can go to the city ledger."))
@@ -3983,19 +4000,21 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	elif balance > eps:
 		if not mode:
 			frappe.throw(_("Choose how the group bill is paid."))
-		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin)
+		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin, idempotency_key=key)
 		if frappe.has_permission("Folio", "read", doc=locked):
-			payment = posted["payments"][-1]
+			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
 			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
 	balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
 	out = {
 		"folio": folio,
-		"window_no": int(selected.get("window_no") or 1),
+		"window_no": int(locked.get("window_no") or 1),
 		"rows": rows,
 		"balance": balance,
 		"closed": False,
 	}
-	if abs(balance) <= eps:
+	if replay and locked.status == "Closed":
+		out.update(closed=True, invoice_number=locked.invoice_number)
+	elif not replay and abs(balance) <= eps:
 		out["invoice_number"] = close_folio(folio, pin=pin)["invoice_number"]
 		out["closed"] = True
 	in_house = frappe.db.count("Reservation", {"group_booking": gb.name,

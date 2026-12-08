@@ -589,7 +589,7 @@ def _checkout_context(reservation: str) -> dict:
 				"fiscal_sandbox": matches and bool(fiscal.get("sandbox")),
 				"fiscal_tax_invoice": final and (fiscal.get("state") == "fiscalised" or _invoice_has_vat(si, loc.get("tax_label"))),
 				"receipts": [dict(folio=doc.name, payment=p.name, kind=p.get("payment_kind") or "Payment")
-				             for p in doc.payments if p.name] if can_read else [],
+				             for p in doc.payments if p.name and p.mode != "Company Credit"] if can_read else [],
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),
 				"paid_total": _r(doc.payments_total, places),
