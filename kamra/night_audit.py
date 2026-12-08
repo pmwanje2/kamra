@@ -630,7 +630,7 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 
 
 def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
-	from kamra.audit_report import _NATIVE_POSTING_JOINS, _NATIVE_POSTING_PERIOD, _ORDER_PATTERN
+	from kamra.audit_report import _native_revenue_joins, _NATIVE_POSTING_MATCH, _NATIVE_POSTING_PERIOD, _ORDER_PATTERN
 	rows = frappe.db.sql("""
 		SELECT bill.name AS bill_no, bill.name AS `order`, bill.kot_no, bill.table_no,
 		       bill.outlet AS outlet_id, COALESCE(outlet.outlet_name, bill.outlet) AS outlet,
@@ -641,7 +641,7 @@ def _local_room_postings(property: str, bd: str, end: str | None = None) -> tupl
 		       COALESCE(room.room_number,SUBSTRING_INDEX(r.room,'-',-1)) AS room,
 		       COALESCE(ordered.room_number,SUBSTRING_INDEX(bill.room,'-',-1)) AS bill_room,
 		       (IFNULL(bill.room,'') != '' AND IFNULL(r.room,'') != '' AND bill.room != r.room) AS room_mismatch
-		""" + _NATIVE_POSTING_JOINS + """
+		""" + _native_revenue_joins() + " AND " + _NATIVE_POSTING_MATCH + """
 		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation) AND r.property=f.property
 		LEFT JOIN `tabRoom` room ON room.name=r.room AND room.property=f.property
 		LEFT JOIN `tabRoom` ordered ON ordered.name=bill.room AND ordered.property=f.property

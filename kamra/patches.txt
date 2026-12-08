@@ -69,3 +69,4 @@ kamra.patches.v48.backfill_fixed_charge_key # Recover pre-upgrade transfers incl
 kamra.patches.v48.backfill_room_inventory_date
 kamra.patches.v48.backfill_native_pos_order
 kamra.patches.v48.backfill_native_pos_order # Recover pre-upgrade POS window transfers
+kamra.patches.v48.backfill_native_pos_order # Validate legacy transfer evidence and recover split descendants

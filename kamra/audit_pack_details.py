@@ -286,7 +286,7 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		""" + audit_report._FOLIO_JOINS + """
 		LEFT JOIN `tabReservation` r ON r.property=f.property
 		  AND r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation)
-		""" + audit_report._FOLIO_FILTER + audit_report._exclude_refs(refs) + """
+		""" + audit_report._FOLIO_FILTER + audit_report._folio_revenue_origin() + audit_report._exclude_refs(refs) + """
 		  AND fc.charge_type!='Opening Balance'
 		GROUP BY type ORDER BY type""",
 		{"p": property, "s": start, "e": end, "refs": tuple(refs),

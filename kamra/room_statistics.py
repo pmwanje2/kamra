@@ -257,9 +257,9 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 	          "refs": tuple(exclude_source_refs)}
 	original_join = ""
 	if audit_origin:
-		from kamra.audit_report import _FOLIO_REVENUE_ORIGIN, _ORDER_PATTERN, _exclude_refs
+		from kamra.audit_report import _folio_revenue_origin, _ORDER_PATTERN, _exclude_refs
 		original_join = " LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of "
-		exclude = _FOLIO_REVENUE_ORIGIN + _exclude_refs(exclude_source_refs) + " AND fc.posting_date <= %(e)s "
+		exclude = _folio_revenue_origin() + _exclude_refs(exclude_source_refs) + " AND fc.posting_date <= %(e)s "
 		params["order_pattern"] = _ORDER_PATTERN
 	by: dict = {}
 	for category, rooms, revenue, adr_revenue in frappe.db.sql(
