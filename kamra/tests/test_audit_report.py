@@ -1494,17 +1494,23 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			self.assertFalse(frappe.get_doc("Folio", source).charges)
 			self.assertEqual(len(frappe.get_doc("Folio", target).charges), 1)
 			requests.append((source, row.name, args, result))
-		# Both current and legacy receiving rows can answer retries without the receipts.
-		frappe.db.delete("Agent Action Log", {"property": PROP_A, "transfer_group_key": "retry-A"})
 		for source, original, args, result in requests:
 			target = result["to_folio"]
 			moved, = frappe.get_doc("Folio", target).charges
-			for legacy in (False, True):
-				if legacy:
-					self._clear_legacy_transfer_fields(source, target, original, moved.name, old_key="retry-A")
-				with self.subTest(source=source, legacy=legacy):
-					self.assertEqual(api.transfer_folio_charges(source, [original], **args),
-					                 dict(result, idempotent_replay=1))
+			receipt = frappe.db.get_value("Agent Action Log", {"reference_name": target, "transfer_group_key": "retry-A"})
+			# A modern exact replay is independent of the receipt.
+			frappe.db.savepoint("scoped_replay")
+			frappe.db.delete("Agent Action Log", {"name": receipt})
+			self.assertEqual(api.transfer_folio_charges(source, [original], **args), dict(result, idempotent_replay=1))
+			frappe.db.rollback(save_point="scoped_replay")
+			# The older row needs the original batch audit to establish completeness.
+			frappe.db.set_value("Agent Action Log", receipt, {"transfer_group_key": None, "after_snapshot": None})
+			self._clear_legacy_transfer_fields(source, target, original, moved.name, old_key="retry-A")
+			self.assertEqual(api.transfer_folio_charges(source, [original], **args), dict(result, idempotent_replay=1))
+			frappe.db.delete("Agent Action Log", {"name": receipt})
+			frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": target})
+			with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+				api.transfer_folio_charges(source, [original], **args)
 
 	def test_package_room_retry_without_allowance_on_service_night(self):
 		from kamra import api, packages
@@ -1814,6 +1820,81 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		api.transfer_folio_charges(dst, [received.name], to_folio=onward)
 		self.assertEqual(api.transfer_folio_charges(src, [first], to_folio=dst, idempotency_key="old-key"),
 		                 {"ok": True, "moved": 1, "to_folio": dst, "idempotent_replay": 1})
+
+	def _preupgrade_onward_batch(self, size, *, digest, keep_added):
+		from kamra import api
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		stay, src = self._daily_folio()
+		dst, onward = [folio_mod.open_window(stay.name, window_no=n) for n in (2, 3)]
+		originals = [self._append_transfer_line(src, 30) for _ in range(size)]
+		standing = self._append_transfer_line(src, 30)
+		args = {"to_folio": dst, "idempotency_key": "old-batch"}
+		result = api.transfer_folio_charges(src, originals, **args)
+		frappe.db.set_value("Folio", src, "charge_transfer_history", None)
+		added = []
+		for row in frappe.get_doc("Folio", dst).charges:
+			if not digest:
+				origin = frappe.parse_json(row.transfer_origin)
+				del origin["batch"]
+				row.db_set("transfer_origin", frappe.as_json(origin))
+			added.append(["charges", row.as_dict()])
+		api.transfer_folio_charges(dst, [added[-1][1]["name"]], to_folio=onward)
+		frappe.db.delete("Agent Action Log", {"reference_name": dst, "transfer_group_key": "old-batch"})
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": dst})
+		if keep_added:
+			frappe.get_doc({"doctype": "Version", "ref_doctype": "Folio", "docname": dst,
+			                "data": frappe.as_json({"added": added, "removed": [], "row_changed": []})}).db_insert()
+		for _ in range(2):
+			execute()
+		return src, args, originals, standing, dict(result, idempotent_replay=1)
+
+	def test_added_version_recovers_key_after_only_receiver_moves_onward(self):
+		from kamra import api
+
+		src, args, originals, standing, replay = self._preupgrade_onward_batch(1, digest=True, keep_added=True)
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, [standing], **args)
+		self.assertEqual(frappe.db.get_value("Folio Charge", standing, "parent"), src)
+		self.assertEqual(api.transfer_folio_charges(src, originals, **args), replay)
+
+	def test_predigest_added_version_proves_complete_batch(self):
+		from kamra import api
+
+		src, args, originals, _, replay = self._preupgrade_onward_batch(2, digest=False, keep_added=True)
+		with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+			api.transfer_folio_charges(src, originals[:1], **args)
+		self.assertEqual(api.transfer_folio_charges(src, originals, **args), replay)
+
+	def test_predigest_survivor_without_version_cannot_authorize_replay(self):
+		from kamra import api
+
+		src, args, originals, standing, _ = self._preupgrade_onward_batch(2, digest=False, keep_added=False)
+		for selection in (originals[:1], originals, [standing]):
+			with self.subTest(selection=selection):
+				with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+					api.transfer_folio_charges(src, selection, **args)
+		self.assertEqual(frappe.db.get_value("Folio Charge", standing, "parent"), src)
+
+	def test_conflicting_added_and_removed_transfer_digests_reserve_key(self):
+		from kamra import api
+		from kamra.charge_transfer_receipts import selection_digest
+		from kamra.patches.v48.backfill_charge_transfer_receipts import execute
+
+		src, args, originals, standing, _ = self._preupgrade_onward_batch(1, digest=True, keep_added=True)
+		target = args["to_folio"]
+		version = frappe.db.get_value("Version", {"ref_doctype": "Folio", "docname": target}, "data")
+		removed = frappe.parse_json(version)["added"]
+		origin = {"folio": src, "charge": standing, "batch": selection_digest([standing])}
+		removed[0][1]["transfer_origin"] = frappe.as_json(origin)
+		frappe.get_doc({"doctype": "Version", "ref_doctype": "Folio", "docname": target,
+		                "data": frappe.as_json({"removed": removed})}).db_insert()
+		for _ in range(2):
+			execute()
+		for selection in (originals, [standing]):
+			with self.subTest(selection=selection):
+				with self.assertRaisesRegex(frappe.ValidationError, "already belongs to a different transfer"):
+					api.transfer_folio_charges(src, selection, **args)
 
 	def test_legacy_keyed_batch_replays_without_target_links(self):
 		from kamra import api
