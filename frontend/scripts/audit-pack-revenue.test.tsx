@@ -353,3 +353,20 @@ it("verifies and prints a saved USD variance when the display uses whole dollars
     settings.currency_decimals = previous
   }
 })
+
+it("preserves a closed card shortage when USD displays whole dollars", () => {
+  const settings = locale()
+  const previous = settings.currency_decimals
+  try {
+    settings.currency_decimals = {...previous, USD: 0}
+    const card = {mode: "Card", expected: 0.60, counted: 0.40, difference: -0.20}
+    const html = sheet(3, {currency: "USD",
+      cashier_sessions: [{session: "Shift B", status: "Closed", payment_modes: [card]}],
+      pos_audit: {status: "Out of Balance", till_variance: [{session: "Shift B", ...card}]},
+    })
+    expect(html.match(/>(Balanced|Out of Balance)</g)).toEqual([">Out of Balance<"])
+    expect(html).toContain("<td>Card</td><td>0.60</td><td>0.40</td><td>-0.20</td>")
+  } finally {
+    settings.currency_decimals = previous
+  }
+})
