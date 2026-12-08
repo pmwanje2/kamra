@@ -433,7 +433,7 @@ function CheckBlock({
   check?: Check
   children?: ReactNode
   state: EodState
-  onAck: (key: string, reason: string, evidence?: string | null) => Promise<void>
+  onAck: (key: string, reason: string, evidence?: string | null) => Promise<boolean>
 }) {
   const { t } = useT()
   const [reason, setReason] = useState("")
@@ -501,8 +501,8 @@ function CheckBlock({
               onClick={async () => {
                 setBusy(true)
                 try {
-                  await onAck(check.key, reason.trim(), financeOverride ? check.fingerprint ?? check.expected_evidence : undefined)
-                  setReason("")
+                  const saved = await onAck(check.key, reason.trim(), financeOverride ? check.fingerprint ?? check.expected_evidence : undefined)
+                  if (saved) setReason("")
                 } finally {
                   setBusy(false)
                 }
@@ -563,14 +563,14 @@ export default function EndOfDayWizard() {
   const [counted, setCounted] = useState<Record<string, string>>({})
   const [runOut, setRunOut] = useState<Record<string, unknown> | null>(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refusal?: string) => {
     try {
       const s = await eodSession(property, audit)
       setState(s)
       setNotes(s.notes ?? "")
-      setErr(null)
+      setErr(refusal ?? null)
     } catch (e) {
-      setErr(serverError(e))
+      setErr(refusal ?? serverError(e))
     }
   }, [property, audit])
   useEffect(() => {
@@ -585,13 +585,17 @@ export default function EndOfDayWizard() {
   async function act(label: string, fn: () => Promise<unknown>) {
     setBusy(label)
     setErr(null)
+    let refusal: string | undefined
     try {
       await fn()
+      return true
     } catch (e) {
-      setErr(serverError(e))
+      refusal = serverError(e)
+      setErr(refusal)
+      return false
     } finally {
       // reload either way: a loop that stopped half way still changed things
-      await load()
+      await load(refusal)
       setBusy(null)
     }
   }
@@ -623,15 +627,26 @@ export default function EndOfDayWizard() {
     setErr(null)
     try {
       await saveNotes()
-      const out = await runNightAudit(property)
+      // Older outlet gates read the approved cutoff and till keys from the request.
+      const cutoff = isCutoffTiming(glTieOutCheck?.summary)
+        ? state.acknowledgements.find(a => a.key === "gl_control_tieout" && a.gl_variance_override)
+        : undefined
+      const acknowledge = ["gl_control_tieout"]
+      const tills = state.checks.find(c => c.key === "open_tills")
+      if (glTieOutCheck?.summary?.reconciling_items?.some(item => item.till) &&
+          (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
+      const out = cutoff
+        ? await runNightAudit(property, { acknowledge, note: cutoff.note })
+        : await runNightAudit(property)
       setRunOut(out as Record<string, unknown>)
       if (out.audit) {
         setParams({ audit: out.audit })
         setState(await eodSession(property, out.audit))
       }
     } catch (e) {
-      setErr(serverError(e))
-      await load()
+      const refusal = serverError(e)
+      setErr(refusal)
+      await load(refusal)
     } finally {
       setBusy(null)
     }
@@ -651,7 +666,7 @@ export default function EndOfDayWizard() {
   const savedGlApproval = state.acknowledgements.some(a => a.key === "gl_control_tieout" && a.gl_variance_override)
   const cutoffCloseBlocked = !savedGlApproval && glTieOutCheck?.summary?.status === "Variance" && isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
   const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(requiresFinanceOverride)
-  const awaitingGlApproval = ownerBlocker && !ownerBlocker.unverified && tieOutPermitsOverride(ownerBlocker) && (
+  const awaitingGlApproval = ownerBlocker && ownerBlocker.gl_override_policy_enabled !== false && !ownerBlocker.unverified && tieOutPermitsOverride(ownerBlocker) && (
     ownerBlocker.approvable === true || ownerBlocker.can_override_gl_variance || (cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role)
   )
   const balancedGlTieOut =
@@ -1096,7 +1111,9 @@ export default function EndOfDayWizard() {
                 ? t("Accounting GL control tie-out is unverified and blocks closing until control accounts are configured and verified.")
                 : !tieOutPermitsOverride(ownerBlocker)
                   ? t("Reconcile the variance before closing.")
-                  : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
+                  : ownerBlocker.gl_override_policy_enabled === false
+                    ? t("Variance overrides are disabled for this property.")
+                    : t("Finance or Hotel Admin can override this variance only when property policy allows it.")}
             </>}
           </Message>
         </div>

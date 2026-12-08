@@ -7769,6 +7769,7 @@ Value (20 = +20%),Value (20 = +20%),القيمة (20 = +20%),Valor (20 = +20 %),
 Var %,Var %,نسبة الانحراف,Variación (%),Variação (%),差异率,Écart (%),screens/AuditPack.tsx,,translated
 Variance,Variance,الفارق,Variación,Variância,差异,Écart,screens/AuditPack.tsx; screens/CashierSessions.tsx; screens/CashierShiftReport.tsx; screens/CashierTill.tsx; screens/Inventory.tsx; screens/RevenueReports.tsx,,translated
 Variance %,Variance %,نسبة التباين,Variación %,Variação %,差异 %,Écart (%),,,translated
+Variance overrides are disabled for this property.,Variance overrides are disabled for this property.,تجاوز فروق التسوية معطّل لهذا الفندق.,Este establecimiento no permite autorizar diferencias.,Este estabelecimento não permite autorizar divergências.,此物业已禁用差异放行。,Cet établissement ne permet pas de dérogation pour les écarts.,screens/EndOfDayWizard.tsx,,translated
 VAT registration number,VAT registration number,رقم التسجيل في ضريبة القيمة المضافة,Número de registro de IVA,Número de registo de IVA,VAT 登记号,Numéro d'immatriculation TVA,,,translated
 veg,veg,نباتي,vegetariano,vegetais,素,vég.,,,translated
 Veg,Veg,نباتي,Vegetariano,Vegetais,素,Vég.,screens/Kitchen.tsx; screens/POS.tsx,,translated

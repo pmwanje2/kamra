@@ -44,6 +44,7 @@ export default function EndOfDay() {
   const [rows, setRows] = useState<OverviewRow[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [histProp, setHistProp] = useState(getCurrentProperty())
+  const [historyError, setHistoryError] = useState<string | null>(null)
   const [history, setHistory] = useState<RunRow[]>([])
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
@@ -67,8 +68,16 @@ export default function EndOfDay() {
     if (!histProp) return
     let stale = false
     auditHistory(histProp, limit, from, to)
-      .then((r) => { if (!stale) setHistory(r) })
-      .catch(() => { if (!stale) setHistory([]) })
+      .then((r) => {
+        if (stale) return
+        setHistory(r)
+        setHistoryError(null)
+      })
+      .catch((e) => {
+        if (stale) return
+        setHistory([])
+        setHistoryError(serverError(e))
+      })
     return () => { stale = true }
   }, [histProp, from, to, limit])
   useEffect(loadHistory, [loadHistory])
@@ -301,7 +310,7 @@ export default function EndOfDay() {
                 {history.length === 0 && (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-muted-ink">
-                      {t("No audits found.")}
+                      {historyError ?? t("No audits found.")}
                     </td>
                   </tr>
                 )}

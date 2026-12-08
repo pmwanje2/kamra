@@ -51,7 +51,7 @@ from kamra.outlet_checks import pack_outlet_cache
 from kamra.labels import room_type_label
 from kamra.authz import require_roles
 
-AUDIT_ROLES = ("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
+AUDIT_ROLES = ("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Hotel Admin", "Kamra Agent")
 GL_VARIANCE_OVERRIDE_ROLES = ("Finance", "Accounts Manager", "Hotel Admin")
 
 RUN_AND_REPORT = "Run and report exceptions"
@@ -140,23 +140,32 @@ def _hold_item_digest(items: list) -> str:
 	return hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()
 
 
-def _legacy_gl_amounts(gl: dict) -> list:
-	"""Bind a fingerprintless hold to the total and each control's signed variance."""
-	def amount(value):
-		try:
-			number = Decimal(str(value))
-		except InvalidOperation:
-			return str(value)
-		if not number.is_finite():
-			return str(number)
-		return str(number.normalize()) if number else "0"
+def _legacy_gl_digest(gl: dict) -> str:
+	"""Hash the accounting evidence independently of row order and amount formatting."""
+	def canonical(key, value):
+		if isinstance(value, dict):
+			return {field: canonical(field, item) for field, item in value.items()}
+		if isinstance(value, list):
+			rows = (canonical(key, item) for item in value)
+			return sorted(rows, key=lambda row: json.dumps(row, sort_keys=True, default=str))
+		if key.endswith(("variance", "amount", "balance", "total")) and value is not None:
+			try:
+				number = Decimal(str(value))
+			except InvalidOperation:
+				return str(value)
+			if number.is_finite():
+				return str(number.normalize()) if number else "0"
+		return value
 
 	summary = gl.get("summary") or {}
-	controls = summary.get("controls") or gl.get("items") or []
-	return [amount(summary.get("total_variance")), sorted(
-		(str(row.get("account") or ""), str(row.get("key") or ""), amount(row.get("variance")))
-		for row in controls if isinstance(row, dict)
-	)]
+	fields = {"category", "close_category", "variance_kind", "classification", "approvable", "override_allowed",
+	          "reconciliation", "reconciled_timing", "reconciling_items", "reconciling_documents",
+	          "components", "variance_components", "currency"}
+	evidence = {key: value for key, value in summary.items()
+	            if key in fields or key.endswith(("_variance", "_amount", "_total"))}
+	evidence["controls"] = summary.get("controls") or gl.get("items") or []
+	payload = json.dumps(canonical("", evidence), sort_keys=True, default=str)
+	return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _check(key: str, title: str, severity: str, items: list, action: str,
@@ -1069,16 +1078,17 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	fingerprint = result.get("fingerprint")
 	if not isinstance(fingerprint, str) or not fingerprint.strip():
 		metadata.pop("fingerprint", None)
-		amounts = _legacy_gl_amounts({"summary": result})
-		metadata["expected_evidence"] = hashlib.sha256(json.dumps(amounts).encode()).hexdigest()
+		metadata["expected_evidence"] = _legacy_gl_digest({"summary": result})
 	assigned = has_cutoff_close_role(property)
-	can_override = eligible and assigned and _setting(property, "allow_na_gl_variance_override") == 1
+	policy_enabled = _setting(property, "allow_na_gl_variance_override") == 1
+	can_override = eligible and assigned and policy_enabled
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
 		"Reconcile the control account variance in Accounting before closing "
 		"the business date.",
 		None, unverified=False, summary=result,
-		can_override_gl_variance=can_override, has_cutoff_close_role=assigned, **metadata)
+		can_override_gl_variance=can_override, has_cutoff_close_role=assigned,
+		gl_override_policy_enabled=policy_enabled, **metadata)
 
 
 def _ack_metadata(ack: dict) -> dict:
@@ -1859,9 +1869,9 @@ def next_auto_run(property: str, bd, now) -> str | None:
 	from kamra.folio import _scheduled_retry_at, audit_due_at
 	if not _setting(property, "night_audit_auto"):
 		return None
-	due = audit_due_at(property, now.date())
 	if getdate(bd) >= now.date():
-		return str(due + timedelta(days=1) if now >= due else due)
+		return str(audit_due_at(property, getdate(bd) + timedelta(days=1)))
+	due = audit_due_at(property, now.date())
 	retry = _scheduled_retry_at(property, bd, now, due)
 	if now < due and retry == due:
 		return str(due)
@@ -1923,7 +1933,7 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	]
 	state = [sorted(states), gl.get("fingerprint"), gl.get("category"), gl.get("refusal_code")]
 	if gl and not gl.get("fingerprint"):
-		state.append(_legacy_gl_amounts(gl))
+		state.append(gl.get("expected_evidence") or _legacy_gl_digest(gl))
 	fingerprint = hashlib.sha256(json.dumps(state).encode()).hexdigest()
 	guidance = ("Resolve the checks and run the audit from End of Day."
 	            if any(blocker_requires_resolution(c) for c in blockers)
@@ -2491,7 +2501,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*AUDIT_ROLES, "Accounts Manager")
+@require_roles(*AUDIT_ROLES)
 def eod_session(property: str, audit: str | None = None):
 	"""Open (or resume) End of Day for the property's current business date:
 	the draft run that keeps the wizard's progress, every pre-check and
@@ -2505,7 +2515,7 @@ def eod_session(property: str, audit: str | None = None):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*AUDIT_ROLES, "Accounts Manager")
+@require_roles(*AUDIT_ROLES)
 def eod_progress(property: str, step: int | None = None,
                  status: str | None = None, key: str | None = None,
                  notes: str | None = None):
@@ -2548,7 +2558,7 @@ def eod_progress(property: str, step: int | None = None,
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*AUDIT_ROLES, "Accounts Manager")
+@require_roles(*AUDIT_ROLES)
 def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str | None = None):
 	"""Acknowledge a blocking check with a reason so End of Day can go on.
 	Who and when are recorded on the run and in the Activity log."""
@@ -2719,7 +2729,7 @@ def no_show_credits(property: str) -> list[dict]:
 
 
 @frappe.whitelist()
-@require_roles(*AUDIT_ROLES, "Accounts Manager")
+@require_roles(*AUDIT_ROLES)
 def eod_overview():
 	"""Manage End of Day: one row per property the user can access - the
 	business date, the property's local time, arrivals and departures

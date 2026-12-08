@@ -82,6 +82,7 @@ export interface Check extends TieOutEvidence {
   acknowledgement?: Acknowledgement | null
   exception?: boolean
   unverified?: boolean
+  gl_override_policy_enabled?: boolean
   has_cutoff_close_role?: boolean | null
   can_override_gl_variance?: boolean
   total?: number | null
