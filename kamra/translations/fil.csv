@@ -188,3 +188,6 @@ of which {0} ≈,kasama rito ang {0} ≈
 Bill to,I-bill kay
 Guest,Bisita
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,Ang pagkakaiba sa clearing account ng ledger ng mga bisita ay dahil sa konsolidasyon pagkatapos ng cutoff.
+Retry the failed POS merge named below before closing the business date.,Ulitin ang nabigong pagsasanib sa POS na nakasaad sa ibaba bago isara ang araw ng negosyo.
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Isara ang kaha ng outlet na nakasaad sa ibaba. Maitatala sa pangkalahatang ledger ang mga singil nito at magiging balanse ang control account.
+"Wait for the POS merge to finish, then reload End of Day.","Hintaying matapos ang pagsasanib sa POS, saka i-reload ang Pagtatapos ng Araw."

@@ -3271,3 +3271,6 @@ of which {0} ≈,منه {0} ≈
 {0} ≈,{0} ≈
 Bill to,فوترة إلى
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,يُفسَّر الفرق في حساب مقاصة أستاذ النزلاء بالتجميع بعد وقت الإقفال.
+Retry the failed POS merge named below before closing the business date.,أعد محاولة الدمج الفاشل في نقطة البيع المذكور أدناه قبل إغلاق يوم العمل.
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,أغلق صندوق المنفذ المذكور أدناه. ستُرحّل فواتيره بعدها إلى دفتر الأستاذ العام ويتوازن حساب المراقبة.
+"Wait for the POS merge to finish, then reload End of Day.",انتظر اكتمال الدمج في نقطة البيع، ثم أعد تحميل صفحة نهاية اليوم.

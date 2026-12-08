@@ -22,8 +22,47 @@ export interface ControlTieOutRow {
   status: "Balanced" | "Variance" | "Unverified" | string
 }
 
+export interface ReconcilingItem {
+  outlet?: string
+  till?: string | null
+  pos_opening_entry?: string | null
+  pos_closing_entry?: string | null
+  pos_invoice?: string
+  sales_invoice?: string | null
+  amount?: number | null
+  reason: string
+}
+
+export const TIEOUT_REASON_GROUPS = {
+  till: new Set(["open_till", "later_posting_date_unconsolidated"]),
+  merge: new Set(["merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender", "consolidated_after_as_of_date"]),
+}
+
+export const tieOutLabels = {
+  balanced: "Balanced", explained: "Explained cutoff", pending_till: "Pending till close",
+  pending_merge: "Pending POS merge", merge_failed: "POS consolidation failed",
+  variance: "Variance", unverified: "Not verified",
+} as const
+export type TieOutState = keyof typeof tieOutLabels
+
+export function tieOutState(summary?: ControlTieOutSummary | null): TieOutState {
+  if (!summary || summary.status === "Unverified" || summary.category === "1a") return "unverified"
+  const reasons = (summary.reconciling_items ?? []).map(item => item.reason)
+  if (summary.category === "2-hard" || reasons.includes("merge_failed")) return "merge_failed"
+  if (String(summary.category) === "3") {
+    return summary.status === "Balanced" && summary.reconciliation === "explained" &&
+      summary.reconciled_timing?.proof === "P" ? "explained" : "unverified"
+  }
+  if (summary.category == null && summary.status === "Balanced" && summary.in_balance) return "balanced"
+  if (String(summary.category) === "2" || (summary.category == null && summary.variance_kind === "timing")) {
+    if (reasons.some(reason => TIEOUT_REASON_GROUPS.till.has(reason))) return "pending_till"
+    if (reasons.length && reasons.every(reason => TIEOUT_REASON_GROUPS.merge.has(reason))) return "pending_merge"
+  }
+  return "variance"
+}
+
 interface TieOutEvidence {
-  category?: 3 | "3" | "1a" | "1b" | "2" | "2-hard"
+  category?: null | 2 | 3 | "3" | "1a" | "1b" | "2" | "2-hard"
   approvable?: boolean
   remedy?: string | null
   expected_evidence?: string | null
@@ -33,7 +72,7 @@ interface TieOutEvidence {
     amount: number
     proof: string
     fingerprint: string
-    items?: { reason: string; pos_invoice: string; consolidated_invoice: string; amount: number }[]
+    items?: { reason: string; pos_invoice: string; sales_invoice?: string | null; consolidated_invoice?: string; amount: number }[]
   }
 }
 
@@ -51,14 +90,7 @@ export interface ControlTieOutSummary extends TieOutEvidence {
   timing_variance?: number
   unexplained_variance?: number
   override_allowed?: boolean
-  reconciling_items?: {
-    outlet?: string
-    pos_invoice?: string
-    till?: string | null
-    pos_closing_entry?: string | null
-    sales_invoice?: string | null
-    reason: string
-  }[]
+  reconciling_items?: ReconcilingItem[]
   total_variance?: number | null
   error_code?: string
   reason?: string

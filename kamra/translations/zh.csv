@@ -2452,3 +2452,6 @@ of which {0} ≈,其中{0} ≈
 {0} ≈,{0} ≈
 Bill to,付款方
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,宾客分类账清算账户的差额源于截止时间后的合并入账。
+Retry the failed POS merge named below before closing the business date.,请在结束营业日前重试下方所列的销售终端合并任务。
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,请关闭下方所列的营业点收银班次。账单随后将过入总账，控制账户即可平衡。
+"Wait for the POS merge to finish, then reload End of Day.",请等待销售终端完成单据合并，然后重新加载日结页面。

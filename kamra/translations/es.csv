@@ -3271,3 +3271,6 @@ of which {0} ≈,de los cuales {0} ≈
 {0} ≈,{0} ≈
 Bill to,Facturar a
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,La diferencia en la cuenta de compensación del libro mayor de huéspedes se debe a la consolidación posterior al cierre.
+Retry the failed POS merge named below before closing the business date.,Reintente la consolidación del TPV fallida indicada abajo antes de cerrar la fecha operativa.
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Cierre la caja del punto de venta indicada abajo. Sus tickets se contabilizarán en el mayor y la cuenta de control quedará cuadrada.
+"Wait for the POS merge to finish, then reload End of Day.",Espere a que termine la consolidación del TPV y vuelva a cargar el cierre del día.

@@ -239,3 +239,6 @@ of which {0} ≈,dos quais {0} ≈
 Bill to,Faturar para
 Guest,Hóspede
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,A diferença na conta de compensação do razão de hóspedes decorre da consolidação após o horário de corte.
+Retry the failed POS merge named below before closing the business date.,Tente novamente a consolidação do PDV indicada abaixo antes de encerrar a data operacional.
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Feche o caixa do ponto de venda indicado abaixo. Os cupons serão lançados no razão e a conta de controle ficará conciliada.
+"Wait for the POS merge to finish, then reload End of Day.",Aguarde a conclusão da consolidação do PDV e recarregue o fechamento do dia.

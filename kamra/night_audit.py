@@ -1127,6 +1127,19 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
 
+def _tieout_action(result: dict) -> str:
+	category = str(result.get("category"))
+	reasons = {item.get("reason") for item in result.get("reconciling_items") or [] if isinstance(item, dict)}
+	if category == "2-hard" or "merge_failed" in reasons:
+		return _("Retry the failed POS merge named below before closing the business date.")
+	if category == "2":
+		if reasons & {"open_till", "later_posting_date_unconsolidated"}:
+			return _("Close the outlet till named below. Its bills then post to the general ledger and the control account balances.")
+		if reasons and reasons <= {"merge_queued", "unconsolidated_closed_till", "unconsolidated_clearing_tender", "consolidated_after_as_of_date"}:
+			return _("Wait for the POS merge to finish, then reload End of Day.")
+	return "Reconcile the control account variance in Accounting before closing the business date."
+
+
 def check_gl_control_tieout(property: str, bd: str) -> dict:
 	"""Reconcile hotel control subledgers against live Accounting GL balances."""
 	result = _fetch_gl_control_tieout(property, bd)
@@ -1171,8 +1184,7 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	can_override = eligible and assigned and policy_enabled
 	return _check(
 		"gl_control_tieout", "Accounting GL control tie-out", "block", variances,
-		"Reconcile the control account variance in Accounting before closing "
-		"the business date.",
+		_tieout_action(result),
 		None, unverified=False, summary=result,
 		can_override_gl_variance=can_override, has_cutoff_close_role=assigned,
 		gl_override_policy_enabled=policy_enabled, **metadata)
@@ -1203,13 +1215,13 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			summary = row.get("summary") or {}
 			row.pop("reconciled_timing", None)
 			row["summary"] = None
-			if summary.get("status") == "Variance" and summary.get("variance_kind"):
+			if summary.get("status") == "Variance" and (summary.get("variance_kind") or summary.get("category")):
 				row["summary"] = {
 					"status": "Variance",
-					"variance_kind": summary["variance_kind"],
+					**{k: summary[k] for k in ("variance_kind", "category") if k in summary},
 					"override_allowed": _tieout_permits_override(summary),
 					"reconciling_items": [
-						{k: item[k] for k in ("till", "outlet", "reason") if isinstance(item.get(k), str)}
+						{k: item[k] for k in ("till", "outlet", "reason", "pos_invoice", "pos_opening_entry", "pos_closing_entry") if isinstance(item.get(k), str)}
 						for item in summary.get("reconciling_items") or [] if isinstance(item, dict)
 					],
 				}
@@ -1495,7 +1507,7 @@ def blocker_requires_resolution(check: dict) -> bool:
 
 
 def blocker_summary(blockers: list[dict]) -> str:
-	return "; ".join(f"{c['title']}: {c['action'] if blocker_requires_resolution(c) else c['count']}" for c in blockers)
+	return "; ".join(f"{c['title']}: {c['action'] if blocker_requires_resolution(c) or c.get('category') in ('2', '2-hard') else c['count']}" for c in blockers)
 
 
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,

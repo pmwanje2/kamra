@@ -3330,3 +3330,6 @@ of which {0} ≈,dont {0} ≈
 {0} ≈,{0} ≈
 Bill to,Facturer à
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,L’écart du compte de compensation du grand livre clients s’explique par la consolidation après la clôture.
+Retry the failed POS merge named below before closing the business date.,Relancez le regroupement en échec indiqué ci-dessous avant de clôturer la journée comptable.
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Fermez la caisse du point de vente indiquée ci-dessous. Ses tickets seront alors comptabilisés au grand livre et le compte de contrôle sera équilibré.
+"Wait for the POS merge to finish, then reload End of Day.","Attendez la fin du regroupement des tickets, puis rechargez la clôture de journée."
