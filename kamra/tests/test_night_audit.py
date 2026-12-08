@@ -1569,6 +1569,23 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertIn(action, str(caught.exception))
 		self.assertNotIn("acknowledge", str(caught.exception).lower())
 
+	def test_completed_inline_gl_close_can_be_retried(self):
+		self.setting("allow_na_gl_variance_override", 1)
+		frappe.set_user(ensure_user("ut.eod.finance@test.local", ["Finance"]))  # nosemgrep: frappe-setuser -- exercise the Finance override
+		variance = {"status": "Variance", "controls": [{"status": "Variance"}],
+		            "category": "2", "approvable": True, "fingerprint": "reviewed"}
+		payload = dict(business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
+		               gl_variance_fingerprint="reviewed", note="Reviewed the ledger balance")
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value=variance):
+			first = self.run_manual(**payload)
+			self.assertEqual(self.bd(), TODAY)
+			with self.assertRaisesRegex(frappe.ValidationError, "The business date has changed"):
+				self.run_manual(**{**payload, "business_date": d(-2)})
+			retry = self.run_manual(**payload)
+		self.assertTrue(retry["already_ran"])
+		self.assertEqual(retry["audit"], first["audit"])
+		self.assertEqual(self.bd(), TODAY)
+
 	def test_saved_cutoff_acknowledgement_returns_live_unverified_gl_action(self):
 		self.setting("allow_na_gl_variance_override", 1)
 		user = ensure_user("ut.eod.finance@test.local", ["Finance"])

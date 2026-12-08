@@ -79,9 +79,9 @@ class SnapshotScenarios:
 		finally:
 			self.writer.rollback()
 
-	def _dispatch(self, path="/api/method/kamra.api.run_night_audit", **fields):
+	def _dispatch(self, path="/api/method/kamra.api.run_night_audit", http_method="POST", **fields):
 		with (
-			patch.object(frappe.local, "request", frappe._dict(path=path, method="POST"), create=True),
+			patch.object(frappe.local, "request", frappe._dict(path=path, method=http_method), create=True),
 			patch.object(frappe.local, "form_dict", frappe._dict(property=self.prop, **fields)),
 		):
 			audit.prepare_review_request()
@@ -91,6 +91,14 @@ class SnapshotScenarios:
 		self._dispatch()
 		self.assertEqual(self._todo(self.writer, self.marker), (("original",),))
 		self._assert_locked()
+
+	def test_get_on_post_only_acknowledgement_preserves_transaction(self):
+		self._marker()
+		self._dispatch("/api/method/kamra.night_audit.eod_acknowledge",
+		               http_method="GET", key="gl_control_tieout")
+		self.assertFalse(self._todo(self.writer, self.marker))
+		self._assert_locked(False)
+		self._assert_intact(1)
 
 	def test_counted_write_and_fresh_snapshot(self):
 		self._marker()
