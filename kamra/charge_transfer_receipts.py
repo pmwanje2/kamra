@@ -200,8 +200,8 @@ def receiver_mapping(pairs):
 	return mapping
 
 
-def receiver_batches(source=None, key=None, targets=None):
-	"""Resolve keyed receiver evidence from current rows and retained Folio saves.
+def receiver_batches(source=None, key=None):
+	"""Resolve each source/key across every destination before checking the requested folio.
 
 	One destination save adds the whole transfer. Removals and surviving
 	children can identify individual members, but only their stored digest
@@ -212,17 +212,19 @@ def receiver_batches(source=None, key=None, targets=None):
 		    SELECT v.name AS event, v.docname AS target, p.*,
 		           COUNT(*) OVER (PARTITION BY v.name,p.section_no) AS charge_count
 		    FROM `tabVersion` v
+		    JOIN `tabFolio` dst ON dst.name=v.docname
 		    JOIN JSON_TABLE(JSON_ARRAY(JSON_QUERY(v.data,'$.added'),JSON_QUERY(v.data,'$.removed')),
 		        '$[*]' COLUMNS (section_no FOR ORDINALITY, NESTED PATH '$[*]' COLUMNS (
 		            fieldname VARCHAR(140) PATH '$[0]', child VARCHAR(140) PATH '$[1].name',
 		            retry_key VARCHAR(140) PATH '$[1].transfer_group_key', origin TEXT PATH '$[1].transfer_origin'
 		        ))) p ON p.fieldname='charges'
-		    WHERE v.ref_doctype='Folio' AND (%(all_targets)s OR v.docname IN %(targets)s)
+		    WHERE v.ref_doctype='Folio' AND (%(source)s IS NULL OR dst.property=(
+		        SELECT property FROM `tabFolio` WHERE name=%(source)s))
 		), receivers AS (
 		    SELECT parent AS target, name AS child, transfer_group_key AS retry_key, transfer_origin AS origin,
 		           NULL AS addition, 0 AS charge_count
 		    FROM `tabFolio Charge` WHERE parenttype='Folio' AND IFNULL(transfer_group_key,'')!=''
-		      AND (%(all_targets)s OR parent IN %(targets)s)
+		      AND (%(key)s IS NULL OR transfer_group_key=%(key)s)
 		    UNION ALL
 		    SELECT target,child,retry_key,origin,IF(section_no=1,event,NULL),charge_count FROM snapshots
 		)
@@ -232,7 +234,7 @@ def receiver_batches(source=None, key=None, targets=None):
 		JOIN `tabFolio` src ON src.property=dst.property AND src.name=JSON_VALUE(r.origin,'$.folio')
 		WHERE IFNULL(r.retry_key,'')!='' AND (%(key)s IS NULL OR r.retry_key=%(key)s)
 		  AND (%(source)s IS NULL OR src.name=%(source)s)
-	""", {"source": source, "key": key, "all_targets": targets is None, "targets": tuple(targets or ("",))}, as_dict=True)
+	""", {"source": source, "key": key}, as_dict=True)
 	batches = defaultdict(list)
 	for row in rows:
 		batches[row.source, row.retry_key].append(row)
@@ -264,7 +266,7 @@ def _conflict():
 	frappe.throw(frappe._("This retry key already belongs to a different transfer."))
 
 
-def _historical_batch(property_name, source, key, *, count_receipt=None, target_hint=None):
+def _historical_batch(property_name, source, key, *, count_receipt=None):
 	"""Return verified destination, surviving original IDs and any whole-batch digest.
 
 	None means there is no evidence for this source and key. A proven but
@@ -310,10 +312,8 @@ def _historical_batch(property_name, source, key, *, count_receipt=None, target_
 	if len(destinations) > 1 or len(digests) > 1:
 		_conflict()
 	target = next(iter(destinations), None)
-	if not target and not target_hint:
-		return None
 	pairs = {(child, original) for original, child, _ in edges}
-	for _, _, saved_target, mapping, saved_digest in receiver_batches(source, key, [target or target_hint]):
+	for _, _, saved_target, mapping, saved_digest in receiver_batches(source, key):
 		if not saved_target or (target and saved_target != target):
 			_conflict()
 		target = saved_target
@@ -365,13 +365,13 @@ def transfer_replay(src, selection, key, *, to_folio, to_reservation):
 	# any surviving receiver evidence against it before acknowledging the retry.
 	if key in history or data.get("charges") is not None:
 		known = (history.get(key) or {}).get("receivers", {})
-		for _, _, saved_target, mapping, digest in receiver_batches(src.name, key, [target]):
+		for _, _, saved_target, mapping, digest in receiver_batches(src.name, key):
 			if (saved_target != target or not selection.issuperset(mapping.values())
 			    or (digest and digest != selection_digest(selection))
 			    or receiver_mapping(known.items() | mapping.items()) is None):
 				_conflict()
 	else:
-		evidence = _historical_batch(src.property, src.name, key, count_receipt=receipt, target_hint=target or to_folio)
+		evidence = _historical_batch(src.property, src.name, key, count_receipt=receipt)
 		if evidence is None:
 			if receipts:
 				_conflict()
