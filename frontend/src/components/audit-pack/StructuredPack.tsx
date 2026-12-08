@@ -261,14 +261,18 @@ function countedDifference(session: Pack) {
   if (session.status === "Closed" && session.counted_cash != null && session.expected_cash != null)
     return Number(session.counted_cash) - Number(session.expected_cash)
 }
+function tenderDifference(row: Pack, currency: string) {
+  return roundMoney(Number.isFinite(row.counted) && Number.isFinite(row.expected)
+    ? row.counted - row.expected : row.difference, currency)
+}
 function tenderCounts(p: Pack): Pack[] {
   const sessions: Pack[] = p.cashier_sessions || []
-  if (!sessions.length) return (p.pos_audit?.till_variance || []).filter((row: Pack) => row.counted != null)
-  return sessions.filter(session => session.status === "Closed").flatMap(session =>
-    (session.payment_modes || []).filter((mode: Pack) => mode.counted != null).map((mode: Pack) => ({
-      ...mode, session: session.session,
-      difference: roundMoney(mode.difference ?? (mode.counted - mode.expected), p.currency),
-    })))
+  const rows: Pack[] = sessions.length ? sessions.filter(session => session.status === "Closed").flatMap(session =>
+    (session.payment_modes || []).map((mode: Pack) => ({...mode, session: session.session}))) : p.pos_audit?.till_variance || []
+  return rows.filter(row => row.counted != null).map(row => ({
+    ...row,
+    difference: tenderDifference(row, p.currency),
+  }))
 }
 function tillProof(p: Pack, includeOutletChecks = false) {
   const pos = p.pos_audit || {}
@@ -292,8 +296,11 @@ function tillProof(p: Pack, includeOutletChecks = false) {
     : (pos.uncounted_foreign_drawers || []).map((d: Pack) => [d.session, d.currency].filter(Boolean).join(" · "))
   const open = openTill(p)
   const closed = new Set((p.cashier_sessions || []).filter((r: Pack) => r.status === "Closed").map((r: Pack) => r.session).filter(Boolean))
-  const variances = [...(pos.till_variance || []), ...rows.filter(r => Number(r.difference))]
-  if (counted.length || shortages.length || variances.some(r => !open || closed.has(r.session)))
+  const openOutlets = new Set((p.cashier_sessions || []).filter((r: Pack) => r.status === "Open").map((r: Pack) => r.outlet || null))
+  const variances = [...(pos.till_variance || []).filter((r: Pack) => r.counted == null || tenderDifference(r, p.currency)), ...rows.filter(r => Number(r.difference))]
+  if (counted.length || shortages.length || variances.some(r => !open || closed.has(r.session) ||
+      (pos.integrated && !r.session && r.outlet && r.outlet !== "Unassigned" && openOutlets.size > 0 &&
+       !openOutlets.has(null) && !openOutlets.has(r.outlet))))
     return <>{status("Out of Balance", affected)}{uncounted.length > 0 && status("Unverified", uncounted.join(", "))}</>
   if (uncounted.length) return status("Unverified", uncounted.join(", "))
   if (open) return status("Provisional", affected || t("Open till"))

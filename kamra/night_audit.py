@@ -893,12 +893,12 @@ def _verified_gl_controls(result):
 	if not (isinstance(rows, list) and len(rows) == len(required) and finite(total)
 	        and total >= 0 and finite(tolerance) and tolerance >= 0):
 		return False
+	currency = result.get("currency")
+	if currency is not None and (not isinstance(currency, str) or not currency.strip()):
+		return False
 	places = result.get("precision")
 	if places is None:
 		from kamra.pricing import _minor_unit
-		currency = result.get("currency")
-		if currency is not None and not isinstance(currency, str):
-			return False
 		places = _minor_unit(currency)
 	if type(places) is not int or not 0 <= places <= 20:
 		return False

@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from math import isfinite
 
 import frappe
 from frappe import _
@@ -579,8 +580,11 @@ def pos_audit(property, bd, pack):
 			if mode.get("counted") is None:
 				continue
 			difference = mode.get("difference")
-			if difference is None:
-				difference = flt(mode["counted"]) - flt(mode["expected"])
+			counted, expected = mode["counted"], mode.get("expected")
+			if all(isinstance(value, (int, float)) and isfinite(value) for value in (counted, expected)):
+				difference = counted - expected
+			elif difference is None:
+				continue
 			difference = _round_currency(difference, places)
 			if difference:
 				count_discrepancies.append({**mode, "session": session.get("session"), "difference": difference})
@@ -599,9 +603,18 @@ def pos_audit(property, bd, pack):
 		return (difference != 0 or flt(session.get("variance")) != 0
 		        or any(flt(d.get("variance_fx")) for d in session.get("foreign_drawers") or []))
 
-	open_session = any(s["status"] == "Open" for s in saved_sessions)
+	open_outlets = {s.get("outlet") or None for s in saved_sessions if s["status"] == "Open"}
+	open_session = bool(open_outlets)
 	closed_sessions = {s["session"] for s in saved_sessions if s.get("session") and s["status"] == "Closed"}
-	confirmed_variance = variance and (not open_session or any(r.get("session") in closed_sessions for r in variance))
+	def confirmed(row):
+		if not open_session:
+			return True
+		if row.get("session"):
+			return row["session"] in closed_sessions
+		outlet = row.get("outlet")
+		return integrated and outlet not in (None, "", "Unassigned") and None not in open_outlets and outlet not in open_outlets
+
+	confirmed_variance = any(confirmed(row) for row in variance)
 	if count_discrepancies or confirmed_variance or any(short_or_over(s) for s in saved_sessions):
 		status = "Out of Balance"
 	elif uncounted:
