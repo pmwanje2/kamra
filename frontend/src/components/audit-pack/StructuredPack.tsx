@@ -2,7 +2,7 @@ import { Fragment, useContext, createContext, type ReactNode } from "react"
 import { Badge } from "../ui/badge"
 import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
 import { t } from "../../lib/i18n"
-import { completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
+import { reconcilingItems, completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
 const Currency = createContext("")
 const labels: Record<string, string> = {
@@ -701,7 +701,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
           {[gl.cause,gl.variance_kind,gl.reason,gl.error_code].filter(Boolean).join(" · ")}
           <Table
             title="Details"
-            rows={gl.reconciling_items}
+            rows={reconcilingItems(gl.reconciling_items)}
             fields="outlet pos_invoice till sales_invoice reason"
           />
         </div>

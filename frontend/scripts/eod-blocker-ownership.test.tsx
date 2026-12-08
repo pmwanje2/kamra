@@ -210,8 +210,14 @@ it.each([
 })
 
 it("shows explained invoice pairs at property precision", async () => {
-  await renderWizard(0, false, "block", { status: "Balanced", in_balance: true, currency: "KWD", precision: 3 },
-    { reconciled_timing: { items: [{ pos_invoice: "POS-1", consolidated_invoice: "SI-1", amount: 4.125 }] } })
+  const controls = ["guest_ledger", "guest_advance_received", "guest_ledger_clearing", "room_tax_revenue", "city_ledger_ar"].map(key => {
+    const amount = key === "guest_ledger_clearing" ? 4.125 : 0
+    return {key, label: key, subledger_balance: amount, gl_balance: 0, variance: -amount, status: amount ? "Variance" : "Balanced"}
+  })
+  await renderWizard(0, false, "block", { status: "Balanced", in_balance: true, currency: "KWD", precision: 3,
+    controls, tolerance: 0, total_variance: 4.125, category: 3, fingerprint: "proof", reconciliation: "explained",
+    reconciled_timing: {proof: "P", fingerprint: "proof", amount: 4.125,
+      items: [{ pos_invoice: "POS-1", consolidated_invoice: "SI-1", amount: 4.125 }]} })
   for (const text of ["Explained: consolidated after cutoff", "POS-1", "SI-1", "4.125"]) expect(host.textContent).toContain(text)
 })
 

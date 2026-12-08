@@ -120,6 +120,10 @@ of which {0} ≈,termasuk {0} ≈
 Bill to,Penerima tagihan
 Guest,Tamu
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,Selisih pada akun kliring buku besar tamu disebabkan oleh konsolidasi setelah batas waktu.
+Retry the failed POS merge named below before closing the business date.,Ulangi penggabungan transaksi POS yang gagal di bawah sebelum menutup tanggal bisnis.
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Tutup kas gerai yang disebutkan di bawah. Tagihannya kemudian dibukukan ke buku besar sehingga akun kontrol menjadi seimbang.
+"Wait for the POS merge to finish, then reload End of Day.","Tunggu hingga penggabungan transaksi POS selesai, lalu muat ulang Tutup Hari."
+Review the invoice posted after cutoff,Periksa faktur yang dibukukan setelah batas waktu
 Document does not belong to this folio.,Dokumen ini bukan milik folio ini.
 Enter a recipient email address.,Masukkan alamat email penerima.
 Select a billing document.,Pilih dokumen penagihan.

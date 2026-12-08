@@ -120,6 +120,10 @@ of which {0} ≈,davon {0} ≈
 Bill to,Rechnungsempfänger
 Guest,Gast
 The Guest Ledger Clearing difference is explained by post-cutoff consolidation.,Die Differenz auf dem Verrechnungskonto des Gästekontos erklärt sich durch die Konsolidierung nach dem Stichtag.
+Retry the failed POS merge named below before closing the business date.,"Wiederholen Sie die unten genannte fehlgeschlagene Belegzusammenführung, bevor Sie den Geschäftstag abschließen."
+Close the outlet till named below. Its bills then post to the general ledger and the control account balances.,Schließen Sie die unten genannte Kasse der Verkaufsstelle. Danach werden ihre Belege im Hauptbuch gebucht und das Kontrollkonto ist ausgeglichen.
+"Wait for the POS merge to finish, then reload End of Day.","Warten Sie, bis die Kassenbelege zusammengeführt sind, und laden Sie den Tagesabschluss neu."
+Review the invoice posted after cutoff,Nach dem Stichtag gebuchte Rechnung prüfen
 Document does not belong to this folio.,Dieses Dokument gehört nicht zu diesem Folio.
 Enter a recipient email address.,Geben Sie eine Empfängeradresse ein.
 Select a billing document.,Wählen Sie einen Abrechnungsbeleg.

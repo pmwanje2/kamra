@@ -1,3 +1,6 @@
+import { reconcilingItems, tieOutItemState, tieOutState, type Check } from "./eod"
+import { fmtAmount } from "./money"
+
 /** How to clear each End of Day (night audit) check. Shown under a check
  *  that has something to fix: the usual ways to fix it, a hand-off to the
  *  Kamra Agent, and what overriding it means. The override itself is the
@@ -18,6 +21,31 @@ export interface CheckFix {
   override?: string
   /** what to ask the Kamra Agent, given the check's count */
   ask: (count: number, date: string) => string
+}
+
+const reloadStep = { text: "Reload End of Day after the bills post. The tie-out then shows Balanced." }
+const timingOverride = "Finance can approve closing with this timing difference on a manual run only. The approval is tied to this exact evidence; any change needs a new approval."
+
+export function fixFor(check: Check) {
+  if (check.key === "gl_control_tieout") {
+    const state = check.unverified || check.category === "1a" ? "unverified"
+      : check.summary ? tieOutState(check.summary) : "variance"
+    return CHECK_FIXES[`gl_control_tieout:${state}`] ?? CHECK_FIXES[check.key]
+  }
+  return CHECK_FIXES[check.key]
+}
+
+export function askVars(check: Check, date: string, n: number, tills: Record<string, {outlet?: string}> = {}) {
+  const summary = check.summary
+  const state = tieOutState(summary)
+  const items = reconcilingItems(summary?.reconciling_items).filter(item => tieOutItemState(item.reason) === state)
+  const amount = state === "variance" ? summary?.unexplained_variance ?? summary?.total_variance : summary?.total_variance
+  const list = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean))].join(", ") || "—"
+  return {date, n, amount: amount == null ? "—" :
+    [summary?.currency, fmtAmount(amount, summary?.currency, summary?.precision)].filter(Boolean).join(" "),
+    invoices: list(items.map(item => item.pos_invoice)), tills: list(items.map(item => item.till ?? item.pos_opening_entry)),
+    closings: list(items.map(item => item.pos_closing_entry)),
+    outlets: list(items.map(item => item.outlet || tills[item.till ?? item.pos_opening_entry ?? ""]?.outlet))}
 }
 
 export const CHECK_FIXES: Record<string, CheckFix> = {
@@ -122,6 +150,40 @@ export const CHECK_FIXES: Record<string, CheckFix> = {
     override: "Nothing is blocked. It is only flagged.",
     ask: (n, d) => `${n} rooms are at zero rate on ${d}. List them and whether each is a booked complimentary.`,
   },
+  "gl_control_tieout:unverified": {
+    why: "The audit cannot verify the control account balances.",
+    steps: [{ text: "Check the control account mappings and access to the general ledger, then reload End of Day." }],
+    ask: () => "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?",
+  },
+  "gl_control_tieout:posted_cutoff": {
+    why: "The POS invoice was posted after the cutoff.",
+    steps: [{ text: "Review the invoice posted after cutoff" }],
+    override: timingOverride,
+    ask: () => "For {date}, review the posting dates for bills {invoices} consolidated after cutoff. Do not suggest journal entries.",
+  },
+  "gl_control_tieout:pending_till": {
+    why: "The difference is timing only. Outlet bills charged to rooms are on guest folios, but their general ledger entry posts only when their till closes and its bills consolidate.",
+    steps: [
+      { text: "Close the till named above in the outlet POS: count the drawer and submit the closing." },
+      reloadStep,
+      { text: "Do not post a manual journal entry for a timing difference. It would count twice once the till closes." },
+    ],
+    override: timingOverride,
+    ask: () => "For {date}, the control difference of {amount} is timing only: bills {invoices} are on open till {tills} ({outlets}). Tell me who holds that till and how to close it. Do not suggest journal entries.",
+  },
+  "gl_control_tieout:pending_merge": {
+    why: "The till has closed. Its bills post to the general ledger when the POS merge finishes.",
+    steps: [{ text: "Wait for the POS merge" }, reloadStep,
+      { text: "Do not post a manual journal entry. It would count twice once the POS merge finishes." }],
+    override: timingOverride,
+    ask: () => "For {date}, POS closing {closings} is still merging bills {invoices}. Tell me whether it is stuck and what to do. Do not suggest journal entries.",
+  },
+  "gl_control_tieout:merge_failed": {
+    why: "A POS closing could not merge its bills into a sales invoice, so their general ledger entry is missing.",
+    steps: [{ text: "Open the failed POS closing named above and retry the merge." },
+      { text: "If it fails again, fix the error it shows, then retry." }],
+    ask: () => "For {date}, POS closing {closings} failed to merge bills {invoices}. Show me the error and how to retry the merge. Do not suggest journal entries.",
+  },
   gl_control_tieout: {
     why: "One or more hotel subledger control buckets do not match the posted general ledger balances within currency tolerance.",
     steps: [
@@ -130,6 +192,6 @@ export const CHECK_FIXES: Record<string, CheckFix> = {
       { text: "Reconcile the ledger variance in Accounting and reload End of Day to confirm Control Tie-Out: Balanced." },
     ],
     override: "Only Finance or Hotel Admin may override a verified variance when property policy permits it, with an explanatory note of at least 10 characters. Unverified tie-outs cannot be overridden.",
-    ask: (n, d) => `${n} accounting GL control bucket(s) have a variance on ${d}. Explain each variance and which voucher needs attention.`,
+    ask: () => "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. List the vouchers behind each and which needs attention.",
   },
 }
