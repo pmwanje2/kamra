@@ -16,7 +16,7 @@ interface Pending {
   name: string
   workflow_state: string
   paid_amount: number
-  home_amount?: number
+  home_amount?: number | null
   base_paid_amount?: number
   destination_tender?: string
   mode_of_payment: string
@@ -150,7 +150,11 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
     {options.pending_requests.map(pe => <PendingRequest key={pe.name} pe={pe} actions={caps} busy={busy} run={run} retry={() => {
       keys.current.clear()
       setSelected(pe.kamra_correction_row)
-      setRetryAmount(pe.home_amount ?? pe.base_paid_amount ?? (homeCurrency && pe.paid_from_account_currency === homeCurrency ? pe.paid_amount : 0))
+      const receiptAvailable = available.find(p => p.row === pe.kamra_correction_row)?.refundable ?? 0
+      const previousAmount = pe.home_amount === undefined
+        ? pe.base_paid_amount ?? (homeCurrency && pe.paid_from_account_currency === homeCurrency ? pe.paid_amount : null)
+        : pe.home_amount
+      setRetryAmount(previousAmount ?? receiptAvailable)
       setOverride(pe.destination_tender ?? pe.mode_of_payment)
       setReason("")
       setRef("")

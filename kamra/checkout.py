@@ -107,7 +107,7 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 				from kamra.refunds import active_holds, native_ready
 				if native_ready():
 					holds = active_holds(f.name, home_currency(res_prop), lock=lock_refunds)
-					pending_refund += min(_money(-balance), sum(holds.values()))
+					pending_refund += min(_money(-balance), sum(v for v in holds.values() if v is not None))
 
 		folios.append({**f, "balance": balance, "city_ledger_company": payer})
 	if frappe.db.exists("DocType", "Security Deposit"):

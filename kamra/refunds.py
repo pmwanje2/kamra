@@ -1,6 +1,7 @@
 """Checkout adapter for SiteOps' governed native Payment Entry refund workflow."""
 
 import math
+from decimal import Decimal
 
 import frappe
 
@@ -218,8 +219,7 @@ def draft_request(doc, args):
 	if args["kamra_agent_origin"] and pe.get("kamra_agent_origin") not in (1, "1"):
 		frappe.throw("The native request did not retain its agent origin.")
 	if not result.get("idempotent_replay"):
-		if payout_currency(pe):
-			check_payout_tender(doc, pe, args["destination_mode"])
+		check_payout_tender(doc, pe, args["destination_mode"])
 		check_reserved_credit(doc, pe)
 		if not pe.get("kamra_refund_destination"):
 			pe.db_set("kamra_refund_destination", args["destination_mode"], update_modified=False)
@@ -307,7 +307,7 @@ def _matches_mode(prop, mode, tender):
 def _matches_original_tender(pe, source, prop):
 	"""Match the receipt's native mode or hotel tender without changing its currency."""
 	mode = pe.mode_of_payment
-	currency = pe.get("paid_from_account_currency")
+	currency = payout_currency(pe)
 	if mode == source.mode and not currency:
 		return True
 	receipt = frappe.db.get_value(
@@ -427,16 +427,21 @@ def approve(payment_entry, supervisor_user, supervisor_pin):
 
 
 def home_amount(pe, currency):
-	return float(
-		pe.get("base_paid_amount")
-		or (pe.received_amount if pe.get("paid_to_account_currency") == currency else pe.paid_amount)
-	)
+	if pe.get("base_paid_amount") is not None:
+		return float(pe.base_paid_amount)
+	if pe.get("paid_to_account_currency") == currency and pe.get("received_amount") is not None:
+		return float(pe.received_amount)
+	if pe.get("paid_amount") is not None:
+		if pe.get("paid_from_account_currency") == currency:
+			return float(pe.paid_amount)
+		rate = Decimal(str(pe.get("source_exchange_rate") or 0))
+		if rate.is_finite() and rate > 0:
+			return float(Decimal(str(pe.paid_amount)) * rate)
+	return None
 
 
 def active_holds(folio, currency, *, lock=False):
-	"""Credit reserved by open native requests, in property currency."""
-	from decimal import Decimal
-
+	"""Home-currency holds by receipt. None means an active hold has no verifiable value."""
 	rows = frappe.db.get_values(
 		"Payment Entry",
 		{
@@ -451,6 +456,8 @@ def active_holds(folio, currency, *, lock=False):
 		[
 			"kamra_correction_row",
 			"base_paid_amount",
+			"paid_from_account_currency",
+			"source_exchange_rate",
 			"received_amount",
 			"paid_to_account_currency",
 			"paid_amount",
@@ -461,18 +468,20 @@ def active_holds(folio, currency, *, lock=False):
 	holds = {}
 	for row in rows:
 		key = row.kamra_correction_row
-		holds[key] = holds.get(key, Decimal(0)) + Decimal(str(home_amount(row, currency)))
+		amount = home_amount(row, currency)
+		total = holds.get(key, Decimal(0))
+		holds[key] = total + Decimal(str(amount)) if total is not None and amount is not None else None
 	return holds
 
 
 def check_reserved_credit(doc, pe):
 	"""A new charge or refund can change the available credit while approval is pending."""
-	from decimal import Decimal
-
 	from kamra.ledger import _currency_places, home_currency
 	from kamra.payment_transfers import _remaining_transferable
 
 	holds = active_holds(doc.name, home_currency(doc.property), lock=True)
+	if None in holds.values():
+		frappe.throw("An existing refund has no verified home-currency amount.")
 	source = next(p for p in doc.payments if p.name == pe.kamra_correction_row)
 	remaining = _remaining_transferable(doc, source, _currency_places(doc.property))
 	if sum(holds.values()) > Decimal(str(-folio_balance(doc))) or holds.get(source.name, 0) > remaining:
@@ -488,7 +497,7 @@ def within_limit(pe, doc):
 		and not pe.kamra_cross_tender
 		and not pe.get("kamra_agent_origin")
 		and "Kamra Agent" not in frappe.get_roles(pe.owner)
-		and 0 < home_amount(pe, home_currency(doc.property)) <= limit
+		and 0 < (home_amount(pe, home_currency(doc.property)) or 0) <= limit
 	)
 
 
@@ -675,6 +684,7 @@ def options(doc):
 		"paid_to_account_currency",
 		"base_paid_amount",
 		"paid_from_account_currency",
+		"source_exchange_rate",
 		"mode_of_payment",
 		"kamra_cross_tender",
 		"kamra_correction_lane",
@@ -729,7 +739,7 @@ def options(doc):
 			"Pay Out Refund" in transitions
 			and pe.workflow_state == "Refund Approved"
 			and pe.custom_refund_approved_amount == pe.base_paid_amount
-			and pe.base_paid_amount > 0
+			and (pe.base_paid_amount or 0) > 0
 		) or (
 			"Refund Within Limit" in transitions and pe.workflow_state == "Draft" and within_limit(entry, doc)
 		)
@@ -794,7 +804,8 @@ def options(doc):
 		if p.amount <= 0 or p.payment_kind == "Security Deposit" or (bridge and not p.get("payment_entry")):
 			continue
 		left = float(_remaining_transferable(doc, p, places))
-		held = float(reserved.get(p.name, 0))
+		held = reserved.get(p.name, 0)
+		held = float(held) if held is not None else None
 		tenders.append(
 			dict(
 				row=p.name,
@@ -805,12 +816,12 @@ def options(doc):
 				received=p.amount,
 				refunded=float(p.amount) - left,
 				reserved=held,
-				refundable=max(0, left - held),
+				refundable=max(0, left - held) if held is not None else 0,
 				payment_entry=p.get("payment_entry"),
 				currency=home,
 			)
 		)
-	available = max(0, due - float(sum(reserved.values())))
+	available = 0 if None in reserved.values() else max(0, due - float(sum(reserved.values())))
 	action(
 		"refund_local",
 		not bridge and reader and till["open"] and due > 0 and bool(tenders),
