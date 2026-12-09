@@ -9,7 +9,16 @@ from kamra.tests.audit_fixtures import PROP_A, PROP_B, TODAY, AuditTestCase, d, 
 
 
 def tender(mode, amount, txns=1, **fields):
-	return {"mode": mode, "amount": amount, "txns": txns, **fields}
+	return {
+		"outlet": "bar",
+		"outlet_name": "Bar",
+		"mode": mode,
+		"amount": amount,
+		"txns": txns,
+		"is_room_charge": False,
+		"is_direct_bill": False,
+		**fields,
+	}
 
 
 class TestCollectionBasis(AuditTestCase):
@@ -26,7 +35,7 @@ class TestCollectionBasis(AuditTestCase):
 			self.folios[prop] = folio.name
 
 	def receipt(self, mode, amount, prop=PROP_A, day=TODAY, **fields):
-		frappe.get_doc(
+		row = frappe.get_doc(
 			{
 				"doctype": "Folio Payment",
 				"parenttype": "Folio",
@@ -37,7 +46,9 @@ class TestCollectionBasis(AuditTestCase):
 				"amount": amount,
 				**fields,
 			}
-		).db_insert()
+		)
+		row.db_insert()
+		return row.name
 
 	def test_outlet_only_day(self):
 		data = collections(PROP_A, TODAY, TODAY, [tender("Cash", 30000)])
@@ -65,6 +76,12 @@ class TestCollectionBasis(AuditTestCase):
 			],
 			"outlets": [
 				{
+					"outlet": "bar",
+					"name": "Bar",
+					"food": 0,
+					"beverage": 0,
+					"total": 0,
+					"bills": 0,
 					"direct_payments": 677750,
 					"to_rooms": 60000,
 					"direct_bill": 256000,
@@ -72,9 +89,15 @@ class TestCollectionBasis(AuditTestCase):
 				}
 			],
 		}
-		with patch("kamra.outlet_checks.outlet_revenue_summary", return_value=summary) as hook:
+		with patch("kamra.erp_bridge.bridge_call", return_value=summary) as hook:
 			data = collections(PROP_A, TODAY, TODAY)
-		hook.assert_called_once_with(PROP_A, TODAY, TODAY)
+		hook.assert_called_once_with(
+			"hospitality_kamra.outlet_revenue_summary",
+			response_types=(dict,),
+			property=PROP_A,
+			from_date=TODAY,
+			to_date=TODAY,
+		)
 		self.assertEqual((data["outlets"], data["total"]), (677750, 677750))
 		self.assertEqual(
 			{r["mode"]: r["amount"] for r in data["transfers"]},
@@ -101,16 +124,17 @@ class TestCollectionBasis(AuditTestCase):
 		self.receipt("Foreign Cash", 18.75, prop=PROP_B, currency="EUR", fx_amount=15)
 		days = {TODAY: 1200, d(1): 1500}
 
-		def provider(prop, start, end):
+		def provider(method, *, property, from_date, to_date, response_types):
 			return {
+				"outlets": [],
 				"payments_by_mode": [
 					tender("Mobile Money", v)
 					for day, v in days.items()
-					if prop == PROP_A and start <= day <= end
-				]
+					if property == PROP_A and from_date <= day <= to_date
+				],
 			}
 
-		with patch("kamra.outlet_checks.outlet_revenue_summary", side_effect=provider):
+		with patch("kamra.erp_bridge.bridge_call", side_effect=provider):
 			whole = collections(PROP_A, TODAY, d(1))
 			daily = [collections(PROP_A, day, day) for day in days]
 			other = collections(PROP_B, TODAY, d(1))
@@ -127,7 +151,110 @@ class TestCollectionBasis(AuditTestCase):
 	def test_unavailable_outlets(self):
 		self.receipt("Bank Transfer", 50)
 		for hook in ({"return_value": None}, {"side_effect": ValueError("invalid provider summary")}):
-			with patch("kamra.outlet_checks.outlet_revenue_summary", **hook):
+			with patch("kamra.erp_bridge.bridge_call", **hook):
 				data = collections(PROP_A, TODAY, TODAY)
 			self.assertEqual(data["total"], 50)
 			self.assertTrue(data["warnings"])
+
+	def test_opening_correction_on_later_day(self):
+		original = self.receipt("Cash", 100, reference="opening-deposit:X")
+		self.receipt("Cash", -100, day=d(1), refund_of=original, reference="Correct imported advance")
+		day = collections(PROP_A, d(1), d(1), [])
+		self.assertEqual((day["front_desk"], day["total"], day["opening_receipts"]), (0, 0, -100))
+		period = collections(PROP_A, TODAY, d(1), [])
+		self.assertEqual((period["front_desk"], period["opening_receipts"]), (0, 0))
+		regular = self.receipt("Cash", 40)
+		self.receipt("Cash", -15, day=d(1), refund_of=regular)
+		self.assertEqual(collections(PROP_A, d(1), d(1), [])["front_desk"], -15)
+
+	def test_outlet_openings_from_bridge(self):
+		rows = [
+			tender("Cash", 25, reference="opening-deposit:X"),
+			tender("Prior-system advance", 15),
+		]
+		summary = {
+			"payments_by_mode": rows,
+			"outlets": [
+				{
+					"outlet": "bar",
+					"name": "Bar",
+					"bills": 2,
+					"food": 0,
+					"beverage": 0,
+					"total": 0,
+					"direct_payments": 40,
+				}
+			],
+		}
+		with patch("kamra.erp_bridge.bridge_call", return_value=summary):
+			for source in (None, rows):
+				with self.subTest(source=source):
+					data = collections(PROP_A, TODAY, TODAY, source)
+					self.assertEqual((data["outlets"], data["total"], data["opening_receipts"]), (0, 0, 40))
+
+	def test_settled_payment_link(self):
+		self.receipt("Payment Link", 50)
+		data = collections(PROP_A, TODAY, TODAY, [])
+		self.assertEqual((data["front_desk"], data["total"], data["warnings"]), (50, 50, []))
+
+	def test_partial_outlet_detail_across_days(self):
+		def report(end, amount):
+			return {
+				"outlets": [{"outlet": "bar", "direct_payments": amount}],
+				"payments_by_mode": [tender("Cash", 20, outlet="bar")] if end == d(1) else [],
+			}
+
+		day_one = collections(PROP_A, TODAY, TODAY, report(TODAY, 10))
+		day_two = collections(PROP_A, d(1), d(1), report(d(1), 20))
+		period = collections(PROP_A, TODAY, d(1), report(d(1), 30))
+		self.assertEqual((day_one["outlets"], day_two["outlets"]), (10, 20))
+		self.assertEqual(period["total"], day_one["total"] + day_two["total"])
+		self.assertEqual(
+			{row["mode"]: row["outlets"] for row in period["modes"]}, {"Cash": 20, "Direct Payments": 10}
+		)
+
+	def test_company_credit_already_covers_direct_bill(self):
+		summary = {
+			"payments_by_mode": [tender("Company Credit", 60, outlet="bar")],
+			"outlets": [{"outlet": "bar", "direct_bill": 60}],
+		}
+		data = collections(PROP_A, TODAY, TODAY, summary)
+		self.assertEqual((data["total"], sum(row["amount"] for row in data["transfers"])), (0, 60))
+
+
+class TestBridgeOpeningReversal(AuditTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from frappe.custom.doctype.custom_field.custom_field import create_custom_field
+
+		for fieldname in ("payment_entry", "reversal_of"):
+			if not frappe.get_meta("Folio Payment").has_field(fieldname):
+				field = create_custom_field(
+					"Folio Payment", {"fieldname": fieldname, "label": fieldname, "fieldtype": "Data"}
+				)
+				cls.addClassCleanup(frappe.delete_doc, "Custom Field", field.name, force=True)
+
+	def test_erp_reversal_resolves_prior_payment_entry(self):
+		make_property(PROP_A, currency="USD")
+		folio = frappe.get_doc(
+			{"doctype": "Folio", "name": frappe.generate_hash(length=12), "property": PROP_A}
+		)
+		folio.db_insert()
+		for day, amount, fields in [
+			(TODAY, 100, {"payment_entry": "PE-X", "mode": "Prior-system advance"}),
+			(d(1), -100, {"reversal_of": "PE-X", "mode": "Cash", "reference": "Correction"}),
+		]:
+			frappe.get_doc(
+				{
+					"doctype": "Folio Payment",
+					"parenttype": "Folio",
+					"parentfield": "payments",
+					"parent": folio.name,
+					"posting_date": day,
+					"amount": amount,
+					**fields,
+				}
+			).db_insert()
+		data = collections(PROP_A, d(1), d(1), [])
+		self.assertEqual((data["front_desk"], data["opening_receipts"]), (0, -100))
