@@ -3,8 +3,8 @@
     bill and posts as an allowance (kamra.api.post_discount), so the
     property's allowance approval and voucher serials apply. */
 
-import { useEffect, useState } from "react"
-import { call } from "../lib/api"
+import { useEffect, useMemo, useState } from "react"
+import { call, newIdempotencyKey } from "../lib/api"
 import { cur, fmtAmount, moneyLocale, moneyStep } from "../lib/money"
 import { serverError } from "../lib/resource"
 import { isNoRoomNights } from "../lib/discountHint"
@@ -71,6 +71,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
   const contractCurrency = stayCurrency?.folio === folio ? stayCurrency.currency : null
   const foreignEntry = !d.beneficiary && !promo && d.kind === "Amount" && foreignSelection?.folio === folio
   const discountCurrency = foreignEntry && foreignSelection.currency === contractCurrency ? contractCurrency : null
+  const submissionKey = useMemo(newIdempotencyKey, [folio, d, discountCurrency, pin])
   const entryCurrency = (foreignEntry ? foreignSelection.currency : currency) || undefined
   const entryLabel = (foreignEntry ? foreignSelection.currency : sym.trim())
   const params = d.beneficiary.trim()
@@ -191,7 +192,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
         <Button variant="outline" disabled={!canGive}
           onClick={() => act(async () => {
             const r = await call<{ pending?: boolean }>("kamra.api.post_discount", {
-              ...params, reason: d.reason.trim(), reason_code: d.reason_code || undefined,
+              ...params, idempotency_key: submissionKey, reason: d.reason.trim(), reason_code: d.reason_code || undefined,
               pin: pin || undefined, supervisor: d.supervisor || undefined, supervisor_pin: d.supervisorPin || undefined,
             }).catch((e) => {
               // a manager gives it: their own PIN signs it, like an allowance

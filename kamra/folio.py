@@ -678,11 +678,18 @@ def _rounded_grand_total(folio, charges, tax):
 
 
 def allowance_balance_after(folio, balance_now, amount, gst_rate):
+	return allowances_balance_after(folio, balance_now, [{"amount": amount, "gst_rate": gst_rate}])
+
+
+def allowances_balance_after(folio, balance_now, lines):
 	"""Apply the proposed credit to the document before rounding its new total."""
 	if _is_closed_or_invoiced(folio):
 		frappe.throw(frappe._("This folio has been invoiced. Post charges and adjustments on a new billing window."))
-	credit = Decimal(str(amount))
-	reversal = credit * Decimal(str(gst_rate or 0)) / 100
+	credit = reversal = Decimal(0)
+	for line in lines:
+		amount = Decimal(str(line["amount"]))
+		credit += amount
+		reversal += amount * Decimal(str(line["gst_rate"] or 0)) / 100
 	balance = Decimal(str(balance_now))
 	charges, tax = _charge_totals(folio.charges)
 	grand = folio.get("grand_total")
@@ -3391,10 +3398,49 @@ def _business_date(property: str) -> str:
 	return str(get_business_date(property))
 
 
+# An identity check keeps JSON document flags from authorizing a credit.
+_APPROVED_ALLOWANCE = object()
+
+
+def guard_allowance_credit(folio, before):
+	if _is_closed_or_invoiced(before or folio) or (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
+		return
+	old = {row.name: row for row in before.charges} if before else {}
+	amount_delta = tax_delta = Decimal(0)
+	for row in folio.charges or ():
+		if row.charge_type not in ("Allowance", "Discount"):
+			continue
+		amount = Decimal(str(row.amount or 0))
+		if amount >= 0:
+			continue
+		tax = _line_tax(row, amount)
+		previous = old.get(row.name)
+		if previous:
+			prior_amount = Decimal(str(previous.amount or 0))
+			amount -= prior_amount
+			tax -= _line_tax(previous, prior_amount)
+		if amount + tax < 0:
+			amount_delta += amount
+			tax_delta += tax
+	if amount_delta + tax_delta < 0:
+		charges, tax = _charge_totals(folio.charges)
+		grand = _rounded_grand_total(folio, charges, tax)
+		without_credit = _rounded_grand_total(folio, charges - amount_delta, tax - tax_delta)
+		balance = grand - _payments_total(folio)
+		previous_balance = Decimal(str(before.balance or 0)) if before else Decimal(0)
+		if grand < without_credit and balance < min(0, previous_balance):
+			from kamra.localization import money_text
+			message = frappe._(
+				"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
+				"To give money back, approve this credit and then refund it."
+			).format(money_text(folio.property, abs(balance)))
+			frappe.throw(f"[KMR-ALW-010] {message}")
+
+
 def post_allowance(folio_name: str, amount: float, reason: str,
                    gst_rate: float = 0, approver: str | None = None,
                    requested_by: str | None = None,
-                   serial: str | None = None, *, transaction_code: str | None = None,
+                   serial: str | None = None, *, approved_credit: bool = False, transaction_code: str | None = None,
                    contract_currency: str | None = None, contract_fx_rate: float | None = None,
                    contract_fx_date: str | None = None) -> str:
 	"""A negative adjustment against a specific folio - the hotel writes off
@@ -3430,6 +3476,8 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 	})
 	_recalculate(folio)
 	from kamra.ledger import save_folio
+	if approved_credit:
+		folio.flags.approved_allowance = _APPROVED_ALLOWANCE
 	save_folio(folio)
 	from kamra.localization import money_text
 	from kamra.savings import log_action

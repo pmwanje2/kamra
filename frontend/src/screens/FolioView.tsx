@@ -13,7 +13,7 @@ import ReceiptTransferDialog from "../components/ReceiptTransferDialog"
 import CreditRebillDialog from "../components/CreditRebillDialog"
 import { ResponsiveList, Popin } from "../components/ui/responsive-list"
 import { flushSync } from "react-dom"
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ArrowRightLeft, Printer } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
@@ -245,7 +245,6 @@ interface InvoiceData {
   credited_amount?: number
   credit_notes?: string[]
   credit_status?: "Credited" | "Partially credited" | null
-  settlement?: { clearable?: boolean }
   settlement_balance?: number
   net_collectible_balance?: number
   summary_by_head: {
@@ -518,6 +517,7 @@ function LiveFolioView() {
   const [allowanceNote, setAllowanceNote] = useState<string | null>(null)
   const [allowanceKey, setAllowanceKey] = useState(0)
   const [allowancePin, setAllowancePin] = useState<string | null>(null)
+  const creditSubmission = useMemo(newIdempotencyKey, [name, allowance, allowancePin])
   const [panel, setPanel] = useState<"company" | "share" | null>(null)
   const [shares, setShares] = useState<Record<string, string>>({})
   const { ensureUnlocked, status: pinStatus } = useCashierAuth(folioProperty)
@@ -2181,8 +2181,6 @@ function LiveFolioView() {
                     {t("This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.",
                       { after: fmtMoney(Math.abs(creditAfter), money) })}
                   </p>}
-                  {createsCredit && data.settlement?.clearable &&
-                    <p>{t("You can clear the payment difference at check-out.")}</p>}
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="flex flex-col gap-1 text-sm">
@@ -2255,6 +2253,7 @@ function LiveFolioView() {
                         const r = await call<{ pending?: boolean; message?: string }>("kamra.api.post_allowance", withPin({
                           folio: folio.name,
                           amount: creditAmount,
+                          idempotency_key: creditSubmission,
                           reason: allowance.reason.trim(),
                           gst_rate: Number(allowance.gst_rate),
                           reason_code: allowance.reason_code || undefined,
