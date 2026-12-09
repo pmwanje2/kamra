@@ -352,7 +352,7 @@ export async function call<T = unknown>(
     // Match server-localized quotations and cancellation notices to the desk language.
     params = { ...params, _lang: getLang() }
   }
-  if (method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room" || method === "kamra.api.approve_folio_refund") {
+  if (method === "kamra.packages.reconcile_package_allowances" || method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room" || method === "kamra.api.approve_folio_refund") {
     const { supervisor_pin, pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? supervisor_pin }
   }

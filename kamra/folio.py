@@ -2226,13 +2226,25 @@ def _room_posting_budget(res, rate, gst, quote, *, use_quote, package):
 	return float(room), room_gross, {"included": (fee, fee_vat, quote.get("levy_gst_rate") if use_quote else None)}
 
 
+def allowance_night_split(res, pkg, day, redeemed, *, reconciliation_sale_keys=None, sale_postings=None):
+	from kamra.packages import split_package_night
+
+	day_use = _day_use_room_charge(res, day)
+	rate, gst, current = (*day_use[:2], None) if day_use else _overnight_rate(res, day)
+	quote = _quoted_room_night(res, day)
+	rate, sold_gross, _ = _room_posting_budget(res, _posting_rate(rate, gst, res.property), gst,
+		quote, use_quote=not current and not day_use, package=pkg)
+	return split_package_night(res, pkg, rate, day, gst_rate=quote.get("room_gst_rate", gst),
+		redeemed=redeemed, sold_gross=sold_gross, reconciliation_sale_keys=reconciliation_sale_keys,
+		sale_postings=sale_postings)
+
+
 def provision_allowances(res, date):
 	"""Open today's POS entitlements without posting tonight's room or element charges."""
 	from kamra.packages import (
 		_ensure_allowance_record,
 		active_package_for_reservation,
 		redeemed_by_element,
-		split_package_night,
 		void_unsold_provisional,
 	)
 
@@ -2248,13 +2260,7 @@ def provision_allowances(res, date):
 	if pkg.get("doctype") == "Meal Plan" and _charge_posted(res.name, "Room", day):
 		void_unsold_provisional(res, day=day)
 		return
-	day_use = _day_use_room_charge(res, day)
-	rate, gst, current = (*day_use[:2], None) if day_use else _overnight_rate(res, day)
-	quote = _quoted_room_night(res, day)
-	rate, sold_gross, _ = _room_posting_budget(res, _posting_rate(rate, gst, res.property), gst,
-		quote, use_quote=not current and not day_use, package=pkg)
-	split = split_package_night(res, pkg, rate, day, gst_rate=quote.get("room_gst_rate", gst),
-		redeemed=redeemed_by_element(res.name, day), sold_gross=sold_gross)
+	split = allowance_night_split(res, pkg, day, redeemed_by_element(res.name, day))
 	keep = []
 	for item in split["elements"]:
 		_ensure_allowance_record(res, pkg, item, day)
