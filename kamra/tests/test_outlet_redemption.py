@@ -191,6 +191,14 @@ class TestOutletRedemption(AuditTestCase):
 
 class TestOpeningCredit(IntegrationTestCase):
 	def test_two_sessions_see_one_opening_credit(self):
+		mode = frappe.db.sql("SELECT @@SESSION.innodb_snapshot_isolation")[0][0]
+		self.addCleanup(frappe.db.sql, "SET SESSION innodb_snapshot_isolation=%s", (mode,))
+		for snapshot_isolation in (1, 0):
+			with self.subTest(snapshot_isolation=snapshot_isolation):
+				frappe.db.sql("SET SESSION innodb_snapshot_isolation=%s", (snapshot_isolation,))
+				self._spend_from_stale_snapshot(snapshot_isolation)
+
+	def _spend_from_stale_snapshot(self, snapshot_isolation):
 		from kamra.tests.test_advance_3dp_precision_r12 import receipt_fixture
 		from kamra.tests.test_invoice_corrections import _second_connection
 
@@ -205,18 +213,28 @@ class TestOpeningCredit(IntegrationTestCase):
 				"allocated_amount": 10, "status": "Open",
 			}).insert()
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish two-session fixture
-			self.assertEqual(frappe.db.sql("SELECT @@tx_isolation")[0][0], "REPEATABLE-READ")
+			self.assertEqual(frappe.db.sql("SELECT @@SESSION.tx_isolation, @@SESSION.innodb_snapshot_isolation")[0],
+			                 ("REPEATABLE-READ", snapshot_isolation))
 			filters = {"ledger": "Package", "source_name": row.name}
 			self.assertFalse(frappe.db.exists("Folio Ledger Entry", filters))
 			lines = [{"row": row.name, "amount": 3}]
 			first = _second_connection()
 			try:
 				with patch.object(frappe.local, "db", first):
+					first.sql("SET SESSION innodb_snapshot_isolation=%s", (snapshot_isolation,))
 					packages.apply_outlet_redemption(res.name, lines, res.name + "-1", TODAY, "Cafe")
 					first.commit()
 			finally:
 				first.close()
-			packages.apply_outlet_redemption(res.name, lines, res.name + "-2", TODAY, "Cafe")
+			second_sale = (res.name, lines, res.name + "-2", TODAY, "Cafe")
+			if snapshot_isolation:
+				with self.assertRaises(frappe.QueryDeadlockError) as conflict:
+					packages.apply_outlet_redemption(*second_sale)
+				self.assertEqual(conflict.exception.__cause__.args[0], 1020)
+				# The caller owns the transaction. Retry the identical sale in a fresh request.
+				frappe.db.rollback()
+			posted = packages.apply_outlet_redemption(*second_sale)
+			self.assertEqual(packages.apply_outlet_redemption(*second_sale), posted)
 			entries = frappe.db.sql("""SELECT credit, debit FROM `tabFolio Ledger Entry`
 				WHERE ledger='Package' AND source_name=%s FOR UPDATE""", row.name)
 			self.assertEqual(sorted(entries), [(0, 3), (0, 3), (10, 0)])

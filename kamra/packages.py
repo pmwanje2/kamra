@@ -616,7 +616,9 @@ def post_package_night_split(
 
 
 def _get_reservation_checked(reservation: str, *, for_update=False):
-	if not frappe.db.exists("Reservation", reservation):
+	# get_doc also checks existence. A separate plain read here would start
+	# a repeatable-read snapshot before the writer acquires the stay lock.
+	if not reservation:
 		frappe.throw(_("Reservation {0} not found.").format(reservation), frappe.DoesNotExistError)
 	res = frappe.get_doc("Reservation", reservation, for_update=for_update)
 	assert_property_access(res.property)
@@ -1379,7 +1381,10 @@ def _outlet_result(source_ref, amounts):
 @frappe.whitelist(methods=["POST"])
 @require_roles(*_OUTLET_ROLES)
 def apply_outlet_redemption(reservation: str, allocations, source_ref: str, service_date: str, outlet: str):
-	"""Debit the specified allowances, rejecting the entire sale if any line cannot be covered."""
+	"""Debit the specified allowances, rejecting the entire sale if any line cannot be covered.
+
+	On a database snapshot conflict, retry the same source_ref in a fresh transaction.
+	"""
 	source_ref = (source_ref or "").strip()
 	res = _get_reservation_checked(reservation, for_update=True)
 	unit = minor_unit(res.property)
