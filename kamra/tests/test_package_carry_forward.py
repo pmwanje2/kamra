@@ -56,7 +56,7 @@ class TestPackageCarryForward(unittest.TestCase):
 		spec = importlib.util.find_spec("kamra.packages")
 		self.packages = importlib.util.module_from_spec(spec)
 		spec.loader.exec_module(self.packages)
-		self.packages._get_reservation_checked = lambda name: self.res
+		self.packages._get_reservation_checked = lambda name, **kwargs: self.res
 		self.add_row("B", "2026-03-01")
 
 	def add_row(self, name, day):

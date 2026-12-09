@@ -217,6 +217,31 @@ def redeemed_by_element(reservation, day):
 		for_update=True, ignore_permissions=True).run())
 
 
+def _cap_inclusions(items, field, budget, redeemed, unit):
+	"""Reserve spent credit, then prorate only the unspent part in currency units."""
+	total = sum((item[field] for item in items), Decimal(0))
+	if total <= budget or not items:
+		return
+	floors = []
+	for item in items:
+		spent = _quantize((redeemed or {}).get(item["element_row"]), unit)
+		if field == "gross":
+			spent += _quantize(spent * _dec(item["gst_rate"]) / 100, unit)
+		floors.append(min(spent, item[field]))
+	reserved = sum(floors)
+	if reserved > budget:
+		frappe.throw(_("The night value is below the package credit already redeemed."))
+	allocated = weight = Decimal(0)
+	for item, floor in zip(items, floors, strict=True):
+		weight += item[field] - floor
+		through = _quantize((budget - reserved) * weight / (total - reserved), unit)
+		item[field] = floor + through - allocated
+		allocated = through
+		if field == "gross":
+			net = _quantize(item["gross"] / (1 + _dec(item["gst_rate"]) / 100), unit)
+			item["amount"] = max(net, _dec((redeemed or {}).get(item["element_row"])))
+
+
 def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None, redeemed=None) -> dict:
 	"""Split a package night deterministically into Room Net + due Package Elements.
 
@@ -301,33 +326,15 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 		# Allocate the advertised gross to inclusions first; only the residual
 		# belongs to accommodation and attracts the room's tax rate.
 		gross = _quantize(sold_gross, unit)
-		allowances = sum((item["gross"] for item in included_items), Decimal(0))
-		allocated = weight = Decimal(0)
+		_cap_inclusions(included_items, "gross", gross, redeemed, unit)
 		for item in included_items:
-			weight += item["gross"]
-			if allowances > gross:
-				# Rounded cumulative shares conserve the cap, including at 0dp.
-				share = _quantize(gross * weight / allowances, unit) - allocated
-				item["amount"] = _quantize(share / (1 + _dec(item["gst_rate"]) / 100), unit)
-			else:
-				share = item["gross"]
-			allocated += share
-			item["gst_amount"] = share - item["amount"]
-		room_gross = gross - allocated
+			item["gst_amount"] = item["gross"] - item["amount"]
+		room_gross = gross - sum((item["gross"] for item in included_items), Decimal(0))
 		room_net = _quantize(room_gross / (1 + _dec(gst_rate) / 100), unit)
 		total_dec = room_net + sum((item["amount"] for item in included_items), Decimal(0))
 
-	included_total = sum((i["amount"] for i in included_items), Decimal(0))
-	if included_total > total_dec and included_items:
-		# Each item takes the difference between two rounded cumulative
-		# shares. The last cumulative share equals the available net.
-		allocated = weight = Decimal(0)
-		for item in included_items:
-			weight += item["amount"]
-			through = _quantize(total_dec * weight / included_total, unit)
-			item["amount"] = through - allocated
-			allocated = through
-		included_total = allocated
+	_cap_inclusions(included_items, "amount", total_dec, redeemed, unit)
+	included_total = sum((item["amount"] for item in included_items), Decimal(0))
 
 	room_net = (total_dec - included_total).quantize(unit, rounding=ROUND_HALF_UP)
 	addon_total = sum((i["amount"] for i in addon_items), Decimal(0))
@@ -408,10 +415,9 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str, *, fo
 	existing = frappe.db.get_value("Reservation Package Allowance", {"idempotency_key": key},
 		["name", "status"], as_dict=True, for_update=True)
 	if not existing:
-		# Older rows may predate posting keys. Match the source child as well as
-		# its label so a replacement meal plan cannot claim the old allocation.
+		# A source child keeps its identity when its display label changes.
 		existing = frappe.db.get_value("Reservation Package Allowance", {
-			"reservation": res.name, "business_date": bd_str, "element_name": el_item["element_name"],
+			"reservation": res.name, "business_date": bd_str,
 			"package_element": el_item["element_row"], "idempotency_key": ("is", "not set"),
 		}, ["name", "status"], as_dict=True, for_update=True)
 		if existing:
@@ -564,10 +570,10 @@ def post_package_night_split(
 	}
 
 
-def _get_reservation_checked(reservation: str):
+def _get_reservation_checked(reservation: str, *, for_update=False):
 	if not frappe.db.exists("Reservation", reservation):
 		frappe.throw(_("Reservation {0} not found.").format(reservation), frappe.DoesNotExistError)
-	res = frappe.get_doc("Reservation", reservation)
+	res = frappe.get_doc("Reservation", reservation, for_update=for_update)
 	assert_property_access(res.property)
 	return res
 
@@ -634,7 +640,9 @@ def consume_package_allowance(
 	"""Apply an outlet charge against open package allowances; post ONLY excess to the folio."""
 	from kamra.ledger import record_package_allowance
 
-	res = _get_reservation_checked(reservation)
+	res = _get_reservation_checked(reservation, for_update=True)
+	if res.status != "Checked In":
+		frappe.throw(_("Package credit can only be redeemed during a checked-in stay."))
 	unit = minor_unit(res.property)
 	req_amount = _quantize(amount, unit)
 	if req_amount <= 0:
@@ -642,23 +650,22 @@ def consume_package_allowance(
 	if not transaction_code and not element_type:
 		frappe.throw(_("Provide a Transaction Code or Element Type for allowance consumption."))
 
-	bd = str(getdate(business_date or get_business_date(res.property)))
+	open_day = str(get_business_date(res.property))
+	bd = str(getdate(business_date or open_day))
 	src_ref = (source_ref or "").strip()
 	overage_key = f"pkgover:{res.name}:{src_ref}" if src_ref else None
 
-	# Lock reservation and all its allowance rows FOR UPDATE before idempotency check or mutation.
-	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
-	if res.get("status") == "Checked In" and bd == str(get_business_date(res.property)):
+	if bd == open_day:
 		from kamra.folio import refresh_allowances
-		refresh_allowances(res.reload(), bd)
+		refresh_allowances(res, bd)
 	all_rows = frappe.db.sql(
 		"""
-		SELECT name, business_date, creation, consumption_day, consumption_date, valid_until, element_name, element_type,
+		SELECT name, business_date, consumption_day, consumption_date, valid_until, element_name, element_type,
 		       transaction_code, charge_type, allocated_amount,
 		       consumed_amount, overage_amount, status, consumed_refs
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s
-		ORDER BY valid_until ASC, business_date ASC, creation ASC
+		ORDER BY COALESCE(valid_until, business_date) ASC, business_date ASC, name ASC
 		FOR UPDATE
 		""",
 		{"res": res.name, "prop": res.property},
@@ -667,7 +674,7 @@ def consume_package_allowance(
 
 	carry_forward = _carries_forward_within_stay(res)
 	service_day = getdate(bd)
-	if not business_date:
+	if bd == open_day:
 		from kamra.no_show import property_now
 
 		# A late audit keeps the ledger open on yesterday, but breakfast is served today.
@@ -677,7 +684,7 @@ def consume_package_allowance(
 
 	def _matches_scope(row) -> bool:
 		start, end = _consumption_window(row, res.check_out_date, carry_forward)
-		if res.get("status") == "Checked Out" or start is None or not start <= service_day <= end:
+		if start is None or not start <= service_day <= end:
 			return False
 		if transaction_code and row.transaction_code != transaction_code:
 			return False
@@ -710,10 +717,8 @@ def consume_package_allowance(
 			}
 
 	rows = [r for r in all_rows if r.status == "Open" and _matches_scope(r)]
-	if any(not r.valid_until for r in rows):
-		# During backfill, sort missing expiries by the same effective window.
-		rows.sort(key=lambda r: (getdate(r.valid_until) if r.valid_until else
-		                         _consumption_window(r, res.check_out_date, carry_forward)[1], r.business_date, r.creation))
+	if any(not row.valid_until for row in rows):
+		rows.sort(key=lambda row: (getdate(row.valid_until or row.business_date), getdate(row.business_date), row.name))
 
 	remaining_to_cover = req_amount
 	absorbed_total = Decimal(0)

@@ -3229,7 +3229,7 @@ class Reservation(Document):
 					frappe.db.set_value("Reservation Package Allowance",
 						{"reservation": self.name, "status": ("in", ["Open", "Consumed"])},
 						"valid_until", self.check_out_date)
-				refresh_allowances(self, get_business_date(self.property))
+				refresh_allowances(self, max(getdate(self.check_in_date), getdate(get_business_date(self.property))))
 			return
 		if self.status == "Cancelled" or (old_status == "Checked In" and self.status == "Confirmed"):
 			from kamra.packages import void_unsold_provisional
