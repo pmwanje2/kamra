@@ -20,9 +20,9 @@ const pack = {
 function structured(version = 3, changes: Record<string, unknown> = {}) {
   return renderToStaticMarkup(<StructuredPack p={{...pack, version, ...changes}} printedBy="Auditor" printedAt={new Date("2026-12-08T23:00:00Z")} />)
 }
-function report(key: string, version: number) {
+function report(key: string, version: number, changes: Record<string, unknown> = {}) {
   const Body = REPORTS.find(r => r.key === key)!.Body
-  return renderToStaticMarkup(<Body p={{...pack, version}} />)
+  return renderToStaticMarkup(<Body p={{...pack, version, ...changes}} />)
 }
 
 describe("saved Night Audit Pack versions", () => {
@@ -155,5 +155,45 @@ describe("average check by outlet in the printed Settlement table", () => {
   it("uses each current row when a name-only snapshot is ambiguous", () => {
     const outlet = {...fixture.outlets[0], outlet: "Grill", average_check: 99}
     expect(averages({period_payload: {...fixture, outlets: [outlet]}})).toEqual([["Grill (A)", "10.00"], ["Grill (B)", "20.00"]])
+  })
+})
+
+describe("printing the saved K-F1 pack", () => {
+  const warnings = [
+    {code: "unallocated_9100", severity: "warning", message: "Allowance lines have no department mapping", day_count: 0, mtd_count: 2},
+    {code: "ooo_history_incomplete", severity: "warning", message: "Out-of-order room supply history is incomplete"},
+    {code: "no_room_vat", severity: "info", message: "No VAT set on room charges"},
+  ]
+  const fields = {
+    room_charges: [charges[0]],
+    billed_ahead_room_charges: charges.slice(1).map((r, i) => ({...r, guest_name: "Future guest " + (i + 1)})),
+    billed_ahead_charges: undefined,
+    warnings,
+  }
+  const printView = (view: string) => {
+    const html = view === "occupancy" ? report(view, 3, fields) : structured(3, fields)
+    return new DOMParser().parseFromString(html, "text/html")
+  }
+  it.each(["occupancy", "structured"])("prints both saved charge lists in %s", view => {
+    const doc = printView(view)
+    const bodyFor = (heading: string) => [...doc.querySelectorAll("h4")].find(el => el.textContent === heading)
+      ?.nextElementSibling?.querySelector("tbody")
+    expect(bodyFor("Rooms served")?.rows).toHaveLength(1)
+    expect(bodyFor("Billed ahead today")?.rows).toHaveLength(2)
+    expect(bodyFor("Billed ahead today")?.textContent).toContain("Future guest 2")
+  })
+  it.each(["occupancy", "structured"])("prints structured warnings in %s", view => {
+    const doc = printView(view)
+    for (const w of warnings) {
+      expect(doc.body.textContent).toContain(w.code)
+      expect(doc.body.textContent).toContain(w.message)
+    }
+    expect(doc.body.textContent).toMatch(/Day\s*[:·]?\s*0/)
+    expect(doc.body.textContent).toMatch(/Month to date\s*[:·]?\s*2/)
+  })
+  it.each([1, 2])("keeps historical printable markup identical with v3 fields present at version %i", version => {
+    const extra = {billed_ahead_room_charges: fields.billed_ahead_room_charges, warnings}
+    expect(report("occupancy", version, extra)).toBe(report("occupancy", version))
+    expect(structured(version, extra)).toBe(structured(version))
   })
 })
