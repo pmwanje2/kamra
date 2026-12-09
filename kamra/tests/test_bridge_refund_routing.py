@@ -8,6 +8,9 @@ from unittest.mock import Mock, patch
 
 
 class Row(dict):
+	def db_set(self, field, value, **kw):
+		self[field] = value
+
 	__getattr__ = dict.get
 	__setattr__ = dict.__setitem__
 
@@ -30,7 +33,8 @@ class RefundRouting(unittest.TestCase):
 			get_all=lambda *args, **kwargs: [],
 			throw=self.throw,
 		)
-		self.stack.enter_context(patch.dict(sys.modules, frappe=self.frappe))
+		self.stack.enter_context(patch.dict(sys.modules, {"frappe": self.frappe, "kamra.api": Row(_pin_guard=Mock()),
+			"kamra.masters": Row(resolve_payment_method=lambda code, prop: None)}))
 		spec = importlib.util.find_spec("kamra.refunds")
 		self.assertIsNotNone(spec, "the native refund routing module is missing")
 		self.r = importlib.util.module_from_spec(spec)
@@ -110,6 +114,7 @@ class RefundRouting(unittest.TestCase):
 				sys.modules,
 				{
 					"kamra.api": Row(
+						_pin_guard=Mock(),
 						_booked_correction_script=lambda *args: "Hotel Folio Payment Correction",
 						_execute_correction_script=bridge,
 					),
@@ -123,6 +128,7 @@ class RefundRouting(unittest.TestCase):
 	def native_refund(self, tender, original_mode, refund_mode, *, currency="UGX", payout_currency=None,
 	                  destination=None, hotel_field=True):
 		self.setup_request()
+		self.pe.pop("kamra_refund_destination", None)
 		self.folio.payments[0].mode = tender
 		self.folio.customer = "Guest"
 		self.pe.update(payment_type="Pay", party_type="Customer", party="Guest", company="Co",
@@ -133,7 +139,7 @@ class RefundRouting(unittest.TestCase):
 		aliases = {"Cash USD": "Foreign Cash", "Cash EUR": "Foreign Cash", "Dollar Notes": "Foreign Cash",
 		           "Credit Card": "Card", "MTN MoMo": "Mobile Money"}
 
-		def get_value(dt, name, fields, **kwargs):
+		def get_value(dt, name, fields="name", **kwargs):
 			if dt == "Cashier Session":
 				return "Open"
 			if dt == "Mode of Payment" and fields == "hotel_tender":
@@ -199,7 +205,7 @@ class RefundRouting(unittest.TestCase):
 			request()
 
 	def test_native_foreign_cash_payout_checks_till_and_records_kamra_tender(self):
-		self.native_refund("Foreign Cash", "Cash USD", "Cash USD", currency="USD")
+		self.native_refund("Foreign Cash", "Cash USD", "Cash USD", currency="USD")()
 		self.pe.save = Mock()
 		self.pe.paid_amount = 1
 		till = Mock()
@@ -218,6 +224,87 @@ class RefundRouting(unittest.TestCase):
 		till.assert_called_once_with("Hotel", "Refund", "Foreign Cash", -5, folio="F", reference="PE",
 		                             session="Till", currency="USD", tender_validated=True, fx_amount=-1)
 		self.assertEqual(self.pe.mode_of_payment, "Cash USD")
+
+	def test_token_requests_have_noninteractive_origin_and_refuse_pin(self):
+		self.frappe.get_request_header = lambda name: "token credential"
+		self.assertEqual(self.r.guard_request_pin(self.folio, None), 1)
+		with self.assertRaises(PermissionError):
+			self.r.guard_request_pin(self.folio, "1234")
+		sys.modules["kamra.api"]._pin_guard.assert_not_called()
+
+	def test_payout_checks_cashier_pin_before_till(self):
+		guard = sys.modules["kamra.api"]._pin_guard
+		guard.side_effect = PermissionError("PIN required")
+		till = self.stub("cash_session", return_value=(False, None))
+		with self.assertRaisesRegex(PermissionError, "PIN required"):
+			self.r.payout("PE", "ref", pin="1234")
+		guard.assert_called_once_with("F", "1234")
+		till.assert_not_called()
+
+	def test_siteops_grouped_foreign_notes(self):
+		policy = self.r.request_policy
+		self.native_refund("Foreign Cash", "Cash USD", "Cash USD", currency="USD")
+		matrix = [{"mode": "Cash", "currencies": ["UGX", "USD"]}, {"mode": "Card", "currencies": ["UGX"]}]
+		self.stub("reason_codes", return_value=[])
+		with patch.dict(sys.modules, {
+			"kamra.cashier": Row(filter_allowed_modes=lambda prop, modes: modes),
+			"kamra.localization": Row(_enabled_tender_matrix=lambda prop: matrix, payment_modes=Mock(),
+				pack_for=Mock(), foreign_cash_posting_mode=lambda prop: "Foreign Cash"),
+			"kamra.ledger": Row(home_currency=lambda prop: "UGX"),
+		}):
+			self.assertIn("Foreign Cash", policy("Hotel")[0])
+			self.assertIn("Foreign Cash", policy("Hotel", foreign_currency="USD")[0])
+			self.assertNotIn("Foreign Cash", policy("Hotel", foreign_currency="EUR")[0])
+			matrix[0]["currencies"] = ["UGX"]
+			self.assertNotIn("Foreign Cash", policy("Hotel")[0])
+
+	def test_doa_verifier_gates_refund_roster_and_approval(self):
+		self.stub("approval_policy", return_value=(0, "Finance"))
+		self.frappe.get_roles = lambda user=None: ["Finance"] if user else ["Front Desk"]
+		authz = Row(supervisors_for=Mock(return_value=[{"user": "boss"}]), act_as=Mock(), verify_supervisor=Mock())
+		with patch.dict(sys.modules, {"kamra.authz": authz}):
+			authz._doa_floor_script = lambda: Row(script='fields = ("custom_floor_override_approver_roles",)')
+			self.assertEqual(self.r.refund_supervisors("Hotel", "Finance"), [])
+			with self.assertRaises(PermissionError):
+				self.r.approve("PE", "boss", "1234")
+			authz.verify_supervisor.assert_not_called()
+			for verifier in [None, Row(script='fields = ("front_desk_refund_approver_role",)')]:
+				authz._doa_floor_script = lambda: verifier
+				self.assertEqual(self.r.refund_supervisors("Hotel", "Finance"), [{"user": "boss"}])
+
+	def test_changed_cross_tender_draft_is_refused_on_reload(self):
+		self.native_refund("Card", "Credit Card", "MTN MoMo", destination="Mobile Money")()
+		self.pe.mode_of_payment = "Cash"
+		with self.assertRaisesRegex(ValueError, "KMR-RFD-002"):
+			self.load_request("PE")
+
+	def test_scoped_explicit_payment_method_without_hotel_tender(self):
+		request = self.native_refund("Cash", "Cash", "Credit Card", destination="Card", hotel_field=False)
+		sys.modules["kamra.masters"].resolve_payment_method = lambda code, prop: (
+			{"mode_of_payment": "Credit Card"} if (code, prop) == ("Card", "Hotel") else None)
+		self.assertTrue(request()["cross_tender"])
+		self.assertEqual(self.r._payout_tender(self.folio, self.pe), "Card")
+
+	def test_hidden_drafts_reserve_credit_without_disclosing_details(self):
+		self.native_refund("Card", "Credit Card", "MTN MoMo", destination="Mobile Money")()
+		self.r.active_holds.return_value = {"ROW": 8}
+		hidden = Row(self.pe, name="private", paid_amount=3, base_paid_amount=3)
+		self.frappe.get_all = lambda dt, **kw: [self.pe, hidden] if dt == "Payment Entry" else []
+		self.frappe.has_permission = lambda dt, perm, doc=None: not doc or doc.name != "private"
+		self.frappe.get_doc = lambda dt, name: Row(name=name, has_permission=lambda perm: name != "private")
+		self.stub("refund_supervisors", return_value=[])
+		with patch.dict(sys.modules, {
+			"frappe.model.workflow": Row(get_transitions=lambda entry: [], has_approval_access=Mock()),
+			"kamra.cashier": Row(till_state=lambda prop: {"open":False, "session":None}),
+			"kamra.authz": Row(ADMIN=(), act_as=Mock()),
+			"kamra.settings": Row(get_setting=lambda *args: 0),
+			"kamra.masters": Row(default_mode_for_tender=Mock(), payment_tender_type=lambda m,p:m),
+		}):
+			block = self.r.options(self.folio)
+		self.assertEqual([p["name"] for p in block["pending_requests"]], ["PE"])
+		self.assertEqual(block["pending_requests"][0]["destination_tender"], "Mobile Money")
+		self.assertEqual(block["available"], 2)
+		self.assertFalse(any(a["payment_entry"] == "private" for a in block["actions"]))
 
 	def test_original_tender_replay(self):
 		drafts = self.setup_request()
@@ -259,7 +346,7 @@ class RefundRouting(unittest.TestCase):
 	def test_locked_request_accepts_property_custom_company(self):
 		self.stub("request_folio", return_value=self.folio)
 		self.pe.update(payment_type="Pay", party_type="Customer", party="Guest", company="Co",
-		               kamra_correction_key="key", kamra_correction_row="ROW")
+		               kamra_correction_key="key", kamra_correction_row="ROW", kamra_refund_destination="Cash")
 		self.folio.customer = "Guest"
 		self.db.get_value.side_effect = lambda dt, name, field, **kw: {
 			("Payment Entry", "kamra_ref"): "F", ("Property", "custom_company"): "Co",
@@ -284,14 +371,14 @@ class RefundRouting(unittest.TestCase):
 		self.stub("approval_policy", return_value=(0, "Night Auditor"))
 		self.frappe.get_roles = lambda user=None: ["Night Auditor"]
 		verify = Mock(return_value="supervisor")
-		with patch.dict(sys.modules, {"kamra.authz": Row(act_as=lambda user: ExitStack(), verify_supervisor=verify)}):
+		with patch.dict(sys.modules, {"kamra.authz": Row(_doa_floor_script=lambda: None, act_as=lambda user: ExitStack(), verify_supervisor=verify)}):
 			with self.assertRaisesRegex(PermissionError, "cashier"):
 				self.r.approve("PE", "supervisor", "1234")
 		verify.assert_not_called()
 
 	def test_l2_roster_excludes_cashier_slot(self):
 		self.frappe.get_all = Mock(return_value=["Night Auditor"])
-		with patch.dict(sys.modules, {"kamra.authz": Row(supervisors_for=Mock(return_value=[{"user":"cashier"}]))}):
+		with patch.dict(sys.modules, {"kamra.authz": Row(_doa_floor_script=lambda: None, supervisors_for=Mock(return_value=[{"user":"cashier"}]))}):
 			self.assertEqual(self.r.refund_supervisors("Hotel", "Night Auditor"), [])
 
 	def test_self_approval(self):
@@ -322,7 +409,7 @@ class RefundRouting(unittest.TestCase):
 			return pe
 
 		self.stack.enter_context(
-			patch.dict(sys.modules, {"kamra.authz": Row(act_as=act_as, verify_supervisor=verify)})
+			patch.dict(sys.modules, {"kamra.authz": Row(_doa_floor_script=lambda: None, act_as=act_as, verify_supervisor=verify)})
 		)
 		self.stub("workflow", side_effect=approve_workflow)
 		result = self.r.approve("PE", "supervisor", "1234")

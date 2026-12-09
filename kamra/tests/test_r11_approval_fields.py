@@ -43,13 +43,18 @@ class TestApprovalFields(TestCase):
 			self.assertNotIn(b"test-private-value", request.get_data())
 			method, secret = environ["kamra.approval_credential"]
 			self.assertEqual(method, request.path.rsplit("/", 1)[1])
-			self.assertEqual(secret.reveal(), "test-private-value")
+			if isinstance(secret, dict):
+				self.assertTrue(all(v.reveal() == "test-private-value" for v in secret.values()))
+			else:
+				self.assertEqual(secret.reveal(), "test-private-value")
 			self.assertNotIn("test-private-value", repr(environ))
 			return Response(status=500)(environ, start_response)
 
 		client = Client(approval_middleware(failed_session))
-		for method, legacy in (("approve_folio_refund", "supervisor_pin"), ("request_folio_refund", "pin")):
-			for field in ("pin_secret", legacy):
+		for method, legacy in (("approve_folio_refund", "supervisor_pin"), ("request_folio_refund", "pin"),
+		                       ("pay_out_folio_refund", "pin"), ("correct_folio_payment", "pin")):
+			for field in (("pin", "supervisor_pin", "pin_secret", "confirm_pin_secret")
+			              if method == "correct_folio_payment" else ("pin_secret", legacy)):
 				with self.subTest(method=method, field=field):
 					response = client.post("/api/method/kamra.api." + method, json={field:"test-private-value"})
 					self.assertEqual(response.status_code, 500)
