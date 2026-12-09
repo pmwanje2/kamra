@@ -381,7 +381,13 @@ function mockAnnualAudit(overrides: Record<string, unknown> = {}, second: Record
     if (name.endsWith("manager_flash")) {
       const days = (Date.parse(args.date) - Date.parse(args.from_date)) / 86400000 + 1
       if (days > 92) throw Error("Invalid range")
-      return { today: { rooms_occupied: days === 1 ? 1 : 5000, available_rooms: days === 1 ? 2 : 9998 } }
+      return {
+        today: {
+          occupancy_basis: days === 1 ? "in_house" : "posted",
+          rooms_occupied: days === 1 ? 4 : 5000,
+          available_rooms: days === 1 ? 10 : 9990,
+        },
+      }
     }
     return { ...legacy, date: fiscalRange.to_date, outlet_warning: null }
   })
@@ -401,7 +407,12 @@ it.each([
     { rooms_sold: 10, available_rooms: 40, occupancy_pct: 25 },
     "30%",
   ],
-  ["rounded percentages on large inventories", { available_rooms: 10000, rooms_sold: 6000 }, {}, "50.01%"],
+  [
+    "exact posted counts on large inventories",
+    { available_rooms: 10000, rooms_sold: 6000, rooms_occupied: 5001 },
+    {},
+    "50.01%",
+  ],
 ] as const)(
   "aggregates counted room nights from successful annual audits: %s",
   async (_, first, second, expected) => {
@@ -443,4 +454,15 @@ it("preserves the annual outlet warning on Owner despite a healthy daily snapsho
   )?.parentElement
   expect(section?.textContent).toContain("Unavailable")
   expect(host.textContent).toContain("Annual outlet provider unavailable")
+})
+
+it("keeps live in-house nights out of a posted YTD portfolio", async () => {
+  // A has 5,000 posted nights after exclusions, but its rounded report omits
+  // the exact count. Its flash includes four live nights. B reports its count.
+  mockAnnualAudit({ available_rooms: 10000, rooms_sold: 5010 }, { rooms_occupied: 5000 })
+  const card = await portfolioOccupancy()
+  expect(card.textContent).not.toContain("50.02%")
+  expect(card.textContent).toContain("Unavailable")
+  expect(card.textContent).not.toContain("%")
+  expect(card.querySelector('[aria-haspopup="dialog"]')).toBeNull()
 })
