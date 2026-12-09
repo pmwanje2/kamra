@@ -83,3 +83,49 @@ describe("saved Night Audit Pack versions", () => {
     }
   })
 })
+
+function sheet(changes: Record<string, unknown>, title: string) {
+  const doc = new DOMParser().parseFromString(structured(3, changes), "text/html")
+  return [...doc.querySelectorAll(".structured-sheet")].find(el => el.querySelector("h3")?.textContent === title)!
+}
+
+it("preserves unavailable carried checks and distinguishes a verified empty check", () => {
+  const unavailable = {unverified: true, items: [], action: "Check receivables in accounting"}
+  const day = sheet({credit_limit: unavailable, overdue_ar: unavailable}, "Night Audit")
+  for (const title of ["Companies over their credit limit", "Companies with overdue bills"]) {
+    const section = [...day.querySelectorAll("section")].find(el => el.querySelector("h4")?.textContent?.startsWith(title))
+    expect(section?.querySelector('[role="status"]')?.textContent).toContain("Unverified")
+    expect(section?.textContent).toContain(unavailable.action)
+    expect(section?.textContent).not.toContain("Nothing to report.")
+  }
+  expect(day.textContent).toContain("High balances in house As at original closeNothing to report.")
+})
+
+it("shows independent session and till evidence on the POS sheet with saved outlet sales", () => {
+  const pos = sheet({cashier_sessions: [{session: "TILL-42", status: "Closed", expected_cash: 100, counted_cash: 90}]}, "POS & Outlets")
+  for (const text of ["Main Grill", "Cashier sessions", "TILL-42", "Out of Balance", "-10.00"]) {
+    expect(pos.textContent).toContain(text)
+  }
+  expect(pos.textContent).not.toContain("Outlet totals unavailable")
+})
+
+it("uses the saved net average throughout the printed POS sheet", () => {
+  const pos = sheet({pos_audit: {outlets: [{outlet: "GRILL", name: "Main Grill", total: 842160,
+    gross_total: 993750, bills: 27, covers: 27}]}}, "POS & Outlets")
+  const averages = [...pos.querySelectorAll("table")].flatMap(table => {
+    const i = [...table.querySelectorAll("thead th")].findIndex(th => th.textContent === "Average check")
+    return i < 0 ? [] : [...table.querySelectorAll("tbody tr")].map(tr => tr.children[i].textContent)
+  })
+  expect([...new Set(averages)]).toEqual(["31,191.00"])
+})
+
+it("links normalized archive filenames and falls back for paths outside the archive roots", () => {
+  const href = (path: string) => sheet({audit: "AUD-1", previous_revision_url: path}, "Night Audit")
+    .querySelector("aside a")?.getAttribute("href")
+  for (const path of ["/files/../secret", "/private/files/%2e%2e/secret", "/files/%252e%252e%252fsecret",
+    "/files/%5csecret", "//host.invalid/files/a", "https://host.invalid/files/a", "/files/%ZZ", "/files/"]) {
+    expect(href(path), path).toBe("/app/file?attached_to_doctype=Night%20Audit%20Run&attached_to_name=AUD-1")
+  }
+  expect(href("/private/files/./Night%20Audit.json")).toBe("/private/files/Night%20Audit.json")
+  expect(href("/files/original.json")).toBe("/files/original.json")
+})
