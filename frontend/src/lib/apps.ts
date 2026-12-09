@@ -300,7 +300,7 @@ export const APPS: AppDef[] = [
     icon: Landmark,
     tint: APP_TILE,
     description: "Cashier till, folios, ledgers, night audit and books export.",
-    roles: EOD_ROLES,
+    roles: [...EOD_ROLES, "Accounts User"],
     items: [
       // Cashier
       { to: "/cashier", label: "My Till", icon: Wallet, group: "Cashier" },
@@ -318,8 +318,8 @@ export const APPS: AppDef[] = [
       { to: "/billing", label: "Billing", icon: Receipt, group: "Billing" },
       { to: "/folio-history", label: "Folio History", icon: History, group: "Billing" },
       { to: "/allowances", label: "Allowances to approve", icon: ListChecks, group: "Billing",
-        keywords: ["Allowance approval", "Write-off", "Manager approval"],
-        roles: ["Finance", ...FRONT_DESK_ROLES] },
+        keywords: ["Allowance approval", "Write-off", "Manager approval", "Refund requests"],
+        roles: ["Finance", "Accounts Manager", "Accounts User", ...FRONT_DESK_ROLES] },
       // Books
       { to: "/receivables", label: "Receivables", icon: Building2, group: "Books",
         keywords: ["AR", "Accounts receivable", "City ledger", "Direct bill", "Company invoice"],

@@ -1258,6 +1258,23 @@ class NightAuditChecklistTestCase(AuditTestCase):
 
 	# the checks ----------------------------------------------------------
 
+	def test_pending_refund_sla_exception(self):
+		from datetime import datetime, timedelta
+		from unittest.mock import patch
+
+		from kamra import night_audit
+
+		now = datetime(2031, 3, 5, 12)
+		rows = [frappe._dict(name=f"PE-{age}", kamra_ref="F", creation=now - timedelta(hours=age))
+		        for age in (47, 48, 49)]
+		with patch("kamra.refunds.pending_entries", return_value=rows) as pending, patch.object(
+			night_audit, "now_datetime", return_value=now
+		):
+			result = night_audit.check_pending_refunds(PROP_A)
+			pending.assert_called_once_with(PROP_A)
+			self.assertEqual(result["severity"], "block")
+			self.assertEqual(result["items"], [{"name": "PE-49", "folio": "F"}])
+
 	def test_a_quiet_day_has_no_blockers_and_runs(self):
 		from kamra import night_audit
 		out = night_audit.night_audit_precheck(PROP_A)
