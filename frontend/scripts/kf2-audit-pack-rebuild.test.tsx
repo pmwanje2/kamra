@@ -31,8 +31,8 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function renderPack() {
-  await act(async () => root.render(<MemoryRouter><AuditPackView audit={audit}/></MemoryRouter>))
+async function renderPack(name = audit) {
+  await act(async () => root.render(<MemoryRouter><AuditPackView audit={name}/></MemoryRouter>))
 }
 function rebuildButton() {
   return [...host.querySelectorAll("button")].find(button => button.textContent?.startsWith("Rebuild pack"))
@@ -51,7 +51,7 @@ it.each([null, "", "   "])("blocks rebuilding a missing pack with reason %j", as
 it("submits a trimmed reason and displays the returned revision and archive link", async () => {
   auditPack.mockResolvedValue(response)
   rebuildAuditPack.mockResolvedValue({ ...response, pack: { ...response.pack, revision: 2,
-    rebuild_reason: "Corrected totals", previous_revision_url: "/private/files/prior.json" } })
+    rebuild_reason: "Corrected totals", prior_revision_file: "/private/files/prior.json" } })
   vi.spyOn(window, "prompt").mockReturnValue("  Corrected totals  ")
   await renderPack()
   expect(rebuildButton()).toBeDefined()
@@ -67,4 +67,35 @@ it("hides the saved-pack rebuild action when permission is denied", async () => 
   auditPack.mockResolvedValue({ ...response, can_rebuild: false })
   await renderPack()
   expect(rebuildButton()).toBeUndefined()
+})
+
+it.each(["resolve", "reject"])("keeps the active audit when a previous rebuild settles (%s)", async (outcome) => {
+  const nextAudit = "NA-456"
+  auditPack.mockResolvedValueOnce(response).mockResolvedValueOnce({ ...response, audit: nextAudit })
+  const pending = Promise.withResolvers<typeof response>()
+  rebuildAuditPack.mockReturnValue(pending.promise)
+  vi.spyOn(window, "prompt").mockReturnValue("Corrected totals")
+
+  await renderPack()
+  await act(async () => rebuildButton()!.click())
+  expect(rebuildAuditPack).toHaveBeenCalledOnce()
+  await renderPack(nextAudit)
+  expect(host.textContent).toContain(nextAudit)
+  await act(async () => {
+    if (outcome === "resolve") pending.resolve(response)
+    else pending.reject(new Error("Rebuild failed for NA-123"))
+  })
+  expect(host.textContent).toContain(nextAudit)
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(rebuildButton()?.disabled).toBe(false)
+})
+
+it("hides rebuild feedback in print on a legacy pack", async () => {
+  auditPack.mockResolvedValue({ ...response, pack: { ...response.pack, version: 1 } })
+  vi.spyOn(window, "prompt").mockReturnValue(" ")
+  await renderPack()
+  await act(async () => rebuildButton()!.click())
+  const alert = host.querySelector('[role="alert"]')
+  expect(alert?.textContent).toBe("Enter a reason note.")
+  expect(alert?.classList.contains("print:hidden")).toBe(true)
 })
