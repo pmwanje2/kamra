@@ -4123,8 +4123,33 @@ def preview_allowance(folio: str, amount: float, gst_rate: float = 0):
 	return {"balance_now": balance, "balance_after": allowance_balance_after(doc, balance, value, flt(gst_rate))}
 
 
-def _allowance_request_result(folio, request):
-	return {"ok": True, "folio": folio, "request": request.name, "status": request.status,
+def _locked_allowance_projection(doc, amount, gst_rate):
+	from kamra.folio import allowance_balance_after, settlement_balance
+
+	balance = flt(settlement_balance(doc, for_update=True))
+	after = allowance_balance_after(doc, balance, amount, flt(gst_rate))
+	return {"balance_now": balance, "balance_after": after}, after < min(0, balance)
+
+
+def _pending_allowance_result(doc, request_name, preview, creates_credit):
+	from kamra.localization import money_text
+
+	result = {**preview, "ok": True, "pending": True, "request": request_name, "folio": doc.name}
+	if creates_credit:
+		result.update(code="KMR-ALW-010", message=_(
+			"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
+			"To give money back, approve this credit and then refund it."
+		).format(money_text(doc.property, abs(preview["balance_after"]))))
+	return result
+
+
+def _allowance_request_result(doc, request):
+	if request.status == "Pending" and not (
+		doc.status == "Closed" or doc.get("sales_invoice") or doc.get("invoice_number")
+	):
+		preview, creates_credit = _locked_allowance_projection(doc, request.amount, request.gst_rate)
+		return _pending_allowance_result(doc, request.name, preview, creates_credit)
+	return {"ok": True, "folio": doc.name, "request": request.name, "status": request.status,
 	        "pending": request.status == "Pending", "serial": request.serial}
 
 
@@ -4151,42 +4176,21 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	"request": ...}) routed to Approvals Inbox. AI agents can ask, never
 	approve. Every allowance that posts gets a voucher serial
 	(allowance_voucher)."""
-	from kamra.folio import allowance_balance_after, settlement_balance
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
 	doc = frappe.get_doc("Folio", folio, for_update=True)
-	existing = None
 	if idempotency_key:
 		existing = frappe.db.get_value("Allowance Request", {
 			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
 			"discount_retry_result": None,
 		}, ["name", "status", "serial", "amount", "gst_rate"], as_dict=True, for_update=True)
-		if existing and (existing.status != "Pending" or doc.status == "Closed"
-		                 or doc.get("sales_invoice") or doc.get("invoice_number")):
-			return _allowance_request_result(folio, existing)
+		if existing:
+			return _allowance_request_result(doc, existing)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
-	if existing:
-		amount, gst_rate = existing.amount, existing.gst_rate
-	else:
-		amount = _allowance_amount(doc, amount, gst_rate)
-	balance_now = flt(settlement_balance(doc, for_update=True))
-	balance_after = allowance_balance_after(doc, balance_now, amount, flt(gst_rate))
-	creates_credit = balance_after < 0 and balance_after < balance_now
-	preview = {"balance_now": balance_now, "balance_after": balance_after}
-
-	def pending_response(request_name):
-		if creates_credit:
-			preview.update(code="KMR-ALW-010", message=_(
-				"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
-				"To give money back, approve this credit and then refund it."
-			).format(money_text(doc.property, abs(balance_after))))
-		return {**preview, "ok": True, "pending": True, "request": request_name,
-		        "folio": folio}
-
-	if existing:
-		return pending_response(existing.name)
+	amount = _allowance_amount(doc, amount, gst_rate)
+	preview, creates_credit = _locked_allowance_projection(doc, amount, gst_rate)
 
 	text = _allowance_reason(reason_code, reason)
 	discount = _discount_allowance_fx.get()
@@ -4298,7 +4302,7 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 		                     f"{money_text(doc.property, amount)}: {text}",
 		           channel=agent_channel() or "Desk",
 		           approval_status="Pending")
-		return pending_response(req.name)
+		return _pending_allowance_result(doc, req.name, preview, creates_credit)
 	serial = _record_and_post(signatory)
 	return {"ok": True, "folio": folio, **preview, "serial": serial}
 
@@ -4526,14 +4530,14 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 		requests = frappe.db.get_values("Allowance Request", {
 			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
 			"discount_retry_result": ("is", "set"),
-		}, ["name", "status", "serial", "discount_retry_result"], as_dict=True, for_update=True)
+		}, ["name", "status", "serial", "amount", "gst_rate", "discount_retry_result"], as_dict=True, for_update=True)
 		if requests:
 			_pin_guard(folio, pin)
 			replay = json.loads(requests[0].discount_retry_result)
-			decided = {r.name: r for r in requests if r.status != "Pending"}
+			by_name = {r.name: r for r in requests}
 			for i, line in enumerate(replay["results"]):
-				if request := decided.get(line.get("request")):
-					replay["results"][i] = _allowance_request_result(folio, request)
+				if request := by_name.get(line.get("request")):
+					replay["results"][i] = _allowance_request_result(doc, request)
 			replay["pending"] = any(line.get("pending") for line in replay["results"])
 			return replay
 	groups_scope = staff.scope(revenue_groups, charge_types)

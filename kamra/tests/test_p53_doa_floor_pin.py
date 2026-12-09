@@ -740,7 +740,8 @@ class TestP53AllowanceConvergence(unittest.TestCase):
 		api_ns = _load_api_functions(
 			site,
 			("post_allowance", "_allowance_amount", "decide_allowance", "_allowance_needs_approval", "_ALLOWANCE_APPROVERS",
-			 "_discount_allowance_fx", "_discount_department"),
+			 "_discount_allowance_fx", "_discount_department", "_locked_allowance_projection",
+			 "_allowance_request_result", "_pending_allowance_result"),
 			extra_ns={
 				"ContextVar": ContextVar,
 				"_pin_guard": lambda folio, pin: None,
