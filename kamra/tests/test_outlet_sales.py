@@ -251,3 +251,25 @@ class TestOutletSales(TestCase):
 					payload["outlets"][0]["unreconciled_balance"] = balance
 					result = sales("Hotel", DAY, DAY)
 					self.assertEqual(bool(result["warnings"]), warn)
+
+	def test_derived_balance_keeps_three_place_currency_precision(self):
+		payload = report()
+		payload["payments_by_mode"][0]["amount"] -= 0.001
+		self.provider.return_value = payload
+		with patch("kamra.outlet_checks._places", return_value=3):
+			result = sales("Hotel", DAY, DAY)
+		(row,) = result["outlets"]
+		self.assertEqual(row["unreconciled_balance"], 0.001)
+		self.assertEqual(result["totals"]["unreconciled_balance"], 0.001)
+
+	def test_complete_daily_split_updates_range_vat_breakdown(self):
+		snapshot = report()
+		vat = dict(account="Output VAT", description="VAT", taxable_net=GOLD["net"], tax_amount=GOLD["tax"])
+		snapshot["taxes_by_account"] = [vat]
+		self.provider.side_effect = [snapshot, snapshot, snapshot]
+		result = sales("Hotel", DAY, END, by_date=True)
+		self.assertEqual(result["totals"]["tax"], 303180)
+		(account,) = result["taxes"]
+		self.assertEqual(account["tax_amount"], result["totals"]["tax"])
+		self.assertEqual(account["taxable_net"], result["totals"]["net"])
+		self.assertEqual(account["account"], "Output VAT")
