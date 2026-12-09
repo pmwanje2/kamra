@@ -691,6 +691,7 @@ def allowances_balance_after(folio, balance_now, lines):
 		amount = Decimal(str(line["amount"]))
 		credit += amount
 		reversal += amount * Decimal(str(line["gst_rate"] or 0)) / 100
+	check_earned_allowance(folio, credit)
 	balance = Decimal(str(balance_now))
 	charges, tax = _charge_totals(folio.charges)
 	grand = folio.get("grand_total")
@@ -3641,10 +3642,40 @@ def _business_date(property: str) -> str:
 _APPROVED_ALLOWANCE = object()
 
 
+def check_earned_allowance(folio, proposed=Decimal(0)):
+	"""Compare pre-tax allowance principal with active, earned operating lines."""
+	from kamra.localization import money_text
+
+	day = getdate(_business_date(folio.property))
+	voided = void_pairs(folio)
+	earned = allowed = Decimal(0)
+	for row in folio.charges:
+		if row.name in voided:
+			continue
+		amount = Decimal(str(row.amount or 0))
+		if row.charge_type in ("Allowance", "Discount"):
+			allowed -= amount
+			continue
+		if row.charge_type in ("Opening Balance", "Outlet Tip", "Room Levy", *SETTLEMENT_CHARGE_TYPES.values()):
+			continue
+		service = row.get("stay_date") or row.posting_date
+		if not service or getdate(service) > day:
+			continue
+		if row.transaction_code:
+			type_ = frappe.get_cached_value("Transaction Code", row.transaction_code, "txn_type")
+			if type_ in ("Tax", "Payment", "Non-Revenue"):
+				continue
+		earned += amount
+	if proposed + allowed > max(earned, 0):
+		message = frappe._(
+			"This allowance is more than the charges so far ({earned}). If the guest paid in advance, "
+			"record an advance payment. If the rate was agreed lower, change the rate."
+		).format(earned=money_text(folio.property, max(earned, 0)))
+		frappe.throw(f"[KMR-ALW-011] {message}")
+
+
 def guard_allowance_credit(folio, before):
 	if before is not None and _is_closed_or_invoiced(before):
-		return
-	if (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
 		return
 	old = {row.name: row for row in before.charges} if before else {}
 	opening_voucher = (folio.flags or {}).get("opening_voucher_row")
@@ -3667,6 +3698,9 @@ def guard_allowance_credit(folio, before):
 			amount_delta += amount
 			tax_delta += tax
 	if amount_delta + tax_delta < 0:
+		check_earned_allowance(folio)
+		if (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
+			return
 		charges, tax = _charge_totals(folio.charges)
 		grand = _rounded_grand_total(folio, charges, tax)
 		without_credit = _rounded_grand_total(folio, charges - amount_delta, tax - tax_delta)

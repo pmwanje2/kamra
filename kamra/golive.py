@@ -12,8 +12,8 @@ Three files, each previewed before anything is written:
     City ledger  an unpaid company invoice (negative = money the company
               paid ahead). Billed to the company's AR the way a checkout
               transfer is (ledger.transfer_to_city_ledger).
-    Deposit   an advance a future booking has already paid. An Advance
-              payment on its folio (Deposit ledger).
+    Deposit   an advance a booking has already paid, applied to the Guest
+              ledger immediately for a guest who is already in house.
 
 Every amount goes through the existing folio / ledger writers - no raw SQL
 writes, no second path. Nothing touches today's till: the money moved in
@@ -30,13 +30,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+from html import escape
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, flt, getdate, now_datetime
 
-from kamra.branding import product_name
 from kamra.authz import require_roles
+from kamra.branding import product_name
 from kamra.migrate import (
 	_detect_dayfirst,
 	_map_headers,
@@ -70,7 +71,7 @@ TEMPLATES = {
 		"opening-balances-template.csv",
 		["Type", "Reservation No", "Guest Name", "Room", "Check In",
 		 "Check Out", "Room Type", "Company", "Invoice No", "Invoice Date",
-		 "Amount", "Mode"]),
+		 "Amount", "Mode", "Evidence"]),
 }
 
 
@@ -299,6 +300,8 @@ def run_companies(property: str, csv_text: str):
 # ── opening balances ─────────────────────────────────────────────────────────
 
 OPENING_SYNONYMS = {
+	"reservation": ["reservation"],
+	"evidence": ["evidence", "evidence reference", "evidence file"],
 	"type": ["type", "balance type", "category", "kind", "ledger"],
 	"reservation_no": ["reservation no", "reservation number", "res no",
 	                   "reservation id", "booking id", "booking no",
@@ -332,7 +335,8 @@ TYPES = {
 LABELS = {"in_house": "In-house guest balances",
           "ar": "City ledger (AR) by company",
           "deposit": "Advance deposits"}
-DEPOSIT_STATUSES = ("Confirmed", "Pending Payment", "Held")
+DEPOSIT_STATUSES = ("Confirmed", "Pending Payment", "Held", "Checked In")
+PRIOR_TENDER = "Prior-system advance"
 
 
 def _find_reservation(property: str, row: dict, statuses) -> tuple:
@@ -341,6 +345,9 @@ def _find_reservation(property: str, row: dict, statuses) -> tuple:
 	Returns (name, error)."""
 	from kamra.migrate import import_key
 	base = {"property": property, "status": ("in", statuses)}
+	if row.get("reservation"):
+		name = frappe.db.get_value("Reservation", {**base, "name": row["reservation"]})
+		return (name, None) if name else (None, _("Reservation does not match the property or status"))
 	if row.get("reservation_no"):
 		name = frappe.db.get_value("Reservation", {
 			**base, "idempotency_key": import_key(
@@ -354,12 +361,12 @@ def _find_reservation(property: str, row: dict, statuses) -> tuple:
 			"check_in_date": row["check_in"]}, pluck="name")
 	if not hits and row.get("room") and "Checked In" in statuses:
 		hits = frappe.get_all("Reservation", filters={
-			**base, "room": row["room"]}, pluck="name")
+			**base, "status": "Checked In", "room": row["room"]}, pluck="name")
 	if len(hits) == 1:
 		return hits[0], None
 	if len(hits) > 1:
 		return None, "matches more than one stay - add the Reservation No"
-	what = "in-house stay" if "Checked In" in statuses else "upcoming booking"
+	what = "in-house stay" if statuses == ("Checked In",) else "eligible booking"
 	return None, (f"no {what} found - import the bookings first "
 	              "(same Reservation No, or guest name + check-in)")
 
@@ -394,11 +401,13 @@ def _normalize_opening(property: str, csv_text: str):
 
 	stays: dict = {}  # (category, reservation) -> item
 	items, issues = [], []
+	invalid_deposits = set()
 	for i, r in enumerate(raw, start=1):
 		def get(f, r=r):
 			return (r.get(mapping.get(f, ""), "") or "").strip()
 		cat = TYPES.get(_norm(get("type")))
 		row = {
+			"reservation": get("reservation") or None,
 			"reservation_no": get("reservation_no") or None,
 			"guest_name": get("guest_name") or None,
 			"room": rooms.get(_norm(get("room"))) if get("room") else None,
@@ -436,24 +445,33 @@ def _normalize_opening(property: str, csv_text: str):
 			if cat == "deposit":
 				if amount is not None and amount <= 0:
 					problems.append("a deposit must be positive")
-				mode = get("mode") or "Bank Transfer"
-				match = next((m for m in modes if _norm(m) == _norm(mode)), None)
+				in_house = res and frappe.db.get_value("Reservation", res, "status") == "Checked In"
+				mode = get("mode") or (PRIOR_TENDER if in_house else "Bank Transfer")
+				match = next((m for m in [*modes, PRIOR_TENDER] if _norm(m) == _norm(mode)), None)
 				if not match:
 					problems.append(f"unknown payment mode '{mode}' "
 					                f"(use: {', '.join(modes)})")
 				row["mode"] = match
+				if (in_house or match == PRIOR_TENDER) and not get("evidence"):
+					problems.append(_("Evidence reference is required."))
+				if (cat, res) in stays and stays[(cat, res)]["mode"] != match:
+					problems.append(_("Deposit rows for one stay must use the same payment mode."))
+			if problems and cat == "deposit" and res:
+				invalid_deposits.add(res)
 			if not problems:
 				key = (cat, res)
 				if key in stays:
 					stays[key]["amount"] = _money(stays[key]["amount"] + amount)
 					stays[key]["rows"].append(i)
+					if get("evidence"):
+						stays[key]["evidence"].append(get("evidence"))
 				else:
 					stays[key] = {
 						"category": cat, "reservation": res,
 						"guest_name": frappe.db.get_value(
 							"Reservation", res, "guest_name"),
 						"amount": _money(amount), "mode": row.get("mode"),
-						"rows": [i]}
+						"evidence": [get("evidence")] if get("evidence") else [], "rows": [i]}
 					items.append(stays[key])
 		elif not problems and cat == "ar":
 			company = _find_company(row["company"])
@@ -481,6 +499,7 @@ def _normalize_opening(property: str, csv_text: str):
 		if problems:
 			issues.append({"row": i, "type": get("type"), "who": who,
 			               "error": "; ".join(problems)})
+	items = [it for it in items if it["category"] != "deposit" or it["reservation"] not in invalid_deposits]
 	for it in items:
 		it["posted"] = _posted(property, it)
 	return headers, mapping, items, issues, dayfirst
@@ -582,9 +601,22 @@ def _post_deposit(property: str, item: dict, bd: str):
 	money was taken by the old system."""
 	from kamra.api import _confirm_status
 	from kamra.folio import _recalculate, open_folio
-	from kamra.ledger import record_payment_ledger
-	res = frappe.get_doc("Reservation", item["reservation"])
-	doc = frappe.get_doc("Folio", open_folio(res))
+	from kamra.ledger import record_payment_ledger, transfer_advances_to_guest
+	from kamra.masters import resolve_payment_method
+
+	res = frappe.get_doc("Reservation", item["reservation"], for_update=True)
+	if frappe.db.get_value("Folio Payment", {"parenttype": "Folio", "reference": DEPOSIT_REF + res.name},
+	                       "name", for_update=True):
+		return False
+	if res.status not in DEPOSIT_STATUSES or res.property != property:
+		frappe.throw(_("Reservation does not match the property or status"))
+	if res.status == "Checked In" and not item["evidence"]:
+		frappe.throw(_("Evidence reference is required."))
+	if item["mode"] == PRIOR_TENDER and not resolve_payment_method(PRIOR_TENDER, property):
+		# Disabled methods validate on historical folios but are hidden at the desk.
+		frappe.get_doc({"doctype": "Payment Method", "property": property, "code": PRIOR_TENDER,
+		                "description": PRIOR_TENDER, "tender_type": "Other", "disabled": 1}).insert(ignore_permissions=True)
+	doc = frappe.get_doc("Folio", open_folio(res), for_update=True)
 	row = doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": "Advance",
@@ -595,8 +627,14 @@ def _post_deposit(property: str, item: dict, bd: str):
 	_recalculate(doc)
 	doc.save(ignore_permissions=True)
 	record_payment_ledger(doc, row.as_dict())
-	res.reload()  # the folio save reconciled the ledger-owned advance
-	_confirm_status(res)  # a Held / Pending Payment booking is now secured
+	if item["evidence"]:
+		doc.add_comment("Comment", escape(row.reference + " · " + ", ".join(item["evidence"])))
+	if res.status == "Checked In":
+		transfer_advances_to_guest(res.name, bd)
+	else:
+		res.reload()  # the folio save reconciled the ledger-owned advance
+		_confirm_status(res)  # a Held / Pending Payment booking is now secured
+	return True
 
 
 def _ar_room_type(property: str, wanted: str | None) -> str:
@@ -723,7 +761,9 @@ def run_opening(property: str, csv_text: str):
 				if it["category"] == "in_house":
 					_post_in_house(property, it, bd)
 				elif it["category"] == "deposit":
-					_post_deposit(property, it, bd)
+					if not _post_deposit(property, it, bd):
+						already += 1
+						continue
 				elif it["amount"] > 0:
 					_post_ar_invoice(property, it, bd)
 				else:

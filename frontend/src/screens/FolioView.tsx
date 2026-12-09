@@ -4,7 +4,7 @@ import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { BillingActions, useBillingDocuments } from "../components/BillingOutput"
 import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
-import { usePostedReceipt } from "../components/DepositPanel"
+import { PriorSystemAdvance, usePostedReceipt } from "../components/DepositPanel"
 import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
 import { currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
@@ -501,7 +501,7 @@ function LiveFolioView() {
   const [showCreditRebill, setShowCreditRebill] = useState(false)
   const [showRouting, setShowRouting] = useState(false)
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)
-  const [allowance, setAllowance] = useState({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+  const [allowance, setAllowance] = useState({ amount: "", department: "", reason: "", gst_rate: "0", reason_code: "" })
   const creditAmount = Number(allowance.amount)
   const creditRate = Number(allowance.gst_rate)
   const validCredit = Number.isFinite(creditAmount) && creditAmount > 0
@@ -2212,7 +2212,7 @@ function LiveFolioView() {
                 }} />
               <div className="mt-1 w-full border-t border-line-subtle pt-3">
                 <div className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-ink">
-                  {t("Give the guest a credit")}
+                  {t("Allowance")} · {t("Reduce the bill")}
                 </div>
                 <div aria-live="polite" aria-label={t("Credit balance preview")} className="mb-3 space-y-1 text-sm">
                   <p>{t("Balance now")} {amount(creditNow)} · {balanceStatus(creditNow)}</p>
@@ -2221,6 +2221,12 @@ function LiveFolioView() {
                       {creditNow < 0 ? t("increases credit") : t("creates credit")}
                     </span>}
                   </p>
+                  {validCredit && (beforeArrival || stay.status === "Checked In") && <Button type="button" variant="outline"
+                    onClick={() => {
+                      setPayment({ mode: availableTenders.find(item => item.currencies.includes(home))?.mode || "",
+                        currency: home, reference: "", kind: "Advance", amount: allowance.amount })
+                      document.getElementById("folio-payment-kind")?.focus()
+                    }}>{t("Record an advance payment")}</Button>}
                   {currentCredit?.error && <p role="alert" className="text-danger-ink">{currentCredit.error}</p>}
                   {createsCredit && <p className="rounded border border-warning-ink p-2 text-warning-ink">
                     {t("This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.",
@@ -2259,6 +2265,14 @@ function LiveFolioView() {
                     ))}
                   </select>
                   )}
+                  <label className="flex flex-col gap-1 text-sm">{t("Department")}
+                    <select className={inputCls} value={allowance.department}
+                      onChange={event => setAllowance({ ...allowance, department: event.target.value })}>
+                      <option value="">{t("Other")}</option>
+                      {["Room", "F&B", "Spa", "Laundry", "Minibar", "Experience"].map(group =>
+                        <option key={group} value={group}>{t(group)}</option>)}
+                    </select>
+                  </label>
                   {adjustCodes.length > 0 && (
                     <select
                       className={inputCls}
@@ -2299,7 +2313,7 @@ function LiveFolioView() {
                           folio: folio.name,
                           amount: creditAmount,
                           idempotency_key: creditSubmission,
-                          reason: allowance.reason.trim(),
+                          reason: [allowance.department, allowance.reason.trim()].filter(Boolean).join(" · "),
                           gst_rate: Number(allowance.gst_rate),
                           reason_code: allowance.reason_code || undefined,
                           pin: allowancePin || undefined,
@@ -2314,7 +2328,7 @@ function LiveFolioView() {
                         const outcome = billingOutcome(r)
                         if (!outcome.rejectedOnly) {
                           setAllowancePin(null)
-                          setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+                          setAllowance({ amount: "", department: "", reason: "", gst_rate: "0", reason_code: "" })
                         }
                         setAllowanceNote(outcome.notice)
                         setAllowanceKey((k) => k + 1)
@@ -2410,12 +2424,12 @@ function LiveFolioView() {
               {receipt?.folio === folio.name && <a className="text-accent-ink underline print:hidden" href={receipt.href}>{t("Print receipt")}</a>}
             </CardHeader>
             <CardContent className="flex flex-wrap items-end gap-2">
-              <div role="group" aria-label={t("Payment kind")} className="flex gap-2">
-                {[beforeArrival ? "Advance" : "Payment", "Security Deposit"].map(kind => (
+              <div id="folio-payment-kind" tabIndex={-1} role="group" aria-label={t("Payment kind")} className="flex gap-2">
+                {[beforeArrival ? "Advance" : "Payment", ...(stay.status === "Checked In" ? ["Advance"] : []), "Security Deposit"].map(kind => (
                   <button type="button" key={kind} aria-pressed={payment.kind === kind} disabled={foreign && kind === "Security Deposit"}
                     className="rounded-full border px-3 py-1 aria-pressed:bg-accent-subtle disabled:opacity-50"
                     onClick={() => setPayment({ ...payment, kind })}>
-                    {kind === "Advance" ? t("Deposit") : kind === "Security Deposit" ? t("Security deposit") : t("Payment")}
+                    {kind === "Advance" ? (beforeArrival ? t("Deposit") : t("Advance payment")) : kind === "Security Deposit" ? t("Security deposit") : t("Payment")}
                   </button>
                 ))}
               </div>
@@ -2478,6 +2492,9 @@ function LiveFolioView() {
               >
                 {t("Record")}
               </Button>
+              {stay.status === "Checked In" && stay.reservation && (folio.folio_type || "Guest") === "Guest" &&
+                roles.some(role => ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(role)) &&
+                <PriorSystemAdvance key={folio.name} property={folioProperty} reservation={stay.reservation} onPosted={load} />}
             </CardContent>
           </Card>
         </div>

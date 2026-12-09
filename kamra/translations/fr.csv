@@ -3405,3 +3405,7 @@ Overdue refund requests,Demandes de remboursement en retard
 Review refund requests.,Vérifiez les demandes de remboursement.
 {0} must be a whole number.,{0} doit être un nombre entier.
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Modifiez ou remplacez le remboursement en attente. Il dépasse le crédit disponible sur le folio ou le reçu.
+"This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Cette remise dépasse les frais acquis à ce jour ({earned}). Si le client a payé à l’avance, enregistrez un acompte. Si un tarif inférieur a été convenu, modifiez le tarif."
+Evidence reference is required.,La référence du justificatif est obligatoire.
+Deposit rows for one stay must use the same payment mode.,Les dépôts d’un même séjour doivent utiliser le même mode de paiement.
+Reservation does not match the property or status,La réservation ne correspond pas à l’établissement ou au statut
