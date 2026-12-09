@@ -65,6 +65,46 @@ def ensure_refund_destination_field():
 			"read_only": 1, "set_only_once": 1, "no_copy": 1, "permlevel": 1,
 		}]}, update=True)
 
+		ensure_legacy_refund_withdrawal()
+
+
+def ensure_legacy_refund_withdrawal():
+	"""Give owners of pre-destination requests a native, audited withdrawal edge."""
+	from kamra.refunds import ACTIVE_STATES, LEGACY_WITHDRAW
+
+	meta = frappe.get_meta("Payment Entry")
+	links = ("kamra_ref", "kamra_correction_key", "kamra_correction_row", "kamra_correction_lane", "workflow_state")
+	if not all(meta.has_field(field) for field in links):
+		return
+	if not frappe.db.exists("Payment Entry", {
+		"docstatus": 0, "payment_type": "Pay", "party_type": "Customer", "kamra_ref": ["is", "set"],
+		"kamra_correction_key": ["is", "set"], "kamra_correction_row": ["is", "set"],
+		"kamra_correction_lane": ["in", ["desk", "treasury"]], "workflow_state": ["in", ACTIVE_STATES],
+		"kamra_refund_destination": ["is", "not set"],
+	}):
+		return
+	name = frappe.db.get_value("Workflow", {"document_type": "Payment Entry", "is_active": 1})
+	if not name:
+		return
+	wf = frappe.get_doc("Workflow", name)
+	draft_states = {s.state for s in wf.states if str(s.doc_status) == "0"}
+	if wf.workflow_state_field != "workflow_state" or not {"Refund Approved", "Rejected"} <= draft_states:
+		return
+	actions = {t.action for t in wf.transitions if t.state == "Refund Approved"}
+	if "Pay Out Refund" not in actions or LEGACY_WITHDRAW in actions:
+		return
+	if not frappe.db.exists("Workflow Action Master", LEGACY_WITHDRAW):
+		frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": LEGACY_WITHDRAW}).insert()
+	wf.append("transitions", {
+		"state": "Refund Approved", "action": LEGACY_WITHDRAW, "next_state": "Rejected",
+		"allowed": "Desk User", "allow_self_approval": 1,
+		"condition": "doc.owner == frappe.session.user and doc.docstatus == 0 and doc.payment_type == 'Pay' "
+		             "and doc.party_type == 'Customer' and doc.kamra_ref and doc.kamra_correction_key "
+		             "and doc.kamra_correction_row and doc.kamra_correction_lane in ('desk', 'treasury') "
+		             "and not doc.kamra_refund_destination",
+	})
+	wf.save()
+
 
 def ensure_user_fields():
 	"""A job title on the staff member's User (Frappe has none), set by a

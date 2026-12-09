@@ -16,6 +16,8 @@ interface Pending {
   name: string
   workflow_state: string
   paid_amount: number
+  home_amount?: number
+  base_paid_amount?: number
   destination_tender?: string
   mode_of_payment: string
   paid_from_account_currency: string
@@ -68,12 +70,13 @@ function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions
   </article>
 }
 
-export default function CheckoutRefund({ folio, options, actions, fmt, busy, run, receipt }: {
-  folio: string; options: RefundOptions; actions: Capability[]; fmt: (amount: number) => string
+export default function CheckoutRefund({ folio, options, actions, fmt, busy, run, receipt, homeCurrency }: {
+  homeCurrency?: string; folio: string; options: RefundOptions; actions: Capability[]; fmt: (amount: number) => string
   busy: boolean; run: Run; receipt: (payment: string) => void
 }) {
   const { t } = useT()
   const [selected, setSelected] = useState("")
+  const [retryAmount, setRetryAmount] = useState<number | null>(null)
   const [override, setOverride] = useState("")
   const [reason, setReason] = useState("")
   const [ref, setRef] = useState("")
@@ -81,10 +84,10 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const receiptSelect = useRef<HTMLSelectElement>(null)
   const keys = useRef(new Map<string,string>())
   const available = options.tenders.filter(p => p.refundable > 0)
-  const source = available.find(p => p.row === selected) ?? available[0]
+  const source = available.find(p => p.row === selected) ?? (retryAmount === null ? available[0] : undefined)
   const mode = override || source?.default_refund_mode || source?.mode || ""
   const cross = mode !== source?.mode
-  const amount = Math.min(options.available ?? options.due, source?.refundable ?? 0)
+  const amount = Math.min(options.available ?? options.due, source?.refundable ?? 0, retryAmount ?? Infinity)
   const caps = actions.filter(a => a.folio === folio && !a.hidden)
   const local = caps.some(a => a.id === "refund_local" && a.enabled)
   const request = caps.find(a => a.id === "request_refund")
@@ -107,6 +110,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
       })
       if (lane === "treasury") await call("kamra.api.send_refund_for_release", {payment_entry:result.payment_entry})
       else if (l1 && !noTill && !result.needs_approval) await call("kamra.api.pay_out_folio_refund", {payment_entry:result.payment_entry, reference_no:ref, ...(pin ? {pin_secret:pin} : {})})
+      setRetryAmount(null)
     }
   })
   const invalid = busy || !options.enabled_modes.includes(mode) || (!local && cross && !reason)
@@ -115,7 +119,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
     {request?.why === "bridge_upgrade_required" && <p>{t("Native refund requests are unavailable on this site.")}</p>}
     {(local || request?.enabled) && source && amount > 0 && <>
       <label>{t("Original receipt")}
-        <select ref={receiptSelect} value={source.row} onChange={e => { setSelected(e.target.value); setOverride(""); setReason("") }}>
+        <select ref={receiptSelect} value={source.row} onChange={e => { setSelected(e.target.value); setRetryAmount(null); setOverride(""); setReason("") }}>
           {available.map(p => <option key={p.row} value={p.row}>{p.row} · {p.mode} · {fmt(p.refundable)}</option>)}
         </select>
       </label>
@@ -135,6 +139,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
         </select>
       </label>}
       {local && <label>{t("Reason")}<input value={note} onChange={e => setNote(e.target.value)} /></label>}
+      {retryAmount !== null && (!l1 || noTill) && <p>{t("Refund {amount}", {amount:fmt(amount)})}</p>}
       {noTill && <p>{t("Open your till to pay out cash, or refund to how the guest paid.")}</p>}
       {!local && l1 && !noTill && <label>{t("Terminal approval code / receipt reference")}<input value={ref} onChange={e => setRef(e.target.value)} /></label>}
       <Button disabled={invalid || (local ? !note.trim() : l1 && !noTill && !ref.trim())} onClick={() => void send(remoteApproval ? "treasury" : "desk")}>
@@ -145,6 +150,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
     {options.pending_requests.map(pe => <PendingRequest key={pe.name} pe={pe} actions={caps} busy={busy} run={run} retry={() => {
       keys.current.clear()
       setSelected(pe.kamra_correction_row)
+      setRetryAmount(pe.home_amount ?? pe.base_paid_amount ?? (homeCurrency && pe.paid_from_account_currency === homeCurrency ? pe.paid_amount : 0))
       setOverride(pe.destination_tender ?? pe.mode_of_payment)
       setReason("")
       setRef("")

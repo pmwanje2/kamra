@@ -1467,7 +1467,7 @@ export default function CheckOutDialog(props: {
               )}
 
               {Object.entries(ctx.refund ?? {}).map(([folio, options]) => <CheckoutRefund key={folio}
-                folio={folio} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmt}
+                folio={folio} homeCurrency={ctx.currency} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmt}
                 busy={busy} run={(fn, money) => run(fn, money, true)} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}
               {depositRefunds.length > 0 && (
                 <Section title={t("The guest is owed {amount}", { amount: fmt(refundTotal) })}>
