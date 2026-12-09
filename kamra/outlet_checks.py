@@ -312,10 +312,12 @@ def _outlet_identity(row, display):
 		raise ValueError("Invalid outlet report row.")
 	profile = _outlet_id(row) if "outlet_id" in row or "pos_profile" in row else None
 	if row.get("legacy_outlet"):
-		profile = None
+		# A receipt can declare a POS profile while settling a legacy aggregate.
+		profile = _text_value(row, "pos_profile") if display == "outlet_name" and row.get("pos_profile") else None
 	label_field = "outlet_label" if "outlet_label" in row else "outlet"
 	label = _text_value(row, label_field) if label_field in row else profile
-	name = _text_value(row, display) if row.get(display) else None
+	name_field = display if row.get(display) else "name"
+	name = _text_value(row, name_field) if row.get(name_field) else None
 	return _OutletIdentity(profile, label, name)
 
 
@@ -423,13 +425,12 @@ def _canonical_outlets(summary):
 	for profile, label, name in receipts:
 		if profile or not label or not name or label in by_label or label in by_id:
 			continue
-		matches = {
-			i
-			for i in matching_names(by_label.get(name, set()), name)
-			if entities[i].label == name and not entities[i].profile and i not in proposals
-		}
+		matches = matching_names(by_label.get(name, set()), name)
 		if len(matches) == 1:
-			legacy_aliases.setdefault(label, set()).update(matches)
+			(index,) = matches
+			entity = entities[index]
+			if not entity.profile and (entity.label == name or profiles.get(keys[index]) == index):
+				legacy_aliases.setdefault(label, set()).add(index)
 	by_label.update(legacy_aliases)
 
 	resolved = []
@@ -439,12 +440,18 @@ def _canonical_outlets(summary):
 		else:
 			matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
 		payment = dict(row, outlet_matches=[canonical[i]["outlet_key"] for i in sorted(matches)])
+		if name:
+			payment["outlet_name"] = name
 		if len(matches) == 1:
 			(index,) = matches
 			payment["outlet"] = keys[index]
 			payment["outlet_id"] = profile or keys[index]
-			if not profile:
+			if canonical[index].get("legacy_outlet"):
 				payment["legacy_outlet"] = True
+				if profile:
+					payment["pos_profile"] = profile
+			else:
+				payment.pop("legacy_outlet", None)
 		elif profile or label:
 			payment["outlet"] = profile or label
 		if label and label != payment.get("outlet"):
@@ -533,7 +540,7 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 			payment["outlet_key"] = matches[0] if len(matches) == 1 else None
 		if "outlet_id" in raw or "pos_profile" in raw:
 			payment["outlet_id"] = _outlet_id(raw)
-		for field in ("outlet_label", "legacy_outlet"):
+		for field in ("outlet_label", "legacy_outlet", "pos_profile"):
 			if field in raw:
 				payment[field] = raw[field]
 		if raw.get("outlet_name"):

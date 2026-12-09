@@ -73,7 +73,8 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
     ...r, bills: r.bills ?? 0, covers: r.covers ?? 0,
     average_check: r.average_check ?? (r.bills ? (r.net ?? r.total) / r.bills : null),
     outlet_id: outletId(r), outlet: outletName(r), net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
-    tenders: r.tenders ?? (section?.payments_by_mode ?? report?.payments_by_mode ?? []).filter((v: Pack) => v.outlet === r.outlet)
+    tenders: r.tenders ?? (section?.payments_by_mode ?? report?.payments_by_mode ?? [])
+      .filter((v: Pack) => v.outlet === r.outlet && Boolean(v.legacy_outlet) === Boolean(r.legacy_outlet))
       .map((v: Pack) => ({...v, class: v.class ?? (v.is_room_charge ? "room_charge" : v.is_direct_bill ? "direct_bill" : v.mode?.toLowerCase().replaceAll(" ", "_"))})),
   }))
   return {...payload, rooms, outlets, currency: p.currency, warnings: payload?.warnings || []} as PackPeriod

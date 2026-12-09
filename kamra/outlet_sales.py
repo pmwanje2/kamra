@@ -108,6 +108,7 @@ def _snapshot(summary, places):
 			outlet=outlet["name"],
 			outlet_id=outlet["outlet"],
 			outlet_key=key,
+			outlet_label=outlet.get("outlet_label", outlet["outlet"]),
 			net=net,
 			gross=outlet["gross_total"],
 			non_alcoholic_beverage=outlet.get(
@@ -155,21 +156,36 @@ def _index_days(raw):
 	return days
 
 
-def _roll_up(days, places):
-	# A later business day can confirm an earlier legacy ID/name pair. If both
-	# identities occur on the same day, they represent separate outlet rows.
-	confirmed = {}
-	separate = set()
+def _confirmed_profiles(days):
+	# A legacy label/name pair may refer to a profile seen on another day.
+	# Require both fields to agree and leave shared aliases or coexisting rows separate.
+	pairs = {}
+	profiles = defaultdict(set)
 	for day in days:
-		daily_keys = {_entity_key(row, "outlet_id") for row in day["outlets"]}
 		for row in day["outlets"]:
-			key = _entity_key(row, "outlet_id")
-			if isinstance(key, str):
-				confirmed[row["outlet_id"], row["outlet"]] = key
-			elif row["outlet_id"] in daily_keys:
-				separate.add(key)
-	for pair in separate:
-		confirmed.pop(pair, None)
+			key = row["outlet_key"]
+			if not isinstance(key, str):
+				continue
+			name = row["outlet"]
+			for label in (key, row["outlet_label"]):
+				pairs[label, name] = key
+				profiles[label].add(key)
+			profiles[name].add(key)
+	confirmed = {
+		(label, name): key
+		for (label, name), key in pairs.items()
+		if profiles[label] == profiles[name] == {key}
+	}
+	for day in days:
+		keys = {row["outlet_key"] for row in day["outlets"]}
+		for legacy in keys:
+			if confirmed.get(legacy) in keys:
+				confirmed.pop(legacy)
+	return confirmed
+
+
+def _roll_up(days, places):
+	confirmed = _confirmed_profiles(days)
 
 	grouped = defaultdict(list)
 	for day in days:
@@ -180,7 +196,7 @@ def _roll_up(days, places):
 	for key, rows in grouped.items():
 		row = _totals(rows, places)
 		row.update(
-			outlet_id=rows[0]["outlet_id"],
+			outlet_id=key if isinstance(key, str) else rows[0]["outlet_id"],
 			outlet_key=key,
 			outlet=rows[0]["outlet"],
 			tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]),
@@ -273,6 +289,7 @@ def _public_sales(result):
 	for snapshot in (result, *result.get("by_date", ())):
 		for row in snapshot["outlets"]:
 			row.pop("outlet_key", None)
+			row.pop("outlet_label", None)
 	return result
 
 
