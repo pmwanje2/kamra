@@ -569,6 +569,7 @@ MODULES: tuple[Module, ...] = (
 				S("settlement_difference_pct", "Maximum payment difference percentage", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
 				S("auto_clear_fx_difference_at_checkout", "Automatically clear exchange differences at checkout", "check", 0, editors=("Finance",)),
 				S("checkout_with_pending_refund", "Allow checkout with a pending refund", "check", 0),
+				S("pending_refund_sla_hours", "Pending refund SLA (hours)", "number", 48, min=1),
 				S("max_cash_refund", "Cash refund limit for new cashiers", "number", None, min=0),
 				S("till_variance_tolerance", "Till variance that needs a manager", "number", 0, min=0,
 				  hint="A till closed over or short by more than this is flagged for a manager to review. 0 turns the check off."),
@@ -1097,6 +1098,8 @@ def _validate(spec: S, val):
 			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
 		if not math.isfinite(num):
 			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
+		if spec.key == "pending_refund_sla_hours" and not num.is_integer():
+			frappe.throw(_("{0} must be a whole number.").format(_(spec.label)))
 		if spec.min is not None and num < spec.min:
 			frappe.throw(_("{0} can't be below {1}.").format(_(spec.label), spec.min))
 		if spec.max is not None and num > spec.max:

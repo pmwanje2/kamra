@@ -2463,6 +2463,9 @@ These documents were emailed within the last 60 seconds.,这些单据已在过�
 Billing documents for {0},{0} 的账单文件
 These billing documents have no permitted recipient in common.,这些账单文件没有共同的授权收件人。
 Choose only recipients linked to every selected document.,只能选择与所有选定文件都有关联的收件人。
+Overdue refund requests,逾期退款申请
+Review refund requests.,查看退款申请。
+{0} must be a whole number.,{0}必须为整数。
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.",记入此贷项后，酒店将欠客人 {0}。贷项会减少客人的欠款。如需退钱，请先批准该贷项，然后再办理退款。
 Discount Submission Result,折扣申请结果
 KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: 此次提价必须由收益经理或酒店管理员使用其 PIN 码批准。
@@ -2474,3 +2477,4 @@ Use Change rate and select a Rate Change reason to post the difference today.,�
 This stay changed. Preview the rate again.,住宿信息已更改。请重新预览费率。
 Creating guest credit requires a distinct supervisor's PIN.,为客人记入贷方余额需要另一位主管的 PIN 码。
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,请先预览房价或提供幂等键，再为已入账的房晚过账调整。
+Revise or replace the pending refund. It exceeds the available folio or receipt credit.,请修改或替换待处理的退款。退款金额超过了账单或收据的可退余额。

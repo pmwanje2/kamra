@@ -1,0 +1,129 @@
+{
+  "id": "mtd",
+  "from_date": "2026-12-01",
+  "to_date": "2026-12-09",
+  "status": "open",
+  "currency": "UGX",
+  "supply": {
+    "physical": 117,
+    "ooo": 27,
+    "oos": 0,
+    "sellable": 90,
+    "usali": 117,
+    "history_complete": false
+  },
+  "rooms": {
+    "sold": 16,
+    "occupied": 16,
+    "occupancy_pct": 17.8,
+    "earned": 5406562,
+    "billed": 5806562,
+    "deferral": {
+      "opening": 0,
+      "billed_ahead": 400000,
+      "released": 0,
+      "closing": 400000
+    },
+    "adr": 337910,
+    "revpar": 60073
+  },
+  "departments": [
+    {
+      "key": "rooms",
+      "name": "Rooms",
+      "net": 5406562,
+      "tax": 0,
+      "gross": 5406562,
+      "children": []
+    },
+    {
+      "key": "fnb",
+      "name": "Food & Beverage",
+      "net": 4001479,
+      "tax": 720266,
+      "gross": 4721745,
+      "children": [
+        {
+          "key": "main_grill",
+          "name": "Main Grill",
+          "net": 842160,
+          "tax": 151590,
+          "gross": 993750,
+          "children": []
+        },
+        {
+          "key": "remaining_fnb",
+          "name": "Remaining Food & Beverage",
+          "net": 3159319,
+          "tax": 568676,
+          "gross": 3727995,
+          "children": []
+        }
+      ]
+    },
+    {
+      "key": "other",
+      "name": "Other Operated Departments",
+      "net": 400000,
+      "tax": 0,
+      "gross": 400000,
+      "children": []
+    }
+  ],
+  "outlets": [
+    {
+      "outlet": "Main Grill",
+      "food": 498939,
+      "non_alcoholic_beverage": 305085,
+      "alcohol": 38136,
+      "other": 0,
+      "unclassified": 0,
+      "bills": 27,
+      "covers": 27,
+      "average_check": 31191,
+      "item_discount": 60250,
+      "order_discount": 30000,
+      "net": 842160,
+      "tax": 151590,
+      "gross": 993750,
+      "tenders": [
+        {
+          "mode": "Cash",
+          "class": "cash",
+          "amount": 677750,
+          "txns": 18
+        },
+        {
+          "mode": "Room Charge",
+          "class": "room_charge",
+          "amount": 60000,
+          "txns": 3
+        },
+        {
+          "mode": "Direct Bill",
+          "class": "direct_bill",
+          "amount": 256000,
+          "txns": 6
+        }
+      ]
+    }
+  ],
+  "allowances": {
+    "rooms": 0,
+    "fnb": 0,
+    "other": 0,
+    "unallocated": 0,
+    "prior_day_corrections": 0
+  },
+  "total_revenue": 9808041,
+  "trevpar": 108978,
+  "collections": {
+    "front_desk": 0,
+    "outlets": 677750,
+    "total": 677750,
+    "opening_receipts": 0,
+    "transfers": []
+  },
+  "projected": null,
+  "warnings": []
+}

@@ -1,4 +1,5 @@
 import PackageAllowancesCard from "../components/PackageAllowancesCard"
+import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { roomNumberFromKey } from "../lib/utils"
 import { lazy, Suspense, useCallback, useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
@@ -472,6 +473,7 @@ export default function ReservationDetail({
         )}
       </div>
 
+      <PendingRefundStatus rows={d.pending_refunds} />
       {d.channel_review_needed === 1 && (() => {
         const reviewReason =
           d.channel_review_reason ??

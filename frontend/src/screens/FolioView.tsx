@@ -1,4 +1,6 @@
 import PackageAllowancesCard from "../components/PackageAllowancesCard"
+import CheckoutRefund, { type RefundOptions, type Capability } from "../components/CheckoutRefund"
+import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { BillingActions, useBillingDocuments } from "../components/BillingOutput"
 import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
@@ -60,6 +62,7 @@ interface ChargedNightPreview {
 }
 
 interface InvoiceData {
+  pending_refunds?: import("../components/PendingRefundStatus").PendingRefund[]
   can_generate_proforma: boolean
   can_deliver_proforma: boolean
   currency_decimals?: number
@@ -522,7 +525,25 @@ function LiveFolioView() {
   const creditSubmission = useMemo(newIdempotencyKey, [name, allowance, allowancePin])
   const [panel, setPanel] = useState<"company" | "share" | null>(null)
   const [shares, setShares] = useState<Record<string, string>>({})
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth(folioProperty)
+  const { ensureUnlocked, withPin: runWithPin, status: pinStatus } = useCashierAuth(folioProperty)
+  const [refundBlock, setRefundBlock] = useState<(RefundOptions & { actions: Capability[]; folio: string }) | null>(null)
+  useEffect(() => {
+    let active = true
+    setRefundBlock(null)
+    if (name && data?.folio.name === name && data.stay.status === "Checked Out") {
+      call<RefundOptions & { actions: Capability[] }>("kamra.api.refund_options", { folio: name })
+        .then(block => {
+          if (!active || !block) return
+          const canRequest = data.folio.status === "Open" && block.due > 0 &&
+            block.actions?.some(a => a.folio === name && !a.hidden && a.enabled &&
+              (a.id === "request_refund" || a.id === "request_treasury_refund"))
+          if (block.pending_requests.length || canRequest) setRefundBlock({ ...block, folio: name })
+        })
+        .catch(() => { if (active) setRefundBlock(null) })
+    }
+    return () => { active = false }
+  }, [data, name])
+
   const { roles } = useAuth()
   const canRequestCorrection = roles.some(r => ["Front Desk", "Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const canCorrect = roles.some((r) =>
@@ -542,14 +563,21 @@ function LiveFolioView() {
       latestLoad.current++
     }
   }, [name])
+  const [issuedOnlyFolio, setIssuedOnlyFolio] = useState<string>()
   const [acceptedInvoiceLoadSeq, setAcceptedInvoiceLoadSeq] = useState<number | null>(null)
   const load = useCallback(() => {
     if (!name || name !== activeFolio.current) return
     const request = ++latestLoad.current
     setAcceptedInvoiceLoadSeq(null)
-    call<InvoiceData>("kamra.api.folio_invoice", { folio: name })
+    call<InvoiceData | { view: "issued_proforma" }>("kamra.api.folio_invoice", { folio: name, allow_proforma_fallback: true })
       .then(async (d) => {
         if (request !== latestLoad.current) return
+        if ("view" in d) {
+          setData(null)
+          setIssuedOnlyFolio(name)
+          return
+        }
+        setIssuedOnlyFolio(undefined)
         const [labels, stayPosition] = await Promise.all([
           d.folio.payments.length ? call<typeof display>("kamra.payment_display.payment_display", { folio: name }).catch(() => ({})) : {},
           (d.folio.folio_type || "Guest") === "Guest" && d.stay.reservation && d.folio.status === "Open"
@@ -734,6 +762,7 @@ function LiveFolioView() {
     button.focus()
   }, [wantsAdvanceBill, data])
 
+  if (name && issuedOnlyFolio === name) return <IssuedFolioProforma key={name} folio={name} />
   if (!data || data.folio.name !== name)
     return error ? (
       <div className="my-6 rounded-lg border border-danger-line bg-danger-subtle px-4 py-3 text-sm text-danger-ink">
@@ -877,6 +906,21 @@ function LiveFolioView() {
 
   return (
     <div>
+      <PendingRefundStatus rows={data.pending_refunds} />
+      {refundBlock?.folio === name && <details className="mb-3 print:hidden">
+        <summary>{t("Refund requests")}</summary>
+        <CheckoutRefund folio={name} options={refundBlock} actions={refundBlock.actions} busy={busy}
+          fmt={value => fmtMoney(value, money)} homeCurrency={docCurrency} receipt={() => load()}
+          run={async (fn, moneyAction = true) => {
+            setBusy(true)
+            try {
+              if (moneyAction) await runWithPin(fn, true)
+              else await fn()
+              load()
+            } catch (e) { setError(serverError(e)) }
+            finally { setBusy(false) }
+          }} />
+      </details>}
       {preArrival && <p role="status" className="mb-4 rounded-lg bg-info-subtle p-3 text-info-ink print:hidden">
         {t("No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.")}
       </p>}

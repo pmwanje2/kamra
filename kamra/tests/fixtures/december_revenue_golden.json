@@ -1,0 +1,204 @@
+{
+  "properties": [
+    {
+      "name": "Harbour View Inn",
+      "currency": "UGX",
+      "supply": {
+        "physical": 13,
+        "ooo": 3,
+        "sellable": 10
+      },
+      "daily": [
+        {
+          "date": "2026-12-01",
+          "rooms": 1,
+          "billed": 668194,
+          "earned": 290333,
+          "deferral": 377861
+        },
+        {
+          "date": "2026-12-02",
+          "rooms": 2,
+          "billed": 290334,
+          "earned": 668195,
+          "deferral": -377861
+        },
+        {
+          "date": "2026-12-03",
+          "rooms": 1,
+          "billed": 320000,
+          "earned": 320000,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-04",
+          "rooms": 2,
+          "billed": 630000,
+          "earned": 630000,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-05",
+          "rooms": 1,
+          "billed": 321000,
+          "earned": 321000,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-06",
+          "rooms": 2,
+          "billed": 1090333,
+          "earned": 690333,
+          "deferral": 400000
+        },
+        {
+          "date": "2026-12-07",
+          "rooms": 2,
+          "billed": 290333,
+          "earned": 690333,
+          "deferral": -400000
+        },
+        {
+          "date": "2026-12-08",
+          "rooms": 3,
+          "billed": 1905981,
+          "earned": 1105981,
+          "deferral": 800000
+        },
+        {
+          "date": "2026-12-09",
+          "rooms": 2,
+          "billed": 290387,
+          "earned": 690387,
+          "deferral": -400000
+        }
+      ],
+      "mtd": {
+        "rooms": 16,
+        "billed": 5806562,
+        "earned": 5406562,
+        "deferral": 400000
+      },
+      "outlets": [
+        {
+          "date": "2026-12-08",
+          "outlet": "Main Grill",
+          "food": 498939,
+          "non_alcoholic_beverage": 305085,
+          "alcohol": 38136,
+          "other": 0,
+          "unclassified": 0,
+          "bills": 27,
+          "covers": 27,
+          "average_check": 31191,
+          "item_discount": 60250,
+          "order_discount": 30000,
+          "net": 842160,
+          "tax": 151590,
+          "gross": 993750,
+          "tenders": [
+            {
+              "mode": "Cash",
+              "class": "cash",
+              "amount": 677750,
+              "txns": 18
+            },
+            {
+              "mode": "Room Charge",
+              "class": "room_charge",
+              "amount": 60000,
+              "txns": 3
+            },
+            {
+              "mode": "Direct Bill",
+              "class": "direct_bill",
+              "amount": 256000,
+              "txns": 6
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Alpine Lodge",
+      "currency": "USD",
+      "supply": {
+        "physical": 8,
+        "ooo": 1,
+        "sellable": 7
+      },
+      "daily": [
+        {
+          "date": "2026-12-01",
+          "rooms": 1,
+          "billed": 100,
+          "earned": 100,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-02",
+          "rooms": 2,
+          "billed": 200,
+          "earned": 200,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-03",
+          "rooms": 3,
+          "billed": 300,
+          "earned": 300,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-04",
+          "rooms": 1,
+          "billed": 100,
+          "earned": 100,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-05",
+          "rooms": 2,
+          "billed": 200,
+          "earned": 200,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-06",
+          "rooms": 3,
+          "billed": 300,
+          "earned": 300,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-07",
+          "rooms": 1,
+          "billed": 100,
+          "earned": 100,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-08",
+          "rooms": 2,
+          "billed": 200,
+          "earned": 200,
+          "deferral": 0
+        },
+        {
+          "date": "2026-12-09",
+          "rooms": 3,
+          "billed": 300,
+          "earned": 300,
+          "deferral": 0
+        }
+      ],
+      "mtd": {
+        "rooms": 18,
+        "billed": 1800,
+        "earned": 1800,
+        "deferral": 0
+      },
+      "outlets": []
+    }
+  ]
+}
