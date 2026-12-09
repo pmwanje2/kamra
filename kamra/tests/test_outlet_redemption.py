@@ -8,11 +8,13 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days
 
 from kamra import packages
+from kamra.authz import act_as
 from kamra.ledger import ensure_default_transaction_codes
 from kamra.tests.audit_fixtures import (
 	TODAY,
 	AuditTestCase,
 	charges,
+	ensure_user,
 	make_property,
 	make_reservation,
 	make_room,
@@ -99,6 +101,49 @@ class TestOutletRedemption(AuditTestCase):
 		entries = self.entries()
 		self.reverse()
 		self.assertEqual(self.entries(), entries)
+
+	def cashier(self, prop=None, role="URY Cashier"):
+		user = ensure_user("ut.redemption.cashier@test.local", [role])
+		if prop:
+			frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": user,
+					"allow": "Property",
+					"for_value": prop,
+				}
+			).insert(ignore_permissions=True)
+			frappe.clear_cache(user=user)
+		return user
+
+	def test_assigned_cashier_can_apply(self):
+		with act_as(self.cashier(self.res.property)):
+			self.apply(4)
+		self.assertEqual(self.row.reload().consumed_amount, 4)
+
+	def test_assigned_cashier_can_reverse(self):
+		self.apply(4)
+		with act_as(self.cashier(self.res.property)):
+			self.reverse()
+		self.assertEqual(self.row.reload().consumed_amount, 0)
+
+	def assert_denied_both(self, user):
+		self.apply(4)
+		with act_as(user):
+			with self.assertRaises(frappe.PermissionError):
+				self.apply(4)
+			with self.assertRaises(frappe.PermissionError):
+				self.reverse()
+		self.assertEqual(self.row.reload().consumed_amount, 4)
+
+	def test_unassigned_cashier_denied(self):
+		self.assert_denied_both(self.cashier())
+
+	def test_other_property_cashier_denied(self):
+		self.assert_denied_both(self.cashier(make_property("UT Redemption Other Property")))
+
+	def test_unprivileged_property_user_denied(self):
+		self.assert_denied_both(self.cashier(self.res.property, role="Housekeeping"))
 
 	def test_requires_pos_integrator_and_outlet_lane(self):
 		for fn in (packages.apply_outlet_redemption, packages.reverse_outlet_redemption):
