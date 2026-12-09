@@ -215,3 +215,27 @@ class SettlementDifferenceTest(AuditTestCase):
 		with patch("kamra.folio.post_remaining_nights"):
 			views = api.checkout_context(self.stay)["settlements"]
 		self.assertEqual({v["folio"] for v in views if v["clearable"]}, {first, self.bill})
+
+	def test_clearing_stays_on_original_window(self):
+		self.post(paid=1004)
+		self.policy()
+		line = self.clear()["line"]
+		other = folio.open_window(reservation=self.stay)
+		with self.assertRaisesRegex(frappe.ValidationError, "settlement difference"):
+			folio.transfer_charge(self.bill, line, other)
+		with self.assertRaisesRegex(frappe.ValidationError, "settlement difference"):
+			folio.split_charge(self.bill, line, other, amount=2)
+		self.assertEqual(self.clear()["line"], line)
+		self.assertEqual(frappe.db.get_value("Folio Charge", line, "parent"), self.bill)
+
+	def test_key_used_on_another_window_cannot_clear_again(self):
+		self.post()
+		self.policy()
+		self.clear()
+		self.bill = folio.open_window(reservation=self.stay)
+		self.post()
+		self.assertTrue(self.preview()["clearable"])
+		with self.assertRaisesRegex(frappe.ValidationError, "another folio"):
+			self.clear()
+		self.assertEqual(frappe.db.get_value("Folio", self.bill, "balance"), 1)
+		self.assertEqual(self.clear("window-two")["balance"], 0)

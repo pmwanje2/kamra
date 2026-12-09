@@ -84,6 +84,42 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		self.assertEqual(result["balance"], 0)
 		self.assertFalse(frappe.db.exists("Folio Charge", {"parent": self.folio, "reversal_of": line}))
 
+	def cleared_payment(self):
+		from kamra import ledger, settings
+		ledger.ensure_default_transaction_codes()
+		frappe.db.set_value("Transaction Code", "9410", "gl_code", "PAY-DIFF")
+		settings.write_kv(PROP_A, "settlement_difference_amount", 5)
+		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
+		api.add_folio_charge(self.folio, "Misc", "Stay", 99)
+		return api.clear_settlement_difference(self.folio, "linked-clear")["line"]
+
+	def test_same_value_reclassification_relinks_clearing(self):
+		line = self.cleared_payment()
+		approval = dict(supervisor_user=self.supervisor(), supervisor_pin="8394")
+		result = self.submit("reclassify_tender", "REV-ACCOUNT", "change-mode", destination_mode="Card", **approval)
+		self.assertEqual(result["balance"], 0)
+		self.row = result["repost"]
+		self.assertEqual(frappe.parse_json(frappe.db.get_value("Folio Charge", line, "settlement_payment_rows")), [self.row])
+		self.assertFalse(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+		self.assertEqual(self.submit("reverse_payment", "REV-ERR", "undo-card", **approval)["balance"], 99)
+		self.assertTrue(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+
+	def test_partial_refund_of_linked_receipt_reverses_clearing(self):
+		line = self.cleared_payment()
+		api.add_folio_payment(self.folio, "Cash", 2)
+		result = self.submit("partial_refund", "REF-OVER", "refund-one", refund_amount=1,
+			supervisor_user=self.supervisor(), supervisor_pin="8394")
+		self.assertEqual(result["balance"], -2)
+		self.assertTrue(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+
+	def test_reclassification_reverses_clearing_when_policy_disabled(self):
+		line = self.cleared_payment()
+		frappe.db.set_value("Transaction Code", "9410", "disabled", 1)
+		result = self.submit("reclassify_tender", "REV-ACCOUNT", "change-mode", destination_mode="Card",
+			supervisor_user=self.supervisor(), supervisor_pin="8394")
+		self.assertEqual(result["balance"], -1)
+		self.assertTrue(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+
 	def test_reclassify_replays_once_and_keeps_drawer_and_balance(self):
 		self.assertTrue(self.options()["can_reclassify"])
 		before = frappe.db.get_value("Folio", self.folio, "balance")
