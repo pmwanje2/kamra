@@ -294,6 +294,59 @@ def _outlet_id(row):
 	raise ValueError("Missing outlet identifier.")
 
 
+def _canonical_outlets(summary):
+	"""Resolve outlet keys after collecting profile and label evidence from both sides."""
+	groups = (("outlets", "name"), ("payments_by_mode", "outlet_name"))
+	profile_ids = set()
+	aliases = {}
+	named_keys = []
+	for group, display in groups:
+		rows = summary.get(group, [])
+		if not isinstance(rows, list):
+			raise ValueError(f"Invalid {group}.")
+		for row in rows:
+			if not isinstance(row, dict):
+				raise ValueError("Invalid outlet report row.")
+			key = _text_value(row, "outlet") if "outlet" in row else None
+			name = _text_value(row, display) if row.get(display) else None
+			if "outlet_id" in row or "pos_profile" in row:
+				profile = _outlet_id(row)
+				profile_ids.add(profile)
+				for label in (key, name):
+					if label:
+						aliases.setdefault(label, set()).add(profile)
+			elif key and name and key != name:
+				named_keys.append((key, name))
+
+	# Older rows pair a profile key with a separate display name. An explicit
+	# mapping takes precedence if the key itself is already a display alias.
+	explicit_labels = set(aliases)
+	for key, name in named_keys:
+		if key in profile_ids or key not in explicit_labels:
+			profile_ids.add(key)
+			aliases.setdefault(name, set()).add(key)
+
+	def resolve(row, display):
+		if "outlet_id" in row or "pos_profile" in row:
+			return dict(row, outlet=_outlet_id(row))
+		if "outlet" not in row:
+			return row
+		key = _text_value(row, "outlet")
+		if key in profile_ids or key not in aliases:
+			return dict(row, outlet=key)
+		matches = aliases[key]
+		if len(matches) > 1 and row.get(display):
+			matches = matches.intersection(aliases.get(_text_value(row, display), ()))
+		if len(matches) != 1:
+			raise ValueError("Ambiguous outlet identifier.")
+		return dict(row, outlet=next(iter(matches)))
+
+	canonical = dict(summary)
+	for group, display in groups:
+		canonical[group] = [resolve(row, display) for row in summary.get(group, [])]
+	return canonical
+
+
 def _normalize_revenue(result, places):
 	from kamra.ledger import _round_currency
 
@@ -301,14 +354,11 @@ def _normalize_revenue(result, places):
 	if not isinstance(refs, list) or any(not isinstance(ref, str) or not ref.strip() for ref in refs):
 		raise ValueError("Invalid folio source references.")
 	outlets = []
-	profiles = {}
-	source_rows = []
-	for raw in result["outlets"]:
-		profile = _outlet_id(raw)
-		profiles.setdefault(_text_value(raw, "outlet"), set()).add(profile)
-		source_rows.append(dict(raw, outlet=profile))
-	for row in _records(source_rows, "outlet"):
+	result = _canonical_outlets(result)
+	for row in _records(result["outlets"], "outlet"):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
+		# Keep the resolved ID explicit for consumers reconciling this summary.
+		out["outlet_id"] = out["outlet"]
 		out["bills"] = _count(row, "bills")
 		out["covers"] = _count(row, "covers") if "covers" in row else 0
 		out["cost_center"] = _text_value(row, "cost_center", nullable=True) if "cost_center" in row else None
@@ -357,13 +407,7 @@ def _normalize_revenue(result, places):
 	if "by_date" in result:
 		summary["by_date"] = result["by_date"]
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
-		if "outlet_id" in raw or "pos_profile" in raw:
-			payment["outlet"] = _outlet_id(raw)
-		elif payment["outlet"] in profiles:
-			matches = profiles[payment["outlet"]]
-			if len(matches) != 1:
-				raise ValueError("Ambiguous outlet on payment line.")
-			payment["outlet"] = next(iter(matches))
+		payment["outlet_id"] = payment["outlet"]
 		if "class" in raw:
 			payment["class"] = _text_value(raw, "class")
 		if "reference" in raw:

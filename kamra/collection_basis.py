@@ -112,34 +112,6 @@ _OUTLET_TOTALS = (
 )
 
 
-def _canonical_outlets(summary):
-	"""Use the provider's POS profile for matching settlement detail to aggregates."""
-	from kamra.outlet_checks import _outlet_id
-
-	outlets = summary.get("outlets", [])
-	payments = summary.get("payments_by_mode", [])
-	if not any("outlet_id" in row or "pos_profile" in row for rows in (outlets, payments) for row in rows):
-		return summary
-
-	profiles = defaultdict(set)
-	canonical = []
-	for row in outlets:
-		profile = _outlet_id(row)
-		profiles[row["outlet"].strip()].add(profile)
-		canonical.append({**row, "outlet": profile})
-
-	detail = []
-	for row in payments:
-		profile = _outlet_id(row)
-		if "outlet_id" not in row and "pos_profile" not in row and profile in profiles:
-			matches = profiles[profile]
-			if len(matches) != 1:
-				raise ValueError("Ambiguous outlet on payment line.")
-			profile = next(iter(matches))
-		detail.append({**row, "outlet": profile})
-	return {**summary, "outlets": canonical, "payments_by_mode": detail}
-
-
 def _outlet_summary(property_name, start, end):
 	from kamra import outlet_checks
 	from kamra.audit_report import _local_outlets
@@ -153,7 +125,7 @@ def _outlet_summary(property_name, start, end):
 	)
 	if raw is None:
 		return None
-	raw = _canonical_outlets(raw)
+	raw = outlet_checks._canonical_outlets(raw)
 	places = outlet_checks._places(property_name)
 	payments = outlet_checks._lines(
 		raw,
@@ -219,7 +191,7 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 	outlet_payments accepts payments_by_mode rows or a full outlet revenue summary.
 	Amounts are already expressed in the property's ledger currency.
 	"""
-	from kamra.outlet_checks import outlet_warning, read_outlet_report
+	from kamra.outlet_checks import _canonical_outlets, outlet_warning, read_outlet_report
 
 	warnings = []
 	if outlet_payments is None:
