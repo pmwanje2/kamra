@@ -15,7 +15,7 @@ import ReceiptTransferDialog from "../components/ReceiptTransferDialog"
 import CreditRebillDialog from "../components/CreditRebillDialog"
 import { ResponsiveList, Popin } from "../components/ui/responsive-list"
 import { flushSync } from "react-dom"
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, ArrowRightLeft, Printer } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
@@ -24,6 +24,7 @@ import EditableNationality from "../components/EditableNationality"
 import LinkedRecords from "../components/LinkedRecords"
 import AllowanceRequests from "../components/AllowanceRequests"
 import FolioDiscount from "../components/FolioDiscount"
+import { billingOutcome, type BillingSubmission } from "../lib/billingOutcome"
 import { ADVANCE_BILL_ACTION } from "../lib/discountHint"
 import ChangeCompany from "../components/ChangeCompany"
 import {
@@ -500,10 +501,27 @@ function LiveFolioView() {
   const [showRouting, setShowRouting] = useState(false)
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)
   const [allowance, setAllowance] = useState({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+  const creditAmount = Number(allowance.amount)
+  const creditRate = Number(allowance.gst_rate)
+  const validCredit = Number.isFinite(creditAmount) && creditAmount > 0
+  type CreditPreview = { balance_now: number; balance_after: number }
+  const [creditResult, setCreditResult] = useState<{
+    invoice: InvoiceData; amount: number; rate: number; preview?: CreditPreview; error?: string
+  }>()
+  useEffect(() => {
+    if (!data || data.folio.name !== name || !validCredit) return
+    let active = true
+    const input = { invoice: data, amount: creditAmount, rate: creditRate }
+    call<CreditPreview>("kamra.api.preview_allowance", { folio: name, amount: creditAmount, gst_rate: creditRate })
+      .then(preview => { if (active) setCreditResult({ ...input, preview }) })
+      .catch(error => { if (active) setCreditResult({ ...input, error: serverError(error) }) })
+    return () => { active = false }
+  }, [name, data, validCredit, creditAmount, creditRate])
   const [adjustCodes, setAdjustCodes] = useState<{ name: string; description: string }[]>([])
   const [allowanceNote, setAllowanceNote] = useState<string | null>(null)
   const [allowanceKey, setAllowanceKey] = useState(0)
   const [allowancePin, setAllowancePin] = useState<string | null>(null)
+  const creditSubmission = useMemo(newIdempotencyKey, [name, allowance, allowancePin])
   const [panel, setPanel] = useState<"company" | "share" | null>(null)
   const [shares, setShares] = useState<Record<string, string>>({})
   const { ensureUnlocked, withPin: runWithPin, status: pinStatus } = useCashierAuth(folioProperty)
@@ -765,6 +783,13 @@ function LiveFolioView() {
     taxRows.length > 0
   const showLineTax = taxed && !taxUnavailable
   const displayedBalance = windowBalance({ ...data, balance: folio.balance })
+  const currentCredit = creditResult?.invoice === data && creditResult.amount === creditAmount &&
+    creditResult.rate === creditRate ? creditResult : undefined
+  const creditNow = currentCredit?.preview?.balance_now ?? displayedBalance
+  const creditAfter = validCredit ? currentCredit?.preview?.balance_after : creditNow
+  const createsCredit = creditAfter != null && creditAfter < 0 && creditAfter < creditNow
+  const balanceStatus = (value: number) => value < 0 ? t("hotel owes guest") : value > 0 ? t("guest owes hotel") : t("settled")
+
   const beforeArrival = !!(stay.reservation && stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status))
   const showStayFill = position?.estimated_balance_due != null && (folio.folio_type || "Guest") === "Guest"
   const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
@@ -2165,31 +2190,44 @@ function LiveFolioView() {
                 currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale}
                 onAdvanceBill={stay?.reservation ? advanceBill : undefined}
                 refreshKey={data}
-                onPosted={(pending) => {
-                  setAllowanceNote(pending
-                    ? t("Sent to a manager. It goes on the bill once approved.")
-                    : null)
+                onResult={({ notice }) => {
+                  setAllowanceNote(notice)
                   setAllowanceKey((k) => k + 1)
                 }} />
               <div className="mt-1 w-full border-t border-line-subtle pt-3">
                 <div className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-ink">
-                  {t("Pass an allowance")}
-                  <span className="ms-1.5 normal-case tracking-normal">
-                    {t("- write off part of the bill, with a reason")}
-                  </span>
+                  {t("Give the guest a credit")}
+                </div>
+                <div aria-live="polite" aria-label={t("Credit balance preview")} className="mb-3 space-y-1 text-sm">
+                  <p>{t("Balance now")} {amount(creditNow)} · {balanceStatus(creditNow)}</p>
+                  <p>{t("Balance after")} {creditAfter == null ? "…" : <>{amount(creditAfter)} · {balanceStatus(creditAfter)}</>}
+                    {createsCredit && <span className="ms-2 rounded bg-warning-soft px-2 text-warning-ink">
+                      {creditNow < 0 ? t("increases credit") : t("creates credit")}
+                    </span>}
+                  </p>
+                  {currentCredit?.error && <p role="alert" className="text-danger-ink">{currentCredit.error}</p>}
+                  {createsCredit && <p className="rounded border border-warning-ink p-2 text-warning-ink">
+                    {t("This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.",
+                      { after: fmtMoney(Math.abs(creditAfter), money) })}
+                  </p>}
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
-                  <input
-                    className={`${inputCls} w-28`}
-                    type="number"
-                    step="any"
-                    inputMode={moneyDigits(docCurrency, money.decimals ?? undefined) === 0 ? "numeric" : "decimal"}
-                    placeholder={translate(`${docSymbol}`)}
-                    value={allowance.amount}
-                    onChange={(e) =>
-                      setAllowance({ ...allowance, amount: e.target.value })
-                    }
-                  />
+                  <label className="flex flex-col gap-1 text-sm">
+                    {t("Credit amount")}
+                    <input
+                      aria-label={t("Credit amount")}
+                      min="0"
+                      className={`${inputCls} w-28`}
+                      type="number"
+                      step="any"
+                      inputMode={moneyDigits(docCurrency, money.decimals ?? undefined) === 0 ? "numeric" : "decimal"}
+                      placeholder={translate(`${docSymbol}`)}
+                      value={allowance.amount}
+                      onChange={(e) =>
+                        setAllowance({ ...allowance, amount: e.target.value })
+                      }
+                    />
+                  </label>
                   {!noTax && (
                   <select
                     className={inputCls}
@@ -2237,13 +2275,14 @@ function LiveFolioView() {
                   )}
                   <Button className="min-h-11 sm:min-h-0"
                     variant="outline"
-                    disabled={busy || !allowance.amount || !(allowance.reason.trim() || allowance.reason_code)
+                    disabled={busy || !validCredit || creditAfter == null || !(allowance.reason.trim() || allowance.reason_code)
                       || allowancePin === ""}
                     onClick={() =>
                       act(async () => {
-                        const r = await call<{ pending?: boolean }>("kamra.api.post_allowance", withPin({
+                        const r = await call<BillingSubmission>("kamra.api.post_allowance", withPin({
                           folio: folio.name,
-                          amount: Number(allowance.amount),
+                          amount: creditAmount,
+                          idempotency_key: creditSubmission,
                           reason: allowance.reason.trim(),
                           gst_rate: Number(allowance.gst_rate),
                           reason_code: allowance.reason_code || undefined,
@@ -2256,22 +2295,23 @@ function LiveFolioView() {
                           throw e
                         })
                         if (!r) return
-                        setAllowancePin(null)
-                        setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
-                        setAllowanceNote(r?.pending
-                          ? t("Sent to a manager. It goes on the bill once approved.")
-                          : null)
+                        const outcome = billingOutcome(r)
+                        if (!outcome.rejectedOnly) {
+                          setAllowancePin(null)
+                          setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+                        }
+                        setAllowanceNote(outcome.notice)
                         setAllowanceKey((k) => k + 1)
                       })
                     }
                   >
-                    {t("Allow")}
+                    {createsCredit ? t("Send for approval") : t("Post credit")}
                   </Button>
                 </div>
                 {allowancePin !== null && (
                   <p className="mt-2 text-xs text-secondary-ink">{t("Your PIN signs this allowance, like the paper voucher.")}</p>
                 )}
-                {allowanceNote && <p className="mt-2 text-xs text-warning-ink">{allowanceNote}</p>}
+                {allowanceNote && <p role="status" className="mt-2 text-xs text-warning-ink">{allowanceNote}</p>}
                 <div className="mt-2">
                   <AllowanceRequests property={folio.property ?? getCurrentProperty()} folio={folio.name}
                     currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale}

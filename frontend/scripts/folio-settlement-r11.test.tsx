@@ -22,7 +22,11 @@ async function openBill(currency: string, balance: number, status = "Checked Out
   const invoice = { folio, can_generate_proforma: generate, can_deliver_proforma: deliver, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
     property: { name: "Hotel", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
-  rpc.mockImplementation(async (method: string) => {
+  rpc.mockImplementation(async (method: string, args?: { amount: number; gst_rate: number }) => {
+    if (method.endsWith("property_locale")) return { currency, tax_rates: [0, 10] }
+    if (method.endsWith("preview_allowance") && args) {
+      return { balance_now: balance, balance_after: balance - args.amount - args.amount * args.gst_rate / 100 }
+    }
     if (method.endsWith("folio_invoice")) {
       if (auth.roles.includes("Revenue Manager")) throw Object.assign(new Error("Forbidden"), { status: 403 })
       return invoice
@@ -119,4 +123,86 @@ it("shows the empty state when Frappe returns {} for an unissued proforma", asyn
     expect(view.host.querySelector('[role="status"]')?.textContent).toBe("Nothing to show.")
     expect(view.button("Email")).toBeUndefined()
   } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
+})
+
+it.each([[100, 200, -100, "creates credit"], [-54, 54, -108, "increases credit"]] as const)(
+  "previews a guest credit against settlement balance %i", async (balance, amount, after, badge) => {
+    const view = await openBill("UGX", balance, "Checked In")
+    try {
+      const field = view.host.querySelector<HTMLInputElement>('input[aria-label="Credit amount"]')
+      expect(field).toBeTruthy()
+      expect(view.button("Post credit")).toBeTruthy()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, String(amount))
+        field!.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      const preview = view.host.querySelector('[aria-live="polite"][aria-label="Credit balance preview"]')
+      expect(preview?.textContent).toMatch(new RegExp(`Balance now.*${balance}`))
+      expect(preview?.textContent).toMatch(new RegExp(`Balance after.*${after}`))
+      expect(preview?.textContent).toContain(badge)
+      expect(preview?.textContent).toContain("This would leave the hotel owing the guest")
+      expect(view.button("Send for approval")).toBeTruthy()
+    } finally { await view.close() }
+  },
+)
+
+it("updates the projected balance and approval action when allowance tax changes", async () => {
+  const view = await openBill("UGX", 105, "Checked In")
+  try {
+    const field = view.host.querySelector<HTMLInputElement>('input[aria-label="Credit amount"]')!
+    const rate = field.closest("label")!.nextElementSibling as HTMLSelectElement
+    const preview = view.host.querySelector('[aria-label="Credit balance preview"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "100")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(preview.textContent).toMatch(/Balance after.*5.*guest owes hotel/)
+    expect(view.button("Post credit")).toBeTruthy()
+    await act(async () => {
+      rate.value = "10"
+      rate.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(rate.value).toBe("10")
+    expect(preview.textContent).toMatch(/Balance after.*-5.*hotel owes guest/)
+    expect(preview.textContent).toContain("This would leave the hotel owing the guest")
+    expect(view.button("Send for approval")).toBeTruthy()
+  } finally { await view.close() }
+})
+
+it.each([
+  { flow: "allowance", preserve: true, response: { pending: false, status: "Rejected", request: "REQ-1" }, notices: ["Rejected", "REQ-1"] },
+  { flow: "discount", preserve: true, response: { pending: false, results: [{ status: "Rejected", request: "REQ-1" }] },
+    notices: ["Rejected", "REQ-1"] },
+  { flow: "discount", preserve: false, response: { pending: true, results: [
+    { serial: "D-1" }, { status: "Rejected", request: "REQ-1" }, { pending: true, request: "REQ-2" },
+  ] }, notices: ["Posted (1) D-1", "Pending (1) REQ-2", "Rejected (1) REQ-1"] },
+])("shows the $flow submission outcome $notices on the folio", async ({ flow, response, notices, preserve }) => {
+  const view = await openBill("UGX", 100)
+  const discount = flow === "discount"
+  const original = rpc.getMockImplementation()!
+  const endpoint = discount ? "kamra.api.post_discount" : "kamra.api.post_allowance"
+  rpc.mockImplementation(async (method, args) => {
+    if (method !== endpoint) return original(method, args)
+    if (args.preview) return { lines: [], total: 10, label: "Discount" }
+    return response
+  })
+  const enter = (field: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value)
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  try {
+    const field = view.host.querySelector<HTMLInputElement>(discount ? 'input[aria-label="Discount"]' : 'input[aria-label="Credit amount"]')!
+    const submit = view.button(discount ? "Give discount" : "Post credit")
+    await act(async () => {
+      enter(field, "10")
+      enter(submit.parentElement!.querySelector('input[placeholder="Reason (required)"]')!, "Recovery")
+    })
+    if (discount) await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
+    expect(submit.disabled).toBe(false)
+    await act(async () => submit.click())
+    expect(rpc).toHaveBeenCalledWith(endpoint, expect.objectContaining({ reason: "Recovery" }))
+    const status = [...view.host.querySelectorAll('[role="status"]')].map(el => el.textContent).join(" ")
+    for (const notice of notices) expect(status).toContain(notice)
+    expect(field.value).toBe(preserve ? "10" : "")
+  } finally { await view.close() }
 })

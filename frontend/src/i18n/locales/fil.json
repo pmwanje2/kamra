@@ -2017,5 +2017,18 @@
   "Front Desk": "Resepsiyon",
   "{0} must be a whole number.": "Dapat buong bilang ang {0}.",
   "A closed folio permits only replacement of a rejected treasury refund.": "Sa saradong folio, maaari lamang palitan ang refund na tinanggihan ng ingat-yaman.",
-  "An independent eligible approver is required.": "Kailangan ng kwalipikadong tagapag-aprubang hiwalay sa humiling."
+  "An independent eligible approver is required.": "Kailangan ng kwalipikadong tagapag-aprubang hiwalay sa humiling.",
+  "Give the guest a credit": "Bigyan ng kredito ang bisita",
+  "Credit amount": "Halaga ng kredito",
+  "Credit balance preview": "Saldo bago at pagkatapos ng kredito",
+  "Balance now": "Kasalukuyang saldo",
+  "Balance after": "Saldo pagkatapos ng kredito",
+  "hotel owes guest": "may utang ang hotel sa bisita",
+  "guest owes hotel": "may utang ang bisita sa hotel",
+  "settled": "bayad na",
+  "increases credit": "magdaragdag ng kredito",
+  "creates credit": "lilikha ng kredito",
+  "Send for approval": "Ipadala para maaprubahan",
+  "Post credit": "Itala ang kredito",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Magkakaroon ang hotel ng utang na {after} sa bisita. Binabawasan ng kredito ang utang ng bisita. Para maibalik ang pera, kailangan munang aprubahan ng superbisor ang kredito bago mo iproseso ang refund."
 }

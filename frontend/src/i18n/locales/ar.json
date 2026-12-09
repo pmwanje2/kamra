@@ -7895,5 +7895,18 @@
   "Allow checkout with a pending refund": "السماح بتسجيل المغادرة مع وجود مبلغ معلق للرد",
   "{0} must be a whole number.": "يجب أن يكون {0} عددًا صحيحًا.",
   "A closed folio permits only replacement of a rejected treasury refund.": "لا يسمح الحساب المغلق إلا باستبدال طلب رد أموال رفضته الخزينة.",
-  "An independent eligible approver is required.": "يلزم اعتماد شخص مستقل ومؤهل."
+  "An independent eligible approver is required.": "يلزم اعتماد شخص مستقل ومؤهل.",
+  "Give the guest a credit": "منح النزيل رصيدًا دائنًا",
+  "Credit amount": "مبلغ الرصيد الدائن",
+  "Credit balance preview": "معاينة الرصيد بعد القيد الدائن",
+  "Balance now": "الرصيد الحالي",
+  "Balance after": "الرصيد بعد القيد",
+  "hotel owes guest": "الفندق مدين للنزيل",
+  "guest owes hotel": "النزيل مدين للفندق",
+  "settled": "تمت التسوية",
+  "increases credit": "يزيد الرصيد الدائن",
+  "creates credit": "ينشئ رصيدًا دائنًا",
+  "Send for approval": "إرسال للموافقة",
+  "Post credit": "ترحيل القيد الدائن",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "سيصبح الفندق مدينًا للنزيل بمبلغ {after}. يقلل القيد الدائن المبلغ المستحق على النزيل. لإعادة المال، يجب أن يوافق المشرف على القيد أولًا، ثم يمكنك رد المبلغ."
 }

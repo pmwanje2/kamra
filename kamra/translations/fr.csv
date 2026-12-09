@@ -3347,3 +3347,5 @@ Package credit can only be redeemed during a checked-in stay.,Le crédit de forf
 Overdue refund requests,Demandes de remboursement en retard
 Review refund requests.,Vérifiez les demandes de remboursement.
 {0} must be a whole number.,{0} doit être un nombre entier.
+"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
+Discount Submission Result,Résultat de la demande de remise
