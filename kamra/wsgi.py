@@ -8,7 +8,17 @@ from werkzeug.http import parse_options_header
 from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 from werkzeug.wrappers import Request, Response
 
-_APPROVAL_METHODS = {"kamra.api.check_in", "kamra.api.move_reservation", "kamra.api.move_room"}
+_CASHIER_FIELDS = {"pin_secret": "pin"}
+_SUPERVISOR_FIELDS = {"pin_secret": "supervisor_pin"}
+_APPROVAL_METHODS = {
+	"kamra.api.check_in": _SUPERVISOR_FIELDS,
+	"kamra.api.move_reservation": _SUPERVISOR_FIELDS,
+	"kamra.api.move_room": _SUPERVISOR_FIELDS,
+	"kamra.api.approve_folio_refund": _SUPERVISOR_FIELDS,
+	"kamra.api.request_folio_refund": _CASHIER_FIELDS,
+	"kamra.api.pay_out_folio_refund": _CASHIER_FIELDS,
+	"kamra.api.correct_folio_payment": {"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin"},
+}
 
 # Preserve duplicate and malformed parameters that parse_options_header discards.
 _TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
@@ -81,7 +91,7 @@ def _approval_form(request, boundary):
 
 
 def _stage_body(environ, method):
-	from kamra.authz import _discard_request_query, _protect_pin, _request_has_pin_query
+	from kamra.authz import _PIN_FIELDS, _discard_request_query, _protect_pin, _request_has_pin_query
 
 	request = Request(environ, populate_request=False)
 	if _request_has_pin_query(request):
@@ -91,7 +101,7 @@ def _stage_body(environ, method):
 		if request.content_length or request.is_json:
 			raise BadRequest
 		return
-	# These three RPCs take scalar arguments and never upload files. Bound
+	# These RPCs take scalar arguments and never upload files. Bound
 	# parsing before a site has been opened, as Frappe does for form data.
 	request.max_content_length = 25 * 1024 * 1024
 	if request.is_json:
@@ -110,10 +120,15 @@ def _stage_body(environ, method):
 	if not isinstance(body, dict) or any(
 			not key.isidentifier() or isinstance(value, (dict, list)) for key, value in body.items()):
 		raise BadRequest
-	legacy = body.pop("supervisor_pin", None)
-	value = body.pop("pin_secret", legacy)
-	if value is not None:
-		environ["kamra.approval_credential"] = (method, _protect_pin(value))
+	credentials = {}
+	for wire, legacy in _APPROVAL_METHODS[method].items():
+		value = body.pop(wire, body.pop(legacy, None))
+		if value is not None:
+			credentials[wire] = _protect_pin(value)
+	if any(key.casefold() in _PIN_FIELDS for key in body):
+		raise BadRequest
+	if credentials:
+		environ["kamra.approval_credential"] = (method, credentials)
 	# Rebuild even a canonical request: denied sessions, error snapshots,
 	# tracebacks and downstream request-body readers only see public fields.
 	payload = json.dumps(body, ensure_ascii=False).encode()

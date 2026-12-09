@@ -166,6 +166,11 @@ def preview(doc, *, for_update=False, include_cleared=False):
 	within_limit = tolerance > 0 and max(abs(residual), abs(_money(doc.balance))) <= tolerance
 	gl = _destination_gl(doc, code, for_update) if within_limit else None
 	clearable = within_limit and bool(gl) and (not is_fx or bool(foreign))
+	if clearable and doc.balance < 0:
+		# A native refund request has already reserved this guest credit.
+		from kamra.refunds import active_holds, native_ready
+		if native_ready() and active_holds(doc.name, home, lock=for_update):
+			clearable = False
 	result.update(foreign or {})
 	result.update(kind=CODES[code], transaction_code=code, charge_type=SETTLEMENT_CHARGE_TYPES[code], gl_code=gl,
 		tolerance=float(tolerance), clearable=clearable, replacement_amount=float(-residual))

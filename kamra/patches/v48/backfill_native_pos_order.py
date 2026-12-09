@@ -18,8 +18,9 @@ _DELIVERY_LOG = """
 	LEFT JOIN `tabVersion` delivered ON delivery.name IS NULL AND delivered.name=(
 	    SELECT v.name FROM `tabVersion` v WHERE v.ref_doctype='POS Order' AND v.docname=bill.name
 	      AND EXISTS (SELECT 1 FROM JSON_TABLE(v.data,'$.changed[*]' COLUMNS (
-	          fieldname VARCHAR(140) PATH '$[0]', value_after VARCHAR(140) PATH '$[2]'
-	      )) AS change_row WHERE change_row.fieldname='status' AND change_row.value_after='Delivered')
+	          fieldname VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[0]',
+	          value_after VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[2]'
+	      )) AS change_row WHERE change_row.fieldname COLLATE utf8mb4_unicode_ci='status' AND change_row.value_after COLLATE utf8mb4_unicode_ci='Delivered')
 	    ORDER BY v.creation,v.name LIMIT 1)
 """
 
@@ -184,10 +185,12 @@ def _recover_window_transfers(routes):
 		       fc.name AS surviving_charge, fc.native_pos_order, fc.split_of,
 		       JSON_CONTAINS(JSON_EXTRACT(saved.data, '$.added[*][1].name'),JSON_QUOTE(dst.source_name))
 		         AND EXISTS (SELECT 1 FROM JSON_TABLE(removed.data, '$.removed[*][1]' COLUMNS (
-		               child VARCHAR(140) PATH '$.name', auto_posted INT PATH '$.auto_posted',
-		               kind VARCHAR(140) PATH '$.charge_type', description VARCHAR(140) PATH '$.description'
-		           )) AS old WHERE old.child=src.source_name AND old.description=dst.description
-		               AND old.auto_posted=1 AND old.kind='Food & Beverage') AS versioned
+		               child VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.name',
+		               auto_posted INT PATH '$.auto_posted',
+		               kind VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.charge_type',
+		               description VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.description'
+		           )) AS old WHERE old.child COLLATE utf8mb4_unicode_ci=src.source_name AND old.description COLLATE utf8mb4_unicode_ci=dst.description
+		               AND old.auto_posted=1 AND old.kind COLLATE utf8mb4_unicode_ci='Food & Beverage') AS versioned
 		FROM `tabFolio Ledger Entry` rev
 		JOIN `tabFolio Ledger Entry` src ON src.name=rev.reversal_of
 		  AND src.property=rev.property AND src.folio=rev.folio AND src.ledger=rev.ledger
@@ -222,8 +225,9 @@ def _recover_window_transfers(routes):
 		  AND rev.description LIKE 'TRANSFER: to %%'
 		  AND (rev.transfer_target_charge=dst.source_name
 		       OR (EXISTS (SELECT 1 FROM JSON_TABLE(removed.data, '$.removed[*][1]' COLUMNS (
-		               child VARCHAR(140) PATH '$.name', description VARCHAR(140) PATH '$.description'
-		           )) AS old WHERE old.child=src.source_name AND old.description=dst.description)
+		               child VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.name',
+		               description VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.description'
+		           )) AS old WHERE old.child COLLATE utf8mb4_unicode_ci=src.source_name AND old.description COLLATE utf8mb4_unicode_ci=dst.description)
 		           AND JSON_CONTAINS(JSON_EXTRACT(saved.data, '$.added[*][1].name'),JSON_QUOTE(dst.source_name)))
 		       OR (saved.name IS NULL
 		           -- A new checkout always posts with its own order marker. A move copies the

@@ -3356,3 +3356,6 @@ A settlement difference must stay on the folio where it was cleared.,Un écart d
 This settlement attempt has already been used on another folio.,Cette tentative de règlement a déjà été utilisée sur un autre folio.
 Settlement receipt transferred,Transfert du paiement associé à la compensation
 Amount exceeds the remaining refundable balance.,Le montant dépasse le solde restant à rembourser.
+Valid Until,Valable jusqu’au
+The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
+Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.

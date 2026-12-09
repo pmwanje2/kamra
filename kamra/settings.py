@@ -567,6 +567,7 @@ MODULES: tuple[Module, ...] = (
 				S("settlement_difference_amount", "Maximum payment difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
 				S("settlement_difference_pct", "Maximum payment difference percentage", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
 				S("auto_clear_fx_difference_at_checkout", "Automatically clear exchange differences at checkout", "check", 0, editors=("Finance",)),
+				S("checkout_with_pending_refund", "Allow checkout with a pending refund", "check", 0),
 				S("max_cash_refund", "Cash refund limit for new cashiers", "number", None, min=0),
 				S("till_variance_tolerance", "Till variance that needs a manager", "number", 0, min=0,
 				  hint="A till closed over or short by more than this is flagged for a manager to review. 0 turns the check off."),

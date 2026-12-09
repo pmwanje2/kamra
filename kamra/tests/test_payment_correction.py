@@ -511,51 +511,274 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 				self.submit("reverse_payment", "REV-ERR", "native")
 
 	def test_erp_refund_replay_preserves_later_clearing(self):
-		from kamra import ledger, settings
+		from kamra import refunds
 
-		ledger.ensure_default_transaction_codes()
-		frappe.db.set_value("Transaction Code", "9410", "gl_code", "PAY-DIFF")
-		settings.write_kv(PROP_A, "settlement_difference_amount", 5)
-		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
-		api.add_folio_charge(self.folio, "Misc", "Stay", 99)
-		self.install_bridge_script("correct_folio_payment")
+		prior_line = self.cleared_payment(charge=101)
+		api.add_folio_payment(self.folio, "Cash", 2)
+		pe = frappe._dict(name="PE-REFUND", docstatus=0, kamra_correction_lane="desk",
+			workflow_state="Refund Approved", custom_refund_approved_amount=2, base_paid_amount=2,
+			kamra_correction_row=self.row, kamra_refund_destination="Cash", save=lambda: None)
 
-		def bridge_refund(_script, args, _approver):
-			key = args["idempotency_key"]
-			result = api.refund_folio_payment(args["folio"], amount=args["refund_amount"],
-				reason=args["reason_text"], payment_row=args["row_name"], idempotency_key=key)
-			# The ERP bridge includes the original refund row on a replay.
-			result["refund"] = frappe.db.get_value("Folio Payment", {"parent": self.folio, "idempotency_key": key})
-			return result
+		def submit(entry, _action):
+			# Standalone Bench has no ERP Payment Entry workflow. Model its folio posting.
+			api._refund_folio_payment(self.folio, entry.base_paid_amount, "Cash", "Return overpayment", refund_of=self.row)
+			entry.docstatus = 1
+			return entry
 
-		with self.booked(), patch.object(api, "_execute_correction_script", side_effect=bridge_refund):
-			first = self.submit("partial_refund", "REF-OVER", "erp-refund", refund_amount=1)
-			self.assertTrue(first["refund"])
-			self.assertEqual(first["balance"], 0)
+		with (self.booked(), patch.object(refunds, "require_interactive"),
+				patch.object(refunds, "locked_request", side_effect=lambda name: (pe, frappe.get_doc("Folio", self.folio))),
+				patch.object(refunds, "cash_session", return_value=(False, None)),
+				patch.object(refunds, "check_payout_tender"),
+				patch.object(refunds, "active_holds", side_effect=lambda *a, **kw: {self.row: pe.base_paid_amount}),
+				patch.object(refunds, "workflow", side_effect=submit) as workflow):
+			with self.assertRaisesRegex(frappe.ValidationError, "exceeds the available"):
+				refunds.payout(pe.name, "voucher")
+			self.assertFalse(frappe.db.exists("Folio Charge", {"reversal_of": prior_line}))
+			pe.custom_refund_approved_amount = pe.base_paid_amount = 1
+			self.assertEqual(refunds.payout(pe.name, "voucher")["folio_balance"], 0)
+			self.assertTrue(frappe.db.exists("Folio Charge", {"reversal_of": prior_line}))
 			api.add_folio_payment(self.folio, "Cash", 1)
 			cleared = api.clear_settlement_difference(self.folio, "after-refund")
 			self.assertEqual(cleared["balance"], 0)
-			replay = self.submit("partial_refund", "REF-OVER", "erp-refund", refund_amount=1)
+			self.assertTrue(refunds.payout(pe.name, "voucher")["already_submitted"])
 
-		self.assertEqual((replay["idempotent_replay"], replay["refund"]), (1, first["refund"]))
+		workflow.assert_called_once()
 		self.assertEqual(frappe.db.get_value("Folio", self.folio, "balance"), 0)
 		self.assertFalse(frappe.db.exists("Folio Charge", {"reversal_of": cleared["line"]}))
 		self.assertEqual(frappe.db.count("Folio Payment", {"refund_of": self.row}), 1)
 
-	def test_native_payment_and_charge_ignore_installed_scripts(self):
+	def test_unbooked_receipt_on_bridge_cannot_use_either_local_refund_route(self):
 		self.install_bridge_script("correct_folio_payment", 'frappe.throw("unexpected bridge execution")')
-		self.submit(
-			"partial_refund",
-			"REF-OVER",
-			"local-refund",
-			refund_amount=10,
-			supervisor_user=self.supervisor(),
-			supervisor_pin="8394",
-		)
+		before = frappe.db.count("Folio Payment", {"parent": self.folio})
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-RFD-001"):
+			api.refund_folio_payment(self.folio, 10, "Cash", "Return overpayment", payment_row=self.row)
+		supervisor = self.supervisor()
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-RFD-001"):
+			self.submit("partial_refund", "REF-OVER", "local-refund", refund_amount=10,
+			            supervisor_user=supervisor, supervisor_pin="8394")
+		self.assertEqual(frappe.db.count("Folio Payment", {"parent": self.folio}), before)
+
+	def test_local_charge_correction_ignores_payment_script(self):
+		self.install_bridge_script("correct_folio_payment", 'frappe.throw("unexpected bridge execution")')
 		api._post_folio_charge(self.folio, "Misc", "Mistake", 5)
 		self.row = frappe.get_doc("Folio", self.folio).charges[-1].name
 		self.submit("void_charge", "VOID-DUP", "local-charge")
 		self.assertFalse(self.options()["can_void"])
+
+	def test_checkout_permissions_default_and_opt_in_contract(self):
+		legacy = api.checkout_context(self.res.name)
+		modern = api.checkout_context(self.res.name, capability_contract=1)
+		self.assertIsInstance(legacy["actions"]["can_check_out_role"], bool)
+		self.assertEqual(legacy["actions"], modern["checkout_permissions"])
+		self.assertEqual(legacy["refund_actions"], modern["actions"])
+
+	def test_booked_checkout_refuses_legacy_refund_before_any_ledger_write(self):
+		before = frappe.get_doc("Folio", self.folio)
+		till_count = frappe.db.count("Cashier Transaction", {"folio": self.folio})
+		with self.booked(), self.assertRaisesRegex(frappe.ValidationError, "KMR-RFD-001"):
+			api.refund_folio_payment(self.folio, 5, "Cash", "Checkout overpayment")
+		after = frappe.get_doc("Folio", self.folio)
+		self.assertEqual([p.name for p in after.payments], [p.name for p in before.payments])
+		self.assertEqual(after.balance, before.balance)
+		self.assertEqual(frappe.db.count("Cashier Transaction", {"folio": self.folio}), till_count)
+
+	def test_refund_options_preserves_fractional_receipt_credit_for_writer(self):
+		# A historical payment/refund pair can predate today's whole-unit currency policy.
+		api.refund_folio_payment(self.folio, 99.68, reason="Partial return", payment_row=self.row)
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		tender = next(t for t in options["tenders"] if t["row"] == self.row)
+		self.assertEqual(tender["refundable"], 0.32)
+		result = api.refund_folio_payment(self.folio, tender["refundable"], reason="Return remaining credit",
+		                                  payment_row=self.row)
+		self.assertEqual(result["balance"], 0)
+
+	def test_refund_caps_keep_three_decimal_recorded_remainders_in_ugx(self):
+		make_property(PROP_A, currency="KWD", business_date=TODAY)
+		second = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+		for row, returned in [(self.row, 99.674), (second, 99.996)]:
+			api.refund_folio_payment(self.folio, returned, reason="Partial return", payment_row=row)
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		self.assertEqual(options["due"], 0.33)
+		with self.subTest("receipt balances"):
+			self.assertEqual({t["row"]: t["refundable"] for t in options["tenders"]},
+			                 {self.row: 0.326, second: 0.004})
+		with self.subTest("governed receipt caps"):
+			self.assertEqual([self.options(row)["refund_cap"] for row in (self.row, second)], [0.326, 0.004])
+		with self.assertRaises(frappe.ValidationError):
+			api.refund_folio_payment(self.folio, 0.33, reason="Exceeds receipt", payment_row=self.row)
+		for row, due, balance in [(self.row, 0.326, -0.004), (second, 0.004, 0)]:
+			result = api.refund_folio_payment(self.folio, due, reason="Clear receipt", payment_row=row)
+			self.assertEqual(result["balance"], balance)
+
+	def test_checkout_blocks_unreserved_fraction_after_pending_refund(self):
+		from decimal import Decimal
+
+		from kamra.folio import post_remaining_nights
+		from kamra.settings import write_kv
+
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		write_kv(PROP_A, "checkout_with_pending_refund", 1)
+		post_remaining_nights(self.res)
+		balance = frappe.get_doc("Folio", self.folio).balance
+		api.add_folio_payment(self.folio, "Cash", balance + 1)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={self.row: Decimal("0.68")}
+		) as holds:
+			with self.assertRaisesRegex(frappe.ValidationError, "guest is owed"):
+				api._assert_settled(self.res)
+			ctx = api.checkout_context(self.res.name, capability_contract=1)
+			self.assertEqual(ctx["totals"]["refund_due"], 1)
+			self.assertFalse(ctx["settled"])
+			block = next(b for b in ctx["blockers"] if b["code"] == "refund")
+			self.assertEqual(block["amount"], 0.32)
+			self.assertIn("0.32", block["message"])
+			with self.subTest("partially reserved SOP"):
+				self.assertEqual(ctx["sop"]["next_tip"], block["message"])
+			holds.return_value = {self.row: Decimal("1")}
+			covered = api.checkout_context(self.res.name)
+			self.assertTrue(covered["settled"])
+			with self.subTest("fully reserved SOP"):
+				step = next(s for s in covered["sop"]["steps"] if s["step_key"] == "collect_settle")
+				self.assertEqual(step["state"], "done")
+				self.assertNotIn("Refund", step["tip"])
+				self.assertNotIn("Refund", covered["sop"]["next_tip"] or "")
+			api._assert_settled(self.res)
+
+	def test_refund_cannot_exceed_exact_folio_credit(self):
+		make_property(PROP_A, currency="KWD", business_date=TODAY)
+		api.add_folio_charge(self.folio, "Misc", "Room extra", 100)
+		funded = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+		api.refund_folio_payment(self.folio, 99.674, reason="Partial return", payment_row=self.row)
+		make_property(PROP_A, currency="USD", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		self.assertEqual(options["due"], 0.326)
+		self.assertEqual(next(t["refundable"] for t in options["tenders"] if t["row"] == funded), 100)
+
+		for row in (funded, None):
+			with self.subTest(payment_row=row):
+				frappe.db.savepoint("before_refund")
+				try:
+					with self.assertRaisesRegex(frappe.ValidationError, "0.326 .*due back"):
+						api.refund_folio_payment(self.folio, 0.33, "Cash", "Return credit", payment_row=row)
+					self.assertEqual(frappe.db.get_value("Folio", self.folio, "balance"), -0.326)
+				finally:
+					frappe.db.rollback(save_point="before_refund")
+		result = api.refund_folio_payment(self.folio, 0.326, "Cash", "Clear credit", payment_row=funded)
+		self.assertEqual(result["balance"], 0)
+
+	def test_refund_exact_historical_receipt_remainder_in_two_decimal_currency(self):
+		make_property(PROP_A, currency="KWD", business_date=TODAY)
+		api.add_folio_payment(self.folio, "Cash", 1)
+		api.refund_folio_payment(self.folio, 99.674, reason="Partial return", payment_row=self.row)
+		make_property(PROP_A, currency="USD", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		remaining = next(t["refundable"] for t in options["tenders"] if t["row"] == self.row)
+		self.assertEqual(remaining, 0.326)
+		for invalid in (0.325, 0.33):
+			with self.assertRaises(frappe.ValidationError):
+				api.refund_folio_payment(self.folio, invalid, reason="Partial return", payment_row=self.row)
+		result = api.refund_folio_payment(self.folio, remaining, reason="Clear receipt", payment_row=self.row)
+		self.assertEqual(result["balance"], -1)
+
+	def test_refund_cash_policy_without_cashier_tills(self):
+		from kamra.settings import write_kv
+		from kamra.tests.audit_fixtures import ensure_user
+
+		write_kv(PROP_A, "use_cashier_tills", 0)
+		with self.set_user(ensure_user("refund-local@example.test", ["Front Desk"])):
+			options = api.refund_options(self.folio)
+			self.assertTrue(next(a["enabled"] for a in options["actions"] if a["id"] == "refund_local"))
+			self.assertFalse(options["cash_payout"]["session"])
+			self.assertTrue(options["cash_payout"]["enabled"])
+			self.assertEqual(options["cash_payout"]["why"], "")
+			with self.booked():
+				bridge = api.refund_options(self.folio)
+				self.assertFalse(bridge["cash_payout"]["enabled"])
+				self.assertEqual(bridge["cash_payout"]["why"], "no_open_till")
+
+	def test_refund_full_fractional_remainder_of_each_receipt(self):
+		second = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+		for row in (self.row, second):
+			api.refund_folio_payment(self.folio, 99.68, reason="Partial return", payment_row=row)
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		self.assertEqual(api.refund_options(self.folio)["due"], 0.64)
+		with self.assertRaises(frappe.ValidationError):
+			api.refund_folio_payment(self.folio, 0.16, reason="Partial fraction", payment_row=self.row)
+		for row, balance in ((self.row, -0.32), (second, 0)):
+			options = api.refund_options(self.folio)
+			amount = next(t["refundable"] for t in options["tenders"] if t["row"] == row)
+			self.assertEqual(amount, 0.32)
+			result = api.refund_folio_payment(self.folio, amount, reason="Clear receipt", payment_row=row)
+			self.assertEqual(result["balance"], balance)
+			after = api.refund_options(self.folio)
+			self.assertEqual(next(t["refundable"] for t in after["tenders"] if t["row"] == row), 0)
+
+	def test_checkout_refund_only_requires_till_for_local_refund(self):
+		from kamra.tests.audit_fixtures import ensure_user
+
+		api.add_folio_payment(self.folio, "Cash", 10000)
+		desk = ensure_user("refund-till@example.test", ["Front Desk"])
+		with self.set_user(desk):
+			def context():
+				return api.checkout_context(self.res.name, capability_contract=1)
+
+			closed = context()
+			self.assertFalse(closed["till_open"])
+			self.assertFalse(closed["collect"])
+			self.assertEqual([r["kind"] for r in closed["refunds"]], ["folio"])
+			self.assertIn("till_closed", [b["code"] for b in closed["blockers"]])
+			with self.booked():
+				bridge = context()
+				self.assertNotIn("till_closed", [b["code"] for b in bridge["blockers"]])
+			cashier.open_session(PROP_A, 0)
+			opened = context()
+			self.assertTrue(opened["till_open"])
+			self.assertNotIn("till_closed", [b["code"] for b in opened["blockers"]])
+
+	def test_checkout_refund_blocks_skip_only_unreadable_credited_folio(self):
+		from kamra.refunds import checkout_blocks
+
+		other = api.open_folio_window(reservation=self.res.name)["folio"]
+		api.add_folio_payment(other, "Cash", 20)
+		plan = [{"kind": "folio", "folio": self.folio, "amount": 100},
+		        {"kind": "folio", "folio": other, "amount": 20}]
+		original = frappe.has_permission
+
+		def permitted(doctype, ptype="read", doc=None, **kw):
+			if doctype == "Folio" and ptype == "read" and getattr(doc, "name", doc) == self.folio:
+				return False
+			return original(doctype, ptype, doc, **kw)
+
+		with patch.object(frappe, "has_permission", side_effect=permitted):
+			with self.assertRaises(frappe.PermissionError):
+				api.refund_options(self.folio)
+			blocks = checkout_blocks(plan, [self.folio, other])
+		self.assertEqual(list(blocks), [other])
+		self.assertEqual(blocks[other]["available"], 20)
+
+	def test_refund_options_requires_document_read_before_returning_receipts(self):
+		from kamra.tests.audit_fixtures import ensure_user
+		desk = ensure_user("refund-scope@example.test", ["Front Desk"])
+		original = frappe.has_permission
+		def allowed(doctype, *args, **kwargs):
+			if doctype == "Folio":
+				return False
+			return original(doctype, *args, **kwargs)
+		with self.set_user(desk), patch.object(frappe, "has_permission", side_effect=allowed):
+			with self.assertRaises(frappe.PermissionError):
+				api.refund_options(self.folio)
+
+	def test_legacy_bridge_hides_local_action_and_disables_unavailable_workflow(self):
+		with self.booked():
+			options = api.refund_options(self.folio)
+		actions = {a["id"]: a for a in options["actions"]}
+		self.assertTrue(actions["refund_local"]["hidden"])
+		self.assertFalse(actions["refund_local"]["enabled"])
+		self.assertFalse(actions["request_refund"]["enabled"])
+		self.assertEqual(actions["request_refund"]["why"], "bridge_upgrade_required")
+		self.assertEqual(options["tenders"][0]["row"], self.row)
 
 	def test_booked_dispatch_binds_actor_and_isolates_arguments(self):
 		from kamra.tests.audit_fixtures import ensure_user
@@ -575,7 +798,7 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			self.assertEqual(read["actor"], desk)
 			for approved in (False, True):
 				kw = dict(supervisor_user=sup.upper(), supervisor_pin="8394") if approved else {}
-				r = self.submit("partial_refund", "REF-OVER", "key", refund_amount=7, **kw)
+				r = self.submit("reverse_payment", "REV-ERR", "key", **kw)
 				self.assertEqual(r["actor"], sup if approved else desk)
 				self.assertEqual(r["context"], {"requester": desk, "approver": sup if approved else None})
 				self.assertEqual(
@@ -583,11 +806,11 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 					dict(
 						folio=self.folio,
 						row_name=self.row,
-						action="partial_refund",
-						reason_code="REF-OVER",
+						action="reverse_payment",
+						reason_code="REV-ERR",
 						reason_text="Correction at counter",
 						new_payment_mode=None,
-						refund_amount=7,
+						refund_amount=None,
 						supervisor=sup if approved else None,
 						idempotency_key="key",
 					),

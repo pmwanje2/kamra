@@ -28,7 +28,7 @@ def recover_package_posting_keys():
 		            JOIN `tabFolio` home ON home.name=fc.parent
 		            LEFT JOIN origin_stays origin ON origin.property=a.property AND origin.charge=fc.name
 		            WHERE home.property=a.property AND fc.idempotency_key=a.idempotency_key
-		              AND (origin.reservation IS NULL OR origin.reservation=a.reservation) AND """ + STANDS_ON_ITS_DATE + """) AS keyed
+		              AND (origin.reservation IS NULL OR origin.reservation COLLATE utf8mb4_unicode_ci=a.reservation) AND """ + STANDS_ON_ITS_DATE + """) AS keyed
 		    FROM `tabReservation Package Allowance` a WHERE a.idempotency_key LIKE 'pkg:%'
 		)
 		SELECT fc.name AS charge, fc.amount, a.idempotency_key AS package_key,
@@ -39,14 +39,14 @@ def recover_package_posting_keys():
 		           fc.description) AS description,
 		       a.element_name, a.allocated_amount-COALESCE(a.keyed,0) AS outstanding
 		FROM provisions a
-		JOIN origin_stays o ON o.reservation=a.reservation AND o.property=a.property
+		JOIN origin_stays o ON o.reservation COLLATE utf8mb4_unicode_ci=a.reservation AND o.property=a.property
 		JOIN `tabFolio Charge` fc ON fc.name=o.charge AND fc.stay_date=a.business_date
 		  AND fc.charge_type=a.charge_type AND fc.transaction_code=a.transaction_code
 		  AND fc.auto_posted=1 AND fc.parenttype='Folio'
 		JOIN `tabFolio` f ON f.name=fc.parent AND f.property=a.property
 		LEFT JOIN `tabReservation Package Allowance` claimed ON claimed.property=a.property
 		  AND claimed.idempotency_key=fc.idempotency_key
-		WHERE (claimed.name IS NULL OR claimed.reservation!=o.reservation)
+		WHERE (claimed.name IS NULL OR claimed.reservation!=o.reservation COLLATE utf8mb4_unicode_ci)
 		  AND (a.keyed IS NULL OR a.keyed<a.allocated_amount)
 		  AND fc.amount BETWEEN 0 AND a.allocated_amount-COALESCE(a.keyed,0)
 		  AND IFNULL(fc.split_of,'')='' AND IFNULL(fc.reversal_of,'')=''

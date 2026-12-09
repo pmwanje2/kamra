@@ -79,6 +79,16 @@ class SettlementDifferenceTest(AuditTestCase):
 		self.policy()
 		self.assert_posted("payment", "9410", 1)
 
+	def test_credit_reserved_for_refund_cannot_clear(self):
+		self.post(paid=1001)
+		self.policy()
+		with (patch("kamra.refunds.native_ready", return_value=True),
+				patch("kamra.refunds.active_holds", return_value={"receipt": 1}) as holds):
+			self.assertFalse(self.preview()["clearable"])
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-001"):
+				self.clear()
+			holds.assert_called_with(self.bill, "UGX", lock=True)
+
 	def test_lower_limit(self):
 		self.post(paid=990)
 		for amount, pct in [(5, 10), (100, 0.1), (100, 0), (0, 10)]:

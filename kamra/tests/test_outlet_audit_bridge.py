@@ -542,7 +542,13 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			self.assertEqual(detail._room_posting_mismatches(PROP_A, tomorrow, summary, [posting_row], True, 2), [])
 			self.assertTrue(posting_row["folio_charge"])
 
-		for result, revenue, entitlement in ((posting, 200, (0, 60, 60)), (consumption, 40, (60, -60, 0))):
+		entries = frappe.get_all("Folio Ledger Entry", filters={"property": PROP_A, "ledger": "Package",
+			"business_date": tomorrow}, fields=["source_name", "debit", "credit"])
+		allowances = dict(frappe.get_all("Reservation Package Allowance", filters={"reservation": stay.name},
+			fields=["name", "business_date"], as_list=True))
+		self.assertCountEqual([(str(allowances[e.source_name]), e.debit, e.credit) for e in entries],
+			[(TODAY, 60, 0), (tomorrow, 0, 60)])
+		for result, revenue, entitlement in ((posting, 200, (0, 60, 60)), (consumption, 40, (60, 0, 60))):
 			with self.subTest(revenue=revenue):
 				self.assertEqual((result["status"], result["variance"]), ("Balanced", 0))
 				self.assertEqual((result["net"], result["delta_g"]), (revenue, revenue))

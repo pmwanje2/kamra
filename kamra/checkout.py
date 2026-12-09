@@ -51,7 +51,7 @@ def _fmt_money(value: float, places: int) -> str:
 	return f"{flt(value):,.{places}f}"
 
 
-def settlement_position(reservation: str) -> dict:
+def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	"""Every folio of the stay, sorted into the guest's side and the
 	company's. The group's master bill is left out, even where it is
 	anchored to this stay: as OPERA's posting master it stays open until
@@ -83,6 +83,7 @@ def settlement_position(reservation: str) -> dict:
 	res_eps = _eps(res_places)
 	owed = Decimal(0)
 	refund = Decimal(0)
+	pending_refund = Decimal(0)
 	to_city_ledger: list[tuple[str, str, float]] = []
 	folios = []
 	for f in folio_rows:
@@ -100,6 +101,14 @@ def settlement_position(reservation: str) -> dict:
 			owed += _money(balance)
 		elif balance < 0:
 			refund -= _money(balance)
+			from kamra.settings import get_setting
+			if get_setting(res_prop, "checkout_with_pending_refund"):
+				from kamra.ledger import home_currency
+				from kamra.refunds import active_holds, native_ready
+				if native_ready():
+					holds = active_holds(f.name, home_currency(res_prop), lock=lock_refunds)
+					pending_refund += min(_money(-balance), sum(v for v in holds.values() if v is not None))
+
 		folios.append({**f, "balance": balance, "city_ledger_company": payer})
 	if frappe.db.exists("DocType", "Security Deposit"):
 		dep_held = _r(
@@ -108,8 +117,13 @@ def settlement_position(reservation: str) -> dict:
 		)
 		if dep_held > res_eps:
 			refund += _money(dep_held)
-	return {"owed": float(owed), "refund_due": float(refund),
+	return {"owed": float(owed), "refund_due": float(refund), "unreserved_refund": float(refund - pending_refund),
 	        "to_city_ledger": to_city_ledger, "folios": folios}
+
+
+def outstanding_amounts(position: dict) -> tuple[float, float]:
+	"""Amounts still to collect and refund before departure, after eligible holds."""
+	return position["owed"], position.get("unreserved_refund", position["refund_due"])
 
 
 def _plain(msg) -> str:
@@ -447,7 +461,7 @@ def _checkout_context(reservation: str) -> dict:
 	their credit check, and every refusal check-out would give (`blockers`,
 	each tied to the step it belongs to)."""
 	from kamra.authz import assert_property_access
-	from kamra.ledger import _settlement_places, home_currency
+	from kamra.ledger import _money, _settlement_places, home_currency
 	from kamra.localization import pack_for
 	from kamra.sop import group_for_charge
 
@@ -537,11 +551,8 @@ def _checkout_context(reservation: str) -> dict:
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
 			sec_idx = _security_deposit_row_ids(doc)
-			received = sum(flt(p.amount) for idx, p in enumerate(doc.payments)
-			               if idx not in sec_idx and flt(p.amount) > 0)
-			refunded = -sum(flt(p.amount) for idx, p in enumerate(doc.payments)
-			                if idx not in sec_idx and flt(p.amount) < 0)
-			legacy_security_refunded = float(_legacy_security_deposit_refunded(doc, sec_idx))
+			receipt_credit = sum(_money(p.amount) for idx, p in enumerate(doc.payments) if idx not in sec_idx)
+			receipt_credit += _legacy_security_deposit_refunded(doc, sec_idx)
 			lines = []
 			for c in doc.charges or []:
 				grp = group_for_charge(c.charge_type, c.description or "")
@@ -593,7 +604,7 @@ def _checkout_context(reservation: str) -> dict:
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),
 				"paid_total": _r(doc.payments_total, places),
-				"refundable": _r(max(received - refunded + legacy_security_refunded, 0.0), places),
+				"refundable": float(max(receipt_credit, 0)),
 				"city_ledger_company": company,
 				"city_ledger_company_name": (
 					frappe.db.get_value("Corporate Account", company, "company_name")
@@ -675,15 +686,15 @@ def _checkout_context(reservation: str) -> dict:
 					             "cancelled first: open the folio.").format(
 						symbol, _fmt_money(due, display_places), f["folio"], f["invoice_number"] or "")})
 				continue
-			avail = _r(f["refundable"], places)
-			amount = _r(min(due, max(avail, 0.0)), places)
-			if amount > eps:
+			avail = f["refundable"]
+			amount = min(due, avail)
+			if amount > 0:
 				refunds.append({
 					"kind": "folio", "folio": f["folio"],
 					"folio_type": f["folio_type"], "amount": amount,
 					"source": "overpayment",
 					"mode": f["main_mode"] or _fallback_mode(modes)})
-			if due - amount > eps:
+			if _money(due) - _money(amount) > _money(eps):
 				blockers.append({
 					"code": "refund_exceeds_collected", "step": "settle",
 					"folio": f["folio"],
@@ -701,10 +712,14 @@ def _checkout_context(reservation: str) -> dict:
 			             "other room(s) of the group are still in house.")
 			.format(len(companions))})
 
+	from kamra.refunds import checkout_blocks
+	refund = checkout_blocks(refunds, [f["folio"] for f in own if f["side"] == "guest"])
+	refund_actions = [a for block in refund.values() for a in block["actions"]]
 	needs_pin = bool(prop.get("require_cashier_pin"))
 	till = _till(res.property)
 	till_open = till["open"]
-	money_due = bool(collect or refunds)
+	money_due = bool(collect or any(r["kind"] == "deposit" for r in refunds) or any(
+		a["id"] == "refund_local" and (a["enabled"] or a.get("why") == "no_open_till") for a in refund_actions))
 	if money_due and not till_open:
 		blockers.append({
 			"code": "till_closed", "step": "settle",
@@ -741,8 +756,8 @@ def _checkout_context(reservation: str) -> dict:
 				"; ".join(a["message"] for a in blocking_co)),
 			"can_override": can_override_blocking_alert()})
 
-	owed, refund_due = pos["owed"], pos["refund_due"]
-	settled = owed <= eps and refund_due <= eps
+	owed, refund_to_settle = outstanding_amounts(pos)
+	settled = not (owed or refund_to_settle)
 	hard = [b for b in blockers if b["code"] != "credit_blocked"]
 	credit_stuck = bool(credit and credit["blocked"] and not credit["can_override"])
 	city_total = _r(sum(b for _f, _c, b in pos["to_city_ledger"]), places)
@@ -755,14 +770,15 @@ def _checkout_context(reservation: str) -> dict:
 		as_dict=True) if res.room else None
 	for b in blockers:
 		b.setdefault("amount", 0)
-	if owed > eps:
+	if owed:
 		blockers.append({"code": "owed", "step": "settle", "amount": owed,
 		                 "message": _("Collect {0} before departure.")
 		                 .format(f"{symbol}{_fmt_money(owed, display_places)}")})
-	if refund_due > eps:
-		blockers.append({"code": "refund", "step": "settle", "amount": refund_due,
+	if refund_to_settle:
+		refund_places = _settlement_places(display_places, refund_to_settle)
+		blockers.append({"code": "refund", "step": "settle", "amount": refund_to_settle,
 		                 "message": _("Refund {0} before departure.")
-		                 .format(f"{symbol}{_fmt_money(refund_due, display_places)}")})
+		                 .format(f"{symbol}{_fmt_money(refund_to_settle, refund_places)}")})
 
 	checkout_charges = _r(sum(f["grand_total"] for f in own), places)
 	will_post = _r(sum(
@@ -835,7 +851,7 @@ def _checkout_context(reservation: str) -> dict:
 			"charges": checkout_charges,
 			"paid": _r(sum(f["paid_total"] for f in own), places),
 			"balance": _r(sum(f["balance"] for f in own), places),
-			"owed": owed, "refund_due": refund_due,
+			"owed": owed, "refund_due": pos["refund_due"],
 			"city_ledger_eligible": city_total,
 			"to_city_ledger": city_total,
 		},
@@ -857,6 +873,8 @@ def _checkout_context(reservation: str) -> dict:
 		} if deposit.get("name") else None,
 		"collect": collect,
 		"refunds": refunds,
+		"refund": refund,
+		"refund_actions": refund_actions,
 		"pending_bills": pending,
 		"late_checkout": late,
 		"early_departure": early,

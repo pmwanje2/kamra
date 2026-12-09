@@ -2019,7 +2019,11 @@ def payment_correction_options(folio: str, payment_row: str):
 	doc = frappe.get_doc("Folio", folio)
 	script = _booked_correction_script(doc, payment_row, "payment_correction_options")
 	if script:
-		return _execute_correction_script(script, dict(folio=folio, row_name=payment_row))
+		result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row))
+		if result and "actions" in result:
+			# Booked guest refunds are requested and paid through checkout.
+			result["actions"] = [a for a in result["actions"] if a["id"] not in ("guest_refund", "partial_refund")]
+		return result
 	return options(doc, payment_row)
 
 
@@ -2028,8 +2032,8 @@ def payment_correction_options(folio: str, payment_row: str):
 @require_roles("Front Desk", "Finance")
 def correct_folio_payment(folio: str, payment_row: str, action: str | None = None,
                           reason_code: str | None = None, reason: str | None = None,
-                          idempotency_key: str | None = None, pin: str | None = None,
-                          supervisor_pin: str | None = None, supervisor_user: str | None = None,
+                          idempotency_key: str | None = None, pin=None,
+                          supervisor_pin=None, supervisor_user: str | None = None,
                           refund_amount: float | None = None, destination_mode: str | None = None,
                           action_type: str | None = None, reason_note: str | None = None):
 	from kamra.authz import SUPERVISOR_ROLES, verify_supervisor
@@ -2038,6 +2042,11 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 	doc = payment_folio_for_update(folio, lock_standalone=True)
 	script = _booked_correction_script(doc, payment_row, "correct_folio_payment")
 	if script:
+		if (action_type or action) in ("guest_refund", "partial_refund"):
+			from kamra.refunds import request
+			result = request(folio, payment_row, refund_amount, reason_code, reason_note or reason or "",
+			                 idempotency_key, destination_mode, pin=pin)
+			return {**result, "ok": True, "doctype": "Payment Entry", "name": result["payment_entry"]}
 		approver = None
 		if supervisor_user is not None or supervisor_pin is not None:
 			approver = verify_supervisor(doc.property, supervisor_user, supervisor_pin,
@@ -2049,34 +2058,77 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 
 			row, _charge = _row(doc, payment_row)
 			destination_mode = authorized_posting_mode(doc.property, destination_mode, foreign=bool(row.get("fx_amount")))
-		with payment_savepoint() if action == "partial_refund" else nullcontext():
-			result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row,
-				action=action, reason_code=reason_code, reason_text=reason_note or reason,
-				new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
-				idempotency_key=(idempotency_key or "").strip()), approver)
-			if (isinstance(result, dict) and not result.get("idempotent_replay")
-					and (result.get("reversal") or result.get("refund"))):
-				from kamra.settlement_difference import reconcile_linked_difference
-				updated = frappe.get_doc("Folio", folio, for_update=True)
-				payment = next((p for p in doc.payments if p.name == payment_row), None)
-				replacement = None
-				if action == "reclassify_tender":
-					replacement = next((p for p in updated.payments if p.name == result.get("repost")), None)
-				if payment:
-					reversed_line = reconcile_linked_difference(updated, payment, replacement)
-					if reversed_line:
-						if action == "partial_refund" and reversed_line["balance"] > 0:
-							frappe.throw(_("Amount exceeds the remaining refundable balance."))
-						result["balance"] = reversed_line["balance"]
-			if doc.reservation:
-				from kamra.folio import reconcile_reservation_advance
+		result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row,
+			action=action, reason_code=reason_code, reason_text=reason_note or reason,
+			new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
+			idempotency_key=(idempotency_key or "").strip()), approver)
+		if (isinstance(result, dict) and not result.get("idempotent_replay")
+				and (result.get("reversal") or result.get("refund"))):
+			from kamra.settlement_difference import reconcile_linked_difference
+			updated = frappe.get_doc("Folio", folio, for_update=True)
+			payment = next((p for p in doc.payments if p.name == payment_row), None)
+			replacement = None
+			if action == "reclassify_tender":
+				replacement = next((p for p in updated.payments if p.name == result.get("repost")), None)
+			if payment:
+				reversed_line = reconcile_linked_difference(updated, payment, replacement)
+				if reversed_line:
+					result["balance"] = reversed_line["balance"]
+		if doc.reservation:
+			from kamra.folio import reconcile_reservation_advance
 
-				updated = frappe.get_doc("Folio", folio, for_update=True)
-				reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=updated)
-			return result
+			updated = frappe.get_doc("Folio", folio, for_update=True)
+			reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=updated)
+		return result
+	if (action_type or action) == "partial_refund":
+		from kamra.refunds import guard_local
+		guard_local(doc)
 	with payment_savepoint() if (action_type or action) == "partial_refund" else nullcontext():
 		return correct(folio, payment_row, action_type or action, reason_code, reason_note or reason,
 		               (idempotency_key or "").strip(), pin, supervisor_user, supervisor_pin, refund_amount, destination_mode)
+
+
+@frappe.whitelist()
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def refund_options(folio: str):
+	from kamra.refunds import options
+	return options(frappe.get_doc("Folio", folio))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def request_folio_refund(folio: str, payment_row: str, amount: float, reason_code: str,
+                         note="", idempotency_key="", destination_mode=None, lane="desk", pin=None):
+	from kamra.refunds import request
+	return request(folio, payment_row, amount, reason_code, note, idempotency_key, destination_mode, lane, pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance")
+def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pin=None):
+	from kamra.refunds import approve
+	return approve(payment_entry, supervisor_user, supervisor_pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin")
+def pay_out_folio_refund(payment_entry: str, reference_no: str, pin=None):
+	from kamra.refunds import payout
+	return payout(payment_entry, reference_no, pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance")
+def send_refund_for_release(payment_entry: str):
+	from kamra.refunds import release
+	return release(payment_entry)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def withdraw_folio_refund(payment_entry: str, reason: str = ""):
+	from kamra.refunds import withdraw
+	return withdraw(payment_entry, reason)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -2103,6 +2155,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	from kamra.folio import payment_folio_for_update
 	key = (idempotency_key or "").strip() or None
 	doc = payment_folio_for_update(folio, lock_standalone=True)
+	from kamra.refunds import guard_local, remaining_refundable
+	guard_local(doc)
 	if key and any(p.get("idempotency_key") == key for p in doc.payments):
 		from kamra.folio import settlement_balance
 		return {"ok": True, "idempotent_replay": 1, "balance": settlement_balance(doc)}
@@ -2125,10 +2179,10 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 
 	home = home_currency(doc.property)
 	raw_places = _currency_places(doc.property)
-	places = max(raw_places, 2)
 	req_ccy = (currency or "").strip().upper()
 	foreign = bool(req_ccy and req_ccy != home)
 	fx_meta: dict | None = None
+	left_dec = None
 
 	if payment_row:
 		pay = next((p for p in doc.payments if p.name == payment_row), None)
@@ -2137,8 +2191,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		if pay.payment_kind == "Security Deposit":
 			frappe.throw(_("A security deposit is refunded from the stay's "
 			               "deposit (refund_deposit), not from the bill."))
-		from kamra.payment_transfers import _remaining_transferable
-		left_dec = _remaining_transferable(doc, pay, places)
+		left_dec = remaining_refundable(doc, pay)
 		if left_dec <= 0:
 			frappe.throw(_("This payment is already refunded in full."))
 		pay_tender = payment_tender_type(pay.mode, doc.property)
@@ -2183,7 +2236,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 			if amount in (None, ""):
 				amount_dec = left_dec
 			else:
-				amount_dec = _home_refund_amount(doc, amount, raw_places)
+				amount_dec = _home_refund_amount(doc, amount, raw_places, receipt_remaining=left_dec)
 			if amount_dec > left_dec:
 				frappe.throw(_("Only {0} of this payment is left to refund.").format(
 					money_text(doc.property, float(left_dec))))
@@ -2229,22 +2282,22 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		                             reason_code=reason_code,
 		                             supervisor_pin=supervisor_pin,
 		                             refund_of=payment_row, idempotency_key=key,
-		                             fx=fx_meta, locked_doc=doc, tender_validated=validate_home_mode)
+		                             fx=fx_meta, locked_doc=doc, tender_validated=validate_home_mode, receipt_remaining=left_dec)
 
 
-def _home_refund_amount(doc, amount, currency_places, *, legacy_credit=True):
-	"""Permit only an exact payoff of a pre-existing fractional credit on an unlinked bill."""
+def _home_refund_amount(doc, amount, currency_places, *, receipt_remaining=None, legacy_credit=True):
+	"""Allow a historical fraction to clear the selected receipt or the unlinked folio."""
 	from decimal import InvalidOperation
 	from kamra.ledger import _money, _parse_currency_amount
 
-	if legacy_credit and currency_places == 0 and not doc.get("sales_invoice") and not doc.get("invoice_number"):
+	if legacy_credit and not doc.get("sales_invoice") and not doc.get("invoice_number"):
 		credit = -_money(doc.get("balance"))
-		if credit > 0 and credit != credit.to_integral_value():
-			try:
-				if _money(amount) == credit:
-					return credit
-			except InvalidOperation:
-				pass  # the normal currency parser reports invalid input
+		try:
+			value = _money(amount)
+			if value.is_finite() and 0 < value <= credit and value in (credit, receipt_remaining):
+				return value
+		except InvalidOperation:
+			pass  # the normal currency parser reports invalid input
 	return _parse_currency_amount(amount, currency_places)
 
 
@@ -2259,7 +2312,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
                           allow_closed: bool = False,
                           fx: dict | None = None, reconcile_advance: bool = True, *,
                           security_deposit_refund: bool = False, locked_doc=None, tender_validated: bool = False,
-                          refund_places: int | None = None):
+                          refund_places: int | None = None, receipt_remaining=None):
 	"""The one refund writer (folio row, till, ledger). Not whitelisted:
 	ledger lets a security-deposit refund release the Deposit ledger -
 	callers that pass it have already checked the deposit's balance.
@@ -2293,7 +2346,8 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	raw_places = max(_currency_places(doc.property), refund_places or 0)
 	places = max(raw_places, 2)
 	if bookkeeping_action is None:
-		amount_dec = _home_refund_amount(doc, amount, raw_places, legacy_credit=not ledger and not fx)
+		amount_dec = _home_refund_amount(doc, amount, raw_places, receipt_remaining=receipt_remaining,
+		                                 legacy_credit=not ledger and not fx)
 		places = _settlement_places(places, amount_dec)
 		amount = float(amount_dec)
 	else:
@@ -2327,14 +2381,14 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	# owes settles first. A security deposit release (ledger set) has its
 	# own balance check in kamra.deposit.
 	from kamra.folio import settlement_balance
-	balance_dec = _money(settlement_balance(doc) if not ledger else 0).quantize(unit_calc, rounding=ROUND_HALF_UP)
+	balance_dec = _money(settlement_balance(doc) if not ledger else 0)
 	if not ledger and (balance_dec >= 0 or amount_dec > -balance_dec):
-		from kamra.localization import money_text
+		from kamra.ledger import _format_currency_amount
 		if balance_dec >= 0:
 			frappe.throw(_("The guest owes {0} - nothing is due back to refund.").format(
-				money_text(doc.property, max(0.0, float(balance_dec)))))
+				_format_currency_amount(doc.property, balance_dec)))
 		frappe.throw(_("Only {0} is due back to the guest - can't refund more than that.").format(
-			money_text(doc.property, float(-balance_dec))))
+			_format_currency_amount(doc.property, -balance_dec)))
 	# Pre-arrival advance: release Deposit liability, not Guest (#343)
 	release_advance = False
 	if not ledger:
@@ -8274,14 +8328,14 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 	"""
 	if frappe.flags.allow_unsettled_checkout:
 		return []
-	from kamra.checkout import settlement_position
+	from kamra.checkout import outstanding_amounts, settlement_position
 	from kamra.folio import post_remaining_nights
 	from kamra.ledger import _format_currency_amount
 
 	post_remaining_nights(doc)
 	# the one judgement of what is owed either way, shared with the desk's
 	# check-out sheet (checkout_context)
-	position = settlement_position(doc.name)
+	position = settlement_position(doc.name, lock_refunds=True)
 	if position["owed"] or position["refund_due"]:
 		from kamra.settings import get_setting
 		if get_setting(doc.property, "auto_clear_fx_difference_at_checkout"):
@@ -8293,8 +8347,8 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 				view = preview(frappe.get_doc("Folio", row["name"]))
 				if view["kind"] == "fx" and view["clearable"]:
 					clear_settlement_difference(row["name"], f"checkout-fx:{view['modified']}", view["modified"])
-			position = settlement_position(doc.name)
-	owed, refund = position["owed"], position["refund_due"]
+			position = settlement_position(doc.name, lock_refunds=True)
+	owed, refund = outstanding_amounts(position)
 	to_city_ledger = position["to_city_ledger"]
 	if owed:
 		frappe.throw(_("Cannot check out: {0} is still owed. Collect payment "
@@ -8331,7 +8385,7 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
-def checkout_context(reservation: str):
+def checkout_context(reservation: str, capability_contract: int = 0):
 	"""Everything the guided check-out needs in one round trip, without
 	changing anything: each folio with its lines and invoice, as it will
 	stand once check-out posts the remaining nights (worked out inside a
@@ -8358,6 +8412,10 @@ def checkout_context(reservation: str):
 		"steps": evaluated,
 		"next_tip": next_tip(evaluated),
 	}
+	if int(capability_contract):
+		ctx["checkout_permissions"] = ctx["actions"]
+		ctx["actions"] = ctx.pop("refund_actions")
+
 	return ctx
 
 
