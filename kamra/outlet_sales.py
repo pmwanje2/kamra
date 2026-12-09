@@ -87,11 +87,13 @@ def _snapshot(summary, places):
 			{"mode": p["mode"], "class": _tender_class(p), "amount": p["amount"], "txns": p["txns"]}
 		)
 	rows = []
+	warnings = []
 	for outlet in summary["outlets"]:
 		row = {key: outlet.get(key, 0) for key in _FIELDS}
 		net = outlet["total"]
 		row.update(
 			outlet=outlet["name"],
+			outlet_id=outlet["outlet"],
 			net=net,
 			gross=outlet["gross_total"],
 			non_alcoholic_beverage=outlet.get(
@@ -99,6 +101,15 @@ def _snapshot(summary, places):
 			),
 			tenders=_aggregate_tenders(payments[outlet["outlet"]]),
 		)
+		paid = sum(Decimal(str(t["amount"])) for t in row["tenders"])
+		outstanding = Decimal(str(row["gross"])) - paid
+		if "unreconciled_balance" not in outlet:
+			row["unreconciled_balance"] = _round_currency(outstanding, 2)
+		elif abs(Decimal(str(row["unreconciled_balance"])) - outstanding) > Decimal("0.01"):
+			warnings.append(
+				f"Outlet {row['outlet_id']} settlement mismatch: tenders total {paid}, "
+				f"reported balance {row['unreconciled_balance']}, gross {row['gross']}."
+			)
 		_averages(row, places)
 		rows.append(row)
 	return {
@@ -107,7 +118,7 @@ def _snapshot(summary, places):
 		"taxes": summary["taxes_by_account"],
 		"postings": list(dict.fromkeys(summary["folio_source_refs"])),
 		"totals": _totals(rows, places),
-		"warnings": [],
+		"warnings": warnings,
 	}
 
 
@@ -134,15 +145,38 @@ def _roll_up(days, places):
 	grouped = defaultdict(list)
 	for day in days:
 		for row in day["outlets"]:
-			grouped[row["outlet"]].append(row)
+			grouped[row["outlet_id"]].append(row)
 	outlets = []
-	for name, rows in sorted(grouped.items()):
+	for outlet_id, rows in grouped.items():
 		row = _totals(rows, places)
-		row.update(outlet=name, tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]))
+		row.update(
+			outlet_id=outlet_id,
+			outlet=rows[0]["outlet"],
+			tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]),
+		)
 		row["bills"], row["covers"] = int(row["bills"]), int(row["covers"])
 		_averages(row, places)
 		outlets.append(row)
-	return outlets
+	return sorted(outlets, key=lambda row: (row["outlet"], row["outlet_id"]))
+
+
+def _recovered_taxes(days, places):
+	accounts = {}
+	for day in days:
+		for tax in day["taxes"]:
+			row = accounts.setdefault(
+				tax["account"], dict(tax, taxable_net=Decimal(0), tax_amount=Decimal(0))
+			)
+			for field in ("taxable_net", "tax_amount"):
+				row[field] += Decimal(str(tax[field]))
+	return [
+		dict(
+			row,
+			taxable_net=_round_currency(row["taxable_net"], places),
+			tax_amount=_round_currency(row["tax_amount"], places),
+		)
+		for row in accounts.values()
+	]
 
 
 def _daily_summary(raw, places):
@@ -167,6 +201,7 @@ def _daily_summary(raw, places):
 			payments.append(
 				{
 					"outlet": row["outlet"],
+					"outlet_id": outlet_checks._outlet_id(row),
 					"outlet_name": row["name"],
 					"is_direct_bill": False,
 					"is_room_charge": False,
@@ -189,6 +224,8 @@ def sales(property_name, start_date, end_date, by_date=False):
 		summary = outlet_checks.outlet_revenue_summary(property_name, first, last, by_date=split)
 		if summary is None:
 			raise ValueError("provider unavailable")
+		if summary.get("available") is False:
+			raise ValueError(summary["reason"])
 		return summary
 
 	empty = outlet_checks._normalize_revenue({"outlets": []}, places)
@@ -198,6 +235,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 	except Exception as exc:
 		summary = empty
 		result = _snapshot(empty, places)
+		result["reason"] = str(exc)
 		result["warnings"].append(f"Outlet sales unavailable: {exc}")
 	if not by_date:
 		return result
@@ -221,20 +259,24 @@ def sales(property_name, start_date, end_date, by_date=False):
 			if native is not None:
 				detail = _daily_summary(native.get(key, {"outlets": []}), places)
 			elif start == end:
+				if summary is empty:
+					raise ValueError(result["reason"])
 				detail = _snapshot(summary, places)
-				detail["warnings"] = list(result["warnings"])
 			else:
 				detail = _snapshot(read(day, day), places)
 		except Exception as exc:
 			detail = _snapshot(empty, places)
-			warning = f"Outlet sales unavailable: {exc}"
-			detail["warnings"].append(warning)
-			result["warnings"].append(f"{key}: {warning}")
-		days.append(dict(detail, date=key, available=not detail["warnings"]))
+			detail["reason"] = str(exc)
+			detail["warnings"].append(f"Outlet sales unavailable: {exc}")
+		for warning in detail["warnings"]:
+			if start != end or warning not in result["warnings"]:
+				result["warnings"].append(f"{key}: {warning}")
+		days.append(dict(detail, date=key, available="reason" not in detail))
 	# A complete split is the source of the displayed totals. Two successive
 	# queries can straddle a settlement. Keep range posting refs in either case.
-	if summary is empty or (len(days) == (end - start).days + 1 and all(d["available"] for d in days)):
-		rows = _roll_up(days, places)
+	covered = [d for d in days if d["available"]]
+	if summary is empty or len(covered) == (end - start).days + 1:
+		rows = _roll_up(covered, places)
 		totals = _totals(rows, places)
 		tenders = _aggregate_tenders(t for row in rows for t in row["tenders"])
 		if summary is not empty and (
@@ -243,6 +285,13 @@ def sales(property_name, start_date, end_date, by_date=False):
 		):
 			result["warnings"].append("Range and daily outlet sales differ. Totals use the daily breakdown.")
 		result.update(outlets=rows, totals=totals, tenders=tenders)
+	else:
+		result["covered_totals"] = _totals([d["totals"] for d in covered], places)
+		result["unattributed_gap"] = {
+			key: _round_currency(Decimal(str(amount)) - Decimal(str(result["covered_totals"][key])), places)
+			for key, amount in result["totals"].items()
+		}
 	if summary is empty:
+		result["taxes"] = _recovered_taxes(covered, places)
 		result["postings"] = list(dict.fromkeys(ref for d in days for ref in d["postings"]))
 	return result

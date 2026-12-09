@@ -284,6 +284,16 @@ def outlet_revenue_summary(property: str, start, end, *, by_date=False) -> dict 
 	return _normalize_revenue(result, _places(property))
 
 
+def _outlet_id(row):
+	"""Canonical rows may carry the POS profile separately from the display label."""
+	if not isinstance(row, dict):
+		raise ValueError("Invalid outlet report row.")
+	for key in ("outlet_id", "pos_profile", "outlet"):
+		if key in row:
+			return _text_value(row, key)
+	raise ValueError("Missing outlet identifier.")
+
+
 def _normalize_revenue(result, places):
 	from kamra.ledger import _round_currency
 
@@ -291,7 +301,13 @@ def _normalize_revenue(result, places):
 	if not isinstance(refs, list) or any(not isinstance(ref, str) or not ref.strip() for ref in refs):
 		raise ValueError("Invalid folio source references.")
 	outlets = []
-	for row in _records(result["outlets"], "outlet"):
+	profiles = {}
+	source_rows = []
+	for raw in result["outlets"]:
+		profile = _outlet_id(raw)
+		profiles.setdefault(_text_value(raw, "outlet"), set()).add(profile)
+		source_rows.append(dict(raw, outlet=profile))
+	for row in _records(source_rows, "outlet"):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
 		out["bills"] = _count(row, "bills")
 		out["covers"] = _count(row, "covers") if "covers" in row else 0
@@ -300,9 +316,9 @@ def _normalize_revenue(result, places):
 		for k in ("food", "beverage", "total"):
 			out[k] = _amount(row, k, places)
 		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "package_allowance_applied", "direct_payments",
-		          "to_rooms", "direct_bill", "unclassified", "unreconciled_balance"):
+		          "to_rooms", "direct_bill", "unclassified"):
 			out[k] = _amount(row, k, places) if k in row else 0.0
-		for k in ("non_alcoholic_beverage", "alcohol", "item_discount", "order_discount"):
+		for k in ("non_alcoholic_beverage", "alcohol", "item_discount", "order_discount", "unreconciled_balance"):
 			source = k if k in row or not k.endswith("_discount") else k + "s"
 			if source in row:
 				out[k] = _amount(row, source, places)
@@ -324,9 +340,18 @@ def _normalize_revenue(result, places):
 		                         nullable=("party", "room", "folio"), amounts=("amount",)),
 	}
 
+	if result.get("available") is False:
+		summary.update(available=False, reason=result.get("reason") or "provider reported day unavailable")
 	if "by_date" in result:
 		summary["by_date"] = result["by_date"]
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
+		if "outlet_id" in raw or "pos_profile" in raw:
+			payment["outlet"] = _outlet_id(raw)
+		elif payment["outlet"] in profiles:
+			matches = profiles[payment["outlet"]]
+			if len(matches) != 1:
+				raise ValueError("Ambiguous outlet on payment line.")
+			payment["outlet"] = next(iter(matches))
 		if "class" in raw:
 			payment["class"] = _text_value(raw, "class")
 	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"]):
