@@ -2677,9 +2677,13 @@ def _unwind_routed_room(reservation, line, *, posting):
 
 	# A closed folio and its successor are the same billing window. Keep the
 	# instruction on its share so that crediting it also releases its cap.
-	room = defaultdict(Decimal)
-	increases = defaultdict(lambda: defaultdict(Decimal))
-	refunded = defaultdict(Decimal)
+	def add_amount(balances, key, base, tax):
+		old_base, old_tax = balances.get(key, (0, 0))
+		balances[key] = (old_base + base, old_tax + tax)
+
+	room = {}
+	increases = defaultdict(dict)
+	refunded = {}
 	# Older split lines inherited the folio creation time. Their Guest ledger
 	# entries precede the rate-change receipt written under the reservation lock.
 	legacy_times = [r.adjustment_posted_at for r in rows if r.inherited_creation and r.adjustment_posted_at]
@@ -2697,59 +2701,74 @@ def _unwind_routed_room(reservation, line, *, posting):
 		folios.setdefault(key, row.parent)
 		if row.limit_type == "Percent":
 			percentage.add(key)
-		figure = routed_figure(reservation.property, "Room", row.amount, row.gst_amount)
+		base, tax = Decimal(str(row.amount or 0)), Decimal(str(row.gst_amount or 0))
 		if not row.adjustment_posted_at:
-			room[key] += figure
-		elif figure < 0:
-			refunded[key] -= figure
-		else:
-			consumed = min(refunded[key], figure)
-			refunded[key] -= consumed
+			add_amount(room, key, base, tax)
+			continue
+
+		# Later credits consume the actual base and GST of earlier debits
+		# independently. Rounding can leave a window with no tax to unwind.
+		used_base, used_tax = refunded.get(key, (0, 0))
+		base, tax = base - used_base, tax - used_tax
+		refunded[key] = (max(0, -base), max(0, -tax))
+		if base > 0 or tax > 0:
 			batch = row.adjustment_posted_at
 			if row.inherited_creation:
 				index = bisect_left(receipts, batch)
 				if index < len(receipts):
 					batch = receipts[index]
-			increases[batch][key] += figure - consumed
-	for key, remaining_credit in refunded.items():
-		room[key] -= remaining_credit
+			add_amount(increases[batch], key, max(0, base), max(0, tax))
+	for key, (base, tax) in refunded.items():
+		add_amount(room, key, -base, -tax)
 
-	tax = line.get("gst_amount")
+	requested_tax = line.get("gst_amount")
 	credit = line_figures(reservation.property, "Room", -line["amount"],
-	                      tax=-tax if tax is not None else None, gst_rate=line["gst_rate"])
-	credit["tax_as_posted"] = tax is not None
-	# Combine each window's refund before splitting tax or appending a line.
-	shares = defaultdict(Decimal)
-	left = credit["figure"]
+	                      tax=-requested_tax if requested_tax is not None else None, gst_rate=line["gst_rate"])
+	base_left, tax_left, left = credit["base"], credit["tax"], credit["figure"]
+	shares = {}
 	for balances in (*increases.values(), room):
 		if left <= 0:
 			break
-		funded = sum(balance for balance in balances.values() if balance > 0)
+		funded = sum(max(0, _figure(credit, amounts)) for amounts in balances.values())
 		for key in sorted(balances, key=lambda bucket: (bucket not in percentage, bool(bucket[-1]))):
-			balance = balances[key]
+			base, posted_tax = balances[key]
+			balance = _figure(credit, (base, posted_tax))
 			if balance <= 0 or left <= 0:
 				continue
-			share = min(balance, left * balance / funded) if key in percentage else balance
-			share = min(left, share.quantize(credit["unit"], rounding=ROUND_HALF_UP))
-			shares[key] += share
-			left -= share
+			share = left * balance / funded if key in percentage else balance
+			share = min(left, balance, share.quantize(credit["unit"], rounding=ROUND_HALF_UP))
 			funded -= balance
+			if share <= 0:
+				continue
+			# A complete unwind returns the posted tax, including a rounded
+			# zero. Round only a partial cut and leave its remainder on this window.
+			part_tax = posted_tax
+			if share < balance:
+				proportional_tax = (posted_tax * share / balance).quantize(credit["unit"], rounding=ROUND_HALF_UP)
+				part_tax = min(proportional_tax, posted_tax)
+			if credit["priced_with_tax"]:
+				part_tax = max(share - base, min(part_tax, share))
+				if requested_tax is not None:
+					# A tax-inclusive reprice also specifies the exact net and tax due.
+					part_tax = max(share - base_left, min(part_tax, tax_left))
+				part_base = share - part_tax
+			else:
+				part_base = share
+			add_amount(shares, key, part_base, part_tax)
+			base_left -= part_base
+			tax_left -= part_tax
+			left -= share
 
-	parts = []
-	for key, share in shares.items():
-		if share <= 0:
-			continue
-		destination = dict(folio=folios[key], routing_instruction=key[-1])
-		if share >= credit["figure"]:
-			parts.append(dict(destination, amount=-float(credit["base"])))
-			if credit["tax_as_posted"]:
-				parts[-1]["gst_amount"] = -float(credit["tax"])
-			return parts
-		part, rest = split_figure(credit, share)
-		parts.append(dict(destination, amount=-float(part[0]), gst_amount=-float(part[1])))
-		credit.update(base=rest[0], tax=rest[1], figure=_figure(credit, rest), tax_as_posted=True)
-	# Included package elements may hold the rest of the original room price.
-	parts.append(dict(folio=line["folio"], amount=-float(credit["base"]), gst_amount=-float(credit["tax"])))
+	parts = [dict(folio=folios[key], routing_instruction=key[-1], amount=-float(base), gst_amount=-float(gst))
+	         for key, (base, gst) in shares.items()]
+	if left > 0 or not parts:
+		# Included package elements may hold the rest of the original room price.
+		rest = dict(folio=line["folio"], amount=-float(base_left))
+		if requested_tax is not None:
+			rest["gst_amount"] = -float(tax_left)
+		elif credit["priced_with_tax"]:
+			rest["gst_amount"] = -float(left - base_left)
+		parts.append(rest)
 	return parts
 
 
