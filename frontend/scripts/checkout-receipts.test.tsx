@@ -380,3 +380,26 @@ it("keeps ordinary settlement actions outside tolerance", async () => {
   await checkoutStep({ ...checkout(["Cash"]), settlement: { clearable: false } }, /Payment/)
   expect(host.textContent).not.toMatch(/Clear .*continue/i)
 })
+
+it("offers each eligible window while retaining other window payments", async () => {
+  const settlements = ["F", "G"].map((folio, i) => ({
+    folio, kind: "payment", clearable: true, residual: 2 + i, modified: "version-" + folio,
+  }))
+  await checkoutStep({ ...checkout(["Cash"]), settlements, collect: [
+    { folio: "H", amount: 50, folio_type: "Guest" },
+  ], refunds: [] }, /Payment/)
+  expect(host.textContent).toContain("H")
+  await act(async () => button(/Clear .*3.*continue/i).click())
+  expect(call).toHaveBeenCalledWith("kamra.api.clear_settlement_difference", {
+    folio: "G", idempotency_key: expect.any(String), expected_modified: "version-G",
+  })
+})
+
+it("explains a partial foreign payment without promising the guest paid in full", async () => {
+  const settlement = { kind: "fx", folio: "F", residual: 47, clearable: true, modified: "version-2",
+    foreign_currency: "USD", foreign_charges: 99, foreign_payments: 98.99 }
+  await checkoutStep({ ...checkout(["Cash"]), settlement }, /Payment/)
+  expect(host.textContent).toContain("USD 98.99")
+  expect(host.textContent).toContain("FX tolerance")
+  expect(host.textContent).not.toContain("comes from exchange rates")
+})

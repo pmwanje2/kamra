@@ -57,6 +57,33 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			**kw,
 		)
 
+	def test_reversing_receipt_reverses_its_settlement_difference(self):
+		from kamra import ledger, settings
+		ledger.ensure_default_transaction_codes()
+		frappe.db.set_value("Transaction Code", "9410", "gl_code", "PAY-DIFF")
+		settings.write_kv(PROP_A, "settlement_difference_amount", 5)
+		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
+		api.add_folio_charge(self.folio, "Misc", "Stay", 99)
+		line = api.clear_settlement_difference(self.folio, "clear-first")["line"]
+		result = self.submit("reverse_payment", "REV-ERR", "reverse-first",
+			supervisor_user=self.supervisor(), supervisor_pin="8394")
+		self.assertEqual(result["balance"], 99)
+		self.assertTrue(frappe.db.exists("Folio Charge", {"parent": self.folio, "reversal_of": line}))
+
+	def test_reversing_later_receipt_preserves_earlier_clearing(self):
+		from kamra import ledger, settings
+		ledger.ensure_default_transaction_codes()
+		frappe.db.set_value("Transaction Code", "9410", "gl_code", "PAY-DIFF")
+		settings.write_kv(PROP_A, "settlement_difference_amount", 5)
+		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
+		api.add_folio_charge(self.folio, "Misc", "Stay", 99)
+		line = api.clear_settlement_difference(self.folio, "early-clear")["line"]
+		self.row = api.add_folio_payment(self.folio, "Cash", 2)["payments"][-1]["name"]
+		result = self.submit("reverse_payment", "REV-ERR", "reverse-later",
+			supervisor_user=self.supervisor(), supervisor_pin="8394")
+		self.assertEqual(result["balance"], 0)
+		self.assertFalse(frappe.db.exists("Folio Charge", {"parent": self.folio, "reversal_of": line}))
+
 	def test_reclassify_replays_once_and_keeps_drawer_and_balance(self):
 		self.assertTrue(self.options()["can_reclassify"])
 		before = frappe.db.get_value("Folio", self.folio, "balance")

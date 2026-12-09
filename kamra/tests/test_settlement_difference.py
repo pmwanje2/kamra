@@ -1,7 +1,9 @@
 """Settlement differences are computed from posted amounts under property policy."""
+from unittest.mock import patch
+
 import frappe
 
-from kamra import api, folio, settings
+from kamra import api, folio, ledger, settings
 from kamra.tests.audit_fixtures import (
 	PROP_A, TODAY, AuditTestCase, d, make_property, make_reservation, stocked_room_type,
 )
@@ -14,6 +16,10 @@ class SettlementDifferenceTest(AuditTestCase):
 		make_property(PROP_A, currency="UGX", business_date=TODAY)
 		stay = make_reservation(PROP_A, stocked_room_type(PROP_A), d(-1), TODAY, status="Checked Out")
 		self.bill = folio.open_folio(stay)
+		self.stay = stay.name
+		ledger.ensure_default_transaction_codes()
+		for code in ("9400", "9410"):
+			frappe.db.set_value("Transaction Code", code, "gl_code", "SET-" + code)
 
 	def post(self, charge=1000, paid=999, fx=False):
 		doc = frappe.get_doc("Folio", self.bill)
@@ -52,6 +58,7 @@ class SettlementDifferenceTest(AuditTestCase):
 	def test_room_107(self):
 		self.post(415647, 415701, fx=True)
 		settings.write_kv(PROP_A, "fx_difference_pct", 1)
+		settings.write_kv(PROP_A, "fx_difference_amount", 54)
 		view = self.preview()
 		self.assertEqual((view["foreign_charges"], view["foreign_payments"]), (99, 99))
 		self.assert_posted("fx", "9400", 54)
@@ -115,10 +122,12 @@ class SettlementDifferenceTest(AuditTestCase):
 		self.assertEqual(view["kind"], "fx")
 		self.assertFalse(view["clearable"])
 
-	def test_mixed_charge_currency_is_payment_difference(self):
+	def test_mixed_charge_currency_cannot_use_home_tolerance(self):
 		self.post(415647, 415701, fx=True)
 		api.add_folio_charge(self.bill, "Misc", "Local service", 1)
-		self.assertEqual(self.preview()["kind"], "payment")
+		self.policy(1000, 5)
+		self.assertEqual(self.preview()["kind"], "fx")
+		self.assertFalse(self.preview()["clearable"])
 
 	def test_closed_folio(self):
 		self.post()
@@ -127,3 +136,76 @@ class SettlementDifferenceTest(AuditTestCase):
 		self.assertEqual(self.preview()["kind"], "none")
 		with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-001"):
 			self.clear()
+
+	def test_partial_foreign_tender(self):
+		self.post(415647, 415600, fx=True)
+		doc = frappe.get_doc("Folio", self.bill)
+		doc.payments[0].fx_amount = 98.99
+		doc.save()
+		self.policy(100, 1)
+		view = self.preview()
+		self.assertEqual((view["kind"], view["transaction_code"], view["foreign_payments"]), ("fx", "9400", 98.99))
+		self.assertFalse(view["clearable"])
+		settings.write_kv(PROP_A, "fx_difference_pct", 1)
+		settings.write_kv(PROP_A, "fx_difference_amount", 50)
+		self.assert_posted("fx", "9400", -47)
+
+	def test_fx_requires_both_caps(self):
+		self.post(415647, 415701, fx=True)
+		for amount, pct in [(0, 1), (100, 0), (53, 1), (100, 0.001)]:
+			settings.write_kv(PROP_A, "fx_difference_amount", amount)
+			settings.write_kv(PROP_A, "fx_difference_pct", pct)
+			self.assertFalse(self.preview()["clearable"])
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-001"):
+				self.clear()
+
+	def test_unavailable_code(self):
+		self.post()
+		self.policy()
+		for config in ({"disabled": 1}, {"disabled": 0, "gl_code": " "}):
+			frappe.db.set_value("Transaction Code", "9410", config)
+			self.assertFalse(self.preview()["clearable"])
+			with self.assertRaises(frappe.ValidationError):
+				self.clear()
+
+	def test_retired_key_cannot_post_again(self):
+		self.test_replacement()
+		api.add_folio_payment(self.bill, "Cash", 1)
+		count = frappe.db.count("Folio Charge", {"parent": self.bill})
+		try:
+			self.clear("desk-1")
+		except frappe.ValidationError:
+			pass
+		self.assertEqual(frappe.db.count("Folio Charge", {"parent": self.bill}), count)
+		self.assertEqual(frappe.db.get_value("Folio", self.bill, "balance"), -1)
+
+	def test_cashier_confirmation(self):
+		self.post()
+		self.policy()
+		with patch("kamra.authz.require_cashier_pin", side_effect=frappe.PermissionError):
+			with self.assertRaises(frappe.PermissionError):
+				self.clear()
+		self.assertEqual(frappe.db.get_value("Folio", self.bill, "balance"), 1)
+
+	def test_non_finite_tolerances(self):
+		for key in ("settlement_difference_amount", "settlement_difference_pct", "fx_difference_pct", "fx_difference_amount"):
+			for value in ("NaN", "Infinity", "-Infinity"):
+				with self.assertRaises(frappe.ValidationError):
+					settings._validate(settings.SETTINGS[key][1], value)
+
+	def test_corrupt_stored_tolerance_fails_closed(self):
+		self.post()
+		self.policy()
+		settings.write_kv(PROP_A, "settlement_difference_amount", "NaN")
+		self.assertFalse(self.preview()["clearable"])
+
+	def test_checkout_shows_each_window(self):
+		self.policy()
+		self.post()
+		first = self.bill
+		self.bill = folio.open_window(reservation=self.stay)
+		self.post(paid=1001)
+		frappe.db.set_value("Reservation", self.stay, "status", "Checked In")
+		with patch("kamra.folio.post_remaining_nights"):
+			views = api.checkout_context(self.stay)["settlements"]
+		self.assertEqual({v["folio"] for v in views if v["clearable"]}, {first, self.bill})
