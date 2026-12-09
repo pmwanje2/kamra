@@ -35,6 +35,39 @@
       "tax": 0,
       "gross": 5406562,
       "children": []
+    },
+    {
+      "key": "fnb",
+      "name": "Food & Beverage",
+      "net": 4001479,
+      "tax": 720266,
+      "gross": 4721745,
+      "children": [
+        {
+          "key": "main_grill",
+          "name": "Main Grill",
+          "net": 842160,
+          "tax": 151590,
+          "gross": 993750,
+          "children": []
+        },
+        {
+          "key": "remaining_fnb",
+          "name": "Remaining Food & Beverage",
+          "net": 3159319,
+          "tax": 568676,
+          "gross": 3727995,
+          "children": []
+        }
+      ]
+    },
+    {
+      "key": "other",
+      "name": "Other Operated Departments",
+      "net": 400000,
+      "tax": 0,
+      "gross": 400000,
+      "children": []
     }
   ],
   "outlets": [

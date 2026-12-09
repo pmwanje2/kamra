@@ -265,6 +265,11 @@ jobs:
           # tee would otherwise mask a runner that dies after printing OK
           set -o pipefail
           export LC_ALL=C
+          core=apps/kamra/kamra/tests/ci_modules.d/00-core.txt
+          if [[ ! -f "$core" ]] || ! grep -qE '^[[:space:]]*[^#[:space:]]' "$core"; then
+            echo "Missing or empty core test module manifest: $core" >&2
+            exit 1
+          fi
           modules=$(awk '
             { sub(/#.*/, ""); if (!NF) next }
             NF != 1 || $1 !~ /^test_[A-Za-z0-9_]+$/ { print "Invalid module:", $0 > "/dev/stderr"; exit 1 }
