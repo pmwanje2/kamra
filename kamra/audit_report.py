@@ -31,8 +31,9 @@ from collections import defaultdict
 import frappe
 from frappe.utils import add_days, flt, getdate
 
+from kamra import audit_pack_details
+from kamra import revenue_basis as basis
 from kamra.authz import require_roles
-from kamra import audit_pack_details, revenue_basis as basis
 
 FOLIO_SKIP = ("Opening Balance", "Room Levy")
 FNB_TYPES = ("Food & Beverage",)
@@ -51,24 +52,26 @@ def _exclude_refs(refs):
 	        if refs else "")
 
 
-def _folio(property: str, start, end, exclude_source_refs=()) -> dict:
+def _folio(property: str, start, end, exclude_source_refs=(), *, folio_only=False) -> dict:
+	# With the outlet provider offline, the folio is the only available source.
+	origin = "" if folio_only else _folio_revenue_origin()
 	row = frappe.db.sql(
 		"""
 		SELECT
-		  COALESCE(SUM(CASE WHEN fc.charge_type IN ('Meal Plan', 'Minibar')
+		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN ('Meal Plan', 'Minibar')
 		        THEN fc.amount END), 0) AS meal_plan_minibar,
-		  COALESCE(SUM(CASE WHEN fc.charge_type IN %(fnb)s
+		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN %(fnb)s
 		        AND fc.is_alcohol = 0 AND IFNULL(tc.is_alcohol, 0) = 0
 		        THEN fc.amount END), 0) AS food,
-		  COALESCE(SUM(CASE WHEN fc.charge_type IN %(fnb)s
+		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN %(fnb)s
 		        AND (fc.is_alcohol = 1 OR IFNULL(tc.is_alcohol, 0) = 1)
 		        THEN fc.amount END), 0) AS beverage,
-		  COALESCE(SUM(CASE WHEN fc.charge_type IN ('Allowance', 'Discount')
+		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN ('Allowance', 'Discount')
 		        THEN fc.amount END), 0) AS allowances,
-		  COALESCE(SUM(CASE WHEN fc.charge_type NOT IN %(not_other)s
+		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ NOT IN %(not_other)s
 		        AND fc.charge_type NOT IN %(fnb)s AND fc.charge_type NOT IN %(skip)s
 		        THEN fc.amount END), 0) AS other
-		""" + _FOLIO_JOINS + _EARNED_FILTER + _folio_revenue_origin() + _exclude_refs(exclude_source_refs),
+		""" + _FOLIO_JOINS + _EARNED_FILTER + origin + _exclude_refs(exclude_source_refs),
 		{"p": property, "s": start, "e": end, "skip": FOLIO_SKIP, "fnb": FNB_TYPES,
 		 "not_other": NOT_OTHER, "refs": tuple(exclude_source_refs), "order_pattern": _ORDER_PATTERN}, as_dict=True)[0]
 	return {k: flt(v) for k, v in row.items()}
@@ -175,7 +178,7 @@ def _outlets(property: str, start, end) -> list[dict]:
 
 def _outlet_data(property, start, end):
 	from kamra.erp_books import erp_pos_url
-	from kamra.outlet_checks import outlet_revenue_summary, read_outlet_report, outlet_warning
+	from kamra.outlet_checks import outlet_revenue_summary, outlet_warning, read_outlet_report
 
 	if not erp_pos_url():
 		return _local_outlets(property, start, end)
@@ -384,14 +387,15 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 	# Bridged sites can attach a department directly to an adjustment code.
 	department = "NULLIF(tc.parent_department,'')," if frappe.get_meta("Transaction Code").has_field("parent_department") else ""
 	rows = frappe.db.sql("""
-		SELECT fc.charge_type, fc.transaction_code, COALESCE(NULLIF(req.discount_group,''), src_tc.revenue_group,
+		SELECT """ + basis.REVENUE_KIND + """, fc.transaction_code, COALESCE(NULLIF(req.discount_group,''), src_tc.revenue_group,
 		       """ + department + """ tc.revenue_group),
-		       COALESCE(src.stay_date, src.posting_date, fc.stay_date) < fc.posting_date AS prior_day,
+		       COALESCE(src.stay_date, src.posting_date, orig.stay_date, fc.stay_date)
+		         < COALESCE(orig.posting_date,fc.posting_date) AS prior_day,
 		       SUM(IF(""" + basis.EARNED_IN_PERIOD + """, fc.amount, 0)),
 		       SUM(IF(""" + basis.BILLED_IN_PERIOD + """, fc.amount, 0)),
 		       SUM(IF(""" + basis.BILLED_IN_PERIOD + """, fc.gst_amount, 0))
 		""" + _FOLIO_JOINS + """
-		LEFT JOIN `tabFolio Charge` src ON src.name = COALESCE(NULLIF(fc.corrects_row,''), fc.reversal_of)
+		LEFT JOIN `tabFolio Charge` src ON src.name = IF(orig.name IS NULL, fc.corrects_row, orig.corrects_row)
 		LEFT JOIN `tabAllowance Request` req ON req.serial=COALESCE(NULLIF(fc.allowance_serial,''),orig.allowance_serial)
 		  AND req.property=f.property AND req.folio=f.name
 		LEFT JOIN `tabTransaction Code` src_tc ON src_tc.name = src.transaction_code
@@ -400,13 +404,16 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 		+ " GROUP BY 1, 2, 3, 4 ORDER BY 1", params)
 	breakdown = dict.fromkeys(("rooms", "fnb", "other", "unallocated", "prior_day_corrections"), 0.)
 	by_kind = defaultdict(lambda: [0., 0.])
-	movement = opening = 0.
+	movement = 0.
+	# Opening imports are signed ledger balances regardless of the code's configured revenue group.
+	opening = frappe.db.sql("""
+		SELECT COALESCE(SUM(fc.amount + IFNULL(fc.gst_amount,0)),0)
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+		WHERE f.property=%(p)s AND """ + basis.BILLED_IN_PERIOD + """
+		  AND (fc.transaction_code='8900' OR fc.charge_type='Opening Balance')""", params)[0][0]
 	unallocated = False
 	for kind, code, group, prior_day, earned, billed, billed_tax in rows:
-		credit = basis.balance_sheet_credit(kind, code)
-		if credit:
-			if credit == "opening_balance":
-				opening += flt(billed) + flt(billed_tax)
+		if basis.balance_sheet_credit(kind, code):
 			continue
 		movement += flt(billed) - flt(earned)
 		bucket = basis.allowance_bucket(kind, code, group, prior_day)
@@ -477,8 +484,12 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%s), COUNT(*), SUM(fp.amount),
 		       SUM(COALESCE(NULLIF(fp.fx_amount,0),fp.amount))
 		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		LEFT JOIN `tabFolio Payment` receipt ON receipt.name=fp.refund_of AND receipt.parent=fp.parent
+		LEFT JOIN `tabReason Code` reason ON reason.name=SUBSTRING_INDEX(fp.reference, ':', 1)
 		WHERE f.property=%s AND fp.posting_date BETWEEN %s AND %s AND IFNULL(fp.transfer_group_key,'')=''
-		  AND (fp.reference LIKE 'opening-deposit:%%' OR fp.mode='Prior-system advance')
+		  AND (fp.reference LIKE 'opening-deposit:%%' OR fp.mode='Prior-system advance'
+		       OR (fp.amount < 0 AND reason.category='Payment Reversal'
+		           AND (receipt.reference LIKE 'opening-deposit:%%' OR receipt.mode='Prior-system advance')))
 		GROUP BY 1, 2""", (home, property, start, end))
 	modes = {r["mode"]: r for r in collections["modes"]}
 	tenders = {(r["mode"], r["currency"]): r for r in currencies if r.get("source") != "outlets"}
@@ -549,8 +560,8 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		  AND fc.charge_type NOT IN ('Room Levy','Opening Balance') AND IFNULL(fc.transaction_code,'') != '8900'
 		""" + _exclude_refs(refs), {"p":property, "s":start, "e":end, "refs":tuple(refs)})[0][0]
 	pass_through = flt(folio_pass) + sum(o.get(k, 0) for o in outlets for k in ("tips","service_charge","round_off"))
-	from kamra.reports import _collection_summary
 	from kamra.manager_period import outlet_reconciliation, room_summary
+	from kamra.reports import _collection_summary
 	sales = audit_pack_details.pms_sales_by_type(property, start, end, refs=refs)
 	collections = _collection_summary(property, start, end, outlet_data=summary)
 	pos_net = sum(o["total"] for o in outlets)

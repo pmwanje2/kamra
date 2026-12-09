@@ -4,9 +4,13 @@ import frappe
 from kamra import api, folio
 from kamra.room_statistics import posted_rooms
 from kamra.tests.audit_fixtures import (
-	PROP_A, AuditTestCase, make_property, make_reservation, make_room, make_room_type,
+	PROP_A,
+	AuditTestCase,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
 )
-
 
 BUSINESS_DAY = "2026-11-26"
 FUTURE_NIGHT = "2026-11-30"

@@ -6,9 +6,11 @@ from frappe.utils import getdate
 
 ROOM_REVENUE_TYPES = ("Room", "Rate Adjustment")
 BILLED_DAY = "fc.posting_date"
-EARNED_DAY = """CASE WHEN fc.charge_type = 'Room' AND IFNULL(fc.reversal_of, '') = ''
-	THEN COALESCE(fc.stay_date, fc.posting_date)
-	ELSE GREATEST(COALESCE(fc.stay_date, fc.posting_date), fc.posting_date) END"""
+# TC 9100 always posts an allowance, even on a legacy row carrying a Room label.
+REVENUE_KIND = "CASE WHEN fc.transaction_code = '9100' THEN 'Allowance' ELSE fc.charge_type END"
+SERVICE_DAY = "COALESCE(fc.stay_date, orig.stay_date, orig.posting_date, fc.posting_date)"
+EARNED_DAY = ("CASE WHEN " + REVENUE_KIND + " = 'Room' AND IFNULL(fc.reversal_of, '') = '' THEN " + SERVICE_DAY
+              + " ELSE GREATEST(" + SERVICE_DAY + ", fc.posting_date) END")
 BILLED_IN_PERIOD = BILLED_DAY + " BETWEEN %(s)s AND %(e)s"
 EARNED_IN_PERIOD = "(" + EARNED_DAY + ") BETWEEN %(s)s AND %(e)s"
 
@@ -19,8 +21,13 @@ def billed_day(line):
 
 def earned_day(line):
 	billed = billed_day(line)
-	stay = getdate(line["stay_date"]) if line.get("stay_date") else billed
-	if line["charge_type"] == "Room" and not line.get("reversal_of"):
+	stay = line.get("stay_date")
+	if not stay and line.get("reversal_of"):
+		original = frappe.db.get_value("Folio Charge", line["reversal_of"], ["stay_date", "posting_date"])
+		if original:
+			stay = original[0] or original[1]
+	stay = getdate(stay) if stay else billed
+	if line["charge_type"] == "Room" and line.get("transaction_code") != "9100" and not line.get("reversal_of"):
 		return stay
 	return max(billed, stay)
 
@@ -86,10 +93,9 @@ def _category_postings(property, start, end, exclude_source_refs, audit_origin):
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
 			LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of
 			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
-			       OR fc.stay_date BETWEEN %(s)s AND %(e)s
-			       OR (fc.posting_date < %(s)s AND fc.stay_date > %(e)s)
-			       OR (fc.stay_date < %(s)s AND fc.posting_date > %(e)s))
-			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue','Payment')
+			       OR (fc.posting_date < %(s)s AND """ + SERVICE_DAY + """ >= %(s)s)
+			       OR (fc.posting_date > %(e)s AND """ + SERVICE_DAY + """ <= %(e)s))
+			  AND """ + REVENUE_KIND + """ IN %(types)s AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue','Payment')
 			  AND IFNULL(fc.transaction_code,'') != '8900'
 			""" + exclude + """ GROUP BY """ + POSTED_CATEGORY + """
 			""",

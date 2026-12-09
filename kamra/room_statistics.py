@@ -343,6 +343,7 @@ def booked_by_night(rules: CategoryRules, property: str, start, end, statuses, *
 	leaves; with day_use a same-day stay covers its own date (as the
 	occupancy forecast counts it)."""
 	from frappe.utils import add_days, getdate
+
 	from kamra.shares import inventory_key
 	leaves = ("GREATEST(r.check_out_date, DATE_ADD(r.check_in_date, INTERVAL 1 DAY))"
 	          if day_use else "r.check_out_date")

@@ -1,6 +1,13 @@
 """ADR and accounting revenue for rooms billed before their service night."""
 from kamra import folio, reports
-from kamra.tests.audit_fixtures import AuditTestCase, PROP_A, make_property, make_room_type, make_room, make_reservation
+from kamra.tests.audit_fixtures import (
+	PROP_A,
+	AuditTestCase,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
+)
 
 
 class TestAdvanceBilledADR(AuditTestCase):
