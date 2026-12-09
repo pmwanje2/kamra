@@ -225,3 +225,18 @@ if frappe is not None:
 			self.assertEqual(replay.get("serial"), first.get("serial"))
 			self.assertEqual(frappe.db.count("Allowance Request", {"folio": self.folio}), 1)
 			self.assertEqual(billing.bal(self.folio), 0)
+
+		def test_booking_voucher_cannot_be_increased_on_the_folio(self):
+			prop = fixtures.PROP_A
+			rt = fixtures.make_room_type(prop, "VCH", base_price=1000)
+			room = fixtures.make_room(prop, rt, "108")
+			voucher = frappe.get_doc(dict(doctype="Discount Voucher", property=prop,
+			                              voucher_code="BOOK20", discount_type="Amount", value=20)).insert()
+			stay = fixtures.make_reservation(prop, rt, fixtures.d(0), fixtures.d(1), status="Checked In",
+			                                 room=room, voucher=voucher.name)
+			doc = frappe.get_doc("Folio", fixtures.guest_folio(stay.name))
+			discount, = [row for row in doc.charges if row.charge_type == "Discount"]
+			self.assertLess(doc.balance, 0)
+			discount.rate = discount.amount = discount.amount - 10
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-010"):
+				doc.save()
