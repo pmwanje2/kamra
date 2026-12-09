@@ -1427,9 +1427,44 @@ def apply_outlet_redemption(reservation: str, allocations, source_ref: str, serv
 	return _outlet_result(source_ref, amounts)
 
 
+def _live_overage_parts(res, transfer):
+	"""Lock each billing window and reconcile its standing charges and earlier credits."""
+	from kamra.folio import void_pairs
+
+	parents = frappe.qb.get_query("Folio Charge", filters={"idempotency_key": transfer["key"]},
+		fields=["parent"], for_update=True, ignore_permissions=True).run()
+	parts = []
+	for parent in sorted({p for p, in parents}):
+		folio = frappe.get_doc("Folio", parent, for_update=True)
+		voided = void_pairs(folio)
+		live = [line for line in folio.charges if line.name not in voided]
+		credits = {}
+		for line in live:
+			if line.corrects_row:
+				credits[line.corrects_row] = credits.get(line.corrects_row, Decimal(0)) - _dec(line.amount)
+		for line in live:
+			if line.idempotency_key != transfer["key"]:
+				continue
+			if folio.property != res.property or line.reservation != res.name:
+				frappe.throw(_("Check the billing window and reconcile the transferred outlet charge before retrying."))
+			prior = credits.get(line.name, Decimal(0))
+			if not 0 <= prior <= _dec(line.amount) or _dec(line.amount) <= 0:
+				frappe.throw(_("Check the billing window and reconcile the transferred outlet charge before retrying."))
+			if folio.status == "Closed" and prior < _dec(line.amount):
+				frappe.throw(_("Reopen the settled folio before returning the outlet charge."))
+			parts.append((folio, line, prior))
+
+	# A missing or voided part, or a previous credit left on another window,
+	# cannot be counted as money returned by this request.
+	if (sum(_dec(line.amount) for _folio, line, _prior in parts) != _dec(transfer["amount"])
+			or sum(prior for _folio, _line, prior in parts) != _dec(transfer["credited"])):
+		frappe.throw(_("Check the billing window and reconcile the transferred outlet charge before retrying."))
+	return parts
+
+
 def _refund_transfers(res, history, requested):
-	"""Credit transferred spend on the original guest folio, preserving its posted tax."""
-	from kamra.folio import save_folios, voided_rows
+	"""Credit live portions on their current folios with their posted tax."""
+	from kamra.folio import save_folios
 
 	unit = minor_unit(res.property)
 	total = Decimal(0)
@@ -1439,25 +1474,27 @@ def _refund_transfers(res, history, requested):
 		amount = min(requested - total, original - prior)
 		if not amount:
 			continue
-		charge = frappe.db.get_value("Folio Charge", {"idempotency_key": transfer["key"]},
-			["name", "parent", "reservation", "charge_type", "transaction_code", "gst_rate", "gst_amount"],
-			as_dict=True, for_update=True)
-		if not charge or charge.reservation != res.name:
-			frappe.throw(_("The transferred outlet charge could not be located."))
-		folio = frappe.get_doc("Folio", charge.parent, for_update=True)
-		if charge.name not in voided_rows(folio):
-			if folio.status == "Closed":
-				frappe.throw(_("Reopen the settled folio before returning the outlet charge."))
+		left = amount
+		touched = {}
+		for folio, charge, credited in _live_overage_parts(res, transfer):
+			base = _dec(charge.amount)
+			cut = min(left, base - credited)
+			if not cut:
+				continue
 			tax = _dec(charge.gst_amount)
-			tax_credit = _quantize(tax * (prior + amount) / original, unit) - _quantize(tax * prior / original, unit)
+			tax_credit = _quantize(tax * (credited + cut) / base, unit) - _quantize(tax * credited / base, unit)
 			folio.append("charges", {
 				"posting_date": get_business_date(res.property), "reservation": res.name,
 				"charge_type": charge.charge_type, "transaction_code": charge.transaction_code,
-				"description": _("Outlet package return"), "qty": 1, "rate": -float(amount),
-				"amount": -float(amount), "gst_rate": charge.gst_rate, "gst_amount": -float(tax_credit),
+				"description": _("Outlet package return"), "qty": 1, "rate": -float(cut),
+				"amount": -float(cut), "gst_rate": charge.gst_rate, "gst_amount": -float(tax_credit),
 				"tax_as_posted": 1, "corrects_row": charge.name,
 			})
-			save_folios({folio.name: folio})
+			touched[folio.name] = folio
+			left -= cut
+			if not left:
+				break
+		save_folios(touched)
 		transfer["credited"] = str(prior + amount)
 		total += amount
 		if total == requested:
@@ -1469,6 +1506,14 @@ def _refund_transfers(res, history, requested):
 @require_roles(*_OUTLET_ROLES)
 def reverse_outlet_redemption(source_ref: str, lines=None, return_ref: str | None = None):
 	"""Return unrefunded sale amounts. Each partial return requires a stable transaction reference."""
+	from kamra.folio import payment_savepoint
+
+	# A later allocation can fail after an earlier window has been credited.
+	with payment_savepoint():
+		return _reverse_outlet_redemption(source_ref, lines, return_ref)
+
+
+def _reverse_outlet_redemption(source_ref, lines, return_ref):
 	from kamra.ledger import record_package_allowance
 
 	source_ref = (source_ref or "").strip()

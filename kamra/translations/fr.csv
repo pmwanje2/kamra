@@ -3368,6 +3368,6 @@ Overage Transfers,Transferts de dépassement
 Allocate available package credit in expiry order.,Imputez le crédit disponible du forfait par ordre d’expiration.
 Provide a return reference for a partial return.,Indiquez une référence de retour pour un retour partiel.
 Conflicting return for this return reference.,Cette référence de retour correspond à un autre retour.
-The transferred outlet charge could not be located.,La prestation transférée du point de vente est introuvable.
+Check the billing window and reconcile the transferred outlet charge before retrying.,Vérifiez la fenêtre de facturation et rapprochez la prestation transférée du point de vente avant de réessayer.
 Reopen the settled folio before returning the outlet charge.,Rouvrez le folio soldé avant de rembourser la prestation du point de vente.
 Outlet package return,Retour de prestation de forfait
