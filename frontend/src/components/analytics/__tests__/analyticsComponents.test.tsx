@@ -52,15 +52,6 @@ it("labels the basis, status, states and drilldown of a KPI", () => {
   expect(host.textContent).toContain("Open day")
   click(host.querySelector("button")!)
   expect(onDrilldown).toHaveBeenCalledOnce()
-  for (const [state, label] of [
-    [{ loading: true }, "Loading"],
-    [{ empty: true }, "No data"],
-    [{ error: "Offline" }, "Offline"],
-  ] as const) {
-    render(<KpiCard {...props} {...state} />)
-    expect(host.textContent).toContain(label)
-    expect(host.textContent).not.toContain(props.value)
-  }
   for (const [status, label] of [
     ["closed", "Audited"],
     ["projected", "Projected"],
@@ -71,6 +62,23 @@ it("labels the basis, status, states and drilldown of a KPI", () => {
     expect(host.querySelector('[aria-hidden="true"]')).toBeTruthy()
   }
 })
+it.each([
+  ["loading", { loading: true }, "Loading…", "status"],
+  ["empty", { empty: true }, "No data", "status"],
+  ["null value", { value: null }, "No data", "status"],
+  ["refused", { refused: "Access denied" }, "Access denied", "alert"],
+  ["error", { error: "Offline" }, "Offline", "alert"],
+] as const)("keeps the KPI context visible for %s", (_, state, message, role) => {
+  render(<KpiCard title="Occupancy" value="17.8%" basis="16 of 90 sellable" status={period.status}
+    onDrilldown={vi.fn()} {...state} />)
+  expect(host.querySelector(`[role=${role}]`)?.textContent).toBe(message)
+  expect(host.textContent).toContain("Occupancy")
+  expect(host.textContent).toContain("16 of 90 sellable")
+  expect(host.textContent).toContain("Open day")
+  expect(host.textContent).not.toContain("17.8%")
+  expect(host.querySelector("button")).toBeNull()
+})
+
 it("restores and navigates URL-backed period tabs", () => {
   history.replaceState(null, "", "/?property=hotel&period=mtd")
   render(<PeriodSelector allowRange />)
@@ -119,6 +127,16 @@ it("expands outlet categories, yields, deductions and unreconciled tenders", () 
   click(button)
   expect(host.textContent).not.toContain("Net per cover")
 })
+it.each([3, 0])("uses the supplied average check and reports net per cover for %i covers", (covers) => {
+  const outlet = { ...period.outlets[0], average_check: 12345, covers }
+  render(<OutletSalesTable period={{ ...period, outlets: [outlet] }} />)
+  click(host.querySelector("button")!)
+  const detail = (label: string) =>
+    Array.from(host.querySelectorAll("dt")).find(term => term.textContent === label)?.nextElementSibling?.textContent
+  expect(detail("Net per cover")).toBe(covers ? fmtAmount(outlet.net / covers, period.currency) : "—")
+  expect(detail("Average check")).toBe(fmtAmount(outlet.average_check, period.currency))
+})
+
 it("shows the ordered earned revenue calculation", () => {
   render(<RevenueBridge period={period} />)
   expect(host.textContent).toMatch(
