@@ -119,13 +119,13 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 	balance = settlement_balance(doc)
 	blocked = _block(doc, row, charge, entry)
 	prior = _prior_posting(doc, row)
+	residual = Decimal(0) if charge else _remaining_transferable(doc, row)
 	places = max(_settlement_places(_currency_places(doc.property), balance),
-	             _settlement_places(2, row.amount))
+	             _settlement_places(2, row.amount), _settlement_places(2, residual))
 	eps = 0.5 * (10 ** -places)
-	residual = 0 if charge else float(_remaining_transferable(doc, row, places))
 	if not charge and not blocked and residual <= eps:
 		blocked = "This payment is already reversed in full."
-	refund_cap = _round_currency(min(_money(residual), max(Decimal(0), -_money(balance))), places)
+	refund_cap = float(min(residual, max(Decimal(0), -_money(balance))))
 	actions, denied = [], []
 	for action in ["void_charge"] if charge else ["reverse_payment", "reclassify_tender", "partial_refund"]:
 		why = blocked or (
@@ -144,7 +144,7 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 		else:
 			category = "Void" if charge else "Refund" if action == "partial_refund" else "Payment Reversal"
 			codes = list_reason_codes(category)
-			amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else residual
+			amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else float(residual)
 			if action == "partial_refund":
 				amount_home = refund_cap if refund_amount is None else refund_amount
 			always = not charge or prior
@@ -170,7 +170,7 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 		can_reclassify="reclassify_tender" in ids,
 		requires_supervisor=any(a["requires"] for a in actions),
 		blocked_reason=blocked or (denied[0]["reason"] if denied and not actions else ""),
-		residual=residual,
+		residual=float(residual),
 		refund_cap=refund_cap, refund_decimals=_settlement_places(_currency_places(doc.property), refund_cap),
 		approval_control="corrections",
 		approval_waived_by_policy=any(a["approval_waived_by_policy"] for a in actions),
