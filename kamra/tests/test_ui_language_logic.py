@@ -61,16 +61,19 @@ class UiLanguageLogicTest(unittest.TestCase):
 			"Give the guest a credit", "Credit amount", "Credit balance preview", "Balance now",
 			"Balance after", "hotel owes guest", "guest owes hotel", "settled", "increases credit",
 			"creates credit", "Send for approval", "Post credit",
-			"You can clear the payment difference at check-out.",
 			"This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. "
 			"To give money back, a supervisor approves this credit and you then refund it.",
 		)
 		ui = ROOT / "frontend/src/i18n"
 		with (ui / "catalog.csv").open(encoding="utf-8-sig", newline="") as file:
 			catalog = {row["key"] for row in csv.DictReader(file)}
+		obsolete = "You can clear the payment difference at check-out."
+		self.assertNotIn("settlement?.clearable", (ROOT / "frontend/src/screens/FolioView.tsx").read_text())
+		self.assertNotIn(obsolete, catalog)
 		self.assertFalse(set(keys) - catalog)
 		for path in (ui / "locales").glob("*.json"):
 			messages = json.loads(path.read_text())
+			self.assertNotIn(obsolete, messages)
 			for key in keys:
 				with self.subTest(locale=path.stem, key=key):
 					self.assertTrue(messages.get(key))

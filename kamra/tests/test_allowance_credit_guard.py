@@ -30,6 +30,14 @@ class AllowanceCreditGuard(unittest.TestCase):
 		self.assertEqual((result["balance_now"], result["balance_after"]), (balance, balance - amount))
 		return result["request"]
 
+	def test_pending_retry_returns_the_original_request(self):
+		self.site.tables["Folio"][0]["balance"] = 0
+		params = dict(reason="Recovery", idempotency_key="submission-one")
+		first = self.api["post_allowance"]("FOL-001", 20, **params)
+		second = self.api["post_allowance"]("FOL-001", 20, **params)
+		self.assertEqual(first, second)
+		self.assertEqual(len(self.site.tables["Allowance Request"]), 1)
+
 	def test_room_107(self):
 		self.assert_pending(-54, 54)
 

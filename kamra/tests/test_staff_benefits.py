@@ -72,6 +72,24 @@ class StaffBenefitsTest(RateMatrixHarness):
 		return self.api.post_discount("F1", staff_beneficiary="E1", revenue_groups=["Spa", "F&B"],
 		                              reason="Staff", **kw)
 
+	def test_discount_preview_uses_rounded_ugx_document_total(self):
+		self.bill.charges = [Doc(name="room", amount=70, gst_rate=18, charge_type="Room")]
+		self.bill.balance = self.bill.grand_total = 83
+		with patch.object(self.pricing, "property_currency", return_value="UGX"):
+			self.assertEqual(self.api.post_discount("F1", value=50, preview=1)["balance_after"], 41)
+
+	def test_folio_save_refuses_new_and_edited_credit(self):
+		controller = self.load("kamra.kamra.doctype.folio.folio").Folio
+		for previous in ([], [Doc(name="credit", charge_type="Allowance", amount=-5)]):
+			with self.subTest(previous=previous):
+				old = Doc(status="Open", charges=previous, balance=-5 if previous else 0)
+				doc = controller(name="F1", status="Open", property="Test Hotel", payments=[],
+				                 charges=[Doc(name="credit", charge_type="Allowance", amount=-10)],
+				                 _doc_before_save=old, flags=Doc(), balance=0)
+				with patch.object(self.ledger, "stamp_gl_codes"), patch("kamra.room_statistics.stamp_room_rate_category"):
+					with self.assertRaisesRegex(ValidationError, "KMR-ALW-010"):
+						doc.validate()
+
 	def test_folio_staff_discount_by_revenue_group(self):
 		result = self.discount(preview=1)
 		self.assertEqual(result["total"], 20)
