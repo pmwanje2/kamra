@@ -62,7 +62,8 @@ def _excluded_nights(spans, start, end, *, long_term=False):
 # the room summary's confirmed count.
 _STATUS_CHANGES = """
 	SELECT changes.prior FROM JSON_TABLE(COALESCE(NULLIF(r.audit_status_history,''),'[]'),
-	     '$[*]' COLUMNS(day DATE PATH '$.day', prior VARCHAR(32) PATH '$.before')) changes
+	     '$[*]' COLUMNS(day DATE PATH '$.day',
+	     prior VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.before')) changes
 """
 STATUS_AT_POSTING = "COALESCE((" + _STATUS_CHANGES + """
 	WHERE changes.day > COALESCE(orig.posting_date,fc.posting_date) ORDER BY changes.day LIMIT 1), r.status)"""

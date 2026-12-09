@@ -14,7 +14,8 @@ LEGACY_TRANSFER_ORIGINS = """WITH RECURSIVE moves AS (
 	           COALESCE(NULLIF(rev.transfer_target_charge,''), dst.source_name) AS new_charge,
 	           COALESCE((SELECT removed.reservation FROM `tabVersion` v
 	               JOIN JSON_TABLE(v.data, '$.removed[*][1]' COLUMNS (
-	                   child VARCHAR(140) PATH '$.name', reservation VARCHAR(140) PATH '$.reservation'
+	                   child VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.name',
+	                   reservation VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.reservation'
 	               )) removed ON removed.child=rev.source_name
 	               WHERE v.ref_doctype='Folio' AND v.docname=rev.folio AND v.creation>=rev.creation
 	               ORDER BY v.creation,v.name LIMIT 1), home.reservation) AS source_stay
@@ -63,7 +64,8 @@ def _exclude_posting_keys(rows):
 	owned = set(frappe.db.sql(LEGACY_TRANSFER_ORIGINS + """
 		SELECT DISTINCT c.name, src.name
 		FROM JSON_TABLE(%s,'$[*]' COLUMNS (
-		    charge VARCHAR(140) PATH '$[0]', source_folio VARCHAR(140) PATH '$[1]'
+		    charge VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[0]',
+		    source_folio VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1]'
 		)) input
 		JOIN `tabFolio Charge` c ON c.name=input.charge AND c.auto_posted=1
 		JOIN `tabFolio` f ON f.name=c.parent AND c.parenttype='Folio'
@@ -74,7 +76,8 @@ def _exclude_posting_keys(rows):
 		       c.idempotency_key=CONCAT('pkg:',stay.name,':room:',c.stay_date)
 		       AND NOT EXISTS (SELECT 1 FROM `tabVersion` v
 		           JOIN JSON_TABLE(v.data,'$.removed[*][1]' COLUMNS (
-		               child VARCHAR(140) PATH '$.name', posting_key VARCHAR(140) PATH '$.idempotency_key'
+		               child VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.name',
+		               posting_key VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.idempotency_key'
 		           )) removed ON removed.child=o.original_charge
 		           WHERE v.ref_doctype='Folio' AND IFNULL(removed.posting_key,'')!=c.idempotency_key))
 		   OR EXISTS (SELECT 1 FROM `tabReservation Package Allowance` a
@@ -157,7 +160,9 @@ def legacy_batches(property_name=None, source_folio=None, targets=None, *, count
 		    WHERE last_save.ref_doctype='Folio' AND last_save.docname=z.src AND last_save.owner=z.actor
 		      AND last_save.creation<=z.arrived ORDER BY last_save.creation DESC,last_save.name DESC LIMIT 1)
 		JOIN JSON_TABLE(v.data,'$.removed[*][1]' COLUMNS (
-		    charge VARCHAR(140) PATH '$.name', kind VARCHAR(140) PATH '$.charge_type', memo TEXT PATH '$.description',
+		    charge VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.name',
+		    kind VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.charge_type',
+		    memo TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.description',
 		    amount DECIMAL(21,9) PATH '$.amount', total DECIMAL(21,9) PATH '$.total'
 		)) removed ON removed.amount=0 AND removed.total=0 AND removed.kind=z.charge_type AND removed.memo=z.description
 		UNION
@@ -217,8 +222,10 @@ def receiver_batches(source=None, key=None):
 		    JOIN `tabFolio` dst ON dst.name=v.docname
 		    JOIN JSON_TABLE(JSON_ARRAY(JSON_QUERY(v.data,'$.added'),JSON_QUERY(v.data,'$.removed')),
 		        '$[*]' COLUMNS (section_no FOR ORDINALITY, NESTED PATH '$[*]' COLUMNS (
-		            fieldname VARCHAR(140) PATH '$[0]', child VARCHAR(140) PATH '$[1].name',
-		            retry_key VARCHAR(140) PATH '$[1].transfer_group_key', origin TEXT PATH '$[1].transfer_origin'
+		            fieldname VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[0]',
+		            child VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1].name',
+		            retry_key VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1].transfer_group_key',
+		            origin TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1].transfer_origin'
 		        ))) p ON p.fieldname='charges'
 		    WHERE v.ref_doctype='Folio' AND (%(source)s IS NULL OR dst.property=(
 		        SELECT property FROM `tabFolio` WHERE name=%(source)s))
@@ -542,15 +549,15 @@ def guard_folio_merge(old, new):
 	for query in (
 		"""SELECT 1 FROM `tabFolio` WHERE name IN %(names)s AND JSON_LENGTH(charge_transfer_history)>0""",
 		"""SELECT 1 FROM `tabFolio` f JOIN JSON_TABLE(f.charge_transfer_history,'$.*'
-		   COLUMNS(target VARCHAR(140) PATH '$.to_folio')) h WHERE h.target IN %(names)s""",
+		   COLUMNS(target VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.to_folio')) h WHERE h.target IN %(names)s""",
 		"""SELECT 1 FROM `tabFolio Charge` WHERE parenttype='Folio' AND NULLIF(transfer_origin,'') IS NOT NULL
 		   AND (parent IN %(names)s OR JSON_VALUE(transfer_origin,'$.folio') IN %(names)s)""",
 		"""SELECT 1 FROM `tabFolio Ledger Entry` WHERE source_doctype='Folio Charge' AND NULLIF(reversal_of,'') IS NOT NULL
 		   AND description LIKE 'TRANSFER: to %%' AND (folio IN %(names)s OR
 		   SUBSTRING(description,CHAR_LENGTH('TRANSFER: to ')+1) IN %(names)s)""",
 		"""SELECT 1 FROM `tabVersion` v JOIN JSON_TABLE(JSON_ARRAY(JSON_QUERY(v.data,'$.added'),
-		   JSON_QUERY(v.data,'$.removed')), '$[*][*]' COLUMNS(fieldname VARCHAR(140) PATH '$[0]',
-		   origin TEXT PATH '$[1].transfer_origin')) snapshot WHERE v.ref_doctype='Folio'
+		   JSON_QUERY(v.data,'$.removed')), '$[*][*]' COLUMNS(fieldname VARCHAR(140) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[0]',
+		   origin TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$[1].transfer_origin')) snapshot WHERE v.ref_doctype='Folio'
 		   AND snapshot.fieldname='charges' AND JSON_VALUE(snapshot.origin,'$.folio') IS NOT NULL
 		   AND (v.docname IN %(names)s OR JSON_VALUE(snapshot.origin,'$.folio') IN %(names)s)""",
 	):
