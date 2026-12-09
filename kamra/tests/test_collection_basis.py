@@ -239,6 +239,40 @@ class TestCollectionBasis(AuditTestCase):
 			{"Company Credit": 60, "Direct Bill": 10},
 		)
 
+	def test_kwd_settlement_residuals(self):
+		make_property(PROP_B, currency="KWD")
+		summary = {
+			"outlets": [{"outlet": "bar", "direct_payments": 1.001, "direct_bill": 0.999}],
+			"payments_by_mode": [tender("Cash", 1), tender("Company Credit", 1)],
+		}
+		data = collections(PROP_B, TODAY, TODAY, summary)
+		self.assertEqual(
+			(data["total"], sum(row["amount"] for row in data["transfers"])),
+			(1.001, 0.999),
+		)
+
+	def test_partial_room_and_package_transfers_across_days(self):
+		for field, mode in (("to_rooms", "Room Charge"), ("package_allowance_applied", "Package Allowance")):
+			for adjustment in (10, -10):
+				with self.subTest(field=field, adjustment=adjustment):
+					periods = self.partial_outlet_periods(field, mode, adjustment, 60)
+					first, second, combined = [data["transfers"][0]["amount"] for data in periods]
+					self.assertEqual((first, second), (adjustment, 60))
+					self.assertEqual(combined, first + second)
+					self.assertEqual([data["total"] for data in periods], [0, 0, 0])
+
+	def test_room_charge_residual_uses_gross_postings_when_available(self):
+		summary = {
+			"outlets": [{"outlet": "bar", "to_rooms": 60, "room_postings": 70}],
+			"payments_by_mode": [tender("Room Charge", 60)],
+		}
+		with patch("kamra.erp_bridge.bridge_call", return_value=summary):
+			for source in (summary, None):
+				with self.subTest(source=source):
+					data = collections(PROP_A, TODAY, TODAY, source)
+					self.assertEqual([row["amount"] for row in data["transfers"]], [70])
+					self.assertEqual(data["total"], 0)
+
 	def test_company_credit_already_covers_direct_bill(self):
 		summary = {
 			"payments_by_mode": [tender("Company Credit", 60, outlet="bar")],
