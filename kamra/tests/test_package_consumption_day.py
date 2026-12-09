@@ -614,3 +614,25 @@ class TestSameDayReconciliation(AuditTestCase):
 		self.res.save()
 		after, = self.rows()
 		self.assertEqual((after.name, after.allocated_amount), (before.name, 10))
+
+	def test_outlet_return_after_provisional_transfer_to_guest(self):
+		from kamra.checkout import apply_early_departure
+
+		self.stay(nights=3)
+		folio.run_night_audit(PROP, d(0))
+		self.at(d(1))
+		row, = self.rows(1)
+		for ref, amount in [("breakfast-A", 5), ("breakfast-B", 3)]:
+			packages.apply_outlet_redemption(self.res.name, [{"row": row.name, "amount": amount}], ref, d(1), "Cafe")
+		apply_early_departure(self.res.name, "Leaving today", fee="None")
+
+		def guest_net():
+			return sum(frappe.get_all("Folio Charge", filters={"reservation": self.res.name,
+				"transaction_code": "1400", "stay_date": ("is", "not set")}, pluck="amount"))
+
+		before = guest_net()
+		for _attempt in range(2):
+			packages.reverse_outlet_redemption("breakfast-A")
+		self.assertEqual(guest_net(), before - 5)
+		self.assert_void(self.rows(1)[0])
+		self.assertEqual(self.rows(1)[0].overage_amount, 3)

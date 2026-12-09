@@ -4,6 +4,7 @@ import json
 from unittest.mock import patch
 
 import frappe
+from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days
 
 from kamra import packages
@@ -44,7 +45,9 @@ class TestOutletRedemption(AuditTestCase):
 		return packages.apply_outlet_redemption(self.res.name, json.dumps(self.lines(amount)), self.ref, TODAY, "Cafe")
 
 	def reverse(self, amount=None):
-		return packages.reverse_outlet_redemption(self.ref, self.lines(amount) if amount is not None else None)
+		if amount is None:
+			return packages.reverse_outlet_redemption(self.ref)
+		return packages.reverse_outlet_redemption(self.ref, self.lines(amount), return_ref=f"return-{amount}")
 
 	def entries(self):
 		return frappe.get_all("Folio Ledger Entry", filters={"source_name": self.row.name, "ledger": "Package"},
@@ -131,3 +134,89 @@ class TestOutletRedemption(AuditTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				self.reverse()
 		self.assertEqual(self.row.reload().consumed_amount, 1)
+
+	def legacy(self, amount):
+		return packages.consume_package_allowance(self.res.name, transaction_code="1400",
+			amount=amount, business_date=TODAY, source_ref=self.ref)
+
+	def test_explicit_then_legacy(self):
+		self.apply(3)
+		self.legacy(3)
+		self.assertEqual(self.row.reload().consumed_amount, 3)
+		self.reverse()
+		self.assertEqual(self.row.reload().consumed_amount, 0)
+
+	def test_legacy_then_explicit(self):
+		self.legacy(3)
+		self.apply(3)
+		self.assertEqual(self.row.reload().consumed_amount, 3)
+		self.reverse()
+		self.assertEqual(self.row.reload().consumed_amount, 0)
+
+	def test_equal_partial_returns_and_conflicting_replay(self):
+		self.apply()
+		for ref in ("A", "A", "B", "B"):
+			packages.reverse_outlet_redemption(self.ref, self.lines(2), return_ref=ref)
+		self.assertEqual(self.row.reload().consumed_amount, 6)
+		with self.assertRaisesRegex(frappe.ValidationError, "(?i)conflict"):
+			packages.reverse_outlet_redemption(self.ref, self.lines(4), return_ref="A")
+		self.reverse(10)
+		self.assertEqual(self.row.reload().consumed_amount, 0)
+
+	def test_open_allowances_spent_in_expiry_order(self):
+		early = frappe.copy_doc(self.row)
+		early.valid_until = TODAY
+		early.insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			self.apply(3)
+		self.assertEqual(self.row.reload().consumed_amount, 0)
+		self.assertEqual(early.reload().consumed_amount, 0)
+
+	def test_whole_ugx(self):
+		make_property(self.res.property, currency="UGX", business_date=TODAY)
+		self.apply(3.5)
+		self.assertEqual(self.row.reload().consumed_amount, 4)
+		self.reverse(1.5)
+		self.assertEqual(self.row.reload().consumed_amount, 2)
+
+	def test_unknown_sale_rejected(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "Unknown redemption"):
+			self.reverse()
+
+	def test_unrelated_row_rejected(self):
+		self.apply()
+		with self.assertRaisesRegex(frappe.ValidationError, "original redemption"):
+			packages.reverse_outlet_redemption(self.ref, [{"row": "unrelated", "amount": 1}])
+
+
+class TestOpeningCredit(IntegrationTestCase):
+	def test_two_sessions_see_one_opening_credit(self):
+		from kamra.tests.test_advance_3dp_precision_r12 import receipt_fixture
+		from kamra.tests.test_invoice_corrections import _second_connection
+
+		with receipt_fixture("USD") as (room, _, _other):
+			prop, rt = frappe.db.get_value("Room", room, ["property", "room_type"])
+			frappe.db.set_value("Property", prop, "business_date", TODAY)
+			ensure_default_transaction_codes()
+			res = make_reservation(prop, rt, TODAY, add_days(TODAY, 2), status="Checked In", room=room)
+			row = frappe.get_doc({
+				"doctype": "Reservation Package Allowance", "reservation": res.name, "property": prop,
+				"element_name": "Lunch", "business_date": TODAY, "transaction_code": "1400",
+				"allocated_amount": 10, "status": "Open",
+			}).insert()
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- publish two-session fixture
+			self.assertEqual(frappe.db.sql("SELECT @@tx_isolation")[0][0], "REPEATABLE-READ")
+			filters = {"ledger": "Package", "source_name": row.name}
+			self.assertFalse(frappe.db.exists("Folio Ledger Entry", filters))
+			lines = [{"row": row.name, "amount": 3}]
+			first = _second_connection()
+			try:
+				with patch.object(frappe.local, "db", first):
+					packages.apply_outlet_redemption(res.name, lines, res.name + "-1", TODAY, "Cafe")
+					first.commit()
+			finally:
+				first.close()
+			packages.apply_outlet_redemption(res.name, lines, res.name + "-2", TODAY, "Cafe")
+			entries = frappe.db.sql("""SELECT credit, debit FROM `tabFolio Ledger Entry`
+				WHERE ledger='Package' AND source_name=%s FOR UPDATE""", row.name)
+			self.assertEqual(sorted(entries), [(0, 3), (0, 3), (10, 0)])
