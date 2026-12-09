@@ -1545,6 +1545,10 @@ def _allowance_reconciliation_plan(res, *, apply):
 		for item in split["elements"]:
 			key = item["idempotency_key"]
 			row = by_key.get(key) or by_element.get((day, item["element_row"]))
+			# A basis edit can generate a different key without posting a sale.
+			# Keep the recorded folio key for both funding and the allowance write.
+			if row and row.idempotency_key in element_nights and key not in element_sales:
+				key = item["idempotency_key"] = row.idempotency_key
 			element_sold = key in element_sales
 			if not element_sold and (not item["included_in_rate"] or day not in room_sales):
 				continue
