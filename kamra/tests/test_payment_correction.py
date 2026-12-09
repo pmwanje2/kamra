@@ -427,6 +427,26 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		self.submit("void_charge", "VOID-DUP", "local-charge")
 		self.assertFalse(self.options()["can_void"])
 
+	def test_booked_checkout_refuses_legacy_refund_before_any_ledger_write(self):
+		before = frappe.get_doc("Folio", self.folio)
+		till_count = frappe.db.count("Cashier Transaction", {"folio": self.folio})
+		with self.booked(), self.assertRaisesRegex(frappe.ValidationError, "KMR-RFD-001"):
+			api.refund_folio_payment(self.folio, 5, "Cash", "Checkout overpayment")
+		after = frappe.get_doc("Folio", self.folio)
+		self.assertEqual([p.name for p in after.payments], [p.name for p in before.payments])
+		self.assertEqual(after.balance, before.balance)
+		self.assertEqual(frappe.db.count("Cashier Transaction", {"folio": self.folio}), till_count)
+
+	def test_legacy_bridge_hides_local_action_and_disables_unavailable_workflow(self):
+		with self.booked():
+			options = api.refund_options(self.folio)
+		actions = {a["id"]: a for a in options["actions"]}
+		self.assertTrue(actions["refund_local"]["hidden"])
+		self.assertFalse(actions["refund_local"]["enabled"])
+		self.assertFalse(actions["request_refund"]["enabled"])
+		self.assertEqual(actions["request_refund"]["why"], "bridge_upgrade_required")
+		self.assertEqual(options["tenders"][0]["row"], self.row)
+
 	def test_booked_dispatch_binds_actor_and_isolates_arguments(self):
 		from kamra.tests.audit_fixtures import ensure_user
 
@@ -445,7 +465,7 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			self.assertEqual(read["actor"], desk)
 			for approved in (False, True):
 				kw = dict(supervisor_user=sup.upper(), supervisor_pin="8394") if approved else {}
-				r = self.submit("partial_refund", "REF-OVER", "key", refund_amount=7, **kw)
+				r = self.submit("reverse_payment", "REV-ERR", "key", **kw)
 				self.assertEqual(r["actor"], sup if approved else desk)
 				self.assertEqual(r["context"], {"requester": desk, "approver": sup if approved else None})
 				self.assertEqual(
@@ -453,11 +473,11 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 					dict(
 						folio=self.folio,
 						row_name=self.row,
-						action="partial_refund",
-						reason_code="REF-OVER",
+						action="reverse_payment",
+						reason_code="REV-ERR",
 						reason_text="Correction at counter",
 						new_payment_mode=None,
-						refund_amount=7,
+						refund_amount=None,
 						supervisor=sup if approved else None,
 						idempotency_key="key",
 					),

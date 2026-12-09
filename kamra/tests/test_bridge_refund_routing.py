@@ -1,0 +1,243 @@
+"""Exercise the desk orchestration with a draft-only native bridge and workflow."""
+
+import importlib.util
+import sys
+import unittest
+from contextlib import ExitStack, contextmanager
+from unittest.mock import Mock, patch
+
+
+class Row(dict):
+	__getattr__ = dict.get
+	__setattr__ = dict.__setitem__
+
+
+class RefundRouting(unittest.TestCase):
+	def setUp(self):
+		self.stack = ExitStack()
+		self.addCleanup(self.stack.close)
+		self.db = Mock()
+		self.db.get_value.return_value = "Open"
+		self.user = Row(user="desk", sid="interactive-session")
+		self.frappe = Row(
+			session=self.user,
+			db=self.db,
+			PermissionError=PermissionError,
+			flags=Row(),
+			local=Row(request=True),
+			get_request_header=lambda key: None,
+			get_roles=lambda user=None: ["Front Desk"],
+			throw=self.throw,
+		)
+		self.stack.enter_context(patch.dict(sys.modules, frappe=self.frappe))
+		spec = importlib.util.find_spec("kamra.refunds")
+		self.assertIsNotNone(spec, "the native refund routing module is missing")
+		self.r = importlib.util.module_from_spec(spec)
+		spec.loader.exec_module(self.r)
+		self.pe = Row(
+			name="PE",
+			owner="desk",
+			modified_by="desk",
+			docstatus=0,
+			paid_amount=5,
+			base_paid_amount=5,
+			custom_refund_approved_amount=5,
+			workflow_state="Refund Approved",
+			mode_of_payment="Cash",
+			kamra_ref="F",
+			kamra_correction_lane="desk",
+			kamra_cross_tender=0,
+			received_amount=5,
+		)
+		self.folio = Row(
+			name="F",
+			property="Hotel",
+			reload=Mock(),
+			payments=[Row(name="ROW", mode="Cash", amount=10, payment_entry="RECEIPT")],
+		)
+		self.stub("locked_request", return_value=(self.pe, self.folio))
+
+	@staticmethod
+	def throw(message, exc=ValueError):
+		raise exc(message)
+
+	def stub(self, name, **kwargs):
+		return self.stack.enter_context(patch.object(self.r, name, **kwargs))
+
+	def test_bridge_local_guard_before_mutation(self):
+		self.folio.save = Mock()
+		with self.assertRaisesRegex(ValueError, "KMR-RFD-001"):
+			self.r.guard_local(self.folio)
+		self.folio.save.assert_not_called()
+		self.assertEqual(len(self.folio.payments), 1)
+
+	def setup_request(self):
+		self.stub("request_folio", return_value=self.folio)
+		self.stub("request_policy", return_value=(["Cash", "Card"], [dict(code="CLOSED")]))
+		self.stub("guard_request_pin")
+		drafts = {}
+
+		def bridge(script, args):
+			self.assertEqual(script, "Hotel Folio Payment Correction")
+			self.assertEqual(args["action"], "guest_refund")
+			self.assertEqual(args["payment_row"], args["row_name"])
+			key = args["idempotency_key"]
+			replay = key in drafts
+			if not replay:
+				drafts[key] = Row(
+					self.pe,
+					payment_type="Pay",
+					docstatus=0,
+					owner=self.user.user,
+					mode_of_payment=args["destination_mode"],
+					workflow_state="Draft",
+					kamra_correction_key=key,
+					kamra_correction_row=args["row_name"],
+					kamra_cross_tender=args["cross_tender"],
+					kamra_correction_lane=args["lane"],
+				)
+			self.r.locked_request.return_value = (drafts[key], self.folio)
+			return dict(doctype="Payment Entry", name=drafts[key].name, idempotent_replay=replay)
+
+		self.stub("native_ready", return_value=True)
+		self.stub("approval_policy", return_value=(10, "Finance"))
+		self.stub("active_holds", return_value={"ROW": 5})
+		self.stub("folio_balance", return_value=-10)
+		self.stack.enter_context(
+			patch.dict(
+				sys.modules,
+				{
+					"kamra.api": Row(
+						_booked_correction_script=lambda *args: "Hotel Folio Payment Correction",
+						_execute_correction_script=bridge,
+					),
+					"kamra.ledger": Row(home_currency=lambda prop: "USD", _currency_places=lambda prop: 2),
+					"kamra.payment_transfers": Row(_remaining_transferable=lambda *args: 10),
+				},
+			)
+		)
+		return drafts
+
+	def test_original_tender_replay(self):
+		drafts = self.setup_request()
+		args = ("F", "ROW", 5, "REF-OVER")
+		first = self.r.request(*args, idempotency_key="key")
+		second = self.r.request(*args, idempotency_key="key")
+		self.assertEqual(first["payment_entry"], second["payment_entry"])
+		self.assertTrue(second["idempotent_replay"])
+		self.assertFalse(first["needs_approval"])
+		self.assertEqual(
+			(drafts["key"].payment_type, drafts["key"].owner, drafts["key"].mode_of_payment),
+			("Pay", "desk", "Cash"),
+		)
+
+	def test_cross_tender_reason_and_approval(self):
+		self.setup_request()
+		with self.assertRaises(ValueError):
+			self.r.request("F", "ROW", 5, "REF-OVER", destination_mode="Card", idempotency_key="key")
+		result = self.r.request("F", "ROW", 5, "CLOSED", destination_mode="Card", idempotency_key="key")
+		self.assertTrue(result["needs_approval"] and result["cross_tender"])
+
+	def test_self_approval(self):
+		with self.assertRaises(PermissionError):
+			self.r.approve("PE", "desk", "1234")
+
+	def test_agent_never_approves_or_pays(self):
+		self.frappe.get_roles = lambda user=None: ["Front Desk", "Kamra Agent"]
+		for fn, args in [(self.r.approve, ("PE", "boss", "1234")), (self.r.payout, ("PE", "ref"))]:
+			with self.assertRaises(PermissionError):
+				fn(*args)
+
+	def test_supervisor_executes_workflow_as_approver(self):
+		self.pe.workflow_state = "Draft"
+		self.stub("approval_policy", return_value=(0, "Finance"))
+		verify = Mock(return_value="supervisor")
+		self.frappe.get_roles = lambda user=None: ["Finance"] if user == "supervisor" else ["Front Desk"]
+
+		@contextmanager
+		def act_as(user):
+			with patch.dict(self.user, user=user):
+				yield
+
+		def approve_workflow(pe, action):
+			self.assertEqual((self.user.user, action), ("supervisor", "Approve Refund"))
+			pe.workflow_state = "Refund Approved"
+			pe.custom_refund_approved_amount = pe.base_paid_amount
+			return pe
+
+		self.stack.enter_context(
+			patch.dict(sys.modules, {"kamra.authz": Row(act_as=act_as, verify_supervisor=verify)})
+		)
+		self.stub("workflow", side_effect=approve_workflow)
+		result = self.r.approve("PE", "supervisor", "1234")
+		verify.assert_called_once_with("Hotel", "supervisor", "1234", roles=("Finance",), requester="desk")
+		self.assertEqual(result["approved_amount"], 5)
+		self.assertEqual(self.user.user, "desk")
+
+	def test_token_session_cannot_pay(self):
+		self.frappe.get_request_header = lambda key: "token"
+		with self.assertRaises(PermissionError):
+			self.r.payout("PE", "ref")
+
+	def test_closed_till_precedes_submit(self):
+		self.stub("cash_session", return_value=(True, None))
+		workflow = self.stub("submit_payment")
+		with self.assertRaisesRegex(ValueError, "KMR-RFD-003"):
+			self.r.payout("PE", "ref")
+		workflow.assert_not_called()
+
+	def test_cash_payout_and_retry(self):
+		self.stub("cash_session", return_value=(True, "Till"))
+
+		def submit(*_):
+			self.pe.docstatus = 1
+			return self.pe
+
+		workflow = self.stub("submit_payment", side_effect=submit)
+		till = Mock()
+		self.pe.paid_from_account_currency = "USD"
+		self.stack.enter_context(
+			patch.dict(
+				sys.modules,
+				{
+					"kamra.cashier": Row(record_cashier_txn=till),
+					"kamra.ledger": Row(home_currency=lambda prop: "USD"),
+				},
+			)
+		)
+		self.stub("folio_balance", return_value=0)
+		self.r.payout("PE", "ref")
+		self.assertTrue(self.r.payout("PE", "ref")["already_submitted"])
+		workflow.assert_called_once()
+		till.assert_called_once_with(
+			"Hotel",
+			"Refund",
+			"Cash",
+			-5,
+			folio="F",
+			reference="PE",
+			session="Till",
+			currency="USD",
+			tender_validated=True,
+			fx_amount=None,
+		)
+		self.db.commit.assert_not_called()
+
+	def test_till_failure_rolls_back_submitted_workflow(self):
+		self.stub("cash_session", return_value=(True, "Till"))
+		self.stub("submit_payment", return_value=self.pe)
+		self.stub("record_payout", side_effect=ValueError("till write failed"))
+		with self.assertRaisesRegex(ValueError, "till write failed"):
+			self.r.payout("PE", "ref")
+		self.db.rollback.assert_called_once_with(save_point="kamra_refund_payout")
+
+	def test_withdraw_removes_reserved_draft(self):
+		self.pe.workflow_state = "Draft"
+		self.pe.kamra_correction_row = "ROW"
+		pending = [self.pe]
+		self.db.get_values.side_effect = lambda *args, **kw: list(pending)
+		self.frappe.delete_doc = Mock(side_effect=lambda *args, **kw: pending.clear())
+		self.assertEqual(self.r.active_holds("F", "USD"), {"ROW": 5})
+		self.folio.add_comment = Mock()
+		self.r.withdraw("PE")
+		self.assertEqual(self.r.active_holds("F", "USD"), {})
