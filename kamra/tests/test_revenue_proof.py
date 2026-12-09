@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 import frappe
 
-from kamra import api, audit_report, folio, ledger, payment_transfers
+from kamra import api, audit_report, cashier, folio, golive, ledger, payment_transfers, settings
 from kamra.authz import act_as
 from kamra.tests import test_revenue_basis_and_proof as revenue
-from kamra.tests.audit_fixtures import PROP_A, AuditTestCase, ensure_user
+from kamra.tests.audit_fixtures import PROP_A, AuditTestCase, ensure_user, make_reservation, stocked_room_type
 
 
 class TestCutoverPaymentHistory(AuditTestCase):
@@ -81,3 +81,70 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		                          reason_code="REV-ERR", reason_note="Correction", idempotency_key="undo-move",
 		                          **self.approval)
 		self.assertEqual(self.amounts(), (0, 23.123, 0, []))
+
+	def disable_tills(self):
+		session = cashier.require_open_session(PROP_A)
+		cashier.close_session(session, counted_cash=0)
+		settings.write_kv(PROP_A, "use_cashier_tills", 0)
+		settings.clear_cache(PROP_A)
+		self.addCleanup(settings.clear_cache, PROP_A)
+
+	def legacy_bank_reversal(self):
+		stay = make_reservation(PROP_A, stocked_room_type(PROP_A, "BANK"), revenue.D2, "2026-12-05")
+		golive._post_deposit(PROP_A, {"reservation": stay.name, "amount": 15, "mode": "Bank Transfer"}, revenue.D1)
+		window = revenue.guest_folio(stay.name)
+		receipt = frappe.db.get_value("Folio Payment", {"parent": window, "payment_kind": "Advance"})
+		debit = api.correct_folio_payment(window, receipt, action_type="reverse_payment",
+		                                  reason_code="REV-ERR", reason_note="Correction", idempotency_key="undo-bank",
+		                                  **self.approval)["reversal"]
+		# Recreate the old ledger and digest. Only the debit's insert Version was pruned.
+		digest = hashlib.sha256(json.dumps([receipt, "reverse_payment", "REV-ERR", "Correction",
+		                                    None, None, frappe.session.user]).encode()).hexdigest()
+		frappe.db.set_value("Folio Payment", debit, "correction_signature", digest)
+		frappe.db.set_value("Folio Ledger Entry", {"folio": window, "source_name": receipt},
+		                    "description", "Advance Bank Transfer")
+		frappe.db.set_value("Folio Ledger Entry", {"folio": window, "source_name": debit},
+		                    {"description": "Refund Bank Transfer", "reversal_of": None})
+		for version in frappe.get_all("Version", {"ref_doctype": "Folio", "docname": window}, ["name", "data"]):
+			if any(key == "payments" and row.get("name") == debit for key, row in json.loads(version.data)["added"]):
+				frappe.db.delete("Version", version.name)
+		self.assertNotIn(debit, ledger.posted_payment_snapshots(window))
+		self.assertIn(receipt, ledger.posted_payment_snapshots(window))
+		self.assertFalse(frappe.db.exists("Cashier Transaction", {"folio": window}))
+		return window, receipt, debit
+
+	def test_backfill_verifies_drawerless_bank_reversal_without_insert_version(self):
+		self.disable_tills()
+		window, receipt, debit = self.legacy_bank_reversal()
+		for _ in range(2):
+			with patch.dict(frappe.flags, in_migrate=True):
+				ledger.ensure_default_transaction_codes()
+			self.assertEqual(self.amounts(), (0, 33.123, 0, []))
+			self.assertEqual(frappe.db.get_value("Folio Ledger Entry", {"folio": window, "source_name": debit},
+			                                     "reversal_of"), ledger.original_payment_credit(window, receipt).name)
+			frappe.db.set_value("Folio Payment", debit, "reference", "Reviewed by Finance")
+
+	def test_backfill_flags_drawerless_debit_with_unverifiable_reference(self):
+		self.disable_tills()
+		_, _, debit = self.legacy_bank_reversal()
+		frappe.db.set_value("Folio Payment", debit, "reference", "REV-ERR: Unrelated note")
+		with patch.dict(frappe.flags, in_migrate=True):
+			ledger.ensure_default_transaction_codes()
+		self.assertEqual(self.amounts(), (-15, 48.123, 0, [debit]))
+
+	def check_ordinary_advance(self, session):
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		reference = "opening-deposit:cashier-copy"
+		api.record_advance(stay, 5, "Cash", reference=reference)
+		row = frappe.db.get_value("Folio Payment", {"parent": self.window, "reference": reference})
+		self.assertEqual(ledger.original_payment_credit(self.window, row).session or None, session)
+		self.assertEqual(self.amounts(), (5, 33.123, 0, []))
+
+	def test_cashier_advance_with_opening_reference_is_a_collection(self):
+		session = cashier.require_open_session(PROP_A)
+		self.assertTrue(session)
+		self.check_ordinary_advance(session)
+
+	def test_drawerless_advance_with_opening_reference_is_a_collection(self):
+		self.disable_tills()
+		self.check_ordinary_advance(None)
