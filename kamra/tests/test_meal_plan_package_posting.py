@@ -717,3 +717,33 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		self.assertEqual(row.reload().allocated_amount, 200)
 		self.assertTrue(packages.package_allowance_summary(res.name)["ledger_tie"]["in_sync"])
 		self.assertEqual(packages.package_folio_view(bill.name, display_mode="Inclusive")["lines"], original)
+
+	def test_reconcile_reserves_redeemed_room_proceeds_after_breakfast_becomes_separate(self):
+		plan = self.plan()
+		res, bill = self.post(plan)
+		self.assertEqual([(c.charge_type, c.amount) for c in bill.charges], [("Room", 180), ("Allowance", 20)])
+		breakfast = plan.package_elements[0]
+		breakfast.db_set("unit_allowance", 100)
+		self.apply_preview(res)
+		row, = packages.package_allowance_summary(res.name)["rows"]
+		self.assertEqual(row.allocated_amount, 200)
+		packages.apply_outlet_redemption(res.name, [{"row": row.name, "amount": 160}],
+		                                 f"breakfast/{res.name}", str(row.consumption_date), "Cafe")
+
+		breakfast.update({"included_in_rate": 0, "unit_allowance": 5})
+		plan.append("package_elements", {"element_name": "Dinner", "element_type": "Meal",
+			"transaction_code": "1400", "allowance_basis": "Per Adult Night", "unit_allowance": 90,
+			"included_in_rate": 1})
+		plan.save()
+		preview = packages.reconcile_package_allowances(res.name)
+		packages.reconcile_package_allowances(res.name, "apply", preview_digest=preview["preview_digest"])
+		summary = packages.package_allowance_summary(res.name)
+
+		with self.subTest("preview"):
+			self.assertEqual([(r["element"], r["amount"]) for r in preview["adjusted"]], [("Breakfast", 160)])
+			self.assertEqual([(r["element"], r["amount"]) for r in preview["missing"]], [("Dinner", 40)])
+		with self.subTest("applied"):
+			self.assertEqual((summary["total_allocated"], summary["total_consumed"], summary["total_remaining"]),
+			                 (200, 160, 40))
+			self.assertEqual({r.element: r.remaining_amount for r in summary["rows"]}, {"Breakfast": 0, "Dinner": 40})
+			self.assertTrue(summary["ledger_tie"]["in_sync"])
