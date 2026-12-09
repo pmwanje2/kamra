@@ -15,6 +15,7 @@ test_outlet_audit_bridge
 test_package_carry_forward
 test_carry_forward_departure_audit
 test_p13_package_allowances
+test_outlet_redemption
 test_meal_plan_package_posting
 test_meal_plan_package_schema
 test_package_consumption_day

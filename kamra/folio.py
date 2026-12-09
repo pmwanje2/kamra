@@ -3115,7 +3115,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			"tax_as_posted": row.get("tax_as_posted"),
 			"gst_amount": row.gst_amount,
 			# Package posting and transfer retries have independent identities.
-			"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else key,
+			"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith(("pkg:", "pkgover:")) else key,
 			"transfer_group_key": key,
 			"fixed_charge_key": row.fixed_charge_key,
 		})
@@ -3344,8 +3344,8 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		"transaction_code": row.get("transaction_code"),
 		"gl_code": row.get("gl_code"),
 		"split_of": row.name,
-		# The key identifies one package entitlement shared by all its parts.
-		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else None,
+		# Each part retains the package entitlement or outlet overage it came from.
+		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith(("pkg:", "pkgover:")) else None,
 		"native_pos_order": row.get("native_pos_order"),
 		"venue_booking": row.get("venue_booking"),
 		"fixed_charge_key": row.fixed_charge_key,
@@ -4058,6 +4058,7 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 		verified = {}
 	elif verified is None:
 		from functools import cache
+
 		from kamra.api import _readable_invoice_returns, _resolve_billing_invoice
 		from kamra.fiscal import fiscal_status, lookup_fiscal_reader
 
@@ -4901,6 +4902,7 @@ def audit_due_at(property: str, day, zone=None):
 	from zoneinfo import ZoneInfo
 
 	from frappe.utils import get_system_timezone
+
 	from kamra.no_show import property_timezone
 	from kamra.settings import get_setting
 	at = datetime.strptime(get_setting(property, "night_audit_time"), "%H:%M").time()
@@ -4924,6 +4926,7 @@ def _scheduled_retry_at(property: str, business_date, due):
 	from datetime import timedelta, timezone
 
 	from frappe.utils import get_datetime
+
 	from kamra.no_show import site_time_utc
 
 	attempts = frappe.db.sql("""
@@ -4966,7 +4969,9 @@ def nightly_audit_all_properties():
 	one day per tick. Each property runs on its own; one failing never
 	stops the rest."""
 	from zoneinfo import ZoneInfo
+
 	from frappe.utils import get_system_timezone
+
 	from kamra.night_audit import record_run
 	from kamra.no_show import property_timezone
 	from kamra.settings import get_setting

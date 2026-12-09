@@ -19,9 +19,9 @@ class TestCiModulesManifest(unittest.TestCase):
 			names = [line.partition("#")[0].strip() for line in manifest.read_text().splitlines()]
 			names = [name for name in names if name]
 			if manifest.name == "00-core.txt":
-				# Fingerprint of the 182 original loop entries, independent of order.
+				# Fingerprint of the 183 loop entries at deab35511be3, independent of order.
 				digest = hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest()
-				self.assertEqual(digest, "d02b660a576b43837e625869237b2d1e7f19c5cb56f9bab3bbde5efe8136ad7b")
+				self.assertEqual(digest, "c70a3aed831cf5fd364a4b8f4d3719be4e1f9d6da69eb5450befa9dbb3cc9b75")
 			for name in names:
 				self.assertRegex(name, r"^test_[a-zA-Z0-9_]+$")
 				self.assertNotIn(name, seen)

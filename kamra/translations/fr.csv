@@ -3359,8 +3359,33 @@ Amount exceeds the remaining refundable balance.,Le montant dépasse le solde re
 Valid Until,Valable jusqu’au
 The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
 Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.
+Allocation amounts must be positive after currency rounding.,Les montants imputés doivent être positifs après arrondi dans la devise.
+Conflicting redemption for this source reference.,Cette référence source correspond à une autre utilisation du crédit.
+Each allocation must identify a distinct allowance row.,Chaque imputation doit désigner une ligne de crédit distincte.
+Invalid allocation JSON.,Le JSON des imputations est invalide.
+Invalid allocation amount.,Le montant imputé est invalide.
+Invalid allowance row for this reservation.,Cette ligne de crédit est invalide pour cette réservation.
+Provide a non-empty list of allowance allocations.,Indiquez au moins une imputation de crédit.
+Provide a service date and outlet.,Indiquez une date de service et un point de vente.
+Provide a source reference of up to 140 characters.,Indiquez une référence source de 140 caractères maximum.
+Remaining Amount,Montant restant
+Return lines must belong to the original redemption.,Les lignes retournées doivent appartenir à l’utilisation de crédit initiale.
+Returns,Retours
+Service Date,Date de service
+Source Reference,Référence source
+The returned amount exceeds the recorded consumption on {0}.,Le montant retourné dépasse la consommation enregistrée sur {0}.
+Unknown redemption source reference.,Référence source d’utilisation du crédit inconnue.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
 Discount Submission Result,Résultat de la demande de remise
+Consumption Request,Demande de consommation
+Return Requests,Demandes de retour
+Overage Transfers,Transferts de dépassement
+Allocate available package credit in expiry order.,Imputez le crédit disponible du forfait par ordre d’expiration.
+Provide a return reference for a partial return.,Indiquez une référence de retour pour un retour partiel.
+Conflicting return for this return reference.,Cette référence de retour correspond à un autre retour.
+Check the billing window and reconcile the transferred outlet charge before retrying.,Vérifiez la fenêtre de facturation et rapprochez la prestation transférée du point de vente avant de réessayer.
+Reopen the settled folio before returning the outlet charge.,Rouvrez le folio soldé avant de rembourser la prestation du point de vente.
+Outlet package return,Retour de prestation de forfait
 KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Un responsable des revenus ou un administrateur de l’hôtel doit approuver cette hausse avec son code PIN.
 Pick a Rate Change reason code for the adjustment.,Sélectionnez un motif de changement de tarif pour cet ajustement.
 "Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.","Les frais de chambre dépendent du tarif du séjour. Utilisez Modifier le tarif (la différence est comptabilisée aujourd’hui) ou, au départ, Solder la différence."

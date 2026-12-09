@@ -123,14 +123,14 @@ class TestPackageCarryForward(unittest.TestCase):
 		self.assertEqual(result["remaining_allowance"], 12 if amount == 12 else 0)
 		return [(row["name"], row["absorbed"]) for row in result["allowance_rows"]]
 
-	def test_carry_forward_fifo(self):
-		self.assertEqual(self.consume(), [("A", 8), ("B", 4)])
+	def test_equal_expiry_and_service_date_use_creation_order(self):
+		self.assertEqual(self.consume(), [("B", 8), ("A", 4)])
 
 	def test_daily_only_matches_consumption_date(self):
 		self.res.pop("meal_plan")
 		self.assertEqual(self.consume(amount=8), [("C", 8)])
 		self.db.get_value.assert_not_called()
 
-	def test_mixed_expiries_use_business_date_then_name(self):
+	def test_explicit_expiry_precedes_checkout_fallback(self):
 		self.set_value("Reservation Package Allowance", "B", {"valid_until": "2026-03-02"})
-		self.assertEqual(self.consume(), [("A", 8), ("B", 4)])
+		self.assertEqual(self.consume(), [("B", 8), ("A", 4)])
