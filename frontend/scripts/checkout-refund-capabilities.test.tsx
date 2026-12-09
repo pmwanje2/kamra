@@ -75,6 +75,23 @@ it.each([["A", 0.32], ["B", 0.68]] as const)(
   },
 )
 
+it("shows an enabled standalone cash refund without an open-till warning", async () => {
+  const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  try {
+    await act(async () => root.render(<CheckoutRefund folio="F" options={{
+      due:30, tenders:[{row:"P", mode:"Cash", refundable:30}], cash_modes:["Cash"],
+      enabled_modes:["Cash"], cross_tender_reasons:[], pending_requests:[],
+      lanes:{L1:{enabled:false,limit:0}}, cash_payout:{enabled:false},
+    }} actions={[{id:"refund_local", enabled:true, folio:"F"}]} busy={false} fmt={String}
+    receipt={vi.fn()} run={async fn => { await fn() }} />))
+    expect(host.querySelector("button")?.disabled).toBe(false)
+    expect(host.textContent).not.toContain("Open your till")
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+})
+
 it("defaults a standalone FX receipt to the mapped home cash tender", async () => {
   const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
   const host = document.createElement("div")

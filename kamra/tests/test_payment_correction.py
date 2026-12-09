@@ -477,6 +477,62 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			result = api.refund_folio_payment(self.folio, due, reason="Clear receipt", payment_row=row)
 			self.assertEqual(result["balance"], balance)
 
+	def test_checkout_blocks_unreserved_fraction_after_pending_refund(self):
+		from decimal import Decimal
+
+		from kamra.folio import post_remaining_nights
+		from kamra.settings import write_kv
+
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		write_kv(PROP_A, "checkout_with_pending_refund", 1)
+		post_remaining_nights(self.res)
+		balance = frappe.get_doc("Folio", self.folio).balance
+		api.add_folio_payment(self.folio, "Cash", balance + 1)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={self.row: Decimal("0.68")}
+		) as holds:
+			with self.assertRaisesRegex(frappe.ValidationError, "guest is owed"):
+				api._assert_settled(self.res)
+			ctx = api.checkout_context(self.res.name, capability_contract=1)
+			self.assertEqual(ctx["totals"]["refund_due"], 1)
+			self.assertFalse(ctx["settled"])
+			block = next(b for b in ctx["blockers"] if b["code"] == "refund")
+			self.assertEqual(block["amount"], 0.32)
+			self.assertIn("0.32", block["message"])
+			holds.return_value = {self.row: Decimal("1")}
+			self.assertTrue(api.checkout_context(self.res.name)["settled"])
+			api._assert_settled(self.res)
+
+	def test_refund_exact_historical_receipt_remainder_in_two_decimal_currency(self):
+		make_property(PROP_A, currency="KWD", business_date=TODAY)
+		api.add_folio_payment(self.folio, "Cash", 1)
+		api.refund_folio_payment(self.folio, 99.674, reason="Partial return", payment_row=self.row)
+		make_property(PROP_A, currency="USD", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		remaining = next(t["refundable"] for t in options["tenders"] if t["row"] == self.row)
+		self.assertEqual(remaining, 0.326)
+		for invalid in (0.325, 0.33):
+			with self.assertRaises(frappe.ValidationError):
+				api.refund_folio_payment(self.folio, invalid, reason="Partial return", payment_row=self.row)
+		result = api.refund_folio_payment(self.folio, remaining, reason="Clear receipt", payment_row=self.row)
+		self.assertEqual(result["balance"], -1)
+
+	def test_refund_cash_policy_without_cashier_tills(self):
+		from kamra.settings import write_kv
+		from kamra.tests.audit_fixtures import ensure_user
+
+		write_kv(PROP_A, "use_cashier_tills", 0)
+		with self.set_user(ensure_user("refund-local@example.test", ["Front Desk"])):
+			options = api.refund_options(self.folio)
+			self.assertTrue(next(a["enabled"] for a in options["actions"] if a["id"] == "refund_local"))
+			self.assertFalse(options["cash_payout"]["session"])
+			self.assertTrue(options["cash_payout"]["enabled"])
+			self.assertEqual(options["cash_payout"]["why"], "")
+			with self.booked():
+				bridge = api.refund_options(self.folio)
+				self.assertFalse(bridge["cash_payout"]["enabled"])
+				self.assertEqual(bridge["cash_payout"]["why"], "no_open_till")
+
 	def test_refund_full_fractional_remainder_of_each_receipt(self):
 		second = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
 		for row in (self.row, second):
