@@ -251,6 +251,13 @@ def _daily_summary(raw, places):
 	return _snapshot(summary, places)
 
 
+def _public_sales(result):
+	for snapshot in (result, *result.get("by_date", ())):
+		for row in snapshot["outlets"]:
+			row.pop("outlet_key", None)
+	return result
+
+
 def sales(property_name, start_date, end_date, by_date=False):
 	"""Read the full span once. Older bridges need up to 31 additional one-day reads."""
 	start, end = (date.fromisoformat(str(value)) for value in (start_date, end_date))
@@ -276,7 +283,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 		result["reason"] = str(exc)
 		result["warnings"].append(f"Outlet sales unavailable: {exc}")
 	if not by_date:
-		return result
+		return _public_sales(result)
 
 	days = result["by_date"] = []
 	native = summary.get("by_date")
@@ -340,4 +347,4 @@ def sales(property_name, start_date, end_date, by_date=False):
 		}
 	if summary is empty:
 		result["postings"] = list(dict.fromkeys(ref for d in days for ref in d["postings"]))
-	return result
+	return _public_sales(result)

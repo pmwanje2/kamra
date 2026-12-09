@@ -345,34 +345,49 @@ def _canonical_outlets(summary):
 
 	# Promote a legacy aggregate only when a receipt links it to a unique profile.
 	# Consider all receipts before changing keys so the result is order independent.
-	known_keys = set(keys)
-	proposals = {}
-	owners = {}
+	profiles = {entity.profile: i for i, entity in enumerate(entities) if entity.profile}
+	named_owners = {}
+	id_only_owners = {}
 	for profile, label, name in receipts:
-		if not profile or profile in known_keys:
+		if not profile or profile in profiles:
 			continue
 		candidates = matching_names(by_label.get(label, set()), name)
 		if not candidates and name:
 			candidates = matching_names(by_label.get(name, set()), name)
+
+		# A receipt repeating only its ID can corroborate a legacy label, but
+		# cannot displace another receipt that independently identifies the outlet.
+		owners = named_owners
+		if not candidates or (label == profile and not name):
+			owners = id_only_owners
+			candidates = matching_names(
+				{i for i in by_label.get(profile, ()) if entities[i].label == profile}, name
+			)
 		if len(candidates) == 1:
 			(index,) = candidates
 			if not entities[index].profile:
-				proposals.setdefault(index, set()).add(profile)
 				owners.setdefault(profile, set()).add(index)
+
+	owners = id_only_owners | named_owners
+	proposals = {}
+	for profile, candidates in owners.items():
+		for index in candidates:
+			proposals.setdefault(index, set()).add(profile)
 
 	by_id = {}
 	canonical = []
 	for index, row in enumerate(outlets):
-		profile, label, _ = entities[index]
+		entity = entities[index]
+		profile, label, _ = entity
+		entity_key = entity.entity_key
 		ids = proposals.get(index, set())
 		if len(ids) == 1:
 			(key,) = ids
 			if len(owners[key]) == 1:
-				keys[index] = key
+				profiles[key] = index
+				keys[index] = entity_key = key
 		key = keys[index]
 		by_id.setdefault(key, set()).add(index)
-		# A confirmed profile is stable across days even if a later aggregate declares it directly.
-		entity_key = key if key != label else entities[index].entity_key
 		out = dict(row, outlet=key, outlet_key=entity_key)
 		if not profile:
 			out["legacy_outlet"] = True
@@ -380,11 +395,10 @@ def _canonical_outlets(summary):
 			out["outlet_label"] = label
 		canonical.append(out)
 
-	declared = {entity.profile: i for i, entity in enumerate(entities) if entity.profile}
-
 	def profile_matches(profile, name):
-		if profile in declared:
-			return {declared[profile]}
+		if profile in profiles:
+			index = profiles[profile]
+			return {index} if entities[index].profile else matching_names({index}, name)
 		return matching_names(by_id.get(profile, set()), name)
 
 	# Explicit receipts also establish terminal aliases. Gather the evidence
