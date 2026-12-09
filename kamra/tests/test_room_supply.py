@@ -65,7 +65,7 @@ class TestRoomSupply(AuditTestCase):
 		run = self.save_pack(prop, yesterday, {"room_status": {"out_of_order": 1, "out_of_service": 0}})
 		before = supply(prop, yesterday, yesterday)
 		self.assertEqual((before["ooo"], before["sellable"], before["history_complete"]), (1, 1, False))
-		pack = rebuild_audit_pack(run.name)["pack"]
+		pack = rebuild_audit_pack(run.name, rebuild_reason="Re-check historical room supply")["pack"]
 		self.assertEqual(supply(prop, yesterday, yesterday), before)
 		self.assertIs(pack["audit_report"]["periods"][0]["room_summary"]["history_complete"], False)
 
@@ -78,7 +78,7 @@ class TestRoomSupply(AuditTestCase):
 		run = self.save_pack(prop, yesterday, {"room_status": {"out_of_order": 1, "out_of_service": 1}})
 		before = supply(prop, yesterday, yesterday)
 		self.assertTrue(before["history_complete"])
-		rebuild_audit_pack(run.name)
+		rebuild_audit_pack(run.name, rebuild_reason="Re-check historical room supply")
 		self.assertEqual(supply(prop, yesterday, yesterday), before)
 
 	def test_partial_rebuild_preserves_saved_supply(self):
@@ -97,7 +97,7 @@ class TestRoomSupply(AuditTestCase):
 		):
 			for attempt in range(2):
 				with self.subTest(rebuild=attempt + 1):
-					pack = rebuild_audit_pack(run.name)["pack"]
+					pack = rebuild_audit_pack(run.name, rebuild_reason="Re-check historical room supply")["pack"]
 					self.assertIn("audit_report", pack["errors"])
 					self.assertEqual(supply(prop, yesterday, yesterday), before)
 
