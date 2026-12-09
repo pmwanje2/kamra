@@ -488,7 +488,26 @@ class RefundRouting(unittest.TestCase):
 			with self.assertRaises(PermissionError):
 				fn(*args)
 
-	def test_supervisor_executes_workflow_as_approver(self):
+	def use_decision_log(self):
+		# The native fixture has no site database. Keep decision evidence across
+		# calls just as the transaction's audit log does on a live site.
+		records = []
+		def log_decision(kind, dt, name, prop, **kwargs):
+			records.append(dict(action_type=kind, reference_doctype=dt, reference_name=name,
+			                    property=prop, actor=self.user.user, **kwargs))
+		def lookup(dt, filters, field="name", **kwargs):
+			if dt != "Agent Action Log":
+				return "Open"
+			for row in reversed(records):
+				if all(row.get(k) == v for k, v in filters.items()):
+					if kwargs.get("as_dict"):
+						return Row({key: row.get(key) for key in field})
+					return row.get(field)
+			return None
+		self.db.get_value.side_effect = lookup
+		self.stack.enter_context(patch.dict(sys.modules, {"kamra.savings": Row(log_action=log_decision)}))
+
+	def test_cashier_can_replay_only_the_matching_supervisor_decision(self):
 		self.pe.workflow_state = "Draft"
 		self.stub("approval_policy", return_value=(0, "Finance"))
 		verify = Mock(return_value="supervisor")
@@ -501,6 +520,7 @@ class RefundRouting(unittest.TestCase):
 
 		def approve_workflow(pe, action):
 			self.assertEqual((self.user.user, action), ("supervisor", "Approve Refund"))
+			pe.modified_by = self.user.user
 			pe.workflow_state = "Refund Approved"
 			pe.custom_refund_approved_amount = pe.base_paid_amount
 			return pe
@@ -508,8 +528,17 @@ class RefundRouting(unittest.TestCase):
 		self.stack.enter_context(
 			patch.dict(sys.modules, {"kamra.authz": Row(_doa_floor_script=lambda: None, act_as=act_as, verify_supervisor=verify)})
 		)
-		self.stub("workflow", side_effect=approve_workflow)
+		self.use_decision_log()
+		apply = self.stub("workflow", side_effect=approve_workflow)
 		result = self.r.approve("PE", "supervisor", "1234")
+		self.assertEqual(self.r.approve("PE", "supervisor", "1234"), result)
+		self.user.user = "other cashier"
+		with self.assertRaises(PermissionError):
+			self.r.approve("PE", "supervisor", "1234")
+		self.user.user = "desk"
+		with self.assertRaises(PermissionError):
+			self.r.approve("PE", "different supervisor", "1234")
+		apply.assert_called_once()
 		verify.assert_called_once_with(
 			"Hotel", "supervisor", "1234", roles=("Finance",), requester="desk",
 			role_field="front_desk_refund_approver_role", max_amount_field=None, amount=5,
@@ -648,18 +677,7 @@ class PendingRefundTests(unittest.TestCase):
 		self.addCleanup(self.fixture.stack.close)
 		self.r = self.fixture.r
 
-		# The native fixture has no site database. Keep decision evidence across
-		# calls just as the transaction's audit log does on a live site.
-		records = []
-		def log_decision(kind, dt, name, prop, **kwargs):
-			records.append(dict(action_type=kind, reference_doctype=dt, reference_name=name,
-			                    property=prop, actor=self.fixture.user.user, **kwargs))
-		def lookup(dt, filters, field, **kwargs):
-			if dt != "Agent Action Log":
-				return "Open"
-			return next((r.get(field) for r in records if all(r.get(k) == v for k, v in filters.items())), None)
-		self.fixture.db.get_value.side_effect = lookup
-		self.fixture.stack.enter_context(patch.dict(sys.modules, {"kamra.savings": Row(log_action=log_decision)}))
+		self.fixture.use_decision_log()
 
 	def test_only_full_governed_credit_allows_checkout(self):
 		from decimal import Decimal

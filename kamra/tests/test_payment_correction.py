@@ -545,6 +545,39 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "(?i)revise|replace"):
 				api.check_out(self.res.name)
 
+	def test_accounts_manager_discovers_only_assigned_hotels_in_a_fresh_session(self):
+		from kamra.authz import act_as
+		from kamra.tests.audit_fixtures import PROP_B, ensure_user
+
+		make_property(PROP_B)
+		user = ensure_user("k5-property-selector@example.test", ["Accounts Manager"])
+		assignment = frappe.get_doc(dict(doctype="User Permission", user=user, allow="Property", for_value=PROP_A)).insert()
+		with act_as(user):
+			self.assertEqual([row.name for row in api.my_properties()], [PROP_A])
+			self.assertFalse(frappe.has_permission("Folio", "write", doc=self.folio))
+		assignment.delete()
+		with act_as(user):
+			self.assertEqual(api.my_properties(), [])
+
+	def test_revenue_and_accounts_manager_view_depends_on_this_folios_refund(self):
+		from kamra import ledger
+		from kamra.authz import act_as
+		from kamra.tests.audit_fixtures import ensure_user
+
+		issued = ledger.generate_proforma(self.folio)["proforma"]
+		user = ensure_user("k5-combined-manager@example.test", ["Accounts Manager", "Revenue Manager"])
+		frappe.get_doc(dict(doctype="User Permission", user=user, allow="Property", for_value=PROP_A)).insert()
+		with act_as(user), patch("kamra.refunds.approvals", return_value=[]) as approvals:
+			with self.assertRaises(frappe.PermissionError):
+				api.folio_invoice(self.folio)
+			self.assertEqual(api.folio_invoice(self.folio, allow_proforma_fallback=True),
+			                 {"view": "issued_proforma"})
+			self.assertEqual(api.latest_folio_proforma(self.folio)["proforma"], issued)
+			approvals.return_value = [{"name": "PE-eligible"}]
+			self.assertEqual(api.folio_invoice(self.folio, allow_proforma_fallback=True)["folio"]["name"],
+			                 self.folio)
+			approvals.assert_called_with(PROP_A, self.folio)
+
 	def test_accounts_manager_can_read_assigned_refund_folio_without_write(self):
 		from unittest.mock import Mock
 
