@@ -2366,14 +2366,14 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	# owes settles first. A security deposit release (ledger set) has its
 	# own balance check in kamra.deposit.
 	from kamra.folio import settlement_balance
-	balance_dec = _money(settlement_balance(doc) if not ledger else 0).quantize(unit_calc, rounding=ROUND_HALF_UP)
+	balance_dec = _money(settlement_balance(doc) if not ledger else 0)
 	if not ledger and (balance_dec >= 0 or amount_dec > -balance_dec):
-		from kamra.localization import money_text
+		from kamra.ledger import _format_currency_amount
 		if balance_dec >= 0:
 			frappe.throw(_("The guest owes {0} - nothing is due back to refund.").format(
-				money_text(doc.property, max(0.0, float(balance_dec)))))
+				_format_currency_amount(doc.property, balance_dec)))
 		frappe.throw(_("Only {0} is due back to the guest - can't refund more than that.").format(
-			money_text(doc.property, float(-balance_dec))))
+			_format_currency_amount(doc.property, -balance_dec)))
 	# Pre-arrival advance: release Deposit liability, not Guest (#343)
 	release_advance = False
 	if not ledger:
