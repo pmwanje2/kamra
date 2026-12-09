@@ -128,3 +128,39 @@ if frappe is not None:
 			self.assertEqual(preview["balance_after"], 0)
 			api.post_allowance(folio, 80, "Correction", gst_rate=3)
 			self.assertEqual(billing.bal(folio), 0)
+
+		def test_delayed_retry_returns_manager_decision(self):
+			billing.set_setting(fixtures.PROP_A, "allowance_approval_above", 1)
+			api.add_folio_charge(self.folio, "Room", "Room night", 100, gst_rate=0)
+			for approve, status in ((1, "Approved"), (0, "Rejected")):
+				params = dict(reason="Recovery", idempotency_key=f"submission-{approve}")
+				for post in (api.post_allowance, api.post_discount):
+					with self.subTest(status=status, endpoint=post.__name__):
+						frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
+						response = post(self.folio, 10, **params)
+						first = response.get("results", [response])[0]
+						self.assertTrue(first["pending"])
+						frappe.set_user(billing.GM)  # nosemgrep: frappe-setuser -- test fixture
+						decision = api.decide_allowance(first["request"], approve=approve, pin="2468", note="Reviewed")
+						frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
+						count = frappe.db.count("Allowance Request", {"folio": self.folio})
+						before = billing.bal(self.folio)
+						replay = post(self.folio, 10, **params)
+						self.assertEqual(frappe.db.count("Allowance Request", {"folio": self.folio}), count)
+						self.assertEqual(billing.bal(self.folio), before)
+						self.assertFalse(replay["pending"])
+						result = replay.get("results", [replay])[0]
+						self.assertEqual(result["request"], first["request"])
+						self.assertEqual(result["status"], status)
+						self.assertEqual(result.get("serial"), decision.get("serial"))
+
+		def test_new_closed_folio_refuses_credit(self):
+			for kind in ("Allowance", "Discount"):
+				with self.subTest(kind=kind):
+					doc = frappe.get_doc({
+						"doctype": "Folio", "property": fixtures.PROP_A, "status": "Closed",
+						"charges": [{"charge_type": kind, "description": "Adjustment", "qty": 1,
+						             "rate": -10, "amount": -10, "posting_date": fixtures.TODAY}],
+					})
+					with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-010"):
+						doc.insert()
