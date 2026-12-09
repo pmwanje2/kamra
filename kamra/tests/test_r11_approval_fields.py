@@ -35,3 +35,21 @@ class TestApprovalFields(TestCase):
 		response = self.client.post("/api/method/kamra.api.move_room", data={"reason": "ordinary text"},
 		                            content_type="multipart/form-data")
 		self.assertEqual((response.status_code, self.calls), (204, [True, True]))
+
+	def test_failed_session_initialization_sees_no_refund_credential(self):
+		from werkzeug.wrappers import Request
+		def failed_session(environ, start_response):
+			request = Request(environ)
+			self.assertNotIn(b"test-private-value", request.get_data())
+			method, secret = environ["kamra.approval_credential"]
+			self.assertEqual(method, request.path.rsplit("/", 1)[1])
+			self.assertEqual(secret.reveal(), "test-private-value")
+			self.assertNotIn("test-private-value", repr(environ))
+			return Response(status=500)(environ, start_response)
+
+		client = Client(approval_middleware(failed_session))
+		for method, legacy in (("approve_folio_refund", "supervisor_pin"), ("request_folio_refund", "pin")):
+			for field in ("pin_secret", legacy):
+				with self.subTest(method=method, field=field):
+					response = client.post("/api/method/kamra.api." + method, json={field:"test-private-value"})
+					self.assertEqual(response.status_code, 500)

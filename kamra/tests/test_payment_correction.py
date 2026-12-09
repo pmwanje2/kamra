@@ -412,20 +412,30 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "ERP-booked"):
 				self.submit("reverse_payment", "REV-ERR", "native")
 
-	def test_native_payment_and_charge_ignore_installed_scripts(self):
+	def test_unbooked_receipt_on_bridge_cannot_use_either_local_refund_route(self):
 		self.install_bridge_script("correct_folio_payment", 'frappe.throw("unexpected bridge execution")')
-		self.submit(
-			"partial_refund",
-			"REF-OVER",
-			"local-refund",
-			refund_amount=10,
-			supervisor_user=self.supervisor(),
-			supervisor_pin="8394",
-		)
+		before = frappe.db.count("Folio Payment", {"parent": self.folio})
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-RFD-001"):
+			api.refund_folio_payment(self.folio, 10, "Cash", "Return overpayment", payment_row=self.row)
+		supervisor = self.supervisor()
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-RFD-001"):
+			self.submit("partial_refund", "REF-OVER", "local-refund", refund_amount=10,
+			            supervisor_user=supervisor, supervisor_pin="8394")
+		self.assertEqual(frappe.db.count("Folio Payment", {"parent": self.folio}), before)
+
+	def test_local_charge_correction_ignores_payment_script(self):
+		self.install_bridge_script("correct_folio_payment", 'frappe.throw("unexpected bridge execution")')
 		api._post_folio_charge(self.folio, "Misc", "Mistake", 5)
 		self.row = frappe.get_doc("Folio", self.folio).charges[-1].name
 		self.submit("void_charge", "VOID-DUP", "local-charge")
 		self.assertFalse(self.options()["can_void"])
+
+	def test_checkout_permissions_default_and_opt_in_contract(self):
+		legacy = api.checkout_context(self.res.name)
+		modern = api.checkout_context(self.res.name, capability_contract=1)
+		self.assertIsInstance(legacy["actions"]["can_check_out_role"], bool)
+		self.assertEqual(legacy["actions"], modern["checkout_permissions"])
+		self.assertEqual(legacy["refund_actions"], modern["actions"])
 
 	def test_booked_checkout_refuses_legacy_refund_before_any_ledger_write(self):
 		before = frappe.get_doc("Folio", self.folio)

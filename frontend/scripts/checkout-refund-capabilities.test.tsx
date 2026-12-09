@@ -44,3 +44,41 @@ it("uses the bridge request capability and selected receipt and reason", async (
     vi.unstubAllGlobals()
   }
 })
+
+it("defaults a standalone FX receipt to the mapped home cash tender", async () => {
+  const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  try {
+    await act(async () => root.render(<CheckoutRefund folio="F" options={{
+      due:30, tenders:[{row:"P", mode:"Foreign Cash", default_refund_mode:"Home Cash", refundable:30}],
+      enabled_modes:["Home Cash"], cash_modes:["Home Cash"], cross_tender_reasons:[],
+      pending_requests:[], lanes:{L1:{enabled:false,limit:0}}, cash_payout:{enabled:true},
+    }} actions={[{id:"refund_local", enabled:true, folio:"F"}]} busy={false} fmt={String}
+    receipt={vi.fn()} run={async fn => { await fn() }} />))
+    const button = host.querySelector("button")!
+    expect(button.disabled).toBe(false)
+    await act(async () => button.click())
+    expect(call).toHaveBeenCalledWith("kamra.api.refund_folio_payment", expect.objectContaining({payment_row:"P", mode:"Home Cash"}))
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+})
+
+it("keeps the withdrawal control when a later charge consumes the credit", async () => {
+  const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  try {
+    await act(async () => root.render(<CheckoutRefund folio="F" options={{
+      due:0, available:0, tenders:[], enabled_modes:[], cash_modes:[], cross_tender_reasons:[],
+      pending_requests:[{name:"PE",workflow_state:"Draft",paid_amount:30,mode_of_payment:"Card",
+        paid_from_account_currency:"USD",kamra_correction_row:"P",approvers:[]}],
+      lanes:{L1:{enabled:false,limit:0}}, cash_payout:{enabled:false},
+    }} actions={[{id:"withdraw_refund", enabled:true, folio:"F", payment_entry:"PE"}]} busy={false} fmt={String}
+    receipt={vi.fn()} run={async fn => { await fn() }} />))
+    expect(host.textContent).not.toContain("The guest is owed 0")
+    await act(async () => host.querySelector("button")!.click())
+    expect(call).toHaveBeenCalledWith("kamra.api.withdraw_folio_refund", {payment_entry:"PE"})
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+})

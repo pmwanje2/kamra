@@ -27,6 +27,7 @@ class RefundRouting(unittest.TestCase):
 			local=Row(request=True),
 			get_request_header=lambda key: None,
 			get_roles=lambda user=None: ["Front Desk"],
+			get_all=lambda *args, **kwargs: [],
 			throw=self.throw,
 		)
 		self.stack.enter_context(patch.dict(sys.modules, frappe=self.frappe))
@@ -55,6 +56,7 @@ class RefundRouting(unittest.TestCase):
 			reload=Mock(),
 			payments=[Row(name="ROW", mode="Cash", amount=10, payment_entry="RECEIPT")],
 		)
+		self.load_request = self.r.locked_request
 		self.stub("locked_request", return_value=(self.pe, self.folio))
 
 	@staticmethod
@@ -74,7 +76,7 @@ class RefundRouting(unittest.TestCase):
 	def setup_request(self):
 		self.stub("request_folio", return_value=self.folio)
 		self.stub("request_policy", return_value=(["Cash", "Card"], [dict(code="CLOSED")]))
-		self.stub("guard_request_pin")
+		self.stub("guard_request_pin", return_value=0)
 		drafts = {}
 
 		def bridge(script, args):
@@ -138,6 +140,61 @@ class RefundRouting(unittest.TestCase):
 		result = self.r.request("F", "ROW", 5, "CLOSED", destination_mode="Card", idempotency_key="key")
 		self.assertTrue(result["needs_approval"] and result["cross_tender"])
 
+	def test_replayed_amount_must_match(self):
+		self.setup_request()
+		self.r.request("F", "ROW", 5, "REF-OVER", idempotency_key="key")
+		with self.assertRaisesRegex(ValueError, "KMR-RFD-002"):
+			self.r.request("F", "ROW", 8, "REF-OVER", idempotency_key="key")
+
+	def test_agent_draft_requires_persisted_origin(self):
+		self.setup_request()
+		self.r.guard_request_pin.return_value = 1
+		with self.assertRaisesRegex(ValueError, "agent origin"):
+			self.r.request("F", "ROW", 5, "REF-OVER", idempotency_key="key")
+
+	def test_native_readiness_requires_origin_field(self):
+		self.frappe.get_meta = lambda dt: Row(has_field=lambda field: field != "kamra_agent_origin")
+		with patch.dict(sys.modules, {"kamra.erp_bridge": Row(get_bridge_script=lambda method: Row(script="guest_refund"))}):
+			self.assertFalse(self.r.native_ready())
+
+	def test_locked_request_accepts_property_custom_company(self):
+		self.stub("request_folio", return_value=self.folio)
+		self.pe.update(payment_type="Pay", party_type="Customer", party="Guest", company="Co",
+		               kamra_correction_key="key", kamra_correction_row="ROW")
+		self.folio.customer = "Guest"
+		self.db.get_value.side_effect = lambda dt, name, field, **kw: {
+			("Payment Entry", "kamra_ref"): "F", ("Property", "custom_company"): "Co",
+		}.get((dt, field))
+		self.frappe.get_doc = lambda *args, **kw: self.pe
+		self.frappe.get_cached_value = self.db.get_value
+		with patch.dict(sys.modules, {"kamra.authz": Row(assert_property_access=lambda prop: None,
+		        _property_company=lambda prop: self.db.get_value("Property", prop, "custom_company"))}):
+			self.assertEqual(self.load_request("PE"), (self.pe, self.folio))
+
+	def test_pending_request_survives_zero_projected_credit(self):
+		self.stub("native_ready", return_value=True)
+		self.frappe.get_all = Mock(return_value=["F"])
+		self.frappe.get_doc = Mock(return_value=self.folio)
+		self.stub("options", return_value=dict(due=5, available=0, pending_requests=[self.pe], actions=[]))
+		with patch.dict(sys.modules, {"kamra.authz": Row(ADMIN=())}):
+			block = self.r.checkout_blocks([], ["F"])["F"]
+		self.assertEqual((block["due"], block["available"], block["pending_requests"]), (0, 0, [self.pe]))
+
+	def test_cashier_slot_cannot_supply_l2_role_or_supervisor(self):
+		self.frappe.get_all = Mock(return_value=["Night Auditor"])
+		self.stub("approval_policy", return_value=(0, "Night Auditor"))
+		self.frappe.get_roles = lambda user=None: ["Night Auditor"]
+		verify = Mock(return_value="supervisor")
+		with patch.dict(sys.modules, {"kamra.authz": Row(act_as=lambda user: ExitStack(), verify_supervisor=verify)}):
+			with self.assertRaisesRegex(PermissionError, "cashier"):
+				self.r.approve("PE", "supervisor", "1234")
+		verify.assert_not_called()
+
+	def test_l2_roster_excludes_cashier_slot(self):
+		self.frappe.get_all = Mock(return_value=["Night Auditor"])
+		with patch.dict(sys.modules, {"kamra.authz": Row(supervisors_for=Mock(return_value=[{"user":"cashier"}]))}):
+			self.assertEqual(self.r.refund_supervisors("Hotel", "Night Auditor"), [])
+
 	def test_self_approval(self):
 		with self.assertRaises(PermissionError):
 			self.r.approve("PE", "desk", "1234")
@@ -170,7 +227,11 @@ class RefundRouting(unittest.TestCase):
 		)
 		self.stub("workflow", side_effect=approve_workflow)
 		result = self.r.approve("PE", "supervisor", "1234")
-		verify.assert_called_once_with("Hotel", "supervisor", "1234", roles=("Finance",), requester="desk")
+		verify.assert_called_once_with(
+			"Hotel", "supervisor", "1234", roles=("Finance",), requester="desk",
+			role_field="front_desk_refund_approver_role", max_amount_field=None, amount=5,
+			document_owner="desk", reference_doctype="Payment Entry", reference_name="PE",
+		)
 		self.assertEqual(result["approved_amount"], 5)
 		self.assertEqual(self.user.user, "desk")
 
