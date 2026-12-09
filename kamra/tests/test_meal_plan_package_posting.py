@@ -416,3 +416,46 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		self.assertEqual(summary["unmatched_ledger"][0]["source_name"], "legacy")
 		self.assertEqual(summary["unmatched_ledger"][0]["ledger_balance"], 20)
 		self.assertFalse(summary["ledger_tie"]["in_sync"])
+
+	def test_reconcile_plan_switch_keeps_redeemed_meal_slots(self):
+		from kamra.ledger import record_package_allowance
+
+		res = self.advance_stay()
+		self.apply_preview(res)
+		rows = packages.package_allowance_summary(res.name)["rows"]
+		# Both credits were spent. The second night has since been settled
+		# and its legacy allowance names only the element type.
+		for row, status, label in zip(rows, ("Consumed", "Settled"), ("Breakfast", "Meal"), strict=True):
+			frappe.db.set_value("Reservation Package Allowance", row.name,
+				{"consumed_amount": 20, "status": status, "element_name": label})
+			record_package_allowance(res, row.name, debit=20)
+		res.db_set("meal_plan", self.plan(code="AP").insert().name)
+		diff = self.apply_preview(res)
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["total_remaining"], 0)
+		self.assertEqual([r.name for r in summary["rows"]], [r.name for r in rows])
+		self.assertEqual(diff["missing"], [])
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
+
+	def test_reconcile_plan_switch_grants_dinner_alongside_existing_breakfast(self):
+		res = self.advance_stay()
+		self.apply_preview(res)
+		breakfasts = packages.package_allowance_summary(res.name)["rows"]
+		frappe.db.set_value("Reservation Package Allowance", breakfasts[1].name,
+			"element_name", "Bed and BREAKFAST Daily Allowance")
+		plan = self.plan(code="AP")
+		plan.append("package_elements", {"element_name": "Dinner", "element_type": "Meal",
+			"transaction_code": "1400", "allowance_basis": "Per Adult Night", "unit_allowance": 15,
+			"included_in_rate": 1})
+		res.db_set("meal_plan", plan.insert().name)
+
+		diff = self.apply_preview(res)
+		self.assertEqual([(r["night_date"], r["element"], r["amount"]) for r in diff["missing"]],
+		                 [(d(0), "Dinner", 30), (d(1), "Dinner", 30)])
+		self.assertEqual({r["name"] for r in diff["orphan"]}, {r.name for r in breakfasts})
+		self.assertEqual(self.apply_preview(res)["missing"], [])
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual([(str(r.business_date), r.element_name) for r in summary["rows"] if r.meal_plan == plan.name],
+		                 [(d(0), "Dinner"), (d(1), "Dinner")])
+		self.assertEqual(summary["total_remaining"], 100)
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
