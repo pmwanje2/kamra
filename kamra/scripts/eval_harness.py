@@ -8834,7 +8834,7 @@ def t340():
 	assert frappe.db.count("Folio Charge", {"parent": folio}) == charges
 	owed = s["totals"]["owed"]
 	assert owed > before + 0.01, ("preview did not count the unposted nights", s["totals"], before)
-	assert s["totals"]["refund_due"] == 0 and not s["checkout_permissions"]["can_checkout"], s
+	assert s["totals"]["refund_due"] == 0 and not s["actions"]["can_checkout"], s
 	assert [c["folio"] for c in s["collect"]] == [folio], s["collect"]
 	assert abs(s["collect"][0]["amount"] - owed) < 0.01, s["collect"]
 	assert s["payment_modes"] and any(b["code"] == "owed" for b in s["blockers"]), s
@@ -8874,7 +8874,7 @@ def t341():
 		api.refund_folio_payment(r["folio"], r["amount"], r["mode"],
 		                         "Refund of overpayment at check-out")
 	s = api.checkout_context(res.name)
-	assert s["settled"] and s["checkout_permissions"]["can_checkout"] and not s["blockers"], s
+	assert s["settled"] and s["actions"]["can_checkout"] and not s["blockers"], s
 	assert not s["collect"] and not s["refunds"], s
 	api.check_out(res.name)
 	assert frappe.db.get_value("Reservation", res.name, "status") == "Checked Out"
@@ -8912,7 +8912,7 @@ def t342():
 		and float(dep.refunded_amount) == 5000, dep
 	d, c = _ledger(folio, "Deposit")
 	assert abs(d - c) < 0.01, (d, c)  # the liability is released
-	assert api.checkout_context(res.name)["checkout_permissions"]["can_checkout"]
+	assert api.checkout_context(res.name)["actions"]["can_checkout"]
 	api.check_out(res.name)
 	assert frappe.db.get_value("Reservation", res.name, "status") == "Checked Out"
 
@@ -8956,7 +8956,7 @@ def t343():
 		codes = [b["code"] for b in s["blockers"]]
 		# (c) owed, never nights_not_posted
 		assert "nights_not_posted" not in codes and "owed" in codes, s["blockers"]
-		assert not s["checkout_permissions"]["can_checkout"], s["actions"]
+		assert not s["actions"]["can_checkout"], s["actions"]
 		assert abs(s["totals"]["owed"] - owed) < 0.01, (s["totals"], owed)
 
 	# (b) the nights land once, on a different, open Guest folio
@@ -10340,7 +10340,7 @@ def t380():
 		for c in s["collect"]:
 			api.add_folio_payment(c["folio"], "Cash", c["amount"])
 		s = api.checkout_context(res.name)
-		assert s["settled"] and s["checkout_permissions"]["can_checkout"], s["blockers"]
+		assert s["settled"] and s["actions"]["can_checkout"], s["blockers"]
 		assert s["actions"]["can_check_out_role"], s["actions"]
 		# the check-in sheet carries the same till state for its deposit step
 		assert api_checkin_till(res.name)["open"]
@@ -10421,7 +10421,7 @@ def t383():
 		assert not s["actions"]["can_check_out_role"], s["actions"]
 		b = next(b for b in s["blockers"] if b["code"] == "role_cannot_check_out")
 		assert b["step"] == "confirm" and "Front Desk" in b["message"], b
-		assert not s["checkout_permissions"]["can_checkout"]
+		assert not s["actions"]["can_checkout"]
 		_refused(api.check_out, res.name, exc=frappe.PermissionError)
 	assert api.checkout_context(res.name)["actions"]["can_check_out_role"]
 	# a deadlock drops the whole transaction, savepoint and all: the

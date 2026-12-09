@@ -24,7 +24,7 @@ interface Pending {
 export interface RefundOptions {
   due: number
   available?: number
-  tenders: { row: string; mode: string; refundable: number }[]
+  tenders: { row: string; mode: string; default_refund_mode?: string; refundable: number }[]
   enabled_modes: string[]
   cash_modes: string[]
   cross_tender_reasons: { code: string; description: string }[]
@@ -53,7 +53,7 @@ function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions
       <input aria-label={t("Supervisor PIN")} type="password" autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} />
       <Button disabled={busy || !pin || !user} onClick={() => {
         setPin("")
-        void submit("kamra.api.approve_folio_refund", {supervisor_pin:pin, supervisor_user:user})
+        void submit("kamra.api.approve_folio_refund", {pin_secret:pin, supervisor_user:user})
       }}>{t("Approve refund")}</Button>
     </fieldset>}
     {action("send_refund_for_release")?.enabled && <Button disabled={busy} onClick={() => void submit("kamra.api.send_refund_for_release")}>{t("Send to Approvals / Chat")}</Button>}
@@ -81,7 +81,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const keys = useRef(new Map<string,string>())
   const available = options.tenders.filter(p => p.refundable > 0)
   const source = available.find(p => p.row === selected) ?? available[0]
-  const mode = override || source?.mode || ""
+  const mode = override || source?.default_refund_mode || source?.mode || ""
   const cross = mode !== source?.mode
   const amount = Math.min(options.available ?? options.due, source?.refundable ?? 0)
   const caps = actions.filter(a => a.folio === folio && !a.hidden)
@@ -108,7 +108,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   })
   const invalid = busy || !options.enabled_modes.includes(mode) || (!local && cross && !reason)
   return <section className="space-y-3 rounded-lg border p-4">
-    <h3>{t("The guest is owed {amount}", {amount:fmt(options.due)})} · {folio}</h3>
+    <h3>{options.due > 0 ? t("The guest is owed {amount}", {amount:fmt(options.due)}) : t("Refund requests")} · {folio}</h3>
     {request?.why === "bridge_upgrade_required" && <p>{t("Native refund requests are unavailable on this site.")}</p>}
     {(local || request?.enabled) && source && amount > 0 && <>
       <label>{t("Original receipt")}

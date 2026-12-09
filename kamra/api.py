@@ -2066,6 +2066,9 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 			updated = frappe.get_doc("Folio", folio, for_update=True)
 			reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=updated)
 		return result
+	if (action_type or action) == "partial_refund":
+		from kamra.refunds import guard_local
+		guard_local(doc)
 	return correct(folio, payment_row, action_type or action, reason_code, reason_note or reason,
 	               (idempotency_key or "").strip(), pin, supervisor_user, supervisor_pin, refund_amount, destination_mode)
 
@@ -2087,7 +2090,7 @@ def request_folio_refund(folio: str, payment_row: str, amount: float, reason_cod
 
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Hotel Admin", "Finance")
-def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pin: str):
+def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pin=None):
 	from kamra.refunds import approve
 	return approve(payment_entry, supervisor_user, supervisor_pin)
 
@@ -8347,7 +8350,7 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
-def checkout_context(reservation: str, capability_contract: int = 1):
+def checkout_context(reservation: str, capability_contract: int = 0):
 	"""Everything the guided check-out needs in one round trip, without
 	changing anything: each folio with its lines and invoice, as it will
 	stand once check-out posts the remaining nights (worked out inside a

@@ -340,7 +340,7 @@ export async function call<T = unknown>(
     }
   } else if (method === "kamra.api.verify_cashier_pin") {
     params = { property: params.property, pin_secret: params.pin_secret ?? params.pin }
-  } else if (method === "kamra.api.post_discount" || method === "kamra.api.decide_allowance") {
+  } else if (method === "kamra.api.post_discount" || method === "kamra.api.decide_allowance" || method === "kamra.api.request_folio_refund") {
     const { pin, supervisor_pin, pin_secret, confirm_pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? pin }
     if (method === "kamra.api.decide_allowance") params.confirm_pin_secret = confirm_pin_secret ?? supervisor_pin
@@ -348,7 +348,7 @@ export async function call<T = unknown>(
     // Match server-localized quotations and cancellation notices to the desk language.
     params = { ...params, _lang: getLang() }
   }
-  if (method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room") {
+  if (method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room" || method === "kamra.api.approve_folio_refund") {
     const { supervisor_pin, pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? supervisor_pin }
   }

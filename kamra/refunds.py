@@ -70,6 +70,7 @@ def native_ready():
 			for field in (
 				"kamra_correction_lane",
 				"kamra_cross_tender",
+				"kamra_agent_origin",
 				"kamra_correction_row",
 				"custom_refund_approved_amount",
 			)
@@ -115,6 +116,38 @@ def approval_policy(prop):
 	) or "Accounts Manager"
 
 
+def refund_cashier_roles():
+	workflow_name = frappe.db.get_value("Workflow", {"document_type": "Payment Entry", "is_active": 1})
+	bound = (
+		frappe.get_all(
+			"Workflow Transition",
+			filters={
+				"parenttype": "Workflow",
+				"parent": workflow_name,
+				"action": ["in", ["Refund Within Limit", "Pay Out Refund"]],
+			},
+			pluck="allowed",
+		)
+		if workflow_name
+		else []
+	)
+	return {"Front Desk", "Cashier", "POS Cashier", "URY Cashier", *bound}
+
+
+def refund_supervisors(prop, role):
+	from kamra.authz import supervisors_for
+
+	cashier_roles = refund_cashier_roles()
+	if role in cashier_roles:
+		return []
+	return [
+		person
+		for person in supervisors_for(prop, roles=(role,), apply_floor_role_policy=False)
+		if role in frappe.get_roles(person["user"])
+		and not cashier_roles.intersection(frappe.get_roles(person["user"]))
+	]
+
+
 def folio_balance(doc):
 	from kamra.folio import settlement_balance
 
@@ -134,6 +167,7 @@ def guard_request_pin(doc, pin):
 
 def draft_request(doc, args):
 	from kamra.api import _booked_correction_script, _execute_correction_script
+	from kamra.ledger import home_currency
 
 	script = _booked_correction_script(doc, args["payment_row"], "correct_folio_payment")
 	if not script or not native_ready():
@@ -153,17 +187,16 @@ def draft_request(doc, args):
 		pe.kamra_ref != doc.name
 		or pe.kamra_correction_row != args["payment_row"]
 		or pe.owner != frappe.session.user
+		or home_amount(pe, home_currency(doc.property)) != args["amount"]
 		or pe.mode_of_payment != args["destination_mode"]
 		or ((pe.docstatus or pe.workflow_state != "Draft") and not result.get("idempotent_replay"))
 		or bool(pe.kamra_cross_tender) != bool(args["cross_tender"])
 		or pe.kamra_correction_lane != args["lane"]
 	):
-		frappe.throw("Native refund request does not match the requested receipt and tender.")
+		frappe.throw("KMR-RFD-002: Native refund does not match the original request.")
+	if args["kamra_agent_origin"] and pe.get("kamra_agent_origin") not in (1, "1"):
+		frappe.throw("The native request did not retain its agent origin.")
 	if not result.get("idempotent_replay"):
-		from kamra.ledger import home_currency
-
-		if home_amount(pe, home_currency(doc.property)) != args["amount"]:
-			frappe.throw("The native draft amount does not match the request.")
 		check_reserved_credit(doc, pe)
 	return dict(
 		payment_entry=pe.name,
@@ -229,7 +262,7 @@ def request(
 
 
 def locked_request(name):
-	from kamra.authz import assert_property_access
+	from kamra.authz import _property_company, assert_property_access
 
 	folio = frappe.db.get_value("Payment Entry", name, "kamra_ref")
 	if not folio:
@@ -246,7 +279,8 @@ def locked_request(name):
 		or not pe.kamra_correction_key
 		or pe.party_type != "Customer"
 		or pe.party != doc.get("customer")
-		or pe.company != frappe.get_cached_value("Property", doc.property, "company")
+		or not pe.company
+		or pe.company != _property_company(doc.property)
 		or pe.get("kamra_correction_lane") not in ("desk", "treasury")
 		or not source
 		or bool(pe.kamra_cross_tender) != (source.mode != pe.mode_of_payment)
@@ -269,11 +303,25 @@ def approve(payment_entry, supervisor_user, supervisor_pin):
 	from kamra.authz import act_as, verify_supervisor
 
 	_, role = approval_policy(doc.property)
+	cashier_roles = refund_cashier_roles()
+	if role in cashier_roles or cashier_roles.intersection(frappe.get_roles(supervisor_user)):
+		frappe.throw("A cashier cannot authorize a supervisor refund.", frappe.PermissionError)
 	approver = verify_supervisor(
-		doc.property, supervisor_user, supervisor_pin, roles=(role,), requester=pe.owner
+		doc.property,
+		supervisor_user,
+		supervisor_pin,
+		roles=(role,),
+		requester=pe.owner,
+		role_field="front_desk_refund_approver_role",
+		max_amount_field=None,
+		amount=abs(pe.base_paid_amount),
+		document_owner=pe.owner,
+		reference_doctype="Payment Entry",
+		reference_name=pe.name,
 	)
 	if (
 		role not in frappe.get_roles(approver)
+		or cashier_roles.intersection(frappe.get_roles(approver))
 		or approver in (pe.owner, pe.modified_by)
 		or pe.docstatus
 		or pe.kamra_correction_lane != "desk"
@@ -466,10 +514,10 @@ def withdraw(payment_entry, reason=""):
 def options(doc):
 	from frappe.model.workflow import get_transitions, has_approval_access
 
-	from kamra.authz import ADMIN, act_as, supervisors_for
+	from kamra.authz import ADMIN, act_as
 	from kamra.cashier import till_state
 	from kamra.ledger import _currency_places, home_currency
-	from kamra.masters import payment_tender_type
+	from kamra.masters import default_mode_for_tender, payment_tender_type
 	from kamra.payment_transfers import _remaining_transferable
 	from kamra.settings import get_setting
 
@@ -482,8 +530,11 @@ def options(doc):
 	reader = bool(roles.intersection(set(ROLES) | set(ADMIN)))
 	desk = interactive() and bool(roles.intersection({"Front Desk", "Hotel Admin", *ADMIN}))
 	limit, role = approval_policy(prop) if ready else (0, None)
-	approvers = supervisors_for(prop, roles=(role,)) if ready and reader else []
+	approvers = refund_supervisors(prop, role) if ready and reader else []
 	modes, reasons = request_policy(prop)
+	if not bridge:
+		# Local checkout amounts are in the home currency.
+		modes = [mode for mode in modes if payment_tender_type(mode, prop) != "Foreign Cash"]
 	till = till_state(prop)
 	session = till["session"]
 	fields = [
@@ -608,6 +659,9 @@ def options(doc):
 			dict(
 				row=p.name,
 				mode=p.mode,
+				default_refund_mode=default_mode_for_tender(prop, "Cash")
+				if not bridge and payment_tender_type(p.mode, prop) == "Foreign Cash"
+				else p.mode,
 				received=p.amount,
 				refunded=float(p.amount) - left,
 				reserved=held,
@@ -623,10 +677,11 @@ def options(doc):
 		"bridge_site" if bridge else ("no_open_till" if not till["open"] else "unavailable"),
 		hidden=bridge,
 	)
+	can_create = False
+	if ready and reader:
+		can_create = frappe.has_permission("Payment Entry", "create")
 	can_request = bool(
-		ready
-		and reader
-		and frappe.has_permission("Payment Entry", "create")
+		can_create
 		and doc.get("status") != "Closed"
 		and modes
 		and available
@@ -682,20 +737,36 @@ def options(doc):
 	)
 
 
-def checkout_blocks(plan):
-	credits = [item for item in plan if item["kind"] == "folio"]
-	if not credits:
+def checkout_blocks(plan, guest_folios):
+	credits = {item["folio"]: item["amount"] for item in plan if item["kind"] == "folio"}
+	if not guest_folios and not credits:
 		return {}
 	from kamra.authz import ADMIN
 
 	if not (set(ADMIN) | set(ROLES)).intersection(frappe.get_roles()):
 		return {}
+	# A later charge can exhaust a credit while its draft still needs withdrawal.
+	other_folios = sorted(set(guest_folios).difference(credits))
+	if other_folios and native_ready():
+		pending_folios = frappe.get_all(
+			"Payment Entry",
+			filters={
+				"docstatus": 0,
+				"payment_type": "Pay",
+				"kamra_ref": ["in", other_folios],
+				"kamra_correction_key": ["is", "set"],
+				"kamra_correction_lane": ["in", ["desk", "treasury"]],
+			},
+			pluck="kamra_ref",
+			distinct=True,
+		)
+		credits.update(dict.fromkeys(pending_folios, 0))
+
 	blocks = {}
-	for item in credits:
-		block = options(frappe.get_doc("Folio", item["folio"]))
-		# Cap checkout at the projected credit after remaining room nights.
+	for folio, amount in credits.items():
+		block = options(frappe.get_doc("Folio", folio))
 		held_credit = max(0, block["due"] - block["available"])
-		block["due"] = min(block["due"], item["amount"])
+		block["due"] = min(block["due"], amount)
 		block["available"] = max(0, block["due"] - held_credit)
-		blocks[item["folio"]] = block
+		blocks[folio] = block
 	return blocks

@@ -711,7 +711,7 @@ def _checkout_context(reservation: str) -> dict:
 			.format(len(companions))})
 
 	from kamra.refunds import checkout_blocks
-	refund = checkout_blocks(refunds)
+	refund = checkout_blocks(refunds, [f["folio"] for f in own if f["side"] == "guest"])
 	refund_actions = [a for block in refund.values() for a in block["actions"]]
 	needs_pin = bool(prop.get("require_cashier_pin"))
 	till = _till(res.property)
