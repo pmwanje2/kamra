@@ -283,11 +283,11 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual(round(sum(r.total for r in rows), 2), 99.02)
 		self.assertEqual(next(r.tax_as_posted for r in rows if r.charge_type == "Rate Adjustment"), 1)
 
-	def routed_room_night(self, limit, kind="Amount"):
+	def routed_room_night(self, limit, kind="Amount", *, tax_percent=0):
 		from kamra.tests.audit_fixtures import guest_folio, make_room, make_room_type
 		from kamra.tests.test_routing_instructions import route
 
-		rt = make_room_type(PROP_A, "CAP", base_price=100)
+		rt = make_room_type(PROP_A, "CAP", base_price=100, tax_percent=tax_percent)
 		stay = make_reservation(PROP_A, rt, d(-1), d(1), status="Checked In", room=make_room(PROP_A, rt, "117"))
 		guest = guest_folio(stay.name)
 		payer = folio.open_window(reservation=stay.name, payee_type="Guest")
@@ -525,3 +525,36 @@ class GovernedRateTest(AuditTestCase):
 			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
 			             expected_modified=self.revision(stay.name), confirm_price=1)
 			self.assertEqual(balances(), expected)
+
+	def test_refund_reverses_posted_tax_on_each_routed_window(self):
+		stay, payer, guest = self.routed_room_night(70, "Percent", tax_percent=10)
+
+		def change(rate):
+			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
+			             expected_modified=self.revision(stay.name), confirm_price=1)
+
+		def totals():
+			return [frappe.db.get_value("Folio", name, ["balance", "tax_total"]) for name in (payer, guest)]
+
+		def adjustments():
+			rows = frappe.get_all("Folio Charge", filters={"reservation": stay.name, "charge_type": "Rate Adjustment"},
+			                      fields=["parent", "amount", "gst_amount"])
+			return [sorted((r.amount, r.gst_amount) for r in rows if r.parent == name) for name in (payer, guest)]
+
+		original = [(77, 7), (33, 3)]
+		self.assertEqual(totals(), original)
+		change(100.04)
+		change(100.08)
+		self.assertEqual(adjustments(), [[(.03, 0)] * 2, [(.01, 0)] * 2])
+		self.assertEqual(totals(), [(77.06, 7), (33.02, 3)])
+		change(100)
+		self.assertEqual(totals(), original)
+		self.assertEqual(adjustments(), [[(-.06, 0), (.03, 0), (.03, 0)], [(-.02, 0), (.01, 0), (.01, 0)]])
+
+		# This raise leaves the rounding cent of GST on the guest window.
+		# Two partial refunds must return that same cent exactly once.
+		change(100.06)
+		self.assertEqual(totals(), [(77.04, 7), (33.03, 3.01)])
+		change(100.03)
+		change(100)
+		self.assertEqual(totals(), original)
