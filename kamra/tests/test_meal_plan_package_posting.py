@@ -531,3 +531,67 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		self.assertEqual([(r["night_date"], r["element"]) for r in diff["resolution"]],
 		                 [(d(0), "Menu maison"), (d(1), "Menu maison")])
 		self.assertEqual(packages.package_allowance_summary(res.name)["total_remaining"], 80)
+
+	def test_reconcile_retained_breakfast_after_lower_room_replacement(self):
+		from kamra.ledger import record_package_allowance
+
+		res = self.advance_stay()
+		self.apply_preview(res)
+		self.switch_to_meal(res, "Dinner", unit=100)
+		self.apply_preview(res)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		breakfasts = [r for r in packages.package_allowance_summary(res.name)["rows"] if r.element == "Breakfast"]
+		# The second night has already spent more than its corrected room price.
+		frappe.db.set_value("Reservation Package Allowance", breakfasts[1].name, "consumed_amount", 12)
+		record_package_allowance(res, breakfasts[1].name, debit=12)
+		plan = res.meal_plan
+		res.db_set("meal_plan", None)
+		for charge in bill.charges:
+			self.assertEqual((charge.charge_type, charge.amount), ("Room", 200))
+			folio.void_charge(bill.name, charge.name, "Correct the sold room price")
+			with patch.object(folio, "_overnight_rate", return_value=(10, 0, None)):
+				self.assertTrue(folio.post_room_night(res, charge.stay_date, advance_bill=True))
+		res.db_set("meal_plan", plan)
+		self.assertEqual([c.amount for c in bill.reload().charges if c.amount == 10], [10, 10])
+		diff = self.apply_preview(res)
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual([(r.allocated_amount, r.remaining_amount) for r in summary["rows"] if r.element == "Breakfast"],
+		                 [(10, 10), (12, 0)])
+		self.assertEqual({(r["night_date"], r["element"], r["amount"]) for r in diff["adjusted"]},
+		                 {(d(0), "Breakfast", 10), (d(1), "Breakfast", 12),
+		                  (d(0), "Dinner", 0), (d(1), "Dinner", 0)})
+		self.assertEqual(summary["total_remaining"], 10)
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
+		self.assertEqual(self.apply_preview(res)["adjusted"], [])
+
+	def test_reconcile_voided_ordinary_split_releases_backed_credit(self):
+		res, bill = self.post(self.plan())
+		self.assertEqual(sorted(c.amount for c in bill.charges), [20, 180])
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name})
+		self.assertFalse(row.reconciled_sale)
+		for charge in bill.charges:
+			folio.void_charge(bill.name, charge.name, "Reverse the original package sale")
+		diff = self.apply_preview(res)
+		self.assertEqual((row.reload().allocated_amount, row.status), (0, "Voided"))
+		self.assertEqual([(r["previous_amount"], r["amount"]) for r in diff["adjusted"]], [(20, 0)])
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["total_remaining"], 0)
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
+		# A different night's provisional breakfast has never had a sale to void.
+		folio.provision_allowances(res, d(1))
+		self.assertEqual(self.apply_preview(res)["adjusted"], [])
+		self.assertEqual(packages.package_allowance_summary(res.name)["total_remaining"], 20)
+
+	def test_reconcile_addon_repricing_capped_at_own_sale(self):
+		plan = self.plan()
+		plan.package_elements[0].included_in_rate = 0
+		res, bill = self.post(plan)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name})
+		self.assertEqual([c.amount for c in bill.charges if c.idempotency_key == row.idempotency_key], [20])
+		plan.package_elements[0].db_set("unit_allowance", 100)
+		diff = self.apply_preview(res)
+		self.assertEqual(row.reload().allocated_amount, 20)
+		self.assertEqual(diff["adjusted"], [])
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["total_remaining"], 20)
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
