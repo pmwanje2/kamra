@@ -1366,7 +1366,7 @@ def reconcile_package_allowances(reservation: str, mode="preview", supervisor_us
 				frappe.db.set_value("Reservation Package Allowance", row.name, {
 					"allocated_amount": float(amount), "idempotency_key": item["idempotency_key"],
 					"reconciled_sale": 1, "status": status,
-					"included_in_rate": item.get("included_in_rate", row.included_in_rate),
+					"included_in_rate": item.get("sale_included_in_rate", row.included_in_rate),
 				})
 			else:
 				name = _ensure_allowance_record(res, pkg, item, day)
@@ -1521,9 +1521,12 @@ def _allowance_reconciliation_plan(res, *, apply):
 				matched.add(row.name)
 				if row.status == "Settled" or (row.status == "Voided" and not row.reconciled_sale):
 					continue
+				# A plan edit cannot reclassify the recorded sale. Only a different
+				# standing folio line supplies new evidence of how the row was funded.
+				if element_sold and row.idempotency_key != key:
+					item["sale_included_in_rate"] = int(key not in element_only)
 			backing_changed = bool(row and (
-				(not row.reconciled_sale and not element_sold)
-				or (key in element_only and (row.idempotency_key != key or row.included_in_rate))
+				(not row.reconciled_sale and not element_sold) or "sale_included_in_rate" in item
 			))
 			candidates.append((day, pkg, item, row, backing_changed))
 
