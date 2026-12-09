@@ -3354,3 +3354,5 @@ This settlement attempt has already been reversed.,Cette tentative de compensati
 Settlement Payment Rows,Lignes de paiement du règlement
 A settlement difference must stay on the folio where it was cleared.,Un écart de règlement doit rester sur le folio où il a été soldé.
 This settlement attempt has already been used on another folio.,Cette tentative de règlement a déjà été utilisée sur un autre folio.
+Settlement receipt transferred,Transfert du paiement associé à la compensation
+Amount exceeds the remaining refundable balance.,Le montant dépasse le solde restant à rembourser.

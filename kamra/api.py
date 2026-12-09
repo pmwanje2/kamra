@@ -2034,7 +2034,7 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
                           action_type: str | None = None, reason_note: str | None = None):
 	from kamra.authz import SUPERVISOR_ROLES, verify_supervisor
 	from kamra.corrections import correct
-	from kamra.folio import payment_folio_for_update
+	from kamra.folio import payment_folio_for_update, payment_savepoint
 	doc = payment_folio_for_update(folio, lock_standalone=True)
 	script = _booked_correction_script(doc, payment_row, "correct_folio_payment")
 	if script:
@@ -2049,29 +2049,33 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 
 			row, _charge = _row(doc, payment_row)
 			destination_mode = authorized_posting_mode(doc.property, destination_mode, foreign=bool(row.get("fx_amount")))
-		result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row,
-			action=action, reason_code=reason_code, reason_text=reason_note or reason,
-			new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
-			idempotency_key=(idempotency_key or "").strip()), approver)
-		if isinstance(result, dict) and (result.get("reversal") or result.get("refund")):
-			from kamra.settlement_difference import reconcile_linked_difference
-			updated = frappe.get_doc("Folio", folio, for_update=True)
-			payment = next((p for p in doc.payments if p.name == payment_row), None)
-			replacement = None
-			if action == "reclassify_tender":
-				replacement = next((p for p in updated.payments if p.name == result.get("repost")), None)
-			if payment:
-				reversed_line = reconcile_linked_difference(updated, payment, replacement)
-				if reversed_line:
-					result["balance"] = reversed_line["balance"]
-		if doc.reservation:
-			from kamra.folio import reconcile_reservation_advance
+		with payment_savepoint() if action == "partial_refund" else nullcontext():
+			result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row,
+				action=action, reason_code=reason_code, reason_text=reason_note or reason,
+				new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
+				idempotency_key=(idempotency_key or "").strip()), approver)
+			if isinstance(result, dict) and (result.get("reversal") or result.get("refund")):
+				from kamra.settlement_difference import reconcile_linked_difference
+				updated = frappe.get_doc("Folio", folio, for_update=True)
+				payment = next((p for p in doc.payments if p.name == payment_row), None)
+				replacement = None
+				if action == "reclassify_tender":
+					replacement = next((p for p in updated.payments if p.name == result.get("repost")), None)
+				if payment:
+					reversed_line = reconcile_linked_difference(updated, payment, replacement)
+					if reversed_line:
+						if action == "partial_refund" and reversed_line["balance"] > 0:
+							frappe.throw(_("Amount exceeds the remaining refundable balance."))
+						result["balance"] = reversed_line["balance"]
+			if doc.reservation:
+				from kamra.folio import reconcile_reservation_advance
 
-			updated = frappe.get_doc("Folio", folio, for_update=True)
-			reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=updated)
-		return result
-	return correct(folio, payment_row, action_type or action, reason_code, reason_note or reason,
-	               (idempotency_key or "").strip(), pin, supervisor_user, supervisor_pin, refund_amount, destination_mode)
+				updated = frappe.get_doc("Folio", folio, for_update=True)
+				reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=updated)
+			return result
+	with payment_savepoint() if (action_type or action) == "partial_refund" else nullcontext():
+		return correct(folio, payment_row, action_type or action, reason_code, reason_note or reason,
+		               (idempotency_key or "").strip(), pin, supervisor_user, supervisor_pin, refund_amount, destination_mode)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -2219,7 +2223,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	from kamra.folio import _security_deposit_row_ids, payment_savepoint
 	# Only security-bearing Guest windows can shift a settled sibling's allocation.
 	protect_allocation = doc.get("folio_type") == "Guest" and doc.reservation and _security_deposit_row_ids(doc)
-	with payment_savepoint() if protect_allocation else nullcontext():
+	with payment_savepoint() if protect_allocation or payment_row else nullcontext():
 		return _refund_folio_payment(folio, amount, mode, reason, pin=pin,
 		                             reason_code=reason_code,
 		                             supervisor_pin=supervisor_pin,
@@ -2352,7 +2356,10 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 		from kamra.settlement_difference import reconcile_linked_difference
 		original = next((p for p in doc.payments if p.name == refund_of), None)
 		if original:
-			reconcile_linked_difference(doc, original)
+			reversed_line = reconcile_linked_difference(doc, original)
+			# Corrections supply the ledger explicitly. The reconciled bill still caps a payout.
+			if reversed_line and bookkeeping_action is None and amount_dec > -_money(reversed_line["balance"]):
+				frappe.throw(_("Amount exceeds the remaining refundable balance."))
 	doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": "Refund",

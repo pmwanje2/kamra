@@ -10,19 +10,15 @@ from kamra.business_date import get_business_date
 from kamra.ledger import _money, home_currency, record_charge_ledger
 from kamra.pricing import round_rate_amount
 from kamra.settings import get_setting
+from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES, is_settlement_charge
 
 CODES = {"9400": "fx", "9410": "payment"}
-TYPES = {"9400": "Exchange Difference", "9410": "Payment Difference"}
 REFUSAL = "KMR-SET-001: No clearable settlement difference within this property's tolerance."
 
 
 def _active(doc):
 	voided = billing.void_pairs(doc)
 	return [c for c in doc.charges if c.name not in voided]
-
-
-def _system_difference(row):
-	return row.auto_posted and row.transaction_code in TYPES and row.charge_type == TYPES[row.transaction_code]
 
 
 def _split_payees(doc, for_update):
@@ -109,22 +105,25 @@ def _tolerance(doc, is_fx):
 def _destination_gl(doc, code, for_update):
 	config = frappe.db.get_value("Transaction Code", code,
 		["txn_type", "charge_type", "disabled", "property", "gl_code"], as_dict=True, for_update=for_update)
-	if (config and not config.disabled and config.txn_type == "Non-Revenue" and config.charge_type == TYPES[code]
+	if (config and not config.disabled and config.txn_type == "Non-Revenue" and config.charge_type == SETTLEMENT_CHARGE_TYPES[code]
 			and config.property in (None, "", doc.property)):
 		return (config.gl_code or "").strip()
 
 
-def reconcile_linked_difference(doc, payment, replacement=None):
+def linked_differences(doc, payment):
+	"""Active clearings attributed to this receipt, including older postings without explicit links."""
+	for row in _active(doc):
+		if is_settlement_charge(row):
+			links = row.get("settlement_payment_rows")
+			linked = payment.name in json.loads(links) if links else payment.creation <= row.creation
+			if linked:
+				yield row
+
+
+def reconcile_linked_difference(doc, payment, replacement=None, *, reason=None):
 	"""Keep the original clearing only when its replacement tender still qualifies."""
 	reversal = None
-	for row in _active(doc):
-		if not _system_difference(row):
-			continue
-		links = row.get("settlement_payment_rows")
-		# Older clearings covered all active tender already posted at that time.
-		linked = payment.name in json.loads(links) if links else payment.creation <= row.creation
-		if not linked:
-			continue
+	for row in linked_differences(doc, payment):
 		if replacement:
 			view = preview(doc, for_update=True, include_cleared=True)
 			home = view["home_currency"]
@@ -134,13 +133,14 @@ def reconcile_linked_difference(doc, payment, replacement=None):
 					and currency == (replacement.currency or home)
 					and _money(payment.amount) == _money(replacement.amount)
 					and (currency == home or _money(payment.fx_amount) == _money(replacement.fx_amount))):
+				links = row.get("settlement_payment_rows")
 				receipts = json.loads(links) if links else [
 					p.name for p in _active_payments(doc, home) if p.creation <= row.creation
 				]
 				row.db_set("settlement_payment_rows", json.dumps(
 					[name for name in receipts if name != payment.name] + [replacement.name]))
 				continue
-		reversal = billing._void_charge_on_folio(doc, row.name, _("Settlement payment reversed"),
+		reversal = billing._void_charge_on_folio(doc, row.name, reason or _("Settlement payment reversed"),
 			correction={"gl_code": row.gl_code})
 	return reversal
 
@@ -155,10 +155,10 @@ def preview(doc, *, for_update=False, include_cleared=False):
 	if (not residual and not include_cleared) or doc.status == "Closed" or billing.invoiced(doc) or _split_payees(doc, for_update):
 		return result
 	active = _active(doc)
-	charges = [c for c in active if not _system_difference(c)]
+	charges = [c for c in active if not is_settlement_charge(c)]
 	# Replacement reverses the previous posting. Test the full proposed
 	# replacement against policy so successive small edits cannot accumulate.
-	residual -= sum(_money(c.total) for c in active if _system_difference(c))
+	residual -= sum(_money(c.total) for c in active if is_settlement_charge(c))
 	foreign = _foreign(doc, charges, _active_payments(doc, home), home)
 	is_fx = foreign is not None
 	code = "9400" if is_fx else "9410"
@@ -167,7 +167,7 @@ def preview(doc, *, for_update=False, include_cleared=False):
 	gl = _destination_gl(doc, code, for_update) if within_limit else None
 	clearable = within_limit and bool(gl) and (not is_fx or bool(foreign))
 	result.update(foreign or {})
-	result.update(kind=CODES[code], transaction_code=code, charge_type=TYPES[code], gl_code=gl,
+	result.update(kind=CODES[code], transaction_code=code, charge_type=SETTLEMENT_CHARGE_TYPES[code], gl_code=gl,
 		tolerance=float(tolerance), clearable=clearable, replacement_amount=float(-residual))
 	if clearable:
 		result["reason_if_not_clearable"] = None
@@ -189,11 +189,11 @@ def clear(folio, key, expected_modified):
 		windows = frappe.db.get_values("Folio", filters={"reservation": doc.reservation, "name": ("!=", folio)},
 			fieldname="name", pluck=True, order_by="name asc", for_update=True)
 		if windows and frappe.db.get_value("Folio Charge", {"parent": ("in", windows),
-				"idempotency_key": key, "transaction_code": ("in", list(TYPES))}, "name", for_update=True):
+				"idempotency_key": key, "transaction_code": ("in", list(SETTLEMENT_CHARGE_TYPES))}, "name", for_update=True):
 			frappe.throw(_("This settlement attempt has already been used on another folio."))
-	previous = [c for c in _active(doc) if _system_difference(c)]
+	previous = [c for c in _active(doc) if is_settlement_charge(c)]
 	for row in doc.charges:
-		if _system_difference(row) and row.idempotency_key == key:
+		if is_settlement_charge(row) and row.idempotency_key == key:
 			if row not in previous:
 				frappe.throw(_("This settlement attempt has already been reversed."))
 			return dict(folio=folio, balance=doc.balance, line=row.name, kind=CODES[row.transaction_code],

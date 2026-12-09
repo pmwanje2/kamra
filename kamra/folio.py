@@ -16,6 +16,7 @@ from frappe.utils import add_days, cint, getdate, now_datetime, nowdate
 
 from kamra.labels import room_type_label
 from kamra.pricing import billing_room_type
+from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES
 
 # SQL on `tabFolio Charge` fc: a line that is neither voided nor a void's
 # reversal. Both stay on the folio (void_charge) and net to zero, so sums
@@ -2779,8 +2780,7 @@ def _contract_fx_trail(row) -> dict:
 
 
 def _require_movable_charge(row):
-	from kamra.settlement_difference import TYPES
-	if row.get("transaction_code") in TYPES or row.charge_type in TYPES.values():
+	if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES or row.charge_type in SETTLEMENT_CHARGE_TYPES.values():
 		frappe.throw(frappe._("A settlement difference must stay on the folio where it was cleared."))
 
 

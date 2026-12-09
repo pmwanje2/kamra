@@ -311,6 +311,10 @@ def transfer_folio_payment(
 		if pe_name:
 			src_row_payload["payment_entry"] = pe_name
 
+		# Even a partial transfer changes the tender that justified clearing this window.
+		# Reverse its clearing on the source; only the transferred tender belongs on the target.
+		from kamra.settlement_difference import reconcile_linked_difference
+		reconcile_linked_difference(src, orig, reason=_("Settlement receipt transferred"))
 		src.append("payments", src_row_payload)
 		_recalculate(src, payments_only=True)
 		src.save(ignore_permissions=True)

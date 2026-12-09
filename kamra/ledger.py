@@ -18,6 +18,7 @@ from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 from kamra.authz import INVOICE_CORRECTION_ROLES, PROFORMA_GENERATION_ROLES, require_roles
 from kamra.business_date import get_business_date
 from kamra.erp_books import erp_screens, kept_in_erp, receivables_source, refuse_kept_in_erp
+from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES, is_settlement_charge
 
 CHARGE_TYPE_TO_CODE = {
 	"Room": ("1000", "Room Charge", "Rooms", "Room"),
@@ -205,6 +206,12 @@ def assert_transaction_code_property(code: str, code_property: str | None,
 			frappe._("Transaction code {0} belongs to another property.").format(code))
 
 
+def _ordinary_charge_code(code):
+	if code in SETTLEMENT_CHARGE_TYPES:
+		frappe.throw(frappe._("This transaction code is reserved for settlement differences."))
+	return code
+
+
 def resolve_transaction_code(charge_type: str, *,
                              transaction_code: str | None = None,
                              is_alcohol: int = 0,
@@ -216,8 +223,6 @@ def resolve_transaction_code(charge_type: str, *,
 	and every other line uses the charge type's default code. Read-only callers
 	set seed_defaults=False to require an existing enabled code."""
 	code = (transaction_code or "").strip() or None
-	if code in ("9400", "9410"):
-		frappe.throw(frappe._("This transaction code is reserved for settlement differences."))
 	tip_code = CHARGE_TYPE_TO_CODE["Outlet Tip"][0]
 	if charge_type == "Outlet Tip":
 		if cint(is_alcohol) or (code and code != tip_code):
@@ -227,7 +232,8 @@ def resolve_transaction_code(charge_type: str, *,
 		frappe.throw(frappe._("HSP-RC-TIP: This code is reserved for outlet tips."))
 	if not code:
 		if seed_defaults:
-			return beverage_transaction_code(property) if cint(is_alcohol) else code_for_charge_type(charge_type)
+			code = beverage_transaction_code(property) if cint(is_alcohol) else code_for_charge_type(charge_type)
+			return _ordinary_charge_code(code)
 		if cint(is_alcohol):
 			code = beverage_transaction_code(property, seed_defaults=False)
 		else:
@@ -235,6 +241,7 @@ def resolve_transaction_code(charge_type: str, *,
 			if not default:
 				return None
 			code = default[0]
+	_ordinary_charge_code(code)
 	if seed_defaults and code in (tip_code, DEFAULT_BEVERAGE_CODE) and not frappe.db.exists("Transaction Code", code):
 		ensure_default_transaction_codes()
 	row = frappe.db.get_value(
@@ -282,6 +289,8 @@ def stamp_gl_codes(folio_doc) -> None:
 			c.transaction_code = (
 				beverage_transaction_code(folio_doc.property) if cint(c.get("is_alcohol"))
 				else code_for_charge_type(c.charge_type or "Misc"))
+		if not is_settlement_charge(c):
+			_ordinary_charge_code(c.transaction_code)
 		if not c.gl_code:
 			c.gl_code = gl_code_of(c.transaction_code)
 	for p in folio_doc.payments:
