@@ -1,0 +1,90 @@
+"""Contract tests at the ERP revenue-summary boundary."""
+import json
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
+
+from kamra.outlet_sales import sales
+
+DAY = "2026-12-08"
+END = "2026-12-09"
+GOLD = json.loads((Path(__file__).parent / "fixtures/december_revenue_golden.json").read_text())[
+	"properties"
+][0]["outlets"][0]
+
+
+def report():
+	row = {key: GOLD[key] for key in ("food", "non_alcoholic_beverage", "alcohol", "other", "unclassified",
+	                                  "bills", "covers", "item_discount", "order_discount", "tax")}
+	row.update(outlet="GRILL", name=GOLD["outlet"], total=GOLD["net"], gross_total=GOLD["gross"],
+	           beverage=row["alcohol"] + row["non_alcoholic_beverage"])
+	return {"outlets": [row], "folio_source_refs": ["ROOM-60K"],
+	        "payments_by_mode": [
+		        dict(outlet="GRILL", outlet_name="Main Grill", mode=t["mode"], txns=t["txns"],
+		             amount=t["amount"], is_direct_bill=t["class"] == "direct_bill",
+		             is_room_charge=t["class"] == "room_charge") for t in GOLD["tenders"]]}
+
+
+class TestOutletSales(TestCase):
+	def setUp(self):
+		self.enterContext(patch("kamra.outlet_checks._places", return_value=0))
+		self.provider = self.enterContext(patch("kamra.erp_bridge.bridge_call"))
+
+	def test_golden(self):
+		self.provider.return_value = report()
+		row, = sales("Hotel", DAY, DAY)["outlets"]
+		for key in GOLD.keys() - {"date"}:
+			self.assertEqual(row[key], GOLD[key], key)
+		self.assertEqual(row["unreconciled_balance"], 0)
+		self.assertEqual(row["average_check_per_cover"], 31191)
+
+	def test_aliases_and_partial_settlement(self):
+		payload = report()
+		row = payload["outlets"][0]
+		row.update(covers=0, unclassified=125, unreconciled_balance=125)
+		row["total"] += 125
+		row["gross_total"] += 125
+		self.provider.return_value = payload
+		singular = sales("Hotel", DAY, DAY)["outlets"][0]
+		for key in ("item_discount", "order_discount"):
+			row[key + "s"] = row.pop(key)
+		self.assertEqual(sales("Hotel", DAY, DAY)["outlets"][0], singular)
+		self.assertEqual(singular["unclassified"], 125)
+		self.assertIsNone(singular["average_check_per_cover"])
+		self.assertEqual(sum(t["amount"] for t in singular["tenders"]) + singular["unreconciled_balance"],
+		                 singular["gross"])
+
+	def test_native_and_legacy_split(self):
+		empty = {"outlets": []}
+		for native in (True, False):
+			with self.subTest(native=native):
+				payload = report()
+				payload["folio_source_refs"] *= 2
+				if native:
+					payload["by_date"] = [dict(date=DAY, **report()), dict(date=END, **empty)]
+				self.provider.side_effect = [payload, dict(report(), folio_source_refs=["DAY-REF"]), empty]
+				self.provider.reset_mock()
+				result = sales("Hotel", DAY, END, by_date=True)
+				self.assertEqual(self.provider.call_count, 1 if native else 3)
+				self.assertEqual(result["postings"], ["ROOM-60K"])
+				days = result["by_date"]
+				self.assertEqual([d["date"] for d in days], [DAY, END])
+				for key in ("food", "non_alcoholic_beverage", "alcohol", "other", "unclassified",
+				            "item_discount", "order_discount", "net", "tax", "gross"):
+					self.assertEqual(sum(d["totals"][key] for d in days), result["totals"][key])
+				self.assertEqual(days[0]["tenders"], result["tenders"])
+				self.assertEqual(days[1]["tenders"], [])
+
+	def test_partial_failure(self):
+		self.provider.side_effect = [report(), {"outlets": []}, ValueError("POS offline"), report()]
+		result = sales("Hotel", "2026-12-07", END, by_date=True)
+		self.assertEqual([d["available"] for d in result["by_date"]], [True, False, True])
+		self.assertIn("Outlet sales unavailable: POS offline", result["by_date"][1]["warnings"])
+		self.assertEqual(result["by_date"][2]["totals"]["gross"], GOLD["gross"])
+
+	def test_fallback_limit(self):
+		self.provider.return_value = {"outlets": []}
+		result = sales("Hotel", "2026-11-30", "2026-12-31", by_date=True)
+		self.assertEqual(self.provider.call_count, 32)
+		self.assertEqual(len(result["by_date"]), 31)
+		self.assertTrue(result["warnings"])
