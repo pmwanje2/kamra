@@ -156,6 +156,7 @@ export default function Owner() {
               ...d,
               periods: annual.periods ?? d.periods,
               ytd: annual.ytd,
+              outlet_warning: annual.outlet_warning,
               comparison: annual.comparison,
               collectionPeriod: annual.collectionPeriod ?? "day",
               collections: annual.collections,

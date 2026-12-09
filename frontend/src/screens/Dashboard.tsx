@@ -441,6 +441,10 @@ function propertyCurrency(data: OverviewData, id: PeriodId) {
 }
 
 type AuditPeriod = LegacyDay & {
+  food?: number
+  beverage?: number
+  other?: number
+  usali_departments?: { name: string; net: number }[]
   label: string
   from_date: string
   to_date: string
@@ -457,6 +461,44 @@ export async function readAuditPeriod(property: string, id: PeriodId, date?: str
   if (!Array.isArray(report?.periods)) return undefined
   return report.periods.find((p) => p.label === (id === "day" ? "Day" : labels[id]) && p.to_date === date)
 }
+const dayMs = 86400000
+async function flashSpans(property: string, start: number, end: number) {
+  const parts: OverviewData[] = []
+  const iso = (utc: number) => new Date(utc).toISOString().slice(0, 10)
+  for (let lower = start; lower <= end; lower += 92 * dayMs) {
+    parts.push(
+      await call<OverviewData>("kamra.reports.manager_flash", {
+        property,
+        from_date: iso(lower),
+        date: iso(Math.min(end, lower + 91 * dayMs)),
+      }),
+    )
+  }
+  return parts
+}
+
+async function auditOccupied(property: string, audit: AuditPeriod) {
+  if (audit.rooms_occupied != null) return audit.rooms_occupied
+  const { available_rooms: supply, occupancy_pct: pct, rooms_sold: sold } = audit
+  if (supply == null || pct == null || sold == null) return undefined
+  if (!supply) return sold === 0 ? 0 : undefined
+  // The audit rounds occupancy to one decimal. Only infer nights when exactly
+  // one integer in the reported rounding interval is possible after exclusions.
+  const tenths = Math.round(pct * 10)
+  const min = Math.max(0, Math.ceil(((2 * tenths - 1) * supply) / 2000))
+  const max = Math.min(sold, Math.floor(((2 * tenths + 1) * supply) / 2000))
+  if (min === max) return min
+  if (min > max) return undefined
+  const parts = await flashSpans(property, Date.parse(audit.from_date), Date.parse(audit.to_date)).catch(
+    () => [],
+  )
+  if (!parts.length || parts.some((p) => p.today?.rooms_occupied == null || p.today.available_rooms == null))
+    return undefined
+  const counted = parts.reduce((sum, p) => sum + p.today!.rooms_occupied!, 0)
+  const sellable = parts.reduce((sum, p) => sum + p.today!.available_rooms!, 0)
+  return sellable === supply && counted >= min && counted <= max ? counted : undefined
+}
+
 export async function selectedOverview(
   property: string,
   id: PeriodId,
@@ -469,25 +511,31 @@ export async function selectedOverview(
     if (audit && (!range || audit.from_date === range.from_date))
       return {
         ...data,
-        ytd: audit,
+        ytd: {
+          ...audit,
+          rooms_occupied: await auditOccupied(property, audit),
+          fnb_revenue:
+            audit.usali_departments?.find((row) => row.name === "Food & Beverage")?.net ??
+            audit.fnb_revenue ??
+            (audit.food != null && audit.beverage != null ? audit.food + audit.beverage : undefined),
+          other_revenue:
+            audit.usali_departments?.find((row) => row.name === "Other Operated Departments")?.net ??
+            audit.other_revenue ??
+            audit.other,
+        },
         collections: audit.collections,
         collectionPeriod: id,
-        outlet_warning: audit.outlet_warning ?? data.outlet_warning,
+        outlet_warning: audit.outlet_warning,
       }
     if (!range) return data
   }
   const query = (from_date?: string, date?: string) =>
     call<OverviewData>("kamra.reports.manager_flash", { property, from_date, date })
   try {
-    const dayMs = 86400000
     const start = Date.parse(range?.from_date ?? ""),
       end = Date.parse(range?.to_date ?? "")
     if (id === "ytd" && end - start >= 92 * dayMs) {
-      const parts: OverviewData[] = []
-      const iso = (utc: number) => new Date(utc).toISOString().slice(0, 10)
-      for (let lower = start; lower <= end; lower += 92 * dayMs) {
-        parts.push(await query(iso(lower), iso(Math.min(end, lower + 91 * dayMs))))
-      }
+      const parts = await flashSpans(property, start, end)
       const totals: LegacyDay = { adr: range?.this_year.adr }
       for (const field of [
         "rooms_sold",
