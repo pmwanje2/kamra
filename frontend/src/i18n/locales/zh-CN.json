@@ -7886,5 +7886,5 @@
   "Remaining balance": "剩余额度",
   "Check meal period": "核实餐次",
   "Backing sale voided": "对应销售已作废",
-  "Nightly room budget allows {amount} of {requested}": "当晚房费可覆盖 {amount}，申请金额为 {requested}"
+  "Allowance capped at {amount} of {requested}": "申请额度为 {requested}，核定额度为 {amount}"
 }

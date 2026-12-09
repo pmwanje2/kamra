@@ -8390,5 +8390,5 @@
   "Confirm sale backing": "Confirmer la vente associée",
   "Check meal period": "Vérifier le service du repas",
   "Backing sale voided": "Vente associée annulée",
-  "Nightly room budget allows {amount} of {requested}": "Le montant de la nuitée couvre {amount} sur {requested}"
+  "Allowance capped at {amount} of {requested}": "Crédit plafonné à {amount} sur {requested}"
 }

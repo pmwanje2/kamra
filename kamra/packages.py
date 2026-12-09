@@ -1342,7 +1342,7 @@ def reconcile_package_allowances(reservation: str, mode="preview", supervisor_us
 				record_package_allowance(res, row.name, credit=max(0, delta), debit=max(0, -delta),
 					opening=_dec(row.allocated_amount) - _dec(row.consumed_amount))
 				status = "Consumed" if amount == _dec(row.consumed_amount) else "Open"
-				if item.get("lost_backing") and not amount:
+				if item.get("void") and not amount:
 					status = "Voided"
 				frappe.db.set_value("Reservation Package Allowance", row.name, {
 					"allocated_amount": float(amount), "idempotency_key": item["idempotency_key"],
@@ -1383,24 +1383,33 @@ def _entitlement_meal_slots(element_type, label):
 
 
 def _allowance_sale_amounts(reservation, lock):
-	"""Net room proceeds and separately posted element proceeds on standing sale lines."""
-	from kamra.folio import STANDS_ON_ITS_DATE
+	"""Keep original element-sale keys as provenance, but fund credit only from live lines."""
+	from kamra.folio import NOT_VOIDED
 
 	lines = frappe.db.sql("""
-		SELECT COALESCE(fc.stay_date, fc.posting_date), fc.charge_type, fc.idempotency_key, fc.amount
+		SELECT COALESCE(fc.stay_date, fc.posting_date), fc.charge_type, fc.idempotency_key, fc.amount,
+		       """ + NOT_VOIDED + """ AS live
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
 		WHERE COALESCE(NULLIF(fc.reservation, ''), f.reservation) = %s AND fc.auto_posted = 1
-		  AND (fc.charge_type = 'Room' OR fc.idempotency_key LIKE 'pkg:%%') AND """ + STANDS_ON_ITS_DATE
+		  AND IFNULL(fc.reversal_of, '') = ''
+		  AND (fc.charge_type = 'Room' OR fc.idempotency_key LIKE 'pkg:%%')"""
 		+ (" FOR UPDATE" if lock else ""), reservation)
 	room, elements = defaultdict(Decimal), defaultdict(Decimal)
-	sale_dates = set()
-	for night, kind, key, amount in lines:
+	sale_dates, original_elements = set(), set()
+	for night, kind, key, amount, live in lines:
+		# An element can be configured with the Room charge type. Its sale
+		# still belongs exclusively to its element key, not the nightly pool.
+		is_element = bool(key and key.startswith("pkg:") and key.rsplit(":", 2)[-2] != "room")
+		if is_element:
+			original_elements.add(key)
+		if not live:
+			continue
 		sale_dates.add(str(night))
-		if kind == "Room":
-			room[str(night)] += _dec(amount)
-		else:
+		if is_element:
 			elements[key] += _dec(amount)
-	return sale_dates, room, elements
+		elif kind == "Room":
+			room[str(night)] += _dec(amount)
+	return sale_dates, room, elements, original_elements
 
 
 def _allowance_reconciliation_plan(res, *, apply):
@@ -1414,10 +1423,10 @@ def _allowance_reconciliation_plan(res, *, apply):
 		filters={"reservation": res.name, "property": res.property},
 		fields=["name", "business_date", "package_element", "element_name", "status", "idempotency_key",
 		        "consumed_amount", "allocated_amount", "element_type", "reconciled_sale", "included_in_rate"],
-		order_by="business_date, name", for_update=apply, ignore_permissions=True).run(as_dict=True)
+		order_by="business_date, creation, name", for_update=apply, ignore_permissions=True).run(as_dict=True)
 	by_element = {(str(row.business_date), row.package_element): row for row in rows}
 	by_key = {row.idempotency_key: row for row in rows if row.idempotency_key}
-	days, room_sales, element_sales = _allowance_sale_amounts(res.name, apply)
+	days, room_sales, element_sales, original_elements = _allowance_sale_amounts(res.name, apply)
 	candidates = []
 	matched = set()
 	for day in sorted(days):
@@ -1439,6 +1448,9 @@ def _allowance_reconciliation_plan(res, *, apply):
 			key = item["idempotency_key"]
 			row = by_key.get(key) or by_element.get((day, item["element_row"]))
 			element_sold = key in element_sales
+			if row and (row.reconciled_sale or key in original_elements) and not row.included_in_rate:
+				# A separately sold entitlement cannot draw from the room if its plan is edited later.
+				item["included_in_rate"] = 0
 			if not element_sold and (not item["included_in_rate"] or day not in room_sales):
 				continue
 			if row:
@@ -1449,38 +1461,49 @@ def _allowance_reconciliation_plan(res, *, apply):
 			candidates.append((day, pkg, item, row, backing_changed))
 
 	remaining = defaultdict(Decimal, room_sales)
-	# Protect spend on every active inclusion before distributing the rest.
+	# Reserve all redemption floors before distributing any unspent room credit.
+	# Settled rows also keep their breakage; reconciliation never rewrites a closed row.
 	for day, _pkg, item, row, _changed in candidates:
 		if item["included_in_rate"] and row:
 			night = str(row.business_date)
 			budget_day = night if night in room_sales else day
 			remaining[budget_day] -= max(0, _dec(row.consumed_amount) - element_sales.get(item["idempotency_key"], 0))
+	for prior in rows:
+		if prior.included_in_rate and prior.status != "Voided" and (prior.name not in matched or prior.status == "Settled"):
+			floor = prior.allocated_amount if prior.status == "Settled" else prior.consumed_amount
+			remaining[str(prior.business_date)] -= max(0, _dec(floor) - element_sales.get(prior.idempotency_key, 0))
+
+	def funded_amount(night, key, included, requested, spent):
+		reserved = max(spent, element_sales.get(key, 0))
+		if not included:
+			return min(requested, reserved)
+		amount = min(requested, reserved + max(0, remaining[night]))
+		remaining[night] -= max(0, amount - reserved)
+		return amount
+
 	prior_slots = defaultdict(list)
 	orphan, missing, adjusted, resolution, writes = [], [], [], [], []
 	for prior in rows:
-		if prior.status == "Voided":
+		if prior.name in matched or prior.status == "Voided":
 			continue
 		night = str(prior.business_date)
-		# A split sale funds its own element before it uses any room proceeds.
-		# Keep all unmatched inclusions reserved, even after redemption/settlement.
-		if prior.included_in_rate and (prior.name not in matched or prior.status == "Settled"):
-			remaining[night] -= max(0, _dec(prior.allocated_amount) - element_sales.get(prior.idempotency_key, 0))
-		if prior.name in matched:
-			continue
 		if prior.status == "Open":
-			if (prior.reconciled_sale and prior.idempotency_key not in element_sales
-					and (not prior.included_in_rate or night not in room_sales)):
-				amount = _dec(prior.consumed_amount)
+			key = prior.idempotency_key
+			backed = key in element_sales or (prior.included_in_rate and night in room_sales)
+			previous, spent = _dec(prior.allocated_amount), _dec(prior.consumed_amount)
+			amount = previous
+			if backed or prior.reconciled_sale or key in original_elements:
+				amount = funded_amount(night, key, prior.included_in_rate, max(previous, spent), spent)
+			if amount != previous:
 				adjusted.append({"night_date": night, "sale_date": night, "element": prior.element_name,
-					"amount": float(amount), "previous_amount": float(prior.allocated_amount),
-					"lost_backing": True, "past": getdate(night) < today})
-				writes.append((night, None, {"amount": amount, "idempotency_key": prior.idempotency_key,
-					"lost_backing": True}, prior))
+					"amount": float(amount), "previous_amount": float(previous),
+					"lost_backing": not backed, "past": getdate(night) < today})
+				writes.append((night, None, {"amount": amount, "idempotency_key": key, "void": not amount}, prior))
 				if not amount:
 					continue
 			else:
 				orphan.append({"night_date": night, "element": prior.element_name, "name": prior.name,
-				               "amount": float(prior.allocated_amount)})
+				               "amount": float(previous)})
 		elif prior.element_type != "Meal":
 			continue
 		prior_slots[night, prior.element_type].append(_entitlement_meal_slots(prior.element_type, prior.element_name))
@@ -1500,18 +1523,12 @@ def _allowance_reconciliation_plan(res, *, apply):
 				resolution.append({**change, "reason": "meal_period"})
 			if any(not slots or not prior or slots & prior for prior in retained):
 				continue
-		if item["included_in_rate"]:
-			# Only the unspent part of each matched row still needs budgeting.
-			key = item["idempotency_key"]
-			own_sale = element_sales.get(key, 0)
-			budget_day = night_date if night_date in room_sales else day
-			reserved = max(own_sale, spent)
-			item["amount"] = min(requested, reserved + max(0, remaining[budget_day]))
-			remaining[budget_day] -= max(0, item["amount"] - reserved)
-			if item["amount"] < requested:
-				change.update(requested_amount=float(requested), amount=float(item["amount"]))
-				if not item["amount"] and not row:
-					resolution.append({**change, "reason": "room_budget"})
+		budget_day = night_date if night_date in room_sales else day
+		item["amount"] = funded_amount(budget_day, item["idempotency_key"], item["included_in_rate"], requested, spent)
+		if item["amount"] < requested:
+			change.update(requested_amount=float(requested), amount=float(item["amount"]))
+			if not item["amount"] and not row:
+				resolution.append({**change, "reason": "room_budget" if item["included_in_rate"] else "element_budget"})
 		if row and item["amount"] == _dec(row.allocated_amount) and not backing_changed:
 			continue
 		if not row and not item["amount"]:

@@ -7917,5 +7917,5 @@
   "Remaining balance": "الرصيد المتبقي",
   "Check meal period": "تحقّق من فترة الوجبة",
   "Backing sale voided": "أُلغيت عملية البيع المرتبطة",
-  "Nightly room budget allows {amount} of {requested}": "تسمح ميزانية الليلة بمبلغ {amount} من أصل {requested}"
+  "Allowance capped at {amount} of {requested}": "حُدّد المخصص بمبلغ {amount} من أصل {requested}"
 }

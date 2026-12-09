@@ -1338,5 +1338,5 @@
   "Remaining balance": "Sisa saldo",
   "Check meal period": "Periksa waktu makan",
   "Backing sale voided": "Penjualan terkait dibatalkan",
-  "Nightly room budget allows {amount} of {requested}": "Biaya kamar malam ini menanggung {amount} dari {requested}"
+  "Allowance capped at {amount} of {requested}": "Kredit dibatasi hingga {amount} dari {requested}"
 }

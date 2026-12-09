@@ -2040,5 +2040,5 @@
   "Remaining balance": "Natitirang balanse",
   "Check meal period": "Suriin ang oras ng pagkain",
   "Backing sale voided": "Na-void ang kaugnay na benta",
-  "Nightly room budget allows {amount} of {requested}": "Saklaw ng singil sa kuwarto para sa gabing ito ang {amount} sa hiniling na {requested}"
+  "Allowance capped at {amount} of {requested}": "Nilimitahan ang kredito sa {amount} mula sa hiniling na {requested}"
 }

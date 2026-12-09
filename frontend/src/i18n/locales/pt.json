@@ -7811,5 +7811,5 @@
   "Remaining balance": "Saldo restante",
   "Check meal period": "Verificar o período da refeição",
   "Backing sale voided": "Venda associada anulada",
-  "Nightly room budget allows {amount} of {requested}": "O valor da diária cobre {amount} de {requested}"
+  "Allowance capped at {amount} of {requested}": "Crédito limitado a {amount} de {requested}"
 }

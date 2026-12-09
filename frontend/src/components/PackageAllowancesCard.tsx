@@ -50,7 +50,7 @@ interface Diff {
   missing: Change[]
   adjusted: Change[]
   orphan: Change[]
-  resolution?: (Change & { reason: "meal_period" | "room_budget" })[]
+  resolution?: (Change & { reason: "meal_period" | "room_budget" | "element_budget" })[]
   requires_approval: boolean
   preview_digest: string
 }
@@ -113,7 +113,7 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
   if (!canRead) return null
   if (!summary?.ledger_tie) return error ? <p role="alert">{error}</p> : null
   const money = new Intl.NumberFormat(lang, { style: "currency", currency: summary.currency })
-  const budgetLimit = (row: Change) => t("Nightly room budget allows {amount} of {requested}", {
+  const budgetLimit = (row: Change) => t("Allowance capped at {amount} of {requested}", {
     amount: money.format(row.amount), requested: money.format(row.requested_amount ?? row.amount),
   })
   const badge = summary.ledger_tie.in_sync ? "bg-success-muted text-success-ink" : "bg-warning-muted text-warning-ink"

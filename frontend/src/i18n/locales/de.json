@@ -1338,5 +1338,5 @@
   "Remaining balance": "Restguthaben",
   "Check meal period": "Mahlzeit prüfen",
   "Backing sale voided": "Zugehöriger Verkauf storniert",
-  "Nightly room budget allows {amount} of {requested}": "Der Zimmererlös dieser Nacht deckt {amount} von {requested}"
+  "Allowance capped at {amount} of {requested}": "Guthaben auf {amount} von {requested} begrenzt"
 }
