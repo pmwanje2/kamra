@@ -137,6 +137,7 @@ def _outlet_summary(property_name, start, end):
 		flags=("is_room_charge", "is_direct_bill"),
 	)
 	for row, payment in zip(raw.get("payments_by_mode", []), payments, strict=True):
+		payment["outlet_matches"] = row["outlet_matches"]
 		if "class" in row:
 			payment["class"] = outlet_checks._text_value(row, "class")
 		if "reference" in row:
@@ -152,7 +153,7 @@ def _outlet_summary(property_name, start, end):
 	return {**raw, "payments_by_mode": payments, "outlets": outlets}
 
 
-def _outlet_rows(summary, tenders, property_name):
+def _outlet_rows(summary, tenders, property_name, warnings):
 	from kamra.ledger import _currency_places, _round_currency
 
 	if not isinstance(summary, dict):
@@ -162,6 +163,7 @@ def _outlet_rows(summary, tenders, property_name):
 	# Older providers may supply settlement totals without mode detail. Prefer
 	# the tender rows for each outlet and category (including signed reversals).
 	covered = defaultdict(Decimal)
+	uncertain = set()
 	for row in summary.get("payments_by_mode", []):
 		kind = _classification(row, tenders)
 		category = kind if kind in _TRANSFERS else "direct_payments"
@@ -169,7 +171,24 @@ def _outlet_rows(summary, tenders, property_name):
 			category = "direct_bill"
 		# Opening and unknown tenders also explain provider totals. They must
 		# never come back into collections through the aggregate fallback.
-		covered[row.get("outlet"), category] += Decimal(str(row["amount"]))
+		matches = row.get("outlet_matches", [row.get("outlet")])
+		if len(matches) == 1:
+			covered[matches[0], category] += Decimal(str(row["amount"]))
+		elif matches:
+			# The receipt is known. A residual for any candidate could count it twice.
+			uncertain.update((key, category) for key in matches)
+			warning = {
+				"status": "Unverified",
+				"reason": "ambiguous_outlet",
+				"message": frappe._(
+					"Receipt matches multiple outlets. The receipt is included, but the category total is partial."
+				),
+				"outlet": row["outlet"],
+				"category": category,
+				"candidates": matches,
+			}
+			if warning not in warnings:
+				warnings.append(warning)
 		yield row
 	places = _currency_places(property_name)
 	for outlet in summary.get("outlets", []):
@@ -177,6 +196,8 @@ def _outlet_rows(summary, tenders, property_name):
 			# Native room postings include tax, as do the tender rows.
 			if kind == "room_charge" and "room_postings" in outlet:
 				field = "room_postings"
+			if (outlet.get("outlet"), kind) in uncertain:
+				continue
 			if field not in outlet or field in outlet.get("defaulted_amount_fields", ()):
 				continue
 			amount = Decimal(str(outlet[field]))
@@ -220,7 +241,7 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 	unknown = set()
 	for source, rows in (
 		("front_desk", desk),
-		("outlets", _outlet_rows(outlet_payments, tenders, property_name)),
+		("outlets", _outlet_rows(outlet_payments, tenders, property_name, warnings)),
 	):
 		for row in rows:
 			kind = _classification(row, tenders)

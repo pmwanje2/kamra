@@ -22,6 +22,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import math
 from decimal import Decimal
+from typing import NamedTuple
 
 OPEN_CHECKS = "hospitality_kamra.open_outlet_checks"
 OPEN_TILLS = "hospitality_kamra.open_outlet_tills"
@@ -294,57 +295,102 @@ def _outlet_id(row):
 	raise ValueError("Missing outlet identifier.")
 
 
+class _OutletIdentity(NamedTuple):
+	profile: str | None
+	label: str | None
+	name: str | None
+
+
+def _outlet_identity(row, display):
+	"""Return explicit profile, provider label and display name without conflating them."""
+	if not isinstance(row, dict):
+		raise ValueError("Invalid outlet report row.")
+	profile = _outlet_id(row) if "outlet_id" in row or "pos_profile" in row else None
+	if row.get("legacy_outlet"):
+		profile = None
+	label_field = "outlet_label" if "outlet_label" in row else "outlet"
+	label = _text_value(row, label_field) if label_field in row else profile
+	name = _text_value(row, display) if row.get(display) else None
+	return _OutletIdentity(profile, label, name)
+
+
 def _canonical_outlets(summary):
-	"""Resolve outlet keys after collecting profile and label evidence from both sides."""
-	groups = (("outlets", "name"), ("payments_by_mode", "outlet_name"))
-	profile_ids = set()
-	aliases = {}
-	named_keys = []
-	for group, display in groups:
-		rows = summary.get(group, [])
-		if not isinstance(rows, list):
-			raise ValueError(f"Invalid {group}.")
-		for row in rows:
-			if not isinstance(row, dict):
-				raise ValueError("Invalid outlet report row.")
-			key = _text_value(row, "outlet") if "outlet" in row else None
-			name = _text_value(row, display) if row.get(display) else None
-			if "outlet_id" in row or "pos_profile" in row:
-				profile = _outlet_id(row)
-				profile_ids.add(profile)
-				for label in (key, name):
-					if label:
-						aliases.setdefault(label, set()).add(profile)
-			elif key and name and key != name:
-				named_keys.append((key, name))
+	"""Match receipts against distinct outlet entities, before reconciling any amounts."""
+	outlets = summary.get("outlets", [])
+	payments = summary.get("payments_by_mode", [])
+	if not isinstance(outlets, list) or not isinstance(payments, list):
+		raise ValueError("Invalid outlet report rows.")
+	entities = [_outlet_identity(row, "name") for row in outlets]
+	receipts = [_outlet_identity(row, "outlet_name") for row in payments]
+	keys = [profile or label for profile, label, _ in entities]
 
-	# Older rows pair a profile key with a separate display name. An explicit
-	# mapping takes precedence if the key itself is already a display alias.
-	explicit_labels = set(aliases)
-	for key, name in named_keys:
-		if key in profile_ids or key not in explicit_labels:
-			profile_ids.add(key)
-			aliases.setdefault(name, set()).add(key)
+	by_label = {}
+	for index, entity in enumerate(entities):
+		by_label.setdefault(entity.label, set()).add(index)
 
-	def resolve(row, display):
-		if "outlet_id" in row or "pos_profile" in row:
-			return dict(row, outlet=_outlet_id(row))
-		if "outlet" not in row:
-			return row
-		key = _text_value(row, "outlet")
-		if key in profile_ids or key not in aliases:
-			return dict(row, outlet=key)
-		matches = aliases[key]
-		if len(matches) > 1 and row.get(display):
-			matches = matches.intersection(aliases.get(_text_value(row, display), ()))
-		if len(matches) != 1:
-			raise ValueError("Ambiguous outlet identifier.")
-		return dict(row, outlet=next(iter(matches)))
+	def matching_names(candidates, name):
+		if not name:
+			return candidates
+		exact = {i for i in candidates if entities[i].name == name}
+		return exact or {i for i in candidates if not entities[i].name}
 
-	canonical = dict(summary)
-	for group, display in groups:
-		canonical[group] = [resolve(row, display) for row in summary.get(group, [])]
-	return canonical
+	# Promote a legacy aggregate only when a receipt links it to a unique profile.
+	# Consider all receipts before changing keys so the result is order independent.
+	known_keys = set(keys)
+	proposals = {}
+	owners = {}
+	for profile, label, name in receipts:
+		key = profile or label
+		if not key or key in known_keys:
+			continue
+		candidates = matching_names(by_label.get(label, set()), name)
+		if not candidates and name:
+			candidates = matching_names(by_label.get(name, set()), name)
+		if len(candidates) == 1:
+			(index,) = candidates
+			if not entities[index].profile:
+				proposals.setdefault(index, set()).add(key)
+				owners.setdefault(key, set()).add(index)
+
+	by_id = {}
+	canonical = []
+	for index, row in enumerate(outlets):
+		profile, label, _ = entities[index]
+		ids = proposals.get(index, set())
+		if len(ids) == 1:
+			(key,) = ids
+			if len(owners[key]) == 1:
+				keys[index] = key
+		key = keys[index]
+		by_id.setdefault(key, set()).add(index)
+		out = dict(row, outlet=key)
+		if not profile and key == label:
+			out["legacy_outlet"] = True
+		if label != key:
+			out["outlet_label"] = label
+		canonical.append(out)
+
+	resolved = []
+	for row, (profile, label, name) in zip(payments, receipts, strict=True):
+		if profile:
+			# An explicit profile is authoritative. Legacy matches still need
+			# compatible display names.
+			matches = {
+				i
+				for i in by_id.get(profile, ())
+				if entities[i].profile or not name or entities[i].name in (None, name)
+			}
+		else:
+			matches = by_id.get(label, set()) | by_label.get(label, set())
+			matches = matching_names(matches, name)
+		candidates = sorted(keys[i] for i in matches)
+		payment = dict(row, outlet_matches=candidates)
+		if len(matches) == 1:
+			payment["outlet"] = payment["outlet_id"] = candidates[0]
+		elif profile or label:
+			payment["outlet"] = profile or label
+		resolved.append(payment)
+	return dict(summary, outlets=canonical, payments_by_mode=resolved)
 
 
 def _normalize_revenue(result, places):
@@ -359,6 +405,10 @@ def _normalize_revenue(result, places):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
 		# Keep the resolved ID explicit for consumers reconciling this summary.
 		out["outlet_id"] = out["outlet"]
+		if row.get("legacy_outlet"):
+			out["legacy_outlet"] = True
+		if "outlet_label" in row:
+			out["outlet_label"] = row["outlet_label"]
 		out["bills"] = _count(row, "bills")
 		out["covers"] = _count(row, "covers") if "covers" in row else 0
 		out["cost_center"] = _text_value(row, "cost_center", nullable=True) if "cost_center" in row else None
@@ -394,7 +444,7 @@ def _normalize_revenue(result, places):
 		outlets.append(out)
 	summary = {
 		"outlets": sorted(outlets, key=lambda o: o["name"]), "folio_source_refs": refs,
-		"payments_by_mode": _lines(result, "payments_by_mode", places, text=("outlet", "outlet_name", "mode"),
+		"payments_by_mode": _lines(result, "payments_by_mode", places, text=("outlet", "mode"),
 		                          amounts=("amount",), counts=("txns",), flags=("is_room_charge", "is_direct_bill")),
 		"taxes_by_account": _lines(result, "taxes_by_account", places, text=("account",), nullable=("description",),
 		                          amounts=("taxable_net", "tax_amount")),
@@ -407,7 +457,10 @@ def _normalize_revenue(result, places):
 	if "by_date" in result:
 		summary["by_date"] = result["by_date"]
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
-		payment["outlet_id"] = payment["outlet"]
+		if "outlet_id" in raw or "pos_profile" in raw:
+			payment["outlet_id"] = raw["outlet"]
+		if raw.get("outlet_name"):
+			payment["outlet_name"] = _text_value(raw, "outlet_name")
 		if "class" in raw:
 			payment["class"] = _text_value(raw, "class")
 		if "reference" in raw:
