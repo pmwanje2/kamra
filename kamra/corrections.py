@@ -293,9 +293,6 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	cash_tenders = ("Cash", "Foreign Cash")
 	refund_session = session or (require_open_session(doc.property) if payment_tender_type(mode, doc.property) in cash_tenders else None)
 	repost_session = session or (require_open_session(doc.property) if dest_tender in cash_tenders else None)
-	if not is_refund:
-		from kamra.settlement_difference import reverse_linked_difference
-		reverse_linked_difference(doc, row)
 	result = _refund_folio_payment(
 		folio,
 		amount,
@@ -333,6 +330,8 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 		_recalculate(doc)
 		doc.save()
 		pay = doc.payments[-1]
+		from kamra.settlement_difference import reconcile_linked_difference
+		reconcile_linked_difference(doc, row, pay)
 		record_payment_ledger(
 			doc, pay.as_dict(), session=repost_session, ledger="Deposit" if advance else "Guest"
 		)

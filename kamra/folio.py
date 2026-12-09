@@ -2778,6 +2778,12 @@ def _contract_fx_trail(row) -> dict:
 	return {field: row.get(field) for field in CONTRACT_FX_FIELDS}
 
 
+def _require_movable_charge(row):
+	from kamra.settlement_difference import TYPES
+	if row.get("transaction_code") in TYPES or row.charge_type in TYPES.values():
+		frappe.throw(frappe._("A settlement difference must stay on the folio where it was cleared."))
+
+
 @payment_savepoint()
 def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
                  key: str | None = None, routing_instruction: str | None = None):
@@ -2806,6 +2812,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		row = next((c for c in src.charges if c.name == charge_row), None)
 		if not row:
 			frappe.throw(f"Charge {charge_row} not found on {src.name}.")
+		_require_movable_charge(row)
 		# an outlet charge (the bridge's source_ref) was fiscalised at the
 		# outlet: it moves whole and only within its stay or group, so the
 		# outlet's own record still names the right bill
@@ -2971,6 +2978,7 @@ def _split_line(src, charge_row: str, credit: bool):
 			frappe.throw(frappe._("A payment can't be split. Refund it or move the "
 			                      "charges instead."))
 		frappe.throw(f"Charge {charge_row} not found on {src.name}.")
+	_require_movable_charge(row)
 	if row.name in void_pairs(src):
 		frappe.throw("A voided line and its reversal can't be split.")
 	if row.get("source_ref"):

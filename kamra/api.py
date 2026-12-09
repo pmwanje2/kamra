@@ -2053,12 +2053,15 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 			action=action, reason_code=reason_code, reason_text=reason_note or reason,
 			new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
 			idempotency_key=(idempotency_key or "").strip()), approver)
-		if action in ("reverse_payment", "reclassify_tender") and isinstance(result, dict) and result.get("reversal"):
-			from kamra.settlement_difference import reverse_linked_difference
+		if isinstance(result, dict) and (result.get("reversal") or result.get("refund")):
+			from kamra.settlement_difference import reconcile_linked_difference
 			updated = frappe.get_doc("Folio", folio, for_update=True)
 			payment = next((p for p in doc.payments if p.name == payment_row), None)
+			replacement = None
+			if action == "reclassify_tender":
+				replacement = next((p for p in updated.payments if p.name == result.get("repost")), None)
 			if payment:
-				reversed_line = reverse_linked_difference(updated, payment)
+				reversed_line = reconcile_linked_difference(updated, payment, replacement)
 				if reversed_line:
 					result["balance"] = reversed_line["balance"]
 		if doc.reservation:
@@ -2345,6 +2348,11 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 			if "Kamra Agent" not in frappe.get_roles() and \
 			   frappe.session.user != "Administrator":
 				raise
+	if refund_of and bookkeeping_action != "reclassify_tender":
+		from kamra.settlement_difference import reconcile_linked_difference
+		original = next((p for p in doc.payments if p.name == refund_of), None)
+		if original:
+			reconcile_linked_difference(doc, original)
 	doc.append("payments", {
 		"posting_date": bd,
 		"payment_kind": "Refund",

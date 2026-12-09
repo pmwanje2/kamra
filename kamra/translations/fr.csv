@@ -3352,3 +3352,5 @@ This transaction code is reserved for settlement differences.,Ce code de transac
 Settlement payment reversed,Contrepassation du paiement associé à la compensation
 This settlement attempt has already been reversed.,Cette tentative de compensation a déjà été contrepassée.
 Settlement Payment Rows,Lignes de paiement du règlement
+A settlement difference must stay on the folio where it was cleared.,Un écart de règlement doit rester sur le folio où il a été soldé.
+This settlement attempt has already been used on another folio.,Cette tentative de règlement a déjà été utilisée sur un autre folio.
