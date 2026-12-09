@@ -20,7 +20,8 @@ interface Pending {
   base_paid_amount?: number
   destination_tender?: string
   mode_of_payment: string
-  paid_from_account_currency: string
+  paid_from_account_currency?: string | null
+  paid_to_account_currency?: string | null
   kamra_correction_row: string
   approvers: Approver[]
 }
@@ -46,7 +47,7 @@ function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions
   const payout = action("pay_out_refund")
   const submit = (method: string, args = {}) => run(pin => call(method, {payment_entry: pe.name, ...args, ...(pin ? {pin_secret:pin} : {})}), method === "kamra.api.pay_out_folio_refund")
   return <article className="space-y-2 border-t pt-3">
-    <p>{pe.name} · {t(pe.workflow_state)} · {pe.paid_from_account_currency} {pe.paid_amount} · {pe.mode_of_payment}</p>
+    <p>{pe.name} · {t(pe.workflow_state)} · {pe.paid_from_account_currency || pe.paid_to_account_currency} {pe.paid_amount} · {pe.mode_of_payment}</p>
     {action("approve_refund")?.enabled && <fieldset className="flex flex-wrap gap-2">
       <legend>{t("Supervisor approval")}</legend>
       <select aria-label={t("Supervisor")} value={user} onChange={e => setUser(e.target.value)}>

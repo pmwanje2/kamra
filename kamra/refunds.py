@@ -304,8 +304,8 @@ def _matches_mode(prop, mode, tender):
 	return bool(method and method.get("mode_of_payment") == mode)
 
 
-def _matches_original_tender(pe, source, prop):
-	"""Match the receipt's native mode or hotel tender without changing its currency."""
+def _matches_original_tender(pe, source, prop, *, check_currency=True):
+	"""Match the original tender. Only withdrawal may release a draft in the wrong currency."""
 	mode = pe.mode_of_payment
 	currency = payout_currency(pe)
 	if mode == source.mode and not currency:
@@ -316,7 +316,7 @@ def _matches_original_tender(pe, source, prop):
 	if mode != receipt.get("mode_of_payment") and not _matches_mode(prop, mode, source.mode):
 		return False
 	receipt_currency = receipt.get("paid_to_account_currency")
-	if currency and receipt_currency and currency != receipt_currency:
+	if check_currency and currency and receipt_currency and currency != receipt_currency:
 		frappe.throw("The refund currency differs from the original receipt.", frappe.PermissionError)
 	return True
 
@@ -337,7 +337,7 @@ def _payout_tender(doc, pe):
 	return next((row.mode for row in doc.payments if row.name == pe.kamra_correction_row), pe.mode_of_payment)
 
 
-def locked_request(name, *, destination_mode=None, allow_unrecorded=False):
+def locked_request(name, *, destination_mode=None, allow_unrecorded=False, for_withdrawal=False):
 	from kamra.authz import _property_company, assert_property_access
 
 	folio = frappe.db.get_value("Payment Entry", name, "kamra_ref")
@@ -361,7 +361,9 @@ def locked_request(name, *, destination_mode=None, allow_unrecorded=False):
 		or not source
 		or not pe.mode_of_payment
 		or not source.mode
-		or _matches_original_tender(pe, source, doc.property) != (not pe.kamra_cross_tender)
+		or _matches_original_tender(
+			pe, source, doc.property, check_currency=not for_withdrawal
+		) != (not pe.kamra_cross_tender)
 	):
 		frappe.throw("Choose a governed refund for this folio.", frappe.PermissionError)
 	recorded = pe.get("kamra_refund_destination")
@@ -474,16 +476,22 @@ def active_holds(folio, currency, *, lock=False):
 	return holds
 
 
+def remaining_refundable(doc, receipt, currency_places):
+	"""Preserve historical fractional receipts in whole-unit property currencies."""
+	from kamra.payment_transfers import _remaining_transferable
+
+	return _remaining_transferable(doc, receipt, max(2, currency_places))
+
+
 def check_reserved_credit(doc, pe):
 	"""A new charge or refund can change the available credit while approval is pending."""
 	from kamra.ledger import _currency_places, home_currency
-	from kamra.payment_transfers import _remaining_transferable
 
 	holds = active_holds(doc.name, home_currency(doc.property), lock=True)
 	if None in holds.values():
 		frappe.throw("An existing refund has no verified home-currency amount.")
 	source = next(p for p in doc.payments if p.name == pe.kamra_correction_row)
-	remaining = _remaining_transferable(doc, source, _currency_places(doc.property))
+	remaining = remaining_refundable(doc, source, _currency_places(doc.property))
 	if sum(holds.values()) > Decimal(str(-folio_balance(doc))) or holds.get(source.name, 0) > remaining:
 		frappe.throw("The request exceeds the available folio or receipt credit.")
 
@@ -622,7 +630,7 @@ def _legacy_withdraw_action(pe, transitions):
 
 
 def withdraw(payment_entry, reason=""):
-	pe, doc = locked_request(payment_entry, allow_unrecorded=True)
+	pe, doc = locked_request(payment_entry, allow_unrecorded=True, for_withdrawal=True)
 	if pe.owner != frappe.session.user or pe.docstatus:
 		frappe.throw("Only the requester can withdraw a draft refund.", frappe.PermissionError)
 	if pe.workflow_state == "Draft":
@@ -657,7 +665,6 @@ def options(doc):
 	from kamra.cashier import till_state
 	from kamra.ledger import _currency_places, home_currency
 	from kamra.masters import default_mode_for_tender, payment_tender_type
-	from kamra.payment_transfers import _remaining_transferable
 	from kamra.settings import get_setting
 
 	prop = doc.property
@@ -803,7 +810,7 @@ def options(doc):
 	for p in doc.payments:
 		if p.amount <= 0 or p.payment_kind == "Security Deposit" or (bridge and not p.get("payment_entry")):
 			continue
-		left = float(_remaining_transferable(doc, p, places))
+		left = float(remaining_refundable(doc, p, places))
 		held = reserved.get(p.name, 0)
 		held = float(held) if held is not None else None
 		tenders.append(
@@ -915,7 +922,13 @@ def checkout_blocks(plan, guest_folios):
 
 	blocks = {}
 	for folio, amount in credits.items():
-		block = options(frappe.get_doc("Folio", folio))
+		try:
+			block = options(frappe.get_doc("Folio", folio))
+		except frappe.PermissionError as exc:
+			# Remove the handled denial from Frappe's messages for the checkout response.
+			if getattr(exc, "__frappe_exc_id", None):
+				frappe.clear_last_message()
+			continue
 		if not amount and not block["pending_requests"]:
 			continue
 		held_credit = max(0, block["due"] - block["available"])

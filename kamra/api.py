@@ -2140,7 +2140,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	from kamra.folio import payment_folio_for_update
 	key = (idempotency_key or "").strip() or None
 	doc = payment_folio_for_update(folio, lock_standalone=True)
-	from kamra.refunds import guard_local
+	from kamra.refunds import guard_local, remaining_refundable
 	guard_local(doc)
 	if key and any(p.get("idempotency_key") == key for p in doc.payments):
 		from kamra.folio import settlement_balance
@@ -2164,7 +2164,6 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 
 	home = home_currency(doc.property)
 	raw_places = _currency_places(doc.property)
-	places = max(raw_places, 2)
 	req_ccy = (currency or "").strip().upper()
 	foreign = bool(req_ccy and req_ccy != home)
 	fx_meta: dict | None = None
@@ -2176,8 +2175,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		if pay.payment_kind == "Security Deposit":
 			frappe.throw(_("A security deposit is refunded from the stay's "
 			               "deposit (refund_deposit), not from the bill."))
-		from kamra.payment_transfers import _remaining_transferable
-		left_dec = _remaining_transferable(doc, pay, places)
+		left_dec = remaining_refundable(doc, pay, raw_places)
 		if left_dec <= 0:
 			frappe.throw(_("This payment is already refunded in full."))
 		pay_tender = payment_tender_type(pay.mode, doc.property)
