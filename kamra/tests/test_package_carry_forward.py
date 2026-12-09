@@ -16,7 +16,7 @@ class Row(dict):
 
 class TestPackageCarryForward(unittest.TestCase):
 	def setUp(self):
-		self.res = Row(name="RES", property="Hotel", meal_plan="Breakfast", check_out_date="2026-03-03")
+		self.res = Row(name="RES", status="Checked In", property="Hotel", meal_plan="Breakfast", check_out_date="2026-03-03")
 		self.conn = sqlite3.connect(":memory:")
 		self.addCleanup(self.conn.close)
 		self.conn.execute("CREATE TABLE tabReservation (name TEXT)")
@@ -124,9 +124,13 @@ class TestPackageCarryForward(unittest.TestCase):
 		return [(row["name"], row["absorbed"]) for row in result["allowance_rows"]]
 
 	def test_carry_forward_fifo(self):
-		self.assertEqual(self.consume(), [("B", 8), ("A", 4)])
+		self.assertEqual(self.consume(), [("A", 8), ("B", 4)])
 
 	def test_daily_only_matches_consumption_date(self):
 		self.res.pop("meal_plan")
 		self.assertEqual(self.consume(amount=8), [("C", 8)])
 		self.db.get_value.assert_not_called()
+
+	def test_mixed_expiries_use_business_date_then_name(self):
+		self.set_value("Reservation Package Allowance", "B", {"valid_until": "2026-03-02"})
+		self.assertEqual(self.consume(), [("A", 8), ("B", 4)])
