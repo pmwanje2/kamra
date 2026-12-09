@@ -1,3 +1,4 @@
+import PackageAllowancesCard from "../components/PackageAllowancesCard"
 import { BillingActions, useBillingDocuments } from "../components/BillingOutput"
 import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
@@ -1103,6 +1104,7 @@ function LiveFolioView() {
 
       {stay.reservation && (
         <div className="mb-4 print:hidden">
+          <PackageAllowancesCard key={stay.reservation} reservation={stay.reservation} roles={roles} />
           <LinkedRecords doctype="Reservation" name={stay.reservation}
             currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale} />
         </div>

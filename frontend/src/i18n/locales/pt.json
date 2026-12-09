@@ -7778,5 +7778,19 @@
   "Refund {amount} to {mode}": "Reembolsar {amount} por {mode}",
   "Request supervisor approval": "Solicitar aprovação do supervisor",
   "Pending Approval": "Aguardando aprovação",
-  "Refund Approved": "Reembolso aprovado"
+  "Refund Approved": "Reembolso aprovado",
+  "Package allowances": "Créditos do pacote",
+  "Reconcile allowances": "Conciliar créditos",
+  "Element": "Elemento",
+  "Usable dates": "Período de uso",
+  "Allocated": "Alocado",
+  "POS check": "Conta do PDV",
+  "Breakage": "Saldo expirado sem uso",
+  "Ledger in sync": "Razão conciliado",
+  "Ledger variance": "Diferença no razão",
+  "Adjusted": "Ajustado",
+  "Orphan": "Sem direito correspondente",
+  "Holiday Package takes precedence over Meal Plan.": "O pacote de férias tem prioridade sobre o plano de refeições.",
+  "Past nights require a second approver.": "Noites anteriores exigem um segundo aprovador.",
+  "No changes": "Sem alterações"
 }

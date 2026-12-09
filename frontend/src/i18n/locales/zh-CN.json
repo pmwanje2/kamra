@@ -7853,5 +7853,19 @@
   "Refund {amount} to {mode}": "通过{mode}退还 {amount}",
   "Request supervisor approval": "请求主管审批",
   "Pending Approval": "待审批",
-  "Refund Approved": "退款已批准"
+  "Refund Approved": "退款已批准",
+  "Package allowances": "套餐额度",
+  "Reconcile allowances": "核对额度",
+  "Element": "项目",
+  "Usable dates": "可用日期",
+  "Allocated": "已分配",
+  "POS check": "销售点账单",
+  "Breakage": "过期未用金额",
+  "Ledger in sync": "账簿相符",
+  "Ledger variance": "账簿差额",
+  "Adjusted": "已调整",
+  "Orphan": "无对应权益",
+  "Holiday Package takes precedence over Meal Plan.": "度假套餐优先于餐饮计划。",
+  "Past nights require a second approver.": "过去的房晚需要第二人批准。",
+  "No changes": "无变更"
 }

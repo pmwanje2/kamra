@@ -1,3 +1,4 @@
+import PackageAllowancesCard from "../components/PackageAllowancesCard"
 import { roomNumberFromKey } from "../lib/utils"
 import { lazy, Suspense, useCallback, useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
@@ -634,6 +635,7 @@ export default function ReservationDetail({
 
       {/* Pack 2 slot: <ReservationAlertsBanner /> / <ReservationTracesCard /> / <FixedChargesCard /> */}
 
+      <PackageAllowancesCard key={d.name} reservation={d.name} roles={roles} />
       {d.deposit && (d.deposit.can_take || d.deposit.paid > 0) && (
         <DepositPanel
           property={d.property}

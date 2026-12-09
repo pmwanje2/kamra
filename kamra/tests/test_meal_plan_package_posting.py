@@ -8,6 +8,7 @@ from kamra.tests.audit_fixtures import (
 	TODAY,
 	AuditTestCase,
 	d,
+	ensure_user,
 	guest_folio,
 	make_property,
 	make_reservation,
@@ -292,6 +293,12 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			packages.reconcile_package_allowances(res.name, "apply", frappe.session.user, "1234")
 		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+		supervisor = ensure_user("allowance-supervisor@example.com", ["Hotel Admin"])
+		frappe.get_doc({"doctype": "Cashier PIN", "user": supervisor, "pin": "2857"}).insert(ignore_permissions=True)
+		packages.reconcile_package_allowances(res.name, "apply", supervisor, "2857")
+		self.assertEqual(packages.package_allowance_summary(res.name)["total_allocated"], 40)
+		self.assertTrue(frappe.db.exists("Agent Action Log", {"reference_name": res.name, "approver": supervisor,
+		                                                     "action_type": "reconcile_package_allowances"}))
 
 	def test_role_refusal(self):
 		res = self.advance_stay()
@@ -305,3 +312,6 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		row = summary["rows"][0]
 		self.assertEqual((row.element, str(row.night_date), row.remaining_amount, row.source_refs),
 		                 ("Breakfast", d(0), 20, []))
+		frappe.db.delete("Folio Ledger Entry", {"ledger": "Package", "source_name": row.name})
+		self.assertEqual(packages.package_allowance_summary(res.name)["ledger_tie"],
+		                 dict(in_sync=False, ledger_balance=0, rows_remaining=20, variance=-20))

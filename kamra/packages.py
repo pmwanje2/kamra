@@ -300,7 +300,7 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 		mult = _element_multiplier(el.get("allowance_basis") or "Per Adult Night", adults, children)
 		amt = _quantize(_dec(el.get("unit_allowance")) * Decimal(mult), unit)
 		spent = _quantize((redeemed or {}).get(el.name), unit)
-		if amt <= 0 and not spent:
+		if amt <= 0 and not spent and el.name not in (redeemed or {}):
 			continue
 		included = 1 if cint(el.get("included_in_rate")) else 0
 		el_gst = flt(el.get("gst_rate"))
@@ -405,7 +405,7 @@ def void_unsold_provisional(res, *, day=None, from_date=None, through=None, keep
 		.on(charge.idempotency_key == allowance.idempotency_key)
 		.select(allowance.name)
 		.where((allowance.reservation == res.name) & (allowance.property == res.property)
-			& allowance.status.isin(["Open", "Consumed"])
+			& (allowance.reconciled_sale == 0) & allowance.status.isin(["Open", "Consumed"])
 			& allowance.idempotency_key.like("pkg:%") & charge.name.isnull()))
 	if day is not None:
 		query = query.where(allowance.business_date == day)
@@ -830,7 +830,7 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 		SELECT name, allocated_amount, consumed_amount
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s AND status = 'Open'
-		    AND NOT (COALESCE(idempotency_key, '') LIKE 'pkg:%%'
+		    AND NOT (COALESCE(reconciled_sale, 0) = 0 AND COALESCE(idempotency_key, '') LIKE 'pkg:%%'
 		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` charge
 		            WHERE charge.idempotency_key = `tabReservation Package Allowance`.idempotency_key))
 	"""
@@ -929,25 +929,53 @@ def package_allowance_summary(reservation: str) -> dict:
 			"name", "holiday_package", "meal_plan", "element_name", "element_type",
 			"transaction_code", "charge_type", "business_date", "consumption_day", "consumption_date", "valid_until",
 			"allocated_amount", "consumed_amount", "overage_amount",
-			"breakage_amount", "status", "settled_on",
+			"breakage_amount", "status", "settled_on", "consumed_refs",
 		],
 		order_by="business_date asc, creation asc",
 	)
 	carry_forward = _carries_forward_within_stay(res)
 	for row in rows:
+		row.element = row.element_name
+		row.night_date = row.business_date
+		row.source_refs = _parse_consumed_refs(row.pop("consumed_refs", None))
+		row.remaining_amount = float(max(0, _quantize(row.allocated_amount, unit)
+			- _quantize(row.consumed_amount, unit))) if row.status == "Open" else 0
 		row.valid_from_date, row.valid_to_date = _consumption_window(row, res.check_out_date, carry_forward)
+	# Outlet connectors can also supply opaque references. Only offer a document
+	# link when the check belongs to this property or one of this stay's folios.
+	refs = {ref for row in rows for ref in row.source_refs}
+	source_documents = {}
+	if refs:
+		source_documents.update(dict.fromkeys(frappe.get_all("POS Order",
+			filters={"property": res.property, "name": ("in", sorted(refs))}, pluck="name"), "POS Order"))
+		if frappe.db.exists("DocType", "POS Invoice") and frappe.get_meta("POS Invoice").has_field("kamra_ref"):
+			folios = frappe.get_all("Folio", filters={"reservation": res.name, "property": res.property}, pluck="name")
+			if folios:
+				source_documents.update(dict.fromkeys(frappe.get_all("POS Invoice",
+					filters={"kamra_ref": ("in", folios), "name": ("in", sorted(refs))}, pluck="name"), "POS Invoice"))
 	allocated = sum((_quantize(r.allocated_amount, unit) for r in rows), Decimal(0))
 	consumed = sum((_quantize(r.consumed_amount, unit) for r in rows), Decimal(0))
 	overage = sum((_quantize(r.overage_amount, unit) for r in rows), Decimal(0))
 	breakage = sum((_quantize(r.breakage_amount, unit) for r in rows), Decimal(0))
-	remaining = sum(
-		(
-			max(Decimal(0), _quantize(r.allocated_amount, unit) - _quantize(r.consumed_amount, unit))
-			for r in rows if r.status == "Open"
-		),
-		Decimal(0),
-	)
+	remaining = sum((_dec(row.remaining_amount) for row in rows), Decimal(0))
+	balance = frappe.db.sql("""
+		SELECT COALESCE(SUM(le.credit - le.debit), 0)
+		FROM `tabFolio Ledger Entry` le JOIN `tabFolio` f ON f.name = le.folio
+		WHERE le.ledger = 'Package' AND le.property = %s AND f.reservation = %s
+	""", (res.property, res.name))[0][0]
+	variance = _quantize(balance, unit) - remaining
+	holiday_precedence = bool(res.get("meal_plan") and any(row.holiday_package for row in rows))
+	if res.get("meal_plan") and not holiday_precedence:
+		package = active_package_for_reservation(res)
+		holiday_precedence = bool(package and package.doctype == "Holiday Package")
 	return {
+		"source_documents": source_documents,
+		"total_allocated": float(allocated), "total_consumed": float(consumed),
+		"total_remaining": float(remaining), "total_breakage": float(breakage),
+		"ledger_tie": {"in_sync": variance == 0, "ledger_balance": float(balance),
+		               "rows_remaining": float(remaining), "variance": float(variance)},
+		"holiday_precedence": holiday_precedence,
+		"precedence_note": _("Holiday Package takes precedence over Meal Plan.") if holiday_precedence else None,
 		"reservation": res.name,
 		"property": res.property,
 		"currency": home_currency(res.property),
@@ -1259,3 +1287,90 @@ def set_reservation_package_display_mode(reservation: str, display_mode: str = "
 		rationale=f"Package folio display mode set to {val or 'Package Default'}",
 	)
 	return {"ok": True, "reservation": res.name, "package_display_mode": val}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Hotel Admin", "Revenue Manager")
+def reconcile_package_allowances(reservation: str, mode="preview", supervisor_user=None, supervisor_pin=None):
+	"""Reconcile sold-night entitlements without changing the sale recorded on the folio."""
+	from kamra.authz import verify_supervisor
+	from kamra.folio import allowance_night_split, posted_room_nights
+	from kamra.ledger import record_package_allowance
+	from kamra.savings import log_action
+
+	if not {"Hotel Admin", "Revenue Manager"}.intersection(frappe.get_roles()):
+		frappe.throw(_("Reconciliation requires Hotel Admin or Revenue Manager."), frappe.PermissionError)
+	if mode not in ("preview", "apply"):
+		frappe.throw(_("Select preview or apply."))
+	apply = mode == "apply"
+	res = _get_reservation_checked(reservation, for_update=apply)
+	# A second apply may have waited on the reservation. Read its committed
+	# entitlements and the property's current business date under the same lock.
+	today = getdate(frappe.db.get_value("Property", res.property, "business_date", for_update=apply)
+	                or get_business_date(res.property))
+	rows = frappe.qb.get_query("Reservation Package Allowance",
+		filters={"reservation": res.name, "property": res.property},
+		fields=["name", "business_date", "package_element", "element_name", "status", "idempotency_key",
+		        "consumed_amount", "allocated_amount"], order_by="business_date, name",
+		for_update=apply, ignore_permissions=True).run(as_dict=True)
+	by_element = {(str(row.business_date), row.package_element): row for row in rows}
+	by_key = {row.idempotency_key: row for row in rows if row.idempotency_key}
+	sold = {str(day) for day in posted_room_nights(res.name, lock=apply)}
+	days = sold | {str(row.business_date) for row in rows if row.status == "Open"}
+	missing, adjusted, orphan = [], [], []
+	writes = []
+	matched = set()
+	for day in sorted(days):
+		if res.get("share_group_id") or not (str(res.check_in_date) <= day <= str(res.check_out_date)):
+			continue
+		if day == str(res.check_out_date) and not res.get("is_day_use"):
+			continue
+		pkg = active_package_for_reservation(res, day)
+		if not pkg:
+			continue
+		redeemed = {element: row.consumed_amount for (night, element), row in by_element.items()
+		            if night == day and row.status in ("Consumed", "Open")}
+		for item in allowance_night_split(res, pkg, day, redeemed)["elements"]:
+			key = item["idempotency_key"]
+			row = by_key.get(key) or by_element.get((day, item["element_row"]))
+			if row:
+				matched.add(row.name)
+			if day not in sold or (row and row.status in ("Settled", "Voided")):
+				continue
+			amount = item["amount"]
+			if (not row and not amount) or (row and _dec(row.allocated_amount) == amount):
+				continue
+			change = {"night_date": day, "element": item["element_name"], "amount": float(amount),
+			          "previous_amount": float(row.allocated_amount) if row else 0}
+			(adjusted if row else missing).append(change)
+			writes.append((day, pkg, item, row))
+	for row in rows:
+		if row.status == "Open" and row.name not in matched:
+			orphan.append({"night_date": str(row.business_date), "element": row.element_name,
+			               "amount": float(row.allocated_amount)})
+	past = any(getdate(day) < today for day, _, _, _ in writes)
+	result = dict(missing=missing, adjusted=adjusted, orphan=orphan, requires_approval=past)
+	approver = None
+	if apply:
+		if past:
+			approval_amount = sum(abs(_dec(change["amount"]) - _dec(change["previous_amount"]))
+			                      for change in missing + adjusted if getdate(change["night_date"]) < today)
+			approver = verify_supervisor(res.property, supervisor_user, supervisor_pin, requester=frappe.session.user,
+				amount=float(approval_amount), currency=home_currency(res.property),
+				reference_doctype="Reservation", reference_name=res.name, action="reconcile_package_allowances")
+		for day, pkg, item, row in writes:
+			if row:
+				delta = item["amount"] - _dec(row.allocated_amount)
+				record_package_allowance(res, row.name, credit=max(0, delta), debit=max(0, -delta),
+					opening=_dec(row.allocated_amount) - _dec(row.consumed_amount))
+				frappe.db.set_value("Reservation Package Allowance", row.name, {
+					"allocated_amount": float(item["amount"]), "idempotency_key": item["idempotency_key"],
+					"reconciled_sale": 1, "status": "Consumed" if item["amount"] == _dec(row.consumed_amount) else "Open",
+				})
+			else:
+				name = _ensure_allowance_record(res, pkg, item, day)
+				frappe.db.set_value("Reservation Package Allowance", name, "reconciled_sale", 1)
+	log_action("reconcile_package_allowances", "Reservation", res.name, res.property, approver=approver,
+		rationale=f"{mode}: {len(missing)} missing, {len(adjusted)} adjusted, {len(orphan)} orphan",
+		after_snapshot=result, strict=True)
+	return result

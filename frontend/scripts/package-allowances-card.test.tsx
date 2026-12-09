@@ -24,7 +24,7 @@ async function render(roles = ["Revenue Manager"]) {
       valid_until: "2026-03-03", allocated_amount: 10, consumed_amount: 0, remaining_amount: 10,
       status, source_refs: ["POS-22"],
     })), total_allocated: 40, total_consumed: 10, total_remaining: 20, total_breakage: 10,
-    currency: "USD", ledger_tie: { in_sync: true, ledger_balance: 20, rows_remaining: 20, variance: 0 },
+    currency: "USD", source_documents: { "POS-22": "POS Order" }, ledger_tie: { in_sync: true, ledger_balance: 20, rows_remaining: 20, variance: 0 },
   } : { missing: [{ element: "Lunch", night_date: "2026-02-28", amount: 25 }],
     adjusted: [], orphan: [], requires_approval: true })
   await act(async () => root.render(<Card reservation="RES" roles={roles} />))
@@ -34,6 +34,7 @@ it("shows night rows, usable dates, consumption references, statuses, totals and
   await render(["Finance"])
   for (const label of ["Breakfast", "2026-03-01", "2026-03-02", "2026-03-03", "Open", "Used", "Expired",
     "Voided", "POS-22", "40", "Ledger in sync"]) expect(host.textContent).toContain(label)
+  expect(host.querySelector("a")?.getAttribute("href")).toBe("/printview?doctype=POS+Order&name=POS-22")
   expect(host.textContent).not.toContain("Reconcile allowances")
 })
 

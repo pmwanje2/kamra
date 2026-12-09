@@ -8358,5 +8358,19 @@
   "Refund {amount} to {mode}": "Rembourser {amount} via {mode}",
   "Request supervisor approval": "Demander l’approbation du responsable",
   "Pending Approval": "En attente d’approbation",
-  "Refund Approved": "Remboursement approuvé"
+  "Refund Approved": "Remboursement approuvé",
+  "Package allowances": "Crédits du forfait",
+  "Reconcile allowances": "Rapprocher les crédits",
+  "Element": "Élément",
+  "Usable dates": "Dates de validité",
+  "Allocated": "Alloué",
+  "POS check": "Ticket de caisse",
+  "Breakage": "Crédits expirés inutilisés",
+  "Ledger in sync": "Grand livre concordant",
+  "Ledger variance": "Écart du grand livre",
+  "Adjusted": "Ajusté",
+  "Orphan": "Sans droit correspondant",
+  "Holiday Package takes precedence over Meal Plan.": "Le forfait vacances est prioritaire sur la formule de repas.",
+  "Past nights require a second approver.": "Les nuitées passées exigent un second approbateur.",
+  "No changes": "Aucune modification"
 }

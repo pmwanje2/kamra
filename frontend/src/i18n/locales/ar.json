@@ -7884,5 +7884,19 @@
   "Refund {amount} to {mode}": "رد {amount} عبر {mode}",
   "Request supervisor approval": "طلب موافقة المشرف",
   "Pending Approval": "بانتظار الموافقة",
-  "Refund Approved": "تمت الموافقة على رد المبلغ"
+  "Refund Approved": "تمت الموافقة على رد المبلغ",
+  "Package allowances": "مخصصات الباقة",
+  "Reconcile allowances": "تسوية المخصصات",
+  "Element": "عنصر",
+  "Usable dates": "فترة الاستخدام",
+  "Allocated": "مخصص",
+  "POS check": "فاتورة نقطة البيع",
+  "Breakage": "رصيد منتهي غير مستخدم",
+  "Ledger in sync": "دفتر الأستاذ مطابق",
+  "Ledger variance": "فرق دفتر الأستاذ",
+  "Adjusted": "معدّل",
+  "Orphan": "بلا استحقاق مطابق",
+  "Holiday Package takes precedence over Meal Plan.": "تكون الأولوية لباقة العطلة على خطة الوجبات.",
+  "Past nights require a second approver.": "تتطلب الليالي السابقة موافقة شخص ثانٍ.",
+  "No changes": "لا تغييرات"
 }
