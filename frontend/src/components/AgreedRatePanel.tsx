@@ -289,6 +289,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
         ...(isForeign || activeOverrideCurrency !== homeCur ? { override_currency: activeOverrideCurrency } : {}),
         reason_code: reasonCode,
         reason: reason.trim(),
+        expected_modified: preview.expected_modified,
         confirm_price: preview.needs_confirmation ? 1 : 0,
         supervisor: askSupervisor ? supervisor : undefined,
         pin: askSupervisor ? pin.trim() : undefined,
@@ -550,13 +551,13 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
             </label>
           )}
           {preview.charged_nights?.nights.filter(n => n.action === "adjust_today").map(n => {
-            const fx = preview.fx_rate || 0
+            const fx = n.fx_rate || preview.fx_rate || 0
             const foreign = fx > 0 && activeOverrideCurrency !== homeCur
             return <p key={n.date} className="text-sm tabular-nums">
               {formatDate(n.date)} {t("Charged")} {foreign ? money(n.charged / fx, activeOverrideCurrency) : money(n.charged)}
               {" → "}{foreign ? money(n.new / fx, activeOverrideCurrency) : money(n.new)}
               {" "}{foreign && signed(n.delta / fx, activeOverrideCurrency)} ({signed(n.delta)}){" "}
-              {t("posts today {date}", { date: formatDate(preview.business_date) })}
+              {t("before tax")}{" · "}{t("posts today {date}", { date: formatDate(preview.business_date) })}
             </p>
           })}
         </>
@@ -575,7 +576,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
       {askSupervisor && preview && (
         <SupervisorSignOff approverLabel={preview.needs_raise_approval ? t("Approver") : undefined} supervisors={preview.supervisors} supervisor={supervisor} pin={pin}
           onSupervisor={user => { setSupervisor(user); setPin("") }} onPin={setPin}
-          reason={preview.needs_raise_approval ? t("Revenue Manager / Hotel Admin approval is required for this raise.") : preview.discount_governance?.comp
+          reason={preview.needs_credit_approval ? t("Creating guest credit requires a distinct supervisor's PIN.") : preview.needs_raise_approval ? t("Revenue Manager / Hotel Admin approval is required for this raise.") : preview.discount_governance?.comp
             ? t("A 100% discount (comp) needs a manager's sign-off.")
             : <>
                 {preview.needs_supervisor && preview.reduction_pct > preview.limit_pct

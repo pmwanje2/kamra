@@ -1056,12 +1056,12 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 
 
 def window_folio(reservation: str | None = None, group_booking: str | None = None,
-                 window_no: int = 1, *, for_update=False) -> str:
+                 window_no: int = 1, *, for_update=False, existing_only=False) -> str | None:
 	"""The open folio of one window. When the window's folio was closed
 	(invoiced), a new one opens for it with the same payee; a window never
 	used opens now (a stay's window 1 through open_folio, with its one-time
 	fees)."""
-	if group_booking:
+	if group_booking and not existing_only:
 		# Direct routed postings also serialize on the group before its window.
 		frappe.db.get_value("Group Booking", group_booking, "name", for_update=True)
 	key = _window_key(reservation, group_booking)
@@ -1070,7 +1070,7 @@ def window_folio(reservation: str | None = None, group_booking: str | None = Non
 	if frappe.get_meta("Folio").has_field("sales_invoice"):
 		open_filters["sales_invoice"] = ("is", "not set")
 	current = frappe.db.get_value("Folio", open_filters, "name", for_update=for_update, order_by="creation desc")
-	if current:
+	if current or existing_only:
 		return current
 	last = frappe.db.get_value("Folio", {**key, "window_no": n},
 	                           ["folio_type", "bill_to_name", "share_prearrival", *WINDOW_FIELDS],
@@ -2547,7 +2547,7 @@ def charged_nights(reservation_name: str) -> dict:
 		"""
 		SELECT COALESCE(fc.stay_date, fc.posting_date) AS night,
 		       fc.charge_type, fc.amount, fc.gst_rate, fc.gst_amount, fc.tax_as_posted,
-		       fc.idempotency_key, fc.parent, fc.share_room,
+		       fc.idempotency_key, fc.parent, fc.share_room, fc.contract_currency, fc.contract_fx_rate, fc.contract_fx_date,
 		       CASE WHEN """ + NOT_VOIDED + """ THEN 1 ELSE 0 END AS live
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
@@ -2577,6 +2577,13 @@ def charged_nights(reservation_name: str) -> dict:
 			pkg_nights.add(key)
 		n = out.setdefault(key, {"base": 0.0, "tax": 0.0, "levy_base": 0.0,
 		                         "levy_tax": 0.0, "folio": r.parent})
+		if r.live and r.charge_type == "Room" and key not in pkg_nights:
+			# The rounded tax amount can imply a different percentage by a
+			# hundredth. Retain the billed rate for a manual gross reprice.
+			n.setdefault("posted_gst_rate", float(r.gst_rate or 0))
+		if r.live and r.charge_type == "Room" and r.contract_currency and r.contract_fx_rate and not n.get("contract_fx_rate"):
+			n.update(contract_currency=r.contract_currency, contract_fx_rate=float(r.contract_fx_rate),
+			         contract_fx_date=r.contract_fx_date)
 		n["base"] += amount
 		n["tax"] += tax
 		if r.share_room:
@@ -2625,36 +2632,65 @@ def charged_nights(reservation_name: str) -> dict:
 	return out
 
 
-def post_rate_lines(reservation, lines: list) -> None:
-	"""Post rate-change / rate-correction lines (from
-	Reservation.hold_charged_nights) on the folio each night went to, dated
-	the business date. Posted lines are never edited or deleted; a night
-	whose folio has since been invoiced takes its line on the open folio."""
+def _rate_line_folios(reservation, lines, *, posting):
+	"""Stage adjustments on their actual billing windows, and measure new guest credit."""
 	from kamra.business_date import get_business_date
+	from kamra.ledger import _money
 	from kamra.room_statistics import posted_night_category
 	day = get_business_date(reservation.property)
-	folios: dict = {}
+	folios, previous, targets = {}, {}, {}
 	for line in lines:
-		name = line["folio"]
-		if frappe.db.get_value("Folio", name, "status") == "Closed":
-			name = open_line_target(reservation, "Room")
-		if name not in folios:
-			folios[name] = frappe.get_doc("Folio", name)
-		folios[name].append("charges", {
-			"posting_date": day,
-			"stay_date": line["night"],
-			"charge_type": RATE_ADJUSTMENT,
+		source = line["folio"]
+		if source not in targets:
+			doc = frappe.get_doc("Folio", source, for_update=posting)
+			name = source
+			if _is_closed_or_invoiced(doc):
+				group = doc.group_booking if doc.folio_type == "Group" else None
+				window = doc.window_no or 1
+				name = window_folio(None if group else reservation.name, group, window,
+				                    for_update=posting, existing_only=not posting)
+				if name:
+					doc = frappe.get_doc("Folio", name, for_update=posting)
+				else:
+					# Preview of a successor window which will open only at save.
+					name = (group or reservation.name, window)
+					doc = frappe.get_doc({"doctype": "Folio", "property": reservation.property,
+					                      "folio_type": doc.folio_type, "status": "Open"})
+			targets[source] = name
+			if name not in folios:
+				folios[name] = doc
+				_recalculate(doc)
+				previous[name] = _money(doc.balance)
+		doc = folios[targets[source]]
+		doc.append("charges", {
+			"posting_date": day, "stay_date": line["night"], "charge_type": RATE_ADJUSTMENT,
 			"reservation": reservation.name,
-			"rate_category": posted_night_category(
-				reservation.property, reservation.name, line["night"]),
-			"description": line["description"],
-			"qty": 1,
-			"rate": line["amount"],
-			"amount": line["amount"],
-			"gst_rate": line["gst_rate"],
-			"auto_posted": 1,
+			"rate_category": posted_night_category(reservation.property, reservation.name, line["night"]) if posting else None,
+			"description": line["description"], "auto_posted": 1, "qty": 1,
+			"rate": line["amount"], "amount": line["amount"], "gst_rate": line["gst_rate"],
+			**{key: line[key] for key in (*CONTRACT_FX_FIELDS, "tax_as_posted", "gst_amount") if key in line},
 		})
-	save_folios(folios)
+	credit = Decimal(0)
+	for name, doc in folios.items():
+		_recalculate(doc)
+		credit += max(Decimal(0), min(previous[name], Decimal(0)) - _money(doc.balance))
+	return folios, float(credit)
+
+
+def rate_adjustment_credit(reservation, lines):
+	if not any(line["amount"] < 0 or line.get("gst_amount", 0) < 0 for line in lines):
+		return 0
+	return _rate_line_folios(reservation, lines, posting=False)[1]
+
+
+def post_rate_lines(reservation, lines: list) -> None:
+	"""Recheck credit under the window locks and commit the adjustment with its ledger entry."""
+	from kamra.ledger import save_folio
+	folios, credit = _rate_line_folios(reservation, lines, posting=True)
+	if reservation.flags.get("kamra_agreed_rate_override") and credit > (reservation.flags.get("approved_rate_credit") or 0):
+		frappe.throw(frappe._("Creating guest credit requires a distinct supervisor's PIN."), frappe.PermissionError)
+	for doc in folios.values():
+		save_folio(doc)
 
 
 def save_folios(folios: dict):

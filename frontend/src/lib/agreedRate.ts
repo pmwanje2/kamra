@@ -50,10 +50,12 @@ export interface AgreedRatePreview {
   limit_pct: number
   /** a Revenue Manager / Hotel Admin sets any positive rate */
   can_set_rate: boolean
+  expected_modified?: string
+  needs_credit_approval?: boolean
   needs_raise_approval?: boolean
   charged_night_policy?: string
   business_date?: string
-  charged_nights?: { nights: {date: string; charged: number; new: number; delta: number; action: string}[] }
+  charged_nights?: { nights: {date: string; charged: number; new: number; delta: number; fx_rate?: number; action: string}[] }
   raise_allowed?: boolean
   raise_limit_pct?: number
   allowed_currencies?: (string | {currency:string;status?:string})[]
@@ -84,12 +86,13 @@ export interface AgreedRateRow {
 /** Each night: the rate the folio bills now, the agreed one, the difference. */
 export function agreedRateRows(
   current: { date: string; rate: number }[],
-  preview: Pick<AgreedRatePreview, "nights">,
+  preview: Pick<AgreedRatePreview, "nights" | "charged_nights">,
   currencyOrDecimals?: string | number,
 ): AgreedRateRow[] {
   const was = new Map(current.map((n) => [n.date, n.rate]))
+  const posted = new Map(preview.charged_nights?.nights.map(n => [n.date, n.charged]))
   return preview.nights.map((n) => {
-    const before = was.get(n.date) ?? 0
+    const before = posted.get(n.date) ?? was.get(n.date) ?? 0
     return { date: n.date, was: before, now: n.rate, diff: roundMoney(n.rate - before, currencyOrDecimals) }
   })
 }
@@ -116,6 +119,6 @@ export function agreedRateReady(s: {
  * limit or its reason code needs one, or the stay's discount on the new rate
  * needs one (a full comp, a manager's included). */
 export function agreedRateNeedsSupervisor(p: AgreedRatePreview, codeNeedsSupervisor: boolean): boolean {
-  return !!p.needs_raise_approval || !!p.discount_governance?.needs_supervisor
+  return !!p.needs_credit_approval || !!p.needs_raise_approval || !!p.discount_governance?.needs_supervisor
     || (!p.can_set_rate && (p.needs_supervisor || codeNeedsSupervisor))
 }

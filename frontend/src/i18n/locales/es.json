@@ -7906,5 +7906,6 @@
   "Post the difference today": "Contabilizar la diferencia hoy",
   "posts today {date}": "se contabiliza hoy {date}",
   "Revenue Manager / Hotel Admin approval is required for this raise.": "Este aumento requiere la aprobación del responsable de ingresos o del administrador del hotel.",
-  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "La diferencia de esta estancia se debe al tipo de cambio. Utilice Liquidar diferencia al registrar la salida."
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "La diferencia de esta estancia se debe al tipo de cambio. Utilice Liquidar diferencia al registrar la salida.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Crear un saldo a favor del huésped requiere el PIN de otro supervisor."
 }

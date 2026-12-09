@@ -2856,6 +2856,17 @@ class Reservation(Document):
 			})
 		return rows
 
+	def posted_agreed_entry(self, charged):
+		"""Translate a foreign agreed price at this room night's original posting rate."""
+		currency = self.flags.get("rate_override_currency")
+		if not currency or currency != charged.get("contract_currency") or flt(charged.get("contract_fx_rate")) <= 0:
+			return None
+		from decimal import Decimal
+
+		from kamra.pricing import property_currency, round_rate_amount
+		entry = Decimal(str(self.flags.rate_override_amount)) * Decimal(str(charged["contract_fx_rate"]))
+		return float(round_rate_amount(entry, 0, "Nearest", property_currency(self.property)))
+
 	def hold_charged_nights(self, rows: list[dict], correct: bool = False) -> dict:
 		"""Apply the property's rate-change policy to the nights already
 		charged (kamra.settings charged_night_rate_change). Nobody changes
@@ -2892,7 +2903,7 @@ class Reservation(Document):
 		from kamra.settings import get_setting
 		policy = "Keep charged nights" if move_cutoff else get_setting(
 			self.property, "charged_night_rate_change")
-		post_today = policy == "Post the difference today" and self.flags.get("post_rate_difference", True)
+		post_today = policy == "Post the difference today" and self.flags.get("post_rate_difference")
 		out["policy"] = policy
 		from kamra.pricing import entry_rate, night_rate_places, rates_include_tax
 		inclusive = rates_include_tax(self.property)
@@ -2918,7 +2929,22 @@ class Reservation(Document):
 			new = flt(parts["room_net"] if parts else row["rate"])
 			new_gst = flt(row["gst_rate"])
 			base, gst = c["base"], c["gst_rate"]
+			quoted_net = new
+			posted_entry = self.posted_agreed_entry(c) if post_today else None
+			if posted_entry is not None and not self.flags.get("manual_agreed_rate"):
+				if parts:
+					from kamra.ledger import minor_unit
+					from kamra.pricing import inclusive_levy_night
+					new = float(inclusive_levy_night(posted_entry, gst, prop, minor_unit(self.property))[0])
+				else:
+					new = round(posted_entry / (1 + gst / 100 if inclusive else 1), places)
 			changed = round(new - base, places) != 0 if post_today else abs(new - base) >= tol
+			tax_delta = None
+			if post_today and inclusive and self.flags.get("manual_agreed_rate"):
+				gst = new_gst
+				target_tax = parts["room_tax"] if parts else row["hand_price"] - new
+				tax_delta = round(target_tax - c["tax"], places)
+				changed = changed or bool(tax_delta)
 			changed = changed or (correct and abs(new_gst - gst) >= 0.01)
 			action = "kept" if changed else "same"
 			# A share night is a posted allocation, not this reservation's room quote.
@@ -2938,28 +2964,36 @@ class Reservation(Document):
 					 "amount": round(new - base, places), "gst_rate": gst,
 					 "description": f"Rate change: night of {night} {base:,.2f} to {new:,.2f}"})
 				if post_today:
-					out["lines"][-1]["requires_rate_reason"] = True
+					line = out["lines"][-1]
+					line["requires_rate_reason"] = True
+					if posted_entry is not None:
+						line.update({k: c[k] for k in ("contract_currency", "contract_fx_rate", "contract_fx_date")})
+					if tax_delta is not None:
+						line.update(tax_as_posted=1, gst_amount=tax_delta)
 				action = "adjust_today" if post_today else "credited"
 				base = new
 			# the folio's levy for the night stays as posted
 			# ponytail: the quote taxes its levy at the stay's average rate;
 			# a per-night levy rate here can differ by a rounding paisa
-			levy_new = parts["levy_net"] if parts else new * levy_pct + levy_fixed
-			out["base"] += (base - new) + (c["levy_base"] - levy_new)
+			levy_new = parts["levy_net"] if parts else quoted_net * levy_pct + levy_fixed
+			out["base"] += (base - quoted_net) + (c["levy_base"] - levy_new)
 			if parts:
 				room_tax = c.get("tax", parts["room_tax"]) + (base - c["base"]) * gst / 100
 				out["tax"] += room_tax - parts["room_tax"] + c["levy_tax"] - parts["levy_tax"]
 			else:
-				out["tax"] += (base * gst - new * new_gst) / 100 + c["levy_tax"] - (
+				out["tax"] += (base * gst - quoted_net * new_gst) / 100 + c["levy_tax"] - (
 					levy_new * new_gst / 100 if levy_taxed else 0)
-			if action != "same":
+			if action != "same" or self.flags.get("manual_agreed_rate"):
 				out["nights"].append({"date": night, "charged": c["base"],
-				                      "new": round(new, places), "delta": round(new - c["base"], places), "action": action})
+				                      "new": round(new, places), "delta": round(new - c["base"], places), "action": action,
+				                      **({"fx_rate": c["contract_fx_rate"]} if posted_entry is not None else {})})
 			# the night's base on the desk's basis, before the folio's figure
 			# replaces the quote's
 			entry = flt(entry_rate(new, new_gst, inclusive, places)) + flt(row.get("discount_amount"))
 			if parts:
-				if action == "kept" and was is not None:
+				if posted_entry is not None and action == "adjust_today":
+					row["rate"] = round(base + c["levy_base"], places)
+				elif action == "kept" and was is not None:
 					row["rate"], row["gst_rate"] = was.rate, was.gst_rate
 			else:
 				row["rate"], row["gst_rate"] = round(base, places), gst

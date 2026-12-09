@@ -8,7 +8,7 @@ from werkzeug.http import parse_options_header
 from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 from werkzeug.wrappers import Request, Response
 
-_APPROVAL_METHODS = {"kamra.api.check_in", "kamra.api.move_reservation", "kamra.api.move_room"}
+_APPROVAL_METHODS = {"kamra.api.check_in", "kamra.api.move_reservation", "kamra.api.move_room", "kamra.api.set_agreed_rate"}
 
 # Preserve duplicate and malformed parameters that parse_options_header discards.
 _TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
@@ -91,7 +91,7 @@ def _stage_body(environ, method):
 		if request.content_length or request.is_json:
 			raise BadRequest
 		return
-	# These three RPCs take scalar arguments and never upload files. Bound
+	# These RPCs take scalar arguments and never upload files. Bound
 	# parsing before a site has been opened, as Frappe does for form data.
 	request.max_content_length = 25 * 1024 * 1024
 	if request.is_json:
@@ -111,7 +111,8 @@ def _stage_body(environ, method):
 			not key.isidentifier() or isinstance(value, (dict, list)) for key, value in body.items()):
 		raise BadRequest
 	legacy = body.pop("supervisor_pin", None)
-	value = body.pop("pin_secret", legacy)
+	literal = body.pop("pin", legacy)
+	value = body.pop("pin_secret", literal)
 	if value is not None:
 		environ["kamra.approval_credential"] = (method, _protect_pin(value))
 	# Rebuild even a canonical request: denied sessions, error snapshots,

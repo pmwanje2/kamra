@@ -131,3 +131,11 @@ These documents were emailed within the last 60 seconds.,Dokumen ini telah dikir
 Billing documents for {0},Dokumen penagihan untuk {0}
 These billing documents have no permitted recipient in common.,Tidak ada penerima yang berwenang menerima semua dokumen penagihan ini.
 Choose only recipients linked to every selected document.,Pilih hanya penerima yang terkait dengan semua dokumen yang dipilih.
+KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Manajer pendapatan atau admin hotel harus menyetujui kenaikan ini dengan PIN mereka.
+Pick a Rate Change reason code for the adjustment.,Pilih kode alasan perubahan tarif untuk penyesuaian ini.
+"Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.","Biaya kamar diubah melalui tarif menginap. Gunakan Ubah tarif (selisih dibukukan hari ini) atau, saat check-out, Selesaikan selisih."
+This property does not permit the selected charged-night adjustment.,Properti ini tidak mengizinkan penyesuaian yang dipilih untuk malam yang sudah ditagih.
+This raise requires a Revenue Manager or Hotel Admin.,Kenaikan ini memerlukan manajer pendapatan atau admin hotel.
+Use Change rate and select a Rate Change reason to post the difference today.,Gunakan Ubah tarif dan pilih alasan perubahan tarif untuk membukukan selisih hari ini.
+This stay changed. Preview the rate again.,Data menginap telah berubah. Lihat kembali pratinjau tarif.
+Creating guest credit requires a distinct supervisor's PIN.,Pemberian kredit kepada tamu memerlukan PIN supervisor lain.

@@ -1277,5 +1277,9 @@
   "Post the difference today": "Differenz heute buchen",
   "posts today {date}": "wird heute ({date}) gebucht",
   "Revenue Manager / Hotel Admin approval is required for this raise.": "Diese Erhöhung muss vom Revenue Manager oder Hoteladministrator genehmigt werden.",
-  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Die Differenz für diesen Aufenthalt ergibt sich aus den Wechselkursen. Wählen Sie beim Check-out „Differenz ausgleichen“."
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Die Differenz für diesen Aufenthalt ergibt sich aus den Wechselkursen. Wählen Sie beim Check-out „Differenz ausgleichen“.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Für eine Gästegutschrift ist die PIN einer anderen Aufsichtsperson erforderlich.",
+  "Approver": "Genehmigende Person",
+  "Charged": "Berechnet",
+  "before tax": "vor Steuern"
 }

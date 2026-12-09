@@ -131,3 +131,11 @@ These documents were emailed within the last 60 seconds.,Diese Belege wurden in 
 Billing documents for {0},Abrechnungsbelege für {0}
 These billing documents have no permitted recipient in common.,Für diese Abrechnungsbelege gibt es keinen gemeinsamen berechtigten Empfänger.
 Choose only recipients linked to every selected document.,"Wählen Sie nur Empfänger, die allen ausgewählten Belegen zugeordnet sind."
+KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Ein Revenue Manager oder Hoteladministrator muss diese Erhöhung mit seiner PIN genehmigen.
+Pick a Rate Change reason code for the adjustment.,Wählen Sie für die Anpassung einen Grund aus der Kategorie Tarifänderung.
+"Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.",Zimmerbuchungen werden über den Aufenthaltstarif angepasst. Verwenden Sie „Tarif ändern“ (bucht die Differenz heute) oder beim Check-out „Differenz ausgleichen“.
+This property does not permit the selected charged-night adjustment.,Dieses Hotel erlaubt die gewählte Anpassung bereits abgerechneter Nächte nicht.
+This raise requires a Revenue Manager or Hotel Admin.,Diese Erhöhung erfordert einen Revenue Manager oder Hoteladministrator.
+Use Change rate and select a Rate Change reason to post the difference today.,"Wählen Sie „Tarif ändern“ und einen Tarifänderungsgrund, um die Differenz heute zu buchen."
+This stay changed. Preview the rate again.,Der Aufenthalt wurde geändert. Rufen Sie die Tarifvorschau erneut auf.
+Creating guest credit requires a distinct supervisor's PIN.,Für eine Gästegutschrift ist die PIN einer anderen Aufsichtsperson erforderlich.
