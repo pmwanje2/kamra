@@ -315,3 +315,91 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		frappe.db.delete("Folio Ledger Entry", {"ledger": "Package", "source_name": row.name})
 		self.assertEqual(packages.package_allowance_summary(res.name)["ledger_tie"],
 		                 dict(in_sync=False, ledger_balance=0, rows_remaining=20, variance=-20))
+
+	def apply_preview(self, res, *approval):
+		diff = packages.reconcile_package_allowances(res.name)
+		token = {"preview_digest": diff["preview_digest"]} if "preview_digest" in diff else {}
+		return packages.reconcile_package_allowances(res.name, "apply", *approval, **token)
+
+	def test_reconcile_fixed_stay_floor_follows_element_across_dates(self):
+		res = self.advance_stay()
+		element = frappe.get_doc("Meal Plan", res.meal_plan).package_elements[0]
+		element.db_set("allowance_basis", "Fixed Per Stay")
+		self.apply_preview(res)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name})
+		self.assertTrue(row.idempotency_key.endswith(":stay"))
+		self.assertEqual(row.allocated_amount, 10)
+		row.db_set("consumed_amount", 8)
+		from kamra.ledger import record_package_allowance
+		record_package_allowance(res, row.name, debit=8)
+		element.db_set({"posting_rhythm": "Last Night", "unit_allowance": 5})
+		self.apply_preview(res)
+		row.reload()
+		self.assertEqual((row.allocated_amount, row.consumed_amount, row.status), (8, 8, "Consumed"))
+		self.assertTrue(packages.package_allowance_summary(res.name)["ledger_tie"]["in_sync"])
+
+	def test_reconcile_addon_needs_standing_element_sale(self):
+		res = self.advance_stay()
+		element = frappe.get_doc("Meal Plan", res.meal_plan).package_elements[0]
+		element.db_set("included_in_rate", 0)
+		self.apply_preview(res)
+		self.assertEqual(packages.package_allowance_summary(res.name)["total_allocated"], 0)
+
+	def test_reconcile_plan_switch_preserves_single_open_entitlement(self):
+		res = self.advance_stay()
+		self.apply_preview(res)
+		res.db_set("meal_plan", self.plan(code="AP").insert().name)
+		diff = self.apply_preview(res)
+		self.assertEqual(len(diff["orphan"]), 2)
+		self.assertEqual(diff["missing"], [])
+		rows = packages.package_allowance_summary(res.name)["rows"]
+		self.assertEqual([str(r.business_date) for r in rows if r.status == "Open"], [d(0), d(1)])
+
+	def test_reconcile_terminal_stay_cannot_grant(self):
+		res = self.advance_stay()
+		for status in ("Checked Out", "Cancelled", "No Show"):
+			with self.subTest(status=status):
+				res.db_set("status", status)
+				with self.assertRaises(frappe.ValidationError):
+					self.apply_preview(res)
+				self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+
+	def test_reconcile_recognizes_sale_even_when_amount_matches(self):
+		res = self.advance_stay()
+		self.apply_preview(res)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name, "business_date": d(0)})
+		row.db_set("reconciled_sale", 0)
+		entries = {"ledger": "Package", "source_name": row.name}
+		count = frappe.db.count("Folio Ledger Entry", entries)
+		self.apply_preview(res)
+		packages.void_unsold_provisional(res, day=d(0))
+		row.reload()
+		self.assertEqual((row.reconciled_sale, row.status, row.allocated_amount), (1, "Open", 20))
+		self.assertEqual(frappe.db.count("Folio Ledger Entry", entries), count)
+
+	def test_reconcile_requires_current_preview(self):
+		res = self.advance_stay()
+		first = packages.reconcile_package_allowances(res.name)["preview_digest"]
+		self.assertEqual(packages.reconcile_package_allowances(res.name)["preview_digest"], first)
+		res.db_set("adults", 3)
+		for digest in (first, None):
+			with self.assertRaises(frappe.TimestampMismatchError):
+				packages.reconcile_package_allowances(res.name, "apply", preview_digest=digest)
+		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+		self.apply_preview(res)
+		self.assertEqual(packages.package_allowance_summary(res.name)["total_allocated"], 60)
+
+	def test_reconcile_ledger_ties_each_source(self):
+		res = self.advance_stay()
+		self.apply_preview(res)
+		first, second = packages.package_allowance_summary(res.name)["rows"]
+		entry = frappe.db.get_value("Folio Ledger Entry", {"ledger": "Package", "source_name": second.name})
+		frappe.db.set_value("Folio Ledger Entry", entry, "source_name", first.name)
+		summary = packages.package_allowance_summary(res.name)
+		self.assertFalse(summary["ledger_tie"]["in_sync"])
+		self.assertEqual([(r.ledger_balance, r.variance) for r in summary["rows"]], [(40, 20), (0, -20)])
+		frappe.db.set_value("Folio Ledger Entry", entry, "source_name", "legacy")
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["unmatched_ledger"][0]["source_name"], "legacy")
+		self.assertEqual(summary["unmatched_ledger"][0]["ledger_balance"], 20)
+		self.assertFalse(summary["ledger_tie"]["in_sync"])

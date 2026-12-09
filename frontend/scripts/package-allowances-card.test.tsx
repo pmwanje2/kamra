@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
 
 const rpc = vi.hoisted(() => vi.fn())
-vi.mock("../src/lib/api", () => ({ call: rpc }))
+vi.mock("../src/lib/api", () => ({ call: rpc, serverError: (e: Error) => e.message }))
 vi.mock("../src/lib/i18n", () => ({ useT: () => ({ t: (s: string) => s }) }))
 
 let host: HTMLDivElement, root: Root
@@ -44,4 +44,28 @@ it("previews the diff and requires a second approver for a past night", async ()
   expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Lunch")
   expect(host.querySelector('input[type="password"]')).toBeTruthy()
   expect([...host.querySelectorAll("button")].find(b => b.textContent === "Confirm")?.disabled).toBe(true)
+})
+
+it("labels remaining credit in both the table and totals", async () => {
+  await render()
+  for (const selector of ["th", "dt"])
+    expect([...host.querySelectorAll(selector)].some(el => el.textContent === "Remaining balance")).toBe(true)
+})
+
+it("sends the confirmed digest and refreshes a stale preview before allowing another confirm", async () => {
+  await render()
+  const first = { missing: [{ element: "Breakfast", night_date: "2026-03-01", amount: 20 }],
+    adjusted: [], orphan: [], requires_approval: false, preview_digest: "first" }
+  rpc.mockResolvedValueOnce(first)
+  await act(async () => host.querySelector("button")!.click())
+  rpc.mockRejectedValueOnce(Object.assign(new Error("Preview changed"), { status: 409 }))
+    .mockResolvedValueOnce({ ...first, preview_digest: "second", missing: [{ ...first.missing[0], amount: 30 }] })
+  const confirm = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Confirm")!.click()
+  await act(async () => confirm())
+  expect(rpc).toHaveBeenCalledWith("kamra.packages.reconcile_package_allowances",
+    { reservation: "RES", mode: "apply", preview_digest: "first" })
+  expect(host.querySelector("dialog")?.textContent).toContain("30")
+  await act(async () => confirm())
+  expect(rpc).toHaveBeenCalledWith("kamra.packages.reconcile_package_allowances",
+    { reservation: "RES", mode: "apply", preview_digest: "second" })
 })
