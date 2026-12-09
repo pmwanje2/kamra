@@ -595,3 +595,58 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		summary = packages.package_allowance_summary(res.name)
 		self.assertEqual(summary["total_remaining"], 20)
 		self.assertTrue(summary["ledger_tie"]["in_sync"])
+
+	def test_reconcile_active_breakfast_preserves_spend_above_corrected_rate(self):
+		from kamra.ledger import record_package_allowance
+
+		res = self.advance_stay()
+		self.apply_preview(res)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name, "business_date": d(0)})
+		self.assertEqual(row.allocated_amount, 20)
+		row.db_set("consumed_amount", 12)
+		record_package_allowance(res, row.name, debit=12)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		charge = next(c for c in bill.charges if str(c.stay_date) == d(0))
+		self.assertEqual(charge.amount, 200)
+		folio.void_charge(bill.name, charge.name, "Correct the booked room rate")
+		plan = res.meal_plan
+		res.db_set("meal_plan", None)
+		night = folio.locked_night(res, d(0))
+		if night:
+			night.db_set("rate", 10)
+		else:
+			res.db_set("agreed_rate", 10)
+		self.assertTrue(folio.post_room_night(res, d(0), advance_bill=True))
+		res.db_set("meal_plan", plan)
+		self.assertEqual(bill.reload().charges[-1].amount, 10)
+		diff = packages.reconcile_package_allowances(res.name)
+		first = next(r for r in diff["adjusted"] if r["night_date"] == d(0))
+		self.assertEqual((first["previous_amount"], first["amount"]), (20, 12))
+		self.assertEqual(row.reload().allocated_amount, 20)
+		packages.reconcile_package_allowances(res.name, "apply", preview_digest=diff["preview_digest"])
+		self.assertEqual((row.reload().allocated_amount, row.consumed_amount, row.status), (12, 12, "Consumed"))
+		self.assertTrue(packages.package_allowance_summary(res.name)["ledger_tie"]["in_sync"])
+		self.assertEqual(self.apply_preview(res)["adjusted"], [])
+
+	def test_reconcile_missing_addon_after_inclusion_edit_uses_only_element_sale(self):
+		plan = self.plan()
+		element = plan.package_elements[0]
+		element.included_in_rate = 0
+		res, bill = self.post(plan)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name})
+		charge = next(c for c in bill.charges if c.idempotency_key == row.idempotency_key)
+		self.assertEqual(charge.amount, 20)
+		frappe.db.delete("Folio Ledger Entry", {"ledger": "Package", "source_name": row.name})
+		frappe.db.delete("Reservation Package Allowance", {"name": row.name})
+		element.db_set({"included_in_rate": 1, "unit_allowance": 100})
+
+		diff = packages.reconcile_package_allowances(res.name)
+		self.assertEqual([r["amount"] for r in diff["missing"]], [20])
+		packages.reconcile_package_allowances(res.name, "apply", preview_digest=diff["preview_digest"])
+		restored = frappe.get_doc("Reservation Package Allowance", {"idempotency_key": charge.idempotency_key})
+		self.assertEqual((restored.allocated_amount, restored.included_in_rate), (20, 0))
+		self.assertEqual(self.apply_preview(res)["adjusted"], [])
+		self.assertTrue(packages.package_allowance_summary(res.name)["ledger_tie"]["in_sync"])
+		folio.void_charge(bill.name, charge.name, "Reverse the separately billed breakfast")
+		self.apply_preview(res)
+		self.assertEqual(restored.reload().allocated_amount, 0)
