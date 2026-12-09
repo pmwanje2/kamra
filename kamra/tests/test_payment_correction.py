@@ -499,9 +499,39 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			block = next(b for b in ctx["blockers"] if b["code"] == "refund")
 			self.assertEqual(block["amount"], 0.32)
 			self.assertIn("0.32", block["message"])
+			with self.subTest("partially reserved SOP"):
+				self.assertEqual(ctx["sop"]["next_tip"], block["message"])
 			holds.return_value = {self.row: Decimal("1")}
-			self.assertTrue(api.checkout_context(self.res.name)["settled"])
+			covered = api.checkout_context(self.res.name)
+			self.assertTrue(covered["settled"])
+			with self.subTest("fully reserved SOP"):
+				step = next(s for s in covered["sop"]["steps"] if s["step_key"] == "collect_settle")
+				self.assertEqual(step["state"], "done")
+				self.assertNotIn("Refund", step["tip"])
+				self.assertNotIn("Refund", covered["sop"]["next_tip"] or "")
 			api._assert_settled(self.res)
+
+	def test_refund_cannot_exceed_exact_folio_credit(self):
+		make_property(PROP_A, currency="KWD", business_date=TODAY)
+		api.add_folio_charge(self.folio, "Misc", "Room extra", 100)
+		funded = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+		api.refund_folio_payment(self.folio, 99.674, reason="Partial return", payment_row=self.row)
+		make_property(PROP_A, currency="USD", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		self.assertEqual(options["due"], 0.326)
+		self.assertEqual(next(t["refundable"] for t in options["tenders"] if t["row"] == funded), 100)
+
+		for row in (funded, None):
+			with self.subTest(payment_row=row):
+				frappe.db.savepoint("before_refund")
+				try:
+					with self.assertRaisesRegex(frappe.ValidationError, "0.326 .*due back"):
+						api.refund_folio_payment(self.folio, 0.33, "Cash", "Return credit", payment_row=row)
+					self.assertEqual(frappe.db.get_value("Folio", self.folio, "balance"), -0.326)
+				finally:
+					frappe.db.rollback(save_point="before_refund")
+		result = api.refund_folio_payment(self.folio, 0.326, "Cash", "Clear credit", payment_row=funded)
+		self.assertEqual(result["balance"], 0)
 
 	def test_refund_exact_historical_receipt_remainder_in_two_decimal_currency(self):
 		make_property(PROP_A, currency="KWD", business_date=TODAY)
