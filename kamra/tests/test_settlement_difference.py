@@ -239,3 +239,21 @@ class SettlementDifferenceTest(AuditTestCase):
 			self.clear()
 		self.assertEqual(frappe.db.get_value("Folio", self.bill, "balance"), 1)
 		self.assertEqual(self.clear("window-two")["balance"], 0)
+
+	def test_beverage_default_cannot_post_to_clearing(self):
+		settings.write_kv(PROP_A, "beverage_transaction_code", "9410")
+		with self.assertRaisesRegex(frappe.ValidationError, "reserved for settlement differences"):
+			api.add_folio_charge(self.bill, "Food & Beverage", "Beverage", 10, is_alcohol=1)
+		self.assertFalse(frappe.db.exists("Folio Charge", {"parent": self.bill}))
+
+	def test_read_only_beverage_resolution_rejects_reserved_code(self):
+		settings.write_kv(PROP_A, "beverage_transaction_code", "9400")
+		with self.assertRaisesRegex(frappe.ValidationError, "reserved for settlement differences"):
+			ledger.resolve_transaction_code("Food & Beverage", property=PROP_A, is_alcohol=1, seed_defaults=False)
+
+	def test_new_ordinary_charge_cannot_stamp_a_reserved_outlet_code(self):
+		doc = frappe.get_doc("Folio", self.bill)
+		doc.append("charges", dict(posting_date=TODAY, charge_type="Food & Beverage", description="Outlet sale",
+			amount=10, rate=10, qty=1, auto_posted=1, transaction_code="9410"))
+		with self.assertRaisesRegex(frappe.ValidationError, "reserved for settlement differences"):
+			doc.save()

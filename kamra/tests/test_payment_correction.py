@@ -84,14 +84,49 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		self.assertEqual(result["balance"], 0)
 		self.assertFalse(frappe.db.exists("Folio Charge", {"parent": self.folio, "reversal_of": line}))
 
-	def cleared_payment(self):
+	def cleared_payment(self, charge=99):
 		from kamra import ledger, settings
 		ledger.ensure_default_transaction_codes()
 		frappe.db.set_value("Transaction Code", "9410", "gl_code", "PAY-DIFF")
 		settings.write_kv(PROP_A, "settlement_difference_amount", 5)
 		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
-		api.add_folio_charge(self.folio, "Misc", "Stay", 99)
+		api.add_folio_charge(self.folio, "Misc", "Stay", charge)
 		return api.clear_settlement_difference(self.folio, "linked-clear")["line"]
+
+	def test_linked_refund_uses_credit_after_clearing_reversal(self):
+		line = self.cleared_payment(charge=101)
+		api.add_folio_payment(self.folio, "Cash", 2)
+		approval = dict(supervisor_user=self.supervisor(), supervisor_pin="8394")
+		with self.assertRaises(frappe.ValidationError):
+			self.submit("partial_refund", "REF-OVER", "two", refund_amount=2, **approval)
+		self.assertFalse(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+		self.assertEqual(frappe.db.get_value("Folio", self.folio, "balance"), -2)
+		self.assertFalse(frappe.db.exists("Folio Payment", {"refund_of": self.row}))
+		self.assertEqual(self.options()["refund_cap"], 1)
+		result = self.submit("partial_refund", "REF-OVER", "one", refund_amount=1, **approval)
+		self.assertEqual(result["balance"], 0)
+		self.assertTrue(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+
+	def test_direct_linked_refund_uses_reconciled_credit(self):
+		line = self.cleared_payment(charge=101)
+		api.add_folio_payment(self.folio, "Cash", 2)
+		with self.assertRaises(frappe.ValidationError):
+			api.refund_folio_payment(self.folio, amount=2, reason="Guest credit", payment_row=self.row)
+		self.assertFalse(frappe.db.exists("Folio Charge", {"reversal_of": line}))
+		result = api.refund_folio_payment(self.folio, amount=1, reason="Guest credit", payment_row=self.row)
+		self.assertEqual(result["balance"], 0)
+
+	def test_transferring_linked_receipt_reopens_original_bill(self):
+		from kamra.folio import open_window
+		from kamra.payment_transfers import transfer_folio_payment
+
+		line = self.cleared_payment()
+		dest = open_window(reservation=self.res.name)
+		for _ in range(2):
+			result = transfer_folio_payment(self.folio, self.row, dest, "Move receipt", idempotency_key="move")
+			self.assertEqual((result["from_balance"], result["to_balance"]), (99, -100))
+		self.assertEqual(frappe.db.count("Folio Charge", {"reversal_of": line}), 1)
+		self.assertEqual(frappe.db.get_value("Folio", self.folio, "payments_total"), 0)
 
 	def test_same_value_reclassification_relinks_clearing(self):
 		line = self.cleared_payment()
