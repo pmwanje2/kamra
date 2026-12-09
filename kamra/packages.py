@@ -1513,7 +1513,7 @@ def _allowance_reconciliation_plan(res, *, apply):
 	source_sales = _sales_by_source(element_only, element_nights, by_key)
 	element_funded_slots = set()
 	candidates = []
-	matched = set()
+	matched = {}
 	for day in sorted(days):
 		if res.get("share_group_id") or not (str(res.check_in_date) <= day <= str(res.check_out_date)):
 			continue
@@ -1549,7 +1549,7 @@ def _allowance_reconciliation_plan(res, *, apply):
 			if not element_sold and (not item["included_in_rate"] or day not in room_sales):
 				continue
 			if row:
-				matched.add(row.name)
+				matched[row.name] = (day, key)
 				if row.status == "Settled" or (row.status == "Voided" and not row.reconciled_sale):
 					continue
 				# A plan edit cannot reclassify the recorded sale. Only a different
@@ -1562,18 +1562,17 @@ def _allowance_reconciliation_plan(res, *, apply):
 			candidates.append((day, pkg, item, row, backing_changed))
 
 	remaining = defaultdict(Decimal, room_sales)
-	# Reserve all redemption floors before distributing any unspent room credit.
-	# Settled rows also keep their breakage; reconciliation never rewrites a closed row.
-	for day, _pkg, item, row, _changed in candidates:
-		if item["included_in_rate"] and row:
-			night = str(row.business_date)
-			budget_day = night if night in room_sales else day
-			remaining[budget_day] -= max(0, _dec(row.consumed_amount) - element_sales.get(item["idempotency_key"], 0))
-	for prior in rows:
-		if (prior.included_in_rate and (str(prior.business_date), prior.package_element) not in element_funded_slots
-				and prior.status != "Voided" and (prior.name not in matched or prior.status == "Settled")):
-			floor = prior.allocated_amount if prior.status == "Settled" else prior.consumed_amount
-			remaining[str(prior.business_date)] -= max(0, _dec(floor) - element_sales.get(prior.idempotency_key, 0))
+	# Reserve the room-funded portion of each recorded redemption before pricing
+	# new grants. Changing a plan cannot change which sale funded past spend.
+	for row in rows:
+		if not row.included_in_rate or row.status == "Voided":
+			continue
+		night = str(row.business_date)
+		sale_day, matched_key = matched.get(row.name, (night, None))
+		budget_day = night if night in room_sales else sale_day
+		sale_key = row.idempotency_key or matched_key  # Legacy rows can lack the sale key.
+		floor = row.allocated_amount if row.status == "Settled" else row.consumed_amount
+		remaining[budget_day] -= max(0, _dec(floor) - element_sales.get(sale_key, 0))
 
 	def funded_amount(night, key, included, requested, spent):
 		reserved = max(spent, element_sales.get(key, 0))
