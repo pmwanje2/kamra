@@ -6,8 +6,14 @@ import frappe
 
 from kamra import audit_report, ledger
 from kamra.tests.audit_fixtures import (
-	PROP_A, PROP_B, AuditTestCase, guest_folio, make_property, make_reservation,
-	make_room, make_room_type,
+	PROP_A,
+	PROP_B,
+	AuditTestCase,
+	guest_folio,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
 )
 
 D1, D2, D3 = "2026-12-01", "2026-12-02", "2026-12-03"
@@ -29,7 +35,7 @@ class TestRevenueBasis(AuditTestCase):
 		return row.name
 
 	def test_december(self):
-		from kamra.revenue_basis import room_revenue
+		from kamra.revenue_basis import daily_room_revenue, room_revenue
 		data = json.loads((Path(__file__).parent / "fixtures/december_revenue_golden.json").read_text())
 		# Room charges as posted, independent of the fixture's expected daily totals.
 		current = [290333, 290334, 320000, 630000, 321000, 690333, 290333, 1105981, 290387]
@@ -38,13 +44,19 @@ class TestRevenueBasis(AuditTestCase):
 			ugx = golden["currency"] == "UGX"
 			for i, amount in enumerate(current if ugx else [100, 200, 300] * 3, 1):
 				day = f"2026-12-{i:02}"
-				self.charge(doc, day, day, amount)
+				# The current-night portion can represent several distinct rooms.
+				count = ([1, 1, 1, 2, 1, 2, 1, 3, 1] if ugx else [1, 2, 3] * 3)[i - 1]
+				rate, remainder = divmod(amount, count)
+				for room in range(count):
+					self.charge(doc, day, day, rate + (room < remainder), share_room=f"current-{room}")
 			if ugx:
 				for bill, stay, amount in [(1, 2, 377861), (6, 7, 400000), (8, 9, 400000), (8, 10, 400000)]:
 					self.charge(doc, f"2026-12-{bill:02}", f"2026-12-{stay:02}", amount)
+			daily = daily_room_revenue(prop, D1, "2026-12-09")
 			opening = 0
 			for day in golden["daily"]:
-				result = room_revenue(prop, day["date"], day["date"])
+				result = daily[day["date"]]
+				self.assertEqual(sum(r[1] for r in result["categories"]), day["rooms"])
 				self.assertEqual((result["earned"], result["billed"]), (day["earned"], day["billed"]))
 				bridge = result["deferral"]
 				self.assertEqual(bridge["opening"], opening)
@@ -70,25 +82,38 @@ class TestRevenueBasis(AuditTestCase):
 		for kind, amount in (("Room", 100), ("Room Levy", 4), ("Extra Guests", 10), ("Meal Plan", 20)):
 			self.charge(doc, D1, D2, amount, kind, tax=2 if kind == "Room" else 0)
 		self.charge(doc, D1, None, 45, "Opening Balance")
-		row = doc.append("payments", dict(posting_date=D1, mode="Cash", payment_kind="Advance",
-		                                  amount=33, reference="opening-deposit:test"))
-		row.db_insert()
-		ledger.record_payment_ledger(doc, row.as_dict())
+		for mode, amount, reference in (("Cash", 33, "opening-deposit:test"), ("Prior-system advance", 7, None)):
+			row = doc.append("payments", dict(posting_date=D1, mode=mode, payment_kind="Advance",
+			                                  amount=amount, reference=reference))
+			row.db_insert()
+			ledger.record_payment_ledger(doc, row.as_dict())
 		for day, revenue, tax, movement, lhs in [(D1, 0, 2, 134, 181), (D2, 130, 4, -134, 0)]:
 			period = audit_report._period(PROP_A, "Day", day, day, 1)
 			proof = period["departmental_reconciliation"]
 			self.assertEqual((period["total_revenue"], period["tax"]), (revenue, tax))
 			self.assertEqual((proof["deferral_movement"], proof["lhs"], proof["rhs"]), (movement, lhs, lhs))
 			self.assertEqual(proof["opening_balances"], 45 if day == D1 else 0)
-			self.assertEqual(proof["prior_system_advances"], 33 if day == D1 else 0)
+			self.assertEqual(proof["prior_system_advances"], 40 if day == D1 else 0)
 			self.assertEqual((proof["variance"], period["collections"]["grand_total"]), (0, 0))
+		period = audit_report._period(PROP_A, "Month to date", D1, D2, 1)
+		proof = period["departmental_reconciliation"]
+		self.assertEqual((proof["lhs"], proof["rhs"], proof["variance"]), (181, 181, 0))
+		self.assertEqual([(r["side"], r["amount"]) for r in proof["bridge_rows"]],
+		                 [("lhs", 0), ("lhs", 45), ("rhs", 40)])
 
 	def test_allowances(self):
-		from kamra.revenue_basis import allowance_bucket
+		from kamra.revenue_basis import allowance_bucket, balance_sheet_credit
 		for group, expected in (("Rooms", "rooms"), ("F&B", "fnb"), ("Other", "other"), ("Adjustment", "unallocated")):
 			self.assertEqual(allowance_bucket("Allowance", "9100", group), expected)
 		doc = self.window()
+		for kind, code in (("Advance", "9002"), ("Security Deposit", "9003"), ("Transfer", None), ("Misc", "8900")):
+			self.assertIsNotNone(balance_sheet_credit(kind, code))
+		for kind in ("Room", "Food & Beverage", "Laundry"):
+			target = self.charge(doc, D1, D1, 50, kind)
+			self.charge(doc, D1, None, -5, "Allowance", corrects_row=target)
+		self.charge(doc, D1, "2026-11-30", -3, "Allowance")
 		self.charge(doc, D1, None, -10, "Allowance")
 		period = audit_report._period(PROP_A, "Day", D1, D1, 1)
-		self.assertEqual(period["allowance_breakdown"]["unallocated"], -10)
+		self.assertEqual(period["allowance_breakdown"], {"rooms": -5, "fnb": -5, "other": -5,
+		                                                 "unallocated": -10, "prior_day_corrections": -3})
 		self.assertIn("unallocated_9100", period["warnings"])

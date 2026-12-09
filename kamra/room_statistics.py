@@ -32,7 +32,8 @@ from dataclasses import dataclass, field
 
 import frappe
 
-ROOM_REVENUE_TYPES = ("Room", "Rate Adjustment")
+from kamra.revenue_basis import ROOM_REVENUE_TYPES
+
 # the figures a category can be left out of
 FIGURES = ("adr", "revpar", "occupancy")
 # the words a rate_categories line may carry after its category
@@ -171,8 +172,7 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 	revenue and rooms.
 
 	Each category carries rooms, posted revenue and occupancy ("occupied"
-	defaults to "rooms"). Posted figures also carry adr_revenue for the
-	service nights in the period. rooms_occupied defaults to the rooms sold (a closed
+	defaults to "rooms"). rooms_occupied defaults to the rooms sold (a closed
 	date). The occupied rooms are divided by occupancy_rooms, and room
 	revenue by revpar_rooms (default occupancy_rooms). Each report passes its
 	own denominators: the rooms not out of order, every room, or the room
@@ -185,8 +185,6 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 
 	paid = rooms_sold - left_out("adr", "rooms")
 	adr_revenue = room_revenue - left_out("adr", "revenue")
-	if any("adr_revenue" in row for row in by.values()):
-		adr_revenue = sum(row.get("adr_revenue", 0) for c, row in by.items() if rules.counts("adr", c))
 	occupied = counted_occupied(rules, rooms_sold if rooms_occupied is None else rooms_occupied,
 	                            occupied_by_category(by))
 	revpar_rooms = occupancy_rooms if revpar_rooms is None else revpar_rooms
@@ -215,13 +213,11 @@ def occupied_by_category(by_category: dict | None) -> dict:
 	return {c: v.get("occupied", v.get("rooms", 0)) for c, v in (by_category or {}).items()}
 
 
-def add_rooms(by: dict, category: str, rooms=0, revenue=0.0, occupied=0, *, adr_revenue=None) -> None:
+def add_rooms(by: dict, category: str, rooms=0, revenue=0.0, occupied=0) -> None:
 	row = by.setdefault(category, {"rooms": 0, "revenue": 0.0, "occupied": 0})
 	row["rooms"] += int(rooms or 0)
 	row["revenue"] += float(revenue or 0)
 	row["occupied"] += int(occupied or 0)
-	if adr_revenue is not None:
-		row["adr_revenue"] = row.get("adr_revenue", 0) + float(adr_revenue)
 
 
 def sum_categories(rows) -> dict:
@@ -229,8 +225,7 @@ def sum_categories(rows) -> dict:
 	out: dict = {}
 	for by in rows:
 		for category, v in (by or {}).items():
-			add_rooms(out, category, v.get("rooms"), v.get("revenue"), v.get("occupied"),
-			          adr_revenue=v.get("adr_revenue"))
+			add_rooms(out, category, v.get("rooms"), v.get("revenue"), v.get("occupied"))
 	return out
 
 
@@ -238,54 +233,14 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 	"""Rooms sold and room revenue posted from start to end (inclusive), in
 	total and by rate category, in one query. On a closed date a room sold is
 	a room occupied, so each category's "occupied" is its rooms."""
-	from kamra.folio import STANDS_ON_ITS_DATE
+	from kamra.revenue_basis import room_revenue
 	rules = rules or category_rules(property)
-	# The physical room is stamped when a share posts, so breaking the share
-	# or moving the guest later never changes a closed night's room count.
-	key = """CONCAT(CASE WHEN IFNULL(fc.share_room, '') != ''
-	                     THEN CONCAT('room:', fc.share_room)
-	                     ELSE CONCAT('stay:', COALESCE(fc.reservation, f.reservation))
-	                END, '|', COALESCE(fc.stay_date, fc.posting_date))"""
-	# Attribute billed nights to the service day for ADR. An adjustment
-	# made after a night closed still affects its own accounting period.
-	adr_day = """CASE WHEN fc.charge_type = 'Room' AND IFNULL(fc.reversal_of, '') = ''
-	                  THEN COALESCE(fc.stay_date, fc.posting_date)
-	                  ELSE GREATEST(COALESCE(fc.stay_date, fc.posting_date), fc.posting_date) END"""
-	# The integration owns this optional custom field only on bridged sites.
-	exclude = " AND IFNULL(fc.source_ref, '') NOT IN %(refs)s " if exclude_source_refs else ""
-	params = {"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES,
-	          "refs": tuple(exclude_source_refs)}
-	from kamra.audit_report import _exclude_venue_postings
-	if audit_origin:
-		from kamra.audit_report import _folio_revenue_origin, _ORDER_PATTERN, _exclude_refs
-		exclude = _folio_revenue_origin() + _exclude_refs(exclude_source_refs) + " AND fc.posting_date <= %(e)s "
-		params["order_pattern"] = _ORDER_PATTERN
-	else:
-		exclude += _exclude_venue_postings()
-	by: dict = {}
-	for category, rooms, revenue, adr_revenue in frappe.db.sql(
-			"""
-			SELECT """ + POSTED_CATEGORY + """,
-			  COUNT(DISTINCT CASE WHEN COALESCE(fc.stay_date, fc.posting_date) BETWEEN %(s)s AND %(e)s
-			        AND fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
-			        THEN """ + key + """ END),
-			  SUM(CASE WHEN fc.posting_date BETWEEN %(s)s AND %(e)s THEN fc.amount ELSE 0 END),
-			  SUM(CASE WHEN """ + adr_day + """ BETWEEN %(s)s AND %(e)s THEN fc.amount ELSE 0 END)
-			FROM `tabFolio Charge` fc
-			JOIN `tabFolio` f ON fc.parent = f.name
-			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
-			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
-			LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of
-			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
-			       OR fc.stay_date BETWEEN %(s)s AND %(e)s)
-			  AND fc.charge_type IN %(types)s AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
-			""" + exclude + """ GROUP BY """ + POSTED_CATEGORY + """
-			""",
-			params):
-		add_rooms(by, rules.of(category), rooms, revenue, rooms, adr_revenue=adr_revenue)
-	return {"rooms_sold": sum(v["rooms"] for v in by.values()),
-	        "room_revenue": sum(v["revenue"] for v in by.values()),
-	        "by_category": by}
+	result = room_revenue(property, start, end, exclude_source_refs=exclude_source_refs, audit_origin=audit_origin)
+	by = {}
+	for category, rooms, earned in result["categories"]:
+		add_rooms(by, rules.of(category), rooms, earned, rooms)
+	return {"rooms_sold": sum(v["rooms"] for v in by.values()), "by_category": by,
+	        "room_revenue": result["earned"], "billed_revenue": result["billed"], "deferral": result["deferral"]}
 
 
 def posted_night_category(property: str | None, reservation: str | None, stay_date) -> str:
