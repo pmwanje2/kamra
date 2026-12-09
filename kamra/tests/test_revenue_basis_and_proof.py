@@ -29,7 +29,7 @@ class TestRevenueBasis(AuditTestCase):
 	def charge(self, doc, billed, earned, amount, kind="Room", tax=0, **fields):
 		row = doc.append("charges", dict(posting_date=billed, stay_date=earned, amount=amount,
 		                                 charge_type=kind, total=amount + tax, gst_amount=tax,
-		                                 transaction_code=ledger.code_for_charge_type(kind), **fields))
+		                                 transaction_code=fields.pop("transaction_code", ledger.code_for_charge_type(kind)), **fields))
 		row.db_insert()
 		ledger.record_charge_ledger(doc, row, business_date=billed)
 		return row.name
@@ -117,3 +117,81 @@ class TestRevenueBasis(AuditTestCase):
 		self.assertEqual(period["allowance_breakdown"], {"rooms": -5, "fnb": -5, "other": -5,
 		                                                 "unallocated": -10, "prior_day_corrections": -3})
 		self.assertIn("unallocated_9100", period["warnings"])
+
+	def period(self, start, end=None):
+		return audit_report._period(PROP_A, "Day", start, end or start, 1)
+
+	def test_blank_stay_date_on_void_inherits_service_night(self):
+		from kamra.revenue_basis import earned_day
+		doc = self.window()
+		room = self.charge(doc, D1, D3, 150)
+		void = self.charge(doc, D2, None, -150, reversal_of=room)
+		days = [self.period(day) for day in (D1, D2, D3)]
+		self.assertEqual([p["room_revenue"] for p in days], [0, 0, 0])
+		self.assertEqual([p["deferral"]["closing"] for p in days], [150, 0, 0])
+		self.assertEqual([p["departmental_reconciliation"]["variance"] for p in days], [0, 0, 0])
+		self.assertEqual(str(earned_day(frappe.get_doc("Folio Charge", void).as_dict())), D3)
+
+	def test_opening_deposit_bookkeeping_reversal(self):
+		doc = self.window()
+		ledger.ensure_default_reason_codes()
+		original = doc.append("payments", dict(posting_date=D1, mode="Cash", payment_kind="Advance",
+		                                      reference="opening-deposit:test", amount=33))
+		original.db_insert()
+		ledger.record_payment_ledger(doc, original.as_dict())
+		frappe.db.set_value("Property", PROP_A, "business_date", D2)
+		frappe.clear_document_cache("Property", PROP_A)
+		reversal = doc.append("payments", dict(posting_date=D2, mode="Cash", payment_kind="Refund",
+		                                      reference="REV-ERR: duplicate cutover", refund_of=original.name,
+		                                      amount=-33))
+		reversal.db_insert()
+		ledger.record_payment_ledger(doc, reversal.as_dict(), ledger="Deposit")
+		for start, end, expected in ((D2, D2, -33), (D1, D1, 33), (D1, D2, 0)):
+			p = self.period(start, end)
+			self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (expected, 0))
+			self.assertEqual(p["collections"]["by_tender_currency"], [])
+			self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
+
+	def test_room_typed_9100_only_posts_to_allowances(self):
+		doc = self.window()
+		self.charge(doc, D1, D1, -10, transaction_code="9100")
+		p = self.period(D1)
+		self.assertEqual((p["room_revenue"], p["rooms_sold"], p["billed_revenue"]), (0, 0, 0))
+		self.assertEqual((p["allowances"], p["allowance_breakdown"]["unallocated"]), (-10, -10))
+		proof = p["departmental_reconciliation"]
+		self.assertEqual((proof["lhs"], proof["rhs"], proof["variance"]), (-10, -10, 0))
+
+	def test_non_revenue_opening_code_remains_in_proof(self):
+		doc = self.window()
+		self.charge(doc, D1, None, 45, "Opening Balance")
+		frappe.db.set_value("Transaction Code", "8900", "txn_type", "Non-Revenue")
+		p = self.period(D1)
+		proof = p["departmental_reconciliation"]
+		self.assertEqual((proof["opening_balances"], proof["lhs"], proof["rhs"], proof["variance"]), (45, 45, 45, 0))
+		self.assertEqual((p["total_revenue"], p["pass_through"]), (0, 0))
+
+	def test_allowance_void_retains_department(self):
+		doc = self.window()
+		target = self.charge(doc, D1, D1, 50)
+		allowance = self.charge(doc, D1, None, -5, "Allowance", corrects_row=target)
+		self.charge(doc, D1, None, 5, "Allowance", reversal_of=allowance)
+		p = self.period(D1)
+		self.assertEqual(p["allowance_breakdown"], dict.fromkeys(p["allowance_breakdown"], 0))
+		self.assertNotIn("unallocated_9100", p["warnings"])
+		self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
+
+	def test_provider_outage_flash_earns_meal_plan_on_service_day(self):
+		from unittest.mock import patch
+
+		from kamra import reports
+		doc = self.window()
+		self.charge(doc, D1, D2, 20, "Meal Plan")
+		summary = {"outlets": [], "folio_source_refs": [], "provider_missing": True,
+		           "outlet_warning": {"status": "Unverified"}}
+		with patch.object(reports, "_dashboard_outlets", return_value=summary):
+			for day, expected in ((D1, 0), (D2, 20)):
+				flash = reports._day_stats(PROP_A, day, 1)
+				p = self.period(day)
+				self.assertEqual((flash["fnb_revenue"], p["meal_plan_minibar"]), (expected, expected))
+				self.assertEqual(reports.range_stats(PROP_A, day, day, 1)["total_revenue"], expected)
+				self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
