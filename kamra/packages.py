@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections import defaultdict
 from datetime import timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
@@ -1351,6 +1353,16 @@ def reconcile_package_allowances(reservation: str, mode="preview", supervisor_us
 	return result
 
 
+def _entitlement_meal_slots(element_type, label):
+	"""Extract named meal periods from a free-text label. An empty set is ambiguous."""
+	if element_type != "Meal":
+		return frozenset()
+	words = re.findall(r"[^\W_]+", (label or "").casefold())
+	slots = {"breakfast", "brunch", "lunch", "dinner", "tea", "snack"}
+	aliases = {"supper": "dinner", "snacks": "snack"}
+	return slots.intersection(aliases.get(word, word) for word in words)
+
+
 def _allowance_reconciliation_plan(res, *, apply):
 	from kamra.folio import allowance_night_split, posted_room_nights
 
@@ -1403,14 +1415,26 @@ def _allowance_reconciliation_plan(res, *, apply):
 				continue
 			candidates.append((day, pkg, item, row, backing_changed))
 
-	orphan_rows = [r for r in rows if r.status == "Open" and r.name not in matched]
-	orphan_types = {(str(r.business_date), r.element_type) for r in orphan_rows}
-	orphan = [{"night_date": str(r.business_date), "element": r.element_name,
-	           "name": r.name, "amount": float(r.allocated_amount)} for r in orphan_rows]
+	# Spending or settling an old allowance does not free its slot for resale.
+	prior_slots = defaultdict(list)
+	orphan = []
+	for prior in rows:
+		if prior.name in matched or prior.status == "Voided":
+			continue
+		night = str(prior.business_date)
+		if prior.status == "Open":
+			orphan.append({"night_date": night, "element": prior.element_name, "name": prior.name,
+			               "amount": float(prior.allocated_amount)})
+		elif prior.element_type != "Meal":
+			continue
+		prior_slots[night, prior.element_type].append(_entitlement_meal_slots(prior.element_type, prior.element_name))
 	missing, adjusted, writes = [], [], []
 	for day, pkg, item, row, backing_changed in candidates:
-		if not row and (day, item["element_type"]) in orphan_types:
-			continue
+		if not row:
+			slots = _entitlement_meal_slots(item["element_type"], item["element_name"])
+			# Only disjoint, identified meal periods establish a separate grant.
+			if any(not slots or not past or not slots.isdisjoint(past) for past in prior_slots[day, item["element_type"]]):
+				continue
 		night_date = str(row.business_date) if row else day
 		change = {"night_date": night_date, "sale_date": day, "element": item["element_name"],
 		          "amount": float(item["amount"]), "previous_amount": float(row.allocated_amount) if row else 0,
