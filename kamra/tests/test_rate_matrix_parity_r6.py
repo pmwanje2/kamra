@@ -443,11 +443,14 @@ class RateOptionsCompanyTest(RateMatrixHarness):
 	modules = ("kamra.pricing", "kamra.authz", "kamra.rates")
 
 	def extra_modules(self):
-		return {"kamra.settings": stub_module("kamra.settings", get_setting=lambda property, key: 0,
-		                                      list_setting=lambda property, key: [])}
+		return {"kamra.settings": stub_module("kamra.settings", get_setting=lambda property, key, default=0: default,
+		                                      list_setting=lambda property, key: [], parse_list=lambda raw: [])}
 
 	def setUp(self):
 		super().setUp()
+		discount_options = patch("kamra.api.discount_options", return_value={})
+		discount_options.start()
+		self.addCleanup(discount_options.stop)
 		self.roles = ["Front Desk"]
 		self.authz.restricted_properties = lambda user=None: None
 		self.add("Room Type", "Test Hotel-DLX", property="Test Hotel", base_price=100000)

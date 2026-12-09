@@ -429,6 +429,31 @@ describe("BookingDialog: Tankhill Walk-In USD 150 - USD 50 = USD 100 & Collect U
 })
 
 describe("AgreedRatePanel & ReservationDetail: multi-currency discount and USD fixed override", () => {
+  it("shows a charged night posting today and the manager PIN for a desk raise", async () => {
+    rpc.mockImplementation(async (method: string) => method.endsWith("list_reason_codes") ? REASONS : {
+      raises: true, raise_allowed: false, needs_raise_approval: true, can_set_rate: false,
+      supervisors: [{user: "rm", full_name: "Revenue manager"}],
+      business_date: "2026-12-09", charged_night_policy: "Post the difference today",
+      charged_nights: {nights: [{date: "2026-12-08", charged: 99, new: 105, delta: 6, action: "adjust_today"}]},
+      nights: [{date: "2026-12-08", rate: 105}],
+    })
+    await act(async () => root.render(<AgreedRatePanel reservation="RES-107" homeCurrency="USD"
+      nightRates={[{date:"2026-12-08", rate:99, charged:true}]} onSaved={() => {}} />))
+    await press("Stay rate & daily details")
+    await press("Fixed rate")
+    await typeInto(host.querySelector<HTMLInputElement>('input[type="number"]')!, "105")
+    await until(() => {
+      expect(host.textContent).toContain("posts today 2026-12-09")
+      expect(host.textContent).toContain("Revenue Manager / Hotel Admin")
+      expect(host.querySelector('input[type="password"]')).toBeTruthy()
+    })
+    await choose(byLabel<HTMLSelectElement>("Reason…")!, "RATE-PROMO")
+    expect(button("Save agreed rate")?.disabled).toBe(true)
+    await typeInto(byLabel<HTMLInputElement>("Manager PIN")!, "4321")
+    await press("Save agreed rate")
+    expect(calls("kamra.api.set_agreed_rate").at(-1)).toMatchObject({ supervisor: "rm", pin: "4321" })
+  })
+
   it("AgreedRatePanel sends discount_currency USD on Discount tab and override_currency USD on Fixed rate tab", async () => {
     rpc.mockReset().mockImplementation((method: string) => {
       if (method === "kamra.ledger.list_reason_codes") return Promise.resolve(REASONS)

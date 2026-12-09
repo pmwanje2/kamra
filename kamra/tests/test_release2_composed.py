@@ -336,12 +336,12 @@ class Release2ComposedTests(AuditTestCase):
 			write_kv(prop, "charged_night_rate_change", "Keep charged nights")
 			clear_cache(prop)
 
-		self.rt_bridged = make_room_type(PROP_R2, "DLX", base_price=0, tax_percent=0)
-		frappe.db.set_value("Room Type", self.rt_bridged, {"base_price": 0, "tax_percent": 0})
+		self.rt_bridged = make_room_type(PROP_R2, "DLX", base_price=300000, tax_percent=0)
+		frappe.db.set_value("Room Type", self.rt_bridged, {"base_price": 300000, "tax_percent": 0})
 		self.rooms_bridged = [make_room(PROP_R2, self.rt_bridged, f"R10{i}") for i in range(1, 6)]
 
-		self.rt_vat = make_room_type(PROP_R2_VAT, "VDLX", base_price=0, tax_percent=18)
-		frappe.db.set_value("Room Type", self.rt_vat, {"base_price": 0, "tax_percent": 18})
+		self.rt_vat = make_room_type(PROP_R2_VAT, "VDLX", base_price=300000, tax_percent=18)
+		frappe.db.set_value("Room Type", self.rt_vat, {"base_price": 300000, "tax_percent": 18})
 		self.rooms_vat = [make_room(PROP_R2_VAT, self.rt_vat, f"V10{i}") for i in range(1, 5)]
 
 		if not frappe.db.exists("Price List", "UT Rel2 USD PL"):
@@ -963,6 +963,7 @@ else:
 		hospitality-tariffs@11 instead of throwing HSP-TARIFF-008, with an accurate
 		hold reason and the desk discount preserved; a non-tariff discounted stay
 		still applies cleanly and flags discount_removed."""
+		set_setting(PROP_R2, "rate_plan_required", 1)
 		plan = self._make_plan(
 			PROP_R2, "CPOTA", currency="USD", custom_tariff_price_list="UT Rel2 USD PL",
 		)
@@ -997,18 +998,14 @@ else:
 			"provider": "Channex",
 			"enabled": 1,
 		}).insert(ignore_permissions=True)
-		frappe.get_doc({
-			"doctype": "Channel Room Mapping",
-			"connection": conn.name,
-			"room_type": self.rt_bridged,
-			"external_room_id": "EXT-DLX",
-		}).insert(ignore_permissions=True)
-		frappe.get_doc({
-			"doctype": "Channel Room Mapping",
-			"connection": conn.name,
-			"room_type": rt_local,
-			"external_room_id": "EXT-LOC",
-		}).insert(ignore_permissions=True)
+		for external_room, room_type, plan_name in [
+			("EXT-DLX", self.rt_bridged, derived), ("EXT-DLX", self.rt_bridged, plan),
+			("EXT-DLX", self.rt_bridged, repointed), ("EXT-LOC", rt_local, local_plan),
+		]:
+			frappe.get_doc({
+				"doctype": "Channel Room Mapping", "connection": conn.name, "room_type": room_type,
+				"external_room_id": external_room, "external_rate_id": plan_name, "rate_plan": plan_name,
+			}).insert(ignore_permissions=True)
 
 		# Subcase A: derived tariff stay (no custom_tariff_currency) with OTA ref + 10% desk discount
 		b_drv = self._as(
@@ -1019,7 +1016,7 @@ else:
 		)
 		out_drv = channel_manager._apply_event(conn, {
 			"event": "modify", "ota_ref": "OTA-R2-DRV-1", "channel": "Booking.com",
-			"room_type_external_id": "EXT-DLX", "check_in": d(5), "check_out": d(7),
+			"room_type_external_id": "EXT-DLX", "rate_plan_external_id": derived, "check_in": d(5), "check_out": d(7),
 			"adults": 2, "children": 0, "currency": "UGX", "total": 520000,
 		})
 		self.assertEqual(out_drv["result"], "held_for_review")
@@ -1047,7 +1044,7 @@ else:
 		)
 		out_grd = channel_manager._apply_event(conn, {
 			"event": "modify", "ota_ref": "OTA-R2-GRD-1", "channel": "Booking.com",
-			"room_type_external_id": "EXT-DLX", "check_in": d(8), "check_out": d(10),
+			"room_type_external_id": "EXT-DLX", "rate_plan_external_id": plan, "check_in": d(8), "check_out": d(10),
 			"adults": 2, "children": 0, "currency": "UGX", "total": 900000,
 		})
 		self.assertEqual(out_grd["result"], "held_for_review")
@@ -1074,7 +1071,7 @@ else:
 		frappe.db.set_value("Rate Plan", repointed, "base_rate_plan", None, update_modified=False)
 		out_rep = channel_manager._apply_event(conn, {
 			"event": "modify", "ota_ref": "OTA-R2-REP-1", "channel": "Booking.com",
-			"room_type_external_id": "EXT-DLX", "check_in": d(11), "check_out": d(13),
+			"room_type_external_id": "EXT-DLX", "rate_plan_external_id": repointed, "check_in": d(11), "check_out": d(13),
 			"adults": 2, "children": 0, "currency": "UGX", "total": 510000,
 		})
 		self.assertEqual(out_rep["result"], "held_for_review")
@@ -1092,7 +1089,7 @@ else:
 		)
 		out_loc = channel_manager._apply_event(conn, {
 			"event": "modify", "ota_ref": "OTA-R2-LOC-1", "channel": "Booking.com",
-			"room_type_external_id": "EXT-LOC", "check_in": d(14), "check_out": d(16),
+			"room_type_external_id": "EXT-LOC", "rate_plan_external_id": local_plan, "check_in": d(14), "check_out": d(16),
 			"adults": 2, "children": 0, "currency": "UGX", "total": 580000,
 		})
 		self.assertEqual(out_loc["result"], "modified")
@@ -1266,6 +1263,7 @@ else:
 		agrees with Flat 54,900, admits a Front Desk user at their 10% limit without
 		spurious supervisor PIN refusal, and agrees across quote, booking, post-booking
 		rediscount, check-in FX relock, and Current Date folio posting."""
+		set_setting(PROP_R2, "rate_plan_required", 1)
 		plan_chk = self._make_plan(
 			PROP_R2, "CPRND", currency="USD", fx_lock_policy="Fixed at Check In",
 			rounding_step=1000, rounding_mode="Up",
