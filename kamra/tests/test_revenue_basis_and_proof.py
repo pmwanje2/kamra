@@ -83,7 +83,7 @@ class TestRevenueBasis(AuditTestCase):
 		for kind, amount in (("Room", 100), ("Room Levy", 4), ("Extra Guests", 10), ("Meal Plan", 20)):
 			self.charge(doc, D1, D2, amount, kind, tax=2 if kind == "Room" else 0)
 		self.charge(doc, D1, None, 45, "Opening Balance")
-		for mode, amount, reference in (("Cash", 33, "opening-deposit:test"), ("Prior-system advance", 7, None)):
+		for mode, amount, reference in (("Cash", 33, f"opening-deposit:{doc.reservation}"), ("Prior-system advance", 7, None)):
 			row = doc.append("payments", dict(posting_date=D1, mode=mode, payment_kind="Advance",
 			                                  amount=amount, reference=reference))
 			row.db_insert()
@@ -137,7 +137,7 @@ class TestRevenueBasis(AuditTestCase):
 		doc = self.window()
 		ledger.ensure_default_reason_codes()
 		original = doc.append("payments", dict(posting_date=D1, mode="Cash", payment_kind="Advance",
-		                                      reference="opening-deposit:test", amount=33))
+		                                      reference=f"opening-deposit:{doc.reservation}", amount=33))
 		original.db_insert()
 		ledger.record_payment_ledger(doc, original.as_dict())
 		frappe.db.set_value("Property", PROP_A, "business_date", D2)
@@ -357,7 +357,7 @@ class TestRevenueBasis(AuditTestCase):
 	def test_mixed_currency_cutover_exclusion_preserves_minor_units(self):
 		doc = self.window(currency="KWD")
 		for kind, reference, currency, fx, home in (
-			("Advance", "opening-deposit:test", "USD", 100, 33.001),
+			("Advance", f"opening-deposit:{doc.reservation}", "USD", 100, 33.001),
 			("Payment", "USD receipt", "USD", 3.24, 1.001),
 			("Payment", "EUR receipt", "EUR", 9.10, 3.007),
 		):

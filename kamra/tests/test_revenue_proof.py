@@ -139,6 +139,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		row = frappe.db.get_value("Folio Payment", {"parent": self.window, "reference": reference})
 		self.assertEqual(ledger.original_payment_credit(self.window, row).session or None, session)
 		self.assertEqual(self.amounts(), (5, 33.123, 0, []))
+		return row
 
 	def test_cashier_advance_with_opening_reference_is_a_collection(self):
 		session = cashier.require_open_session(PROP_A)
@@ -148,3 +149,18 @@ class TestCutoverPaymentHistory(AuditTestCase):
 	def test_drawerless_advance_with_opening_reference_is_a_collection(self):
 		self.disable_tills()
 		self.check_ordinary_advance(None)
+
+	def test_migration_distinguishes_legacy_drawerless_credit_from_import(self):
+		self.disable_tills()
+		ordinary = self.check_ordinary_advance(None)
+		# Both credits used the same ledger description before provenance markers.
+		for row in (self.receipt, ordinary):
+			credit = ledger.original_payment_credit(self.window, row)
+			frappe.db.set_value("Folio Ledger Entry", credit.name, "description", "Advance Cash")
+
+		periods = []
+		with patch.dict(frappe.flags, in_migrate=True):
+			for _ in range(2):
+				ledger.ensure_default_transaction_codes()
+				periods.append(self.amounts())
+		self.assertEqual(periods, [(5, 33.123, 0, [])] * 2)
