@@ -264,17 +264,17 @@ class TestSameDayReconciliation(AuditTestCase):
 		folio.post_room_night(self.res.reload(), d(0))
 		self.assert_sold(self.rows()[0], 30)
 
-	def test_decrease_reclassifies_only_consumed_excess(self):
+	def test_decrease_preserves_redeemed_credit_at_sale(self):
 		self.stay(adults=3)
 		self.assertEqual(self.consume(0, 25), 25)
 		self.res.db_set("adults", 2)
 		folio.run_night_audit(PROP, d(0))
 		row, = self.rows()
-		self.assert_sold(row, 20)
-		self.assertEqual((row.consumed_amount, row.overage_amount, row.breakage_amount), (20, 5, 0))
+		self.assert_sold(row, 25)
+		self.assertEqual((row.consumed_amount, row.overage_amount, row.breakage_amount), (25, 0, 0))
 		self.assertIn("outlet-0-25", row.consumed_refs)
 		self.assertEqual(frappe.db.count("Folio Charge", {"reservation": self.res.name,
-			"transaction_code": "1400", "amount": 5}), 1)
+			"transaction_code": "1400", "amount": 5}), 0)
 
 	def test_plan_switch_replaces_live_entitlement(self):
 		self.stay()
@@ -467,8 +467,10 @@ class TestSameDayReconciliation(AuditTestCase):
 
 	def test_late_audit_breakfast_consumes_night_n_row(self):
 		self.stay(nights=2, day="Next Day")
-		self.at(d(1))
-		self.assertEqual(self.consume(1, 8), 8)
+		from datetime import datetime
+		with patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(d(1) + "T07:30:00")):
+			result = packages.consume_package_allowance(self.res.name, transaction_code="1400", amount=8)
+		self.assertEqual(result["absorbed"], 8)
 		self.assertEqual(self.rows()[0].consumed_amount, 8)
 		self.assertFalse(self.rows(1))
 
@@ -519,8 +521,11 @@ class TestSameDayReconciliation(AuditTestCase):
 		self.stay(nights=3, day="Default")
 		for day in (0, 1):
 			folio.post_room_night(self.res, d(day))
+		# The newer bucket expires first despite its later business date.
+		frappe.db.set_value("Reservation Package Allowance", self.rows(0)[0].name, "valid_until", d(2))
+		frappe.db.set_value("Reservation Package Allowance", self.rows(1)[0].name, "valid_until", d(1))
 		self.assertEqual(self.consume(1, 25), 25)
-		self.assertEqual([self.rows(day)[0].consumed_amount for day in (0, 1)], [20, 5])
+		self.assertEqual([self.rows(day)[0].consumed_amount for day in (0, 1)], [5, 20])
 
 	def test_guest_count_reduction_never_below_consumed(self):
 		self.stay(nights=2, adults=3)

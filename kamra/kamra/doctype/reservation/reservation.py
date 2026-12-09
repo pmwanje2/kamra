@@ -3221,12 +3221,19 @@ class Reservation(Document):
 				"rate_plan", "agreed_rate", "room_type", "share_group_id",
 			)):
 				from kamra.business_date import get_business_date
-				from kamra.folio import refresh_same_day_allowances
-				refresh_same_day_allowances(self, get_business_date(self.property))
+				from kamra.folio import refresh_allowances
+				from kamra.packages import _carries_forward_within_stay, void_unsold_provisional
+				if self.has_value_changed("check_in_date"):
+					void_unsold_provisional(self, through=add_days(self.check_in_date, -1))
+				if self.has_value_changed("check_out_date") and _carries_forward_within_stay(self):
+					frappe.db.set_value("Reservation Package Allowance",
+						{"reservation": self.name, "status": ("in", ["Open", "Consumed"])},
+						"valid_until", self.check_out_date)
+				refresh_allowances(self, get_business_date(self.property))
 			return
 		if self.status == "Cancelled" or (old_status == "Checked In" and self.status == "Confirmed"):
-			from kamra.packages import void_unsold_same_day
-			void_unsold_same_day(self)
+			from kamra.packages import void_unsold_provisional
+			void_unsold_provisional(self)
 		if self.status == "Checked In" and old_status == "Checked Out":
 			self.handle_reinstate()
 		elif self.status == "Checked In":
@@ -3306,12 +3313,12 @@ class Reservation(Document):
 				occ.db_set("arrived_at", at, update_modified=False)
 		self._mark_rooms_occupied(rooms)
 		from kamra.business_date import get_business_date
-		from kamra.folio import open_folio, provision_same_day_allowances
+		from kamra.folio import open_folio, provision_allowances
 
 		open_folio(self)
 		day = max(getdate(self.check_in_date), getdate(get_business_date(self.property)))
 		if day < getdate(self.check_out_date) or (self.is_day_use and day == getdate(self.check_out_date)):
-			provision_same_day_allowances(self, day)
+			provision_allowances(self, day)
 		# the advance stops being a deposit the moment the guest is in house:
 		# it pays the stay, so it moves to the Guest ledger
 		from kamra.ledger import transfer_advances_to_guest

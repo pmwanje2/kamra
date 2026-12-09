@@ -209,7 +209,15 @@ def fixed_package_postings(reservation, *, lock=False):
 	return {r.element: (str(r.night), r.idempotency_key) for r in rows}
 
 
-def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None) -> dict:
+def redeemed_by_element(reservation, day):
+	"""Net credits already used on this stay night, under the reservation lock."""
+	return dict(frappe.qb.get_query("Reservation Package Allowance",
+		filters={"reservation": reservation, "business_date": day, "status": ("in", ["Open", "Consumed"]),
+		         "consumed_amount": (">", 0)}, fields=["package_element", "consumed_amount"],
+		for_update=True, ignore_permissions=True).run())
+
+
+def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None, redeemed=None) -> dict:
 	"""Split a package night deterministically into Room Net + due Package Elements.
 
 	Included elements (`included_in_rate == 1`) are deducted from `night_total` to derive
@@ -251,7 +259,8 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 			continue
 		mult = _element_multiplier(el.get("allowance_basis") or "Per Adult Night", adults, children)
 		amt = _quantize(_dec(el.get("unit_allowance")) * Decimal(mult), unit)
-		if amt <= 0:
+		spent = _quantize((redeemed or {}).get(el.name), unit)
+		if amt <= 0 and not spent:
 			continue
 		included = 1 if cint(el.get("included_in_rate")) else 0
 		el_gst = flt(el.get("gst_rate"))
@@ -262,6 +271,12 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 		allowance_gross = amt if cint(el.get("tax_inclusive")) else None
 		if allowance_gross is not None and el_gst > 0:
 			amt = _quantize(amt / (Decimal(1) + _dec(el_gst) / Decimal(100)), unit)
+		# A smaller party can release unused credit. Keep redeemed net in the
+		# element sale so the room residual and package ledger still reconcile.
+		if spent > amt:
+			amt = spent
+			if allowance_gross is not None:
+				allowance_gross = amt + _quantize(amt * _dec(el_gst) / 100, unit)
 		item = {
 			"element_row": el.name,
 			"consumption_day": el.get("consumption_day") or "Default",
@@ -360,7 +375,7 @@ def _adjust_provision(res, row, amount, *, void=False, folios=None):
 	})
 
 
-def void_unsold_same_day(res, *, day=None, from_date=None, through=None, keep=()):
+def void_unsold_provisional(res, *, day=None, from_date=None, through=None, keep=()):
 	"""Reverse provisional credits. An existing inclusion charge is evidence of a sale."""
 	allowance = frappe.qb.DocType("Reservation Package Allowance")
 	charge = frappe.qb.DocType("Folio Charge")
@@ -368,7 +383,7 @@ def void_unsold_same_day(res, *, day=None, from_date=None, through=None, keep=()
 		.on(charge.idempotency_key == allowance.idempotency_key)
 		.select(allowance.name)
 		.where((allowance.reservation == res.name) & (allowance.property == res.property)
-			& (allowance.consumption_day == "Same Day") & allowance.status.isin(["Open", "Consumed"])
+			& allowance.status.isin(["Open", "Consumed"])
 			& allowance.idempotency_key.like("pkg:%") & charge.name.isnull()))
 	if day is not None:
 		query = query.where(allowance.business_date == day)
@@ -383,22 +398,38 @@ def void_unsold_same_day(res, *, day=None, from_date=None, through=None, keep=()
 		_adjust_provision(res, row, 0, void=True)
 
 
+void_unsold_same_day = void_unsold_provisional
+
+
 def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str, *, folios=None) -> str:
 	from kamra.ledger import record_package_allowance
 
 	key = el_item["idempotency_key"]
 	existing = frappe.db.get_value("Reservation Package Allowance", {"idempotency_key": key},
-		["name", "consumption_day", "status"], as_dict=True, for_update=True)
+		["name", "status"], as_dict=True, for_update=True)
+	if not existing:
+		# Older rows may predate posting keys. Match the source child as well as
+		# its label so a replacement meal plan cannot claim the old allocation.
+		existing = frappe.db.get_value("Reservation Package Allowance", {
+			"reservation": res.name, "business_date": bd_str, "element_name": el_item["element_name"],
+			"package_element": el_item["element_row"], "idempotency_key": ("is", "not set"),
+		}, ["name", "status"], as_dict=True, for_update=True)
+		if existing:
+			frappe.db.set_value("Reservation Package Allowance", existing.name, "idempotency_key", key)
 	if existing:
-		if (existing.consumption_day == "Same Day" and existing.status != "Settled"
+		if (existing.status != "Settled"
 				and not frappe.db.exists("Folio Charge", {"idempotency_key": key})):
 			row = frappe.get_doc("Reservation Package Allowance", existing.name, for_update=True)
-			_adjust_provision(res, row, el_item["amount"], folios=folios)
+			amount = el_item["amount"]
+			if folios is None:
+				amount = max(amount, _dec(row.consumed_amount))
+			_adjust_provision(res, row, amount, folios=folios)
 			fields = ("element_name", "element_type", "transaction_code", "charge_type", "consumption_day", "included_in_rate")
 			if str(row.business_date) != bd_str or any(row.get(k) != el_item[k] for k in fields):
 				row.reload()
 				row.update({k: el_item[k] for k in fields})
 				row.business_date = bd_str
+				row.valid_until = None
 				row.save(ignore_permissions=True)
 		return existing.name
 	doc = frappe.get_doc({
@@ -456,7 +487,7 @@ def post_package_night_split(
 			if not c.creation and len(key) == 4 and key[:2] == ["pkg", res.name] and key[2] in fixed:
 				fulfilled[key[2]] = (str(c.get("stay_date") or c.posting_date), c.idempotency_key)
 	split = split_package_night(res, package_doc, night_total, stay_date, gst_rate=gst_rate, fulfilled=fulfilled,
-	                            sold_gross=sold_gross)
+	                            sold_gross=sold_gross, redeemed=redeemed_by_element(res.name, stay_date))
 
 	tax_fields = {}
 	if sold_gross is not None:
@@ -550,15 +581,22 @@ def _carries_forward_within_stay(res) -> bool:
 	)
 
 
+def allowance_valid_until(row, res):
+	if _carries_forward_within_stay(res):
+		return res.check_out_date
+	if row.consumption_day in ("Same Day", "Next Day") and row.consumption_date:
+		return row.consumption_date
+	return add_days(row.business_date, int(row.consumption_day != "Same Day"))
+
+
 def _consumption_window(row, checkout, carry_forward):
 	start = getdate(row.consumption_date or row.business_date)
 	end = getdate(checkout)
-	if start > end:
-		return None, None
-	if not carry_forward:
-		legacy = (row.consumption_day or "Default") == "Default"
-		end = min(end, start + timedelta(days=int(legacy)))
-	return start, end
+	if row.get("valid_until"):
+		end = min(end, getdate(row.valid_until))
+	elif not carry_forward:
+		end = min(end, start + timedelta(days=int((row.consumption_day or "Default") == "Default")))
+	return (start, end) if start <= end else (None, None)
 
 
 def _post_allowance_overage(res, code, charge_type, label, amount, date, *, key=None, folios=None):
@@ -611,16 +649,16 @@ def consume_package_allowance(
 	# Lock reservation and all its allowance rows FOR UPDATE before idempotency check or mutation.
 	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
 	if res.get("status") == "Checked In" and bd == str(get_business_date(res.property)):
-		from kamra.folio import refresh_same_day_allowances
-		refresh_same_day_allowances(res.reload(), bd)
+		from kamra.folio import refresh_allowances
+		refresh_allowances(res.reload(), bd)
 	all_rows = frappe.db.sql(
 		"""
-		SELECT name, business_date, consumption_day, consumption_date, element_name, element_type,
+		SELECT name, business_date, creation, consumption_day, consumption_date, valid_until, element_name, element_type,
 		       transaction_code, charge_type, allocated_amount,
 		       consumed_amount, overage_amount, status, consumed_refs
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s
-		ORDER BY business_date ASC, creation ASC
+		ORDER BY valid_until ASC, business_date ASC, creation ASC
 		FOR UPDATE
 		""",
 		{"res": res.name, "prop": res.property},
@@ -628,10 +666,18 @@ def consume_package_allowance(
 	)
 
 	carry_forward = _carries_forward_within_stay(res)
+	service_day = getdate(bd)
+	if not business_date:
+		from kamra.no_show import property_now
+
+		# A late audit keeps the ledger open on yesterday, but breakfast is served today.
+		local_day = property_now(res.property).date()
+		if local_day == service_day + timedelta(days=1):
+			service_day = local_day
 
 	def _matches_scope(row) -> bool:
 		start, end = _consumption_window(row, res.check_out_date, carry_forward)
-		if res.get("status") == "Checked Out" or start is None or not start <= getdate(bd) <= end:
+		if res.get("status") == "Checked Out" or start is None or not start <= service_day <= end:
 			return False
 		if transaction_code and row.transaction_code != transaction_code:
 			return False
@@ -664,11 +710,10 @@ def consume_package_allowance(
 			}
 
 	rows = [r for r in all_rows if r.status == "Open" and _matches_scope(r)]
-	if carry_forward:
-		rows.sort(key=lambda r: (r.consumption_date or r.business_date, r.business_date, r.name))
-	else:
-		# Legacy buckets can overlap. Apply the current night before the preceding one.
-		rows.sort(key=lambda r: str(r.business_date) != bd)
+	if any(not r.valid_until for r in rows):
+		# During backfill, sort missing expiries by the same effective window.
+		rows.sort(key=lambda r: (getdate(r.valid_until) if r.valid_until else
+		                         _consumption_window(r, res.check_out_date, carry_forward)[1], r.business_date, r.creation))
 
 	remaining_to_cover = req_amount
 	absorbed_total = Decimal(0)
@@ -765,7 +810,7 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 		SELECT name, allocated_amount, consumed_amount
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s AND status = 'Open'
-		    AND NOT (COALESCE(consumption_day, '') = 'Same Day' AND COALESCE(idempotency_key, '') LIKE 'pkg:%%'
+		    AND NOT (COALESCE(idempotency_key, '') LIKE 'pkg:%%'
 		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` charge
 		            WHERE charge.idempotency_key = `tabReservation Package Allowance`.idempotency_key))
 	"""
@@ -809,8 +854,7 @@ def expire_daily_allowances(res, business_date) -> dict:
 
 	audit_date = getdate(business_date)
 	departure_due = bool(res.get("check_out_date") and audit_date >= getdate(res.check_out_date))
-	if not departure_due and _carries_forward_within_stay(res):
-		return {"count": 0, "breakage_amount": 0.0}
+	carry_forward = _carries_forward_within_stay(res)
 
 	bd = str(audit_date)
 	unit = minor_unit(res.property)
@@ -821,12 +865,13 @@ def expire_daily_allowances(res, business_date) -> dict:
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s
 		  AND status = 'Open'
-		  AND (%(departure_due)s = 1 OR COALESCE(consumption_date, business_date) < %(bd)s
+		  AND (%(departure_due)s = 1 OR valid_until <= %(bd)s
+		       OR (valid_until IS NULL AND %(carry_forward)s = 0 AND (COALESCE(consumption_date, business_date) < %(bd)s
 		       OR (COALESCE(consumption_date, business_date) = %(bd)s
-		           AND COALESCE(consumption_day, 'Default') IN ('Same Day', 'Next Day')))
+		           AND COALESCE(consumption_day, 'Default') IN ('Same Day', 'Next Day')))))
 		FOR UPDATE
 		""",
-		{"res": res.name, "prop": res.property, "bd": bd, "departure_due": departure_due},
+		{"res": res.name, "prop": res.property, "bd": bd, "departure_due": departure_due, "carry_forward": carry_forward},
 		as_dict=True,
 	)
 	count = 0
@@ -862,7 +907,7 @@ def package_allowance_summary(reservation: str) -> dict:
 		filters={"reservation": res.name, "property": res.property},
 		fields=[
 			"name", "holiday_package", "meal_plan", "element_name", "element_type",
-			"transaction_code", "charge_type", "business_date", "consumption_day", "consumption_date",
+			"transaction_code", "charge_type", "business_date", "consumption_day", "consumption_date", "valid_until",
 			"allocated_amount", "consumed_amount", "overage_amount",
 			"breakage_amount", "status", "settled_on",
 		],

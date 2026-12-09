@@ -109,8 +109,9 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
 		folio.run_night_audit(PROP, d(0))
 		rows = frappe.get_all("Reservation Package Allowance", filters={"reservation": res.name},
-		                      fields=["holiday_package", "element_name", "allocated_amount"])
-		self.assertEqual([(r.holiday_package, r.element_name, r.allocated_amount) for r in rows], [(holiday.name, "Spa", 30)])
+		                      fields=["holiday_package", "element_name", "allocated_amount", "business_date"], order_by="business_date")
+		self.assertEqual([(str(r.business_date), r.holiday_package, r.element_name, r.allocated_amount) for r in rows],
+		                 [(d(0), holiday.name, "Spa", 30), (d(1), holiday.name, "Spa", 30)])
 		self.assertTrue(packages.package_folio_view(guest_folio(res.name))["lines"])
 
 	def test_cross_property_assignment_refused_on_save(self):
@@ -133,7 +134,8 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		res = make_reservation(PROP, self.rt, d(0), d(2), status="Checked In", room=self.room, meal_plan=plan.name)
 		res.db_set({"share_group_id": "UT-SHARE", "share_rate_mode": "Split Equal", "is_share_primary": 1})
 		folio.post_room_night(res, d(0))
-		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+		self.assertEqual(frappe.db.get_value("Reservation Package Allowance", {"reservation": res.name},
+		                                     ["status", "allocated_amount"]), ("Voided", 0))
 		self.assertIsNone(packages.active_package_for_reservation(res, d(0)))
 		bill = frappe.get_doc("Folio", guest_folio(res.name))
 		self.assertEqual([(r.transaction_code, r.amount) for r in bill.charges], [("1000", 200)])
