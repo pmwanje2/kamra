@@ -77,7 +77,7 @@ it("reconciles the earned room revenue card to its footer", async () => {
 })
 it("uses elapsed service nights for actuals and prorates the monthly revenue target", async () => {
   await render(<RevenueReports />)
-  expect(host.textContent).toContain("to " + date)
+  expect(host.textContent).toContain("to 2026-12-08")
   const row = Array.from(host.querySelectorAll("tr")).find(r => r.textContent?.includes("Room Revenue"))
   expect(row?.textContent).toContain(fmtAmount(fixture.rooms.earned, fixture.currency))
   expect(row?.textContent).toContain(fmtAmount(8000, fixture.currency))
@@ -125,4 +125,36 @@ it("withholds unverified legacy revenue while preserving elapsed occupancy", asy
   expect(rows[0].textContent).toContain("Unavailable")
   expect(rows[1].textContent).toContain("32%")
   expect(host.textContent).not.toContain("99,999,999")
+})
+
+it("identifies a budget month with zero elapsed nights", async () => {
+  call.mockImplementation(async (method: string) => {
+    if (method.endsWith("budget_vs_actual")) return {
+      period: "2026-12", business_date: "2026-12-01", days_elapsed: 0, total_days: 31, rows: [],
+    }
+    return method.endsWith("contribution") ? { rows: [] } : flash
+  })
+  await render(<RevenueReports />)
+  expect(host.textContent).toContain("0 days elapsed.")
+  expect(host.textContent).not.toContain("to 2026-")
+})
+
+it("keeps the monthly target editable and saveable after elapsed Flash fails", async () => {
+  call.mockImplementation(async (method: string, args: { date?: string }) => {
+    if (method.endsWith("budget_vs_actual")) return {
+      period: "2026-12", days_elapsed: 8, total_days: 31, has_budget: true,
+      rows: [{ key: "room_revenue", metric: "Room Revenue", target: 31000 }],
+    }
+    if (method.endsWith("manager_flash") && args.date) throw new Error("Flash offline")
+    return method.endsWith("contribution") ? { rows: [] } : flash
+  })
+  await render(<RevenueReports />)
+  expect(host.textContent).toContain("Something unexpected went wrong.")
+  const row = Array.from(host.querySelectorAll("tbody tr")).find(r => r.querySelector("td")?.textContent === "Room Revenue")
+  expect(row?.textContent).toContain("Unavailable")
+  expect(row?.textContent).toContain(fmtAmount(8000))
+  act(() => button("Edit targets")!.click())
+  expect(row?.querySelector("input")?.value).toBe("31000")
+  await act(async () => button("Save targets")!.click())
+  expect(call).toHaveBeenCalledWith("kamra.reports.save_budget", expect.objectContaining({ room_revenue_target: 31000 }))
 })
