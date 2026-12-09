@@ -28,6 +28,7 @@
   "sb_amounts",
   "allocated_amount",
   "consumed_amount",
+  "remaining_amount",
   "column_break_b",
   "overage_amount",
   "breakage_amount",
@@ -210,6 +211,14 @@
    "fieldtype": "Link",
    "label": "Meal Plan",
    "options": "Meal Plan"
+  },
+  {
+   "fieldname": "remaining_amount",
+   "fieldtype": "Currency",
+   "is_virtual": 1,
+   "label": "Remaining Amount",
+   "options": "Property:property:currency",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,

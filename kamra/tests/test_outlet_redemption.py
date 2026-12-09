@@ -114,3 +114,20 @@ class TestOutletRedemption(AuditTestCase):
 		self.assertEqual(before, charges(self.res.name))
 		self.assertEqual(self.row.reload().consumed_amount, 0)
 		self.assertFalse(self.entries())
+
+	def test_reversing_an_expired_consumed_row_preserves_the_closed_window(self):
+		self.apply()
+		frappe.db.set_value("Property", self.res.property, "business_date", add_days(TODAY, 2))
+		self.reverse(3)
+		self.row.reload()
+		self.assertEqual((self.row.status, self.row.remaining_amount, self.row.breakage_amount), ("Settled", 0, 3))
+		self.assertIn(("1410", 3, 0), self.entries())
+
+	def test_restricted_property_cannot_apply_or_reverse(self):
+		self.apply(1)
+		with patch("kamra.authz.restricted_properties", return_value={"Another Property"}):
+			with self.assertRaises(frappe.PermissionError):
+				self.apply(1)
+			with self.assertRaises(frappe.PermissionError):
+				self.reverse()
+		self.assertEqual(self.row.reload().consumed_amount, 1)

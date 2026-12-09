@@ -3344,3 +3344,21 @@ Choose only recipients linked to every selected document.,Choisissez uniquement 
 Valid Until,Valable jusqu’au
 The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
 Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.
+Allocation amounts must be positive after currency rounding.,Les montants imputés doivent être positifs après arrondi dans la devise.
+Allowance {0} cannot cover this allocation on the service date.,Le crédit {0} ne couvre pas cette imputation à la date du service.
+Allowance {0} is outside its redemption window.,Le crédit {0} est hors de sa période d’utilisation.
+Conflicting redemption for this source reference.,Cette référence source correspond à une autre utilisation du crédit.
+Each allocation must identify a distinct allowance row.,Chaque imputation doit désigner une ligne de crédit distincte.
+Invalid allocation JSON.,Le JSON des imputations est invalide.
+Invalid allocation amount.,Le montant imputé est invalide.
+Invalid allowance row for this reservation.,Cette ligne de crédit est invalide pour cette réservation.
+Provide a non-empty list of allowance allocations.,Indiquez au moins une imputation de crédit.
+Provide a service date and outlet.,Indiquez une date de service et un point de vente.
+Provide a source reference of up to 140 characters.,Indiquez une référence source de 140 caractères maximum.
+Remaining Amount,Montant restant
+Return lines must belong to the original redemption.,Les lignes retournées doivent appartenir à l’utilisation de crédit initiale.
+Returns,Retours
+Service Date,Date de service
+Source Reference,Référence source
+The returned amount exceeds the recorded consumption on {0}.,Le montant retourné dépasse la consommation enregistrée sur {0}.
+Unknown redemption source reference.,Référence source d’utilisation du crédit inconnue.

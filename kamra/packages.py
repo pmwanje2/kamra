@@ -9,9 +9,10 @@ guest-facing folios in Inclusive or Separate Add-on mode without altering GL tru
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import timedelta
-from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -1259,3 +1260,144 @@ def set_reservation_package_display_mode(reservation: str, display_mode: str = "
 		rationale=f"Package folio display mode set to {val or 'Package Default'}",
 	)
 	return {"ok": True, "reservation": res.name, "package_display_mode": val}
+
+
+_OUTLET_ROLES = ("POS Integrator", "Hotel Admin", "Front Desk", "Kamra Agent")
+_REDEMPTION = "Outlet Package Redemption"
+
+
+def _redemption_id(source_ref):
+	if not isinstance(source_ref, str) or not source_ref.strip() or len(source_ref) > 140:
+		frappe.throw(_("Provide a source reference of up to 140 characters."))
+	return hashlib.sha256(source_ref.encode()).hexdigest()
+
+
+def _outlet_amounts(lines, unit):
+	if isinstance(lines, str):
+		try:
+			lines = json.loads(lines)
+		except ValueError:
+			frappe.throw(_("Invalid allocation JSON."))
+	if not isinstance(lines, list) or not lines:
+		frappe.throw(_("Provide a non-empty list of allowance allocations."))
+	amounts = {}
+	for line in lines:
+		row = line.get("row") if isinstance(line, dict) else None
+		if not isinstance(row, str) or not row.strip() or row in amounts:
+			frappe.throw(_("Each allocation must identify a distinct allowance row."))
+		try:
+			amount = _quantize(line.get("amount"), unit)
+		except (ValueError, InvalidOperation):
+			frappe.throw(_("Invalid allocation amount."))
+		if not amount.is_finite() or amount <= 0:
+			frappe.throw(_("Allocation amounts must be positive after currency rounding."))
+		amounts[row] = str(amount)
+	return dict(sorted(amounts.items()))
+
+
+def _outlet_row(res, name):
+	row = frappe.get_doc("Reservation Package Allowance", name, for_update=True)
+	if row.name != name or row.reservation != res.name or row.property != res.property:
+		frappe.throw(_("Invalid allowance row for this reservation."))
+	return row
+
+
+def _outlet_result(source_ref, amounts):
+	return {"source_ref": source_ref, "allocations": [{"row": row, "amount": float(value)} for row, value in amounts.items()]}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles(*_OUTLET_ROLES)
+def apply_outlet_redemption(reservation: str, allocations, source_ref: str, service_date: str, outlet: str):
+	"""Debit the specified allowances, rejecting the entire sale if any line cannot be covered."""
+	from kamra.ledger import record_package_allowance
+
+	key = _redemption_id(source_ref)
+	res = _get_reservation_checked(reservation, for_update=True)
+	amounts = _outlet_amounts(allocations, minor_unit(res.property))
+	if not service_date or not outlet or not outlet.strip() or len(outlet) > 140:
+		frappe.throw(_("Provide a service date and outlet."))
+	day = getdate(service_date)
+	fields = ["reservation", "service_date", "outlet", "allocations"]
+	sale = frappe.db.get_value(_REDEMPTION, key, fields, as_dict=True, for_update=True)
+	if sale:
+		if (sale.reservation, getdate(sale.service_date), sale.outlet, json.loads(sale.allocations)) != (
+			res.name, day, outlet, amounts
+		):
+			frappe.throw(_("Conflicting redemption for this source reference."))
+		return _outlet_result(source_ref, amounts)
+	if res.status != "Checked In":
+		frappe.throw(_("Package credit can only be redeemed during a checked-in stay."))
+
+	carry = _carries_forward_within_stay(res)
+	open_day = getdate(get_business_date(res.property))
+	rows = []
+	for name, value in amounts.items():
+		row = _outlet_row(res, name)
+		start, end = _consumption_window(row, res.check_out_date, carry)
+		if row.status != "Open" or not start or not start <= day <= end or open_day > end:
+			frappe.throw(_("Allowance {0} is outside its redemption window.").format(name))
+		if Decimal(value) > row.remaining_amount:
+			frappe.throw(_("Allowance {0} cannot cover this allocation on the service date.").format(name))
+		rows.append(row)
+
+	frappe.get_doc({
+		"doctype": _REDEMPTION, "source_ref": source_ref, "reservation": res.name, "service_date": day,
+		"outlet": outlet, "allocations": json.dumps(amounts),
+	}).insert(ignore_permissions=True, set_name=key)
+	for row in rows:
+		amount = Decimal(amounts[row.name])
+		record_package_allowance(res, row.name, debit=amount, opening=row.remaining_amount)
+		frappe.db.set_value(row.doctype, row.name, {
+			"consumed_amount": _dec(row.consumed_amount) + amount,
+			"status": "Consumed" if amount == row.remaining_amount else "Open",
+		})
+	return _outlet_result(source_ref, amounts)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles(*_OUTLET_ROLES)
+def reverse_outlet_redemption(source_ref: str, lines=None):
+	"""Return unrefunded sale amounts. A normalized partial line set identifies one return."""
+	from kamra.ledger import record_package_allowance
+
+	key = _redemption_id(source_ref)
+	reservation = frappe.db.get_value(_REDEMPTION, key, "reservation")
+	if not reservation:
+		frappe.throw(_("Unknown redemption source reference."))
+	res = _get_reservation_checked(reservation, for_update=True)
+	sale = frappe.get_doc(_REDEMPTION, key, for_update=True)
+	original = json.loads(sale.allocations)
+	requested = original if lines is None else _outlet_amounts(lines, minor_unit(res.property))
+	if not requested.keys() <= original.keys():
+		frappe.throw(_("Return lines must belong to the original redemption."))
+	return_key = "full" if lines is None else json.dumps(requested)
+	returns = json.loads(sale.returns or "{}")
+	if return_key in returns:
+		return _outlet_result(source_ref, returns[return_key])
+
+	open_day = getdate(get_business_date(res.property))
+	carry = _carries_forward_within_stay(res)
+	applied = {}
+	for name, value in requested.items():
+		prior = sum(_dec(refund.get(name)) for refund in returns.values())
+		amount = min(Decimal(value), Decimal(original[name]) - prior)
+		if amount <= 0:
+			continue
+		row = _outlet_row(res, name)
+		if row.status not in ("Open", "Consumed", "Settled") or amount > _dec(row.consumed_amount):
+			frappe.throw(_("The returned amount exceeds the recorded consumption on {0}.").format(name))
+		updates = {"consumed_amount": _dec(row.consumed_amount) - amount, "status": "Open"}
+		record_package_allowance(res, name, credit=amount)
+		# Older audits leave fully consumed rows marked Consumed after expiry.
+		_, end = _consumption_window(row, res.check_out_date, carry)
+		if row.status == "Settled" or res.status != "Checked In" or not end or open_day > end:
+			breakage = amount + row.remaining_amount
+			record_package_allowance(res, name, debit=breakage, breakage=True)
+			updates.update(status="Settled", settled_on=row.settled_on or open_day,
+			               breakage_amount=_dec(row.breakage_amount) + breakage)
+		frappe.db.set_value(row.doctype, name, updates)
+		applied[name] = str(amount)
+	returns[return_key] = applied
+	frappe.db.set_value(_REDEMPTION, key, "returns", json.dumps(returns))
+	return _outlet_result(source_ref, applied)
