@@ -60,9 +60,8 @@ def _assert_open_uninvoiced(folio_doc) -> None:
 		frappe.throw(_("KMR-CO-001: Both folios must be open and uninvoiced to transfer a receipt."))
 
 
-def _remaining_transferable(src_doc, orig, places: int) -> Decimal:
-	"""Compute how much of `orig` on `src_doc` is still available to transfer."""
-	unit = Decimal(1).scaleb(-places)
+def _remaining_transferable(src_doc, orig, places: int | None = None) -> Decimal:
+	"""Return recorded receipt credit, optionally rounded to the transfer precision."""
 	orig_amt = Decimal(str(orig.amount or 0))
 	orig_pe = orig.get("payment_entry") or None
 	key_prefix = f"PT:{orig.name}:"
@@ -81,7 +80,10 @@ def _remaining_transferable(src_doc, orig, places: int) -> Decimal:
 			tgk = p.get("transfer_group_key") or ""
 			if (orig_pe and p.get("payment_entry") == orig_pe) or tgk.startswith(key_prefix):
 				deductions += amt
-	return max((orig_amt + deductions).quantize(unit, rounding=ROUND_HALF_UP), Decimal(0))
+	remaining = max(orig_amt + deductions, Decimal(0))
+	if places is None:
+		return remaining
+	return remaining.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 def _record_transfer_ledger(src_doc, dst_doc, orig, src_row, dst_row, amt: Decimal,

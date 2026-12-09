@@ -13,7 +13,7 @@ import { serverError } from "../lib/resource"
 import { ruleKey, ruleLabel, type BillingRuleRow } from "../lib/billingRules"
 import { usePostedReceipt } from "./DepositPanel"
 import { receiptPath, toFullPath } from "../lib/routing"
-import { useLocale, fmtAmount, moneyEps, moneyStep, roundMoney } from "../lib/money"
+import { useLocale, activeMoneyLocale, fmtAmount, moneyDigits, moneyEps, moneyStep, roundMoney } from "../lib/money"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { cn } from "../lib/utils"
 import { Button } from "./ui/button"
@@ -434,6 +434,10 @@ export default function CheckOutDialog(props: {
   const step = moneyStep(ctx?.currency, ctx?.currency_decimals)
   const fmt = (n: number) =>
     `${sym}${fmtAmount(n || 0, ctx?.currency, ctx?.currency_decimals, loc.locale)}`
+  const fmtRefund = (amount: number) => sym + amount.toLocaleString(loc.locale || activeMoneyLocale(), {
+    minimumFractionDigits: moneyDigits(ctx?.currency, ctx?.currency_decimals),
+    maximumFractionDigits: 20,
+  })
   const folioLink = (f: string) => toFullPath(`/billing/${encodeURIComponent(f)}`)
   const blockersFor = (step: StepKey) => (ctx?.blockers ?? []).filter((b) => b.step === step &&
     !["owed", "refund"].includes(b.code))
@@ -1467,7 +1471,7 @@ export default function CheckOutDialog(props: {
               )}
 
               {Object.entries(ctx.refund ?? {}).map(([folio, options]) => <CheckoutRefund key={folio}
-                folio={folio} homeCurrency={ctx.currency} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmt}
+                folio={folio} homeCurrency={ctx.currency} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmtRefund}
                 busy={busy} run={(fn, money) => run(fn, money, true)} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}
               {depositRefunds.length > 0 && (
                 <Section title={t("The guest is owed {amount}", { amount: fmt(refundTotal) })}>

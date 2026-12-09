@@ -210,7 +210,7 @@ def draft_request(doc, args):
 		pe.kamra_ref != doc.name
 		or pe.kamra_correction_row != args["payment_row"]
 		or pe.owner != frappe.session.user
-		or home_amount(pe, home_currency(doc.property)) != args["amount"]
+		or home_amount(pe, home_currency(doc.property)) != Decimal(str(args["amount"]))
 		or ((pe.docstatus or pe.workflow_state != "Draft") and not result.get("idempotent_replay"))
 		or bool(pe.kamra_cross_tender) != bool(args["cross_tender"])
 		or pe.kamra_correction_lane != args["lane"]
@@ -430,15 +430,15 @@ def approve(payment_entry, supervisor_user, supervisor_pin):
 
 def home_amount(pe, currency):
 	if pe.get("base_paid_amount") is not None:
-		return float(pe.base_paid_amount)
+		return Decimal(str(pe.base_paid_amount))
 	if pe.get("paid_to_account_currency") == currency and pe.get("received_amount") is not None:
-		return float(pe.received_amount)
+		return Decimal(str(pe.received_amount))
 	if pe.get("paid_amount") is not None:
 		if pe.get("paid_from_account_currency") == currency:
-			return float(pe.paid_amount)
+			return Decimal(str(pe.paid_amount))
 		rate = Decimal(str(pe.get("source_exchange_rate") or 0))
 		if rate.is_finite() and rate > 0:
-			return float(Decimal(str(pe.paid_amount)) * rate)
+			return Decimal(str(pe.paid_amount)) * rate
 	return None
 
 
@@ -472,26 +472,26 @@ def active_holds(folio, currency, *, lock=False):
 		key = row.kamra_correction_row
 		amount = home_amount(row, currency)
 		total = holds.get(key, Decimal(0))
-		holds[key] = total + Decimal(str(amount)) if total is not None and amount is not None else None
+		holds[key] = total + amount if total is not None and amount is not None else None
 	return holds
 
 
-def remaining_refundable(doc, receipt, currency_places):
-	"""Preserve historical fractional receipts in whole-unit property currencies."""
+def remaining_refundable(doc, receipt, currency_places=None):
+	"""Use the recorded precision, including for callers supplying the former currency_places argument."""
 	from kamra.payment_transfers import _remaining_transferable
 
-	return _remaining_transferable(doc, receipt, max(2, currency_places))
+	return _remaining_transferable(doc, receipt)
 
 
 def check_reserved_credit(doc, pe):
 	"""A new charge or refund can change the available credit while approval is pending."""
-	from kamra.ledger import _currency_places, home_currency
+	from kamra.ledger import home_currency
 
 	holds = active_holds(doc.name, home_currency(doc.property), lock=True)
 	if None in holds.values():
 		frappe.throw("An existing refund has no verified home-currency amount.")
 	source = next(p for p in doc.payments if p.name == pe.kamra_correction_row)
-	remaining = remaining_refundable(doc, source, _currency_places(doc.property))
+	remaining = remaining_refundable(doc, source)
 	if sum(holds.values()) > Decimal(str(-folio_balance(doc))) or holds.get(source.name, 0) > remaining:
 		frappe.throw("The request exceeds the available folio or receipt credit.")
 
@@ -505,7 +505,7 @@ def within_limit(pe, doc):
 		and not pe.kamra_cross_tender
 		and not pe.get("kamra_agent_origin")
 		and "Kamra Agent" not in frappe.get_roles(pe.owner)
-		and 0 < (home_amount(pe, home_currency(doc.property)) or 0) <= limit
+		and 0 < (home_amount(pe, home_currency(doc.property)) or 0) <= Decimal(str(limit))
 	)
 
 
@@ -554,7 +554,7 @@ def record_payout(doc, pe, session, tender):
 		doc.property,
 		"Refund",
 		tender,
-		-home_amount(pe, home),
+		-float(home_amount(pe, home)),
 		folio=doc.name,
 		reference=pe.name,
 		session=session,
@@ -663,13 +663,13 @@ def options(doc):
 
 	from kamra.authz import ADMIN, act_as
 	from kamra.cashier import till_state
-	from kamra.ledger import _currency_places, home_currency
+	from kamra.ledger import home_currency
 	from kamra.masters import default_mode_for_tender, payment_tender_type
 	from kamra.settings import get_setting
 
 	prop = doc.property
 	home = home_currency(prop)
-	due = max(0, -folio_balance(doc))
+	due = max(0, -Decimal(str(folio_balance(doc))))
 	bridge = bridge_site(doc)
 	ready = bridge and native_ready()
 	roles = set(frappe.get_roles())
@@ -738,7 +738,8 @@ def options(doc):
 			continue
 		pending.append(pe)
 		pe["destination_tender"] = _payout_tender(doc, pe)
-		pe["home_amount"] = home_amount(pe, home)
+		amount_home = home_amount(pe, home)
+		pe["home_amount"] = float(amount_home) if amount_home is not None else None
 		allowed = [t for t in get_transitions(entry) if has_approval_access(frappe.session.user, entry, t)]
 		transitions = {t.action for t in allowed}
 		cash = payment_tender_type(pe["destination_tender"], prop) in ("Cash", "Foreign Cash")
@@ -806,13 +807,11 @@ def options(doc):
 		)
 
 	tenders = []
-	places = _currency_places(prop)
 	for p in doc.payments:
 		if p.amount <= 0 or p.payment_kind == "Security Deposit" or (bridge and not p.get("payment_entry")):
 			continue
-		left = float(remaining_refundable(doc, p, places))
+		left = remaining_refundable(doc, p)
 		held = reserved.get(p.name, 0)
-		held = float(held) if held is not None else None
 		tenders.append(
 			dict(
 				row=p.name,
@@ -821,14 +820,14 @@ def options(doc):
 				if not bridge and payment_tender_type(p.mode, prop) == "Foreign Cash"
 				else p.mode,
 				received=p.amount,
-				refunded=float(p.amount) - left,
-				reserved=held,
-				refundable=max(0, left - held) if held is not None else 0,
+				refunded=float(Decimal(str(p.amount)) - left),
+				reserved=float(held) if held is not None else None,
+				refundable=float(max(0, left - held)) if held is not None else 0,
 				payment_entry=p.get("payment_entry"),
 				currency=home,
 			)
 		)
-	available = 0 if None in reserved.values() else max(0, due - float(sum(reserved.values())))
+	available = 0 if None in reserved.values() else max(0, due - sum(reserved.values()))
 	local_due = not bridge and reader and available > 0 and any(t["refundable"] > 0 for t in tenders)
 	action(
 		"refund_local",
@@ -874,8 +873,8 @@ def options(doc):
 		hidden=not bridge,
 	)
 	return dict(
-		due=due,
-		available=available,
+		due=float(due),
+		available=float(available),
 		tenders=tenders,
 		enabled_modes=modes,
 		cross_tender_reasons=reasons,
@@ -932,8 +931,10 @@ def checkout_blocks(plan, guest_folios):
 			continue
 		if not amount and not block["pending_requests"]:
 			continue
-		held_credit = max(0, block["due"] - block["available"])
-		block["due"] = min(block["due"], amount)
-		block["available"] = max(0, block["due"] - held_credit)
+		due = Decimal(str(block["due"]))
+		held_credit = max(0, due - Decimal(str(block["available"])))
+		projected_due = min(due, Decimal(str(amount)))
+		block["due"] = float(projected_due)
+		block["available"] = float(max(0, projected_due - held_credit))
 		blocks[folio] = block
 	return blocks

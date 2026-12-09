@@ -456,7 +456,7 @@ def _checkout_context(reservation: str) -> dict:
 	their credit check, and every refusal check-out would give (`blockers`,
 	each tied to the step it belongs to)."""
 	from kamra.authz import assert_property_access
-	from kamra.ledger import _settlement_places, home_currency
+	from kamra.ledger import _money, _settlement_places, home_currency
 	from kamra.localization import pack_for
 	from kamra.sop import group_for_charge
 
@@ -546,11 +546,8 @@ def _checkout_context(reservation: str) -> dict:
 		for f in display:
 			doc = frappe.get_doc("Folio", f["name"])
 			sec_idx = _security_deposit_row_ids(doc)
-			received = sum(flt(p.amount) for idx, p in enumerate(doc.payments)
-			               if idx not in sec_idx and flt(p.amount) > 0)
-			refunded = -sum(flt(p.amount) for idx, p in enumerate(doc.payments)
-			                if idx not in sec_idx and flt(p.amount) < 0)
-			legacy_security_refunded = float(_legacy_security_deposit_refunded(doc, sec_idx))
+			receipt_credit = sum(_money(p.amount) for idx, p in enumerate(doc.payments) if idx not in sec_idx)
+			receipt_credit += _legacy_security_deposit_refunded(doc, sec_idx)
 			lines = []
 			for c in doc.charges or []:
 				grp = group_for_charge(c.charge_type, c.description or "")
@@ -602,7 +599,7 @@ def _checkout_context(reservation: str) -> dict:
 				"balance": f["balance"],
 				"grand_total": _r(doc.grand_total, places),
 				"paid_total": _r(doc.payments_total, places),
-				"refundable": _r(max(received - refunded + legacy_security_refunded, 0.0), places),
+				"refundable": float(max(receipt_credit, 0)),
 				"city_ledger_company": company,
 				"city_ledger_company_name": (
 					frappe.db.get_value("Corporate Account", company, "company_name")
@@ -684,15 +681,15 @@ def _checkout_context(reservation: str) -> dict:
 					             "cancelled first: open the folio.").format(
 						symbol, _fmt_money(due, display_places), f["folio"], f["invoice_number"] or "")})
 				continue
-			avail = _r(f["refundable"], places)
-			amount = _r(min(due, max(avail, 0.0)), places)
-			if amount > eps:
+			avail = f["refundable"]
+			amount = min(due, avail)
+			if amount > 0:
 				refunds.append({
 					"kind": "folio", "folio": f["folio"],
 					"folio_type": f["folio_type"], "amount": amount,
 					"source": "overpayment",
 					"mode": f["main_mode"] or _fallback_mode(modes)})
-			if due - amount > eps:
+			if _money(due) - _money(amount) > _money(eps):
 				blockers.append({
 					"code": "refund_exceeds_collected", "step": "settle",
 					"folio": f["folio"],
