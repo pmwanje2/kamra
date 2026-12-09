@@ -212,3 +212,18 @@ class TestPackRevisions(AuditTestCase):
 			self.assertEqual({key: pack.get("errors", {}).get(key) for key in failed}, failed)
 			self.assertNotIn("city_ledger", pack)
 			self.assertNotIn("room_charges", pack["errors"])
+
+	def test_recovered_room_status_clears_transient_rebuild_error(self):
+		from unittest.mock import patch
+
+		run = self.run_with_pack({"room_status": {"out_of_service": 2}})
+		with patch("kamra.audit_pack_details.room_status", side_effect=RuntimeError("Temporary read failure")):
+			first = night_audit.rebuild_audit_pack(run.name, rebuild_reason="Refresh postings")["pack"]
+		self.assertEqual(first["errors"]["room_status"], "Temporary read failure")
+		self.assertEqual(first["room_status"], {"out_of_service": 2})
+
+		recovered = night_audit.rebuild_audit_pack(run.name, rebuild_reason="Retry room status")["pack"]
+		self.assertIn("sellable", recovered["room_status"])
+		self.assertEqual(recovered["room_status"]["out_of_service"], 2)
+		self.assertNotIn("room_status", recovered.get("errors", {}))
+		self.assertNotIn("room_status.out_of_service", recovered.get("errors", {}))
