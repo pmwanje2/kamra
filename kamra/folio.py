@@ -2634,8 +2634,56 @@ def charged_nights(reservation_name: str) -> dict:
 	return out
 
 
+def _unwind_capped_room(reservation, line, *, posting):
+	"""Refund the night's overflow before releasing any amount billed under a payer's cap."""
+	rows = frappe.db.sql(
+		"""SELECT fc.parent, fc.routing_instruction, fc.amount, fc.gst_amount, ri.limit_type,
+		          f.reservation, f.group_booking, f.folio_type, f.window_no
+		   FROM `tabFolio Charge` fc
+		   JOIN `tabFolio` f ON f.name = fc.parent
+		   LEFT JOIN `tabRouting Instruction` ri ON ri.name = fc.routing_instruction
+		   WHERE (fc.reservation = %(res)s OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s))
+		     AND COALESCE(fc.stay_date, fc.posting_date) = %(night)s
+		     AND fc.charge_type IN ('Room', 'Rate Adjustment') AND """ + NOT_VOIDED +
+		" ORDER BY fc.creation DESC, fc.idx DESC, fc.name DESC" + (" FOR UPDATE" if posting else ""),
+		{"res": reservation.name, "night": line["night"]}, as_dict=True)
+	if not any(row.limit_type == "Amount" for row in rows):
+		return None
+
+	# A closed folio and its successor are the same billing window. Keep the
+	# instruction on its share so that crediting it also releases its cap.
+	balances = defaultdict(Decimal)
+	folios = {}
+	for row in rows:
+		owner = row.group_booking if row.folio_type == "Group" else row.reservation
+		key = (row.folio_type, owner, row.window_no or 1, row.routing_instruction or None)
+		folios.setdefault(key, row.parent)
+		balances[key] += routed_figure(reservation.property, "Room", row.amount, row.gst_amount)
+
+	tax = line.get("gst_amount")
+	credit = line_figures(reservation.property, "Room", -line["amount"],
+	                      tax=-tax if tax is not None else None, gst_rate=line["gst_rate"])
+	credit["tax_as_posted"] = tax is not None
+	parts = []
+	for key in sorted(balances, key=lambda bucket: bool(bucket[-1])):
+		if balances[key] <= 0:
+			continue
+		destination = dict(folio=folios[key], routing_instruction=key[-1])
+		if balances[key] >= credit["figure"]:
+			parts.append(dict(destination, amount=-float(credit["base"])))
+			if credit["tax_as_posted"]:
+				parts[-1]["gst_amount"] = -float(credit["tax"])
+			return parts
+		part, rest = split_figure(credit, balances[key])
+		parts.append(dict(destination, amount=-float(part[0]), gst_amount=-float(part[1])))
+		credit.update(base=rest[0], tax=rest[1], figure=_figure(credit, rest), tax_as_posted=True)
+	# Included package elements may hold the rest of the original room price.
+	parts.append(dict(folio=line["folio"], amount=-float(credit["base"]), gst_amount=-float(credit["tax"])))
+	return parts
+
+
 def _routed_rate_lines(reservation, lines, staged, resolve_window, *, posting):
-	"""Route a governed increase as additional Room revenue for its original stay date."""
+	"""Route governed adjustments against the Room allocations for the original stay date."""
 	from kamra.routing import route
 
 	for line in lines:
@@ -2645,6 +2693,8 @@ def _routed_rate_lines(reservation, lines, staged, resolve_window, *, posting):
 			parts = route(reservation, "Room", line["amount"], line["night"],
 			              gst_rate=line["gst_rate"], tax=line.get("gst_amount"),
 			              pending=_pending_routed(staged), for_update=posting, resolve_window=resolve_window)
+		elif line.get("requires_rate_reason"):
+			parts = _unwind_capped_room(reservation, line, posting=posting)
 		if parts:
 			for part in parts:
 				yield {**line, **part, **({"tax_as_posted": 1} if "gst_amount" in part else {})}

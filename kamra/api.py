@@ -9866,28 +9866,48 @@ def _manual_room_gst(res, day, posted, old, quoted, entry):
 	return float(room_gst_rate(res.property, room, _dec(entry)))
 
 
+def _manual_package_addons(res, days, *, holiday, meals=None):
+	"""Use the posting schedule and tax rate of each separately priced package element."""
+	from kamra.packages import active_package_for_reservation, split_package_night
+	from kamra.pricing import _dec
+
+	amount = tax = _dec(0)
+	for day in days:
+		package = active_package_for_reservation(res, day, include_meal=not holiday)
+		if not package or (package.doctype == "Holiday Package") != holiday:
+			continue
+		if meals and meals.get(day):  # a locked flat meal replaces the meal entitlement
+			continue
+		split = split_package_night(res, package, 0, day)
+		amount += split["addon_total"]
+		tax += sum(el["amount"] * _dec(el["gst_rate"]) / 100 for el in split["elements"]
+		           if not el["included_in_rate"])
+	return amount, tax
+
+
 def _restore_manual_meal_item(res, snap, days, meals):
 	"""Recover the meal line for legacy stays whose quote line items are missing."""
 	from kamra.folio import _fnb_gst
-	from kamra.packages import active_package_for_reservation, split_package_night
 	from kamra.pricing import _dec
 
 	if snap.get("line_items") or not res.meal_plan:
 		return
-	amount = sum(map(_dec, meals.values()), _dec(0))
-	tax = amount * _dec(_fnb_gst(res.property)) / 100
-	for day in days:
-		package = active_package_for_reservation(res, day)
-		if package and not (package.doctype == "Meal Plan" and meals.get(day)):
-			# Only add-ons are extra. Included elements are already in the room price.
-			split = split_package_night(res, package, 0, day)
-			amount += split["addon_total"]
-			tax += sum(el["amount"] * _dec(el["gst_rate"]) / 100 for el in split["elements"]
-			           if not el["included_in_rate"])
+	flat = sum(map(_dec, meals.values()), _dec(0))
+	amount, tax = _manual_package_addons(res, days, holiday=False, meals=meals)
+	amount += flat
+	tax += flat * _dec(_fnb_gst(res.property)) / 100
 	if amount:
 		snap["meal_total"] = float(amount)
 		snap["line_items"] = [dict(component="meal_plan", amount=float(amount), tax_amount=float(tax),
 		                           nights_applied=len(days))]
+
+
+def _posted_desk_price(charge, *, included_levy, inclusive_tax):
+	net, tax = charge["base"], charge["tax"]
+	if included_levy:
+		net += charge["levy_base"]
+		tax += charge["levy_tax"]
+	return net + (tax if inclusive_tax else 0)
 
 
 def _room_rate_history(res, snap, quoted, posted):
@@ -9902,11 +9922,12 @@ def _room_rate_history(res, snap, quoted, posted):
 	meals = _manual_meal_amounts(res, snap, quoted, locked, days, places)
 	_restore_manual_meal_item(res, snap, days, meals)
 	net, entry = {}, {}
+	included = booked_levy_inclusive(snap)
 	for day in days:
 		charge, old, night = posted.get(day), locked.get(day), quoted.get(day) or {}
 		if charge:
-			net[day] = charge["base"]
-			entry[day] = net[day] + (charge["tax"] if inclusive else 0)
+			net[day] = _posted_desk_price(charge, included_levy=included, inclusive_tax=False)
+			entry[day] = _posted_desk_price(charge, included_levy=included, inclusive_tax=inclusive)
 		elif old:
 			net[day] = flt(old.rate)
 			entry[day] = net[day] * (1 + flt(old.gst_rate) / 100 if inclusive else 1)
@@ -9918,7 +9939,6 @@ def _room_rate_history(res, snap, quoted, posted):
 	missing = [day for day in days if day not in net]
 	if missing:
 		header = res.amount_after_tax if inclusive else res.amount_before_tax
-		included = booked_levy_inclusive(snap)
 		extras = sum(flt(item.get("amount")) + (flt(item.get("tax_amount")) if inclusive else 0)
 		             for item in snap.get("line_items") or [] if item.get("component") != "accommodation"
 		             and not (included and item.get("component") == "room_levy"))
@@ -10020,6 +10040,11 @@ def _apply_manual_rate_totals(res, snap, prop, posted, rows, nights, adjustments
 		levy_tax += fee_vat
 		row.pop("levy_components", None)
 	items = list(snap.get("line_items") or [])
+	if not any(li.get("component") == "holiday_package_addons" for li in items):
+		addons, vat = _manual_package_addons(res, [n["date"] for n in nights], holiday=True)
+		if addons:
+			items.append(dict(component="holiday_package_addons", description="Holiday package add-ons",
+			                  amount=float(addons), tax_amount=float(vat), nights_applied=len(nights)))
 	for component, subtotal, vat in (("accommodation", room_base, room_tax), ("room_levy", levy, levy_tax)):
 		item = next((li for li in items if li.get("component") == component), None)
 		if item is None:
@@ -10066,6 +10091,7 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 	from kamra.folio import charged_nights
 	from kamra.pricing import (
 		billing_room_type,
+		booked_levy_inclusive,
 		nightly_billing_room_types,
 		effective_rate_currency,
 		entry_rate,
@@ -10137,6 +10163,7 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 	res.flags.kamra_repriced_rows = None
 	res.flags.preview_rate_lines = []
 	posted = charged_nights(res.name)
+	included = booked_levy_inclusive(res.quote_snapshot)
 	inclusive = rates_include_tax(res.property)
 	places = night_rate_places(res.property)
 	locked = res.get("night_rates") or []
@@ -10150,6 +10177,8 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 		prior = {str(r.get("stay_date")): flt(entry_rate(r.get("rate"), r.get("gst_rate"), inclusive, places))
 		         for r in locked}
 		previous_net = {str(r.get("stay_date")): flt(r.get("rate")) for r in locked}
+		previous_net.update({day: _posted_desk_price(charge, included_levy=included, inclusive_tax=False)
+		                     for day, charge in posted.items()})
 	if res.get("auto_price"):
 		pv = _reprice_preview(res, agreed_rate=home_agreed)
 	else:
@@ -10203,12 +10232,18 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 	raise_limit = float(get_setting(res.property, "desk_rate_raise_limit_pct") or 0)
 	gate = approval_policy.gate(res.property, "rates", legacy_required=not manager and (cut > limit + 0.005 or bool(floor)),
 	                            amount_home=override_discount_home)
-	adjusted = [n for n in (pv.get("charged_nights") or {}).get("nights", []) if n["action"] == "adjust_today"]
-	raises = night_raised or home_agreed > current + money_eps or any(n["delta"] > 0 for n in adjusted)
-	for n in adjusted:
-		if n["delta"] > 0:
-			if n["charged"] > 0:
-				increase = max(increase, 100 * n["delta"] / n["charged"])
+	raises = night_raised or home_agreed > current + money_eps
+	for line in res.flags.preview_rate_lines:
+		if not line.get("requires_rate_reason"):
+			continue
+		delta = line["amount"]
+		if inclusive:
+			delta += line.get("gst_amount", delta * line["gst_rate"] / 100)
+		if delta > money_eps:
+			raises = True
+			before = _posted_desk_price(posted[line["night"]], included_levy=included, inclusive_tax=inclusive)
+			if before > 0:
+				increase = max(increase, 100 * delta / before)
 			else:
 				raises_from_zero = True
 	if raises and current > 0 and res.flags.post_rate_difference:

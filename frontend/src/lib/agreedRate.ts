@@ -92,7 +92,7 @@ export function agreedRateRows(
   const was = new Map(current.map((n) => [n.date, n.rate]))
   const posted = new Map(preview.charged_nights?.nights.map(n => [n.date, n.charged]))
   return preview.nights.map((n) => {
-    const before = posted.get(n.date) ?? was.get(n.date) ?? n.previous_rate ?? preview.current_nightly ?? 0
+    const before = n.previous_rate ?? posted.get(n.date) ?? was.get(n.date) ?? preview.current_nightly ?? 0
     return { date: n.date, was: before, now: n.rate, diff: roundMoney(n.rate - before, currencyOrDecimals) }
   })
 }
