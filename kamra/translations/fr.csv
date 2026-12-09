@@ -3361,3 +3361,12 @@ The night value is below the package credit already redeemed.,Le montant de la n
 Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
 Discount Submission Result,Résultat de la demande de remise
+KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Un responsable des revenus ou un administrateur de l’hôtel doit approuver cette hausse avec son code PIN.
+Pick a Rate Change reason code for the adjustment.,Sélectionnez un motif de changement de tarif pour cet ajustement.
+"Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.","Les frais de chambre dépendent du tarif du séjour. Utilisez Modifier le tarif (la différence est comptabilisée aujourd’hui) ou, au départ, Solder la différence."
+This property does not permit the selected charged-night adjustment.,Cet établissement n’autorise pas l’ajustement sélectionné pour les nuits déjà facturées.
+This raise requires a Revenue Manager or Hotel Admin.,Cette hausse nécessite un responsable des revenus ou un administrateur de l’hôtel.
+Use Change rate and select a Rate Change reason to post the difference today.,Utilisez Modifier le tarif et sélectionnez un motif de changement de tarif pour comptabiliser la différence aujourd’hui.
+This stay changed. Preview the rate again.,Ce séjour a été modifié. Consultez à nouveau l’aperçu du tarif.
+Creating guest credit requires a distinct supervisor's PIN.,La création d’un avoir client nécessite le code PIN d’un autre superviseur.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Prévisualisez le tarif ou fournissez une clé d’idempotence avant de comptabiliser un ajustement pour une nuit déjà facturée.

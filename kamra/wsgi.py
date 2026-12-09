@@ -14,6 +14,7 @@ _APPROVAL_METHODS = {
 	"kamra.api.check_in": _SUPERVISOR_FIELDS,
 	"kamra.api.move_reservation": _SUPERVISOR_FIELDS,
 	"kamra.api.move_room": _SUPERVISOR_FIELDS,
+	"kamra.api.set_agreed_rate": _CASHIER_FIELDS,
 	"kamra.api.approve_folio_refund": _SUPERVISOR_FIELDS,
 	"kamra.api.request_folio_refund": _CASHIER_FIELDS,
 	"kamra.api.pay_out_folio_refund": _CASHIER_FIELDS,
@@ -120,6 +121,8 @@ def _stage_body(environ, method):
 	if not isinstance(body, dict) or any(
 			not key.isidentifier() or isinstance(value, (dict, list)) for key, value in body.items()):
 		raise BadRequest
+	if method == "kamra.api.set_agreed_rate" and "supervisor_pin" in body:
+		body.setdefault("pin", body.pop("supervisor_pin"))
 	credentials = {}
 	for wire, legacy in _APPROVAL_METHODS[method].items():
 		value = body.pop(wire, body.pop(legacy, None))

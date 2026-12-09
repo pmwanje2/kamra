@@ -163,12 +163,13 @@ MODULES: tuple[Module, ...] = (
 			        "Nights already charged to the folio are never re-priced in place.", (
 				S("charged_night_rate_change", "When a stay's rate changes after nights are charged", "select",
 				  "Keep charged nights",
-				  options=("Keep charged nights", "Credit the difference", "Correct back-dated rates"),
+				  options=("Keep charged nights", "Credit the difference", "Correct back-dated rates", "Post the difference today"),
 				  hint="Keep charged nights: charged nights keep their rate, only the nights still to come take "
 				       "the new one; give any difference back as an allowance. Credit the difference: when the "
 				       "new rate is lower, {product} posts a credit for each charged night, dated today. Correct "
 				       "back-dated rates: as Keep, plus Finance or a Hotel Admin can correct charged nights to "
-				       "the current rate with a reason and their PIN; each night is reversed and posted again."),
+				       "the current rate with a reason and their PIN; each night is reversed and posted again. "
+				       "Post the difference today: Change rate posts the signed difference on today's business date."),
 			)),
 		),
 	),

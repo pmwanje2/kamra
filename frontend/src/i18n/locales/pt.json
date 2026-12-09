@@ -7791,5 +7791,14 @@
   "creates credit": "gera um crédito",
   "Send for approval": "Enviar para aprovação",
   "Post credit": "Lançar crédito",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "O hotel passaria a dever {after} ao hóspede. Um crédito reduz o valor que o hóspede deve. Para devolver o dinheiro, um supervisor precisa aprovar o crédito. Depois, você pode fazer o reembolso."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "O hotel passaria a dever {after} ao hóspede. Um crédito reduz o valor que o hóspede deve. Para devolver o dinheiro, um supervisor precisa aprovar o crédito. Depois, você pode fazer o reembolso.",
+  "Already-charged nights": "Noites já faturadas",
+  "Keep as charged": "Manter o valor faturado",
+  "Post the difference today": "Lançar a diferença hoje",
+  "posts today {date}": "lançamento hoje, {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Este aumento exige aprovação do gestor de receitas ou do administrador do hotel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "A diferença desta estadia deve-se ao câmbio. Use Liquidar diferença no check-out.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "A criação de crédito para o hóspede exige o PIN de outro supervisor.",
+  "Night (before tax)": "Noite (antes dos impostos)",
+  "Total (including tax)": "Total (com impostos)"
 }

@@ -55,7 +55,7 @@ PRICING_RESERVATION_FUNCS = (
 NON_INPUT_RESERVATION_ATTRS = frozenset({
 	# Methods, document bookkeeping, derived outputs and non-pricing metadata.
 	# amount_after_tax is a derived output written by relock_contract_fx_at_check_in for channel stays.
-	"is_new", "get_doc_before_save", "has_value_changed", "flags", "get", "name",
+	"set", "is_new", "get_doc_before_save", "has_value_changed", "flags", "get", "name",
 	"rate_lock_key", "rate_lock_key_for", "quote_inputs", "hand_set_prices",
 	"reprice_contract_nights", "requote", "apply_quote", "_apply_commission",
 	"night_discount_inputs", "discount_changes_only", "apply_rediscount",
@@ -155,6 +155,7 @@ class PriceDeterminationParityTest(RateMatrixHarness):
 			"night_discounts": "night_rates",
 			"locked_nights": "night_rates",
 			"agreed_nights": "contract_tariff",
+			"billing_types_by_date": "room_type",
 		}
 		mapped_quote_fields = {param_to_field.get(p, p) for p in quote_params}
 		self.assertTrue(mapped_quote_fields <= self.pricing.PRICE_DETERMINATION_FIELDS,
