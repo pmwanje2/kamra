@@ -212,6 +212,61 @@ class TestCollectionBasis(AuditTestCase):
 					else:
 						self.assertEqual(data["warnings"], [])
 
+	def assert_outlet_settlements(self, outlets, receipts, total, card_total=0):
+		from kamra.outlet_checks import outlet_revenue_summary
+
+		base = {"bills": 1, "food": 0, "beverage": 0, "total": 0}
+		raw = {"outlets": [{**base, **row} for row in outlets], "payments_by_mode": receipts}
+		for path in ("bridge", "normalized"):
+			with self.subTest(path=path), patch("kamra.erp_bridge.bridge_call", return_value=raw):
+				summary = outlet_revenue_summary(PROP_A, TODAY, TODAY) if path == "normalized" else None
+				data = collections(PROP_A, TODAY, TODAY, summary)
+				self.assertEqual((data["outlets"], data["total"]), (total, total))
+				self.assertEqual(data["warnings"], [])
+				cards = [row for row in data["modes"] if row["mode"] == "Card"]
+				self.assertEqual(sum(row["outlets"] for row in cards), card_total)
+				self.assertEqual(sum(row["txns"] for row in cards), len(receipts))
+
+	def test_receipt_key_is_outlet_display_name(self):
+		self.assert_outlet_settlements(
+			[dict(outlet="Terminal 1", name="Bar", outlet_id="B1", direct_payments=77)],
+			[tender("Card", 77, outlet="Bar", outlet_name="Bar")],
+			77,
+			77,
+		)
+
+	def test_explicit_receipt_identifies_other_terminal_receipts(self):
+		outlets = [dict(outlet="Bar", name="Bar", outlet_id="B1", direct_payments=77)]
+		explicit = tender("Card", 40, outlet="Terminal", outlet_name="Bar", outlet_id="B1")
+		legacy = tender("Card", 37, outlet="Terminal", outlet_name="Bar")
+		for receipts in ([explicit, legacy], [legacy, explicit]):
+			with self.subTest(first_amount=receipts[0]["amount"]):
+				self.assert_outlet_settlements(outlets, receipts, 77, 77)
+
+		# A caller can supply additional mode detail alongside a normalized summary.
+		from kamra.outlet_checks import outlet_revenue_summary
+
+		raw = {
+			"outlets": [dict(outlets[0], bills=1, food=0, beverage=0, total=0)],
+			"payments_by_mode": [explicit],
+		}
+		with patch("kamra.erp_bridge.bridge_call", return_value=raw):
+			summary = outlet_revenue_summary(PROP_A, TODAY, TODAY)
+		summary["payments_by_mode"].append(legacy)
+		self.assertEqual(collections(PROP_A, TODAY, TODAY, summary)["total"], 77)
+
+	def test_legacy_label_and_explicit_profile_with_same_text(self):
+		legacy = dict(outlet="Bar", name="Bar", direct_payments=77)
+		cafe = dict(outlet="Kitchen", name="Cafe", outlet_id="Bar")
+		spa = dict(outlet="Spa", name="Spa", outlet_id="S3", direct_payments=50)
+		self.assert_outlet_settlements([legacy, dict(cafe, direct_payments=99), spa], [], 226)
+		self.assert_outlet_settlements(
+			[legacy, cafe, spa],
+			[tender("Card", 99, outlet="Kitchen", outlet_id="Bar", outlet_name="Cafe")],
+			226,
+			99,
+		)
+
 	def test_provider_tender_class_without_local_mapping(self):
 		for path, data in zip(
 			("bridge", "normalized"),
