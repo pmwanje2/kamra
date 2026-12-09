@@ -1,0 +1,248 @@
+"""Property-currency outlet sales, including optional business-day detail."""
+
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+
+from kamra import outlet_checks
+from kamra.ledger import _round_currency
+
+_FIELDS = (
+	"food",
+	"non_alcoholic_beverage",
+	"alcohol",
+	"other",
+	"unclassified",
+	"bills",
+	"covers",
+	"item_discount",
+	"order_discount",
+	"net",
+	"tax",
+	"gross",
+	"unreconciled_balance",
+)
+_MODES = {
+	"cash": "cash",
+	"foreign cash": "cash",
+	"credit card": "card",
+	"debit card": "card",
+	"card": "card",
+	"visa": "card",
+	"mastercard": "card",
+	"mobile money": "mobile_money",
+	"mtn momo": "mobile_money",
+	"airtel money": "mobile_money",
+	"upi": "mobile_money",
+	"room charge": "room_charge",
+	"direct bill": "direct_bill",
+	"package allowance": "package_allowance",
+}
+
+
+def _tender_class(payment):
+	if payment["is_room_charge"]:
+		return "room_charge"
+	if payment["is_direct_bill"]:
+		return "direct_bill"
+	label = payment.get("class", payment["mode"]).casefold().replace("_", " ")
+	return _MODES.get(label, "other")
+
+
+def _tender_key(row):
+	return row["mode"], row["class"]
+
+
+def _aggregate_tenders(rows):
+	grouped = {}
+	for row in rows:
+		key = _tender_key(row)
+		total = grouped.setdefault(key, dict(mode=key[0], amount=Decimal(0), txns=0))
+		total["class"] = key[1]
+		total["amount"] += Decimal(str(row["amount"]))
+		total["txns"] += row["txns"]
+	return [dict(row, amount=float(row["amount"])) for row in grouped.values()]
+
+
+def _totals(rows, places):
+	return {key: _round_currency(sum(Decimal(str(row[key])) for row in rows), places) for key in _FIELDS}
+
+
+def _averages(row, places):
+	for denominator, key, default in (
+		("bills", "average_check", 0),
+		("covers", "average_check_per_cover", None),
+	):
+		row[key] = (
+			_round_currency(Decimal(str(row["net"])) / row[denominator], places)
+			if row[denominator]
+			else default
+		)
+
+
+def _snapshot(summary, places):
+	payments = defaultdict(list)
+	for p in summary["payments_by_mode"]:
+		payments[p["outlet"]].append(
+			{"mode": p["mode"], "class": _tender_class(p), "amount": p["amount"], "txns": p["txns"]}
+		)
+	rows = []
+	for outlet in summary["outlets"]:
+		row = {key: outlet.get(key, 0) for key in _FIELDS}
+		net = outlet["total"]
+		row.update(
+			outlet=outlet["name"],
+			net=net,
+			gross=outlet["gross_total"],
+			non_alcoholic_beverage=outlet.get(
+				"non_alcoholic_beverage", _round_currency(outlet["beverage"] - row["alcohol"], places)
+			),
+			tenders=_aggregate_tenders(payments[outlet["outlet"]]),
+		)
+		_averages(row, places)
+		rows.append(row)
+	return {
+		"outlets": rows,
+		"tenders": _aggregate_tenders(p for row in rows for p in row["tenders"]),
+		"taxes": summary["taxes_by_account"],
+		"postings": list(dict.fromkeys(summary["folio_source_refs"])),
+		"totals": _totals(rows, places),
+		"warnings": [],
+	}
+
+
+def _index_days(raw):
+	if isinstance(raw, dict):
+		return raw
+	if not isinstance(raw, list):
+		raise ValueError("Invalid daily outlet sales.")
+	days = {}
+	for row in raw:
+		day = row["date"]
+		if "outlet" in row:
+			group = days.setdefault(day, {"outlets": [], "payments_by_mode": []})
+			group["outlets"].append(row)
+			group["payments_by_mode"].extend(row.get("payments_by_mode", []))
+		elif day in days:
+			raise ValueError(f"Duplicate outlet summary for {day}.")
+		else:
+			days[day] = row
+	return days
+
+
+def _roll_up(days, places):
+	grouped = defaultdict(list)
+	for day in days:
+		for row in day["outlets"]:
+			grouped[row["outlet"]].append(row)
+	outlets = []
+	for name, rows in sorted(grouped.items()):
+		row = _totals(rows, places)
+		row.update(outlet=name, tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]))
+		row["bills"], row["covers"] = int(row["bills"]), int(row["covers"])
+		_averages(row, places)
+		outlets.append(row)
+	return outlets
+
+
+def _daily_summary(raw, places):
+	if isinstance(raw, list):
+		raw = {"outlets": raw}
+	if raw.get("available") is False:
+		raise ValueError(raw.get("reason") or "provider reported day unavailable")
+	# Some bridges send canonical outlet rows with tenders nested under
+	# each outlet; older summaries put payment lines alongside the outlets.
+	outlets = []
+	payments = list(raw.get("payments_by_mode", []))
+	for item in raw["outlets"]:
+		row = dict(item)
+		row.setdefault("name", row["outlet"])
+		if "beverage" not in row:
+			row["beverage"] = row.get("non_alcoholic_beverage", 0) + row.get("alcohol", 0)
+		if "net" in row:
+			row.setdefault("total", row["net"])
+		if "gross" in row:
+			row.setdefault("gross_total", row["gross"])
+		for tender in row.get("tenders", []):
+			payments.append(
+				{
+					"outlet": row["outlet"],
+					"outlet_name": row["name"],
+					"is_direct_bill": False,
+					"is_room_charge": False,
+					**tender,
+				}
+			)
+		outlets.append(row)
+	report = dict(raw, outlets=outlets, payments_by_mode=payments)
+	return _snapshot(outlet_checks._normalize_revenue(report, places), places)
+
+
+def sales(property_name, start_date, end_date, by_date=False):
+	"""Read the full span once. Older bridges need up to 31 additional one-day reads."""
+	start, end = (date.fromisoformat(str(value)) for value in (start_date, end_date))
+	if start > end:
+		raise ValueError("Invalid outlet sales date range.")
+	places = outlet_checks._places(property_name)
+
+	def read(first, last, *, split=False):
+		summary = outlet_checks.outlet_revenue_summary(property_name, first, last, by_date=split)
+		if summary is None:
+			raise ValueError("provider unavailable")
+		return summary
+
+	empty = outlet_checks._normalize_revenue({"outlets": []}, places)
+	try:
+		summary = read(start, end, split=by_date)
+		result = _snapshot(summary, places)
+	except Exception as exc:
+		summary = empty
+		result = _snapshot(empty, places)
+		result["warnings"].append(f"Outlet sales unavailable: {exc}")
+	if not by_date:
+		return result
+
+	days = result["by_date"] = []
+	native = summary.get("by_date")
+	if native is not None:
+		try:
+			native = _index_days(native)
+		except (KeyError, TypeError, ValueError) as exc:
+			result["warnings"].append(f"Invalid daily outlet sales: {exc}")
+			native = None
+	count = (end - start).days + 1
+	if native is None and count > 31:
+		count = 31
+		result["warnings"].append("Daily outlet sales limited to the first 31 days.")
+	for offset in range(count):
+		day = start + timedelta(days=offset)
+		key = day.isoformat()
+		try:
+			if native is not None:
+				detail = _daily_summary(native.get(key, {"outlets": []}), places)
+			elif start == end:
+				detail = _snapshot(summary, places)
+				detail["warnings"] = list(result["warnings"])
+			else:
+				detail = _snapshot(read(day, day), places)
+		except Exception as exc:
+			detail = _snapshot(empty, places)
+			warning = f"Outlet sales unavailable: {exc}"
+			detail["warnings"].append(warning)
+			result["warnings"].append(f"{key}: {warning}")
+		days.append(dict(detail, date=key, available=not detail["warnings"]))
+	# A complete split is the source of the displayed totals. Two successive
+	# queries can straddle a settlement. Keep range posting refs in either case.
+	if summary is empty or (len(days) == (end - start).days + 1 and all(d["available"] for d in days)):
+		rows = _roll_up(days, places)
+		totals = _totals(rows, places)
+		tenders = _aggregate_tenders(t for row in rows for t in row["tenders"])
+		if summary is not empty and (
+			totals != result["totals"]
+			or sorted(tenders, key=_tender_key) != sorted(result["tenders"], key=_tender_key)
+		):
+			result["warnings"].append("Range and daily outlet sales differ. Totals use the daily breakdown.")
+		result.update(outlets=rows, totals=totals, tenders=tenders)
+	if summary is empty:
+		result["postings"] = list(dict.fromkeys(ref for d in days for ref in d["postings"]))
+	return result

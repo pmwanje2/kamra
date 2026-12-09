@@ -1,4 +1,5 @@
 """Contract tests at the ERP revenue-summary boundary."""
+
 import json
 from pathlib import Path
 from unittest import TestCase
@@ -14,15 +15,44 @@ GOLD = json.loads((Path(__file__).parent / "fixtures/december_revenue_golden.jso
 
 
 def report():
-	row = {key: GOLD[key] for key in ("food", "non_alcoholic_beverage", "alcohol", "other", "unclassified",
-	                                  "bills", "covers", "item_discount", "order_discount", "tax")}
-	row.update(outlet="GRILL", name=GOLD["outlet"], total=GOLD["net"], gross_total=GOLD["gross"],
-	           beverage=row["alcohol"] + row["non_alcoholic_beverage"])
-	return {"outlets": [row], "folio_source_refs": ["ROOM-60K"],
-	        "payments_by_mode": [
-		        dict(outlet="GRILL", outlet_name="Main Grill", mode=t["mode"], txns=t["txns"],
-		             amount=t["amount"], is_direct_bill=t["class"] == "direct_bill",
-		             is_room_charge=t["class"] == "room_charge") for t in GOLD["tenders"]]}
+	row = {
+		key: GOLD[key]
+		for key in (
+			"food",
+			"non_alcoholic_beverage",
+			"alcohol",
+			"other",
+			"unclassified",
+			"bills",
+			"covers",
+			"item_discount",
+			"order_discount",
+			"tax",
+		)
+	}
+	row.update(
+		outlet="GRILL",
+		name=GOLD["outlet"],
+		total=GOLD["net"],
+		gross_total=GOLD["gross"],
+		beverage=row["alcohol"] + row["non_alcoholic_beverage"],
+	)
+	return {
+		"outlets": [row],
+		"folio_source_refs": ["ROOM-60K"],
+		"payments_by_mode": [
+			dict(
+				outlet="GRILL",
+				outlet_name="Main Grill",
+				mode=t["mode"],
+				txns=t["txns"],
+				amount=t["amount"],
+				is_direct_bill=t["class"] == "direct_bill",
+				is_room_charge=t["class"] == "room_charge",
+			)
+			for t in GOLD["tenders"]
+		],
+	}
 
 
 class TestOutletSales(TestCase):
@@ -32,7 +62,7 @@ class TestOutletSales(TestCase):
 
 	def test_golden(self):
 		self.provider.return_value = report()
-		row, = sales("Hotel", DAY, DAY)["outlets"]
+		(row,) = sales("Hotel", DAY, DAY)["outlets"]
 		for key in GOLD.keys() - {"date"}:
 			self.assertEqual(row[key], GOLD[key], key)
 		self.assertEqual(row["unreconciled_balance"], 0)
@@ -51,8 +81,10 @@ class TestOutletSales(TestCase):
 		self.assertEqual(sales("Hotel", DAY, DAY)["outlets"][0], singular)
 		self.assertEqual(singular["unclassified"], 125)
 		self.assertIsNone(singular["average_check_per_cover"])
-		self.assertEqual(sum(t["amount"] for t in singular["tenders"]) + singular["unreconciled_balance"],
-		                 singular["gross"])
+		self.assertEqual(
+			sum(t["amount"] for t in singular["tenders"]) + singular["unreconciled_balance"],
+			singular["gross"],
+		)
 
 	def test_native_and_legacy_split(self):
 		empty = {"outlets": []}
@@ -69,11 +101,48 @@ class TestOutletSales(TestCase):
 				self.assertEqual(result["postings"], ["ROOM-60K"])
 				days = result["by_date"]
 				self.assertEqual([d["date"] for d in days], [DAY, END])
-				for key in ("food", "non_alcoholic_beverage", "alcohol", "other", "unclassified",
-				            "item_discount", "order_discount", "net", "tax", "gross"):
+				for key in (
+					"food",
+					"non_alcoholic_beverage",
+					"alcohol",
+					"other",
+					"unclassified",
+					"item_discount",
+					"order_discount",
+					"net",
+					"tax",
+					"gross",
+				):
 					self.assertEqual(sum(d["totals"][key] for d in days), result["totals"][key])
 				self.assertEqual(days[0]["tenders"], result["tenders"])
 				self.assertEqual(days[1]["tenders"], [])
+
+	def test_flat_native_rows_and_changed_range(self):
+		payload = report()
+		day = dict(GOLD)
+		day["food"] += 1
+		day["net"] += 1
+		day["gross"] += 1
+		day["unreconciled_balance"] = 1
+		payload["by_date"] = [day]
+		self.provider.return_value = payload
+		result = sales("Hotel", DAY, END, by_date=True)
+		self.provider.assert_called_once()
+		self.assertEqual(result["totals"]["gross"], day["gross"])
+		self.assertEqual(result["tenders"], GOLD["tenders"])
+		self.assertTrue(result["warnings"])
+
+	def test_tender_classes(self):
+		payload = report()
+		base = payload["payments_by_mode"][0]
+		for mode in ("Mobile Money", "Card", "Package Allowance", "Voucher"):
+			payload["payments_by_mode"].append(dict(base, mode=mode))
+		self.provider.return_value = payload
+		result = sales("Hotel", DAY, DAY)
+		self.assertEqual(
+			{row["class"] for row in result["tenders"]},
+			{"cash", "card", "mobile_money", "room_charge", "direct_bill", "package_allowance", "other"},
+		)
 
 	def test_partial_failure(self):
 		self.provider.side_effect = [report(), {"outlets": []}, ValueError("POS offline"), report()]
