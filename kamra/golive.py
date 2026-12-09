@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from decimal import InvalidOperation
 from html import escape
 
 import frappe
@@ -38,6 +39,7 @@ from frappe.utils import add_days, flt, getdate, now_datetime
 
 from kamra.authz import require_roles
 from kamra.branding import product_name
+from kamra.ledger import currency_precision, home_currency, round_money
 from kamra.migrate import (
 	_detect_dayfirst,
 	_map_headers,
@@ -378,6 +380,32 @@ def _ar_key(row: dict) -> str:
 	return f"{AR_KEY}{digest[:20]}"
 
 
+def _historical_advance_access():
+	if not {"Finance", "Hotel Admin"}.intersection(frappe.get_roles()):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
+def _evidence_file(reference):
+	"""CSV imports can reference a File by name or by its uploaded URL."""
+	if not reference:
+		return None
+	field = "file_url" if reference.startswith("/") else "name"
+	for name in frappe.get_all("File", filters={field: reference, "is_folder": 0}, pluck="name"):
+		file = frappe.get_doc("File", name)
+		if file.file_url and file.has_permission("read"):
+			return file
+	return None
+
+
+def _deposit_amount(raw, property):
+	if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+		raise ValueError(_("Invalid amount"))
+	try:
+		return round_money(raw, property)
+	except InvalidOperation as exc:
+		raise ValueError(_("Invalid amount")) from exc
+
+
 def _normalize_opening(property: str, csv_text: str):
 	"""Parse and match every row. Returns (headers, mapping, items, issues,
 	dayfirst). In-house and deposit rows are summed per stay - two lines
@@ -424,7 +452,7 @@ def _normalize_opening(property: str, csv_text: str):
 			problems.append(f"unknown type '{get('type')}' (use In-house, "
 			                "City ledger or Deposit)")
 		try:
-			amount = _amount(get("amount"))
+			amount = _deposit_amount(get("amount"), property) if cat == "deposit" else _amount(get("amount"))
 		except ValueError as e:
 			problems.append(str(e))
 			amount = None
@@ -437,7 +465,7 @@ def _normalize_opening(property: str, csv_text: str):
 		if get("invoice_date") and not row["invoice_date"]:
 			problems.append("unreadable invoice date")
 
-		if not problems and cat in ("in_house", "deposit"):
+		if cat == "deposit" or (cat == "in_house" and not problems):
 			statuses = ("Checked In",) if cat == "in_house" else DEPOSIT_STATUSES
 			res, err = _find_reservation(property, row, statuses)
 			if err:
@@ -452,8 +480,15 @@ def _normalize_opening(property: str, csv_text: str):
 					problems.append(f"unknown payment mode '{mode}' "
 					                f"(use: {', '.join(modes)})")
 				row["mode"] = match
-				if (in_house or match == PRIOR_TENDER) and not get("evidence"):
-					problems.append(_("Evidence reference is required."))
+				if in_house or match == PRIOR_TENDER:
+					_historical_advance_access()
+					file = _evidence_file(get("evidence"))
+					if not file:
+						problems.append(_("Evidence reference is required."))
+					else:
+						row["evidence"] = file.name
+				else:
+					row["evidence"] = get("evidence")
 				if (cat, res) in stays and stays[(cat, res)]["mode"] != match:
 					problems.append(_("Deposit rows for one stay must use the same payment mode."))
 			if problems and cat == "deposit" and res:
@@ -461,17 +496,18 @@ def _normalize_opening(property: str, csv_text: str):
 			if not problems:
 				key = (cat, res)
 				if key in stays:
-					stays[key]["amount"] = _money(stays[key]["amount"] + amount)
+					combined = stays[key]["amount"] + amount
+					stays[key]["amount"] = round_money(combined, property) if cat == "deposit" else _money(combined)
 					stays[key]["rows"].append(i)
-					if get("evidence"):
-						stays[key]["evidence"].append(get("evidence"))
+					if row.get("evidence"):
+						stays[key]["evidence"].append(row["evidence"])
 				else:
 					stays[key] = {
 						"category": cat, "reservation": res,
 						"guest_name": frappe.db.get_value(
 							"Reservation", res, "guest_name"),
-						"amount": _money(amount), "mode": row.get("mode"),
-						"evidence": [get("evidence")] if get("evidence") else [], "rows": [i]}
+						"amount": amount if cat == "deposit" else _money(amount), "mode": row.get("mode"),
+						"evidence": [row["evidence"]] if row.get("evidence") else [], "rows": [i]}
 					items.append(stays[key])
 		elif not problems and cat == "ar":
 			company = _find_company(row["company"])
@@ -538,13 +574,14 @@ def in_house_opening_balances(*, reservation: str | None = None, property: str |
 		 "ar_key_pattern": "^" + AR_KEY + "[0-9a-f]{20}$"}, as_dict=True)
 
 
-def _summary(items: list, issues: list) -> list[dict]:
+def _summary(items: list, property: str) -> list[dict]:
 	out = []
 	for cat, label in LABELS.items():
 		mine = [i for i in items if i["category"] == cat]
+		total = sum(i["amount"] for i in mine)
 		out.append({
 			"category": cat, "label": label, "count": len(mine),
-			"total": _money(sum(i["amount"] for i in mine)),
+			"total": round_money(total, property) if cat == "deposit" else _money(total),
 			"already_posted": sum(1 for i in mine if i["posted"]),
 		})
 	return out
@@ -564,7 +601,8 @@ def preview_opening(property: str, csv_text: str):
 		"date_format": "day-first (DD/MM)" if dayfirst else "month-first (MM/DD)",
 		"business_date": _business_date(property),
 		"ok": len(items), "skipped": len(issues),
-		"categories": _summary(items, issues),
+		"currency": home_currency(property),
+		"categories": _summary(items, property),
 		"issues": issues[:50],
 		"sample": [{k: v for k, v in i.items() if k != "key"}
 		           for i in items[:15]],
@@ -610,8 +648,11 @@ def _post_deposit(property: str, item: dict, bd: str):
 		return False
 	if res.status not in DEPOSIT_STATUSES or res.property != property:
 		frappe.throw(_("Reservation does not match the property or status"))
-	if res.status == "Checked In" and not item["evidence"]:
-		frappe.throw(_("Evidence reference is required."))
+	historical = res.status == "Checked In" or item["mode"] == PRIOR_TENDER
+	if historical:
+		_historical_advance_access()
+		if not item["evidence"]:
+			frappe.throw(_("Evidence reference is required."))
 	if item["mode"] == PRIOR_TENDER and not resolve_payment_method(PRIOR_TENDER, property):
 		# Disabled methods validate on historical folios but are hidden at the desk.
 		frappe.get_doc({"doctype": "Payment Method", "property": property, "code": PRIOR_TENDER,
@@ -627,6 +668,13 @@ def _post_deposit(property: str, item: dict, bd: str):
 	_recalculate(doc)
 	doc.save(ignore_permissions=True)
 	record_payment_ledger(doc, row.as_dict())
+	if historical:
+		for reference in dict.fromkeys(item["evidence"]):
+			file = _evidence_file(reference)
+			if not file:
+				frappe.throw(_("Evidence reference is required."))
+			if (file.attached_to_doctype, file.attached_to_name) != ("Folio", doc.name):
+				file.create_attachment_copy("Folio", doc.name)
 	if item["evidence"]:
 		doc.add_comment("Comment", escape(row.reference + " · " + ", ".join(item["evidence"])))
 	if res.status == "Checked In":
@@ -778,14 +826,15 @@ def run_opening(property: str, csv_text: str):
 	finally:
 		frappe.flags.kamra_mute_webhooks = was_muted
 	from kamra.savings import log_action
+	deposit_places = currency_precision(property)
 	log_action("import_opening_balances", "Property", property, property,
 	           minutes_saved=sum(posted.values()),
 	           rationale="Go-live opening balances: " + ", ".join(
-	               f"{posted[c]} {LABELS[c].lower()} ({totals[c]:,.2f})"
+	               f"{posted[c]} {LABELS[c].lower()} ({totals[c]:,.{deposit_places if c == 'deposit' else 2}f})"
 	               for c in LABELS) + f"; {already} already posted",
 	           channel="API")
 	return {"business_date": bd, "posted": posted,
-	        "totals": {c: _money(v) for c, v in totals.items()},
+	        "totals": {c: round_money(v, property) if c == "deposit" else _money(v) for c, v in totals.items()},
 	        "already_posted": already, "errors": errors}
 
 
@@ -802,7 +851,7 @@ def _kamra_deposits(property: str) -> dict:
 		   WHERE f.property = %s AND fp.reference LIKE %s
 		   GROUP BY f.reservation""",
 		(property, DEPOSIT_REF + "%"), as_dict=True)
-	return {r.reservation: _money(r.amount) for r in rows}
+	return {r.reservation: round_money(r.amount, property) for r in rows}
 
 
 def _kamra_ar(property: str) -> dict:
@@ -829,25 +878,25 @@ def _kamra_ar(property: str) -> dict:
 
 
 def _compare(cat: str, label: str, file_map: dict, kamra_map: dict,
-             name_of) -> dict:
+             name_of, places=2) -> dict:
 	"""file_map / kamra_map: key -> amount."""
 	problems = []
 	for k, amt in file_map.items():
 		if k not in kamra_map:
-			problems.append(f"{name_of(k)}: {amt:,.2f} in the file, not in {product_name()}")
-		elif not _same(kamra_map[k], amt):
-			problems.append(f"{name_of(k)}: file {amt:,.2f}, "
-			                f"{product_name()} {kamra_map[k]:,.2f}")
+			problems.append(f"{name_of(k)}: {amt:,.{places}f} in the file, not in {product_name()}")
+		elif round(kamra_map[k], places) != round(amt, places):
+			problems.append(f"{name_of(k)}: file {amt:,.{places}f}, "
+			                f"{product_name()} {kamra_map[k]:,.{places}f}")
 	for k, amt in kamra_map.items():
 		if k not in file_map:
-			problems.append(f"{name_of(k)}: {amt:,.2f} in {product_name()}, not in the file")
-	ft, kt = _money(sum(file_map.values())), _money(sum(kamra_map.values()))
+			problems.append(f"{name_of(k)}: {amt:,.{places}f} in {product_name()}, not in the file")
+	ft, kt = round(sum(file_map.values()), places), round(sum(kamra_map.values()), places)
 	return {
 		"category": cat, "label": label,
 		"file_count": len(file_map), "file_total": ft,
 		"kamra_count": len(kamra_map), "kamra_total": kt,
 		"matched": not problems and len(file_map) == len(kamra_map)
-		           and _same(ft, kt),
+		           and ft == kt,
 		"problems": problems[:50],
 	}
 
@@ -936,7 +985,7 @@ def reconcile(property: str, opening_csv: str | None = None,
 		                           _guest))
 		categories.append(_compare("deposit", LABELS["deposit"],
 		                           by("deposit"), _kamra_deposits(property),
-		                           _guest))
+		                           _guest, currency_precision(property)))
 		ar_file = {i["key"]: i for i in items if i["category"] == "ar"}
 		kamra_ar = _kamra_ar(property)
 		names = {**{k: v[0] for k, v in kamra_ar.items()},

@@ -8,7 +8,7 @@ import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, te
 import { receiptPath } from "../lib/routing"
 import { useEffect, useState } from "react"
 import { Check, Copy, Link2, MessageCircle } from "lucide-react"
-import { getCurrentProperty, call, newIdempotencyKey } from "../lib/api"
+import { getCurrentProperty, call, newIdempotencyKey, uploadTo } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { fmtMoney, moneyDigits, useLocale } from "../lib/money"
@@ -95,26 +95,29 @@ export function usePostedReceipt(property: string | null, scope = property) {
     posted, show, preference, clear: () => setLast(null) }
 }
 
-export function PriorSystemAdvance({ property, reservation, onPosted }: {
-  property: string; reservation: string; onPosted: () => void
+export function PriorSystemAdvance({ folio, property, reservation, onPosted }: {
+  folio: string; property: string; reservation: string; onPosted: () => void
 }) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
   const [amount, setAmount] = useState("")
   const [evidence, setEvidence] = useState("")
-  const [preview, setPreview] = useState("")
+  const [preview, setPreview] = useState<{csv: string; amount: number; currency: string} | null>(null)
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
+  const decimal = amount.trim()
+  const validAmount = /^[0-9]+(?:\.[0-9]+)?$/.test(decimal) && /[1-9]/.test(decimal)
   const csv = "Type,Reservation,Amount,Mode,Evidence\n" +
-    ["Deposit", reservation, amount, "Prior-system advance", evidence.trim()]
+    ["Deposit", reservation, decimal, "Prior-system advance", evidence.trim()]
       .map(value => '"' + value.replaceAll('"', '""') + '"').join(",")
 
   async function submit() {
+    if (!validAmount || !evidence || busy) return
     setBusy(true)
     setMessage("")
     const args = { property, csv_text: csv }
     try {
-      if (preview === csv) {
+      if (preview?.csv === csv) {
         const result = await call<{ errors: { error: string }[]; already_posted: number }>("kamra.golive.run_opening", args)
         if (result.errors.length) setMessage(result.errors[0].error)
         else {
@@ -124,29 +127,46 @@ export function PriorSystemAdvance({ property, reservation, onPosted }: {
           setEvidence("")
           onPosted()
         }
-        setPreview("")
+        setPreview(null)
       } else {
-        const result = await call<{ ok: number; issues: { error: string }[]; categories?: { already_posted: number }[] }>(
+        const result = await call<{ ok: number; currency: string; sample: {amount: number}[]; issues: { error: string }[]; categories?: { already_posted: number }[] }>(
           "kamra.golive.preview_opening", args)
         if (result.categories?.some(category => category.already_posted)) setMessage(t("Already posted"))
-        else if (result.ok === 1 && !result.issues.length) setPreview(csv)
+        else if (result.ok === 1 && !result.issues.length && result.sample[0]?.amount > 0) {
+          setPreview({csv, amount: result.sample[0].amount, currency: result.currency})
+        }
         else setMessage(result.issues[0]?.error || t("Nothing to show."))
       }
     } catch (error) { setMessage(serverError(error)) }
     finally { setBusy(false) }
   }
+  async function attach(file?: File) {
+    setEvidence("")
+    setPreview(null)
+    setMessage("")
+    if (!file) return
+    setBusy(true)
+    try {
+      const result = await uploadTo("upload_file", file, { is_private: "1", doctype: "Folio", docname: folio })
+      setEvidence(result.file_url)
+    } catch (error) { setMessage(serverError(error)) }
+    finally { setBusy(false) }
+  }
+
   return <div className="w-full space-y-2 border-t border-line-subtle pt-3">
     <Button type="button" variant="outline" aria-expanded={open} disabled={busy}
-      onClick={() => { setOpen(!open); setPreview(""); setMessage("") }}>{t("Prior-system advance")}</Button>
+      onClick={() => { setOpen(!open); setEvidence(""); setPreview(null); setMessage("") }}>{t("Prior-system advance")}</Button>
     {open && <div className="flex flex-wrap items-end gap-2">
-      <label>{t("Advance amount")}<input className={inputCls} type="number" step="any" min="0"
+      <label>{t("Advance amount")}<input className={inputCls} type="text" inputMode="decimal" aria-invalid={!!amount && !validAmount}
         aria-label={t("Advance amount")} value={amount} disabled={busy}
-        onChange={event => { setAmount(event.target.value); setPreview("") }} /></label>
-      <label>{t("Evidence reference")}<input className={inputCls} aria-label={t("Evidence reference")}
-        value={evidence} required disabled={busy}
-        onChange={event => { setEvidence(event.target.value); setPreview("") }} /></label>
-      <Button type="button" disabled={busy || !(Number(amount) > 0) || !evidence.trim()}
-        onClick={submit}>{preview === csv ? t("Post advance") : t("Preview")}</Button>
+        onChange={event => { setAmount(event.target.value); setPreview(null) }} /></label>
+      <label>{t("File")}<input className={inputCls} type="file" required disabled={busy}
+        onChange={event => void attach(event.target.files?.[0])} /></label>
+      {preview?.csv === csv && <output dir="ltr">
+        {fmtMoney(preview.amount, {currency: preview.currency, currency_symbol: preview.currency + " "})}
+      </output>}
+      <Button type="button" disabled={busy || !validAmount || !evidence}
+        onClick={submit}>{preview?.csv === csv ? t("Post advance") : t("Preview")}</Button>
     </div>}
     {message && <p role="status">{message}</p>}
   </div>

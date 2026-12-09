@@ -3297,3 +3297,4 @@ This stay changed. Preview the rate again.,تغيرت بيانات الإقام�
 Creating guest credit requires a distinct supervisor's PIN.,يتطلب إنشاء رصيد دائن للنزيل رمز التعريف الشخصي لمشرف آخر.
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,اعرض معاينة السعر أو أدخل مفتاح منع التكرار قبل ترحيل تعديل على ليلة سبق احتسابها.
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,عدّل طلب رد المبلغ المعلّق أو استبدله. يتجاوز المبلغ الرصيد المتاح في حساب النزيل أو الإيصال.
+"This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.",يتجاوز هذا التخفيض قيمة الرسوم المستحقة حتى الآن ({earned}). إذا دفع النزيل مقدماً، فسجّل دفعة مقدمة. وإذا اتُّفق على سعر أقل، فعدّل السعر.

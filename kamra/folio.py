@@ -3642,19 +3642,27 @@ def _business_date(property: str) -> str:
 _APPROVED_ALLOWANCE = object()
 
 
+def _active_allowance_principal(folio, *, exempt=None):
+	if not folio:
+		return Decimal(0)
+	voided = void_pairs(folio)
+	return sum((-Decimal(str(row.amount or 0)) for row in folio.charges
+	            if row is not exempt and row.name not in voided
+	            and row.charge_type in ("Allowance", "Discount")), Decimal(0))
+
+
 def check_earned_allowance(folio, proposed=Decimal(0)):
 	"""Compare pre-tax allowance principal with active, earned operating lines."""
 	from kamra.localization import money_text
 
 	day = getdate(_business_date(folio.property))
 	voided = void_pairs(folio)
-	earned = allowed = Decimal(0)
+	earned = Decimal(0)
 	for row in folio.charges:
 		if row.name in voided:
 			continue
 		amount = Decimal(str(row.amount or 0))
 		if row.charge_type in ("Allowance", "Discount"):
-			allowed -= amount
 			continue
 		if row.charge_type in ("Opening Balance", "Outlet Tip", "Room Levy", *SETTLEMENT_CHARGE_TYPES.values()):
 			continue
@@ -3662,11 +3670,15 @@ def check_earned_allowance(folio, proposed=Decimal(0)):
 		if not service or getdate(service) > day:
 			continue
 		if row.transaction_code:
-			type_ = frappe.get_cached_value("Transaction Code", row.transaction_code, "txn_type")
-			if type_ in ("Tax", "Payment", "Non-Revenue"):
+			if str(row.transaction_code) == "8900":
+				continue
+			code = frappe.get_cached_value("Transaction Code", row.transaction_code,
+			                             ["charge_type", "revenue_group", "txn_type"], as_dict=True)
+			if code and ("Opening Balance" in (code.charge_type, code.revenue_group)
+			             or code.txn_type in ("Tax", "Payment", "Non-Revenue")):
 				continue
 		earned += amount
-	if proposed + allowed > max(earned, 0):
+	if proposed + _active_allowance_principal(folio) > max(earned, 0):
 		message = frappe._(
 			"This allowance is more than the charges so far ({earned}). If the guest paid in advance, "
 			"record an advance payment. If the rate was agreed lower, change the rate."
@@ -3679,6 +3691,8 @@ def guard_allowance_credit(folio, before):
 		return
 	old = {row.name: row for row in before.charges} if before else {}
 	opening_voucher = (folio.flags or {}).get("opening_voucher_row")
+	if getattr(opening_voucher, "name", None) in old:
+		opening_voucher = None
 	amount_delta = tax_delta = Decimal(0)
 	for row in folio.charges or ():
 		if row.charge_type not in ("Allowance", "Discount"):
@@ -3690,15 +3704,16 @@ def guard_allowance_credit(folio, before):
 		previous = old.get(row.name)
 		if previous is None and row is opening_voucher:
 			continue
-		if previous:
+		if previous and previous.charge_type in ("Allowance", "Discount"):
 			prior_amount = Decimal(str(previous.amount or 0))
 			amount -= prior_amount
 			tax -= _line_tax(previous, prior_amount)
 		if amount + tax < 0:
 			amount_delta += amount
 			tax_delta += tax
-	if amount_delta + tax_delta < 0:
+	if _active_allowance_principal(folio, exempt=opening_voucher) > _active_allowance_principal(before):
 		check_earned_allowance(folio)
+	if amount_delta + tax_delta < 0:
 		if (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
 			return
 		charges, tax = _charge_totals(folio.charges)

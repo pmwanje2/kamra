@@ -2493,8 +2493,8 @@ function LiveFolioView() {
                 {t("Record")}
               </Button>
               {stay.status === "Checked In" && stay.reservation && (folio.folio_type || "Guest") === "Guest" &&
-                roles.some(role => ["Finance", "Hotel Admin", "System Manager", "Administrator"].includes(role)) &&
-                <PriorSystemAdvance key={folio.name} property={folioProperty} reservation={stay.reservation} onPosted={load} />}
+                roles.some(role => role === "Finance" || role === "Hotel Admin") &&
+                <PriorSystemAdvance key={folio.name} folio={folio.name} property={folioProperty} reservation={stay.reservation} onPosted={load} />}
             </CardContent>
           </Card>
         </div>
