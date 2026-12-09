@@ -57,3 +57,28 @@ it.each(["UGX", "USD", "KWD"])("uses signed %s balances for cashier actions", as
     }
   }
 })
+
+it("retains new refund requests after the last departed draft is withdrawn", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const bill = {name:"F", status:"Open", property:"Hotel", folio_type:"Guest", balance:-10,
+    window_no:1, charges:[], payments:[], grand_total:0, payments_total:10, charges_total:0, tax_total:0}
+  rpc.mockImplementation(async (method: string) => {
+    if (method.endsWith("folio_invoice")) return {folio:bill, settlement_balance:-10,
+      property:{name:"Hotel",currency:"USD"},guest:{name:"Guest"},stay:{reservation:"R",status:"Checked Out",nights:1},
+      lines:[],summary_by_head:[],tax_summary:[],gst_summary:[]}
+    if (method.endsWith("refund_options")) return {due:10, available:10, enabled_modes:["Card"], cash_modes:[],
+      cross_tender_reasons:[], pending_requests:[], tenders:[{row:"P",mode:"Card",refundable:10}],
+      lanes:{L1:{enabled:false,limit:0}},cash_payout:{enabled:false},
+      actions:[{id:"request_refund",enabled:true,folio:"F"}]}
+    if (method.endsWith("linked_records")) return {folios:[],reservations:[]}
+    if (method.endsWith("folio_windows_overview")) return {windows:[bill]}
+    return []
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={["/billing/F"]}><Routes>
+      <Route path="/billing/:name" element={<FolioView />} /></Routes></MemoryRouter>))
+    expect(host.textContent).toContain("Request supervisor approval")
+  } finally { await act(async () => root.unmount()) }
+})

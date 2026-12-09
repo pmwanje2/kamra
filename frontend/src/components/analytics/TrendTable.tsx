@@ -68,7 +68,7 @@ export function TrendTable({ days, ...state }: AnalyticsState & { days: readonly
                   <td>
                     <BasisBadge status={p?.status ?? "unavailable"} />
                     {[...new Set([reason, ...(p?.warnings ?? [])])].filter(Boolean).map((w) => (
-                      <span className="block rounded bg-amber-50 text-amber-900" key={w}>
+                      <span className="block rounded bg-warning-subtle text-warning-ink" key={w}>
                         {t(w!)}
                       </span>
                     ))}

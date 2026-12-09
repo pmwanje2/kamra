@@ -3395,3 +3395,7 @@ Use Change rate and select a Rate Change reason to post the difference today.,Ut
 This stay changed. Preview the rate again.,Ce séjour a été modifié. Consultez à nouveau l’aperçu du tarif.
 Creating guest credit requires a distinct supervisor's PIN.,La création d’un avoir client nécessite le code PIN d’un autre superviseur.
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Prévisualisez le tarif ou fournissez une clé d’idempotence avant de comptabiliser un ajustement pour une nuit déjà facturée.
+Overdue refund requests,Demandes de remboursement en retard
+Review refund requests.,Vérifiez les demandes de remboursement.
+{0} must be a whole number.,{0} doit être un nombre entier.
+Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Modifiez ou remplacez le remboursement en attente. Il dépasse le crédit disponible sur le folio ou le reçu.

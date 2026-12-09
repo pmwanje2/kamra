@@ -40,7 +40,7 @@ export function KpiCard({
         className="[&>div:nth-child(2)]:justify-end"
         value={
           <State {...state} empty={empty}>
-            <span className="block text-right tabular-nums">{value}</span>
+            <span className="block text-end tabular-nums">{value}</span>
           </State>
         }
         delta={ready ? delta : undefined}

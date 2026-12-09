@@ -12,6 +12,48 @@ import { fmtMoney, useLocale } from "../lib/money"
 import { useT, t as translate } from "../lib/i18n"
 import { Button } from "../components/ui/button"
 
+interface RefundRow {
+  name: string
+  folio: string
+  currency: string
+  amount: number
+  workflow_state: string
+  supervisor_user: string
+  actions: string[]
+}
+
+function RefundCard({ row, onDecided }: { row: RefundRow; onDecided: (error?: string) => void }) {
+  const { t } = useT()
+  const [pin, setPin] = useState("")
+  const [busy, setBusy] = useState(false)
+  async function decide(action: string) {
+    setBusy(true)
+    let decisionError: string | undefined
+    try {
+      if (action === "Approve Refund") {
+        await call("kamra.api.approve_folio_refund", { payment_entry: row.name, supervisor_user: row.supervisor_user, pin_secret: pin })
+      } else {
+        await call("kamra.api.decide_folio_refund", { payment_entry: row.name, action })
+      }
+    } catch (e) {
+      decisionError = serverError(e)
+    } finally {
+      setPin("")
+      setBusy(false)
+      onDecided(decisionError)
+    }
+  }
+  return <article className="space-y-2 rounded-xl border border-line bg-surface p-4">
+    <strong>{row.name} · {fmtMoney(row.amount, row.currency)}</strong>
+    <p>{t(row.workflow_state)} · <Link className="text-accent-ink underline" to={`/billing/${encodeURIComponent(row.folio)}`}>{row.folio}</Link></p>
+    {row.actions.includes("Approve Refund") && <label>{t("Supervisor PIN")}
+      <input type="password" autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} />
+    </label>}
+    {row.actions.map(action => <Button key={action} disabled={busy || (action === "Approve Refund" && !pin)}
+      onClick={() => void decide(action)}>{action === "Approve Refund" ? t("Approve refund") : t(action)}</Button>)}
+  </article>
+}
+
 interface AllowanceRow {
   name: string
   serial: string | null
@@ -60,6 +102,9 @@ export default function AllowanceApprovals() {
   useLocale()
   const property = getCurrentProperty()
   const [tab, setTab] = useState<(typeof TABS)[number]>("Pending")
+  const [refunds, setRefunds] = useState<RefundRow[]>([])
+  const [revision, refresh] = useState(0)
+  const [decisionError, setDecisionError] = useState<string>()
   const [rows, setRows] = useState<AllowanceRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -72,13 +117,14 @@ export default function AllowanceApprovals() {
   const load = useCallback(() => {
     let active = true
     setRows(null)
+    setRefunds([])
     setError(null)
-    call<{ requests: AllowanceRow[]; can_decide: boolean }>("kamra.api.allowance_requests", {
+    call<{ requests: AllowanceRow[]; refunds?: RefundRow[]; can_decide: boolean }>("kamra.api.allowance_requests", {
       property,
       status: tab,
     })
       .then((r) => {
-        if (active) setRows(r.requests ?? [])
+        if (active) { setRows(r.requests ?? []); setRefunds(r.refunds ?? []) }
       })
       .catch((e) => {
         if (active) setError(serverError(e))
@@ -86,7 +132,7 @@ export default function AllowanceApprovals() {
     return () => {
       active = false
     }
-  }, [property, tab])
+  }, [property, tab, revision])
 
   useEffect(load, [load])
 
@@ -98,20 +144,12 @@ export default function AllowanceApprovals() {
             {t("Billing")}
           </p>
           <h1 className="text-2xl font-semibold text-ink">
-            {t("Allowances to approve")}
+            {t("Approvals")}
           </h1>
           <p className="mt-1 text-sm text-secondary-ink">
             {t("Nothing is taken off a bill until a manager approves it. A rejection is kept with who and why.")}
           </p>
         </div>
-        <Button
-          type="button"
-          onClick={openApprovalsInbox}
-          className="min-h-[44px] w-full shrink-0 justify-center gap-2 sm:w-auto"
-        >
-          <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{t("Open in Approvals Inbox")}</span>
-        </Button>
       </div>
 
       <div className="flex items-start gap-2.5 rounded-xl border border-accent-line border-s-4 border-s-accent-control bg-accent-subtle p-3.5 text-sm text-secondary-ink">
@@ -121,7 +159,7 @@ export default function AllowanceApprovals() {
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Allowances to approve")}>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Approvals")}>
         {TABS.map((k) => (
           <button
             key={k}
@@ -140,9 +178,9 @@ export default function AllowanceApprovals() {
         ))}
       </div>
 
-      {error && (
-        <p className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">
-          {translate(error)}
+      {(error || decisionError) && (
+        <p role="alert" className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">
+          {translate(error || decisionError || "")}
         </p>
       )}
 
@@ -150,7 +188,10 @@ export default function AllowanceApprovals() {
         <p className="py-6 text-center text-sm text-muted-ink">{t("Loading…")}</p>
       )}
 
-      {rows && rows.length === 0 && (
+      {refunds.length > 0 && <section className="space-y-3"><h2>{t("Refund requests")}</h2>
+        {refunds.map(row => <RefundCard key={row.name} row={row} onDecided={message => { setDecisionError(message); refresh(n => n + 1) }} />)}
+      </section>}
+      {rows && rows.length === 0 && refunds.length === 0 && (
         <p className="rounded-xl border border-dashed border-line bg-surface py-8 text-center text-sm text-muted-ink">
           {t("Nothing here.")}
         </p>
