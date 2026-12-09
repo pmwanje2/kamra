@@ -28,7 +28,7 @@ class TestRoomSupply(AuditTestCase):
 		}).insert(ignore_permissions=True)
 
 	def save_pack(self, prop, day, pack):
-		frappe.get_doc({
+		return frappe.get_doc({
 			"doctype": "Night Audit Run", "property": prop, "business_date": day,
 			"status": "Completed", "report_pack": json.dumps(pack),
 		}).insert(ignore_permissions=True)
@@ -52,6 +52,62 @@ class TestRoomSupply(AuditTestCase):
 				self.assertEqual((closed["ooo"], closed["sellable"]), (1, 1))
 				self.assertEqual((closed["history_complete"], closed["days"][0]["history_complete"]),
 				                 (False, False))
+
+	def test_rebuild_preserves_incomplete_supply(self):
+		from kamra.night_audit import rebuild_audit_pack
+
+		prop = self.properties[0]
+		blocked, live = self.inventory(prop, 2, "UGX")
+		yesterday = self.today - timedelta(days=1)
+		self.block(prop, blocked, yesterday, self.today)
+		frappe.db.set_value("Room", live, "housekeeping_status", "Out of Order")
+		run = self.save_pack(prop, yesterday, {"room_status": {"out_of_order": 1, "out_of_service": 0}})
+		before = supply(prop, yesterday, yesterday)
+		self.assertEqual((before["ooo"], before["sellable"], before["history_complete"]), (1, 1, False))
+		pack = rebuild_audit_pack(run.name)["pack"]
+		self.assertEqual(supply(prop, yesterday, yesterday), before)
+		self.assertIs(pack["audit_report"]["periods"][0]["room_summary"]["history_complete"], False)
+
+	def test_rebuild_preserves_complete_supply(self):
+		from kamra.night_audit import rebuild_audit_pack
+
+		prop = self.properties[0]
+		self.inventory(prop, 2, "UGX")
+		yesterday = self.today - timedelta(days=1)
+		run = self.save_pack(prop, yesterday, {"room_status": {"out_of_order": 1, "out_of_service": 1}})
+		before = supply(prop, yesterday, yesterday)
+		self.assertTrue(before["history_complete"])
+		rebuild_audit_pack(run.name)
+		self.assertEqual(supply(prop, yesterday, yesterday), before)
+
+	def test_saved_estimate_is_incomplete(self):
+		prop = self.properties[0]
+		self.inventory(prop, 2, "UGX")
+		for offset, summary, flags in (
+			(1, {"ooo_nights": 1, "history_complete": False}, {}),
+			(2, {"ooo_nights": 1}, {"rebuilt_at": str(self.today)}),
+		):
+			day = self.today - timedelta(days=offset)
+			self.save_pack(prop, day, {**flags, "room_status": {"out_of_order": 1, "out_of_service": 0},
+			                          "audit_report": {"periods": [{"room_summary": summary}]}})
+			with self.subTest(day=day):
+				counts = supply(prop, day, day)
+				self.assertEqual((counts["ooo"], counts["sellable"], counts["history_complete"]), (1, 1, False))
+
+	def test_manager_availability_includes_saved_outages_across_nights(self):
+		from kamra import audit_report
+
+		prop = self.properties[0]
+		room, _ = self.inventory(prop, 2, "UGX")
+		first = self.today - timedelta(days=2)
+		second = first + timedelta(days=1)
+		self.save_pack(prop, first, {"room_status": {"out_of_order": 1, "out_of_service": 0}})
+		self.block(prop, room, second, self.today, "Owner")
+		for end, sellable, available in ((first, 1, 1), (second, 3, 2)):
+			with self.subTest(end=end):
+				row = audit_report._period(prop, "Period", first, end, 2)["room_summary"]
+				self.assertEqual((row["ooo_nights"], row["physical_minus_ooo"], row["available_sellable"]),
+				                 (1, sellable, available))
 
 	def test_property_nights(self):
 		start = self.today.replace(day=1)
