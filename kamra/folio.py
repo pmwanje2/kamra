@@ -644,27 +644,24 @@ def sync_deposit_payment_totals(*folios):
 					active[window.name].reload()
 
 
-def _recalculate(folio, *, payments_only: bool = False):
-	paid = _payments_total(folio)
-	if _is_closed_or_invoiced(folio) and folio.get("grand_total") is not None:
-		# Closed / invoiced folios have frozen charges, tax and grand_total;
-		# adding a payment or correction must never re-round them.
-		grand = Decimal(str(folio.grand_total or 0))
-		folio.payments_total = float(paid)
-		folio.balance = float(grand - paid)
-		return
+def _charge_totals(rows, *, update_lines=False):
 	charges = tax = Decimal(0)
-	for c in folio.charges:
+	for c in rows:
 		amount = Decimal(str(c.amount or 0))
 		line_tax = _line_tax(c, amount)
-		c.gst_amount = float(line_tax)
-		c.total = float(amount + line_tax)
+		if update_lines:
+			c.gst_amount = float(line_tax)
+			c.total = float(amount + line_tax)
 		charges += amount
 		tax += line_tax
+	return charges, tax
+
+
+def _rounded_grand_total(folio, charges, tax):
 	raw_grand = charges + tax
 	prop = folio.get("property")
 	rounded_grand = raw_grand
-	if prop and folio.charges and tax and not _is_closed_or_invoiced(folio):
+	if prop and tax and not _is_closed_or_invoiced(folio):
 		# Document-level currency minor-unit rounding (SAP TCURX style) applies
 		# only to open, uninvoiced folios with calculated tax. With tax == 0
 		# (including ERPNext-bridged folios where KMR-TAX-001 keeps lines untaxed
@@ -677,6 +674,42 @@ def _recalculate(folio, *, payments_only: bool = False):
 			from kamra.shares import independent_rounding_adjustment
 			basis += independent_rounding_adjustment(prop, folio.charges)
 		rounded_grand = round_rate_amount(basis, 0, "Nearest", currency)
+	return rounded_grand
+
+
+def allowance_balance_after(folio, balance_now, amount, gst_rate):
+	return allowances_balance_after(folio, balance_now, [{"amount": amount, "gst_rate": gst_rate}])
+
+
+def allowances_balance_after(folio, balance_now, lines):
+	"""Apply the proposed credit to the document before rounding its new total."""
+	if _is_closed_or_invoiced(folio):
+		frappe.throw(frappe._("This folio has been invoiced. Post charges and adjustments on a new billing window."))
+	credit = reversal = Decimal(0)
+	for line in lines:
+		amount = Decimal(str(line["amount"]))
+		credit += amount
+		reversal += amount * Decimal(str(line["gst_rate"] or 0)) / 100
+	balance = Decimal(str(balance_now))
+	charges, tax = _charge_totals(folio.charges)
+	grand = folio.get("grand_total")
+	before = Decimal(str(grand)) if grand is not None else _rounded_grand_total(folio, charges, tax)
+	after = _rounded_grand_total(folio, charges - credit, tax - reversal)
+	return float(balance + after - before)
+
+
+def _recalculate(folio, *, payments_only: bool = False):
+	paid = _payments_total(folio)
+	if _is_closed_or_invoiced(folio) and folio.get("grand_total") is not None:
+		# Closed / invoiced folios have frozen charges, tax and grand_total;
+		# adding a payment or correction must never re-round them.
+		grand = Decimal(str(folio.grand_total or 0))
+		folio.payments_total = float(paid)
+		folio.balance = float(grand - paid)
+		return
+	charges, tax = _charge_totals(folio.charges, update_lines=True)
+	raw_grand = charges + tax
+	rounded_grand = _rounded_grand_total(folio, charges, tax)
 	if payments_only and folio.get("grand_total") is not None:
 		# Settlement writers (payment, refund, city ledger, re-close after
 		# cancel_invoice) must not re-round an already-computed bill whose
@@ -693,8 +726,7 @@ def _recalculate(folio, *, payments_only: bool = False):
 			folio.balance = float(stored_grand - paid)
 			return
 	grand = rounded_grand
-	if prop and folio.charges and tax and not _is_closed_or_invoiced(folio):
-		tax = grand - charges
+	tax = grand - charges
 	folio.charges_total = float(charges)
 	folio.tax_total = float(tax)
 	folio.grand_total = float(grand)
@@ -794,11 +826,14 @@ def _add_opening_voucher(reservation, folio):
 		from kamra.pricing import property_currency, round_rate_amount
 		voucher = float(round_rate_amount(
 			voucher, 0, "Nearest", property_currency(reservation.property)))
-	folio.append("charges", {
+	row = folio.append("charges", {
 		**({"gst_amount": -voucher_tax, "tax_as_posted": 1} if voucher_tax is not None else {}),
 		**_arrival_charge_dates(reservation), "charge_type": "Discount", "description": "Booking discount (voucher)",
 		"qty": 1, "rate": -voucher, "amount": -voucher, "gst_rate": voucher_gst, "auto_posted": 1,
 	})
+	# Check-in can post the booked voucher before the first room night.
+	# Keep the actual child object so only this opening row gets that treatment.
+	folio.flags.opening_voucher_row = row
 
 
 def voucher_discount(reservation) -> float:
@@ -3388,10 +3423,54 @@ def _business_date(property: str) -> str:
 	return str(get_business_date(property))
 
 
+# An identity check keeps JSON document flags from authorizing a credit.
+_APPROVED_ALLOWANCE = object()
+
+
+def guard_allowance_credit(folio, before):
+	if before is not None and _is_closed_or_invoiced(before):
+		return
+	if (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
+		return
+	old = {row.name: row for row in before.charges} if before else {}
+	opening_voucher = (folio.flags or {}).get("opening_voucher_row")
+	amount_delta = tax_delta = Decimal(0)
+	for row in folio.charges or ():
+		if row.charge_type not in ("Allowance", "Discount"):
+			continue
+		amount = Decimal(str(row.amount or 0))
+		if amount >= 0:
+			continue
+		tax = _line_tax(row, amount)
+		previous = old.get(row.name)
+		if previous is None and row is opening_voucher:
+			continue
+		if previous:
+			prior_amount = Decimal(str(previous.amount or 0))
+			amount -= prior_amount
+			tax -= _line_tax(previous, prior_amount)
+		if amount + tax < 0:
+			amount_delta += amount
+			tax_delta += tax
+	if amount_delta + tax_delta < 0:
+		charges, tax = _charge_totals(folio.charges)
+		grand = _rounded_grand_total(folio, charges, tax)
+		without_credit = _rounded_grand_total(folio, charges - amount_delta, tax - tax_delta)
+		balance = grand - _payments_total(folio)
+		previous_balance = Decimal(str(before.balance or 0)) if before else Decimal(0)
+		if grand < without_credit and balance < min(0, previous_balance):
+			from kamra.localization import money_text
+			message = frappe._(
+				"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
+				"To give money back, approve this credit and then refund it."
+			).format(money_text(folio.property, abs(balance)))
+			frappe.throw(f"[KMR-ALW-010] {message}")
+
+
 def post_allowance(folio_name: str, amount: float, reason: str,
                    gst_rate: float = 0, approver: str | None = None,
                    requested_by: str | None = None,
-                   serial: str | None = None, *, transaction_code: str | None = None,
+                   serial: str | None = None, *, approved_credit: bool = False, transaction_code: str | None = None,
                    contract_currency: str | None = None, contract_fx_rate: float | None = None,
                    contract_fx_date: str | None = None) -> str:
 	"""A negative adjustment against a specific folio - the hotel writes off
@@ -3427,6 +3506,8 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 	})
 	_recalculate(folio)
 	from kamra.ledger import save_folio
+	if approved_credit:
+		folio.flags.approved_allowance = _APPROVED_ALLOWANCE
 	save_folio(folio)
 	from kamra.localization import money_text
 	from kamra.savings import log_action

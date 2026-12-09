@@ -7792,5 +7792,18 @@
   "Orphan": "Sem direito correspondente",
   "Holiday Package takes precedence over Meal Plan.": "O pacote de férias tem prioridade sobre o plano de refeições.",
   "Past nights require a second approver.": "Noites anteriores exigem um segundo aprovador.",
-  "No changes": "Sem alterações"
+  "No changes": "Sem alterações",
+  "Give the guest a credit": "Conceder um crédito ao hóspede",
+  "Credit amount": "Valor do crédito",
+  "Credit balance preview": "Prévia do saldo após o crédito",
+  "Balance now": "Saldo atual",
+  "Balance after": "Saldo após o crédito",
+  "hotel owes guest": "o hotel deve ao hóspede",
+  "guest owes hotel": "o hóspede deve ao hotel",
+  "settled": "quitado",
+  "increases credit": "aumenta o crédito",
+  "creates credit": "gera um crédito",
+  "Send for approval": "Enviar para aprovação",
+  "Post credit": "Lançar crédito",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "O hotel passaria a dever {after} ao hóspede. Um crédito reduz o valor que o hóspede deve. Para devolver o dinheiro, um supervisor precisa aprovar o crédito. Depois, você pode fazer o reembolso."
 }

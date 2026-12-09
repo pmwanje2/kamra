@@ -1,4 +1,5 @@
 """Staff policy and posting behaviour using the siteless Frappe harness."""
+import json
 from decimal import Decimal
 from unittest.mock import Mock, call, patch
 
@@ -64,13 +65,53 @@ class StaffBenefitsTest(RateMatrixHarness):
 		self.api.post_discount = self.api.post_discount.__wrapped__
 		self.api.post_allowance = self.api.post_allowance.__wrapped__
 		self.authz.restricted_properties = lambda user=None: None
-		self.folio.settlement_balance = lambda doc: 500
+		self.folio.settlement_balance = lambda doc, *, for_update=False: doc.balance
 		self.api.agent_channel = lambda: None
-		self.api._allowance_needs_approval = lambda *args: False
+		self.api._allowance_needs_approval = Mock(return_value=False)
 
 	def discount(self, **kw):
 		return self.api.post_discount("F1", staff_beneficiary="E1", revenue_groups=["Spa", "F&B"],
 		                              reason="Staff", **kw)
+
+	def test_discount_preview_uses_rounded_ugx_document_total(self):
+		self.bill.charges = [Doc(name="room", amount=70, gst_rate=18, charge_type="Room")]
+		self.bill.balance = self.bill.grand_total = 83
+		with patch.object(self.pricing, "property_currency", return_value="UGX"):
+			self.assertEqual(self.api.post_discount("F1", value=50, preview=1)["balance_after"], 41)
+
+	def test_pending_discount_replay_reprojects_each_stored_line(self):
+		lines = [
+			dict(ok=True, pending=True, folio="F1", request="R1", balance_now=500, balance_after=480),
+			dict(ok=True, pending=True, folio="F1", request="R2", balance_now=500, balance_after=489),
+			dict(ok=True, folio="F1", serial="D1"),
+		]
+		stored = json.dumps(dict(ok=True, pending=True, results=lines))
+		self.frappe.db.get_values = Mock(return_value=[
+			Doc(name=name, status="Pending", amount=amount, gst_rate=rate, discount_retry_result=stored)
+			for name, amount, rate in [("R1", 20, 0), ("R2", 10, 10)]
+		])
+		self.bill.balance = 0
+		result = self.api.post_discount("F1", 5, idempotency_key="split-retry")
+		self.assertTrue(result["pending"])
+		for line, name, after in zip(result["results"][:2], ("R1", "R2"), (-20, -11), strict=True):
+			self.assertEqual((line["balance_now"], line["balance_after"]), (0, after))
+			self.assertTrue(line["pending"])
+			self.assertEqual(line["code"], "KMR-ALW-010")
+			self.assertTrue(line["message"])
+			self.assertEqual(line["request"], name)
+		self.assertEqual(result["results"][2], lines[2])
+
+	def test_folio_save_refuses_new_and_edited_credit(self):
+		controller = self.load("kamra.kamra.doctype.folio.folio").Folio
+		for previous in ([], [Doc(name="credit", charge_type="Allowance", amount=-5)]):
+			with self.subTest(previous=previous):
+				old = Doc(status="Open", charges=previous, balance=-5 if previous else 0)
+				doc = controller(name="F1", status="Open", property="Test Hotel", payments=[],
+				                 charges=[Doc(name="credit", charge_type="Allowance", amount=-10)],
+				                 _doc_before_save=old, flags=Doc(), balance=0)
+				with patch.object(self.ledger, "stamp_gl_codes"), patch("kamra.room_statistics.stamp_room_rate_category"):
+					with self.assertRaisesRegex(ValidationError, "KMR-ALW-010"):
+						doc.validate()
 
 	def test_folio_staff_discount_by_revenue_group(self):
 		result = self.discount(preview=1)

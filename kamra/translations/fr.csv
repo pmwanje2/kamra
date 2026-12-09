@@ -3348,3 +3348,5 @@ Holiday Package takes precedence over Meal Plan.,Le forfait vacances est priorit
 Reconciled Sold Night,Nuitée vendue rapprochée
 Reconciliation requires Hotel Admin or Revenue Manager.,Le rapprochement est réservé aux administrateurs de l’hôtel et aux responsables des revenus.
 Select preview or apply.,Choisissez « Prévisualiser » ou « Appliquer ».
+"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
+Discount Submission Result,Résultat de la demande de remise

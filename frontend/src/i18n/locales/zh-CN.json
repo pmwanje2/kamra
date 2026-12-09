@@ -7867,5 +7867,18 @@
   "Orphan": "无对应权益",
   "Holiday Package takes precedence over Meal Plan.": "度假套餐优先于餐饮计划。",
   "Past nights require a second approver.": "过去的房晚需要第二人批准。",
-  "No changes": "无变更"
+  "No changes": "无变更",
+  "Give the guest a credit": "给客人记入贷项",
+  "Credit amount": "贷项金额",
+  "Credit balance preview": "贷记后余额预览",
+  "Balance now": "当前余额",
+  "Balance after": "贷记后余额",
+  "hotel owes guest": "酒店欠客人款项",
+  "guest owes hotel": "客人欠酒店款项",
+  "settled": "已结清",
+  "increases credit": "增加客人贷方余额",
+  "creates credit": "产生客人贷方余额",
+  "Send for approval": "提交审批",
+  "Post credit": "贷项过账",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "这将使酒店欠客人 {after}。贷项会减少客人的欠款。如需退钱，请先由主管批准该贷项，然后再办理退款。"
 }

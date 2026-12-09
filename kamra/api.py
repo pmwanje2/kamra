@@ -4155,14 +4155,73 @@ def close_folio(folio: str, pin: str | None = None):
 	return {"invoice_number": invoice_number}
 
 
+def _allowance_amount(doc, amount, gst_rate):
+	if not flt(gst_rate):
+		from kamra.pricing import property_currency, round_rate_amount
+		amount = float(round_rate_amount(abs(flt(amount)), 0, "Nearest", property_currency(doc.property)))
+	else:
+		from kamra.pricing import night_rate_places
+		amount = round(abs(flt(amount)), night_rate_places(doc.property))
+	if not amount:
+		frappe.throw(_("Allowance amount is required."))
+	return amount
+
+
+@frappe.whitelist()
+@require_roles("Finance", "Front Desk", "Kamra Agent")
+def preview_allowance(folio: str, amount: float, gst_rate: float = 0):
+	"""Read the same signed settlement projection that posting checks under lock."""
+	from kamra.folio import allowance_balance_after, settlement_balance
+
+	doc = frappe.get_doc("Folio", folio)
+	doc.check_permission("read")
+	value = _allowance_amount(doc, amount, gst_rate)
+	balance = flt(settlement_balance(doc))
+	return {"balance_now": balance, "balance_after": allowance_balance_after(doc, balance, value, flt(gst_rate))}
+
+
+def _locked_allowance_projection(doc, amount, gst_rate):
+	from kamra.folio import allowance_balance_after, settlement_balance
+
+	balance = flt(settlement_balance(doc, for_update=True))
+	after = allowance_balance_after(doc, balance, amount, flt(gst_rate))
+	return {"balance_now": balance, "balance_after": after}, after < min(0, balance)
+
+
+def _pending_allowance_result(doc, request_name, preview, creates_credit):
+	from kamra.localization import money_text
+
+	result = {**preview, "ok": True, "pending": True, "request": request_name, "folio": doc.name}
+	if creates_credit:
+		result.update(code="KMR-ALW-010", message=_(
+			"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
+			"To give money back, approve this credit and then refund it."
+		).format(money_text(doc.property, abs(preview["balance_after"]))))
+	return result
+
+
+def _allowance_request_result(doc, request):
+	if request.status == "Pending" and not (
+		doc.status == "Closed" or doc.get("sales_invoice") or doc.get("invoice_number")
+	):
+		preview, creates_credit = _locked_allowance_projection(doc, request.amount, request.gst_rate)
+		return _pending_allowance_result(doc, request.name, preview, creates_credit)
+	return {"ok": True, "folio": doc.name, "request": request.name, "status": request.status,
+	        "pending": request.status == "Pending", "serial": request.serial}
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Finance", "Front Desk", "Kamra Agent")
 def post_allowance(folio: str, amount: float, reason: str = "",
                    gst_rate: float = 0, pin: str | None = None,
                    reason_code: str | None = None,
                    supervisor: str | None = None,
-                   supervisor_pin: str | None = None):
+                   supervisor_pin: str | None = None, idempotency_key: str | None = None):
 	"""Write off part of a bill against a specific folio, with a reason.
+
+	An allowance that creates or increases guest credit requires a distinct
+	approver at any amount. The pending response includes KMR-ALW-010 and
+	the signed settlement balances before and after the proposed credit.
 
 	When the property wants a manager's approval (Settings, Finance:
 	allowance_approval / allowance_approval_above) or the reason code needs
@@ -4176,29 +4235,31 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	(allowance_voucher)."""
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
-	doc = frappe.get_doc("Folio", folio)
+	doc = frappe.get_doc("Folio", folio, for_update=True)
+	if idempotency_key:
+		existing = frappe.db.get_value("Allowance Request", {
+			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
+			"discount_retry_result": None,
+		}, ["name", "status", "serial", "amount", "gst_rate"], as_dict=True, for_update=True)
+		if existing:
+			return _allowance_request_result(doc, existing)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
-	if not flt(gst_rate):
-		from kamra.pricing import property_currency, round_rate_amount
-		amount = float(round_rate_amount(abs(flt(amount)), 0, "Nearest", property_currency(doc.property)))
-	else:
-		from kamra.pricing import night_rate_places
-		amount = round(abs(flt(amount)), night_rate_places(doc.property))
-	if not amount:
-		frappe.throw(_("Allowance amount is required."))
+	amount = _allowance_amount(doc, amount, gst_rate)
+	preview, creates_credit = _locked_allowance_projection(doc, amount, gst_rate)
+
 	text = _allowance_reason(reason_code, reason)
 	discount = _discount_allowance_fx.get()
 	fx_fields = discount[3] if discount and discount[1] == folio else {}
 
 	department, pending, signatory = _discount_department.get() or ({}, False, None)
 
-	def _record_request(now):
+	def _record_request(now, key=None):
 		req = frappe.get_doc({
 			"doctype": "Allowance Request", "property": doc.property,
 			"folio": doc.name, "reservation": doc.reservation,
-			"amount": amount, "gst_rate": flt(gst_rate),
+			"amount": amount, "gst_rate": flt(gst_rate), "idempotency_key": key,
 			"reason_code": reason_code or None, "reason": text,
 			"status": "Pending", "requested_by": frappe.session.user,
 			"requested_on": now, "channel": agent_channel() or "Desk",
@@ -4213,10 +4274,13 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
 		)
 		if not has_workflow:
-			return _post_allowance(doc.name, amount, text, gst_rate, approver,
-			                       reason_code=reason_code)
+			serial = _post_allowance(doc.name, amount, text, gst_rate, approver, reason_code=reason_code)
+			if idempotency_key:
+				frappe.db.set_value("Allowance Request", {"serial": serial}, "idempotency_key",
+				                    idempotency_key, update_modified=False)
+			return serial
 		now = now_datetime()
-		req = _record_request(now)
+		req = _record_request(now, idempotency_key)
 		serial = _post_allowance(doc.name, amount, text, gst_rate, approver,
 		                         req=req, reason_code=reason_code)
 		frappe.db.set_value(
@@ -4242,12 +4306,12 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	from kamra import approval_policy
 	agent = approval_policy.is_agent_origin()
 	amount_home = discount[2] if discount and discount[0] == doc.property else amount
-	threshold = _allowance_needs_approval(doc.property, amount_home, None)
-	reason_needs = bool(reason_code and not threshold and _allowance_needs_approval(doc.property, amount_home, reason_code))
+	amount_needs_approval = _allowance_needs_approval(doc.property, amount_home, None, creates_credit=creates_credit)
+	reason_needs = bool(reason_code and not amount_needs_approval and _allowance_needs_approval(doc.property, amount_home, reason_code))
 	has_workflow = reason_needs and frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
 	g = approval_policy.gate(doc.property, "allowances", legacy_required=reason_needs and not has_workflow,
 	                         amount_home=amount_home)
-	if pending or agent or threshold or reason_needs:
+	if pending or agent or amount_needs_approval or reason_needs:
 		sup_user = (supervisor or "").strip()
 		sup_pin = (supervisor_pin or "").strip()
 		if not pending and not agent and (sup_user or sup_pin):
@@ -4276,17 +4340,17 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 				reason=text,
 			)
 			serial = _record_and_post(approver)
-			return {"ok": True, "folio": folio, "approved_by": approver,
+			return {"ok": True, "folio": folio, **preview, "approved_by": approver,
 			        "serial": serial}
-		if not pending and g.waived and _may_approve_allowance(doc.property):
+		if not creates_credit and not pending and g.waived and _may_approve_allowance(doc.property):
 			approver = signatory or frappe.session.user
 			serial = _record_and_post(approver)
 			if not signatory:
 				approval_policy.record_waiver(g, property=doc.property, action="post_allowance",
 					reference_doctype="Folio", reference_name=doc.name, reason_code=reason_code,
 					reason=text, amount=amount_home, after={"approver": approver})
-			return {"ok": True, "folio": folio, "approved_by": approver, "serial": serial}
-		req = _record_request(now_datetime())
+			return {"ok": True, "folio": folio, **preview, "approved_by": approver, "serial": serial}
+		req = _record_request(now_datetime(), idempotency_key)
 		from kamra.webhooks import emit_approval
 		emit_approval("approval.requested", req)
 		from kamra.savings import log_action
@@ -4295,10 +4359,9 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 		                     f"{money_text(doc.property, amount)}: {text}",
 		           channel=agent_channel() or "Desk",
 		           approval_status="Pending")
-		return {"ok": True, "pending": True, "request": req.name,
-		        "folio": folio}
+		return _pending_allowance_result(doc, req.name, preview, creates_credit)
 	serial = _record_and_post(signatory)
-	return {"ok": True, "folio": folio, "serial": serial}
+	return {"ok": True, "folio": folio, **preview, "serial": serial}
 
 
 class NoRoomNightsToDiscount(frappe.ValidationError):
@@ -4507,7 +4570,7 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
                   voucher_code: str | None = None, preview: int = 0,
                   discount_currency: str | None = None, revenue_groups=None, charge_types=None,
                   staff_beneficiary: str | None = None, supervisor: str | None = None,
-                  supervisor_pin: str | None = None):
+                  supervisor_pin: str | None = None, idempotency_key: str | None = None):
 	"""Give a discount on the room nights already on the bill: a percent, or
 	an amount for the whole stay or per room night. A promo code
 	(voucher_code, a Discount Voucher) sets the kind and value instead.
@@ -4520,6 +4583,20 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	from kamra import staff_benefits as staff
 	from kamra.credit import _is_agent
 	doc = frappe.get_doc("Folio", folio, for_update=not cint(preview))
+	if idempotency_key and not cint(preview):
+		requests = frappe.db.get_values("Allowance Request", {
+			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
+			"discount_retry_result": ("is", "set"),
+		}, ["name", "status", "serial", "amount", "gst_rate", "discount_retry_result"], as_dict=True, for_update=True)
+		if requests:
+			_pin_guard(folio, pin)
+			replay = json.loads(requests[0].discount_retry_result)
+			by_name = {r.name: r for r in requests}
+			for i, line in enumerate(replay["results"]):
+				if request := by_name.get(line.get("request")):
+					replay["results"][i] = _allowance_request_result(doc, request)
+			replay["pending"] = any(line.get("pending") for line in replay["results"])
+			return replay
 	groups_scope = staff.scope(revenue_groups, charge_types)
 	policy = staff.folio_policy(doc, staff_beneficiary, groups_scope)
 	if voucher_code and (policy or groups_scope != ("Room",)):
@@ -4596,7 +4673,11 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 		         else _("Discount {0} per night").format(money_text(doc.property, value))
 		         if basis == "Night" else _("Discount"))
 	if cint(preview):
+		from kamra.folio import allowances_balance_after, settlement_balance
+		balance_now = settlement_balance(doc)
+		proposed = [{**line, "amount": _allowance_amount(doc, line["amount"], line["gst_rate"])} for line in lines]
 		return {"lines": lines, "total": total, "label": label,
+		        "balance_now": balance_now, "balance_after": allowances_balance_after(doc, balance_now, proposed),
 		        **({"conversion": conversion} if conversion else {})}
 	note = (reason or "").strip()
 	if not (note or reason_code or (voucher_code or "").strip()):
@@ -4639,8 +4720,16 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	if (voucher_code or "").strip():
 		from kamra.pricing import consume_voucher_use
 		consume_voucher_use(v.name)
-	return {"ok": True, "folio": folio, "total": total,
-	        "pending": any(r.get("pending") for r in results), "results": results}
+	response = {"ok": True, "folio": folio, "total": total,
+	            "pending": any(r.get("pending") for r in results), "results": results}
+	if idempotency_key:
+		# A discount may split across tax groups with different approval outcomes.
+		# Bind all their requests to this submission before releasing the folio lock.
+		replay = {"idempotency_key": idempotency_key, "discount_retry_result": json.dumps(response)}
+		for result in results:
+			request = result.get("request") or {"serial": result["serial"]}
+			frappe.db.set_value("Allowance Request", request, replay, update_modified=False)
+	return response
 
 
 _ALLOWANCE_APPROVERS = {
@@ -4665,8 +4754,10 @@ def _may_approve_allowance(prop: str, user: str | None = None) -> bool:
 
 
 def _allowance_needs_approval(prop: str, amount: float,
-                              reason_code: str | None) -> bool:
+                              reason_code: str | None, *, creates_credit: bool = False) -> bool:
 	from kamra.settings import get_setting
+	if creates_credit:
+		return True
 	if reason_code and frappe.db.get_value("Reason Code", reason_code,
 	                                       "requires_supervisor"):
 		return True
@@ -4746,7 +4837,9 @@ def _post_allowance(folio: str, amount: float, text: str, gst_rate,
 	elif discount and discount[1] == folio:
 		fx_fields = discount[3]
 	_allow(folio, amount, text, flt(gst_rate), approver=approver,
-	       requested_by=requested_by, serial=serial, **({"transaction_code": department["transaction_code"]} if department else {}), **fx_fields)
+	       requested_by=requested_by, serial=serial,
+	       approved_credit=bool(approver and approver != (requested_by or frappe.session.user)),
+	       **({"transaction_code": department["transaction_code"]} if department else {}), **fx_fields)
 	if req is None:
 		now = now_datetime()
 		req = frappe.get_doc({
@@ -4796,7 +4889,14 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	from kamra.localization import money_text
 	if approval_policy.is_agent_origin():
 		frappe.throw(_("An allowance decision needs a manager at the hotel screen."), frappe.PermissionError)
+	# Match posting and replay: lock the parent folio before its request.
+	folio = frappe.db.get_value("Allowance Request", allowance_request, "folio")
+	if not folio:
+		raise frappe.DoesNotExistError(allowance_request)
+	frappe.get_doc("Folio", folio, for_update=True)
 	req = frappe.get_doc("Allowance Request", allowance_request, for_update=True)
+	if req.folio != folio:
+		raise frappe.TimestampMismatchError(allowance_request)
 	if req.status != "Pending":
 		frappe.throw(_("This allowance was already {0}.").format(
 			_(req.status).lower()))
@@ -4832,7 +4932,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 				_("[HSP-DOA-SELF] You cannot approve or reject your own allowance request."),
 				frappe.PermissionError,
 			)
-	elif cint(approve) and approver == req.requested_by:
+	elif cint(approve) and approver.casefold() in requesters:
 		frappe.throw(_("You asked for this allowance; another manager approves it."),
 		             frappe.PermissionError)
 

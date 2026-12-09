@@ -199,3 +199,5 @@ These documents were emailed within the last 60 seconds.,Na-email ang mga dokume
 Billing documents for {0},Mga dokumento ng pagsingil para sa {0}
 These billing documents have no permitted recipient in common.,Walang iisang tatanggap na awtorisadong tumanggap ng lahat ng dokumentong ito.
 Choose only recipients linked to every selected document.,Piliin lamang ang mga tatanggap na nakaugnay sa lahat ng napiling dokumento.
+"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Dahil sa kreditong ito, magkakaroon ang hotel ng utang na {0} sa bisita. Binabawasan ng kredito ang utang ng bisita. Para maibalik ang pera, aprubahan muna ang kredito at saka iproseso ang refund."
+Discount Submission Result,Resulta ng kahilingan sa diskuwento

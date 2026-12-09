@@ -1319,5 +1319,18 @@
   "Confirm": "Bestätigen",
   "Holiday Package takes precedence over Meal Plan.": "Das Urlaubspaket hat Vorrang vor dem Verpflegungsplan.",
   "Past nights require a second approver.": "Vergangene Nächte erfordern eine zweite Genehmigungsperson.",
-  "No changes": "Keine Änderungen"
+  "No changes": "Keine Änderungen",
+  "Give the guest a credit": "Dem Gast eine Gutschrift erteilen",
+  "Credit amount": "Gutschriftsbetrag",
+  "Credit balance preview": "Saldovorschau für die Gutschrift",
+  "Balance now": "Aktueller Saldo",
+  "Balance after": "Saldo nach Gutschrift",
+  "hotel owes guest": "Hotel schuldet dem Gast Geld",
+  "guest owes hotel": "Gast schuldet dem Hotel Geld",
+  "settled": "ausgeglichen",
+  "increases credit": "erhöht das Guthaben",
+  "creates credit": "erzeugt ein Guthaben",
+  "Send for approval": "Zur Genehmigung senden",
+  "Post credit": "Gutschrift buchen",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Damit würde das Hotel dem Gast {after} schulden. Eine Gutschrift verringert den Betrag, den der Gast schuldet. Für eine Rückzahlung muss eine Führungskraft die Gutschrift genehmigen. Danach können Sie das Geld erstatten."
 }

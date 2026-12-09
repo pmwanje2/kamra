@@ -250,3 +250,5 @@ These documents were emailed within the last 60 seconds.,Estes documentos foram 
 Billing documents for {0},Documentos de cobrança de {0}
 These billing documents have no permitted recipient in common.,Estes documentos de cobrança não têm um destinatário autorizado em comum.
 Choose only recipients linked to every selected document.,Escolha apenas destinatários vinculados a todos os documentos selecionados.
+"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Com este crédito, o hotel passaria a dever {0} ao hóspede. Um crédito reduz o valor que o hóspede deve. Para devolver o dinheiro, aprove o crédito e depois faça o reembolso."
+Discount Submission Result,Resultado da solicitação de desconto
