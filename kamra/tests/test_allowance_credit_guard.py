@@ -66,20 +66,24 @@ if frappe is not None:
 	from kamra.tests import test_billing_approvals_split as billing
 
 	class Room107LedgerTest(fixtures.AuditTestCase):
-		def test_card_overpayment_waits_for_a_distinct_manager(self):
+		def setUp(self):
+			super().setUp()
 			prop = fixtures.PROP_A
 			self.at(fixtures.TODAY, "kamra.folio", "kamra.business_date", "kamra.ledger")
-			fixtures.make_property(prop, business_date=fixtures.TODAY, country="Uganda")
+			fixtures.make_property(prop, business_date=fixtures.TODAY, country="Uganda", currency="UGX")
 			billing.set_setting(prop, "use_cashier_tills", 0)
 			billing.set_setting(prop, "allowance_approval", "Hotel Admin")
 			billing.set_setting(prop, "allowance_approval_above", 100000)
 			rt = fixtures.make_room_type(prop, "STD", base_price=1000)
 			room = fixtures.make_room(prop, rt, "107")
 			stay = fixtures.make_reservation(prop, rt, fixtures.d(-1), fixtures.d(1), status="Checked In", room=room)
-			folio = fixtures.guest_folio(stay.name)
+			self.folio = fixtures.guest_folio(stay.name)
 			fixtures.ensure_user(billing.DESK, ["Front Desk"])
 			fixtures.ensure_user(billing.GM, ["Hotel Admin"])
 			billing.set_pin(billing.GM, "2468")
+
+		def test_card_overpayment_waits_for_a_distinct_manager(self):
+			folio = self.folio
 			api.add_folio_payment(folio, "Card", 54, reference="Card receipt 107")
 			self.assertEqual(billing.bal(folio), -54)
 			frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
@@ -90,3 +94,29 @@ if frappe is not None:
 			api.decide_allowance(result["request"], approve=1, pin="2468")
 			self.assertEqual(billing.bal(folio), -108)
 			self.assertEqual(billing.ledger_net(folio), -108)
+
+		def test_tax_reversal_requires_approval_before_posting(self):
+			folio = self.folio
+			api.add_folio_charge(folio, "Laundry", "Laundry", 105, gst_rate=0)
+			frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
+			result = api.post_allowance(folio, 100, "Service recovery", gst_rate=10)
+			self.assertEqual(billing.bal(folio), 105)
+			preview = api.preview_allowance(folio, 100, gst_rate=10)
+			self.assertEqual((preview["balance_now"], preview["balance_after"]), (105, -5))
+			self.assertTrue(result["pending"])
+			self.assertEqual((result["code"], result["balance_after"]), ("KMR-ALW-010", -5))
+			frappe.set_user(billing.GM)  # nosemgrep: frappe-setuser -- test fixture
+			api.decide_allowance(result["request"], approve=1, pin="2468")
+			self.assertEqual(billing.bal(folio), -5)
+			self.assertEqual(billing.ledger_net(folio), -5)
+
+		def test_preview_rounds_the_new_document_total(self):
+			# UGX 82.6 rounds to 83. Subtracting a separately rounded 82.4
+			# would leave 1. The updated raw total of 0.2 rounds to zero.
+			folio = self.folio
+			api.add_folio_charge(folio, "Laundry", "Laundry", 70, gst_rate=18)
+			self.assertEqual(billing.bal(folio), 83)
+			preview = api.preview_allowance(folio, 80, gst_rate=3)
+			self.assertEqual(preview["balance_after"], 0)
+			api.post_allowance(folio, 80, "Correction", gst_rate=3)
+			self.assertEqual(billing.bal(folio), 0)

@@ -690,6 +690,7 @@ class TestP53AllowanceConvergence(unittest.TestCase):
 
 		folio_mod = ModuleType("kamra.folio")
 		folio_mod.settlement_balance = lambda doc, **kwargs: doc.balance
+		folio_mod.allowance_balance_after = lambda doc, balance, amount, gst_rate: balance - amount
 
 		ledger_mod = ModuleType("kamra.ledger")
 		ledger_mod._currency_places = lambda prop: places
@@ -738,7 +739,7 @@ class TestP53AllowanceConvergence(unittest.TestCase):
 
 		api_ns = _load_api_functions(
 			site,
-			("post_allowance", "decide_allowance", "_allowance_needs_approval", "_ALLOWANCE_APPROVERS",
+			("post_allowance", "_allowance_amount", "decide_allowance", "_allowance_needs_approval", "_ALLOWANCE_APPROVERS",
 			 "_discount_allowance_fx", "_discount_department"),
 			extra_ns={
 				"ContextVar": ContextVar,

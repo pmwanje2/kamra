@@ -22,7 +22,11 @@ async function openBill(currency: string, balance: number, status = "Checked Out
   const invoice = { folio, can_generate_proforma: generate, can_deliver_proforma: deliver, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
     property: { name: "Hotel", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
-  rpc.mockImplementation(async (method: string) => {
+  rpc.mockImplementation(async (method: string, args?: { amount: number; gst_rate: number }) => {
+    if (method.endsWith("property_locale")) return { currency, tax_rates: [0, 10] }
+    if (method.endsWith("preview_allowance") && args) {
+      return { balance_now: balance, balance_after: balance - args.amount - args.amount * args.gst_rate / 100 }
+    }
     if (method.endsWith("folio_invoice")) {
       if (auth.roles.includes("Revenue Manager")) throw Object.assign(new Error("Forbidden"), { status: 403 })
       return invoice
@@ -141,3 +145,26 @@ it.each([[100, 200, -100, "creates credit"], [-54, 54, -108, "increases credit"]
     } finally { await view.close() }
   },
 )
+
+it("updates the projected balance and approval action when allowance tax changes", async () => {
+  const view = await openBill("UGX", 105, "Checked In")
+  try {
+    const field = view.host.querySelector<HTMLInputElement>('input[aria-label="Credit amount"]')!
+    const rate = field.closest("label")!.nextElementSibling as HTMLSelectElement
+    const preview = view.host.querySelector('[aria-label="Credit balance preview"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "100")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(preview.textContent).toMatch(/Balance after.*5.*guest owes hotel/)
+    expect(view.button("Post credit")).toBeTruthy()
+    await act(async () => {
+      rate.value = "10"
+      rate.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(rate.value).toBe("10")
+    expect(preview.textContent).toMatch(/Balance after.*-5.*hotel owes guest/)
+    expect(preview.textContent).toContain("This would leave the hotel owing the guest")
+    expect(view.button("Send for approval")).toBeTruthy()
+  } finally { await view.close() }
+})
