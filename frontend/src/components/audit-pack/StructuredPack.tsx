@@ -51,6 +51,13 @@ export function chargeGroups(p: Pack, legacyTitle: string): { title: string; row
   ]
 }
 
+type PackPeriod = Omit<PeriodPayload, "outlets"> & {
+  outlets: (PeriodPayload["outlets"][number] & { outlet_id?: string })[]
+}
+
+const outletName = (row: Pack) => row.outlet_name || row.name || row.outlet
+const outletId = (row: Pack) => row.outlet_id ?? (row.outlet_name || row.name ? row.outlet : undefined)
+
 function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
   if (!(p.version >= 3)) return undefined
   const index = ["day", "mtd", "ytd"].indexOf(key)
@@ -65,11 +72,11 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
   const outlets = (rows || []).map((r: Pack) => ({
     ...r, bills: r.bills ?? 0, covers: r.covers ?? 0,
     average_check: r.average_check ?? (r.bills ? (r.net ?? r.total) / r.bills : null),
-    outlet: r.outlet_name || r.name || r.outlet, net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
+    outlet_id: outletId(r), outlet: outletName(r), net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
     tenders: r.tenders ?? (section?.payments_by_mode ?? report?.payments_by_mode ?? []).filter((v: Pack) => v.outlet === r.outlet)
       .map((v: Pack) => ({...v, class: v.class ?? (v.is_room_charge ? "room_charge" : v.is_direct_bill ? "direct_bill" : v.mode?.toLowerCase().replaceAll(" ", "_"))})),
   }))
-  return {...payload, rooms, outlets, currency: p.currency, warnings: payload?.warnings || []} as PeriodPayload
+  return {...payload, rooms, outlets, currency: p.currency, warnings: payload?.warnings || []} as PackPeriod
 }
 
 export function PackRevenue({p}: {p: Pack}) {
@@ -311,10 +318,20 @@ function outletLabels(rows: Pack[]) {
     return row.outlet && (identities.get(label)?.size || 0) > 1 ? label + " (" + row.outlet + ")" : label
   }
 }
-function outlets(rows: Pack[] = [], period?: PeriodPayload): Pack[] {
+function outlets(rows: Pack[] = [], period?: PackPeriod): Pack[] {
   const average = (row: Pack) => {
     if (!period) return row.bills && row.gross_total != null ? row.gross_total / row.bills : null
-    const saved = period.outlets.find(outlet => outlet.outlet === (row.outlet_name || row.name || row.outlet))
+    const id = outletId(row)
+    let saved = id ? period.outlets.find(outlet => outlet.outlet_id === id) : undefined
+    if (!saved) {
+      // Older snapshots only stored names. Match one only if both lists identify a single outlet.
+      const name = outletName(row)
+      const candidates = period.outlets.filter(outlet => outlet.outlet === name)
+      if (name && candidates.length === 1 && (!id || !candidates[0].outlet_id)
+          && rows.filter(other => outletName(other) === name).length === 1) {
+        saved = candidates[0]
+      }
+    }
     if (saved) return saved.covers ? saved.average_check : null
     const net = row.net ?? row.total
     return row.covers ? row.average_check ?? (row.bills && net != null ? net / row.bills : null) : null
