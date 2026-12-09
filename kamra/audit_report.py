@@ -477,34 +477,43 @@ def _available_room_nights(property, start, end, room_nights, spans):
 
 def _exclude_opening_receipts(property, start, end, collections, currencies, places):
 	"""Remove receipts imported at cutover from their original cash/tender buckets."""
-	from kamra.ledger import _round_currency
-	from kamra.pricing import property_currency
-	home = property_currency(property)
+	from kamra.ledger import _money, _round_currency
+	from kamra.pricing import _minor_unit, property_currency
+
+	# Walk from cutover receipts across bookkeeping reversals and replacement tenders.
+	# UNION DISTINCT visits each payment once, including when a legacy link forms a cycle.
 	rows = frappe.db.sql("""
-		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%s), COUNT(*), SUM(fp.amount),
+		WITH RECURSIVE opening_receipts(name, parent) AS (
+		    SELECT fp.name, fp.parent FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+		    WHERE f.property=%(p)s AND (fp.reference LIKE 'opening-deposit:%%' OR fp.mode='Prior-system advance')
+		    UNION DISTINCT
+		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
+		      ON fp.parent=r.parent AND fp.repost_of=r.name
+		    UNION DISTINCT
+		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
+		      ON fp.parent=r.parent AND fp.refund_of=r.name
+		    JOIN `tabReason Code` reason ON reason.name=SUBSTRING_INDEX(fp.reference, ':', 1)
+		    WHERE fp.amount < 0 AND reason.category='Payment Reversal'
+		)
+		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%(home)s), COUNT(*), SUM(fp.amount),
 		       SUM(COALESCE(NULLIF(fp.fx_amount,0),fp.amount))
-		FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
-		LEFT JOIN `tabFolio Payment` receipt ON receipt.name=fp.refund_of AND receipt.parent=fp.parent
-		LEFT JOIN `tabReason Code` reason ON reason.name=SUBSTRING_INDEX(fp.reference, ':', 1)
-		WHERE f.property=%s AND fp.posting_date BETWEEN %s AND %s AND IFNULL(fp.transfer_group_key,'')=''
-		  AND (fp.reference LIKE 'opening-deposit:%%' OR fp.mode='Prior-system advance'
-		       OR (fp.amount < 0 AND reason.category='Payment Reversal'
-		           AND (receipt.reference LIKE 'opening-deposit:%%' OR receipt.mode='Prior-system advance')))
-		GROUP BY 1, 2""", (home, property, start, end))
+		FROM opening_receipts r JOIN `tabFolio Payment` fp ON fp.name=r.name
+		WHERE fp.posting_date BETWEEN %(s)s AND %(e)s AND IFNULL(fp.transfer_group_key,'')=''
+		GROUP BY 1, 2""", {"p": property, "s": start, "e": end, "home": property_currency(property)})
 	modes = {r["mode"]: r for r in collections["modes"]}
 	tenders = {(r["mode"], r["currency"]): r for r in currencies if r.get("source") != "outlets"}
-	total = 0.
+	total = _money(0)
 	for mode, currency, count, amount, fx in rows:
-		total += flt(amount)
+		total += _money(amount)
 		if mode in modes:
 			row = modes[mode]
 			row["txns"] -= count
-			row["front_desk"] -= flt(amount)
-			row["total"] = _round_currency(row["front_desk"] + row["outlets"], places)
+			row["front_desk"] = _round_currency(_money(row["front_desk"]) - _money(amount), places)
+			row["total"] = _round_currency(_money(row["front_desk"]) + _money(row["outlets"]), places)
 		if (mode, currency) in tenders:
 			row = tenders[mode, currency]
-			row["home_amount"] = flt(row["home_amount"]) - flt(amount)
-			row["fx_amount"] = flt(row["fx_amount"]) - flt(fx)
+			row["home_amount"] = _round_currency(_money(row["home_amount"]) - _money(amount), places)
+			row["fx_amount"] = _round_currency(_money(row["fx_amount"]) - _money(fx), _minor_unit(currency))
 	if rows:
 		collections["modes"] = [r for r in modes.values() if r["txns"]]
 		collections["grand_total"] = _round_currency(sum(r["total"] for r in collections["modes"]), places)
