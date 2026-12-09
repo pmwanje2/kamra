@@ -40,28 +40,54 @@ def _long_term_spans(maintenance):
 	return [(room, lo, hi) for room, lo, hi in maintenance if hi > add_months(lo, 6)]
 
 
+def _before_failed_rebuild(run):
+	"""Recover the preceding report_pack from this audit run's tracked changes."""
+	rows = frappe.db.sql("""
+		SELECT change_row.old_pack
+		FROM `tabVersion` v
+		JOIN JSON_TABLE(v.data, '$.changed[*]' COLUMNS(
+			fieldname VARCHAR(140) PATH '$[0]', old_pack LONGTEXT PATH '$[1]'
+		)) change_row
+		WHERE v.ref_doctype='Night Audit Run' AND v.docname=%s AND change_row.fieldname='report_pack'
+		  AND JSON_VALID(change_row.old_pack)
+		  AND NOT (JSON_VALUE(change_row.old_pack, '$.rebuilt_at') IS NOT NULL
+		           AND JSON_EXISTS(change_row.old_pack, '$.errors.audit_report'))
+		ORDER BY v.creation DESC, v.name DESC LIMIT 1""", (run,))
+	return frappe.parse_json(rows[0][0]) if rows else None
+
+
 def _closed_counts(property_name, start, end):
 	"""Read just the saved counts. A missing section is distinct from a recorded zero."""
 	rows = frappe.db.sql("""
-		SELECT business_date, JSON_VALUE(report_pack, '$.room_status.out_of_order'),
-		       JSON_VALUE(report_pack, '$.room_status.out_of_service'),
-		       JSON_VALUE(report_pack, '$.audit_report.periods[0].room_summary.ooo_nights'),
-		       JSON_VALUE(report_pack, '$.audit_report.periods[0].room_summary.oos_nights'),
-		       JSON_VALUE(report_pack, '$.audit_report.periods[0].room_summary.history_complete'),
-		       JSON_VALUE(report_pack, '$.rebuilt_at')
+		SELECT name, business_date, JSON_QUERY(report_pack, '$.room_status'),
+		       JSON_QUERY(report_pack, '$.audit_report.periods[0].room_summary'),
+		       JSON_VALUE(report_pack, '$.rebuilt_at'), JSON_EXISTS(report_pack, '$.errors.audit_report')
 		FROM `tabNight Audit Run`
 		WHERE property=%s AND business_date BETWEEN %s AND %s
 		  AND status IN ('Completed', 'Completed with Warnings')
 		ORDER BY creation""", (property_name, start, end))
 	counts = {}
-	for day, ooo, oos, summary_ooo, summary_oos, history_complete, rebuilt_at in rows:
+	for run, day, raw_status, raw_summary, rebuilt_at, failed_report in rows:
+		status = frappe.parse_json(raw_status) or {}
+		summary = frappe.parse_json(raw_summary) or {}
+		if rebuilt_at and failed_report:
+			prior = _before_failed_rebuild(run)
+			if prior:
+				status = prior.get("room_status") or {}
+				periods = (prior.get("audit_report") or {}).get("periods") or []
+				summary = (periods[0].get("room_summary") or {}) if periods else {}
+				rebuilt_at = prior.get("rebuilt_at")
+		ooo, oos = status.get("out_of_order"), status.get("out_of_service")
+		summary_ooo = summary.get("ooo_nights")
+		history_complete = summary.get("history_complete")
 		# A rebuild regenerates room_status from the board. The manager summary
 		# carries the counts and provenance read before the pack was replaced.
 		if rebuilt_at and history_complete is not None:
-			ooo, oos = summary_ooo, summary_oos
+			ooo, oos = summary_ooo, summary.get("oos_nights")
 		trusted = not rebuilt_at if history_complete is None else str(history_complete).lower() in ("1", "true")
 		complete = trusted and oos is not None and (ooo is not None or summary_ooo is not None)
-		counts[day] = (max(int(ooo or 0), int(summary_ooo or 0)), int(oos or 0), complete, summary_ooo is not None)
+		counts[day] = (max(int(ooo or 0), int(summary_ooo or 0)), int(oos or 0), complete,
+		               summary_ooo is not None, summary.get("available_sellable"))
 	return counts
 
 
@@ -100,8 +126,9 @@ def _period_inventory(property_name, start_date, end_date):
 		ooo = len(ooo_rooms)
 		usali_excluded = sum(lo <= day < hi for _, lo, hi in long_term)
 		complete = day >= open_day
+		saved_available = None
 		if day in closed:
-			saved_ooo, oos, complete, has_union = closed[day]
+			saved_ooo, oos, complete, has_union, saved_available = closed[day]
 			# Legacy snapshots carry aggregate counts. The saved manager summary
 			# includes the block/live union when available.
 			ooo = min(physical, max(ooo, saved_ooo))
@@ -109,8 +136,13 @@ def _period_inventory(property_name, start_date, end_date):
 				# Both sources identify outages, but their overlap is unknown.
 				complete = False
 		sellable = max(0, physical - ooo)
-		held = {room for room, lo, hi in off_sale if lo <= day < hi} - ooo_rooms
-		available += max(0, sellable - len(held))
+		off_sale_rooms = {room for room, lo, hi in off_sale if lo <= day < hi} | ooo_rooms
+		if saved_available is None:
+			available += max(0, sellable - len(off_sale_rooms - ooo_rooms))
+		else:
+			# The close-time union includes overlaps with live-only outages whose
+			# room IDs are absent from legacy maintenance history.
+			available += max(0, min(int(saved_available), sellable, physical - len(off_sale_rooms)))
 		days.append(dict(date=day.isoformat(), physical=physical, ooo=ooo, oos=oos,
 		                 sellable=sellable, usali=physical - usali_excluded,
 		                 history_complete=complete))
