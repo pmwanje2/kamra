@@ -826,11 +826,14 @@ def _add_opening_voucher(reservation, folio):
 		from kamra.pricing import property_currency, round_rate_amount
 		voucher = float(round_rate_amount(
 			voucher, 0, "Nearest", property_currency(reservation.property)))
-	folio.append("charges", {
+	row = folio.append("charges", {
 		**({"gst_amount": -voucher_tax, "tax_as_posted": 1} if voucher_tax is not None else {}),
 		**_arrival_charge_dates(reservation), "charge_type": "Discount", "description": "Booking discount (voucher)",
 		"qty": 1, "rate": -voucher, "amount": -voucher, "gst_rate": voucher_gst, "auto_posted": 1,
 	})
+	# Check-in can post the booked voucher before the first room night.
+	# Keep the actual child object so only this opening row gets that treatment.
+	folio.flags.opening_voucher_row = row
 
 
 def voucher_discount(reservation) -> float:
@@ -3408,6 +3411,7 @@ def guard_allowance_credit(folio, before):
 	if (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
 		return
 	old = {row.name: row for row in before.charges} if before else {}
+	opening_voucher = (folio.flags or {}).get("opening_voucher_row")
 	amount_delta = tax_delta = Decimal(0)
 	for row in folio.charges or ():
 		if row.charge_type not in ("Allowance", "Discount"):
@@ -3417,6 +3421,8 @@ def guard_allowance_credit(folio, before):
 			continue
 		tax = _line_tax(row, amount)
 		previous = old.get(row.name)
+		if previous is None and row is opening_voucher:
+			continue
 		if previous:
 			prior_amount = Decimal(str(previous.amount or 0))
 			amount -= prior_amount
