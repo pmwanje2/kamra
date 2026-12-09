@@ -3,10 +3,10 @@ import type { PeriodStatus } from "../../types/analytics"
 import { useT } from "../../lib/i18n"
 
 const badges = {
-  closed: [CircleCheck, "Audited", "bg-green-50 text-green-800"],
-  open: [Clock, "Open day", "bg-blue-50 text-blue-800"],
-  projected: [TriangleAlert, "Projected", "bg-amber-50 text-amber-900"],
-  unavailable: [CircleX, "Unavailable", "bg-red-50 text-red-800"],
+  closed: [CircleCheck, "Audited", "bg-success-subtle text-success-ink"],
+  open: [Clock, "Open day", "bg-info-subtle text-info-ink"],
+  projected: [TriangleAlert, "Projected", "bg-warning-subtle text-warning-ink"],
+  unavailable: [CircleX, "Unavailable", "bg-danger-subtle text-danger-ink"],
 } as const
 export type BasisStatus = PeriodStatus | "projected" | "unavailable"
 export function BasisBadge({ status }: { status: BasisStatus }) {
