@@ -104,6 +104,37 @@ class TestCollectionBasis(AuditTestCase):
 			{"Room Charge": 60000, "Direct Bill": 256000, "Package Allowance": 38000},
 		)
 
+	def normalized_collection_reports(self, payment, **aggregate):
+		from kamra.outlet_checks import outlet_revenue_summary
+
+		outlet = {"outlet": "bar", "name": "Bar", "bills": 1, "food": 0, "beverage": 0, "total": 0}
+		raw = {"outlets": [{**outlet, **aggregate}], "payments_by_mode": [payment]}
+		with patch("kamra.erp_bridge.bridge_call", return_value=raw):
+			full_summary = outlet_revenue_summary(PROP_A, TODAY, TODAY)
+			from_hook = collections(PROP_A, TODAY, TODAY)
+		return from_hook, collections(PROP_A, TODAY, TODAY, full_summary)
+
+	def test_normalized_summary_distinguishes_missing_and_zero_aggregate(self):
+		from_hook, full = self.normalized_collection_reports(tender("Card", 77))
+		self.assertEqual(from_hook["total"], 77)
+		self.assertEqual((full["outlets"], full["total"]), (77, 77))
+		self.assertEqual([row["mode"] for row in full["modes"]], ["Card"])
+		self.assertEqual(full, from_hook)
+
+		from_hook, full = self.normalized_collection_reports(tender("Card", -77), direct_payments=0)
+		self.assertEqual(full["total"], 0)
+		self.assertEqual(
+			{row["mode"]: row["total"] for row in full["modes"]}, {"Card": -77, "Direct Payments": 77}
+		)
+		self.assertEqual(full, from_hook)
+
+	def test_normalized_summary_preserves_opening_reference(self):
+		from_hook, full = self.normalized_collection_reports(
+			tender("Cash", 25, reference="opening-deposit:X"), direct_payments=25
+		)
+		self.assertEqual((full["outlets"], full["total"], full["opening_receipts"]), (0, 0, 25))
+		self.assertEqual(full, from_hook)
+
 	def test_transfer_markers(self):
 		for fields in (
 			{"reference": "city-ledger:AR"},
