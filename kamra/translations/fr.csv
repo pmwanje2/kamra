@@ -3341,6 +3341,21 @@ These documents were emailed within the last 60 seconds.,Ces documents ont été
 Billing documents for {0},Documents de facturation pour {0}
 These billing documents have no permitted recipient in common.,Ces documents de facturation n’ont aucun destinataire autorisé en commun.
 Choose only recipients linked to every selected document.,Choisissez uniquement des destinataires associés à chaque document sélectionné.
+A settlement attempt needs an idempotency key of up to 140 characters.,Chaque tentative de compensation nécessite une clé d’idempotence de 140 caractères au maximum.
+KMR-SET-001: No clearable settlement difference within this property's tolerance.,KMR-SET-001 : aucun écart de règlement ne peut être compensé dans les limites de tolérance de cet établissement.
+KMR-SET-002: Folio changed since preview; recompute before clearing.,KMR-SET-002 : le folio a changé depuis l’aperçu. Recalculez l’écart avant de le compenser.
+Replaced by settlement difference clearing,Remplacé lors de la compensation de l’écart de règlement
+Settlement transaction code {0} needs Finance configuration.,Le service financier doit configurer le code de transaction de règlement {0}.
+These charges can only be posted by settlement difference clearing.,Ces écritures peuvent uniquement être comptabilisées lors de la compensation d’un écart de règlement.
+This transaction code is reserved for settlement differences.,Ce code de transaction est réservé aux écarts de règlement.
+{0} within property tolerance {1} {2},{0} dans la limite de tolérance de l’établissement de {1} {2}
+Settlement payment reversed,Contrepassation du paiement associé à la compensation
+This settlement attempt has already been reversed.,Cette tentative de compensation a déjà été contrepassée.
+Settlement Payment Rows,Lignes de paiement du règlement
+A settlement difference must stay on the folio where it was cleared.,Un écart de règlement doit rester sur le folio où il a été soldé.
+This settlement attempt has already been used on another folio.,Cette tentative de règlement a déjà été utilisée sur un autre folio.
+Settlement receipt transferred,Transfert du paiement associé à la compensation
+Amount exceeds the remaining refundable balance.,Le montant dépasse le solde restant à rembourser.
 Valid Until,Valable jusqu’au
 The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
 Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.

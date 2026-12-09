@@ -125,12 +125,17 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 	eps = 0.5 * (10 ** -places)
 	if not charge and not blocked and residual <= eps:
 		blocked = "This payment is already reversed in full."
-	refund_cap = float(min(residual, max(Decimal(0), -_money(balance))))
+	credit = -_money(balance)
+	if not charge and credit > 0 and doc.charges:
+		from kamra.settlement_difference import linked_differences
+		# A refund must fit the guest credit both before and after cancelling its clearing.
+		credit = min(credit, credit + sum(_money(c.total) for c in linked_differences(doc, row)))
+	refund_cap = float(min(residual, max(Decimal(0), credit)))
 	actions, denied = [], []
 	for action in ["void_charge"] if charge else ["reverse_payment", "reclassify_tender", "partial_refund"]:
 		why = blocked or (
 			"There is no guest credit to return."
-			if action == "partial_refund" and balance >= -eps
+			if action == "partial_refund" and refund_cap <= eps
 			else ""
 		)
 		if (
@@ -330,6 +335,8 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 		_recalculate(doc)
 		doc.save()
 		pay = doc.payments[-1]
+		from kamra.settlement_difference import reconcile_linked_difference
+		reconcile_linked_difference(doc, row, pay)
 		record_payment_ledger(
 			doc, pay.as_dict(), session=repost_session, ledger="Deposit" if advance else "Guest"
 		)

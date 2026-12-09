@@ -208,6 +208,18 @@ describe("P58 French (fr) locale completeness & hospitality quality", () => {
     expect(frDict["Foreign currency drawers"]).not.toBe("Foreign currency drawers")
   })
 
+  it.each([
+    "{difference} is left over after payment — within this hotel's settlement tolerance. Clear it to Payment differences.",
+    "The guest paid {cur} {paid} for a {cur} {charge} stay. The {difference} difference comes from exchange rates. Clear it to Exchange gain/loss — the guest is not owed money.",
+    "The guest paid {cur} {paid} toward a {cur} {charge} stay. The {difference} balance is within this hotel's FX tolerance.",
+    "Clear {amount} & continue",
+  ])("localizes checkout clearing in French: %s", (key) => {
+    const fr = JSON.parse(fs.readFileSync(frPath, "utf8"))
+    expect(fr[key]).toBeTruthy()
+    expect(fr[key]).not.toBe(key)
+    expect(placeholders(fr[key])).toEqual(placeholders(key))
+  })
+
   it("supports French day-first dates, fr-FR voice recognition, and French/Arabic locale options", () => {
     const now = new Date(2026, 10, 17, 12, 0)
     expect(momentParts("2026-11-17 09:15:00", "fr", { now })).toEqual({
