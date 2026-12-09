@@ -31,9 +31,12 @@ class GovernedRateTest(AuditTestCase):
 			frappe.get_doc({"doctype": "Cashier PIN", "user": user, "pin": "4321"}).insert(ignore_permissions=True)
 		fixtures.set_setting(PROP_A, "charged_night_rate_change", "Post the difference today")
 
+	def revision(self, stay=None):
+		return str(frappe.db.get_value("Reservation", stay or self.res.name, "modified"))
+
 	def apply(self, rate, approver=None):
 		return self.as_user(fixtures.DESK, api.set_agreed_rate, self.res.name, rate, "RATE-PROMO",
-		                    confirm_price=1, supervisor=approver, pin="4321" if approver else None)
+		                    expected_modified=self.revision(), confirm_price=1, supervisor=approver, pin="4321" if approver else None)
 
 	def test_signed_differences(self):
 		pv = self.as_user(fixtures.DESK, api.rate_override_preview, self.res.name, 105)
@@ -41,7 +44,8 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual((night["charged"], night["new"], night["delta"], night["action"]),
 		                 (99, 105, 6, "adjust_today"))
 		self.apply(105, fixtures.REVENUE)
-		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO", confirm_price=1)
+		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO",
+		             confirm_price=1, expected_modified=self.revision())
 		rows = charges(self.res.name, "Rate Adjustment")
 		self.assertEqual(sorted(r.amount for r in rows), [-10, 6])
 		for r in rows:
@@ -67,7 +71,7 @@ class GovernedRateTest(AuditTestCase):
 		with patch("kamra.fixed_rate.posting_terms", return_value=(Decimal("4000"), TODAY, "Test")):
 			for choice in ("keep", "post_difference", "post_difference"):
 				self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, 105, "RATE-PROMO",
-				             confirm_price=1, override_currency="USD", charged_nights=choice)
+				             expected_modified=self.revision(stay.name), confirm_price=1, override_currency="USD", charged_nights=choice)
 				lines = charges(stay.name, "Rate Adjustment")
 				self.assertEqual([r.amount for r in lines], [] if choice == "keep" else [25194])
 
@@ -87,13 +91,15 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual([r.amount for r in charges(self.res.name, "Rate Adjustment")], [6])
 		frappe.db.set_value("Reservation", self.res.name, "auto_price", 0)
 		frappe.db.delete("Reservation Night Rate", {"parent": self.res.name})
-		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO", confirm_price=1)
+		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO",
+		             confirm_price=1, expected_modified=self.revision())
 		self.assertEqual(sorted(r.amount for r in charges(self.res.name, "Rate Adjustment")), [-10, 6])
 
 	def test_posting_requires_rate_change_reason(self):
 		fixtures.set_setting(PROP_A, "agreed_rate_reason_categories", "Rate Change\nAdjust")
 		with self.assertRaises(frappe.ValidationError):
-			self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 105, "ADJ-RATE", confirm_price=1)
+			self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 105, "ADJ-RATE",
+			             confirm_price=1, expected_modified=self.revision())
 		self.assertFalse(charges(self.res.name, "Rate Adjustment"))
 
 	def test_missing_approval(self):
@@ -167,7 +173,8 @@ class GovernedRateTest(AuditTestCase):
 	def test_stale_preview_cannot_overwrite_subsequent_rate(self):
 		preview = api.rate_override_preview(self.res.name, 105)
 		self.apply(105, fixtures.GM)
-		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO", confirm_price=1)
+		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO",
+		             confirm_price=1, expected_modified=self.revision())
 		with self.assertRaises(frappe.TimestampMismatchError):
 			self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 105, "RATE-PROMO",
 			             confirm_price=1, expected_modified=preview["expected_modified"])
@@ -198,3 +205,80 @@ class GovernedRateTest(AuditTestCase):
 		self.apply(110, fixtures.GM)
 		night = folio._quoted_room_night(self.res.reload(), d(0))
 		self.assertEqual((night.get("room_net"), night.get("levy_net")), (100, 10))
+
+	def test_unversioned_charged_adjustment_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 105, "RATE-PROMO", confirm_price=1)
+		self.assertFalse(charges(self.res.name, "Rate Adjustment"))
+		self.assertEqual(self.res.reload().amount_after_tax, 198)
+
+	def test_keyed_retry_returns_original_result_and_preserves_later_change(self):
+		def submit(rate, key):
+			return self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, rate, "RATE-PROMO",
+			                    confirm_price=1, idempotency_key=key)
+		first = submit(105, "first")
+		submit(95, "second")
+		self.assertEqual(submit(105, "first"), first)
+		with self.assertRaises(frappe.ValidationError):
+			submit(110, "first")
+		self.assertEqual(sorted(r.amount for r in charges(self.res.name, "Rate Adjustment")), [-10, 6])
+		self.assertEqual(self.res.reload().agreed_rate, 95)
+		self.assertEqual(frappe.db.count("Agent Action Log", {"reference_name": self.res.name,
+		                                                     "action_type": "rate_override"}), 2)
+
+	def manual_breakfast_stay(self):
+		from kamra.tests.audit_fixtures import make_room, make_room_type
+		meal = frappe.get_doc({"doctype": "Meal Plan", "property": PROP_A, "label": "Breakfast",
+		                       "code": "CP", "price_per_adult": 15}).insert()
+		rt = make_room_type(PROP_A, "K4BF", base_price=100, tax_percent=18)
+		with patch("kamra.folio._fnb_gst", return_value=0):
+			stay = make_reservation(PROP_A, rt, d(0), d(2), status="Checked In", adults=1,
+			                        room=make_room(PROP_A, rt, "109"), meal_plan=meal.name)
+		self.assertEqual((stay.amount_before_tax, stay.tax_amount), (230, 36))
+		frappe.db.delete("Reservation Night Rate", {"parent": stay.name})
+		frappe.db.set_value("Reservation", stay.name, "auto_price", 0)
+		# The confirmed allocation survives a later meal plan price change.
+		frappe.db.set_value("Meal Plan", meal.name, "price_per_adult", 20)
+		self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, 110, "RATE-PROMO", confirm_price=1)
+		return stay.reload()
+
+	def test_materialized_manual_nights_keep_booked_breakfast(self):
+		stay = self.manual_breakfast_stay()
+		self.assertEqual([r.meal_amount for r in stay.night_rates], [15, 15])
+		with patch("kamra.folio._fnb_gst", return_value=0):
+			folio.post_room_night(stay, d(0))
+		self.assertEqual([r.amount for r in charges(stay.name, "Meal Plan")], [15])
+
+	def test_manual_room_tax_excludes_untaxed_breakfast(self):
+		stay = self.manual_breakfast_stay()
+		self.assertEqual([r.gst_rate for r in stay.night_rates], [18, 18])
+		self.assertEqual((stay.amount_before_tax, stay.tax_amount, stay.amount_after_tax), (250, 39.60, 289.60))
+
+	def test_positive_limit_never_authorizes_raise_from_zero(self):
+		from kamra.tests.audit_fixtures import make_room
+		stay = make_reservation(PROP_A, self.res.room_type, d(2), d(4), auto_price=1,
+		                        room=make_room(PROP_A, self.res.room_type, "110"))
+		frappe.db.set_value("Reservation", stay.name, {"auto_price": 0, "amount_before_tax": 0, "amount_after_tax": 0})
+		frappe.db.set_value("Reservation Night Rate", {"parent": stay.name}, {"rate": 0, "rate_code_amount": 0})
+		fixtures.set_setting(PROP_A, "desk_rate_raise_limit_pct", 25)
+		pv = self.as_user(fixtures.DESK, api.rate_override_preview, stay.name, 10)
+		self.assertTrue(pv["needs_raise_approval"])
+		with self.assertRaisesRegex(frappe.PermissionError, "KMR-RATE-001"):
+			self.as_user(fixtures.DESK, api.set_agreed_rate, stay.name, 10, "RATE-PROMO", confirm_price=1)
+		self.as_user(fixtures.DESK, api.set_agreed_rate, stay.name, 10, "RATE-PROMO", supervisor=fixtures.GM,
+		             pin="4321", confirm_price=1)
+
+	def test_auto_charged_night_posts_exact_inclusive_gross(self):
+		from kamra.tests.audit_fixtures import TODAY, make_property, make_room, make_room_type
+		make_property(PROP_A, business_date=TODAY, currency="USD", rates_include_tax=1)
+		rt = make_room_type(PROP_A, "K4TAX", base_price=97, tax_percent=18)
+		stay = make_reservation(PROP_A, rt, d(-1), d(1), status="Checked In",
+		                        room=make_room(PROP_A, rt, "111"), auto_price=1)
+		folio.post_room_night(stay, d(-1))
+		self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, 99.02, "RATE-PROMO",
+		             expected_modified=self.revision(stay.name), confirm_price=1)
+		rows = frappe.get_all("Folio Charge", filters={"reservation": stay.name, "stay_date": d(-1)},
+		                      fields=["charge_type", "total", "tax_as_posted"])
+		self.assertEqual(sorted((r.charge_type, round(r.total, 2)) for r in rows), [("Rate Adjustment", 2.02), ("Room", 97)])
+		self.assertEqual(round(sum(r.total for r in rows), 2), 99.02)
+		self.assertEqual(next(r.tax_as_posted for r in rows if r.charge_type == "Rate Adjustment"), 1)

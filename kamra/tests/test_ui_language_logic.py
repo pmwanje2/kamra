@@ -84,6 +84,14 @@ class UiLanguageLogicTest(unittest.TestCase):
 				with self.subTest(locale=lang, key=key):
 					self.assertTrue(messages.get(key))
 
+	def test_agreed_rate_preview_labels_include_tax_basis_in_every_locale(self):
+		root = ROOT / "frontend/src/i18n"
+		for path in (root / "locales").glob("*.json"):
+			messages = json.loads(path.read_text())
+			for key in ("Night (before tax)", "Total (including tax)"):
+				with self.subTest(locale=path.stem, key=key):
+					self.assertTrue(messages.get(key))
+
 	def test_backend_catalogues_have_unique_source_keys(self):
 		for path in (ROOT / "kamra" / "translations").glob("*.csv"):
 			with self.subTest(locale=path.stem), path.open(encoding="utf-8", newline="") as handle:
