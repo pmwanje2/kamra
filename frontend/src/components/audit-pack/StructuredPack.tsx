@@ -17,10 +17,23 @@ export function OriginalCloseBadge() {
   return <Badge tone="amber">{getLang() === "en" ? "As at original close" : t("As of {0}", {0: t("Close")})}</Badge>
 }
 
+function archivePath(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return
+  try {
+    const parts = value.slice(1).split("/").map(part => decodeURIComponent(part))
+    // Reject parent traversal, hidden delimiters and residual (nested) escapes.
+    if (parts.some(part => !part || part === ".." || /[/\\?#\u0000-\u001f\u007f]|%[0-9a-f]{2}/i.test(part))) return
+    if (parts.at(-1) === ".") return
+    const path = "/" + parts.filter(part => part !== ".").map(encodeURIComponent).join("/")
+    return /^\/(?:private\/)?files\/.+$/.test(path) ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function RevisionBanner({ p, audit }: { p: Pack; audit?: string }) {
   if (!revisionPack(p)) return null
-  const path = p.previous_revision_url ?? p.previous_revision?.file_url
-  const file = typeof path === "string" && /^\/(?:private\/)?files\/[^\\\s]+$/.test(path) ? path : undefined
+  const file = archivePath(p.previous_revision_url ?? p.previous_revision?.file_url)
   const run = audit || p.audit
   return <aside className="mb-4 rounded-lg border border-warning bg-warning-subtle p-3">
     <strong>{t("Revision")} {p.revision ?? "—"} · {getLang() === "en" ? "rebuilt" : t("Date")} {p.rebuilt_at || "—"} {getLang() === "en" ? "by" : t("By")} {p.rebuilt_by || "—"}{p.rebuild_reason && " · " + p.rebuild_reason}</strong>
@@ -38,9 +51,9 @@ export function chargeGroups(p: Pack, legacyTitle: string): { title: string; row
   ]
 }
 
-function savedPeriod(p: Pack, key: "day" | "mtd" = "day") {
+function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
   if (!(p.version >= 3)) return undefined
-  const index = key === "day" ? 0 : 1
+  const index = ["day", "mtd", "ytd"].indexOf(key)
   const report = p.audit_report?.periods?.[index]
   const payload = p.period_payload?.[key] ?? (key === "day" && p.period_payload?.rooms ? p.period_payload : report)
   const section = p.revenue_centres?.[key] ?? (key === "day" ? p.pos_audit : undefined)
@@ -104,17 +117,18 @@ export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}
 
 function OriginalSections({p}: {p: Pack}) {
   if (!revisionPack(p)) return null
-  const sections: [string, Pack[], string][] = [
-    ["High balances in house", p.high_balance?.items, "folio room guest_name balance"],
-    ["Companies over their credit limit", p.credit_limit?.items, "company credit_limit balance open_balance"],
-    ["Companies with overdue bills", p.overdue_ar?.items, "company overdue open_balance"],
+  const sections: [string, Pack[], string, Pack?][] = [
+    ["High balances in house", p.high_balance?.items, "folio room guest_name balance", p.high_balance],
+    ["Companies over their credit limit", p.credit_limit?.items, "company credit_limit balance open_balance", p.credit_limit],
+    ["Companies with overdue bills", p.overdue_ar?.items, "company overdue open_balance", p.overdue_ar],
     ["City ledger", p.city_ledger?.accounts, "company account_number not_due d1_30 d31_60 d61_90 d90p open_balance"],
     ["No-shows still in credit (refund or keep)", p.no_show_credits, "reservation guest_name credit"],
     ["Out of service", p.out_of_service_rooms ?? (p.room_status?.out_of_service != null ? [{out_of_service: p.room_status.out_of_service}] : undefined), "room reason out_of_service"],
   ]
-  return <>{sections.filter(([,rows]) => Array.isArray(rows)).map(([label,rows,fields]) =>
+  return <>{sections.filter(([,rows]) => Array.isArray(rows)).map(([label,rows,fields,check]) =>
     <section key={label}><h4>{t(label)} <OriginalCloseBadge /></h4>
-      {rows.length ? <Table title="Details" rows={rows} fields={fields} /> : <p>{t("Nothing to report.")}</p>}
+      {check?.unverified && status("Unverified", check.action)}
+      {rows.length ? <Table title="Details" rows={rows} fields={fields} /> : !check?.unverified && <p>{t("Nothing to report.")}</p>}
     </section>)}</>
 }
 
@@ -297,13 +311,20 @@ function outletLabels(rows: Pack[]) {
     return row.outlet && (identities.get(label)?.size || 0) > 1 ? label + " (" + row.outlet + ")" : label
   }
 }
-function outlets(rows: Pack[] = []): Pack[] {
+function outlets(rows: Pack[] = [], period?: PeriodPayload): Pack[] {
+  const average = (row: Pack) => {
+    if (!period) return row.bills && row.gross_total != null ? row.gross_total / row.bills : null
+    const saved = period.outlets.find(outlet => outlet.outlet === (row.outlet_name || row.name || row.outlet))
+    if (saved) return saved.covers ? saved.average_check : null
+    const net = row.net ?? row.total
+    return row.covers ? row.average_check ?? (row.bills && net != null ? net / row.bills : null) : null
+  }
   return rows.map((r) => ({
     ...r,
     item_discount: r.item_discount,
     order_discount: r.order_discount,
     room_postings: r.room_postings ?? r.to_rooms,
-    average_check: r.bills && r.gross_total != null ? r.gross_total / r.bills : null,
+    average_check: average(r),
     unclassified:
       r.unclassified ??
       (r.beverage == null ? undefined : r.beverage - (r.alcohol || 0) - (r.non_alcoholic_beverage || 0)),
@@ -485,13 +506,13 @@ function Pos({ p }: { p: Pack }) {
   const currency = useContext(Currency)
   const pos = p.pos_audit
   if (!pos) return <>
-    {!p.errors?.pos_audit && warning({message: t("Outlet totals unavailable")})}
+    {!p.errors?.pos_audit && !savedPeriod(p)?.outlets.length && warning({message: t("Outlet totals unavailable")})}
     {hasTillEvidence(p) && <>{tillProof(p)}{tillTables(p)}</>}
   </>
   const controls = pos.controls
   const payments: Pack[] = pos.payments_by_mode || []
   const label = outletLabels([...(pos.outlets || []), ...payments])
-  const rows = outlets(pos.outlets).map(r => ({...r, name:label(r)} as Pack))
+  const rows = outlets(pos.outlets, savedPeriod(p)).map(r => ({...r, name:label(r)} as Pack))
   const modes = [...new Set(payments.map((r) => r.mode))]
   const venues = [...new Set(payments.map((r) => r.outlet))]
   return (
@@ -728,8 +749,8 @@ function managerBlocks(p: Pack) {
           "room_nights ooo_nights available_usali available_sellable sold day_use complimentary house_use no_shows adults children avg_guests_per_room reservations_confirmed reservations_unconfirmed walk_ins occupancy_pct adr revpar trevpar",
         ),
       )}
-      {block("Outlet sales summary", (r) =>
-        outlets(r.outlets).flatMap((o) => measures(o, outletFields + " " + settlements, outletLabel(o), o.outlet)),
+      {block("Outlet sales summary", (r, i) =>
+        outlets(r.outlets, savedPeriod(p, (["day", "mtd", "ytd"] as const)[i])).flatMap((o) => measures(o, outletFields + " " + settlements, outletLabel(o), o.outlet)),
       )}
       {block("Collections by mode and outlet", (r) =>
         (r.payments_by_mode || []).flatMap((m: Pack) =>
@@ -947,7 +968,7 @@ export function StructuredPack({
                 (k) => p.errors?.[k] && <p key={k}>{status("Unverified", k + " · " + p.errors[k])}</p>,
               )}
               {active[i] &&
-                [() => <Day p={p} />, () => <><PackOutlets p={p}/>{(p.pos_audit || !savedPeriod(p)?.outlets.length) && <Pos p={p} />}</>, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
+                [() => <Day p={p} />, () => <><PackOutlets p={p}/><Pos p={p} /></>, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
             </section>
           )
         })}
