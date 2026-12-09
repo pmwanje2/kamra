@@ -591,7 +591,7 @@ def _backfill_payment_provenance():
 
 	entries = frappe.db.sql("""
 		SELECT e.name, e.folio, e.credit, e.description, e.source_name, e.posted_by, e.business_date,
-		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature
+		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature, fp.reference
 		FROM `tabFolio Ledger Entry` e JOIN `tabFolio Payment` fp ON fp.name=e.source_name AND fp.parent=e.folio
 		WHERE e.source_doctype='Folio Payment' AND (
 		    (e.credit>0 AND e.ledger='Deposit' AND IFNULL(e.session,'')=''
@@ -616,6 +616,10 @@ def _backfill_payment_provenance():
 				frappe.db.set_value("Folio Ledger Entry", entry.name, "description", marker[:140], update_modified=False)
 		else:
 			action = posted_payment_action(entry, (snapshot or {}).get("reference"))
+			if action is None:
+				# A drawerless debit can outlive its Version. The current reference
+				# supplies a candidate only; the original request digest must match.
+				action = posted_payment_action(entry, entry.reference)
 			if action is None:
 				# Some sites have pruned Versions. A till reference can supply a
 				# candidate preimage. Only the debit's own fingerprint proves it.
@@ -644,7 +648,8 @@ def original_payment_credit(folio, payment):
 
 
 def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
-                          ledger: str | None = None, *, security_deposit_refund: bool = False):
+                          ledger: str | None = None, *, security_deposit_refund: bool = False,
+                          ordinary_receipt: bool = False):
 	"""ledger overrides where the row lands: a security-deposit refund is
 	stored as a Refund row on the folio but releases the Deposit ledger
 	(the liability), not the Guest ledger."""
@@ -677,7 +682,8 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 					money_text(folio_doc.property, float(max(Decimal(0), _money(total))))))
 
 	description = f"{kind} {payment_row.get('mode') or ''}".strip()
-	if amt > 0 and not payment_row.get("repost_of") and not payment_row.get("transfer_group_key") and _opening_deposit(payment_row):
+	if (amt > 0 and not session and not ordinary_receipt and not payment_row.get("repost_of")
+			and not payment_row.get("transfer_group_key") and _opening_deposit(payment_row)):
 		description = OPENING_DEPOSIT
 	elif amt > 0 and kind == "Advance":
 		description = f"Advance receipt: {payment_row.get('mode') or ''}"
