@@ -85,3 +85,44 @@ it("uses elapsed service nights for actuals and prorates the monthly revenue tar
   expect(host.textContent).toContain("EARNED_DAY")
   expect(host.textContent).toContain("Main Grill")
 })
+
+it("shows a dash for zero covers and the supplied unreconciled balance", async () => {
+  const outlet = { ...day.outlets[0], covers: 0, unreconciled_balance: 471 }
+  call.mockImplementation(async (method: string) => method.endsWith("manager_flash")
+    ? { ...flash, periods: { ...periods, today: { ...day, outlets: [outlet] } } } : [])
+  await render(<Reports initialTab="flash" />)
+  act(() => button(outlet.outlet)!.click())
+  const value = (label: string) => Array.from(host.querySelectorAll("dt")).find(el => el.textContent === label)?.nextElementSibling?.textContent
+  expect(value("Average check")).toBe("—")
+  expect(value("Unreconciled Balance")).toBe(fmtAmount(471, day.currency))
+})
+
+it("requests the cross-month legacy range and retains room metrics on a partial day", async () => {
+  const partial = { date: "2026-11-26", rooms_sold: 7, adr: 26000, total_revenue: null }
+  const valid = { date, rooms_sold: 12, adr: 27000, total_revenue: 40000 }
+  call.mockImplementation(async (method: string, args: { from_date?: string }) => method.endsWith("manager_flash")
+    ? { ...flash, periods: undefined, today: valid, trend: args.from_date ? [partial, valid] : [valid] } : [])
+  await render(<Reports initialTab="flash" />)
+  const rows = Array.from(host.querySelectorAll("tr")).filter(r => r.querySelector("time"))
+  expect(rows).toHaveLength(14)
+  expect(rows[0].textContent).toContain(fmtAmount(26000))
+  expect(rows[0].textContent).toContain("Outlet totals unavailable")
+  expect(rows[13].textContent).toContain(fmtAmount(40000))
+})
+
+it("withholds unverified legacy revenue while preserving elapsed occupancy", async () => {
+  call.mockImplementation(async (method: string, args: { date?: string }) => {
+    if (method.endsWith("budget_vs_actual")) return {
+      period: "2026-12", days_elapsed: 8, total_days: 31, posted_through: "2026-12-31",
+      rows: [{ key: "room_revenue", metric: "Room Revenue", actual: 99999999, target: 31000 },
+        { key: "occupancy_pct", metric: "Occupancy %", actual: 88, target: 90 }],
+    }
+    if (method.endsWith("contribution")) return { rows: [] }
+    return { report_date: args.date, business_date: date, mtd: { room_revenue: 99999999, occupancy_pct: 32, adr: 876 } }
+  })
+  await render(<RevenueReports />)
+  const rows = Array.from(host.querySelectorAll("tbody tr"))
+  expect(rows[0].textContent).toContain("Unavailable")
+  expect(rows[1].textContent).toContain("32%")
+  expect(host.textContent).not.toContain("99,999,999")
+})

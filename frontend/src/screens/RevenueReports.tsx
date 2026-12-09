@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from "react"
+import { Fragment, useCallback, useEffect, useState } from "react"
 import { ChevronLeft, ChevronRight, Target } from "lucide-react"
 
 import { call, getCurrentProperty } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
-import { cur, fmtAmount } from "../lib/money"
-import { getLang } from "../lib/dir"
+import { cur, fmtAmount, roundMoney } from "../lib/money"
+import { BasisBadge } from "../components/analytics"
+import type { DepartmentRevenueRow, PeriodPayload } from "../types/analytics"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
 const inr = (n: number) => fmtAmount(n || 0)
@@ -21,6 +22,8 @@ interface BvaRow {
 }
 interface Bva {
   period: string
+  business_date?: string
+  currency?: string
   days_elapsed: number
   total_days: number
   rows: BvaRow[]
@@ -45,8 +48,8 @@ function shiftMonth(period: string, by: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
 }
 const isPct = (k: string) => k === "occupancy_pct"
-const fmt = (k: string, n: number) =>
-  isPct(k) ? `${n}%` : `${cur()}${inr(n)}`
+const fmt = (k: string, n: number, currency?: string) =>
+  isPct(k) ? `${n}%` : `${currency ?? cur()} ${fmtAmount(n, currency)}`
 
 function attainTone(a: number | null) {
   if (a === null) return "text-muted-ink"
@@ -69,17 +72,47 @@ function BudgetVsActual() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(() => {
-    call<Bva>("kamra.reports.budget_vs_actual", { property, period })
-      .then((d) => {
-        setData(d)
-        const dr: Record<string, string> = {}
-        for (const r of d.rows) dr[r.key] = r.target ? String(r.target) : ""
-        setDraft(dr)
-      })
-      .catch((e) => setError(serverError(e)))
-  }, [property, period])
-  useEffect(load, [load])
+  const [revision, setRevision] = useState(0)
+  const [actuals, setActuals] = useState<Record<string, number | undefined>>({})
+  const [cutoff, setCutoff] = useState("")
+  useEffect(() => {
+    let active = true
+    setData(null)
+    setError(null)
+    async function load() {
+      const budget = await call<Bva>("kamra.reports.budget_vs_actual", { property, period })
+      const start = budget.period + "-01"
+      const boundary = new Date(Date.parse(start) + budget.days_elapsed * 864e5)
+      const end = new Date(boundary.getTime() - 864e5).toISOString().slice(0, 10)
+      const values: Record<string, number | undefined> = {}
+      let currency = budget.currency
+      let through = budget.business_date
+      if (budget.days_elapsed > 0) {
+        const flash = await call<RevenueFlash>("kamra.reports.manager_flash", { property, date: end })
+        through ??= flash.business_date
+        const mtd = flash.periods?.mtd
+        if (mtd && mtd.from_date === start && mtd.to_date === end) {
+          currency = mtd.currency
+          Object.assign(values, { room_revenue: mtd.rooms.earned, adr: mtd.rooms.adr,
+            occupancy_pct: mtd.rooms.occupancy_pct, revpar: mtd.rooms.revpar })
+        } else if (flash.mtd && flash.report_date === end) {
+          // A legacy posting-date amount cannot isolate future service nights.
+          // ADR uses service nights already, as does occupancy on closed dates.
+          values.adr = flash.mtd.adr
+          values.occupancy_pct = flash.mtd.occupancy_pct
+        }
+      } else {
+        for (const row of budget.rows) values[row.key] = 0
+      }
+      if (!active) return
+      setCutoff(budget.days_elapsed === budget.total_days ? end : through ?? boundary.toISOString().slice(0, 10))
+      setActuals(values)
+      setData({ ...budget, currency })
+      setDraft(Object.fromEntries(budget.rows.map(r => [r.key, r.target ? String(r.target) : ""])))
+    }
+    load().catch(e => { if (active) setError(serverError(e)) })
+    return () => { active = false }
+  }, [property, period, revision])
 
   const save = () =>
     act(() =>
@@ -98,7 +131,7 @@ function BudgetVsActual() {
     setError(null)
     try {
       await fn()
-      load()
+      setRevision(n => n + 1)
     } catch (e) {
       setError(serverError(e))
     } finally {
@@ -112,7 +145,7 @@ function BudgetVsActual() {
         <div>
           <CardTitle className="flex items-center gap-2">
             <Target className="size-4 text-accent-text" aria-hidden />{translate("Budget vs Actual")}</CardTitle>
-          <p className="mt-0.5 text-xs text-muted-ink">{translate("Month-to-date performance against your targets.")}</p>
+          <p className="mt-0.5 text-xs text-muted-ink">{translate("Month-to-date performance against your targets.")} {data && <strong>{translate("to")} {cutoff}</strong>}</p>
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" onClick={() => setPeriod((p) => shiftMonth(p, -1))}>
@@ -139,17 +172,22 @@ function BudgetVsActual() {
               <tr className="border-b border-line text-left text-xs font-medium uppercase tracking-wider text-muted-ink">
                 <th className="py-2 pr-3">{translate("Metric")}</th>
                 <th className="py-2 pr-3 text-right">{translate("Actual (MTD)")}</th>
-                <th className="py-2 pr-3 text-right">{translate("Target")}</th>
+                <th className="py-2 pr-3 text-right">{translate("Target")} ({translate(edit ? "Monthly" : "MTD")})</th>
                 <th className="py-2 pr-3 text-right">{translate("Variance")}</th>
                 <th className="py-2 text-right">{translate("Attainment")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
-              {data.rows.map((r) => (
+              {data.rows.map((r) => {
+                const actual = actuals[r.key]
+                const target = r.key === "room_revenue" ? roundMoney(r.target * data.days_elapsed / data.total_days, data.currency) : r.target
+                const variance = actual == null ? null : actual - target
+                const attainment = actual != null && target ? Math.round(actual / target * 100) : null
+                return (
                 <tr key={r.key}>
                   <td className="py-2.5 pr-3 font-medium">{translate(r.metric)}</td>
                   <td className="py-2.5 pr-3 text-right tabular-nums">
-                    {fmt(r.key, r.actual)}
+                    {actual == null ? translate("Unavailable") : fmt(r.key, actual, data.currency)}
                   </td>
                   <td className="py-2.5 pr-3 text-right tabular-nums">
                     {edit ? (
@@ -162,7 +200,7 @@ function BudgetVsActual() {
                         }
                       />
                     ) : r.target ? (
-                      fmt(r.key, r.target)
+                      fmt(r.key, target, data.currency)
                     ) : (
                       <span className="text-muted-ink">-</span>
                     )}
@@ -170,51 +208,35 @@ function BudgetVsActual() {
                   <td
                     className={
                       "py-2.5 pr-3 text-right tabular-nums " +
-                      (r.variance >= 0 ? "text-success-text" : "text-danger-text")
+                      ((variance ?? 0) >= 0 ? "text-success-text" : "text-danger-text")
                     }
                   >
-                    {r.target
-                      ? (r.variance >= 0 ? "+" : "") + fmt(r.key, r.variance)
+                    {target && variance != null
+                      ? ((variance ?? 0) >= 0 ? "+" : "") + fmt(r.key, variance, data.currency)
                       : "-"}
                   </td>
                   <td className="py-2.5 text-right">
-                    {r.attainment !== null ? (
+                    {attainment !== null ? (
                       <span
                         className={
                           "font-semibold tabular-nums " +
-                          attainTone(r.attainment)
+                          attainTone(attainment)
                         }
                       >
-                        {r.attainment}%
+                        {attainment}%
                       </span>
                     ) : (
                       <span className="text-muted-ink">-</span>
                     )}
                   </td>
                 </tr>
-              ))}
+              )})}
             </tbody>
           </table>
         )}
-        {data && (
-          <div className="mt-3 space-y-1 text-xs text-muted-ink">
-            <p>{translate("Actual counts room nights posted to folios - End of Day posts each night, so tonight counts after tonight's audit.")}{" "}
-              {(getLang() !== "en") ? translate("Posted room nights: {n}. Through {date}. Occupancy and RevPAR use {elapsed} of {total} elapsed days.", {
-                n: String(data.posted_nights ?? 0), date: String(data.posted_through ?? "-"), elapsed: String(data.days_elapsed), total: String(data.total_days),
-              }) : <>
-              {data.posted_nights ?? 0}{translate(" room night")}{(data.posted_nights ?? 0) === 1 ? "" : translate("s")}{translate(" posted")}{data.posted_through ? translate(" through {v0}", { v0: String(data.posted_through) }) : ""}{translate("; occupancy and RevPAR are over the ")}{data.days_elapsed}{translate(" of")}{" "}
-              {data.total_days}{translate(" days elapsed.")}</>}</p>
-            {(data.unposted_nights ?? 0) > 0 && (
-              <p className="text-warning-ink">
-                {(getLang() !== "en") ? translate("Unposted sold room nights: {pending} ({total} on the books this month). End of Day includes them once those dates close.", {
-                  pending: String(data.unposted_nights), total: String(data.on_books_nights),
-                }) : <>{data.unposted_nights}{translate(" sold room night")}{data.unposted_nights === 1 ? translate(" isn't") : translate("s aren't")}{translate(" posted yet (")}{data.on_books_nights}{translate(" on the books this month so far). They count once End of Day runs for those dates.")}</>}</p>
-            )}
-          </div>
-        )}
         {edit && (
           <div className="mt-3 flex justify-end">
-            <Button disabled={busy} onClick={save}>
+            <Button disabled={busy || !data} onClick={save}>
               {busy ? translate("Saving...") : translate("Save targets")}
             </Button>
           </div>
@@ -235,6 +257,45 @@ const BY_OPTIONS: { key: string; label: string }[] = [
   { key: "travel_agent", label: "By travel agent" },
   { key: "channel", label: "By channel" },
 ]
+
+interface RevenueFlash {
+  business_date?: string
+  report_date: string
+  periods?: { today?: PeriodPayload; mtd?: PeriodPayload }
+  mtd?: { adr: number; occupancy_pct: number }
+}
+
+function NightContribution() {
+  const property = getCurrentProperty()
+  const [date, setDate] = useState("")
+  const [flash, setFlash] = useState<RevenueFlash | null>(null)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    let active = true
+    setFlash(null)
+    setError("")
+    call<RevenueFlash>("kamra.reports.manager_flash", { property, date: date || undefined })
+      .then(result => { if (active) setFlash(result) })
+      .catch(e => { if (active) setError(serverError(e)) })
+    return () => { active = false }
+  }, [property, date])
+  const candidate = flash?.periods?.today
+  const p = candidate && candidate.from_date === candidate.to_date &&
+    (!date || candidate.to_date === date) ? candidate : undefined
+  function rows(list: DepartmentRevenueRow[], parent = ""): React.ReactNode {
+    return list.map(r => <Fragment key={r.key}><tr>
+      <th scope="row" className={parent ? "ps-6 text-start" : "text-start"}>{translate(r.name)}</th>
+      <td className="text-right tabular-nums">{fmtAmount(r.key === "rooms" ? p?.rooms.earned : r.net, p?.currency)}</td>
+    </tr>{rows(r.children, r.key)}</Fragment>)
+  }
+  return <Card><CardHeader><CardTitle>{translate("Operated departments")}</CardTitle>
+    <label>{translate("Report date")} <input type="date" value={date || flash?.report_date || ""} onChange={e => setDate(e.target.value)} /></label>
+  </CardHeader><CardContent><p>EARNED_DAY {p && <BasisBadge status={p.status} />}</p>
+    {p ? <table className="w-full"><thead><tr><th className="text-start">{translate("Contribution analysis")}</th>
+      <th className="text-right">{translate("Net")} ({p.currency})</th></tr></thead><tbody>{rows(p.departments)}</tbody></table>
+      : <p>{error || translate(flash ? "Unavailable" : "Loading…")}</p>}
+  </CardContent></Card>
+}
 
 function Contribution() {
   useUILanguage()
@@ -359,6 +420,7 @@ export default function RevenueReports() {
         <p className="mt-0.5 text-sm text-muted-ink">{translate("Targets vs performance, and where the business comes from.")}</p>
       </header>
       <BudgetVsActual />
+      <NightContribution />
       <Contribution />
     </div>
   )
