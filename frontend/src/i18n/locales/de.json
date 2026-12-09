@@ -1335,5 +1335,8 @@
   "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Damit würde das Hotel dem Gast {after} schulden. Eine Gutschrift verringert den Betrag, den der Gast schuldet. Für eine Rückzahlung muss eine Führungskraft die Gutschrift genehmigen. Danach können Sie das Geld erstatten.",
   "Unmatched ledger entries": "Nicht zugeordnete Buchungen",
   "Confirm sale backing": "Zugehörigen Verkauf bestätigen",
-  "Remaining balance": "Restguthaben"
+  "Remaining balance": "Restguthaben",
+  "Check meal period": "Mahlzeit prüfen",
+  "Backing sale voided": "Zugehöriger Verkauf storniert",
+  "Nightly room budget allows {amount} of {requested}": "Der Zimmererlös dieser Nacht deckt {amount} von {requested}"
 }

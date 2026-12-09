@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from datetime import timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -1340,9 +1341,12 @@ def reconcile_package_allowances(reservation: str, mode="preview", supervisor_us
 				delta = amount - _dec(row.allocated_amount)
 				record_package_allowance(res, row.name, credit=max(0, delta), debit=max(0, -delta),
 					opening=_dec(row.allocated_amount) - _dec(row.consumed_amount))
+				status = "Consumed" if amount == _dec(row.consumed_amount) else "Open"
+				if item.get("lost_backing") and not amount:
+					status = "Voided"
 				frappe.db.set_value("Reservation Package Allowance", row.name, {
 					"allocated_amount": float(amount), "idempotency_key": item["idempotency_key"],
-					"reconciled_sale": 1, "status": "Consumed" if amount == _dec(row.consumed_amount) else "Open",
+					"reconciled_sale": 1, "status": status,
 				})
 			else:
 				name = _ensure_allowance_record(res, pkg, item, day)
@@ -1353,18 +1357,54 @@ def reconcile_package_allowances(reservation: str, mode="preview", supervisor_us
 	return result
 
 
+# Package Element has a meal type, but no meal period. Its transaction code
+# can be shared by every meal. Only explicit period names distinguish slots.
+_MEAL_PERIODS = {
+	"breakfast": {"breakfast", "desayuno", "fruhstuck", "almusal", "sarapan", "早餐", "افطار"},
+	"lunch": {"lunch", "dejeuner", "almuerzo", "mittagessen", "almoco", "tanghalian", "午餐", "غداء"},
+	"dinner": {"dinner", "supper", "diner", "cena", "abendessen", "jantar", "hapunan", "晚餐", "عشاء"},
+}
+
+
 def _entitlement_meal_slots(element_type, label):
-	"""Extract named meal periods from a free-text label. An empty set is ambiguous."""
 	if element_type != "Meal":
-		return frozenset()
-	words = re.findall(r"[^\W_]+", (label or "").casefold())
-	slots = {"breakfast", "brunch", "lunch", "dinner", "tea", "snack"}
-	aliases = {"supper": "dinner", "snacks": "snack"}
-	return slots.intersection(aliases.get(word, word) for word in words)
+		return set()
+	folded = unicodedata.normalize("NFKD", (label or "").casefold())
+	words = " ".join(re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c))))
+	# Replace whole phrases first: déjeuner and petit-déjeuner are different periods.
+	for phrase, period in (("petit dejeuner", "breakfast"), ("pequeno almoco", "breakfast"),
+			("cafe da manha", "breakfast"), ("makan siang", "lunch"), ("makan malam", "dinner")):
+		words = re.sub(r"\b" + phrase + r"\b", period, words)
+	tokens = set(words.split())
+	slots = {period for period, aliases in _MEAL_PERIODS.items() if tokens & aliases}
+	if "brunch" in tokens:
+		slots.update(("breakfast", "lunch"))
+	return slots
+
+
+def _allowance_sale_amounts(reservation, lock):
+	"""Net room proceeds and separately posted element proceeds on standing sale lines."""
+	from kamra.folio import STANDS_ON_ITS_DATE
+
+	lines = frappe.db.sql("""
+		SELECT COALESCE(fc.stay_date, fc.posting_date), fc.charge_type, fc.idempotency_key, fc.amount
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
+		WHERE COALESCE(NULLIF(fc.reservation, ''), f.reservation) = %s AND fc.auto_posted = 1
+		  AND (fc.charge_type = 'Room' OR fc.idempotency_key LIKE 'pkg:%%') AND """ + STANDS_ON_ITS_DATE
+		+ (" FOR UPDATE" if lock else ""), reservation)
+	room, elements = defaultdict(Decimal), defaultdict(Decimal)
+	sale_dates = set()
+	for night, kind, key, amount in lines:
+		sale_dates.add(str(night))
+		if kind == "Room":
+			room[str(night)] += _dec(amount)
+		else:
+			elements[key] += _dec(amount)
+	return sale_dates, room, elements
 
 
 def _allowance_reconciliation_plan(res, *, apply):
-	from kamra.folio import allowance_night_split, posted_room_nights
+	from kamra.folio import allowance_night_split
 
 	# A second apply may have waited on the reservation. Read its committed
 	# entitlements and the property's current business date under the same lock.
@@ -1373,12 +1413,11 @@ def _allowance_reconciliation_plan(res, *, apply):
 	rows = frappe.qb.get_query("Reservation Package Allowance",
 		filters={"reservation": res.name, "property": res.property},
 		fields=["name", "business_date", "package_element", "element_name", "status", "idempotency_key",
-		        "consumed_amount", "allocated_amount", "element_type", "reconciled_sale"], order_by="business_date, name",
-		for_update=apply, ignore_permissions=True).run(as_dict=True)
+		        "consumed_amount", "allocated_amount", "element_type", "reconciled_sale", "included_in_rate"],
+		order_by="business_date, name", for_update=apply, ignore_permissions=True).run(as_dict=True)
 	by_element = {(str(row.business_date), row.package_element): row for row in rows}
 	by_key = {row.idempotency_key: row for row in rows if row.idempotency_key}
-	sold = {str(day) for day in posted_room_nights(res.name, lock=apply)}
-	days = sold | {str(row.business_date) for row in rows if row.status == "Open"}
+	days, room_sales, element_sales = _allowance_sale_amounts(res.name, apply)
 	candidates = []
 	matched = set()
 	for day in sorted(days):
@@ -1399,54 +1438,92 @@ def _allowance_reconciliation_plan(res, *, apply):
 		for item in allowance_night_split(res, pkg, day, redeemed)["elements"]:
 			key = item["idempotency_key"]
 			row = by_key.get(key) or by_element.get((day, item["element_row"]))
-			element_sold = bool(_standing_charge_folio(key, lock=apply))
-			if not item["included_in_rate"] and not element_sold:
+			element_sold = key in element_sales
+			if not element_sold and (not item["included_in_rate"] or day not in room_sales):
 				continue
 			if row:
 				matched.add(row.name)
-			if day not in sold or (row and row.status in ("Settled", "Voided")):
-				continue
-			backing_changed = bool(row and not row.reconciled_sale and not element_sold)
-			if row:
-				item["amount"] = max(item["amount"], _dec(row.consumed_amount))
-				if item["amount"] == _dec(row.allocated_amount) and not backing_changed:
+				if row.status == "Settled" or (row.status == "Voided" and not row.reconciled_sale):
 					continue
-			elif not item["amount"]:
-				continue
+			backing_changed = bool(row and not row.reconciled_sale and not element_sold)
 			candidates.append((day, pkg, item, row, backing_changed))
 
-	# Spending or settling an old allowance does not free its slot for resale.
+	remaining = defaultdict(Decimal, room_sales)
+	# Protect spend on every active inclusion before distributing the rest.
+	for day, _pkg, item, row, _changed in candidates:
+		if item["included_in_rate"] and row:
+			night = str(row.business_date)
+			budget_day = night if night in room_sales else day
+			remaining[budget_day] -= max(0, _dec(row.consumed_amount) - element_sales.get(item["idempotency_key"], 0))
 	prior_slots = defaultdict(list)
-	orphan = []
+	orphan, missing, adjusted, resolution, writes = [], [], [], [], []
 	for prior in rows:
-		if prior.name in matched or prior.status == "Voided":
+		if prior.status == "Voided":
 			continue
 		night = str(prior.business_date)
+		# A split sale funds its own element before it uses any room proceeds.
+		# Keep all unmatched inclusions reserved, even after redemption/settlement.
+		if prior.included_in_rate and (prior.name not in matched or prior.status == "Settled"):
+			remaining[night] -= max(0, _dec(prior.allocated_amount) - element_sales.get(prior.idempotency_key, 0))
+		if prior.name in matched:
+			continue
 		if prior.status == "Open":
-			orphan.append({"night_date": night, "element": prior.element_name, "name": prior.name,
-			               "amount": float(prior.allocated_amount)})
+			if (prior.reconciled_sale and prior.idempotency_key not in element_sales
+					and (not prior.included_in_rate or night not in room_sales)):
+				amount = _dec(prior.consumed_amount)
+				adjusted.append({"night_date": night, "sale_date": night, "element": prior.element_name,
+					"amount": float(amount), "previous_amount": float(prior.allocated_amount),
+					"lost_backing": True, "past": getdate(night) < today})
+				writes.append((night, None, {"amount": amount, "idempotency_key": prior.idempotency_key,
+					"lost_backing": True}, prior))
+				if not amount:
+					continue
+			else:
+				orphan.append({"night_date": night, "element": prior.element_name, "name": prior.name,
+				               "amount": float(prior.allocated_amount)})
 		elif prior.element_type != "Meal":
 			continue
 		prior_slots[night, prior.element_type].append(_entitlement_meal_slots(prior.element_type, prior.element_name))
-	missing, adjusted, writes = [], [], []
+
 	for day, pkg, item, row, backing_changed in candidates:
-		if not row:
-			slots = _entitlement_meal_slots(item["element_type"], item["element_name"])
-			# Only disjoint, identified meal periods establish a separate grant.
-			if any(not slots or not past or not slots.isdisjoint(past) for past in prior_slots[day, item["element_type"]]):
-				continue
+		spent = _dec(row.consumed_amount) if row else 0
+		requested = item["amount"] = max(spent, item["amount"])
 		night_date = str(row.business_date) if row else day
 		change = {"night_date": night_date, "sale_date": day, "element": item["element_name"],
-		          "amount": float(item["amount"]), "previous_amount": float(row.allocated_amount) if row else 0,
+		          "amount": float(requested), "previous_amount": float(row.allocated_amount) if row else 0,
 		          "backing_changed": backing_changed, "past": getdate(min(day, night_date)) < today}
+		if not row or row.status == "Voided":
+			slots = _entitlement_meal_slots(item["element_type"], item["element_name"])
+			retained = prior_slots[day, item["element_type"]]
+			ambiguous = item["element_type"] == "Meal" and (not slots or any(not prior for prior in retained))
+			if ambiguous:
+				resolution.append({**change, "reason": "meal_period"})
+			if any(not slots or not prior or slots & prior for prior in retained):
+				continue
+		if item["included_in_rate"]:
+			# Only the unspent part of each matched row still needs budgeting.
+			key = item["idempotency_key"]
+			own_sale = element_sales.get(key, 0)
+			budget_day = night_date if night_date in room_sales else day
+			reserved = max(own_sale, spent)
+			item["amount"] = min(requested, reserved + max(0, remaining[budget_day]))
+			remaining[budget_day] -= max(0, item["amount"] - reserved)
+			if item["amount"] < requested:
+				change.update(requested_amount=float(requested), amount=float(item["amount"]))
+				if not item["amount"] and not row:
+					resolution.append({**change, "reason": "room_budget"})
+		if row and item["amount"] == _dec(row.allocated_amount) and not backing_changed:
+			continue
+		if not row and not item["amount"]:
+			continue
 		(adjusted if row else missing).append(change)
 		writes.append((day, pkg, item, row))
 
-	result = dict(missing=missing, adjusted=adjusted, orphan=orphan,
+	result = dict(missing=missing, adjusted=adjusted, orphan=orphan, resolution=resolution,
 	              requires_approval=any(change["past"] for change in missing + adjusted))
 	# Bind the displayed diff to its record identities and the terms of each
 	# entitlement as well. Two distinct elements may have the same display name.
-	terms = [(pkg.name, item, row.name if row else None, row.consumed_amount if row else 0)
+	terms = [(pkg.name if pkg else None, item, row.name if row else None, row.consumed_amount if row else 0)
 	         for _, pkg, item, row in writes]
 	payload = json.dumps([res.name, res.status, str(today), result, terms], sort_keys=True, default=str)
 	result["preview_digest"] = hashlib.sha256(payload.encode()).hexdigest()

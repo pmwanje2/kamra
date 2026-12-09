@@ -7808,5 +7808,8 @@
   "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "O hotel passaria a dever {after} ao hóspede. Um crédito reduz o valor que o hóspede deve. Para devolver o dinheiro, um supervisor precisa aprovar o crédito. Depois, você pode fazer o reembolso.",
   "Unmatched ledger entries": "Lançamentos sem correspondência",
   "Confirm sale backing": "Confirmar a venda associada",
-  "Remaining balance": "Saldo restante"
+  "Remaining balance": "Saldo restante",
+  "Check meal period": "Verificar o período da refeição",
+  "Backing sale voided": "Venda associada anulada",
+  "Nightly room budget allows {amount} of {requested}": "O valor da diária cobre {amount} de {requested}"
 }

@@ -7914,5 +7914,8 @@
   "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "سيصبح الفندق مدينًا للنزيل بمبلغ {after}. يقلل القيد الدائن المبلغ المستحق على النزيل. لإعادة المال، يجب أن يوافق المشرف على القيد أولًا، ثم يمكنك رد المبلغ.",
   "Unmatched ledger entries": "قيود دفتر الأستاذ غير المطابقة",
   "Confirm sale backing": "تأكيد البيع المرتبط",
-  "Remaining balance": "الرصيد المتبقي"
+  "Remaining balance": "الرصيد المتبقي",
+  "Check meal period": "تحقّق من فترة الوجبة",
+  "Backing sale voided": "أُلغيت عملية البيع المرتبطة",
+  "Nightly room budget allows {amount} of {requested}": "تسمح ميزانية الليلة بمبلغ {amount} من أصل {requested}"
 }

@@ -37,8 +37,23 @@ interface Summary {
   unmatched_ledger: { source_doctype: string | null; source_name: string | null; ledger_balance: number }[]
   ledger_tie: { in_sync: boolean; variance: number }
 }
-interface Change { night_date: string; element: string; amount: number; previous_amount?: number; backing_changed?: boolean }
-interface Diff { missing: Change[]; adjusted: Change[]; orphan: Change[]; requires_approval: boolean; preview_digest: string }
+interface Change {
+  night_date: string
+  element: string
+  amount: number
+  previous_amount?: number
+  requested_amount?: number
+  backing_changed?: boolean
+  lost_backing?: boolean
+}
+interface Diff {
+  missing: Change[]
+  adjusted: Change[]
+  orphan: Change[]
+  resolution?: (Change & { reason: "meal_period" | "room_budget" })[]
+  requires_approval: boolean
+  preview_digest: string
+}
 
 export default function PackageAllowancesCard({ reservation, roles }: { reservation: string; roles: string[] }) {
   const { t, lang } = useT()
@@ -98,6 +113,9 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
   if (!canRead) return null
   if (!summary?.ledger_tie) return error ? <p role="alert">{error}</p> : null
   const money = new Intl.NumberFormat(lang, { style: "currency", currency: summary.currency })
+  const budgetLimit = (row: Change) => t("Nightly room budget allows {amount} of {requested}", {
+    amount: money.format(row.amount), requested: money.format(row.requested_amount ?? row.amount),
+  })
   const badge = summary.ledger_tie.in_sync ? "bg-success-muted text-success-ink" : "bg-warning-muted text-warning-ink"
   return <section className="space-y-3 rounded-xl border border-line bg-surface p-4 text-sm">
     <header className="flex flex-wrap items-center justify-between gap-2">
@@ -143,9 +161,17 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
       <h3 className="font-semibold">{t("Reconcile allowances")}</h3>
       {(["missing", "adjusted", "orphan"] as const).map(kind => diff[kind].length > 0 && <div key={kind}>
         <h4>{t({ missing: "Missing", adjusted: "Adjusted", orphan: "Orphan" }[kind])}</h4>
-        <ul>{diff[kind].map((row, i) => <li key={i}>{row.night_date} · {row.element} · {kind === "adjusted" && money.format(row.previous_amount ?? 0) + " → "}{money.format(row.amount)}{row.backing_changed && " · " + t("Confirm sale backing")}</li>)}</ul>
+        <ul>{diff[kind].map((row, i) => <li key={i}>
+          {row.night_date} · {row.element} · {kind === "adjusted" && money.format(row.previous_amount ?? 0) + " → "}
+          {row.requested_amount === undefined ? money.format(row.amount) : budgetLimit(row)}
+          {row.backing_changed && " · " + t("Confirm sale backing")}
+          {row.lost_backing && " · " + t("Backing sale voided")}
+        </li>)}</ul>
       </div>)}
-      {!diff.missing.length && !diff.adjusted.length && !diff.orphan.length && <p>{t("No changes")}</p>}
+      {!!diff.resolution?.length && <ul>{diff.resolution.map((row, i) => <li key={i}>
+        {row.night_date} · {row.element} · {row.reason === "meal_period" ? t("Check meal period") : budgetLimit(row)}
+      </li>)}</ul>}
+      {!diff.missing.length && !diff.adjusted.length && !diff.orphan.length && !diff.resolution?.length && <p>{t("No changes")}</p>}
       {diff.requires_approval && <fieldset className="grid gap-2">
         <legend>{t("Past nights require a second approver.")}</legend>
         <label>{t("Manager")} <input className="border border-control" value={user} onChange={e => setUser(e.target.value)} /></label>
