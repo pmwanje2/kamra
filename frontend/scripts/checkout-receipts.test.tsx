@@ -362,3 +362,21 @@ it("reuses the group collection key after a lost response and renews it for the 
   expect(keys[1]).toBe(keys[0])
   expect(keys[2]).not.toBe(keys[0])
 })
+
+it.each(["fx", "payment"])("clears a governed %s difference in the Payment step", async kind => {
+  const settlement = { kind, folio: "F", residual: -54, clearable: true, modified: "version-1",
+    foreign_currency: "USD", foreign_charges: 99, foreign_payments: 99 }
+  await checkoutStep({ ...checkout(["Cash"]), settlement, collect: [],
+    refunds: [{kind: "credit", folio: "F", amount: 54, mode: "Cash"}] }, /Payment/)
+  expect(host.textContent).toContain(kind === "fx" ? "exchange rates" : "settlement tolerance")
+  expect([...host.querySelectorAll("button")].some(b => /^Refund /.test(b.textContent ?? ""))).toBe(false)
+  await act(async () => button(/Clear .*54.*continue/i).click())
+  expect(call).toHaveBeenCalledWith("kamra.api.clear_settlement_difference", {
+    folio: "F", idempotency_key: expect.any(String), expected_modified: "version-1",
+  })
+})
+
+it("keeps ordinary settlement actions outside tolerance", async () => {
+  await checkoutStep({ ...checkout(["Cash"]), settlement: { clearable: false } }, /Payment/)
+  expect(host.textContent).not.toMatch(/Clear .*continue/i)
+})
