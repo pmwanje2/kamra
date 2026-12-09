@@ -176,6 +176,42 @@ class TestCollectionBasis(AuditTestCase):
 			}
 		)
 
+	def test_outlet_identity_candidates(self):
+		from kamra.outlet_checks import outlet_revenue_summary
+
+		base = {"bills": 1, "food": 0, "beverage": 0, "total": 0}
+		bar = {**base, "outlet": "Bar", "name": "Bar", "outlet_id": "B1"}
+		cafe = {**base, "outlet": "B1", "name": "Cafe", "outlet_id": "C2"}
+		legacy = {**base, "outlet": "B1", "name": "Bar", "direct_payments": 77}
+		unnamed = tender("Card", 99, outlet="Bar")
+		del unnamed["outlet_name"]
+		for case, outlets, receipt, expected in (
+			(
+				"A",
+				[bar, dict(cafe, direct_payments=77)],
+				tender("Card", 77, outlet="B1", outlet_name="Cafe"),
+				77,
+			),
+			("B", [dict(bar, outlet_id="Bar", direct_payments=77), dict(bar, outlet_id="C2")], unnamed, 99),
+			("C", [legacy, cafe], tender("Card", 77, outlet="B1", outlet_name="Bar"), 77),
+			("D", [dict(cafe, direct_payments=77)], tender("Card", 99, outlet="B1", outlet_name="Bar"), 176),
+		):
+			raw = {"outlets": outlets, "payments_by_mode": [receipt]}
+			for path in ("bridge", "normalized"):
+				with (
+					self.subTest(case=case, path=path),
+					patch("kamra.erp_bridge.bridge_call", return_value=raw),
+				):
+					summary = outlet_revenue_summary(PROP_A, TODAY, TODAY) if path == "normalized" else None
+					data = collections(PROP_A, TODAY, TODAY, summary)
+					self.assertEqual((data["outlets"], data["total"]), (expected, expected))
+					(card,) = [r for r in data["modes"] if r["mode"] == "Card"]
+					self.assertEqual((card["total"], card["txns"]), (receipt["amount"], 1))
+					if case == "B":
+						self.assertIn("ambiguous", str(data["warnings"]).lower())
+					else:
+						self.assertEqual(data["warnings"], [])
+
 	def test_provider_tender_class_without_local_mapping(self):
 		for path, data in zip(
 			("bridge", "normalized"),
