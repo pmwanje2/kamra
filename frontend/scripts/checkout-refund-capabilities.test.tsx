@@ -67,7 +67,8 @@ it("defaults a standalone FX receipt to the mapped home cash tender", async () =
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
 })
 
-it("keeps the withdrawal control when a later charge consumes the credit", async () => {
+it.each([["USD", "EUR", "USD"], ["", "EUR", "EUR"]])(
+  "shows the pending payout currency (%s, %s) and keeps withdrawal available without credit", async (paidFrom, paidTo, expected) => {
   const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
   const host = document.createElement("div")
   const root = createRoot(host)
@@ -76,10 +77,11 @@ it("keeps the withdrawal control when a later charge consumes the credit", async
     await act(async () => root.render(<CheckoutRefund folio="F" options={{
       due:0, available:0, tenders:[], enabled_modes:[], cash_modes:[], cross_tender_reasons:[],
       pending_requests:[{name:"PE",workflow_state:"Draft",paid_amount:30,mode_of_payment:"Card",
-        paid_from_account_currency:"USD",kamra_correction_row:"P",approvers:[]}],
+        paid_from_account_currency:paidFrom,paid_to_account_currency:paidTo,kamra_correction_row:"P",approvers:[]}],
       lanes:{L1:{enabled:false,limit:0}}, cash_payout:{enabled:false},
     }} actions={[{id:"withdraw_refund", enabled:true, folio:"F", payment_entry:"PE"}]} busy={false} fmt={String}
     receipt={vi.fn()} run={async fn => { await fn() }} />))
+    expect(host.querySelector("article p")?.textContent).toContain(expected + " 30")
     expect(host.textContent).not.toContain("The guest is owed 0")
     await act(async () => host.querySelector("button")!.click())
     expect(call).toHaveBeenCalledWith("kamra.api.withdraw_folio_refund", {payment_entry:"PE"})

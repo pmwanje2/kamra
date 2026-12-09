@@ -549,6 +549,31 @@ class RefundRouting(unittest.TestCase):
 			self.r.payout("PE", "ref")
 		self.db.rollback.assert_called_once_with(save_point="kamra_refund_payout")
 
+	def test_owner_can_withdraw_currency_mismatched_draft_and_release_hold(self):
+		active_holds = self.r.active_holds
+		self.native_refund("Card", "Credit Card", "Credit Card", currency="USD")
+		self.pe.update(paid_from_account_currency="", paid_to_account_currency="EUR")
+		pending = [self.pe]
+		self.db.get_values.side_effect = lambda *args, **kw: list(pending)
+		self.frappe.delete_doc = Mock(side_effect=lambda *args, **kw: pending.clear())
+		self.folio.add_comment = Mock()
+
+		with self.assertRaisesRegex(PermissionError, "currency differs"):
+			self.r.payout("PE", "ref")
+		self.user.user = "another-cashier"
+		with self.assertRaises(PermissionError):
+			self.r.withdraw("PE")
+		self.user.user = self.pe.owner
+		self.pe.company = "Other company"
+		with self.assertRaises(PermissionError):
+			self.r.withdraw("PE")
+		self.pe.company = "Co"
+		self.frappe.delete_doc.assert_not_called()
+		self.assertEqual(active_holds("F", "USD"), {"ROW": 5})
+		self.assertTrue(self.r.withdraw("PE")["ok"])
+		self.assertEqual(active_holds("F", "USD"), {})
+		self.folio.add_comment.assert_called_once()
+
 	def test_legacy_approved_withdrawal_releases_hold_and_retains_history(self):
 		self.pe.kamra_correction_row = "ROW"
 		self.folio.add_comment = Mock()

@@ -447,6 +447,38 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		self.assertEqual(after.balance, before.balance)
 		self.assertEqual(frappe.db.count("Cashier Transaction", {"folio": self.folio}), till_count)
 
+	def test_refund_options_preserves_fractional_receipt_credit_for_writer(self):
+		# A historical payment/refund pair can predate today's whole-unit currency policy.
+		api.refund_folio_payment(self.folio, 99.68, reason="Partial return", payment_row=self.row)
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		tender = next(t for t in options["tenders"] if t["row"] == self.row)
+		self.assertEqual(tender["refundable"], 0.32)
+		result = api.refund_folio_payment(self.folio, tender["refundable"], reason="Return remaining credit",
+		                                  payment_row=self.row)
+		self.assertEqual(result["balance"], 0)
+
+	def test_checkout_refund_blocks_skip_only_unreadable_credited_folio(self):
+		from kamra.refunds import checkout_blocks
+
+		other = api.open_folio_window(reservation=self.res.name)["folio"]
+		api.add_folio_payment(other, "Cash", 20)
+		plan = [{"kind": "folio", "folio": self.folio, "amount": 100},
+		        {"kind": "folio", "folio": other, "amount": 20}]
+		original = frappe.has_permission
+
+		def permitted(doctype, ptype="read", doc=None, **kw):
+			if doctype == "Folio" and ptype == "read" and getattr(doc, "name", doc) == self.folio:
+				return False
+			return original(doctype, ptype, doc, **kw)
+
+		with patch.object(frappe, "has_permission", side_effect=permitted):
+			with self.assertRaises(frappe.PermissionError):
+				api.refund_options(self.folio)
+			blocks = checkout_blocks(plan, [self.folio, other])
+		self.assertEqual(list(blocks), [other])
+		self.assertEqual(blocks[other]["available"], 20)
+
 	def test_refund_options_requires_document_read_before_returning_receipts(self):
 		from kamra.tests.audit_fixtures import ensure_user
 		desk = ensure_user("refund-scope@example.test", ["Front Desk"])
