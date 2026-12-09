@@ -32,6 +32,7 @@ import hashlib
 import re
 from decimal import InvalidOperation
 from html import escape
+from unicodedata import category
 
 import frappe
 from frappe import _
@@ -385,20 +386,43 @@ def _historical_advance_access():
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 
-def _evidence_file(reference):
-	"""CSV imports can reference a File by name or by its uploaded URL."""
-	if not reference:
+def _evidence_file(reference, reservation, folio, *, for_update=False):
+	"""Resolve a readable receipt for this deposit by File name or uploaded URL."""
+	if not reference or not reservation:
 		return None
 	field = "file_url" if reference.startswith("/") else "name"
 	for name in frappe.get_all("File", filters={field: reference, "is_folder": 0}, pluck="name"):
-		file = frappe.get_doc("File", name)
-		if file.file_url and file.has_permission("read"):
+		file = frappe.get_doc("File", name, for_update=for_update)
+		if not file.file_url or file.is_folder or file.get(field) != reference:
+			continue
+		if file.attached_to_doctype or file.attached_to_name:
+			target = (file.attached_to_doctype, file.attached_to_name)
+			if not file.attached_to_name or target not in (("Reservation", reservation), ("Folio", folio)):
+				continue
+		elif file.owner != frappe.session.user:
+			continue
+		if file.has_permission("read"):
 			return file
 	return None
 
 
-def _deposit_amount(raw, property):
-	if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+def _deposit_amount(raw, property, *, historical):
+	if not historical:
+		from babel.numbers import is_currency
+		# Legacy exports may put a currency code or symbol on either side of the amount.
+		match = re.fullmatch(
+			r"([^0-9\s]*)\s*((?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?)\s*([^0-9\s]*)", raw
+		)
+		if not match:
+			raise ValueError(_("Invalid amount"))
+		prefix, amount, suffix = match.groups()
+		currency = prefix or suffix
+		if prefix and suffix:
+			raise ValueError(_("Invalid amount"))
+		if currency and not (is_currency(currency.upper()) or (len(currency) == 1 and category(currency) == "Sc")):
+			raise ValueError(_("Invalid amount"))
+		raw = amount.replace(",", "")
+	elif not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
 		raise ValueError(_("Invalid amount"))
 	try:
 		return round_money(raw, property)
@@ -421,6 +445,7 @@ def _normalize_opening(property: str, csv_text: str):
 	dayfirst = _detect_dayfirst(
 		[r.get(mapping.get(f, ""), "") for r in raw
 		 for f in ("check_in", "invoice_date")])
+	from kamra.folio import existing_guest_window
 	from kamra.localization import pack_for, payment_modes
 	modes = payment_modes(pack_for(property), property)
 	rooms = {_norm(r.room_number): r.name for r in frappe.get_all(
@@ -451,8 +476,14 @@ def _normalize_opening(property: str, csv_text: str):
 		if not cat:
 			problems.append(f"unknown type '{get('type')}' (use In-house, "
 			                "City ledger or Deposit)")
+		if cat == "deposit":
+			res, err = _find_reservation(property, row, DEPOSIT_STATUSES)
+			in_house = res and frappe.db.get_value("Reservation", res, "status") == "Checked In"
+			mode = get("mode") or (PRIOR_TENDER if in_house else "Bank Transfer")
+			historical = in_house or _norm(mode) == _norm(PRIOR_TENDER)
 		try:
-			amount = _deposit_amount(get("amount"), property) if cat == "deposit" else _amount(get("amount"))
+			amount = (_deposit_amount(get("amount"), property, historical=historical)
+			          if cat == "deposit" else _amount(get("amount")))
 		except ValueError as e:
 			problems.append(str(e))
 			amount = None
@@ -466,23 +497,22 @@ def _normalize_opening(property: str, csv_text: str):
 			problems.append("unreadable invoice date")
 
 		if cat == "deposit" or (cat == "in_house" and not problems):
-			statuses = ("Checked In",) if cat == "in_house" else DEPOSIT_STATUSES
-			res, err = _find_reservation(property, row, statuses)
+			if cat == "in_house":
+				res, err = _find_reservation(property, row, ("Checked In",))
 			if err:
 				problems.append(err)
 			if cat == "deposit":
 				if amount is not None and amount <= 0:
 					problems.append("a deposit must be positive")
-				in_house = res and frappe.db.get_value("Reservation", res, "status") == "Checked In"
-				mode = get("mode") or (PRIOR_TENDER if in_house else "Bank Transfer")
 				match = next((m for m in [*modes, PRIOR_TENDER] if _norm(m) == _norm(mode)), None)
 				if not match:
 					problems.append(f"unknown payment mode '{mode}' "
 					                f"(use: {', '.join(modes)})")
 				row["mode"] = match
-				if in_house or match == PRIOR_TENDER:
+				if historical:
 					_historical_advance_access()
-					file = _evidence_file(get("evidence"))
+					window = existing_guest_window(res) if res else None
+					file = _evidence_file(get("evidence"), res, window.name if window else None)
 					if not file:
 						problems.append(_("Evidence reference is required."))
 					else:
@@ -670,10 +700,14 @@ def _post_deposit(property: str, item: dict, bd: str):
 	record_payment_ledger(doc, row.as_dict())
 	if historical:
 		for reference in dict.fromkeys(item["evidence"]):
-			file = _evidence_file(reference)
+			file = _evidence_file(reference, res.name, doc.name, for_update=True)
 			if not file:
 				frappe.throw(_("Evidence reference is required."))
-			if (file.attached_to_doctype, file.attached_to_name) != ("Folio", doc.name):
+			if not file.attached_to_doctype:
+				file.attached_to_doctype = "Folio"
+				file.attached_to_name = doc.name
+				file.save()
+			elif file.attached_to_doctype == "Reservation":
 				file.create_attachment_copy("Folio", doc.name)
 	if item["evidence"]:
 		doc.add_comment("Comment", escape(row.reference + " · " + ", ".join(item["evidence"])))
