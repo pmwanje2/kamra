@@ -1,5 +1,6 @@
 """Contract tests at the ERP revenue-summary boundary."""
 
+import csv
 import json
 from pathlib import Path
 from unittest import TestCase
@@ -290,6 +291,70 @@ class TestOutletSales(TestCase):
 				(card,) = result["outlets"][0]["tenders"]
 				self.assertEqual((card["amount"], card["txns"]), (77, 2))
 				self.assertEqual(result["warnings"], [])
+
+	def test_span_links_day_without_profile_evidence_to_declared_profile(self):
+		for reverse in (False, True):
+			with self.subTest(reverse=reverse):
+				days = []
+				for amount, explicit in [(40, False), (37, True)]:
+					identity = {"outlet": "B1"}
+					if explicit:
+						identity["outlet_id"] = "B1"
+					days.append(
+						dict(
+							outlets=[
+								dict(identity, name="Bar", total=amount, food=amount, beverage=0, bills=1)
+							],
+							payments_by_mode=[
+								dict(
+									identity,
+									outlet_name="Bar",
+									amount=amount,
+									mode="Card",
+									txns=1,
+									is_room_charge=False,
+									is_direct_bill=False,
+								)
+							],
+						)
+					)
+				if reverse:
+					days.reverse()
+				full = dict(
+					outlets=[
+						dict(outlet="B1", outlet_id="B1", name="Bar", total=77, food=77, beverage=0, bills=2)
+					],
+					payments_by_mode=[p for day in days for p in day["payments_by_mode"]],
+				)
+				self.provider.side_effect = [full, *days]
+				result = sales("Hotel", DAY, END, by_date=True)
+				self.assertEqual(
+					[(r["outlet"], r["outlet_id"], r["net"], r["bills"]) for r in result["outlets"]],
+					[("Bar", "B1", 77, 2)],
+				)
+				(card,) = result["outlets"][0]["tenders"]
+				self.assertEqual((card["amount"], card["txns"]), (77, 2))
+
+	def test_unassigned_tender_warning_is_translated(self):
+		message = (
+			"Some tenders could not be assigned to a single outlet. They are included in the report total."
+		)
+		payload = report()
+		payload["payments_by_mode"] = [
+			dict(payload["payments_by_mode"][0], outlet="UNKNOWN", outlet_name="Unknown")
+		]
+		self.provider.return_value = payload
+		with patch("frappe._", side_effect=lambda text: "translated warning" if text == message else text):
+			result = sales("Hotel", DAY, DAY)
+		with self.subTest(check="warning"):
+			self.assertIn("translated warning", result["warnings"])
+		with self.subTest(check="catalog"):
+			with (Path(__file__).resolve().parents[1] / "translations/fr.csv").open(
+				newline="", encoding="utf-8"
+			) as file:
+				catalog = {row[0]: row[1] for row in csv.reader(file)}
+			self.assertTrue(catalog.get(message))
+			self.assertNotEqual(catalog[message], message)
 
 	def test_sales_omits_internal_outlet_key(self):
 		self.provider.return_value = report()

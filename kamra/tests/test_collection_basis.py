@@ -286,6 +286,41 @@ class TestCollectionBasis(AuditTestCase):
 			with self.subTest(first_amount=receipts[0]["amount"]):
 				self.assert_outlet_settlements([bar, cafe], receipts, 77, 77)
 
+	def test_conflicting_receipt_profiles_cover_legacy_aggregate(self):
+		from kamra.outlet_checks import outlet_revenue_summary
+
+		outlet = dict(outlet="Bar", name="Bar", direct_payments=77, bills=2, food=77, beverage=0, total=77)
+		rows = [
+			tender("Card", amount, outlet="Bar", outlet_name="Bar", outlet_id=profile)
+			for amount, profile in [(40, "B1"), (37, "B2")]
+		]
+		for receipts in (rows, rows[::-1]):
+			raw = dict(outlets=[outlet], payments_by_mode=receipts)
+			for path in ("raw", "bridge", "normalized"):
+				with (
+					self.subTest(path=path, first=receipts[0]["amount"]),
+					patch("kamra.erp_bridge.bridge_call", return_value=raw),
+				):
+					summary = raw if path == "raw" else None
+					if path == "normalized":
+						summary = outlet_revenue_summary(PROP_A, TODAY, TODAY)
+					data = collections(PROP_A, TODAY, TODAY, summary)
+					self.assertEqual((data["outlets"], data["total"]), (77, 77))
+					self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 2)])
+
+	def test_refund_uses_original_opening_mode_normalization(self):
+		for i, mode in enumerate(("Prior System Advance", " PRIOR--SYSTEM   advance ")):
+			day = d(i * 2)
+			original = self.receipt(mode, 100, day=day)
+			self.receipt("Cash", -100, day=d(i * 2 + 1), refund_of=original, reference="Correction")
+			with self.subTest(mode=mode):
+				period = collections(PROP_A, day, d(i * 2 + 1), [])
+				self.assertEqual(
+					(period["front_desk"], period["opening_receipts"], period["total"]), (0, 0, 0)
+				)
+				refund = collections(PROP_A, d(i * 2 + 1), d(i * 2 + 1), [])
+				self.assertEqual((refund["front_desk"], refund["opening_receipts"]), (0, -100))
+
 	def test_legacy_label_and_explicit_profile_with_same_text(self):
 		legacy = dict(outlet="Bar", name="Bar", direct_payments=77)
 		cafe = dict(outlet="Kitchen", name="Cafe", outlet_id="Bar")

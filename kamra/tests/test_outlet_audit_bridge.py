@@ -42,6 +42,32 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 			self.assertEqual(form["business_date"], TODAY)
 		return self.answers[method]
 
+	def test_public_outlet_and_night_audit_rows_omit_join_keys(self):
+		raw = {
+			"outlets": [OUTLET],
+			"payments_by_mode": [
+				dict(
+					outlet="GRILL",
+					outlet_name="Grill",
+					mode="Card",
+					amount=77,
+					txns=1,
+					is_room_charge=False,
+					is_direct_bill=False,
+				)
+			],
+		}
+		self.answers[outlet_checks.OUTLET_REVENUE] = raw
+		report = audit_report.night_audit_report(PROP_A, TODAY)
+		summaries = [outlet_checks.outlet_revenue_summary(PROP_A, TODAY, TODAY), *report["periods"]]
+		with self.subTest(source="public normalizer"):
+			summaries.append(outlet_checks.normalize_erp_outlet_summary(raw, 2))
+		for i, summary in enumerate(summaries):
+			for field in ("outlets", "payments_by_mode"):
+				with self.subTest(summary=i, field=field):
+					(row,) = summary[field]
+					self.assertNotIn("outlet_key", row)
+
 	def test_optional_discount_split(self):
 		self.answers[outlet_checks.OUTLET_REVENUE] = {"outlets": [{**OUTLET, "discounts": 5, "item_discount": 2, "order_discount": 3}]}
 		row, = outlet_checks.outlet_revenue_summary(PROP_A, TODAY, TODAY)["outlets"]
