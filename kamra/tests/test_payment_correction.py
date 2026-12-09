@@ -458,6 +458,45 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		                                  payment_row=self.row)
 		self.assertEqual(result["balance"], 0)
 
+	def test_refund_full_fractional_remainder_of_each_receipt(self):
+		second = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+		for row in (self.row, second):
+			api.refund_folio_payment(self.folio, 99.68, reason="Partial return", payment_row=row)
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		self.assertEqual(api.refund_options(self.folio)["due"], 0.64)
+		with self.assertRaises(frappe.ValidationError):
+			api.refund_folio_payment(self.folio, 0.16, reason="Partial fraction", payment_row=self.row)
+		for row, balance in ((self.row, -0.32), (second, 0)):
+			options = api.refund_options(self.folio)
+			amount = next(t["refundable"] for t in options["tenders"] if t["row"] == row)
+			self.assertEqual(amount, 0.32)
+			result = api.refund_folio_payment(self.folio, amount, reason="Clear receipt", payment_row=row)
+			self.assertEqual(result["balance"], balance)
+			after = api.refund_options(self.folio)
+			self.assertEqual(next(t["refundable"] for t in after["tenders"] if t["row"] == row), 0)
+
+	def test_checkout_refund_only_requires_till_for_local_refund(self):
+		from kamra.tests.audit_fixtures import ensure_user
+
+		api.add_folio_payment(self.folio, "Cash", 10000)
+		desk = ensure_user("refund-till@example.test", ["Front Desk"])
+		with self.set_user(desk):
+			def context():
+				return api.checkout_context(self.res.name, capability_contract=1)
+
+			closed = context()
+			self.assertFalse(closed["till_open"])
+			self.assertFalse(closed["collect"])
+			self.assertEqual([r["kind"] for r in closed["refunds"]], ["folio"])
+			self.assertIn("till_closed", [b["code"] for b in closed["blockers"]])
+			with self.booked():
+				bridge = context()
+				self.assertNotIn("till_closed", [b["code"] for b in bridge["blockers"]])
+			cashier.open_session(PROP_A, 0)
+			opened = context()
+			self.assertTrue(opened["till_open"])
+			self.assertNotIn("till_closed", [b["code"] for b in opened["blockers"]])
+
 	def test_checkout_refund_blocks_skip_only_unreadable_credited_folio(self):
 		from kamra.refunds import checkout_blocks
 

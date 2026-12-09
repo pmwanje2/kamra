@@ -126,7 +126,7 @@ it("retries with the Kamra destination and forwards a required cashier PIN at pa
     await act(async () => buttons().find(b=>/Payment/.test(b.textContent!))!.click())
     await act(async () => buttons().find(b=>b.textContent === "Retry")!.click())
     expect(host.querySelector<HTMLSelectElement>('select[aria-label="Another payment method"]')!.value).toBe("Mobile Money")
-    const input = host.querySelector("article input")!
+    const input = host.querySelector<HTMLInputElement>("article input")!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"TERM-1")
       input.dispatchEvent(new Event("input",{bubbles:true}))
@@ -134,6 +134,7 @@ it("retries with the Kamra destination and forwards a required cashier PIN at pa
     await act(async () => buttons().find(b=>b.textContent === "Pay Out")!.click())
     expect(call).toHaveBeenCalledWith("kamra.api.pay_out_folio_refund",
       {payment_entry:"PE",reference_no:"TERM-1",pin_secret:"test-pin"})
+    expect(input.value).toBe("")
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
 })
 
@@ -163,6 +164,51 @@ it.each([[100, 100, 30, 30], [20, 100, 30, 20], [100, 15, 30, 15], [100, 65, nul
       })
       await act(async () => refund.click())
       expect(call).toHaveBeenCalledWith("kamra.api.request_folio_refund", expect.objectContaining({payment_row:"P", amount:expected}))
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+  },
+)
+
+it.each(["payout and refresh", "manual selection", "automatic selection"])(
+  "requires a fresh terminal reference after %s", async change => {
+    const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
+    const host = document.createElement("div")
+    const root = createRoot(host)
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    const rpc = vi.mocked(call).mockClear().mockImplementation(async (_method, args) => ({
+      payment_entry: "PE-" + args?.payment_row, needs_approval: false,
+    }))
+    const renderRows = (rows: string[]) => act(async () => root.render(<CheckoutRefund
+      folio="F" options={{...checkoutFixture().refund.F, cash_modes:[], lanes:{L1:{enabled:true,limit:100}},
+        tenders:rows.map(row => ({row,mode:"Card",refundable:30}))}}
+      actions={checkoutFixture().actions} busy={false} fmt={String} receipt={vi.fn()} run={async fn => {await fn()}} />))
+    const input = () => host.querySelector("input")!
+    const payout = () => host.querySelector("button")!
+    const enter = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input(),value)
+      input().dispatchEvent(new Event("input",{bubbles:true}))
+    })
+    try {
+      await renderRows(["A","B"])
+      await enter("TERM-A")
+      if (change === "payout and refresh") {
+        await act(async () => payout().click())
+        expect(rpc).toHaveBeenCalledWith("kamra.api.pay_out_folio_refund", {payment_entry:"PE-A", reference_no:"TERM-A"})
+        expect(input().value).toBe("")
+      }
+      if (change === "manual selection") {
+        await act(async () => {
+          const select = host.querySelector("select")!
+          select.value = "B"
+          select.dispatchEvent(new Event("change",{bubbles:true}))
+        })
+      } else {
+        await renderRows(["B"])
+      }
+      expect(input().value).toBe("")
+      expect(payout().disabled).toBe(true)
+      await enter("TERM-B")
+      await act(async () => payout().click())
+      expect(rpc).toHaveBeenCalledWith("kamra.api.pay_out_folio_refund", {payment_entry:"PE-B", reference_no:"TERM-B"})
     } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
   },
 )
