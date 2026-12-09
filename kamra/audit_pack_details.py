@@ -143,6 +143,7 @@ def room_status(property, bd, stats, os_rooms):
 
 
 def room_charges(property, bd, *, billed_ahead=False):
+	"""Signed postings (including corrects_row pairs) and voids known at this close."""
 	service_date = "COALESCE(fc.stay_date,fc.posting_date)"
 	date_filter = (f"fc.posting_date=%(d)s AND {service_date}>%(d)s" if billed_ahead
 	               else f"{service_date}=%(d)s")
@@ -161,7 +162,10 @@ def room_charges(property, bd, *, billed_ahead=False):
 		  AND r.property=f.property
 		LEFT JOIN `tabReservation Night Rate` n ON n.parent=r.name AND n.stay_date=COALESCE(fc.stay_date,fc.posting_date)
 		WHERE f.property=%(p)s AND """ + date_filter + """ AND fc.charge_type='Room'
-		  AND """ + STANDS_ON_ITS_DATE + """
+		  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
+		  AND NOT EXISTS (
+		      SELECT 1 FROM `tabFolio Charge` v
+		      WHERE v.parent=fc.parent AND v.reversal_of=fc.name AND v.posting_date<=%(d)s)
 		GROUP BY COALESCE(r.name,f.name), COALESCE(fc.stay_date,fc.posting_date)
 		ORDER BY r.room, stay_date""", {"p": property, "d": bd}, as_dict=True)
 
@@ -189,8 +193,16 @@ def pack_warnings(property, bd, pack, inclusive):
 	known_flags = [flag for flag in history_flags if flag is not None]
 	history = all(known_flags) if known_flags else None
 	if history is None and day < getdate(get_business_date(property)):
-		history = bool(frappe.db.exists("Room Block", {"property": property, "reason": "Maintenance",
-		                         "from_date": ["<=", bd], "to_date": [">", bd]}))
+		covered = frappe.db.sql("""
+			SELECT COUNT(DISTINCT b.room) FROM `tabRoom Block` b
+			JOIN `tabRoom` r ON r.name=b.room AND r.property=b.property
+			WHERE b.property=%(p)s AND b.reason='Maintenance'
+			  AND COALESCE(r.inventory_from_date,DATE(r.creation))<=%(day)s
+			  AND b.from_date<=%(day)s AND b.to_date>%(day)s
+			  AND (b.block_status='Active' OR (b.block_status='Released'
+			       AND COALESCE(b.released_business_date,DATE(b.released_on))>%(day)s))
+			""", {"p": property, "day": day})[0][0]
+		history = covered >= max(1, pack.get("room_status", {}).get("out_of_order", 0))
 	if history is False:
 		warnings.append({"code": "ooo_history_incomplete", "severity": "warning",
 		                 "message": _("Out-of-order room supply history is incomplete")})

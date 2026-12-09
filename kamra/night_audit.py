@@ -2496,6 +2496,10 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	else:
 		carried = [key for key in live_sections if key in prior]
 		pack.update({key: prior[key] for key in carried})
+		original_errors = prior.get("errors") or {}
+		for key in live_sections:
+			if key in original_errors:
+				pack.setdefault("errors", {})[key] = original_errors[key]
 		original_status = prior.get("room_status") or {}
 		if "out_of_service" in original_status:
 			carried.append("room_status.out_of_service")
@@ -2514,6 +2518,12 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 			pack.setdefault("room_status", {})["out_of_service"] = original_status["out_of_service"]
 		elif "room_status" in pack:
 			pack["room_status"].pop("out_of_service", None)
+		# A failed close-time room status also leaves its OOS count unverified.
+		oos_error = original_errors.get("room_status.out_of_service", original_errors.get("room_status"))
+		if oos_error is not None:
+			errors = pack.setdefault("errors", {})
+			key = "room_status.out_of_service" if "room_status" in errors else "room_status"
+			errors[key] = oos_error
 	_section(pack, "room_charges", lambda: detail.room_charges(property, bd))
 	_section(pack, "billed_ahead_room_charges", lambda: detail.room_charges(property, bd, billed_ahead=True))
 	_section(pack, "warnings", lambda: detail.pack_warnings(property, bd, pack, cint(prop.get("rates_include_tax"))))
