@@ -9,7 +9,7 @@
                  "reason_code", "reason", "staff_beneficiary", "discount_group", "transaction_code",
                  "contract_currency", "contract_fx_rate", "contract_fx_date", "column_break_a", "status",
                  "requested_by", "requested_on", "channel", "decided_by",
-                 "decided_on", "decision_note"],
+                 "decided_on", "decision_note", "idempotency_key", "discount_retry_result"],
  "fields": [
   {"fieldname": "serial", "fieldtype": "Data", "label": "Serial", "read_only": 1, "unique": 1, "in_list_view": 1, "in_standard_filter": 1, "description": "Voucher number, given when the allowance posts. Never reused."},
   {"fieldname": "property", "fieldtype": "Link", "label": "Property", "options": "Property", "reqd": 1},
@@ -32,6 +32,8 @@
   {"fieldname": "channel", "fieldtype": "Data", "label": "Channel"},
   {"fieldname": "decided_by", "fieldtype": "Link", "label": "Decided By", "options": "User"},
   {"fieldname": "decided_on", "fieldtype": "Datetime", "label": "Decided On"},
+  {"fieldname": "idempotency_key", "fieldtype": "Data", "label": "Idempotency Key", "read_only": 1, "hidden": 1, "search_index": 1},
+  {"fieldname": "discount_retry_result", "fieldtype": "Long Text", "label": "Discount Submission Result", "read_only": 1, "hidden": 1},
   {"fieldname": "decision_note", "fieldtype": "Small Text", "label": "Decision Note"}
  ],
  "index_web_pages_for_search": 0,

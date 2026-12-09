@@ -7919,5 +7919,18 @@
   "Refund {amount} to {mode}": "Reembolsar {amount} mediante {mode}",
   "Request supervisor approval": "Solicitar la aprobación del supervisor",
   "Pending Approval": "Pendiente de aprobación",
-  "Refund Approved": "Reembolso aprobado"
+  "Refund Approved": "Reembolso aprobado",
+  "Give the guest a credit": "Conceder un abono al huésped",
+  "Credit amount": "Importe del abono",
+  "Credit balance preview": "Vista previa del saldo tras el abono",
+  "Balance now": "Saldo actual",
+  "Balance after": "Saldo tras el abono",
+  "hotel owes guest": "el hotel debe dinero al huésped",
+  "guest owes hotel": "el huésped debe dinero al hotel",
+  "settled": "saldado",
+  "increases credit": "aumenta el saldo a favor",
+  "creates credit": "crea un saldo a favor",
+  "Send for approval": "Enviar para aprobación",
+  "Post credit": "Contabilizar el abono",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "El hotel pasaría a deber {after} al huésped. Un abono reduce lo que debe el huésped. Para devolverle dinero, un supervisor debe aprobar el abono y después usted podrá efectuar el reembolso."
 }
