@@ -259,6 +259,41 @@ class InclusiveLevyTest(AuditTestCase):
 	def test_meal_plan_breakfast_after_merge(self):
 		self.check_breakfast(False)
 
+	def assert_full_breakfast_redemption(self, levy, tax_rate, expected_net):
+		from kamra.packages import consume_package_allowance
+
+		self.configure(room_levy_per_night=levy, room_levy_inclusive=int(bool(levy)))
+		ledger.ensure_default_transaction_codes()
+		plan = frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP_A, "code": "CP", "label": "Breakfast",
+			"package_elements": [{"element_name": "Breakfast", "transaction_code": "1100",
+				"allowance_basis": "Per Room Night", "unit_allowance": 500000, "gst_rate": tax_rate,
+				"consumption_day": "Same Day", "included_in_rate": 1}],
+		}).insert()
+		res = self.stay(meal_plan=plan.name)
+		row = frappe.get_doc("Reservation Package Allowance",
+			{"reservation": res.name, "business_date": TODAY})
+		used = consume_package_allowance(res.name, transaction_code="1100",
+			business_date=TODAY, amount=row.allocated_amount, source_ref="breakfast")
+		self.assertEqual((used["absorbed"], used["guest_overage"]), (row.allocated_amount, 0))
+
+		folio.run_night_audit(PROP_A, TODAY)
+		self.assertEqual(row.allocated_amount, expected_net)
+		row.reload()
+		self.assertEqual((row.allocated_amount, row.consumed_amount, row.overage_amount),
+			(expected_net, expected_net, 0))
+		bill = self.bill(res)
+		breakfast, = [c for c in bill.charges if c.idempotency_key == row.idempotency_key]
+		self.assertEqual((breakfast.amount, breakfast.gst_amount), (expected_net, 398853 - levy - expected_net))
+		self.assertEqual(sum(c.amount for c in bill.charges if c.charge_type == "Room Levy"), levy)
+		self.assertEqual(bill.grand_total, 398853)
+
+	def test_full_redemption_excludes_inclusive_room_levy(self):
+		self.assert_full_breakfast_redemption(2000, 5, 377955)
+
+	def test_full_redemption_keeps_rounded_gross_share(self):
+		self.assert_full_breakfast_redemption(0, 20, 332378)
+
 	def test_rediscount_remaining_nights_after_posting(self):
 		from kamra.tests.test_reservation_discounts import GM, ensure_user
 		ledger.ensure_default_reason_codes()
