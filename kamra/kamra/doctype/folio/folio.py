@@ -133,6 +133,8 @@ class Folio(Document):
 		before = self.get_doc_before_save()
 		self.charge_transfer_history = before.charge_transfer_history if before else None
 		self.guard_closed()
+		from kamra.folio import guard_allowance_credit
+		guard_allowance_credit(self, before)
 		self.validate_window()
 		self.validate_payment_modes()
 		self.stamp_payment_currency()

@@ -360,6 +360,7 @@ export default function CheckOutDialog(props: {
   const [refundModes, setRefundModes] = useState<Record<string, string>>({})
   const [refundReason, setRefundReason] = useState("")
   const [discountOn, setDiscountOn] = useState(false)
+  const [discountNotice, setDiscountNotice] = useState<string | null>(null)
   const [withholdAmt, setWithholdAmt] = useState("")
   const [withholdReason, setWithholdReason] = useState("")
   const [earlyReason, setEarlyReason] = useState("")
@@ -1396,6 +1397,7 @@ export default function CheckOutDialog(props: {
                 </p>
               )}
 
+              {discountNotice && <p role="status" className="text-sm text-warning-ink">{discountNotice}</p>}
               {ctx.collect.length > 0 && (
                 <Section title={t("The guest owes {amount}", { amount: fmt(collectTotal) })}>
                   <ul className="mb-3 space-y-1 text-sm text-secondary-ink">
@@ -1413,11 +1415,15 @@ export default function CheckOutDialog(props: {
                           setError(null)
                           try { await fn() } catch (e) { setError(serverError(e)) }
                         }}
-                        onPosted={() => { setDiscountOn(false); void load() }} />
+                        onResult={({ notice, rejectedOnly }) => {
+                          setDiscountNotice(notice)
+                          setDiscountOn(rejectedOnly)
+                          void load()
+                        }} />
                     </div>
                   ) : (
                     <button type="button" className="mb-3 text-xs font-medium text-accent-ink hover:underline"
-                      onClick={() => setDiscountOn(true)}>
+                      onClick={() => { setDiscountNotice(null); setDiscountOn(true) }}>
                       {t("Give a discount before collecting")}
                     </button>
                   )}
