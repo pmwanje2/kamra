@@ -4123,6 +4123,11 @@ def preview_allowance(folio: str, amount: float, gst_rate: float = 0):
 	return {"balance_now": balance, "balance_after": allowance_balance_after(doc, balance, value, flt(gst_rate))}
 
 
+def _allowance_request_result(folio, request):
+	return {"ok": True, "folio": folio, "request": request.name, "status": request.status,
+	        "pending": request.status == "Pending", "serial": request.serial}
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Finance", "Front Desk", "Kamra Agent")
 def post_allowance(folio: str, amount: float, reason: str = "",
@@ -4150,6 +4155,15 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
 	doc = frappe.get_doc("Folio", folio, for_update=True)
+	existing = None
+	if idempotency_key:
+		existing = frappe.db.get_value("Allowance Request", {
+			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
+			"discount_retry_result": None,
+		}, ["name", "status", "serial"], as_dict=True, for_update=True)
+		if existing and (existing.status != "Pending" or doc.status == "Closed"
+		                 or doc.get("sales_invoice") or doc.get("invoice_number")):
+			return _allowance_request_result(folio, existing)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
@@ -4222,13 +4236,8 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 		return {**preview, "ok": True, "pending": True, "request": request_name,
 		        "folio": folio}
 
-	if idempotency_key:
-		existing = frappe.db.get_value("Allowance Request", {
-			"folio": folio, "requested_by": frappe.session.user, "status": "Pending",
-			"idempotency_key": idempotency_key,
-		}, "name", for_update=True)
-		if existing:
-			return pending_response(existing)
+	if existing:
+		return pending_response(existing.name)
 	amount_needs_approval = _allowance_needs_approval(doc.property, amount_home, None, creates_credit=creates_credit)
 	reason_needs = bool(reason_code and not amount_needs_approval and _allowance_needs_approval(doc.property, amount_home, reason_code))
 	has_workflow = reason_needs and frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
@@ -4507,13 +4516,19 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	from kamra.credit import _is_agent
 	doc = frappe.get_doc("Folio", folio, for_update=not cint(preview))
 	if idempotency_key and not cint(preview):
-		replay = frappe.db.get_value("Allowance Request", {
-			"folio": folio, "requested_by": frappe.session.user, "status": "Pending",
-			"idempotency_key": idempotency_key,
-		}, "discount_retry_result", for_update=True)
-		if replay:
+		requests = frappe.db.get_values("Allowance Request", {
+			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
+			"discount_retry_result": ("is", "set"),
+		}, ["name", "status", "serial", "discount_retry_result"], as_dict=True, for_update=True)
+		if requests:
 			_pin_guard(folio, pin)
-			return json.loads(replay)
+			replay = json.loads(requests[0].discount_retry_result)
+			decided = {r.name: r for r in requests if r.status != "Pending"}
+			for i, line in enumerate(replay["results"]):
+				if request := decided.get(line.get("request")):
+					replay["results"][i] = _allowance_request_result(folio, request)
+			replay["pending"] = any(line.get("pending") for line in replay["results"])
+			return replay
 	groups_scope = staff.scope(revenue_groups, charge_types)
 	policy = staff.folio_policy(doc, staff_beneficiary, groups_scope)
 	if voucher_code and (policy or groups_scope != ("Room",)):
@@ -4640,8 +4655,8 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 	response = {"ok": True, "folio": folio, "total": total,
 	            "pending": any(r.get("pending") for r in results), "results": results}
 	if idempotency_key and response["pending"]:
-		# Each tax group can need its own approval. Replay the whole submission
-		# while any of those requests is pending, including voucher consumption.
+		# Each tax group can need its own approval. Keep the whole submission
+		# for replay as individual requests are decided.
 		for result in results:
 			if result.get("pending"):
 				frappe.db.set_value("Allowance Request", result["request"], {

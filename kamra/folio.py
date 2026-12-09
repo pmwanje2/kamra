@@ -3403,7 +3403,9 @@ _APPROVED_ALLOWANCE = object()
 
 
 def guard_allowance_credit(folio, before):
-	if _is_closed_or_invoiced(before or folio) or (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
+	if before is not None and _is_closed_or_invoiced(before):
+		return
+	if (folio.flags or {}).get("approved_allowance") is _APPROVED_ALLOWANCE:
 		return
 	old = {row.name: row for row in before.charges} if before else {}
 	amount_delta = tax_delta = Decimal(0)
