@@ -4,8 +4,123 @@ import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
 import { t } from "../../lib/i18n"
 import { reconcilingItems, completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
+import { getLang } from "../../lib/dir"
+import { RevenueBridge } from "../analytics/RevenueBridge"
+import { OutletSalesTable } from "../analytics/OutletSalesTable"
+import type { PeriodPayload } from "../../types/analytics"
+
+export function revisionPack(p: Pack) {
+  return p.version >= 3 && !!(p.revision > 1 || p.supersedes_sha256 || p.rebuild_reason)
+}
+
+export function OriginalCloseBadge() {
+  return <Badge tone="amber">{getLang() === "en" ? "As at original close" : t("As of {0}", {0: t("Close")})}</Badge>
+}
+
+export function RevisionBanner({ p, audit }: { p: Pack; audit?: string }) {
+  if (!revisionPack(p)) return null
+  const path = p.previous_revision_url ?? p.previous_revision?.file_url
+  const file = typeof path === "string" && /^\/(?:private\/)?files\/[^\\\s]+$/.test(path) ? path : undefined
+  const run = audit || p.audit
+  return <aside className="mb-4 rounded-lg border border-warning bg-warning-subtle p-3">
+    <strong>{t("Revision")} {p.revision ?? "—"} · {getLang() === "en" ? "rebuilt" : t("Date")} {p.rebuilt_at || "—"} {getLang() === "en" ? "by" : t("By")} {p.rebuilt_by || "—"}{p.rebuild_reason && " · " + p.rebuild_reason}</strong>
+    {(file || run) && <p><a className="underline" href={file || "/app/file?attached_to_doctype=Night%20Audit%20Run&attached_to_name=" + encodeURIComponent(run)}>{getLang() === "en" ? "Inspect archived previous revision" : t("Open {v0}", {v0: t("Previous") + " · " + t("Revision")})}</a></p>}
+    {p.supersedes_sha256 && <code className="break-all">{p.supersedes_sha256}</code>}
+  </aside>
+}
+
+export function chargeGroups(p: Pack, legacyTitle: string): { title: string; rows: Pack[] }[] {
+  const rows: Pack[] = p.room_charges || []
+  if (!(p.version >= 3)) return [{title: t(legacyTitle), rows}]
+  return [
+    {title: getLang() === "en" ? "Rooms served" : t("Rooms sold"), rows: rows.filter(row => row.stay_date === p.business_date)},
+    {title: getLang() === "en" ? "Billed ahead today" : t("Less: Billed ahead for future nights"), rows: (p.billed_ahead_charges ?? rows).filter((row: Pack) => row.stay_date > p.business_date)},
+  ]
+}
+
+function savedPeriod(p: Pack, key: "day" | "mtd" = "day") {
+  if (!(p.version >= 3)) return undefined
+  const index = key === "day" ? 0 : 1
+  const report = p.audit_report?.periods?.[index]
+  const payload = p.period_payload?.[key] ?? (key === "day" && p.period_payload?.rooms ? p.period_payload : report)
+  const section = p.revenue_centres?.[key] ?? (key === "day" ? p.pos_audit : undefined)
+  const rows = (p.period_payload ? payload?.outlets : undefined) ?? section?.outlets ?? report?.outlets
+  const rooms = payload?.rooms ?? (report?.deferral && {
+    billed: report.billed_revenue, earned: report.room_revenue, deferral: report.deferral,
+  })
+  if (!rooms && !Array.isArray(rows)) return undefined
+  const outlets = (rows || []).map((r: Pack) => ({
+    ...r, bills: r.bills ?? 0, covers: r.covers ?? 0,
+    average_check: r.average_check ?? (r.bills ? (r.net ?? r.total) / r.bills : null),
+    outlet: r.outlet_name || r.name || r.outlet, net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
+    tenders: r.tenders ?? (section?.payments_by_mode ?? report?.payments_by_mode ?? []).filter((v: Pack) => v.outlet === r.outlet)
+      .map((v: Pack) => ({...v, class: v.class ?? (v.is_room_charge ? "room_charge" : v.is_direct_bill ? "direct_bill" : v.mode?.toLowerCase().replaceAll(" ", "_"))})),
+  }))
+  return {...payload, rooms, outlets, currency: p.currency, warnings: payload?.warnings || []} as PeriodPayload
+}
+
+export function PackRevenue({p}: {p: Pack}) {
+  const period = savedPeriod(p)
+  return period?.rooms?.deferral ? <RevenueBridge period={period} /> : null
+}
+
+export function PackOutlets({p, periodKey = "day"}: {p: Pack; periodKey?: "day" | "mtd"}) {
+  const period = savedPeriod(p, periodKey)
+  if (!period?.outlets.length) return null
+  // Print all detail without expanding rows. Use the same detail on screen when
+  // the shared table's calculated balance or average would misstate the saved record.
+  const printable = period.outlets.map(row => {
+    const reported = (row as typeof row & {unreconciled_balance?: number}).unreconciled_balance
+    const calculated = roundMoney(row.gross - row.tenders.reduce((sum, tender) => sum + tender.amount, 0), period.currency)
+    return {
+      ...row, average_check: row.covers ? row.average_check : null,
+      unreconciled_balance: reported ?? calculated,
+      interactive: row.covers > 0 && (reported == null || reported === calculated),
+    }
+  })
+  const interactive = period.outlets.filter((_, i) => printable[i].interactive)
+  return <>
+    {interactive.length > 0 && <div className="print:hidden"><OutletSalesTable period={{...period, outlets: interactive}} /></div>}
+    {printable.map((row, i) => <div key={i} className={row.interactive ? "hidden print:block" : ""}>
+      <Table title="Outlet sales summary" rows={[row]} currency={period.currency}
+        fields="outlet food non_alcoholic_beverage alcohol other unclassified bills covers average_check item_discount order_discount net tax gross unreconciled_balance" />
+      <Table title="Tender mix" rows={row.tenders} currency={period.currency} fields="mode amount" />
+    </div>)}
+    <div className="print:hidden"><Table title="Unreconciled Balance" rows={printable.filter(r => r.interactive)}
+      fields="outlet unreconciled_balance" currency={period.currency}/></div>
+  </>
+}
+
+export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}) {
+  const fields = [
+    ["deferral_movement", "Deferral movement", "lhs"],
+    ["opening_balances", "Opening balances (TC 8900)", "lhs"],
+    ["prior_system_advances", "Prior-system advances", "rhs"],
+  ]
+  const rows = proof.bridge_rows ?? fields.filter(([key]) => proof[key] != null)
+    .map(([key, name, side]) => ({name, side, amount: proof[key]}))
+  return <Table title="Settlement" rows={rows} fields="name side amount" currency={currency} />
+}
+
+function OriginalSections({p}: {p: Pack}) {
+  if (!revisionPack(p)) return null
+  const sections: [string, Pack[], string][] = [
+    ["High balances in house", p.high_balance?.items, "folio room guest_name balance"],
+    ["Companies over their credit limit", p.credit_limit?.items, "company credit_limit balance open_balance"],
+    ["Companies with overdue bills", p.overdue_ar?.items, "company overdue open_balance"],
+    ["City ledger", p.city_ledger?.accounts, "company account_number not_due d1_30 d31_60 d61_90 d90p open_balance"],
+    ["No-shows still in credit (refund or keep)", p.no_show_credits, "reservation guest_name credit"],
+    ["Out of service", p.out_of_service_rooms ?? (p.room_status?.out_of_service != null ? [{out_of_service: p.room_status.out_of_service}] : undefined), "room reason out_of_service"],
+  ]
+  return <>{sections.filter(([,rows]) => Array.isArray(rows)).map(([label,rows,fields]) =>
+    <section key={label}><h4>{t(label)} <OriginalCloseBadge /></h4>
+      {rows.length ? <Table title="Details" rows={rows} fields={fields} /> : <p>{t("Nothing to report.")}</p>}
+    </section>)}</>
+}
+
 const Currency = createContext("")
 const labels: Record<string, string> = {
+  unreconciled_balance: "Unreconciled Balance",
   stay_date: "Night",
   variance_pct: "Var %",
   key: "Component",
@@ -107,7 +222,7 @@ function warning(w?: Pack) {
   return w && <p>{status(w.status || "Unverified", [w.reason, w.message].filter(Boolean).join(" · "))}</p>
 }
 const monetary = new Set((
-  "standard_rate booked_rate posted_rate posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
+  "unreconciled_balance credit open_balance overdue credit_limit not_due d1_30 d31_60 d61_90 d90p standard_rate booked_rate posted_rate posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
   "net vat levy gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected counted difference amount posted food beverage other " +
   "non_alcoholic_beverage alcohol unclassified total gross_total discounts item_discount order_discount service_charge tips round_off direct_payments " +
   "room_postings direct_bill average_check pos_to_pms pos_to_house allowance_applied pms_net pos_net banquet_net property_net property_tax property_gross " +
@@ -129,8 +244,8 @@ function cell(key: string, value: unknown, currency: string, row: Pack, precisio
   }
   return key === "type" ? name(String(value)) : String(value)
 }
-function Table({ title, rows = [], fields, currency, precision }: {
-  title: string; rows?: Pack[]; fields: string; currency?: string; precision?: number
+function Table({ title, rows = [], fields, currency, precision, localizedTitle }: {
+  title: string; localizedTitle?: boolean; rows?: Pack[]; fields: string; currency?: string; precision?: number
 }) {
   const packCurrency = useContext(Currency)
   if (!rows.length) return null
@@ -138,7 +253,7 @@ function Table({ title, rows = [], fields, currency, precision }: {
   if (!keys.length) return null
   return (
     <div className="audit-block">
-      <h4>{t(title)}</h4>
+      <h4>{localizedTitle ? title : t(title)}</h4>
       <div className="audit-scroll">
         <table>
           <thead>
@@ -195,6 +310,7 @@ function outlets(rows: Pack[] = []): Pack[] {
   }))
 }
 function Day({ p }: { p: Pack }) {
+  const groups = chargeGroups(p, "Room charges")
   const receipts = p.receipt_detail
   const rooms = p.room_status
   const roomByFolio = new Map<string, string>()
@@ -207,14 +323,15 @@ function Day({ p }: { p: Pack }) {
   }
   return (
     <>
-      <Table
-        title="Room charges"
-        rows={p.room_charges?.map((r: Pack) => ({ ...r, standard_total: r.total }))}
+      <PackRevenue p={p} />
+      {groups.map(({title, rows}) => <Table key={title} localizedTitle
+        title={title}
+        rows={rows.map((r: Pack) => ({ ...r, standard_total: r.total }))}
         fields="stay_date room guest_name folio standard_rate booked_rate rack_variance_pct posted_rate posting_variance variance_pct tax standard_total"
-      />
+      />)}
       <Table
         title="Booking details"
-        rows={p.room_charges}
+        rows={groups[0].rows}
         fields="room reservation source company rate_plan rate_category checked_in_by"
       />
       <Table
@@ -248,6 +365,7 @@ function Day({ p }: { p: Pack }) {
         rows={rooms ? [rooms] : []}
         fields="arrived_rooms arrived_adults arrived_children stayover_rooms stayover_adults stayover_children checked_out_rooms checked_out_adults checked_out_children"
       />
+      <OriginalSections p={p} />
       <Table title="Pax by rate plan" rows={rooms?.pax_by_rate_plan} fields="rate_plan adults children" />
     </>
   )
@@ -643,6 +761,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
               <>
                 <Table title="Departmental reconciliation" rows={[dept]} fields="net tax gross pass_through lhs" />
                 <Table title="Settlement" rows={[dept]} fields="payments city_receipts city_transfers write_offs delta_g delta_a delta_x delta_d delta_k net_ledger_movement rhs variance status" />
+                {p.version >= 3 && <ProofBridge proof={dept} currency={p.currency} />}
                 {dept.package_entitlement && <Table title="Package entitlement ledger" rows={[dept.package_entitlement]} fields="opening movement closing" />}
               </>
             ) : (
@@ -744,12 +863,16 @@ function quoted(value: string) {
 export function StructuredPack({
   p,
   printedBy,
+  audit,
   renderGL,
   selected,
+  showRevision = true,
   printedAt = new Date(),
 }: {
   p: Pack
   printedBy: string
+  audit?: string
+  showRevision?: boolean
   renderGL: (gl: Pack, currency: string) => ReactNode
   selected?: number
   printedAt?: Date
@@ -757,8 +880,8 @@ export function StructuredPack({
   if (p.figures_hidden) return <p>{t("Detail withheld for your role")}</p>
   const periods: Pack[] = p.audit_report?.periods || []
   const active = [
-    sources[0].some((k) => hasRows(p[k])),
-    !!p.cashier_sessions?.length || (!!p.pos_audit && (!standaloneWithoutOutlets(p) || selected === 1)),
+    !!savedPeriod(p)?.rooms || !!(p.version >= 3 && p.billed_ahead_charges?.length) || revisionPack(p) || sources[0].some((k) => hasRows(p[k])),
+    !!savedPeriod(p)?.outlets.length || !!p.cashier_sessions?.length || (!!p.pos_audit && (!standaloneWithoutOutlets(p) || selected === 1)),
     periods.some(
       (r) =>
         r.outlet_warning ||
@@ -813,6 +936,7 @@ export function StructuredPack({
                 </span>
                 <h3>{t(title)}</h3>
               </header>
+              {first === i && showRevision && <RevisionBanner p={p} audit={audit} />}
               {first === i && nil.length > 0 && (
                 <p>
                   {t("Nil activity")} · {nil.map((k) => t(k)).join(", ")}
@@ -823,7 +947,7 @@ export function StructuredPack({
                 (k) => p.errors?.[k] && <p key={k}>{status("Unverified", k + " · " + p.errors[k])}</p>,
               )}
               {active[i] &&
-                [() => <Day p={p} />, () => <Pos p={p} />, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
+                [() => <Day p={p} />, () => <><PackOutlets p={p}/>{(p.pos_audit || !savedPeriod(p)?.outlets.length) && <Pos p={p} />}</>, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
             </section>
           )
         })}
