@@ -1548,6 +1548,28 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		revenue = audit_report.build(PROP_A, TODAY)["periods"][0]["revenue_summary"]
 		self.assertEqual((revenue["pms_net"], revenue["pos_net"], revenue["property_net"]), (30, 200, 230))
 
+	def test_package_recovery_and_exclusion_with_mixed_collations(self):
+		from kamra.charge_transfer_receipts import _exclude_posting_keys
+		from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
+
+		res, _, source, element = self._posted_dinner_package()
+		target = folio_mod.open_window(res.name, window_no=2)
+		folio_mod.transfer_charges(source, [element.name], target)
+		moved, = frappe.get_doc("Folio", target).charges
+		self._clear_legacy_transfer_fields(source, target, element.name, moved.name)
+		original = frappe.db.sql("SELECT @@collation_connection")[0][0]
+		try:
+			for collation in ("utf8mb4_unicode_ci", "utf8mb4_general_ci"):
+				with self.subTest(collation=collation):
+					frappe.db.sql("SET SESSION collation_connection = %s", (collation,))
+					recover_package_posting_keys()
+					self.assertEqual(frappe.db.get_value("Folio Charge", moved.name, "idempotency_key"),
+					                 element.idempotency_key)
+					row = frappe._dict(charge=moved.name, src=source, legacy_key=element.idempotency_key)
+					self.assertEqual(_exclude_posting_keys([row]), [])
+		finally:
+			frappe.db.sql("SET SESSION collation_connection = %s", (original,))
+
 	def test_legacy_moved_package_recovers_after_rename(self):
 		res, package, first, element = self._posted_dinner_package()
 		second = folio_mod.open_window(res.name, window_no=2)
