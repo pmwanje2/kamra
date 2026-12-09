@@ -30,11 +30,15 @@ def _key(value):
 	return "_".join((value or "").strip().lower().replace("-", " ").split())
 
 
+def _is_opening(mode, reference):
+	return _key(mode) == "prior_system_advance" or (reference or "").lower().startswith("opening-deposit:")
+
+
 def _classification(row, tenders):
 	mode = row.get("mode") or ""
 	key = _key(mode)
 	ref = (row.get("reference") or "").lower()
-	if row.get("opening_original") or key == "prior_system_advance" or ref.startswith("opening-deposit:"):
+	if row.get("opening_original") or _is_opening(mode, ref):
 		return None
 	if row.get("transferred_from") or row.get("transferred_to") or row.get("transfer_group_key"):
 		return "folio_transfer"
@@ -52,38 +56,33 @@ def _classification(row, tenders):
 
 
 def _desk_rows(property_name, start, end):
-	from frappe.query_builder.functions import Coalesce, Lower
+	from frappe.query_builder.functions import Coalesce
 
 	payment = frappe.qb.DocType("Folio Payment")
 	folio = frappe.qb.DocType("Folio")
 	original = payment.as_("original")
 	link = original.name == payment.refund_of
 	meta = frappe.get_meta("Folio Payment")
-	if meta.has_field("reversal_of"):
-		reversal = original.name == payment.reversal_of
-		if meta.has_field("payment_entry"):
-			reversal |= original.payment_entry == payment.reversal_of
-		link |= (Coalesce(payment.refund_of, "") == "") & (Coalesce(payment.reversal_of, "") != "") & reversal
+	for field in ("reversal_of", "reverses_payment"):
+		if meta.has_field(field):
+			target = payment[field]
+			reversal = original.name == target
+			if meta.has_field("payment_entry"):
+				reversal |= original.payment_entry == target
+			link |= (Coalesce(payment.refund_of, "") == "") & (Coalesce(target, "") != "") & reversal
 
-	# Look up the positive receipt on the same folio, independent of the report dates.
-	opening_original = (
-		frappe.qb.from_(original)
-		.select(original.name)
-		.where(
+	# The original can precede the report period. Classify its stored mode and
+	# reference in Python with the same predicate as the posting itself.
+	rows = (
+		frappe.qb.from_(payment)
+		.left_join(original)
+		.on(
 			(payment.amount < 0)
 			& (original.amount > 0)
 			& (original.parent == payment.parent)
 			& (original.parenttype == "Folio")
 			& link
-			& (
-				Lower(original.reference).like("opening-deposit:%")
-				| (Lower(original.mode) == "prior-system advance")
-			)
 		)
-		.limit(1)
-	)
-	return (
-		frappe.qb.from_(payment)
 		.join(folio)
 		.on(folio.name == payment.parent)
 		.select(
@@ -93,7 +92,9 @@ def _desk_rows(property_name, start, end):
 			payment.transferred_from,
 			payment.transferred_to,
 			payment.transfer_group_key,
-			opening_original.as_("opening_original"),
+			payment.name,
+			original.mode.as_("original_mode"),
+			original.reference.as_("original_reference"),
 		)
 		.where(
 			(payment.parenttype == "Folio")
@@ -102,6 +103,13 @@ def _desk_rows(property_name, start, end):
 		)
 		.run(as_dict=True)
 	)
+	# A linked ERP entry may cover multiple positive rows. Count its correction once.
+	postings = {}
+	for row in rows:
+		posting = postings.setdefault(row.name, row)
+		if _is_opening(row.original_mode, row.original_reference):
+			posting["opening_original"] = True
+	return postings.values()
 
 
 _OUTLET_TOTALS = (
@@ -147,6 +155,8 @@ def _outlet_summary(property_name, start, end):
 		amounts = {
 			field: outlet_checks._amount(row, field, places) for field, _, _ in _OUTLET_TOTALS if field in row
 		}
+		if "conflicting_profiles" in row:
+			amounts["conflicting_profiles"] = row["conflicting_profiles"]
 		if "room_postings" in row:
 			amounts["room_postings"] = outlet_checks._amount(row, "room_postings", places)
 		outlets.append(
@@ -157,6 +167,7 @@ def _outlet_summary(property_name, start, end):
 
 def _outlet_rows(summary, tenders, property_name, warnings):
 	from kamra.ledger import _currency_places, _round_currency
+	from kamra.outlet_checks import outlet_warning
 
 	if not isinstance(summary, dict):
 		yield from summary
@@ -196,6 +207,14 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 		yield row
 	places = _currency_places(property_name)
 	for outlet in outlets:
+		if outlet.get("conflicting_profiles"):
+			warnings.append(
+				dict(
+					outlet_warning("conflicting_outlet_profiles"),
+					outlet=outlet["outlet"],
+					profiles=outlet["conflicting_profiles"],
+				)
+			)
 		key = outlet.get("outlet_key", outlet.get("outlet"))
 		for field, kind, mode in _OUTLET_TOTALS:
 			# Native room postings include tax, as do the tender rows.

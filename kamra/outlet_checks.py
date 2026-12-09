@@ -274,7 +274,7 @@ def _lines(payload, key, places, *, text=(), nullable=(), amounts=(), nullable_a
 	return result
 
 
-def outlet_revenue_summary(property: str, start, end, *, by_date=False) -> dict | None:
+def outlet_revenue_summary(property: str, start, end, *, by_date=False, _include_internal_keys=False) -> dict | None:
 	"""Sales and tax are net of package coverage. The allowance is informational."""
 	dates = {"from_date": str(start), "to_date": str(end)}
 	if by_date:
@@ -282,7 +282,7 @@ def outlet_revenue_summary(property: str, start, end, *, by_date=False) -> dict 
 	result = _report(OUTLET_REVENUE, "outlets", property, **dates)
 	if result is None:
 		return None
-	return _normalize_revenue(result, _places(property))
+	return normalize_erp_outlet_summary(result, _places(property), _include_internal_keys=_include_internal_keys)
 
 
 def _outlet_id(row):
@@ -348,6 +348,7 @@ def _canonical_outlets(summary):
 	profiles = {entity.profile: i for i, entity in enumerate(entities) if entity.profile}
 	named_owners = {}
 	id_only_owners = {}
+	receipt_candidates = {}
 	for profile, label, name in receipts:
 		if not profile or profile in profiles:
 			continue
@@ -363,6 +364,7 @@ def _canonical_outlets(summary):
 			candidates = matching_names(
 				{i for i in by_label.get(profile, ()) if entities[i].label == profile}, name
 			)
+		receipt_candidates[profile, label, name] = {i for i in candidates if not entities[i].profile}
 		if len(candidates) == 1:
 			(index,) = candidates
 			if not entities[index].profile:
@@ -389,23 +391,29 @@ def _canonical_outlets(summary):
 		key = keys[index]
 		by_id.setdefault(key, set()).add(index)
 		out = dict(row, outlet=key, outlet_key=entity_key)
+		if len(ids) > 1:
+			out["conflicting_profiles"] = sorted(ids)
 		if not profile:
 			out["legacy_outlet"] = True
 		if label != key:
 			out["outlet_label"] = label
 		canonical.append(out)
 
-	def profile_matches(profile, name):
+	def profile_matches(profile, label, name):
 		if profile in profiles:
 			index = profiles[profile]
 			return {index} if entities[index].profile else matching_names({index}, name)
-		return matching_names(by_id.get(profile, set()), name)
+		# Failure to promote a profile does not invalidate evidence about which
+		# aggregate its tender covers. Keep all candidates if it is ambiguous.
+		possible = receipt_candidates.get((profile, label, name), set())
+		claimed = matching_names(owners.get(profile, set()), name)
+		return (possible & claimed) or possible or claimed or matching_names(by_id.get(profile, set()), name)
 
 	# Explicit receipts also establish terminal aliases. Gather the evidence
 	# before resolving any legacy receipt, including ones earlier in the list.
 	for profile, label, name in receipts:
 		if profile and label:
-			matches = profile_matches(profile, name)
+			matches = profile_matches(profile, label, name)
 			if len(matches) == 1:
 				by_label.setdefault(label, set()).update(matches)
 
@@ -427,13 +435,14 @@ def _canonical_outlets(summary):
 	resolved = []
 	for row, (profile, label, name) in zip(payments, receipts, strict=True):
 		if profile:
-			matches = profile_matches(profile, name)
+			matches = profile_matches(profile, label, name)
 		else:
 			matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
 		payment = dict(row, outlet_matches=[canonical[i]["outlet_key"] for i in sorted(matches)])
 		if len(matches) == 1:
 			(index,) = matches
-			payment["outlet"] = payment["outlet_id"] = keys[index]
+			payment["outlet"] = keys[index]
+			payment["outlet_id"] = profile or keys[index]
 			if not profile:
 				payment["legacy_outlet"] = True
 		elif profile or label:
@@ -444,7 +453,16 @@ def _canonical_outlets(summary):
 	return dict(summary, outlets=canonical, payments_by_mode=resolved)
 
 
-def _normalize_revenue(result, places):
+def _without_outlet_keys(value):
+	if isinstance(value, dict):
+		return {key: _without_outlet_keys(item) for key, item in value.items() if key != "outlet_key"}
+	if isinstance(value, list):
+		return [_without_outlet_keys(item) for item in value]
+	return value
+
+
+def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False):
+	"""Normalize provider revenue. Entity keys are only used by internal sales joins."""
 	from kamra.ledger import _round_currency
 
 	refs = result.get("folio_source_refs", [])
@@ -456,7 +474,8 @@ def _normalize_revenue(result, places):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
 		# Keep the resolved ID explicit for consumers reconciling this summary.
 		out["outlet_id"] = out["outlet"]
-		out["outlet_key"] = row["outlet_key"]
+		if _include_internal_keys:
+			out["outlet_key"] = row["outlet_key"]
 		if row.get("legacy_outlet"):
 			out["legacy_outlet"] = True
 		if "outlet_label" in row:
@@ -507,12 +526,13 @@ def _normalize_revenue(result, places):
 	if result.get("available") is False:
 		summary.update(available=False, reason=result.get("reason") or "provider reported day unavailable")
 	if "by_date" in result:
-		summary["by_date"] = result["by_date"]
+		summary["by_date"] = result["by_date"] if _include_internal_keys else _without_outlet_keys(result["by_date"])
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
-		matches = raw["outlet_matches"]
-		payment["outlet_key"] = matches[0] if len(matches) == 1 else None
+		if _include_internal_keys:
+			matches = raw["outlet_matches"]
+			payment["outlet_key"] = matches[0] if len(matches) == 1 else None
 		if "outlet_id" in raw or "pos_profile" in raw:
-			payment["outlet_id"] = raw["outlet"]
+			payment["outlet_id"] = _outlet_id(raw)
 		for field in ("outlet_label", "legacy_outlet"):
 			if field in raw:
 				payment[field] = raw[field]
@@ -526,6 +546,9 @@ def _normalize_revenue(result, places):
 		if "customer_group" in raw:
 			posting["customer_group"] = _text_value(raw, "customer_group", nullable=True)
 	return summary
+
+
+_normalize_revenue = normalize_erp_outlet_summary
 
 
 def _optional_lines(method, key, property, start, end, text, amounts, *, balance_fields=()):

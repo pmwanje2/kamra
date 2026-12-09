@@ -87,6 +87,8 @@ def _entity_key(row, fallback):
 
 
 def _snapshot(summary, places):
+	from frappe import _
+
 	payments = defaultdict(list)
 	for p in summary["payments_by_mode"]:
 		payments[_entity_key(p, "outlet")].append(
@@ -96,7 +98,7 @@ def _snapshot(summary, places):
 	warnings = []
 	if None in payments:
 		warnings.append(
-			"Some tenders could not be assigned to a single outlet. They are included in the report total."
+			_("Some tenders could not be assigned to a single outlet. They are included in the report total.")
 		)
 	for outlet in summary["outlets"]:
 		row = {key: outlet.get(key, 0) for key in _FIELDS}
@@ -154,10 +156,26 @@ def _index_days(raw):
 
 
 def _roll_up(days, places):
+	# A later business day can confirm an earlier legacy ID/name pair. If both
+	# identities occur on the same day, they represent separate outlet rows.
+	confirmed = {}
+	separate = set()
+	for day in days:
+		daily_keys = {_entity_key(row, "outlet_id") for row in day["outlets"]}
+		for row in day["outlets"]:
+			key = _entity_key(row, "outlet_id")
+			if isinstance(key, str):
+				confirmed[row["outlet_id"], row["outlet"]] = key
+			elif row["outlet_id"] in daily_keys:
+				separate.add(key)
+	for pair in separate:
+		confirmed.pop(pair, None)
+
 	grouped = defaultdict(list)
 	for day in days:
 		for row in day["outlets"]:
-			grouped[_entity_key(row, "outlet_id")].append(row)
+			key = _entity_key(row, "outlet_id")
+			grouped[confirmed.get(key, key)].append(row)
 	outlets = []
 	for key, rows in grouped.items():
 		row = _totals(rows, places)
@@ -239,7 +257,7 @@ def _daily_summary(raw, places):
 			)
 		outlets.append(row)
 	report = dict(raw, outlets=outlets, payments_by_mode=payments)
-	summary = outlet_checks._normalize_revenue(report, places)
+	summary = outlet_checks.normalize_erp_outlet_summary(report, places, _include_internal_keys=True)
 	# Nested tenders already identify their parent, including legacy outlets with shared labels.
 	if parent_keys:
 		resolved = {
@@ -266,14 +284,14 @@ def sales(property_name, start_date, end_date, by_date=False):
 	places = outlet_checks._places(property_name)
 
 	def read(first, last, *, split=False):
-		summary = outlet_checks.outlet_revenue_summary(property_name, first, last, by_date=split)
+		summary = outlet_checks.outlet_revenue_summary(property_name, first, last, by_date=split, _include_internal_keys=True)
 		if summary is None:
 			raise ValueError("provider unavailable")
 		if summary.get("available") is False:
 			raise ValueError(summary["reason"])
 		return summary
 
-	empty = outlet_checks._normalize_revenue({"outlets": []}, places)
+	empty = outlet_checks.normalize_erp_outlet_summary({"outlets": []}, places)
 	try:
 		summary = read(start, end, split=by_date)
 		result = _snapshot(summary, places)
