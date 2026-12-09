@@ -335,6 +335,58 @@ class TestOutletSales(TestCase):
 				(card,) = result["outlets"][0]["tenders"]
 				self.assertEqual((card["amount"], card["txns"]), (77, 2))
 
+	def test_roll_up_legacy_label_to_later_profile(self):
+		def outlet(amount, **identity):
+			return dict(outlet="Bar", name="Bar", food=amount, beverage=0, total=amount, bills=1, **identity)
+
+		legacy = outlet(40)
+		profile = outlet(37, outlet_id="B1")
+		for first, second in ((legacy, profile), (profile, legacy)):
+			with self.subTest(first=first["total"]):
+				self.provider.return_value = dict(
+					outlets=[outlet(77, outlet_id="B1")],
+					by_date={DAY: {"outlets": [first]}, END: {"outlets": [second]}},
+				)
+				result = sales("Hotel", DAY, END, by_date=True)
+				self.assertEqual(
+					[(r["outlet_id"], r["outlet"], r["net"]) for r in result["outlets"]],
+					[("B1", "Bar", 77)],
+				)
+
+	def test_saved_summary_tenders_share_the_matched_outlets_legacy_flag(self):
+		from kamra.outlet_checks import normalize_erp_outlet_summary
+
+		outlets = [
+			dict(outlet="Bar", name="Bar", food=77, beverage=0, total=77, bills=1),
+			dict(outlet="Kitchen", name="Cafe", outlet_id="Bar", food=99, beverage=0, total=99, bills=1),
+		]
+		payments = [
+			dict(
+				outlet=r["outlet"],
+				outlet_name=r["name"],
+				mode="Card",
+				amount=r["total"],
+				txns=1,
+				is_room_charge=False,
+				is_direct_bill=False,
+			)
+			for r in outlets
+		]
+		saved = normalize_erp_outlet_summary(dict(outlets=outlets, payments_by_mode=payments), 2)
+		for row in saved["outlets"] + saved["payments_by_mode"]:
+			self.assertNotIn("outlet_key", row)
+
+		def identity(row):
+			return row["outlet"], bool(row.get("legacy_outlet"))
+
+		self.assertEqual(
+			{
+				r["name"]: [p["amount"] for p in saved["payments_by_mode"] if identity(p) == identity(r)]
+				for r in saved["outlets"]
+			},
+			{"Bar": [77], "Cafe": [99]},
+		)
+
 	def test_unassigned_tender_warning_is_translated(self):
 		message = (
 			"Some tenders could not be assigned to a single outlet. They are included in the report total."

@@ -263,6 +263,24 @@ class TestCollectionBasis(AuditTestCase):
 			with self.subTest(first_amount=receipts[0]["amount"]):
 				self.assert_outlet_settlements(outlets, receipts, 77, 77)
 
+	def test_second_terminal_names_promoted_legacy_outlet(self):
+		outlet = dict(outlet="Bar", name="Bar", direct_payments=77, bills=2, food=77, beverage=0, total=77)
+		rows = [
+			tender("Card", 40, outlet="T1", outlet_name="Bar", outlet_id="B1"),
+			tender("Card", 37, outlet="T2", outlet_name="Bar"),
+		]
+		named_rows = [dict(row) for row in rows]
+		for row in named_rows:
+			row["name"] = row.pop("outlet_name")
+		for receipts in (rows, rows[::-1], named_rows):
+			raw = dict(outlets=[outlet], payments_by_mode=receipts)
+			bridge, normalized = self.bridge_and_summary_reports(raw)
+			direct = collections(PROP_A, TODAY, TODAY, raw)
+			for path, data in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+				with self.subTest(path=path, first=receipts[0]["outlet"]):
+					self.assertEqual((data["outlets"], data["total"]), (77, 77))
+					self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 2)])
+
 	def test_explicit_receipt_identifies_legacy_aggregate_by_display_name(self):
 		self.assert_outlet_settlements(
 			[dict(outlet="Terminal 1", name="Bar", direct_payments=77)],

@@ -119,6 +119,22 @@ it("uses the saved net average throughout the printed POS sheet", () => {
   expect([...new Set(averages)]).toEqual(["31,191.00"])
 })
 
+it("keeps each saved tender with its outlet when a profile ID equals a legacy label", () => {
+  const pos = sheet({period_payload: undefined, pos_audit: {
+    outlets: [
+      {outlet: "Bar", name: "Bar", total: 77, gross_total: 77, legacy_outlet: true},
+      {outlet: "Bar", name: "Cafe", total: 99, gross_total: 99},
+    ],
+    payments_by_mode: [
+      {outlet: "Bar", mode: "Card", amount: 77, legacy_outlet: true},
+      {outlet: "Bar", mode: "Card", amount: 99},
+    ],
+  }}, "POS & Outlets")
+  const groups = [...pos.querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+  expect(groups.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+    .toEqual([["Card77.00"], ["Card99.00"]])
+})
+
 it("links normalized archive filenames and falls back for paths outside the archive roots", () => {
   const href = (path: string) => sheet({audit: "AUD-1", previous_revision_url: path}, "Night Audit")
     .querySelector("aside a")?.getAttribute("href")
