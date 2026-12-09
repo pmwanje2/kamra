@@ -11,6 +11,7 @@ class TestAdvanceBilledADR(AuditTestCase):
 		res = make_reservation(PROP_A, rt, first, "2026-11-28", status="Checked In", room=make_room(PROP_A, rt, "101"))
 		folio.post_remaining_nights(res)
 		days = [reports._day_stats(PROP_A, day, 1) for day in (first, second)]
-		self.assertEqual([d["room_revenue"] for d in days], [2000, 0])
+		# Each night earns its share of the advance bill.
+		self.assertEqual([d["room_revenue"] for d in days], [1000, 1000])
 		self.assertEqual([d["rooms_sold"] for d in days], [1, 1])
 		self.assertEqual([d["adr"] for d in days], [1000, 1000])
