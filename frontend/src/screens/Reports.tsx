@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
+import { BasisBadge, DepartmentTable, KpiCard, OutletSalesTable, ReconciliationDrawer, RevenueBridge, TrendTable, type TrendDay } from "../components/analytics"
+import type { OutletSalesRow, PeriodPayload } from "../types/analytics"
 import AppLink from "../components/AppLink"
 import { Mail, Plus, Printer, Trash2 } from "lucide-react"
 import { call, getCurrentProperty } from "../lib/api"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { formatDate } from "../lib/utils"
-import { cur, fmtAmount } from "../lib/money"
+import { cur, fmtAmount, roundMoney } from "../lib/money"
 import { useT, serverLang, t as translate } from "../lib/i18n"
 import { useAuth } from "../lib/auth"
 import { SERVICE_ROLE } from "../lib/brand"
@@ -88,6 +90,8 @@ interface Day {
   total_revenue: number
   adr: number
   revpar: number
+  outlet_warning?: { message: string } | null
+  trevpar?: number
   revpax: number
   /** before the night audit, from the rooms in house (in-house basis only) */
   projected_room_revenue?: number
@@ -107,7 +111,8 @@ interface Flash {
   mtd: Day & { occupancy_pct: number }
   movement: { arrivals: number; departures: number; in_house: number; no_shows: number }
   collections: { modes: { mode: string; txns: number; total: number }[]; grand_total: number }
-  trend: Day[]
+  periods?: { today?: PeriodPayload; mtd?: PeriodPayload; ytd?: PeriodPayload }
+  trend: (Day | TrendDay | PeriodPayload)[]
   outlook: { date: string; booked: number; occupancy_pct: number }[]
 }
 
@@ -134,16 +139,16 @@ function downloadText(filename: string, content: string, mime: string) {
 }
 
 function Stat(props: { label: string; value: string; sub?: string }) {
-  useT()
-  return (
-    <div className="rounded-xl border border-line bg-surface px-4 py-3">
-      <div className="text-xl font-semibold">{props.value}</div>
-      <div className="text-[10px] font-medium uppercase tracking-widest text-muted-ink">
-        {translate(props.label)}
-      </div>
-      {props.sub && <div className="mt-0.5 text-xs text-muted-ink">{translate(props.sub)}</div>}
-    </div>
-  )
+  const [open, setOpen] = useState(false)
+  return <>
+    <button type="button" aria-haspopup="dialog" className="rounded-xl border border-line bg-surface px-4 py-3 text-start" onClick={() => setOpen(true)}>
+      <span className="block text-end text-xl font-semibold tabular-nums">{props.value}</span>
+      <span className="block text-xs text-muted-ink">{props.label}</span>
+      {props.sub && <small>{props.sub}</small>}
+    </button>
+    {open && <ReconciliationDrawer title={props.label} value={props.value} steps={props.sub ? [props.sub] : []}
+      items={[{ label: props.label, value: props.value }]} onClose={() => setOpen(false)} />}
+  </>
 }
 
 export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) {
@@ -218,13 +223,16 @@ export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) 
 
   useEffect(() => {
     if (tab !== "flash") return
+    let active = true
+    setFlash(null)
     call<Flash>("kamra.reports.manager_flash", {
       property,
       date: flashDate || undefined,
       from_date: flashFrom && (!flashDate || flashFrom < flashDate) ? flashFrom : undefined,
     })
-      .then(setFlash)
-      .catch((e) => setError((e as Error).message))
+      .then(d => { if (active) setFlash(d) })
+      .catch((e) => { if (active) setError((e as Error).message) })
+    return () => { active = false }
   }, [tab, flashDate, flashFrom, property])
 
   function resetBuilder(ds?: Dataset) {
@@ -1025,7 +1033,7 @@ export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) 
       {tab === "flash" && (
         <FlashPanel
           d={flash}
-          date={flashDate || flash?.report_date || ""}
+          date={flashDate || flash?.report_date || flash?.periods?.today?.to_date || ""}
           setDate={setFlashDate}
           from={flashFrom}
           setFrom={setFlashFrom}
@@ -1046,13 +1054,14 @@ function FlashPanel(props: {
 }) {
   const { d, date, setDate, from, setFrom, t } = props
   if (!d) return <p className="py-10 text-center text-muted-ink">{t("Loading…")}</p>
+  const day = d.periods?.today
   const todayData = d.today
-  const ranged = d.from_date !== d.date
+  const ranged = !!d.from_date && d.from_date !== d.date
 
   return (
     <div>
       {d.outlet_warning && <p role="status">{d.outlet_warning.message}</p>}
-      <p className="mb-2 text-sm">{t("Report date")} · {formatDate(d.report_date)} · {t("Business date")} · {formatDate(d.business_date)} · <strong>{d.basis === "actual" ? t("Actual") : t("Projected")}</strong></p>
+      <p className="mb-2 text-sm">{t("Report date")} · {formatDate(d.report_date ?? day?.to_date)} · {t("Business date")} · {formatDate(d.business_date)} · <strong>{day ? <BasisBadge status={day.status} /> : d.basis === "actual" ? t("Actual") : t("Projected")}</strong></p>
       <div className="mb-4 flex flex-wrap justify-end gap-2 print:hidden">
         <input
           type="date"
@@ -1074,6 +1083,7 @@ function FlashPanel(props: {
           <Printer className="size-4" aria-hidden /> {t("Print")}
         </Button>
       </div>
+      {d.periods?.today ? <CanonicalFlash d={d} day={d.periods.today} /> : <>
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         <Stat
           label={t("Occupancy")}
@@ -1115,71 +1125,48 @@ function FlashPanel(props: {
           })}
         />
       </div>
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div>
+        <Card>
           <CardHeader>
-            <CardTitle>{ranged ? `${d.from_date} → ${d.date}` : t("Last 14 days")}</CardTitle>
+            <CardTitle>{t("Last 14 days")}</CardTitle>
           </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-line text-left text-xs uppercase tracking-wider text-muted-ink">
-                  <th className="py-1.5 pr-3">{t("Date")}</th>
-                  <th className="py-1.5 pr-3 text-right">{t("Occ %")}</th>
-                  <th className="py-1.5 pr-3 text-right">{t("ADR {cur}", { cur: cur() })}</th>
-                  <th className="py-1.5 pr-3 text-right">{t("RevPAR {cur}", { cur: cur() })}</th>
-                  <th className="py-1.5 text-right">{t("Revenue {cur}", { cur: cur() })}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line-subtle">
-                {d.trend.map((r) => (
-                  <tr key={r.date}>
-                    <td className="py-1.5 pr-3 text-muted-ink">{r.date}</td>
-                    <td className="py-1.5 pr-3 text-right">{r.occupancy_pct}</td>
-                    <td className="py-1.5 pr-3 text-right">{inr(r.adr)}</td>
-                    <td className="py-1.5 pr-3 text-right">{inr(r.revpar)}</td>
-                    <td className="py-1.5 text-right">
-                      {r.total_revenue == null ? t("Not verified") : inr(r.total_revenue)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </CardContent>
+          <CardContent><FlashTrend flash={d} /></CardContent>
         </Card>
-        <div className="space-y-4">
-          <Card>
+      </div>
+      </>}
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {d.movement && <Card>
             <CardHeader>
               <CardTitle>{t("Movement")}</CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 gap-2 text-sm">
               <div>
                 {t("Arrivals")}{" "}
-                <span className="float-right font-medium">{d.movement.arrivals}</span>
+                <span className="float-right font-medium">{d.movement?.arrivals}</span>
               </div>
               <div>
                 {t("Departures")}{" "}
-                <span className="float-right font-medium">{d.movement.departures}</span>
+                <span className="float-right font-medium">{d.movement?.departures}</span>
               </div>
               <div>
                 {t("In-house")}{" "}
-                <span className="float-right font-medium">{d.movement.in_house}</span>
+                <span className="float-right font-medium">{d.movement?.in_house}</span>
               </div>
               <div>
                 {t("No-shows")}{" "}
-                <span className="float-right font-medium">{d.movement.no_shows}</span>
+                <span className="float-right font-medium">{d.movement?.no_shows}</span>
               </div>
             </CardContent>
-          </Card>
-          <Card>
+          </Card>}
+          {d.collections && <Card>
             <CardHeader>
               <CardTitle>{t("Collections")}</CardTitle>
             </CardHeader>
             <CardContent className="text-sm">
-              {d.collections.modes.length === 0 && (
+              {(d.collections?.modes ?? []).length === 0 && (
                 <p className="text-muted-ink">{t("Nothing collected yet.")}</p>
               )}
-              {d.collections.modes.map((m) => (
+              {(d.collections?.modes ?? []).map((m) => (
                 <div key={m.mode} className="flex justify-between py-0.5">
                   <span>
                     {translate(m.mode)} · {m.txns}
@@ -1194,13 +1181,140 @@ function FlashPanel(props: {
                 <span>{t("Total")}</span>
                 <span>
                   {cur()}
-                  {inr(d.collections.grand_total)}
+                  {inr(d.collections?.grand_total ?? 0)}
                 </span>
               </div>
             </CardContent>
-          </Card>
-        </div>
+          </Card>}
       </div>
     </div>
   )
+}
+
+function CanonicalFlash({ d, day }: { d: Flash; day: PeriodPayload }) {
+  const { t } = useT()
+  const periods = [day, d.periods?.mtd, d.periods?.ytd].filter((p): p is PeriodPayload => !!p)
+  const amount = (n: number) => fmtAmount(n, day.currency)
+  const rooms = day.rooms
+  const lines = (entries: [string, number][]) => entries.map(([label, n]) => ({ label: t(label), value: amount(n) }))
+  const cards = [
+    { title: "Earned room revenue", value: amount(rooms.earned), items: lines([
+      ["Billed in period", rooms.billed], ["Less: Billed ahead for future nights", -rooms.deferral.billed_ahead],
+      ["Plus: Released from prior billing", rooms.deferral.released],
+    ]) },
+    { title: "Total Operating Revenue", value: amount(day.total_revenue), items: lines([
+      ...day.departments.map((r): [string, number] => [r.name, r.net]),
+      ["Allowances", Object.values(day.allowances).reduce((sum, n) => sum + n, 0)],
+    ]) },
+    { title: "Occupancy", value: rooms.occupancy_pct + "%", items: [
+      { label: t("Occupied"), value: rooms.occupied },
+      { label: t("Sellable rooms"), value: day.supply.sellable },
+    ] },
+    { title: "ADR", value: amount(rooms.adr), items: [
+      { label: t("Earned room revenue"), value: amount(rooms.earned) },
+      { label: t("Rooms sold"), value: rooms.sold },
+    ] },
+    { title: "RevPAR", value: amount(rooms.revpar), items: [
+      { label: t("Earned room revenue"), value: amount(rooms.earned) },
+      { label: t("Sellable rooms"), value: day.supply.sellable },
+    ] },
+  ]
+  return <section className="space-y-4">
+    <p>{t("Available (USALI)")} · {day.supply.usali}　{t("Sellable rooms")} · {day.supply.sellable}</p>
+    <div className="grid gap-3 md:grid-cols-3">
+      {cards.map(card => <div key={card.title} className="relative [&_button[aria-haspopup=dialog]]:after:absolute [&_button[aria-haspopup=dialog]]:after:inset-0">
+        <KpiCard title={t(card.title)} value={card.value} basis={day.currency} status={day.status}
+          reconciliation={{ steps: [], items: card.items }} />
+      </div>)}
+    </div>
+    <DepartmentTable periods={periods} />
+    <FlashOutlets day={day} />
+    <RevenueBridge period={day} />
+    <FlashTrend flash={d} />
+  </section>
+}
+
+type FlashTrendRow = Day | TrendDay | PeriodPayload
+
+function trendDate(row: FlashTrendRow) {
+  return "date" in row ? row.date : row.to_date
+}
+
+function FlashTrend({ flash }: { flash: Flash }) {
+  const { t } = useT()
+  const end = flash.report_date ?? flash.periods?.today?.to_date ?? flash.date
+  const dates = useMemo(() => Array.from({ length: 14 }, (_, i) =>
+    new Date(Date.parse(end) - (13 - i) * 864e5).toISOString().slice(0, 10)), [end])
+  const [extra, setExtra] = useState<FlashTrendRow[]>([])
+  const property = getCurrentProperty()
+  useEffect(() => {
+    let active = true
+    setExtra([])
+    const supplied = new Set((flash.trend ?? []).map(trendDate))
+    if (dates.some(date => !supplied.has(date))) {
+      call<Flash>("kamra.reports.manager_flash", { property, from_date: dates[0], date: end })
+        .then(d => { if (active) setExtra(d.trend ?? []) })
+        .catch((e: Error) => { if (active) setExtra(dates.map(date => ({ date, period: null, reason: e.message }))) })
+    }
+    return () => { active = false }
+  }, [dates, end, flash, property])
+  const rows = new Map([...extra, ...(flash.trend ?? [])].map(r => [trendDate(r), r]))
+  const day = flash.periods?.today
+  if (day?.from_date === end && day.to_date === end) {
+    const current = rows.get(end)
+    if (!current || !("period" in current && current.period)) rows.set(end, day)
+  }
+  const days = dates.map(date => rows.get(date) ?? { date, period: null, reason: "No data" })
+  if (!days.some(r => "rooms_sold" in r)) {
+    return <TrendTable days={days.map(r => "period" in r ? r : { date: trendDate(r), period: r as PeriodPayload })} />
+  }
+  return <div className="overflow-x-auto"><table className="w-full text-sm"><caption>{t("Daily performance")}</caption>
+    <thead><tr>{["Date", "Rooms sold", "Occupancy %", "Room revenue", "Food & Beverage", "Total revenue", "ADR", "RevPAR", "TRevPAR", "Status"].map(k => <th key={k}>{t(k)}</th>)}</tr></thead>
+    <tbody>{days.map(row => {
+      const date = trendDate(row)
+      const p = "rooms" in row ? row : "period" in row ? row.period : null
+      const legacy = "rooms_sold" in row ? row : null
+      const reason = legacy ? legacy.outlet_warning?.message ?? (legacy.total_revenue == null ? "Outlet totals unavailable" : "") : "reason" in row ? row.reason : ""
+      const numbers = [legacy?.room_revenue ?? p?.rooms.earned, legacy?.fnb_revenue ?? (p && !("outletUnavailable" in row && row.outletUnavailable) ? p.outlets.reduce((sum, o) => sum + o.net, 0) : null),
+        legacy?.total_revenue ?? p?.total_revenue, legacy?.adr ?? p?.rooms.adr, legacy?.revpar ?? p?.rooms.revpar, legacy?.trevpar ?? p?.trevpar]
+      return <tr key={date}><th><time dateTime={date}>{date}</time></th>
+        {[legacy?.rooms_sold ?? p?.rooms.sold, legacy?.occupancy_pct ?? p?.rooms.occupancy_pct, ...numbers.map(n => n == null ? "—" : fmtAmount(n, p?.currency))].map((v,i) =>
+          <td key={i} className="text-end tabular-nums">{v ?? "—"}</td>)}
+        <td><BasisBadge status={p?.status ?? (legacy ? date < flash.business_date ? "closed" : "open" : "unavailable")} />
+          {reason && <small className="block rounded bg-warning-subtle text-warning-ink">{t(reason)}</small>}</td></tr>
+    })}</tbody></table></div>
+}
+
+// The base table derives tender balance and always formats average_check.
+// Preserve the supplied ledger balance and the zero-cover state when those differ.
+function FlashOutlets({ day }: { day: PeriodPayload }) {
+  const { t, lang } = useT()
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const rows: (OutletSalesRow & { unreconciled_balance?: number })[] = day.outlets
+  if (rows.every(r => r.covers > 0 && r.unreconciled_balance == null)) return <OutletSalesTable period={day} />
+  const amount = (n: number) => fmtAmount(n, day.currency)
+  const detail = (label: string, value: string) => <div key={label} className="flex justify-between">
+    <dt>{t(label)}</dt><dd className="text-end tabular-nums">{value}</dd></div>
+  return <div className="overflow-x-auto"><table className="w-full"><thead><tr>
+    <th>{t("Outlet")} ({day.currency})</th>{["Net", "Tax (VAT)", "Gross"].map(k => <th key={k} className="text-end">{t(k)}</th>)}
+  </tr></thead>{rows.map(r => {
+    const open = expanded.has(r.outlet)
+    const balance = r.unreconciled_balance ?? roundMoney(r.gross - r.tenders.reduce((s,v) => s + v.amount, 0), day.currency)
+    const values: [string, string][] = [
+      ["Food", amount(r.food)], ["Non-Alcoholic Beverage", amount(r.non_alcoholic_beverage)], ["Alcohol", amount(r.alcohol)],
+      ["Other", amount(r.other)], ["Unclassified", amount(r.unclassified)], ["Bills", r.bills.toLocaleString(lang)],
+      ["Covers", r.covers.toLocaleString(lang)], ["Average check", r.covers ? amount(r.average_check) : "—"],
+      ["Net per cover", r.covers ? amount(r.net / r.covers) : "—"], ["Item Discounts", amount(r.item_discount)], ["Order Discounts", amount(r.order_discount)],
+    ]
+    const tenders = new Map<string, number>()
+    for (const tender of r.tenders) tenders.set(tender.mode, (tenders.get(tender.mode) ?? 0) + tender.amount)
+    return <tbody key={r.outlet}><tr><th><button type="button" aria-expanded={open} onClick={() => {
+      const next = new Set(expanded)
+      if (open) next.delete(r.outlet)
+      else next.add(r.outlet)
+      setExpanded(next)
+    }}>{r.outlet}</button></th>{[r.net,r.tax,r.gross].map((n,i) => <td key={i} className="text-end tabular-nums">{amount(n)}</td>)}</tr>
+    {open && <tr><td colSpan={4}><dl>{values.map(([k,v]) => detail(k,v))}</dl><h3>{t("Tender mix")}</h3>
+      <dl>{Array.from(tenders, ([k,v]) => detail(k, amount(v)))}{balance !== 0 && detail("Unreconciled Balance", amount(balance))}</dl></td></tr>}</tbody>
+  })}</table></div>
 }
