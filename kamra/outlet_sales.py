@@ -80,26 +80,38 @@ def _averages(row, places):
 		)
 
 
+def _entity_key(row, fallback):
+	key = row.get("outlet_key", row[fallback])
+	# JSON summaries represent legacy (label, name) keys as arrays.
+	return tuple(key) if isinstance(key, list) else key
+
+
 def _snapshot(summary, places):
 	payments = defaultdict(list)
 	for p in summary["payments_by_mode"]:
-		payments[p["outlet"]].append(
+		payments[_entity_key(p, "outlet")].append(
 			{"mode": p["mode"], "class": _tender_class(p), "amount": p["amount"], "txns": p["txns"]}
 		)
 	rows = []
 	warnings = []
+	if None in payments:
+		warnings.append(
+			"Some tenders could not be assigned to a single outlet. They are included in the report total."
+		)
 	for outlet in summary["outlets"]:
 		row = {key: outlet.get(key, 0) for key in _FIELDS}
 		net = outlet["total"]
+		key = _entity_key(outlet, "outlet")
 		row.update(
 			outlet=outlet["name"],
 			outlet_id=outlet["outlet"],
+			outlet_key=key,
 			net=net,
 			gross=outlet["gross_total"],
 			non_alcoholic_beverage=outlet.get(
 				"non_alcoholic_beverage", _round_currency(outlet["beverage"] - row["alcohol"], places)
 			),
-			tenders=_aggregate_tenders(payments[outlet["outlet"]]),
+			tenders=_aggregate_tenders(payments[key]),
 		)
 		paid = sum(Decimal(str(t["amount"])) for t in row["tenders"])
 		outstanding = Decimal(str(row["gross"])) - paid
@@ -114,7 +126,7 @@ def _snapshot(summary, places):
 		rows.append(row)
 	return {
 		"outlets": rows,
-		"tenders": _aggregate_tenders(p for row in rows for p in row["tenders"]),
+		"tenders": _aggregate_tenders(t for group in payments.values() for t in group),
 		"taxes": summary["taxes_by_account"],
 		"postings": list(dict.fromkeys(summary["folio_source_refs"])),
 		"totals": _totals(rows, places),
@@ -145,12 +157,13 @@ def _roll_up(days, places):
 	grouped = defaultdict(list)
 	for day in days:
 		for row in day["outlets"]:
-			grouped[row["outlet_id"]].append(row)
+			grouped[_entity_key(row, "outlet_id")].append(row)
 	outlets = []
-	for outlet_id, rows in grouped.items():
+	for key, rows in grouped.items():
 		row = _totals(rows, places)
 		row.update(
-			outlet_id=outlet_id,
+			outlet_id=rows[0]["outlet_id"],
+			outlet_key=key,
 			outlet=rows[0]["outlet"],
 			tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]),
 		)
@@ -192,9 +205,16 @@ def _daily_summary(raw, places):
 	# each outlet; older summaries put payment lines alongside the outlets.
 	outlets = []
 	payments = list(raw.get("payments_by_mode", []))
+	nested_start = len(payments)
+	parent_keys = []
 	for item in raw["outlets"]:
 		row = dict(item)
 		row.setdefault("name", row["outlet"])
+		# Flat daily rows may be serialized sales rows with a separate legacy key.
+		key = _entity_key(row, "outlet")
+		if isinstance(key, tuple):
+			row["outlet_label"], row["name"] = key
+			row["legacy_outlet"] = True
 		if "beverage" not in row:
 			row["beverage"] = row.get("non_alcoholic_beverage", 0) + row.get("alcohol", 0)
 		if "net" in row:
@@ -202,10 +222,15 @@ def _daily_summary(raw, places):
 		if "gross" in row:
 			row.setdefault("gross_total", row["gross"])
 		for tender in row.get("tenders", []):
+			parent_keys.append(outlet_checks._outlet_identity(row, "name").entity_key)
 			payments.append(
 				{
 					"outlet": row["outlet"],
-					"outlet_id": outlet_checks._outlet_id(row),
+					**{
+						k: row[k]
+						for k in ("outlet_id", "pos_profile", "outlet_label", "legacy_outlet")
+						if k in row
+					},
 					"outlet_name": row["name"],
 					"is_direct_bill": False,
 					"is_room_charge": False,
@@ -214,7 +239,16 @@ def _daily_summary(raw, places):
 			)
 		outlets.append(row)
 	report = dict(raw, outlets=outlets, payments_by_mode=payments)
-	return _snapshot(outlet_checks._normalize_revenue(report, places), places)
+	summary = outlet_checks._normalize_revenue(report, places)
+	# Nested tenders already identify their parent, including legacy outlets with shared labels.
+	if parent_keys:
+		resolved = {
+			outlet_checks._outlet_identity(row, "name").entity_key: row["outlet_key"]
+			for row in summary["outlets"]
+		}
+		for payment, key in zip(summary["payments_by_mode"][nested_start:], parent_keys, strict=True):
+			payment["outlet_key"] = resolved[key]
+	return _snapshot(summary, places)
 
 
 def sales(property_name, start_date, end_date, by_date=False):
@@ -282,7 +316,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 	if summary is empty or len(covered) == (end - start).days + 1:
 		rows = _roll_up(covered, places)
 		totals = _totals(rows, places)
-		tenders = _aggregate_tenders(t for row in rows for t in row["tenders"])
+		tenders = _aggregate_tenders(t for day in covered for t in day["tenders"])
 		if summary is not empty and (
 			totals != result["totals"]
 			or sorted(tenders, key=_tender_key) != sorted(result["tenders"], key=_tender_key)

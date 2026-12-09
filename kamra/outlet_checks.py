@@ -334,6 +334,8 @@ def _canonical_outlets(summary):
 	by_label = {}
 	for index, entity in enumerate(entities):
 		by_label.setdefault(entity.label, set()).add(index)
+		if entity.name:
+			by_label.setdefault(entity.name, set()).add(index)
 
 	def matching_names(candidates, name):
 		if not name:
@@ -347,8 +349,7 @@ def _canonical_outlets(summary):
 	proposals = {}
 	owners = {}
 	for profile, label, name in receipts:
-		key = profile or label
-		if not key or key in known_keys:
+		if not profile or profile in known_keys:
 			continue
 		candidates = matching_names(by_label.get(label, set()), name)
 		if not candidates and name:
@@ -356,8 +357,8 @@ def _canonical_outlets(summary):
 		if len(candidates) == 1:
 			(index,) = candidates
 			if not entities[index].profile:
-				proposals.setdefault(index, set()).add(key)
-				owners.setdefault(key, set()).add(index)
+				proposals.setdefault(index, set()).add(profile)
+				owners.setdefault(profile, set()).add(index)
 
 	by_id = {}
 	canonical = []
@@ -370,9 +371,9 @@ def _canonical_outlets(summary):
 				keys[index] = key
 		key = keys[index]
 		by_id.setdefault(key, set()).add(index)
-		if entities[index].name:
-			by_label.setdefault(entities[index].name, set()).add(index)
-		out = dict(row, outlet=key, outlet_key=entities[index].entity_key)
+		# A confirmed profile is stable across days even if a later aggregate declares it directly.
+		entity_key = key if key != label else entities[index].entity_key
+		out = dict(row, outlet=key, outlet_key=entity_key)
 		if not profile:
 			out["legacy_outlet"] = True
 		if label != key:
@@ -394,13 +395,28 @@ def _canonical_outlets(summary):
 			if len(matches) == 1:
 				by_label.setdefault(label, set()).update(matches)
 
+	# A legacy key/name receipt may identify a label-only outlet even without
+	# a declared profile. Keep this evidence as an alias, separate from promotion.
+	legacy_aliases = {}
+	for profile, label, name in receipts:
+		if profile or not label or not name or label in by_label or label in by_id:
+			continue
+		matches = {
+			i
+			for i in matching_names(by_label.get(name, set()), name)
+			if entities[i].label == name and not entities[i].profile and i not in proposals
+		}
+		if len(matches) == 1:
+			legacy_aliases.setdefault(label, set()).update(matches)
+	by_label.update(legacy_aliases)
+
 	resolved = []
 	for row, (profile, label, name) in zip(payments, receipts, strict=True):
 		if profile:
 			matches = profile_matches(profile, name)
 		else:
 			matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
-		payment = dict(row, outlet_matches=[entities[i].entity_key for i in sorted(matches)])
+		payment = dict(row, outlet_matches=[canonical[i]["outlet_key"] for i in sorted(matches)])
 		if len(matches) == 1:
 			(index,) = matches
 			payment["outlet"] = payment["outlet_id"] = keys[index]
@@ -426,6 +442,7 @@ def _normalize_revenue(result, places):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
 		# Keep the resolved ID explicit for consumers reconciling this summary.
 		out["outlet_id"] = out["outlet"]
+		out["outlet_key"] = row["outlet_key"]
 		if row.get("legacy_outlet"):
 			out["legacy_outlet"] = True
 		if "outlet_label" in row:
@@ -478,6 +495,8 @@ def _normalize_revenue(result, places):
 	if "by_date" in result:
 		summary["by_date"] = result["by_date"]
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
+		matches = raw["outlet_matches"]
+		payment["outlet_key"] = matches[0] if len(matches) == 1 else None
 		if "outlet_id" in raw or "pos_profile" in raw:
 			payment["outlet_id"] = raw["outlet"]
 		for field in ("outlet_label", "legacy_outlet"):
