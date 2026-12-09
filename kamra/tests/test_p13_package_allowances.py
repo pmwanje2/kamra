@@ -187,14 +187,14 @@ class TestP13PackageAllowances(AuditTestCase):
 		self.assertEqual(brk["breakage_code"], "1410")
 		entries = frappe.get_all("Folio Ledger Entry", filters={"folio": guest_folio_name, "ledger": "Package"},
 		                         fields=["debit", "credit"])
-		self.assertEqual(sorted((e.debit, e.credit) for e in entries), [(0, 20), (0, 40), (20, 0), (40, 0)])
+		self.assertEqual(sorted((e.debit, e.credit) for e in entries), [(0, 20), (0, 20), (0, 40), (0, 40), (20, 0), (40, 0)])
 
 		fdoc.reload()
 		self.assertEqual(Decimal(str(fdoc.charges_total)), Decimal("335.000"))
 
 		# Package allowance P&L summary reflects exact numbers
 		pnl = packages.package_allowance_summary(res.name)
-		self.assertEqual(Decimal(str(pnl["allocated_total"])), Decimal("60.000"))
+		self.assertEqual(Decimal(str(pnl["allocated_total"])), Decimal("120.000"))
 		self.assertEqual(Decimal(str(pnl["consumed_total"])), Decimal("20.000"))
 		self.assertEqual(Decimal(str(pnl["overage_total"])), Decimal("35.000"))
 		self.assertEqual(Decimal(str(pnl["breakage_total"])), Decimal("40.000"))

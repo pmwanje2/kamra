@@ -3341,5 +3341,8 @@ These documents were emailed within the last 60 seconds.,Ces documents ont été
 Billing documents for {0},Documents de facturation pour {0}
 These billing documents have no permitted recipient in common.,Ces documents de facturation n’ont aucun destinataire autorisé en commun.
 Choose only recipients linked to every selected document.,Choisissez uniquement des destinataires associés à chaque document sélectionné.
+Valid Until,Valable jusqu’au
+The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
+Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
 Discount Submission Result,Résultat de la demande de remise
