@@ -650,3 +650,46 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		folio.void_charge(bill.name, charge.name, "Reverse the separately billed breakfast")
 		self.apply_preview(res)
 		self.assertEqual(restored.reload().allocated_amount, 0)
+
+	def check_basis_change_backfill(self, *, sold_basis, sold_rhythm, sold_unit, edited_basis, expected_days):
+		plan = self.plan()
+		element = plan.package_elements[0]
+		element.update({"allowance_basis": sold_basis, "posting_rhythm": sold_rhythm,
+		                "unit_allowance": sold_unit, "included_in_rate": 0})
+		res, bill = self.post(plan)
+		self.assertTrue(folio.post_room_night(res, d(1)))
+		source = f"pkg:{res.name}:{element.name}:"
+		charges = [c for c in bill.reload().charges if (c.idempotency_key or "").startswith(source)]
+		self.assertEqual([(str(c.stay_date), c.amount) for c in charges], [(day, 20) for day in expected_days])
+		for charge in charges:
+			row = frappe.get_doc("Reservation Package Allowance", {"idempotency_key": charge.idempotency_key})
+			frappe.db.delete("Folio Ledger Entry", {"ledger": "Package", "source_name": row.name})
+			frappe.db.delete("Reservation Package Allowance", {"name": row.name})
+		element.db_set({"allowance_basis": edited_basis, "posting_rhythm": "Every Night",
+		                "included_in_rate": 1, "unit_allowance": 100})
+
+		preview = packages.reconcile_package_allowances(res.name)
+		self.assertEqual([(r["night_date"], r["amount"]) for r in preview["missing"]],
+		                 [(day, 20) for day in expected_days])
+		packages.reconcile_package_allowances(res.name, "apply", preview_digest=preview["preview_digest"])
+		keys = [c.idempotency_key for c in charges]
+		rows = frappe.get_all("Reservation Package Allowance", filters={"reservation": res.name},
+			fields=["name", "idempotency_key", "included_in_rate", "allocated_amount"], order_by="business_date")
+		self.assertEqual([(r.idempotency_key, r.included_in_rate, r.allocated_amount) for r in rows],
+		                 [(key, 0, 20) for key in keys])
+		entries = {"ledger": "Package", "source_name": ("in", [r.name for r in rows])}
+		self.assertEqual(frappe.db.count("Folio Ledger Entry", entries), len(keys))
+		repeat = self.apply_preview(res)
+		self.assertEqual((repeat["missing"], repeat["adjusted"], repeat["orphan"]), ([], [], []))
+		self.assertEqual(frappe.db.count("Folio Ledger Entry", entries), len(keys))
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["total_remaining"], 20 * len(keys))
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
+
+	def test_reconcile_stay_addon_edited_to_nightly_uses_stay_sale_once(self):
+		self.check_basis_change_backfill(sold_basis="Fixed Per Stay", sold_rhythm="Last Night", sold_unit=20,
+			edited_basis="Per Adult Night", expected_days=[d(1)])
+
+	def test_reconcile_nightly_addon_edited_to_fixed_restores_each_sold_night(self):
+		self.check_basis_change_backfill(sold_basis="Per Adult Night", sold_rhythm="Every Night", sold_unit=10,
+			edited_basis="Fixed Per Stay", expected_days=[d(0), d(1)])
