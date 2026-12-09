@@ -121,6 +121,11 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	        "to_city_ledger": to_city_ledger, "folios": folios}
 
 
+def outstanding_amounts(position: dict) -> tuple[float, float]:
+	"""Amounts still to collect and refund before departure, after eligible holds."""
+	return position["owed"], position.get("unreserved_refund", position["refund_due"])
+
+
 def _plain(msg) -> str:
 	"""A server message without its HTML."""
 	return re.sub(r"<[^>]+>", "", str(msg or "")).strip()
@@ -751,9 +756,8 @@ def _checkout_context(reservation: str) -> dict:
 				"; ".join(a["message"] for a in blocking_co)),
 			"can_override": can_override_blocking_alert()})
 
-	owed, refund_due = pos["owed"], pos["refund_due"]
-	refund_to_settle = pos.get("unreserved_refund", refund_due)
-	settled = owed <= eps and refund_to_settle <= eps
+	owed, refund_to_settle = outstanding_amounts(pos)
+	settled = not (owed or refund_to_settle)
 	hard = [b for b in blockers if b["code"] != "credit_blocked"]
 	credit_stuck = bool(credit and credit["blocked"] and not credit["can_override"])
 	city_total = _r(sum(b for _f, _c, b in pos["to_city_ledger"]), places)
@@ -766,14 +770,15 @@ def _checkout_context(reservation: str) -> dict:
 		as_dict=True) if res.room else None
 	for b in blockers:
 		b.setdefault("amount", 0)
-	if owed > eps:
+	if owed:
 		blockers.append({"code": "owed", "step": "settle", "amount": owed,
 		                 "message": _("Collect {0} before departure.")
 		                 .format(f"{symbol}{_fmt_money(owed, display_places)}")})
-	if refund_to_settle > eps:
+	if refund_to_settle:
+		refund_places = _settlement_places(display_places, refund_to_settle)
 		blockers.append({"code": "refund", "step": "settle", "amount": refund_to_settle,
 		                 "message": _("Refund {0} before departure.")
-		                 .format(f"{symbol}{_fmt_money(refund_to_settle, display_places)}")})
+		                 .format(f"{symbol}{_fmt_money(refund_to_settle, refund_places)}")})
 
 	checkout_charges = _r(sum(f["grand_total"] for f in own), places)
 	will_post = _r(sum(
@@ -835,7 +840,7 @@ def _checkout_context(reservation: str) -> dict:
 			"charges": checkout_charges,
 			"paid": _r(sum(f["paid_total"] for f in own), places),
 			"balance": _r(sum(f["balance"] for f in own), places),
-			"owed": owed, "refund_due": refund_due,
+			"owed": owed, "refund_due": pos["refund_due"],
 			"city_ledger_eligible": city_total,
 			"to_city_ledger": city_total,
 		},

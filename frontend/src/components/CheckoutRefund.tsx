@@ -103,7 +103,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const l1 = !cross && options.lanes.L1.enabled && amount <= options.lanes.L1.limit
   const treasury = caps.some(a => a.id === "request_treasury_refund" && a.enabled)
   const remoteApproval = !l1 && options.lanes.L2?.enabled === false && treasury
-  const noTill = (options.cash_modes ?? []).includes(mode) && !options.cash_payout.enabled
+  const noTill = !local && (options.cash_modes ?? []).includes(mode) && !options.cash_payout.enabled
   const send = (lane: "desk" | "treasury") => run(async pin => {
     if (!source) return
     const intent = JSON.stringify([source.row, source.refundable, options.due, amount, mode, reason, lane, note])

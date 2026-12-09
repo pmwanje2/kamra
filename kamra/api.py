@@ -2275,7 +2275,7 @@ def _home_refund_amount(doc, amount, currency_places, *, receipt_remaining=None,
 	from decimal import InvalidOperation
 	from kamra.ledger import _money, _parse_currency_amount
 
-	if legacy_credit and currency_places == 0 and not doc.get("sales_invoice") and not doc.get("invoice_number"):
+	if legacy_credit and not doc.get("sales_invoice") and not doc.get("invoice_number"):
 		credit = -_money(doc.get("balance"))
 		try:
 			value = _money(amount)
@@ -8305,7 +8305,7 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 	"""
 	if frappe.flags.allow_unsettled_checkout:
 		return []
-	from kamra.checkout import settlement_position
+	from kamra.checkout import outstanding_amounts, settlement_position
 	from kamra.folio import post_remaining_nights
 	from kamra.ledger import _format_currency_amount
 
@@ -8313,7 +8313,7 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 	# the one judgement of what is owed either way, shared with the desk's
 	# check-out sheet (checkout_context)
 	position = settlement_position(doc.name, lock_refunds=True)
-	owed, refund = position["owed"], position.get("unreserved_refund", position["refund_due"])
+	owed, refund = outstanding_amounts(position)
 	to_city_ledger = position["to_city_ledger"]
 	if owed:
 		frappe.throw(_("Cannot check out: {0} is still owed. Collect payment "

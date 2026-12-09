@@ -683,6 +683,7 @@ def options(doc):
 		modes = [mode for mode in modes if payment_tender_type(mode, prop) != "Foreign Cash"]
 	till = till_state(prop)
 	session = till["session"]
+	cash_enabled = bool(session) if bridge else till["open"]
 	fields = [
 		"name",
 		"workflow_state",
@@ -888,7 +889,7 @@ def options(doc):
 			L2=dict(enabled=bool(ready and approvers), approver_role=role, approvers=approvers),
 			L3=dict(enabled=bool(ready and release_edge)),
 		),
-		cash_payout=dict(enabled=bool(session), session=session, why="" if session else "no_open_till"),
+		cash_payout=dict(enabled=cash_enabled, session=session, why="" if cash_enabled else "no_open_till"),
 		checkout_with_pending_refund=int(get_setting(prop, "checkout_with_pending_refund") or 0),
 		pending_requests=pending,
 		actions=actions,
