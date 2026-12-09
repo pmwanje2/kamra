@@ -27,6 +27,32 @@ class TestRoomSupply(AuditTestCase):
 			"from_date": start, "to_date": end, "block_status": "Active",
 		}).insert(ignore_permissions=True)
 
+	def save_pack(self, prop, day, pack):
+		frappe.get_doc({
+			"doctype": "Night Audit Run", "property": prop, "business_date": day,
+			"status": "Completed", "report_pack": json.dumps(pack),
+		}).insert(ignore_permissions=True)
+
+	def test_closed_day_with_unknown_block_and_live_ooo_overlap(self):
+		prop = self.properties[0]
+		blocked, live = self.inventory(prop, 2, "UGX")
+		tomorrow = self.today + timedelta(days=1)
+		self.block(prop, blocked, self.today, tomorrow)
+		frappe.db.set_value("Room", live, "housekeeping_status", "Out of Order")
+		open_day = supply(prop, self.today, self.today)
+		self.assertEqual((open_day["ooo"], open_day["sellable"], open_day["history_complete"]), (2, 0, True))
+
+		# Model a legacy close that did not persist the live-only OOO room as a block.
+		frappe.db.set_value("Property", prop, "business_date", tomorrow)
+		for evidence in ("no pack", "room status only"):
+			with self.subTest(evidence=evidence):
+				if evidence == "room status only":
+					self.save_pack(prop, self.today, {"room_status": {"out_of_order": 1, "out_of_service": 0}})
+				closed = supply(prop, self.today, self.today)
+				self.assertEqual((closed["ooo"], closed["sellable"]), (1, 1))
+				self.assertEqual((closed["history_complete"], closed["days"][0]["history_complete"]),
+				                 (False, False))
+
 	def test_property_nights(self):
 		start = self.today.replace(day=1)
 		for prop, currency, physical, ooo in (
@@ -37,6 +63,11 @@ class TestRoomSupply(AuditTestCase):
 				self.block(prop, room, start, self.today + timedelta(days=1))
 			frappe.db.set_value("Room", rooms[0], "housekeeping_status", "Out of Order")
 			frappe.db.set_value("Room", rooms[-1], "housekeeping_status", "Out of Service")
+			for offset in range((self.today - start).days):
+				self.save_pack(prop, start + timedelta(days=offset), {
+					"room_status": {"out_of_order": 1, "out_of_service": 0},
+					"audit_report": {"periods": [{"room_summary": {"ooo_nights": ooo}}]},
+				})
 		for prop, physical, ooo in ((self.properties[0], 13, 3), (self.properties[1], 8, 1)):
 			result = supply(prop, start, self.today)
 			self.assertTrue(result["history_complete"])
