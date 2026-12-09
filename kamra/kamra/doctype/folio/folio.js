@@ -22,7 +22,8 @@ frappe.ui.form.on("Folio", {
 						args: {...args, folio: frm.doc.name, revenue_groups: [group], idempotency_key: key},
 					});
 					dialog.hide();
-					frappe.show_alert(message.pending ? __("Pending") : __("Posted"));
+					const rejected = message.results?.some(line => line.status === "Rejected");
+					frappe.show_alert(message.pending ? __("Pending") : rejected ? __("Rejected") : __("Posted"));
 					await frm.reload_doc();
 				},
 			});

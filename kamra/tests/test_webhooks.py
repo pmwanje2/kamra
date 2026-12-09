@@ -387,6 +387,7 @@ class MoneyEventsTestCase(_WebhookCase):
 		self.assertEqual(len(voided), 1)
 		self.assertEqual((voided[0]["charge"]["row"], voided[0]["charge"]["amount"],
 		                  voided[0]["reason"]), (row, 450.0, "Wrong room"))
+		api.add_folio_charge(folio, "Misc", "Stay room charge", 500, gst_rate=0)
 		with patch("kamra.api._allowance_needs_approval", return_value=False):
 			api.post_allowance(folio, 100, reason="Service recovery")
 		disc = self.fired("folio.discount_applied")

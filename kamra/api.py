@@ -4193,10 +4193,13 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 			frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
 		)
 		if not has_workflow:
-			return _post_allowance(doc.name, amount, text, gst_rate, approver,
-			                       reason_code=reason_code)
+			serial = _post_allowance(doc.name, amount, text, gst_rate, approver, reason_code=reason_code)
+			if idempotency_key:
+				frappe.db.set_value("Allowance Request", {"serial": serial}, "idempotency_key",
+				                    idempotency_key, update_modified=False)
+			return serial
 		now = now_datetime()
-		req = _record_request(now)
+		req = _record_request(now, idempotency_key)
 		serial = _post_allowance(doc.name, amount, text, gst_rate, approver,
 		                         req=req, reason_code=reason_code)
 		frappe.db.set_value(
@@ -4654,14 +4657,13 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 		consume_voucher_use(v.name)
 	response = {"ok": True, "folio": folio, "total": total,
 	            "pending": any(r.get("pending") for r in results), "results": results}
-	if idempotency_key and response["pending"]:
-		# Each tax group can need its own approval. Keep the whole submission
-		# for replay as individual requests are decided.
+	if idempotency_key:
+		# A discount may split across tax groups with different approval outcomes.
+		# Bind all their requests to this submission before releasing the folio lock.
+		replay = {"idempotency_key": idempotency_key, "discount_retry_result": json.dumps(response)}
 		for result in results:
-			if result.get("pending"):
-				frappe.db.set_value("Allowance Request", result["request"], {
-					"idempotency_key": idempotency_key, "discount_retry_result": json.dumps(response),
-				}, update_modified=False)
+			request = result.get("request") or {"serial": result["serial"]}
+			frappe.db.set_value("Allowance Request", request, replay, update_modified=False)
 	return response
 
 
@@ -4822,7 +4824,14 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 	from kamra.localization import money_text
 	if approval_policy.is_agent_origin():
 		frappe.throw(_("An allowance decision needs a manager at the hotel screen."), frappe.PermissionError)
+	# Match posting and replay: lock the parent folio before its request.
+	folio = frappe.db.get_value("Allowance Request", allowance_request, "folio")
+	if not folio:
+		raise frappe.DoesNotExistError(allowance_request)
+	frappe.get_doc("Folio", folio, for_update=True)
 	req = frappe.get_doc("Allowance Request", allowance_request, for_update=True)
+	if req.folio != folio:
+		raise frappe.TimestampMismatchError(allowance_request)
 	if req.status != "Pending":
 		frappe.throw(_("This allowance was already {0}.").format(
 			_(req.status).lower()))
