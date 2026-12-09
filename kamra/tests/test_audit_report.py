@@ -739,13 +739,15 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			res = make_reservation(PROP_A, self.rt, d(5+i), d(6+i))
 			frappe.db.set_value("Reservation", res.name, {"status": status, "check_in_date": TODAY,
 			                    "check_out_date": d(1), "is_day_use": int(status == "Confirmed")})
-		with patch.object(audit_report, "_available_room_nights", return_value=2):
-			day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)
+		# Two sellable rooms share the 200 of revenue. USALI retains all three rooms.
+		spare = frappe.db.get_value("Room", {"property": PROP_A, "room_number": "102"})
+		frappe.db.set_value("Room", spare, "housekeeping_status", "Out of Order")
+		day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)
 		room = day["room_summary"]
 		for key, expected in dict(room_nights=3, ooo_nights=1, available_usali=3, available_sellable=2,
 		                          sold=2, complimentary=1, house_use=1, walk_ins=2, no_shows=1,
 		                          day_use=1, reservations_confirmed=1, reservations_unconfirmed=1,
-		                          adults=4, children=2, avg_guests_per_room=3, trevpar=66.67).items():
+		                          adults=4, children=2, avg_guests_per_room=3, trevpar=100).items():
 			self.assertEqual(room[key], expected, key)
 
 	def _guest_proof(self, day=TODAY, refs=()):
@@ -1000,7 +1002,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		day = audit_report.build(PROP_A, TODAY)["periods"][0]
 		room = day["room_summary"]
 		self.assertEqual((room["available_usali"], room["available_sellable"]), (2, 1))
-		self.assertEqual((room["occupancy_pct"], room["revpar"], room["trevpar"]), (50, 50, 50))
+		# Manager headline ratios use the single sellable room. USALI supply is reported separately.
+		self.assertEqual((room["occupancy_pct"], room["revpar"], room["trevpar"]), (100, 100, 100))
 		self.assertEqual((day["occupancy_pct"], day["revpar"], day["trevpar"]), (100, 100, 100))
 
 	def _maintenance(self, room, start, end):
