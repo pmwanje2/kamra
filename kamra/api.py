@@ -2053,6 +2053,14 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 			action=action, reason_code=reason_code, reason_text=reason_note or reason,
 			new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
 			idempotency_key=(idempotency_key or "").strip()), approver)
+		if action in ("reverse_payment", "reclassify_tender") and isinstance(result, dict) and result.get("reversal"):
+			from kamra.settlement_difference import reverse_linked_difference
+			updated = frappe.get_doc("Folio", folio, for_update=True)
+			payment = next((p for p in doc.payments if p.name == payment_row), None)
+			if payment:
+				reversed_line = reverse_linked_difference(updated, payment)
+				if reversed_line:
+					result["balance"] = reversed_line["balance"]
 		if doc.reservation:
 			from kamra.folio import reconcile_reservation_advance
 
@@ -15697,6 +15705,7 @@ def settlement_difference_preview(folio: str):
 
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
-def clear_settlement_difference(folio: str, idempotency_key: str, expected_modified: str | None = None):
+def clear_settlement_difference(folio: str, idempotency_key: str, expected_modified: str | None = None, pin: str | None = None):
 	from kamra.settlement_difference import clear
+	_pin_guard(folio, pin)
 	return _with_snapshot_retry(lambda: clear(folio, idempotency_key, expected_modified))

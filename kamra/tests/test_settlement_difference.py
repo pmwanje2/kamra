@@ -5,7 +5,13 @@ import frappe
 
 from kamra import api, folio, ledger, settings
 from kamra.tests.audit_fixtures import (
-	PROP_A, TODAY, AuditTestCase, d, make_property, make_reservation, stocked_room_type,
+	PROP_A,
+	TODAY,
+	AuditTestCase,
+	d,
+	make_property,
+	make_reservation,
+	stocked_room_type,
 )
 
 

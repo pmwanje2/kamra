@@ -562,6 +562,7 @@ MODULES: tuple[Module, ...] = (
 				  hint="Payments, invoices, allowances and settlements re-confirm who is acting. Agents are exempt."),
 				S("pin_max_attempts", "Lock a PIN after", "number", 5, min=3, max=5, unit="wrong tries"),
 				S("pin_lock_minutes", "Lock for / stay unlocked for", "number", 15, min=1, max=240, unit="min"),
+				S("fx_difference_amount", "Maximum exchange difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
 				S("fx_difference_pct", "Maximum exchange difference", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
 				S("settlement_difference_amount", "Maximum payment difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
 				S("settlement_difference_pct", "Maximum payment difference percentage", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
@@ -1091,6 +1092,8 @@ def _validate(spec: S, val):
 		try:
 			num = float(val)
 		except (TypeError, ValueError):
+			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
+		if not math.isfinite(num):
 			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
 		if spec.min is not None and num < spec.min:
 			frappe.throw(_("{0} can't be below {1}.").format(_(spec.label), spec.min))
