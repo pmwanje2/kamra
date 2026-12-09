@@ -531,7 +531,13 @@ function LiveFolioView() {
     setRefundBlock(null)
     if (name && data?.folio.name === name && data.stay.status === "Checked Out") {
       call<RefundOptions & { actions: Capability[] }>("kamra.api.refund_options", { folio: name })
-        .then(block => { if (active && block?.pending_requests.length) setRefundBlock({ ...block, folio: name }) })
+        .then(block => {
+          if (!active || !block) return
+          const canRequest = data.folio.status === "Open" && block.due > 0 &&
+            block.actions?.some(a => a.folio === name && !a.hidden && a.enabled &&
+              (a.id === "request_refund" || a.id === "request_treasury_refund"))
+          if (block.pending_requests.length || canRequest) setRefundBlock({ ...block, folio: name })
+        })
         .catch(() => { if (active) setRefundBlock(null) })
     }
     return () => { active = false }

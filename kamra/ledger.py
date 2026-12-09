@@ -3005,6 +3005,9 @@ def quick_checkout(reservation: str, pin: str | None = None):
 	if not folio_name:
 		frappe.throw("No open guest folio.")
 	out = check_out(reservation)
+	if folio_name in out.get("deferred_refund_folios", ()):
+		# check_out admitted this credit under the locked pending-refund policy.
+		return {**out, "deferred_folio": folio_name}
 	close_folio(folio_name, pin=pin)
 	return out
 
@@ -3021,9 +3024,12 @@ def group_checkout(group: str, pin: str | None = None, reservations=None):
 		filters["name"] = ("in", list(reservations))
 	res_names = frappe.get_all("Reservation", filters=filters, pluck="name")
 	results = []
+	from kamra.folio import payment_savepoint
 	for r in res_names:
 		try:
-			results.append({"reservation": r, **quick_checkout(r, pin=pin)})
+			with payment_savepoint():
+				departed = quick_checkout(r, pin=pin)
+			results.append({"reservation": r, **departed})
 		except Exception as e:
 			results.append({"reservation": r, "error": str(e)})
 	return {"results": results}

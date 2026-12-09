@@ -513,6 +513,7 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 
 	def test_later_charge_invalidates_checkout_hold(self):
 		from decimal import Decimal
+
 		from kamra.folio import post_remaining_nights
 		from kamra.settings import write_kv
 
@@ -530,6 +531,7 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 
 	def test_hold_must_fit_original_receipt_even_if_folio_covers_it(self):
 		from decimal import Decimal
+
 		from kamra.folio import post_remaining_nights
 		from kamra.settings import write_kv
 
@@ -545,6 +547,7 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 
 	def test_accounts_manager_can_read_assigned_refund_folio_without_write(self):
 		from unittest.mock import Mock
+
 		from kamra.authz import act_as
 		from kamra.tests.audit_fixtures import ensure_user
 

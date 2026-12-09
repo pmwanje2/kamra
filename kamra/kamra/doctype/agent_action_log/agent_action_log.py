@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-IMMUTABLE_ACTIONS = frozenset({"approval_waived_by_policy", "fixed_rate_set"})
+IMMUTABLE_ACTIONS = frozenset({"approval_waived_by_policy", "fixed_rate_set", "refund.workflow_decision"})
 
 
 class AgentActionLog(Document):

@@ -62,6 +62,7 @@ class GroupBillingTestCase(AuditTestCase):
 
 	def test_group_checkout_keeps_pending_refund_folio_open(self):
 		from decimal import Decimal
+
 		from kamra.settings import write_kv
 		from kamra.tests.audit_fixtures import guest_folio
 

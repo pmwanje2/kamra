@@ -2089,7 +2089,7 @@ def request_folio_refund(folio: str, payment_row: str, amount: float, reason_cod
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Hotel Admin", "Finance", "Accounts Manager")
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Accounts Manager", "Accounts User")
 def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pin=None):
 	from kamra.refunds import approve
 	return approve(payment_entry, supervisor_user, supervisor_pin)
@@ -2103,7 +2103,7 @@ def pay_out_folio_refund(payment_entry: str, reference_no: str, pin=None):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Hotel Admin", "Finance", "Accounts Manager")
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Accounts Manager", "Accounts User")
 def decide_folio_refund(payment_entry: str, action: str):
 	from kamra.refunds import decide_refund
 	return decide_refund(payment_entry, action)
@@ -5070,7 +5070,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 
 
 @frappe.whitelist()
-@require_roles("Finance", "Front Desk", "Hotel Admin", "Kamra Agent", "Accounts Manager")
+@require_roles("Finance", "Front Desk", "Hotel Admin", "Kamra Agent", "Accounts Manager", "Accounts User")
 def allowance_requests(property: str, status: str = "Pending",
                        folio: str | None = None):
 	"""Allowances waiting for a manager (or decided ones, by status), with
@@ -5875,7 +5875,7 @@ def _folio_bill_company(doc, res):
 
 
 @frappe.whitelist()
-@require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent")
+@require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent", "Accounts Manager", "Accounts User")
 def folio_invoice(folio: str):
 	"""Everything the bill needs to print itself.
 
@@ -5914,11 +5914,16 @@ def folio_invoice(folio: str):
 	from decimal import ROUND_HALF_UP, Decimal
 
 	from kamra import localization as loc
+	from kamra.authz import ADMIN
 	from kamra.folio import _credit_projections, active_billing_contract, reference_currency
 	from kamra.ledger import _currency_places, _money, _round_currency, _settlement_places, credited_total
-	from kamra.refunds import pending_status
+	from kamra.refunds import approvals, pending_status
 
 	doc = frappe.get_doc("Folio", folio)
+	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Night Auditor", "Kamra Agent"}):
+		# Accounting approvers have a read-only invoice view for their eligible requests.
+		if not approvals(doc.property, folio):
+			frappe.throw(_("Not permitted"), frappe.PermissionError)
 	prop = frappe.get_doc("Property", doc.property)
 	# an Account folio (raised on a company's AR account) has no stay
 	try:
@@ -8447,6 +8452,8 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 		               "refund before departure.").format(
 			_format_currency_amount(doc.property, refund)),
 		             title=_("Settle before check-out"))
+	if position.get("refund_due"):
+		doc.flags.deferred_refund_folios = [f["name"] for f in position["folios"] if f["balance"] < 0]
 	# nothing moves until the guest's side is settled - and the company's
 	# credit is checked once for everything the stay bills to it
 	from kamra.credit import enforce_company_credit
@@ -8803,6 +8810,8 @@ def check_out(reservation: str, credit_override_reason: str | None = None,
 	log_action("check_out", "Reservation", doc.name, doc.property,
 	           rationale=f"{doc.guest_name} departed")
 	out = {"ok": True, "reservation": doc.name, "pending_revocations": pending}
+	if doc.flags.deferred_refund_folios:
+		out["deferred_refund_folios"] = doc.flags.deferred_refund_folios
 	if credit:
 		out["credit_warnings"] = [
 			{"company": c["company"], "reasons": c["reasons"],

@@ -65,8 +65,10 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	refund_due      what the guest is owed back
 	to_city_ledger  [(folio, company, balance)] check-out will move
 	"""
-	from kamra.folio import project_settlement_balances
-	from kamra.ledger import _money, company_payer_of
+	from kamra.folio import project_settlement_balances, settlement_balance
+	from kamra.ledger import _money, company_payer_of, home_currency
+	from kamra.refunds import checkout_credit, native_ready
+	from kamra.settings import get_setting
 
 	res_prop = frappe.db.get_value("Reservation", reservation, "property")
 	folio_rows = frappe.get_all(
@@ -84,6 +86,8 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	owed = Decimal(0)
 	refund = Decimal(0)
 	pending_refund = Decimal(0)
+	defer_refunds = get_setting(res_prop, "checkout_with_pending_refund") and native_ready()
+	refund_currency = home_currency(res_prop) if defer_refunds else None
 	to_city_ledger: list[tuple[str, str, float]] = []
 	folios = []
 	for f in folio_rows:
@@ -93,7 +97,11 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 			continue
 		# The bridge projection is already rounded. Unlinked legacy folios can
 		# carry real fractional debt even in a whole-unit property currency.
+		refund_doc = f
 		balance = float(f.balance or 0)
+		if refund_currency and lock_refunds:
+			refund_doc = frappe.get_doc("Folio", f.name, for_update=True)
+			balance = float(settlement_balance(refund_doc, for_update=True) or 0)
 		payer = company_payer_of(f) if balance > 0 else None
 		if payer:
 			to_city_ledger.append((f.name, payer, balance))
@@ -101,13 +109,8 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 			owed += _money(balance)
 		elif balance < 0:
 			refund -= _money(balance)
-			from kamra.settings import get_setting
-			if get_setting(res_prop, "checkout_with_pending_refund"):
-				from kamra.ledger import home_currency
-				from kamra.refunds import active_holds, covered_credit, native_ready
-				if native_ready():
-					holds = active_holds(f.name, home_currency(res_prop), lock=lock_refunds, checkout_doc=f)
-					pending_refund += covered_credit(True, _money(-balance), holds)
+		if refund_currency and (balance < 0 or f.folio_type not in ("Group", "Company")):
+			pending_refund += checkout_credit(refund_doc, max(0, _money(-balance)), refund_currency, lock=lock_refunds)
 
 		folios.append({**f, "balance": balance, "city_ledger_company": payer})
 	if frappe.db.exists("DocType", "Security Deposit"):
