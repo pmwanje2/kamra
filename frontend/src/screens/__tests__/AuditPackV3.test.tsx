@@ -129,3 +129,31 @@ it("links normalized archive filenames and falls back for paths outside the arch
   expect(href("/private/files/./Night%20Audit.json")).toBe("/private/files/Night%20Audit.json")
   expect(href("/files/original.json")).toBe("/files/original.json")
 })
+
+describe("average check by outlet in the printed Settlement table", () => {
+  const posRows = [
+    {outlet: "A", name: "Grill", total: 10, bills: 1, covers: 1},
+    {outlet: "B", name: "Grill", total: 20, bills: 1, covers: 1},
+  ]
+  function averages(changes: Record<string, unknown>) {
+    const pos = sheet({pos_audit: {outlets: posRows}, ...changes}, "POS & Outlets")
+    const table = [...pos.querySelectorAll("h4")].find(el => el.textContent === "Settlement")!
+      .parentElement!.querySelector("table")!
+    const index = [...table.querySelectorAll("th")].findIndex(th => th.textContent === "Average check")
+    return [...table.querySelectorAll("tbody tr")].map(tr => [tr.children[0].textContent, tr.children[index].textContent])
+  }
+  it("preserves the two distinct outlet IDs when normalizing saved POS rows", () => {
+    expect(averages({period_payload: undefined})).toEqual([["Grill (A)", "10.00"], ["Grill (B)", "20.00"]])
+  })
+  it("matches an explicit saved average by ID across different row orders", () => {
+    const outlets = [...posRows].reverse().map(r => ({
+      ...fixture.outlets[0], outlet_id: r.outlet, outlet: r.name, covers: 1, bills: 1,
+      average_check: r.total + 1,
+    }))
+    expect(averages({period_payload: {...fixture, outlets}})).toEqual([["Grill (A)", "11.00"], ["Grill (B)", "21.00"]])
+  })
+  it("uses each current row when a name-only snapshot is ambiguous", () => {
+    const outlet = {...fixture.outlets[0], outlet: "Grill", average_check: 99}
+    expect(averages({period_payload: {...fixture, outlets: [outlet]}})).toEqual([["Grill (A)", "10.00"], ["Grill (B)", "20.00"]])
+  })
+})
