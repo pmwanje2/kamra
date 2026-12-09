@@ -276,6 +276,37 @@ class TestRevenueBasis(AuditTestCase):
 			self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"],
 			                  p["departmental_reconciliation"]["variance"]), (10, -10, 0))
 
+	def test_editing_reversal_rationale_preserves_historical_collections(self):
+		from kamra import api
+		from kamra.authz import act_as
+		from kamra.tests.audit_fixtures import ensure_user
+
+		folio, original, supervisor = self.imported_cash_deposit()
+		approval = dict(supervisor_user=supervisor, supervisor_pin="8394")
+		api.correct_folio_payment(folio, original, action_type="partial_refund", refund_amount=10,
+		                          reason_code="REF-OVER", reason_note="Return cash to guest",
+		                          idempotency_key="cutover-paid", **approval)
+		api.correct_folio_payment(folio, original, action_type="reverse_payment",
+		                          reason_code="REV-ERR", reason_note="Correct imported balance",
+		                          idempotency_key="cutover-reverse", **approval)
+
+		def historical_amounts():
+			p = self.period(D1)
+			return (p["collections"]["grand_total"], p["prior_system_advances"],
+			        p["departmental_reconciliation"]["variance"])
+
+		self.assertEqual(historical_amounts(), (-10, 10, 0))
+		log_name = frappe.db.get_value("Agent Action Log", {
+			"reference_doctype": "Folio", "reference_name": folio, "action_type": "reverse_payment",
+		})
+		with act_as(ensure_user("ka1-hotel-admin@example.test", ["Hotel Admin"])):
+			log = frappe.get_doc("Agent Action Log", log_name)
+			log.rationale = "Opening paperwork checked by Finance."
+			log.save()
+
+		self.assertEqual(frappe.db.count("Folio Payment", {"parent": folio}), 3)
+		self.assertEqual(historical_amounts(), (-10, 10, 0))
+
 	def test_mixed_currency_cutover_exclusion_preserves_minor_units(self):
 		doc = self.window(currency="KWD")
 		for kind, reference, currency, fx, home in (
