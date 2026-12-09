@@ -2925,6 +2925,7 @@ This occupancy tier already has a linked item. Use that item to propose its rate
 Choose an enabled non-stock sales item for the room type.,Choisissez un article de vente actif et non stocké pour ce type de chambre.
 {0} adult occupancy,Occupation pour {0} adulte(s)
 Not permitted,Accès refusé
+Not permitted to redeem package credit at this outlet.,Vous n’êtes pas autorisé à utiliser le crédit du forfait dans ce point de vente.
 The sellable unit does not match the booked room type.,L’unité de vente ne correspond pas à la catégorie de chambre réservée.
 Select a room in the booked unit.,Sélectionnez une chambre de l’unité réservée.
 Select a room in a compatible sellable unit.,Sélectionnez une chambre dans une unité de vente compatible.
