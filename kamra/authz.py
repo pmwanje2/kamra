@@ -64,6 +64,10 @@ _PIN_HTTP_FIELDS = {
 	"kamra.settings.save_settings": {"door_lock_secret": "password"},
 	"kamra.api.approve_folio_refund": {"pin_secret": "supervisor_pin"},
 	"kamra.api.request_folio_refund": {"pin_secret": "pin"},
+	"kamra.api.pay_out_folio_refund": {"pin_secret": "pin"},
+	"kamra.api.correct_folio_payment": {
+		"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin", "pin": "pin", "supervisor_pin": "supervisor_pin",
+	},
 	"kamra.api.set_cashier_pin": {"pin_secret": "pin", "current_password": "current_password"},
 	"kamra.api.verify_cashier_pin": {"pin_secret": "pin"},
 	"kamra.api.check_in": {"pin_secret": "supervisor_pin"},
@@ -643,8 +647,8 @@ def prepare_pin_request() -> None:
 	if credentials:
 		_scrub_pin_request_body(request)
 	staged = getattr(request, "environ", {}).pop("kamra.approval_credential", None)
-	if staged and staged[0] == method and isinstance(staged[1], _PinSecret):
-		credentials["pin_secret"] = staged[1]
+	if staged and staged[0] == method:
+		credentials.update(staged[1])
 	frappe.local.kamra_pin_arguments = (method, credentials)
 
 

@@ -2030,8 +2030,8 @@ def payment_correction_options(folio: str, payment_row: str):
 @require_roles("Front Desk", "Finance")
 def correct_folio_payment(folio: str, payment_row: str, action: str | None = None,
                           reason_code: str | None = None, reason: str | None = None,
-                          idempotency_key: str | None = None, pin: str | None = None,
-                          supervisor_pin: str | None = None, supervisor_user: str | None = None,
+                          idempotency_key: str | None = None, pin=None,
+                          supervisor_pin=None, supervisor_user: str | None = None,
                           refund_amount: float | None = None, destination_mode: str | None = None,
                           action_type: str | None = None, reason_note: str | None = None):
 	from kamra.authz import SUPERVISOR_ROLES, verify_supervisor
@@ -2097,9 +2097,9 @@ def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pi
 
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Hotel Admin")
-def pay_out_folio_refund(payment_entry: str, reference_no: str):
+def pay_out_folio_refund(payment_entry: str, reference_no: str, pin=None):
 	from kamra.refunds import payout
-	return payout(payment_entry, reference_no)
+	return payout(payment_entry, reference_no, pin)
 
 
 @frappe.whitelist(methods=["POST"])

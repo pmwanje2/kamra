@@ -16,6 +16,7 @@ interface Pending {
   name: string
   workflow_state: string
   paid_amount: number
+  destination_tender?: string
   mode_of_payment: string
   paid_from_account_currency: string
   kamra_correction_row: string
@@ -28,11 +29,11 @@ export interface RefundOptions {
   enabled_modes: string[]
   cash_modes: string[]
   cross_tender_reasons: { code: string; description: string }[]
-  lanes: { L1: { enabled: boolean; limit: number } }
+  lanes: { L1: { enabled: boolean; limit: number }; L2?: { enabled?: boolean } }
   cash_payout: { enabled: boolean }
   pending_requests: Pending[]
 }
-type Run = (fn: () => Promise<unknown>, money?: boolean) => Promise<void>
+type Run = (fn: (pin?: string) => Promise<unknown>, money?: boolean) => Promise<void>
 
 function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions: Capability[]; busy: boolean; run: Run; retry: () => void}) {
   const { t } = useT()
@@ -41,7 +42,7 @@ function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions
   const [pin, setPin] = useState("")
   const action = (id: string) => actions.find(a => a.id === id && !a.hidden && a.payment_entry === pe.name)
   const payout = action("pay_out_refund")
-  const submit = (method: string, args = {}) => run(() => call(method, {payment_entry: pe.name, ...args}), method === "kamra.api.pay_out_folio_refund")
+  const submit = (method: string, args = {}) => run(pin => call(method, {payment_entry: pe.name, ...args, ...(pin ? {pin_secret:pin} : {})}), method === "kamra.api.pay_out_folio_refund")
   return <article className="space-y-2 border-t pt-3">
     <p>{pe.name} · {t(pe.workflow_state)} · {pe.paid_from_account_currency} {pe.paid_amount} · {pe.mode_of_payment}</p>
     {action("approve_refund")?.enabled && <fieldset className="flex flex-wrap gap-2">
@@ -88,8 +89,10 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const local = caps.some(a => a.id === "refund_local" && a.enabled)
   const request = caps.find(a => a.id === "request_refund")
   const l1 = !cross && options.lanes.L1.enabled && amount <= options.lanes.L1.limit
+  const treasury = caps.some(a => a.id === "request_treasury_refund" && a.enabled)
+  const remoteApproval = !l1 && options.lanes.L2?.enabled === false && treasury
   const noTill = (options.cash_modes ?? []).includes(mode) && !options.cash_payout.enabled
-  const send = (lane: "desk" | "treasury") => run(async () => {
+  const send = (lane: "desk" | "treasury") => run(async pin => {
     if (!source) return
     const intent = JSON.stringify([source.row, source.refundable, options.due, amount, mode, reason, lane, note])
     const key = keys.current.get(intent) || newIdempotencyKey()
@@ -100,10 +103,10 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
       if (result?.refund) receipt(result.refund)
     } else {
       const result = await call<{payment_entry:string; needs_approval:boolean}>("kamra.api.request_folio_refund", {
-        ...args, destination_mode:mode, reason_code:cross ? reason : "REF-OVER", note, lane,
+        ...args, ...(pin ? {pin_secret:pin} : {}), destination_mode:mode, reason_code:cross ? reason : "REF-OVER", note, lane,
       })
       if (lane === "treasury") await call("kamra.api.send_refund_for_release", {payment_entry:result.payment_entry})
-      else if (l1 && !noTill && !result.needs_approval) await call("kamra.api.pay_out_folio_refund", {payment_entry:result.payment_entry, reference_no:ref})
+      else if (l1 && !noTill && !result.needs_approval) await call("kamra.api.pay_out_folio_refund", {payment_entry:result.payment_entry, reference_no:ref, ...(pin ? {pin_secret:pin} : {})})
     }
   })
   const invalid = busy || !options.enabled_modes.includes(mode) || (!local && cross && !reason)
@@ -134,15 +137,15 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
       {local && <label>{t("Reason")}<input value={note} onChange={e => setNote(e.target.value)} /></label>}
       {noTill && <p>{t("Open your till to pay out cash, or refund to how the guest paid.")}</p>}
       {!local && l1 && !noTill && <label>{t("Terminal approval code / receipt reference")}<input value={ref} onChange={e => setRef(e.target.value)} /></label>}
-      <Button disabled={invalid || (local ? !note.trim() : l1 && !noTill && !ref.trim())} onClick={() => void send("desk")}>
-        {local ? t("Refund {amount}", {amount:fmt(amount)}) : l1 && noTill ? t("Request refund") : l1 ? t("Refund {amount} to {mode}", {amount:fmt(amount), mode}) : t("Request supervisor approval")}
+      <Button disabled={invalid || (local ? !note.trim() : l1 && !noTill && !ref.trim())} onClick={() => void send(remoteApproval ? "treasury" : "desk")}>
+        {local ? t("Refund {amount}", {amount:fmt(amount)}) : l1 && noTill ? t("Request refund") : l1 ? t("Refund {amount} to {mode}", {amount:fmt(amount), mode})  : remoteApproval ? t("Send to Approvals / Chat") : t("Request supervisor approval")}
       </Button>
-      {request?.enabled && caps.some(a => a.id === "request_treasury_refund" && a.enabled) && <Button disabled={invalid} onClick={() => void send("treasury")}>{t("Send to Approvals / Chat")}</Button>}
+      {request?.enabled && treasury && !remoteApproval && <Button disabled={invalid} onClick={() => void send("treasury")}>{t("Send to Approvals / Chat")}</Button>}
     </>}
     {options.pending_requests.map(pe => <PendingRequest key={pe.name} pe={pe} actions={caps} busy={busy} run={run} retry={() => {
       keys.current.clear()
       setSelected(pe.kamra_correction_row)
-      setOverride(pe.mode_of_payment)
+      setOverride(pe.destination_tender ?? pe.mode_of_payment)
       setReason("")
       setRef("")
       receiptSelect.current?.focus()

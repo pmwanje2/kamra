@@ -8,12 +8,16 @@ from werkzeug.http import parse_options_header
 from werkzeug.sansio.multipart import Data, Epilogue, Field, File, MultipartDecoder, NeedData
 from werkzeug.wrappers import Request, Response
 
+_CASHIER_FIELDS = {"pin_secret": "pin"}
+_SUPERVISOR_FIELDS = {"pin_secret": "supervisor_pin"}
 _APPROVAL_METHODS = {
-	"kamra.api.check_in": "supervisor_pin",
-	"kamra.api.move_reservation": "supervisor_pin",
-	"kamra.api.move_room": "supervisor_pin",
-	"kamra.api.approve_folio_refund": "supervisor_pin",
-	"kamra.api.request_folio_refund": "pin",
+	"kamra.api.check_in": _SUPERVISOR_FIELDS,
+	"kamra.api.move_reservation": _SUPERVISOR_FIELDS,
+	"kamra.api.move_room": _SUPERVISOR_FIELDS,
+	"kamra.api.approve_folio_refund": _SUPERVISOR_FIELDS,
+	"kamra.api.request_folio_refund": _CASHIER_FIELDS,
+	"kamra.api.pay_out_folio_refund": _CASHIER_FIELDS,
+	"kamra.api.correct_folio_payment": {"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin"},
 }
 
 # Preserve duplicate and malformed parameters that parse_options_header discards.
@@ -116,12 +120,15 @@ def _stage_body(environ, method):
 	if not isinstance(body, dict) or any(
 			not key.isidentifier() or isinstance(value, (dict, list)) for key, value in body.items()):
 		raise BadRequest
-	legacy = body.pop(_APPROVAL_METHODS[method], None)
-	value = body.pop("pin_secret", legacy)
+	credentials = {}
+	for wire, legacy in _APPROVAL_METHODS[method].items():
+		value = body.pop(wire, body.pop(legacy, None))
+		if value is not None:
+			credentials[wire] = _protect_pin(value)
 	if any(key.casefold() in _PIN_FIELDS for key in body):
 		raise BadRequest
-	if value is not None:
-		environ["kamra.approval_credential"] = (method, _protect_pin(value))
+	if credentials:
+		environ["kamra.approval_credential"] = (method, credentials)
 	# Rebuild even a canonical request: denied sessions, error snapshots,
 	# tracebacks and downstream request-body readers only see public fields.
 	payload = json.dumps(body, ensure_ascii=False).encode()

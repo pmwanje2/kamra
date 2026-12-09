@@ -18,6 +18,7 @@ def after_install():
 	ensure_staff_roles()
 	ensure_mcp_roles()
 	ensure_user_fields()
+	ensure_refund_destination_field()
 	ensure_code_masters()
 	ensure_folio_window_index()
 
@@ -31,6 +32,7 @@ def after_migrate():
 	ensure_staff_roles()
 	ensure_mcp_roles()
 	ensure_user_fields()
+	ensure_refund_destination_field()
 	ensure_code_masters()
 	ensure_folio_window_index()
 
@@ -52,6 +54,16 @@ def ensure_code_masters():
 	ensure_masters()
 	ensure_default_reason_codes()
 	ensure_default_transaction_codes()
+
+
+def ensure_refund_destination_field():
+	if frappe.db.exists("DocType", "Payment Entry"):
+		from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+		create_custom_fields({"Payment Entry": [{
+			"fieldname": "kamra_refund_destination", "label": "Requested refund tender", "fieldtype": "Data",
+			"read_only": 1, "set_only_once": 1, "no_copy": 1, "permlevel": 1,
+		}]}, update=True)
 
 
 def ensure_user_fields():

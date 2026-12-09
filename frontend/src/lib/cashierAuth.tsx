@@ -29,14 +29,14 @@ type CashierAuth = {
   /** Ensure unlock window; opens PinPad if needed. Resolves when ready. */
   ensureUnlocked: (transactionProperty?: string) => Promise<void>
   /** Legacy helper: returns pin string only when still needed per-call. */
-  withPin: <T>(fn: (pin?: string) => Promise<T>) => Promise<T>
+  withPin: <T>(fn: (pin?: string) => Promise<T>, forwardEnteredPin?: boolean) => Promise<T>
 }
 
 type PropertyAuth = {
   authenticated: boolean
   statuses: Record<string, PinStatus | null>
   readStatus: (property: string) => Promise<PinStatus>
-  ensureUnlocked: (property: string) => Promise<void>
+  ensureUnlocked: (property: string) => Promise<string | undefined>
 }
 
 const Ctx = createContext<PropertyAuth | null>(null)
@@ -56,7 +56,7 @@ export function CashierAuthProvider({ children }: { children: ReactNode }) {
   const [waiter, setWaiter] = useState<{
     property: string
     status: PinStatus
-    resolve: () => void
+    resolve: (pin: string) => void
     reject: (e: Error) => void
   } | null>(null)
 
@@ -107,7 +107,7 @@ export function CashierAuthProvider({ children }: { children: ReactNode }) {
         await call("kamra.api.verify_cashier_pin", { property: waiter.property, pin })
         await readStatus(waiter.property)
         setWaiter(null)
-        waiter.resolve()
+        waiter.resolve(pin)
       } catch (e) {
         setPadError(serverError(e))
       } finally {
@@ -126,9 +126,9 @@ export function CashierAuthProvider({ children }: { children: ReactNode }) {
       setNewPin("")
       setPadMode(status.has_pin && !status.must_reset ? "unlock" : "enroll")
       setPadError(null)
-      await new Promise<void>((resolve, reject) => setWaiter({ property, status, resolve, reject }))
+      return new Promise<string>((resolve, reject) => setWaiter({ property, status, resolve, reject }))
     })
-    unlockQueue.current = attempt.catch(() => {})
+    unlockQueue.current = attempt.then(() => {}, () => {})
     return attempt
   }, [readStatus])
 
@@ -176,9 +176,10 @@ export function useCashierAuth(transactionProperty?: string): CashierAuth {
     if (!targetProperty) throw new Error(translate("Select a property."))
     await unlock(targetProperty)
   }, [property, unlock])
-  const withPin = useCallback(async <T,>(fn: (pin?: string) => Promise<T>) => {
+  const withPin = useCallback(async <T,>(fn: (pin?: string) => Promise<T>, forwardEnteredPin = false) => {
+    if (forwardEnteredPin && unlock && property) return fn(await unlock(property))
     await ensureUnlocked()
     return fn(undefined)
-  }, [ensureUnlocked])
+  }, [ensureUnlocked, unlock, property])
   return { status: ctx?.statuses[property] ?? null, refresh, ensureUnlocked, withPin }
 }

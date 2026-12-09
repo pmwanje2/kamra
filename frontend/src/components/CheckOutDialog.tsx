@@ -323,8 +323,8 @@ export default function CheckOutDialog(props: {
   const [revocations, setRevocations] = useState<RevocationWarning[]>([])
   const { t } = useT()
   const loc = useLocale(props.property)
-  const { ensureUnlocked } = useCashierAuth(props.property)
   const [loaded, setCtx] = useState<CheckoutContext | null>(null)
+  const { ensureUnlocked, withPin } = useCashierAuth(loaded?.property ?? props.property)
   const ctx = useMemo(() => {
     if (!loaded || props.property === undefined) return loaded
     const modes = new Set(loaded.currency && loaded.currency === loc.currency
@@ -456,6 +456,7 @@ export default function CheckOutDialog(props: {
     late: Boolean(inHouse && ctx?.late_checkout),
     company: Boolean(inHouse && ((ctx?.city_ledger.length ?? 0) > 0 || credit)),
     settle: Boolean(inHouse && ctx && (ctx.collect.length || ctx.refunds.length ||
+      Object.values(ctx.refund ?? {}).some(block => block.pending_requests.length > 0) ||
       settleProblems.length || !ctx.settled)),
     guest: Boolean(inHouse && guestSteps.length),
     confirm: true,
@@ -546,12 +547,15 @@ export default function CheckOutDialog(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkedOut])
 
-  async function run(fn: () => Promise<unknown>, money = true) {
+  async function run(fn: (pin?: string) => Promise<unknown>, money = true, forwardPin = false) {
     setBusy(true)
     setError(null)
     try {
-      if (money && ctx?.pin_required) await ensureUnlocked()
-      await fn()
+      if (money && ctx?.pin_required && forwardPin) await withPin(fn, true)
+      else {
+        if (money && ctx?.pin_required) await ensureUnlocked()
+        await fn()
+      }
     } catch (e) {
       setError(serverError(e))
     } finally {
@@ -1464,7 +1468,7 @@ export default function CheckOutDialog(props: {
 
               {Object.entries(ctx.refund ?? {}).map(([folio, options]) => <CheckoutRefund key={folio}
                 folio={folio} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmt}
-                busy={busy} run={run} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}
+                busy={busy} run={(fn, money) => run(fn, money, true)} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}
               {depositRefunds.length > 0 && (
                 <Section title={t("The guest is owed {amount}", { amount: fmt(refundTotal) })}>
                   <ul className="mb-3 space-y-2 text-sm text-secondary-ink">
