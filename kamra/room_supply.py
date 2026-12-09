@@ -51,7 +51,7 @@ def _closed_counts(property_name, start, end):
 		  AND status IN ('Completed', 'Completed with Warnings')
 		ORDER BY creation""", (property_name, start, end))
 	return {day: (max(int(ooo or 0), int(summary or 0)), int(oos or 0),
-	              oos is not None and (ooo is not None or summary is not None))
+	              oos is not None and (ooo is not None or summary is not None), summary is not None)
 	        for day, ooo, oos, summary in rows}
 
 
@@ -81,12 +81,15 @@ def supply(property_name, start_date, end_date):
 			oos = sum(first <= day and status == "Out of Service" for _, first, status in rooms)
 		ooo = len(ooo_rooms | live_ooo)
 		usali_excluded = sum(lo <= day < hi for _, lo, hi in long_term)
-		complete = day >= open_day or bool(ooo_rooms)
+		complete = day >= open_day
 		if day in closed:
-			saved_ooo, oos, complete = closed[day]
+			saved_ooo, oos, complete, has_union = closed[day]
 			# Legacy snapshots carry aggregate counts. The saved manager summary
 			# includes the block/live union when available.
 			ooo = min(physical, max(ooo, saved_ooo))
+			if not has_union and ooo_rooms and saved_ooo and ooo < physical:
+				# Both sources identify outages, but their overlap is unknown.
+				complete = False
 		days.append(dict(date=day.isoformat(), physical=physical, ooo=ooo, oos=oos,
 		                 sellable=max(0, physical - ooo), usali=physical - usali_excluded,
 		                 history_complete=complete))
