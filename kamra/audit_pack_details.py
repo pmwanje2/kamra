@@ -142,7 +142,10 @@ def room_status(property, bd, stats, os_rooms):
 	        "pax_by_rate_plan": [{"rate_plan": plan, **counts} for plan, counts in plans.items()]}
 
 
-def room_charges(property, bd):
+def room_charges(property, bd, *, billed_ahead=False):
+	service_date = "COALESCE(fc.stay_date,fc.posting_date)"
+	date_filter = (f"fc.posting_date=%(d)s AND {service_date}>%(d)s" if billed_ahead
+	               else f"{service_date}=%(d)s")
 	return frappe.db.sql("""
 		SELECT COALESCE(fc.stay_date,fc.posting_date) AS stay_date, GROUP_CONCAT(DISTINCT f.name) AS folio,
 		       r.name AS reservation, COALESCE(NULLIF(MAX(fc.share_room),''),r.room) AS room,
@@ -150,15 +153,51 @@ def room_charges(property, bd):
 		       r.source, r.company, r.rate_plan, r.rate_category,
 		       ROUND((n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 4) AS rack_variance_pct,
 		       SUM(fc.amount) - n.rate AS posting_variance, SUM(fc.amount) AS posted_rate, SUM(fc.gst_amount) AS tax, SUM(fc.total) AS total,
+		       SUM(IF(fc.posting_date=%(d)s, fc.total, 0)) AS billed_today,
+		       MAX(fc.amount != 0 AND IFNULL(fc.gst_amount,0)=0) AS has_untaxed_charge,
 		       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
 		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
 		  AND r.property=f.property
 		LEFT JOIN `tabReservation Night Rate` n ON n.parent=r.name AND n.stay_date=COALESCE(fc.stay_date,fc.posting_date)
-		WHERE f.property=%(p)s AND fc.posting_date=%(d)s AND fc.charge_type='Room'
+		WHERE f.property=%(p)s AND """ + date_filter + """ AND fc.charge_type='Room'
 		  AND """ + STANDS_ON_ITS_DATE + """
 		GROUP BY COALESCE(r.name,f.name), COALESCE(fc.stay_date,fc.posting_date)
 		ORDER BY r.room, stay_date""", {"p": property, "d": bd}, as_dict=True)
+
+
+def pack_warnings(property, bd, pack, inclusive):
+	from kamra.business_date import get_business_date
+
+	warnings = []
+	day = getdate(bd)
+	day_count, mtd_count = frappe.db.sql("""
+		SELECT COUNT(CASE WHEN fc.posting_date=%(day)s THEN 1 END), COUNT(*)
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+		LEFT JOIN `tabTransaction Code` tc ON tc.name=fc.transaction_code
+		WHERE f.property=%(p)s AND fc.posting_date BETWEEN %(start)s AND %(day)s
+		  AND fc.transaction_code='9100' AND COALESCE(tc.revenue_group,'') IN ('','Adjustment')
+		  AND """ + STANDS_ON_ITS_DATE, {"p": property, "start": day.replace(day=1), "day": day})[0]
+	if mtd_count:
+		warnings.append({"code": "unallocated_9100", "severity": "warning",
+		                 "message": _("Allowance lines have no department mapping"),
+		                 "day_count": day_count, "mtd_count": mtd_count})
+	stats = pack.get("statistics", {})
+	history_flags = [stats.get("history_complete"), stats.get("supply", {}).get("history_complete")]
+	history_flags.extend(period.get("supply", {}).get("history_complete")
+	                     for period in pack.get("audit_report", {}).get("periods", [])[:2])
+	known_flags = [flag for flag in history_flags if flag is not None]
+	history = all(known_flags) if known_flags else None
+	if history is None and day < getdate(get_business_date(property)):
+		history = bool(frappe.db.exists("Room Block", {"property": property, "reason": "Maintenance",
+		                         "from_date": ["<=", bd], "to_date": [">", bd]}))
+	if history is False:
+		warnings.append({"code": "ooo_history_incomplete", "severity": "warning",
+		                 "message": _("Out-of-order room supply history is incomplete")})
+	if inclusive and any(row["has_untaxed_charge"] for key in ("room_charges", "billed_ahead_room_charges")
+	                     for row in pack.get(key, [])):
+		warnings.append({"code": "no_room_vat", "severity": "info", "message": _("No VAT set on room charges")})
+	return warnings
 
 
 def checked_out_settlements(property, bd):
