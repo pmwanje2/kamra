@@ -146,6 +146,9 @@ class TestRevenueBasis(AuditTestCase):
 		                                      amount=-33))
 		reversal.db_insert()
 		ledger.record_payment_ledger(doc, reversal.as_dict(), ledger="Deposit")
+		from kamra.savings import log_action
+		log_action("reverse_payment", "Folio", doc.name, PROP_A,
+		           rationale=f"{original.name}: 33.0 Cash ({reversal.reference})")
 		for start, end, expected in ((D2, D2, -33), (D1, D1, 33), (D1, D2, 0)):
 			p = self.period(start, end)
 			self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (expected, 0))
@@ -196,8 +199,8 @@ class TestRevenueBasis(AuditTestCase):
 				self.assertEqual(reports.range_stats(PROP_A, day, day, 1)["total_revenue"], expected)
 				self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
 
-	def test_reclassifying_opening_deposit_keeps_cutover_attribution(self):
-		from kamra import api, cashier, golive
+	def imported_cash_deposit(self):
+		from kamra import cashier, golive
 		from kamra.tests.audit_fixtures import ensure_user, stocked_room_type
 
 		make_property(PROP_A, business_date=D1, currency="KWD", require_cashier_pin=0)
@@ -208,6 +211,11 @@ class TestRevenueBasis(AuditTestCase):
 		cashier.open_session(PROP_A, 0)
 		supervisor = ensure_user("ka1-manager@example.test", ["Finance"])
 		frappe.get_doc(dict(doctype="Cashier PIN", user=supervisor, pin="8394")).insert()
+		return folio, original, supervisor
+
+	def test_reclassifying_opening_deposit_keeps_cutover_attribution(self):
+		from kamra import api
+		folio, original, supervisor = self.imported_cash_deposit()
 		row = original
 		for mode in ("Bank Transfer", "Cash"):
 			result = api.correct_folio_payment(
@@ -225,6 +233,48 @@ class TestRevenueBasis(AuditTestCase):
 		frappe.db.set_value("Folio Payment", original, "repost_of", row)
 		p = self.period(D1)
 		self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (33.123, 0))
+
+	def test_editing_reason_category_preserves_historical_collections(self):
+		from kamra import api
+		folio, original, supervisor = self.imported_cash_deposit()
+		reason = frappe.get_doc(dict(doctype="Reason Code", code="UT-TENDER", description="Incorrect tender",
+		                             category="Payment Reversal")).insert()
+		api.correct_folio_payment(
+			folio, original, action_type="reclassify_tender", reason_code=reason.name,
+			reason_note="Correct imported tender", destination_mode="Bank Transfer", idempotency_key="cutover-bank",
+			supervisor_user=supervisor, supervisor_pin="8394",
+		)
+
+		def historical_amounts():
+			p = self.period(D1)
+			return (p["prior_system_advances"], p["collections"]["grand_total"],
+			        p["departmental_reconciliation"]["variance"])
+
+		self.assertEqual(historical_amounts(), (33.123, 0, 0))
+		reason.category = "Refund"
+		reason.save()
+		self.assertEqual(frappe.db.count("Folio Payment", {"parent": folio}), 3)
+		self.assertEqual(historical_amounts(), (33.123, 0, 0))
+
+	def test_payout_and_standalone_reversal_keep_their_posted_actions(self):
+		from kamra import api
+		folio, original, supervisor = self.imported_cash_deposit()
+		reason = frappe.get_doc(dict(doctype="Reason Code", code="UT-RETURN", description="Deposit return",
+		                             category="Refund")).insert()
+		params = dict(reason_code=reason.name, reason_note="Return deposit",
+		              supervisor_user=supervisor, supervisor_pin="8394")
+		api.correct_folio_payment(folio, original, action_type="partial_refund", refund_amount=10,
+		                          idempotency_key="cutover-payout", **params)
+		reason.category = "Payment Reversal"
+		reason.save()
+		api.correct_folio_payment(folio, original, action_type="reverse_payment",
+		                          idempotency_key="cutover-undo", **params)
+		for category in ("Payment Reversal", "Refund"):
+			reason.category = category
+			reason.save()
+			p = self.period(D1)
+			self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"],
+			                  p["departmental_reconciliation"]["variance"]), (10, -10, 0))
 
 	def test_mixed_currency_cutover_exclusion_preserves_minor_units(self):
 		doc = self.window(currency="KWD")
