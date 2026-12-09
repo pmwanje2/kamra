@@ -1381,7 +1381,13 @@ function ReportSheet({ p, report, first }: { p: Pack; report: (typeof REPORTS)[n
   )
 }
 
-export function AuditPackView({ audit, embedded = false }: { audit: string; embedded?: boolean }) {
+type AuditPackViewProps = { audit: string; embedded?: boolean }
+
+export function AuditPackView(props: AuditPackViewProps) {
+  return <AuditPackContent key={props.audit} {...props} />
+}
+
+function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   useLocale()
   const { t } = useT()
   const [data, setData] = useState<PackResponse | null>(null)
@@ -1395,8 +1401,6 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   const [rebuildError, setRebuildError] = useState<string | null>(null)
 
   useEffect(() => {
-    setData(null)
-    setRebuildError(null)
     auditPack(audit).then(setData).catch((e) => setErr(serverError(e)))
   }, [audit])
 
@@ -1438,7 +1442,7 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
     }
   }
 
-  const rebuildFeedback = rebuildError && <p role="alert" className="text-sm text-danger-text">{rebuildError}</p>
+  const rebuildFeedback = rebuildError && <p role="alert" className="text-sm text-danger-text print:hidden">{rebuildError}</p>
   if (err) return <p className="text-sm text-danger-text">{err}</p>
   if (!data) return <p className="text-sm text-muted-ink">{t("Loading the audit pack…")}</p>
   if (!data.has_pack || !data.pack)
@@ -1453,7 +1457,9 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
         )}
       </Card>
     )
-  const p = data.pack
+  const p = data.pack.prior_revision_file
+    ? { ...data.pack, previous_revision_url: data.pack.prior_revision_file }
+    : data.pack
   // the server leaves the money reports out of the pack for the front desk
   const reports = REPORTS.filter(r => (!p.figures_hidden || ["journal","cashier_summary","no_shows","exceptions"].includes(r.key)) && (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
     && (!["revenue_centres", "approvals_waived", "fixed_rate_variance"].includes(r.key) || p[r.key] || (p.version >= 3 && r.key === "revenue_centres" && p.period_payload)))
