@@ -17,7 +17,11 @@ import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "..
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
 import { StructuredPack as PackSheets, structuredTitles, chargeGroups, PackRevenue, PackOutlets, ProofBridge, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
 export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
-  return <PackSheets {...props} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved />} />
+  const p = printablePack(props.p)
+  return <>
+    {(props.selected == null || props.selected === 0) && <PackWarnings p={p} />}
+    <PackSheets {...props} p={p} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved />} />
+  </>
 }
 import { useAuth } from "../lib/auth"
 import { cn } from "../lib/utils"
@@ -933,7 +937,34 @@ function TrialBalance({ p }: { p: Pack }) {
   )
 }
 
-function Occupancy({ p }: { p: Pack }) {
+// Both print layouts use the same charge grouping. Prefer the saved v3 list,
+// including an explicitly empty list, over the earlier billed-ahead field.
+function printablePack(p: Pack): Pack {
+  return p.version >= 3 && Array.isArray(p.billed_ahead_room_charges)
+    ? {...p, billed_ahead_charges: p.billed_ahead_room_charges}
+    : p
+}
+
+function PackWarnings({ p }: { p: Pack }) {
+  const { t } = useT()
+  if (!(p.version >= 3) || p.figures_hidden || !Array.isArray(p.warnings)) return null
+  const warnings = p.warnings.filter(w => w && typeof w.message === "string")
+  if (!warnings.length) return null
+  return <aside style={{page: "audit"}}>
+    <Sub>{t("Warnings")}</Sub>
+    <ul className="space-y-1">
+      {warnings.map((w, i) => <li className="break-inside-avoid" key={i}>
+        <Badge tone={w.severity === "info" ? "sky" : "amber"}>{w.severity === "info" ? t("Info") : t("Warning")}</Badge>
+        {" "}{w.message}{w.code && <> (<code>{w.code}</code>)</>}
+        {w.day_count != null && <> · {t("Day")} {w.day_count}</>}
+        {w.mtd_count != null && <> · {t("Month to date")} {w.mtd_count}</>}
+      </li>)}
+    </ul>
+  </aside>
+}
+
+function Occupancy({ p: saved }: { p: Pack }) {
+  const p = printablePack(saved)
   const { t } = useT()
   const { money, symbol } = usePackMoney()
   const s = p.statistics || {}
@@ -969,6 +1000,7 @@ function Occupancy({ p }: { p: Pack }) {
         <Sub>{t("Pax by rate plan")}</Sub>
         <DataTable rows={p.room_status.pax_by_rate_plan || []} cols={[{key:"rate_plan",label:"Rate plan"}, countCol("adults","Adults"),countCol("children","Children")]}/>
       </>}
+      <PackWarnings p={p} />
       <PackRevenue p={p} />
       {(p.room_charges || (p.version >= 3 && p.billed_ahead_charges)) && chargeGroups(p, "Room charges detail").map(({title, rows}) => <Fragment key={title}>
         <Sub>{title}</Sub>
