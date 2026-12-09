@@ -459,3 +459,75 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		                 [(d(0), "Dinner"), (d(1), "Dinner")])
 		self.assertEqual(summary["total_remaining"], 100)
 		self.assertTrue(summary["ledger_tie"]["in_sync"])
+
+	def switch_to_meal(self, res, label, unit=10):
+		plan = self.plan(code="AP")
+		plan.package_elements[0].element_name = label
+		plan.package_elements[0].unit_allowance = unit
+		res.db_set("meal_plan", plan.insert().name)
+
+	def test_reconcile_buffet_with_drinks_does_not_duplicate_breakfast(self):
+		from kamra.ledger import record_package_allowance
+
+		res = self.advance_stay()
+		frappe.get_doc("Meal Plan", res.meal_plan).package_elements[0].db_set(
+			"element_name", "Morning buffet with tea and coffee")
+		self.apply_preview(res)
+		for row in packages.package_allowance_summary(res.name)["rows"]:
+			frappe.db.set_value("Reservation Package Allowance", row.name, "consumed_amount", 8)
+			record_package_allowance(res, row.name, debit=8)
+		self.switch_to_meal(res, "Breakfast")
+		diff = self.apply_preview(res)
+		self.assertEqual(diff["missing"], [])
+		self.assertEqual(packages.package_allowance_summary(res.name)["total_remaining"], 24)
+
+	def test_reconcile_dinner_reserves_retained_included_breakfast(self):
+		res = self.advance_stay()
+		self.apply_preview(res)
+		self.switch_to_meal(res, "Dinner", unit=100)
+		diff = self.apply_preview(res)
+		self.assertEqual([(r["night_date"], r["amount"]) for r in diff["missing"]],
+		                 [(d(0), 180), (d(1), 180)])
+		self.assertEqual([r["requested_amount"] for r in diff["missing"]], [200, 200])
+		self.assertEqual(self.apply_preview(res)["adjusted"], [])
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["total_allocated"], 400)
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
+
+	def test_reconcile_releases_open_credit_when_room_sale_voided(self):
+		from kamra.ledger import record_package_allowance
+
+		res = self.advance_stay()
+		self.apply_preview(res)
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		second = packages.package_allowance_summary(res.name)["rows"][1]
+		frappe.db.set_value("Reservation Package Allowance", second.name, "consumed_amount", 8)
+		record_package_allowance(res, second.name, debit=8)
+		for i, spent in enumerate((0, 8)):
+			charge = next(c for c in bill.charges if str(c.stay_date) == d(i) and c.charge_type == "Room")
+			folio.void_charge(bill.name, charge.name, "Correct advance room sale")
+			diff = self.apply_preview(res)
+			self.assertEqual([(r["night_date"], r["previous_amount"], r["amount"]) for r in diff["adjusted"]],
+			                 [(d(i), 20, spent)])
+			summary = packages.package_allowance_summary(res.name)
+			self.assertTrue(summary["ledger_tie"]["in_sync"])
+			self.assertEqual(summary["total_remaining"], 12 if i == 0 else 0)
+			self.assertEqual(self.apply_preview(res)["adjusted"], [])
+		self.assertEqual([(r.status, r.allocated_amount) for r in summary["rows"]],
+		                 [("Voided", 0), ("Consumed", 8)])
+
+	def test_reconcile_localized_dinner_and_unidentified_meal(self):
+		res = self.advance_stay()
+		self.apply_preview(res)
+		self.switch_to_meal(res, "Dîner")
+		plan = frappe.get_doc("Meal Plan", res.meal_plan)
+		plan.append("package_elements", {"element_name": "Menu maison", "element_type": "Meal",
+			"transaction_code": "1400", "allowance_basis": "Per Adult Night", "unit_allowance": 10,
+			"included_in_rate": 1})
+		plan.save()
+		diff = self.apply_preview(res)
+		self.assertEqual([(r["night_date"], r["element"]) for r in diff["missing"]],
+		                 [(d(0), "Dîner"), (d(1), "Dîner")])
+		self.assertEqual([(r["night_date"], r["element"]) for r in diff["resolution"]],
+		                 [(d(0), "Menu maison"), (d(1), "Menu maison")])
+		self.assertEqual(packages.package_allowance_summary(res.name)["total_remaining"], 80)
