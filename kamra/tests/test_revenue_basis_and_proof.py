@@ -1,4 +1,5 @@
 """Integration contracts for earned revenue, cutover balances and daily settlement."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -141,7 +142,10 @@ class TestRevenueBasis(AuditTestCase):
 		ledger.record_payment_ledger(doc, original.as_dict())
 		frappe.db.set_value("Property", PROP_A, "business_date", D2)
 		frappe.clear_document_cache("Property", PROP_A)
-		reversal = doc.append("payments", dict(posting_date=D2, mode="Cash", payment_kind="Refund",
+		# Older correction writers committed the action in this fingerprint on the debit.
+		signature = hashlib.sha256(json.dumps([original.name, "reverse_payment", "REV-ERR",
+		                           "duplicate cutover", None, None, frappe.session.user]).encode()).hexdigest()
+		reversal = doc.append("payments", dict(correction_signature=signature, posting_date=D2, mode="Cash", payment_kind="Refund",
 		                                      reference="REV-ERR: duplicate cutover", refund_of=original.name,
 		                                      amount=-33))
 		reversal.db_insert()
@@ -306,6 +310,49 @@ class TestRevenueBasis(AuditTestCase):
 
 		self.assertEqual(frappe.db.count("Folio Payment", {"parent": folio}), 3)
 		self.assertEqual(historical_amounts(), (-10, 10, 0))
+
+	def test_truncated_reference_preserves_posted_reversal_and_retry(self):
+		from kamra import api
+
+		folio, original, supervisor = self.imported_cash_deposit()
+		note = "Checked the imported deposit. " * 10
+		params = dict(action_type="reverse_payment", reason_code="REV-ERR", reason_note=note,
+		              idempotency_key="long-reversal", supervisor_user=supervisor, supervisor_pin="8394")
+		debit = api.correct_folio_payment(folio, original, **params)["reversal"]
+		self.assertEqual(api.correct_folio_payment(folio, original, **params)["reversal"], debit)
+		self.assertEqual(len(frappe.db.get_value("Folio Payment", debit, "reference")), 140)
+		entry = {"folio": folio, "source_doctype": "Folio Payment"}
+		credit = frappe.db.get_value("Folio Ledger Entry", {**entry, "source_name": original})
+		self.assertEqual(frappe.db.get_value("Folio Ledger Entry", {**entry, "source_name": debit}, "reversal_of"), credit)
+		period = self.period(D1)
+		self.assertEqual((period["prior_system_advances"], period["collections"]["grand_total"],
+		                  period["departmental_reconciliation"]["variance"]), (0, 0, 0))
+		self.assertEqual(period["opening_receipts_to_reconcile"], [])
+
+	def test_legacy_truncated_debit_is_flagged_for_reconciliation(self):
+		from kamra import api
+
+		folio, original, supervisor = self.imported_cash_deposit()
+		note = "Opening paperwork reviewed by Finance. " * 8
+		params = dict(action_type="reverse_payment", reason_code="REV-ERR", reason_note=note,
+		              idempotency_key="old-reversal", supervisor_user=supervisor, supervisor_pin="8394")
+		debit = api.correct_folio_payment(folio, original, **params)["reversal"]
+		# Restore the pre-marker persisted representation, including its original request fingerprint.
+		legacy = hashlib.sha256(json.dumps([original, "reverse_payment", "REV-ERR", note,
+		                                    None, None, frappe.session.user]).encode()).hexdigest()
+		frappe.db.set_value("Folio Payment", debit, "correction_signature", legacy)
+		frappe.db.set_value("Folio Ledger Entry", {"folio": folio, "source_name": debit}, "reversal_of", None)
+		self.assertEqual(api.correct_folio_payment(folio, original, **params)["reversal"], debit)
+		for edit in (False, True):
+			if edit:
+				log = frappe.get_doc("Agent Action Log", {"reference_name": folio, "action_type": "reverse_payment"})
+				log.rationale = "Reviewed."
+				log.save()
+			period = self.period(D1)
+			self.assertIn("opening_receipt_reconciliation_required", period["warnings"])
+			self.assertEqual(period["opening_receipts_to_reconcile"], [debit])
+			self.assertEqual((period["prior_system_advances"], period["collections"]["grand_total"],
+			                  period["departmental_reconciliation"]["variance"]), (33.123, -33.123, 0))
 
 	def test_mixed_currency_cutover_exclusion_preserves_minor_units(self):
 		doc = self.window(currency="KWD")
