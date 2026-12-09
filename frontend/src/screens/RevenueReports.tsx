@@ -81,18 +81,21 @@ function BudgetVsActual() {
     setError(null)
     async function load() {
       const budget = await call<Bva>("kamra.reports.budget_vs_actual", { property, period })
+      if (!active) return
       const start = budget.period + "-01"
       const boundary = new Date(Date.parse(start) + budget.days_elapsed * 864e5)
       const end = new Date(boundary.getTime() - 864e5).toISOString().slice(0, 10)
       const values: Record<string, number | undefined> = {}
-      let currency = budget.currency
-      let through = budget.business_date
+      setCutoff(budget.days_elapsed > 0 ? end : "")
+      setActuals({})
+      setData(budget)
+      setDraft(Object.fromEntries(budget.rows.map(r => [r.key, r.target ? String(r.target) : ""])))
       if (budget.days_elapsed > 0) {
         const flash = await call<RevenueFlash>("kamra.reports.manager_flash", { property, date: end })
-        through ??= flash.business_date
+        if (!active) return
         const mtd = flash.periods?.mtd
         if (mtd && mtd.from_date === start && mtd.to_date === end) {
-          currency = mtd.currency
+          setData({ ...budget, currency: mtd.currency })
           Object.assign(values, { room_revenue: mtd.rooms.earned, adr: mtd.rooms.adr,
             occupancy_pct: mtd.rooms.occupancy_pct, revpar: mtd.rooms.revpar })
         } else if (flash.mtd && flash.report_date === end) {
@@ -104,11 +107,7 @@ function BudgetVsActual() {
       } else {
         for (const row of budget.rows) values[row.key] = 0
       }
-      if (!active) return
-      setCutoff(budget.days_elapsed === budget.total_days ? end : through ?? boundary.toISOString().slice(0, 10))
       setActuals(values)
-      setData({ ...budget, currency })
-      setDraft(Object.fromEntries(budget.rows.map(r => [r.key, r.target ? String(r.target) : ""])))
     }
     load().catch(e => { if (active) setError(serverError(e)) })
     return () => { active = false }
@@ -145,7 +144,7 @@ function BudgetVsActual() {
         <div>
           <CardTitle className="flex items-center gap-2">
             <Target className="size-4 text-accent-text" aria-hidden />{translate("Budget vs Actual")}</CardTitle>
-          <p className="mt-0.5 text-xs text-muted-ink">{translate("Month-to-date performance against your targets.")} {data && <strong>{translate("to")} {cutoff}</strong>}</p>
+          <p className="mt-0.5 text-xs text-muted-ink">{translate("Month-to-date performance against your targets.")} {data && <strong>{cutoff ? <>{translate("to")} {cutoff}</> : <>0{translate(" days elapsed.")}</>}</strong>}</p>
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" onClick={() => setPeriod((p) => shiftMonth(p, -1))}>
@@ -285,14 +284,14 @@ function NightContribution() {
   function rows(list: DepartmentRevenueRow[], parent = ""): React.ReactNode {
     return list.map(r => <Fragment key={r.key}><tr>
       <th scope="row" className={parent ? "ps-6 text-start" : "text-start"}>{translate(r.name)}</th>
-      <td className="text-right tabular-nums">{fmtAmount(r.key === "rooms" ? p?.rooms.earned : r.net, p?.currency)}</td>
+      <td className="text-end tabular-nums">{fmtAmount(r.key === "rooms" ? p?.rooms.earned : r.net, p?.currency)}</td>
     </tr>{rows(r.children, r.key)}</Fragment>)
   }
   return <Card><CardHeader><CardTitle>{translate("Operated departments")}</CardTitle>
     <label>{translate("Report date")} <input type="date" value={date || flash?.report_date || ""} onChange={e => setDate(e.target.value)} /></label>
   </CardHeader><CardContent><p>EARNED_DAY {p && <BasisBadge status={p.status} />}</p>
     {p ? <table className="w-full"><thead><tr><th className="text-start">{translate("Contribution analysis")}</th>
-      <th className="text-right">{translate("Net")} ({p.currency})</th></tr></thead><tbody>{rows(p.departments)}</tbody></table>
+      <th className="text-end">{translate("Net")} ({p.currency})</th></tr></thead><tbody>{rows(p.departments)}</tbody></table>
       : <p>{error || translate(flash ? "Unavailable" : "Loading…")}</p>}
   </CardContent></Card>
 }

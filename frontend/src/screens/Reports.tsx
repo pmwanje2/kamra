@@ -142,7 +142,7 @@ function Stat(props: { label: string; value: string; sub?: string }) {
   const [open, setOpen] = useState(false)
   return <>
     <button type="button" aria-haspopup="dialog" className="rounded-xl border border-line bg-surface px-4 py-3 text-start" onClick={() => setOpen(true)}>
-      <span className="block text-right text-xl font-semibold tabular-nums">{props.value}</span>
+      <span className="block text-end text-xl font-semibold tabular-nums">{props.value}</span>
       <span className="block text-xs text-muted-ink">{props.label}</span>
       {props.sub && <small>{props.sub}</small>}
     </button>
@@ -1279,9 +1279,9 @@ function FlashTrend({ flash }: { flash: Flash }) {
         legacy?.total_revenue ?? p?.total_revenue, legacy?.adr ?? p?.rooms.adr, legacy?.revpar ?? p?.rooms.revpar, legacy?.trevpar ?? p?.trevpar]
       return <tr key={date}><th><time dateTime={date}>{date}</time></th>
         {[legacy?.rooms_sold ?? p?.rooms.sold, legacy?.occupancy_pct ?? p?.rooms.occupancy_pct, ...numbers.map(n => n == null ? "—" : fmtAmount(n, p?.currency))].map((v,i) =>
-          <td key={i} className="text-right tabular-nums">{v ?? "—"}</td>)}
+          <td key={i} className="text-end tabular-nums">{v ?? "—"}</td>)}
         <td><BasisBadge status={p?.status ?? (legacy ? date < flash.business_date ? "closed" : "open" : "unavailable")} />
-          {reason && <small className="block rounded bg-amber-50">{t(reason)}</small>}</td></tr>
+          {reason && <small className="block rounded bg-warning-subtle text-warning-ink">{t(reason)}</small>}</td></tr>
     })}</tbody></table></div>
 }
 
@@ -1294,9 +1294,9 @@ function FlashOutlets({ day }: { day: PeriodPayload }) {
   if (rows.every(r => r.covers > 0 && r.unreconciled_balance == null)) return <OutletSalesTable period={day} />
   const amount = (n: number) => fmtAmount(n, day.currency)
   const detail = (label: string, value: string) => <div key={label} className="flex justify-between">
-    <dt>{t(label)}</dt><dd className="text-right tabular-nums">{value}</dd></div>
+    <dt>{t(label)}</dt><dd className="text-end tabular-nums">{value}</dd></div>
   return <div className="overflow-x-auto"><table className="w-full"><thead><tr>
-    <th>{t("Outlet")} ({day.currency})</th>{["Net", "Tax (VAT)", "Gross"].map(k => <th key={k} className="text-right">{t(k)}</th>)}
+    <th>{t("Outlet")} ({day.currency})</th>{["Net", "Tax (VAT)", "Gross"].map(k => <th key={k} className="text-end">{t(k)}</th>)}
   </tr></thead>{rows.map(r => {
     const open = expanded.has(r.outlet)
     const balance = r.unreconciled_balance ?? roundMoney(r.gross - r.tenders.reduce((s,v) => s + v.amount, 0), day.currency)
@@ -1313,7 +1313,7 @@ function FlashOutlets({ day }: { day: PeriodPayload }) {
       if (open) next.delete(r.outlet)
       else next.add(r.outlet)
       setExpanded(next)
-    }}>{r.outlet}</button></th>{[r.net,r.tax,r.gross].map((n,i) => <td key={i} className="text-right tabular-nums">{amount(n)}</td>)}</tr>
+    }}>{r.outlet}</button></th>{[r.net,r.tax,r.gross].map((n,i) => <td key={i} className="text-end tabular-nums">{amount(n)}</td>)}</tr>
     {open && <tr><td colSpan={4}><dl>{values.map(([k,v]) => detail(k,v))}</dl><h3>{t("Tender mix")}</h3>
       <dl>{Array.from(tenders, ([k,v]) => detail(k, amount(v)))}{balance !== 0 && detail("Unreconciled Balance", amount(balance))}</dl></td></tr>}</tbody>
   })}</table></div>
