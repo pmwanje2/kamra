@@ -14,6 +14,7 @@ _DIRECT = {
 	"bank_transfer",
 	"cheque",
 	"foreign_cash",
+	"payment_link",
 	"direct_payments",
 }
 _TRANSFERS = {
@@ -29,11 +30,11 @@ def _key(value):
 	return "_".join((value or "").strip().lower().replace("-", " ").split())
 
 
-def _classification(row, tenders, desk):
+def _classification(row, tenders):
 	mode = row.get("mode") or ""
 	key = _key(mode)
 	ref = (row.get("reference") or "").lower()
-	if desk and (key == "prior_system_advance" or ref.startswith("opening-deposit:")):
+	if row.get("opening_original") or key == "prior_system_advance" or ref.startswith("opening-deposit:"):
 		return None
 	if row.get("transferred_from") or row.get("transferred_to") or row.get("transfer_group_key"):
 		return "folio_transfer"
@@ -50,6 +51,103 @@ def _classification(row, tenders, desk):
 	return "mobile_money" if result in ("instant", "upi") else result
 
 
+def _desk_rows(property_name, start, end):
+	from frappe.query_builder.functions import Coalesce, Lower
+
+	payment = frappe.qb.DocType("Folio Payment")
+	folio = frappe.qb.DocType("Folio")
+	original = payment.as_("original")
+	link = original.name == payment.refund_of
+	meta = frappe.get_meta("Folio Payment")
+	if meta.has_field("reversal_of"):
+		reversal = original.name == payment.reversal_of
+		if meta.has_field("payment_entry"):
+			reversal |= original.payment_entry == payment.reversal_of
+		link |= (Coalesce(payment.refund_of, "") == "") & (Coalesce(payment.reversal_of, "") != "") & reversal
+
+	# Look up the positive receipt on the same folio, independent of the report dates.
+	opening_original = (
+		frappe.qb.from_(original)
+		.select(original.name)
+		.where(
+			(payment.amount < 0)
+			& (original.amount > 0)
+			& (original.parent == payment.parent)
+			& (original.parenttype == "Folio")
+			& link
+			& (
+				Lower(original.reference).like("opening-deposit:%")
+				| (Lower(original.mode) == "prior-system advance")
+			)
+		)
+		.limit(1)
+	)
+	return (
+		frappe.qb.from_(payment)
+		.join(folio)
+		.on(folio.name == payment.parent)
+		.select(
+			payment.mode,
+			payment.amount,
+			payment.reference,
+			payment.transferred_from,
+			payment.transferred_to,
+			payment.transfer_group_key,
+			opening_original.as_("opening_original"),
+		)
+		.where(
+			(payment.parenttype == "Folio")
+			& (folio.property == property_name)
+			& payment.posting_date.between(start, end)
+		)
+		.run(as_dict=True)
+	)
+
+
+_OUTLET_TOTALS = (
+	("direct_payments", "direct_payments", "Direct Payments"),
+	("to_rooms", "room_charge", "Room Charge"),
+	("direct_bill", "direct_bill", "Direct Bill"),
+	("package_allowance_applied", "package_allowance", "Package Allowance"),
+)
+
+
+def _outlet_summary(property_name, start, end):
+	from kamra import outlet_checks
+	from kamra.audit_report import _local_outlets
+	from kamra.erp_books import erp_pos_url
+
+	if not erp_pos_url():
+		return _local_outlets(property_name, start, end)
+	# The revenue view discards payment references. Project the settlement fields
+	# directly from the same provider so opening deposits retain their marker.
+	raw = outlet_checks._report(
+		outlet_checks.OUTLET_REVENUE, "outlets", property_name, from_date=str(start), to_date=str(end)
+	)
+	if raw is None:
+		return None
+	places = outlet_checks._places(property_name)
+	payments = outlet_checks._lines(
+		raw,
+		"payments_by_mode",
+		places,
+		text=("outlet", "mode"),
+		amounts=("amount",),
+		counts=("txns",),
+		flags=("is_room_charge", "is_direct_bill"),
+	)
+	for row, payment in zip(raw.get("payments_by_mode", []), payments, strict=True):
+		if "reference" in row:
+			payment["reference"] = outlet_checks._text_value(row, "reference", nullable=True)
+	outlets = []
+	for row in outlet_checks._records(raw["outlets"], "outlet"):
+		amounts = {
+			field: outlet_checks._amount(row, field, places) for field, _, _ in _OUTLET_TOTALS if field in row
+		}
+		outlets.append({"outlet": outlet_checks._text_value(row, "outlet"), **amounts})
+	return {"payments_by_mode": payments, "outlets": outlets}
+
+
 def _outlet_rows(summary, tenders):
 	if not isinstance(summary, dict):
 		yield from summary
@@ -57,21 +155,28 @@ def _outlet_rows(summary, tenders):
 
 	# Older providers may supply settlement totals without mode detail. Prefer
 	# the tender rows for each outlet and category (including signed reversals).
-	covered = set()
+	covered = defaultdict(Decimal)
 	for row in summary.get("payments_by_mode", []):
-		kind = _classification(row, tenders, False)
+		kind = _classification(row, tenders)
 		category = kind if kind in _TRANSFERS else "direct_payments"
-		covered.add((row.get("outlet"), category))
+		if kind == "company_credit":
+			category = "direct_bill"
+		# Opening and unknown tenders also explain provider totals. They must
+		# never come back into collections through the aggregate fallback.
+		covered[row.get("outlet"), category] += Decimal(str(row["amount"]))
 		yield row
 	for outlet in summary.get("outlets", []):
-		for field, kind, mode in (
-			("direct_payments", "direct_payments", "Direct Payments"),
-			("to_rooms", "room_charge", "Room Charge"),
-			("direct_bill", "direct_bill", "Direct Bill"),
-			("package_allowance_applied", "package_allowance", "Package Allowance"),
-		):
-			if outlet.get(field) and (outlet.get("outlet"), kind) not in covered:
-				yield {"mode": mode, "amount": outlet[field], "txns": 0}
+		for field, kind, mode in _OUTLET_TOTALS:
+			if field not in outlet:
+				continue
+			amount = Decimal(str(outlet[field]))
+			detail = covered.get((outlet.get("outlet"), kind))
+			if detail is not None:
+				if kind != "direct_payments" or amount <= detail:
+					continue
+				amount -= detail
+			if amount:
+				yield {"mode": mode, "amount": amount, "txns": 0}
 
 
 def collections(property_name, start_date, end_date, outlet_payments=None):
@@ -80,13 +185,12 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 	outlet_payments accepts payments_by_mode rows or a full outlet revenue summary.
 	Amounts are already expressed in the property's ledger currency.
 	"""
-	from kamra.audit_report import _outlet_data
 	from kamra.outlet_checks import outlet_warning, read_outlet_report
 
 	warnings = []
 	if outlet_payments is None:
 		outlet_payments, warning = read_outlet_report(
-			_outlet_data, property_name, start_date, end_date, optional=True
+			_outlet_summary, property_name, start_date, end_date, optional=True
 		)
 		if outlet_payments is None:
 			warnings.append(warning or outlet_warning("outlet_provider_missing"))
@@ -94,22 +198,14 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 	if isinstance(outlet_payments, dict) and outlet_payments.get("outlet_warning"):
 		warnings.append(outlet_payments["outlet_warning"])
 
-	desk = frappe.db.sql(
-		"""
-		SELECT p.mode, p.amount, p.reference, p.transferred_from, p.transferred_to, p.transfer_group_key
-		FROM `tabFolio Payment` p JOIN `tabFolio` f ON f.name = p.parent
-		WHERE p.parenttype = 'Folio' AND f.property = %s AND p.posting_date BETWEEN %s AND %s
-		""",
-		(property_name, start_date, end_date),
-		as_dict=True,
-	)
+	desk = _desk_rows(property_name, start_date, end_date)
 	tenders = payment_tender_types(property_name, include_disabled=True)
 	modes, transfers = {}, {}
 	totals = defaultdict(Decimal)
 	unknown = set()
 	for source, rows in (("front_desk", desk), ("outlets", _outlet_rows(outlet_payments, tenders))):
 		for row in rows:
-			kind = _classification(row, tenders, source == "front_desk")
+			kind = _classification(row, tenders)
 			amount = Decimal(str(row["amount"]))
 			txns = row.get("txns", 1)
 			if kind is None:
