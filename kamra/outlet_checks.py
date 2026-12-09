@@ -273,19 +273,41 @@ def _lines(payload, key, places, *, text=(), nullable=(), amounts=(), nullable_a
 	return result
 
 
-def outlet_revenue_summary(property: str, start, end) -> dict | None:
+def outlet_revenue_summary(property: str, start, end, *, by_date=False) -> dict | None:
 	"""Sales and tax are net of package coverage. The allowance is informational."""
-	from kamra.ledger import _round_currency
-
-	result = _report(OUTLET_REVENUE, "outlets", property, from_date=str(start), to_date=str(end))
+	dates = {"from_date": str(start), "to_date": str(end)}
+	if by_date:
+		dates["by_date"] = True
+	result = _report(OUTLET_REVENUE, "outlets", property, **dates)
 	if result is None:
 		return None
+	return _normalize_revenue(result, _places(property))
+
+
+def _outlet_id(row):
+	"""Canonical rows may carry the POS profile separately from the display label."""
+	if not isinstance(row, dict):
+		raise ValueError("Invalid outlet report row.")
+	for key in ("outlet_id", "pos_profile", "outlet"):
+		if key in row:
+			return _text_value(row, key)
+	raise ValueError("Missing outlet identifier.")
+
+
+def _normalize_revenue(result, places):
+	from kamra.ledger import _round_currency
+
 	refs = result.get("folio_source_refs", [])
 	if not isinstance(refs, list) or any(not isinstance(ref, str) or not ref.strip() for ref in refs):
 		raise ValueError("Invalid folio source references.")
-	places = _places(property)
 	outlets = []
-	for row in _records(result["outlets"], "outlet"):
+	profiles = {}
+	source_rows = []
+	for raw in result["outlets"]:
+		profile = _outlet_id(raw)
+		profiles.setdefault(_text_value(raw, "outlet"), set()).add(profile)
+		source_rows.append(dict(raw, outlet=profile))
+	for row in _records(source_rows, "outlet"):
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
 		out["bills"] = _count(row, "bills")
 		out["covers"] = _count(row, "covers") if "covers" in row else 0
@@ -294,12 +316,13 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 		for k in ("food", "beverage", "total"):
 			out[k] = _amount(row, k, places)
 		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "package_allowance_applied", "direct_payments",
-		          "to_rooms", "direct_bill"):
+		          "to_rooms", "direct_bill", "unclassified"):
 			out[k] = _amount(row, k, places) if k in row else 0.0
-		for k in ("non_alcoholic_beverage", "alcohol", "item_discount", "order_discount"):
-			if k in row:
-				out[k] = _amount(row, k, places)
-		components = ("food", "beverage", "other")
+		for k in ("non_alcoholic_beverage", "alcohol", "item_discount", "order_discount", "unreconciled_balance"):
+			source = k if k in row or not k.endswith("_discount") else k + "s"
+			if source in row:
+				out[k] = _amount(row, source, places)
+		components = ("food", "beverage", "other", "unclassified")
 		net = sum(Decimal(str(row.get(k, 0))) for k in components)
 		if abs(Decimal(str(row["total"])) - net) > Decimal(1).scaleb(-places):
 			raise ValueError("Outlet net differs from its components.")
@@ -317,6 +340,20 @@ def outlet_revenue_summary(property: str, start, end) -> dict | None:
 		                         nullable=("party", "room", "folio"), amounts=("amount",)),
 	}
 
+	if result.get("available") is False:
+		summary.update(available=False, reason=result.get("reason") or "provider reported day unavailable")
+	if "by_date" in result:
+		summary["by_date"] = result["by_date"]
+	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
+		if "outlet_id" in raw or "pos_profile" in raw:
+			payment["outlet"] = _outlet_id(raw)
+		elif payment["outlet"] in profiles:
+			matches = profiles[payment["outlet"]]
+			if len(matches) != 1:
+				raise ValueError("Ambiguous outlet on payment line.")
+			payment["outlet"] = next(iter(matches))
+		if "class" in raw:
+			payment["class"] = _text_value(raw, "class")
 	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"]):
 		if "customer_group" in raw:
 			posting["customer_group"] = _text_value(raw, "customer_group", nullable=True)

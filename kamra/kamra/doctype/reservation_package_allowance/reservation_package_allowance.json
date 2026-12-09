@@ -32,7 +32,8 @@
   "column_break_b",
   "overage_amount",
   "breakage_amount",
-  "meal_plan"
+  "meal_plan",
+  "reconciled_sale"
  ],
  "fields": [
   {
@@ -211,6 +212,13 @@
    "fieldtype": "Link",
    "label": "Meal Plan",
    "options": "Meal Plan"
+  },
+  {
+   "fieldname": "reconciled_sale",
+   "fieldtype": "Check",
+   "label": "Reconciled Sold Night",
+   "default": "0",
+   "read_only": 1
   },
   {
    "fieldname": "remaining_amount",

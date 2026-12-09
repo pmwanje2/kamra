@@ -1,3 +1,4 @@
+import PackageAllowancesCard from "../components/PackageAllowancesCard"
 import CheckoutRefund, { type RefundOptions, type Capability } from "../components/CheckoutRefund"
 import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { BillingActions, useBillingDocuments } from "../components/BillingOutput"
@@ -1172,6 +1173,7 @@ function LiveFolioView() {
 
       {stay.reservation && (
         <div className="mb-4 print:hidden">
+          <PackageAllowancesCard key={stay.reservation} reservation={stay.reservation} roles={roles} />
           <LinkedRecords doctype="Reservation" name={stay.reservation}
             currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale} />
         </div>
