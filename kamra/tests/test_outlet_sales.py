@@ -157,3 +157,97 @@ class TestOutletSales(TestCase):
 		self.assertEqual(self.provider.call_count, 32)
 		self.assertEqual(len(result["by_date"]), 31)
 		self.assertTrue(result["warnings"])
+
+	def test_omitted_balance_is_derived_from_tenders(self):
+		payload = report()
+		payload["payments_by_mode"].pop()
+		self.provider.return_value = payload
+		result = sales("Hotel", DAY, DAY)
+		(row,) = result["outlets"]
+		self.assertEqual(row["unreconciled_balance"], 256000)
+		self.assertEqual(sum(t["amount"] for t in row["tenders"]) + row["unreconciled_balance"], row["gross"])
+
+	def test_explicit_mismatched_balance_warns_without_hiding_sales(self):
+		payload = report()
+		payload["outlets"][0]["unreconciled_balance"] = 123
+		self.provider.return_value = payload
+		result = sales("Hotel", DAY, DAY, by_date=True)
+		(day,) = result["by_date"]
+		self.assertTrue(day["available"])
+		self.assertEqual(day["outlets"][0]["unreconciled_balance"], 123)
+		for warnings in (result["warnings"], day["warnings"]):
+			self.assertTrue(any("GRILL" in warning and "balance" in warning.lower() for warning in warnings))
+
+	def test_unavailable_legacy_day_keeps_range_gross(self):
+		self.provider.side_effect = [
+			report(),
+			{"available": False, "reason": "offline", "outlets": []},
+			{"outlets": []},
+		]
+		result = sales("Hotel", DAY, END, by_date=True)
+		failed, empty = result["by_date"]
+		self.assertFalse(failed["available"])
+		self.assertEqual(failed["reason"], "offline")
+		self.assertIn("Outlet sales unavailable: offline", failed["warnings"])
+		self.assertTrue(empty["available"])
+		self.assertEqual(result["totals"]["gross"], GOLD["gross"])
+
+	def test_partial_daily_coverage_reconciles(self):
+		full = report()
+		full["outlets"].append(dict(full["outlets"][0], outlet="TERRACE", name="Terrace"))
+		full["payments_by_mode"] += [
+			dict(p, outlet="TERRACE", outlet_name="Terrace") for p in full["payments_by_mode"]
+		]
+		self.provider.side_effect = [full, report(), ValueError("offline")]
+		result = sales("Hotel", DAY, END, by_date=True)
+		self.assertEqual(result["totals"]["gross"], 1987500)
+		self.assertEqual(result["covered_totals"]["gross"], 993750)
+		self.assertEqual(result["unattributed_gap"]["gross"], 993750)
+		for key, amount in result["totals"].items():
+			self.assertEqual(amount, result["covered_totals"][key] + result["unattributed_gap"][key])
+		self.assertEqual(result["by_date"][1]["outlets"], [])
+
+	def test_recovered_daily_tax_accounts(self):
+		day = report()
+		vat = dict(account="Output VAT", description="VAT", taxable_net=GOLD["net"], tax_amount=GOLD["tax"])
+		day["taxes_by_account"] = [vat]
+		self.provider.side_effect = [ValueError("range unavailable"), day, day]
+		result = sales("Hotel", DAY, END, by_date=True)
+		self.assertEqual(result["totals"]["tax"], 2 * GOLD["tax"])
+		self.assertEqual(
+			result["taxes"], [dict(vat, taxable_net=2 * GOLD["net"], tax_amount=2 * GOLD["tax"])]
+		)
+
+	def test_roll_up_distinguishes_provider_ids_with_same_display_name(self):
+		day = report()
+		day["outlets"].append(dict(day["outlets"][0], outlet="GRILL-2"))
+		day["payments_by_mode"] += [dict(p, outlet="GRILL-2") for p in day["payments_by_mode"]]
+		self.provider.side_effect = [day, day, {"outlets": []}]
+		result = sales("Hotel", DAY, END, by_date=True)
+		for rows in (result["outlets"], result["by_date"][0]["outlets"]):
+			self.assertEqual(len(rows), 2)
+			self.assertEqual({r["outlet_id"] for r in rows}, {"GRILL", "GRILL-2"})
+			self.assertEqual({r["outlet"] for r in rows}, {GOLD["outlet"]})
+			for row in rows:
+				self.assertEqual(row["tenders"], GOLD["tenders"])
+
+	def test_native_rows_with_explicit_ids_keep_their_own_tenders(self):
+		payload = report()
+		payload["by_date"] = [dict(GOLD, outlet_id="GRILL"), dict(GOLD, pos_profile="GRILL-2")]
+		self.provider.return_value = payload
+		result = sales("Hotel", DAY, END, by_date=True)
+		self.provider.assert_called_once()
+		self.assertTrue(result["by_date"][0]["available"])
+		for rows in (result["outlets"], result["by_date"][0]["outlets"]):
+			self.assertEqual({row["outlet_id"] for row in rows}, {"GRILL", "GRILL-2"})
+			self.assertTrue(all(row["tenders"] == GOLD["tenders"] for row in rows))
+
+	def test_explicit_balance_tolerance_is_one_cent(self):
+		with patch("kamra.outlet_checks._places", return_value=2):
+			payload = report()
+			self.provider.return_value = payload
+			for balance, warn in ((0.01, False), (0.02, True), (-0.02, True)):
+				with self.subTest(balance=balance):
+					payload["outlets"][0]["unreconciled_balance"] = balance
+					result = sales("Hotel", DAY, DAY)
+					self.assertEqual(bool(result["warnings"]), warn)
