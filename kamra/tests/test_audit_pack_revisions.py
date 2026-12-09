@@ -158,17 +158,23 @@ class TestPackRevisions(AuditTestCase):
 		self.assertEqual([r.billed_today for r in before], [100])
 		self.assertEqual(room_charges(PROP_A, TODAY), before)
 
-	def test_mcp_rebuild_forwards_required_reason(self):
-		from kamra.mcp_tools import BY_NAME, prepare_arguments, resolve_endpoint
+	def test_mcp_rebuild_schema_and_runtime_reason(self):
+		from kamra.mcp_tools import BY_NAME, input_schema, prepare_arguments, resolve_endpoint
 
 		spec = BY_NAME["rebuild_audit_pack"]
 		run = self.run_with_pack({"version": 2})
 		args = {"audit": run.name, "rebuild_reason": "Verify the closed ledger"}
-		self.assertIn("rebuild_reason", spec.required)
-		self.assertEqual(spec.parameters["rebuild_reason"]["type"], "string")
+		schema = input_schema(spec)
+		self.assertEqual(schema["required"], ["audit"])
+		self.assertEqual(schema["properties"]["rebuild_reason"]["type"], "string")
+		endpoint = resolve_endpoint(spec.dotted)
+		for invalid in ({}, {"rebuild_reason": ""}, {"rebuild_reason": "  "}):
+			with self.subTest(invalid=invalid), self.assertRaisesRegex(frappe.ValidationError, "(?i)reason"):
+				endpoint(**prepare_arguments(spec, {"audit": run.name, **invalid}, PROP_A))
+		self.assertEqual(run.get_db_value("report_pack"), run.report_pack)
 		prepared = prepare_arguments(spec, args, PROP_A)
 		self.assertEqual(prepared, args)
-		self.assertEqual(resolve_endpoint(spec.dotted)(**prepared)["pack"]["rebuild_reason"], args["rebuild_reason"])
+		self.assertEqual(endpoint(**prepared)["pack"]["rebuild_reason"], args["rebuild_reason"])
 
 	def test_eval_recovery_rebuilds_with_recorded_reason(self):
 		from unittest.mock import patch
