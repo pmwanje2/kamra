@@ -218,6 +218,45 @@ class TestOutletSales(TestCase):
 			result["taxes"], [dict(vat, taxable_net=2 * GOLD["net"], tax_amount=2 * GOLD["tax"])]
 		)
 
+	def test_legacy_label_and_profile_id_keep_separate_sales_tenders(self):
+		outlets, payments = [], []
+		for identity, name, amount in (
+			({"outlet": "Bar"}, "Bar", 77),
+			({"outlet": "Kitchen", "outlet_id": "Bar"}, "Cafe", 99),
+			({"outlet": "Spa", "outlet_id": "S3"}, "Spa", 50),
+		):
+			outlets.append(dict(identity, name=name, food=amount, beverage=0, bills=1, total=amount))
+			payments.append(
+				dict(
+					identity,
+					outlet_name=name,
+					mode="Card",
+					amount=amount,
+					txns=1,
+					is_room_charge=False,
+					is_direct_bill=False,
+				)
+			)
+		nested = [dict(row, tenders=[dict(mode="Card", amount=row["total"], txns=1)]) for row in outlets]
+		for receipts in (payments, list(reversed(payments))):
+			for source in ("range", "daily", "nested daily"):
+				with self.subTest(first=receipts[0]["outlet"], source=source):
+					payload = {"outlets": outlets, "payments_by_mode": receipts}
+					if source == "nested daily":
+						payload["by_date"] = {DAY: {"outlets": nested}}
+					self.provider.return_value = payload
+					result = sales("Hotel", DAY, DAY, by_date=source != "range")
+					for snapshot in [result, *result.get("by_date", [])]:
+						(card,) = snapshot["tenders"]
+						self.assertEqual((card["amount"], card["txns"]), (226, 3))
+						self.assertEqual(
+							{
+								row["outlet"]: [(t["amount"], t["txns"]) for t in row["tenders"]]
+								for row in snapshot["outlets"]
+							},
+							{"Bar": [(77, 1)], "Cafe": [(99, 1)], "Spa": [(50, 1)]},
+						)
+
 	def test_roll_up_distinguishes_provider_ids_with_same_display_name(self):
 		day = report()
 		day["outlets"].append(dict(day["outlets"][0], outlet="GRILL-2"))

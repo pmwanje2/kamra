@@ -255,6 +255,22 @@ class TestCollectionBasis(AuditTestCase):
 		summary["payments_by_mode"].append(legacy)
 		self.assertEqual(collections(PROP_A, TODAY, TODAY, summary)["total"], 77)
 
+	def test_legacy_aggregate_prefers_explicit_receipt_profile(self):
+		outlets = [dict(outlet="Bar", name="Bar", direct_payments=77)]
+		explicit = tender("Card", 40, outlet="Terminal", outlet_name="Bar", outlet_id="B1")
+		legacy = tender("Card", 37, outlet="Terminal", outlet_name="Bar")
+		for receipts in ([explicit, legacy], [legacy, explicit]):
+			with self.subTest(first_amount=receipts[0]["amount"]):
+				self.assert_outlet_settlements(outlets, receipts, 77, 77)
+
+	def test_explicit_receipt_identifies_legacy_aggregate_by_display_name(self):
+		self.assert_outlet_settlements(
+			[dict(outlet="Terminal 1", name="Bar", direct_payments=77)],
+			[tender("Card", 77, outlet="Bar", outlet_name="Bar", outlet_id="B1")],
+			77,
+			77,
+		)
+
 	def test_legacy_label_and_explicit_profile_with_same_text(self):
 		legacy = dict(outlet="Bar", name="Bar", direct_payments=77)
 		cafe = dict(outlet="Kitchen", name="Cafe", outlet_id="Bar")
