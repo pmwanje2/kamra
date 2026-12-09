@@ -648,6 +648,19 @@ class PendingRefundTests(unittest.TestCase):
 		self.addCleanup(self.fixture.stack.close)
 		self.r = self.fixture.r
 
+		# The native fixture has no site database. Keep decision evidence across
+		# calls just as the transaction's audit log does on a live site.
+		records = []
+		def log_decision(kind, dt, name, prop, **kwargs):
+			records.append(dict(action_type=kind, reference_doctype=dt, reference_name=name,
+			                    property=prop, actor=self.fixture.user.user, **kwargs))
+		def lookup(dt, filters, field, **kwargs):
+			if dt != "Agent Action Log":
+				return "Open"
+			return next((r.get(field) for r in records if all(r.get(k) == v for k, v in filters.items())), None)
+		self.fixture.db.get_value.side_effect = lookup
+		self.fixture.stack.enter_context(patch.dict(sys.modules, {"kamra.savings": Row(log_action=log_decision)}))
+
 	def test_only_full_governed_credit_allows_checkout(self):
 		from decimal import Decimal
 		for enabled, amount, expected in ((1, 5, True), (1, 4, False), (0, 5, False)):
@@ -704,3 +717,25 @@ class PendingRefundTests(unittest.TestCase):
 			self.assertIn("Approve Refund", card["actions"])
 			f.user.user = f.pe.owner
 			self.assertFalse(self.r.approvals("Hotel"))
+
+	def test_matching_decision_replay_is_read_only(self):
+		f = self.fixture
+		f.user.user = "finance"
+		f.pe.update(workflow_state="Pending Approval", kamra_refund_destination="Cash")
+		edge = Row(action="Reject", next_state="Rejected")
+		def reject(pe, action):
+			pe.workflow_state = "Rejected"
+			pe.modified_by = f.user.user
+			return pe
+		apply = f.stub("workflow", side_effect=reject)
+		with patch.dict(sys.modules, {"frappe.model.workflow": Row(
+			get_transitions=lambda pe: [edge] if pe.workflow_state == "Pending Approval" else [],
+			has_approval_access=lambda *args: True)}):
+			first = self.r.decide_refund("PE", "Reject")
+			self.assertEqual(self.r.decide_refund("PE", "Reject"), first)
+			with self.assertRaises(PermissionError):
+				self.r.decide_refund("PE", "Release")
+			f.user.user = "other"
+			with self.assertRaises(PermissionError):
+				self.r.decide_refund("PE", "Reject")
+		apply.assert_called_once()

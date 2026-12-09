@@ -294,3 +294,28 @@ it("shows the native refund decision on a PMS approval card", async () => {
     expect(call).toHaveBeenCalledWith("kamra.api.decide_folio_refund", {payment_entry:"PE-42", action:"Release"})
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
 })
+
+it("reconciles an ambiguous refund decision in PMS and formats the amount", async () => {
+  const {default: Approvals} = await import("../src/screens/AllowanceApprovals")
+  const {PendingRefundStatus} = await import("../src/components/PendingRefundStatus")
+  const {fmtAmount} = await import("../src/lib/money")
+  const row = {name:"PE-ambiguous", folio:"F", workflow_state:"Pending Approval", currency:"EUR", amount:12.5, actions:["Reject"]}
+  let pending = true
+  vi.mocked(call).mockImplementation(async m => {
+    if (m.endsWith("decide_folio_refund")) { pending = false; throw Error("Response lost") }
+    return {requests:[], refunds:pending ? [row] : []}
+  })
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  try {
+    await act(async () => root.render(<MemoryRouter><Approvals /><PendingRefundStatus rows={[{...row, role:"Finance"}]} /></MemoryRouter>))
+    expect.soft(host.textContent).not.toContain("Open in Approvals Inbox")
+    expect.soft(host.querySelector('a[href^="/app/"]')).toBeNull()
+    const formatted = fmtAmount(12.5, "EUR")
+    expect.soft(host.querySelector("article")?.textContent).toContain(formatted)
+    expect.soft(host.querySelector('[role="status"]')?.textContent).toContain(formatted)
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Reject")!.click())
+    expect(host.textContent).not.toContain("PE-ambiguous")
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+})

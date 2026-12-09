@@ -60,6 +60,26 @@ class GroupBillingTestCase(AuditTestCase):
 			gb.db_set({"master_reservation": stays[0].name, "master_pays": pays})
 		return gb, stays
 
+	def test_group_checkout_keeps_pending_refund_folio_open(self):
+		from decimal import Decimal
+		from kamra.settings import write_kv
+		from kamra.tests.audit_fixtures import guest_folio
+
+		gb, (res, _, _) = self.group(master=False)
+		folio_mod.post_remaining_nights(res)
+		bill = guest_folio(res.name)
+		balance = frappe.get_doc("Folio", bill).balance
+		row = api.add_folio_payment(bill, "Cash", balance + 10)["payments"][-1]["name"]
+		write_kv(PROP_A, "checkout_with_pending_refund", 1)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={row: Decimal("10")}
+		):
+			result, = ledger.group_checkout(gb.name, reservations=[res.name])["results"]
+		self.assertTrue(result.get("ok"), result)
+		self.assertEqual(result["deferred_folio"], bill)
+		self.assertEqual(frappe.db.get_value("Reservation", res.name, "status"), "Checked Out")
+		self.assertEqual(frappe.db.get_value("Folio", bill, "status"), "Open")
+
 	def test_pos_group_master_locks_group_before_folios(self):
 		from kamra.pos_interface import pos_post_room_charge
 		from kamra.tests.test_routing_instructions import route
