@@ -492,8 +492,26 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 		    UNION DISTINCT
 		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
 		      ON fp.parent=r.parent AND fp.refund_of=r.name
-		    JOIN `tabReason Code` reason ON reason.name=SUBSTRING_INDEX(fp.reference, ':', 1)
-		    WHERE fp.amount < 0 AND reason.category='Payment Reversal'
+		    WHERE fp.amount < 0 AND (
+		        EXISTS (
+		            SELECT 1 FROM `tabFolio Payment` repost
+		            WHERE repost.parent=fp.parent AND repost.repost_of=fp.refund_of
+		              AND repost.idempotency_key=CONCAT(fp.idempotency_key, ':repost')
+		        ) OR EXISTS (
+		            -- A standalone reversal logs the original receipt while holding the folio lock.
+		            -- Match only the debit posted by that action, even after an earlier partial payout.
+		            SELECT 1 FROM `tabAgent Action Log` a
+		            WHERE a.property=%(p)s AND a.reference_doctype='Folio' AND a.reference_name=fp.parent
+		              AND a.action_type='reverse_payment' AND a.approval_status='Executed'
+		              AND SUBSTRING_INDEX(a.rationale, ': ', 1)=fp.refund_of
+		              AND fp.name=(
+		                  SELECT debit.name FROM `tabFolio Payment` debit
+		                  WHERE debit.parent=a.reference_name AND debit.refund_of=SUBSTRING_INDEX(a.rationale, ': ', 1)
+		                    AND debit.amount < 0 AND debit.creation <= a.creation
+		                  ORDER BY debit.creation DESC, debit.idx DESC LIMIT 1
+		              )
+		        )
+		    )
 		)
 		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%(home)s), COUNT(*), SUM(fp.amount),
 		       SUM(COALESCE(NULLIF(fp.fx_amount,0),fp.amount))
