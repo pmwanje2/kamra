@@ -110,6 +110,53 @@ class TestGuestAdvances(AuditTestCase):
 		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
 		self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
 
+	def test_evidence_from_another_readable_stay_is_ineligible(self):
+		from frappe.utils.file_manager import save_file
+		room = make_room(PROP_A, self.stay.room_type, "202")
+		other = make_reservation(PROP_A, self.stay.room_type, TODAY, d(3), status="Checked In", room=room)
+		self.assertTrue(other.has_permission("read"))
+		self.assertTrue(self.stay.has_permission("read"))
+		for doctype, name in (("Reservation", other.name), ("Folio", guest_folio(other.name))):
+			with self.subTest(doctype=doctype):
+				file = save_file("receipt.txt", frappe.generate_hash().encode(), doctype, name, is_private=1)
+				self.assertTrue(file.has_permission("read"))
+				csv = self.deposit_csv(["25"], file.name)
+				self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+				self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+				self.assertFalse(frappe.db.exists("File", {"file_url": file.file_url,
+					"attached_to_doctype": "Folio", "attached_to_name": self.folio}))
+
+	def test_unattached_evidence_requires_ownership(self):
+		from frappe.utils.file_manager import save_file
+		file = save_file("receipt.txt", frappe.generate_hash().encode(), None, None, is_private=1)
+		csv = self.deposit_csv(["25"], file.name)
+		self.assertEqual(file.owner, frappe.session.user)
+		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 1)
+		file.db_set("owner", "Guest")
+		self.assertTrue(file.has_permission("read"))
+		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+
+	def test_ordinary_deposit_accepts_grouping_and_currency(self):
+		make_property(PROP_A, business_date=TODAY, currency="SAR")
+		stay = make_reservation(PROP_A, self.stay.room_type, d(4), d(6))
+		csv = "Type,Reservation,Amount\n" + "".join(
+			f'Deposit,{stay.name},"{amount}"\n' for amount in ("1,250.50", "SAR 300", "20 SAR")
+		)
+		preview = golive.preview_opening(PROP_A, csv)
+		self.assertEqual(preview["issues"], [])
+		self.assertEqual(preview["sample"][0]["amount"], 1570.5)
+		result = golive.run_opening(PROP_A, csv)
+		self.assertEqual(result["errors"], [])
+		self.assertEqual((result["posted"]["deposit"], result["totals"]["deposit"]), (1, 1570.5))
+
+	def test_ordinary_deposit_rejects_malformed_amounts(self):
+		stay = make_reservation(PROP_A, self.stay.room_type, d(4), d(6))
+		for amount in ("1e3", "1E3", "12,50.50", "1.2.3", "SAR 1e3", "SAR 25 SAR", "oops 25"):
+			with self.subTest(amount=amount):
+				csv = f'Type,Reservation,Amount\nDeposit,{stay.name},"{amount}"\n'
+				self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+				self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+
 	def test_unreadable_file_is_rejected(self):
 		from frappe.core.doctype.file.file import File
 		csv = self.deposit_csv(["25"], self.evidence().name)
