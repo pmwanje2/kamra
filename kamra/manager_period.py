@@ -4,7 +4,7 @@ import frappe
 from frappe.utils import add_days, getdate
 
 from kamra.ledger import _round_currency
-from kamra.room_supply import _long_term_spans, supply
+from kamra.room_supply import _long_term_spans, _period_inventory
 from kamra.room_supply import _room_block_spans as _room_block_spans
 
 
@@ -55,10 +55,10 @@ def room_summary(property, start, end, inventory, rooms, rules, total, places):
 	from kamra.room_statistics import room_figures
 	start, end = getdate(start), getdate(end)
 	sold = rooms["rooms_sold"]
-	counts = supply(property, start, end)
+	counts, manager_inventory = _period_inventory(property, start, end)
 	sellable = counts["sellable"]
 	inventory = {**inventory, "room_nights": counts["physical"], "available_usali": counts["usali"],
-	             "available_sellable": inventory.get("available_sellable", sellable),
+	             **manager_inventory,
 	             "physical_minus_ooo": sellable, "ooo_nights": counts["ooo"]}
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=sold,
 	                       by_category=rooms["by_category"], occupancy_rooms=sellable, currency_places=places)
