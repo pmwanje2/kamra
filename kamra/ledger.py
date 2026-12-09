@@ -362,7 +362,8 @@ def record_package_allowance(res, allowance, *, credit=0, debit=0, opening=0, br
 	source = {"source_doctype": "Reservation Package Allowance", "source_name": allowance}
 	common = dict(property=res.property, folio=folio, ledger="Package", **source)
 	# Pre-upgrade entitlements have no credit. Bring forward only their outstanding amount.
-	if opening and not frappe.db.exists("Folio Ledger Entry", {"ledger": "Package", **source}):
+	if opening and not frappe.db.get_value("Folio Ledger Entry", {"ledger": "Package", **source},
+	                                    "name", for_update=True):
 		write_ledger_entry(**common, credit=opening, transaction_code="1400", description=frappe._("Opening package allowance"))
 	write_ledger_entry(**common, credit=credit, debit=debit, transaction_code="1410" if breakage else "1400",
 	                   description=frappe._("Package breakage") if breakage else frappe._("Package allowance"))
@@ -3065,6 +3066,7 @@ def settlement_rate(property: str, currency: str, day) -> dict:
 	"""The approved posting rate and its inclusive validity window."""
 	from frappe import _
 	from frappe.utils import add_days
+
 	from kamra.pricing import posting_fx_rate, workflow_state_field
 
 	quote = posting_fx_rate(property, currency, day)
