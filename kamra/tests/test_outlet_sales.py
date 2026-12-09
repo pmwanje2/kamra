@@ -273,3 +273,30 @@ class TestOutletSales(TestCase):
 		self.assertEqual(account["tax_amount"], result["totals"]["tax"])
 		self.assertEqual(account["taxable_net"], result["totals"]["net"])
 		self.assertEqual(account["account"], "Output VAT")
+
+	def test_daily_vat_with_one_missing_account_breakdown(self):
+		first, second = report(), report()
+		vat = dict(account="Output VAT", description="VAT", taxable_net=GOLD["net"], tax_amount=151590)
+		first["taxes_by_account"] = [vat]
+		range_vat = dict(vat, taxable_net=2 * GOLD["net"], tax_amount=303180)
+		for has_range_detail in (True, False):
+			with self.subTest(has_range_detail=has_range_detail):
+				full = report()
+				row = full["outlets"][0]
+				for key in row.keys() - {"outlet", "name"}:
+					row[key] *= 2
+				for payment in full["payments_by_mode"]:
+					payment["amount"] *= 2
+					payment["txns"] *= 2
+				if has_range_detail:
+					full["taxes_by_account"] = [range_vat]
+				self.provider.side_effect = [full, first, second]
+				result = sales("Hotel", DAY, END, by_date=True)
+				self.assertTrue(all(day["available"] for day in result["by_date"]))
+				self.assertEqual([day["totals"]["tax"] for day in result["by_date"]], [151590, 151590])
+				self.assertEqual(result["totals"]["tax"], 303180)
+				if has_range_detail:
+					self.assertEqual(result["taxes"], [range_vat])
+				else:
+					self.assertEqual(result["taxes"], [vat])
+					self.assertTrue(any("VAT" in w and "151590" in w for w in result["warnings"]))
