@@ -266,10 +266,13 @@ class BillingApprovalsSplitTestCase(AuditTestCase):
 		with self.assertRaises(frappe.ValidationError):  # approving takes the PIN
 			api.decide_allowance(asked["request"], approve=1)
 		first = api.decide_allowance(asked["request"], approve=1, pin="2468")["serial"]
-		# a manager's own allowance posts at once, signed with their PIN
-		with self.assertRaises(frappe.ValidationError):
-			api.post_allowance(folio, 20, "UT own")
-		own = api.post_allowance(folio, 20, "UT own", pin="2468")
+		# A requester PIN cannot replace the independent sign-off.
+		pending = api.post_allowance(folio, 20, "UT own", pin="2468")
+		self.assertTrue(pending["pending"])
+		with self.assertRaises(frappe.PermissionError):
+			api.decide_allowance(pending["request"], approve=1, pin="2468")
+		frappe.set_user(DESK)  # nosemgrep: frappe-setuser -- test fixture
+		own = api.post_allowance(folio, 20, "UT signed", supervisor=GM, supervisor_pin="2468")
 		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
 		self.assertFalse(frappe.db.get_value("Allowance Request", refused["request"], "serial"))
 		code = frappe.db.get_value("Property", PROP_A, "short_code")
@@ -323,8 +326,8 @@ class BillingApprovalsSplitTestCase(AuditTestCase):
 		prop.short_code = "utz9"
 		prop.save(ignore_permissions=True)
 		self.assertEqual(prop.short_code, "UTZ9")
-		frappe.set_user(GM)  # nosemgrep: frappe-setuser -- test fixture
-		new = api.post_allowance(folio, 5, "UT new code", pin="2468")["serial"]
+		frappe.set_user(DESK)  # nosemgrep: frappe-setuser -- test fixture
+		new = api.post_allowance(folio, 5, "UT new code", supervisor=GM, supervisor_pin="2468")["serial"]
 		self.assertTrue(new.startswith("ALW-UTZ9-"), new)
 		self.assertNotIn(new, (first, own["serial"]))
 

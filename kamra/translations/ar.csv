@@ -3282,3 +3282,5 @@ These documents were emailed within the last 60 seconds.,أُرسلت هذه ا�
 Billing documents for {0},مستندات الفوترة لـ {0}
 These billing documents have no permitted recipient in common.,لا يوجد مستلم مشترك مسموح له بتلقي مستندات الفوترة هذه.
 Choose only recipients linked to every selected document.,اختر فقط المستلمين المرتبطين بكل المستندات المحددة.
+"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.",سيصبح الفندق مدينًا للنزيل بمبلغ {0} بعد هذا القيد. يقلل القيد الدائن المبلغ المستحق على النزيل. لإعادة المال، وافق على القيد أولًا ثم رُدّ المبلغ.
+Discount Submission Result,نتيجة إرسال الخصم

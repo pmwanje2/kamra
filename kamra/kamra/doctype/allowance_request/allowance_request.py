@@ -10,7 +10,8 @@ _FX_FIELDS = ("contract_currency", "contract_fx_rate", "contract_fx_date")
 # what was asked for: fixed once the request exists
 _DISCOUNT_FIELDS = ("staff_beneficiary", "discount_group", "transaction_code")
 _ASKED = ("property", "folio", "reservation", "amount", "gst_rate",
-          "reason_code", "reason", "requested_by", *_DISCOUNT_FIELDS, *_FX_FIELDS)
+          "reason_code", "reason", "requested_by", "idempotency_key", "discount_retry_result",
+          *_DISCOUNT_FIELDS, *_FX_FIELDS)
 
 
 class AllowanceRequest(Document):
@@ -19,6 +20,8 @@ class AllowanceRequest(Document):
 		Desk or /api/resource can't approve, re-open a decided request to
 		post it twice, or change what is approved after it was asked."""
 		if self.is_new():
+			# The discount writer stores its replay only after all split lines succeeded.
+			self.discount_retry_result = None
 			if any(self.get(f) for f in _DISCOUNT_FIELDS) and not self.flags.kamra_discount_source:
 				frappe.throw(_("Staff discount policy refused this benefit."))
 			if any(self.get(field) for field in _FX_FIELDS) and not self.flags.kamra_fx_discount_source:
