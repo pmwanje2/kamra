@@ -317,8 +317,20 @@ def _normalize_revenue(result, places):
 			out[k] = _amount(row, k, places)
 		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "package_allowance_applied", "direct_payments",
 		          "to_rooms", "direct_bill", "unclassified"):
-			out[k] = _amount(row, k, places) if k in row else 0.0
-		for k in ("non_alcoholic_beverage", "alcohol", "item_discount", "order_discount", "unreconciled_balance"):
+			if k in row:
+				out[k] = _amount(row, k, places)
+			else:
+				# Reports display zero here. Collections reconciles only reported totals.
+				out[k] = 0.0
+				out.setdefault("defaulted_amount_fields", []).append(k)
+		for k in (
+			"non_alcoholic_beverage",
+			"alcohol",
+			"item_discount",
+			"order_discount",
+			"unreconciled_balance",
+			"room_postings",
+		):
 			source = k if k in row or not k.endswith("_discount") else k + "s"
 			if source in row:
 				out[k] = _amount(row, source, places)
@@ -354,6 +366,8 @@ def _normalize_revenue(result, places):
 			payment["outlet"] = next(iter(matches))
 		if "class" in raw:
 			payment["class"] = _text_value(raw, "class")
+		if "reference" in raw:
+			payment["reference"] = _text_value(raw, "reference", nullable=True)
 	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"]):
 		if "customer_group" in raw:
 			posting["customer_group"] = _text_value(raw, "customer_group", nullable=True)

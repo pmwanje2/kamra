@@ -119,8 +119,7 @@ def _outlet_summary(property_name, start, end):
 
 	if not erp_pos_url():
 		return _local_outlets(property_name, start, end)
-	# The revenue view discards payment references. Project the settlement fields
-	# directly from the same provider so opening deposits retain their marker.
+	# Settlement-only providers can omit the sales fields required by the revenue report.
 	raw = outlet_checks._report(
 		outlet_checks.OUTLET_REVENUE, "outlets", property_name, from_date=str(start), to_date=str(end)
 	)
@@ -175,7 +174,7 @@ def _outlet_rows(summary, tenders, property_name):
 			# Native room postings include tax, as do the tender rows.
 			if kind == "room_charge" and "room_postings" in outlet:
 				field = "room_postings"
-			if field not in outlet:
+			if field not in outlet or field in outlet.get("defaulted_amount_fields", ()):
 				continue
 			amount = Decimal(str(outlet[field]))
 			amount = _round_currency(amount - covered[outlet.get("outlet"), kind], places)
