@@ -135,10 +135,10 @@ it("retries with the Kamra destination and forwards a required cashier PIN at pa
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
 })
 
-it.each([[100, 100, 30], [20, 100, 20], [100, 15, 15]])(
-  "retries the rejected home amount within folio %i and receipt %i", async (available, refundable, expected) => {
+it.each([[100, 100, 30, 30], [20, 100, 30, 20], [100, 15, 30, 15], [100, 65, null, 65]] as const)(
+  "retries the rejected home amount within folio %i and receipt %i", async (available, refundable, homeAmount, expected) => {
     const ctx = checkoutFixture()
-    const rejected = {name:"REJECTED", workflow_state:"Rejected", paid_amount:2, base_paid_amount:30,
+    const rejected = {name:"REJECTED", workflow_state:"Rejected", paid_amount:2, home_amount:homeAmount, base_paid_amount:homeAmount, paid_to_account_currency:"EUR",
       mode_of_payment:"Card", paid_from_account_currency:"EUR", kamra_correction_row:"P", approvers:[]}
     const payload = {...ctx, actions:[...ctx.actions, {id:"retry_refund",folio:"F",payment_entry:"REJECTED",enabled:true}],
       refund:{F:{...ctx.refund.F, due:100, available, tenders:[{row:"P",mode:"Card",refundable}],

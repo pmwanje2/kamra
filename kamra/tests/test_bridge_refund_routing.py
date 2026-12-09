@@ -45,6 +45,7 @@ class RefundRouting(unittest.TestCase):
 			modified_by="desk",
 			docstatus=0,
 			paid_amount=5,
+			paid_from_account_currency="USD",
 			base_paid_amount=5,
 			custom_refund_approved_amount=5,
 			workflow_state="Refund Approved",
@@ -285,6 +286,33 @@ class RefundRouting(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			request()
 		self.assertFalse(self.pe.get("kamra_refund_destination"))
+
+	def test_original_card_checks_fallback_payout_currency(self):
+		request = self.native_refund("Card", "Credit Card", "Credit Card", currency="USD")
+		self.pe.update(paid_from_account_currency="", paid_to_account_currency="EUR")
+		with self.assertRaisesRegex(PermissionError, "currency differs"):
+			request()
+		self.assertFalse(self.pe.get("kamra_refund_destination"))
+
+	def test_new_bank_request_without_currency_refused_before_credit_check(self):
+		request = self.setup_bank_matrix("Card", "Bank Transfer")
+		self.pe.update(paid_from_account_currency="", paid_to_account_currency="")
+		check_credit = self.stub("check_reserved_credit")
+		with self.assertRaisesRegex(ValueError, "no payout currency"):
+			request()
+		check_credit.assert_not_called()
+		self.assertFalse(self.pe.get("kamra_refund_destination"))
+
+	def test_home_amount_requires_a_home_value_or_conversion(self):
+		entry = Row(base_paid_amount=None, paid_from_account_currency="EUR", paid_to_account_currency="EUR",
+		            paid_amount=2, received_amount=3)
+		for fields, expected in [
+			({}, None), ({"source_exchange_rate": 0}, None), ({"source_exchange_rate": -1}, None),
+			({"source_exchange_rate": 4000}, 8000), ({"base_paid_amount": 0}, 0),
+			({"paid_from_account_currency": "UGX"}, 2), ({"paid_to_account_currency": "UGX"}, 3),
+		]:
+			with self.subTest(fields=fields):
+				self.assertEqual(self.r.home_amount(Row(entry, **fields), "UGX"), expected)
 
 	def test_payout_validates_actual_bank_currency_before_submission(self):
 		self.setup_bank_matrix("Card", "Bank Transfer")
