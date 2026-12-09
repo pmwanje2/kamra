@@ -51,8 +51,10 @@ class TestCiModulesManifest(unittest.TestCase):
 
 	def test_december(self):
 		properties = json.loads((FIXTURES / "december_revenue_golden.json").read_text())["properties"]
-		self.assertCountEqual([(p["name"], p["currency"]) for p in properties],
-		                      [("Harbour View Inn", "UGX"), ("Alpine Lodge", "USD")])
+		self.assertCountEqual(
+			[(p["name"], p["currency"]) for p in properties],
+			[("Harbour View Inn", "UGX"), ("Alpine Lodge", "USD")],
+		)
 		for p in properties:
 			supply, daily, mtd = p["supply"], p["daily"], p["mtd"]
 			self.assertEqual(supply["physical"] - supply["ooo"], supply["sellable"])
@@ -62,9 +64,24 @@ class TestCiModulesManifest(unittest.TestCase):
 			for field in ("rooms", "billed", "earned", "deferral"):
 				self.assertEqual(sum(r[field] for r in daily), mtd[field])
 			if p["currency"] == "UGX":
-				self.assertEqual([mtd[k] for k in ("billed", "earned", "rooms", "deferral")],
-				                 [5806562, 5406562, 16, 400000])
+				self.assertEqual(
+					[mtd[k] for k in ("billed", "earned", "rooms", "deferral")],
+					[5806562, 5406562, 16, 400000],
+				)
+				payload = json.loads((FIXTURES / "period_payload.v1.json").read_text())
+				for field in ("physical", "ooo", "sellable"):
+					self.assertEqual(supply[field] * len(daily), payload["supply"][field])
+				for field in ("billed", "earned"):
+					self.assertEqual(mtd[field], payload["rooms"][field])
+				self.assertEqual(mtd["rooms"], payload["rooms"]["sold"])
+				self.assertEqual(mtd["deferral"], payload["rooms"]["deferral"]["closing"])
+				self.assertEqual(
+					[sum(r[k] for r in daily[2:5]) for k in ("billed", "earned", "rooms")],
+					[1271000, 1271000, 4],
+				)
 				outlet = p["outlets"][0]
+				self.assertEqual({k: v for k, v in outlet.items() if k != "date"}, payload["outlets"][0])
 				self.assertEqual((outlet["date"], outlet["outlet"]), ("2026-12-08", "Main Grill"))
-				self.assertEqual([outlet[k] for k in ("net", "tax", "gross", "bills")],
-				                 [842160, 151590, 993750, 27])
+				self.assertEqual(
+					[outlet[k] for k in ("net", "tax", "gross", "bills")], [842160, 151590, 993750, 27]
+				)
