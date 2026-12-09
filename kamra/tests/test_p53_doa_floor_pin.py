@@ -421,7 +421,7 @@ def _base_site(user: str = "desk@alpha.ug", currency: str = "UGX", floor_max: fl
 		],
 		"Workflow": [],
 		"Folio": [
-			{"name": "FOL-001", "property": prop, "reservation": "RES-001", "status": "Open"},
+			{"name": "FOL-001", "balance": 1000000, "property": prop, "reservation": "RES-001", "status": "Open"},
 		],
 		"Allowance Request": [],
 	}
@@ -688,6 +688,9 @@ class TestP53AllowanceConvergence(unittest.TestCase):
 		pricing_mod.round_rate_amount = lambda amt, step, mode, cur: Decimal(str(round(float(amt), places)))
 		pricing_mod.night_rate_places = lambda prop: max(2, places)
 
+		folio_mod = ModuleType("kamra.folio")
+		folio_mod.settlement_balance = lambda doc, **kwargs: doc.balance
+
 		ledger_mod = ModuleType("kamra.ledger")
 		ledger_mod._currency_places = lambda prop: places
 		ledger_mod._round_currency = lambda amt, p: round(float(amt), p)
@@ -711,6 +714,7 @@ class TestP53AllowanceConvergence(unittest.TestCase):
 			"frappe.model.workflow": wf_mod,
 			"kamra.pricing": pricing_mod,
 			"kamra.ledger": ledger_mod,
+			"kamra.folio": folio_mod,
 			"kamra.localization": loc_mod,
 			"kamra.credit": credit_mod,
 			"kamra.webhooks": webhooks_mod,

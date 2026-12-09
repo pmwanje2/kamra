@@ -64,9 +64,9 @@ class StaffBenefitsTest(RateMatrixHarness):
 		self.api.post_discount = self.api.post_discount.__wrapped__
 		self.api.post_allowance = self.api.post_allowance.__wrapped__
 		self.authz.restricted_properties = lambda user=None: None
-		self.folio.settlement_balance = lambda doc: 500
+		self.folio.settlement_balance = lambda doc, *, for_update=False: doc.balance
 		self.api.agent_channel = lambda: None
-		self.api._allowance_needs_approval = lambda *args: False
+		self.api._allowance_needs_approval = Mock(return_value=False)
 
 	def discount(self, **kw):
 		return self.api.post_discount("F1", staff_beneficiary="E1", revenue_groups=["Spa", "F&B"],

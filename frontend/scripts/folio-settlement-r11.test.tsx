@@ -120,3 +120,24 @@ it("shows the empty state when Frappe returns {} for an unissued proforma", asyn
     expect(view.button("Email")).toBeUndefined()
   } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
 })
+
+it.each([[100, 200, -100, "creates credit"], [-54, 54, -108, "increases credit"]] as const)(
+  "previews a guest credit against settlement balance %i", async (balance, amount, after, badge) => {
+    const view = await openBill("UGX", balance, "Checked In")
+    try {
+      const field = view.host.querySelector<HTMLInputElement>('input[aria-label="Credit amount"]')
+      expect(field).toBeTruthy()
+      expect(view.button("Post credit")).toBeTruthy()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, String(amount))
+        field!.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      const preview = view.host.querySelector('[aria-live="polite"][aria-label="Credit balance preview"]')
+      expect(preview?.textContent).toMatch(new RegExp(`Balance now.*${balance}`))
+      expect(preview?.textContent).toMatch(new RegExp(`Balance after.*${after}`))
+      expect(preview?.textContent).toContain(badge)
+      expect(preview?.textContent).toContain("This would leave the hotel owing the guest")
+      expect(view.button("Send for approval")).toBeTruthy()
+    } finally { await view.close() }
+  },
+)
