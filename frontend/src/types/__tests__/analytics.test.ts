@@ -10,3 +10,16 @@ it("shares the canonical December MTD payload with the backend", () => {
   // JSON imports widen string literals. Verify the values before narrowing.
   expectTypeOf({ ...fixture, id: "mtd", status: "open" } as const).toMatchTypeOf<PeriodPayload>()
 })
+
+it("reconciles department net revenue and allowances to period revenue", () => {
+  const net = fixture.departments.reduce((sum, row) => sum + row.net, 0)
+  const allowances = Object.values(fixture.allowances).reduce((sum, amount) => sum + amount, 0)
+  expect(net + allowances).toBe(fixture.total_revenue)
+  const checkGross = (rows: PeriodPayload["departments"]) => {
+    for (const row of rows) {
+      expect(row.net + row.tax).toBe(row.gross)
+      checkGross(row.children)
+    }
+  }
+  checkGross(fixture.departments)
+})

@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -35,6 +38,30 @@ class TestCiModulesManifest(unittest.TestCase):
 		self.assertNotRegex(workflow, r"for m in\s+test_")
 		self.assertIn("kamra.tests.test_ci_modules_manifest", workflow)
 
+	def test_loader_requires_core_before_bench(self):
+		workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+		step = workflow.split("name: Run the night audit, ledger and scheduled-audit unit tests", 1)[1]
+		script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+		with tempfile.TemporaryDirectory() as work:
+			bench = Path(work) / "frappe-bench"
+			manifests = bench / "apps/kamra/kamra/tests/ci_modules.d"
+			manifests.mkdir(parents=True)
+			(manifests / "10-extra.txt").write_text("test_extra\n")
+			for content in (None, "", "# comment only\n"):
+				with self.subTest(content=content):
+					if content is not None:
+						(manifests / "00-core.txt").write_text(content)
+					result = subprocess.run(
+						["bash", "-ec", "bench() { touch bench-called; echo OK; }\n" + script],
+						cwd=work,
+						capture_output=True,
+						text=True,
+						check=False,
+					)
+					self.assertNotEqual(result.returncode, 0)
+					self.assertIn("00-core.txt", result.stderr)
+					self.assertFalse((bench / "bench-called").exists())
+
 	def test_payload(self):
 		raw = (FIXTURES / "period_payload.v1.json").read_bytes()
 		self.assertEqual(raw, (ROOT / "frontend/src/test/fixtures/periodPayload.v1.json").read_bytes())
@@ -44,6 +71,8 @@ class TestCiModulesManifest(unittest.TestCase):
 		d = rooms["deferral"]
 		self.assertEqual(d["opening"] + d["billed_ahead"] - d["released"], d["closing"])
 		self.assertEqual(rooms["earned"] + d["closing"] - d["opening"], rooms["billed"])
+		department_net = sum(row["net"] for row in payload["departments"])
+		self.assertEqual(department_net + sum(payload["allowances"].values()), payload["total_revenue"])
 		for row in payload["departments"] + payload["outlets"]:
 			self.assertEqual(row["net"] + row["tax"], row["gross"])
 		for row in payload["outlets"]:
