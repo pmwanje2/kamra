@@ -205,3 +205,23 @@ if frappe is not None:
 			self.assertEqual((replay["balance_now"], replay["balance_after"]), (120, -100))
 			self.assertEqual(replay["code"], "KMR-ALW-010")
 			self.assertEqual(frappe.db.count("Allowance Request", {"folio": self.folio}), 1)
+
+		def test_pending_discount_retry_after_payment(self):
+			billing.set_setting(fixtures.PROP_A, "allowance_approval_above", 1)
+			api.add_folio_charge(self.folio, "Room", "Room night", 500, gst_rate=0)
+			frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
+			params = dict(kind="Amount", reason="Recovery", idempotency_key="discount-after-payment")
+			first = api.post_discount(self.folio, 20, **params)["results"][0]
+			self.assertTrue(first["pending"])
+			self.assertEqual((first["balance_now"], first["balance_after"]), (500, 480))
+			self.assertNotIn("code", first)
+
+			api.add_folio_payment(self.folio, "Card", 500, reference="Settled by card")
+			replay = api.post_discount(self.folio, 5, **params)["results"][0]
+			self.assertEqual((replay["balance_now"], replay["balance_after"]), (0, -20))
+			self.assertEqual(replay["code"], "KMR-ALW-010")
+			self.assertTrue(replay["pending"])
+			self.assertEqual(replay["request"], first["request"])
+			self.assertEqual(replay.get("serial"), first.get("serial"))
+			self.assertEqual(frappe.db.count("Allowance Request", {"folio": self.folio}), 1)
+			self.assertEqual(billing.bal(self.folio), 0)
