@@ -300,6 +300,11 @@ class _OutletIdentity(NamedTuple):
 	label: str | None
 	name: str | None
 
+	@property
+	def entity_key(self):
+		"""Declared profile IDs and legacy label/name pairs have separate namespaces."""
+		return self.profile or (self.label, self.name)
+
 
 def _outlet_identity(row, display):
 	"""Return explicit profile, provider label and display name without conflating them."""
@@ -321,6 +326,8 @@ def _canonical_outlets(summary):
 	if not isinstance(outlets, list) or not isinstance(payments, list):
 		raise ValueError("Invalid outlet report rows.")
 	entities = [_outlet_identity(row, "name") for row in outlets]
+	if len({entity.entity_key for entity in entities}) != len(entities):
+		raise ValueError("Duplicate outlet.")
 	receipts = [_outlet_identity(row, "outlet_name") for row in payments]
 	keys = [profile or label for profile, label, _ in entities]
 
@@ -363,32 +370,46 @@ def _canonical_outlets(summary):
 				keys[index] = key
 		key = keys[index]
 		by_id.setdefault(key, set()).add(index)
-		out = dict(row, outlet=key)
-		if not profile and key == label:
+		if entities[index].name:
+			by_label.setdefault(entities[index].name, set()).add(index)
+		out = dict(row, outlet=key, outlet_key=entities[index].entity_key)
+		if not profile:
 			out["legacy_outlet"] = True
 		if label != key:
 			out["outlet_label"] = label
 		canonical.append(out)
 
+	declared = {entity.profile: i for i, entity in enumerate(entities) if entity.profile}
+
+	def profile_matches(profile, name):
+		if profile in declared:
+			return {declared[profile]}
+		return matching_names(by_id.get(profile, set()), name)
+
+	# Explicit receipts also establish terminal aliases. Gather the evidence
+	# before resolving any legacy receipt, including ones earlier in the list.
+	for profile, label, name in receipts:
+		if profile and label:
+			matches = profile_matches(profile, name)
+			if len(matches) == 1:
+				by_label.setdefault(label, set()).update(matches)
+
 	resolved = []
 	for row, (profile, label, name) in zip(payments, receipts, strict=True):
 		if profile:
-			# An explicit profile is authoritative. Legacy matches still need
-			# compatible display names.
-			matches = {
-				i
-				for i in by_id.get(profile, ())
-				if entities[i].profile or not name or entities[i].name in (None, name)
-			}
+			matches = profile_matches(profile, name)
 		else:
-			matches = by_id.get(label, set()) | by_label.get(label, set())
-			matches = matching_names(matches, name)
-		candidates = sorted(keys[i] for i in matches)
-		payment = dict(row, outlet_matches=candidates)
+			matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
+		payment = dict(row, outlet_matches=[entities[i].entity_key for i in sorted(matches)])
 		if len(matches) == 1:
-			payment["outlet"] = payment["outlet_id"] = candidates[0]
+			(index,) = matches
+			payment["outlet"] = payment["outlet_id"] = keys[index]
+			if not profile:
+				payment["legacy_outlet"] = True
 		elif profile or label:
 			payment["outlet"] = profile or label
+		if label and label != payment.get("outlet"):
+			payment["outlet_label"] = label
 		resolved.append(payment)
 	return dict(summary, outlets=canonical, payments_by_mode=resolved)
 
@@ -401,7 +422,7 @@ def _normalize_revenue(result, places):
 		raise ValueError("Invalid folio source references.")
 	outlets = []
 	result = _canonical_outlets(result)
-	for row in _records(result["outlets"], "outlet"):
+	for row in result["outlets"]:
 		out = {k: _text_value(row, k) for k in ("outlet", "name")}
 		# Keep the resolved ID explicit for consumers reconciling this summary.
 		out["outlet_id"] = out["outlet"]
@@ -459,6 +480,9 @@ def _normalize_revenue(result, places):
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
 		if "outlet_id" in raw or "pos_profile" in raw:
 			payment["outlet_id"] = raw["outlet"]
+		for field in ("outlet_label", "legacy_outlet"):
+			if field in raw:
+				payment[field] = raw[field]
 		if raw.get("outlet_name"):
 			payment["outlet_name"] = _text_value(raw, "outlet_name")
 		if "class" in raw:

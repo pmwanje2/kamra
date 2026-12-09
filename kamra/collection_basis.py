@@ -143,13 +143,15 @@ def _outlet_summary(property_name, start, end):
 		if "reference" in row:
 			payment["reference"] = outlet_checks._text_value(row, "reference", nullable=True)
 	outlets = []
-	for row in outlet_checks._records(raw["outlets"], "outlet"):
+	for row in raw["outlets"]:
 		amounts = {
 			field: outlet_checks._amount(row, field, places) for field, _, _ in _OUTLET_TOTALS if field in row
 		}
 		if "room_postings" in row:
 			amounts["room_postings"] = outlet_checks._amount(row, "room_postings", places)
-		outlets.append({"outlet": outlet_checks._text_value(row, "outlet"), **amounts})
+		outlets.append(
+			{"outlet": outlet_checks._text_value(row, "outlet"), "outlet_key": row["outlet_key"], **amounts}
+		)
 	return {**raw, "payments_by_mode": payments, "outlets": outlets}
 
 
@@ -162,6 +164,8 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 
 	# Older providers may supply settlement totals without mode detail. Prefer
 	# the tender rows for each outlet and category (including signed reversals).
+	outlets = summary.get("outlets", [])
+	labels = {row["outlet_key"]: row["outlet"] for row in outlets if "outlet_key" in row}
 	covered = defaultdict(Decimal)
 	uncertain = set()
 	for row in summary.get("payments_by_mode", []):
@@ -185,23 +189,24 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 				),
 				"outlet": row["outlet"],
 				"category": category,
-				"candidates": matches,
+				"candidates": sorted(labels[key] for key in matches),
 			}
 			if warning not in warnings:
 				warnings.append(warning)
 		yield row
 	places = _currency_places(property_name)
-	for outlet in summary.get("outlets", []):
+	for outlet in outlets:
+		key = outlet.get("outlet_key", outlet.get("outlet"))
 		for field, kind, mode in _OUTLET_TOTALS:
 			# Native room postings include tax, as do the tender rows.
 			if kind == "room_charge" and "room_postings" in outlet:
 				field = "room_postings"
-			if (outlet.get("outlet"), kind) in uncertain:
+			if (key, kind) in uncertain:
 				continue
 			if field not in outlet or field in outlet.get("defaulted_amount_fields", ()):
 				continue
 			amount = Decimal(str(outlet[field]))
-			amount = _round_currency(amount - covered[outlet.get("outlet"), kind], places)
+			amount = _round_currency(amount - covered[key, kind], places)
 			if amount:
 				yield {"mode": mode, "amount": amount, "txns": 0}
 

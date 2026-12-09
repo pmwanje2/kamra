@@ -3405,3 +3405,4 @@ Overdue refund requests,Demandes de remboursement en retard
 Review refund requests.,Vérifiez les demandes de remboursement.
 {0} must be a whole number.,{0} doit être un nombre entier.
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Modifiez ou remplacez le remboursement en attente. Il dépasse le crédit disponible sur le folio ou le reçu.
+"Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Le reçu correspond à plusieurs points de vente. Il est pris en compte, mais le total de la catégorie est partiel."
