@@ -112,6 +112,34 @@ _OUTLET_TOTALS = (
 )
 
 
+def _canonical_outlets(summary):
+	"""Use the provider's POS profile for matching settlement detail to aggregates."""
+	from kamra.outlet_checks import _outlet_id
+
+	outlets = summary.get("outlets", [])
+	payments = summary.get("payments_by_mode", [])
+	if not any("outlet_id" in row or "pos_profile" in row for rows in (outlets, payments) for row in rows):
+		return summary
+
+	profiles = defaultdict(set)
+	canonical = []
+	for row in outlets:
+		profile = _outlet_id(row)
+		profiles[row["outlet"].strip()].add(profile)
+		canonical.append({**row, "outlet": profile})
+
+	detail = []
+	for row in payments:
+		profile = _outlet_id(row)
+		if "outlet_id" not in row and "pos_profile" not in row and profile in profiles:
+			matches = profiles[profile]
+			if len(matches) != 1:
+				raise ValueError("Ambiguous outlet on payment line.")
+			profile = next(iter(matches))
+		detail.append({**row, "outlet": profile})
+	return {**summary, "outlets": canonical, "payments_by_mode": detail}
+
+
 def _outlet_summary(property_name, start, end):
 	from kamra import outlet_checks
 	from kamra.audit_report import _local_outlets
@@ -125,6 +153,7 @@ def _outlet_summary(property_name, start, end):
 	)
 	if raw is None:
 		return None
+	raw = _canonical_outlets(raw)
 	places = outlet_checks._places(property_name)
 	payments = outlet_checks._lines(
 		raw,
@@ -136,6 +165,8 @@ def _outlet_summary(property_name, start, end):
 		flags=("is_room_charge", "is_direct_bill"),
 	)
 	for row, payment in zip(raw.get("payments_by_mode", []), payments, strict=True):
+		if "class" in row:
+			payment["class"] = outlet_checks._text_value(row, "class")
 		if "reference" in row:
 			payment["reference"] = outlet_checks._text_value(row, "reference", nullable=True)
 	outlets = []
@@ -146,7 +177,7 @@ def _outlet_summary(property_name, start, end):
 		if "room_postings" in row:
 			amounts["room_postings"] = outlet_checks._amount(row, "room_postings", places)
 		outlets.append({"outlet": outlet_checks._text_value(row, "outlet"), **amounts})
-	return {"payments_by_mode": payments, "outlets": outlets}
+	return {**raw, "payments_by_mode": payments, "outlets": outlets}
 
 
 def _outlet_rows(summary, tenders, property_name):
@@ -198,8 +229,17 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 		if outlet_payments is None:
 			warnings.append(warning or outlet_warning("outlet_provider_missing"))
 			outlet_payments = []
-	if isinstance(outlet_payments, dict) and outlet_payments.get("outlet_warning"):
-		warnings.append(outlet_payments["outlet_warning"])
+	elif isinstance(outlet_payments, dict):
+		outlet_payments = _canonical_outlets(outlet_payments)
+	if isinstance(outlet_payments, dict):
+		warning = outlet_payments.get("outlet_warning")
+		if outlet_payments.get("available") is False:
+			warning = {
+				**(warning or outlet_warning("outlet_provider_failed")),
+				"provider_reason": outlet_payments.get("reason") or "provider reported day unavailable",
+			}
+		if warning:
+			warnings.append(warning)
 
 	desk = _desk_rows(property_name, start_date, end_date)
 	tenders = payment_tender_types(property_name, include_disabled=True)
