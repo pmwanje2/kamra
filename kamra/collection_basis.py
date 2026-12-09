@@ -144,11 +144,15 @@ def _outlet_summary(property_name, start, end):
 		amounts = {
 			field: outlet_checks._amount(row, field, places) for field, _, _ in _OUTLET_TOTALS if field in row
 		}
+		if "room_postings" in row:
+			amounts["room_postings"] = outlet_checks._amount(row, "room_postings", places)
 		outlets.append({"outlet": outlet_checks._text_value(row, "outlet"), **amounts})
 	return {"payments_by_mode": payments, "outlets": outlets}
 
 
-def _outlet_rows(summary, tenders):
+def _outlet_rows(summary, tenders, property_name):
+	from kamra.ledger import _currency_places, _round_currency
+
 	if not isinstance(summary, dict):
 		yield from summary
 		return
@@ -165,16 +169,16 @@ def _outlet_rows(summary, tenders):
 		# never come back into collections through the aggregate fallback.
 		covered[row.get("outlet"), category] += Decimal(str(row["amount"]))
 		yield row
+	places = _currency_places(property_name)
 	for outlet in summary.get("outlets", []):
 		for field, kind, mode in _OUTLET_TOTALS:
+			# Native room postings include tax, as do the tender rows.
+			if kind == "room_charge" and "room_postings" in outlet:
+				field = "room_postings"
 			if field not in outlet:
 				continue
 			amount = Decimal(str(outlet[field]))
-			detail = covered.get((outlet.get("outlet"), kind))
-			if detail is not None:
-				if kind not in ("direct_payments", "direct_bill"):
-					continue
-				amount = round(amount - detail, 2)
+			amount = _round_currency(amount - covered[outlet.get("outlet"), kind], places)
 			if amount:
 				yield {"mode": mode, "amount": amount, "txns": 0}
 
@@ -203,7 +207,10 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 	modes, transfers = {}, {}
 	totals = defaultdict(Decimal)
 	unknown = set()
-	for source, rows in (("front_desk", desk), ("outlets", _outlet_rows(outlet_payments, tenders))):
+	for source, rows in (
+		("front_desk", desk),
+		("outlets", _outlet_rows(outlet_payments, tenders, property_name)),
+	):
 		for row in rows:
 			kind = _classification(row, tenders)
 			amount = Decimal(str(row["amount"]))
