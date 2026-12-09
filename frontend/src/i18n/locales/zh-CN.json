@@ -7877,5 +7877,14 @@
   "creates credit": "产生客人贷方余额",
   "Send for approval": "提交审批",
   "Post credit": "贷项过账",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "这将使酒店欠客人 {after}。贷项会减少客人的欠款。如需退钱，请先由主管批准该贷项，然后再办理退款。"
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "这将使酒店欠客人 {after}。贷项会减少客人的欠款。如需退钱，请先由主管批准该贷项，然后再办理退款。",
+  "Already-charged nights": "已入账的房晚",
+  "Keep as charged": "保留已入账金额",
+  "Post the difference today": "今天登记差额",
+  "posts today {date}": "今天（{date}）入账",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "涨价需要收益经理或酒店管理员批准。",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "此住宿的差额来自汇率。请在退房时使用“结清差额”。",
+  "Creating guest credit requires a distinct supervisor's PIN.": "为客人记入贷方余额需要另一位主管的 PIN 码。",
+  "Night (before tax)": "房晚（税前）",
+  "Total (including tax)": "合计（含税）"
 }

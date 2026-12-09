@@ -16,6 +16,7 @@ from frappe.utils import add_days, cint, getdate, now_datetime, nowdate
 
 from kamra.labels import room_type_label
 from kamra.pricing import billing_room_type
+from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES
 
 # SQL on `tabFolio Charge` fc: a line that is neither voided nor a void's
 # reversal. Both stay on the folio (void_charge) and net to zero, so sums
@@ -1091,12 +1092,12 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 
 
 def window_folio(reservation: str | None = None, group_booking: str | None = None,
-                 window_no: int = 1, *, for_update=False) -> str:
+                 window_no: int = 1, *, for_update=False, existing_only=False) -> str | None:
 	"""The open folio of one window. When the window's folio was closed
 	(invoiced), a new one opens for it with the same payee; a window never
 	used opens now (a stay's window 1 through open_folio, with its one-time
 	fees)."""
-	if group_booking:
+	if group_booking and not existing_only:
 		# Direct routed postings also serialize on the group before its window.
 		frappe.db.get_value("Group Booking", group_booking, "name", for_update=True)
 	key = _window_key(reservation, group_booking)
@@ -1105,7 +1106,7 @@ def window_folio(reservation: str | None = None, group_booking: str | None = Non
 	if frappe.get_meta("Folio").has_field("sales_invoice"):
 		open_filters["sales_invoice"] = ("is", "not set")
 	current = frappe.db.get_value("Folio", open_filters, "name", for_update=for_update, order_by="creation desc")
-	if current:
+	if current or existing_only:
 		return current
 	last = frappe.db.get_value("Folio", {**key, "window_no": n},
 	                           ["folio_type", "bill_to_name", "share_prearrival", *WINDOW_FIELDS],
@@ -1709,6 +1710,8 @@ def routed_figure(property: str, charge_type: str, amount, tax) -> Decimal:
 	"""What a routing limit counts of a line: its price, tax included, for a
 	line priced with tax (OPERA: an inclusive code routes its value with its
 	taxes), else its base (an exclusive code's taxes are not routed)."""
+	if charge_type == RATE_ADJUSTMENT:
+		charge_type = "Room"  # 1010 consumes the room instruction on the same tax basis.
 	amount = Decimal(str(amount or 0))
 	return amount + Decimal(str(tax or 0)) if priced_with_tax(property, charge_type) else amount
 
@@ -2599,7 +2602,7 @@ def charged_nights(reservation_name: str) -> dict:
 		"""
 		SELECT COALESCE(fc.stay_date, fc.posting_date) AS night,
 		       fc.charge_type, fc.amount, fc.gst_rate, fc.gst_amount, fc.tax_as_posted,
-		       fc.idempotency_key, fc.parent, fc.share_room,
+		       fc.idempotency_key, fc.parent, fc.share_room, fc.contract_currency, fc.contract_fx_rate, fc.contract_fx_date,
 		       CASE WHEN """ + NOT_VOIDED + """ THEN 1 ELSE 0 END AS live
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
@@ -2629,6 +2632,13 @@ def charged_nights(reservation_name: str) -> dict:
 			pkg_nights.add(key)
 		n = out.setdefault(key, {"base": 0.0, "tax": 0.0, "levy_base": 0.0,
 		                         "levy_tax": 0.0, "folio": r.parent})
+		if r.live and r.charge_type == "Room" and key not in pkg_nights:
+			# The rounded tax amount can imply a different percentage by a
+			# hundredth. Retain the billed rate for a manual gross reprice.
+			n.setdefault("posted_gst_rate", float(r.gst_rate or 0))
+		if r.live and r.charge_type == "Room" and r.contract_currency and r.contract_fx_rate and not n.get("contract_fx_rate"):
+			n.update(contract_currency=r.contract_currency, contract_fx_rate=float(r.contract_fx_rate),
+			         contract_fx_date=r.contract_fx_date)
 		n["base"] += amount
 		n["tax"] += tax
 		if r.share_room:
@@ -2677,36 +2687,232 @@ def charged_nights(reservation_name: str) -> dict:
 	return out
 
 
-def post_rate_lines(reservation, lines: list) -> None:
-	"""Post rate-change / rate-correction lines (from
-	Reservation.hold_charged_nights) on the folio each night went to, dated
-	the business date. Posted lines are never edited or deleted; a night
-	whose folio has since been invoiced takes its line on the open folio."""
+def _unwind_routed_room(reservation, line, *, posting):
+	"""Unwind the posted increases newest first, then refund the original Room allocation."""
+	from bisect import bisect_left
+
+	rows = frappe.db.sql(
+		"""SELECT fc.parent, fc.routing_instruction, fc.amount, fc.gst_amount, ri.limit_type,
+		          f.reservation, f.group_booking, f.folio_type, f.window_no,
+		          fc.creation = f.creation AS inherited_creation,
+		          CASE WHEN fc.charge_type = 'Rate Adjustment' THEN COALESCE(NULLIF(fc.creation, f.creation), (
+		              SELECT MIN(e.creation) FROM `tabFolio Ledger Entry` e
+		              WHERE e.folio = fc.parent AND e.ledger = 'Guest'
+		                AND e.source_doctype = 'Folio Charge' AND e.source_name = fc.name
+		          )) END AS adjustment_posted_at
+		   FROM `tabFolio Charge` fc
+		   JOIN `tabFolio` f ON f.name = fc.parent
+		   LEFT JOIN `tabRouting Instruction` ri ON ri.name = fc.routing_instruction
+		   WHERE (fc.reservation = %(res)s OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s))
+		     AND COALESCE(fc.stay_date, fc.posting_date) = %(night)s
+		     AND fc.charge_type IN ('Room', 'Rate Adjustment') AND """ + NOT_VOIDED +
+		" ORDER BY adjustment_posted_at DESC, fc.creation DESC, fc.idx DESC, fc.name DESC" + (" FOR UPDATE" if posting else ""),
+		{"res": reservation.name, "night": line["night"]}, as_dict=True)
+	if not any(row.limit_type in ("Percent", "Amount") for row in rows):
+		return None
+
+	# A closed folio and its successor are the same billing window. Keep the
+	# instruction on its share so that crediting it also releases its cap.
+	def add_amount(balances, key, base, tax):
+		old_base, old_tax = balances.get(key, (0, 0))
+		balances[key] = (old_base + base, old_tax + tax)
+
+	room = {}
+	increases = defaultdict(dict)
+	refunded = {}
+	# Older split lines inherited the folio creation time. Their Guest ledger
+	# entries precede the rate-change receipt written under the reservation lock.
+	legacy_times = [r.adjustment_posted_at for r in rows if r.inherited_creation and r.adjustment_posted_at]
+	receipts = []
+	if legacy_times:
+		receipts = frappe.db.get_values(
+			"Agent Action Log", {"reference_doctype": "Reservation", "reference_name": reservation.name,
+			                     "action_type": "rate_override", "creation": (">=", min(legacy_times))},
+			"creation", pluck=True, order_by="creation asc")
+	folios = {}
+	percentage = set()
+	for row in rows:
+		owner = row.group_booking if row.folio_type == "Group" else row.reservation
+		key = (row.folio_type, owner, row.window_no or 1, row.routing_instruction or None)
+		folios.setdefault(key, row.parent)
+		if row.limit_type == "Percent":
+			percentage.add(key)
+		base, tax = Decimal(str(row.amount or 0)), Decimal(str(row.gst_amount or 0))
+		if not row.adjustment_posted_at:
+			add_amount(room, key, base, tax)
+			continue
+
+		# Later credits consume the actual base and GST of earlier debits
+		# independently. Rounding can leave a window with no tax to unwind.
+		used_base, used_tax = refunded.get(key, (0, 0))
+		base, tax = base - used_base, tax - used_tax
+		refunded[key] = (max(0, -base), max(0, -tax))
+		if base > 0 or tax > 0:
+			batch = row.adjustment_posted_at
+			if row.inherited_creation:
+				index = bisect_left(receipts, batch)
+				if index < len(receipts):
+					batch = receipts[index]
+			add_amount(increases[batch], key, max(0, base), max(0, tax))
+	for key, (base, tax) in refunded.items():
+		add_amount(room, key, -base, -tax)
+
+	requested_tax = line.get("gst_amount")
+	credit = line_figures(reservation.property, "Room", -line["amount"],
+	                      tax=-requested_tax if requested_tax is not None else None, gst_rate=line["gst_rate"])
+	base_left, tax_left, left = credit["base"], credit["tax"], credit["figure"]
+
+	def component_bounds(needed, posted, later):
+		"""Take what later windows cannot cover, up to the component posted here."""
+		maximum = min(needed, max(0, posted))
+		return min(maximum, max(0, needed - later)), maximum
+
+	exact_inclusive = credit["priced_with_tax"] and requested_tax is not None
+	shares = {}
+	for balances in (*increases.values(), room):
+		if left <= 0:
+			break
+		funded = sum(max(0, _figure(credit, amounts)) for amounts in balances.values())
+		if exact_inclusive:
+			eligible = [(base, tax) for base, tax in balances.values() if base + tax > 0]
+			later_base = sum(max(0, base) for base, _ in eligible)
+			later_tax = sum(max(0, tax) for _, tax in eligible)
+		for key in sorted(balances, key=lambda bucket: (bucket not in percentage, bool(bucket[-1]))):
+			base, posted_tax = balances[key]
+			balance = _figure(credit, (base, posted_tax))
+			if balance <= 0 or left <= 0:
+				continue
+			share = left * balance / funded if key in percentage else balance
+			share = min(left, balance, share.quantize(credit["unit"], rounding=ROUND_HALF_UP))
+			funded -= balance
+			if exact_inclusive:
+				later_base -= max(0, base)
+				later_tax -= max(0, posted_tax)
+				min_base, max_base = component_bounds(base_left, base, later_base)
+				min_tax, max_tax = component_bounds(tax_left, posted_tax, later_tax)
+				share = max(min_base + min_tax, min(share, max_base + max_tax))
+			if share <= 0:
+				continue
+			# A complete unwind returns the posted tax, including a rounded
+			# zero. Round only a partial cut and leave its remainder on this window.
+			part_tax = posted_tax
+			if share < balance:
+				proportional_tax = (posted_tax * share / balance).quantize(credit["unit"], rounding=ROUND_HALF_UP)
+				part_tax = min(proportional_tax, posted_tax)
+			if credit["priced_with_tax"]:
+				if exact_inclusive:
+					tax_floor = max(min_tax, share - max_base)
+					tax_cap = min(max_tax, share - min_base)
+					part_tax = min(tax_cap, max(tax_floor, part_tax))
+				else:
+					part_tax = max(share - base, min(part_tax, share))
+				part_base = share - part_tax
+			else:
+				part_base = share
+			add_amount(shares, key, part_base, part_tax)
+			base_left -= part_base
+			tax_left -= part_tax
+			left -= share
+
+	parts = [dict(folio=folios[key], routing_instruction=key[-1], amount=-float(base), gst_amount=-float(gst))
+	         for key, (base, gst) in shares.items()]
+	if left > 0 or not parts:
+		# Included package elements may hold the rest of the original room price.
+		rest = dict(folio=line["folio"], amount=-float(base_left))
+		if requested_tax is not None:
+			rest["gst_amount"] = -float(tax_left)
+		elif credit["priced_with_tax"]:
+			rest["gst_amount"] = -float(left - base_left)
+		parts.append(rest)
+	return parts
+
+
+def _routed_rate_lines(reservation, lines, staged, resolve_window, *, posting):
+	"""Route governed adjustments against the Room allocations for the original stay date."""
+	from kamra.routing import route
+
+	for line in lines:
+		parts = None
+		if line.get("requires_rate_reason") and (line["amount"] > 0 or
+		        (line["amount"] == 0 and line.get("gst_amount", 0) > 0)):
+			parts = route(reservation, "Room", line["amount"], line["night"],
+			              gst_rate=line["gst_rate"], tax=line.get("gst_amount"),
+			              pending=_pending_routed(staged), for_update=posting, resolve_window=resolve_window)
+		elif line.get("requires_rate_reason"):
+			parts = _unwind_routed_room(reservation, line, posting=posting)
+		if parts:
+			for part in parts:
+				yield {**line, **part, **({"tax_as_posted": 1} if "gst_amount" in part else {})}
+		else:
+			yield line  # the historical payer, including legacy corrections
+
+
+def _rate_line_folios(reservation, lines, *, posting):
+	"""Stage adjustments on their actual billing windows, and measure new guest credit."""
 	from kamra.business_date import get_business_date
+	from kamra.ledger import _money
 	from kamra.room_statistics import posted_night_category
 	day = get_business_date(reservation.property)
-	folios: dict = {}
-	for line in lines:
-		name = line["folio"]
-		if frappe.db.get_value("Folio", name, "status") == "Closed":
-			name = open_line_target(reservation, "Room")
-		if name not in folios:
-			folios[name] = frappe.get_doc("Folio", name)
-		folios[name].append("charges", {
-			"posting_date": day,
-			"stay_date": line["night"],
-			"charge_type": RATE_ADJUSTMENT,
+	folios, previous, targets = {}, {}, {}
+
+	def resolve_window(reservation=None, group_booking=None, window_no=1, *, for_update=False):
+		name = window_folio(reservation, group_booking, window_no, for_update=for_update, existing_only=not posting)
+		return name or (reservation, group_booking, window_no)  # unopened window in a read-only preview
+
+	for line in _routed_rate_lines(reservation, lines, folios, resolve_window, posting=posting):
+		source = line["folio"]
+		if source not in targets:
+			name = source
+			if isinstance(name, str):
+				doc = frappe.get_doc("Folio", name, for_update=posting)
+				if _is_closed_or_invoiced(doc):
+					group = doc.group_booking if doc.folio_type == "Group" else None
+					name = resolve_window(None if group else doc.reservation, group, doc.window_no or 1,
+					                      for_update=posting)
+					if isinstance(name, str):
+						doc = frappe.get_doc("Folio", name, for_update=posting)
+			if isinstance(name, tuple):
+				doc = frappe.get_doc({"doctype": "Folio", "property": reservation.property,
+				                      "folio_type": "Group" if name[1] else "Guest", "status": "Open"})
+			targets[source] = name
+			if name not in folios:
+				folios[name] = doc
+				_recalculate(doc)
+				previous[name] = _money(doc.balance)
+		doc = folios[targets[source]]
+		doc.append("charges", {
+			"posting_date": day, "stay_date": line["night"], "charge_type": RATE_ADJUSTMENT,
 			"reservation": reservation.name,
-			"rate_category": posted_night_category(
-				reservation.property, reservation.name, line["night"]),
-			"description": line["description"],
-			"qty": 1,
-			"rate": line["amount"],
-			"amount": line["amount"],
-			"gst_rate": line["gst_rate"],
-			"auto_posted": 1,
+			"rate_category": posted_night_category(reservation.property, reservation.name, line["night"]) if posting else None,
+			"description": line["description"], "auto_posted": 1, "qty": 1,
+			"rate": line["amount"], "amount": line["amount"], "gst_rate": line["gst_rate"],
+			**{key: line[key] for key in (*CONTRACT_FX_FIELDS, "tax_as_posted", "gst_amount", "routing_instruction") if key in line},
 		})
-	save_folios(folios)
+	credit = Decimal(0)
+	for name, doc in folios.items():
+		_recalculate(doc)
+		credit += max(Decimal(0), min(previous[name], Decimal(0)) - _money(doc.balance))
+	return folios, float(credit)
+
+
+def rate_adjustment_credit(reservation, lines):
+	if not any(line["amount"] < 0 or line.get("gst_amount", 0) < 0 for line in lines):
+		return 0
+	return _rate_line_folios(reservation, lines, posting=False)[1]
+
+
+def post_rate_lines(reservation, lines: list) -> None:
+	"""Recheck credit under the window locks and commit the adjustment with its ledger entry."""
+	from kamra.ledger import save_folio, unsaved_charges
+	folios, credit = _rate_line_folios(reservation, lines, posting=True)
+	if reservation.flags.get("kamra_agreed_rate_override") and credit > (reservation.flags.get("approved_rate_credit") or 0):
+		frappe.throw(frappe._("Creating guest credit requires a distinct supervisor's PIN."), frappe.PermissionError)
+	# All windows of this rate change share one immutable posting timestamp.
+	posted_at = now_datetime()
+	for doc in folios.values():
+		for charge in unsaved_charges(doc):
+			charge.creation = posted_at
+		save_folio(doc)
 
 
 def save_folios(folios: dict):
@@ -2830,6 +3036,11 @@ def _contract_fx_trail(row) -> dict:
 	return {field: row.get(field) for field in CONTRACT_FX_FIELDS}
 
 
+def _require_movable_charge(row):
+	if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES or row.charge_type in SETTLEMENT_CHARGE_TYPES.values():
+		frappe.throw(frappe._("A settlement difference must stay on the folio where it was cleared."))
+
+
 @payment_savepoint()
 def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
                  key: str | None = None, routing_instruction: str | None = None):
@@ -2858,6 +3069,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 		row = next((c for c in src.charges if c.name == charge_row), None)
 		if not row:
 			frappe.throw(f"Charge {charge_row} not found on {src.name}.")
+		_require_movable_charge(row)
 		# an outlet charge (the bridge's source_ref) was fiscalised at the
 		# outlet: it moves whole and only within its stay or group, so the
 		# outlet's own record still names the right bill
@@ -2903,7 +3115,7 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 			"tax_as_posted": row.get("tax_as_posted"),
 			"gst_amount": row.gst_amount,
 			# Package posting and transfer retries have independent identities.
-			"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else key,
+			"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith(("pkg:", "pkgover:")) else key,
 			"transfer_group_key": key,
 			"fixed_charge_key": row.fixed_charge_key,
 		})
@@ -3023,6 +3235,7 @@ def _split_line(src, charge_row: str, credit: bool):
 			frappe.throw(frappe._("A payment can't be split. Refund it or move the "
 			                      "charges instead."))
 		frappe.throw(f"Charge {charge_row} not found on {src.name}.")
+	_require_movable_charge(row)
 	if row.name in void_pairs(src):
 		frappe.throw("A voided line and its reversal can't be split.")
 	if row.get("source_ref"):
@@ -3131,8 +3344,8 @@ def _post_split(src, row, sign: int, line: dict, cuts: list, kept_units: Decimal
 		"transaction_code": row.get("transaction_code"),
 		"gl_code": row.get("gl_code"),
 		"split_of": row.name,
-		# The key identifies one package entitlement shared by all its parts.
-		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith("pkg:") else None,
+		# Each part retains the package entitlement or outlet overage it came from.
+		"idempotency_key": row.idempotency_key if (row.idempotency_key or "").startswith(("pkg:", "pkgover:")) else None,
 		"native_pos_order": row.get("native_pos_order"),
 		"venue_booking": row.get("venue_booking"),
 		"fixed_charge_key": row.fixed_charge_key,
@@ -3524,7 +3737,10 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 	ledger like any other line, so the pair nets to zero and the bill keeps
 	its trail (OPERA's adjustment). Once the folio is invoiced, use an
 	allowance instead. Every void is logged with who and why."""
-	folio = frappe.get_doc("Folio", folio_name)
+	return _void_charge_on_folio(frappe.get_doc("Folio", folio_name), charge_row, reason, correction=correction)
+
+
+def _void_charge_on_folio(folio, charge_row, reason, *, correction=None):
 	if folio.status == "Closed":
 		frappe.throw("This folio is settled - post an allowance to reverse a "
 		             "charge, or cancel the invoice first.")
@@ -3571,6 +3787,8 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 		**(correction or {}),
 	})
+	if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES:
+		folio.flags.kamra_pending_charge_void = folio.charges[-1]
 	_recalculate(folio)
 	folio.save(ignore_permissions=True)
 	# the reversal line's own ledger entry, linked to the original's; a line
@@ -3840,6 +4058,7 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 		verified = {}
 	elif verified is None:
 		from functools import cache
+
 		from kamra.api import _readable_invoice_returns, _resolve_billing_invoice
 		from kamra.fiscal import fiscal_status, lookup_fiscal_reader
 
@@ -4683,6 +4902,7 @@ def audit_due_at(property: str, day, zone=None):
 	from zoneinfo import ZoneInfo
 
 	from frappe.utils import get_system_timezone
+
 	from kamra.no_show import property_timezone
 	from kamra.settings import get_setting
 	at = datetime.strptime(get_setting(property, "night_audit_time"), "%H:%M").time()
@@ -4706,6 +4926,7 @@ def _scheduled_retry_at(property: str, business_date, due):
 	from datetime import timedelta, timezone
 
 	from frappe.utils import get_datetime
+
 	from kamra.no_show import site_time_utc
 
 	attempts = frappe.db.sql("""
@@ -4748,7 +4969,9 @@ def nightly_audit_all_properties():
 	one day per tick. Each property runs on its own; one failing never
 	stops the rest."""
 	from zoneinfo import ZoneInfo
+
 	from frappe.utils import get_system_timezone
+
 	from kamra.night_audit import record_run
 	from kamra.no_show import property_timezone
 	from kamra.settings import get_setting

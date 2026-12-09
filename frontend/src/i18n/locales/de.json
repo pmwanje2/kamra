@@ -1325,5 +1325,17 @@
   "creates credit": "erzeugt ein Guthaben",
   "Send for approval": "Zur Genehmigung senden",
   "Post credit": "Gutschrift buchen",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Damit würde das Hotel dem Gast {after} schulden. Eine Gutschrift verringert den Betrag, den der Gast schuldet. Für eine Rückzahlung muss eine Führungskraft die Gutschrift genehmigen. Danach können Sie das Geld erstatten."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Damit würde das Hotel dem Gast {after} schulden. Eine Gutschrift verringert den Betrag, den der Gast schuldet. Für eine Rückzahlung muss eine Führungskraft die Gutschrift genehmigen. Danach können Sie das Geld erstatten.",
+  "Already-charged nights": "Bereits berechnete Nächte",
+  "Keep as charged": "Berechneten Betrag beibehalten",
+  "Post the difference today": "Differenz heute buchen",
+  "posts today {date}": "wird heute ({date}) gebucht",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Diese Erhöhung muss vom Revenue Manager oder Hoteladministrator genehmigt werden.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Die Differenz für diesen Aufenthalt ergibt sich aus den Wechselkursen. Wählen Sie beim Check-out „Differenz ausgleichen“.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Für eine Gästegutschrift ist die PIN einer anderen Aufsichtsperson erforderlich.",
+  "Approver": "Genehmigende Person",
+  "Charged": "Berechnet",
+  "before tax": "vor Steuern",
+  "Night (before tax)": "Nacht (vor Steuern)",
+  "Total (including tax)": "Gesamt (inkl. Steuern)"
 }

@@ -3287,4 +3287,13 @@ Review refund requests.,راجع طلبات رد الأموال.
 {0} must be a whole number.,يجب أن يكون {0} عددًا صحيحًا.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.",سيصبح الفندق مدينًا للنزيل بمبلغ {0} بعد هذا القيد. يقلل القيد الدائن المبلغ المستحق على النزيل. لإعادة المال، وافق على القيد أولًا ثم رُدّ المبلغ.
 Discount Submission Result,نتيجة إرسال الخصم
+KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: يجب أن يوافق مدير الإيرادات أو مسؤول الفندق على هذه الزيادة باستخدام رمز التعريف الشخصي الخاص به.
+Pick a Rate Change reason code for the adjustment.,اختر رمز سبب تغيير السعر لهذا التعديل.
+"Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.",تُعدَّل رسوم الغرفة من خلال سعر الإقامة. استخدم «تغيير السعر» (يُرحَّل الفرق اليوم) أو «تسوية الفرق» عند المغادرة.
+This property does not permit the selected charged-night adjustment.,لا يسمح هذا الفندق بالتعديل المحدد على الليالي التي احتُسبت رسومها.
+This raise requires a Revenue Manager or Hotel Admin.,تتطلب هذه الزيادة موافقة مدير الإيرادات أو مسؤول الفندق.
+Use Change rate and select a Rate Change reason to post the difference today.,استخدم «تغيير السعر» واختر سببًا لتغيير السعر لترحيل الفرق اليوم.
+This stay changed. Preview the rate again.,تغيرت بيانات الإقامة. اعرض معاينة السعر مجددًا.
+Creating guest credit requires a distinct supervisor's PIN.,يتطلب إنشاء رصيد دائن للنزيل رمز التعريف الشخصي لمشرف آخر.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,اعرض معاينة السعر أو أدخل مفتاح منع التكرار قبل ترحيل تعديل على ليلة سبق احتسابها.
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,عدّل طلب رد المبلغ المعلّق أو استبدله. يتجاوز المبلغ الرصيد المتاح في حساب النزيل أو الإيصال.

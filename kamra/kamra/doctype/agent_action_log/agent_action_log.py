@@ -9,13 +9,16 @@ IMMUTABLE_ACTIONS = frozenset({"approval_waived_by_policy", "fixed_rate_set", "r
 
 
 class AgentActionLog(Document):
+	def _immutable(self):
+		return self.action_type in IMMUTABLE_ACTIONS or bool(self.get("rate_request_key"))
+
 	def validate(self):
 		if self.is_new():
-			if self.action_type in IMMUTABLE_ACTIONS and not self.flags.ignore_permissions:
+			if self._immutable() and not self.flags.ignore_permissions:
 				frappe.throw(_("Approval records must be created by the approval workflow."), frappe.PermissionError)
 			return
 		old = self.get_doc_before_save()
-		if self.action_type in IMMUTABLE_ACTIONS or (old and old.action_type in IMMUTABLE_ACTIONS):
+		if self._immutable() or (old and old._immutable()):
 			frappe.throw(_("Approval records can't be changed or deleted."))
 
 	def before_rename(self, olddn, newdn, merge=False):
@@ -25,5 +28,5 @@ class AgentActionLog(Document):
 		self._prevent_immutable_change()
 
 	def _prevent_immutable_change(self):
-		if self.action_type in IMMUTABLE_ACTIONS:
+		if self._immutable():
 			frappe.throw(_("Approval records can't be changed or deleted."))

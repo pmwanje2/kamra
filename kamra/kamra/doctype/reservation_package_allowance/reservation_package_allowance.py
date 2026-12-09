@@ -15,3 +15,11 @@ class ReservationPackageAllowance(Document):
 
 			res = frappe.db.get_value("Reservation", self.reservation, ["check_out_date", "meal_plan"], as_dict=True)
 			self.valid_until = allowance_valid_until(self, res)
+
+	@property
+	def remaining_amount(self):
+		from decimal import Decimal
+
+		if self.status != "Open":
+			return Decimal(0)
+		return max(Decimal(0), Decimal(str(self.allocated_amount or 0)) - Decimal(str(self.consumed_amount or 0)))

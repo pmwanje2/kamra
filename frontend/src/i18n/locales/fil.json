@@ -2030,5 +2030,17 @@
   "creates credit": "lilikha ng kredito",
   "Send for approval": "Ipadala para maaprubahan",
   "Post credit": "Itala ang kredito",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Magkakaroon ang hotel ng utang na {after} sa bisita. Binabawasan ng kredito ang utang ng bisita. Para maibalik ang pera, kailangan munang aprubahan ng superbisor ang kredito bago mo iproseso ang refund."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Magkakaroon ang hotel ng utang na {after} sa bisita. Binabawasan ng kredito ang utang ng bisita. Para maibalik ang pera, kailangan munang aprubahan ng superbisor ang kredito bago mo iproseso ang refund.",
+  "Already-charged nights": "Mga gabing nasingil na",
+  "Keep as charged": "Panatilihin ang nasingil",
+  "Post the difference today": "Itala ang diperensiya ngayong araw",
+  "posts today {date}": "itatala ngayong {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Kailangan ang pag-apruba ng Revenue Manager o Hotel Admin para sa pagtaas na ito.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Ang diperensiya sa pananatiling ito ay dahil sa palitan ng pera. Gamitin ang Clear difference sa pag-check out.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Kailangan ang PIN ng ibang superbisor upang lumikha ng kredito para sa bisita.",
+  "Approver": "Tagapag-apruba",
+  "Charged": "Nasingil",
+  "before tax": "bago ang buwis",
+  "Night (before tax)": "Gabi (bago ang buwis)",
+  "Total (including tax)": "Kabuuan (kasama ang buwis)"
 }

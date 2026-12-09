@@ -340,6 +340,9 @@ export async function call<T = unknown>(
     }
   } else if (method === "kamra.api.verify_cashier_pin") {
     params = { property: params.property, pin_secret: params.pin_secret ?? params.pin }
+  } else if (method === "kamra.api.set_agreed_rate") {
+    const { pin, supervisor_pin, pin_secret, ...fields } = params
+    params = { ...fields, pin_secret: pin_secret ?? pin ?? supervisor_pin }
   } else if (method === "kamra.api.post_discount" || method === "kamra.api.decide_allowance" || method === "kamra.api.request_folio_refund"
     || method === "kamra.api.pay_out_folio_refund" || method === "kamra.api.correct_folio_payment") {
     const { pin, supervisor_pin, pin_secret, confirm_pin_secret, ...fields } = params
@@ -2131,6 +2134,8 @@ export interface ReservationDetail extends TariffReference {
   company: string | null
   travel_agent: string | null
   room_number: string | null
+  can_adjust_charged_nights?: boolean
+  fx_residual?: boolean
   folio_name: string | null
   money: {
     balance_warning?: string

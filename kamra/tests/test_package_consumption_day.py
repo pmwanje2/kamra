@@ -614,3 +614,79 @@ class TestSameDayReconciliation(AuditTestCase):
 		self.res.save()
 		after, = self.rows()
 		self.assertEqual((after.name, after.allocated_amount), (before.name, 10))
+
+	def test_outlet_return_after_provisional_transfer_to_guest(self):
+		from kamra.checkout import apply_early_departure
+
+		self.stay(nights=3)
+		folio.run_night_audit(PROP, d(0))
+		self.at(d(1))
+		row, = self.rows(1)
+		for ref, amount in [("breakfast-A", 5), ("breakfast-B", 3)]:
+			packages.apply_outlet_redemption(self.res.name, [{"row": row.name, "amount": amount}], ref, d(1), "Cafe")
+		apply_early_departure(self.res.name, "Leaving today", fee="None")
+
+		def guest_net():
+			return sum(frappe.get_all("Folio Charge", filters={"reservation": self.res.name,
+				"transaction_code": "1400", "stay_date": ("is", "not set")}, pluck="amount"))
+
+		before = guest_net()
+		for _attempt in range(2):
+			packages.reverse_outlet_redemption("breakfast-A")
+		self.assertEqual(guest_net(), before - 5)
+		self.assert_void(self.rows(1)[0])
+		self.assertEqual(self.rows(1)[0].overage_amount, 3)
+
+	def transferred_cafe_charge(self):
+		from kamra.checkout import apply_early_departure
+
+		self.stay(nights=3, extra=[{
+			"element_name": "Cafe", "element_type": "F&B Allowance", "transaction_code": "2000",
+			"charge_type": "Food & Beverage", "unit_allowance": 10, "consumption_day": "Same Day",
+		}])
+		folio.run_night_audit(PROP, d(0))
+		self.at(d(1))
+		row = frappe.db.get_value("Reservation Package Allowance",
+			{"reservation": self.res.name, "element_name": "Cafe", "business_date": d(1)}, "name")
+		src = frappe.db.get_value("Folio", {"reservation": self.res.name, "window_no": 1})
+		other = folio.open_window(self.res.name)
+		baseline = self.window_balances(src, other)
+		packages.apply_outlet_redemption(self.res.name, [{"row": row, "amount": 8}], "cafe-sale", d(1), "Cafe")
+		apply_early_departure(self.res.name, "Leaving today", fee="None")
+		charge = frappe.db.get_value("Folio Charge", {"parent": src, "idempotency_key": ("like", "pkgover:%")})
+		self.assertIsNotNone(charge)
+		self.assertEqual(self.window_balances(src, other), (baseline[0] + 8, 0))
+		return src, other, charge, baseline
+
+	def window_balances(self, *windows):
+		return tuple(frappe.db.get_value("Folio", name, "balance") for name in windows)
+
+	def test_return_split_overage_credits_both_live_windows_once(self):
+		src, other, charge, baseline = self.transferred_cafe_charge()
+		folio.split_charge(src, charge, other, amount=3)
+		self.assertEqual(self.window_balances(src, other), (baseline[0] + 5, 3))
+		for _attempt in range(2):
+			result = packages.reverse_outlet_redemption("cafe-sale")
+			self.assertEqual(result["allocations"][0]["amount"], 8)
+			self.assertEqual(self.window_balances(src, other), baseline)
+
+	def test_return_moved_overage_credits_current_window_once(self):
+		src, other, charge, baseline = self.transferred_cafe_charge()
+		folio.transfer_charges(src, [charge], other)
+		self.assertEqual(self.window_balances(src, other), (baseline[0], 8))
+		for _attempt in range(2):
+			result = packages.reverse_outlet_redemption("cafe-sale")
+			self.assertEqual(result["allocations"][0]["amount"], 8)
+			self.assertEqual(self.window_balances(src, other), baseline)
+
+	def test_return_voided_overage_refuses_without_recording_credit(self):
+		src, other, charge, baseline = self.transferred_cafe_charge()
+		folio.void_charge(src, charge, "Wrong outlet charge")
+		for _attempt in range(2):
+			with self.assertRaises(frappe.ValidationError):
+				packages.reverse_outlet_redemption("cafe-sale")
+			self.assertEqual(self.window_balances(src, other), baseline)
+			sale = frappe.get_doc("Outlet Package Redemption", {"source_ref": "cafe-sale"})
+			self.assertFalse(sale.returns)
+			history, = frappe.parse_json(sale.transfers).values()
+			self.assertEqual(float(history[0]["credited"]), 0)

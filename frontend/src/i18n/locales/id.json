@@ -1325,5 +1325,17 @@
   "creates credit": "menimbulkan saldo kredit",
   "Send for approval": "Kirim untuk persetujuan",
   "Post credit": "Bukukan kredit",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Hotel akan berutang {after} kepada tamu. Kredit mengurangi jumlah yang harus dibayar tamu. Untuk mengembalikan uang, mintalah persetujuan supervisor atas kredit ini, lalu proses pengembalian dana."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Hotel akan berutang {after} kepada tamu. Kredit mengurangi jumlah yang harus dibayar tamu. Untuk mengembalikan uang, mintalah persetujuan supervisor atas kredit ini, lalu proses pengembalian dana.",
+  "Already-charged nights": "Malam yang sudah ditagihkan",
+  "Keep as charged": "Pertahankan nilai tagihan",
+  "Post the difference today": "Bukukan selisih hari ini",
+  "posts today {date}": "dibukukan hari ini, {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Kenaikan ini memerlukan persetujuan Manajer Pendapatan atau Admin Hotel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Selisih pada masa inap ini berasal dari kurs. Gunakan Hapus selisih saat check-out.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Pemberian kredit kepada tamu memerlukan PIN supervisor lain.",
+  "Approver": "Pemberi persetujuan",
+  "Charged": "Ditagihkan",
+  "before tax": "sebelum pajak",
+  "Night (before tax)": "Malam (sebelum pajak)",
+  "Total (including tax)": "Total (termasuk pajak)"
 }

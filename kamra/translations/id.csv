@@ -136,4 +136,14 @@ Review refund requests.,Tinjau permintaan pengembalian dana.
 {0} must be a whole number.,{0} harus berupa bilangan bulat.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Dengan kredit ini, hotel akan berutang {0} kepada tamu. Kredit mengurangi jumlah yang harus dibayar tamu. Untuk mengembalikan uang, setujui kredit ini lalu proses pengembalian dana."
 Discount Submission Result,Hasil pengajuan diskon
+KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Manajer pendapatan atau admin hotel harus menyetujui kenaikan ini dengan PIN mereka.
+Pick a Rate Change reason code for the adjustment.,Pilih kode alasan perubahan tarif untuk penyesuaian ini.
+"Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.","Biaya kamar diubah melalui tarif menginap. Gunakan Ubah tarif (selisih dibukukan hari ini) atau, saat check-out, Selesaikan selisih."
+This property does not permit the selected charged-night adjustment.,Properti ini tidak mengizinkan penyesuaian yang dipilih untuk malam yang sudah ditagih.
+This raise requires a Revenue Manager or Hotel Admin.,Kenaikan ini memerlukan manajer pendapatan atau admin hotel.
+Use Change rate and select a Rate Change reason to post the difference today.,Gunakan Ubah tarif dan pilih alasan perubahan tarif untuk membukukan selisih hari ini.
+This stay changed. Preview the rate again.,Data menginap telah berubah. Lihat kembali pratinjau tarif.
+Creating guest credit requires a distinct supervisor's PIN.,Pemberian kredit kepada tamu memerlukan PIN supervisor lain.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Tinjau tarif atau berikan kunci idempotensi sebelum membukukan penyesuaian untuk malam yang sudah ditagih.
+Idempotency key already used,Kunci idempotensi sudah digunakan
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Ubah atau ganti pengembalian dana yang tertunda. Jumlahnya melebihi saldo kredit yang tersedia pada folio atau bukti pembayaran.

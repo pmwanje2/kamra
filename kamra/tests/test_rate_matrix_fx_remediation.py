@@ -479,9 +479,10 @@ class NightAuditPostedAmountTest(CurrentDateTrailHarness):
 	def extra_modules(self):
 		stubs = super().extra_modules()
 		stubs["kamra.night_audit"] = stub_module(
-			"kamra.night_audit", _CLOSE_TOTAL_FIELDS=(), visible_close_result=lambda result: result,
-			HOLD_AND_ALERT="Hold and alert", auto_extend_departures=lambda *args: [],
-			run_checks=lambda *args: [], open_blockers=lambda checks: [], build_pack=lambda *args, **kwargs: {})
+			"kamra.night_audit", HOLD_AND_ALERT="Hold and alert", auto_extend_departures=lambda *args: [],
+			run_checks=lambda *args: [], open_blockers=lambda checks: [], build_pack=lambda *args, **kwargs: {},
+			_CLOSE_TOTAL_FIELDS=("fixed_charges_amount", "package_elements_amount", "package_breakage_total"),
+			visible_close_result=lambda result: result)
 		stubs["kamra.no_show"] = stub_module(
 			"kamra.no_show", ONE_DAY_LATER="One day later", policy=lambda property: Doc(timing="At audit"),
 			property_now=lambda property: None)

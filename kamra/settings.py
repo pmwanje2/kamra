@@ -163,12 +163,13 @@ MODULES: tuple[Module, ...] = (
 			        "Nights already charged to the folio are never re-priced in place.", (
 				S("charged_night_rate_change", "When a stay's rate changes after nights are charged", "select",
 				  "Keep charged nights",
-				  options=("Keep charged nights", "Credit the difference", "Correct back-dated rates"),
+				  options=("Keep charged nights", "Credit the difference", "Correct back-dated rates", "Post the difference today"),
 				  hint="Keep charged nights: charged nights keep their rate, only the nights still to come take "
 				       "the new one; give any difference back as an allowance. Credit the difference: when the "
 				       "new rate is lower, {product} posts a credit for each charged night, dated today. Correct "
 				       "back-dated rates: as Keep, plus Finance or a Hotel Admin can correct charged nights to "
-				       "the current rate with a reason and their PIN; each night is reversed and posted again."),
+				       "the current rate with a reason and their PIN; each night is reversed and posted again. "
+				       "Post the difference today: Change rate posts the signed difference on today's business date."),
 			)),
 		),
 	),
@@ -562,6 +563,11 @@ MODULES: tuple[Module, ...] = (
 				  hint="Payments, invoices, allowances and settlements re-confirm who is acting. Agents are exempt."),
 				S("pin_max_attempts", "Lock a PIN after", "number", 5, min=3, max=5, unit="wrong tries"),
 				S("pin_lock_minutes", "Lock for / stay unlocked for", "number", 15, min=1, max=240, unit="min"),
+				S("fx_difference_amount", "Maximum exchange difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
+				S("fx_difference_pct", "Maximum exchange difference", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
+				S("settlement_difference_amount", "Maximum payment difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
+				S("settlement_difference_pct", "Maximum payment difference percentage", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
+				S("auto_clear_fx_difference_at_checkout", "Automatically clear exchange differences at checkout", "check", 0, editors=("Finance",)),
 				S("checkout_with_pending_refund", "Allow checkout with a pending refund", "check", 0),
 				S("pending_refund_sla_hours", "Pending refund SLA (hours)", "number", 48, min=1),
 				S("max_cash_refund", "Cash refund limit for new cashiers", "number", None, min=0),
@@ -884,6 +890,8 @@ def can_edit_setting(spec: S, roles: set | None = None) -> bool:
 	if spec.editors is None:
 		return True
 	roles = roles if roles is not None else _roles()
+	if spec.key == "auto_clear_fx_difference_at_checkout":
+		return bool(roles & {"Finance", "System Manager", "Administrator"})
 	return bool(roles & (set(ADMIN) | set(spec.editors)))
 
 
@@ -1087,6 +1095,8 @@ def _validate(spec: S, val):
 		try:
 			num = float(val)
 		except (TypeError, ValueError):
+			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
+		if not math.isfinite(num):
 			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
 		if spec.key == "pending_refund_sla_hours" and not num.is_integer():
 			frappe.throw(_("{0} must be a whole number.").format(_(spec.label)))
