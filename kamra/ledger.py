@@ -570,8 +570,10 @@ UNVERIFIED_ADVANCE = "Advance origin requires reconciliation"
 VERIFIED_PAYOUT = "Verified payment refund"
 
 
-def _opening_deposit(payment):
-	return payment.get("mode") == "Prior-system advance" or (payment.get("reference") or "").startswith("opening-deposit:")
+def _opening_deposit(payment, reservation):
+	return payment.get("mode") == "Prior-system advance" or (
+		bool(reservation) and payment.get("reference") == f"opening-deposit:{reservation}"
+	)
 
 
 def posted_payment_snapshots(folio):
@@ -590,9 +592,10 @@ def _backfill_payment_provenance():
 	from kamra.corrections import posted_payment_action
 
 	entries = frappe.db.sql("""
-		SELECT e.name, e.folio, e.credit, e.description, e.source_name, e.posted_by, e.business_date,
+		SELECT e.name, e.folio, f.reservation, e.credit, e.description, e.source_name, e.posted_by, e.business_date,
 		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature, fp.reference
 		FROM `tabFolio Ledger Entry` e JOIN `tabFolio Payment` fp ON fp.name=e.source_name AND fp.parent=e.folio
+		JOIN `tabFolio` f ON f.name=e.folio
 		WHERE e.source_doctype='Folio Payment' AND (
 		    (e.credit>0 AND e.ledger='Deposit' AND IFNULL(e.session,'')=''
 		     AND fp.payment_kind='Advance' AND IFNULL(fp.repost_of,'')='' AND IFNULL(fp.transfer_group_key,'')=''
@@ -606,7 +609,7 @@ def _backfill_payment_provenance():
 			last_folio = entry.folio
 		snapshot = snapshots.get(entry.source_name)
 		if entry.credit:
-			if entry.description == "Advance Prior-system advance" or (snapshot and _opening_deposit(snapshot)):
+			if entry.description == "Advance Prior-system advance" or (snapshot and _opening_deposit(snapshot, entry.reservation)):
 				marker = OPENING_DEPOSIT
 			elif snapshot:
 				marker = f"Advance receipt: {snapshot.get('mode') or ''}"
@@ -683,7 +686,7 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 
 	description = f"{kind} {payment_row.get('mode') or ''}".strip()
 	if (amt > 0 and not session and not ordinary_receipt and not payment_row.get("repost_of")
-			and not payment_row.get("transfer_group_key") and _opening_deposit(payment_row)):
+			and not payment_row.get("transfer_group_key") and _opening_deposit(payment_row, folio_doc.reservation)):
 		description = OPENING_DEPOSIT
 	elif amt > 0 and kind == "Advance":
 		description = f"Advance receipt: {payment_row.get('mode') or ''}"
