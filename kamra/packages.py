@@ -232,7 +232,7 @@ def _prorated_shares(weights, budget, unit):
 		allocated = through
 
 
-def _cap_inclusions(items, field, budget, redeemed, unit):
+def _cap_inclusions(items, field, budget, redeemed, unit, *, reconciling=False):
 	weights = [item[field] for item in items]
 	if not items or sum(weights) <= budget:
 		return
@@ -247,31 +247,39 @@ def _cap_inclusions(items, field, budget, redeemed, unit):
 		floors.append(min(spent, item[field]))
 	reserved = sum(floors)
 	if reserved > budget:
-		frappe.throw(_("The night value is below the package credit already redeemed."))
-
-	# Replay the original capped split whenever it still covers every redemption.
-	shares = list(_prorated_shares(weights, budget, unit))
-	if any(share < floor for share, floor in zip(shares, floors, strict=True)):
-		unspent = [amount - floor for amount, floor in zip(weights, floors, strict=True)]
-		extra = _prorated_shares(unspent, budget - reserved, unit)
-		shares = [floor + share for floor, share in zip(floors, extra, strict=True)]
+		if not reconciling:
+			frappe.throw(_("The night value is below the package credit already redeemed."))
+		# Price only the funded portion. The memo planner preserves the full
+		# historical spend on each row, even when the corrected sale is smaller.
+		shares = _prorated_shares(floors, budget, unit)
+	else:
+		# Replay the original capped split whenever it still covers every redemption.
+		shares = list(_prorated_shares(weights, budget, unit))
+		if any(share < floor for share, floor in zip(shares, floors, strict=True)):
+			unspent = [amount - floor for amount, floor in zip(weights, floors, strict=True)]
+			extra = _prorated_shares(unspent, budget - reserved, unit)
+			shares = [floor + share for floor, share in zip(floors, extra, strict=True)]
 	for item, share in zip(items, shares, strict=True):
 		item[field] = share
 		if field == "gross":
 			item["amount"] = _quantize(share / (1 + _dec(item["gst_rate"]) / 100), unit)
 
 
-def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None, redeemed=None) -> dict:
+def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0,
+                       fulfilled=None, sold_gross=None, redeemed=None, reconciliation_sale_keys=None) -> dict:
 	"""Split a package night deterministically into Room Net + due Package Elements.
 
 	Included elements (`included_in_rate == 1`) are deducted from `night_total` to derive
 	`room_net`, with rounding remainder absorbed into `room_net` so
 	`room_net + included_total == night_total` down to the exact currency minor unit (0/2/3dp).
 	Separate Add-on elements (`included_in_rate == 0`) post on top without reducing `room_net`.
+	For memo reconciliation, supply the keys funded only by their element sale. Any
+	historical spend above the revised price is handled by the allowance planner.
 	"""
 	bd_str = str(getdate(business_date))
 	unit = minor_unit(res.property)
 	total_dec = _quantize(night_total, unit)
+	reconciling = reconciliation_sale_keys is not None
 	adults = max(1, cint(res.get("adults") or 1))
 	children = max(0, cint(res.get("children") or 0))
 	pkg_mode = package_doc.get("folio_display_mode") or "Inclusive"
@@ -306,7 +314,10 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 		spent = _quantize((redeemed or {}).get(el.name), unit)
 		if amt <= 0 and not spent and el.name not in (redeemed or {}):
 			continue
+		key = prior[1] if prior else f"pkg:{res.name}:{el.name}:" + ("stay" if fixed else bd_str)
 		included = 1 if cint(el.get("included_in_rate")) else 0
+		if reconciliation_sale_keys is not None and key in reconciliation_sale_keys:
+			included = 0
 		el_gst = flt(el.get("gst_rate"))
 		if not el_gst and el.get("transaction_code"):
 			el_gst = flt(frappe.db.get_value("Transaction Code", el.transaction_code, "default_tax_rate") or 0)
@@ -332,7 +343,7 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 			"gst_rate": el_gst,
 			"included_in_rate": included,
 			"folio_display_mode": el.get("folio_display_mode") or pkg_mode,
-			"idempotency_key": prior[1] if prior else f"pkg:{res.name}:{el.name}:" + ("stay" if fixed else bd_str),
+			"idempotency_key": key,
 		}
 		if item["included_in_rate"]:
 			if sold_gross is not None:
@@ -345,14 +356,14 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 		# Allocate the advertised gross to inclusions first; only the residual
 		# belongs to accommodation and attracts the room's tax rate.
 		gross = _quantize(sold_gross, unit)
-		_cap_inclusions(included_items, "gross", gross, redeemed, unit)
+		_cap_inclusions(included_items, "gross", gross, redeemed, unit, reconciling=reconciling)
 		for item in included_items:
 			item["gst_amount"] = item["gross"] - item["amount"]
 		room_gross = gross - sum((item["gross"] for item in included_items), Decimal(0))
 		room_net = _quantize(room_gross / (1 + _dec(gst_rate) / 100), unit)
 		total_dec = room_net + sum((item["amount"] for item in included_items), Decimal(0))
 
-	_cap_inclusions(included_items, "amount", total_dec, redeemed, unit)
+	_cap_inclusions(included_items, "amount", total_dec, redeemed, unit, reconciling=reconciling)
 	included_total = sum((item["amount"] for item in included_items), Decimal(0))
 
 	room_net = (total_dec - included_total).quantize(unit, rounding=ROUND_HALF_UP)
@@ -1395,13 +1406,13 @@ def _allowance_sale_amounts(reservation, lock):
 		  AND (fc.charge_type = 'Room' OR fc.idempotency_key LIKE 'pkg:%%')"""
 		+ (" FOR UPDATE" if lock else ""), reservation)
 	room, elements = defaultdict(Decimal), defaultdict(Decimal)
-	sale_dates, original_elements = set(), set()
+	sale_dates, element_nights = set(), defaultdict(set)
 	for night, kind, key, amount, live in lines:
 		# An element can be configured with the Room charge type. Its sale
 		# still belongs exclusively to its element key, not the nightly pool.
 		is_element = bool(key and key.startswith("pkg:") and key.rsplit(":", 2)[-2] != "room")
 		if is_element:
-			original_elements.add(key)
+			element_nights[key].add(str(night))
 		if not live:
 			continue
 		sale_dates.add(str(night))
@@ -1409,7 +1420,7 @@ def _allowance_sale_amounts(reservation, lock):
 			elements[key] += _dec(amount)
 		elif kind == "Room":
 			room[str(night)] += _dec(amount)
-	return sale_dates, room, elements, original_elements
+	return sale_dates, room, elements, element_nights
 
 
 def _allowance_reconciliation_plan(res, *, apply):
@@ -1426,7 +1437,22 @@ def _allowance_reconciliation_plan(res, *, apply):
 		order_by="business_date, creation, name", for_update=apply, ignore_permissions=True).run(as_dict=True)
 	by_element = {(str(row.business_date), row.package_element): row for row in rows}
 	by_key = {row.idempotency_key: row for row in rows if row.idempotency_key}
-	days, room_sales, element_sales, original_elements = _allowance_sale_amounts(res.name, apply)
+	days, room_sales, element_sales, element_nights = _allowance_sale_amounts(res.name, apply)
+	# A keyed folio charge proves an element sale. Only the saved allowance
+	# can also establish that it was included in the original room price.
+	element_only = {row.idempotency_key for row in rows
+	                if row.idempotency_key and row.reconciled_sale and not row.included_in_rate}
+	for key, nights in element_nights.items():
+		if key in by_key:
+			included = by_key[key].included_in_rate
+		else:
+			# A legacy row can identify the sale by night and source child.
+			# A re-posted stay key needs evidence on every possible sale date.
+			source = key.rsplit(":", 2)[-2]
+			included = all((night, source) in by_element and by_element[night, source].included_in_rate
+			               for night in nights)
+		if not included:
+			element_only.add(key)
 	candidates = []
 	matched = set()
 	for day in sorted(days):
@@ -1444,13 +1470,11 @@ def _allowance_reconciliation_plan(res, *, apply):
 				row = by_key.get(f"pkg:{res.name}:{el.name}:stay") or row
 			if row and row.status in ("Consumed", "Open"):
 				redeemed[el.name] = row.consumed_amount
-		for item in allowance_night_split(res, pkg, day, redeemed)["elements"]:
+		split = allowance_night_split(res, pkg, day, redeemed, reconciliation_sale_keys=element_only)
+		for item in split["elements"]:
 			key = item["idempotency_key"]
 			row = by_key.get(key) or by_element.get((day, item["element_row"]))
 			element_sold = key in element_sales
-			if row and (row.reconciled_sale or key in original_elements) and not row.included_in_rate:
-				# A separately sold entitlement cannot draw from the room if its plan is edited later.
-				item["included_in_rate"] = 0
 			if not element_sold and (not item["included_in_rate"] or day not in room_sales):
 				continue
 			if row:
@@ -1492,7 +1516,7 @@ def _allowance_reconciliation_plan(res, *, apply):
 			backed = key in element_sales or (prior.included_in_rate and night in room_sales)
 			previous, spent = _dec(prior.allocated_amount), _dec(prior.consumed_amount)
 			amount = previous
-			if backed or prior.reconciled_sale or key in original_elements:
+			if backed or prior.reconciled_sale or key in element_nights:
 				amount = funded_amount(night, key, prior.included_in_rate, max(previous, spent), spent)
 			if amount != previous:
 				adjusted.append({"night_date": night, "sale_date": night, "element": prior.element_name,

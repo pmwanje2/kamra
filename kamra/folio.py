@@ -2223,7 +2223,7 @@ def _room_posting_budget(res, rate, gst, quote, *, use_quote, package):
 	return float(room), room_gross, {"included": (fee, fee_vat, quote.get("levy_gst_rate") if use_quote else None)}
 
 
-def allowance_night_split(res, pkg, day, redeemed):
+def allowance_night_split(res, pkg, day, redeemed, *, reconciliation_sale_keys=None):
 	from kamra.packages import split_package_night
 
 	day_use = _day_use_room_charge(res, day)
@@ -2232,7 +2232,7 @@ def allowance_night_split(res, pkg, day, redeemed):
 	rate, sold_gross, _ = _room_posting_budget(res, _posting_rate(rate, gst, res.property), gst,
 		quote, use_quote=not current and not day_use, package=pkg)
 	return split_package_night(res, pkg, rate, day, gst_rate=quote.get("room_gst_rate", gst),
-		redeemed=redeemed, sold_gross=sold_gross)
+		redeemed=redeemed, sold_gross=sold_gross, reconciliation_sale_keys=reconciliation_sale_keys)
 
 
 def provision_allowances(res, date):
