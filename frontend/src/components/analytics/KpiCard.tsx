@@ -30,20 +30,26 @@ export function KpiCard({
 }: KpiCardProps) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
+  const empty = state.empty || value == null
+  const ready = !empty && !state.loading && !state.refused && !state.error
   return (
-    <State {...state} empty={state.empty || value == null}>
+    <>
       <StatCard
         label={title}
         icon={<ChartColumn aria-hidden="true" />}
         className="[&>div:nth-child(2)]:justify-end"
-        value={<span className="block text-right tabular-nums">{value}</span>}
-        delta={delta}
+        value={
+          <State {...state} empty={empty}>
+            <span className="block text-right tabular-nums">{value}</span>
+          </State>
+        }
+        delta={ready ? delta : undefined}
         sub={
           <div className="space-y-1">
             <p>{t(basis)}</p>
             <BasisBadge status={status} />
-            {secondaryLine && <p>{t(secondaryLine)}</p>}
-            {(onDrilldown || reconciliation) && (
+            {ready && secondaryLine && <p>{t(secondaryLine)}</p>}
+            {ready && (onDrilldown || reconciliation) && (
               <button
                 type="button"
                 className="block underline"
@@ -59,7 +65,7 @@ export function KpiCard({
           </div>
         }
       />
-      {open && reconciliation && value != null && (
+      {ready && open && reconciliation && (
         <ReconciliationDrawer
           {...reconciliation}
           title={title}
@@ -67,6 +73,6 @@ export function KpiCard({
           onClose={() => setOpen(false)}
         />
       )}
-    </State>
+    </>
   )
 }

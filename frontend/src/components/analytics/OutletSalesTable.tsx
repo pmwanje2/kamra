@@ -31,7 +31,7 @@ function Outlet({ row, currency }: { row: OutletSalesRow; currency: string }) {
     ["Unclassified", money(row.unclassified)],
     ["Bills", row.bills.toLocaleString(lang)],
     ["Covers", row.covers.toLocaleString(lang)],
-    ["Net per bill", row.bills ? money(row.net / row.bills) : "—"],
+    ["Average check", money(row.average_check)],
     ["Net per cover", row.covers ? money(row.net / row.covers) : "—"],
     ["Item Discounts", money(row.item_discount)],
     ["Order Discounts", money(row.order_discount)],
