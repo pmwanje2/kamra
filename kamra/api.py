@@ -2017,7 +2017,11 @@ def payment_correction_options(folio: str, payment_row: str):
 	doc = frappe.get_doc("Folio", folio)
 	script = _booked_correction_script(doc, payment_row, "payment_correction_options")
 	if script:
-		return _execute_correction_script(script, dict(folio=folio, row_name=payment_row))
+		result = _execute_correction_script(script, dict(folio=folio, row_name=payment_row))
+		if result and "actions" in result:
+			# Booked guest refunds are requested and paid through checkout.
+			result["actions"] = [a for a in result["actions"] if a["id"] not in ("guest_refund", "partial_refund")]
+		return result
 	return options(doc, payment_row)
 
 
@@ -2036,6 +2040,11 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 	doc = payment_folio_for_update(folio, lock_standalone=True)
 	script = _booked_correction_script(doc, payment_row, "correct_folio_payment")
 	if script:
+		if (action_type or action) in ("guest_refund", "partial_refund"):
+			from kamra.refunds import request
+			result = request(folio, payment_row, refund_amount, reason_code, reason_note or reason or "",
+			                 idempotency_key, destination_mode, pin=pin)
+			return {**result, "ok": True, "doctype": "Payment Entry", "name": result["payment_entry"]}
 		approver = None
 		if supervisor_user is not None or supervisor_pin is not None:
 			approver = verify_supervisor(doc.property, supervisor_user, supervisor_pin,
@@ -2059,6 +2068,49 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 		return result
 	return correct(folio, payment_row, action_type or action, reason_code, reason_note or reason,
 	               (idempotency_key or "").strip(), pin, supervisor_user, supervisor_pin, refund_amount, destination_mode)
+
+
+@frappe.whitelist()
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def refund_options(folio: str):
+	from kamra.refunds import options
+	return options(frappe.get_doc("Folio", folio))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def request_folio_refund(folio: str, payment_row: str, amount: float, reason_code: str,
+                         note="", idempotency_key="", destination_mode=None, lane="desk", pin=None):
+	from kamra.refunds import request
+	return request(folio, payment_row, amount, reason_code, note, idempotency_key, destination_mode, lane, pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance")
+def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pin: str):
+	from kamra.refunds import approve
+	return approve(payment_entry, supervisor_user, supervisor_pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin")
+def pay_out_folio_refund(payment_entry: str, reference_no: str):
+	from kamra.refunds import payout
+	return payout(payment_entry, reference_no)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance")
+def send_refund_for_release(payment_entry: str):
+	from kamra.refunds import release
+	return release(payment_entry)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def withdraw_folio_refund(payment_entry: str, reason: str = ""):
+	from kamra.refunds import withdraw
+	return withdraw(payment_entry, reason)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -2085,6 +2137,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	from kamra.folio import payment_folio_for_update
 	key = (idempotency_key or "").strip() or None
 	doc = payment_folio_for_update(folio, lock_standalone=True)
+	from kamra.refunds import guard_local
+	guard_local(doc)
 	if key and any(p.get("idempotency_key") == key for p in doc.payments):
 		from kamra.folio import settlement_balance
 		return {"ok": True, "idempotent_replay": 1, "balance": settlement_balance(doc)}
@@ -8255,8 +8309,8 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 	post_remaining_nights(doc)
 	# the one judgement of what is owed either way, shared with the desk's
 	# check-out sheet (checkout_context)
-	position = settlement_position(doc.name)
-	owed, refund = position["owed"], position["refund_due"]
+	position = settlement_position(doc.name, lock_refunds=True)
+	owed, refund = position["owed"], position.get("unreserved_refund", position["refund_due"])
 	to_city_ledger = position["to_city_ledger"]
 	if owed:
 		frappe.throw(_("Cannot check out: {0} is still owed. Collect payment "
@@ -8293,7 +8347,7 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
-def checkout_context(reservation: str):
+def checkout_context(reservation: str, capability_contract: int = 1):
 	"""Everything the guided check-out needs in one round trip, without
 	changing anything: each folio with its lines and invoice, as it will
 	stand once check-out posts the remaining nights (worked out inside a
@@ -8320,6 +8374,10 @@ def checkout_context(reservation: str):
 		"steps": evaluated,
 		"next_tip": next_tip(evaluated),
 	}
+	if int(capability_contract):
+		ctx["checkout_permissions"] = ctx["actions"]
+		ctx["actions"] = ctx.pop("refund_actions")
+
 	return ctx
 
 

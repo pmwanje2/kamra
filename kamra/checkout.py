@@ -51,7 +51,7 @@ def _fmt_money(value: float, places: int) -> str:
 	return f"{flt(value):,.{places}f}"
 
 
-def settlement_position(reservation: str) -> dict:
+def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	"""Every folio of the stay, sorted into the guest's side and the
 	company's. The group's master bill is left out, even where it is
 	anchored to this stay: as OPERA's posting master it stays open until
@@ -83,6 +83,7 @@ def settlement_position(reservation: str) -> dict:
 	res_eps = _eps(res_places)
 	owed = Decimal(0)
 	refund = Decimal(0)
+	pending_refund = Decimal(0)
 	to_city_ledger: list[tuple[str, str, float]] = []
 	folios = []
 	for f in folio_rows:
@@ -100,6 +101,14 @@ def settlement_position(reservation: str) -> dict:
 			owed += _money(balance)
 		elif balance < 0:
 			refund -= _money(balance)
+			from kamra.settings import get_setting
+			if get_setting(res_prop, "checkout_with_pending_refund"):
+				from kamra.ledger import home_currency
+				from kamra.refunds import active_holds, native_ready
+				if native_ready():
+					holds = active_holds(f.name, home_currency(res_prop), lock=lock_refunds)
+					pending_refund += min(_money(-balance), sum(holds.values()))
+
 		folios.append({**f, "balance": balance, "city_ledger_company": payer})
 	if frappe.db.exists("DocType", "Security Deposit"):
 		dep_held = _r(
@@ -108,7 +117,7 @@ def settlement_position(reservation: str) -> dict:
 		)
 		if dep_held > res_eps:
 			refund += _money(dep_held)
-	return {"owed": float(owed), "refund_due": float(refund),
+	return {"owed": float(owed), "refund_due": float(refund), "unreserved_refund": float(refund - pending_refund),
 	        "to_city_ledger": to_city_ledger, "folios": folios}
 
 
@@ -701,10 +710,14 @@ def _checkout_context(reservation: str) -> dict:
 			             "other room(s) of the group are still in house.")
 			.format(len(companions))})
 
+	from kamra.refunds import checkout_blocks
+	refund = checkout_blocks(refunds)
+	refund_actions = [a for block in refund.values() for a in block["actions"]]
 	needs_pin = bool(prop.get("require_cashier_pin"))
 	till = _till(res.property)
 	till_open = till["open"]
-	money_due = bool(collect or refunds)
+	money_due = bool(collect or any(r["kind"] == "deposit" for r in refunds) or any(
+		a["id"] == "refund_local" and a["enabled"] for a in refund_actions))
 	if money_due and not till_open:
 		blockers.append({
 			"code": "till_closed", "step": "settle",
@@ -742,7 +755,8 @@ def _checkout_context(reservation: str) -> dict:
 			"can_override": can_override_blocking_alert()})
 
 	owed, refund_due = pos["owed"], pos["refund_due"]
-	settled = owed <= eps and refund_due <= eps
+	refund_to_settle = pos.get("unreserved_refund", refund_due)
+	settled = owed <= eps and refund_to_settle <= eps
 	hard = [b for b in blockers if b["code"] != "credit_blocked"]
 	credit_stuck = bool(credit and credit["blocked"] and not credit["can_override"])
 	city_total = _r(sum(b for _f, _c, b in pos["to_city_ledger"]), places)
@@ -759,10 +773,10 @@ def _checkout_context(reservation: str) -> dict:
 		blockers.append({"code": "owed", "step": "settle", "amount": owed,
 		                 "message": _("Collect {0} before departure.")
 		                 .format(f"{symbol}{_fmt_money(owed, display_places)}")})
-	if refund_due > eps:
-		blockers.append({"code": "refund", "step": "settle", "amount": refund_due,
+	if refund_to_settle > eps:
+		blockers.append({"code": "refund", "step": "settle", "amount": refund_to_settle,
 		                 "message": _("Refund {0} before departure.")
-		                 .format(f"{symbol}{_fmt_money(refund_due, display_places)}")})
+		                 .format(f"{symbol}{_fmt_money(refund_to_settle, display_places)}")})
 
 	checkout_charges = _r(sum(f["grand_total"] for f in own), places)
 	will_post = _r(sum(
@@ -846,6 +860,8 @@ def _checkout_context(reservation: str) -> dict:
 		} if deposit.get("name") else None,
 		"collect": collect,
 		"refunds": refunds,
+		"refund": refund,
+		"refund_actions": refund_actions,
 		"pending_bills": pending,
 		"late_checkout": late,
 		"early_departure": early,

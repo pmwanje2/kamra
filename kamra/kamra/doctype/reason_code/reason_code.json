@@ -30,7 +30,7 @@
    "fieldname": "category",
    "fieldtype": "Select",
    "label": "Category",
-   "options": "Void\nAdjust\nRate Change\nRefund\nPaid Out\nNC\nPayment Reversal",
+   "options": "Void\nAdjust\nRate Change\nRefund\nPaid Out\nNC\nPayment Reversal\nCross-tender refund",
    "reqd": 1,
    "in_list_view": 1
   },

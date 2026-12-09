@@ -1,3 +1,4 @@
+import CheckoutRefund, { type Capability, type RefundOptions } from "./CheckoutRefund"
 import { CheckoutEmail } from "./BillingOutput"
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { erpPosUrl } from "../lib/erpBooks"
@@ -165,6 +166,12 @@ interface RefundAction {
   mode: string | null
 }
 
+interface CheckoutPermissions {
+  can_checkout: boolean
+  can_withhold_deposit: boolean
+  can_check_out_role: boolean
+}
+
 export interface CheckoutContext {
   property?: string
   reservation: {
@@ -240,7 +247,9 @@ export interface CheckoutContext {
   blockers: Blocker[]
   notices: { code: string; message: string }[]
   settled: boolean
-  actions: { can_checkout: boolean; can_withhold_deposit: boolean; can_check_out_role: boolean }
+  actions: Capability[] | CheckoutPermissions
+  refund?: Record<string, RefundOptions>
+  checkout_permissions?: CheckoutPermissions
   sop: { steps: SopStep[]; next_tip: string | null }
   alerts?: GuestAlertItem[]
 }
@@ -370,8 +379,9 @@ export default function CheckOutDialog(props: {
   const load = useCallback(async () => {
     try {
       const c = await call<CheckoutContext>("kamra.api.checkout_context", {
-        reservation: props.reservation,
+        reservation: props.reservation, capability_contract: 1,
       })
+      if (!Array.isArray(c.actions)) c.checkout_permissions = c.actions
       setCtx(c)
       setLoadError(null)
       if (c.reservation.status !== "Checked In") setCheckedOut(true)
@@ -551,14 +561,15 @@ export default function CheckOutDialog(props: {
   }
 
   const collectTotal = (ctx?.collect ?? []).reduce((s, c) => s + c.amount, 0)
-  const refundTotal = (ctx?.refunds ?? []).reduce((s, r) => s + r.amount, 0)
+  const depositRefunds = (ctx?.refunds ?? []).filter(r => r.kind === "deposit")
+  const refundTotal = depositRefunds.reduce((s, r) => s + r.amount, 0)
 
   const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency, ctx?.currency_decimals)
   const splitIssue = splitProblem(payLines, collectTotal, t, ctx?.currency, ctx?.currency_decimals)
 
   const collectReady = !!ctx && preference !== undefined && !splitIssue && payLines.every(line => ctx.payment_modes.includes(line.mode))
-  const refundReady = !!ctx?.refunds.length &&
-    ctx.refunds.every(r => ctx.payment_modes.includes(refundModes[r.kind + r.folio]))
+  const refundReady = !!ctx && !!depositRefunds.length &&
+    depositRefunds.every(r => ctx.payment_modes.includes(refundModes[r.kind + r.folio]))
 
   function updateLine(id: string, patch: Partial<PayLine>) {
     setPayLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)))
@@ -600,20 +611,12 @@ export default function CheckOutDialog(props: {
     if (!refundReady || !refundReason.trim()) return
     const reason = refundReason.trim()
     return run(async () => {
-      for (const r of ctx?.refunds ?? []) {
+      for (const r of depositRefunds) {
         const mode = refundModes[r.kind + r.folio]
-        if (r.kind === "deposit") {
-          const result = await call<{rows: ReceiptRow[]}>("kamra.api.refund_security_deposit", {
-            reservation: props.reservation, amount: r.amount, mode, note: reason,
-          })
-          if (result?.rows) addReceiptRows(result.rows)
-        } else {
-          const result = await call<{refund?: string; reversal?: string}>("kamra.api.refund_folio_payment", {
-            folio: r.folio, amount: r.amount, mode, reason,
-          })
-          const payment = result?.refund || result?.reversal
-          if (payment) addReceiptRows([{folio: r.folio, payment, kind: "Refund"}])
-        }
+        const result = await call<{rows: ReceiptRow[]}>("kamra.api.refund_security_deposit", {
+          reservation: props.reservation, amount: r.amount, mode, note: reason,
+        })
+        if (result?.rows) addReceiptRows(result.rows)
       }
     })
   }
@@ -806,10 +809,10 @@ export default function CheckOutDialog(props: {
   }
   if (current === "confirm") {
     continueLabel = busy ? t("Checking out…") : t("Check out")
-    continueDisabled = checkedOut || !ctx?.actions.can_checkout &&
+    continueDisabled = checkedOut || !ctx?.checkout_permissions?.can_checkout &&
       !(creditBlocked && credit?.can_override && override.trim() && ctx?.settled)
     onContinue = () => void doCheckOut()
-    if (ctx && !ctx.actions.can_check_out_role) {
+    if (ctx && !ctx.checkout_permissions?.can_check_out_role) {
       continueDisabled = true
       disabledReason = t("Only Front Desk or a Hotel Admin can check the guest out.")
     } else if (hasBlockingAlert) {
@@ -1459,10 +1462,13 @@ export default function CheckOutDialog(props: {
                 </Section>
               )}
 
-              {ctx.refunds.length > 0 && (
+              {Object.entries(ctx.refund ?? {}).map(([folio, options]) => <CheckoutRefund key={folio}
+                folio={folio} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmt}
+                busy={busy} run={run} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}
+              {depositRefunds.length > 0 && (
                 <Section title={t("The guest is owed {amount}", { amount: fmt(refundTotal) })}>
                   <ul className="mb-3 space-y-2 text-sm text-secondary-ink">
-                    {ctx.refunds.map((rf) => (
+                    {depositRefunds.map((rf) => (
                       <li key={rf.kind + rf.folio} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <span>
                           {rf.source === "security_deposit"
@@ -1494,7 +1500,7 @@ export default function CheckOutDialog(props: {
                 </Section>
               )}
 
-              {ctx.deposit && ctx.deposit.held > eps && ctx.actions.can_withhold_deposit && (
+              {ctx.deposit && ctx.deposit.held > eps && ctx.checkout_permissions?.can_withhold_deposit && (
                 <Section title={t("Damage to the room?")}>
                   <p className="mb-2 text-xs text-muted-ink">
                     {t("Keep part of the security deposit ({held} held) against damage before refunding the rest.", {
