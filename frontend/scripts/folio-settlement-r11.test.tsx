@@ -168,3 +168,41 @@ it("updates the projected balance and approval action when allowance tax changes
     expect(view.button("Send for approval")).toBeTruthy()
   } finally { await view.close() }
 })
+
+it.each([
+  { flow: "allowance", preserve: true, response: { pending: false, status: "Rejected", request: "REQ-1" }, notices: ["Rejected", "REQ-1"] },
+  { flow: "discount", preserve: true, response: { pending: false, results: [{ status: "Rejected", request: "REQ-1" }] },
+    notices: ["Rejected", "REQ-1"] },
+  { flow: "discount", preserve: false, response: { pending: true, results: [
+    { serial: "D-1" }, { status: "Rejected", request: "REQ-1" }, { pending: true, request: "REQ-2" },
+  ] }, notices: ["Posted (1) D-1", "Pending (1) REQ-2", "Rejected (1) REQ-1"] },
+])("shows the $flow submission outcome $notices on the folio", async ({ flow, response, notices, preserve }) => {
+  const view = await openBill("UGX", 100)
+  const discount = flow === "discount"
+  const original = rpc.getMockImplementation()!
+  const endpoint = discount ? "kamra.api.post_discount" : "kamra.api.post_allowance"
+  rpc.mockImplementation(async (method, args) => {
+    if (method !== endpoint) return original(method, args)
+    if (args.preview) return { lines: [], total: 10, label: "Discount" }
+    return response
+  })
+  const enter = (field: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value)
+    field.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  try {
+    const field = view.host.querySelector<HTMLInputElement>(discount ? 'input[aria-label="Discount"]' : 'input[aria-label="Credit amount"]')!
+    const submit = view.button(discount ? "Give discount" : "Post credit")
+    await act(async () => {
+      enter(field, "10")
+      enter(submit.parentElement!.querySelector('input[placeholder="Reason (required)"]')!, "Recovery")
+    })
+    if (discount) await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)) })
+    expect(submit.disabled).toBe(false)
+    await act(async () => submit.click())
+    expect(rpc).toHaveBeenCalledWith(endpoint, expect.objectContaining({ reason: "Recovery" }))
+    const status = [...view.host.querySelectorAll('[role="status"]')].map(el => el.textContent).join(" ")
+    for (const notice of notices) expect(status).toContain(notice)
+    expect(field.value).toBe(preserve ? "10" : "")
+  } finally { await view.close() }
+})

@@ -193,3 +193,15 @@ if frappe is not None:
 					for serial in serials:
 						self.assertEqual(frappe.db.get_value("Allowance Request", {"serial": serial},
 						                                     "idempotency_key"), params["idempotency_key"])
+
+		def test_pending_replay_projects_stored_amount_and_tax(self):
+			api.add_folio_charge(self.folio, "Misc", "Stay charge", 100, gst_rate=0)
+			params = dict(reason="Recovery", idempotency_key="stored-impact")
+			first = api.post_allowance(self.folio, 200, gst_rate=10, **params)
+			self.assertTrue(first["pending"])
+			api.add_folio_charge(self.folio, "Misc", "Extra charge", 20, gst_rate=0)
+			replay = api.post_allowance(self.folio, 5, gst_rate=0, **params)
+			self.assertEqual(replay["request"], first["request"])
+			self.assertEqual((replay["balance_now"], replay["balance_after"]), (120, -100))
+			self.assertEqual(replay["code"], "KMR-ALW-010")
+			self.assertEqual(frappe.db.count("Allowance Request", {"folio": self.folio}), 1)
