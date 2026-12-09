@@ -3359,6 +3359,12 @@ Amount exceeds the remaining refundable balance.,Le montant dépasse le solde re
 Valid Until,Valable jusqu’au
 The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
 Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.
+Holiday Package takes precedence over Meal Plan.,Le forfait vacances est prioritaire sur la formule de repas.
+Reconciled Sold Night,Nuitée vendue rapprochée
+Reconciliation requires Hotel Admin or Revenue Manager.,Le rapprochement est réservé aux administrateurs de l’hôtel et aux responsables des revenus.
+Select preview or apply.,Choisissez « Prévisualiser » ou « Appliquer ».
+"Allowances cannot be reconciled after checkout, cancellation, or no-show.",Le rapprochement des crédits est impossible après le départ ou en cas d’annulation ou de non-présentation.
+Allowances changed. Review the updated preview before confirming.,Les crédits ont changé. Vérifiez le nouvel aperçu avant de confirmer.
 Allocation amounts must be positive after currency rounding.,Les montants imputés doivent être positifs après arrondi dans la devise.
 Conflicting redemption for this source reference.,Cette référence source correspond à une autre utilisation du crédit.
 Each allocation must identify a distinct allowance row.,Chaque imputation doit désigner une ligne de crédit distincte.

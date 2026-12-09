@@ -61,6 +61,7 @@ _PIN_FIELDS = frozenset({
 })
 # Frappe sanitizes these names in Error Log metadata before before_request runs.
 _PIN_HTTP_FIELDS = {
+	"kamra.packages.reconcile_package_allowances": {"pin_secret": "supervisor_pin", "supervisor_pin": "supervisor_pin"},
 	"kamra.settings.save_settings": {"door_lock_secret": "password"},
 	"kamra.api.approve_folio_refund": {"pin_secret": "supervisor_pin"},
 	"kamra.api.request_folio_refund": {"pin_secret": "pin"},
