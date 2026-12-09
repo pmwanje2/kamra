@@ -64,7 +64,7 @@ export interface AgreedRatePreview {
   /** a desk cut over the property's limit: a supervisor signs it off */
   needs_supervisor: boolean
   needs_confirmation: boolean
-  nights: { date: string; rate: number }[]
+  nights: { date: string; rate: number; previous_rate?: number }[]
   /** who can sign it off here (Hotel Admin / Finance with a cashier PIN) */
   supervisors: { user: string; full_name: string }[]
   /** nights the new rate takes under the rate guardrail floor */
@@ -86,13 +86,13 @@ export interface AgreedRateRow {
 /** Each night: the rate the folio bills now, the agreed one, the difference. */
 export function agreedRateRows(
   current: { date: string; rate: number }[],
-  preview: Pick<AgreedRatePreview, "nights" | "charged_nights">,
+  preview: Pick<AgreedRatePreview, "nights" | "charged_nights"> & Partial<Pick<AgreedRatePreview, "current_nightly">>,
   currencyOrDecimals?: string | number,
 ): AgreedRateRow[] {
   const was = new Map(current.map((n) => [n.date, n.rate]))
   const posted = new Map(preview.charged_nights?.nights.map(n => [n.date, n.charged]))
   return preview.nights.map((n) => {
-    const before = posted.get(n.date) ?? was.get(n.date) ?? 0
+    const before = posted.get(n.date) ?? was.get(n.date) ?? n.previous_rate ?? preview.current_nightly ?? 0
     return { date: n.date, was: before, now: n.rate, diff: roundMoney(n.rate - before, currencyOrDecimals) }
   })
 }

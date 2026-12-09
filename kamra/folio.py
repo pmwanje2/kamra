@@ -1674,6 +1674,8 @@ def routed_figure(property: str, charge_type: str, amount, tax) -> Decimal:
 	"""What a routing limit counts of a line: its price, tax included, for a
 	line priced with tax (OPERA: an inclusive code routes its value with its
 	taxes), else its base (an exclusive code's taxes are not routed)."""
+	if charge_type == RATE_ADJUSTMENT:
+		charge_type = "Room"  # 1010 consumes the room instruction on the same tax basis.
 	amount = Decimal(str(amount or 0))
 	return amount + Decimal(str(tax or 0)) if priced_with_tax(property, charge_type) else amount
 
@@ -2632,6 +2634,24 @@ def charged_nights(reservation_name: str) -> dict:
 	return out
 
 
+def _routed_rate_lines(reservation, lines, staged, resolve_window, *, posting):
+	"""Route a governed increase as additional Room revenue for its original stay date."""
+	from kamra.routing import route
+
+	for line in lines:
+		parts = None
+		if line.get("requires_rate_reason") and (line["amount"] > 0 or
+		        (line["amount"] == 0 and line.get("gst_amount", 0) > 0)):
+			parts = route(reservation, "Room", line["amount"], line["night"],
+			              gst_rate=line["gst_rate"], tax=line.get("gst_amount"),
+			              pending=_pending_routed(staged), for_update=posting, resolve_window=resolve_window)
+		if parts:
+			for part in parts:
+				yield {**line, **part, **({"tax_as_posted": 1} if "gst_amount" in part else {})}
+		else:
+			yield line  # the historical payer, including legacy corrections
+
+
 def _rate_line_folios(reservation, lines, *, posting):
 	"""Stage adjustments on their actual billing windows, and measure new guest credit."""
 	from kamra.business_date import get_business_date
@@ -2639,23 +2659,26 @@ def _rate_line_folios(reservation, lines, *, posting):
 	from kamra.room_statistics import posted_night_category
 	day = get_business_date(reservation.property)
 	folios, previous, targets = {}, {}, {}
-	for line in lines:
+
+	def resolve_window(reservation=None, group_booking=None, window_no=1, *, for_update=False):
+		name = window_folio(reservation, group_booking, window_no, for_update=for_update, existing_only=not posting)
+		return name or (reservation, group_booking, window_no)  # unopened window in a read-only preview
+
+	for line in _routed_rate_lines(reservation, lines, folios, resolve_window, posting=posting):
 		source = line["folio"]
 		if source not in targets:
-			doc = frappe.get_doc("Folio", source, for_update=posting)
 			name = source
-			if _is_closed_or_invoiced(doc):
-				group = doc.group_booking if doc.folio_type == "Group" else None
-				window = doc.window_no or 1
-				name = window_folio(None if group else reservation.name, group, window,
-				                    for_update=posting, existing_only=not posting)
-				if name:
-					doc = frappe.get_doc("Folio", name, for_update=posting)
-				else:
-					# Preview of a successor window which will open only at save.
-					name = (group or reservation.name, window)
-					doc = frappe.get_doc({"doctype": "Folio", "property": reservation.property,
-					                      "folio_type": doc.folio_type, "status": "Open"})
+			if isinstance(name, str):
+				doc = frappe.get_doc("Folio", name, for_update=posting)
+				if _is_closed_or_invoiced(doc):
+					group = doc.group_booking if doc.folio_type == "Group" else None
+					name = resolve_window(None if group else doc.reservation, group, doc.window_no or 1,
+					                      for_update=posting)
+					if isinstance(name, str):
+						doc = frappe.get_doc("Folio", name, for_update=posting)
+			if isinstance(name, tuple):
+				doc = frappe.get_doc({"doctype": "Folio", "property": reservation.property,
+				                      "folio_type": "Group" if name[1] else "Guest", "status": "Open"})
 			targets[source] = name
 			if name not in folios:
 				folios[name] = doc
@@ -2668,7 +2691,7 @@ def _rate_line_folios(reservation, lines, *, posting):
 			"rate_category": posted_night_category(reservation.property, reservation.name, line["night"]) if posting else None,
 			"description": line["description"], "auto_posted": 1, "qty": 1,
 			"rate": line["amount"], "amount": line["amount"], "gst_rate": line["gst_rate"],
-			**{key: line[key] for key in (*CONTRACT_FX_FIELDS, "tax_as_posted", "gst_amount") if key in line},
+			**{key: line[key] for key in (*CONTRACT_FX_FIELDS, "tax_as_posted", "gst_amount", "routing_instruction") if key in line},
 		})
 	credit = Decimal(0)
 	for name, doc in folios.items():
