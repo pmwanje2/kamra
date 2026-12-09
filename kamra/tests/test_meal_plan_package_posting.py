@@ -255,3 +255,53 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		bill.save()
 		folio.post_room_night(res, d(0))
 		self.assertEqual([c.amount for c in bill.reload().charges if c.transaction_code == "1100"], [20])
+
+	def advance_stay(self):
+		plan = self.plan().insert()
+		res = make_reservation(PROP, self.rt, d(0), d(2), status="Confirmed", adults=2)
+		for day in (d(0), d(1)):
+			folio.post_room_night(res, day, advance_bill=True)
+		res.db_set("meal_plan", plan.name)
+		return res
+
+	def test_reconcile_preview_lists_missing_rows_for_advance_posted_stay(self):
+		res = self.advance_stay()
+		diff = packages.reconcile_package_allowances(res.name)
+		self.assertEqual([(r["night_date"], r["amount"]) for r in diff["missing"]], [(d(0), 20), (d(1), 20)])
+		self.assertFalse(diff["requires_approval"])
+		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+
+	def test_reconcile_apply_idempotent(self):
+		res = self.advance_stay()
+		for _ in range(2):
+			packages.reconcile_package_allowances(res.name, "apply")
+		self.assertEqual(packages.reconcile_package_allowances(res.name)["missing"], [])
+		res.db_set("adults", 3)
+		self.assertEqual([r["amount"] for r in packages.reconcile_package_allowances(res.name)["adjusted"]], [30, 30])
+		packages.reconcile_package_allowances(res.name, "apply")
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(len(summary["rows"]), 2)
+		self.assertEqual(summary["ledger_tie"]["ledger_balance"], 60)
+		self.assertEqual([(r.transaction_code, r.amount) for r in
+			frappe.get_doc("Folio", guest_folio(res.name)).charges], [("1000", 200), ("1000", 200)])
+
+	def test_reconcile_past_nights_requires_second_approver(self):
+		res = self.advance_stay()
+		frappe.db.set_value("Property", PROP, "business_date", d(1))
+		self.assertTrue(packages.reconcile_package_allowances(res.name)["requires_approval"])
+		with self.assertRaises(frappe.PermissionError):
+			packages.reconcile_package_allowances(res.name, "apply", frappe.session.user, "1234")
+		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
+
+	def test_role_refusal(self):
+		res = self.advance_stay()
+		with patch("frappe.get_roles", return_value=["Front Desk"]), self.assertRaises(frappe.PermissionError):
+			packages.reconcile_package_allowances(res.name, "apply")
+
+	def test_package_allowance_summary_ledger_tie(self):
+		res, _ = self.post(self.plan())
+		summary = packages.package_allowance_summary(res.name)
+		self.assertEqual(summary["ledger_tie"], dict(in_sync=True, ledger_balance=20, rows_remaining=20, variance=0))
+		row = summary["rows"][0]
+		self.assertEqual((row.element, str(row.night_date), row.remaining_amount, row.source_refs),
+		                 ("Breakfast", d(0), 20, []))
