@@ -7759,5 +7759,11 @@
   "Guest Ledger Clearing": "Conta de compensação de hóspedes",
   "Room & Tax Revenue": "Receita de quartos e impostos",
   "City Ledger AR": "Contas a receber de empresas",
-  "Accounting GL control tie-out could not be verified.": "Não foi possível verificar a conciliação das contas de controle do razão geral."
+  "Accounting GL control tie-out could not be verified.": "Não foi possível verificar a conciliação das contas de controle do razão geral.",
+  "Already-charged nights": "Noites já faturadas",
+  "Keep as charged": "Manter o valor faturado",
+  "Post the difference today": "Lançar a diferença hoje",
+  "posts today {date}": "lançamento hoje, {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Este aumento exige aprovação do gestor de receitas ou do administrador do hotel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "A diferença desta estadia deve-se ao câmbio. Use Liquidar diferença no check-out."
 }

@@ -2302,6 +2302,10 @@ class Reservation(Document):
 		nights; after a date, room-type or party change, the typed nights
 		still in the stay are kept and Kamra prices the others. With none
 		left the booking goes back to auto pricing."""
+		if self.flags.get("manual_agreed_rate") and self.flags.get("kamra_agreed_rate_override"):
+			self.set("night_rates", self.flags.kamra_repriced_rows)
+			self.rate_lock_key = self.rate_lock_key_for(self.quote_inputs())
+			return
 		if self.get("auto_price") or not self.room_type:
 			return
 		if not any(flt(r.get("hand_price")) > 0 for r in self.get("night_rates") or []):
@@ -2412,7 +2416,7 @@ class Reservation(Document):
 		self.guard_lock_key(key)
 		if (not self.is_new() and self.get("night_rates")
 				and self.get("rate_lock_key") == key
-				and not self.has_value_changed("auto_price")):
+				and not self.has_value_changed("auto_price") and not self.flags.get("post_rate_difference")):
 			self.guard_header_totals()
 			self._apply_commission()
 			return
@@ -2862,6 +2866,8 @@ class Reservation(Document):
 		- Credit the difference: a lower new rate is credited per night
 		  (one Rate Adjustment line, taxed like the night); a higher one is
 		  kept, as with Keep.
+		- Post the difference today: a signed adjustment for each changed night,
+		  with the original service date and the current business date.
 		- Correct back-dated rates: as Keep, except inside the dedicated
 		  correction (correct=True), which reverses each changed night and
 		  posts it again at the new rate.
@@ -2886,6 +2892,7 @@ class Reservation(Document):
 		from kamra.settings import get_setting
 		policy = "Keep charged nights" if move_cutoff else get_setting(
 			self.property, "charged_night_rate_change")
+		post_today = policy == "Post the difference today" and self.flags.get("post_rate_difference", True)
 		out["policy"] = policy
 		from kamra.pricing import entry_rate, night_rate_places, rates_include_tax
 		inclusive = rates_include_tax(self.property)
@@ -2911,7 +2918,8 @@ class Reservation(Document):
 			new = flt(parts["room_net"] if parts else row["rate"])
 			new_gst = flt(row["gst_rate"])
 			base, gst = c["base"], c["gst_rate"]
-			changed = abs(new - base) >= tol or (correct and abs(new_gst - gst) >= 0.01)
+			changed = round(new - base, places) != 0 if post_today else abs(new - base) >= tol
+			changed = changed or (correct and abs(new_gst - gst) >= 0.01)
 			action = "kept" if changed else "same"
 			# A share night is a posted allocation, not this reservation's room quote.
 			if changed and correct and not c.get("shared"):
@@ -2924,12 +2932,14 @@ class Reservation(Document):
 					 "description": f"Rate correction: night of {night} at {new:,.2f}"},
 				]
 				base, gst, action = new, new_gst, "corrected"
-			elif changed and policy == "Credit the difference" and new < base and not c.get("shared"):
+			elif changed and not c.get("shared") and (post_today or (policy == "Credit the difference" and new < base)):
 				out["lines"].append(
 					{"night": night, "folio": c["folio"],
 					 "amount": round(new - base, places), "gst_rate": gst,
 					 "description": f"Rate change: night of {night} {base:,.2f} to {new:,.2f}"})
-				action = "credited"
+				if post_today:
+					out["lines"][-1]["requires_rate_reason"] = True
+				action = "adjust_today" if post_today else "credited"
 				base = new
 			# the folio's levy for the night stays as posted
 			# ponytail: the quote taxes its levy at the stay's average rate;
@@ -2944,7 +2954,7 @@ class Reservation(Document):
 					levy_new * new_gst / 100 if levy_taxed else 0)
 			if action != "same":
 				out["nights"].append({"date": night, "charged": c["base"],
-				                      "new": round(new, places), "action": action})
+				                      "new": round(new, places), "delta": round(new - c["base"], places), "action": action})
 			# the night's base on the desk's basis, before the folio's figure
 			# replaces the quote's
 			entry = flt(entry_rate(new, new_gst, inclusive, places)) + flt(row.get("discount_amount"))
@@ -3212,6 +3222,12 @@ class Reservation(Document):
 		lines = self.flags.pop("rate_change_lines", None)
 		if lines:
 			from kamra.folio import post_rate_lines
+			audit = self.flags.get("rate_adjustment_audit")
+			if not audit and any(line.get("requires_rate_reason") for line in lines):
+				frappe.throw(_("Use Change rate and select a Rate Change reason to post the difference today."))
+			if audit:
+				for line in lines:
+					line["description"] += f" · {audit}"
 			post_rate_lines(self, lines)
 		previous = self.get_doc_before_save()
 		old_status = previous.status if previous else None

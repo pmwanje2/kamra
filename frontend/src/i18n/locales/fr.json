@@ -8339,5 +8339,11 @@
   "The audit cannot verify the control account balances.": "L’audit ne peut pas vérifier les soldes des comptes de contrôle.",
   "Check the control account mappings and access to the general ledger, then reload End of Day.": "Vérifiez le paramétrage des comptes de contrôle et l’accès au grand livre, puis rechargez la clôture de journée.",
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Pour le {date}, les soldes des comptes de contrôle n’ont pas pu être vérifiés. Quelles affectations de comptes ou autorisations dois-je vérifier ?",
-  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "L’audit est bloqué jusqu’à la fin du regroupement des tickets. Le service financier peut autoriser la clôture avec ce décalage. Saisissez une note d’au moins 10 caractères."
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "L’audit est bloqué jusqu’à la fin du regroupement des tickets. Le service financier peut autoriser la clôture avec ce décalage. Saisissez une note d’au moins 10 caractères.",
+  "Already-charged nights": "Nuits déjà facturées",
+  "Keep as charged": "Conserver le montant facturé",
+  "Post the difference today": "Comptabiliser la différence aujourd’hui",
+  "posts today {date}": "comptabilisé aujourd’hui, le {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Cette hausse exige l’accord du responsable des revenus ou de l’administrateur de l’hôtel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "L’écart sur ce séjour provient des taux de change. Utilisez Solder la différence au départ."
 }

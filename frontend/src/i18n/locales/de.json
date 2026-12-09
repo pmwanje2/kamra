@@ -1271,5 +1271,11 @@
   "Guest Ledger Clearing": "Verrechnungskonto der Gästebuchhaltung",
   "Room & Tax Revenue": "Zimmererlöse und Steuern",
   "City Ledger AR": "Debitorenforderungen",
-  "Accounting GL control tie-out could not be verified.": "Die Abstimmung der Hauptbuchkontrollkonten konnte nicht überprüft werden."
+  "Accounting GL control tie-out could not be verified.": "Die Abstimmung der Hauptbuchkontrollkonten konnte nicht überprüft werden.",
+  "Already-charged nights": "Bereits berechnete Nächte",
+  "Keep as charged": "Berechneten Betrag beibehalten",
+  "Post the difference today": "Differenz heute buchen",
+  "posts today {date}": "wird heute ({date}) gebucht",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Diese Erhöhung muss vom Revenue Manager oder Hoteladministrator genehmigt werden.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Die Differenz für diesen Aufenthalt ergibt sich aus den Wechselkursen. Wählen Sie beim Check-out „Differenz ausgleichen“."
 }

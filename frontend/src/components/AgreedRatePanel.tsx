@@ -43,6 +43,7 @@ import {
   type DiscountType,
 } from "../lib/reservationDiscount"
 import { serverError } from "../lib/resource"
+import { formatDate } from "../lib/utils"
 import { useT } from "../lib/i18n"
 import DiscountPanel from "./DiscountPanel"
 import SupervisorSignOff from "./SupervisorSignOff"
@@ -69,7 +70,7 @@ interface DiscountPlan extends DiscountGovernance {
   }[]
 }
 
-export default function AgreedRatePanel({ reservation, nightRates, current, canOverrideFixed = false,
+export default function AgreedRatePanel({ reservation, nightRates, current, fxResidual, canOverrideFixed = false,
   reasonCategories, rateCurrency, homeCurrency, fxRate, onSaved }: {
   reservation: string
   /** the nightly rates the folio bills now (reservation_detail.night_rates) */
@@ -93,6 +94,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
   /** a Revenue Manager / Hotel Admin: may override a plan that takes no
    * discount with a fixed rate (kamra.api._can_set_rate) */
   canOverrideFixed?: boolean
+  fxResidual?: boolean
   /** the reason-code categories the discount and the agreed rate take (the
    * property's settings, reservation_detail.reason_categories) */
   reasonCategories?: ReasonCategories | null
@@ -112,6 +114,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
   const [overrideCurrency, setOverrideCurrency] = useState<string>(() => (isForeign ? rateCur : homeCur))
   const activeOverrideCurrency = overrideCurrency || (isForeign ? rateCur : homeCur)
   const rateStep = moneyStep(moneyDigits(activeOverrideCurrency || undefined))
+  const [chargedChoice, setChargedChoice] = useState("")
   const [rate, setRate] = useState("")
   const [preview, setPreview] = useState<AgreedRatePreview | null>(null)
   const currencyChoices = (preview?.price_currencies ?? preview?.allowed_currencies ?? [rateCur, homeCur])
@@ -132,13 +135,15 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
       call<AgreedRatePreview>("kamra.api.rate_override_preview", {
         reservation,
         agreed_rate: Number(rate),
+        ...(chargedChoice ? { charged_nights: chargedChoice } : {}),
         ...(isForeign || activeOverrideCurrency !== homeCur ? { override_currency: activeOverrideCurrency } : {}),
       })
         .then((p) => {
           if (!live) return
           setPreview(p)
           setError(null)
-          if (p.supervisors.length === 1) setSupervisor(p.supervisors[0].user)
+          setSupervisor(selected => p.supervisors.some(s => s.user === selected) ? selected
+            : p.supervisors.length === 1 ? p.supervisors[0].user : "")
         })
         .catch((e) => live && setError(serverError(e)))
     }, 350)
@@ -146,7 +151,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
       live = false
       clearTimeout(id)
     }
-  }, [open, mode, rate, activeOverrideCurrency, isForeign, reservation])
+  }, [open, mode, rate, activeOverrideCurrency, isForeign, reservation, chargedChoice])
 
   // --- Discount: the stay's, or Daily Details nights of their own. A night
   // already on the folio keeps its discount there and is never sent again.
@@ -257,6 +262,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
     setFixedOverride(false)
     setPlan(null)
     setRate("")
+    setChargedChoice("")
     setOverrideCurrency(isForeign ? rateCur : homeCur)
     setPreview(null)
     setReasonCode("")
@@ -279,6 +285,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
       await call("kamra.api.set_agreed_rate", {
         reservation,
         agreed_rate: Number(rate),
+        ...(chargedChoice ? { charged_nights: chargedChoice } : {}),
         ...(isForeign || activeOverrideCurrency !== homeCur ? { override_currency: activeOverrideCurrency } : {}),
         reason_code: reasonCode,
         reason: reason.trim(),
@@ -457,6 +464,9 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
         </div>
       </>)}
 
+      {fxResidual && <p role="note" className="rounded-lg bg-subtle p-2 text-sm">
+        {t("This stay's difference comes from exchange rates. Use Clear difference at check-out instead.")}
+      </p>}
       {mode === "fixed" && (<>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs font-medium uppercase tracking-wider text-muted-ink">
@@ -529,11 +539,26 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
             </table>
           </div>
           {(preview.raise_limit_pct ?? 0) > 0 && <p>{t("The desk may raise the rate up to {n}%.", { n: preview.raise_limit_pct ?? 0 })}</p>}
-          {!preview.can_set_rate && preview.raises && !preview.raise_allowed && (
-            <p className="text-xs text-danger-text">
-              {t("The front desk can lower a stay's rate, not raise it. Ask a Revenue Manager.")}
-            </p>
+          {preview.charged_night_policy === "Post the difference today" && (
+            <label className="block text-xs">
+              {t("Already-charged nights")}
+              <select className={inputCls} value={chargedChoice || "post_difference"}
+                onChange={e => setChargedChoice(e.target.value)}>
+                <option value="keep">{t("Keep as charged")}</option>
+                <option value="post_difference">{t("Post the difference today")}</option>
+              </select>
+            </label>
           )}
+          {preview.charged_nights?.nights.filter(n => n.action === "adjust_today").map(n => {
+            const fx = preview.fx_rate || 0
+            const foreign = fx > 0 && activeOverrideCurrency !== homeCur
+            return <p key={n.date} className="text-sm tabular-nums">
+              {formatDate(n.date)} {t("Charged")} {foreign ? money(n.charged / fx, activeOverrideCurrency) : money(n.charged)}
+              {" → "}{foreign ? money(n.new / fx, activeOverrideCurrency) : money(n.new)}
+              {" "}{foreign && signed(n.delta / fx, activeOverrideCurrency)} ({signed(n.delta)}){" "}
+              {t("posts today {date}", { date: formatDate(preview.business_date) })}
+            </p>
+          })}
         </>
       )}
 
@@ -548,9 +573,9 @@ export default function AgreedRatePanel({ reservation, nightRates, current, canO
       </div>
 
       {askSupervisor && preview && (
-        <SupervisorSignOff supervisors={preview.supervisors} supervisor={supervisor} pin={pin}
-          onSupervisor={setSupervisor} onPin={setPin}
-          reason={preview.discount_governance?.comp
+        <SupervisorSignOff approverLabel={preview.needs_raise_approval ? t("Approver") : undefined} supervisors={preview.supervisors} supervisor={supervisor} pin={pin}
+          onSupervisor={user => { setSupervisor(user); setPin("") }} onPin={setPin}
+          reason={preview.needs_raise_approval ? t("Revenue Manager / Hotel Admin approval is required for this raise.") : preview.discount_governance?.comp
             ? t("A 100% discount (comp) needs a manager's sign-off.")
             : <>
                 {preview.needs_supervisor && preview.reduction_pct > preview.limit_pct

@@ -7834,5 +7834,11 @@
   "Guest Ledger Clearing": "客账清算账户",
   "Room & Tax Revenue": "客房收入及税费",
   "City Ledger AR": "挂账应收款",
-  "Accounting GL control tie-out could not be verified.": "无法验证总账控制账户的核对结果。"
+  "Accounting GL control tie-out could not be verified.": "无法验证总账控制账户的核对结果。",
+  "Already-charged nights": "已入账的房晚",
+  "Keep as charged": "保留已入账金额",
+  "Post the difference today": "今天登记差额",
+  "posts today {date}": "今天（{date}）入账",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "涨价需要收益经理或酒店管理员批准。",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "此住宿的差额来自汇率。请在退房时使用“结清差额”。"
 }

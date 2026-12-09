@@ -1271,5 +1271,11 @@
   "Guest Ledger Clearing": "Akun kliring buku besar tamu",
   "Room & Tax Revenue": "Pendapatan kamar dan pajak",
   "City Ledger AR": "Piutang perusahaan",
-  "Accounting GL control tie-out could not be verified.": "Rekonsiliasi akun kontrol buku besar tidak dapat diverifikasi."
+  "Accounting GL control tie-out could not be verified.": "Rekonsiliasi akun kontrol buku besar tidak dapat diverifikasi.",
+  "Already-charged nights": "Malam yang sudah ditagihkan",
+  "Keep as charged": "Pertahankan nilai tagihan",
+  "Post the difference today": "Bukukan selisih hari ini",
+  "posts today {date}": "dibukukan hari ini, {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Kenaikan ini memerlukan persetujuan Manajer Pendapatan atau Admin Hotel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Selisih pada masa inap ini berasal dari kurs. Gunakan Hapus selisih saat check-out."
 }

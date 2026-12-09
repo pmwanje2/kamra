@@ -1980,5 +1980,11 @@
   "Guest Ledger Clearing": "Clearing account ng mga bisita",
   "Room & Tax Revenue": "Kita sa kuwarto at buwis",
   "City Ledger AR": "Mga singilin sa mga kompanya",
-  "Accounting GL control tie-out could not be verified.": "Hindi napatunayan ang pagtutugma ng mga control account sa pangkalahatang ledger."
+  "Accounting GL control tie-out could not be verified.": "Hindi napatunayan ang pagtutugma ng mga control account sa pangkalahatang ledger.",
+  "Already-charged nights": "Mga gabing nasingil na",
+  "Keep as charged": "Panatilihin ang nasingil",
+  "Post the difference today": "Itala ang diperensiya ngayong araw",
+  "posts today {date}": "itatala ngayong {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Kailangan ang pag-apruba ng Revenue Manager o Hotel Admin para sa pagtaas na ito.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Ang diperensiya sa pananatiling ito ay dahil sa palitan ng pera. Gamitin ang Clear difference sa pag-check out."
 }

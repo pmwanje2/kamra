@@ -13,6 +13,7 @@ const inputCls =
 
 export default function SupervisorSignOff(props: {
   /** why a manager signs this off (signOffReasons for a discount) */
+  approverLabel?: string
   reason?: ReactNode
   supervisors: { user: string; full_name: string }[]
   supervisor: string
@@ -31,7 +32,7 @@ export default function SupervisorSignOff(props: {
         <p className="text-xs text-danger-ink">{t("No manager with a cashier PIN can approve here yet.")}</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <select className={inputCls} aria-label={t("Manager")} value={props.supervisor}
+          <select className={inputCls} aria-label={props.approverLabel ?? t("Manager")} value={props.supervisor}
             onChange={(e) => props.onSupervisor(e.target.value)}>
             <option value="">{t("Manager…")}</option>
             {props.supervisors.map((s) => <option key={s.user} value={s.user}>{s.full_name}</option>)}

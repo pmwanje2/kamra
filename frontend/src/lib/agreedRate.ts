@@ -50,6 +50,10 @@ export interface AgreedRatePreview {
   limit_pct: number
   /** a Revenue Manager / Hotel Admin sets any positive rate */
   can_set_rate: boolean
+  needs_raise_approval?: boolean
+  charged_night_policy?: string
+  business_date?: string
+  charged_nights?: { nights: {date: string; charged: number; new: number; delta: number; action: string}[] }
   raise_allowed?: boolean
   raise_limit_pct?: number
   allowed_currencies?: (string | {currency:string;status?:string})[]
@@ -93,7 +97,7 @@ export function agreedRateRows(
 /** Whether Save can be pressed: a Rate Change reason code, and a supervisor
  * with their PIN when the desk's cut is over the limit or the reason code
  * needs one, or when the stay's discount on the new rate needs one (a full
- * comp, a manager's included). The desk never raises a rate. The server
+ * comp, a manager's included). Over-limit raises need independent approval. The server
  * checks all of it again. */
 export function agreedRateReady(s: {
   preview: AgreedRatePreview | null
@@ -104,7 +108,7 @@ export function agreedRateReady(s: {
 }): boolean {
   const p = s.preview
   if (!p || !s.reasonCode) return false
-  if (!p.can_set_rate && p.raises && !(p.raise_allowed ?? false)) return false
+  if (!p.can_set_rate && p.raises && !p.raise_allowed && !p.needs_raise_approval) return false
   return agreedRateNeedsSupervisor(p, s.codeNeedsSupervisor) ? !!s.supervisor && !!s.pin.trim() : true
 }
 
@@ -112,6 +116,6 @@ export function agreedRateReady(s: {
  * limit or its reason code needs one, or the stay's discount on the new rate
  * needs one (a full comp, a manager's included). */
 export function agreedRateNeedsSupervisor(p: AgreedRatePreview, codeNeedsSupervisor: boolean): boolean {
-  return !!p.discount_governance?.needs_supervisor
+  return !!p.needs_raise_approval || !!p.discount_governance?.needs_supervisor
     || (!p.can_set_rate && (p.needs_supervisor || codeNeedsSupervisor))
 }

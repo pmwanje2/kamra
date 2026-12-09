@@ -1631,6 +1631,9 @@ def add_folio_charge(folio: str, charge_type: str, description: str,
 	)
 
 
+_ROOM_RATE_GUIDANCE = "Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference."
+
+
 def _refuse_opening_balance(charge_type: str):
 	"""An opening balance is carried over by the go-live import only - a
 	hand-posted one would look like an old-system balance to the audit."""
@@ -1639,7 +1642,7 @@ def _refuse_opening_balance(charge_type: str):
 		             "only (Go-live import screen).")
 	if charge_type == "Rate Adjustment":
 		frappe.throw(f"Rate adjustments are posted by {product_name()} when a stay's rate "
-		             "changes. Post an allowance to give money back.")
+		             "changes. " + _(_ROOM_RATE_GUIDANCE))
 
 
 def _post_folio_charge(folio: str, charge_type: str, description: str,
@@ -2784,9 +2787,11 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 		frappe.throw(_("This line was already corrected. Correct the "
 		               "reposted line instead."))
 	if orig.charge_type in _UNCORRECTABLE or float(orig.amount or 0) <= 0:
-		frappe.throw(_("A {0} line can't be corrected here. Room nights change "
-		               "through the stay's rate; reverse an allowance or "
-		               "discount with a charge.").format(_(orig.charge_type)))
+		message = _("A {0} line can't be corrected here. Room nights change through the stay's rate; "
+		            "reverse an allowance or discount with a charge.").format(_(orig.charge_type))
+		if orig.charge_type in ("Room", "Room Levy", "Rate Adjustment"):
+			message += " " + _(_ROOM_RATE_GUIDANCE)
+		frappe.throw(message)
 	from kamra.ledger import (
 		_original_charge_entry,
 		code_is_alcohol,
@@ -2802,7 +2807,10 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 	new_amount = float(orig.amount) if amount in (None, "") else float(amount)
 	_refuse_opening_balance(new_type)
 	if new_type in _UNCORRECTABLE:
-		frappe.throw(_("A correction can't repost as {0}.").format(_(new_type)))
+		message = _("A correction can't repost as {0}.").format(_(new_type))
+		if new_type in ("Room", "Room Levy", "Rate Adjustment"):
+			message += " " + _(_ROOM_RATE_GUIDANCE)
+		frappe.throw(message)
 	orig_alcohol = int(orig.is_alcohol or 0)
 	repost_code = (
 		orig.transaction_code if new_type == orig.charge_type
@@ -7103,6 +7111,7 @@ def reservation_detail(reservation: str):
 	from kamra.folio import active_billing_contract, charged_nights
 	from kamra.kamra.doctype.reservation.reservation import uses_member_rooms
 	from kamra.pricing import effective_rate_currency, property_currency, saved_contract_tariff
+	from kamra.settings import get_setting
 	from kamra.shares import share_summary
 	res = frappe.get_doc("Reservation", reservation)
 	night_charged = set(charged_nights(res.name)) if res.get("night_rates") else set()
@@ -7140,6 +7149,19 @@ def reservation_detail(reservation: str):
 	folio = frappe.db.get_value(
 		"Folio", {"reservation": reservation, "folio_type": "Guest"},
 		["name"], as_dict=True, order_by="creation desc")
+
+	fx_residual = False
+	if folio and fx_rate and rate_cur != home_cur:
+		from kamra.folio import reference_currency, settlement_balance
+		from kamra.ledger import _money
+		bill = frappe.get_doc("Folio", folio.name)
+		if bill.status == "Open" and bill.balance:
+			ref = reference_currency(res, grand_total=bill.grand_total, balance=bill.balance,
+			                         charges=bill.charges, payments=bill.payments,
+			                         adjustment=_money(settlement_balance(bill)) - _money(bill.balance)) or {}
+			drift = ref.get("fx_rate_diff_reference")
+			fx_residual = bool(ref.get("home_balance") and drift and (
+				not ref.get("balance_reference") or abs(ref["balance_reference"] + drift) < 1e-8))
 
 	booker = None
 	if res.booked_by_name:
@@ -7321,6 +7343,8 @@ def reservation_detail(reservation: str):
 		"company": res.company,
 		"travel_agent": res.travel_agent,
 		"folio_name": folio.name if folio else None,
+		"fx_residual": fx_residual,
+		"can_adjust_charged_nights": get_setting(res.property, "charged_night_rate_change") == "Post the difference today",
 		"money": money,
 		"deposit": _deposit_state(res),
 		"security_deposit": _security_deposit_state(res),
@@ -9793,7 +9817,59 @@ def _verify_discount_supervisor(property: str, supervisor_user: str | None,
 	return approver
 
 
-def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) -> dict:
+RATE_RAISE_ROLES = ("Revenue Manager", "Hotel Admin")
+
+
+def _noninteractive_rate_call():
+	request = getattr(getattr(frappe, "local", None), "request", None)
+	return bool(frappe.flags.get("in_job") or (request and request.headers.get("Authorization")))
+
+
+def _manual_rate_preview(res, amount, current):
+	"""Change the room component of hand-priced nights, preserving other charges."""
+	from kamra.folio import charged_nights
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _stay_nights, night_rate_places, rates_include_tax
+
+	places = night_rate_places(res.property)
+	inclusive = rates_include_tax(res.property)
+	locked = {str(r.stay_date): r for r in res.get("night_rates") or []}
+	posted = charged_nights(res.name)
+	before_tax = flt(res.amount_before_tax)
+	header_gst = 100 * flt(res.tax_amount) / before_tax if before_tax else 0
+	rows, old_rates = [], {}
+	for day in _stay_nights(res.check_in_date, res.check_out_date):
+		old = locked.get(day)
+		charged = posted.get(day) or {}
+		gst = flt(old.gst_rate) if old else charged.get("gst_rate", header_gst)
+		factor = 1 + gst / 100 if inclusive else 1
+		base = flt(old.rate) if old else charged.get("base", current / factor)
+		net = _round_currency(amount / factor, places)
+		old_rates[day] = base
+		row = old.as_dict() if old else {}
+		row.update(stay_date=day, rate=net, hand_price=amount, base_rate=net, quoted_base_rate=net, discount_amount=0, gst_rate=gst,
+		           rate_code_amount=row.get("rate_code_amount") or base * (1 + gst / 100 if inclusive else 1))
+		rows.append(row)
+	hold = res.hold_charged_nights(rows)
+	for row in rows:
+		row["hand_price"] = _round_currency(row["rate"] * (1 + row["gst_rate"] / 100 if inclusive else 1), places)
+	base_delta = sum(r["rate"] - old_rates[r["stay_date"]] for r in rows)
+	tax_delta = sum((r["rate"] - old_rates[r["stay_date"]]) * r["gst_rate"] / 100 for r in rows)
+	was = flt(res.amount_after_tax)
+	res.amount_before_tax = _round_currency(flt(res.amount_before_tax) + base_delta, places)
+	res.tax_amount = _round_currency(flt(res.tax_amount) + tax_delta, places)
+	res.amount_after_tax = _round_currency(was + base_delta + tax_delta, places)
+	res.agreed_rate = amount
+	res.flags.manual_agreed_rate = True
+	res.flags.rate_change_lines = hold["lines"]
+	res.flags.kamra_repriced_rows = rows
+	return dict(current_amount=was, new_amount=res.amount_after_tax,
+	            difference=round(res.amount_after_tax - was, places), needs_confirmation=res.amount_after_tax != was,
+	            charged_nights=_charged_nights_summary(hold, places),
+	            nights=[dict(date=r["stay_date"], rate=r["rate"]) for r in rows])
+
+
+def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, charged_choice=None) -> dict:
 	"""Who may set this agreed rate, and what it would do to the bill.
 	Leaves res holding the new agreed rate, its discount cleared, for the
 	save that follows.
@@ -9826,7 +9902,13 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 	raw_rate = flt(agreed_rate)
 	if raw_rate <= 0:
 		frappe.throw(_("Enter the new nightly rate."))
-	if not res.get("auto_price"):
+	from kamra.settings import get_setting
+	policy = get_setting(res.property, "charged_night_rate_change")
+	if charged_choice not in (None, "", "keep", "post_difference") or (
+			charged_choice and policy != "Post the difference today"):
+		frappe.throw(_("This property does not permit the selected charged-night adjustment."))
+	res.flags.post_rate_difference = policy == "Post the difference today" and charged_choice != "keep"
+	if not res.get("auto_price") and policy != "Post the difference today":
 		frappe.throw(_("This booking is priced by hand; change its amount instead."))
 	home = property_currency(res.property)
 	saved_ct = saved_contract_tariff(res)
@@ -9870,11 +9952,20 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 			                      "home_amount": raw_rate, "fx_rate": 1}}
 	current = _current_nightly(res)
 	limit = desk_limit_pct(res.property)
-	agent = approval_policy.is_agent_origin()
+	agent = approval_policy.is_agent_origin() or _noninteractive_rate_call()
 	manager = _can_set_rate() and not agent
 	cleared = _clear_desk_discount(res)
 	res.flags.kamra_repriced_rows = None
-	pv = _reprice_preview(res, agreed_rate=home_agreed)
+	if not res.get("auto_price"):
+		header = res.amount_after_tax if rates_include_tax(res.property) else res.amount_before_tax
+		current = current or flt(header) / max(cint(res.nights), 1)
+		pv = _manual_rate_preview(res, home_agreed, current)
+	else:
+		pv = _reprice_preview(res, agreed_rate=home_agreed)
+	pv["charged_night_policy"] = policy
+	if policy == "Post the difference today":
+		from kamra.business_date import get_business_date
+		pv["business_date"] = str(get_business_date(res.property))
 	rows = res.flags.get("kamra_repriced_rows") or res.get("night_rates") or []
 	charged = set(charged_nights(res.name))
 	inclusive = rates_include_tax(res.property)
@@ -9889,7 +9980,7 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 	cut, increase, floor, override_discount_home = 0.0, 0.0, [], 0.0
 	for r in rows:
 		day = str(getdate(r.get("stay_date")))
-		if day in charged:
+		if day in charged and not res.flags.post_rate_difference:
 			continue  # on the folio: it keeps what it holds
 		net = flt(entry_rate(r.get("rate"), r.get("gst_rate"), inclusive, places))
 		code = flt(r.get("rate_code_amount")) or net
@@ -9902,11 +9993,16 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 		if rail and flt(rail.floor_price) and net < flt(rail.floor_price) - money_eps:
 			floor.append(day)
 	cut = round(max(cut, 0.0), 2)
-	from kamra.settings import get_setting
-	raise_limit = float(get_setting(res.property, "desk_rate_raise_limit_pct", 0) or 0)
+	raise_limit = float(get_setting(res.property, "desk_rate_raise_limit_pct") or 0)
 	gate = approval_policy.gate(res.property, "rates", legacy_required=not manager and (cut > limit + 0.005 or bool(floor)),
 	                            amount_home=override_discount_home)
-	raises = home_agreed > current + money_eps
+	adjusted = [n for n in (pv.get("charged_nights") or {}).get("nights", []) if n["action"] == "adjust_today"]
+	raises = home_agreed > current + money_eps or any(n["delta"] > 0 for n in adjusted)
+	for n in adjusted:
+		if n["delta"] > 0:
+			increase = max(increase, 100 * n["delta"] / n["charged"] if n["charged"] > 0 else 100.0)
+	if raises and current > 0 and res.flags.post_rate_difference:
+		increase = max(increase, 100 * (home_agreed - current) / current)
 	raise_allowed = increase <= raise_limit + 0.005 if raise_limit > 0 else not raises
 	pv.update(current_nightly=current, agreed_rate=home_agreed,
 	          override_currency=ov_cur, override_amount=ov_amount,
@@ -9922,8 +10018,13 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None) 
 	# who can sign a desk cut off here: the people verify_supervisor accepts
 	# (names only); a manager or an agent never picks one
 	from kamra.authz import supervisors_for
-	pv["supervisors"] = [] if manager or agent else supervisors_for(
-		res.property, exclude=frappe.session.user)
+	pv["needs_raise_approval"] = not (manager or agent or raise_allowed)
+	if pv["needs_raise_approval"]:
+		pv["supervisors"] = [s for s in supervisors_for(res.property, roles=RATE_RAISE_ROLES, exclude=frappe.session.user)
+		                     if set(RATE_RAISE_ROLES).intersection(frappe.get_roles(s["user"]))]
+	else:
+		pv["supervisors"] = [] if manager or agent else supervisors_for(
+			res.property, exclude=frappe.session.user)
 	return pv
 
 
@@ -9967,7 +10068,7 @@ def _clear_desk_discount(doc) -> dict | None:
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Revenue Manager", "Kamra Agent")
-def rate_override_preview(reservation: str, agreed_rate: float, override_currency: str | None = None):
+def rate_override_preview(reservation: str, agreed_rate: float, override_currency: str | None = None, charged_nights: str | None = None):
 	"""What an agreed nightly rate would do to this stay before the desk
 	confirms it: the new nightly rates and total, the cut against what the
 	guest pays now, the property's limit for the front desk and whether a
@@ -9975,7 +10076,7 @@ def rate_override_preview(reservation: str, agreed_rate: float, override_currenc
 	res = frappe.get_doc("Reservation", reservation)
 	assert_property_access(res.property)
 	from kamra.fixed_rate import price_currencies
-	preview = _rate_override_plan(res, agreed_rate, override_currency=override_currency)
+	preview = _rate_override_plan(res, agreed_rate, override_currency=override_currency, charged_choice=charged_nights)
 	preview["price_currencies"] = price_currencies(res.property)
 	return preview
 
@@ -9985,7 +10086,8 @@ def rate_override_preview(reservation: str, agreed_rate: float, override_currenc
 def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
                     reason: str = "", confirm_price: int = 0,
                     pin: str | None = None, supervisor: str | None = None,
-                    override_currency: str | None = None):
+                    override_currency: str | None = None, charged_nights: str | None = None,
+                    supervisor_user: str | None = None, supervisor_pin: str | None = None):
 	"""Agree a different nightly rate for one stay, in place: the guest keeps
 	their room, only this stay's nightly rates change (locked as usual, so
 	the folio and check-out bill it). The rate card - room type, season,
@@ -9994,7 +10096,8 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 
 	reason_code is a Rate Change reason (RATE-PROMO, RATE-MGR, ...).
 	Revenue Manager / Hotel Admin set any positive rate. The front desk may
-	only lower it, by up to rate_override_limit_pct (Finance settings);
+	raise within desk_rate_raise_limit_pct, or above it with a distinct Revenue Manager / Hotel Admin PIN,
+	and lower it by up to rate_override_limit_pct (Finance settings);
 	a bigger cut, or a reason code that requires a supervisor, is signed
 	off by a Hotel Admin or Finance user with their PIN (supervisor + pin).
 	An AI agent may only apply a cut within the front desk's limit, for a
@@ -10011,11 +10114,12 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	from kamra.pricing import property_currency, saved_contract_tariff
 	from kamra.savings import log_action
 
-	doc = frappe.get_doc("Reservation", reservation)
+	supervisor, pin = supervisor or supervisor_user, pin or supervisor_pin
+	doc = frappe.get_doc("Reservation", reservation, for_update=True)
 	assert_property_access(doc.property)
 	if frappe.flags.get("kamra_agent_origin"):
 		_refuse_agent_rate(_("An AI agent can't agree a rate on its own."))
-	agent = _is_agent()
+	agent = _is_agent() or _noninteractive_rate_call()
 	if agent:
 		if not set(AGREED_RATE_CALLER_ROLES) & set(frappe.get_roles()):
 			_refuse_agent_rate(_("An AI agent can't agree a rate on its own."))
@@ -10044,8 +10148,11 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	# original version for the discount writer and its concurrent-save check.
 	discount_candidate = not _can_set_rate() and not doc.fixed_rate and saved_contract_tariff(doc).get("tariff")
 	repriced = deepcopy(doc) if discount_candidate else doc
-	plan = _rate_override_plan(repriced, agreed_rate, override_currency=override_currency)
-	as_discount = bool(discount_candidate and plan["reduction_pct"] > 0 and not plan["raise_pct"])
+	plan = _rate_override_plan(repriced, agreed_rate, override_currency=override_currency, charged_choice=charged_nights)
+	adjusting = any(n["action"] in ("adjust_today", "credited") for n in (plan.get("charged_nights") or {}).get("nights", []))
+	if adjusting and (not reason_code or code.category != "Rate Change"):
+		frappe.throw(_("Pick a Rate Change reason code for the adjustment."))
+	as_discount = bool(discount_candidate and not adjusting and repriced.auto_price and plan["reduction_pct"] > 0 and not plan["raise_pct"])
 	if as_discount:
 		discount = fixed_rate.plan_stay_discount(doc, plan, reason_code)
 		gate = approval_policy.gate(doc.property, "rates", legacy_required=discount["needs_supervisor"],
@@ -10069,9 +10176,13 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 				f"{plan['reduction_pct']:g}", f"{plan['limit_pct']:g}"))
 	elif not plan["can_set_rate"]:
 		if not plan["raise_allowed"]:
-			frappe.throw(_("The front desk can lower a stay's rate, not raise it. "
-			               "Ask a Revenue Manager."), frappe.PermissionError)
-		if plan["needs_supervisor"] or (code.requires_supervisor and not as_discount) or (plan["approval_waived_by_policy"] and pin):
+			from kamra.authz import verify_supervisor
+			if not supervisor or not pin:
+				frappe.throw(_("KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN."), frappe.PermissionError)
+			if supervisor.strip().casefold() in ("administrator", "guest") or not set(RATE_RAISE_ROLES).intersection(frappe.get_roles(supervisor)):
+				frappe.throw(_("This raise requires a Revenue Manager or Hotel Admin."), frappe.PermissionError)
+			approver = verify_supervisor(doc.property, supervisor, pin, roles=RATE_RAISE_ROLES, requester=frappe.session.user)
+		elif plan["needs_supervisor"] or (code.requires_supervisor and not as_discount) or (plan["approval_waived_by_policy"] and pin):
 			if not (supervisor or "").strip():
 				if plan["floor_breach"] and plan["reduction_pct"] <= plan["limit_pct"] + 0.005:
 					frappe.throw(_("{0} is under the rate floor: a Hotel Admin or Finance user "
@@ -10101,6 +10212,8 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		                         plan["limit_pct"], plan["raise_limit_pct"], approver, reason_code)
 	# the role and limit checks above are the permission; Revenue Manager
 	# has no write DocPerm on Reservation
+	if adjusting:
+		doc.flags.rate_adjustment_audit = f"{reason_code} · {approver or frappe.session.user}"
 	doc.save(ignore_permissions=True)
 	approver = approver or (doc.flags.get("kamra_discount_governance") or {}).get("approver")
 	if as_discount:
@@ -10119,9 +10232,9 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	if plan.get("replaces_discount"):
 		note += " · replaces the stay's discount"
 	log_action("rate_override", "Reservation", doc.name, doc.property,
-	           rationale=note, approver=approver,
+	           rationale=note, approver=approver, strict=bool(adjusting or plan["needs_raise_approval"]),
 	           before_snapshot={**before, "nightly": old_nightly, "amount_after_tax": old_amount},
-	           after_snapshot={**_discount_snapshot(doc), "agreed_rate": flt(doc.agreed_rate),
+	           after_snapshot={**_discount_snapshot(doc), "reason_code": reason_code, "agreed_rate": flt(doc.agreed_rate),
 	                           "override_currency": ov_cur, "override_amount": ov_amt,
 	                           "amount_after_tax": flt(doc.amount_after_tax)})
 	if plan["approval_waived_by_policy"]:
@@ -11174,7 +11287,7 @@ def _reprice_preview(res, **changes) -> dict:
 	res.reprice_contract_nights(*booked)
 	try:
 		inputs = res.quote_inputs()
-		if res.get("night_rates") and old_key == res.rate_lock_key_for(inputs):
+		if res.get("night_rates") and old_key == res.rate_lock_key_for(inputs) and not res.flags.get("post_rate_difference"):
 			return out  # same stay, same locked rates
 		q = res.requote()
 		# the same nights the save locks: charged nights held by the policy
