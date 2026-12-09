@@ -793,7 +793,18 @@ def _checkout_context(reservation: str) -> dict:
 		             or bool(res.company) or city_total > eps,
 	}
 
+	# The projection above may contain unposted nights. Offer a clearing
+	# action only for a version and balance that actually exist in the DB.
+	from kamra.settlement_difference import preview
+	settlement = None
+	guest_folios = [f for f in own if f["side"] == "guest"]
+	candidates = [f for f in guest_folios if f["balance"]] or guest_folios
+	if len(candidates) == 1 and not nights_error and not will_post_lines:
+		candidate = candidates[0]
+		settlement = preview(frappe.get_doc("Folio", candidate["folio"]))
+
 	return {
+		"settlement": settlement,
 		"reservation": {
 			"name": res.name, "status": res.status, "guest": res.guest,
 			"guest_name": res.guest_name, "company": res.company,

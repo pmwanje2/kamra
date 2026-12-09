@@ -1634,6 +1634,8 @@ def add_folio_charge(folio: str, charge_type: str, description: str,
 def _refuse_opening_balance(charge_type: str):
 	"""An opening balance is carried over by the go-live import only - a
 	hand-posted one would look like an old-system balance to the audit."""
+	if charge_type in ("Exchange Difference", "Payment Difference"):
+		frappe.throw(_("These charges can only be posted by settlement difference clearing."))
 	if charge_type == "Opening Balance":
 		frappe.throw("Opening balances are posted by the go-live import "
 		             "only (Go-live import screen).")
@@ -2535,7 +2537,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 # lines a correction may not touch: a room night and its levy change through
 # the stay's rate (Kamra posts the rate adjustment), the rest are adjustments
 _UNCORRECTABLE = ("Room", "Room Levy", "Rate Adjustment", "Allowance",
-                  "Discount", "Opening Balance")
+                  "Discount", "Opening Balance", "Exchange Difference", "Payment Difference")
 
 
 _SNAPSHOT_CONFLICT_CODES = frozenset({1020, 1205, 1213})
@@ -8256,6 +8258,18 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 	# the one judgement of what is owed either way, shared with the desk's
 	# check-out sheet (checkout_context)
 	position = settlement_position(doc.name)
+	if position["owed"] or position["refund_due"]:
+		from kamra.settings import get_setting
+		if get_setting(doc.property, "auto_clear_fx_difference_at_checkout"):
+			from kamra.credit import _is_agent
+			from kamra.settlement_difference import preview
+			for row in position["folios"]:
+				if not row["balance"] or row["city_ledger_company"] or _is_agent():
+					continue
+				view = preview(frappe.get_doc("Folio", row["name"]))
+				if view["kind"] == "fx" and view["clearable"]:
+					clear_settlement_difference(row["name"], f"checkout-fx:{view['modified']}", view["modified"])
+			position = settlement_position(doc.name)
 	owed, refund = position["owed"], position["refund_due"]
 	to_city_ledger = position["to_city_ledger"]
 	if owed:
@@ -15672,3 +15686,17 @@ def pending_deposit_refunds(property: str):
 			})
 
 	return pending
+
+
+@frappe.whitelist()
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def settlement_difference_preview(folio: str):
+	from kamra.settlement_difference import preview
+	return preview(frappe.get_doc("Folio", folio))
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Kamra Agent")
+def clear_settlement_difference(folio: str, idempotency_key: str, expected_modified: str | None = None):
+	from kamra.settlement_difference import clear
+	return _with_snapshot_retry(lambda: clear(folio, idempotency_key, expected_modified))

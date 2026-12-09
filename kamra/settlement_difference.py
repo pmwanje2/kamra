@@ -1,0 +1,167 @@
+"""Property-governed clearing of open guest ledger differences."""
+from decimal import Decimal
+
+import frappe
+from frappe import _
+
+from kamra import folio as billing
+from kamra.business_date import get_business_date
+from kamra.ledger import _money, code_for_charge_type, home_currency, record_charge_ledger
+from kamra.pricing import round_rate_amount
+from kamra.settings import get_setting
+
+CODES = {"9400": "fx", "9410": "payment"}
+TYPES = {"9400": "Exchange Difference", "9410": "Payment Difference"}
+REFUSAL = "KMR-SET-001: No clearable settlement difference within this property's tolerance."
+
+
+def _active(doc):
+	voided = billing.void_pairs(doc)
+	return [c for c in doc.charges if c.name not in voided]
+
+
+def _system_difference(row):
+	return row.auto_posted and row.transaction_code in TYPES and row.charge_type == TYPES[row.transaction_code]
+
+
+def _split_payees(doc, for_update):
+	if doc.folio_type == "Group" and doc.group_booking:
+		scope = billing._window_key(group_booking=doc.group_booking)
+	elif doc.reservation:
+		scope = billing._window_key(reservation=doc.reservation)
+	else:
+		return False
+	rows = frappe.db.get_values("Folio", filters=scope, as_dict=True, order_by="name asc", for_update=for_update,
+		fieldname=["folio_type", "payee_type", "payee_company", "payee_agent", "guest", "bill_to_name"])
+	return len({(r.payee_type or ("Company" if r.folio_type == "Company" else "Guest"),
+		r.payee_company, r.payee_agent, r.guest, r.bill_to_name or "") for r in rows}) > 1
+
+
+def _active_payments(doc, home):
+	security = billing._security_deposit_row_ids(doc)
+	payments = [row for idx, row in enumerate(doc.payments) if idx not in security]
+	originals = {row.name: row for row in payments}
+	reversed_rows = set()
+	for row in payments:
+		source = originals.get(row.refund_of)
+		if (source and source.name not in reversed_rows and _money(row.amount) == -_money(source.amount)
+				and (row.currency or home) == (source.currency or home)
+				and abs(_money(row.fx_amount)) == abs(_money(source.fx_amount))):
+			reversed_rows.update((source.name, row.name))
+	return [row for row in payments if row.name not in reversed_rows]
+
+
+def _foreign(doc, charges, home):
+	"""Use each posting's FX evidence. Legacy contract room nights may lack a stamp."""
+	payments = _active_payments(doc, home)
+	if not charges or not payments:
+		return {}
+	currency = payments[0].currency
+	if not currency or currency == home or any(
+		p.currency != currency or not p.fx_amount for p in payments
+	):
+		return {}
+	if sum(_money(p.amount) for p in payments) != _money(doc.payments_total):
+		return {}  # e.g. a held security deposit is outside the bill
+	contract = None
+	foreign = Decimal(0)
+	rates = set()
+	for row in charges:
+		cur, rate = row.contract_currency, _money(row.contract_fx_rate)
+		if not cur and row.charge_type == "Room" and row.auto_posted and doc.reservation and not row.share_snapshot and not row.transfer_origin:
+			if contract is None:
+				stay = frappe.get_doc("Reservation", doc.reservation)
+				contract = {} if stay.is_day_use else billing.contract_posting_fx(stay)
+			cur, rate = contract.get("contract_currency"), _money(contract.get("contract_fx_rate"))
+		if cur != currency or rate <= 0:
+			return {}
+		foreign += _money(row.total) / rate
+		rates.add(rate)
+	tendered = sum(abs(_money(p.fx_amount)).copy_sign(_money(p.amount)) for p in payments)
+	charges_x = round_rate_amount(foreign, 0, currency=currency)
+	paid_x = round_rate_amount(tendered, 0, currency=currency)
+	posting_rate = None
+	if len(rates) == 1:
+		posting_rate = float(rates.pop())
+	elif foreign:
+		posting_rate = float(sum(_money(c.total) for c in charges) / foreign)
+	return dict(foreign_currency=currency, foreign_charges=float(charges_x), foreign_payments=float(paid_x),
+		posting_rate=posting_rate, payment_rate=float(_money(doc.payments_total) / tendered) if tendered else None)
+
+
+def preview(doc, *, for_update=False):
+	home = home_currency(doc.property)
+	residual = _money(doc.balance)
+	result = dict(folio=doc.name, modified=str(doc.modified), home_currency=home, residual=float(residual),
+		kind="none", charge_type=None, transaction_code=None, tolerance=0.0, clearable=False,
+		foreign_currency=None, foreign_charges=None, foreign_payments=None, posting_rate=None, payment_rate=None,
+		reason_if_not_clearable=_(REFUSAL))
+	if not residual or doc.status == "Closed" or billing.invoiced(doc) or _split_payees(doc, for_update):
+		return result
+	active = _active(doc)
+	charges = [c for c in active if not _system_difference(c)]
+	# Replacement reverses the previous posting. Test the full proposed
+	# replacement against policy so successive small edits cannot accumulate.
+	residual -= sum(_money(c.total) for c in active if _system_difference(c))
+	foreign = _foreign(doc, charges, home)
+	is_fx = bool(foreign and foreign["foreign_charges"] == foreign["foreign_payments"])
+	key = "fx_difference_pct" if is_fx else "settlement_difference_pct"
+	tolerance = max(Decimal(0), _money(doc.payments_total) * _money(get_setting(doc.property, key)) / 100)
+	if not is_fx:
+		tolerance = min(tolerance, _money(get_setting(doc.property, "settlement_difference_amount")))
+	clearable = max(abs(residual), abs(_money(doc.balance))) <= tolerance and tolerance > 0
+	result.update(foreign)
+	result.update(kind="fx" if is_fx else "payment", transaction_code="9400" if is_fx else "9410",
+		charge_type="Exchange Difference" if is_fx else "Payment Difference",
+		tolerance=float(tolerance), clearable=clearable, replacement_amount=float(-residual),
+		reason_if_not_clearable=None if clearable else _(REFUSAL))
+	return result
+
+
+def clear(folio, key, expected_modified):
+	from kamra.api import _lock_folio_scope
+	from kamra.credit import _is_agent
+	from kamra.savings import log_action
+
+	if not key or not key.strip() or len(key) > 140:
+		frappe.throw(_("A settlement attempt needs an idempotency key of up to 140 characters."))
+	_lock_folio_scope(folios=[folio])
+	doc = frappe.get_doc("Folio", folio, for_update=True)
+	previous = [c for c in _active(doc) if _system_difference(c)]
+	for row in previous:
+		if row.idempotency_key == key:
+			return dict(folio=folio, balance=doc.balance, line=row.name, kind=CODES[row.transaction_code],
+				transaction_code=row.transaction_code)
+	if expected_modified is not None and str(doc.modified) != str(expected_modified):
+		frappe.throw(_("KMR-SET-002: Folio changed since preview; recompute before clearing."))
+	view = preview(doc, for_update=True)
+	if not view["clearable"]:
+		frappe.throw(_(REFUSAL))
+	if _is_agent():
+		return {**view, "requires_human_confirmation": True, "idempotency_key": key}
+	code = code_for_charge_type(view["charge_type"])
+	config = frappe.db.get_value("Transaction Code", code, ["txn_type", "charge_type", "disabled", "property"], as_dict=True)
+	if (not config or config.disabled or config.txn_type != "Non-Revenue" or config.charge_type != view["charge_type"]
+			or config.property not in (None, "", doc.property)):
+		frappe.throw(_("Settlement transaction code {0} needs Finance configuration.").format(code))
+	for prior in previous:
+		billing._void_charge_on_folio(doc, prior.name, _("Replaced by settlement difference clearing"))
+	date = get_business_date(doc.property)
+	stay_date = max((str(c.stay_date) for c in _active(doc) if c.stay_date), default=date)
+	amount = view["replacement_amount"]
+	line = doc.append("charges", dict(posting_date=date, stay_date=stay_date, reservation=doc.reservation,
+		amount=amount, qty=1, rate=amount, gst_rate=0, auto_posted=1, idempotency_key=key,
+		charge_type=view["charge_type"], transaction_code=code,
+		description=_("{0} within property tolerance {1} {2}").format(
+			view["charge_type"], view["home_currency"], view["tolerance"])))
+	billing._recalculate(doc)
+	if doc.balance:
+		frappe.throw(_(REFUSAL))
+	doc.save(ignore_permissions=True)
+	record_charge_ledger(doc, line.as_dict(), business_date=date)
+	log_action("settlement_difference_cleared", "Folio", folio, doc.property, rationale=line.description,
+		before_snapshot={**view, "foreign_residual": (
+			view["foreign_charges"] - view["foreign_payments"] if view["foreign_currency"] else None
+		)}, after_snapshot=dict(line=line.name, balance=doc.balance, actor=frappe.session.user,
+			business_date=date, stay_date=stay_date), strict=True)
+	return dict(folio=folio, line=line.name, kind=view["kind"], transaction_code=line.transaction_code, balance=doc.balance)

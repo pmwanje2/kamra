@@ -1,3 +1,4 @@
+import { clearSettlementDifference, type SettlementDifference } from "../lib/settlementDifference"
 import { CheckoutEmail } from "./BillingOutput"
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { erpPosUrl } from "../lib/erpBooks"
@@ -166,6 +167,7 @@ interface RefundAction {
 }
 
 export interface CheckoutContext {
+  settlement?: SettlementDifference | null
   property?: string
   reservation: {
     name: string
@@ -365,6 +367,7 @@ export default function CheckOutDialog(props: {
   const [override, setOverride] = useState("")
   const [skipped, setSkipped] = useState<Record<string, boolean>>({})
   const [ticked, setTicked] = useState<Record<string, boolean>>({})
+  const clearAttempt = useRef<{ version: string; key: string } | null>(null)
   const shown = useRef(new Set<StepKey>())
 
   const load = useCallback(async () => {
@@ -372,10 +375,16 @@ export default function CheckOutDialog(props: {
       const c = await call<CheckoutContext>("kamra.api.checkout_context", {
         reservation: props.reservation,
       })
-      setCtx(c)
+      const clearing = c.settlement?.clearable ? c.settlement.folio : null
+      const context = clearing ? {
+        ...c,
+        collect: c.collect.filter(row => row.folio !== clearing),
+        refunds: c.refunds.filter(row => row.folio !== clearing || row.kind === "deposit"),
+      } : c
+      setCtx(context)
       setLoadError(null)
       if (c.reservation.status !== "Checked In") setCheckedOut(true)
-      return c
+      return context
     } catch (e) {
       setLoadError(serverError(e))
       return null
@@ -424,6 +433,9 @@ export default function CheckOutDialog(props: {
   const step = moneyStep(ctx?.currency, ctx?.currency_decimals)
   const fmt = (n: number) =>
     `${sym}${fmtAmount(n || 0, ctx?.currency, ctx?.currency_decimals, loc.locale)}`
+  const differenceAmount = ctx?.settlement && `${ctx.currency} ${fmtAmount(
+    Math.abs(ctx.settlement.residual), ctx.currency, ctx.currency_decimals, loc.locale,
+  )}`
   const folioLink = (f: string) => toFullPath(`/billing/${encodeURIComponent(f)}`)
   const blockersFor = (step: StepKey) => (ctx?.blockers ?? []).filter((b) => b.step === step &&
     !["owed", "refund"].includes(b.code))
@@ -546,6 +558,27 @@ export default function CheckOutDialog(props: {
       setError(serverError(e))
     } finally {
       await load()
+      setBusy(false)
+    }
+  }
+
+  async function clearDifference(difference: SettlementDifference) {
+    const version = JSON.stringify([difference.folio, difference.modified])
+    if (clearAttempt.current?.version !== version) {
+      clearAttempt.current = { version, key: newIdempotencyKey() }
+    }
+    const key = clearAttempt.current.key
+    setBusy(true)
+    setError(null)
+    try {
+      if (ctx?.pin_required) await ensureUnlocked()
+      await clearSettlementDifference(difference, key)
+      const fresh = await load()
+      if (fresh?.settled && !fresh.blockers.some(b => b.step === "settle")) flow.next()
+    } catch (e) {
+      setError(serverError(e))
+      await load()
+    } finally {
       setBusy(false)
     }
   }
@@ -1373,6 +1406,23 @@ export default function CheckOutDialog(props: {
             <div className="space-y-4">
               <Problems items={settleProblems.filter((b) => !(b.code === "till_closed" && ctx.till.can_open))}
                 folioLink={folioLink} />
+              {ctx.settlement?.clearable && (
+                <div role="status" className="rounded-xl border border-accent-line bg-accent-subtle p-4">
+                  <p className="text-sm">
+                    {ctx.settlement.kind === "fx"
+                      ? t("The guest paid {cur} {paid} for a {cur} {charge} stay. The {difference} difference comes from exchange rates. Clear it to Exchange gain/loss — the guest is not owed money.", {
+                        cur: ctx.settlement.foreign_currency, paid: ctx.settlement.foreign_payments,
+                        charge: ctx.settlement.foreign_charges, difference: differenceAmount ?? "",
+                      })
+                      : t("{difference} is left over after payment — within this hotel's settlement tolerance. Clear it to Payment differences.", {
+                        difference: differenceAmount ?? "",
+                      })}
+                  </p>
+                  <Button className="mt-3" disabled={busy} onClick={() => void clearDifference(ctx.settlement!)}>
+                    {t("Clear {amount} & continue", { amount: differenceAmount ?? "" })}
+                  </Button>
+                </div>
+              )}
               {(ctx.collect.length > 0 || ctx.refunds.length > 0) && (
                 <TillCard till={ctx.till} amountStep={step} onOpened={() => void load()}
                   purpose={ctx.refunds.length && !ctx.collect.length

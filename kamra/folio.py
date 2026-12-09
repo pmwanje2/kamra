@@ -3426,7 +3426,10 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 	ledger like any other line, so the pair nets to zero and the bill keeps
 	its trail (OPERA's adjustment). Once the folio is invoiced, use an
 	allowance instead. Every void is logged with who and why."""
-	folio = frappe.get_doc("Folio", folio_name)
+	return _void_charge_on_folio(frappe.get_doc("Folio", folio_name), charge_row, reason, correction=correction)
+
+
+def _void_charge_on_folio(folio, charge_row, reason, *, correction=None):
 	if folio.status == "Closed":
 		frappe.throw("This folio is settled - post an allowance to reverse a "
 		             "charge, or cancel the invoice first.")

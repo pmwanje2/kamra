@@ -42,6 +42,8 @@ CHARGE_TYPE_TO_CODE = {
 	# a later rate change or correction on a night already charged: room
 	# revenue, posted on the business date (folio.post_rate_lines)
 	"Rate Adjustment": ("1010", "Room Rate Adjustment", "Rooms", "Rate Adjustment"),
+	"Exchange Difference": ("9400", "Exchange Difference", "Non-Revenue", "Exchange Difference"),
+	"Payment Difference": ("9410", "Payment Difference", "Non-Revenue", "Payment Difference"),
 	"Outlet Tip": ("9300", "Outlet Tip", "Non-Revenue", "Outlet Tip"),
 	"Discount": ("9000", "Discount", "Adjustment", "Discount"),
 	"Misc": ("8000", "Miscellaneous", "Other", "Misc"),
@@ -95,8 +97,8 @@ def ensure_default_transaction_codes() -> None:
 		_insert_shared_code({
 			"code": code,
 			"description": desc,
-			"tax_exempt": int(charge_type == "Outlet Tip"),
-			"txn_type": "Non-Revenue" if charge_type == "Outlet Tip" else "Adjustment" if charge_type in (
+			"tax_exempt": int(group == "Non-Revenue"),
+			"txn_type": "Non-Revenue" if group == "Non-Revenue" else "Adjustment" if charge_type in (
 				"Discount", "Allowance", "Opening Balance")
 			            else "Tax" if charge_type == "Room Levy" else "Revenue",
 			"revenue_group": group,
@@ -214,6 +216,8 @@ def resolve_transaction_code(charge_type: str, *,
 	and every other line uses the charge type's default code. Read-only callers
 	set seed_defaults=False to require an existing enabled code."""
 	code = (transaction_code or "").strip() or None
+	if code in ("9400", "9410"):
+		frappe.throw(frappe._("This transaction code is reserved for settlement differences."))
 	tip_code = CHARGE_TYPE_TO_CODE["Outlet Tip"][0]
 	if charge_type == "Outlet Tip":
 		if cint(is_alcohol) or (code and code != tip_code):
