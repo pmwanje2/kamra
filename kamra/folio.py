@@ -2163,6 +2163,31 @@ def refresh_allowances(res, day):
 refresh_same_day_allowances = refresh_allowances
 
 
+def _room_posting_budget(res, rate, gst, quote, *, use_quote, package):
+	"""Separate the booked inclusive levy before allocating the room tariff."""
+	from kamra.pricing import booked_levy_inclusive
+
+	sold_gross = quote.get("sold_room_gross") if use_quote else None
+	if not booked_levy_inclusive(res.get("quote_snapshot")):
+		return rate, sold_gross, {}
+
+	from kamra.ledger import minor_unit
+	from kamra.pricing import inclusive_levy_night, sold_night_gross
+	prop = frappe.get_cached_doc("Property", res.property)
+	tax_included = int(prop.get("rates_include_tax") or 0)
+	if use_quote and "levy_net" in quote:
+		# The booked amounts include voucher allocation and currency rounding.
+		room, vat, fee, fee_vat = (Decimal(str(quote[key])) for key in ("room_net", "room_tax", "levy_net", "levy_tax"))
+	else:
+		unit = minor_unit(res.property)
+		tariff = sold_gross
+		if tariff is None:
+			tariff = sold_night_gross(rate, gst, unit) if tax_included else rate
+		room, vat, fee, fee_vat = inclusive_levy_night(tariff, quote.get("room_gst_rate", gst), prop, unit)
+	room_gross = float(room + vat) if tax_included or package is None else None
+	return float(room), room_gross, {"included": (fee, fee_vat, quote.get("levy_gst_rate") if use_quote else None)}
+
+
 def provision_allowances(res, date):
 	"""Open today's POS entitlements without posting tonight's room or element charges."""
 	from kamra.packages import (
@@ -2188,9 +2213,10 @@ def provision_allowances(res, date):
 	day_use = _day_use_room_charge(res, day)
 	rate, gst, current = (*day_use[:2], None) if day_use else _overnight_rate(res, day)
 	quote = _quoted_room_night(res, day)
-	split = split_package_night(res, pkg, _posting_rate(rate, gst, res.property), day,
-		gst_rate=quote.get("room_gst_rate", gst), redeemed=redeemed_by_element(res.name, day),
-		sold_gross=quote.get("sold_room_gross") if not current and not day_use else None)
+	rate, sold_gross, _ = _room_posting_budget(res, _posting_rate(rate, gst, res.property), gst,
+		quote, use_quote=not current and not day_use, package=pkg)
+	split = split_package_night(res, pkg, rate, day, gst_rate=quote.get("room_gst_rate", gst),
+		redeemed=redeemed_by_element(res.name, day), sold_gross=sold_gross)
 	keep = []
 	for item in split["elements"]:
 		_ensure_allowance_record(res, pkg, item, day)
@@ -2293,30 +2319,12 @@ def post_room_night(reservation, date, folios=None, *, room_posted: list | None 
 		rate_cat = category_rules(reservation.property).of(
 			share["category"] if share else reservation.get("rate_category"))
 		night_quote = {} if share else _quoted_room_night(reservation, date)
-		sold_gross = night_quote.get("sold_room_gross") if not current and not day_use else None
-		components = {}
 		prop = frappe.get_cached_doc("Property", reservation.property)
-		from kamra.pricing import booked_levy_inclusive
-		if not share and booked_levy_inclusive(reservation.get("quote_snapshot")):
-			from kamra.ledger import minor_unit
-			from kamra.pricing import inclusive_levy_night, sold_night_gross
-			unit = minor_unit(reservation.property)
-			tax_included = int(prop.get("rates_include_tax") or 0)
-			tariff = sold_gross
-			if tariff is None:
-				tariff = sold_night_gross(night_rate, gst_rate, unit) if tax_included else night_rate
-			room, vat, fee, fee_vat = inclusive_levy_night(
-				tariff, night_quote.get("room_gst_rate", gst_rate), prop, unit)
-			if not current and not day_use and "levy_net" in night_quote:
-				# Use the quote's voucher allocation and currency rounding.
-				fee = Decimal(str(night_quote["levy_net"]))
-				fee_vat = Decimal(str(night_quote["levy_tax"]))
-				room = Decimal(str(night_quote["room_net"]))
-				vat = Decimal(str(night_quote["room_tax"]))
-			night_rate = float(room)
-			sold_gross = float(room + vat) if tax_included or pkg_doc is None else None
-			levy_gst = night_quote.get("levy_gst_rate") if not current and not day_use else None
-			components = {"included": (fee, fee_vat, levy_gst)}
+		if share:
+			sold_gross, components = None, {}
+		else:
+			night_rate, sold_gross, components = _room_posting_budget(reservation, night_rate, gst_rate,
+				night_quote, use_quote=not current and not day_use, package=pkg_doc)
 		if pkg_doc is not None:
 			pkg_room_gst = night_quote.get("room_gst_rate", gst_rate)
 			pkg_res = post_package_night_split(

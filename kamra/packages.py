@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 import frappe
 from frappe import _
@@ -217,29 +217,44 @@ def redeemed_by_element(reservation, day):
 		for_update=True, ignore_permissions=True).run())
 
 
+def _prorated_shares(weights, budget, unit):
+	"""Differences of rounded cumulative shares conserve the exact budget."""
+	total = sum(weights)
+	allocated = weight = Decimal(0)
+	for amount in weights:
+		weight += amount
+		through = _quantize(budget * weight / total, unit)
+		yield through - allocated
+		allocated = through
+
+
 def _cap_inclusions(items, field, budget, redeemed, unit):
-	"""Reserve spent credit, then prorate only the unspent part in currency units."""
-	total = sum((item[field] for item in items), Decimal(0))
-	if total <= budget or not items:
+	weights = [item[field] for item in items]
+	if not items or sum(weights) <= budget:
 		return
 	floors = []
 	for item in items:
 		spent = _quantize((redeemed or {}).get(item["element_row"]), unit)
-		if field == "gross":
-			spent += _quantize(spent * _dec(item["gst_rate"]) / 100, unit)
+		if field == "gross" and spent:
+			# Net rounds half up: the smallest payable gross that still covers
+			# spent is ceil((spent - half a minor unit) * the tax factor).
+			factor = 1 + _dec(item["gst_rate"]) / 100
+			spent = ((spent - unit / 2) * factor).quantize(unit, rounding=ROUND_CEILING)
 		floors.append(min(spent, item[field]))
 	reserved = sum(floors)
 	if reserved > budget:
 		frappe.throw(_("The night value is below the package credit already redeemed."))
-	allocated = weight = Decimal(0)
-	for item, floor in zip(items, floors, strict=True):
-		weight += item[field] - floor
-		through = _quantize((budget - reserved) * weight / (total - reserved), unit)
-		item[field] = floor + through - allocated
-		allocated = through
+
+	# Replay the original capped split whenever it still covers every redemption.
+	shares = list(_prorated_shares(weights, budget, unit))
+	if any(share < floor for share, floor in zip(shares, floors, strict=True)):
+		unspent = [amount - floor for amount, floor in zip(weights, floors, strict=True)]
+		extra = _prorated_shares(unspent, budget - reserved, unit)
+		shares = [floor + share for floor, share in zip(floors, extra, strict=True)]
+	for item, share in zip(items, shares, strict=True):
+		item[field] = share
 		if field == "gross":
-			net = _quantize(item["gross"] / (1 + _dec(item["gst_rate"]) / 100), unit)
-			item["amount"] = max(net, _dec((redeemed or {}).get(item["element_row"])))
+			item["amount"] = _quantize(share / (1 + _dec(item["gst_rate"]) / 100), unit)
 
 
 def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0, fulfilled=None, sold_gross=None, redeemed=None) -> dict:
