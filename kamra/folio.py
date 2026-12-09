@@ -2634,8 +2634,8 @@ def charged_nights(reservation_name: str) -> dict:
 	return out
 
 
-def _unwind_capped_room(reservation, line, *, posting):
-	"""Refund the night's overflow before releasing any amount billed under a payer's cap."""
+def _unwind_routed_room(reservation, line, *, posting):
+	"""Refund percentage shares proportionally, and refund overflow before a capped payer."""
 	rows = frappe.db.sql(
 		"""SELECT fc.parent, fc.routing_instruction, fc.amount, fc.gst_amount, ri.limit_type,
 		          f.reservation, f.group_booking, f.folio_type, f.window_no
@@ -2647,17 +2647,20 @@ def _unwind_capped_room(reservation, line, *, posting):
 		     AND fc.charge_type IN ('Room', 'Rate Adjustment') AND """ + NOT_VOIDED +
 		" ORDER BY fc.creation DESC, fc.idx DESC, fc.name DESC" + (" FOR UPDATE" if posting else ""),
 		{"res": reservation.name, "night": line["night"]}, as_dict=True)
-	if not any(row.limit_type == "Amount" for row in rows):
+	if not any(row.limit_type in ("Percent", "Amount") for row in rows):
 		return None
 
 	# A closed folio and its successor are the same billing window. Keep the
 	# instruction on its share so that crediting it also releases its cap.
 	balances = defaultdict(Decimal)
 	folios = {}
+	percentage = set()
 	for row in rows:
 		owner = row.group_booking if row.folio_type == "Group" else row.reservation
 		key = (row.folio_type, owner, row.window_no or 1, row.routing_instruction or None)
 		folios.setdefault(key, row.parent)
+		if row.limit_type == "Percent":
+			percentage.add(key)
 		balances[key] += routed_figure(reservation.property, "Room", row.amount, row.gst_amount)
 
 	tax = line.get("gst_amount")
@@ -2665,16 +2668,27 @@ def _unwind_capped_room(reservation, line, *, posting):
 	                      tax=-tax if tax is not None else None, gst_rate=line["gst_rate"])
 	credit["tax_as_posted"] = tax is not None
 	parts = []
-	for key in sorted(balances, key=lambda bucket: bool(bucket[-1])):
-		if balances[key] <= 0:
+	# Use the actual posted shares, including prior adjustments and rounding.
+	# Each split leaves the exact base and tax remainder for the next window.
+	funded = sum(balance for balance in balances.values() if balance > 0)
+	for key in sorted(balances, key=lambda bucket: (bucket not in percentage, bool(bucket[-1]))):
+		balance = balances[key]
+		if balance <= 0:
+			continue
+		share = balance
+		if key in percentage:
+			share = min(balance, credit["figure"] * balance / funded)
+		funded -= balance
+		share = share.quantize(credit["unit"], rounding=ROUND_HALF_UP)
+		if share <= 0:
 			continue
 		destination = dict(folio=folios[key], routing_instruction=key[-1])
-		if balances[key] >= credit["figure"]:
+		if share >= credit["figure"]:
 			parts.append(dict(destination, amount=-float(credit["base"])))
 			if credit["tax_as_posted"]:
 				parts[-1]["gst_amount"] = -float(credit["tax"])
 			return parts
-		part, rest = split_figure(credit, balances[key])
+		part, rest = split_figure(credit, share)
 		parts.append(dict(destination, amount=-float(part[0]), gst_amount=-float(part[1])))
 		credit.update(base=rest[0], tax=rest[1], figure=_figure(credit, rest), tax_as_posted=True)
 	# Included package elements may hold the rest of the original room price.
@@ -2694,7 +2708,7 @@ def _routed_rate_lines(reservation, lines, staged, resolve_window, *, posting):
 			              gst_rate=line["gst_rate"], tax=line.get("gst_amount"),
 			              pending=_pending_routed(staged), for_update=posting, resolve_window=resolve_window)
 		elif line.get("requires_rate_reason"):
-			parts = _unwind_capped_room(reservation, line, posting=posting)
+			parts = _unwind_routed_room(reservation, line, posting=posting)
 		if parts:
 			for part in parts:
 				yield {**line, **part, **({"tax_as_posted": 1} if "gst_amount" in part else {})}

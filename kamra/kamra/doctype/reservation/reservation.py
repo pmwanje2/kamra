@@ -2936,14 +2936,29 @@ class Reservation(Document):
 			posted_entry = self.posted_agreed_entry(c) if post_today else None
 			quoted_gross = row.get("sold_room_gross")
 			target_tax = parts["room_tax"] if parts else None
-			if posted_entry is not None and not self.flags.get("manual_agreed_rate"):
-				if parts:
-					from kamra.ledger import minor_unit
-					from kamra.pricing import inclusive_levy_night
-					room, vat, _, _ = inclusive_levy_night(posted_entry, gst, prop, minor_unit(self.property))
-					new, target_tax = float(room), float(vat)
-				else:
-					new = round(posted_entry / (1 + gst / 100 if inclusive else 1), places)
+			if post_today and parts:
+				# The levy (and its VAT) stays on the closed night. The Room
+				# adjustment carries the rest of the agreed desk price.
+				from decimal import ROUND_HALF_UP
+
+				from kamra.ledger import minor_unit
+				from kamra.pricing import _dec
+
+				quoted_room = _dec(new) + (_dec(target_tax) if inclusive else 0)
+				retained = _dec(c["levy_base"]) + (_dec(c["levy_tax"]) if inclusive else 0)
+				entry = (_dec(posted_entry) if posted_entry is not None else
+				         quoted_room + _dec(parts["levy_net"]) + (_dec(parts["levy_tax"]) if inclusive else 0))
+				room_entry = entry - retained
+				if room_entry != quoted_room:
+					if inclusive:
+						room_rate = gst if posted_entry is not None else new_gst
+						unit = minor_unit(self.property)
+						net = (room_entry / (1 + _dec(room_rate) / 100)).quantize(unit, rounding=ROUND_HALF_UP)
+						new, target_tax = float(net), float(room_entry - net)
+					else:
+						new = float(room_entry)
+			elif posted_entry is not None and not self.flags.get("manual_agreed_rate"):
+				new = round(posted_entry / (1 + gst / 100 if inclusive else 1), places)
 			changed = round(new - base, places) != 0 if post_today else abs(new - base) >= tol
 			tax_delta = None
 			if post_today and inclusive and (quoted_gross is not None or posted_entry is not None or parts):
@@ -3004,7 +3019,7 @@ class Reservation(Document):
 			# replaces the quote's
 			entry = flt(entry_rate(new, new_gst, inclusive, places)) + flt(row.get("discount_amount"))
 			if parts:
-				if posted_entry is not None and action == "adjust_today":
+				if action == "adjust_today":
 					row["rate"] = round(base + c["levy_base"], places)
 				elif action == "kept" and was is not None:
 					row["rate"], row["gst_rate"] = was.rate, was.gst_rate
