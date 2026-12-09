@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { activeMoneyLocale, cur, fmtAmount, fmtMoney } from "../lib/money"
 import { useT } from "../lib/i18n"
 import {
+  BasisBadge,
   DepartmentTable,
   KpiCard,
   OutletSalesTable,
@@ -56,6 +57,11 @@ export interface OverviewData {
   figures_hidden?: boolean
 }
 interface LegacyDay {
+  outlets?: { outlet: string; name?: string; total: number }[]
+  occupancy_pct?: number
+  revparUnavailable?: boolean
+  deferred_revenue?: number
+  revpar?: number
   rooms_sold?: number
   rooms_occupied?: number
   available_rooms?: number
@@ -127,11 +133,10 @@ function figures(data: OverviewData, id: PeriodId): Figures {
       projected: typeof projected === "number" ? projected : undefined,
     }
   }
-  if (data.periods) return {}
+
   const daily = id === "day"
-  const row =
-    (daily ? data.today : id === "mtd" ? data.mtd : data.ytd) ??
-    data.comparison?.periods.find((p) => p.id === (daily ? "today" : id))?.this_year
+  const selected = daily ? data.today : id === "mtd" ? data.mtd : data.ytd
+  const row = selected ?? data.comparison?.periods.find((p) => p.id === (daily ? "today" : id))?.this_year
   const stats = id === "mtd" ? data.statistics : undefined
   const earned = row?.room_revenue ?? (daily ? data.room_revenue_today : undefined)
   const total = row?.total_revenue ?? (daily ? data.revenue_today : undefined) ?? stats?.mtd_revenue
@@ -149,14 +154,18 @@ function figures(data: OverviewData, id: PeriodId): Figures {
     sellable,
     earned,
     total,
-    occupancy: ratio == null ? undefined : ratio * 100,
+    occupancy: ratio == null ? selected?.occupancy_pct : ratio * 100,
     ooo: daily && data.total_rooms != null && sellable != null ? data.total_rooms - sellable : undefined,
     adr: row?.adr ?? stats?.adr ?? (daily ? data.adr : undefined),
-    revpar: divide(earned, sellable),
+    revpar: selected?.revparUnavailable ? undefined : (selected?.revpar ?? divide(earned, sellable)),
     trevpar: divide(total, sellable),
-    collected: collections?.grand_total,
-    desk: collections?.modes?.reduce((sum, m) => sum + (m.front_desk ?? 0), 0),
-    outlets: collections?.modes?.reduce((sum, m) => sum + (m.outlets ?? 0), 0),
+    collected: collections?.grand_total ?? (daily ? data.collections_today : undefined),
+    desk: collections?.modes?.every((m) => m.front_desk != null)
+      ? collections.modes.reduce((sum, m) => sum + m.front_desk!, 0)
+      : undefined,
+    outlets: collections?.modes?.every((m) => m.outlets != null)
+      ? collections.modes.reduce((sum, m) => sum + m.outlets!, 0)
+      : undefined,
     projected: row?.projected_room_revenue,
   }
 }
@@ -185,6 +194,25 @@ function Hero({
       : basis
   const items = (pairs: [string, string | number | null | undefined][]) =>
     pairs.map(([label, value]) => ({ label: t(label), value: value ?? "—" }))
+  function rateItems(
+    label: string,
+    rate: number | undefined,
+    denominator: number | undefined,
+    denominatorLabel: string,
+  ) {
+    // Reported ADR can use service-night revenue and exclude rate categories.
+    // Never explain it with gross room revenue when those operands disagree.
+    if (rate != null && money(rate) !== money(divide(f.earned, denominator))) {
+      return items([
+        [label, money(rate)],
+        ["View calculation", t("Unavailable")],
+      ])
+    }
+    return items([
+      ["Earned room revenue", money(f.earned)],
+      [denominatorLabel, denominator],
+    ])
+  }
   const cards = [
     {
       title: "Occupancy",
@@ -201,18 +229,12 @@ function Hero({
     {
       title: "ADR",
       value: money(f.adr),
-      items: items([
-        ["Earned room revenue", money(f.earned)],
-        ["Rooms sold", f.sold],
-      ]),
+      items: rateItems("ADR", f.adr, f.sold, "Rooms sold"),
     },
     {
       title: "RevPAR",
       value: money(f.revpar),
-      items: items([
-        ["Earned room revenue", money(f.earned)],
-        ["Sellable rooms", f.sellable],
-      ]),
+      items: rateItems("RevPAR", f.revpar, f.sellable, "Sellable rooms"),
     },
     {
       title: "TRevPAR",
@@ -297,7 +319,7 @@ function DailyTrend({ data }: { data: OverviewData }) {
                     row.room_revenue,
                     row.total_revenue,
                     row.adr,
-                    divide(row.room_revenue, row.available_rooms),
+                    row.revpar ?? divide(row.room_revenue, row.available_rooms),
                     divide(row.total_revenue, row.available_rooms),
                   ].map((n, i) => (
                     <td key={i}>{n == null ? "—" : fmtMoney(n, data.currency)}</td>
@@ -322,14 +344,14 @@ export function Overview({ data, id, owner = false }: { data: OverviewData; id: 
   const period = data.periods?.[id]
   const f = figures(data, id)
   const currency = period?.currency ?? data.currency
-  const legacyDay = !data.periods && (id === "day" ? data.today : id === "mtd" ? data.mtd : data.ytd)
+  const legacyDay = !period && (id === "day" ? data.today : id === "mtd" ? data.mtd : data.ytd)
   return (
     <>
       <Hero f={f} id={id} currency={currency} status={period?.status} />
       {id === "day" && (period?.status === "open" || f.projected != null) && (
         <section className="grid gap-3 sm:grid-cols-2">
           {(["Posted", "Projected"] as const).map((label) => {
-            const rate = divide(label === "Posted" ? f.earned : f.projected, f.sellable)
+            const rate = label === "Posted" ? f.revpar : divide(f.projected, f.sellable)
             return (
               <KpiCard
                 key={label}
@@ -371,11 +393,38 @@ export function Overview({ data, id, owner = false }: { data: OverviewData; id: 
       )}
       <section>
         <h2>{t("Outlets")}</h2>
-        <OutletSalesTable period={period} />
+        {period ? (
+          <OutletSalesTable period={period} />
+        ) : legacyDay && legacyDay.outlets && !data.outlet_warning ? (
+          <dl>
+            {legacyDay.outlets.length === 0 && (
+              <div>
+                <dt>{t("No data")}</dt>
+              </div>
+            )}
+            {legacyDay.outlets.map((row) => (
+              <div key={row.outlet}>
+                <dt>{row.name ?? row.outlet}</dt>
+                <dd>{fmtMoney(row.total, currency)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <BasisBadge status="unavailable" />
+        )}
       </section>
       <section>
         {!period && <h2>{t("Revenue bridge")}</h2>}
-        <RevenueBridge period={period} />
+        {period ? (
+          <RevenueBridge period={period} />
+        ) : legacyDay && legacyDay.deferred_revenue != null ? (
+          <dl>
+            <dt>{t("Closing deferred revenue")}</dt>
+            <dd>{fmtMoney(legacyDay.deferred_revenue, currency)}</dd>
+          </dl>
+        ) : (
+          <BasisBadge status="unavailable" />
+        )}
       </section>
       {!owner && (
         <section>
@@ -387,16 +436,159 @@ export function Overview({ data, id, owner = false }: { data: OverviewData; id: 
   )
 }
 
+function propertyCurrency(data: OverviewData, id: PeriodId) {
+  return data.periods?.[id]?.currency?.trim().toUpperCase() || data.currency?.trim().toUpperCase()
+}
+
+type AuditPeriod = LegacyDay & {
+  label: string
+  from_date: string
+  to_date: string
+  collections?: OverviewData["collections"]
+  outlet_warning?: OverviewData["outlet_warning"]
+}
+export async function readAuditPeriod(property: string, id: PeriodId, date?: string) {
+  // The endpoint defaults to yesterday. Always request the snapshot business date.
+  if (!date) return undefined
+  const report = await call<{ periods: AuditPeriod[] }>("kamra.audit_report.night_audit_report", {
+    property,
+    date,
+  }).catch(() => null)
+  if (!Array.isArray(report?.periods)) return undefined
+  return report.periods.find((p) => p.label === (id === "day" ? "Day" : labels[id]) && p.to_date === date)
+}
+export async function selectedOverview(
+  property: string,
+  id: PeriodId,
+  data: OverviewData,
+): Promise<OverviewData> {
+  if (data.figures_hidden || data.periods?.[id]) return data
+  const range = data.comparison?.periods.find((p) => p.id === (id === "day" ? "today" : id))
+  if (id === "ytd") {
+    const audit = await readAuditPeriod(property, id, range?.to_date ?? data.date)
+    if (audit && (!range || audit.from_date === range.from_date))
+      return {
+        ...data,
+        ytd: audit,
+        collections: audit.collections,
+        collectionPeriod: id,
+        outlet_warning: audit.outlet_warning ?? data.outlet_warning,
+      }
+    if (!range) return data
+  }
+  const query = (from_date?: string, date?: string) =>
+    call<OverviewData>("kamra.reports.manager_flash", { property, from_date, date })
+  try {
+    const dayMs = 86400000
+    const start = Date.parse(range?.from_date ?? ""),
+      end = Date.parse(range?.to_date ?? "")
+    if (id === "ytd" && end - start >= 92 * dayMs) {
+      const parts: OverviewData[] = []
+      const iso = (utc: number) => new Date(utc).toISOString().slice(0, 10)
+      for (let lower = start; lower <= end; lower += 92 * dayMs) {
+        parts.push(await query(iso(lower), iso(Math.min(end, lower + 91 * dayMs))))
+      }
+      const totals: LegacyDay = { adr: range?.this_year.adr }
+      for (const field of [
+        "rooms_sold",
+        "rooms_occupied",
+        "available_rooms",
+        "room_revenue",
+        "total_revenue",
+        "fnb_revenue",
+        "other_revenue",
+        "allowances",
+      ] as const) {
+        if (parts.every((part) => part.today?.[field] != null))
+          totals[field] = parts.reduce((acc, p) => acc + p.today![field]!, 0)
+      }
+      // Range comparisons expose fiscal ADR. RevPAR uses sellable room nights;
+      // rounded category-adjusted component rates cannot recover its numerator.
+      if (
+        parts.some(
+          (p) =>
+            p.today?.revpar != null &&
+            fmtAmount(p.today.revpar, data.currency) !==
+              fmtAmount(divide(p.today.room_revenue, p.today.available_rooms), data.currency),
+        )
+      ) {
+        totals.revparUnavailable = true
+      }
+      const collections = parts.every((p) => p.collections?.grand_total != null)
+        ? {
+            grand_total: parts.reduce((acc, p) => acc + p.collections!.grand_total, 0),
+            modes: parts.every((p) => p.collections?.modes)
+              ? parts.flatMap((p) => p.collections!.modes!)
+              : undefined,
+          }
+        : undefined
+      return {
+        ...data,
+        ytd: totals,
+        collections,
+        collectionPeriod: id,
+        trend: parts.flatMap((p) => p.trend ?? []).slice(-14),
+      }
+    }
+    const flash = await query(range?.from_date, range?.to_date ?? data.date)
+    if (!flash) return data
+    const selected = id === "ytd" ? flash.today : id === "mtd" ? (flash.mtd ?? flash.today) : flash.today
+    return {
+      ...data,
+      ...flash,
+      comparison: data.comparison,
+      [id === "day" ? "today" : id]: selected,
+      collectionPeriod: range ? id : "day",
+    }
+  } catch {
+    // Preserve the complete comparison and current balances when enrichment fails.
+    return data
+  }
+}
+
+export async function loadPortfolio(id: PeriodId) {
+  const result = await call<{ properties: PortfolioRow[] }>("kamra.dashboards.portfolio_dashboard", {})
+  return Promise.all(
+    result.properties.map(async (row) => {
+      let data: OverviewData = row
+      if (!row.periods?.[id] && !(id === "mtd" ? row.mtd : id === "ytd" ? row.ytd : row.today)) {
+        const detail = await call<OverviewData>("kamra.dashboards.property_dashboard", {
+          property: row.property,
+          with_comparison: 1,
+        }).catch(() => null)
+        if (detail && !detail.figures_hidden) data = await selectedOverview(row.property, id, detail)
+      }
+      const currency =
+        propertyCurrency(data, id) ||
+        propertyCurrency(row, id) ||
+        (
+          await call<{ currency?: string }>("kamra.api.property_locale", { property: row.property }).catch(
+            () => null,
+          )
+        )?.currency
+          ?.trim()
+          .toUpperCase()
+      const merged = { ...row, ...data, currency }
+      // Daily portfolio receipts and revenue are the amounts displayed in its property rows.
+      if (id === "day" && !merged.periods?.day) {
+        if (row.collections_today != null) merged.collections = { grand_total: row.collections_today }
+        if (row.revenue_today != null) merged.today = { ...merged.today, total_revenue: row.revenue_today }
+      }
+      return merged
+    }),
+  )
+}
+
 export function PortfolioView({ rows, id }: { rows: PortfolioRow[]; id: PeriodId }) {
   const { t } = useT()
   const groups = new Map<string, PortfolioRow[]>()
   for (const row of rows) {
-    const key = row.periods?.[id]?.currency ?? row.currency ?? "?" + row.property
+    const key = propertyCurrency(row, id) || "?" + row.property
     groups.set(key, [...(groups.get(key) ?? []), row])
   }
   return (
     <>
-      {new Set(rows.map((row) => row.periods?.[id]?.currency ?? row.currency).filter(Boolean)).size > 1 && (
+      {new Set(rows.map((row) => propertyCurrency(row, id)).filter(Boolean)).size > 1 && (
         <p role="status">{t("Currencies differ")}</p>
       )}
       {Array.from(groups, ([key, group]) => {
@@ -430,21 +622,40 @@ export function PortfolioView({ rows, id }: { rows: PortfolioRow[]; id: PeriodId
               currency={currency}
               unlabelledCurrency={!currency}
               status={status}
-              f={{
-                occupied,
-                sellable,
-                earned,
-                sold,
-                total,
-                ooo: sum("ooo"),
-                occupancy: ratio == null ? undefined : ratio * 100,
-                adr: divide(earned, sold),
-                revpar: divide(earned, sellable),
-                trevpar: divide(total, sellable),
-                collected: sum("collected"),
-                desk: sum("desk"),
-                outlets: sum("outlets"),
-              }}
+              f={
+                values.length === 1
+                  ? values[0]
+                  : {
+                      occupied,
+                      sellable,
+                      earned,
+                      sold,
+                      total,
+                      ooo: sum("ooo"),
+                      occupancy: ratio == null ? undefined : ratio * 100,
+                      adr: values.every(
+                        (f, i) =>
+                          group[i].periods?.[id] ||
+                          f.adr == null ||
+                          fmtAmount(f.adr, currency) === fmtAmount(divide(f.earned, f.sold), currency),
+                      )
+                        ? divide(earned, sold)
+                        : undefined,
+                      revpar: values.every(
+                        (f, i) =>
+                          group[i].periods?.[id] ||
+                          (f.revpar != null &&
+                            fmtAmount(f.revpar, currency) ===
+                              fmtAmount(divide(f.earned, f.sellable), currency)),
+                      )
+                        ? divide(earned, sellable)
+                        : undefined,
+                      trevpar: divide(total, sellable),
+                      collected: sum("collected"),
+                      desk: sum("desk"),
+                      outlets: sum("outlets"),
+                    }
+              }
             />
             <h3>{t("By property")}</h3>
             {group.map((row, index) => (
@@ -533,36 +744,17 @@ export default function Dashboard() {
       }
     }
     if (portfolio) {
-      call<{ properties: PortfolioRow[] }>("kamra.dashboards.portfolio_dashboard", {})
-        .then((d) => {
-          if (token === request.current) setRows(d.properties)
+      loadPortfolio(id)
+        .then((rows) => {
+          if (token === request.current) setRows(rows)
         })
         .catch(handleError)
     } else {
       call<OverviewData>("kamra.dashboards.property_dashboard", { property, with_comparison: 1 })
         .then(async (d) => {
           if (token === request.current) {
-            if (!d.figures_hidden && !d.periods) {
-              // The legacy dashboard lacks outlet collections and daily trend rows.
-              const range = d.comparison?.periods.find((p) => p.id === (id === "day" ? "today" : id))
-              const flash = await call<OverviewData>("kamra.reports.manager_flash", {
-                property,
-                date: range?.to_date ?? d.date,
-                from_date: range?.from_date,
-              }).catch(() => null)
-              if (token !== request.current) return
-              if (flash) {
-                const flashPeriod = range ? id : "day"
-                d = {
-                  ...d,
-                  ...flash,
-                  comparison: d.comparison,
-                  collectionPeriod: flashPeriod,
-                  ytd: flashPeriod === "ytd" ? flash.today : undefined,
-                  today: flashPeriod === "day" ? flash.today : undefined,
-                }
-              }
-            }
+            d = await selectedOverview(property, id, d)
+            if (token !== request.current) return
             setProp(d.figures_hidden ? null : d)
             if (d.figures_hidden) setError(t("The revenue dashboard is for Finance, Revenue and managers."))
           }

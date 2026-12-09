@@ -1,7 +1,3 @@
-/*  Owner view: the hotel on a phone. One column of cards, thumb-sized
-    controls, one call (kamra.dashboards.owner_snapshot) per period. The
-    figures are the manager flash's; the server decides who sees them. */
-
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useOutletContext } from "react-router-dom"
 import { ChevronRight, FileText } from "lucide-react"
@@ -15,11 +11,22 @@ import { visibleApps } from "../lib/apps"
 import { externalRoute, keptInErp } from "../lib/erpBooks"
 import type { ShellContext } from "../AppShell"
 import { useT } from "../lib/i18n"
-import { Overview, PortfolioView, usePeriod, type OverviewData, type PortfolioRow } from "./Dashboard"
+import {
+  Overview,
+  PortfolioView,
+  selectedOverview,
+  readAuditPeriod,
+  loadPortfolio,
+  usePeriod,
+  type OverviewData,
+  type PortfolioRow,
+} from "./Dashboard"
 import { PeriodSelector } from "../components/analytics"
 import { cn } from "../lib/utils"
 
 interface Snapshot extends OverviewData {
+  outlets?: NonNullable<OverviewData["today"]>["outlets"]
+  deferred_revenue?: number
   advances_held?: number
   exceptions?: { approvals_waived: number; fixed_rate_variance_count: number }
   outlet_warning?: { message: string } | null
@@ -122,9 +129,9 @@ export default function Owner() {
       }
     }
     if (scope === "all") {
-      call<{ properties: PortfolioRow[] }>("kamra.dashboards.portfolio_dashboard", {})
+      loadPortfolio(period)
         .then((r) => {
-          if (token === request.current) setPort(r.properties)
+          if (token === request.current) setPort(r)
         })
         .catch(fail)
       return
@@ -137,21 +144,36 @@ export default function Owner() {
     })
       .then(async (d) => {
         if (token !== request.current) return
-        if (!d.periods && period === "ytd") {
-          // The legacy snapshot accepts an explicit fiscal range, but no YTD preset.
+        if (!d.periods?.ytd && !d.ytd && period === "ytd") {
           const dashboard = await call<OverviewData>("kamra.dashboards.property_dashboard", {
             property: activeProperty,
             with_comparison: 1,
-          })
-          const year = dashboard.comparison?.periods.find((p) => p.id === "ytd")
+          }).catch(() => null)
           if (token !== request.current) return
-          if (year) {
-            const annual = await call<Snapshot>("kamra.dashboards.owner_snapshot", {
-              property: activeProperty,
-              from_date: year.from_date,
-              date: year.to_date,
-            })
-            d = { ...annual, ytd: annual.today }
+          if (!dashboard?.figures_hidden) {
+            const annual = await selectedOverview(activeProperty, period, dashboard ?? d)
+            d = {
+              ...d,
+              periods: annual.periods ?? d.periods,
+              ytd: annual.ytd,
+              comparison: annual.comparison,
+              collectionPeriod: annual.collectionPeriod ?? "day",
+              collections: annual.collections,
+            }
+          }
+        }
+        if (period !== "ytd" && !d.periods?.[period]) {
+          const key = period === "day" ? "today" : "mtd"
+          const row = d[key]
+          const outlets = row?.outlets ?? d.outlets
+          const audit = outlets ? undefined : await readAuditPeriod(activeProperty, period, d.date)
+          d = {
+            ...d,
+            [key]: {
+              ...row,
+              outlets: outlets ?? (audit?.outlet_warning ? undefined : audit?.outlets),
+              deferred_revenue: row?.deferred_revenue ?? d.deferred_revenue ?? audit?.deferred_revenue,
+            },
           }
         }
         if (d.advances_held == null && canReadLedgers && token === request.current) {
@@ -163,7 +185,7 @@ export default function Owner() {
           if (deposit != null) d = { ...d, advances_held: -deposit }
         }
         if (token === request.current)
-          setSnap({ ...d, collectionPeriod: period === "ytd" && !d.ytd ? "day" : period })
+          setSnap({ ...d, collectionPeriod: d.collectionPeriod ?? (period === "ytd" ? "day" : period) })
       })
       .catch(fail)
   }, [activeProperty, scope, period, canReadLedgers])
