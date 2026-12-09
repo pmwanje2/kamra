@@ -593,7 +593,7 @@ def _backfill_payment_provenance():
 
 	entries = frappe.db.sql("""
 		SELECT e.name, e.folio, f.reservation, e.credit, e.description, e.source_name, e.posted_by, e.business_date,
-		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature, fp.reference
+		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature, fp.reference, fp.idempotency_key
 		FROM `tabFolio Ledger Entry` e JOIN `tabFolio Payment` fp ON fp.name=e.source_name AND fp.parent=e.folio
 		JOIN `tabFolio` f ON f.name=e.folio
 		WHERE e.source_doctype='Folio Payment' AND (
@@ -609,10 +609,15 @@ def _backfill_payment_provenance():
 			last_folio = entry.folio
 		snapshot = snapshots.get(entry.source_name)
 		if entry.credit:
-			if entry.description == "Advance Prior-system advance" or (snapshot and _opening_deposit(snapshot, entry.reservation)):
+			# The desk can enter the importer's exact reference. Only the desk receipt carries a retry key.
+			desk_key = entry.idempotency_key or (snapshot or {}).get("idempotency_key")
+			if not desk_key and (
+				entry.description == "Advance Prior-system advance" or (snapshot and _opening_deposit(snapshot, entry.reservation))
+			):
 				marker = OPENING_DEPOSIT
-			elif snapshot:
-				marker = f"Advance receipt: {snapshot.get('mode') or ''}"
+			elif desk_key or snapshot:
+				mode = (snapshot or {}).get("mode") or entry.description.removeprefix("Advance ")
+				marker = f"Advance receipt: {mode}"
 			else:
 				marker = UNVERIFIED_ADVANCE
 			if marker != entry.description:
