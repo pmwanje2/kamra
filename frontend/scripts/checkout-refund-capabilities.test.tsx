@@ -135,6 +135,36 @@ it("retries with the Kamra destination and forwards a required cashier PIN at pa
   } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
 })
 
+it.each([[100, 100, 30], [20, 100, 20], [100, 15, 15]])(
+  "retries the rejected home amount within folio %i and receipt %i", async (available, refundable, expected) => {
+    const ctx = checkoutFixture()
+    const rejected = {name:"REJECTED", workflow_state:"Rejected", paid_amount:2, base_paid_amount:30,
+      mode_of_payment:"Card", paid_from_account_currency:"EUR", kamra_correction_row:"P", approvers:[]}
+    const payload = {...ctx, actions:[...ctx.actions, {id:"retry_refund",folio:"F",payment_entry:"REJECTED",enabled:true}],
+      refund:{F:{...ctx.refund.F, due:100, available, tenders:[{row:"P",mode:"Card",refundable}],
+        lanes:{L1:{enabled:true,limit:100}}, pending_requests:[rejected]}}}
+    vi.mocked(call).mockClear().mockImplementation(async m => m.endsWith(".checkout_context") ? payload : {needs_approval:true})
+    const host = document.createElement("div")
+    const root = createRoot(host)
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    try {
+      await act(async () => root.render(<MemoryRouter><CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} /></MemoryRouter>))
+      const buttons = () => [...host.querySelectorAll("button")]
+      await act(async () => buttons().find(b=>/Payment/.test(b.textContent!))!.click())
+      await act(async () => buttons().find(b=>b.textContent === "Retry")!.click())
+      const refund = buttons().find(b=>b.textContent?.endsWith("to Card"))!
+      expect(refund.textContent).toContain(String(expected))
+      const input = refund.closest("section")!.querySelector("input")!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"receipt")
+        input.dispatchEvent(new Event("input",{bubbles:true}))
+      })
+      await act(async () => refund.click())
+      expect(call).toHaveBeenCalledWith("kamra.api.request_folio_refund", expect.objectContaining({payment_row:"P", amount:expected}))
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+  },
+)
+
 it("translates every checkout refund label in all eight dictionaries", () => {
   const labels = [...refundSource.matchAll(/\bt\("([^"]+)"/g)].map(m=>m[1])
   expect(new Set(labels).size).toBeGreaterThanOrEqual(26)

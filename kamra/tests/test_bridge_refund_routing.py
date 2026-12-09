@@ -258,6 +258,49 @@ class RefundRouting(unittest.TestCase):
 			matrix[0]["currencies"] = ["UGX"]
 			self.assertNotIn("Foreign Cash", policy("Hotel")[0])
 
+	def setup_bank_matrix(self, source, destination, currency="EUR"):
+		policy = self.r.request_policy
+		request = self.native_refund(source, source, destination, currency=currency,
+		                             payout_currency="EUR", destination=destination)
+		self.r.request_policy.side_effect = policy
+		self.stub("reason_codes", return_value=[dict(code="CLOSED")])
+		self.stack.enter_context(patch.dict(sys.modules, {
+			"kamra.cashier": Row(filter_allowed_modes=lambda prop, modes: modes),
+			"kamra.localization": Row(_enabled_tender_matrix=lambda prop: [
+				{"mode": "Bank Transfer", "currencies": ["UGX"]}, {"mode": "Card", "currencies": ["EUR"]}],
+				payment_modes=Mock(), pack_for=Mock(), foreign_cash_posting_mode=lambda prop: None),
+			"kamra.business_date": Row(get_business_date=lambda prop: "2026-12-09"),
+		}))
+		return request
+
+	def test_original_bank_currency_checked_before_creating_request(self):
+		request = self.setup_bank_matrix("Bank Transfer", "Bank Transfer")
+		bridge = sys.modules["kamra.api"]._execute_correction_script = Mock(wraps=sys.modules["kamra.api"]._execute_correction_script)
+		with self.assertRaises(ValueError):
+			request()
+		bridge.assert_not_called()
+
+	def test_cross_tender_native_bank_currency_checked_on_creation(self):
+		request = self.setup_bank_matrix("Card", "Bank Transfer", currency="UGX")
+		with self.assertRaises(ValueError):
+			request()
+		self.assertFalse(self.pe.get("kamra_refund_destination"))
+
+	def test_payout_validates_actual_bank_currency_before_submission(self):
+		self.setup_bank_matrix("Card", "Bank Transfer")
+		self.stub("check_reserved_credit")
+		self.pe.save = Mock()
+		submit = self.stub("workflow", return_value=Row(docstatus=1))
+		for paid_from, paid_to in [("EUR", "UGX"), (None, "EUR")]:
+			with self.subTest(paid_from=paid_from, paid_to=paid_to):
+				self.pe.update(paid_from_account_currency=paid_from, paid_to_account_currency=paid_to)
+				with self.assertRaises(ValueError):
+					self.r.submit_payment(self.pe, self.folio, "ref", "Pay Out Refund", "Bank Transfer")
+		self.pe.save.assert_not_called()
+		submit.assert_not_called()
+		self.pe.update(paid_from_account_currency=None, paid_to_account_currency="UGX")
+		self.assertEqual(self.r.submit_payment(self.pe, self.folio, "ref", "Pay Out Refund", "Bank Transfer").docstatus, 1)
+
 	def test_doa_verifier_gates_refund_roster_and_approval(self):
 		self.stub("approval_policy", return_value=(0, "Finance"))
 		self.frappe.get_roles = lambda user=None: ["Finance"] if user else ["Front Desk"]
@@ -477,6 +520,36 @@ class RefundRouting(unittest.TestCase):
 		with self.assertRaisesRegex(ValueError, "till write failed"):
 			self.r.payout("PE", "ref")
 		self.db.rollback.assert_called_once_with(save_point="kamra_refund_payout")
+
+	def test_legacy_approved_withdrawal_releases_hold_and_retains_history(self):
+		self.pe.kamra_correction_row = "ROW"
+		self.folio.add_comment = Mock()
+		self.frappe.delete_doc = Mock()
+		self.db.get_values.side_effect = lambda dt, filters, *args, **kw: (
+			[self.pe] if self.pe.workflow_state in filters["workflow_state"][1] else [])
+		edge = Row(action="Reject", next_state="Rejected")
+		self.stack.enter_context(patch.dict(sys.modules, {"frappe.model.workflow": Row(
+			get_transitions=lambda entry: [edge], has_approval_access=lambda user, entry, transition: True)}))
+		def reject(pe, action):
+			self.assertEqual(action, "Reject")
+			pe.workflow_state = "Rejected"
+			return pe
+		transition = self.stub("workflow", side_effect=reject)
+		self.assertEqual(self.r.active_holds("F", "UGX"), {"ROW": 5})
+		self.user.user = "another-cashier"
+		with self.assertRaises(PermissionError):
+			self.r.withdraw("PE")
+		self.user.user = self.pe.owner
+		self.pe.kamra_refund_destination = "Cash"
+		with self.assertRaises(ValueError):
+			self.r.withdraw("PE")
+		transition.assert_not_called()
+		self.pe.kamra_refund_destination = None
+		self.assertTrue(self.r.withdraw("PE", "Replace earlier request")["ok"])
+		self.assertEqual(self.r.active_holds("F", "UGX"), {})
+		self.assertEqual((self.pe.workflow_state, self.pe.custom_refund_approved_amount), ("Rejected", 5))
+		self.frappe.delete_doc.assert_not_called()
+		self.folio.add_comment.assert_called_once()
 
 	def test_withdraw_removes_reserved_draft(self):
 		self.pe.workflow_state = "Draft"

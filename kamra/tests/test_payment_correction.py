@@ -447,6 +447,18 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		self.assertEqual(after.balance, before.balance)
 		self.assertEqual(frappe.db.count("Cashier Transaction", {"folio": self.folio}), till_count)
 
+	def test_refund_options_requires_document_read_before_returning_receipts(self):
+		from kamra.tests.audit_fixtures import ensure_user
+		desk = ensure_user("refund-scope@example.test", ["Front Desk"])
+		original = frappe.has_permission
+		def allowed(doctype, *args, **kwargs):
+			if doctype == "Folio":
+				return False
+			return original(doctype, *args, **kwargs)
+		with self.set_user(desk), patch.object(frappe, "has_permission", side_effect=allowed):
+			with self.assertRaises(frappe.PermissionError):
+				api.refund_options(self.folio)
+
 	def test_legacy_bridge_hides_local_action_and_disables_unavailable_workflow(self):
 		with self.booked():
 			options = api.refund_options(self.folio)
