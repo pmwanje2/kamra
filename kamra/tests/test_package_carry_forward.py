@@ -16,13 +16,13 @@ class Row(dict):
 
 class TestPackageCarryForward(unittest.TestCase):
 	def setUp(self):
-		self.res = Row(name="RES", property="Hotel", meal_plan="Breakfast", check_out_date="2026-03-03")
+		self.res = Row(name="RES", status="Checked In", property="Hotel", meal_plan="Breakfast", check_out_date="2026-03-03")
 		self.conn = sqlite3.connect(":memory:")
 		self.addCleanup(self.conn.close)
 		self.conn.execute("CREATE TABLE tabReservation (name TEXT)")
 		self.conn.execute("""
 			CREATE TABLE `tabReservation Package Allowance` (
-				name TEXT, business_date TEXT, consumption_date TEXT, consumption_day TEXT DEFAULT 'Same Day', allocated_amount REAL, consumed_amount REAL,
+				name TEXT, business_date TEXT, valid_until TEXT, consumption_date TEXT, consumption_day TEXT DEFAULT 'Same Day', allocated_amount REAL, consumed_amount REAL,
 				status TEXT, breakage_amount REAL DEFAULT 0, settled_on TEXT, creation INTEGER,
 				reservation TEXT DEFAULT 'RES', property TEXT DEFAULT 'Hotel', element_name TEXT,
 				element_type TEXT DEFAULT 'Meal', transaction_code TEXT, charge_type TEXT,
@@ -56,7 +56,7 @@ class TestPackageCarryForward(unittest.TestCase):
 		spec = importlib.util.find_spec("kamra.packages")
 		self.packages = importlib.util.module_from_spec(spec)
 		spec.loader.exec_module(self.packages)
-		self.packages._get_reservation_checked = lambda name: self.res
+		self.packages._get_reservation_checked = lambda name, **kwargs: self.res
 		self.add_row("B", "2026-03-01")
 
 	def add_row(self, name, day):
@@ -130,3 +130,7 @@ class TestPackageCarryForward(unittest.TestCase):
 		self.res.pop("meal_plan")
 		self.assertEqual(self.consume(amount=8), [("C", 8)])
 		self.db.get_value.assert_not_called()
+
+	def test_mixed_expiries_use_business_date_then_name(self):
+		self.set_value("Reservation Package Allowance", "B", {"valid_until": "2026-03-02"})
+		self.assertEqual(self.consume(), [("A", 8), ("B", 4)])

@@ -80,6 +80,11 @@ def advance_business_date(property: str, from_date: str | None = None) -> str:
 		{"day": current, "next": nxt, "p": property, "user": frappe.session.user})
 	frappe.db.set_value("Property", property, "business_date", nxt,
 	                    update_modified=False)
+	from kamra.folio import provision_allowances
+	for name in frappe.get_all("Reservation", filters={
+		"property": property, "status": "Checked In", "check_in_date": ("<=", nxt), "check_out_date": (">", nxt),
+	}, pluck="name", order_by="name"):
+		provision_allowances(frappe.get_doc("Reservation", name, for_update=True), nxt)
 	payload = {"property": property, "closed_date": str(current), "business_date": str(nxt)}
 	for path in frappe.get_hooks("kamra_after_business_date_roll") or []:
 		savepoint = f"kamra_bd_roll_{frappe.generate_hash(length=8)}"
