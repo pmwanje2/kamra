@@ -89,6 +89,12 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		settings.clear_cache(PROP_A)
 		self.addCleanup(settings.clear_cache, PROP_A)
 
+	def prune_payment_insert(self, window, payment):
+		for version in frappe.get_all("Version", {"ref_doctype": "Folio", "docname": window}, ["name", "data"]):
+			if any(key == "payments" and row.get("name") == payment for key, row in json.loads(version.data).get("added", [])):
+				frappe.db.delete("Version", version.name)
+		self.assertNotIn(payment, ledger.posted_payment_snapshots(window))
+
 	def legacy_bank_reversal(self):
 		stay = make_reservation(PROP_A, stocked_room_type(PROP_A, "BANK"), revenue.D2, "2026-12-05")
 		golive._post_deposit(PROP_A, {"reservation": stay.name, "amount": 15, "mode": "Bank Transfer"}, revenue.D1)
@@ -105,10 +111,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		                    "description", "Advance Bank Transfer")
 		frappe.db.set_value("Folio Ledger Entry", {"folio": window, "source_name": debit},
 		                    {"description": "Refund Bank Transfer", "reversal_of": None})
-		for version in frappe.get_all("Version", {"ref_doctype": "Folio", "docname": window}, ["name", "data"]):
-			if any(key == "payments" and row.get("name") == debit for key, row in json.loads(version.data)["added"]):
-				frappe.db.delete("Version", version.name)
-		self.assertNotIn(debit, ledger.posted_payment_snapshots(window))
+		self.prune_payment_insert(window, debit)
 		self.assertIn(receipt, ledger.posted_payment_snapshots(window))
 		self.assertFalse(frappe.db.exists("Cashier Transaction", {"folio": window}))
 		return window, receipt, debit
@@ -164,3 +167,41 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				ledger.ensure_default_transaction_codes()
 				periods.append(self.amounts())
 		self.assertEqual(periods, [(5, 33.123, 0, [])] * 2)
+
+	def keyed_legacy_credit(self):
+		self.disable_tills()
+		self.check_ordinary_advance(None)  # Existing KWD 5 drawerless collection.
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		key = "desk-deposit-press"
+		api.record_advance(stay, 7, "Cash", reference=f"opening-deposit:{stay}", idempotency_key=key)
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "idempotency_key": key})
+		snapshot = ledger.posted_payment_snapshots(self.window)[payment]
+		self.assertEqual((snapshot["reference"], snapshot["idempotency_key"]), (f"opening-deposit:{stay}", key))
+		self.assertEqual(self.amounts(), (12, 33.123, 0, []))
+		credits = [ledger.original_payment_credit(self.window, row).name for row in (self.receipt, payment)]
+		for credit in credits:
+			frappe.db.set_value("Folio Ledger Entry", credit, "description", "Advance Cash")
+		return payment, credits
+
+	def check_keyed_credit_after_migrations(self, credits):
+		results = []
+		with patch.dict(frappe.flags, in_migrate=True):
+			for _ in range(2):
+				ledger.ensure_default_transaction_codes()
+				markers = [frappe.db.get_value("Folio Ledger Entry", credit, "description") for credit in credits]
+				results.append((self.amounts(), markers))
+		self.assertEqual(results, [((12, 33.123, 0, []), [ledger.OPENING_DEPOSIT, "Advance receipt: Cash"])] * 2)
+
+	def test_keyed_advance_with_exact_import_reference(self):
+		_, credits = self.keyed_legacy_credit()
+		self.check_keyed_credit_after_migrations(credits)
+
+	def test_keyed_advance_with_key_only_in_insert_snapshot(self):
+		payment, credits = self.keyed_legacy_credit()
+		frappe.db.set_value("Folio Payment", payment, "idempotency_key", None)
+		self.check_keyed_credit_after_migrations(credits)
+
+	def test_keyed_advance_without_insert_snapshot(self):
+		payment, credits = self.keyed_legacy_credit()
+		self.prune_payment_insert(self.window, payment)
+		self.check_keyed_credit_after_migrations(credits)
