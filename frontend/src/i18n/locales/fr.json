@@ -8375,5 +8375,14 @@
   "creates credit": "crée un avoir",
   "Send for approval": "Envoyer pour approbation",
   "Post credit": "Comptabiliser l’avoir",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "L’hôtel devrait alors {after} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, faites approuver cet avoir par un responsable, puis effectuez le remboursement."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "L’hôtel devrait alors {after} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, faites approuver cet avoir par un responsable, puis effectuez le remboursement.",
+  "Already-charged nights": "Nuits déjà facturées",
+  "Keep as charged": "Conserver le montant facturé",
+  "Post the difference today": "Comptabiliser la différence aujourd’hui",
+  "posts today {date}": "comptabilisé aujourd’hui, le {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Cette hausse exige l’accord du responsable des revenus ou de l’administrateur de l’hôtel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "L’écart sur ce séjour provient des taux de change. Utilisez Solder la différence au départ.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "La création d’un avoir client nécessite le code PIN d’un autre superviseur.",
+  "Night (before tax)": "Nuit (hors taxes)",
+  "Total (including tax)": "Total (toutes taxes comprises)"
 }

@@ -429,6 +429,73 @@ describe("BookingDialog: Tankhill Walk-In USD 150 - USD 50 = USD 100 & Collect U
 })
 
 describe("AgreedRatePanel & ReservationDetail: multi-currency discount and USD fixed override", () => {
+  it("shows a charged night posting today and the manager PIN for a desk raise", async () => {
+    rpc.mockImplementation(async (method: string) => method.endsWith("list_reason_codes") ? REASONS : {
+      raises: true, raise_allowed: false, needs_raise_approval: true, can_set_rate: false,
+      supervisors: [{user: "rm", full_name: "Revenue manager"}],
+      expected_modified: "2026-12-09 09:00:00.123456", business_date: "2026-12-09", charged_night_policy: "Post the difference today",
+      charged_nights: {nights: [{date: "2026-12-08", charged: 99, new: 105, delta: 6, action: "adjust_today"}]},
+      nights: [{date: "2026-12-08", rate: 105}],
+    })
+    await act(async () => root.render(<AgreedRatePanel reservation="RES-107" homeCurrency="USD"
+      nightRates={[{date:"2026-12-08", rate:99, charged:true}]} onSaved={() => {}} />))
+    await press("Stay rate & daily details")
+    await press("Fixed rate")
+    await typeInto(host.querySelector<HTMLInputElement>('input[type="number"]')!, "105")
+    await until(() => {
+      expect(host.textContent).toContain("before tax")
+      expect(host.textContent).toContain("posts today 2026-12-09")
+      expect(host.textContent).toContain("Revenue Manager / Hotel Admin")
+      expect(host.querySelector('input[type="password"]')).toBeTruthy()
+    })
+    await choose(byLabel<HTMLSelectElement>("Reason…")!, "RATE-PROMO")
+    expect(button("Save agreed rate")?.disabled).toBe(true)
+    await typeInto(byLabel<HTMLInputElement>("Manager PIN")!, "4321")
+    await press("Save agreed rate")
+    expect(calls("kamra.api.set_agreed_rate").at(-1)).toMatchObject({
+      supervisor: "rm", pin: "4321", expected_modified: "2026-12-09 09:00:00.123456",
+    })
+  })
+
+  it("shows the prior room price for an unposted stay without locked nights", async () => {
+    rpc.mockImplementation(async (method: string) => method.endsWith("list_reason_codes") ? REASONS : {
+      raises: true, needs_supervisor: false, can_set_rate: true, supervisors: [],
+      nights: [{ date: "2026-12-08", rate: 110, previous_rate: 100 }], current_nightly: 100,
+      current_amount: 115.75, new_amount: 125.75, difference: 10,
+    })
+    await act(async () => root.render(<AgreedRatePanel reservation="RES-BF" homeCurrency="USD"
+      nightRates={[]} onSaved={() => {}} />))
+    await press("Stay rate & daily details")
+    await press("Fixed rate")
+    await typeInto(host.querySelector<HTMLInputElement>('input[type="number"]')!, "110")
+    await until(() => {
+      const cells = Array.from(host.querySelectorAll("tbody tr:first-child td"), td => td.textContent)
+      expect(cells.slice(1)).toEqual(["USD 100.00", "USD 110.00", "+USD 10.00"])
+    })
+  })
+
+  it.each(["adjust_today", "kept", "credited"])("shows accepted reasons and tax bases for %s", async (action) => {
+    rpc.mockImplementation(async (method: string) => method.endsWith("list_reason_codes") ? REASONS : {
+      raises: false, needs_supervisor: false, can_set_rate: true, supervisors: [],
+      charged_nights: { nights: [{ date: "2026-12-08", charged: 99, new: 95, delta: -4, action }] },
+      nights: [{ date: "2026-12-08", rate: 95 }], current_amount: 116.82, new_amount: 112.1,
+    })
+    await act(async () => root.render(<AgreedRatePanel reservation="RES-107" homeCurrency="USD"
+      reasonCategories={{ agreed_rate: ["Rate Change", "Adjust"] }}
+      nightRates={[{date:"2026-12-08", rate:99, charged:true}]} onSaved={() => {}} />))
+    await press("Stay rate & daily details")
+    await press("Fixed rate")
+    await typeInto(host.querySelector<HTMLInputElement>('input[type="number"]')!, "95")
+    await until(() => {
+      const table = host.querySelector("table")!
+      const reasons = Array.from(byLabel<HTMLSelectElement>("Reason…")!.options, option => option.value)
+      expect(reasons).toContain("RATE-PROMO")
+      expect(reasons.includes("ADJ-RATE")).toBe(action !== "adjust_today")
+      expect(table.querySelector("thead")?.textContent).toContain("Night (before tax)")
+      expect(table.querySelector("tbody tr:last-child")?.textContent).toContain("Total (including tax)")
+    })
+  })
+
   it("AgreedRatePanel sends discount_currency USD on Discount tab and override_currency USD on Fixed rate tab", async () => {
     rpc.mockReset().mockImplementation((method: string) => {
       if (method === "kamra.ledger.list_reason_codes") return Promise.resolve(REASONS)

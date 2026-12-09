@@ -58,3 +58,16 @@ class TestApprovalFields(TestCase):
 				with self.subTest(method=method, field=field):
 					response = client.post("/api/method/kamra.api." + method, json={field:"test-private-value"})
 					self.assertEqual(response.status_code, 500)
+
+	def test_agreed_rate_stages_each_supported_pin_before_session(self):
+		from werkzeug.wrappers import Request
+		def downstream(environ, start_response):
+			self.assertEqual(Request(environ).get_json(), {"reservation": "TEST"})
+			self.assertEqual(environ["kamra.approval_credential"][0], "kamra.api.set_agreed_rate")
+			return Response(status=204)(environ, start_response)
+		client = Client(approval_middleware(downstream))
+		for key in ("pin", "supervisor_pin", "pin_secret"):
+			with self.subTest(key=key):
+				response = client.post("/api/method/kamra.api.set_agreed_rate",
+				                       json={"reservation": "TEST", key: "test-value"})
+				self.assertEqual(response.status_code, 204)

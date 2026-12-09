@@ -526,8 +526,8 @@ def ledger_charges(folio_doc, rows, session: str | None = None) -> None:
 	record_charge_ledger - the path for automatic postings (room nights,
 	meal plans, levies, policy fees, cleaning fees, add-ons, POS). A row
 	already on the ledger is skipped, so a caller can never double post.
-	Like a manual charge, a ledger failure is logged, not raised: the
-	folio line stands and the backfill patch can pick it up."""
+	Rate adjustments must commit with their ledger entry. For other charges
+	the backfill patch can pick up a logged failure."""
 	posted_any = False
 	failed_any = False
 	for row in rows:
@@ -541,6 +541,8 @@ def ledger_charges(folio_doc, rows, session: str | None = None) -> None:
 			record_charge_ledger(folio_doc, row.as_dict(), session=session)
 			posted_any = True
 		except Exception:
+			if row.get("charge_type") == "Rate Adjustment":
+				raise
 			failed_any = True
 			frappe.log_error(title="ledger charge write failed")
 	if posted_any and not failed_any:

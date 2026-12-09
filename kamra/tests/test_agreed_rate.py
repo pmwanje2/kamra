@@ -153,11 +153,11 @@ class AgreedRateTestCase(AuditTestCase):
 			             confirm_price=1, pin="0000", supervisor=GM)
 		self.assertEqual(self.nights(), [1000, 1000])
 
-	def test_front_desk_never_raises_a_rate(self):
+	def test_front_desk_cannot_raise_without_approval(self):
 		set_setting(PROP_A, "rate_override_limit_pct", 100)
 		with self.assertRaises(frappe.PermissionError):
 			self.as_user(DESK, api.set_agreed_rate, self.res.name, 1200,
-			             "RATE-PROMO", confirm_price=1, pin="4321", supervisor=GM)
+			             "RATE-PROMO", confirm_price=1)
 		self.assertEqual(self.nights(), [1000, 1000])
 
 	def test_supervisor_reason_code_needs_a_supervisor_within_the_limit(self):

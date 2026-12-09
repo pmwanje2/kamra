@@ -202,10 +202,11 @@ def authorize(property, plan, gate, reason_code, note, supervisor, pin):
 
 
 def set_authority(doc, route, cut, increase, cut_limit, raise_limit, approver, code):
-	direction = "raise" if increase else "lower" if cut else "same"
+	# A positive price on a zero-rate night has no finite percentage increase.
+	direction = "raise" if increase is None or increase else "lower" if cut else "same"
 	doc.flags.kamra_rate_authority = dict(
-		route=route, direction=direction, pct=float(increase or cut),
-		limit_pct=float(raise_limit if increase else cut_limit), approver=approver, reason_code=code or None)
+		route=route, direction=direction, pct=None if increase is None else float(increase or cut),
+		limit_pct=float(raise_limit if direction == "raise" else cut_limit), approver=approver, reason_code=code or None)
 
 
 def night_discount(day, published, target, currency, tariff, home):
