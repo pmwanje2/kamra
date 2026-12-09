@@ -160,6 +160,10 @@ def _roll_up(days, places):
 	return sorted(outlets, key=lambda row: (row["outlet"], row["outlet_id"]))
 
 
+def _unattributed_vat(total, accounts):
+	return Decimal(str(total)) - sum(Decimal(str(row["tax_amount"])) for row in accounts)
+
+
 def _roll_up_taxes(days, places):
 	accounts = {}
 	for day in days:
@@ -285,9 +289,15 @@ def sales(property_name, start_date, end_date, by_date=False):
 		):
 			result["warnings"].append("Range and daily outlet sales differ. Totals use the daily breakdown.")
 		taxes = _roll_up_taxes(covered, places)
-		if taxes or totals["tax"] != result["totals"]["tax"]:
-			result["taxes"] = taxes
-		result.update(outlets=rows, totals=totals, tenders=tenders)
+		daily_reconciled = all(_unattributed_vat(d["totals"]["tax"], d["taxes"]) == 0 for d in covered)
+		if (not daily_reconciled or not taxes) and result["taxes"] and (
+			result["totals"]["tax"] == totals["tax"] and _unattributed_vat(totals["tax"], result["taxes"]) == 0
+		):
+			taxes = result["taxes"]
+		elif not daily_reconciled:
+			gap = _unattributed_vat(totals["tax"], taxes)
+			result["warnings"].append(f"Daily VAT account detail is incomplete. Net unattributed VAT: {gap}.")
+		result.update(outlets=rows, totals=totals, tenders=tenders, taxes=taxes)
 	else:
 		result["covered_totals"] = _totals([d["totals"] for d in covered], places)
 		result["unattributed_gap"] = {
