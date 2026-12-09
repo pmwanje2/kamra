@@ -99,10 +99,17 @@ export default function EndOfDay() {
   }
 
   async function rebuild(audit: string) {
+    const input = window.prompt(t("Enter a reason note."))
+    if (input == null) return
+    const reason = input.trim()
+    if (!reason) {
+      setErr("Enter a reason note.")
+      return
+    }
     setBusy(audit)
     setErr(null)
     try {
-      await rebuildAuditPack(audit)
+      await rebuildAuditPack(audit, reason)
       loadOverview()
       navigate(`/end-of-day/pack/${encodeURIComponent(audit)}`)
     } catch (e) {

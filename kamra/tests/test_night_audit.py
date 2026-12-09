@@ -1876,7 +1876,7 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertIsNone(out["pack"])
 		self.assertTrue(out.get("can_rebuild"))
 		self.assertIn("Rebuild", out["message"])
-		rebuilt = night_audit.rebuild_audit_pack(name)
+		rebuilt = night_audit.rebuild_audit_pack(name, rebuild_reason="Recover missing pack")
 		self.assertTrue(rebuilt["has_pack"])
 		self.assertIn("manager_flash", rebuilt["pack"])
 		self.assertEqual(rebuilt["pack"].get("prechecks_source"), "live_rebuild")

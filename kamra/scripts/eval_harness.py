@@ -7143,7 +7143,7 @@ def t211():
 	out = night_audit.night_audit_pack(name)
 	assert out["has_pack"] is False and out["pack"] is None, out
 	assert out["message"] and out.get("can_rebuild") is True, out
-	rebuilt = night_audit.rebuild_audit_pack(name)
+	rebuilt = night_audit.rebuild_audit_pack(name, rebuild_reason="Recover missing pack for completed audit")
 	assert rebuilt["has_pack"] and rebuilt["pack"], rebuilt
 	assert "manager_flash" in rebuilt["pack"]
 

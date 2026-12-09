@@ -179,7 +179,7 @@ test("persists theme choices and checks real route colors in Chromium", async ()
         for (const width of [390, 1024, 1440]) {
           await page.setViewportSize({ width, height: 900 })
           const screens: [string, string, Locator][] = [
-            ["/hotel/dashboard", "Revenue Dashboard", main.getByText("Statistics (month to date)", { exact: true })],
+            ["/hotel/dashboard", "Revenue Dashboard", main.getByRole("region", { name: "Revenue Dashboard" }).getByText("Occupancy", { exact: true })],
             ["/hotel/tape", "Tape chart", main.getByLabel("Filter by room type")],
             ["/hotel/reservations", "Reservations", main.locator("input").filter({ visible: true }).first()],
             ["/hotel/billing/P57-FOLIO", "P57 Hotel", main.getByRole("heading", { name: "P57 Hotel", exact: true })],

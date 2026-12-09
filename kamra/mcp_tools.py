@@ -1581,8 +1581,9 @@ TOOLS: tuple[ToolSpec, ...] = (
 		"night_audit.rebuild_audit_pack",
 		"""Rebuild the printable night-audit pack for a completed Night Audit
 		Run (when has_pack is false, or to refresh). Does not re-post charges
-		or roll the business date. Pass the audit run name.""",
-		{"audit": _p("string", description="Night Audit Run name, e.g. AUDIT-2026-10-22-PROP.")},
+		or roll the business date. The reason is recorded on the rebuilt pack.""",
+		{"audit": _p("string", description="Night Audit Run name, e.g. AUDIT-2026-10-22-PROP."),
+		 "rebuild_reason": _p("string", description="A nonblank reason is required to rebuild the audit pack.")},
 		required=("audit",),
 		mutating=True,
 		group="Night audit",

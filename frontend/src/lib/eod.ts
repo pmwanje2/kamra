@@ -418,8 +418,8 @@ export const auditHistory = (property: string, limit = 60, from_date?: string, t
 export const auditPack = (audit: string) =>
   call<PackResponse>("kamra.night_audit.night_audit_pack", { audit })
 
-export const rebuildAuditPack = (audit: string) =>
-  call<PackResponse>("kamra.night_audit.rebuild_audit_pack", { audit })
+export const rebuildAuditPack = (audit: string, rebuild_reason?: string) =>
+  call<PackResponse>("kamra.night_audit.rebuild_audit_pack", { audit, rebuild_reason })
 
 export const recoverStuckBusinessDate = (property: string) =>
   call<{ ok: boolean; audit: string; business_date: string; next_business_date: string }>(

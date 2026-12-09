@@ -739,13 +739,15 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 			res = make_reservation(PROP_A, self.rt, d(5+i), d(6+i))
 			frappe.db.set_value("Reservation", res.name, {"status": status, "check_in_date": TODAY,
 			                    "check_out_date": d(1), "is_day_use": int(status == "Confirmed")})
-		with patch.object(audit_report, "_available_room_nights", return_value=2):
-			day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)
+		# Two sellable rooms share the 200 of revenue. USALI retains all three rooms.
+		spare = frappe.db.get_value("Room", {"property": PROP_A, "room_number": "102"})
+		frappe.db.set_value("Room", spare, "housekeeping_status", "Out of Order")
+		day = audit_report._period(PROP_A, "Day", TODAY, TODAY, 3)
 		room = day["room_summary"]
 		for key, expected in dict(room_nights=3, ooo_nights=1, available_usali=3, available_sellable=2,
 		                          sold=2, complimentary=1, house_use=1, walk_ins=2, no_shows=1,
 		                          day_use=1, reservations_confirmed=1, reservations_unconfirmed=1,
-		                          adults=4, children=2, avg_guests_per_room=3, trevpar=66.67).items():
+		                          adults=4, children=2, avg_guests_per_room=3, trevpar=100).items():
 			self.assertEqual(room[key], expected, key)
 
 	def _guest_proof(self, day=TODAY, refs=()):
@@ -1000,7 +1002,8 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		day = audit_report.build(PROP_A, TODAY)["periods"][0]
 		room = day["room_summary"]
 		self.assertEqual((room["available_usali"], room["available_sellable"]), (2, 1))
-		self.assertEqual((room["occupancy_pct"], room["revpar"], room["trevpar"]), (50, 50, 50))
+		# Manager headline ratios use the single sellable room. USALI supply is reported separately.
+		self.assertEqual((room["occupancy_pct"], room["revpar"], room["trevpar"]), (100, 100, 100))
 		self.assertEqual((day["occupancy_pct"], day["revpar"], day["trevpar"]), (100, 100, 100))
 
 	def _maintenance(self, room, start, end):
@@ -1181,7 +1184,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		before, = night_audit.night_audit_history(PROP_A)
 		self.assertEqual([before[k] for k in ("fixed_charges_amount", "package_elements_amount",
 		                                      "package_breakage_total")], [105, 25, 7])
-		night_audit.rebuild_audit_pack(run.name)
+		night_audit.rebuild_audit_pack(run.name, rebuild_reason="Verify close totals")
 		self.assertEqual(night_audit.night_audit_history(PROP_A), [before])
 
 	def _assert_later_native_void(self, partial):
@@ -2813,7 +2816,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		run = frappe.get_doc("Night Audit Run", result["audit"])
 		self.assertEqual([result[k] for k in fields], [105, 25, 7])
 		run.db_set("report_pack", json.dumps({"run": {"amount_posted": run.amount_posted}}))
-		summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
+		summary = night_audit.rebuild_audit_pack(run.name, rebuild_reason="Verify close totals")["pack"]["run"]
 		self.assertEqual([summary[k] for k in fields], [105, 25, 7])
 
 	def test_rebuild_uses_persisted_close_totals_for_json_null(self):
@@ -2828,14 +2831,14 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		                        (dict.fromkeys(recorded, "12.345"), dict.fromkeys(recorded, 12.345))):
 			with self.subTest(saved=saved):
 				run.db_set("report_pack", json.dumps({"run": saved}))
-				summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
+				summary = night_audit.rebuild_audit_pack(run.name, rebuild_reason="Verify close totals")["pack"]["run"]
 				self.assertEqual({key: summary[key] for key in recorded}, expected)
 
 	def test_preupgrade_missing_close_totals_are_unknown(self):
 		from kamra import night_audit
 		run = self._r4_run()
 		run.db_set("report_pack", '{"run":{"amount_posted":100}}')
-		summary = night_audit.rebuild_audit_pack(run.name)["pack"]["run"]
+		summary = night_audit.rebuild_audit_pack(run.name, rebuild_reason="Verify close totals")["pack"]["run"]
 		for key in ("fixed_charges_amount", "package_elements_amount", "package_breakage_total"):
 			self.assertIsNone(summary[key])
 			self.assertIsNone(night_audit.night_audit_history(PROP_A)[0][key])
