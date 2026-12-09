@@ -4160,14 +4160,34 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 		existing = frappe.db.get_value("Allowance Request", {
 			"folio": folio, "requested_by": frappe.session.user, "idempotency_key": idempotency_key,
 			"discount_retry_result": None,
-		}, ["name", "status", "serial"], as_dict=True, for_update=True)
+		}, ["name", "status", "serial", "amount", "gst_rate"], as_dict=True, for_update=True)
 		if existing and (existing.status != "Pending" or doc.status == "Closed"
 		                 or doc.get("sales_invoice") or doc.get("invoice_number")):
 			return _allowance_request_result(folio, existing)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
-	amount = _allowance_amount(doc, amount, gst_rate)
+	if existing:
+		amount, gst_rate = existing.amount, existing.gst_rate
+	else:
+		amount = _allowance_amount(doc, amount, gst_rate)
+	balance_now = flt(settlement_balance(doc, for_update=True))
+	balance_after = allowance_balance_after(doc, balance_now, amount, flt(gst_rate))
+	creates_credit = balance_after < 0 and balance_after < balance_now
+	preview = {"balance_now": balance_now, "balance_after": balance_after}
+
+	def pending_response(request_name):
+		if creates_credit:
+			preview.update(code="KMR-ALW-010", message=_(
+				"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
+				"To give money back, approve this credit and then refund it."
+			).format(money_text(doc.property, abs(balance_after))))
+		return {**preview, "ok": True, "pending": True, "request": request_name,
+		        "folio": folio}
+
+	if existing:
+		return pending_response(existing.name)
+
 	text = _allowance_reason(reason_code, reason)
 	discount = _discount_allowance_fx.get()
 	fx_fields = discount[3] if discount and discount[1] == folio else {}
@@ -4225,22 +4245,6 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	from kamra import approval_policy
 	agent = approval_policy.is_agent_origin()
 	amount_home = discount[2] if discount and discount[0] == doc.property else amount
-	balance_now = flt(settlement_balance(doc, for_update=True))
-	balance_after = allowance_balance_after(doc, balance_now, amount, flt(gst_rate))
-	creates_credit = balance_after < 0 and balance_after < balance_now
-	preview = {"balance_now": balance_now, "balance_after": balance_after}
-
-	def pending_response(request_name):
-		if creates_credit:
-			preview.update(code="KMR-ALW-010", message=_(
-				"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
-				"To give money back, approve this credit and then refund it."
-			).format(money_text(doc.property, abs(balance_after))))
-		return {**preview, "ok": True, "pending": True, "request": request_name,
-		        "folio": folio}
-
-	if existing:
-		return pending_response(existing.name)
 	amount_needs_approval = _allowance_needs_approval(doc.property, amount_home, None, creates_credit=creates_credit)
 	reason_needs = bool(reason_code and not amount_needs_approval and _allowance_needs_approval(doc.property, amount_home, reason_code))
 	has_workflow = reason_needs and frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})

@@ -22,8 +22,19 @@ frappe.ui.form.on("Folio", {
 						args: {...args, folio: frm.doc.name, revenue_groups: [group], idempotency_key: key},
 					});
 					dialog.hide();
-					const rejected = message.results?.some(line => line.status === "Rejected");
-					frappe.show_alert(message.pending ? __("Pending") : rejected ? __("Rejected") : __("Posted"));
+					const buckets = {Posted: [], Pending: [], Rejected: []};
+					for (const line of message.results?.length ? message.results : [message]) {
+						const status = line.status === "Rejected" ? "Rejected" : (line.pending || line.status === "Pending") ? "Pending" : "Posted";
+						buckets[status].push(line.serial || line.request);
+					}
+					const labels = {Posted: __("Posted"), Pending: __("Pending"), Rejected: __("Rejected")};
+					const groups = Object.entries(buckets).filter(([, refs]) => refs.length);
+					const summary = groups.map(([status, refs]) => {
+						if (groups.length === 1) return labels[status];
+						const ids = refs.filter(Boolean).map(id => frappe.utils.escape_html(id));
+						return [labels[status] + " (" + refs.length + ")", ids.join(", ")].filter(Boolean).join(" ");
+					});
+					frappe.show_alert(summary.join(" · "));
 					await frm.reload_doc();
 				},
 			});

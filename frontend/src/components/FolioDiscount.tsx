@@ -8,6 +8,7 @@ import { call, newIdempotencyKey } from "../lib/api"
 import { cur, fmtAmount, moneyLocale, moneyStep } from "../lib/money"
 import { serverError } from "../lib/resource"
 import { isNoRoomNights } from "../lib/discountHint"
+import { billingOutcome, type BillingSubmission } from "../lib/billingOutcome"
 import { useT } from "../lib/i18n"
 import { Button } from "./ui/button"
 import { currencyText, formatFxRate } from "./ContractTariff"
@@ -23,13 +24,13 @@ interface Preview {
   conversion?: { home_amount: number; home_currency: string; fx_rate: number }
 }
 
-export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted, onAdvanceBill, refreshKey, currency, currencySymbol, numberLocale }: {
+export default function FolioDiscount({ folio, adjustCodes: given, act, onResult, onAdvanceBill, refreshKey, currency, currencySymbol, numberLocale }: {
   folio: string
   /** The Adjust reason codes; fetched here when the caller has none. */
   adjustCodes?: { name: string; description: string }[]
   /** FolioView's act(): unlocks the cashier PIN, shows errors, reloads. */
   act: (fn: () => Promise<unknown>) => Promise<void>
-  onPosted: (pending: boolean) => void
+  onResult: (outcome: ReturnType<typeof billingOutcome>) => void
   /** The folio's Advance bill action, offered when no night is posted yet. */
   onAdvanceBill?: () => void
   /** Changes when the folio reloads (after Advance bill posts nights), so the preview re-runs. */
@@ -191,7 +192,7 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
         )}
         <Button variant="outline" disabled={!canGive}
           onClick={() => act(async () => {
-            const r = await call<{ pending?: boolean }>("kamra.api.post_discount", {
+            const r = await call<BillingSubmission>("kamra.api.post_discount", {
               ...params, idempotency_key: submissionKey, reason: d.reason.trim(), reason_code: d.reason_code || undefined,
               pin: pin || undefined, supervisor: d.supervisor || undefined, supervisor_pin: d.supervisorPin || undefined,
             }).catch((e) => {
@@ -203,10 +204,13 @@ export default function FolioDiscount({ folio, adjustCodes: given, act, onPosted
               throw e
             })
             if (!r) return
-            setPin(null)
-            setD(blank)
-            setForeignSelection(null)
-            onPosted(!!r.pending)
+            const outcome = billingOutcome(r)
+            if (!outcome.rejectedOnly) {
+              setPin(null)
+              setD(blank)
+              setForeignSelection(null)
+            }
+            onResult(outcome)
           })}>
           {t("Give discount")}
         </Button>

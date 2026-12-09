@@ -22,6 +22,7 @@ import EditableNationality from "../components/EditableNationality"
 import LinkedRecords from "../components/LinkedRecords"
 import AllowanceRequests from "../components/AllowanceRequests"
 import FolioDiscount from "../components/FolioDiscount"
+import { billingOutcome, type BillingSubmission } from "../lib/billingOutcome"
 import { ADVANCE_BILL_ACTION } from "../lib/discountHint"
 import ChangeCompany from "../components/ChangeCompany"
 import {
@@ -2159,10 +2160,8 @@ function LiveFolioView() {
                 currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale}
                 onAdvanceBill={stay?.reservation ? advanceBill : undefined}
                 refreshKey={data}
-                onPosted={(pending) => {
-                  setAllowanceNote(pending
-                    ? t("Sent to a manager. It goes on the bill once approved.")
-                    : null)
+                onResult={({ notice }) => {
+                  setAllowanceNote(notice)
                   setAllowanceKey((k) => k + 1)
                 }} />
               <div className="mt-1 w-full border-t border-line-subtle pt-3">
@@ -2250,7 +2249,7 @@ function LiveFolioView() {
                       || allowancePin === ""}
                     onClick={() =>
                       act(async () => {
-                        const r = await call<{ pending?: boolean; message?: string }>("kamra.api.post_allowance", withPin({
+                        const r = await call<BillingSubmission>("kamra.api.post_allowance", withPin({
                           folio: folio.name,
                           amount: creditAmount,
                           idempotency_key: creditSubmission,
@@ -2266,11 +2265,12 @@ function LiveFolioView() {
                           throw e
                         })
                         if (!r) return
-                        setAllowancePin(null)
-                        setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
-                        setAllowanceNote(r?.pending
-                          ? [t("Sent to a manager. It goes on the bill once approved."), r.message].filter(Boolean).join(" ")
-                          : null)
+                        const outcome = billingOutcome(r)
+                        if (!outcome.rejectedOnly) {
+                          setAllowancePin(null)
+                          setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+                        }
+                        setAllowanceNote(outcome.notice)
                         setAllowanceKey((k) => k + 1)
                       })
                     }
@@ -2281,7 +2281,7 @@ function LiveFolioView() {
                 {allowancePin !== null && (
                   <p className="mt-2 text-xs text-secondary-ink">{t("Your PIN signs this allowance, like the paper voucher.")}</p>
                 )}
-                {allowanceNote && <p className="mt-2 text-xs text-warning-ink">{allowanceNote}</p>}
+                {allowanceNote && <p role="status" className="mt-2 text-xs text-warning-ink">{allowanceNote}</p>}
                 <div className="mt-2">
                   <AllowanceRequests property={folio.property ?? getCurrentProperty()} folio={folio.name}
                     currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale}
