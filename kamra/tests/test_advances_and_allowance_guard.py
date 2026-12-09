@@ -1,4 +1,6 @@
 """Earned allowance limits and migrated guest advances on live folios."""
+from unittest.mock import patch
+
 import frappe
 
 from kamra import api, golive
@@ -45,9 +47,86 @@ class TestGuestAdvances(AuditTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-011"):
 			api.post_allowance(self.folio, 1, "Guest recovery")
 
+	def evidence(self):
+		from frappe.utils.file_manager import save_file
+		return save_file("receipt.txt", frappe.generate_hash().encode(), "Reservation", self.stay.name, is_private=1)
+
+	def deposit_csv(self, amounts, evidence):
+		return "Type,Reservation,Amount,Mode,Evidence\n" + "".join(
+			f"Deposit,{self.stay.name},{amount},Prior-system advance,{evidence}\n" for amount in amounts
+		)
+
+	def test_tax_change_cannot_hide_a_larger_principal(self):
+		make_property(PROP_A, business_date=TODAY, currency="UGX")
+		api.add_folio_charge(self.folio, "Laundry", "Laundry", 100, gst_rate=18)
+		api.post_allowance(self.folio, 100, "Recovery", gst_rate=18)
+		doc = frappe.get_doc("Folio", self.folio)
+		row = next(row for row in doc.charges if row.charge_type == "Allowance")
+		row.amount = row.rate = -110
+		row.gst_rate = 0
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-011"):
+			doc.save()
+
+	def test_opening_transaction_code_cannot_fund_allowance(self):
+		from kamra.ledger import code_for_charge_type
+		api.add_folio_charge(self.folio, "Misc", "Carried over", 100, gst_rate=0)
+		row = frappe.get_doc("Folio", self.folio).charges[-1]
+		frappe.db.set_value("Folio Charge", row.name, "transaction_code", code_for_charge_type("Opening Balance"))
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-011"):
+			api.post_allowance(self.folio, 100, "Recovery")
+
+	def test_kwd_deposit_keeps_each_fils(self):
+		make_property(PROP_A, business_date=TODAY, currency="KWD")
+		evidence = self.evidence().file_url
+		for amount in ("1.234", "0.001"):
+			with self.subTest(amount=amount):
+				result = golive.preview_opening(PROP_A, self.deposit_csv([amount], evidence))
+				self.assertEqual(result["sample"][0]["amount"], float(amount))
+		result = golive.run_opening(PROP_A, self.deposit_csv(["1.234", "0.001"], evidence))
+		self.assertEqual(result["errors"], [])
+		self.assertEqual(result["totals"]["deposit"], 1.235)
+		self.assertEqual(frappe.get_doc("Folio", self.folio).payments[-1].amount, 1.235)
+
+	def test_ugx_subunit_cannot_post_zero(self):
+		make_property(PROP_A, business_date=TODAY, currency="UGX")
+		csv = self.deposit_csv(["0.01"], self.evidence().name)
+		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+		self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+
+	def test_exponent_is_not_a_decimal_deposit(self):
+		csv = self.deposit_csv(["1e3"], self.evidence().name)
+		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+		self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+
+	def test_invalid_sibling_prevents_partial_post_and_allows_retry(self):
+		file = self.evidence()
+		csv = self.deposit_csv(["25", "unreadable"], file.name)
+		self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+		result = golive.run_opening(PROP_A, self.deposit_csv(["25", "5"], file.name))
+		self.assertEqual((result["posted"]["deposit"], result["totals"]["deposit"]), (1, 30))
+
+	def test_evidence_must_be_an_accessible_file(self):
+		csv = self.deposit_csv(["25"], "unverified-text")
+		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+		self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+
+	def test_unreadable_file_is_rejected(self):
+		from frappe.core.doctype.file.file import File
+		csv = self.deposit_csv(["25"], self.evidence().name)
+		with patch.object(File, "has_permission", return_value=False):
+			self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 0)
+			self.assertEqual(golive.run_opening(PROP_A, csv)["posted"]["deposit"], 0)
+
+	def test_system_manager_alone_cannot_import_historical_advance(self):
+		csv = self.deposit_csv(["25"], self.evidence().name)
+		with patch("frappe.get_roles", return_value=["System Manager"]):
+			for endpoint in (golive.preview_opening, golive.run_opening):
+				with self.subTest(endpoint=endpoint.__name__), self.assertRaises(frappe.PermissionError):
+					endpoint(PROP_A, csv)
+
 	def test_in_house_deposit_moves_once(self):
-		csv = ("Type,Reservation,Amount,Mode,Evidence\n"
-		       f"Deposit,{self.stay.name},80,Prior-system advance,receipt-201\n")
+		file = self.evidence()
+		csv = self.deposit_csv(["80"], file.file_url)
 		self.assertEqual(golive.preview_opening(PROP_A, csv)["ok"], 1)
 		first = golive.run_opening(PROP_A, csv)
 		self.assertEqual(first["errors"], [])
@@ -60,3 +139,5 @@ class TestGuestAdvances(AuditTestCase):
 		                         fields=["ledger", "credit", "debit"])
 		self.assertCountEqual([(e.ledger, e.credit, e.debit) for e in entries],
 		                      [("Deposit", 80, 0), ("Deposit", 0, 80), ("Guest", 80, 0)])
+		self.assertTrue(frappe.db.exists("File", {"file_url": file.file_url, "attached_to_doctype": "Folio",
+		                                         "attached_to_name": self.folio}))

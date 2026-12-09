@@ -5,12 +5,12 @@ import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, expect, it, vi } from "vitest"
 import FolioView from "../src/screens/FolioView"
 
-const { rpc } = vi.hoisted(() => {
+const { rpc, upload } = vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
-  return { rpc: vi.fn() }
+  return { rpc: vi.fn(), upload: vi.fn().mockResolvedValue({ file_url: "/private/files/proof.pdf" }) }
 })
 vi.mock("../src/lib/api", async original => ({
-  ...await original<typeof import("../src/lib/api")>(), call: rpc, getCurrentProperty: () => "Hotel",
+  ...await original<typeof import("../src/lib/api")>(), call: rpc, uploadTo: upload, getCurrentProperty: () => "Hotel",
 }))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: mutableRoles }) }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -30,7 +30,7 @@ async function openCard(status = "Checked In", folioType = "Guest", posted = -17
     property: { name: "Hotel", currency: "UGX" }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
   rpc.mockImplementation(async (method: string) => {
-    if (method.endsWith("preview_opening")) return {ok: 1, skipped: 0, issues: []}
+    if (method.endsWith("preview_opening")) return {ok: 1, skipped: 0, issues: [], currency: "UGX", sample: [{amount: 25}]}
     if (method.endsWith("run_opening")) return {posted: {deposit: 1}, errors: []}
     if (method.endsWith("preview_allowance")) throw { status: 417, body: JSON.stringify({ _server_messages: JSON.stringify([{ message: "KMR-ALW-011", raise_exception: 1 }]) }) }
     if (method.endsWith("folio_invoice")) return invoice
@@ -73,23 +73,41 @@ it("switches the denied allowance to an in-house advance with the same amount", 
   } finally { await close() }
 })
 
+it("marks exponent notation invalid before upload or preview", async () => {
+  const { host, button, close } = await openCard()
+  try {
+    await act(async () => button("Prior-system advance").click())
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Advance amount"]')!
+    await enter(input, "1e3")
+    expect(input.getAttribute("aria-invalid")).toBe("true")
+  } finally { await close() }
+})
+
 it("previews and posts the same evidenced opening deposit", async () => {
   mutableRoles = ["Finance"]
   const { host, button, close } = await openCard()
   try {
     await act(async () => button("Prior-system advance").click())
     await enter(host.querySelector('[aria-label="Advance amount"]')!, "25")
-    await enter(host.querySelector('[aria-label="Evidence reference"]')!, "receipt,201")
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+    const file = new File(["receipt"], "proof.pdf", {type: "application/pdf"})
+    Object.defineProperty(input, "files", {value: [file]})
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })))
+    expect(upload).toHaveBeenCalledWith("upload_file", file, expect.objectContaining({ is_private: "1" }))
+    await enter(host.querySelector('[aria-label="Advance amount"]')!, "1e3")
+    expect(button("Preview").disabled).toBe(true)
+    await enter(host.querySelector('[aria-label="Advance amount"]')!, "24.8")
     await act(async () => button("Preview").click())
+    expect(button("Post advance").parentElement?.textContent).toMatch(/UGX\s*25/)
     await act(async () => button("Post advance").click())
     const preview = rpc.mock.calls.find(([m]) => m === "kamra.golive.preview_opening")!
-    expect(preview[1].csv_text).toContain('"receipt,201"')
+    expect(preview[1].csv_text).toContain('"/private/files/proof.pdf"')
     expect(rpc.mock.calls).toContainEqual(["kamra.golive.run_opening", preview[1]])
   } finally { await close() }
 })
 
-it("keeps the migration form out of front desk actions", async () => {
-  mutableRoles = ["Front Desk"]
+it.each(["Front Desk", "System Manager"])("keeps the migration form out of %s actions", async role => {
+  mutableRoles = [role]
   const { button, close } = await openCard()
   try { expect(button("Prior-system advance")).toBeUndefined() }
   finally { await close(); mutableRoles = ["Finance"] }
