@@ -283,11 +283,11 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual(round(sum(r.total for r in rows), 2), 99.02)
 		self.assertEqual(next(r.tax_as_posted for r in rows if r.charge_type == "Rate Adjustment"), 1)
 
-	def routed_room_night(self, limit, kind="Amount", *, tax_percent=0):
+	def routed_room_night(self, limit, kind="Amount", *, base_price=100, tax_percent=0):
 		from kamra.tests.audit_fixtures import guest_folio, make_room, make_room_type
 		from kamra.tests.test_routing_instructions import route
 
-		rt = make_room_type(PROP_A, "CAP", base_price=100, tax_percent=tax_percent)
+		rt = make_room_type(PROP_A, "CAP", base_price=base_price, tax_percent=tax_percent)
 		stay = make_reservation(PROP_A, rt, d(-1), d(1), status="Checked In", room=make_room(PROP_A, rt, "117"))
 		guest = guest_folio(stay.name)
 		payer = folio.open_window(reservation=stay.name, payee_type="Guest")
@@ -558,3 +558,27 @@ class GovernedRateTest(AuditTestCase):
 		change(100.03)
 		change(100)
 		self.assertEqual(totals(), original)
+
+	def test_inclusive_partial_refund_returns_gst_to_the_window_that_paid_it(self):
+		from kamra.tests.audit_fixtures import TODAY, make_property
+
+		make_property(PROP_A, business_date=TODAY, currency="USD", rates_include_tax=1)
+		stay, payer, guest = self.routed_room_night(70, "Percent", base_price=110, tax_percent=10)
+
+		def window_totals():
+			return tuple(frappe.db.get_value("Folio", name, ["charges_total", "tax_total"]) for name in (payer, guest))
+
+		original = ((70, 7), (30, 3))
+		self.assertEqual(window_totals(), original)
+		# At 110.06 only the guest has refundable GST. At 110.08 only the
+		# payer has it and both windows also owe a partial base refund.
+		for peak, raised in (
+			(110.06, ((70.04, 7), (30.01, 3.01))),
+			(110.08, ((70.05, 7.01), (30.02, 3))),
+		):
+			observed = []
+			for rate in (peak, 110.05, 110):
+				self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
+				             expected_modified=self.revision(stay.name), confirm_price=1)
+				observed.append(window_totals())
+			self.assertEqual(observed, [raised, ((70.04, 7), (30.01, 3)), original], peak)
