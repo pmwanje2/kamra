@@ -3484,6 +3484,8 @@ def _void_charge_on_folio(folio, charge_row, reason, *, correction=None):
 		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 		**(correction or {}),
 	})
+	if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES:
+		folio.flags.kamra_pending_charge_void = folio.charges[-1]
 	_recalculate(folio)
 	folio.save(ignore_permissions=True)
 	# the reversal line's own ledger entry, linked to the original's; a line

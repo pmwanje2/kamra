@@ -2054,7 +2054,8 @@ def correct_folio_payment(folio: str, payment_row: str, action: str | None = Non
 				action=action, reason_code=reason_code, reason_text=reason_note or reason,
 				new_payment_mode=destination_mode, refund_amount=refund_amount, supervisor=approver,
 				idempotency_key=(idempotency_key or "").strip()), approver)
-			if isinstance(result, dict) and (result.get("reversal") or result.get("refund")):
+			if (isinstance(result, dict) and not result.get("idempotent_replay")
+					and (result.get("reversal") or result.get("refund"))):
 				from kamra.settlement_difference import reconcile_linked_difference
 				updated = frappe.get_doc("Folio", folio, for_update=True)
 				payment = next((p for p in doc.payments if p.name == payment_row), None)

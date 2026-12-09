@@ -289,7 +289,15 @@ def stamp_gl_codes(folio_doc) -> None:
 			c.transaction_code = (
 				beverage_transaction_code(folio_doc.property) if cint(c.get("is_alcohol"))
 				else code_for_charge_type(c.charge_type or "Misc"))
-		if not is_settlement_charge(c):
+		if c.transaction_code in SETTLEMENT_CHARGE_TYPES and not is_settlement_charge(c):
+			# A historical sale can use a code now reserved for clearing. Its
+			# compensating void must reverse the account actually posted.
+			if old and c is folio_doc.flags.get("kamra_pending_charge_void"):
+				original = next((row for row in old.charges if row.name == c.reversal_of), None)
+				if (original and original.transaction_code == c.transaction_code
+						and original.charge_type == c.charge_type and _money(c.amount) == -_money(original.amount)):
+					c.gl_code = original.gl_code
+					continue
 			_ordinary_charge_code(c.transaction_code)
 		if not c.gl_code:
 			c.gl_code = gl_code_of(c.transaction_code)
