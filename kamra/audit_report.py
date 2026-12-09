@@ -477,11 +477,11 @@ def _available_room_nights(property, start, end, room_nights, spans):
 
 def _exclude_opening_receipts(property, start, end, collections, currencies, places):
 	"""Remove receipts imported at cutover from their original cash/tender buckets."""
+	from kamra.corrections import posted_payment_action
 	from kamra.ledger import _money, _round_currency
 	from kamra.pricing import _minor_unit, property_currency
 
-	# Walk from cutover receipts across bookkeeping reversals and replacement tenders.
-	# UNION DISTINCT visits each payment once, including when a legacy link forms a cycle.
+	# Walk replacement receipts across all dates. Only their in-period postings affect this report.
 	rows = frappe.db.sql("""
 		WITH RECURSIVE opening_receipts(name, parent) AS (
 		    SELECT fp.name, fp.parent FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
@@ -489,54 +489,64 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 		    UNION DISTINCT
 		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
 		      ON fp.parent=r.parent AND fp.repost_of=r.name
+		), candidates(name, parent) AS (
+		    SELECT name, parent FROM opening_receipts
 		    UNION DISTINCT
 		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
-		      ON fp.parent=r.parent AND fp.refund_of=r.name
-		    WHERE fp.amount < 0 AND (
-		        EXISTS (
-		            SELECT 1 FROM `tabFolio Payment` repost
-		            WHERE repost.parent=fp.parent AND repost.repost_of=fp.refund_of
-		              AND repost.idempotency_key=CONCAT(fp.idempotency_key, ':repost')
-		        ) OR EXISTS (
-		            -- A standalone reversal logs the original receipt while holding the folio lock.
-		            -- Match only the debit posted by that action, even after an earlier partial payout.
-		            SELECT 1 FROM `tabAgent Action Log` a
-		            WHERE a.property=%(p)s AND a.reference_doctype='Folio' AND a.reference_name=fp.parent
-		              AND a.action_type='reverse_payment' AND a.approval_status='Executed'
-		              AND SUBSTRING_INDEX(a.rationale, ': ', 1)=fp.refund_of
-		              AND fp.name=(
-		                  SELECT debit.name FROM `tabFolio Payment` debit
-		                  WHERE debit.parent=a.reference_name AND debit.refund_of=SUBSTRING_INDEX(a.rationale, ': ', 1)
-		                    AND debit.amount < 0 AND debit.creation <= a.creation
-		                  ORDER BY debit.creation DESC, debit.idx DESC LIMIT 1
-		              )
-		        )
-		    )
+		      ON fp.parent=r.parent AND fp.refund_of=r.name AND fp.amount<0
 		)
-		SELECT fp.mode, COALESCE(NULLIF(fp.currency,''),%(home)s), COUNT(*), SUM(fp.amount),
-		       SUM(COALESCE(NULLIF(fp.fx_amount,0),fp.amount))
-		FROM opening_receipts r JOIN `tabFolio Payment` fp ON fp.name=r.name
+		SELECT fp.name, fp.mode, COALESCE(NULLIF(fp.currency,''),%(home)s) AS currency,
+		       fp.amount, COALESCE(NULLIF(fp.fx_amount,0),fp.amount) AS fx_amount,
+		       fp.refund_of, fp.correction_signature, fp.reference, debit.posted_by,
+		       credit.name AS reversed_credit, EXISTS (
+		           SELECT 1 FROM `tabFolio Payment` repost
+		           WHERE repost.parent=fp.parent AND repost.repost_of=fp.refund_of
+		             AND repost.idempotency_key=CONCAT(fp.idempotency_key, ':repost')
+		       ) AS has_repost
+		FROM candidates r JOIN `tabFolio Payment` fp ON fp.name=r.name
+		LEFT JOIN `tabFolio Ledger Entry` debit ON debit.name=(
+		    SELECT e.name FROM `tabFolio Ledger Entry` e
+		    WHERE fp.amount<0 AND e.folio=fp.parent AND e.source_doctype='Folio Payment' AND e.source_name=fp.name AND e.debit>0
+		    ORDER BY e.creation, e.name LIMIT 1
+		)
+		LEFT JOIN `tabFolio Ledger Entry` credit ON credit.name=debit.reversal_of
+		  AND credit.folio=fp.parent AND credit.source_doctype='Folio Payment'
+		  AND credit.source_name=fp.refund_of AND credit.credit>0
 		WHERE fp.posting_date BETWEEN %(s)s AND %(e)s AND IFNULL(fp.transfer_group_key,'')=''
-		GROUP BY 1, 2""", {"p": property, "s": start, "e": end, "home": property_currency(property)})
+		""", {"p": property, "s": start, "e": end, "home": property_currency(property)}, as_dict=True)
+
+	by_tender = defaultdict(list)
+	unresolved = []
+	for row in rows:
+		if row.amount < 0 and row.refund_of and not (row.reversed_credit or row.has_repost):
+			action = posted_payment_action(row)
+			if action is None:
+				unresolved.append(row.name)
+			if action not in ("reverse_payment", "reclassify_tender"):
+				continue
+		by_tender[row.mode, row.currency].append(row)
 	modes = {r["mode"]: r for r in collections["modes"]}
 	tenders = {(r["mode"], r["currency"]): r for r in currencies if r.get("source") != "outlets"}
 	total = _money(0)
-	for mode, currency, count, amount, fx in rows:
-		total += _money(amount)
+	for (mode, currency), postings in by_tender.items():
+		count = len(postings)
+		amount = sum(_money(row.amount) for row in postings)
+		fx = sum(_money(row.fx_amount) for row in postings)
+		total += amount
 		if mode in modes:
 			row = modes[mode]
 			row["txns"] -= count
-			row["front_desk"] = _round_currency(_money(row["front_desk"]) - _money(amount), places)
+			row["front_desk"] = _round_currency(_money(row["front_desk"]) - amount, places)
 			row["total"] = _round_currency(_money(row["front_desk"]) + _money(row["outlets"]), places)
 		if (mode, currency) in tenders:
 			row = tenders[mode, currency]
-			row["home_amount"] = _round_currency(_money(row["home_amount"]) - _money(amount), places)
-			row["fx_amount"] = _round_currency(_money(row["fx_amount"]) - _money(fx), _minor_unit(currency))
-	if rows:
+			row["home_amount"] = _round_currency(_money(row["home_amount"]) - amount, places)
+			row["fx_amount"] = _round_currency(_money(row["fx_amount"]) - fx, _minor_unit(currency))
+	if by_tender:
 		collections["modes"] = [r for r in modes.values() if r["txns"]]
 		collections["grand_total"] = _round_currency(sum(r["total"] for r in collections["modes"]), places)
 		currencies[:] = [r for r in currencies if r["home_amount"] or r.get("fx_amount")]
-	return _round_currency(total, places)
+	return _round_currency(total, places), sorted(unresolved)
 
 
 def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_data=None, balances_and_continuity=None) -> dict:
@@ -596,8 +606,11 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	trevpar = _round_currency(total / available, places) if available else 0
 	balances, continuity = balances_and_continuity or _period_balances(property, start, end, refs)
 	currencies = audit_pack_details.period_receipt_currencies(property, start, end, collections["modes"])
-	prior = _exclude_opening_receipts(property, start, end, collections, currencies, places)
+	prior, unresolved = _exclude_opening_receipts(property, start, end, collections, currencies, places)
+	if unresolved:
+		bridge["warnings"].append("opening_receipt_reconciliation_required")
 	period = {
+		"opening_receipts_to_reconcile": unresolved,
 		**bridge, "prior_system_advances": prior, "billed_revenue": rooms["billed_revenue"], "deferral": rooms["deferral"],
 		"outlet_warning": summary.get("outlet_warning"),
 		"label": label, "from_date": str(start), "to_date": str(end),

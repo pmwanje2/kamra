@@ -563,6 +563,14 @@ def save_folio(folio_doc, session: str | None = None) -> None:
 SECURITY_DEPOSIT_REFUND_SOURCE = "Security Deposit Refund"
 
 
+def original_payment_credit(folio, payment):
+	return frappe.db.get_value(
+		"Folio Ledger Entry",
+		{"folio": folio, "source_doctype": "Folio Payment", "source_name": payment, "credit": [">", 0]},
+		["name", "session"], as_dict=True, order_by="creation asc",
+	)
+
+
 def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
                           ledger: str | None = None, *, security_deposit_refund: bool = False):
 	"""ledger overrides where the row lands: a security-deposit refund is
@@ -596,6 +604,14 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 				frappe.throw(frappe._("Only {0} is due back to the guest - can't refund more than that.").format(
 					money_text(folio_doc.property, float(max(Decimal(0), _money(total))))))
 
+	reversal_of = None
+	signature = payment_row.get("correction_signature") or ""
+	if amt < 0 and signature.startswith(("reverse_payment:", "reclassify_tender:")):
+		credit = original_payment_credit(folio_doc.name, payment_row.get("refund_of"))
+		if not credit:
+			frappe.throw(frappe._("Reconcile the missing original payment credit before posting its reversal."))
+		reversal_of = credit.name
+
 	# Payments credit the ledger (reduce what guest owes / increase liability)
 	write_ledger_entry(
 		property=folio_doc.property,
@@ -606,6 +622,7 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 		description=f"{kind} {payment_row.get('mode') or ''}".strip(),
 		transaction_code=code,
 		session=session,
+		reversal_of=reversal_of,
 		source_doctype=SECURITY_DEPOSIT_REFUND_SOURCE if security_deposit_refund else "Folio Payment",
 		source_name=payment_row.get("name"),
 	)

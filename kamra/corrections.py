@@ -16,6 +16,7 @@ from kamra.ledger import (
 	_round_currency,
 	_settlement_places,
 	list_reason_codes,
+	original_payment_credit,
 )
 
 LABELS = {
@@ -38,14 +39,28 @@ def _row(doc, name):
 	frappe.throw("Select a line on this folio.")
 
 
-def _original_entry(doc, row):
-	return frappe.db.get_value(
-		"Folio Ledger Entry",
-		{"folio": doc.name, "source_doctype": "Folio Payment", "source_name": row.name, "credit": [">", 0]},
-		["name", "session"],
-		as_dict=True,
-		order_by="creation asc",
-	)
+def _request_fingerprint(name, action, code, note, amount, destination, actor):
+	return hashlib.sha256(json.dumps([name, action, code, note, amount, destination, actor]).encode()).hexdigest()
+
+
+def posted_payment_action(row):
+	"""Read the action on the debit, or verify a pre-marker request against its stored hash."""
+	signature = row.correction_signature or ""
+	action, separator, digest = signature.partition(":")
+	if separator:
+		if action in ("reverse_payment", "reclassify_tender", "partial_refund") and len(digest) == 64:
+			return action
+		return None
+	code, separator, note = (row.reference or "").partition(": ")
+	if len(signature) != 64 or not separator or not row.posted_by:
+		return None
+	# Old requests hashed the unabridged note. A mismatch (including truncation)
+	# is inconclusive, so only a verified fingerprint establishes the action.
+	for action, amount in (("reverse_payment", None), ("partial_refund", -float(row.amount))):
+		for destination in (None, ""):
+			if signature == _request_fingerprint(row.refund_of, action, code, note, amount, destination, row.posted_by):
+				return action
+	return None
 
 
 def _block(doc, row, charge, entry):
@@ -76,7 +91,7 @@ def _block(doc, row, charge, entry):
 
 def options(doc, name):
 	row, charge = _row(doc, name)
-	entry = None if charge else _original_entry(doc, row)
+	entry = None if charge else original_payment_credit(doc.name, row.name)
 	out = _options(doc, row, charge, entry, _open_original_session(doc, entry))
 	from kamra.authz import supervisors_for
 
@@ -203,7 +218,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	row, charge = _row(doc, name)
 	prior = next((p for p in [*doc.payments, *doc.charges] if p.get("idempotency_key") == key), None)
 	if not prior:
-		entry = None if charge else _original_entry(doc, row)
+		entry = None if charge else original_payment_credit(doc.name, row.name)
 		session = _open_original_session(doc, entry, lock=True)
 		opts = _options(doc, row, charge, entry, session, refund_amount=amount)
 	if action == "partial_refund":
@@ -211,11 +226,11 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 		# against the booked refund so it can still match the original signature.
 		places = _settlement_places(_currency_places(doc.property), prior.amount) if prior else opts["refund_decimals"]
 		amount = float(_parse_currency_amount(amount, places))
-	signature = hashlib.sha256(
-		json.dumps([name, action, code, note, amount, destination, frappe.session.user]).encode()
-	).hexdigest()
+	digest = _request_fingerprint(name, action, code, note, amount, destination, frappe.session.user)
+	# Persist the action with the existing retry digest on this exact payment.
+	signature = digest if charge else f"{action}:{digest}"
 	if prior:
-		if prior.get("correction_signature") != signature:
+		if prior.get("correction_signature") not in (digest, signature):
 			frappe.throw("This retry key belongs to another request.")
 		result = dict(ok=True, idempotent_replay=1, balance=settlement_balance(doc))
 		result["refund" if action == "partial_refund" else "reversal"] = prior.name
