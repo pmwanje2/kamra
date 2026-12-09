@@ -646,6 +646,119 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 				self.assertNotIn("Refund", covered["sop"]["next_tip"] or "")
 			api._assert_settled(self.res)
 
+	def test_later_charge_invalidates_checkout_hold(self):
+		from decimal import Decimal
+
+		from kamra.folio import post_remaining_nights
+		from kamra.settings import write_kv
+
+		post_remaining_nights(self.res)
+		balance = frappe.get_doc("Folio", self.folio).balance
+		api.add_folio_payment(self.folio, "Cash", balance + 10)
+		write_kv(PROP_A, "checkout_with_pending_refund", 1)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={self.row: Decimal("10")}
+		):
+			api.add_folio_charge(self.folio, "Misc", "Late charge", 2)
+			with self.assertRaisesRegex(frappe.ValidationError, "(?i)revise|replace"):
+				api.check_out(self.res.name)
+			self.assertEqual(frappe.db.get_value("Reservation", self.res.name, "status"), "Checked In")
+
+	def test_hold_must_fit_original_receipt_even_if_folio_covers_it(self):
+		from decimal import Decimal
+
+		from kamra.folio import post_remaining_nights
+		from kamra.settings import write_kv
+
+		post_remaining_nights(self.res)
+		balance = frappe.get_doc("Folio", self.folio).balance
+		api.add_folio_payment(self.folio, "Cash", balance + 101)
+		write_kv(PROP_A, "checkout_with_pending_refund", 1)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={self.row: Decimal("101")}
+		):
+			with self.assertRaisesRegex(frappe.ValidationError, "(?i)revise|replace"):
+				api.check_out(self.res.name)
+
+	def test_accounts_manager_discovers_only_assigned_hotels_in_a_fresh_session(self):
+		from kamra.authz import act_as
+		from kamra.tests.audit_fixtures import PROP_B, ensure_user
+
+		make_property(PROP_B)
+		user = ensure_user("k5-property-selector@example.test", ["Accounts Manager"])
+		assignment = frappe.get_doc(dict(doctype="User Permission", user=user, allow="Property", for_value=PROP_A)).insert()
+		with act_as(user):
+			self.assertEqual([row.name for row in api.my_properties()], [PROP_A])
+			self.assertFalse(frappe.has_permission("Folio", "write", doc=self.folio))
+		assignment.delete()
+		with act_as(user):
+			self.assertEqual(api.my_properties(), [])
+
+	def test_revenue_and_accounts_manager_view_depends_on_this_folios_refund(self):
+		from kamra import ledger
+		from kamra.authz import act_as
+		from kamra.tests.audit_fixtures import ensure_user
+
+		issued = ledger.generate_proforma(self.folio)["proforma"]
+		user = ensure_user("k5-combined-manager@example.test", ["Accounts Manager", "Revenue Manager"])
+		frappe.get_doc(dict(doctype="User Permission", user=user, allow="Property", for_value=PROP_A)).insert()
+		with act_as(user), patch("kamra.refunds.approvals", return_value=[]) as approvals:
+			with self.assertRaises(frappe.PermissionError):
+				api.folio_invoice(self.folio)
+			self.assertEqual(api.folio_invoice(self.folio, allow_proforma_fallback=True),
+			                 {"view": "issued_proforma"})
+			self.assertEqual(api.latest_folio_proforma(self.folio)["proforma"], issued)
+			approvals.return_value = [{"name": "PE-eligible"}]
+			self.assertEqual(api.folio_invoice(self.folio, allow_proforma_fallback=True)["folio"]["name"],
+			                 self.folio)
+			approvals.assert_called_with(PROP_A, self.folio)
+
+	def test_accounts_manager_can_read_assigned_refund_folio_without_write(self):
+		from unittest.mock import Mock
+
+		from kamra.authz import act_as
+		from kamra.tests.audit_fixtures import ensure_user
+
+		user = ensure_user("k5-review-manager@example.test", ["Accounts Manager"])
+		frappe.get_doc(dict(doctype="User Permission", user=user, allow="Property", for_value=PROP_A)).insert()
+		pe = frappe._dict(name="PE-review", kamra_ref=self.folio, paid_amount=12.5,
+			paid_from_account_currency="EUR", workflow_state="Pending Approval", has_permission=lambda perm: True)
+		original = frappe.get_doc
+		def native_pe(dt, *args, **kwargs):
+			return pe if dt == "Payment Entry" and args == (pe.name,) else original(dt, *args, **kwargs)
+		entries = Mock(return_value=[pe])
+		with act_as(user), patch("kamra.refunds.interactive", return_value=True), patch(
+			"kamra.refunds.pending_entries", entries
+		), patch("kamra.refunds.inbox_actions", return_value=["Release"]), patch("frappe.get_doc", native_pe):
+			self.assertFalse(frappe.has_permission("Folio", "write", doc=self.folio))
+			self.assertEqual([r["name"] for r in api.allowance_requests(PROP_A)["refunds"]], [pe.name])
+			self.assertEqual(api.folio_invoice(self.folio)["folio"]["name"], self.folio)
+			with self.assertRaises(frappe.PermissionError):
+				api.allowance_requests("Different hotel")
+
+	def test_pending_checkout_rechecks_setting_and_complete_reservation(self):
+		from decimal import Decimal
+
+		from kamra.folio import post_remaining_nights
+		from kamra.settings import write_kv
+
+		post_remaining_nights(self.res)
+		balance = frappe.get_doc("Folio", self.folio).balance
+		api.add_folio_payment(self.folio, "Cash", balance + 10)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={self.row: Decimal("10")}
+		) as holds:
+			write_kv(PROP_A, "checkout_with_pending_refund", 0)
+			with self.assertRaisesRegex(frappe.ValidationError, "guest is owed"):
+				api.check_out(self.res.name)
+			write_kv(PROP_A, "checkout_with_pending_refund", 1)
+			holds.return_value = {self.row: Decimal("9.99")}
+			with self.assertRaisesRegex(frappe.ValidationError, "guest is owed"):
+				api.check_out(self.res.name)
+			holds.return_value = {self.row: Decimal("10")}
+			self.assertTrue(api.checkout_context(self.res.name)["can_checkout_with_pending_refund"])
+			self.assertTrue(api.check_out(self.res.name)["ok"])
+
 	def test_refund_cannot_exceed_exact_folio_credit(self):
 		make_property(PROP_A, currency="KWD", business_date=TODAY)
 		api.add_folio_charge(self.folio, "Misc", "Room extra", 100)
