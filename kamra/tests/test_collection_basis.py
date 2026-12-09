@@ -271,6 +271,21 @@ class TestCollectionBasis(AuditTestCase):
 			77,
 		)
 
+	def test_unrelated_legacy_label_does_not_reserve_profile_id(self):
+		bar = dict(outlet="Bar", name="Bar", direct_payments=77)
+		cafe = dict(outlet="B1", name="Cafe")
+		receipt = tender("Card", 77, outlet="Bar", outlet_name="Bar", outlet_id="B1")
+		for outlets in ([bar, cafe], [cafe, bar]):
+			with self.subTest(first=outlets[0]["name"]):
+				self.assert_outlet_settlements(outlets, [receipt], 77, 77)
+		self.assert_outlet_settlements([bar, dict(cafe, direct_payments=50)], [receipt], 127, 77)
+
+		followup = tender("Card", 37, outlet="B1", outlet_id="B1")
+		del followup["outlet_name"]
+		for receipts in ([dict(receipt, amount=40), followup], [followup, dict(receipt, amount=40)]):
+			with self.subTest(first_amount=receipts[0]["amount"]):
+				self.assert_outlet_settlements([bar, cafe], receipts, 77, 77)
+
 	def test_legacy_label_and_explicit_profile_with_same_text(self):
 		legacy = dict(outlet="Bar", name="Bar", direct_payments=77)
 		cafe = dict(outlet="Kitchen", name="Cafe", outlet_id="Bar")

@@ -257,6 +257,50 @@ class TestOutletSales(TestCase):
 							{"Bar": [(77, 1)], "Cafe": [(99, 1)], "Spa": [(50, 1)]},
 						)
 
+	def test_roll_up_combines_receipt_confirmed_and_declared_profile(self):
+		def report_for(amount, bills, *, declared):
+			row = dict(outlet="B1", name="Bar", food=amount, beverage=0, bills=bills, total=amount)
+			if declared:
+				row["outlet_id"] = "B1"
+			payment = dict(
+				outlet="Terminal",
+				outlet_name="Bar",
+				outlet_id="B1",
+				mode="Card",
+				amount=amount,
+				txns=bills,
+				is_room_charge=False,
+				is_direct_bill=False,
+			)
+			return dict(outlets=[row], payments_by_mode=[payment])
+
+		first = report_for(40, 1, declared=False)
+		second = report_for(37, 1, declared=True)
+		for native in (False, True):
+			with self.subTest(native=native):
+				full = report_for(77, 2, declared=True)
+				if native:
+					full["by_date"] = {DAY: first, END: second}
+				self.provider.side_effect = [full, first, second]
+				result = sales("Hotel", DAY, END, by_date=True)
+				self.assertEqual(
+					[(r["outlet_id"], r["outlet"], r["net"], r["bills"]) for r in result["outlets"]],
+					[("B1", "Bar", 77, 2)],
+				)
+				(card,) = result["outlets"][0]["tenders"]
+				self.assertEqual((card["amount"], card["txns"]), (77, 2))
+				self.assertEqual(result["warnings"], [])
+
+	def test_sales_omits_internal_outlet_key(self):
+		self.provider.return_value = report()
+		for by_date in (False, True):
+			result = sales("Hotel", DAY, DAY, by_date=by_date)
+			for snapshot in [result, *result.get("by_date", [])]:
+				with self.subTest(by_date=by_date, date=snapshot.get("date")):
+					(row,) = snapshot["outlets"]
+					self.assertEqual((row["outlet_id"], row["outlet"]), ("GRILL", GOLD["outlet"]))
+					self.assertNotIn("outlet_key", row)
+
 	def test_roll_up_distinguishes_provider_ids_with_same_display_name(self):
 		day = report()
 		day["outlets"].append(dict(day["outlets"][0], outlet="GRILL-2"))
