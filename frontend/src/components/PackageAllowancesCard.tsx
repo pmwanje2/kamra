@@ -21,6 +21,7 @@ interface Allowance {
   allocated_amount: number
   consumed_amount: number
   remaining_amount: number
+  variance: number
   status: keyof typeof chips
   source_refs: string[]
 }
@@ -33,10 +34,11 @@ interface Summary {
   total_remaining: number
   total_breakage: number
   holiday_precedence: boolean
+  unmatched_ledger: { source_doctype: string | null; source_name: string | null; ledger_balance: number }[]
   ledger_tie: { in_sync: boolean; variance: number }
 }
-interface Change { night_date: string; element: string; amount: number; previous_amount?: number }
-interface Diff { missing: Change[]; adjusted: Change[]; orphan: Change[]; requires_approval: boolean }
+interface Change { night_date: string; element: string; amount: number; previous_amount?: number; backing_changed?: boolean }
+interface Diff { missing: Change[]; adjusted: Change[]; orphan: Change[]; requires_approval: boolean; preview_digest: string }
 
 export default function PackageAllowancesCard({ reservation, roles }: { reservation: string; roles: string[] }) {
   const { t, lang } = useT()
@@ -72,12 +74,25 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
     setError("")
     try {
       const result = await call<Diff>("kamra.packages.reconcile_package_allowances", {
-        reservation, mode, ...(mode === "apply" && diff?.requires_approval
+        reservation, mode, ...(mode === "apply" ? { preview_digest: diff?.preview_digest } : {}),
+        ...(mode === "apply" && diff?.requires_approval
           ? { supervisor_user: user.trim(), supervisor_pin: pin } : {}),
       })
       if (mode === "preview") setDiff(result)
       else { close(); setRevision(value => value + 1) }
-    } catch (e) { setError(serverError(e)); setPin("") }
+    } catch (e) {
+      setError(serverError(e))
+      setPin("")
+      if (mode === "apply" && (e as { status?: number }).status === 409) {
+        setUser("")
+        try {
+          setDiff(await call<Diff>("kamra.packages.reconcile_package_allowances", { reservation, mode: "preview" }))
+        } catch (refreshError) {
+          setDiff(undefined)
+          setError(serverError(refreshError))
+        }
+      }
+    }
     finally { setBusy(false) }
   }
   if (!canRead) return null
@@ -92,8 +107,9 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
     </header>
     {summary.holiday_precedence && <p>{t("Holiday Package takes precedence over Meal Plan.")}</p>}
     <div className="overflow-x-auto"><table className="w-full text-start">
-      <thead><tr>{["Element", "Night", "Usable dates", "Allocated", "Used", "Left", "Status", "POS check"].map(label =>
-        <th key={label} className="p-1 text-start">{t(label)}</th>)}</tr></thead>
+      <thead><tr>{["Element", "Night", "Usable dates", "Allocated", "Used", "Remaining balance", "Status", "POS check"].map(label =>
+        <th key={label} className="p-1 text-start">{t(label)}</th>)}
+        {!summary.ledger_tie.in_sync && <th className="p-1 text-start">{t("Ledger variance")}</th>}</tr></thead>
       <tbody>{summary.rows.map(row => <tr key={row.name} className="border-t border-line">
         <td>{row.element}</td><td>{row.night_date}</td>
         <td>{row.valid_from_date ?? row.consumption_date ?? row.night_date} – {row.valid_to_date ?? row.valid_until}</td>
@@ -106,11 +122,18 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
             href={`/printview?${new URLSearchParams({ doctype, name: ref })}`}>{ref}</a>
             : <span className="me-2" key={ref}>{ref}</span>
         })}</td>
+        {!summary.ledger_tie.in_sync && <td>{money.format(row.variance)}</td>}
       </tr>)}</tbody>
     </table></div>
+    {!!summary.unmatched_ledger?.length && <div>
+      <h3>{t("Unmatched ledger entries")}</h3>
+      <ul>{summary.unmatched_ledger.map((entry, i) => <li key={i}>
+        {entry.source_doctype} {entry.source_name} · {money.format(entry.ledger_balance)}
+      </li>)}</ul>
+    </div>}
     <dl className="flex flex-wrap gap-4">{([
       ["Allocated", summary.total_allocated], ["Used", summary.total_consumed],
-      ["Left", summary.total_remaining], ["Breakage", summary.total_breakage],
+      ["Remaining balance", summary.total_remaining], ["Breakage", summary.total_breakage],
     ] as const).map(([label, amount]) => <div key={label}><dt>{t(label)}</dt><dd>{money.format(amount)}</dd></div>)}</dl>
     {canApply && <button className="rounded border border-control px-3 py-1" disabled={busy} onClick={() => reconcile("preview")}>{t("Reconcile allowances")}</button>}
     {error && !diff && <p role="alert">{error}</p>}
@@ -120,7 +143,7 @@ export default function PackageAllowancesCard({ reservation, roles }: { reservat
       <h3 className="font-semibold">{t("Reconcile allowances")}</h3>
       {(["missing", "adjusted", "orphan"] as const).map(kind => diff[kind].length > 0 && <div key={kind}>
         <h4>{t({ missing: "Missing", adjusted: "Adjusted", orphan: "Orphan" }[kind])}</h4>
-        <ul>{diff[kind].map((row, i) => <li key={i}>{row.night_date} · {row.element} · {kind === "adjusted" && money.format(row.previous_amount ?? 0) + " → "}{money.format(row.amount)}</li>)}</ul>
+        <ul>{diff[kind].map((row, i) => <li key={i}>{row.night_date} · {row.element} · {kind === "adjusted" && money.format(row.previous_amount ?? 0) + " → "}{money.format(row.amount)}{row.backing_changed && " · " + t("Confirm sale backing")}</li>)}</ul>
       </div>)}
       {!diff.missing.length && !diff.adjusted.length && !diff.orphan.length && <p>{t("No changes")}</p>}
       {diff.requires_approval && <fieldset className="grid gap-2">

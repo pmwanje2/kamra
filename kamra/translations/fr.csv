@@ -3350,3 +3350,5 @@ Reconciliation requires Hotel Admin or Revenue Manager.,Le rapprochement est ré
 Select preview or apply.,Choisissez « Prévisualiser » ou « Appliquer ».
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
 Discount Submission Result,Résultat de la demande de remise
+"Allowances cannot be reconciled after checkout, cancellation, or no-show.",Le rapprochement des crédits est impossible après le départ ou en cas d’annulation ou de non-présentation.
+Allowances changed. Review the updated preview before confirming.,Les crédits ont changé. Vérifiez le nouvel aperçu avant de confirmer.

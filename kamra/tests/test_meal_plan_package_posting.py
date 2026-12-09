@@ -275,11 +275,11 @@ class TestMealPlanPackagePosting(AuditTestCase):
 	def test_reconcile_apply_idempotent(self):
 		res = self.advance_stay()
 		for _ in range(2):
-			packages.reconcile_package_allowances(res.name, "apply")
+			self.apply_preview(res)
 		self.assertEqual(packages.reconcile_package_allowances(res.name)["missing"], [])
 		res.db_set("adults", 3)
 		self.assertEqual([r["amount"] for r in packages.reconcile_package_allowances(res.name)["adjusted"]], [30, 30])
-		packages.reconcile_package_allowances(res.name, "apply")
+		self.apply_preview(res)
 		summary = packages.package_allowance_summary(res.name)
 		self.assertEqual(len(summary["rows"]), 2)
 		self.assertEqual(summary["ledger_tie"]["ledger_balance"], 60)
@@ -291,11 +291,11 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		frappe.db.set_value("Property", PROP, "business_date", d(1))
 		self.assertTrue(packages.reconcile_package_allowances(res.name)["requires_approval"])
 		with self.assertRaises(frappe.PermissionError):
-			packages.reconcile_package_allowances(res.name, "apply", frappe.session.user, "1234")
+			self.apply_preview(res, frappe.session.user, "1234")
 		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
 		supervisor = ensure_user("allowance-supervisor@example.com", ["Hotel Admin"])
 		frappe.get_doc({"doctype": "Cashier PIN", "user": supervisor, "pin": "2857"}).insert(ignore_permissions=True)
-		packages.reconcile_package_allowances(res.name, "apply", supervisor, "2857")
+		self.apply_preview(res, supervisor, "2857")
 		self.assertEqual(packages.package_allowance_summary(res.name)["total_allocated"], 40)
 		self.assertTrue(frappe.db.exists("Agent Action Log", {"reference_name": res.name, "approver": supervisor,
 		                                                     "action_type": "reconcile_package_allowances"}))
@@ -318,8 +318,7 @@ class TestMealPlanPackagePosting(AuditTestCase):
 
 	def apply_preview(self, res, *approval):
 		diff = packages.reconcile_package_allowances(res.name)
-		token = {"preview_digest": diff["preview_digest"]} if "preview_digest" in diff else {}
-		return packages.reconcile_package_allowances(res.name, "apply", *approval, **token)
+		return packages.reconcile_package_allowances(res.name, "apply", *approval, preview_digest=diff["preview_digest"])
 
 	def test_reconcile_fixed_stay_floor_follows_element_across_dates(self):
 		res = self.advance_stay()
@@ -344,6 +343,19 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		element.db_set("included_in_rate", 0)
 		self.apply_preview(res)
 		self.assertEqual(packages.package_allowance_summary(res.name)["total_allocated"], 0)
+
+	def test_reconcile_backfills_a_separately_sold_addon(self):
+		plan = self.plan()
+		plan.package_elements[0].included_in_rate = 0
+		paid, bill = self.post(plan)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": paid.name})
+		self.assertTrue(any(c.idempotency_key == row.idempotency_key for c in bill.charges))
+		frappe.db.delete("Folio Ledger Entry", {"ledger": "Package", "source_name": row.name})
+		frappe.db.delete("Reservation Package Allowance", {"name": row.name})
+		self.apply_preview(paid)
+		summary = packages.package_allowance_summary(paid.name)
+		self.assertEqual(summary["total_allocated"], 20)
+		self.assertTrue(summary["ledger_tie"]["in_sync"])
 
 	def test_reconcile_plan_switch_preserves_single_open_entitlement(self):
 		res = self.advance_stay()
@@ -383,8 +395,9 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		self.assertEqual(packages.reconcile_package_allowances(res.name)["preview_digest"], first)
 		res.db_set("adults", 3)
 		for digest in (first, None):
-			with self.assertRaises(frappe.TimestampMismatchError):
+			with self.assertRaises(frappe.TimestampMismatchError) as conflict:
 				packages.reconcile_package_allowances(res.name, "apply", preview_digest=digest)
+			self.assertEqual(conflict.exception.http_status_code, 409)
 		self.assertFalse(frappe.db.exists("Reservation Package Allowance", {"reservation": res.name}))
 		self.apply_preview(res)
 		self.assertEqual(packages.package_allowance_summary(res.name)["total_allocated"], 60)

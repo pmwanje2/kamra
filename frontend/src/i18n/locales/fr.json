@@ -8385,5 +8385,7 @@
   "creates credit": "crée un avoir",
   "Send for approval": "Envoyer pour approbation",
   "Post credit": "Comptabiliser l’avoir",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "L’hôtel devrait alors {after} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, faites approuver cet avoir par un responsable, puis effectuez le remboursement."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "L’hôtel devrait alors {after} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, faites approuver cet avoir par un responsable, puis effectuez le remboursement.",
+  "Unmatched ledger entries": "Écritures comptables sans correspondance",
+  "Confirm sale backing": "Confirmer la vente associée"
 }

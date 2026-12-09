@@ -7880,5 +7880,8 @@
   "creates credit": "产生客人贷方余额",
   "Send for approval": "提交审批",
   "Post credit": "贷项过账",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "这将使酒店欠客人 {after}。贷项会减少客人的欠款。如需退钱，请先由主管批准该贷项，然后再办理退款。"
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "这将使酒店欠客人 {after}。贷项会减少客人的欠款。如需退钱，请先由主管批准该贷项，然后再办理退款。",
+  "Unmatched ledger entries": "未匹配的账簿分录",
+  "Confirm sale backing": "确认对应销售",
+  "Remaining balance": "剩余额度"
 }

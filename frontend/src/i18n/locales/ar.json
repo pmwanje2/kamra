@@ -7911,5 +7911,8 @@
   "creates credit": "ينشئ رصيدًا دائنًا",
   "Send for approval": "إرسال للموافقة",
   "Post credit": "ترحيل القيد الدائن",
-  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "سيصبح الفندق مدينًا للنزيل بمبلغ {after}. يقلل القيد الدائن المبلغ المستحق على النزيل. لإعادة المال، يجب أن يوافق المشرف على القيد أولًا، ثم يمكنك رد المبلغ."
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "سيصبح الفندق مدينًا للنزيل بمبلغ {after}. يقلل القيد الدائن المبلغ المستحق على النزيل. لإعادة المال، يجب أن يوافق المشرف على القيد أولًا، ثم يمكنك رد المبلغ.",
+  "Unmatched ledger entries": "قيود دفتر الأستاذ غير المطابقة",
+  "Confirm sale backing": "تأكيد البيع المرتبط",
+  "Remaining balance": "الرصيد المتبقي"
 }
