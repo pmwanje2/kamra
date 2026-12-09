@@ -26,6 +26,7 @@ interface Pending {
   approvers: Approver[]
 }
 export interface RefundOptions {
+  treasury_only?: boolean
   due: number
   available?: number
   tenders: { row: string; mode: string; default_refund_mode?: string; refundable: number }[]
@@ -100,9 +101,9 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const caps = actions.filter(a => a.folio === folio && !a.hidden)
   const local = caps.some(a => a.id === "refund_local" && a.enabled)
   const request = caps.find(a => a.id === "request_refund")
-  const l1 = !cross && options.lanes.L1.enabled && amount <= options.lanes.L1.limit
+  const l1 = !options.treasury_only && !cross && options.lanes.L1.enabled && amount <= options.lanes.L1.limit
   const treasury = caps.some(a => a.id === "request_treasury_refund" && a.enabled)
-  const remoteApproval = !l1 && options.lanes.L2?.enabled === false && treasury
+  const remoteApproval = treasury && (options.treasury_only || (!l1 && options.lanes.L2?.enabled === false))
   const noTill = !local && (options.cash_modes ?? []).includes(mode) && !options.cash_payout.enabled
   const send = (lane: "desk" | "treasury") => run(async pin => {
     if (!source) return
