@@ -491,3 +491,37 @@ class GovernedRateTest(AuditTestCase):
 
 	def test_manual_posted_taxable_percent_levy_keeps_agreed_gross(self):
 		self.check_posted_percent_levy(auto_price=0, taxable=True)
+
+	def test_refund_reverses_two_payer_cents_on_a_settled_guest_window(self):
+		from kamra.tests.audit_fixtures import post_legacy_advance
+
+		stay, payer, guest = self.routed_room_night(70, "Percent")
+		def balances():
+			return tuple(frappe.db.get_value("Folio", name, "balance") for name in (payer, guest))
+
+		self.assertEqual(balances(), (70, 30))
+		post_legacy_advance(frappe.get_doc("Folio", guest), 30)
+		for rate, expected in ((100.01, (70.01, 0)), (100.02, (70.02, 0))):
+			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
+			             expected_modified=self.revision(stay.name), confirm_price=1)
+			self.assertEqual(balances(), expected)
+		self.assertEqual([(r.parent, r.amount) for r in charges(stay.name, "Rate Adjustment")],
+		                 [(payer, 0.01), (payer, 0.01)])
+
+		preview = self.as_user(fixtures.DESK, api.rate_override_preview, stay.name, 100)
+		# Exercise the actual posting even if a regression incorrectly requests a PIN.
+		approval = {"supervisor": fixtures.GM, "pin": "4321"} if preview["needs_credit_approval"] else {}
+		self.as_user(fixtures.DESK, api.set_agreed_rate, stay.name, 100, "RATE-PROMO",
+		             expected_modified=preview["expected_modified"], confirm_price=1, **approval)
+		self.assertEqual((preview["needs_credit_approval"], preview["credit_amount"], balances()),
+		                 (False, 0, (70, 0)))
+		refunds = [r for r in charges(stay.name, "Rate Adjustment") if r.amount < 0]
+		self.assertEqual(sum(r.amount for r in refunds), -0.02)
+		self.assertEqual({r.parent for r in refunds}, {payer})
+
+		# Undo only the most recent five-cent raise, then unwind the older two.
+		for rate, expected in ((100.02, (70.01, .01)), (100.04, (70.02, .02)),
+		                       (100.09, (70.06, .03)), (100.04, (70.02, .02)), (100, (70, 0))):
+			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
+			             expected_modified=self.revision(stay.name), confirm_price=1)
+			self.assertEqual(balances(), expected)
