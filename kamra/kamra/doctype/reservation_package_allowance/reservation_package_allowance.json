@@ -28,6 +28,7 @@
   "sb_amounts",
   "allocated_amount",
   "consumed_amount",
+  "remaining_amount",
   "column_break_b",
   "overage_amount",
   "breakage_amount",
@@ -217,6 +218,14 @@
    "fieldtype": "Check",
    "label": "Reconciled Sold Night",
    "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remaining_amount",
+   "fieldtype": "Currency",
+   "is_virtual": 1,
+   "label": "Remaining Amount",
+   "options": "Property:property:currency",
    "read_only": 1
   }
  ],

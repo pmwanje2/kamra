@@ -14,6 +14,7 @@
   "gl_code",
   "corrects_row",
   "idempotency_key",
+  "settlement_payment_rows",
   "transfer_group_key",
   "transfer_origin",
   "fixed_charge_key",
@@ -90,7 +91,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Charge Type",
-   "options": "Room\nMeal Plan\nFood & Beverage\nMinibar\nLaundry\nSpa\nTaxi\nEarly Check-in\nLate Checkout\nEarly Departure\nCleaning Fee\nExtra Guests\nPet Charge\nRoom Levy\nDiscount\nMisc\nAllowance\nRate Adjustment\nOpening Balance\nOutlet Tip",
+   "options": "Room\nMeal Plan\nFood & Beverage\nMinibar\nLaundry\nSpa\nTaxi\nEarly Check-in\nLate Checkout\nEarly Departure\nCleaning Fee\nExtra Guests\nPet Charge\nRoom Levy\nDiscount\nMisc\nAllowance\nRate Adjustment\nOpening Balance\nOutlet Tip\nExchange Difference\nPayment Difference",
    "reqd": 1
   },
   {
@@ -120,6 +121,14 @@
    "label": "Idempotency Key",
    "hidden": 1,
    "search_index": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "settlement_payment_rows",
+   "fieldtype": "Long Text",
+   "label": "Settlement Payment Rows",
+   "hidden": 1,
    "read_only": 1,
    "no_copy": 1
   },

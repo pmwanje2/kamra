@@ -1,0 +1,19 @@
+{
+ "doctype": "DocType",
+ "name": "Outlet Package Redemption",
+ "module": "Kamra",
+ "engine": "InnoDB",
+ "field_order": ["source_ref", "reservation", "service_date", "outlet", "allocations", "returns", "return_requests", "transfers", "legacy_request"],
+ "fields": [
+  {"fieldname": "source_ref", "label": "Source Reference", "fieldtype": "Data", "reqd": 1},
+  {"fieldname": "reservation", "label": "Reservation", "fieldtype": "Link", "options": "Reservation", "search_index": 1, "reqd": 1},
+  {"fieldname": "service_date", "label": "Service Date", "fieldtype": "Date", "reqd": 1},
+  {"fieldname": "outlet", "label": "Outlet", "fieldtype": "Data"},
+  {"fieldname": "allocations", "label": "Allocations", "fieldtype": "Long Text", "reqd": 1},
+  {"fieldname": "return_requests", "label": "Return Requests", "fieldtype": "Long Text"},
+  {"fieldname": "transfers", "label": "Overage Transfers", "fieldtype": "Long Text"},
+  {"fieldname": "legacy_request", "label": "Consumption Request", "fieldtype": "Long Text"},
+  {"fieldname": "returns", "label": "Returns", "fieldtype": "Long Text"}
+ ],
+ "permissions": [{"role": "System Manager", "read": 1}]
+}

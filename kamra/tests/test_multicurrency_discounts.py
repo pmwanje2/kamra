@@ -134,6 +134,7 @@ class MultiCurrencyDiscountHarness(QuotePatches, RateMatrixHarness):
 			),
 			"kamra.ledger": stub_module(
 				"kamra.ledger",
+				list_exchange_rates=lambda prop: {"business_date": "2026-12-01", "posting_rates": []},
 				ensure_default_reason_codes=lambda: None,
 				code_for_charge_type=lambda _charge_type: None,
 				_currency_places=lambda prop: {"UGX": 0, "JPY": 0, "KWD": 3}.get(

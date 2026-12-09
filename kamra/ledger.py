@@ -18,6 +18,7 @@ from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 from kamra.authz import INVOICE_CORRECTION_ROLES, PROFORMA_GENERATION_ROLES, require_roles
 from kamra.business_date import get_business_date
 from kamra.erp_books import erp_screens, kept_in_erp, receivables_source, refuse_kept_in_erp
+from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES, is_settlement_charge
 
 CHARGE_TYPE_TO_CODE = {
 	"Room": ("1000", "Room Charge", "Rooms", "Room"),
@@ -42,6 +43,8 @@ CHARGE_TYPE_TO_CODE = {
 	# a later rate change or correction on a night already charged: room
 	# revenue, posted on the business date (folio.post_rate_lines)
 	"Rate Adjustment": ("1010", "Room Rate Adjustment", "Rooms", "Rate Adjustment"),
+	"Exchange Difference": ("9400", "Exchange Difference", "Non-Revenue", "Exchange Difference"),
+	"Payment Difference": ("9410", "Payment Difference", "Non-Revenue", "Payment Difference"),
 	"Outlet Tip": ("9300", "Outlet Tip", "Non-Revenue", "Outlet Tip"),
 	"Discount": ("9000", "Discount", "Adjustment", "Discount"),
 	"Misc": ("8000", "Miscellaneous", "Other", "Misc"),
@@ -95,8 +98,8 @@ def ensure_default_transaction_codes() -> None:
 		_insert_shared_code({
 			"code": code,
 			"description": desc,
-			"tax_exempt": int(charge_type == "Outlet Tip"),
-			"txn_type": "Non-Revenue" if charge_type == "Outlet Tip" else "Adjustment" if charge_type in (
+			"tax_exempt": int(group == "Non-Revenue"),
+			"txn_type": "Non-Revenue" if group == "Non-Revenue" else "Adjustment" if charge_type in (
 				"Discount", "Allowance", "Opening Balance")
 			            else "Tax" if charge_type == "Room Levy" else "Revenue",
 			"revenue_group": group,
@@ -203,6 +206,12 @@ def assert_transaction_code_property(code: str, code_property: str | None,
 			frappe._("Transaction code {0} belongs to another property.").format(code))
 
 
+def _ordinary_charge_code(code):
+	if code in SETTLEMENT_CHARGE_TYPES:
+		frappe.throw(frappe._("This transaction code is reserved for settlement differences."))
+	return code
+
+
 def resolve_transaction_code(charge_type: str, *,
                              transaction_code: str | None = None,
                              is_alcohol: int = 0,
@@ -223,7 +232,8 @@ def resolve_transaction_code(charge_type: str, *,
 		frappe.throw(frappe._("HSP-RC-TIP: This code is reserved for outlet tips."))
 	if not code:
 		if seed_defaults:
-			return beverage_transaction_code(property) if cint(is_alcohol) else code_for_charge_type(charge_type)
+			code = beverage_transaction_code(property) if cint(is_alcohol) else code_for_charge_type(charge_type)
+			return _ordinary_charge_code(code)
 		if cint(is_alcohol):
 			code = beverage_transaction_code(property, seed_defaults=False)
 		else:
@@ -231,6 +241,7 @@ def resolve_transaction_code(charge_type: str, *,
 			if not default:
 				return None
 			code = default[0]
+	_ordinary_charge_code(code)
 	if seed_defaults and code in (tip_code, DEFAULT_BEVERAGE_CODE) and not frappe.db.exists("Transaction Code", code):
 		ensure_default_transaction_codes()
 	row = frappe.db.get_value(
@@ -278,6 +289,16 @@ def stamp_gl_codes(folio_doc) -> None:
 			c.transaction_code = (
 				beverage_transaction_code(folio_doc.property) if cint(c.get("is_alcohol"))
 				else code_for_charge_type(c.charge_type or "Misc"))
+		if c.transaction_code in SETTLEMENT_CHARGE_TYPES and not is_settlement_charge(c):
+			# A historical sale can use a code now reserved for clearing. Its
+			# compensating void must reverse the account actually posted.
+			if old and c is folio_doc.flags.get("kamra_pending_charge_void"):
+				original = next((row for row in old.charges if row.name == c.reversal_of), None)
+				if (original and original.transaction_code == c.transaction_code
+						and original.charge_type == c.charge_type and _money(c.amount) == -_money(original.amount)):
+					c.gl_code = original.gl_code
+					continue
+			_ordinary_charge_code(c.transaction_code)
 		if not c.gl_code:
 			c.gl_code = gl_code_of(c.transaction_code)
 	for p in folio_doc.payments:
@@ -341,7 +362,8 @@ def record_package_allowance(res, allowance, *, credit=0, debit=0, opening=0, br
 	source = {"source_doctype": "Reservation Package Allowance", "source_name": allowance}
 	common = dict(property=res.property, folio=folio, ledger="Package", **source)
 	# Pre-upgrade entitlements have no credit. Bring forward only their outstanding amount.
-	if opening and not frappe.db.exists("Folio Ledger Entry", {"ledger": "Package", **source}):
+	if opening and not frappe.db.get_value("Folio Ledger Entry", {"ledger": "Package", **source},
+	                                    "name", for_update=True):
 		write_ledger_entry(**common, credit=opening, transaction_code="1400", description=frappe._("Opening package allowance"))
 	write_ledger_entry(**common, credit=credit, debit=debit, transaction_code="1410" if breakage else "1400",
 	                   description=frappe._("Package breakage") if breakage else frappe._("Package allowance"))
@@ -504,8 +526,8 @@ def ledger_charges(folio_doc, rows, session: str | None = None) -> None:
 	record_charge_ledger - the path for automatic postings (room nights,
 	meal plans, levies, policy fees, cleaning fees, add-ons, POS). A row
 	already on the ledger is skipped, so a caller can never double post.
-	Like a manual charge, a ledger failure is logged, not raised: the
-	folio line stands and the backfill patch can pick it up."""
+	Rate adjustments must commit with their ledger entry. For other charges
+	the backfill patch can pick up a logged failure."""
 	posted_any = False
 	failed_any = False
 	for row in rows:
@@ -519,6 +541,8 @@ def ledger_charges(folio_doc, rows, session: str | None = None) -> None:
 			record_charge_ledger(folio_doc, row.as_dict(), session=session)
 			posted_any = True
 		except Exception:
+			if row.get("charge_type") == "Rate Adjustment":
+				raise
 			failed_any = True
 			frappe.log_error(title="ledger charge write failed")
 	if posted_any and not failed_any:
@@ -3042,6 +3066,7 @@ def settlement_rate(property: str, currency: str, day) -> dict:
 	"""The approved posting rate and its inclusive validity window."""
 	from frappe import _
 	from frappe.utils import add_days
+
 	from kamra.pricing import posting_fx_rate, workflow_state_field
 
 	quote = posting_fx_rate(property, currency, day)

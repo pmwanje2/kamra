@@ -15,7 +15,7 @@ import re
 import unicodedata
 from collections import defaultdict
 from datetime import timedelta
-from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -393,6 +393,37 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 	}
 
 
+def _transfer_redemptions_to_folio(res, row, excess, folios):
+	"""Move the most recent outstanding sale amounts first, retaining the exact charge for returns."""
+	stay = frappe.get_doc("Reservation", res.name)
+	day = get_business_date(res.property)
+	sales = frappe.qb.get_query(_REDEMPTION, filters={"reservation": res.name},
+		fields=["name", "allocations", "returns", "transfers"], order_by="creation desc, name desc",
+		for_update=True, ignore_permissions=True).run(as_dict=True)
+	for sale in sales:
+		original = _dec(json.loads(sale.allocations).get(row.name))
+		if not original:
+			continue
+		returned = sum(_dec(refund.get(row.name)) for refund in json.loads(sale.returns or "{}").values())
+		transfers = json.loads(sale.transfers or "{}")
+		history = transfers.setdefault(row.name, [])
+		on_folio = sum(_dec(t["amount"]) - _dec(t["credited"]) for t in history)
+		moved = min(excess, original - returned - on_folio)
+		if moved <= 0:
+			continue
+		key = f"pkgover:{sale.name}:{frappe.generate_hash(length=16)}"
+		_post_allowance_overage(stay, row.transaction_code, row.charge_type, row.element_name,
+			moved, day, key=key, folios=folios)
+		history.append({"key": key, "amount": str(moved), "credited": "0"})
+		frappe.db.set_value(_REDEMPTION, sale.name, "transfers", json.dumps(transfers))
+		excess -= moved
+		if not excess:
+			return
+	# Consumption posted anonymously or before sale records existed.
+	_post_allowance_overage(stay, row.transaction_code, row.charge_type, row.element_name,
+		excess, day, folios=folios)
+
+
 def _adjust_provision(res, row, amount, *, void=False, folios=None):
 	"""Reconcile an unsold preview. Any spend above the revised sale becomes outlet overage."""
 	from kamra.ledger import record_package_allowance
@@ -405,9 +436,7 @@ def _adjust_provision(res, row, amount, *, void=False, folios=None):
 		return
 
 	if excess:
-		stay = frappe.get_doc("Reservation", res.name)
-		_post_allowance_overage(stay, row.transaction_code, row.charge_type, row.element_name,
-			excess, get_business_date(res.property), folios=folios)
+		_transfer_redemptions_to_folio(res, row, excess, folios)
 		# Undo only the redemption transferred to the folio. Preserve its POS reference.
 		record_package_allowance(res, row.name, credit=excess)
 	record_package_allowance(res, row.name, credit=max(delta, 0), debit=max(-delta, 0))
@@ -609,7 +638,9 @@ def post_package_night_split(
 
 
 def _get_reservation_checked(reservation: str, *, for_update=False):
-	if not frappe.db.exists("Reservation", reservation):
+	# get_doc also checks existence. A separate plain read here would start
+	# a repeatable-read snapshot before the writer acquires the stay lock.
+	if not reservation:
 		frappe.throw(_("Reservation {0} not found.").format(reservation), frappe.DoesNotExistError)
 	res = frappe.get_doc("Reservation", reservation, for_update=for_update)
 	assert_property_access(res.property)
@@ -664,6 +695,22 @@ def _post_allowance_overage(res, code, charge_type, label, amount, date, *, key=
 	return target
 
 
+def _locked_allowances(res):
+	return frappe.db.sql(
+		"""
+		SELECT name, creation, business_date, consumption_day, consumption_date, valid_until, element_name, element_type,
+		       transaction_code, charge_type, allocated_amount,
+		       consumed_amount, overage_amount, status, consumed_refs
+		FROM `tabReservation Package Allowance`
+		WHERE reservation = %(res)s AND property = %(prop)s
+		ORDER BY COALESCE(valid_until, business_date) ASC, COALESCE(consumption_date, business_date), creation, name
+		FOR UPDATE
+		""",
+		{"res": res.name, "prop": res.property},
+		as_dict=True,
+	)
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "F&B Manager", "POS Integrator", "Kamra Agent")
 def consume_package_allowance(
@@ -676,8 +723,6 @@ def consume_package_allowance(
 	element_type: str | None = None,
 ) -> dict:
 	"""Apply an outlet charge against open package allowances; post ONLY excess to the folio."""
-	from kamra.ledger import record_package_allowance
-
 	res = _get_reservation_checked(reservation, for_update=True)
 	if res.status != "Checked In":
 		frappe.throw(_("Package credit can only be redeemed during a checked-in stay."))
@@ -696,19 +741,7 @@ def consume_package_allowance(
 	if bd == open_day:
 		from kamra.folio import refresh_allowances
 		refresh_allowances(res, bd)
-	all_rows = frappe.db.sql(
-		"""
-		SELECT name, business_date, consumption_day, consumption_date, valid_until, element_name, element_type,
-		       transaction_code, charge_type, allocated_amount,
-		       consumed_amount, overage_amount, status, consumed_refs
-		FROM `tabReservation Package Allowance`
-		WHERE reservation = %(res)s AND property = %(prop)s
-		ORDER BY COALESCE(valid_until, business_date) ASC, business_date ASC, name ASC
-		FOR UPDATE
-		""",
-		{"res": res.name, "prop": res.property},
-		as_dict=True,
-	)
+	all_rows = _locked_allowances(res)
 
 	carry_forward = _carries_forward_within_stay(res)
 	service_day = getdate(bd)
@@ -741,6 +774,25 @@ def consume_package_allowance(
 		)
 
 	if src_ref:
+		sale = _redemption_record(src_ref)
+		if sale:
+			original = json.loads(sale.allocations)
+			legacy = json.loads(sale.legacy_request or "{}")
+			expected = _dec(legacy["amount"]) if legacy else sum(map(Decimal, original.values()))
+			if legacy:
+				scope_matches = transaction_code == legacy["code"] and element_type == legacy["type"]
+			else:
+				scope_matches = all(
+					(not transaction_code or transaction_code == r.transaction_code)
+					and (not element_type or element_type == r.element_type)
+					for r in all_rows if r.name in original
+				)
+			date_matches = legacy["business_date"] == bd if legacy else getdate(sale.service_date) == service_day
+			if sale.reservation != res.name or req_amount != expected or not scope_matches or not date_matches:
+				frappe.throw(_("Conflicting redemption for this source reference."))
+			return {"reservation": res.name, "absorbed": 0.0, "guest_overage": 0.0,
+			        "remaining_allowance": float(_remaining_open(all_rows)), "overage_folio": legacy.get("folio"),
+			        "allowance_rows": [], "already_consumed": True}
 		existing_folio = _standing_charge_folio(overage_key) if overage_key else None
 		ref_already_recorded = any(src_ref in _parse_consumed_refs(r.get("consumed_refs")) for r in all_rows)
 		if existing_folio or ref_already_recorded:
@@ -755,8 +807,6 @@ def consume_package_allowance(
 			}
 
 	rows = [r for r in all_rows if r.status == "Open" and _matches_scope(r)]
-	if any(not row.valid_until for row in rows):
-		rows.sort(key=lambda row: (getdate(row.valid_until or row.business_date), getdate(row.business_date), row.name))
 
 	remaining_to_cover = req_amount
 	absorbed_total = Decimal(0)
@@ -766,31 +816,8 @@ def consume_package_allowance(
 	resolved_ct = None
 	resolved_el_name = None
 
-	for r in rows:
-		alloc = _quantize(r.allocated_amount, unit)
-		cons = _quantize(r.consumed_amount, unit)
-		avail = max(Decimal(0), alloc - cons)
-		if avail <= 0:
-			continue
-		take = min(remaining_to_cover, avail)
-		new_cons = _quantize(cons + take, unit)
-		new_status = "Consumed" if new_cons >= alloc else "Open"
-		updates: dict = {"consumed_amount": float(new_cons), "status": new_status}
-		if src_ref:
-			refs = _parse_consumed_refs(r.get("consumed_refs"))
-			if src_ref not in refs:
-				refs.append(src_ref)
-			updates["consumed_refs"] = json.dumps(refs)
-			r.consumed_refs = updates["consumed_refs"]
-		frappe.db.set_value(
-			"Reservation Package Allowance",
-			r.name,
-			updates,
-			update_modified=True,
-		)
-		record_package_allowance(res, r.name, debit=take, opening=avail)
-		r.consumed_amount = float(new_cons)
-		r.status = new_status
+	for r, take, avail in _allocation_plan(res, rows, req_amount, unit, carry_forward):
+		_debit_allowance(res, r, take, avail, src_ref)
 		absorbed_total += take
 		remaining_to_cover -= take
 		last_row_name = r.name
@@ -800,11 +827,9 @@ def consume_package_allowance(
 		touched_rows.append({
 			"name": r.name,
 			"absorbed": float(take),
-			"remaining": float(max(Decimal(0), alloc - new_cons)),
-			"status": new_status,
+			"remaining": float(avail - take),
+			"status": r.status,
 		})
-		if remaining_to_cover <= 0:
-			break
 
 	guest_overage = _quantize(remaining_to_cover, unit)
 	overage_folio = None
@@ -825,6 +850,12 @@ def consume_package_allowance(
 		resolved_ct = resolved_ct or _ELEMENT_TYPE_CHARGE_TYPE.get(element_type or "", "Misc")
 		overage_folio = _post_allowance_overage(res, resolved_code, resolved_ct,
 			description or resolved_el_name or resolved_ct, guest_overage, bd, key=overage_key)
+
+	if src_ref:
+		amounts = {row["name"]: str(_quantize(row["absorbed"], unit)) for row in touched_rows}
+		_save_redemption(res, src_ref, amounts, service_day, None, legacy={
+			"business_date": bd, "amount": str(req_amount), "type": element_type, "code": transaction_code, "folio": overage_folio,
+		})
 
 	remaining_allowance = _remaining_open(all_rows)
 
@@ -1617,3 +1648,292 @@ def _allowance_reconciliation_plan(res, *, apply):
 	payload = json.dumps([res.name, res.status, str(today), result, terms], sort_keys=True, default=str)
 	result["preview_digest"] = hashlib.sha256(payload.encode()).hexdigest()
 	return result, writes
+
+
+_OUTLET_ROLES = ("POS Integrator", "Hotel Admin", "Front Desk", "Kamra Agent")
+_REDEMPTION = "Outlet Package Redemption"
+
+
+def _redemption_id(source_ref):
+	if not isinstance(source_ref, str) or not source_ref.strip() or len(source_ref) > 140:
+		frappe.throw(_("Provide a source reference of up to 140 characters."))
+	return hashlib.sha256(source_ref.encode()).hexdigest()
+
+
+def _redemption_record(source_ref):
+	return frappe.db.get_value(_REDEMPTION, _redemption_id(source_ref),
+		["reservation", "service_date", "outlet", "allocations", "legacy_request"], as_dict=True, for_update=True)
+
+
+def _save_redemption(res, source_ref, amounts, day, outlet, legacy=None):
+	frappe.get_doc({
+		"doctype": _REDEMPTION, "source_ref": source_ref, "reservation": res.name, "service_date": day,
+		"outlet": outlet, "allocations": json.dumps(amounts), "legacy_request": json.dumps(legacy) if legacy else None,
+	}).insert(ignore_permissions=True, set_name=_redemption_id(source_ref))
+
+
+def _debit_allowance(res, row, amount, available, source_ref):
+	from kamra.ledger import record_package_allowance
+
+	updates = {"consumed_amount": float(_dec(row.consumed_amount) + amount),
+	           "status": "Consumed" if amount == available else "Open"}
+	if source_ref:
+		refs = _parse_consumed_refs(row.get("consumed_refs"))
+		updates["consumed_refs"] = json.dumps([*refs, source_ref])
+	record_package_allowance(res, row.name, debit=amount, opening=available)
+	frappe.db.set_value("Reservation Package Allowance", row.name, updates, update_modified=True)
+	row.update(updates)
+
+
+def _expiry_order(row, res, carry):
+	_start, end = _consumption_window(row, res.check_out_date, carry)
+	return getdate(row.valid_until or end), getdate(row.consumption_date or row.business_date), row.creation, row.name
+
+
+def _allocation_plan(res, eligible_rows, total, unit, carry):
+	for row in sorted(eligible_rows, key=lambda r: _expiry_order(r, res, carry)):
+		available = _quantize(row.allocated_amount, unit) - _quantize(row.consumed_amount, unit)
+		take = min(total, available)
+		if take > 0:
+			yield row, take, available
+			total -= take
+		if not total:
+			break
+
+
+def _outlet_amounts(lines, unit):
+	if isinstance(lines, str):
+		try:
+			lines = json.loads(lines)
+		except ValueError:
+			frappe.throw(_("Invalid allocation JSON."))
+	if not isinstance(lines, list) or not lines:
+		frappe.throw(_("Provide a non-empty list of allowance allocations."))
+	amounts = {}
+	for line in lines:
+		row = line.get("row") if isinstance(line, dict) else None
+		if not isinstance(row, str) or not row.strip() or row in amounts:
+			frappe.throw(_("Each allocation must identify a distinct allowance row."))
+		try:
+			amount = _quantize(line.get("amount"), unit)
+		except (ValueError, InvalidOperation):
+			frappe.throw(_("Invalid allocation amount."))
+		if not amount.is_finite() or amount <= 0:
+			frappe.throw(_("Allocation amounts must be positive after currency rounding."))
+		amounts[row] = str(amount)
+	return dict(sorted(amounts.items()))
+
+
+def _outlet_row(res, name):
+	row = frappe.get_doc("Reservation Package Allowance", name, for_update=True)
+	if row.name != name or row.reservation != res.name or row.property != res.property:
+		frappe.throw(_("Invalid allowance row for this reservation."))
+	return row
+
+
+def _outlet_result(source_ref, amounts):
+	return {"source_ref": source_ref, "allocations": [{"row": row, "amount": float(value)} for row, value in amounts.items()]}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles(*_OUTLET_ROLES)
+def apply_outlet_redemption(reservation: str, allocations, source_ref: str, service_date: str, outlet: str):
+	"""Debit the specified allowances, rejecting the entire sale if any line cannot be covered.
+
+	On a database snapshot conflict, retry the same source_ref in a fresh transaction.
+	"""
+	source_ref = (source_ref or "").strip()
+	res = _get_reservation_checked(reservation, for_update=True)
+	unit = minor_unit(res.property)
+	amounts = _outlet_amounts(allocations, unit)
+	if not service_date or not outlet or not outlet.strip() or len(outlet) > 140:
+		frappe.throw(_("Provide a service date and outlet."))
+	day = getdate(service_date)
+	sale = _redemption_record(source_ref)
+	if sale:
+		if (sale.reservation != res.name or getdate(sale.service_date) != day
+				or (not sale.legacy_request and sale.outlet != outlet) or json.loads(sale.allocations) != amounts):
+			frappe.throw(_("Conflicting redemption for this source reference."))
+		return _outlet_result(source_ref, amounts)
+	if res.status != "Checked In":
+		frappe.throw(_("Package credit can only be redeemed during a checked-in stay."))
+
+	carry = _carries_forward_within_stay(res)
+	open_day = getdate(get_business_date(res.property))
+	rows = _locked_allowances(res)
+	if any(source_ref in _parse_consumed_refs(row.consumed_refs) for row in rows) or _standing_charge_folio(
+		f"pkgover:{res.name}:{source_ref}"
+	):
+		frappe.throw(_("Conflicting redemption for this source reference."))
+
+	# Only credits for the same transaction code and element type are interchangeable.
+	pools = {}
+	targets = {}
+	for row in rows:
+		start, end = _consumption_window(row, res.check_out_date, carry)
+		if row.status != "Open" or not start or not start <= day <= end or open_day > end:
+			continue
+		pool = (row.transaction_code, row.element_type)
+		pools.setdefault(pool, []).append(row)
+		if row.name in amounts:
+			targets[pool] = targets.get(pool, Decimal(0)) + Decimal(amounts[row.name])
+
+	plan = [line for pool, total in targets.items()
+	        for line in _allocation_plan(res, pools[pool], total, unit, carry)]
+	if {row.name: take for row, take, _avail in plan} != {name: Decimal(v) for name, v in amounts.items()}:
+		frappe.throw(_("Allocate available package credit in expiry order."))
+
+	_save_redemption(res, source_ref, amounts, day, outlet)
+	for row, take, available in plan:
+		_debit_allowance(res, row, take, available, source_ref)
+	return _outlet_result(source_ref, amounts)
+
+
+def _live_overage_parts(res, transfer):
+	"""Lock each billing window and reconcile its standing charges and earlier credits."""
+	from kamra.folio import void_pairs
+
+	parents = frappe.qb.get_query("Folio Charge", filters={"idempotency_key": transfer["key"]},
+		fields=["parent"], for_update=True, ignore_permissions=True).run()
+	parts = []
+	for parent in sorted({p for p, in parents}):
+		folio = frappe.get_doc("Folio", parent, for_update=True)
+		voided = void_pairs(folio)
+		live = [line for line in folio.charges if line.name not in voided]
+		credits = {}
+		for line in live:
+			if line.corrects_row:
+				credits[line.corrects_row] = credits.get(line.corrects_row, Decimal(0)) - _dec(line.amount)
+		for line in live:
+			if line.idempotency_key != transfer["key"]:
+				continue
+			if folio.property != res.property or line.reservation != res.name:
+				frappe.throw(_("Check the billing window and reconcile the transferred outlet charge before retrying."))
+			prior = credits.get(line.name, Decimal(0))
+			if not 0 <= prior <= _dec(line.amount) or _dec(line.amount) <= 0:
+				frappe.throw(_("Check the billing window and reconcile the transferred outlet charge before retrying."))
+			if folio.status == "Closed" and prior < _dec(line.amount):
+				frappe.throw(_("Reopen the settled folio before returning the outlet charge."))
+			parts.append((folio, line, prior))
+
+	# A missing or voided part, or a previous credit left on another window,
+	# cannot be counted as money returned by this request.
+	if (sum(_dec(line.amount) for _folio, line, _prior in parts) != _dec(transfer["amount"])
+			or sum(prior for _folio, _line, prior in parts) != _dec(transfer["credited"])):
+		frappe.throw(_("Check the billing window and reconcile the transferred outlet charge before retrying."))
+	return parts
+
+
+def _refund_transfers(res, history, requested):
+	"""Credit live portions on their current folios with their posted tax."""
+	from kamra.folio import save_folios
+
+	unit = minor_unit(res.property)
+	total = Decimal(0)
+	for transfer in history:
+		original = Decimal(transfer["amount"])
+		prior = Decimal(transfer["credited"])
+		amount = min(requested - total, original - prior)
+		if not amount:
+			continue
+		left = amount
+		touched = {}
+		for folio, charge, credited in _live_overage_parts(res, transfer):
+			base = _dec(charge.amount)
+			cut = min(left, base - credited)
+			if not cut:
+				continue
+			tax = _dec(charge.gst_amount)
+			tax_credit = _quantize(tax * (credited + cut) / base, unit) - _quantize(tax * credited / base, unit)
+			folio.append("charges", {
+				"posting_date": get_business_date(res.property), "reservation": res.name,
+				"charge_type": charge.charge_type, "transaction_code": charge.transaction_code,
+				"description": _("Outlet package return"), "qty": 1, "rate": -float(cut),
+				"amount": -float(cut), "gst_rate": charge.gst_rate, "gst_amount": -float(tax_credit),
+				"tax_as_posted": 1, "corrects_row": charge.name,
+			})
+			touched[folio.name] = folio
+			left -= cut
+			if not left:
+				break
+		save_folios(touched)
+		transfer["credited"] = str(prior + amount)
+		total += amount
+		if total == requested:
+			break
+	return total
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles(*_OUTLET_ROLES)
+def reverse_outlet_redemption(source_ref: str, lines=None, return_ref: str | None = None):
+	"""Return unrefunded sale amounts. Each partial return requires a stable transaction reference."""
+	from kamra.folio import payment_savepoint
+
+	# A later allocation can fail after an earlier window has been credited.
+	with payment_savepoint():
+		return _reverse_outlet_redemption(source_ref, lines, return_ref)
+
+
+def _reverse_outlet_redemption(source_ref, lines, return_ref):
+	from kamra.ledger import record_package_allowance
+
+	source_ref = (source_ref or "").strip()
+	key = _redemption_id(source_ref)
+	reservation = frappe.db.get_value(_REDEMPTION, key, "reservation")
+	if not reservation:
+		frappe.throw(_("Unknown redemption source reference."))
+	res = _get_reservation_checked(reservation, for_update=True)
+	sale = frappe.get_doc(_REDEMPTION, key, for_update=True)
+	original = json.loads(sale.allocations)
+	requested = original if lines is None else _outlet_amounts(lines, minor_unit(res.property))
+	if not requested.keys() <= original.keys():
+		frappe.throw(_("Return lines must belong to the original redemption."))
+	requests = json.loads(sale.return_requests or "{}")
+	returns = json.loads(sale.returns or "{}")
+	payload = None if lines is None else requested
+	if return_ref is None:
+		return_key = "full" if lines is None else json.dumps(requested)
+		if lines is not None and return_key not in returns:
+			frappe.throw(_("Provide a return reference for a partial return."))
+	else:
+		return_key = "ref:" + _redemption_id(return_ref)
+	if return_key in returns:
+		if return_key in requests and requests[return_key] != payload:
+			frappe.throw(_("Conflicting return for this return reference."))
+		return _outlet_result(source_ref, returns[return_key])
+
+	open_day = getdate(get_business_date(res.property))
+	carry = _carries_forward_within_stay(res)
+	transfers = json.loads(sale.transfers or "{}")
+	applied = {}
+	for name, value in requested.items():
+		prior = sum(_dec(refund.get(name)) for refund in returns.values())
+		amount = min(Decimal(value), Decimal(original[name]) - prior)
+		if amount <= 0:
+			continue
+		row = _outlet_row(res, name)
+		applied[name] = str(amount)
+		guest_credit = _refund_transfers(res, transfers.get(name, []), amount)
+		if guest_credit:
+			frappe.db.set_value(row.doctype, name, "overage_amount", _dec(row.overage_amount) - guest_credit)
+			amount -= guest_credit
+			if not amount:
+				continue
+		if row.status not in ("Open", "Consumed", "Settled") or amount > _dec(row.consumed_amount):
+			frappe.throw(_("The returned amount exceeds the recorded consumption on {0}.").format(name))
+		updates = {"consumed_amount": _dec(row.consumed_amount) - amount, "status": "Open"}
+		record_package_allowance(res, name, credit=amount)
+		# Older audits leave fully consumed rows marked Consumed after expiry.
+		_start, end = _consumption_window(row, res.check_out_date, carry)
+		if row.status == "Settled" or res.status != "Checked In" or not end or open_day > end:
+			breakage = amount + row.remaining_amount
+			record_package_allowance(res, name, debit=breakage, breakage=True)
+			updates.update(status="Settled", settled_on=row.settled_on or open_day,
+			               breakage_amount=_dec(row.breakage_amount) + breakage)
+		frappe.db.set_value(row.doctype, name, updates)
+	returns[return_key] = applied
+	requests[return_key] = payload
+	frappe.db.set_value(_REDEMPTION, key, {"returns": json.dumps(returns), "return_requests": json.dumps(requests),
+	                                      "transfers": json.dumps(transfers)})
+	return _outlet_result(source_ref, applied)

@@ -7917,5 +7917,14 @@
   "Remaining balance": "الرصيد المتبقي",
   "Check meal period": "تحقّق من فترة الوجبة",
   "Backing sale voided": "أُلغيت عملية البيع المرتبطة",
-  "Allowance capped at {amount} of {requested}": "حُدّد المخصص بمبلغ {amount} من أصل {requested}"
+  "Allowance capped at {amount} of {requested}": "حُدّد المخصص بمبلغ {amount} من أصل {requested}",
+  "Already-charged nights": "الليالي المفوترة",
+  "Keep as charged": "إبقاء الرسوم كما هي",
+  "Post the difference today": "ترحيل الفرق اليوم",
+  "posts today {date}": "يُرحّل اليوم {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "تتطلب هذه الزيادة موافقة مدير الإيرادات أو مسؤول الفندق.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "يرجع فرق مبلغ هذه الإقامة إلى أسعار الصرف. استخدم تسوية الفرق عند تسجيل المغادرة.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "يتطلب إنشاء رصيد دائن للنزيل رمز التعريف الشخصي لمشرف آخر.",
+  "Night (before tax)": "الليلة (قبل الضريبة)",
+  "Total (including tax)": "الإجمالي (شامل الضريبة)"
 }

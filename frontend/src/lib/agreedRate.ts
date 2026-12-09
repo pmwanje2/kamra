@@ -50,6 +50,12 @@ export interface AgreedRatePreview {
   limit_pct: number
   /** a Revenue Manager / Hotel Admin sets any positive rate */
   can_set_rate: boolean
+  expected_modified?: string
+  needs_credit_approval?: boolean
+  needs_raise_approval?: boolean
+  charged_night_policy?: string
+  business_date?: string
+  charged_nights?: { nights: {date: string; charged: number; new: number; delta: number; fx_rate?: number; action: string}[] }
   raise_allowed?: boolean
   raise_limit_pct?: number
   allowed_currencies?: (string | {currency:string;status?:string})[]
@@ -58,7 +64,7 @@ export interface AgreedRatePreview {
   /** a desk cut over the property's limit: a supervisor signs it off */
   needs_supervisor: boolean
   needs_confirmation: boolean
-  nights: { date: string; rate: number }[]
+  nights: { date: string; rate: number; previous_rate?: number }[]
   /** who can sign it off here (Hotel Admin / Finance with a cashier PIN) */
   supervisors: { user: string; full_name: string }[]
   /** nights the new rate takes under the rate guardrail floor */
@@ -80,12 +86,13 @@ export interface AgreedRateRow {
 /** Each night: the rate the folio bills now, the agreed one, the difference. */
 export function agreedRateRows(
   current: { date: string; rate: number }[],
-  preview: Pick<AgreedRatePreview, "nights">,
+  preview: Pick<AgreedRatePreview, "nights" | "charged_nights"> & Partial<Pick<AgreedRatePreview, "current_nightly">>,
   currencyOrDecimals?: string | number,
 ): AgreedRateRow[] {
   const was = new Map(current.map((n) => [n.date, n.rate]))
+  const posted = new Map(preview.charged_nights?.nights.map(n => [n.date, n.charged]))
   return preview.nights.map((n) => {
-    const before = was.get(n.date) ?? 0
+    const before = n.previous_rate ?? posted.get(n.date) ?? was.get(n.date) ?? preview.current_nightly ?? 0
     return { date: n.date, was: before, now: n.rate, diff: roundMoney(n.rate - before, currencyOrDecimals) }
   })
 }
@@ -93,7 +100,7 @@ export function agreedRateRows(
 /** Whether Save can be pressed: a Rate Change reason code, and a supervisor
  * with their PIN when the desk's cut is over the limit or the reason code
  * needs one, or when the stay's discount on the new rate needs one (a full
- * comp, a manager's included). The desk never raises a rate. The server
+ * comp, a manager's included). Over-limit raises need independent approval. The server
  * checks all of it again. */
 export function agreedRateReady(s: {
   preview: AgreedRatePreview | null
@@ -104,7 +111,7 @@ export function agreedRateReady(s: {
 }): boolean {
   const p = s.preview
   if (!p || !s.reasonCode) return false
-  if (!p.can_set_rate && p.raises && !(p.raise_allowed ?? false)) return false
+  if (!p.can_set_rate && p.raises && !p.raise_allowed && !p.needs_raise_approval) return false
   return agreedRateNeedsSupervisor(p, s.codeNeedsSupervisor) ? !!s.supervisor && !!s.pin.trim() : true
 }
 
@@ -112,6 +119,6 @@ export function agreedRateReady(s: {
  * limit or its reason code needs one, or the stay's discount on the new rate
  * needs one (a full comp, a manager's included). */
 export function agreedRateNeedsSupervisor(p: AgreedRatePreview, codeNeedsSupervisor: boolean): boolean {
-  return !!p.discount_governance?.needs_supervisor
+  return !!p.needs_credit_approval || !!p.needs_raise_approval || !!p.discount_governance?.needs_supervisor
     || (!p.can_set_rate && (p.needs_supervisor || codeNeedsSupervisor))
 }

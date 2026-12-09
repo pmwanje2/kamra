@@ -844,9 +844,9 @@ export default function ReservationDetail({
               <Field label={translate("Pre-check-in")} value={d.precheckin_status} />
             )}
           </dl>
-          {d.actions.can_amend && (d.night_rates?.length ?? 0) > 0 && canAgreeRate && (
+          {d.actions.can_amend && ((d.night_rates?.length ?? 0) > 0 || d.can_adjust_charged_nights) && canAgreeRate && (
             <AgreedRatePanel reservation={name} nightRates={d.night_rates ?? []} current={d.discount}
-              canOverrideFixed={canOverrideFixed} reasonCategories={d.reason_categories}
+              fxResidual={d.fx_residual} canOverrideFixed={canOverrideFixed} reasonCategories={d.reason_categories}
               rateCurrency={isForeignStay ? rateCurrency : undefined}
               homeCurrency={homeCurrency || undefined}
               fxRate={stayFxRate}

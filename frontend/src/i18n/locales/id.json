@@ -1338,5 +1338,17 @@
   "Remaining balance": "Sisa saldo",
   "Check meal period": "Periksa waktu makan",
   "Backing sale voided": "Penjualan terkait dibatalkan",
-  "Allowance capped at {amount} of {requested}": "Kredit dibatasi hingga {amount} dari {requested}"
+  "Allowance capped at {amount} of {requested}": "Kredit dibatasi hingga {amount} dari {requested}",
+  "Already-charged nights": "Malam yang sudah ditagihkan",
+  "Keep as charged": "Pertahankan nilai tagihan",
+  "Post the difference today": "Bukukan selisih hari ini",
+  "posts today {date}": "dibukukan hari ini, {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Kenaikan ini memerlukan persetujuan Manajer Pendapatan atau Admin Hotel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "Selisih pada masa inap ini berasal dari kurs. Gunakan Hapus selisih saat check-out.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Pemberian kredit kepada tamu memerlukan PIN supervisor lain.",
+  "Approver": "Pemberi persetujuan",
+  "Charged": "Ditagihkan",
+  "before tax": "sebelum pajak",
+  "Night (before tax)": "Malam (sebelum pajak)",
+  "Total (including tax)": "Total (termasuk pajak)"
 }

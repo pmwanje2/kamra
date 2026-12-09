@@ -7952,5 +7952,14 @@
   "Remaining balance": "Saldo restante",
   "Check meal period": "Verificar el turno de comida",
   "Backing sale voided": "Venta asociada anulada",
-  "Allowance capped at {amount} of {requested}": "Asignación limitada a {amount} de {requested}"
+  "Allowance capped at {amount} of {requested}": "Asignación limitada a {amount} de {requested}",
+  "Already-charged nights": "Noches ya facturadas",
+  "Keep as charged": "Mantener lo facturado",
+  "Post the difference today": "Contabilizar la diferencia hoy",
+  "posts today {date}": "se contabiliza hoy {date}",
+  "Revenue Manager / Hotel Admin approval is required for this raise.": "Este aumento requiere la aprobación del responsable de ingresos o del administrador del hotel.",
+  "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "La diferencia de esta estancia se debe al tipo de cambio. Utilice Liquidar diferencia al registrar la salida.",
+  "Creating guest credit requires a distinct supervisor's PIN.": "Crear un saldo a favor del huésped requiere el PIN de otro supervisor.",
+  "Night (before tax)": "Noche (antes de impuestos)",
+  "Total (including tax)": "Total (impuestos incluidos)"
 }

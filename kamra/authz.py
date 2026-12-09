@@ -76,6 +76,7 @@ _PIN_HTTP_FIELDS = {
 	"kamra.api.move_room": {"pin_secret": "supervisor_pin"},
 	# Keep accepting the existing approval keys for older clients.
 	"kamra.api.post_discount": {"pin_secret": "pin", "pin": "pin"},
+	"kamra.api.set_agreed_rate": {"pin_secret": "pin", "pin": "pin", "supervisor_pin": "supervisor_pin"},
 	"kamra.api.decide_allowance": {
 		"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin",
 		"pin": "pin", "supervisor_pin": "supervisor_pin",
