@@ -1,11 +1,11 @@
 """Period statistics and settlement controls for the manager's report."""
 
 import frappe
-from frappe.utils import add_days, add_months, getdate
+from frappe.utils import add_days, getdate
 
 from kamra.ledger import _round_currency
+from kamra.room_supply import _long_term_spans, supply
 from kamra.room_supply import _room_block_spans as _room_block_spans
-from kamra.room_supply import supply
 
 
 def outlet_reconciliation(outlets, places):
@@ -27,9 +27,11 @@ def outlet_reconciliation(outlets, places):
 
 def _excluded_nights(spans, start, end, *, long_term=False):
 	"""USALI retains maintenance of up to six calendar months. Sellable excludes every blocked night."""
+	if long_term:
+		spans = _long_term_spans(spans)
 	stop = add_days(end, 1)
 	return sum(max(0, (min(hi, stop) - max(lo, start)).days)
-	           for _, lo, hi in spans if not long_term or hi > add_months(lo, 6))
+	           for _, lo, hi in spans)
 
 
 # Static query fragments for the two historical cutoffs. The PMS charge
@@ -56,7 +58,8 @@ def room_summary(property, start, end, inventory, rooms, rules, total, places):
 	counts = supply(property, start, end)
 	sellable = counts["sellable"]
 	inventory = {**inventory, "room_nights": counts["physical"], "available_usali": counts["usali"],
-	             "available_sellable": sellable, "ooo_nights": counts["ooo"]}
+	             "available_sellable": inventory.get("available_sellable", sellable),
+	             "physical_minus_ooo": sellable, "ooo_nights": counts["ooo"]}
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=sold,
 	                       by_category=rooms["by_category"], occupancy_rooms=sellable, currency_places=places)
 	data = dict(inventory, sold=sold,

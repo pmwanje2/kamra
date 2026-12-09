@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import frappe
-from frappe.utils import getdate
+from frappe.utils import add_months, getdate
 
 from kamra.business_date import get_business_date
 
@@ -35,6 +35,11 @@ def _room_block_spans(property, end):
 	return off_sale, maintenance
 
 
+def _long_term_spans(maintenance):
+	"""Exclude the whole scheduled interval once it exceeds six calendar months."""
+	return [(room, lo, hi) for room, lo, hi in maintenance if hi > add_months(lo, 6)]
+
+
 def _closed_counts(property_name, start, end):
 	"""Read just the saved counts. A missing section is distinct from a recorded zero."""
 	rows = frappe.db.sql("""
@@ -45,8 +50,9 @@ def _closed_counts(property_name, start, end):
 		WHERE property=%s AND business_date BETWEEN %s AND %s
 		  AND status IN ('Completed', 'Completed with Warnings')
 		ORDER BY creation""", (property_name, start, end))
-	return {day: (max(int(ooo or 0), int(summary or 0)), int(oos or 0))
-	        for day, ooo, oos, summary in rows if ooo is not None or summary is not None}
+	return {day: (max(int(ooo or 0), int(summary or 0)), int(oos or 0),
+	              oos is not None and (ooo is not None or summary is not None))
+	        for day, ooo, oos, summary in rows}
 
 
 def supply(property_name, start_date, end_date):
@@ -59,7 +65,8 @@ def supply(property_name, start_date, end_date):
 		SELECT name, COALESCE(inventory_from_date, DATE(creation)), housekeeping_status
 		FROM `tabRoom` WHERE property=%s AND COALESCE(inventory_from_date, DATE(creation))<=%s
 		""", (property_name, end))
-	blocks, maintenance = _room_block_spans(property_name, end)
+	_, maintenance = _room_block_spans(property_name, end)
+	long_term = _long_term_spans(maintenance)
 	one_day = timedelta(days=1)
 	closed = _closed_counts(property_name, start, min(end, open_day - one_day)) if start < open_day else {}
 	days = []
@@ -73,18 +80,15 @@ def supply(property_name, start_date, end_date):
 			live_ooo = {room for room, first, status in rooms if first <= day and status == "Out of Order"}
 			oos = sum(first <= day and status == "Out of Service" for _, first, status in rooms)
 		ooo = len(ooo_rooms | live_ooo)
-		# Blocks use an exclusive end. A live OOO status can continue a block
-		# that covered yesterday. Long-term begins on the 181st consecutive night.
-		long_term = {room for room, lo, hi in maintenance
-		             if (day - lo).days >= 180 and (day < hi or (hi == day and room in live_ooo))}
+		usali_excluded = sum(lo <= day < hi for _, lo, hi in long_term)
+		complete = day >= open_day or bool(ooo_rooms)
 		if day in closed:
-			saved_ooo, oos = closed[day]
+			saved_ooo, oos, complete = closed[day]
 			# Legacy snapshots carry aggregate counts. The saved manager summary
 			# includes the block/live union when available.
 			ooo = min(physical, max(ooo, saved_ooo))
-		complete = day >= open_day or day in closed or any(lo <= day < hi for _, lo, hi in blocks)
 		days.append(dict(date=day.isoformat(), physical=physical, ooo=ooo, oos=oos,
-		                 sellable=max(0, physical - ooo), usali=physical - len(long_term),
+		                 sellable=max(0, physical - ooo), usali=physical - usali_excluded,
 		                 history_complete=complete))
 	counts = {key: sum(row[key] for row in days) for key in ("physical", "ooo", "oos", "sellable", "usali")}
 	return {**counts, "history_complete": all(row["history_complete"] for row in days), "days": days}
