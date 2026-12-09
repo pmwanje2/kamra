@@ -2760,11 +2760,22 @@ def _unwind_routed_room(reservation, line, *, posting):
 	credit = line_figures(reservation.property, "Room", -line["amount"],
 	                      tax=-requested_tax if requested_tax is not None else None, gst_rate=line["gst_rate"])
 	base_left, tax_left, left = credit["base"], credit["tax"], credit["figure"]
+
+	def component_bounds(needed, posted, later):
+		"""Take what later windows cannot cover, up to the component posted here."""
+		maximum = min(needed, max(0, posted))
+		return min(maximum, max(0, needed - later)), maximum
+
+	exact_inclusive = credit["priced_with_tax"] and requested_tax is not None
 	shares = {}
 	for balances in (*increases.values(), room):
 		if left <= 0:
 			break
 		funded = sum(max(0, _figure(credit, amounts)) for amounts in balances.values())
+		if exact_inclusive:
+			eligible = [(base, tax) for base, tax in balances.values() if base + tax > 0]
+			later_base = sum(max(0, base) for base, _ in eligible)
+			later_tax = sum(max(0, tax) for _, tax in eligible)
 		for key in sorted(balances, key=lambda bucket: (bucket not in percentage, bool(bucket[-1]))):
 			base, posted_tax = balances[key]
 			balance = _figure(credit, (base, posted_tax))
@@ -2773,6 +2784,12 @@ def _unwind_routed_room(reservation, line, *, posting):
 			share = left * balance / funded if key in percentage else balance
 			share = min(left, balance, share.quantize(credit["unit"], rounding=ROUND_HALF_UP))
 			funded -= balance
+			if exact_inclusive:
+				later_base -= max(0, base)
+				later_tax -= max(0, posted_tax)
+				min_base, max_base = component_bounds(base_left, base, later_base)
+				min_tax, max_tax = component_bounds(tax_left, posted_tax, later_tax)
+				share = max(min_base + min_tax, min(share, max_base + max_tax))
 			if share <= 0:
 				continue
 			# A complete unwind returns the posted tax, including a rounded
@@ -2782,10 +2799,12 @@ def _unwind_routed_room(reservation, line, *, posting):
 				proportional_tax = (posted_tax * share / balance).quantize(credit["unit"], rounding=ROUND_HALF_UP)
 				part_tax = min(proportional_tax, posted_tax)
 			if credit["priced_with_tax"]:
-				part_tax = max(share - base, min(part_tax, share))
-				if requested_tax is not None:
-					# A tax-inclusive reprice also specifies the exact net and tax due.
-					part_tax = max(share - base_left, min(part_tax, tax_left))
+				if exact_inclusive:
+					tax_floor = max(min_tax, share - max_base)
+					tax_cap = min(max_tax, share - min_base)
+					part_tax = min(tax_cap, max(tax_floor, part_tax))
+				else:
+					part_tax = max(share - base, min(part_tax, share))
 				part_base = share - part_tax
 			else:
 				part_base = share
