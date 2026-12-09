@@ -2635,24 +2635,43 @@ def charged_nights(reservation_name: str) -> dict:
 
 
 def _unwind_routed_room(reservation, line, *, posting):
-	"""Refund percentage shares proportionally, and refund overflow before a capped payer."""
+	"""Unwind the posted increases newest first, then refund the original Room allocation."""
+	from bisect import bisect_left
+
 	rows = frappe.db.sql(
 		"""SELECT fc.parent, fc.routing_instruction, fc.amount, fc.gst_amount, ri.limit_type,
-		          f.reservation, f.group_booking, f.folio_type, f.window_no
+		          f.reservation, f.group_booking, f.folio_type, f.window_no,
+		          fc.creation = f.creation AS inherited_creation,
+		          CASE WHEN fc.charge_type = 'Rate Adjustment' THEN COALESCE(NULLIF(fc.creation, f.creation), (
+		              SELECT MIN(e.creation) FROM `tabFolio Ledger Entry` e
+		              WHERE e.folio = fc.parent AND e.ledger = 'Guest'
+		                AND e.source_doctype = 'Folio Charge' AND e.source_name = fc.name
+		          )) END AS adjustment_posted_at
 		   FROM `tabFolio Charge` fc
 		   JOIN `tabFolio` f ON f.name = fc.parent
 		   LEFT JOIN `tabRouting Instruction` ri ON ri.name = fc.routing_instruction
 		   WHERE (fc.reservation = %(res)s OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s))
 		     AND COALESCE(fc.stay_date, fc.posting_date) = %(night)s
 		     AND fc.charge_type IN ('Room', 'Rate Adjustment') AND """ + NOT_VOIDED +
-		" ORDER BY fc.creation DESC, fc.idx DESC, fc.name DESC" + (" FOR UPDATE" if posting else ""),
+		" ORDER BY adjustment_posted_at DESC, fc.creation DESC, fc.idx DESC, fc.name DESC" + (" FOR UPDATE" if posting else ""),
 		{"res": reservation.name, "night": line["night"]}, as_dict=True)
 	if not any(row.limit_type in ("Percent", "Amount") for row in rows):
 		return None
 
 	# A closed folio and its successor are the same billing window. Keep the
 	# instruction on its share so that crediting it also releases its cap.
-	balances = defaultdict(Decimal)
+	room = defaultdict(Decimal)
+	increases = defaultdict(lambda: defaultdict(Decimal))
+	refunded = defaultdict(Decimal)
+	# Older split lines inherited the folio creation time. Their Guest ledger
+	# entries precede the rate-change receipt written under the reservation lock.
+	legacy_times = [r.adjustment_posted_at for r in rows if r.inherited_creation and r.adjustment_posted_at]
+	receipts = []
+	if legacy_times:
+		receipts = frappe.db.get_values(
+			"Agent Action Log", {"reference_doctype": "Reservation", "reference_name": reservation.name,
+			                     "action_type": "rate_override", "creation": (">=", min(legacy_times))},
+			"creation", pluck=True, order_by="creation asc")
 	folios = {}
 	percentage = set()
 	for row in rows:
@@ -2661,25 +2680,46 @@ def _unwind_routed_room(reservation, line, *, posting):
 		folios.setdefault(key, row.parent)
 		if row.limit_type == "Percent":
 			percentage.add(key)
-		balances[key] += routed_figure(reservation.property, "Room", row.amount, row.gst_amount)
+		figure = routed_figure(reservation.property, "Room", row.amount, row.gst_amount)
+		if not row.adjustment_posted_at:
+			room[key] += figure
+		elif figure < 0:
+			refunded[key] -= figure
+		else:
+			consumed = min(refunded[key], figure)
+			refunded[key] -= consumed
+			batch = row.adjustment_posted_at
+			if row.inherited_creation:
+				index = bisect_left(receipts, batch)
+				if index < len(receipts):
+					batch = receipts[index]
+			increases[batch][key] += figure - consumed
+	for key, remaining_credit in refunded.items():
+		room[key] -= remaining_credit
 
 	tax = line.get("gst_amount")
 	credit = line_figures(reservation.property, "Room", -line["amount"],
 	                      tax=-tax if tax is not None else None, gst_rate=line["gst_rate"])
 	credit["tax_as_posted"] = tax is not None
+	# Combine each window's refund before splitting tax or appending a line.
+	shares = defaultdict(Decimal)
+	left = credit["figure"]
+	for balances in (*increases.values(), room):
+		if left <= 0:
+			break
+		funded = sum(balance for balance in balances.values() if balance > 0)
+		for key in sorted(balances, key=lambda bucket: (bucket not in percentage, bool(bucket[-1]))):
+			balance = balances[key]
+			if balance <= 0 or left <= 0:
+				continue
+			share = min(balance, left * balance / funded) if key in percentage else balance
+			share = min(left, share.quantize(credit["unit"], rounding=ROUND_HALF_UP))
+			shares[key] += share
+			left -= share
+			funded -= balance
+
 	parts = []
-	# Use the actual posted shares, including prior adjustments and rounding.
-	# Each split leaves the exact base and tax remainder for the next window.
-	funded = sum(balance for balance in balances.values() if balance > 0)
-	for key in sorted(balances, key=lambda bucket: (bucket not in percentage, bool(bucket[-1]))):
-		balance = balances[key]
-		if balance <= 0:
-			continue
-		share = balance
-		if key in percentage:
-			share = min(balance, credit["figure"] * balance / funded)
-		funded -= balance
-		share = share.quantize(credit["unit"], rounding=ROUND_HALF_UP)
+	for key, share in shares.items():
 		if share <= 0:
 			continue
 		destination = dict(folio=folios[key], routing_instruction=key[-1])
@@ -2772,11 +2812,15 @@ def rate_adjustment_credit(reservation, lines):
 
 def post_rate_lines(reservation, lines: list) -> None:
 	"""Recheck credit under the window locks and commit the adjustment with its ledger entry."""
-	from kamra.ledger import save_folio
+	from kamra.ledger import save_folio, unsaved_charges
 	folios, credit = _rate_line_folios(reservation, lines, posting=True)
 	if reservation.flags.get("kamra_agreed_rate_override") and credit > (reservation.flags.get("approved_rate_credit") or 0):
 		frappe.throw(frappe._("Creating guest credit requires a distinct supervisor's PIN."), frappe.PermissionError)
+	# All windows of this rate change share one immutable posting timestamp.
+	posted_at = now_datetime()
 	for doc in folios.values():
+		for charge in unsaved_charges(doc):
+			charge.creation = posted_at
 		save_folio(doc)
 
 
