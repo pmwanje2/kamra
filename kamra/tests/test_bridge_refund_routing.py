@@ -120,6 +120,105 @@ class RefundRouting(unittest.TestCase):
 		)
 		return drafts
 
+	def native_refund(self, tender, original_mode, refund_mode, *, currency="UGX", payout_currency=None,
+	                  destination=None, hotel_field=True):
+		self.setup_request()
+		self.folio.payments[0].mode = tender
+		self.folio.customer = "Guest"
+		self.pe.update(payment_type="Pay", party_type="Customer", party="Guest", company="Co",
+		               kamra_correction_key="key", kamra_correction_row="ROW", workflow_state="Draft",
+		               mode_of_payment=refund_mode, paid_from_account_currency=payout_currency or currency,
+		               kamra_cross_tender=int(destination is not None and destination != tender))
+		original = Row(mode_of_payment=original_mode, paid_to_account_currency=currency)
+		aliases = {"Cash USD": "Foreign Cash", "Cash EUR": "Foreign Cash", "Dollar Notes": "Foreign Cash",
+		           "Credit Card": "Card", "MTN MoMo": "Mobile Money"}
+
+		def get_value(dt, name, fields, **kwargs):
+			if dt == "Cashier Session":
+				return "Open"
+			if dt == "Mode of Payment" and fields == "hotel_tender":
+				self.assertTrue(hotel_field)
+				return aliases.get(name)
+			if dt == "Payment Entry" and name == "RECEIPT":
+				if isinstance(fields, str):
+					return original[fields]
+				return original if kwargs.get("as_dict") else tuple(original[f] for f in fields)
+			if dt == "Payment Entry" and name == "PE" and fields == "kamra_ref":
+				return "F"
+			return None
+
+		self.db.get_value.side_effect = get_value
+		self.frappe.get_meta = lambda dt: Row(has_field=lambda field: hotel_field and field == "hotel_tender")
+		self.frappe.get_doc = lambda *a, **kw: self.pe
+		self.stack.enter_context(patch.dict(sys.modules, {"kamra.authz": Row(
+			assert_property_access=lambda prop: None, _property_company=lambda prop: "Co")}))
+		sys.modules["kamra.api"]._execute_correction_script = lambda *args: {"name": self.pe.name}
+		self.r.locked_request.side_effect = self.load_request
+		self.r.request_policy.return_value = (["Cash", "Foreign Cash", "Card", "Mobile Money"], [{"code": "CLOSED"}])
+		return lambda: self.r.request("F", "ROW", 5, "CLOSED", idempotency_key="key", destination_mode=destination)
+
+	def test_original_foreign_cash_native_name(self):
+		request = self.native_refund("Foreign Cash", "Cash USD", "Cash USD", currency="USD", hotel_field=False)
+		self.assertFalse(request()["cross_tender"])
+		self.assertEqual(self.load_request("PE")[0], self.pe)
+
+	def test_original_card_and_mobile_native_names(self):
+		for label, native in [("Card", "Credit Card"), ("Mobile Money", "MTN MoMo")]:
+			with self.subTest(label=label):
+				self.assertFalse(self.native_refund(label, native, native)()["cross_tender"])
+
+	def test_equivalent_cash_alias_in_receipt_currency(self):
+		request = self.native_refund("Foreign Cash", "Cash USD", "Dollar Notes", currency="USD")
+		self.assertFalse(request()["cross_tender"])
+
+	def test_cross_from_foreign_cash_to_home_cash(self):
+		request = self.native_refund("Foreign Cash", "Cash USD", "Cash", currency="USD",
+		                             payout_currency="UGX", destination="Cash")
+		self.assertTrue(request()["cross_tender"])
+
+	def test_cross_to_mobile_money_native_name(self):
+		request = self.native_refund("Card", "Credit Card", "MTN MoMo", destination="Mobile Money")
+		self.assertTrue(request()["cross_tender"])
+
+	def test_cross_to_wrong_native_destination_refused(self):
+		request = self.native_refund("Foreign Cash", "Cash USD", "Cash", destination="Card")
+		with self.assertRaisesRegex(ValueError, "KMR-RFD-002"):
+			request()
+
+	def test_original_foreign_cash_refuses_currency_swap(self):
+		request = self.native_refund("Foreign Cash", "Cash USD", "Cash EUR", currency="USD", payout_currency="EUR")
+		with self.assertRaises(PermissionError):
+			request()
+		self.pe.kamra_cross_tender = 1
+		with self.assertRaises(PermissionError):
+			self.load_request("PE")
+
+	def test_card_cannot_be_paid_out_as_original_cash(self):
+		request = self.native_refund("Card", "Credit Card", "Cash")
+		with self.assertRaises(PermissionError):
+			request()
+
+	def test_native_foreign_cash_payout_checks_till_and_records_kamra_tender(self):
+		self.native_refund("Foreign Cash", "Cash USD", "Cash USD", currency="USD")
+		self.pe.save = Mock()
+		self.pe.paid_amount = 1
+		till = Mock()
+		state = {"session": None}
+		self.stack.enter_context(patch.dict(sys.modules, {
+			"kamra.masters": Row(payment_tender_type=lambda mode, prop: mode),
+			"kamra.cashier": Row(till_state=lambda prop: state, record_cashier_txn=till),
+			"kamra.business_date": Row(get_business_date=lambda prop: "2026-12-09"),
+		}))
+		sys.modules["kamra.ledger"].home_currency = lambda prop: "UGX"
+		with self.assertRaisesRegex(ValueError, "KMR-RFD-003"):
+			self.r.payout("PE", "ref")
+		state["session"] = "Till"
+		self.stub("workflow", return_value=Row(self.pe, docstatus=1))
+		self.assertTrue(self.r.payout("PE", "ref")["ok"])
+		till.assert_called_once_with("Hotel", "Refund", "Foreign Cash", -5, folio="F", reference="PE",
+		                             session="Till", currency="USD", tender_validated=True, fx_amount=-1)
+		self.assertEqual(self.pe.mode_of_payment, "Cash USD")
+
 	def test_original_tender_replay(self):
 		drafts = self.setup_request()
 		args = ("F", "ROW", 5, "REF-OVER")
