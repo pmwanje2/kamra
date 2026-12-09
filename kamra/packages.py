@@ -21,7 +21,12 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, getdate
 
-from kamra.authz import assert_property_access, require_roles
+from kamra.authz import (
+	ADMIN,
+	assert_property_access,
+	require_roles,
+	resolve_property_for_pos_profile,
+)
 from kamra.business_date import get_business_date
 from kamra.ledger import code_for_charge_type, home_currency, minor_unit
 from kamra.pricing import (
@@ -1657,6 +1662,60 @@ _OUTLET_ROLES = ("POS Integrator", "Hotel Admin", "Front Desk", "Kamra Agent")
 _REDEMPTION = "Outlet Package Redemption"
 
 
+def _assert_cashier_redemption_scope(property, outlet):
+	"""Require positive assignment when URY Cashier is the caller's only redemption role."""
+	if set(frappe.get_roles()).intersection(ADMIN + _OUTLET_ROLES):
+		return
+
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+	from kamra.pos_interface import _assert_pos_profile_access
+
+	user = frappe.session.user
+	if not frappe.db.get_value("User", user, "enabled") or not frappe.db.exists(
+		"Property", {"name": property, "disabled": 0}
+	):
+		frappe.throw(_("An active cashier and property are required."), frappe.PermissionError)
+
+	perms = get_user_permissions(user)
+
+	# A permission limited to an unrelated DocType does not grant redemption access.
+	def assigned(doctype, applicable_for):
+		return {
+			p.doc
+			for p in perms.get(doctype, [])
+			if not p.applicable_for or p.applicable_for in applicable_for
+		}
+
+	property_assigned = property in assigned("Property", ("Reservation", _REDEMPTION))
+	profiles = assigned("POS Profile", ("POS Profile", _REDEMPTION))
+	branches = assigned("Branch", ("POS Profile", _REDEMPTION))
+	has_profiles = frappe.db.table_exists("POS Profile")
+	if has_profiles and outlet and frappe.db.exists("POS Profile", outlet):
+		if resolve_property_for_pos_profile(outlet, strict=True) != property:
+			frappe.throw(_("Select an active POS profile for this property."), frappe.PermissionError)
+		_assert_pos_profile_access(outlet)
+		profile = frappe.get_doc("POS Profile", outlet)
+		users = {row.user for row in profile.get("applicable_for_users") or []}
+		if (
+			(profiles and outlet not in profiles)
+			or (branches and profile.get("branch") not in branches)
+			or (users and user not in users)
+		):
+			frappe.throw(_("You are not assigned to this outlet."), frappe.PermissionError)
+		if property_assigned or outlet in profiles or profile.get("branch") in branches or user in users:
+			return
+	elif property_assigned and not (profiles or branches):
+		# Free-text outlets are valid on standalone properties. An unknown label must
+		# never bypass a local till (including one whose binding cannot be verified).
+		if not has_profiles or all(
+			resolve_property_for_pos_profile(name, strict=True) not in (None, property)
+			for name in frappe.get_all("POS Profile", pluck="name")
+		):
+			return
+	frappe.throw(_("You are not assigned to this property and outlet."), frappe.PermissionError)
+
+
 def _redemption_id(source_ref):
 	if not isinstance(source_ref, str) or not source_ref.strip() or len(source_ref) > 140:
 		frappe.throw(_("Provide a source reference of up to 140 characters."))
@@ -1739,7 +1798,7 @@ def _outlet_result(source_ref, amounts):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*_OUTLET_ROLES)
+@require_roles(*_OUTLET_ROLES, "URY Cashier")
 def apply_outlet_redemption(reservation: str, allocations, source_ref: str, service_date: str, outlet: str):
 	"""Debit the specified allowances, rejecting the entire sale if any line cannot be covered.
 
@@ -1747,6 +1806,7 @@ def apply_outlet_redemption(reservation: str, allocations, source_ref: str, serv
 	"""
 	source_ref = (source_ref or "").strip()
 	res = _get_reservation_checked(reservation, for_update=True)
+	_assert_cashier_redemption_scope(res.property, outlet)
 	unit = minor_unit(res.property)
 	amounts = _outlet_amounts(allocations, unit)
 	if not service_date or not outlet or not outlet.strip() or len(outlet) > 140:
@@ -1868,7 +1928,7 @@ def _refund_transfers(res, history, requested):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles(*_OUTLET_ROLES)
+@require_roles(*_OUTLET_ROLES, "URY Cashier")
 def reverse_outlet_redemption(source_ref: str, lines=None, return_ref: str | None = None):
 	"""Return unrefunded sale amounts. Each partial return requires a stable transaction reference."""
 	from kamra.folio import payment_savepoint
@@ -1888,6 +1948,7 @@ def _reverse_outlet_redemption(source_ref, lines, return_ref):
 		frappe.throw(_("Unknown redemption source reference."))
 	res = _get_reservation_checked(reservation, for_update=True)
 	sale = frappe.get_doc(_REDEMPTION, key, for_update=True)
+	_assert_cashier_redemption_scope(res.property, sale.outlet)
 	original = json.loads(sale.allocations)
 	requested = original if lines is None else _outlet_amounts(lines, minor_unit(res.property))
 	if not requested.keys() <= original.keys():
