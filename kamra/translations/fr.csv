@@ -3345,8 +3345,6 @@ Valid Until,Valable jusqu’au
 The night value is below the package credit already redeemed.,Le montant de la nuitée est inférieur au crédit de forfait déjà utilisé.
 Package credit can only be redeemed during a checked-in stay.,Le crédit de forfait ne peut être utilisé que pendant un séjour en cours.
 Allocation amounts must be positive after currency rounding.,Les montants imputés doivent être positifs après arrondi dans la devise.
-Allowance {0} cannot cover this allocation on the service date.,Le crédit {0} ne couvre pas cette imputation à la date du service.
-Allowance {0} is outside its redemption window.,Le crédit {0} est hors de sa période d’utilisation.
 Conflicting redemption for this source reference.,Cette référence source correspond à une autre utilisation du crédit.
 Each allocation must identify a distinct allowance row.,Chaque imputation doit désigner une ligne de crédit distincte.
 Invalid allocation JSON.,Le JSON des imputations est invalide.
@@ -3364,3 +3362,12 @@ The returned amount exceeds the recorded consumption on {0}.,Le montant retourn�
 Unknown redemption source reference.,Référence source d’utilisation du crédit inconnue.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Avec cet avoir, l’hôtel devrait {0} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, approuvez cet avoir, puis effectuez le remboursement."
 Discount Submission Result,Résultat de la demande de remise
+Consumption Request,Demande de consommation
+Return Requests,Demandes de retour
+Overage Transfers,Transferts de dépassement
+Allocate available package credit in expiry order.,Imputez le crédit disponible du forfait par ordre d’expiration.
+Provide a return reference for a partial return.,Indiquez une référence de retour pour un retour partiel.
+Conflicting return for this return reference.,Cette référence de retour correspond à un autre retour.
+The transferred outlet charge could not be located.,La prestation transférée du point de vente est introuvable.
+Reopen the settled folio before returning the outlet charge.,Rouvrez le folio soldé avant de rembourser la prestation du point de vente.
+Outlet package return,Retour de prestation de forfait
