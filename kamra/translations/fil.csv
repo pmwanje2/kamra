@@ -199,3 +199,6 @@ These documents were emailed within the last 60 seconds.,Na-email ang mga dokume
 Billing documents for {0},Mga dokumento ng pagsingil para sa {0}
 These billing documents have no permitted recipient in common.,Walang iisang tatanggap na awtorisadong tumanggap ng lahat ng dokumentong ito.
 Choose only recipients linked to every selected document.,Piliin lamang ang mga tatanggap na nakaugnay sa lahat ng napiling dokumento.
+Overdue refund requests,Mga kahilingan sa refund na lampas sa takdang oras
+Review refund requests.,Suriin ang mga kahilingan sa refund.
+{0} must be a whole number.,Dapat buong bilang ang {0}.

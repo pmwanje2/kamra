@@ -131,3 +131,6 @@ These documents were emailed within the last 60 seconds.,Diese Belege wurden in 
 Billing documents for {0},Abrechnungsbelege für {0}
 These billing documents have no permitted recipient in common.,Für diese Abrechnungsbelege gibt es keinen gemeinsamen berechtigten Empfänger.
 Choose only recipients linked to every selected document.,"Wählen Sie nur Empfänger, die allen ausgewählten Belegen zugeordnet sind."
+Overdue refund requests,Überfällige Erstattungsanträge
+Review refund requests.,Erstattungsanträge prüfen.
+{0} must be a whole number.,{0} muss eine ganze Zahl sein.

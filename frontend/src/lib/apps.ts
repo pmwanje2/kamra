@@ -318,8 +318,8 @@ export const APPS: AppDef[] = [
       { to: "/billing", label: "Billing", icon: Receipt, group: "Billing" },
       { to: "/folio-history", label: "Folio History", icon: History, group: "Billing" },
       { to: "/allowances", label: "Allowances to approve", icon: ListChecks, group: "Billing",
-        keywords: ["Allowance approval", "Write-off", "Manager approval"],
-        roles: ["Finance", ...FRONT_DESK_ROLES] },
+        keywords: ["Allowance approval", "Write-off", "Manager approval", "Refund requests"],
+        roles: ["Finance", "Accounts Manager", ...FRONT_DESK_ROLES] },
       // Books
       { to: "/receivables", label: "Receivables", icon: Building2, group: "Books",
         keywords: ["AR", "Accounts receivable", "City ledger", "Direct bill", "Company invoice"],

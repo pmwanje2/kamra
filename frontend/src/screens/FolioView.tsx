@@ -1,3 +1,5 @@
+import CheckoutRefund, { type RefundOptions, type Capability } from "../components/CheckoutRefund"
+import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { BillingActions, useBillingDocuments } from "../components/BillingOutput"
 import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
@@ -58,6 +60,7 @@ interface ChargedNightPreview {
 }
 
 interface InvoiceData {
+  pending_refunds?: import("../components/PendingRefundStatus").PendingRefund[]
   can_generate_proforma: boolean
   can_deliver_proforma: boolean
   currency_decimals?: number
@@ -503,7 +506,19 @@ function LiveFolioView() {
   const [allowancePin, setAllowancePin] = useState<string | null>(null)
   const [panel, setPanel] = useState<"company" | "share" | null>(null)
   const [shares, setShares] = useState<Record<string, string>>({})
-  const { ensureUnlocked, status: pinStatus } = useCashierAuth(folioProperty)
+  const { ensureUnlocked, withPin: runWithPin, status: pinStatus } = useCashierAuth(folioProperty)
+  const [refundBlock, setRefundBlock] = useState<(RefundOptions & { actions: Capability[]; folio: string }) | null>(null)
+  useEffect(() => {
+    let active = true
+    setRefundBlock(null)
+    if (name && data?.folio.name === name && data.stay.status === "Checked Out") {
+      call<RefundOptions & { actions: Capability[] }>("kamra.api.refund_options", { folio: name })
+        .then(block => { if (active && block?.pending_requests.length) setRefundBlock({ ...block, folio: name }) })
+        .catch(() => { if (active) setRefundBlock(null) })
+    }
+    return () => { active = false }
+  }, [data, name])
+
   const { roles } = useAuth()
   const canRequestCorrection = roles.some(r => ["Front Desk", "Finance", "Hotel Admin", "System Manager", "Administrator"].includes(r))
   const canCorrect = roles.some((r) =>
@@ -851,6 +866,21 @@ function LiveFolioView() {
 
   return (
     <div>
+      <PendingRefundStatus rows={data.pending_refunds} />
+      {refundBlock?.folio === name && <details className="mb-3 print:hidden">
+        <summary>{t("Refund requests")}</summary>
+        <CheckoutRefund folio={name} options={refundBlock} actions={refundBlock.actions} busy={busy}
+          fmt={value => fmtMoney(value, money)} homeCurrency={docCurrency} receipt={() => load()}
+          run={async (fn, moneyAction = true) => {
+            setBusy(true)
+            try {
+              if (moneyAction) await runWithPin(fn, true)
+              else await fn()
+              load()
+            } catch (e) { setError(serverError(e)) }
+            finally { setBusy(false) }
+          }} />
+      </details>}
       {preArrival && <p role="status" className="mb-4 rounded-lg bg-info-subtle p-3 text-info-ink print:hidden">
         {t("No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.")}
       </p>}

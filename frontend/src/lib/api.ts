@@ -2038,6 +2038,7 @@ export interface ShareSummary {
 }
 
 export interface ReservationDetail extends TariffReference {
+  pending_refunds?: import("../components/PendingRefundStatus").PendingRefund[]
   walk_protected?: boolean
   relocation?: { property: string; reason: string; cost_minor: number; currency: string; reference: string | null } | null
   share?: ShareSummary | null

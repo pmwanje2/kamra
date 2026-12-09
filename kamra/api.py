@@ -2089,7 +2089,7 @@ def request_folio_refund(folio: str, payment_row: str, amount: float, reason_cod
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Front Desk", "Hotel Admin", "Finance")
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Accounts Manager")
 def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pin=None):
 	from kamra.refunds import approve
 	return approve(payment_entry, supervisor_user, supervisor_pin)
@@ -2100,6 +2100,13 @@ def approve_folio_refund(payment_entry: str, supervisor_user: str, supervisor_pi
 def pay_out_folio_refund(payment_entry: str, reference_no: str, pin=None):
 	from kamra.refunds import payout
 	return payout(payment_entry, reference_no, pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Finance", "Accounts Manager")
+def decide_folio_refund(payment_entry: str, action: str):
+	from kamra.refunds import decide_refund
+	return decide_refund(payment_entry, action)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -4963,12 +4970,17 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 
 
 @frappe.whitelist()
-@require_roles("Finance", "Front Desk", "Hotel Admin", "Kamra Agent")
+@require_roles("Finance", "Front Desk", "Hotel Admin", "Kamra Agent", "Accounts Manager")
 def allowance_requests(property: str, status: str = "Pending",
                        folio: str | None = None):
 	"""Allowances waiting for a manager (or decided ones, by status), with
 	the stay they are for. can_decide says if the caller may approve."""
 	assert_property_access(property)
+	from kamra.authz import ADMIN
+	from kamra.refunds import approvals
+	refunds = approvals(property, folio) if status == "Pending" else []
+	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Kamra Agent"}):
+		return {"requests": [], "refunds": refunds, "can_decide": False}
 	filters = {"property": property}
 	if status:
 		filters["status"] = status
@@ -5001,7 +5013,7 @@ def allowance_requests(property: str, status: str = "Pending",
 		         decided_by_name=u.get("full_name"),
 		         decided_by_title=u.get("kamra_job_title"))
 	from kamra.credit import _is_agent
-	return {"requests": rows,
+	return {"requests": rows, "refunds": refunds,
 	        "can_decide": not _is_agent() and _may_approve_allowance(property)}
 
 
@@ -5804,6 +5816,7 @@ def folio_invoice(folio: str):
 	from kamra import localization as loc
 	from kamra.folio import _credit_projections, active_billing_contract, reference_currency
 	from kamra.ledger import _currency_places, _money, _round_currency, _settlement_places, credited_total
+	from kamra.refunds import pending_status
 
 	doc = frappe.get_doc("Folio", folio)
 	prop = frappe.get_doc("Property", doc.property)
@@ -6094,6 +6107,7 @@ def folio_invoice(folio: str):
 	guest = _invoice_guest(res) if res else {"name": doc.guest_name}
 	party, _recipient = _proforma_party(doc, res, bill_company, guest.get("email"))
 	return {
+		"pending_refunds": pending_status(doc) if res and res.status == "Checked Out" else [],
 		"folio": folio_dict,
 		"delivery_party": party,
 		**proforma_capabilities(),
@@ -7287,8 +7301,16 @@ def reservation_detail(reservation: str):
 	from kamra.rooms import add_room_numbers
 	room_number = add_room_numbers([{"room": res.room}], res.property)[0]["room_number"]
 
+	from kamra.refunds import pending_status
+	pending = []
+	if res.status == "Checked Out":
+		for guest_bill in frappe.get_list("Folio", filters={"reservation": res.name, "folio_type": ["not in", ["Group", "Company"]]},
+		                                 fields=["name", "property"], limit_page_length=0):
+			pending.extend(pending_status(guest_bill))
+
 	return {
 		"name": res.name,
+		"pending_refunds": pending,
 		**active_billing_contract(res),
 		"property_currency": home_cur,
 		"rate_currency": rate_cur,

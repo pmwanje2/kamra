@@ -3282,3 +3282,6 @@ These documents were emailed within the last 60 seconds.,أُرسلت هذه ا�
 Billing documents for {0},مستندات الفوترة لـ {0}
 These billing documents have no permitted recipient in common.,لا يوجد مستلم مشترك مسموح له بتلقي مستندات الفوترة هذه.
 Choose only recipients linked to every selected document.,اختر فقط المستلمين المرتبطين بكل المستندات المحددة.
+Overdue refund requests,طلبات رد الأموال المتأخرة
+Review refund requests.,راجع طلبات رد الأموال.
+{0} must be a whole number.,يجب أن يكون {0} عددًا صحيحًا.

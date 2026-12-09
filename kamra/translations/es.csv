@@ -3282,3 +3282,6 @@ These documents were emailed within the last 60 seconds.,Estos documentos se env
 Billing documents for {0},Documentos de facturación de {0}
 These billing documents have no permitted recipient in common.,Estos documentos de facturación no tienen ningún destinatario autorizado en común.
 Choose only recipients linked to every selected document.,Elija únicamente destinatarios vinculados a todos los documentos seleccionados.
+Overdue refund requests,Solicitudes de reembolso vencidas
+Review refund requests.,Revisa las solicitudes de reembolso.
+{0} must be a whole number.,{0} debe ser un número entero.

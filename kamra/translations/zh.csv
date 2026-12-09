@@ -2463,3 +2463,6 @@ These documents were emailed within the last 60 seconds.,这些单据已在过�
 Billing documents for {0},{0} 的账单文件
 These billing documents have no permitted recipient in common.,这些账单文件没有共同的授权收件人。
 Choose only recipients linked to every selected document.,只能选择与所有选定文件都有关联的收件人。
+Overdue refund requests,逾期退款申请
+Review refund requests.,查看退款申请。
+{0} must be a whole number.,{0}必须为整数。

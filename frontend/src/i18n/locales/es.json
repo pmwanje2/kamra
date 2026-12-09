@@ -7919,5 +7919,16 @@
   "Refund {amount} to {mode}": "Reembolsar {amount} mediante {mode}",
   "Request supervisor approval": "Solicitar la aprobación del supervisor",
   "Pending Approval": "Pendiente de aprobación",
-  "Refund Approved": "Reembolso aprobado"
+  "Refund Approved": "Reembolso aprobado",
+  "Refund later": "Reembolsar más tarde",
+  "Refund pending: {currency} {amount} (awaiting {role})": "Reembolso pendiente: {currency} {amount} (en espera de {role})",
+  "Pending refund SLA (hours)": "Plazo de reembolso pendiente (horas)",
+  "Overdue refund requests": "Solicitudes de reembolso vencidas",
+  "Review refund requests.": "Revisa las solicitudes de reembolso.",
+  "Approvals": "Aprobaciones",
+  "Accounts Manager": "Gerente de contabilidad",
+  "Allow checkout with a pending refund": "Permitir la salida con un reembolso pendiente",
+  "{0} must be a whole number.": "{0} debe ser un número entero.",
+  "A closed folio permits only replacement of a rejected treasury refund.": "Una cuenta cerrada solo permite reemplazar un reembolso rechazado por tesorería.",
+  "An independent eligible approver is required.": "Se requiere un aprobador independiente y autorizado."
 }

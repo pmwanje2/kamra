@@ -131,3 +131,6 @@ These documents were emailed within the last 60 seconds.,Dokumen ini telah dikir
 Billing documents for {0},Dokumen penagihan untuk {0}
 These billing documents have no permitted recipient in common.,Tidak ada penerima yang berwenang menerima semua dokumen penagihan ini.
 Choose only recipients linked to every selected document.,Pilih hanya penerima yang terkait dengan semua dokumen yang dipilih.
+Overdue refund requests,Permintaan pengembalian dana yang terlambat
+Review refund requests.,Tinjau permintaan pengembalian dana.
+{0} must be a whole number.,{0} harus berupa bilangan bulat.

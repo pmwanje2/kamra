@@ -2003,5 +2003,19 @@
   "Request supervisor approval": "Humiling ng pag-apruba ng superbisor",
   "Pending Approval": "Naghihintay ng pag-apruba",
   "Refund Approved": "Naaprubahan ang refund",
-  "Rejected": "Tinanggihan"
+  "Rejected": "Tinanggihan",
+  "Refund later": "I-refund sa ibang oras",
+  "Refund pending: {currency} {amount} (awaiting {role})": "Nakabinbing refund: {currency} {amount} (hinihintay ang {role})",
+  "Pending refund SLA (hours)": "Takdang oras para sa nakabinbing refund",
+  "Overdue refund requests": "Mga kahilingan sa refund na lampas sa takdang oras",
+  "Review refund requests.": "Suriin ang mga kahilingan sa refund.",
+  "Approvals": "Mga pag-apruba",
+  "Accounts Manager": "Tagapamahala ng accounting",
+  "Allow checkout with a pending refund": "Payagan ang pag-check out kahit may nakabinbing refund",
+  "Release": "Ilabas",
+  "Reject": "Tanggihan",
+  "Front Desk": "Resepsiyon",
+  "{0} must be a whole number.": "Dapat buong bilang ang {0}.",
+  "A closed folio permits only replacement of a rejected treasury refund.": "Sa saradong folio, maaari lamang palitan ang refund na tinanggihan ng ingat-yaman.",
+  "An independent eligible approver is required.": "Kailangan ng kwalipikadong tagapag-aprubang hiwalay sa humiling."
 }

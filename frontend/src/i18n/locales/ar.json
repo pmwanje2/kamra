@@ -7884,5 +7884,16 @@
   "Refund {amount} to {mode}": "رد {amount} عبر {mode}",
   "Request supervisor approval": "طلب موافقة المشرف",
   "Pending Approval": "بانتظار الموافقة",
-  "Refund Approved": "تمت الموافقة على رد المبلغ"
+  "Refund Approved": "تمت الموافقة على رد المبلغ",
+  "Refund later": "رد المبلغ لاحقًا",
+  "Refund pending: {currency} {amount} (awaiting {role})": "رد المبلغ معلق: {currency} {amount} (بانتظار {role})",
+  "Pending refund SLA (hours)": "مهلة رد المبالغ المعلقة (بالساعات)",
+  "Overdue refund requests": "طلبات رد الأموال المتأخرة",
+  "Review refund requests.": "راجع طلبات رد الأموال.",
+  "Approvals": "الموافقات",
+  "Accounts Manager": "مدير الحسابات",
+  "Allow checkout with a pending refund": "السماح بتسجيل المغادرة مع وجود مبلغ معلق للرد",
+  "{0} must be a whole number.": "يجب أن يكون {0} عددًا صحيحًا.",
+  "A closed folio permits only replacement of a rejected treasury refund.": "لا يسمح الحساب المغلق إلا باستبدال طلب رد أموال رفضته الخزينة.",
+  "An independent eligible approver is required.": "يلزم اعتماد شخص مستقل ومؤهل."
 }

@@ -104,10 +104,10 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 			from kamra.settings import get_setting
 			if get_setting(res_prop, "checkout_with_pending_refund"):
 				from kamra.ledger import home_currency
-				from kamra.refunds import active_holds, native_ready
+				from kamra.refunds import active_holds, covered_credit, native_ready
 				if native_ready():
-					holds = active_holds(f.name, home_currency(res_prop), lock=lock_refunds)
-					pending_refund += min(_money(-balance), sum(v for v in holds.values() if v is not None))
+					holds = active_holds(f.name, home_currency(res_prop), lock=lock_refunds, checkout_doc=f)
+					pending_refund += covered_credit(True, _money(-balance), holds)
 
 		folios.append({**f, "balance": balance, "city_ledger_company": payer})
 	if frappe.db.exists("DocType", "Security Deposit"):
@@ -872,6 +872,7 @@ def _checkout_context(reservation: str) -> dict:
 		"notices": notices,
 		"alerts": co_alerts,
 		"settled": settled,
+		"can_checkout_with_pending_refund": bool(in_house and settled and can_check_out and pos["refund_due"] > 0 and not refund_to_settle),
 		"actions": {
 			"can_checkout": in_house and settled and not hard and not credit_stuck,
 			"can_check_out_role": can_check_out,
