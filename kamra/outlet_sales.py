@@ -104,7 +104,7 @@ def _snapshot(summary, places):
 		paid = sum(Decimal(str(t["amount"])) for t in row["tenders"])
 		outstanding = Decimal(str(row["gross"])) - paid
 		if "unreconciled_balance" not in outlet:
-			row["unreconciled_balance"] = _round_currency(outstanding, 2)
+			row["unreconciled_balance"] = _round_currency(outstanding, places)
 		elif abs(Decimal(str(row["unreconciled_balance"])) - outstanding) > Decimal("0.01"):
 			warnings.append(
 				f"Outlet {row['outlet_id']} settlement mismatch: tenders total {paid}, "
@@ -160,7 +160,7 @@ def _roll_up(days, places):
 	return sorted(outlets, key=lambda row: (row["outlet"], row["outlet_id"]))
 
 
-def _recovered_taxes(days, places):
+def _roll_up_taxes(days, places):
 	accounts = {}
 	for day in days:
 		for tax in day["taxes"]:
@@ -284,6 +284,9 @@ def sales(property_name, start_date, end_date, by_date=False):
 			or sorted(tenders, key=_tender_key) != sorted(result["tenders"], key=_tender_key)
 		):
 			result["warnings"].append("Range and daily outlet sales differ. Totals use the daily breakdown.")
+		taxes = _roll_up_taxes(covered, places)
+		if taxes or totals["tax"] != result["totals"]["tax"]:
+			result["taxes"] = taxes
 		result.update(outlets=rows, totals=totals, tenders=tenders)
 	else:
 		result["covered_totals"] = _totals([d["totals"] for d in covered], places)
@@ -292,6 +295,5 @@ def sales(property_name, start_date, end_date, by_date=False):
 			for key, amount in result["totals"].items()
 		}
 	if summary is empty:
-		result["taxes"] = _recovered_taxes(covered, places)
 		result["postings"] = list(dict.fromkeys(ref for d in days for ref in d["postings"]))
 	return result
