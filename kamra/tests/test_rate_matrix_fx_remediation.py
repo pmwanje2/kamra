@@ -479,8 +479,8 @@ class NightAuditPostedAmountTest(CurrentDateTrailHarness):
 	def extra_modules(self):
 		stubs = super().extra_modules()
 		stubs["kamra.night_audit"] = stub_module(
-			"kamra.night_audit", HOLD_AND_ALERT="Hold and alert", auto_extend_departures=lambda *args: [],
-			_CLOSE_TOTAL_FIELDS=(), visible_close_result=lambda result: result,
+			"kamra.night_audit", _CLOSE_TOTAL_FIELDS=(), visible_close_result=lambda result: result,
+			HOLD_AND_ALERT="Hold and alert", auto_extend_departures=lambda *args: [],
 			run_checks=lambda *args: [], open_blockers=lambda checks: [], build_pack=lambda *args, **kwargs: {})
 		stubs["kamra.no_show"] = stub_module(
 			"kamra.no_show", ONE_DAY_LATER="One day later", policy=lambda property: Doc(timing="At audit"),
@@ -496,10 +496,12 @@ class NightAuditPostedAmountTest(CurrentDateTrailHarness):
 
 		def get_all(doctype, filters=None, **kwargs):
 			if doctype == "Reservation":
-				return [Doc(name="RES-1")] if (filters or {}).get("status") == "Checked In" else []
+				if (filters or {}).get("status") != "Checked In" or filters["check_out_date"][0] != ">":
+					return []
+				return [self.res.name] if kwargs.get("pluck") == "name" else [self.res]
 			return harness_get_all(doctype, filters, **kwargs)
 
-		def get_doc(doctype, name=None):
+		def get_doc(doctype, name=None, **kwargs):
 			if isinstance(doctype, dict) and doctype.get("doctype") == "Night Audit Run":
 				audit = Doc(doctype, name="NAR-1")
 				audit.insert = lambda **kwargs: self.audits.append(audit)
@@ -515,7 +517,7 @@ class NightAuditPostedAmountTest(CurrentDateTrailHarness):
 			patch.object(self.frappe.db, "set_value", lambda *args, **kwargs: None, create=True),
 			patch.object(self.folio, "nowdate", lambda: "2026-12-03"),
 			patch.object(self.folio, "open_folio", lambda reservation: self.guest.name),
-			patch("kamra.packages.void_unsold_same_day"),
+			patch("kamra.packages.void_unsold_provisional"),
 			patch("kamra.packages.expire_daily_allowances", return_value={"count": 0}),
 			patch.object(self.folio, "save_folios", lambda folios: None),
 		)

@@ -17,6 +17,7 @@
   "business_date",
   "consumption_day",
   "consumption_date",
+  "valid_until",
   "transaction_code",
   "charge_type",
   "status",
@@ -100,6 +101,12 @@
    "fieldname": "consumption_date",
    "fieldtype": "Date",
    "label": "Consumption Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "valid_until",
+   "fieldtype": "Date",
+   "label": "Valid Until",
    "read_only": 1
   },
   {

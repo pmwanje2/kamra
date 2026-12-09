@@ -343,15 +343,16 @@ export async function call<T = unknown>(
   } else if (method === "kamra.api.set_agreed_rate") {
     const { pin, supervisor_pin, pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? pin ?? supervisor_pin }
-  } else if (method === "kamra.api.post_discount" || method === "kamra.api.decide_allowance") {
+  } else if (method === "kamra.api.post_discount" || method === "kamra.api.decide_allowance" || method === "kamra.api.request_folio_refund"
+    || method === "kamra.api.pay_out_folio_refund" || method === "kamra.api.correct_folio_payment") {
     const { pin, supervisor_pin, pin_secret, confirm_pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? pin }
-    if (method === "kamra.api.decide_allowance") params.confirm_pin_secret = confirm_pin_secret ?? supervisor_pin
+    if (method === "kamra.api.decide_allowance" || method === "kamra.api.correct_folio_payment") params.confirm_pin_secret = confirm_pin_secret ?? supervisor_pin
   } else if (["kamra.api.booking_quotation", "kamra.api.email_booking_quotation", "kamra.api.group_cancel"].includes(method)) {
     // Match server-localized quotations and cancellation notices to the desk language.
     params = { ...params, _lang: getLang() }
   }
-  if (method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room") {
+  if (method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room" || method === "kamra.api.approve_folio_refund") {
     const { supervisor_pin, pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? supervisor_pin }
   }

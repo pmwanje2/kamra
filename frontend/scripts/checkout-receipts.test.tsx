@@ -129,7 +129,10 @@ it("clears receipt links and the popup notice when switching reservations", asyn
 })
 
 it("offers the posted refund voucher", async () => {
-  await checkoutStep({...checkout(["Cash"]), refunds: [{kind: "credit", folio: "F", amount: 30, mode: "Cash"}]}, /Payment/)
+  await checkoutStep({...checkout(["Cash"]), actions: [{id:"refund_local", enabled:true, folio:"F"}],
+    refunds: [{kind: "folio", folio: "F", amount: 30, mode: "Cash"}],
+    refund: {F: {due:30, tenders:[{row:"P", mode:"Cash", refundable:30}], enabled_modes:["Cash"],
+      lanes:{L1:{enabled:false,limit:0}}, cash_payout:{enabled:true}, pending_requests:[]}}}, /Payment/)
   await act(async () => button(/^Refund UGX/).click())
   expect(receiptLinks().map(a => [a.textContent, a.pathname])).toContainEqual(["Print refund voucher", "/receipt/F/R1"])
 })

@@ -18,6 +18,7 @@ def after_install():
 	ensure_staff_roles()
 	ensure_mcp_roles()
 	ensure_user_fields()
+	ensure_refund_destination_field()
 	ensure_code_masters()
 	ensure_folio_window_index()
 
@@ -31,6 +32,7 @@ def after_migrate():
 	ensure_staff_roles()
 	ensure_mcp_roles()
 	ensure_user_fields()
+	ensure_refund_destination_field()
 	ensure_code_masters()
 	ensure_folio_window_index()
 
@@ -47,10 +49,61 @@ def ensure_code_masters():
 	"""Seed the Market / Origin / Cancellation Reason / Payment Method /
 	Meal Plan Code / Payer Type / Check-in Request masters and default
 	Transaction Codes (missing rows only; a hotel's edits are kept)."""
-	from kamra.ledger import ensure_default_transaction_codes
+	from kamra.ledger import ensure_default_reason_codes, ensure_default_transaction_codes
 	from kamra.masters import ensure_masters
 	ensure_masters()
+	ensure_default_reason_codes()
 	ensure_default_transaction_codes()
+
+
+def ensure_refund_destination_field():
+	if frappe.db.exists("DocType", "Payment Entry"):
+		from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+		create_custom_fields({"Payment Entry": [{
+			"fieldname": "kamra_refund_destination", "label": "Requested refund tender", "fieldtype": "Data",
+			"read_only": 1, "set_only_once": 1, "no_copy": 1, "permlevel": 1,
+		}]}, update=True)
+
+		ensure_legacy_refund_withdrawal()
+
+
+def ensure_legacy_refund_withdrawal():
+	"""Give owners of pre-destination requests a native, audited withdrawal edge."""
+	from kamra.refunds import ACTIVE_STATES, LEGACY_WITHDRAW
+
+	meta = frappe.get_meta("Payment Entry")
+	links = ("kamra_ref", "kamra_correction_key", "kamra_correction_row", "kamra_correction_lane", "workflow_state")
+	if not all(meta.has_field(field) for field in links):
+		return
+	if not frappe.db.exists("Payment Entry", {
+		"docstatus": 0, "payment_type": "Pay", "party_type": "Customer", "kamra_ref": ["is", "set"],
+		"kamra_correction_key": ["is", "set"], "kamra_correction_row": ["is", "set"],
+		"kamra_correction_lane": ["in", ["desk", "treasury"]], "workflow_state": ["in", ACTIVE_STATES],
+		"kamra_refund_destination": ["is", "not set"],
+	}):
+		return
+	name = frappe.db.get_value("Workflow", {"document_type": "Payment Entry", "is_active": 1})
+	if not name:
+		return
+	wf = frappe.get_doc("Workflow", name)
+	draft_states = {s.state for s in wf.states if str(s.doc_status) == "0"}
+	if wf.workflow_state_field != "workflow_state" or not {"Refund Approved", "Rejected"} <= draft_states:
+		return
+	actions = {t.action for t in wf.transitions if t.state == "Refund Approved"}
+	if "Pay Out Refund" not in actions or LEGACY_WITHDRAW in actions:
+		return
+	if not frappe.db.exists("Workflow Action Master", LEGACY_WITHDRAW):
+		frappe.get_doc({"doctype": "Workflow Action Master", "workflow_action_name": LEGACY_WITHDRAW}).insert()
+	wf.append("transitions", {
+		"state": "Refund Approved", "action": LEGACY_WITHDRAW, "next_state": "Rejected",
+		"allowed": "Desk User", "allow_self_approval": 1,
+		"condition": "doc.owner == frappe.session.user and doc.docstatus == 0 and doc.payment_type == 'Pay' "
+		             "and doc.party_type == 'Customer' and doc.kamra_ref and doc.kamra_correction_key "
+		             "and doc.kamra_correction_row and doc.kamra_correction_lane in ('desk', 'treasury') "
+		             "and not doc.kamra_refund_destination",
+	})
+	wf.save()
 
 
 def ensure_user_fields():

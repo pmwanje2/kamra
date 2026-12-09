@@ -62,6 +62,12 @@ _PIN_FIELDS = frozenset({
 # Frappe sanitizes these names in Error Log metadata before before_request runs.
 _PIN_HTTP_FIELDS = {
 	"kamra.settings.save_settings": {"door_lock_secret": "password"},
+	"kamra.api.approve_folio_refund": {"pin_secret": "supervisor_pin"},
+	"kamra.api.request_folio_refund": {"pin_secret": "pin"},
+	"kamra.api.pay_out_folio_refund": {"pin_secret": "pin"},
+	"kamra.api.correct_folio_payment": {
+		"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin", "pin": "pin", "supervisor_pin": "supervisor_pin",
+	},
 	"kamra.api.set_cashier_pin": {"pin_secret": "pin", "current_password": "current_password"},
 	"kamra.api.verify_cashier_pin": {"pin_secret": "pin"},
 	"kamra.api.check_in": {"pin_secret": "supervisor_pin"},
@@ -642,8 +648,8 @@ def prepare_pin_request() -> None:
 	if credentials:
 		_scrub_pin_request_body(request)
 	staged = getattr(request, "environ", {}).pop("kamra.approval_credential", None)
-	if staged and staged[0] == method and isinstance(staged[1], _PinSecret):
-		credentials["pin_secret"] = staged[1]
+	if staged and staged[0] == method:
+		credentials.update(staged[1])
 	frappe.local.kamra_pin_arguments = (method, credentials)
 
 
@@ -1004,13 +1010,17 @@ def _doctype_has_field(doctype: str, fieldname: str) -> bool:
 def _property_company(property: str | None) -> str:
 	"""Resolve the ERP Company linked to `property` without guessing across companies."""
 	if property:
-		if _doctype_has_field("Property", "company"):
-			val = frappe.db.get_value("Property", property, "company")
-			return str(val or "").strip()
+		has_company = _doctype_has_field("Property", "company")
+		if has_company:
+			company = frappe.db.get_value("Property", property, "company")
+			if company:
+				return str(company).strip()
 		if _doctype_has_field("Property", "custom_company"):
 			val = frappe.db.get_value("Property", property, "custom_company")
 			if val:
 				return str(val).strip()
+		if has_company:
+			return ""
 	get_default = getattr(frappe.db, "get_default", None)
 	if callable(get_default):
 		val = get_default("company")
@@ -1195,7 +1205,7 @@ def _company_scoped_role_holders(company: str, roles: list[str]) -> set[str]:
 
 
 def supervisors_for(property: str, roles=SUPERVISOR_ROLES,
-                    exclude=None, *, include_pin_status=False) -> list[dict]:
+                    exclude=None, *, include_pin_status=False, apply_floor_role_policy=True) -> list[dict]:
 	"""Who can approve on a till at this property: enabled users holding
 	one of `roles`, with access to the property and a cashier PIN set by default.
 	`exclude` (the person asking, or several people) is left out: nobody
@@ -1205,12 +1215,12 @@ def supervisors_for(property: str, roles=SUPERVISOR_ROLES,
 		                     "parenttype": "User"},
 		pluck="parent", distinct=True))
 	bridge_active = doa_floor_bridge_active()
-	if bridge_active:
+	if bridge_active and apply_floor_role_policy:
 		company = _property_company(property)
 		floor_roles = _approval_limit_floor_roles(company)
 		if floor_roles is not None:
 			users = _company_scoped_role_holders(company, floor_roles)
-	elif not include_pin_status:
+	elif not bridge_active and not include_pin_status:
 		users &= set(frappe.get_all("Cashier PIN", pluck="name"))
 	excluded = _people(exclude) | {"administrator", "guest"}
 	users = {u for u in users if u.casefold() not in excluded}

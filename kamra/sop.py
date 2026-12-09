@@ -620,13 +620,18 @@ def evaluate_checkout_step(step: dict, context: dict) -> dict:
 
 	elif key == "collect_settle":
 		city_amt = flt(totals.get("city_ledger_eligible") or 0)
-		if owed > eps:
-			tip = _("Collect {0} before departure.").format(
+		settlement_tip = None
+		if "settled" in context and "blockers" in context:
+			# Checkout already accounts for refund holds and formats the exact amount.
+			settlement_tip = next((b.get("message") for b in blockers if b.get("code") in ("owed", "refund")), None)
+		elif owed > eps:
+			settlement_tip = _("Collect {0} before departure.").format(
 				format_money(symbol, owed, currency=currency, decimals=decimals))
-			state = "blocked" if step.get("is_blocking") else "todo"
 		elif refund > eps:
-			tip = _("Refund {0} before departure.").format(
+			settlement_tip = _("Refund {0} before departure.").format(
 				format_money(symbol, refund, currency=currency, decimals=decimals))
+		if settlement_tip:
+			tip = settlement_tip
 			state = "blocked" if step.get("is_blocking") else "todo"
 		elif can_city and city_amt > eps:
 			# Credit company: check_out auto-transfers; tip asks the desk to confirm.

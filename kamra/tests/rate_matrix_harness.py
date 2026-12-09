@@ -119,6 +119,7 @@ class RateMatrixHarness(unittest.TestCase):
 		bridge = ModuleType("kamra.erp_bridge")
 		bridge.bridge_call = self.bridge_call
 		bridge.get_bridge_script = lambda method: None
+		bridge.is_bridge_active = lambda: False
 		localization = ModuleType("kamra.localization")
 		localization.default_currency = lambda pack: "USD"
 		localization.pack_for = lambda property: SimpleNamespace(
@@ -258,7 +259,7 @@ class RateMatrixHarness(unittest.TestCase):
 		frappe.parse_json = lambda value: json.loads(value) if isinstance(value, str) else value
 		frappe.as_json = json.dumps
 		frappe.get_roles = lambda user=None: self.roles
-		frappe.session = SimpleNamespace(user="desk@example.test")
+		frappe.session = SimpleNamespace(user="desk@example.test", sid=None)
 		frappe.local = SimpleNamespace(form_dict={}, lang="en")
 		frappe.response = {}
 		frappe.flags = Doc()

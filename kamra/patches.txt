@@ -90,3 +90,4 @@ kamra.patches.v48.backfill_venue_booking_on_charges
 kamra.patches.v48.backfill_venue_booking_on_charges # Verify the billing batch before assigning venue charges
 kamra.patches.v48.backfill_native_pos_order # Recover transfers with punctuation in folio names
 kamra.patches.v48.backfill_native_pos_order # Resolve dated transfer sources after folio renames
+kamra.patches.v48.backfill_allowance_valid_until
