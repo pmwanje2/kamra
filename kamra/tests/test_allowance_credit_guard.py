@@ -57,6 +57,15 @@ class AllowanceCreditGuard(unittest.TestCase):
 		self.api["decide_allowance"](request)
 		self.assertEqual([(r["amount"], r["approver"]) for r in self.posted], [(200, "finance@alpha.ug")])
 
+	def test_decision_locks_folio_before_allowance_request(self):
+		request = self.assert_pending(0, 20)
+		self.site.set_user("finance@alpha.ug")
+		frappe_module = self.modules["frappe"]
+		with patch.object(frappe_module, "get_doc", wraps=frappe_module.get_doc) as reads:
+			self.api["decide_allowance"](request)
+		locked = [call.args[:2] for call in reads.call_args_list if call.kwargs.get("for_update")]
+		self.assertEqual(locked[:2], [("Folio", "FOL-001"), ("Allowance Request", request)])
+
 	def test_agent_preview(self):
 		self.modules["kamra.credit"]._is_agent = lambda: True
 		self.assert_pending(-54, 54)
@@ -164,3 +173,23 @@ if frappe is not None:
 					})
 					with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-010"):
 						doc.insert()
+
+		def test_immediate_post_retries_keep_vouchers_and_balance(self):
+			api.add_folio_charge(self.folio, "Room", "First night", 100, gst_rate=0)
+			api.add_folio_charge(self.folio, "Room", "Second night", 100, gst_rate=18)
+			for post, expected_lines in ((api.post_allowance, 1), (api.post_discount, 2)):
+				with self.subTest(endpoint=post.__name__):
+					params = dict(reason="Recovery", idempotency_key="same-key-across-endpoints")
+					first = post(self.folio, 10, **params)
+					self.assertFalse(first.get("pending"))
+					serials = [r["serial"] for r in first.get("results", [first])]
+					self.assertEqual(len(set(serials)), expected_lines)
+					count = frappe.db.count("Allowance Request", {"folio": self.folio})
+					balance = billing.bal(self.folio)
+					replay = post(self.folio, 10, **params)
+					self.assertEqual([r["serial"] for r in replay.get("results", [replay])], serials)
+					self.assertEqual(frappe.db.count("Allowance Request", {"folio": self.folio}), count)
+					self.assertEqual(billing.bal(self.folio), balance)
+					for serial in serials:
+						self.assertEqual(frappe.db.get_value("Allowance Request", {"serial": serial},
+						                                     "idempotency_key"), params["idempotency_key"])
