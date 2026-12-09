@@ -1,3 +1,4 @@
+import { clearSettlementDifference, type SettlementDifference } from "../lib/settlementDifference"
 import CheckoutRefund, { type Capability, type RefundOptions } from "./CheckoutRefund"
 import { CheckoutEmail } from "./BillingOutput"
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
@@ -173,6 +174,8 @@ interface CheckoutPermissions {
 }
 
 export interface CheckoutContext {
+  settlements?: SettlementDifference[]
+  settlement?: SettlementDifference | null
   property?: string
   reservation: {
     name: string
@@ -375,6 +378,7 @@ export default function CheckOutDialog(props: {
   const [override, setOverride] = useState("")
   const [skipped, setSkipped] = useState<Record<string, boolean>>({})
   const [ticked, setTicked] = useState<Record<string, boolean>>({})
+  const clearAttempts = useRef(new Map<string, string>())
   const shown = useRef(new Set<StepKey>())
 
   const load = useCallback(async () => {
@@ -383,10 +387,18 @@ export default function CheckOutDialog(props: {
         reservation: props.reservation, capability_contract: 1,
       })
       if (!Array.isArray(c.actions)) c.checkout_permissions = c.actions
-      setCtx(c)
+      const settlements = c.settlements ?? (c.settlement ? [c.settlement] : [])
+      const clearing = new Set(settlements.filter(row => row.clearable).map(row => row.folio))
+      const context = {
+        ...c, settlements,
+        refund: Object.fromEntries(Object.entries(c.refund ?? {}).filter(([folio]) => !clearing.has(folio))),
+        collect: c.collect.filter(row => !clearing.has(row.folio)),
+        refunds: c.refunds.filter(row => !clearing.has(row.folio) || row.kind === "deposit"),
+      }
+      setCtx(context)
       setLoadError(null)
       if (c.reservation.status !== "Checked In") setCheckedOut(true)
-      return c
+      return context
     } catch (e) {
       setLoadError(serverError(e))
       return null
@@ -569,6 +581,26 @@ export default function CheckOutDialog(props: {
     }
   }
 
+  async function clearDifference(difference: SettlementDifference) {
+    const version = JSON.stringify([difference.folio, difference.modified])
+    const key = clearAttempts.current.get(version) ?? newIdempotencyKey()
+    clearAttempts.current.set(version, key)
+    setBusy(true)
+    setError(null)
+    try {
+      if (ctx?.pin_required) await ensureUnlocked()
+      await clearSettlementDifference(difference, key)
+      const fresh = await load()
+      if (fresh?.settled && !fresh.blockers.some(b => b.step === "settle")) flow.next()
+    } catch (e) {
+      setError(serverError(e))
+      await load()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const clearableDifferences = (ctx?.settlements ?? []).filter(row => row.clearable)
   const collectTotal = (ctx?.collect ?? []).reduce((s, c) => s + c.amount, 0)
   const depositRefunds = (ctx?.refunds ?? []).filter(r => r.kind === "deposit")
   const refundTotal = depositRefunds.reduce((s, r) => s + r.amount, 0)
@@ -1385,6 +1417,25 @@ export default function CheckOutDialog(props: {
             <div className="space-y-4">
               <Problems items={settleProblems.filter((b) => !(b.code === "till_closed" && ctx.till.can_open))}
                 folioLink={folioLink} />
+              {clearableDifferences.map(row => {
+                const amount = `${ctx.currency} ${fmtAmount(Math.abs(row.residual), ctx.currency, ctx.currency_decimals, loc.locale)}`
+                let message = t("{difference} is left over after payment — within this hotel's settlement tolerance. Clear it to Payment differences.", { difference: amount })
+                if (row.kind === "fx") {
+                  const values = { cur: row.foreign_currency, paid: row.foreign_payments, charge: row.foreign_charges, difference: amount }
+                  message = row.foreign_charges === row.foreign_payments
+                    ? t("The guest paid {cur} {paid} for a {cur} {charge} stay. The {difference} difference comes from exchange rates. Clear it to Exchange gain/loss — the guest is not owed money.", values)
+                    : t("The guest paid {cur} {paid} toward a {cur} {charge} stay. The {difference} balance is within this hotel's FX tolerance.", values)
+                }
+                return (
+                  <div key={row.folio} role="status" className="rounded-xl border border-accent-line bg-accent-subtle p-4">
+                    {(ctx.settlements?.length ?? 0) > 1 && <p className="font-medium">{row.folio}</p>}
+                    <p className="text-sm">{message}</p>
+                    <Button className="mt-3" disabled={busy} onClick={() => void clearDifference(row)}>
+                      {t("Clear {amount} & continue", { amount })}
+                    </Button>
+                  </div>
+                )
+              })}
               {(ctx.collect.length > 0 || ctx.refunds.length > 0) && (
                 <TillCard till={ctx.till} amountStep={step} onOpened={() => void load()}
                   purpose={ctx.refunds.length && !ctx.collect.length
