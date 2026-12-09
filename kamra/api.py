@@ -5876,8 +5876,11 @@ def _folio_bill_company(doc, res):
 
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Night Auditor", "Kamra Agent", "Accounts Manager", "Accounts User")
-def folio_invoice(folio: str):
+def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 	"""Everything the bill needs to print itself.
+
+	The PMS folio screen may opt into an issued-proforma view indicator when
+	the caller can deliver that document but has no live invoice access.
 
 	A tax invoice is a legal document, not a screenshot of a table: the
 	service code belongs on each LINE (a room night, a restaurant cover
@@ -5923,6 +5926,8 @@ def folio_invoice(folio: str):
 	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Night Auditor", "Kamra Agent"}):
 		# Accounting approvers have a read-only invoice view for their eligible requests.
 		if not approvals(doc.property, folio):
+			if allow_proforma_fallback and proforma_capabilities()["can_deliver_proforma"]:
+				return {"view": "issued_proforma"}
 			frappe.throw(_("Not permitted"), frappe.PermissionError)
 	prop = frappe.get_doc("Property", doc.property)
 	# an Account folio (raised on a company's AR account) has no stay
@@ -6838,7 +6843,14 @@ def my_properties():
 	scope = _property_scope()
 	if scope is not None:
 		filters["name"] = scope
-	props = frappe.get_list(
+	list_properties = frappe.get_list
+	accounting_roles = {"Accounts Manager", "Accounts User"}
+	if accounting_roles.intersection(frappe.get_roles()) and not frappe.has_permission("Property", "read"):
+		# Approval-only staff can discover their assigned hotels without reading Property settings.
+		if scope is None or not scope[1]:
+			return []
+		list_properties = frappe.get_all
+	props = list_properties(
 		"Property",
 		filters=filters,
 		fields=["name", "property_name", "city", "business_date"],

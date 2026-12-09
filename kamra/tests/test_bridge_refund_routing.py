@@ -330,6 +330,7 @@ class RefundRouting(unittest.TestCase):
 		self.assertEqual(self.r.submit_payment(self.pe, self.folio, "ref", "Pay Out Refund", "Bank Transfer").docstatus, 1)
 
 	def test_doa_verifier_gates_refund_roster_and_approval(self):
+		self.pe.workflow_state = "Draft"
 		self.stub("approval_policy", return_value=(0, "Finance"))
 		self.frappe.get_roles = lambda user=None: ["Finance"] if user else ["Front Desk"]
 		authz = Row(supervisors_for=Mock(return_value=[{"user": "boss"}]), act_as=Mock(), verify_supervisor=Mock())
@@ -464,6 +465,7 @@ class RefundRouting(unittest.TestCase):
 		self.assertEqual((block["due"], block["available"], block["pending_requests"]), (0, 0, [self.pe]))
 
 	def test_cashier_slot_cannot_supply_l2_role_or_supervisor(self):
+		self.pe.workflow_state = "Draft"
 		self.frappe.get_all = Mock(return_value=["Night Auditor"])
 		self.stub("approval_policy", return_value=(0, "Night Auditor"))
 		self.frappe.get_roles = lambda user=None: ["Night Auditor"]

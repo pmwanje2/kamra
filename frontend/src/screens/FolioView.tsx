@@ -562,14 +562,21 @@ function LiveFolioView() {
       latestLoad.current++
     }
   }, [name])
+  const [issuedOnlyFolio, setIssuedOnlyFolio] = useState<string>()
   const [acceptedInvoiceLoadSeq, setAcceptedInvoiceLoadSeq] = useState<number | null>(null)
   const load = useCallback(() => {
     if (!name || name !== activeFolio.current) return
     const request = ++latestLoad.current
     setAcceptedInvoiceLoadSeq(null)
-    call<InvoiceData>("kamra.api.folio_invoice", { folio: name })
+    call<InvoiceData | { view: "issued_proforma" }>("kamra.api.folio_invoice", { folio: name, allow_proforma_fallback: true })
       .then(async (d) => {
         if (request !== latestLoad.current) return
+        if ("view" in d) {
+          setData(null)
+          setIssuedOnlyFolio(name)
+          return
+        }
+        setIssuedOnlyFolio(undefined)
         const [labels, stayPosition] = await Promise.all([
           d.folio.payments.length ? call<typeof display>("kamra.payment_display.payment_display", { folio: name }).catch(() => ({})) : {},
           (d.folio.folio_type || "Guest") === "Guest" && d.stay.reservation && d.folio.status === "Open"
@@ -754,6 +761,7 @@ function LiveFolioView() {
     button.focus()
   }, [wantsAdvanceBill, data])
 
+  if (name && issuedOnlyFolio === name) return <IssuedFolioProforma key={name} folio={name} />
   if (!data || data.folio.name !== name)
     return error ? (
       <div className="my-6 rounded-lg border border-danger-line bg-danger-subtle px-4 py-3 text-sm text-danger-ink">

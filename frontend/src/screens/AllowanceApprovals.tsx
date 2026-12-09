@@ -275,7 +275,7 @@ export default function AllowanceApprovals() {
                       ? t("This bill is settled now. Reject it and pass the allowance on an open bill.")
                       : t("Pending workflow approval")}
                   </span>
-                  {!refunds.length && <Button
+                  <Button
                     type="button"
                     variant="outline"
                     onClick={openApprovalsInbox}
@@ -283,7 +283,7 @@ export default function AllowanceApprovals() {
                   >
                     <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{t("Open in Approvals Inbox")}</span>
-                  </Button>}
+                  </Button>
                 </div>
               )}
             </article>

@@ -394,11 +394,14 @@ def workflow(pe, action):
 def approve(payment_entry, supervisor_user, supervisor_pin):
 	require_interactive()
 	pe, doc = locked_request(payment_entry)
-	if (supervisor_user == frappe.session.user and pe.workflow_state == "Refund Approved"
-	        and _decision_recorded(pe, doc, "Approve Refund")):
-		return dict(workflow_state=pe.workflow_state, approved_amount=pe.custom_refund_approved_amount,
-		            approver=supervisor_user)
-	if not supervisor_user or supervisor_user.casefold() in {pe.owner.casefold(), pe.modified_by.casefold()}:
+	if not supervisor_user or supervisor_user.strip().casefold() == pe.owner.casefold():
+		frappe.throw("An independent supervisor is required.", frappe.PermissionError)
+	if pe.workflow_state == "Refund Approved":
+		signer = _recorded_approver(pe, doc, "Approve Refund")
+		if signer and signer.casefold() == supervisor_user.strip().casefold():
+			return dict(workflow_state=pe.workflow_state, approved_amount=pe.custom_refund_approved_amount,
+			            approver=signer)
+	if supervisor_user.strip().casefold() == pe.modified_by.casefold():
 		frappe.throw("An independent supervisor is required.", frappe.PermissionError)
 	from kamra.authz import act_as, verify_supervisor
 
@@ -408,6 +411,8 @@ def approve(payment_entry, supervisor_user, supervisor_pin):
 		frappe.throw("Send this refund to Approvals for release.", frappe.PermissionError)
 	if role in cashier_roles or cashier_roles.intersection(frappe.get_roles(supervisor_user)):
 		frappe.throw("A cashier cannot authorize a supervisor refund.", frappe.PermissionError)
+	if pe.workflow_state != "Draft":
+		frappe.throw("This request requires an independent desk approval.", frappe.PermissionError)
 	approver = verify_supervisor(
 		doc.property,
 		supervisor_user,
@@ -434,8 +439,7 @@ def approve(payment_entry, supervisor_user, supervisor_pin):
 		pe = workflow(pe, "Approve Refund")
 	if pe.workflow_state != "Refund Approved" or not pe.custom_refund_approved_amount:
 		frappe.throw("The workflow did not stamp an approved refund amount.")
-	if approver == frappe.session.user:
-		_record_decision(pe, doc, "Approve Refund")
+	_record_decision(pe, doc, "Approve Refund", approver)
 	return dict(
 		workflow_state=pe.workflow_state, approved_amount=pe.custom_refund_approved_amount, approver=approver
 	)
@@ -1068,28 +1072,33 @@ def approvals(prop, folio=None):
 	return result
 
 
-def _decision_recorded(pe, doc, action):
-	if not pe.workflow_state or pe.owner == frappe.session.user:
-		return False
-	return frappe.db.get_value("Agent Action Log", {
+def _recorded_approver(pe, doc, action):
+	"""Recover the signer of this session actor's committed transition."""
+	actor = frappe.session.user
+	record = frappe.db.get_value("Agent Action Log", {
 		"action_type": "refund.workflow_decision", "reference_doctype": "Payment Entry",
-		"reference_name": pe.name, "property": doc.property, "actor": frappe.session.user,
+		"reference_name": pe.name, "property": doc.property, "actor": actor,
 		"rationale": action,
-	}, "after_snapshot", order_by="creation desc", for_update=True) == json.dumps(pe.workflow_state)
+	}, ["after_snapshot", "approver"], as_dict=True, order_by="creation desc", for_update=True)
+	if not record or record.after_snapshot != json.dumps(pe.workflow_state):
+		return None
+	# Older L2 decisions were recorded only when the supervisor was the session actor.
+	signer = record.approver or actor
+	return signer if signer != pe.owner else None
 
 
-def _record_decision(pe, doc, action):
+def _record_decision(pe, doc, action, approver=None):
 	from kamra.savings import log_action
 
 	log_action("refund.workflow_decision", "Payment Entry", pe.name, doc.property,
-	           rationale=action, after_snapshot=json.dumps(pe.workflow_state), strict=True)
+	           rationale=action, approver=approver, after_snapshot=json.dumps(pe.workflow_state), strict=True)
 
 
 def decide_refund(payment_entry, action):
 	require_interactive()
 	pe, doc = locked_request(payment_entry)
 	edge = next((edge for edge in inbox_transitions(pe, doc) if edge.action == action), None)
-	if not edge and action != "Approve Refund" and _decision_recorded(pe, doc, action):
+	if not edge and action != "Approve Refund" and _recorded_approver(pe, doc, action) == frappe.session.user:
 		return dict(payment_entry=pe.name, workflow_state=pe.workflow_state)
 	if not governed_pending(pe, doc) or action == "Approve Refund" or not edge:
 		frappe.throw("An independent eligible approver is required.", frappe.PermissionError)
