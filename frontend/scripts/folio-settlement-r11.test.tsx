@@ -15,20 +15,23 @@ vi.mock("../src/lib/api", async original => ({
 vi.mock("../src/lib/auth", () => ({ useAuth: () => auth }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-async function openBill(currency: string, balance: number, status = "Checked Out", kind = "Guest", generate = true, deliver = false) {
+async function openBill(currency: string, balance: number, status = "Checked Out", kind = "Guest", generate = true, deliver = false, eligibleRefund = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   const folio = { name: "R11", property: "Hotel", status: "Open", folio_type: kind, balance: 0,
     window_no: 1, charges: [], payments: [], charges_total: 99, grand_total: 99, payments_total: 99, tax_total: 0 }
   const invoice = { folio, can_generate_proforma: generate, can_deliver_proforma: deliver, settlement_balance: balance, net_collectible_balance: Math.max(0, balance),
     property: { name: "Hotel", currency }, guest: { name: "Guest" }, stay: { reservation: "S1", status, nights: 1 },
     lines: [], summary_by_head: [], tax_summary: [], gst_summary: [] }
-  rpc.mockImplementation(async (method: string, args?: { amount: number; gst_rate: number }) => {
+  rpc.mockImplementation(async (method: string, args?: { amount: number; gst_rate: number; allow_proforma_fallback?: boolean }) => {
     if (method.endsWith("property_locale")) return { currency, tax_rates: [0, 10] }
     if (method.endsWith("preview_allowance") && args) {
       return { balance_now: balance, balance_after: balance - args.amount - args.amount * args.gst_rate / 100 }
     }
     if (method.endsWith("folio_invoice")) {
-      if (auth.roles.includes("Revenue Manager")) throw Object.assign(new Error("Forbidden"), { status: 403 })
+      if (auth.roles.includes("Revenue Manager") && !eligibleRefund) {
+        if (args?.allow_proforma_fallback) return { view: "issued_proforma" }
+        throw Object.assign(new Error("Forbidden"), { status: 403 })
+      }
       return invoice
     }
     if (method.endsWith("latest_folio_proforma")) return { proforma: "PF-SAVED", invoice: { ...invoice,
@@ -109,6 +112,22 @@ it("lets a Revenue Manager open and deliver the issued snapshot without generati
     expect(rpc.mock.calls.map(([method]) => method)).not.toContain("kamra.ledger.generate_proforma")
     expect(rpc.mock.calls.map(([method]) => method)).not.toContain("kamra.api.folio_invoice")
   } finally { auth.roles = ["Finance"]; auth.proformaDeliveryOnly = false; await view.close() }
+})
+
+it.each([false, true])("opens the entitled view for a dual-role manager with eligible refund %s", async eligible => {
+  auth.roles = ["Revenue Manager", "Accounts Manager"]
+  rpc.mockClear()
+  const view = await openBill("USD", 20, "Confirmed", "Guest", false, true, eligible)
+  try {
+    if (eligible) {
+      expect(view.button("View proforma")).toBeTruthy()
+      expect(view.host.textContent).not.toContain("PF-SAVED")
+    } else {
+      expect(view.host.textContent).toContain("PF-SAVED")
+      expect(view.host.querySelector("a[download]")).toBeTruthy()
+      expect(view.button("View proforma")).toBeUndefined()
+    }
+  } finally { auth.roles = ["Finance"]; await view.close() }
 })
 
 it("shows the empty state when Frappe returns {} for an unissued proforma", async () => {
