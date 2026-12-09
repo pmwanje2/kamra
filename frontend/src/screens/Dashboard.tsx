@@ -477,7 +477,7 @@ async function flashSpans(property: string, start: number, end: number) {
   return parts
 }
 
-async function auditOccupied(property: string, audit: AuditPeriod) {
+function auditOccupied(audit: AuditPeriod) {
   if (audit.rooms_occupied != null) return audit.rooms_occupied
   const { available_rooms: supply, occupancy_pct: pct, rooms_sold: sold } = audit
   if (supply == null || pct == null || sold == null) return undefined
@@ -487,16 +487,7 @@ async function auditOccupied(property: string, audit: AuditPeriod) {
   const tenths = Math.round(pct * 10)
   const min = Math.max(0, Math.ceil(((2 * tenths - 1) * supply) / 2000))
   const max = Math.min(sold, Math.floor(((2 * tenths + 1) * supply) / 2000))
-  if (min === max) return min
-  if (min > max) return undefined
-  const parts = await flashSpans(property, Date.parse(audit.from_date), Date.parse(audit.to_date)).catch(
-    () => [],
-  )
-  if (!parts.length || parts.some((p) => p.today?.rooms_occupied == null || p.today.available_rooms == null))
-    return undefined
-  const counted = parts.reduce((sum, p) => sum + p.today!.rooms_occupied!, 0)
-  const sellable = parts.reduce((sum, p) => sum + p.today!.available_rooms!, 0)
-  return sellable === supply && counted >= min && counted <= max ? counted : undefined
+  return min === max ? min : undefined
 }
 
 export async function selectedOverview(
@@ -513,7 +504,7 @@ export async function selectedOverview(
         ...data,
         ytd: {
           ...audit,
-          rooms_occupied: await auditOccupied(property, audit),
+          rooms_occupied: auditOccupied(audit),
           fnb_revenue:
             audit.usali_departments?.find((row) => row.name === "Food & Beverage")?.net ??
             audit.fnb_revenue ??
