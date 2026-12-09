@@ -1550,6 +1550,7 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 
 	def test_package_recovery_and_exclusion_with_mixed_collations(self):
 		from kamra.charge_transfer_receipts import _exclude_posting_keys
+		from kamra.manager_period import STATUS_AT_POSTING
 		from kamra.patches.v48.recover_package_posting_keys import recover_package_posting_keys
 
 		res, _, source, element = self._posted_dinner_package()
@@ -1557,16 +1558,58 @@ class AuditReportTestCase(BookRateFixture, AuditTestCase):
 		folio_mod.transfer_charges(source, [element.name], target)
 		moved, = frappe.get_doc("Folio", target).charges
 		self._clear_legacy_transfer_fields(source, target, element.name, moved.name)
+		frappe.db.set_value("Reservation", res.name, {"status": "No Show", "audit_status_history": "[]"})
+
+		# Shadow only this session's fixture rows. Temporary-table creation and
+		# removal preserve the test transaction, even if an assertion fails.
+		tables = {
+			"tabFolio": ("name", (source, target)),
+			"tabFolio Charge": ("parent", (source, target)),
+			"tabFolio Ledger Entry": ("folio", (source, target)),
+			"tabVersion": ("docname", (source, target)),
+			"tabReservation": ("name", (res.name,)),
+			"tabReservation Package Allowance": ("reservation", (res.name,)),
+		}
+		collations = ("utf8mb4_unicode_ci", "utf8mb4_general_ci")
 		original = frappe.db.sql("SELECT @@collation_connection")[0][0]
 		try:
-			for collation in ("utf8mb4_unicode_ci", "utf8mb4_general_ci"):
-				with self.subTest(collation=collation):
-					frappe.db.sql("SET SESSION collation_connection = %s", (collation,))
-					recover_package_posting_keys()
-					self.assertEqual(frappe.db.get_value("Folio Charge", moved.name, "idempotency_key"),
-					                 element.idempotency_key)
-					row = frappe._dict(charge=moved.name, src=source, legacy_key=element.idempotency_key)
-					self.assertEqual(_exclude_posting_keys([row]), [])
+			for layout in collations:
+				temporary = []
+				try:
+					for table, (field, values) in tables.items():
+						columns = frappe.db.sql(f"SHOW FULL COLUMNS FROM `{table}`", as_dict=True)
+						projection = []
+						for column in columns:
+							name = "`" + column.Field.replace("`", "``") + "`"
+							if (column.Collation or "").startswith("utf8mb4_"):
+								projection.append(f"{name} COLLATE {layout} AS {name}")
+							else:
+								projection.append(name)
+						frappe.db._cursor.execute(
+							f"CREATE TEMPORARY TABLE `{table}` (PRIMARY KEY (name)) "
+							f"SELECT {', '.join(projection)} FROM `{table}` WHERE `{field}` IN %s", (values,)
+						)
+						temporary.append(table)
+					for connection in collations:
+						frappe.db.sql("SET SESSION collation_connection = %s", (connection,))
+						with self.subTest(layout=layout, connection=connection, query="posting status"):
+							status, actual = frappe.db.sql(
+								"SELECT CASE " + STATUS_AT_POSTING + " WHEN 'No Show' THEN 1 ELSE 0 END, "
+								"COLLATION(r.status) FROM `tabReservation` r "
+								"CROSS JOIN (SELECT CURRENT_DATE AS posting_date) orig "
+								"CROSS JOIN (SELECT CURRENT_DATE AS posting_date) fc WHERE r.name=%s", res.name
+							)[0]
+							self.assertEqual((status, actual), (1, layout))
+						with self.subTest(layout=layout, connection=connection, query="package recovery"):
+							frappe.db.set_value("Folio Charge", moved.name, "idempotency_key", None)
+							recover_package_posting_keys()
+							self.assertEqual(frappe.db.get_value("Folio Charge", moved.name, "idempotency_key"),
+							                 element.idempotency_key)
+							row = frappe._dict(charge=moved.name, src=source, legacy_key=element.idempotency_key)
+							self.assertEqual(_exclude_posting_keys([row]), [])
+				finally:
+					for table in reversed(temporary):
+						frappe.db._cursor.execute(f"DROP TEMPORARY TABLE `{table}`")
 		finally:
 			frappe.db.sql("SET SESSION collation_connection = %s", (original,))
 
