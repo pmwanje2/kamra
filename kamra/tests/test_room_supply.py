@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import frappe
 
@@ -79,6 +80,47 @@ class TestRoomSupply(AuditTestCase):
 		self.assertTrue(before["history_complete"])
 		rebuild_audit_pack(run.name)
 		self.assertEqual(supply(prop, yesterday, yesterday), before)
+
+	def test_partial_rebuild_preserves_saved_supply(self):
+		from kamra.night_audit import rebuild_audit_pack
+
+		prop = self.properties[0]
+		self.inventory(prop, 2, "UGX")
+		yesterday = self.today - timedelta(days=1)
+		run = self.save_pack(prop, yesterday, {"room_status": {"out_of_order": 1, "out_of_service": 1}})
+		before = supply(prop, yesterday, yesterday)
+		self.assertEqual((before["ooo"], before["oos"], before["sellable"], before["history_complete"]),
+		                 (1, 1, 1, True))
+		# Document._save disables tracked changes in tests. Exercise production audit-run saves.
+		with patch.object(frappe, "in_test", False), patch(
+			"kamra.audit_report.build", side_effect=RuntimeError("optional report unavailable")
+		):
+			for attempt in range(2):
+				with self.subTest(rebuild=attempt + 1):
+					pack = rebuild_audit_pack(run.name)["pack"]
+					self.assertIn("audit_report", pack["errors"])
+					self.assertEqual(supply(prop, yesterday, yesterday), before)
+
+	def test_closed_availability_preserves_owner_hold_overlap(self):
+		from kamra import audit_report
+
+		for prop, same_room in zip(self.properties, (True, False), strict=True):
+			with self.subTest(same_room=same_room):
+				held, other = self.inventory(prop, 2, "UGX")
+				tomorrow = self.today + timedelta(days=1)
+				self.block(prop, held, self.today, tomorrow, "Owner")
+				frappe.db.set_value("Room", held if same_room else other, "housekeeping_status", "Out of Order")
+				report = audit_report.build(prop, self.today)
+				expected = 1 if same_room else 0
+				self.assertEqual(report["periods"][0]["room_summary"]["available_sellable"], expected)
+				self.save_pack(prop, self.today, {
+					"room_status": {"out_of_order": 1, "out_of_service": 0}, "audit_report": report,
+				})
+				# Legacy close without a per-room maintenance block for the live outage.
+				frappe.db.set_value("Property", prop, "business_date", tomorrow)
+				frappe.db.set_value("Room", held if same_room else other, "housekeeping_status", "Clean")
+				closed = audit_report.build(prop, self.today)["periods"][0]["room_summary"]
+				self.assertEqual((closed["physical_minus_ooo"], closed["available_sellable"]), (1, expected))
 
 	def test_saved_estimate_is_incomplete(self):
 		prop = self.properties[0]
