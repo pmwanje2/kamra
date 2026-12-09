@@ -514,3 +514,15 @@ it("shows Front Desk replay counts without monetary amounts", async () => {
   expect(card?.textContent).toContain("Fixed charges posted2")
   expect(card?.textContent).not.toMatch(/Total posted|0\.00/)
 })
+
+it.each([null, "   ", "  Recover the missing snapshot  "])("submits a rebuild only with a reason (%j)", async reason => {
+  const post = vi.fn(async (_url: string, _init: RequestInit) => kuwaitiLocale())
+  await renderHistory(kuwaitiLocale)
+  vi.stubGlobal("fetch", post)
+  vi.stubGlobal("prompt", vi.fn(() => reason))
+  await act(async () => button(/^Rebuild pack$/).click())
+  const requests = post.mock.calls.filter(([url]) => url.endsWith("/kamra.night_audit.rebuild_audit_pack"))
+  expect(requests.map(([, init]) => JSON.parse(String(init.body)))).toEqual(reason?.trim()
+    ? [{ audit: "Run", rebuild_reason: "Recover the missing snapshot" }]
+    : [])
+})

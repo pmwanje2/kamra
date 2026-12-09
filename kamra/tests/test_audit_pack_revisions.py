@@ -133,3 +133,76 @@ class TestPackRevisions(AuditTestCase):
 	def test_missing_supply_history_warning(self):
 		warnings = {w["code"]: w for w in self.build()["warnings"]}
 		self.assertIn("ooo_history_incomplete", warnings)
+
+	def test_later_void_leaves_billed_ahead_snapshot_intact(self):
+		from kamra.audit_pack_details import room_charges
+
+		folio, _ = self.room_106()
+		original = self.charge(folio, "Room", TODAY, d(2), 100, "1000")
+		before = room_charges(PROP_A, TODAY, billed_ahead=True)
+		void = self.charge(folio, "Room", d(1), None, -100, "1000")
+		void.db_set("reversal_of", original.name)
+		self.assertEqual([r.total for r in before], [100])
+		self.assertEqual(room_charges(PROP_A, TODAY, billed_ahead=True), before)
+		self.assertEqual(room_charges(PROP_A, d(2)), [])
+
+	def test_later_correction_leaves_served_snapshot_intact(self):
+		from kamra.audit_pack_details import room_charges
+
+		folio, _ = self.room_106()
+		original = self.charge(folio, "Room", TODAY, TODAY, 100, "1000")
+		before = room_charges(PROP_A, TODAY)
+		for amount in (-100, 80):
+			correction = self.charge(folio, "Room", d(1), TODAY, amount, "1000")
+			correction.db_set("corrects_row", original.name)
+		self.assertEqual([r.billed_today for r in before], [100])
+		self.assertEqual(room_charges(PROP_A, TODAY), before)
+
+	def test_mcp_rebuild_forwards_required_reason(self):
+		from kamra.mcp_tools import BY_NAME, prepare_arguments, resolve_endpoint
+
+		spec = BY_NAME["rebuild_audit_pack"]
+		run = self.run_with_pack({"version": 2})
+		args = {"audit": run.name, "rebuild_reason": "Verify the closed ledger"}
+		self.assertIn("rebuild_reason", spec.required)
+		self.assertEqual(spec.parameters["rebuild_reason"]["type"], "string")
+		prepared = prepare_arguments(spec, args, PROP_A)
+		self.assertEqual(prepared, args)
+		self.assertEqual(resolve_endpoint(spec.dotted)(**prepared)["pack"]["rebuild_reason"], args["rebuild_reason"])
+
+	def test_eval_recovery_rebuilds_with_recorded_reason(self):
+		from unittest.mock import patch
+
+		from kamra.scripts import eval_harness
+
+		with patch.object(eval_harness, "P", PROP_A), patch.object(eval_harness, "RESULTS", []) as results:
+			eval_harness.t211()
+			self.assertTrue(results[-1][1], results[-1][2])
+		raw = frappe.db.get_value("Night Audit Run", {"property": PROP_A}, "report_pack")
+		self.assertTrue(json.loads(raw)["rebuild_reason"].strip())
+
+	def test_only_effective_block_history_covers_closed_day(self):
+		from kamra.audit_pack_details import pack_warnings
+
+		room = make_room(PROP_A, make_room_type(PROP_A), "106")
+		frappe.db.set_value("Room", room, "inventory_from_date", d(-3))
+		block = frappe.get_doc({"doctype": "Room Block", "property": PROP_A, "room": room,
+		                        "reason": "Maintenance", "from_date": d(-3), "to_date": d(4),
+		                        "block_status": "Released"})
+		block.db_insert()
+		for business_day, timestamp_day, expected in ((d(-1), d(1), True), (None, TODAY, True),
+		                                            (None, d(1), False), (d(1), d(-1), False)):
+			with self.subTest(business_day=business_day, timestamp_day=timestamp_day):
+				block.db_set({"released_business_date": business_day, "released_on": timestamp_day + " 02:00:00"})
+				codes = {w["code"] for w in pack_warnings(PROP_A, TODAY, {}, False)}
+				self.assertEqual("ooo_history_incomplete" in codes, expected)
+
+	def test_rebuild_keeps_failed_close_time_checks(self):
+		failed = {key: key + " unavailable at close" for key in
+		          ("city_ledger", "credit_limit", "high_balance", "no_show_credits", "overdue_ar", "room_status")}
+		run = self.run_with_pack({"errors": {**failed, "room_charges": "stale historical error"}})
+		for _ in range(2):
+			pack = night_audit.rebuild_audit_pack(run.name, rebuild_reason="Refresh postings")["pack"]
+			self.assertEqual({key: pack.get("errors", {}).get(key) for key in failed}, failed)
+			self.assertNotIn("city_ledger", pack)
+			self.assertNotIn("room_charges", pack["errors"])
