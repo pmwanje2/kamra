@@ -510,6 +510,38 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "ERP-booked"):
 				self.submit("reverse_payment", "REV-ERR", "native")
 
+	def test_erp_refund_replay_preserves_later_clearing(self):
+		from kamra import ledger, settings
+
+		ledger.ensure_default_transaction_codes()
+		frappe.db.set_value("Transaction Code", "9410", "gl_code", "PAY-DIFF")
+		settings.write_kv(PROP_A, "settlement_difference_amount", 5)
+		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
+		api.add_folio_charge(self.folio, "Misc", "Stay", 99)
+		self.install_bridge_script("correct_folio_payment")
+
+		def bridge_refund(_script, args, _approver):
+			key = args["idempotency_key"]
+			result = api.refund_folio_payment(args["folio"], amount=args["refund_amount"],
+				reason=args["reason_text"], payment_row=args["row_name"], idempotency_key=key)
+			# The ERP bridge includes the original refund row on a replay.
+			result["refund"] = frappe.db.get_value("Folio Payment", {"parent": self.folio, "idempotency_key": key})
+			return result
+
+		with self.booked(), patch.object(api, "_execute_correction_script", side_effect=bridge_refund):
+			first = self.submit("partial_refund", "REF-OVER", "erp-refund", refund_amount=1)
+			self.assertTrue(first["refund"])
+			self.assertEqual(first["balance"], 0)
+			api.add_folio_payment(self.folio, "Cash", 1)
+			cleared = api.clear_settlement_difference(self.folio, "after-refund")
+			self.assertEqual(cleared["balance"], 0)
+			replay = self.submit("partial_refund", "REF-OVER", "erp-refund", refund_amount=1)
+
+		self.assertEqual((replay["idempotent_replay"], replay["refund"]), (1, first["refund"]))
+		self.assertEqual(frappe.db.get_value("Folio", self.folio, "balance"), 0)
+		self.assertFalse(frappe.db.exists("Folio Charge", {"reversal_of": cleared["line"]}))
+		self.assertEqual(frappe.db.count("Folio Payment", {"refund_of": self.row}), 1)
+
 	def test_native_payment_and_charge_ignore_installed_scripts(self):
 		self.install_bridge_script("correct_folio_payment", 'frappe.throw("unexpected bridge execution")')
 		self.submit(

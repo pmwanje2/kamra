@@ -257,3 +257,35 @@ class SettlementDifferenceTest(AuditTestCase):
 			amount=10, rate=10, qty=1, auto_posted=1, transaction_code="9410"))
 		with self.assertRaisesRegex(frappe.ValidationError, "reserved for settlement differences"):
 			doc.save()
+
+	def test_void_historical_beverage_on_reserved_code(self):
+		doc = frappe.get_doc("Folio", self.bill)
+		sale = doc.append("charges", dict(posting_date=TODAY, charge_type="Food & Beverage", description="Bar sale",
+			amount=100, rate=100, qty=1, gst_rate=10, is_alcohol=1, auto_posted=1))
+		folio._recalculate(doc)
+		doc.save()
+		# This property previously used 9410 for beverages, with a different GL mapping.
+		frappe.db.set_value("Folio Charge", sale.name, {"transaction_code": "9410", "gl_code": "BAR-GL"})
+		sale.reload()
+		ledger.record_charge_ledger(doc, sale.as_dict())
+
+		with self.assertRaisesRegex(frappe.ValidationError, "reserved for settlement differences"):
+			api.add_folio_charge(self.bill, "Food & Beverage", "New sale", 100, transaction_code="9410")
+
+		draft = frappe.get_doc("Folio", self.bill)
+		draft.append("charges", dict(posting_date=TODAY, charge_type=sale.charge_type, description="Partial credit",
+			transaction_code="9410", amount=-1, qty=1, rate=-1, reversal_of=sale.name))
+		with self.assertRaisesRegex(frappe.ValidationError, "reserved for settlement differences"):
+			draft.save()
+
+		result = folio.void_charge(self.bill, sale.name, "Duplicate beverage sale")
+		self.assertEqual(result["balance"], 0)
+		void = frappe.get_doc("Folio Charge", result["reversal"])
+		self.assertEqual((void.reversal_of, void.transaction_code, void.gl_code), (sale.name, "9410", "BAR-GL"))
+		self.assertEqual((void.amount, void.gst_amount, void.total), (-100, -10, -110))
+		original = ledger._original_charge_entry(self.bill, sale.name)
+		entry = frappe.db.get_value("Folio Ledger Entry", {"source_name": void.name},
+			["credit", "reversal_of", "transaction_code"], as_dict=True)
+		self.assertEqual((entry.credit, entry.reversal_of, entry.transaction_code), (original.debit, original.name, "9410"))
+		with self.assertRaises(frappe.ValidationError):
+			folio.void_charge(self.bill, sale.name, "Duplicate void")
