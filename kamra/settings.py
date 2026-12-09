@@ -563,6 +563,11 @@ MODULES: tuple[Module, ...] = (
 				  hint="Payments, invoices, allowances and settlements re-confirm who is acting. Agents are exempt."),
 				S("pin_max_attempts", "Lock a PIN after", "number", 5, min=3, max=5, unit="wrong tries"),
 				S("pin_lock_minutes", "Lock for / stay unlocked for", "number", 15, min=1, max=240, unit="min"),
+				S("fx_difference_amount", "Maximum exchange difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
+				S("fx_difference_pct", "Maximum exchange difference", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
+				S("settlement_difference_amount", "Maximum payment difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
+				S("settlement_difference_pct", "Maximum payment difference percentage", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
+				S("auto_clear_fx_difference_at_checkout", "Automatically clear exchange differences at checkout", "check", 0, editors=("Finance",)),
 				S("checkout_with_pending_refund", "Allow checkout with a pending refund", "check", 0),
 				S("max_cash_refund", "Cash refund limit for new cashiers", "number", None, min=0),
 				S("till_variance_tolerance", "Till variance that needs a manager", "number", 0, min=0,
@@ -884,6 +889,8 @@ def can_edit_setting(spec: S, roles: set | None = None) -> bool:
 	if spec.editors is None:
 		return True
 	roles = roles if roles is not None else _roles()
+	if spec.key == "auto_clear_fx_difference_at_checkout":
+		return bool(roles & {"Finance", "System Manager", "Administrator"})
 	return bool(roles & (set(ADMIN) | set(spec.editors)))
 
 
@@ -1087,6 +1094,8 @@ def _validate(spec: S, val):
 		try:
 			num = float(val)
 		except (TypeError, ValueError):
+			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
+		if not math.isfinite(num):
 			frappe.throw(_("{0} must be a number.").format(_(spec.label)))
 		if spec.min is not None and num < spec.min:
 			frappe.throw(_("{0} can't be below {1}.").format(_(spec.label), spec.min))

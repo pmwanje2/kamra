@@ -535,6 +535,11 @@ def submit_payment(pe, doc, reference, action, tender):
 
 	check_reserved_credit(doc, pe)
 	check_payout_tender(doc, pe, tender)
+	if doc.get("charges"):
+		from kamra.settlement_difference import reconcile_linked_difference
+		source = next(p for p in doc.payments if p.name == pe.kamra_correction_row)
+		if reconcile_linked_difference(doc, source):
+			check_reserved_credit(doc, pe)
 	pe.reference_no = reference
 	pe.posting_date = get_business_date(doc.property)
 	pe.save()
