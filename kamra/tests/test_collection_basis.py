@@ -197,20 +197,46 @@ class TestCollectionBasis(AuditTestCase):
 		data = collections(PROP_A, TODAY, TODAY, [])
 		self.assertEqual((data["front_desk"], data["total"], data["warnings"]), (50, 50, []))
 
-	def test_partial_outlet_detail_across_days(self):
-		def report(end, amount):
+	def partial_outlet_periods(self, field, mode, first, second):
+		def report(aggregate, detail):
 			return {
-				"outlets": [{"outlet": "bar", "direct_payments": amount}],
-				"payments_by_mode": [tender("Cash", 20, outlet="bar")] if end == d(1) else [],
+				"outlets": [{"outlet": "bar", field: aggregate}],
+				"payments_by_mode": detail,
 			}
 
-		day_one = collections(PROP_A, TODAY, TODAY, report(TODAY, 10))
-		day_two = collections(PROP_A, d(1), d(1), report(d(1), 20))
-		period = collections(PROP_A, TODAY, d(1), report(d(1), 30))
+		detail = [tender(mode, second, outlet="bar")]
+		return (
+			collections(PROP_A, TODAY, TODAY, report(first, [])),
+			collections(PROP_A, d(1), d(1), report(second, detail)),
+			collections(PROP_A, TODAY, d(1), report(first + second, detail)),
+		)
+
+	def test_partial_outlet_detail_across_days(self):
+		day_one, day_two, period = self.partial_outlet_periods("direct_payments", "Cash", 10, 20)
 		self.assertEqual((day_one["outlets"], day_two["outlets"]), (10, 20))
 		self.assertEqual(period["total"], day_one["total"] + day_two["total"])
 		self.assertEqual(
 			{row["mode"]: row["outlets"] for row in period["modes"]}, {"Cash": 20, "Direct Payments": 10}
+		)
+
+	def test_outlet_refund_residual_across_days(self):
+		day_one, day_two, period = self.partial_outlet_periods("direct_payments", "Cash", -10, 20)
+		self.assertEqual((day_one["total"], day_two["total"]), (-10, 20))
+		self.assertEqual(period["total"], day_one["total"] + day_two["total"])
+		self.assertEqual(period["outlets"], 10)
+		self.assertEqual(
+			{row["mode"]: row["outlets"] for row in period["modes"]}, {"Cash": 20, "Direct Payments": -10}
+		)
+
+	def test_partial_direct_bill_transfers_across_days(self):
+		periods = self.partial_outlet_periods("direct_bill", "Company Credit", 10, 60)
+		first, second, combined = [sum(row["amount"] for row in data["transfers"]) for data in periods]
+		self.assertEqual((first, second), (10, 60))
+		self.assertEqual(combined, first + second)
+		self.assertEqual([data["total"] for data in periods], [0, 0, 0])
+		self.assertEqual(
+			{row["mode"]: row["amount"] for row in periods[-1]["transfers"]},
+			{"Company Credit": 60, "Direct Bill": 10},
 		)
 
 	def test_company_credit_already_covers_direct_bill(self):
