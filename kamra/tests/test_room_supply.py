@@ -73,3 +73,15 @@ class TestRoomSupply(AuditTestCase):
 		self.assertFalse(result["history_complete"])
 		self.assertEqual([(d["ooo"], d["oos"], d["history_complete"]) for d in result["days"]],
 			[(0, 0, False), (1, 1, True), (1, 0, True)])
+
+	def test_manager_headlines_use_sellable_nights(self):
+		from kamra.manager_period import room_summary
+		from kamra.room_statistics import category_rules
+
+		prop = self.properties[0]
+		room, _ = self.inventory(prop, 2, "UGX")
+		frappe.db.set_value("Room", room, "housekeeping_status", "Out of Order")
+		rooms = {"rooms_sold": 1, "room_revenue": 100, "by_category": {}}
+		row = room_summary(prop, self.today, self.today, {}, rooms, category_rules(prop), 140, 0)
+		self.assertEqual((row["available_sellable"], row["available_usali"]), (1, 2))
+		self.assertEqual((row["occupancy_pct"], row["revpar"], row["trevpar"]), (100, 100, 140))

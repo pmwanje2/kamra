@@ -4,6 +4,8 @@ import frappe
 from frappe.utils import add_days, add_months, getdate
 
 from kamra.ledger import _round_currency
+from kamra.room_supply import _room_block_spans as _room_block_spans
+from kamra.room_supply import supply
 
 
 def outlet_reconciliation(outlets, places):
@@ -21,33 +23,6 @@ def outlet_reconciliation(outlets, places):
 		             "direct_tenders": direct, "room_postings": room, "house_postings": house,
 		             "difference": diff, "status": "Balanced" if diff == 0 else "Out of Balance"})
 	return rows
-
-
-def _room_block_spans(property, end):
-	"""Return unions of off-sale nights and maintenance nights, clipped to room inventory."""
-	blocks = frappe.db.sql("""
-		SELECT b.room, GREATEST(b.from_date, COALESCE(r.inventory_from_date, DATE(r.creation))) AS start_day,
-		       IF(b.block_status='Released' AND COALESCE(b.released_business_date,DATE(b.released_on))<=%s,
-		          LEAST(b.to_date, COALESCE(b.released_business_date,DATE(b.released_on))), b.to_date),
-		       b.reason
-		FROM `tabRoom Block` b JOIN `tabRoom` r ON r.name=b.room AND r.property=b.property
-		WHERE b.property=%s AND b.from_date<=%s AND b.block_status IN ('Active','Released')
-		ORDER BY b.room, start_day""", (end, property, end))
-
-	def append_span(spans, room, lo, hi):
-		if spans and spans[-1][0] == room and lo <= spans[-1][2]:
-			spans[-1][2] = max(spans[-1][2], hi)
-		else:
-			spans.append([room, lo, hi])
-
-	off_sale, maintenance = [], []
-	for room, lo, hi, reason in blocks:
-		if hi is None or hi <= lo:
-			continue
-		append_span(off_sale, room, lo, hi)
-		if reason == "Maintenance":
-			append_span(maintenance, room, lo, hi)
-	return off_sale, maintenance
 
 
 def _excluded_nights(spans, start, end, *, long_term=False):
@@ -78,13 +53,16 @@ def room_summary(property, start, end, inventory, rooms, rules, total, places):
 	from kamra.room_statistics import room_figures
 	start, end = getdate(start), getdate(end)
 	sold = rooms["rooms_sold"]
-	usali = inventory["available_usali"]
+	counts = supply(property, start, end)
+	sellable = counts["sellable"]
+	inventory = {**inventory, "room_nights": counts["physical"], "available_usali": counts["usali"],
+	             "available_sellable": sellable, "ooo_nights": counts["ooo"]}
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=sold,
-	                       by_category=rooms["by_category"], occupancy_rooms=usali, currency_places=places)
+	                       by_category=rooms["by_category"], occupancy_rooms=sellable, currency_places=places)
 	data = dict(inventory, sold=sold,
 	            complimentary=0, house_use=0, adults=0, children=0, no_shows=0, day_use=0,
 	            reservations_confirmed=0, reservations_unconfirmed=0, walk_ins=0,
-	            trevpar=_round_currency(total / usali, places) if usali else 0)
+	            trevpar=_round_currency(total / sellable, places) if sellable else 0)
 	for category, posting in rooms["by_category"].items():
 		group = rules.report_groups.get(category)
 		if group:
