@@ -3282,6 +3282,9 @@ These documents were emailed within the last 60 seconds.,Estos documentos se env
 Billing documents for {0},Documentos de facturación de {0}
 These billing documents have no permitted recipient in common.,Estos documentos de facturación no tienen ningún destinatario autorizado en común.
 Choose only recipients linked to every selected document.,Elija únicamente destinatarios vinculados a todos los documentos seleccionados.
+Overdue refund requests,Solicitudes de reembolso vencidas
+Review refund requests.,Revisa las solicitudes de reembolso.
+{0} must be a whole number.,{0} debe ser un número entero.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Con este abono, el hotel pasaría a deber {0} al huésped. Un abono reduce lo que debe el huésped. Para devolverle dinero, apruebe este abono y después efectúe el reembolso."
 Discount Submission Result,Resultado de la solicitud de descuento
 KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Un gestor de ingresos o un administrador del hotel debe aprobar este aumento con su PIN.
@@ -3293,3 +3296,4 @@ Use Change rate and select a Rate Change reason to post the difference today.,Us
 This stay changed. Preview the rate again.,La estancia ha cambiado. Vuelva a consultar la vista previa de la tarifa.
 Creating guest credit requires a distinct supervisor's PIN.,Crear un saldo a favor del huésped requiere el PIN de otro supervisor.
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Previsualice la tarifa o indique una clave de idempotencia antes de contabilizar el ajuste de una noche ya cobrada.
+Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Revise o sustituya el reembolso pendiente. Supera el crédito disponible de la cuenta o del recibo.

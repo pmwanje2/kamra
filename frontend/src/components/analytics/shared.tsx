@@ -23,7 +23,7 @@ export function State({
   return (
     <>
       {warnings?.length ? (
-        <div role="status" className="rounded bg-amber-50 p-2 text-amber-900">
+        <div role="status" className="rounded bg-warning-subtle p-2 text-warning-ink">
           {[...new Set(warnings)].map((w) => (
             <p key={w}>{t(w)}</p>
           ))}
@@ -34,7 +34,7 @@ export function State({
   )
 }
 
-export const numeric = "text-right tabular-nums px-3 py-2"
+export const numeric = "text-end tabular-nums px-3 py-2"
 export function TableFrame({ children }: { children: ReactNode }) {
   return (
     <div className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-line bg-surface">

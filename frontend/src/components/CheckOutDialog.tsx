@@ -252,6 +252,7 @@ export interface CheckoutContext {
   settled: boolean
   actions: Capability[] | CheckoutPermissions
   refund?: Record<string, RefundOptions>
+  can_checkout_with_pending_refund?: boolean
   checkout_permissions?: CheckoutPermissions
   sop: { steps: SopStep[]; next_tip: string | null }
   alerts?: GuestAlertItem[]
@@ -1527,6 +1528,10 @@ export default function CheckOutDialog(props: {
                 </Section>
               )}
 
+              {ctx.can_checkout_with_pending_refund && <details className="rounded-lg border border-warning-line bg-warning-subtle p-3">
+                <summary>{t("Refund requests")}</summary>
+                <Button type="button" onClick={flow.next}>{t("Refund later")}</Button>
+              </details>}
               {Object.entries(ctx.refund ?? {}).map(([folio, options]) => <CheckoutRefund key={folio}
                 folio={folio} homeCurrency={ctx.currency} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmtRefund}
                 busy={busy} run={(fn, money) => run(fn, money, true)} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}

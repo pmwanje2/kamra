@@ -199,6 +199,9 @@ These documents were emailed within the last 60 seconds.,Na-email ang mga dokume
 Billing documents for {0},Mga dokumento ng pagsingil para sa {0}
 These billing documents have no permitted recipient in common.,Walang iisang tatanggap na awtorisadong tumanggap ng lahat ng dokumentong ito.
 Choose only recipients linked to every selected document.,Piliin lamang ang mga tatanggap na nakaugnay sa lahat ng napiling dokumento.
+Overdue refund requests,Mga kahilingan sa refund na lampas sa takdang oras
+Review refund requests.,Suriin ang mga kahilingan sa refund.
+{0} must be a whole number.,Dapat buong bilang ang {0}.
 "This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. To give money back, approve this credit and then refund it.","Dahil sa kreditong ito, magkakaroon ang hotel ng utang na {0} sa bisita. Binabawasan ng kredito ang utang ng bisita. Para maibalik ang pera, aprubahan muna ang kredito at saka iproseso ang refund."
 Discount Submission Result,Resulta ng kahilingan sa diskuwento
 KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.,KMR-RATE-001: Kailangang aprubahan ng Revenue Manager o Hotel Admin ang pagtaas gamit ang sarili niyang PIN.
@@ -211,3 +214,4 @@ This stay changed. Preview the rate again.,Nagbago ang pananatili. Tingnan muli 
 Creating guest credit requires a distinct supervisor's PIN.,Kailangan ang PIN ng ibang superbisor upang lumikha ng kredito para sa bisita.
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Silipin ang rate o magbigay ng idempotency key bago i-post ang pagsasaayos para sa gabing nasingil na.
 Idempotency key already used,Nagamit na ang idempotency key
+Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Baguhin o palitan ang nakabinbing refund. Lumampas ito sa magagamit na kredito sa folio o resibo.

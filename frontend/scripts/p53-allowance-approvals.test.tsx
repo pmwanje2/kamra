@@ -187,6 +187,22 @@ describe("P53 AllowanceApprovals audit view & Approvals Inbox convergence", () =
     }
   })
 
+  it("keeps the allowance decision on its own card in a mixed inbox", async () => {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation((method, params) => method === "kamra.api.allowance_requests"
+      ? Promise.resolve({ requests: SAMPLE_ROWS.Pending, refunds: [{ name: "PE-MIXED", folio: "F-2",
+        workflow_state: "Pending Approval", currency: "USD", amount: 10, actions: ["Release"] }] })
+      : original(method, params))
+    await renderScreen()
+    const cards = [...host.querySelectorAll("article")]
+    const allowance = cards.find(card => card.textContent?.includes("Late check-in compensation"))
+    const refund = cards.find(card => card.textContent?.includes("PE-MIXED"))
+    expect(allowance?.querySelector("button")?.textContent).toContain("Open in Approvals Inbox")
+    expect(refund?.querySelector("button")?.textContent).toBe("Release")
+    expect(refund?.textContent).not.toContain("Open in Approvals Inbox")
+    expect(refund?.querySelector('a[href^="/app/"]')).toBeNull()
+  })
+
   it("formats 3dp KWD and 2dp USD dynamically across tabs and preserves audit details", async () => {
     adoptUiLocale({
       currency: "KWD",
