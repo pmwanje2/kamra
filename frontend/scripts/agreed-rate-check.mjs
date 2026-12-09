@@ -44,9 +44,9 @@ assert.deepEqual(agreedRateRows(nightly, preview), [
   { date: "2031-03-17", was: 1000, now: 750, diff: -250 },
   { date: "2031-03-18", was: 1000, now: 750, diff: -250 },
 ])
-// a night the stay did not have before (no locked rate) compares with nothing
+// Without a locked row, the preview still knows the current room price.
 assert.deepEqual(agreedRateRows([], { ...preview, nights: [{ date: "2031-03-17", rate: 750 }] }),
-  [{ date: "2031-03-17", was: 0, now: 750, diff: 750 }])
+  [{ date: "2031-03-17", was: 1000, now: 750, diff: -250 }])
 
 // what must be filled in before Save
 const base = { preview, reasonCode: "RATE-PROMO", codeNeedsSupervisor: false, supervisor: "", pin: "" }

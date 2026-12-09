@@ -282,3 +282,79 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual(sorted((r.charge_type, round(r.total, 2)) for r in rows), [("Rate Adjustment", 2.02), ("Room", 97)])
 		self.assertEqual(round(sum(r.total for r in rows), 2), 99.02)
 		self.assertEqual(next(r.tax_as_posted for r in rows if r.charge_type == "Rate Adjustment"), 1)
+
+	def capped_room_night(self, cap):
+		from kamra.tests.audit_fixtures import guest_folio, make_room, make_room_type
+		from kamra.tests.test_routing_instructions import route
+
+		rt = make_room_type(PROP_A, "CAP", base_price=100)
+		stay = make_reservation(PROP_A, rt, d(-1), d(1), status="Checked In", room=make_room(PROP_A, rt, "117"))
+		guest = guest_folio(stay.name)
+		payer = folio.open_window(reservation=stay.name, payee_type="Guest")
+		route(["Room"], reservation=stay.name, target_type="Window", target_window=2,
+		      limit_type="Amount", limit_value=cap, per_day=1)
+		folio.post_room_night(stay, d(-1))
+		return stay, payer, guest
+
+	def test_raise_respects_original_room_routing_cap(self):
+		stay, payer, guest = self.capped_room_night(70)
+
+		def balances():
+			return tuple(frappe.db.get_value("Folio", name, "balance") for name in (payer, guest))
+
+		self.assertEqual(balances(), (70, 30))
+		self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, 110, "RATE-PROMO",
+		             expected_modified=self.revision(stay.name), confirm_price=1)
+		self.assertEqual(balances(), (70, 40))
+		self.assertEqual([(r.parent, r.amount) for r in charges(stay.name, "Rate Adjustment")], [(guest, 10)])
+
+	def test_partial_cap_is_consumed_once_across_raises(self):
+		stay, payer, guest = self.capped_room_night(105)
+		for rate in (110, 120):
+			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
+			             expected_modified=self.revision(stay.name), confirm_price=1)
+		self.assertEqual(frappe.db.get_value("Folio", payer, "balance"), 105)
+		self.assertEqual(frappe.db.get_value("Folio", guest, "balance"), 15)
+
+	def breakfast_without_locked_rates(self, *, elements=False):
+		from kamra.tests.audit_fixtures import make_room, make_room_type
+
+		meal = {"package_elements": [{"element_name": "Breakfast", "element_type": "Meal",
+		         "transaction_code": "1400", "allowance_basis": "Per Adult Night", "unit_allowance": 15,
+		         "included_in_rate": 0, "gst_rate": 5}]} if elements else {"price_per_adult": 15}
+		mp = frappe.get_doc({"doctype": "Meal Plan", "property": PROP_A, "code": "CP", **meal}).insert()
+		rt = make_room_type(PROP_A, "K4BREAK", base_price=100)
+		stay = make_reservation(PROP_A, rt, d(0), d(2), status="Checked In", adults=1,
+		                        room=make_room(PROP_A, rt, "118"), meal_plan=mp.name)
+		frappe.db.delete("Reservation Night Rate", {"parent": stay.name})
+		frappe.db.set_value("Reservation", stay.name, "auto_price", 0)
+		return stay
+
+	def check_missing_meal_snapshot(self, *, elements=False):
+		with patch("kamra.folio._fnb_gst", return_value=5):
+			stay = self.breakfast_without_locked_rates(elements=elements)
+			quoted = api.rate_override_preview(stay.name, 110)
+			self.assertEqual(quoted["new_amount"], 251.50)
+			frappe.db.set_value("Reservation", stay.name, "quote_snapshot", None)
+			preview = api.rate_override_preview(stay.name, 110)
+			saved = self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, 110, "RATE-PROMO", confirm_price=1)
+			self.assertEqual((preview["new_amount"], saved["amount_after_tax"]), (251.50, 251.50))
+			folio.post_remaining_nights(stay.reload())
+			from kamra.tests.audit_fixtures import guest_folio
+			self.assertEqual(frappe.db.get_value("Folio", guest_folio(stay.name), "grand_total"), 251.50)
+
+	def test_snapshotless_manual_header_keeps_breakfast_and_tax(self):
+		self.check_missing_meal_snapshot()
+
+	def test_snapshotless_manual_header_keeps_package_addon_and_tax(self):
+		self.check_missing_meal_snapshot(elements=True)
+
+	def test_room_only_raise_within_limit_needs_no_discount_signoff(self):
+		stay = self.breakfast_without_locked_rates()
+		fixtures.set_setting(PROP_A, "desk_rate_raise_limit_pct", 15)
+		fixtures.set_setting(PROP_A, "rate_override_limit_pct", 0)
+		preview = self.as_user(fixtures.DESK, api.rate_override_preview, stay.name, 110)
+		self.assertEqual((preview["current_nightly"], preview["raise_pct"], preview["reduction_pct"]), (100, 10, 0))
+		self.assertEqual([n["previous_rate"] for n in preview["nights"]], [100, 100])
+		self.assertFalse(preview["needs_supervisor"] or preview["needs_raise_approval"])
+		self.as_user(fixtures.DESK, api.set_agreed_rate, stay.name, 110, "RATE-PROMO", confirm_price=1)

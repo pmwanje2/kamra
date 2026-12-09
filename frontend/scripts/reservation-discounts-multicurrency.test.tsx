@@ -457,6 +457,23 @@ describe("AgreedRatePanel & ReservationDetail: multi-currency discount and USD f
     })
   })
 
+  it("shows the prior room price for an unposted stay without locked nights", async () => {
+    rpc.mockImplementation(async (method: string) => method.endsWith("list_reason_codes") ? REASONS : {
+      raises: true, needs_supervisor: false, can_set_rate: true, supervisors: [],
+      nights: [{ date: "2026-12-08", rate: 110, previous_rate: 100 }], current_nightly: 100,
+      current_amount: 115.75, new_amount: 125.75, difference: 10,
+    })
+    await act(async () => root.render(<AgreedRatePanel reservation="RES-BF" homeCurrency="USD"
+      nightRates={[]} onSaved={() => {}} />))
+    await press("Stay rate & daily details")
+    await press("Fixed rate")
+    await typeInto(host.querySelector<HTMLInputElement>('input[type="number"]')!, "110")
+    await until(() => {
+      const cells = Array.from(host.querySelectorAll("tbody tr:first-child td"), td => td.textContent)
+      expect(cells.slice(1)).toEqual(["USD 100.00", "USD 110.00", "+USD 10.00"])
+    })
+  })
+
   it.each(["adjust_today", "kept", "credited"])("shows accepted reasons and tax bases for %s", async (action) => {
     rpc.mockImplementation(async (method: string) => method.endsWith("list_reason_codes") ? REASONS : {
       raises: false, needs_supervisor: false, can_set_rate: true, supervisors: [],
