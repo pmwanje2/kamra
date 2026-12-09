@@ -43,7 +43,7 @@ def _request_fingerprint(name, action, code, note, amount, destination, actor):
 	return hashlib.sha256(json.dumps([name, action, code, note, amount, destination, actor]).encode()).hexdigest()
 
 
-def posted_payment_action(row):
+def posted_payment_action(row, posted_reference=None):
 	"""Read the action on the debit, or verify a pre-marker request against its stored hash."""
 	signature = row.correction_signature or ""
 	action, separator, digest = signature.partition(":")
@@ -51,7 +51,7 @@ def posted_payment_action(row):
 		if action in ("reverse_payment", "reclassify_tender", "partial_refund") and len(digest) == 64:
 			return action
 		return None
-	code, separator, note = (row.reference or "").partition(": ")
+	code, separator, note = (posted_reference or "").partition(": ")
 	if len(signature) != 64 or not separator or not row.posted_by:
 		return None
 	# Old requests hashed the unabridged note. A mismatch (including truncation)

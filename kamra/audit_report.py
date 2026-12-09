@@ -478,26 +478,44 @@ def _available_room_nights(property, start, end, room_nights, spans):
 def _exclude_opening_receipts(property, start, end, collections, currencies, places):
 	"""Remove receipts imported at cutover from their original cash/tender buckets."""
 	from kamra.corrections import posted_payment_action
-	from kamra.ledger import _money, _round_currency
+	from kamra.ledger import (
+		OPENING_DEPOSIT,
+		UNVERIFIED_ADVANCE,
+		VERIFIED_PAYOUT,
+		_money,
+		_round_currency,
+		posted_payment_snapshots,
+	)
 	from kamra.pricing import _minor_unit, property_currency
 
-	# Walk replacement receipts across all dates. Only their in-period postings affect this report.
+	# Reposts and destination windows inherit the original receipt's source.
+	# Transfer legs identify descendants but are internal ledger movements.
 	rows = frappe.db.sql("""
-		WITH RECURSIVE opening_receipts(name, parent) AS (
-		    SELECT fp.name, fp.parent FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
-		    WHERE f.property=%(p)s AND (fp.reference LIKE 'opening-deposit:%%' OR fp.mode='Prior-system advance')
+		WITH RECURSIVE opening_receipts(name, parent, uncertain) AS (
+		    SELECT e.source_name, e.folio, e.description=%(unverified)s
+		    FROM `tabFolio Ledger Entry` e
+		    WHERE e.property=%(p)s AND e.source_doctype='Folio Payment' AND e.credit>0
+		      AND e.description IN (%(opening)s,%(unverified)s)
 		    UNION DISTINCT
-		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
+		    SELECT fp.name, fp.parent, r.uncertain FROM opening_receipts r JOIN `tabFolio Payment` fp
 		      ON fp.parent=r.parent AND fp.repost_of=r.name
-		), candidates(name, parent) AS (
-		    SELECT name, parent FROM opening_receipts
 		    UNION DISTINCT
-		    SELECT fp.name, fp.parent FROM opening_receipts r JOIN `tabFolio Payment` fp
+		    SELECT dest.name, dest.parent, r.uncertain FROM opening_receipts r
+		    JOIN `tabFolio Payment` src ON src.parent=r.parent AND src.amount<0
+		      AND SUBSTRING_INDEX(src.transfer_group_key, ':', 2)=CONCAT('PT:', r.name)
+		    JOIN `tabFolio Payment` dest ON dest.transfer_group_key=src.transfer_group_key
+		      AND dest.transferred_from=r.parent AND dest.parent=src.transferred_to AND dest.amount>0
+		    JOIN `tabFolio` f ON f.name=dest.parent AND f.property=%(p)s
+		), candidates(name, parent, uncertain) AS (
+		    SELECT name, parent, uncertain FROM opening_receipts
+		    UNION DISTINCT
+		    SELECT fp.name, fp.parent, r.uncertain FROM opening_receipts r JOIN `tabFolio Payment` fp
 		      ON fp.parent=r.parent AND fp.refund_of=r.name AND fp.amount<0
 		)
-		SELECT fp.name, fp.mode, COALESCE(NULLIF(fp.currency,''),%(home)s) AS currency,
+		SELECT fp.name, fp.parent, fp.mode, COALESCE(NULLIF(fp.currency,''),%(home)s) AS currency,
 		       fp.amount, COALESCE(NULLIF(fp.fx_amount,0),fp.amount) AS fx_amount,
-		       fp.refund_of, fp.correction_signature, fp.reference, debit.posted_by,
+		       fp.refund_of, fp.correction_signature, debit.posted_by, debit.description AS debit_description,
+		       r.uncertain,
 		       credit.name AS reversed_credit, EXISTS (
 		           SELECT 1 FROM `tabFolio Payment` repost
 		           WHERE repost.parent=fp.parent AND repost.repost_of=fp.refund_of
@@ -513,13 +531,25 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 		  AND credit.folio=fp.parent AND credit.source_doctype='Folio Payment'
 		  AND credit.source_name=fp.refund_of AND credit.credit>0
 		WHERE fp.posting_date BETWEEN %(s)s AND %(e)s AND IFNULL(fp.transfer_group_key,'')=''
-		""", {"p": property, "s": start, "e": end, "home": property_currency(property)}, as_dict=True)
+		""", {"p": property, "s": start, "e": end, "home": property_currency(property),
+		      "opening": OPENING_DEPOSIT, "unverified": UNVERIFIED_ADVANCE}, as_dict=True)
 
 	by_tender = defaultdict(list)
 	unresolved = []
+	snapshots = {}
 	for row in rows:
+		if row.uncertain:
+			unresolved.append(row.name)
+			continue
 		if row.amount < 0 and row.refund_of and not (row.reversed_credit or row.has_repost):
-			action = posted_payment_action(row)
+			if row.debit_description == VERIFIED_PAYOUT:
+				continue
+			action = posted_payment_action(row, row.debit_description)
+			if action is None and len(row.correction_signature or "") == 64:
+				if row.parent not in snapshots:
+					snapshots[row.parent] = posted_payment_snapshots(row.parent)
+				posted_reference = snapshots[row.parent].get(row.name, {}).get("reference")
+				action = posted_payment_action(row, posted_reference)
 			if action is None:
 				unresolved.append(row.name)
 			if action not in ("reverse_payment", "reclassify_tender"):

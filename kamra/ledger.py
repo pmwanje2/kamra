@@ -143,6 +143,10 @@ def ensure_default_transaction_codes() -> None:
 			"disabled": 0,
 		})
 
+	# install.ensure_code_masters runs after schema sync on every upgrade.
+	if frappe.flags.in_migrate and not frappe.flags.in_patch:
+		_backfill_payment_provenance()
+
 
 def code_for_charge_type(charge_type: str) -> str | None:
 	meta = CHARGE_TYPE_TO_CODE.get(charge_type)
@@ -561,6 +565,74 @@ def save_folio(folio_doc, session: str | None = None) -> None:
 
 
 SECURITY_DEPOSIT_REFUND_SOURCE = "Security Deposit Refund"
+OPENING_DEPOSIT = "Opening deposit (prior system)"
+UNVERIFIED_ADVANCE = "Advance origin requires reconciliation"
+VERIFIED_PAYOUT = "Verified payment refund"
+
+
+def _opening_deposit(payment):
+	return payment.get("mode") == "Prior-system advance" or (payment.get("reference") or "").startswith("opening-deposit:")
+
+
+def posted_payment_snapshots(folio):
+	"""Original child inserts in Frappe's version journal, keyed by their exact payment ID."""
+	rows = {}
+	for data in frappe.db.sql("""SELECT data FROM `tabVersion`
+			WHERE ref_doctype='Folio' AND docname=%s AND JSON_VALID(data) ORDER BY creation, name""", folio, pluck=True):
+		for field, row in (json.loads(data) or {}).get("added", []):
+			if field == "payments" and row.get("name"):
+				rows.setdefault(row["name"], row)
+	return rows
+
+
+def _backfill_payment_provenance():
+	"""Freeze surviving posting evidence before old document versions are pruned."""
+	from kamra.corrections import posted_payment_action
+
+	entries = frappe.db.sql("""
+		SELECT e.name, e.folio, e.credit, e.description, e.source_name, e.posted_by, e.business_date,
+		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature
+		FROM `tabFolio Ledger Entry` e JOIN `tabFolio Payment` fp ON fp.name=e.source_name AND fp.parent=e.folio
+		WHERE e.source_doctype='Folio Payment' AND (
+		    (e.credit>0 AND e.ledger='Deposit' AND IFNULL(e.session,'')=''
+		     AND fp.payment_kind='Advance' AND IFNULL(fp.repost_of,'')='' AND IFNULL(fp.transfer_group_key,'')=''
+		     AND e.description LIKE 'Advance %%' AND e.description NOT LIKE 'Advance receipt:%%')
+		    OR (e.debit>0 AND IFNULL(e.reversal_of,'')='' AND LENGTH(fp.correction_signature)=64 AND IFNULL(e.description,'')!=%s)
+		) ORDER BY e.folio, e.name""", (VERIFIED_PAYOUT,), as_dict=True)
+	last_folio = None
+	for entry in entries:
+		if entry.folio != last_folio:
+			snapshots = posted_payment_snapshots(entry.folio)
+			last_folio = entry.folio
+		snapshot = snapshots.get(entry.source_name)
+		if entry.credit:
+			if entry.description == "Advance Prior-system advance" or (snapshot and _opening_deposit(snapshot)):
+				marker = OPENING_DEPOSIT
+			elif snapshot:
+				marker = f"Advance receipt: {snapshot.get('mode') or ''}"
+			else:
+				marker = UNVERIFIED_ADVANCE
+			if marker != entry.description:
+				frappe.db.set_value("Folio Ledger Entry", entry.name, "description", marker[:140], update_modified=False)
+		else:
+			action = posted_payment_action(entry, (snapshot or {}).get("reference"))
+			if action is None:
+				# Some sites have pruned Versions. A till reference can supply a
+				# candidate preimage. Only the debit's own fingerprint proves it.
+				references = frappe.db.sql("""SELECT DISTINCT reference FROM `tabCashier Transaction`
+					WHERE folio=%s AND business_date=%s AND posted_by=%s AND kind='Refund'
+					  AND mode=%s AND amount=%s""",
+					(entry.folio, entry.business_date, entry.posted_by, entry.mode, entry.amount), pluck=True)
+				for reference in references:
+					action = posted_payment_action(entry, reference)
+					if action:
+						break
+			if action == "partial_refund":
+				frappe.db.set_value("Folio Ledger Entry", entry.name, "description", VERIFIED_PAYOUT, update_modified=False)
+			elif action == "reverse_payment":
+				credit = original_payment_credit(entry.folio, entry.refund_of)
+				if credit:
+					frappe.db.set_value("Folio Ledger Entry", entry.name, "reversal_of", credit.name, update_modified=False)
 
 
 def original_payment_credit(folio, payment):
@@ -604,13 +676,27 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 				frappe.throw(frappe._("Only {0} is due back to the guest - can't refund more than that.").format(
 					money_text(folio_doc.property, float(max(Decimal(0), _money(total))))))
 
+	description = f"{kind} {payment_row.get('mode') or ''}".strip()
+	if amt > 0 and not payment_row.get("repost_of") and not payment_row.get("transfer_group_key") and _opening_deposit(payment_row):
+		description = OPENING_DEPOSIT
+	elif amt > 0 and kind == "Advance":
+		description = f"Advance receipt: {payment_row.get('mode') or ''}"
+
 	reversal_of = None
 	signature = payment_row.get("correction_signature") or ""
-	if amt < 0 and signature.startswith(("reverse_payment:", "reclassify_tender:")):
+	if amt < 0 and signature:
+		from kamra.corrections import posted_payment_action
+		action = posted_payment_action(frappe._dict(payment_row, posted_by=frappe.session.user), payment_row.get("reference"))
+	else:
+		action = None
+	if action == "partial_refund":
+		description = VERIFIED_PAYOUT
+	if action in ("reverse_payment", "reclassify_tender"):
 		credit = original_payment_credit(folio_doc.name, payment_row.get("refund_of"))
 		if not credit:
 			frappe.throw(frappe._("Reconcile the missing original payment credit before posting its reversal."))
 		reversal_of = credit.name
+		description = payment_row.get("reference") or description
 
 	# Payments credit the ledger (reduce what guest owes / increase liability)
 	write_ledger_entry(
@@ -619,7 +705,7 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 		ledger=ledger,
 		debit=abs(amt) if amt < 0 else 0,
 		credit=amt if amt >= 0 else 0,
-		description=f"{kind} {payment_row.get('mode') or ''}".strip(),
+		description=description,
 		transaction_code=code,
 		session=session,
 		reversal_of=reversal_of,
