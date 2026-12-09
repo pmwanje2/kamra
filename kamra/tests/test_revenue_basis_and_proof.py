@@ -195,3 +195,51 @@ class TestRevenueBasis(AuditTestCase):
 				self.assertEqual((flash["fnb_revenue"], p["meal_plan_minibar"]), (expected, expected))
 				self.assertEqual(reports.range_stats(PROP_A, day, day, 1)["total_revenue"], expected)
 				self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
+
+	def test_reclassifying_opening_deposit_keeps_cutover_attribution(self):
+		from kamra import api, cashier, golive
+		from kamra.tests.audit_fixtures import ensure_user, stocked_room_type
+
+		make_property(PROP_A, business_date=D1, currency="KWD", require_cashier_pin=0)
+		res = make_reservation(PROP_A, stocked_room_type(PROP_A), D2, "2026-12-05")
+		golive._post_deposit(PROP_A, {"reservation": res.name, "amount": 33.123, "mode": "Cash"}, D1)
+		folio = guest_folio(res.name)
+		original = frappe.db.get_value("Folio Payment", {"parent": folio, "payment_kind": "Advance"})
+		cashier.open_session(PROP_A, 0)
+		supervisor = ensure_user("ka1-manager@example.test", ["Finance"])
+		frappe.get_doc(dict(doctype="Cashier PIN", user=supervisor, pin="8394")).insert()
+		row = original
+		for mode in ("Bank Transfer", "Cash"):
+			result = api.correct_folio_payment(
+				folio, row, action_type="reclassify_tender", reason_code="REV-ACCOUNT",
+				reason_note="Correct imported tender", destination_mode=mode, idempotency_key="cutover-" + mode,
+				supervisor_user=supervisor, supervisor_pin="8394",
+			)
+			row = result["repost"]
+			p = self.period(D1)
+			self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (33.123, 0))
+			self.assertEqual(p["collections"]["by_tender_currency"], [])
+			self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
+
+		# A malformed historical link back to a later repost cannot count a receipt twice.
+		frappe.db.set_value("Folio Payment", original, "repost_of", row)
+		p = self.period(D1)
+		self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (33.123, 0))
+
+	def test_mixed_currency_cutover_exclusion_preserves_minor_units(self):
+		doc = self.window(currency="KWD")
+		for kind, reference, currency, fx, home in (
+			("Advance", "opening-deposit:test", "USD", 100, 33.001),
+			("Payment", "USD receipt", "USD", 3.24, 1.001),
+			("Payment", "EUR receipt", "EUR", 9.10, 3.007),
+		):
+			row = doc.append("payments", dict(posting_date=D1, mode="Cash", payment_kind=kind,
+			                                  reference=reference, currency=currency, fx_amount=fx, amount=home))
+			row.db_insert()
+			ledger.record_payment_ledger(doc, row.as_dict())
+		p = self.period(D1)
+		self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (33.001, 4.008))
+		self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
+		self.assertEqual({r["currency"]: (float(r["fx_amount"]), float(r["home_amount"]))
+		                  for r in p["collections"]["by_tender_currency"]},
+		                 {"USD": (3.24, 1.001), "EUR": (9.10, 3.007)})
