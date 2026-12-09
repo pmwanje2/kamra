@@ -3290,3 +3290,4 @@ This raise requires a Revenue Manager or Hotel Admin.,تتطلب هذه الزي
 Use Change rate and select a Rate Change reason to post the difference today.,استخدم «تغيير السعر» واختر سببًا لتغيير السعر لترحيل الفرق اليوم.
 This stay changed. Preview the rate again.,تغيرت بيانات الإقامة. اعرض معاينة السعر مجددًا.
 Creating guest credit requires a distinct supervisor's PIN.,يتطلب إنشاء رصيد دائن للنزيل رمز التعريف الشخصي لمشرف آخر.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,اعرض معاينة السعر أو أدخل مفتاح منع التكرار قبل ترحيل تعديل على ليلة سبق احتسابها.

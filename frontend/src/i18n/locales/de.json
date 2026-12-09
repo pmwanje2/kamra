@@ -1281,5 +1281,7 @@
   "Creating guest credit requires a distinct supervisor's PIN.": "Für eine Gästegutschrift ist die PIN einer anderen Aufsichtsperson erforderlich.",
   "Approver": "Genehmigende Person",
   "Charged": "Berechnet",
-  "before tax": "vor Steuern"
+  "before tax": "vor Steuern",
+  "Night (before tax)": "Nacht (vor Steuern)",
+  "Total (including tax)": "Gesamt (inkl. Steuern)"
 }

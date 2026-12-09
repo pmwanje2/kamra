@@ -2821,8 +2821,10 @@ class Reservation(Document):
 			# nights are already at night_rate_places, so the discount is exact)
 			off = float(_dec(n.get("discount_amount")).quantize(unit, rounding=ROUND_HALF_UP))
 			own = n.get("night_discount") or {}
-			code = codes.get(str(n["date"])) or flt(n.get("rate_code_amount")) or (
-				float(entry_rate(rate_dec, n.get("gst_rate"), inclusive, places)) + off)
+			code = codes.get(str(n["date"]))
+			if code is None:
+				code = flt(n.get("rate_code_amount")) or (
+					float(entry_rate(rate_dec, n.get("gst_rate"), inclusive, places)) + off)
 			base_dec = (
 				_dec(n.get("base_rate") or rate_dec).quantize(unit, rounding=ROUND_HALF_UP)
 				if off else rate_dec
@@ -2835,6 +2837,7 @@ class Reservation(Document):
 			rows.append({
 				"stay_date": n["date"],
 				**({"levy_components": n} if "levy_net" in n else {}),
+				**({"sold_room_gross": n["sold_room_gross"]} if "sold_room_gross" in n else {}),
 				"rate": rate,
 				"gst_rate": float(n.get("gst_rate") or 0),
 				"meal_amount": n.get("locked_meal_amount", meal),
@@ -2931,18 +2934,23 @@ class Reservation(Document):
 			base, gst = c["base"], c["gst_rate"]
 			quoted_net = new
 			posted_entry = self.posted_agreed_entry(c) if post_today else None
+			quoted_gross = row.get("sold_room_gross")
+			target_tax = parts["room_tax"] if parts else None
 			if posted_entry is not None and not self.flags.get("manual_agreed_rate"):
 				if parts:
 					from kamra.ledger import minor_unit
 					from kamra.pricing import inclusive_levy_night
-					new = float(inclusive_levy_night(posted_entry, gst, prop, minor_unit(self.property))[0])
+					room, vat, _, _ = inclusive_levy_night(posted_entry, gst, prop, minor_unit(self.property))
+					new, target_tax = float(room), float(vat)
 				else:
 					new = round(posted_entry / (1 + gst / 100 if inclusive else 1), places)
 			changed = round(new - base, places) != 0 if post_today else abs(new - base) >= tol
 			tax_delta = None
-			if post_today and inclusive and self.flags.get("manual_agreed_rate"):
-				gst = new_gst
-				target_tax = parts["room_tax"] if parts else row["hand_price"] - new
+			if post_today and inclusive and (quoted_gross is not None or posted_entry is not None or parts):
+				if not parts:
+					target_tax = (posted_entry if posted_entry is not None else quoted_gross) - new
+				if posted_entry is None or self.flags.get("manual_agreed_rate"):
+					gst = new_gst
 				tax_delta = round(target_tax - c["tax"], places)
 				changed = changed or bool(tax_delta)
 			changed = changed or (correct and abs(new_gst - gst) >= 0.01)
@@ -2977,7 +2985,12 @@ class Reservation(Document):
 			# a per-night levy rate here can differ by a rounding paisa
 			levy_new = parts["levy_net"] if parts else quoted_net * levy_pct + levy_fixed
 			out["base"] += (base - quoted_net) + (c["levy_base"] - levy_new)
-			if parts:
+			if action == "adjust_today" and tax_delta is not None:
+				quoted_tax = parts["room_tax"] if parts else (
+					quoted_gross - quoted_net if quoted_gross is not None else quoted_net * new_gst / 100)
+				quoted_levy_tax = parts["levy_tax"] if parts else levy_new * new_gst / 100 if levy_taxed else 0
+				out["tax"] += c["tax"] + tax_delta - quoted_tax + c["levy_tax"] - quoted_levy_tax
+			elif parts:
 				room_tax = c.get("tax", parts["room_tax"]) + (base - c["base"]) * gst / 100
 				out["tax"] += room_tax - parts["room_tax"] + c["levy_tax"] - parts["levy_tax"]
 			else:

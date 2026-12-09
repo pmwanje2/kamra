@@ -7841,5 +7841,7 @@
   "posts today {date}": "今天（{date}）入账",
   "Revenue Manager / Hotel Admin approval is required for this raise.": "涨价需要收益经理或酒店管理员批准。",
   "This stay's difference comes from exchange rates. Use Clear difference at check-out instead.": "此住宿的差额来自汇率。请在退房时使用“结清差额”。",
-  "Creating guest credit requires a distinct supervisor's PIN.": "为客人记入贷方余额需要另一位主管的 PIN 码。"
+  "Creating guest credit requires a distinct supervisor's PIN.": "为客人记入贷方余额需要另一位主管的 PIN 码。",
+  "Night (before tax)": "房晚（税前）",
+  "Total (including tax)": "合计（含税）"
 }

@@ -1281,5 +1281,7 @@
   "Creating guest credit requires a distinct supervisor's PIN.": "Pemberian kredit kepada tamu memerlukan PIN supervisor lain.",
   "Approver": "Pemberi persetujuan",
   "Charged": "Ditagihkan",
-  "before tax": "sebelum pajak"
+  "before tax": "sebelum pajak",
+  "Night (before tax)": "Malam (sebelum pajak)",
+  "Total (including tax)": "Total (termasuk pajak)"
 }

@@ -178,7 +178,9 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
   const [allCodes, setAllCodes] = useState<DiscountReason[]>([])
   // each one's reasons: the codes of the categories the property set
   const discountCodes = discountReasonCodes(allCodes, reasonCategories?.discount)
+  const postsToday = preview?.charged_nights?.nights.some(night => night.action === "adjust_today")
   const codes = agreedRateReasonCodes(allCodes, reasonCategories?.agreed_rate)
+    .filter(code => !postsToday || code.category === "Rate Change")
   const [plan, setPlan] = useState<DiscountPlan | null>(null)
   const stayNights = openNights.map((n) => n.date)
   const args = discountArgs(discount, stayNights, isForeign ? rateCur : (homeCur || undefined))
@@ -272,9 +274,10 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
     setError(null)
   }
 
-  const codeNeedsSupervisor = !!codes.find((c) => c.name === reasonCode)?.requires_supervisor
+  const selectedCode = codes.find(c => c.name === reasonCode)
+  const codeNeedsSupervisor = !!selectedCode?.requires_supervisor
   const askSupervisor = !!preview && agreedRateNeedsSupervisor(preview, codeNeedsSupervisor)
-  const ready = agreedRateReady({ preview, reasonCode, codeNeedsSupervisor, supervisor, pin })
+  const ready = agreedRateReady({ preview, reasonCode: selectedCode?.name ?? "", codeNeedsSupervisor, supervisor, pin })
   const rows = preview ? agreedRateRows(nightRates, preview) : []
 
   async function save() {
@@ -513,7 +516,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
             <table className="w-full table-fixed break-words text-xs tabular-nums">
               <thead>
                 <tr className="text-xs text-muted-ink">
-                  <th className="pe-2 text-start font-normal">{t("Night")}</th>
+                  <th className="pe-2 text-start font-normal">{t("Night (before tax)")}</th>
                   <th className="px-2 text-end font-normal">{t("Was")}</th>
                   <th className="px-2 text-end font-normal">{t("Now")}</th>
                   <th className="ps-2 text-end font-normal">{t("Difference")}</th>
@@ -531,7 +534,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
                   </tr>
                 ))}
                 <tr className="border-t border-line font-medium">
-                  <td className="pe-2">{t("Total")}</td>
+                  <td className="pe-2">{t("Total (including tax)")}</td>
                   <td className="px-2 text-end">{money(preview.current_amount)}</td>
                   <td className="px-2 text-end">{money(preview.new_amount)}</td>
                   <td className="ps-2 text-end">{signed(preview.difference)}</td>
@@ -564,7 +567,7 @@ export default function AgreedRatePanel({ reservation, nightRates, current, fxRe
       )}
 
       <div className="flex flex-wrap items-end gap-2">
-        <select className={inputCls} aria-label={t("Reason…")} value={reasonCode}
+        <select className={inputCls} aria-label={t("Reason…")} value={selectedCode?.name ?? ""}
           onChange={(e) => setReasonCode(e.target.value)}>
           <option value="">{t("Reason…")}</option>
           {codes.map((c) => <option key={c.name} value={c.name}>{t(c.description)}</option>)}

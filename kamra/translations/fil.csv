@@ -207,3 +207,5 @@ This raise requires a Revenue Manager or Hotel Admin.,Kailangan ng Revenue Manag
 Use Change rate and select a Rate Change reason to post the difference today.,Gamitin ang Baguhin ang rate at pumili ng dahilan ng pagbabago ng rate upang maitala ang diperensiya ngayon.
 This stay changed. Preview the rate again.,Nagbago ang pananatili. Tingnan muli ang preview ng rate.
 Creating guest credit requires a distinct supervisor's PIN.,Kailangan ang PIN ng ibang superbisor upang lumikha ng kredito para sa bisita.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Silipin ang rate o magbigay ng idempotency key bago i-post ang pagsasaayos para sa gabing nasingil na.
+Idempotency key already used,Nagamit na ang idempotency key

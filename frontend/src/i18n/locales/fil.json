@@ -1990,5 +1990,7 @@
   "Creating guest credit requires a distinct supervisor's PIN.": "Kailangan ang PIN ng ibang superbisor upang lumikha ng kredito para sa bisita.",
   "Approver": "Tagapag-apruba",
   "Charged": "Nasingil",
-  "before tax": "bago ang buwis"
+  "before tax": "bago ang buwis",
+  "Night (before tax)": "Gabi (bago ang buwis)",
+  "Total (including tax)": "Kabuuan (kasama ang buwis)"
 }

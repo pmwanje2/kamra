@@ -3290,3 +3290,4 @@ This raise requires a Revenue Manager or Hotel Admin.,Este aumento requiere un g
 Use Change rate and select a Rate Change reason to post the difference today.,Use Cambiar tarifa y seleccione un motivo de cambio de tarifa para contabilizar la diferencia hoy.
 This stay changed. Preview the rate again.,La estancia ha cambiado. Vuelva a consultar la vista previa de la tarifa.
 Creating guest credit requires a distinct supervisor's PIN.,Crear un saldo a favor del huésped requiere el PIN de otro supervisor.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Previsualice la tarifa o indique una clave de idempotencia antes de contabilizar el ajuste de una noche ya cobrada.

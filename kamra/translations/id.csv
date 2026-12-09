@@ -139,3 +139,5 @@ This raise requires a Revenue Manager or Hotel Admin.,Kenaikan ini memerlukan ma
 Use Change rate and select a Rate Change reason to post the difference today.,Gunakan Ubah tarif dan pilih alasan perubahan tarif untuk membukukan selisih hari ini.
 This stay changed. Preview the rate again.,Data menginap telah berubah. Lihat kembali pratinjau tarif.
 Creating guest credit requires a distinct supervisor's PIN.,Pemberian kredit kepada tamu memerlukan PIN supervisor lain.
+Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Tinjau tarif atau berikan kunci idempotensi sebelum membukukan penyesuaian untuk malam yang sudah ditagih.
+Idempotency key already used,Kunci idempotensi sudah digunakan

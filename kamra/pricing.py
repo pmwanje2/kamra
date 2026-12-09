@@ -3156,7 +3156,7 @@ def quote(
 		booked_levy_inclusive(frappe.db.get_value("Reservation", exclude_reservation, "quote_snapshot"))
 		if exclude_reservation else cint(prop.get("room_levy_inclusive"))
 	)
-	if inclusive and (disc or planned_by_plan or any(sold_packages.values()) or levy_inclusive):
+	if inclusive and (agreed_rate or disc or planned_by_plan or any(sold_packages.values()) or levy_inclusive):
 		from kamra.ledger import minor_unit
 		gross_unit = minor_unit(property)
 		for n, exact in zip(nightly, exact_nets, strict=True):
