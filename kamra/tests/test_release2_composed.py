@@ -548,6 +548,26 @@ class Release2ComposedTests(AuditTestCase):
 		self.assertEqual([flt(r.rate) for r in res.night_rates], [250594.0, 250594.0])
 		self.assertEqual(flt(res.amount_after_tax), 501188.0)
 
+	def test_approved_desk_raise_on_derived_tariff(self):
+		base = self._make_plan(PROP_R2, "CPBASE", currency="USD", is_default=1)
+		half = self._make_plan(
+			PROP_R2, "CPHALF", currency="USD", base_rate_plan=base,
+			modifier_type="Percent", modifier_value=-50, discount_eligible=1,
+		)
+		self._install_tariff_api({
+			base: {
+				"currency": "USD", "nightly": 150.0, "fx_rate": 3712.5,
+				"fx_date": TODAY, "agreed_rate": 556875.0, "property_currency": "UGX",
+			},
+		})
+		booked = self._as(DESK_USER, api.create_booking, PROP_R2, self.rt_bridged,
+		                  d(5), d(7), "Approved raise", room=self.rooms_bridged[0], rate_plan=half)
+		self._install_tariff_guard()
+		result = self._as(DESK_USER, api.set_agreed_rate, booked["reservation"], 310000, "RATE-PROMO",
+		                  confirm_price=1, supervisor=GM_USER, pin=GM_PIN)
+		self.assertEqual(result["approver"], GM_USER)
+		self.assertEqual(result["agreed_rate"], 310000)
+
 	# ── Case 3a: FX relock at check-in (Fixed at Check In) with a discount ──
 
 	def test_03a_fx_relock_at_check_in_with_percent_flat_and_derived_discounts(self):

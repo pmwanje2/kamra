@@ -62,7 +62,9 @@ class GovernedRateTest(AuditTestCase):
 		                        room=make_room(PROP_A, rt, "108"), auto_price=1)
 		folio.post_room_night(stay, d(-1))
 		frappe.db.set_value("Reservation", stay.name, "auto_price", 0)
-		with patch("kamra.fixed_rate.posting_terms", return_value=(fx, TODAY, "Test")):
+		frappe.db.set_value("Folio Charge", {"reservation": stay.name, "charge_type": "Room"},
+		                    {"contract_currency": "USD", "contract_fx_rate": float(fx)})
+		with patch("kamra.fixed_rate.posting_terms", return_value=(Decimal("4000"), TODAY, "Test")):
 			for choice in ("keep", "post_difference", "post_difference"):
 				self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, 105, "RATE-PROMO",
 				             confirm_price=1, override_currency="USD", charged_nights=choice)
@@ -112,3 +114,87 @@ class GovernedRateTest(AuditTestCase):
 			with self.subTest(credentials=bool(credentials)), self.assertRaises(frappe.PermissionError):
 				self.as_agent(fixtures.DESK, api.set_agreed_rate, self.res.name, 105, "RATE-PROMO",
 				              confirm_price=1, **credentials)
+
+	def test_paid_folio_credit_requires_distinct_approval(self):
+		from kamra.tests.audit_fixtures import guest_folio, post_legacy_advance
+		window = frappe.get_doc("Folio", guest_folio(self.res.name))
+		post_legacy_advance(window, window.balance)
+		fixtures.set_setting(PROP_A, "rate_override_limit_pct", 50)
+		with self.assertRaises(frappe.PermissionError):
+			self.apply(95)
+		self.assertFalse(charges(self.res.name, "Rate Adjustment"))
+		self.apply(95, fixtures.GM)
+		self.assertEqual(window.reload().balance, -4)
+
+	def test_mixed_raise_still_checks_company_discount_authority(self):
+		frappe.db.set_value("Reservation Night Rate", {"parent": self.res.name, "stay_date": d(0)},
+		                    "rate_code_amount", 150)
+		fixtures.set_setting(PROP_A, "rate_override_limit_pct", 5)
+		with patch("kamra.api._verify_discount_supervisor", side_effect=frappe.PermissionError) as verify:
+			with self.assertRaises(frappe.PermissionError):
+				self.apply(105, fixtures.GM)
+			self.assertEqual(verify.call_args.kwargs["amount_home"], 45)
+		self.assertFalse(charges(self.res.name, "Rate Adjustment"))
+
+	def test_partial_manual_header_matches_locked_nights(self):
+		frappe.db.delete("Reservation Night Rate", {"parent": self.res.name})
+		frappe.db.set_value("Reservation", self.res.name, {"amount_before_tax": 300, "amount_after_tax": 300})
+		result = self.apply(110, fixtures.GM)
+		self.assertEqual([r["rate"] for r in result["nights"]], [110, 110])
+		self.assertEqual(result["amount_after_tax"], 220)
+
+	def test_manual_future_night_posts_exact_tax_inclusive_gross(self):
+		from kamra.tests.audit_fixtures import TODAY, make_property
+		make_property(PROP_A, business_date=TODAY, currency="USD", rates_include_tax=1)
+		frappe.db.set_value("Reservation Night Rate", {"parent": self.res.name, "stay_date": d(0)}, "gst_rate", 18)
+		self.apply(99.02, fixtures.GM)
+		stay = self.res.reload()
+		night = folio._quoted_room_night(stay, d(0))
+		self.assertEqual(night.get("sold_room_gross"), 99.02)
+		self.assertEqual(next(r.hand_price for r in stay.night_rates if str(r.stay_date) == d(0)), 99.02)
+		folio.post_room_night(stay, d(0))
+		total = frappe.db.get_value("Folio Charge", {"reservation": stay.name, "charge_type": "Room",
+		                                           "stay_date": d(0)}, "total")
+		self.assertEqual(total, 99.02)
+
+	def test_failed_ledger_insert_rolls_back_agreed_rate(self):
+		with patch("kamra.ledger.record_charge_ledger", side_effect=frappe.ValidationError("ledger unavailable")):
+			with self.assertRaisesRegex(frappe.ValidationError, "ledger unavailable"):
+				self.apply(105, fixtures.GM)
+		self.assertFalse(charges(self.res.name, "Rate Adjustment"))
+		self.assertEqual(self.res.reload().amount_after_tax, 198)
+
+	def test_stale_preview_cannot_overwrite_subsequent_rate(self):
+		preview = api.rate_override_preview(self.res.name, 105)
+		self.apply(105, fixtures.GM)
+		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "RATE-PROMO", confirm_price=1)
+		with self.assertRaises(frappe.TimestampMismatchError):
+			self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 105, "RATE-PROMO",
+			             confirm_price=1, expected_modified=preview["expected_modified"])
+		self.assertEqual(sorted(r.amount for r in charges(self.res.name, "Rate Adjustment")), [-10, 6])
+
+	def test_amendment_keeps_charged_night(self):
+		frappe.db.set_value("Reservation", self.res.name, "auto_price", 1)
+		frappe.db.set_value("Room Type", self.res.room_type, "base_price", 120)
+		preview = api.amend_stay_preview(self.res.name, d(-1), d(2))
+		api.amend_stay(self.res.name, d(-1), d(2), confirm_price=1)
+		self.assertEqual(self.res.reload().amount_after_tax, preview["new_amount"])
+		self.assertFalse(charges(self.res.name, "Rate Adjustment"))
+
+	def test_legacy_credit_accepts_adjust_reason(self):
+		fixtures.set_setting(PROP_A, "charged_night_rate_change", "Credit the difference")
+		fixtures.set_setting(PROP_A, "agreed_rate_reason_categories", "Adjust")
+		frappe.db.set_value("Reservation", self.res.name, "auto_price", 1)
+		self.as_user(fixtures.GM, api.set_agreed_rate, self.res.name, 95, "ADJ-RATE", confirm_price=1)
+		self.assertEqual([r.amount for r in charges(self.res.name, "Rate Adjustment")], [-4])
+
+	def test_manual_future_night_refreshes_inclusive_levy_components(self):
+		from kamra.tests.audit_fixtures import TODAY, make_property
+		make_property(PROP_A, business_date=TODAY, currency="USD", rates_include_tax=1,
+		              room_levy_percent=10, room_levy_taxable=1)
+		snap = frappe.parse_json(self.res.quote_snapshot)
+		snap["room_levy_inclusive"] = 1
+		frappe.db.set_value("Reservation", self.res.name, "quote_snapshot", frappe.as_json(snap))
+		self.apply(110, fixtures.GM)
+		night = folio._quoted_room_night(self.res.reload(), d(0))
+		self.assertEqual((night.get("room_net"), night.get("levy_net")), (100, 10))

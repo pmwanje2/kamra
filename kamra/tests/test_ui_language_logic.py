@@ -65,6 +65,25 @@ class UiLanguageLogicTest(unittest.TestCase):
 					self.assertTrue(messages.get(source))
 				self.assertIn("{0}", messages["of which {0} ≈"])
 
+	def test_rate_adjustment_messages_and_controls_are_localized(self):
+		for path in (ROOT / "kamra/translations").glob("*.csv"):
+			with self.subTest(locale=path.stem), path.open(newline="", encoding="utf-8") as file:
+				messages = dict((row[0], row[1]) for row in csv.reader(file))
+				for key in (
+					"KMR-RATE-001: A Revenue Manager / Hotel Admin must approve this raise with their PIN.",
+					"Pick a Rate Change reason code for the adjustment.",
+					"Room charges change through the stay's rate. Use Change rate (posts the difference today) or, at check-out, Clear difference.",
+					"This property does not permit the selected charged-night adjustment.",
+					"This raise requires a Revenue Manager or Hotel Admin.",
+					"Use Change rate and select a Rate Change reason to post the difference today.",
+				):
+					self.assertTrue(messages.get(key), key)
+		for lang in ("de", "fil", "id"):
+			messages = json.loads((ROOT / f"frontend/src/i18n/locales/{lang}.json").read_text())
+			for key in ("Approver", "Charged"):
+				with self.subTest(locale=lang, key=key):
+					self.assertTrue(messages.get(key))
+
 	def test_backend_catalogues_have_unique_source_keys(self):
 		for path in (ROOT / "kamra" / "translations").glob("*.csv"):
 			with self.subTest(locale=path.stem), path.open(encoding="utf-8", newline="") as handle:
