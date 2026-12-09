@@ -717,7 +717,7 @@ def _checkout_context(reservation: str) -> dict:
 	till = _till(res.property)
 	till_open = till["open"]
 	money_due = bool(collect or any(r["kind"] == "deposit" for r in refunds) or any(
-		a["id"] == "refund_local" and a["enabled"] for a in refund_actions))
+		a["id"] == "refund_local" and (a["enabled"] or a.get("why") == "no_open_till") for a in refund_actions))
 	if money_due and not till_open:
 		blockers.append({
 			"code": "till_closed", "step": "settle",

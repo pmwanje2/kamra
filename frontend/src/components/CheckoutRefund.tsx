@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { call, newIdempotencyKey } from "../lib/api"
 import { useT } from "../lib/i18n"
 import { Button } from "./ui/button"
@@ -45,7 +45,14 @@ function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions
   const [pin, setPin] = useState("")
   const action = (id: string) => actions.find(a => a.id === id && !a.hidden && a.payment_entry === pe.name)
   const payout = action("pay_out_refund")
-  const submit = (method: string, args = {}) => run(pin => call(method, {payment_entry: pe.name, ...args, ...(pin ? {pin_secret:pin} : {})}), method === "kamra.api.pay_out_folio_refund")
+  const submit = (method: string, args = {}) => {
+    const isPayout = method === "kamra.api.pay_out_folio_refund"
+    return run(async pin => {
+      const result = await call(method, {payment_entry: pe.name, ...args, ...(pin ? {pin_secret:pin} : {})})
+      if (isPayout) setReference("")
+      return result
+    }, isPayout)
+  }
   return <article className="space-y-2 border-t pt-3">
     <p>{pe.name} · {t(pe.workflow_state)} · {pe.paid_from_account_currency || pe.paid_to_account_currency} {pe.paid_amount} · {pe.mode_of_payment}</p>
     {action("approve_refund")?.enabled && <fieldset className="flex flex-wrap gap-2">
@@ -86,6 +93,7 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const keys = useRef(new Map<string,string>())
   const available = options.tenders.filter(p => p.refundable > 0)
   const source = available.find(p => p.row === selected) ?? (retryAmount === null ? available[0] : undefined)
+  useEffect(() => { setRef("") }, [source?.row])
   const mode = override || source?.default_refund_mode || source?.mode || ""
   const cross = mode !== source?.mode
   const amount = Math.min(options.available ?? options.due, source?.refundable ?? 0, retryAmount ?? Infinity)
@@ -110,7 +118,10 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
         ...args, ...(pin ? {pin_secret:pin} : {}), destination_mode:mode, reason_code:cross ? reason : "REF-OVER", note, lane,
       })
       if (lane === "treasury") await call("kamra.api.send_refund_for_release", {payment_entry:result.payment_entry})
-      else if (l1 && !noTill && !result.needs_approval) await call("kamra.api.pay_out_folio_refund", {payment_entry:result.payment_entry, reference_no:ref, ...(pin ? {pin_secret:pin} : {})})
+      else if (l1 && !noTill && !result.needs_approval) {
+        await call("kamra.api.pay_out_folio_refund", {payment_entry:result.payment_entry, reference_no:ref, ...(pin ? {pin_secret:pin} : {})})
+        setRef("")
+      }
       setRetryAmount(null)
     }
   })

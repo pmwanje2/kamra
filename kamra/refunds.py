@@ -829,10 +829,11 @@ def options(doc):
 			)
 		)
 	available = 0 if None in reserved.values() else max(0, due - float(sum(reserved.values())))
+	local_due = not bridge and reader and available > 0 and any(t["refundable"] > 0 for t in tenders)
 	action(
 		"refund_local",
-		not bridge and reader and till["open"] and due > 0 and bool(tenders),
-		"bridge_site" if bridge else ("no_open_till" if not till["open"] else "unavailable"),
+		local_due and till["open"],
+		"bridge_site" if bridge else ("no_open_till" if local_due else "unavailable"),
 		hidden=bridge,
 	)
 	can_create = False

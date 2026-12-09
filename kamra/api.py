@@ -2167,6 +2167,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	req_ccy = (currency or "").strip().upper()
 	foreign = bool(req_ccy and req_ccy != home)
 	fx_meta: dict | None = None
+	left_dec = None
 
 	if payment_row:
 		pay = next((p for p in doc.payments if p.name == payment_row), None)
@@ -2220,7 +2221,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 			if amount in (None, ""):
 				amount_dec = left_dec
 			else:
-				amount_dec = _home_refund_amount(doc, amount, raw_places)
+				amount_dec = _home_refund_amount(doc, amount, raw_places, receipt_remaining=left_dec)
 			if amount_dec > left_dec:
 				frappe.throw(_("Only {0} of this payment is left to refund.").format(
 					money_text(doc.property, float(left_dec))))
@@ -2266,22 +2267,22 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		                             reason_code=reason_code,
 		                             supervisor_pin=supervisor_pin,
 		                             refund_of=payment_row, idempotency_key=key,
-		                             fx=fx_meta, locked_doc=doc, tender_validated=validate_home_mode)
+		                             fx=fx_meta, locked_doc=doc, tender_validated=validate_home_mode, receipt_remaining=left_dec)
 
 
-def _home_refund_amount(doc, amount, currency_places, *, legacy_credit=True):
-	"""Permit only an exact payoff of a pre-existing fractional credit on an unlinked bill."""
+def _home_refund_amount(doc, amount, currency_places, *, receipt_remaining=None, legacy_credit=True):
+	"""Allow a historical fraction to clear the selected receipt or the unlinked folio."""
 	from decimal import InvalidOperation
 	from kamra.ledger import _money, _parse_currency_amount
 
 	if legacy_credit and currency_places == 0 and not doc.get("sales_invoice") and not doc.get("invoice_number"):
 		credit = -_money(doc.get("balance"))
-		if credit > 0 and credit != credit.to_integral_value():
-			try:
-				if _money(amount) == credit:
-					return credit
-			except InvalidOperation:
-				pass  # the normal currency parser reports invalid input
+		try:
+			value = _money(amount)
+			if value.is_finite() and 0 < value <= credit and value in (credit, receipt_remaining):
+				return value
+		except InvalidOperation:
+			pass  # the normal currency parser reports invalid input
 	return _parse_currency_amount(amount, currency_places)
 
 
@@ -2296,7 +2297,7 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
                           allow_closed: bool = False,
                           fx: dict | None = None, reconcile_advance: bool = True, *,
                           security_deposit_refund: bool = False, locked_doc=None, tender_validated: bool = False,
-                          refund_places: int | None = None):
+                          refund_places: int | None = None, receipt_remaining=None):
 	"""The one refund writer (folio row, till, ledger). Not whitelisted:
 	ledger lets a security-deposit refund release the Deposit ledger -
 	callers that pass it have already checked the deposit's balance.
@@ -2330,7 +2331,8 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	raw_places = max(_currency_places(doc.property), refund_places or 0)
 	places = max(raw_places, 2)
 	if bookkeeping_action is None:
-		amount_dec = _home_refund_amount(doc, amount, raw_places, legacy_credit=not ledger and not fx)
+		amount_dec = _home_refund_amount(doc, amount, raw_places, receipt_remaining=receipt_remaining,
+		                                 legacy_credit=not ledger and not fx)
 		places = _settlement_places(places, amount_dec)
 		amount = float(amount_dec)
 	else:
