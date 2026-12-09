@@ -641,7 +641,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		for period in pack["audit_report"]["periods"]:
 			self.assertEqual(period["outlet_warning"]["reason"], "outlet_provider_missing")
 		self.assertEqual(pack["departmental_reconciliation"]["status"], "Unverified")
-		self.assertEqual(pack["version"], 2)
+		self.assertEqual(pack["version"], 3)
 		self.assertEqual(pack["pos_audit"]["controls"]["reason"], "controls_provider_missing")
 
 	def test_provider_failure_keeps_pms(self):

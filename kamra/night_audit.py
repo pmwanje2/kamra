@@ -1766,7 +1766,7 @@ def _strip_figures(pack: dict) -> dict:
 	from kamra.dashboards import sees_figures
 	if sees_figures():
 		return pack
-	view = _operational_fields(pack, ("version", "property", "property_name", "legal_name", "city",
+	view = _operational_fields(pack, ("version", "revision", "release", "property", "property_name", "legal_name", "city",
 	                                 "currency", "currency_symbol", "business_date", "generated_at",
 	                                 "generated_by", "rebuilt_at", "rebuilt_by", "prechecks_source", "prechecks_rebuilt_at", "notes"))
 	if isinstance(pack.get("run"), dict):
@@ -1833,14 +1833,19 @@ def _no_shows_for_pack(property: str, bd: str) -> list[dict]:
 
 @frappe.whitelist(methods=["POST"])
 @require_roles(*AUDIT_ROLES, scope={"audit": "Night Audit Run"})
-def rebuild_audit_pack(audit: str):
+def rebuild_audit_pack(audit: str, rebuild_reason: str | None = None):
 	"""Rebuild and save the printable audit pack for a completed run.
 	Use when the automatic night left has_pack false, or to refresh the
 	pack. Does not re-post charges or roll the business date."""
 	if not frappe.db.exists("Night Audit Run", audit):
 		frappe.throw(_("Night audit run {0} not found.").format(audit),
 		             frappe.DoesNotExistError)
-	run = audit_run_access.load_for_operation(audit)
+	reason = (rebuild_reason or "").strip()
+	if not reason:
+		frappe.throw(_("Enter a rebuild reason for the night audit pack."))
+	# Serialize the snapshot read, attachment and replacement across concurrent requests.
+	with audit_run_access._operation(audit):
+		run = frappe.get_doc("Night Audit Run", audit, for_update=True)
 	from kamra.crs import assert_property_access
 	assert_property_access(run.property)
 	if run.status == "Draft":
@@ -1856,14 +1861,11 @@ def rebuild_audit_pack(audit: str):
 	# still exists (failed save mid-write). Otherwise rebuild live sections
 	# and mark prechecks as rebuilt so printers know they are not the night's
 	# snapshot. Held late arrivals cannot be reconstructed after the fact.
-	prior = None
-	if run.report_pack:
-		try:
-			prior = json.loads(run.report_pack)
-		except ValueError:
-			prior = None
-	checks = (prior or {}).get("prechecks") or run_checks(run.property, bd)
-	held_late = list((prior or {}).get("held_late_arrivals") or [])
+	prior = _loads(run.report_pack, {})
+	prior = prior if isinstance(prior, dict) else {}
+	has_prechecks = isinstance(prior.get("prechecks"), list)
+	checks = prior["prechecks"] if has_prechecks else run_checks(run.property, bd)
+	held_late = list(prior.get("held_late_arrivals") or [])
 	if not held_late and cint(run.late_arrivals_held):
 		held_late = [{
 			"reservation": None,
@@ -1874,7 +1876,7 @@ def rebuild_audit_pack(audit: str):
 				n=cint(run.late_arrivals_held)),
 		}]
 	summary = _pack_summary_from_run(run)
-	if isinstance((prior or {}).get("run"), dict):
+	if isinstance(prior.get("run"), dict):
 		for key, value in prior["run"].items():
 			if key not in _CLOSE_TOTAL_FIELDS:
 				summary[key] = value
@@ -1883,20 +1885,36 @@ def rebuild_audit_pack(audit: str):
 	pack = build_pack(
 		run.property, bd, checks=checks, acknowledgements=acks,
 		summary=summary, no_shows=_no_shows_for_pack(run.property, bd),
-		held_late=held_late)
+		held_late=held_late, prior=prior)
+	if run.report_pack:
+		content = run.report_pack.encode("utf-8")
+		digest = hashlib.sha256(content).hexdigest()
+		revision = int(prior.get("revision", 1))
+		archive = frappe.get_doc({
+			"doctype": "File", "file_name": f"audit-r{revision}-{digest}.json",
+			"attached_to_doctype": run.doctype, "attached_to_name": run.name,
+			"is_private": 1, "content": content,
+		}).insert(ignore_permissions=True)
+		# File owners can read the raw snapshot even without figure access.
+		# Frappe assigns the caller on insert. Keep access tied to the audit run.
+		frappe.db.set_value("File", archive.name, "owner", "Administrator", update_modified=False)
+		pack.update(revision=revision + 1, supersedes_sha256=digest, prior_revision_file=archive.file_url,
+		            revision_history=[*prior.get("revision_history", []),
+		                              {"revision": revision, "sha256": digest, "file_url": archive.file_url}])
+	pack["rebuild_reason"] = reason
 	pack["rebuilt_at"] = str(now_datetime())
 	pack["rebuilt_by"] = frappe.session.user
 	pack["prechecks_source"] = (
-		(prior.get("prechecks_source") or "original") if (prior or {}).get("prechecks") else "live_rebuild")
+		(prior.get("prechecks_source") or "original") if has_prechecks else "live_rebuild")
 	if pack["prechecks_source"] == "live_rebuild":
 		pack["prechecks_rebuilt_at"] = ((prior.get("prechecks_rebuilt_at") or prior.get("rebuilt_at"))
-		                               if (prior or {}).get("prechecks") else pack["rebuilt_at"])
+		                               if has_prechecks else pack["rebuilt_at"])
 	run.report_pack = json.dumps(pack, default=str)
 	audit_run_access.save_for_operation(run)
 	from kamra.savings import log_action
 	log_action(
 		"rebuild_audit_pack", "Night Audit Run", run.name, run.property,
-		rationale=f"Rebuilt audit pack for {bd}",
+		rationale=f"Rebuilt audit pack for {bd}: {reason}",
 		channel="MCP" if frappe.flags.get("kamra_agent_call") else "Desk")
 	return night_audit_pack(audit)
 
@@ -2392,15 +2410,15 @@ def _departmental_reconciliation(pack):
 @pack_outlet_cache()
 def build_pack(property: str, bd: str, *, checks: list[dict],
                acknowledgements: list[dict], summary: dict,
-               no_shows: list[dict], held_late: list[dict]) -> dict:
+               no_shows: list[dict], held_late: list[dict], prior: dict | None = None) -> dict:
 	"""The audit pack saved on the Night Audit Run: what the night auditor
 	prints. Built after the night's postings, before the date rolls. A
 	section that fails is left out and named under `errors`; the audit
 	itself never fails because of the pack."""
-	from kamra import ledger, reports
+	from kamra import __version__, ledger, reports
 	prop = frappe.db.get_value(
 		"Property", property, ["property_name", "currency", "legal_name",
-		                       "city"], as_dict=True) or {}
+		                       "city", "rates_include_tax"], as_dict=True) or {}
 	acked = {a["key"]: a for a in acknowledgements}
 	prechecks = []
 	for c in checks:
@@ -2410,7 +2428,9 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 		prechecks.append(row)
 	currency, currency_symbol = _property_currency_meta(property)
 	pack: dict = {
-		"version": 2,
+		"version": 3, "revision": 1, "supersedes_sha256": None, "revision_history": [],
+		"prior_revision_file": None, "rebuild_reason": None, "rebuilt_at": None, "rebuilt_by": None,
+		"release": frappe.conf.get("kamra_release") or __version__,
 		"property": property,
 		"property_name": prop.get("property_name") or property,
 		"legal_name": prop.get("legal_name"),
@@ -2455,9 +2475,6 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	_section(pack, "in_house", lambda: _in_house(property, bd))
 	_section(pack, "departures", lambda: _movement(property, "check_out_date", bd))
 	_section(pack, "arrivals", lambda: _movement(property, "check_in_date", bd))
-	_section(pack, "high_balance", lambda: check_high_balance(property))
-	_section(pack, "credit_limit", lambda: check_credit_limit(property))
-	_section(pack, "overdue_ar", lambda: check_overdue_ar(property))
 	_section(pack, "pos_room_postings", lambda: check_pos_room_postings(property, bd))
 	_section(pack, "rate_variance", lambda: check_rate_variance(property, bd))
 	_section(pack, "approvals_waived", lambda: approvals_waived(property, bd))
@@ -2465,17 +2482,51 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	_section(pack, "cashier_sessions", lambda: _cashier_sessions(property, bd, warnings=pack))
 	_section(pack, "journal", lambda: journal_by_cashier(property, bd))
 	_section(pack, "deposit_ledger", lambda: _deposit_ledger(property, bd))
-	_section(pack, "city_ledger",
-	         lambda: _raw(ledger.city_ledger_aging)(property))
 	_section(pack, "cancellations", lambda: _cancellations(property, bd))
-	_section(pack, "no_show_credits", lambda: no_show_credits(property))
+	live_sections = {
+		"high_balance": lambda: check_high_balance(property),
+		"credit_limit": lambda: check_credit_limit(property),
+		"overdue_ar": lambda: check_overdue_ar(property),
+		"city_ledger": lambda: _raw(ledger.city_ledger_aging)(property),
+		"no_show_credits": lambda: no_show_credits(property),
+	}
+	if prior is None:
+		for key, reader in live_sections.items():
+			_section(pack, key, reader)
+	else:
+		carried = [key for key in live_sections if key in prior]
+		pack.update({key: prior[key] for key in carried})
+		original_errors = prior.get("errors") or {}
+		for key in live_sections:
+			if key in original_errors:
+				pack.setdefault("errors", {})[key] = original_errors[key]
+		original_status = prior.get("room_status") or {}
+		if "out_of_service" in original_status:
+			carried.append("room_status.out_of_service")
+		if carried:
+			pack.update(carried_over_sections=carried, carried_over_from_revision=prior.get("revision", 1),
+			            basis_note="As at original close")
 	from kamra import audit_pack_details as detail
 	_section(pack, "revenue_centres", lambda: _revenue_centres(property, bd, pack["audit_report"]["periods"]))
 	_section(pack, "pos_audit", lambda: detail.pos_audit(property, bd, pack))
 	_section(pack, "receipt_detail", lambda: detail.receipt_detail(property, bd))
 	_section(pack, "pms_sales_by_type", lambda: detail.pms_sales_by_type(property, bd, bd))
-	_section(pack, "room_status", lambda: detail.room_status(property, bd, pack["statistics"], reports._out_of_service(property)))
+	_section(pack, "room_status", lambda: detail.room_status(
+		property, bd, pack["statistics"], reports._out_of_service(property) if prior is None else None))
+	if prior is not None:
+		if "out_of_service" in original_status:
+			pack.setdefault("room_status", {})["out_of_service"] = original_status["out_of_service"]
+		elif "room_status" in pack:
+			pack["room_status"].pop("out_of_service", None)
+		# A prior room-status error is still relevant only if the close-time OOS count is missing.
+		oos_error = original_errors.get("room_status.out_of_service", original_errors.get("room_status"))
+		if original_status.get("out_of_service") is None and oos_error is not None:
+			errors = pack.setdefault("errors", {})
+			key = "room_status.out_of_service" if "room_status" in errors else "room_status"
+			errors[key] = oos_error
 	_section(pack, "room_charges", lambda: detail.room_charges(property, bd))
+	_section(pack, "billed_ahead_room_charges", lambda: detail.room_charges(property, bd, billed_ahead=True))
+	_section(pack, "warnings", lambda: detail.pack_warnings(property, bd, pack, cint(prop.get("rates_include_tax"))))
 	_section(pack, "checked_out_settlements", lambda: detail.checked_out_settlements(property, bd))
 	_section(pack, "departmental_reconciliation", lambda: _departmental_reconciliation(pack))
 	_section(pack, "cashier_collections", lambda: detail.cashier_breakdown(
