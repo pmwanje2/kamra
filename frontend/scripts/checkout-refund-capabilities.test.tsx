@@ -48,6 +48,33 @@ it("uses the bridge request capability and selected receipt and reason", async (
   }
 })
 
+it.each([["A", 0.32], ["B", 0.68]] as const)(
+  "displays and submits the exact local payout for receipt %s", async (row, amount) => {
+    const ctx = checkoutFixture()
+    const payload = {...ctx, currency_decimals:0, totals:{owed:0, refund_due:1},
+      refunds:[{kind:"folio",folio:"F",amount:1,mode:"Card"}],
+      actions:[{id:"refund_local",enabled:true,folio:"F"}],
+      refund:{F:{...ctx.refund.F, due:1, available:1, tenders:[
+        {row:"A",mode:"Card",refundable:0.32}, {row:"B",mode:"Card",refundable:0.68},
+      ]}}}
+    const rpc = vi.mocked(call).mockClear().mockImplementation(async m => m.endsWith(".checkout_context") ? payload : null)
+    const host = document.createElement("div")
+    const root = createRoot(host)
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    try {
+      await act(async () => root.render(<MemoryRouter><CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} /></MemoryRouter>))
+      const buttons = () => [...host.querySelectorAll("button")]
+      await act(async () => buttons().find(b=>/Payment/.test(b.textContent!))!.click())
+      const select = [...host.querySelectorAll("select")].find(s=>[...s.options].some(o=>o.value==="A"))!
+      await act(async () => { select.value=row; select.dispatchEvent(new Event("change",{bubbles:true})) })
+      const pay = buttons().find(b=>b.textContent?.startsWith("Refund UGX"))!
+      expect(pay.textContent).toBe("Refund UGX " + amount)
+      await act(async () => pay.click())
+      expect(rpc).toHaveBeenCalledWith("kamra.api.refund_folio_payment", expect.objectContaining({payment_row:row, amount}))
+    } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+  },
+)
+
 it("defaults a standalone FX receipt to the mapped home cash tender", async () => {
   const {default: CheckoutRefund} = await import("../src/components/CheckoutRefund")
   const host = document.createElement("div")

@@ -356,6 +356,32 @@ class RefundRouting(unittest.TestCase):
 		self.assertTrue(request()["cross_tender"])
 		self.assertEqual(self.r._payout_tender(self.folio, self.pe), "Card")
 
+	def test_checkout_reserved_tenths_match_native_twenty_cent_draft(self):
+		from decimal import Decimal
+
+		self.native_refund("Card", "Credit Card", "Credit Card", currency="USD")
+		self.folio.payments[0].amount = 0.30
+		self.r.folio_balance.return_value = -0.30
+		self.r.active_holds.return_value = {"ROW": Decimal("0.10")}
+		sys.modules["kamra.payment_transfers"]._remaining_transferable = lambda *args: Decimal("0.30")
+		self.pe.update(base_paid_amount=0.20, paid_amount=0.20)
+		self.frappe.has_permission = lambda *args, **kwargs: True
+		self.frappe.get_doc = lambda dt, *args, **kwargs: self.folio if dt == "Folio" else self.pe
+		self.stub("refund_supervisors", return_value=[])
+		sys.modules["kamra.authz"].update(ADMIN=(), act_as=Mock())
+		with patch.dict(sys.modules, {
+			"frappe.model.workflow": Row(get_transitions=lambda entry: [], has_approval_access=Mock()),
+			"kamra.cashier": Row(till_state=lambda prop: {"open":False, "session":None}),
+			"kamra.settings": Row(get_setting=lambda *args: 0),
+			"kamra.masters": Row(default_mode_for_tender=Mock(), payment_tender_type=lambda m,p:m),
+		}):
+			block = self.r.checkout_blocks([{"kind": "folio", "folio": "F", "amount": 0.30}], ["F"])["F"]
+		for label, value in [("folio", block["available"]), ("receipt", block["tenders"][0]["refundable"])]:
+			with self.subTest(label=label):
+				self.assertEqual(value, 0.20)
+		request = self.r.request("F", "ROW", block["available"], "REF-OVER", idempotency_key="twenty-cents")
+		self.assertEqual(request["payment_entry"], "PE")
+
 	def test_hidden_drafts_reserve_credit_without_disclosing_details(self):
 		self.native_refund("Card", "Credit Card", "MTN MoMo", destination="Mobile Money")()
 		self.r.active_holds.return_value = {"ROW": 8}

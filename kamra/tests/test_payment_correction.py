@@ -458,6 +458,25 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 		                                  payment_row=self.row)
 		self.assertEqual(result["balance"], 0)
 
+	def test_refund_caps_keep_three_decimal_recorded_remainders_in_ugx(self):
+		make_property(PROP_A, currency="KWD", business_date=TODAY)
+		second = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
+		for row, returned in [(self.row, 99.674), (second, 99.996)]:
+			api.refund_folio_payment(self.folio, returned, reason="Partial return", payment_row=row)
+		make_property(PROP_A, currency="UGX", business_date=TODAY)
+		options = api.refund_options(self.folio)
+		self.assertEqual(options["due"], 0.33)
+		with self.subTest("receipt balances"):
+			self.assertEqual({t["row"]: t["refundable"] for t in options["tenders"]},
+			                 {self.row: 0.326, second: 0.004})
+		with self.subTest("governed receipt caps"):
+			self.assertEqual([self.options(row)["refund_cap"] for row in (self.row, second)], [0.326, 0.004])
+		with self.assertRaises(frappe.ValidationError):
+			api.refund_folio_payment(self.folio, 0.33, reason="Exceeds receipt", payment_row=self.row)
+		for row, due, balance in [(self.row, 0.326, -0.004), (second, 0.004, 0)]:
+			result = api.refund_folio_payment(self.folio, due, reason="Clear receipt", payment_row=row)
+			self.assertEqual(result["balance"], balance)
+
 	def test_refund_full_fractional_remainder_of_each_receipt(self):
 		second = api.add_folio_payment(self.folio, "Cash", 100)["payments"][-1]["name"]
 		for row in (self.row, second):
