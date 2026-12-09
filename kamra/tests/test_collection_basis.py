@@ -105,14 +105,67 @@ class TestCollectionBasis(AuditTestCase):
 		)
 
 	def normalized_collection_reports(self, payment, **aggregate):
-		from kamra.outlet_checks import outlet_revenue_summary
-
 		outlet = {"outlet": "bar", "name": "Bar", "bills": 1, "food": 0, "beverage": 0, "total": 0}
 		raw = {"outlets": [{**outlet, **aggregate}], "payments_by_mode": [payment]}
+		return self.bridge_and_summary_reports(raw)
+
+	def bridge_and_summary_reports(self, raw):
+		from kamra.outlet_checks import outlet_revenue_summary
+
 		with patch("kamra.erp_bridge.bridge_call", return_value=raw):
 			full_summary = outlet_revenue_summary(PROP_A, TODAY, TODAY)
 			from_hook = collections(PROP_A, TODAY, TODAY)
 		return from_hook, collections(PROP_A, TODAY, TODAY, full_summary)
+
+	def test_canonical_outlet_card_receipt_counted_once(self):
+		outlet = {
+			"outlet": "Bar",
+			"outlet_id": "B1",
+			"name": "Bar",
+			"bills": 1,
+			"food": 0,
+			"beverage": 0,
+			"total": 0,
+			"direct_payments": 77,
+		}
+		for identity in ({"outlet": "B1"}, {"outlet": "Bar"}, {"outlet": "Terminal", "pos_profile": "B1"}):
+			raw = {"outlets": [outlet], "payments_by_mode": [tender("Card", 77, **identity)]}
+			bridge, normalized = self.bridge_and_summary_reports(raw)
+			direct = collections(PROP_A, TODAY, TODAY, raw)
+			for path, data in (("bridge", bridge), ("normalized", normalized), ("raw", direct)):
+				with self.subTest(path=path, identity=identity):
+					self.assertEqual((data["outlets"], data["total"]), (77, 77))
+					self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 1)])
+					self.assertEqual(data["warnings"], [])
+
+	def test_provider_tender_class_without_local_mapping(self):
+		for path, data in zip(
+			("bridge", "normalized"),
+			self.normalized_collection_reports(tender("Visa Terminal", 77, **{"class": "card"})),
+			strict=True,
+		):
+			with self.subTest(path=path):
+				self.assertEqual((data["outlets"], data["total"], data["warnings"]), (77, 77, []))
+				self.assertEqual(
+					[(r["mode"], r["class"]) for r in data["modes"]], [("Visa Terminal", "card")]
+				)
+
+	def test_offline_outlet_reason_in_partial_report(self):
+		self.receipt("Bank Transfer", 50)
+		raw = {"available": False, "reason": "offline", "outlets": []}
+		bridge, normalized = self.bridge_and_summary_reports(raw)
+		for path, data in (
+			("bridge", bridge),
+			("normalized", normalized),
+			("raw", collections(PROP_A, TODAY, TODAY, raw)),
+		):
+			with self.subTest(path=path):
+				self.assertEqual((data["front_desk"], data["outlets"], data["total"]), (50, 0, 50))
+				self.assertTrue(data["warnings"])
+				(warning,) = data["warnings"]
+				self.assertEqual(warning["status"], "Unverified")
+				self.assertIn("partial", warning["message"].lower())
+				self.assertIn("offline", warning.values())
 
 	def test_normalized_summary_distinguishes_missing_and_zero_aggregate(self):
 		from_hook, full = self.normalized_collection_reports(tender("Card", 77))
