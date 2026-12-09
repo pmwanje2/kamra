@@ -66,9 +66,9 @@ _STATUS_CHANGES = """
 	     prior VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PATH '$.before')) changes
 """
 STATUS_AT_POSTING = "COALESCE((" + _STATUS_CHANGES + """
-	WHERE changes.day > COALESCE(orig.posting_date,fc.posting_date) ORDER BY changes.day LIMIT 1), r.status)"""
+	WHERE changes.day > COALESCE(orig.posting_date,fc.posting_date) ORDER BY changes.day LIMIT 1) COLLATE utf8mb4_unicode_ci, r.status)"""
 STATUS_AT_PERIOD_END = "COALESCE((" + _STATUS_CHANGES + """
-	WHERE changes.day > %(e)s ORDER BY changes.day LIMIT 1),
+	WHERE changes.day > %(e)s ORDER BY changes.day LIMIT 1) COLLATE utf8mb4_unicode_ci,
 	CASE WHEN r.status='Cancelled' AND DATE(r.cancelled_on)>%(e)s
 	          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.audit_status_history,'$[last].after')),'')!='Cancelled'
 	     THEN 'Confirmed' ELSE r.status END)"""
