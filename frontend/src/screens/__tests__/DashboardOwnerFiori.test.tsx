@@ -351,3 +351,96 @@ it("reconciles category-adjusted legacy rates without attributing them to unadju
     await click("Close")
   }
 })
+
+const annualAudit = {
+  label: "Year to date",
+  from_date: fiscalRange.from_date,
+  to_date: fiscalRange.to_date,
+  occupancy_pct: 50,
+  available_rooms: 10,
+  rooms_sold: 5,
+  food: 20,
+  beverage: 10,
+  other: 7,
+  room_revenue: 140,
+  total_revenue: 177,
+  outlets: [],
+  outlet_warning: null,
+}
+type AuditFixture = typeof annualAudit & {
+  usali_departments?: { name: string; net: number }[]
+}
+function mockAnnualAudit(overrides: Record<string, unknown> = {}, second: Record<string, unknown> = {}) {
+  history.replaceState(null, "", "/?period=ytd")
+  const properties = ["A", "B"].map((property) => ({ property, property_name: property, currency: "UGX" }))
+  rpc.mockImplementation(async (name: string, args) => {
+    if (name.endsWith("my_properties")) return properties
+    if (name.endsWith("portfolio_dashboard")) return { properties }
+    if (name.endsWith("night_audit_report"))
+      return { periods: [{ ...annualAudit, ...overrides, ...(args.property === "B" ? second : {}) }] }
+    if (name.endsWith("manager_flash")) {
+      const days = (Date.parse(args.date) - Date.parse(args.from_date)) / 86400000 + 1
+      if (days > 92) throw Error("Invalid range")
+      return { today: { rooms_occupied: days === 1 ? 1 : 5000, available_rooms: days === 1 ? 2 : 9998 } }
+    }
+    return { ...legacy, date: fiscalRange.to_date, outlet_warning: null }
+  })
+}
+async function portfolioOccupancy() {
+  await render()
+  await click("All properties")
+  return Array.from(hero().querySelectorAll(".rounded-xl")).find((card) =>
+    card.textContent?.startsWith("Occupancy"),
+  )!
+}
+it.each([
+  ["equal occupancies", {}, {}, "50%"],
+  [
+    "different supply and excluded room nights",
+    { rooms_sold: 8 },
+    { rooms_sold: 10, available_rooms: 40, occupancy_pct: 25 },
+    "30%",
+  ],
+  ["rounded percentages on large inventories", { available_rooms: 10000, rooms_sold: 6000 }, {}, "50.01%"],
+] as const)(
+  "aggregates counted room nights from successful annual audits: %s",
+  async (_, first, second, expected) => {
+    mockAnnualAudit(first, second)
+    const card = await portfolioOccupancy()
+    expect(card.textContent).toContain(expected)
+  },
+)
+it.each([Dashboard, Owner])("maps annual audit department totals on screen %#", async (Screen) => {
+  for (const [overrides, fnb, other] of [
+    [{}, 30, 7],
+    [
+      {
+        usali_departments: [
+          { name: "Food & Beverage", net: 48 },
+          { name: "Other Operated Departments", net: 0 },
+        ],
+      },
+      48,
+      0,
+    ],
+  ] as [Partial<AuditFixture>, number, number][]) {
+    mockAnnualAudit(overrides)
+    await render(Screen)
+    await click("Today")
+    await click("Year to date")
+    const row = (label: string) =>
+      Array.from(host.querySelectorAll("dt")).find((dt) => dt.textContent === label)?.nextElementSibling
+        ?.textContent
+    expect(row("Food & Beverage")).toBe(fmtMoney(fnb, "UGX"))
+    expect(row("Other")).toBe(fmtMoney(other, "UGX"))
+  }
+})
+it("preserves the annual outlet warning on Owner despite a healthy daily snapshot", async () => {
+  mockAnnualAudit({ outlet_warning: { message: "Annual outlet provider unavailable" } })
+  await render(Owner)
+  const section = Array.from(host.querySelectorAll("h2")).find(
+    (h) => h.textContent === "Outlets",
+  )?.parentElement
+  expect(section?.textContent).toContain("Unavailable")
+  expect(host.textContent).toContain("Annual outlet provider unavailable")
+})
