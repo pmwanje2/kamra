@@ -21,9 +21,9 @@ class TestRoomSupply(AuditTestCase):
 			frappe.db.set_value("Room", room, "inventory_from_date", date(2026, 1, 1))
 		return rooms
 
-	def block(self, prop, room, start, end):
+	def block(self, prop, room, start, end, reason="Maintenance"):
 		frappe.get_doc({
-			"doctype": "Room Block", "property": prop, "room": room, "reason": "Maintenance",
+			"doctype": "Room Block", "property": prop, "room": room, "reason": reason,
 			"from_date": start, "to_date": end, "block_status": "Active",
 		}).insert(ignore_permissions=True)
 
@@ -47,16 +47,54 @@ class TestRoomSupply(AuditTestCase):
 			for key in ("physical", "ooo", "oos", "sellable", "usali"):
 				self.assertEqual(result[key], sum(day[key] for day in result["days"]))
 
-	def test_elapsed_consecutive_ooo(self):
+	def test_scheduled_six_calendar_months(self):
 		prop = self.properties[0]
-		long, short = self.inventory(prop, 2, "UGX")
-		yesterday = self.today - timedelta(days=1)
-		tomorrow = self.today + timedelta(days=1)
-		self.block(prop, long, self.today - timedelta(days=180), yesterday)
-		self.block(prop, long, yesterday, tomorrow)
-		self.block(prop, short, self.today - timedelta(days=9), tomorrow)
-		days = supply(prop, yesterday, self.today)["days"]
-		self.assertEqual([(d["sellable"], d["usali"]) for d in days], [(0, 2), (0, 1)])
+		short, exact, long = self.inventory(prop, 3, "UGX")
+		start = date(2026, 3, 1)
+		self.block(prop, short, start, date(2026, 8, 29))
+		self.block(prop, exact, start, date(2026, 9, 1))
+		self.block(prop, long, start, date(2026, 9, 2))
+		for day, sellable in ((start, 0), (date(2026, 8, 28), 0), (date(2026, 9, 1), 2)):
+			with self.subTest(day=day):
+				counts = supply(prop, day, day)
+				self.assertEqual((counts["sellable"], counts["usali"]), (sellable, 2))
+
+	def test_manager_holds_preserve_off_sale_availability(self):
+		from kamra import audit_report
+
+		prop = self.properties[0]
+		room, _ = self.inventory(prop, 2, "UGX")
+		for index, reason in enumerate(("Owner", "House Use", "VIP Hold", "Other")):
+			day = self.today + timedelta(days=index)
+			self.block(prop, room, day, day + timedelta(days=1), reason)
+			with self.subTest(reason=reason):
+				period = audit_report._period(prop, "Day", day, day, 2)
+				row = period["room_summary"]
+				self.assertEqual(period["available_rooms"], 1)
+				self.assertEqual(row["available_sellable"], period["available_rooms"])
+				self.assertEqual(row["physical_minus_ooo"], 2)
+
+	def test_history_requires_relevant_evidence(self):
+		prop = self.properties[0]
+		room, _ = self.inventory(prop, 2, "UGX")
+		for offset, pack, ooo, oos in (
+			(1, {"room_status": {"out_of_order": 1}}, 1, 0),
+			(2, {"audit_report": {"periods": [{"room_summary": {"ooo_nights": 1}}]}}, 1, 0),
+			(3, {"room_status": {"out_of_service": 1}}, 0, 1),
+			(4, None, 0, 0),
+		):
+			day = self.today - timedelta(days=offset)
+			if pack is None:
+				self.block(prop, room, day, day + timedelta(days=1), "Owner")
+			else:
+				frappe.get_doc({
+					"doctype": "Night Audit Run", "property": prop, "business_date": day,
+					"status": "Completed", "report_pack": json.dumps(pack),
+				}).insert(ignore_permissions=True)
+			with self.subTest(day=day):
+				row = supply(prop, day, day)
+				self.assertEqual((row["ooo"], row["oos"], row["history_complete"]), (ooo, oos, False))
+				self.assertFalse(row["days"][0]["history_complete"])
 
 	def test_missing_history_and_saved_counts(self):
 		prop = self.properties[0]
