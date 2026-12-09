@@ -138,6 +138,44 @@ class TestCollectionBasis(AuditTestCase):
 					self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 1)])
 					self.assertEqual(data["warnings"], [])
 
+	def assert_one_outlet_receipt(self, raw):
+		bridge, normalized = self.bridge_and_summary_reports(raw)
+		for path, data in (("bridge", bridge), ("normalized", normalized)):
+			with self.subTest(path=path):
+				self.assertEqual((data["outlets"], data["total"]), (77, 77))
+				self.assertEqual(
+					[(row["mode"], row["total"], row["txns"]) for row in data["modes"]], [("Card", 77, 1)]
+				)
+				self.assertEqual(data["warnings"], [])
+
+	def test_payment_identifies_label_only_aggregate(self):
+		outlet = {
+			"outlet": "Bar",
+			"name": "Bar",
+			"bills": 1,
+			"food": 0,
+			"beverage": 0,
+			"total": 0,
+			"direct_payments": 77,
+		}
+		for identity in ({"outlet": "Bar", "outlet_id": "B1"}, {"outlet": "B1", "outlet_name": "Bar"}):
+			with self.subTest(identity=identity):
+				self.assert_one_outlet_receipt(
+					{"outlets": [outlet], "payments_by_mode": [tender("Card", 77, **identity)]}
+				)
+
+	def test_outlet_label_cannot_redirect_another_outlets_receipt(self):
+		base = {"bills": 1, "food": 0, "beverage": 0, "total": 0}
+		self.assert_one_outlet_receipt(
+			{
+				"outlets": [
+					{**base, "outlet": "Bar", "outlet_id": "B1", "name": "Bar", "direct_payments": 77},
+					{**base, "outlet": "B1", "outlet_id": "C2", "name": "B1"},
+				],
+				"payments_by_mode": [tender("Card", 77, outlet="B1", outlet_name="Bar")],
+			}
+		)
+
 	def test_provider_tender_class_without_local_mapping(self):
 		for path, data in zip(
 			("bridge", "normalized"),
