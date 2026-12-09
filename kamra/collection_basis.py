@@ -172,9 +172,9 @@ def _outlet_rows(summary, tenders):
 			amount = Decimal(str(outlet[field]))
 			detail = covered.get((outlet.get("outlet"), kind))
 			if detail is not None:
-				if kind != "direct_payments" or amount <= detail:
+				if kind not in ("direct_payments", "direct_bill"):
 					continue
-				amount -= detail
+				amount = round(amount - detail, 2)
 			if amount:
 				yield {"mode": mode, "amount": amount, "txns": 0}
 
