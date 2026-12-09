@@ -39,6 +39,10 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		return (p["collections"]["grand_total"], p["prior_system_advances"],
 		        p["departmental_reconciliation"]["variance"], p["opening_receipts_to_reconcile"])
 
+	def assert_origin_warning(self, expected):
+		period = audit_report._period(PROP_A, "Day", revenue.D1, revenue.D1, 1)
+		self.assertEqual("opening_receipt_reconciliation_required" in period["warnings"], expected)
+
 	def legacy_payout_and_reversal(self):
 		debit = self.payout_and_reverse()
 		digest = hashlib.sha256(json.dumps([self.receipt, "reverse_payment", "REV-ERR", "Correction",
@@ -64,7 +68,13 @@ class TestCutoverPaymentHistory(AuditTestCase):
 			ledger.ensure_default_transaction_codes()
 			ledger.ensure_default_transaction_codes()
 		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": self.window})
-		self.assertEqual(self.amounts(), (-10, 10, 0, []))
+		rows = frappe.get_all("Folio Payment", {"parent": self.window}, pluck="name")
+		self.assertEqual(self.amounts(), (0, 0, 0, sorted(rows)))
+		self.assert_origin_warning(True)
+		self.assertEqual(frappe.db.get_value("Folio Ledger Entry", {"source_name": self.receipt}, "description"),
+		                 ledger.UNVERIFIED_ADVANCE)
+		self.assertEqual(frappe.db.get_value("Folio Ledger Entry", {"source_name": debit}, "reversal_of"),
+		                 ledger.original_payment_credit(self.window, self.receipt).name)
 
 	def test_editing_imported_credit_reference_preserves_payout(self):
 		self.payout_and_reverse()
@@ -107,8 +117,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		digest = hashlib.sha256(json.dumps([receipt, "reverse_payment", "REV-ERR", "Correction",
 		                                    None, None, frappe.session.user]).encode()).hexdigest()
 		frappe.db.set_value("Folio Payment", debit, "correction_signature", digest)
-		frappe.db.set_value("Folio Ledger Entry", {"folio": window, "source_name": receipt},
-		                    "description", "Advance Bank Transfer")
+		# Keep the import marker so these tests isolate attribution of the legacy debit.
 		frappe.db.set_value("Folio Ledger Entry", {"folio": window, "source_name": debit},
 		                    {"description": "Refund Bank Transfer", "reversal_of": None})
 		self.prune_payment_insert(window, debit)
@@ -166,7 +175,8 @@ class TestCutoverPaymentHistory(AuditTestCase):
 			for _ in range(2):
 				ledger.ensure_default_transaction_codes()
 				periods.append(self.amounts())
-		self.assertEqual(periods, [(5, 33.123, 0, [])] * 2)
+		self.assertEqual(periods, [(38.123, 0, 0, [self.receipt])] * 2)
+		self.assert_origin_warning(True)
 
 	def keyed_legacy_credit(self):
 		self.disable_tills()
@@ -190,7 +200,8 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				ledger.ensure_default_transaction_codes()
 				markers = [frappe.db.get_value("Folio Ledger Entry", credit, "description") for credit in credits]
 				results.append((self.amounts(), markers))
-		self.assertEqual(results, [((12, 33.123, 0, []), [ledger.OPENING_DEPOSIT, "Advance receipt: Cash"])] * 2)
+		self.assertEqual(results, [((45.123, 0, 0, [self.receipt]), [ledger.UNVERIFIED_ADVANCE, "Advance receipt: Cash"])] * 2)
+		self.assert_origin_warning(True)
 
 	def test_keyed_advance_with_exact_import_reference(self):
 		_, credits = self.keyed_legacy_credit()
@@ -205,3 +216,46 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		payment, credits = self.keyed_legacy_credit()
 		self.prune_payment_insert(self.window, payment)
 		self.check_keyed_credit_after_migrations(credits)
+
+	def test_unkeyed_desk_receipt_with_exact_import_reference_needs_reconciliation(self):
+		self.disable_tills()
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		api.record_advance(stay, 7, "Cash", reference=f"opening-deposit:{stay}")
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
+		credit = ledger.original_payment_credit(self.window, payment).name
+		frappe.db.set_value("Folio Ledger Entry", credit, "description", "Advance Cash")
+
+		with patch.dict(frappe.flags, in_migrate=True):
+			for _ in range(2):
+				ledger.ensure_default_transaction_codes()
+				self.assertEqual(self.amounts(), (7, 33.123, 0, [payment]))
+				self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.UNVERIFIED_ADVANCE)
+				self.assert_origin_warning(True)
+
+	def test_explicit_prior_system_mode_proves_legacy_import(self):
+		frappe.get_doc({"doctype": "Payment Method", "property": PROP_A, "code": "Prior-system advance",
+		                "tender_type": "Other"}).insert()
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		golive._post_deposit(PROP_A, {"reservation": stay, "amount": 7, "mode": "Prior-system advance"}, revenue.D1)
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
+		credit = ledger.original_payment_credit(self.window, payment).name
+		# First use just the insert-time mode, then just the legacy ledger description.
+		for description in ("Advance Cash", "Advance Prior-system advance"):
+			frappe.db.set_value("Folio Ledger Entry", credit, "description", description)
+			with patch.dict(frappe.flags, in_migrate=True):
+				ledger.ensure_default_transaction_codes()
+			self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.OPENING_DEPOSIT)
+			self.assertEqual(self.amounts(), (0, 40.123, 0, []))
+			self.assert_origin_warning(False)
+			self.prune_payment_insert(self.window, payment)
+
+	def test_live_import_identity_survives_reference_edit_and_version_pruning(self):
+		self.change_reference(self.receipt)
+		frappe.db.delete("Version", {"ref_doctype": "Folio", "docname": self.window})
+		credit = ledger.original_payment_credit(self.window, self.receipt).name
+		with patch.dict(frappe.flags, in_migrate=True):
+			for _ in range(2):
+				ledger.ensure_default_transaction_codes()
+				self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.OPENING_DEPOSIT)
+				self.assertEqual(self.amounts(), (0, 33.123, 0, []))
+				self.assert_origin_warning(False)

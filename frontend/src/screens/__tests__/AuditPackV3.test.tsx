@@ -4,6 +4,10 @@ import { describe, expect, it, vi } from "vitest"
 import { REPORTS, StructuredPack } from "../AuditPack"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
 
+import { ProofBridge } from "../../components/audit-pack/StructuredPack"
+import { getLang, setLang } from "../../lib/dir"
+import { ensureDictionary } from "../../lib/locales"
+
 const date = "2026-12-08"
 const charges = [date, "2026-12-09", "2026-12-10"].map(stay_date => ({ stay_date, room: "106" }))
 const bridge = ["Deferral movement", "Opening balances (TC 8900)", "Prior-system advances"]
@@ -26,6 +30,24 @@ function report(key: string, version: number, changes: Record<string, unknown> =
 }
 
 describe("saved Night Audit Pack versions", () => {
+  it.each([
+    pack.departmental_reconciliation,
+    {deferral_movement: 1, opening_balances: 2, prior_system_advances: 3},
+  ])("renders French settlement bridge labels for stored and reconstructed rows", async proof => {
+    const previous = getLang()
+    try {
+      await ensureDictionary("fr")
+      setLang("fr")
+      const html = renderToStaticMarkup(<ProofBridge proof={proof} currency="USD" />)
+      const doc = new DOMParser().parseFromString(html, "text/html")
+      expect([...doc.querySelectorAll("tbody tr td:first-child")].map(cell => cell.textContent)).toEqual([
+        "Variation des produits constatés d’avance", "Soldes d’ouverture (TC 8900)", "Avances du système précédent",
+      ])
+    } finally {
+      setLang(previous)
+    }
+  })
+
   it.each([1, 2])("preserves historical room charges for version %s", async version => {
     const html = version === 1 ? report("occupancy", version) : structured(version)
     expect(html).toContain(version === 1 ? "Room charges detail" : "Room charges")
