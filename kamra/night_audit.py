@@ -68,7 +68,7 @@ BLOCKABLE = {
 
 ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
          "missing_posting_fx", "fx_expiry", "rate_variance", "zero_rate", "pos_room_postings", "high_balance",
-         "departed_balances", "credit_limit", "overdue_ar", "gl_control_tieout",
+         "departed_balances", "pending_refunds", "credit_limit", "overdue_ar", "gl_control_tieout",
          "room_status", "vacant_rooms")
 
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
@@ -81,7 +81,7 @@ STEPS = (
 	("arrivals", "Arrivals not checked in", ("arrivals_pending",)),
 	("departures", "Departures not checked out", ("departures_due",)),
 	("folios", "Open folios and high balances",
-	 ("high_balance", "departed_balances", "credit_limit", "overdue_ar", "gl_control_tieout")),
+	 ("high_balance", "departed_balances", "pending_refunds", "credit_limit", "overdue_ar", "gl_control_tieout")),
 	("outlets", "Outlets and room postings", ("open_pos_bills", "pos_room_postings")),
 	("rates", "Rate check", ("missing_posting_fx", "fx_expiry", "rate_variance", "zero_rate")),
 	("rooms", "Room status", ("room_status", "vacant_rooms")),
@@ -1473,6 +1473,16 @@ def check_fx_expiry(property: str, bd: str) -> dict:
 	              _("Check the approved exchange rate and its effective date."), resolve)
 
 
+def check_pending_refunds(property):
+	from kamra.refunds import pending_entries, refund_overdue
+
+	hours = int(_setting(property, "pending_refund_sla_hours") or 48)
+	now = now_datetime()
+	items = [dict(name=r.name, folio=r.kamra_ref) for r in pending_entries(property)
+	         if refund_overdue(r.creation, now, hours)]
+	return _check("pending_refunds", _("Overdue refund requests"), "block", items, _("Review refund requests."))
+
+
 def run_checks(property: str, business_date: str | None = None,
                run_at=None) -> list[dict]:
 	"""Every pre-check for the business date, in checklist order."""
@@ -1490,6 +1500,7 @@ def run_checks(property: str, business_date: str | None = None,
 		check_pos_room_postings(property, bd),
 		check_high_balance(property),
 		check_departed_balances(property),
+		check_pending_refunds(property),
 		check_credit_limit(property),
 		check_overdue_ar(property),
 		check_gl_control_tieout(property, bd),

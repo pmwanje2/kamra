@@ -1253,7 +1253,7 @@ def verify_supervisor(property: str, supervisor: str | None, pin,
                       reference_doctype: str = "",
                       reference_name: str | None = "",
                       reason: str = "",
-                      nonce: str | None = None) -> str:
+                      nonce: str | None = None, signed_in_refund_approver: bool = False) -> str:
 	"""A supervisor approves at someone else's till with their user id and
 	their own cashier PIN. The PIN is always required here, whatever the
 	property's PIN setting, because it is the only proof the supervisor was
@@ -1289,7 +1289,12 @@ def verify_supervisor(property: str, supervisor: str | None, pin,
 					frappe.PermissionError,
 				)
 			session_user = str(getattr(getattr(frappe, "session", None), "user", "") or "").strip()
-			forbidden = _people(requester) | _people(document_owner) | _people(session_user)
+			# In the PMS inbox the authenticated supervisor signs a request
+			# owned by the independent maker, using the same native PIN policy.
+			inbox = signed_in_refund_approver and supervisor_user == session_user and requester == document_owner
+			forbidden = _people(requester) | _people(document_owner)
+			if not inbox:
+				forbidden |= _people(session_user)
 			if supervisor_user.casefold() in forbidden:
 				frappe.throw(
 					"[SITEOPS-DOA-SELF] SUPERVISOR_SELF_APPROVAL: Maker and floor approver "
@@ -1308,7 +1313,7 @@ def verify_supervisor(property: str, supervisor: str | None, pin,
 				for u in ([requester] if isinstance(requester, str) else (requester or ()))
 				if u and str(u).strip()
 			]
-			if session_user and session_user != "Administrator":
+			if not inbox and session_user and session_user != "Administrator":
 				doa_requester = session_user
 			else:
 				doa_requester = req_people[0] if req_people else session_user
