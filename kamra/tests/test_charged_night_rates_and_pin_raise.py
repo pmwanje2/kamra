@@ -283,7 +283,7 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual(round(sum(r.total for r in rows), 2), 99.02)
 		self.assertEqual(next(r.tax_as_posted for r in rows if r.charge_type == "Rate Adjustment"), 1)
 
-	def capped_room_night(self, cap):
+	def routed_room_night(self, limit, kind="Amount"):
 		from kamra.tests.audit_fixtures import guest_folio, make_room, make_room_type
 		from kamra.tests.test_routing_instructions import route
 
@@ -292,12 +292,12 @@ class GovernedRateTest(AuditTestCase):
 		guest = guest_folio(stay.name)
 		payer = folio.open_window(reservation=stay.name, payee_type="Guest")
 		route(["Room"], reservation=stay.name, target_type="Window", target_window=2,
-		      limit_type="Amount", limit_value=cap, per_day=1)
+		      limit_type=kind, limit_value=limit, per_day=int(kind == "Amount"))
 		folio.post_room_night(stay, d(-1))
 		return stay, payer, guest
 
 	def test_raise_respects_original_room_routing_cap(self):
-		stay, payer, guest = self.capped_room_night(70)
+		stay, payer, guest = self.routed_room_night(70)
 
 		def balances():
 			return tuple(frappe.db.get_value("Folio", name, "balance") for name in (payer, guest))
@@ -309,7 +309,7 @@ class GovernedRateTest(AuditTestCase):
 		self.assertEqual([(r.parent, r.amount) for r in charges(stay.name, "Rate Adjustment")], [(guest, 10)])
 
 	def test_partial_cap_is_consumed_once_across_raises(self):
-		stay, payer, guest = self.capped_room_night(105)
+		stay, payer, guest = self.routed_room_night(105)
 		for rate in (110, 120):
 			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
 			             expected_modified=self.revision(stay.name), confirm_price=1)
@@ -362,7 +362,7 @@ class GovernedRateTest(AuditTestCase):
 	def test_capped_decrease_unwinds_overflow_before_payer(self):
 		from kamra.routing import used
 
-		stay, payer, guest = self.capped_room_night(70)
+		stay, payer, guest = self.routed_room_night(70)
 		instruction = frappe.db.get_value("Routing Instruction", {"reservation": stay.name}, "name")
 		for rate, expected in ((110, (70, 40)), (100, (70, 30)), (60, (60, 0)), (105, (70, 35))):
 			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
@@ -374,7 +374,7 @@ class GovernedRateTest(AuditTestCase):
 	def test_capped_decrease_checks_credit_on_guest_window(self):
 		from kamra.tests.audit_fixtures import post_legacy_advance
 
-		stay, payer, guest = self.capped_room_night(70)
+		stay, payer, guest = self.routed_room_night(70)
 		post_legacy_advance(frappe.get_doc("Folio", guest), 30)
 		preview = api.rate_override_preview(stay.name, 90)
 		self.assertTrue(preview["needs_credit_approval"])
@@ -422,3 +422,72 @@ class GovernedRateTest(AuditTestCase):
 		fixtures.set_setting(PROP_A, "desk_rate_raise_limit_pct", 10)
 		pv = self.as_user(fixtures.DESK, api.rate_override_preview, stay.name, 110)
 		self.assertEqual((pv["raise_pct"], pv["needs_raise_approval"]), (10, False))
+
+	def test_percent_routed_refund_round_trips_both_windows(self):
+		from kamra.routing import used
+
+		stay, payer, guest = self.routed_room_night(70, "Percent")
+		instruction = frappe.db.get_value("Routing Instruction", {"reservation": stay.name}, "name")
+		def balances():
+			return tuple(frappe.db.get_value("Folio", name, "balance") for name in (payer, guest))
+
+		self.assertEqual(balances(), (70, 30))
+		for rate, expected in ((110, (77, 33)), (100, (70, 30)), (100.05, (70.04, 30.01)), (100, (70, 30))):
+			self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, rate, "RATE-PROMO",
+			             expected_modified=self.revision(stay.name), confirm_price=1)
+			self.assertEqual(balances(), expected)
+			self.assertEqual(float(used(instruction, d(-1))), expected[0])
+
+	def test_percent_routed_refund_requires_approval_on_paid_guest_window(self):
+		from kamra.tests.audit_fixtures import post_legacy_advance
+
+		stay, payer, guest = self.routed_room_night(70, "Percent")
+		post_legacy_advance(frappe.get_doc("Folio", guest), 30)
+		pv = api.rate_override_preview(stay.name, 90)
+		self.assertEqual((pv["needs_credit_approval"], pv["credit_amount"]), (True, 3))
+		def save(**approval):
+			self.as_user(fixtures.DESK, api.set_agreed_rate, stay.name, 90, "RATE-PROMO",
+			             expected_modified=self.revision(stay.name), confirm_price=1, **approval)
+
+		with self.assertRaises(frappe.PermissionError):
+			save()
+		self.assertFalse(charges(stay.name, "Rate Adjustment"))
+		save(supervisor=fixtures.GM, pin="4321")
+		self.assertEqual(tuple(frappe.db.get_value("Folio", name, "balance") for name in (payer, guest)), (63, -3))
+
+	def check_posted_percent_levy(self, *, auto_price, taxable=False):
+		from kamra.tests.audit_fixtures import TODAY, guest_folio, make_property, make_room, make_room_type
+
+		make_property(PROP_A, business_date=TODAY, currency="USD", rates_include_tax=int(taxable),
+		              room_levy_percent=10, room_levy_taxable=1, room_levy_inclusive=1)
+		rt = make_room_type(PROP_A, "LEVY10P", base_price=110, tax_percent=18 if taxable else 0)
+		stay = make_reservation(PROP_A, rt, d(-1), d(0), status="Checked In", room=make_room(PROP_A, rt, "121"))
+		folio.post_room_night(stay, d(-1))
+		frappe.db.set_value("Reservation", stay.name, "auto_price", auto_price)
+		window = guest_folio(stay.name)
+		self.assertEqual(frappe.db.get_value("Folio", window, "grand_total"), 110)
+		def lines(kind):
+			return frappe.get_all("Folio Charge", filters={"reservation": stay.name, "charge_type": kind},
+			                      fields=["name", "amount", "total"])
+
+		levy, = lines("Room Levy")
+		target = 121.02 if taxable else 121
+		preview = api.rate_override_preview(stay.name, target)
+		self.as_user(fixtures.GM, api.set_agreed_rate, stay.name, target, "RATE-PROMO",
+		             expected_modified=self.revision(stay.name), confirm_price=1)
+		self.assertEqual((preview["new_amount"], stay.reload().amount_after_tax,
+		                  frappe.db.get_value("Folio", window, "grand_total")), (target,) * 3)
+		self.assertEqual(lines("Room Levy"), [levy])
+		if not taxable:
+			self.assertEqual(levy.amount, 10)
+		adjustment, = lines("Rate Adjustment")
+		self.assertEqual(round(adjustment.total, 2), round(target - 110, 2))
+
+	def test_manual_posted_percent_levy_keeps_agreed_price(self):
+		self.check_posted_percent_levy(auto_price=0)
+
+	def test_auto_posted_percent_levy_keeps_agreed_price(self):
+		self.check_posted_percent_levy(auto_price=1)
+
+	def test_manual_posted_taxable_percent_levy_keeps_agreed_gross(self):
+		self.check_posted_percent_levy(auto_price=0, taxable=True)
