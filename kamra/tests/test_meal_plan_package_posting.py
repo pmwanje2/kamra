@@ -693,3 +693,27 @@ class TestMealPlanPackagePosting(AuditTestCase):
 	def test_reconcile_nightly_addon_edited_to_fixed_restores_each_sold_night(self):
 		self.check_basis_change_backfill(sold_basis="Per Adult Night", sold_rhythm="Every Night", sold_unit=10,
 			edited_basis="Fixed Per Stay", expected_days=[d(0), d(1)])
+
+	def test_reconcile_preserves_original_inclusion_through_plan_edits(self):
+		plan = self.plan()
+		res, bill = self.post(plan)
+		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name})
+		sale_key = row.idempotency_key
+		original = packages.package_folio_view(bill.name, display_mode="Inclusive")["lines"]
+		self.assertEqual([(line["bundled"], line["amount"]) for line in original], [(True, 200)])
+		self.assertEqual(sorted(line["amount"] for line in original[0]["breakdown"]), [20, 180])
+
+		element = plan.package_elements[0]
+		element.db_set({"included_in_rate": 0, "unit_allowance": 5})
+		self.apply_preview(res)
+		row.reload()
+		self.assertEqual((row.allocated_amount, row.idempotency_key, row.included_in_rate), (10, sale_key, 1))
+		self.assertEqual(packages.package_folio_view(bill.name, display_mode="Inclusive")["lines"], original)
+
+		element.db_set({"included_in_rate": 1, "unit_allowance": 100})
+		preview = packages.reconcile_package_allowances(res.name)
+		self.assertEqual([(r["previous_amount"], r["amount"]) for r in preview["adjusted"]], [(10, 200)])
+		packages.reconcile_package_allowances(res.name, "apply", preview_digest=preview["preview_digest"])
+		self.assertEqual(row.reload().allocated_amount, 200)
+		self.assertTrue(packages.package_allowance_summary(res.name)["ledger_tie"]["in_sync"])
+		self.assertEqual(packages.package_folio_view(bill.name, display_mode="Inclusive")["lines"], original)
