@@ -747,3 +747,44 @@ class TestMealPlanPackagePosting(AuditTestCase):
 			                 (200, 160, 40))
 			self.assertEqual({r.element: r.remaining_amount for r in summary["rows"]}, {"Breakfast": 0, "Dinner": 40})
 			self.assertTrue(summary["ledger_tie"]["in_sync"])
+
+	def test_reconcile_redeemed_stay_sale_remains_funded_after_switch_to_nightly(self):
+		plan = self.plan()
+		breakfast = plan.package_elements[0]
+		breakfast.update({"allowance_basis": "Fixed Per Stay", "unit_allowance": 20})
+		res, bill = self.post(plan)
+		room, sale = bill.charges
+		self.assertEqual((room.amount, sale.amount, sale.idempotency_key), (180, 20, f"pkg:{res.name}:{breakfast.name}:stay"))
+		breakfast.db_set("unit_allowance", 200)
+		self.apply_preview(res)
+		row = frappe.get_doc("Reservation Package Allowance", {"idempotency_key": sale.idempotency_key})
+		self.assertEqual(row.allocated_amount, 200)
+		packages.apply_outlet_redemption(res.name, [{"row": row.name, "amount": 160}],
+		                                 f"breakfast/{res.name}", str(row.consumption_date), "Cafe")
+
+		breakfast.update({"allowance_basis": "Per Adult Night", "unit_allowance": 80})
+		plan.append("package_elements", {"element_name": "Dinner", "element_type": "Meal",
+			"transaction_code": "1400", "allowance_basis": "Per Adult Night", "unit_allowance": 90,
+			"included_in_rate": 1})
+		plan.save()
+
+		for cycle in range(1, 4):
+			preview = packages.reconcile_package_allowances(res.name)
+			packages.reconcile_package_allowances(res.name, "apply", preview_digest=preview["preview_digest"])
+			summary = packages.package_allowance_summary(res.name)
+			entry_count = frappe.db.count("Folio Ledger Entry", {"ledger": "Package", "folio": bill.name})
+			if cycle == 1:
+				first_entry_count = entry_count
+			with self.subTest(cycle=cycle):
+				self.assertEqual((summary["total_allocated"], summary["total_consumed"], summary["total_remaining"]),
+				                 (200, 160, 40))
+				self.assertEqual({r.element: r.remaining_amount for r in summary["rows"]}, {"Breakfast": 0, "Dinner": 40})
+				self.assertTrue(summary["ledger_tie"]["in_sync"])
+				self.assertEqual((row.reload().idempotency_key, row.included_in_rate), (sale.idempotency_key, 1))
+				if cycle == 1:
+					self.assertEqual([(r["element"], r["amount"]) for r in preview["missing"]], [("Dinner", 40)])
+					self.assertEqual([(r["element"], r["amount"]) for r in preview["adjusted"]], [("Breakfast", 160)])
+				else:
+					self.assertEqual((preview["missing"], preview["adjusted"], preview["orphan"], preview["resolution"]),
+					                 ([], [], [], []))
+					self.assertEqual(entry_count, first_entry_count)
