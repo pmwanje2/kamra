@@ -4107,6 +4107,10 @@ def post_allowance(folio: str, amount: float, reason: str = "",
                    supervisor_pin: str | None = None):
 	"""Write off part of a bill against a specific folio, with a reason.
 
+	An allowance that creates or increases guest credit requires a distinct
+	approver at any amount. The pending response includes KMR-ALW-010 and
+	the signed settlement balances before and after the proposed credit.
+
 	When the property wants a manager's approval (Settings, Finance:
 	allowance_approval / allowance_approval_above) or the reason code needs
 	a supervisor, manager self-approval is never permitted: fast Floor PIN
@@ -4117,9 +4121,10 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	"request": ...}) routed to Approvals Inbox. AI agents can ask, never
 	approve. Every allowance that posts gets a voucher serial
 	(allowance_voucher)."""
+	from kamra.folio import settlement_balance
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
-	doc = frappe.get_doc("Folio", folio)
+	doc = frappe.get_doc("Folio", folio, for_update=True)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
@@ -4185,12 +4190,16 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	from kamra import approval_policy
 	agent = approval_policy.is_agent_origin()
 	amount_home = discount[2] if discount and discount[0] == doc.property else amount
-	threshold = _allowance_needs_approval(doc.property, amount_home, None)
-	reason_needs = bool(reason_code and not threshold and _allowance_needs_approval(doc.property, amount_home, reason_code))
+	balance_now = flt(settlement_balance(doc, for_update=True))
+	balance_after = balance_now - amount
+	creates_credit = balance_after < 0 and balance_after < balance_now
+	preview = {"balance_now": balance_now, "balance_after": balance_after}
+	amount_needs_approval = _allowance_needs_approval(doc.property, amount_home, None, creates_credit=creates_credit)
+	reason_needs = bool(reason_code and not amount_needs_approval and _allowance_needs_approval(doc.property, amount_home, reason_code))
 	has_workflow = reason_needs and frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
 	g = approval_policy.gate(doc.property, "allowances", legacy_required=reason_needs and not has_workflow,
 	                         amount_home=amount_home)
-	if pending or agent or threshold or reason_needs:
+	if pending or agent or amount_needs_approval or reason_needs:
 		sup_user = (supervisor or "").strip()
 		sup_pin = (supervisor_pin or "").strip()
 		if not pending and not agent and (sup_user or sup_pin):
@@ -4219,16 +4228,16 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 				reason=text,
 			)
 			serial = _record_and_post(approver)
-			return {"ok": True, "folio": folio, "approved_by": approver,
+			return {"ok": True, "folio": folio, **preview, "approved_by": approver,
 			        "serial": serial}
-		if not pending and g.waived and _may_approve_allowance(doc.property):
+		if not creates_credit and not pending and g.waived and _may_approve_allowance(doc.property):
 			approver = signatory or frappe.session.user
 			serial = _record_and_post(approver)
 			if not signatory:
 				approval_policy.record_waiver(g, property=doc.property, action="post_allowance",
 					reference_doctype="Folio", reference_name=doc.name, reason_code=reason_code,
 					reason=text, amount=amount_home, after={"approver": approver})
-			return {"ok": True, "folio": folio, "approved_by": approver, "serial": serial}
+			return {"ok": True, "folio": folio, **preview, "approved_by": approver, "serial": serial}
 		req = _record_request(now_datetime())
 		from kamra.webhooks import emit_approval
 		emit_approval("approval.requested", req)
@@ -4238,10 +4247,15 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 		                     f"{money_text(doc.property, amount)}: {text}",
 		           channel=agent_channel() or "Desk",
 		           approval_status="Pending")
-		return {"ok": True, "pending": True, "request": req.name,
+		if creates_credit:
+			preview.update(code="KMR-ALW-010", message=_(
+				"This allowance would leave the hotel owing the guest {0}. An allowance reduces what the guest owes. "
+				"To give money back, approve this credit and then refund it."
+			).format(money_text(doc.property, abs(balance_after))))
+		return {**preview, "ok": True, "pending": True, "request": req.name,
 		        "folio": folio}
 	serial = _record_and_post(signatory)
-	return {"ok": True, "folio": folio, "serial": serial}
+	return {"ok": True, "folio": folio, **preview, "serial": serial}
 
 
 class NoRoomNightsToDiscount(frappe.ValidationError):
@@ -4539,7 +4553,10 @@ def post_discount(folio: str, value: float = 0, kind: str = "Percent",
 		         else _("Discount {0} per night").format(money_text(doc.property, value))
 		         if basis == "Night" else _("Discount"))
 	if cint(preview):
+		from kamra.folio import settlement_balance
+		balance_now = settlement_balance(doc)
 		return {"lines": lines, "total": total, "label": label,
+		        "balance_now": balance_now, "balance_after": balance_now - _discount_tax_inclusive(lines, places),
 		        **({"conversion": conversion} if conversion else {})}
 	note = (reason or "").strip()
 	if not (note or reason_code or (voucher_code or "").strip()):
@@ -4608,8 +4625,10 @@ def _may_approve_allowance(prop: str, user: str | None = None) -> bool:
 
 
 def _allowance_needs_approval(prop: str, amount: float,
-                              reason_code: str | None) -> bool:
+                              reason_code: str | None, *, creates_credit: bool = False) -> bool:
 	from kamra.settings import get_setting
+	if creates_credit:
+		return True
 	if reason_code and frappe.db.get_value("Reason Code", reason_code,
 	                                       "requires_supervisor"):
 		return True
@@ -4775,7 +4794,7 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 				_("[HSP-DOA-SELF] You cannot approve or reject your own allowance request."),
 				frappe.PermissionError,
 			)
-	elif cint(approve) and approver == req.requested_by:
+	elif cint(approve) and approver.casefold() in requesters:
 		frappe.throw(_("You asked for this allowance; another manager approves it."),
 		             frappe.PermissionError)
 

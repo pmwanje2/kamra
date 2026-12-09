@@ -245,6 +245,7 @@ interface InvoiceData {
   credited_amount?: number
   credit_notes?: string[]
   credit_status?: "Credited" | "Partially credited" | null
+  settlement_preview?: { clearable_payment_difference?: number }
   settlement_balance?: number
   net_collectible_balance?: number
   summary_by_head: {
@@ -750,6 +751,14 @@ function LiveFolioView() {
     taxRows.length > 0
   const showLineTax = taxed && !taxUnavailable
   const displayedBalance = windowBalance({ ...data, balance: folio.balance })
+  const creditDigits = moneyDigits(docCurrency, money.decimals ?? undefined)
+  const creditPlaces = Number(allowance.gst_rate) ? Math.max(2, creditDigits) : creditDigits
+  const creditAmount = roundMoney(Number(allowance.amount), creditPlaces)
+  const validCredit = Number.isFinite(creditAmount) && creditAmount > 0
+  const creditAfter = displayedBalance - (validCredit ? creditAmount : 0)
+  const createsCredit = creditAfter < 0 && creditAfter < displayedBalance
+  const balanceStatus = (value: number) => value < 0 ? t("hotel owes guest") : value > 0 ? t("guest owes hotel") : t("settled")
+
   const beforeArrival = !!(stay.reservation && stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status))
   const showStayFill = position?.estimated_balance_due != null && (folio.folio_type || "Guest") === "Guest"
   const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
@@ -2143,23 +2152,39 @@ function LiveFolioView() {
                 }} />
               <div className="mt-1 w-full border-t border-line-subtle pt-3">
                 <div className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-ink">
-                  {t("Pass an allowance")}
-                  <span className="ms-1.5 normal-case tracking-normal">
-                    {t("- write off part of the bill, with a reason")}
-                  </span>
+                  {t("Give the guest a credit")}
+                </div>
+                <div aria-live="polite" aria-label={t("Credit balance preview")} className="mb-3 space-y-1 text-sm">
+                  <p>{t("Balance now")} {amount(displayedBalance)} · {balanceStatus(displayedBalance)}</p>
+                  <p>{t("Balance after")} {amount(creditAfter)} · {balanceStatus(creditAfter)}
+                    {createsCredit && <span className="ms-2 rounded bg-warning-soft px-2 text-warning-ink">
+                      {displayedBalance < 0 ? t("increases credit") : t("creates credit")}
+                    </span>}
+                  </p>
+                  {createsCredit && <p className="rounded border border-warning-ink p-2 text-warning-ink">
+                    {t("This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.",
+                      { after: fmtMoney(Math.abs(creditAfter), money) })}
+                  </p>}
+                  {createsCredit && !!data.settlement_preview?.clearable_payment_difference &&
+                    <p>{t("You can clear the payment difference at check-out.")}</p>}
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
-                  <input
-                    className={`${inputCls} w-28`}
-                    type="number"
-                    step="any"
-                    inputMode={moneyDigits(docCurrency, money.decimals ?? undefined) === 0 ? "numeric" : "decimal"}
-                    placeholder={translate(`${docSymbol}`)}
-                    value={allowance.amount}
-                    onChange={(e) =>
-                      setAllowance({ ...allowance, amount: e.target.value })
-                    }
-                  />
+                  <label className="flex flex-col gap-1 text-sm">
+                    {t("Credit amount")}
+                    <input
+                      aria-label={t("Credit amount")}
+                      min="0"
+                      className={`${inputCls} w-28`}
+                      type="number"
+                      step="any"
+                      inputMode={moneyDigits(docCurrency, money.decimals ?? undefined) === 0 ? "numeric" : "decimal"}
+                      placeholder={translate(`${docSymbol}`)}
+                      value={allowance.amount}
+                      onChange={(e) =>
+                        setAllowance({ ...allowance, amount: e.target.value })
+                      }
+                    />
+                  </label>
                   {!noTax && (
                   <select
                     className={inputCls}
@@ -2207,13 +2232,13 @@ function LiveFolioView() {
                   )}
                   <Button className="min-h-11 sm:min-h-0"
                     variant="outline"
-                    disabled={busy || !allowance.amount || !(allowance.reason.trim() || allowance.reason_code)
+                    disabled={busy || !validCredit || !(allowance.reason.trim() || allowance.reason_code)
                       || allowancePin === ""}
                     onClick={() =>
                       act(async () => {
-                        const r = await call<{ pending?: boolean }>("kamra.api.post_allowance", withPin({
+                        const r = await call<{ pending?: boolean; message?: string }>("kamra.api.post_allowance", withPin({
                           folio: folio.name,
-                          amount: Number(allowance.amount),
+                          amount: creditAmount,
                           reason: allowance.reason.trim(),
                           gst_rate: Number(allowance.gst_rate),
                           reason_code: allowance.reason_code || undefined,
@@ -2229,13 +2254,13 @@ function LiveFolioView() {
                         setAllowancePin(null)
                         setAllowance({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
                         setAllowanceNote(r?.pending
-                          ? t("Sent to a manager. It goes on the bill once approved.")
+                          ? [t("Sent to a manager. It goes on the bill once approved."), r.message].filter(Boolean).join(" ")
                           : null)
                         setAllowanceKey((k) => k + 1)
                       })
                     }
                   >
-                    {t("Allow")}
+                    {createsCredit ? t("Send for approval") : t("Post credit")}
                   </Button>
                 </div>
                 {allowancePin !== null && (
