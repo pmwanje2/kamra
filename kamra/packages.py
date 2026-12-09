@@ -266,7 +266,8 @@ def _cap_inclusions(items, field, budget, redeemed, unit, *, reconciling=False):
 
 
 def split_package_night(res, package_doc, night_total, business_date, *, gst_rate: float = 0.0,
-                       fulfilled=None, sold_gross=None, redeemed=None, reconciliation_sale_keys=None) -> dict:
+                       fulfilled=None, sold_gross=None, redeemed=None, reconciliation_sale_keys=None,
+                       sale_postings=None) -> dict:
 	"""Split a package night deterministically into Room Net + due Package Elements.
 
 	Included elements (`included_in_rate == 1`) are deducted from `night_total` to derive
@@ -293,9 +294,16 @@ def split_package_night(res, package_doc, night_total, business_date, *, gst_rat
 	fixed_window = None
 	for el in package_doc.get("elements") or []:
 		fixed = el.get("allowance_basis") == "Fixed Per Stay"
-		if fixed and fulfilled is None:
-			fulfilled = fixed_package_postings(res.name)
-		prior = fulfilled.get(el.name) if fixed else None
+		if sale_postings is not None and el.name in sale_postings:
+			# The original folio sale fixes both the service night and the key,
+			# even if the package now has a different basis or posting rhythm.
+			if sale_postings[el.name] is None:
+				continue
+			prior = (bd_str, sale_postings[el.name])
+		else:
+			if fixed and fulfilled is None:
+				fulfilled = fixed_package_postings(res.name)
+			prior = fulfilled.get(el.name) if fixed else None
 		if prior and prior[0] != bd_str:
 			continue
 		if fixed and not prior and fixed_window is None:
@@ -1358,6 +1366,7 @@ def reconcile_package_allowances(reservation: str, mode="preview", supervisor_us
 				frappe.db.set_value("Reservation Package Allowance", row.name, {
 					"allocated_amount": float(amount), "idempotency_key": item["idempotency_key"],
 					"reconciled_sale": 1, "status": status,
+					"included_in_rate": item.get("included_in_rate", row.included_in_rate),
 				})
 			else:
 				name = _ensure_allowance_record(res, pkg, item, day)
@@ -1406,13 +1415,14 @@ def _allowance_sale_amounts(reservation, lock):
 		  AND (fc.charge_type = 'Room' OR fc.idempotency_key LIKE 'pkg:%%')"""
 		+ (" FOR UPDATE" if lock else ""), reservation)
 	room, elements = defaultdict(Decimal), defaultdict(Decimal)
-	sale_dates, element_nights = set(), defaultdict(set)
+	sale_dates, element_nights = set(), defaultdict(dict)
 	for night, kind, key, amount, live in lines:
 		# An element can be configured with the Room charge type. Its sale
 		# still belongs exclusively to its element key, not the nightly pool.
 		is_element = bool(key and key.startswith("pkg:") and key.rsplit(":", 2)[-2] != "room")
 		if is_element:
-			element_nights[key].add(str(night))
+			nights = element_nights[key]
+			nights[str(night)] = nights.get(str(night), False) or bool(live)
 		if not live:
 			continue
 		sale_dates.add(str(night))
@@ -1421,6 +1431,22 @@ def _allowance_sale_amounts(reservation, lock):
 		elif kind == "Room":
 			room[str(night)] += _dec(amount)
 	return sale_dates, room, elements, element_nights
+
+
+def _sales_by_source(element_only, element_nights, by_key):
+	"""Resolve each sale key to one live service night, including routed or re-posted sales."""
+	source_sales = {key.rsplit(":", 2)[-2]: defaultdict(set) for key in element_only}
+	for key, nights in element_nights.items():
+		source = key.rsplit(":", 2)[-2]
+		if source not in source_sales:
+			continue
+		live_days = [night for night, live in nights.items() if live]
+		if not live_days:
+			continue
+		row = by_key.get(key)
+		night = str(row.business_date) if row and str(row.business_date) in live_days else min(live_days)
+		source_sales[source][night].add(key)
+	return source_sales
 
 
 def _allowance_reconciliation_plan(res, *, apply):
@@ -1449,10 +1475,12 @@ def _allowance_reconciliation_plan(res, *, apply):
 			# A legacy row can identify the sale by night and source child.
 			# A re-posted stay key needs evidence on every possible sale date.
 			source = key.rsplit(":", 2)[-2]
-			included = all((night, source) in by_element and by_element[night, source].included_in_rate
-			               for night in nights)
+			legacy_rows = (by_element.get((night, source)) for night in nights)
+			included = all(row and not row.idempotency_key and row.included_in_rate for row in legacy_rows)
 		if not included:
 			element_only.add(key)
+	source_sales = _sales_by_source(element_only, element_nights, by_key)
+	element_funded_slots = set()
 	candidates = []
 	matched = set()
 	for day in sorted(days):
@@ -1464,13 +1492,25 @@ def _allowance_reconciliation_plan(res, *, apply):
 		if not pkg:
 			continue
 		redeemed = {}
+		sale_postings = {}
 		for el in pkg.elements:
 			row = by_element.get((day, el.name))
-			if el.allowance_basis == "Fixed Per Stay":
-				row = by_key.get(f"pkg:{res.name}:{el.name}:stay") or row
+			fixed = el.allowance_basis == "Fixed Per Stay"
+			stay_key = f"pkg:{res.name}:{el.name}:stay"
+			if el.name in source_sales and (fixed or stay_key in element_only):
+				keys = source_sales[el.name].get(day, ())
+				exact = stay_key if fixed else f"pkg:{res.name}:{el.name}:{day}"
+				key = exact if exact in keys else min(keys, default=None)
+				sale_postings[el.name] = key
+				row = by_key.get(key) or row
+				if key is None or key in element_only:
+					element_funded_slots.add((day, el.name))
+			elif fixed:
+				row = by_key.get(stay_key) or row
 			if row and row.status in ("Consumed", "Open"):
 				redeemed[el.name] = row.consumed_amount
-		split = allowance_night_split(res, pkg, day, redeemed, reconciliation_sale_keys=element_only)
+		split = allowance_night_split(res, pkg, day, redeemed, reconciliation_sale_keys=element_only,
+		                             sale_postings=sale_postings)
 		for item in split["elements"]:
 			key = item["idempotency_key"]
 			row = by_key.get(key) or by_element.get((day, item["element_row"]))
@@ -1481,7 +1521,10 @@ def _allowance_reconciliation_plan(res, *, apply):
 				matched.add(row.name)
 				if row.status == "Settled" or (row.status == "Voided" and not row.reconciled_sale):
 					continue
-			backing_changed = bool(row and not row.reconciled_sale and not element_sold)
+			backing_changed = bool(row and (
+				(not row.reconciled_sale and not element_sold)
+				or (key in element_only and (row.idempotency_key != key or row.included_in_rate))
+			))
 			candidates.append((day, pkg, item, row, backing_changed))
 
 	remaining = defaultdict(Decimal, room_sales)
@@ -1493,7 +1536,8 @@ def _allowance_reconciliation_plan(res, *, apply):
 			budget_day = night if night in room_sales else day
 			remaining[budget_day] -= max(0, _dec(row.consumed_amount) - element_sales.get(item["idempotency_key"], 0))
 	for prior in rows:
-		if prior.included_in_rate and prior.status != "Voided" and (prior.name not in matched or prior.status == "Settled"):
+		if (prior.included_in_rate and (str(prior.business_date), prior.package_element) not in element_funded_slots
+				and prior.status != "Voided" and (prior.name not in matched or prior.status == "Settled")):
 			floor = prior.allocated_amount if prior.status == "Settled" else prior.consumed_amount
 			remaining[str(prior.business_date)] -= max(0, _dec(floor) - element_sales.get(prior.idempotency_key, 0))
 
@@ -1513,11 +1557,12 @@ def _allowance_reconciliation_plan(res, *, apply):
 		night = str(prior.business_date)
 		if prior.status == "Open":
 			key = prior.idempotency_key
-			backed = key in element_sales or (prior.included_in_rate and night in room_sales)
+			included = prior.included_in_rate and (night, prior.package_element) not in element_funded_slots
+			backed = key in element_sales or (included and night in room_sales)
 			previous, spent = _dec(prior.allocated_amount), _dec(prior.consumed_amount)
 			amount = previous
 			if backed or prior.reconciled_sale or key in element_nights:
-				amount = funded_amount(night, key, prior.included_in_rate, max(previous, spent), spent)
+				amount = funded_amount(night, key, included, max(previous, spent), spent)
 			if amount != previous:
 				adjusted.append({"night_date": night, "sale_date": night, "element": prior.element_name,
 					"amount": float(amount), "previous_amount": float(previous),
