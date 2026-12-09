@@ -205,3 +205,149 @@ it("adapts legacy MTD flash data without using day receipts or physical inventor
   for (const amount of [150, 900 / 40, 50, 2000, 333]) expect(strip?.textContent).toContain(fmtMoney(amount))
   expect(strip?.textContent).not.toContain(fmtMoney(999))
 })
+
+const fiscalRange = {
+  id: "ytd",
+  from_date: "2026-01-01",
+  to_date: "2026-04-03",
+  this_year: { adr: 30, room_revenue: 2790, rooms_sold: 93, total_revenue: 3720 },
+  last_year: {},
+  change_pct: {},
+}
+const legacy = {
+  ...data,
+  periods: undefined,
+  property_name: "Sample hotel",
+  currency: "UGX",
+  comparison: { periods: [fiscalRange] },
+  collections: { grand_total: 19, modes: [] },
+}
+const hero = () => host.querySelector('[aria-label="Revenue Dashboard"]')!
+it.each([Dashboard, Owner])(
+  "loads fiscal day 93 in supported spans and preserves the snapshot on supplemental failure (%#)",
+  async (Screen) => {
+    history.replaceState(null, "", "/?period=ytd")
+    let fail = false
+    const lengths: number[] = []
+    rpc.mockImplementation(async (name: string, args) => {
+      if (name.endsWith("my_properties")) return []
+      if (args?.from_date) {
+        const days = (Date.parse(args.date) - Date.parse(args.from_date)) / 86400000 + 1
+        lengths.push(days)
+        if (days > 92 || fail) throw Error("Range unavailable")
+        return {
+          today: {
+            room_revenue: 30 * days,
+            total_revenue: 40 * days,
+            rooms_sold: days,
+            rooms_occupied: days,
+            available_rooms: days * 2,
+          },
+          collections: { grand_total: 7 * days },
+        }
+      }
+      return legacy
+    })
+    await render(Screen)
+    expect(hero()?.textContent).toContain(fmtMoney(651, "UGX"))
+    expect(hero()?.textContent).toContain("186 sellable")
+    expect(Math.max(...lengths)).toBeLessThanOrEqual(92)
+    fail = true
+    await click("Today")
+    await click("Year to date")
+    expect(hero()?.textContent).toContain(fmtMoney(3720, "UGX"))
+    expect(hero()?.textContent).not.toContain(fmtMoney(651, "UGX"))
+    if (Screen === Owner) expect(host.textContent).toContain("Guest balances")
+  },
+)
+it.each(["day", "mtd", "ytd"])(
+  "aggregates shipped portfolio rows using each property's metadata for %s",
+  async (id) => {
+    history.replaceState(null, "", "/?period=" + id)
+    const rows = ["A", "B"].map((property) => ({
+      property,
+      property_name: property,
+      collections_today: 12,
+      revenue_today: 35,
+      available_rooms: 2,
+      rooms_occupied: 1,
+      rooms_sold: 1,
+    }))
+    rpc.mockImplementation(async (name: string) => {
+      if (name.endsWith("my_properties")) return rows
+      if (name.endsWith("portfolio_dashboard")) return { properties: rows }
+      if (name.endsWith("property_locale")) return { currency: "UGX" }
+      if (name.endsWith("property_dashboard"))
+        return {
+          ...legacy,
+          comparison: {
+            periods: [{ ...fiscalRange, id: id === "day" ? "today" : id, from_date: "2026-04-01" }],
+          },
+        }
+      const summary = {
+        rooms_sold: 3,
+        available_rooms: 6,
+        rooms_occupied: 3,
+        room_revenue: 90,
+        total_revenue: 105,
+        adr: 30,
+        revpar: 15,
+      }
+      return { today: summary, mtd: summary, collections: { grand_total: 36 } }
+    })
+    await render()
+    await click("All properties")
+    expect(host.querySelectorAll('[aria-label="Revenue Dashboard"]')).toHaveLength(1)
+    expect(hero().textContent).toContain(fmtMoney(id === "day" ? 24 : 72, "UGX"))
+    if (id !== "day") expect(hero().textContent).toContain(fmtMoney(210, "UGX"))
+  },
+)
+it("isolates each unknown currency even when currency is an empty string", async () => {
+  const rows = ["A", "B"].map((property) => ({ property, periods: { day: { ...day, currency: "" } } }))
+  rpc.mockImplementation(async (name) =>
+    name.endsWith("portfolio_dashboard")
+      ? { properties: rows }
+      : name.endsWith("my_properties")
+        ? rows
+        : data,
+  )
+  await render()
+  await click("All properties")
+  expect(host.querySelectorAll('[aria-label="Revenue Dashboard"]')).toHaveLength(2)
+})
+it("labels unavailable legacy owner breakdowns and renders supplied outlet and deferral amounts", async () => {
+  rpc.mockResolvedValue(legacy)
+  await render(Owner)
+  const section = (title: string) =>
+    Array.from(host.querySelectorAll("h2")).find((h) => h.textContent === title)?.parentElement
+  expect(section("Outlets")?.textContent).toContain("Unavailable")
+  expect(section("Revenue bridge")?.textContent).toContain("Unavailable")
+  rpc.mockResolvedValue({
+    ...legacy,
+    mtd: { outlets: [{ outlet: "Lounge", total: 123 }], deferred_revenue: 891 },
+  })
+  await click("Month to date")
+  expect(section("Outlets")?.textContent).toContain("Lounge")
+  expect(section("Revenue bridge")?.textContent).toContain(fmtMoney(891, "UGX"))
+})
+it("reconciles category-adjusted legacy rates without attributing them to unadjusted room revenue", async () => {
+  rpc.mockResolvedValue({
+    ...legacy,
+    today: { rooms_sold: 5, available_rooms: 10, room_revenue: 1000, adr: 310, revpar: 80 },
+  })
+  await render()
+  for (const [label, rate] of [
+    ["ADR", 310],
+    ["RevPAR", 80],
+  ] as const) {
+    const card = Array.from(hero().querySelectorAll(".rounded-xl")).find((e) =>
+      e.textContent?.startsWith(label),
+    )!
+    expect(card.textContent).toContain(fmtMoney(rate, "UGX"))
+    await act(async () => card.querySelector("button")!.click())
+    const dialog = host.querySelector("[role=dialog]")!
+    expect(dialog.querySelector("footer strong")?.textContent).toBe(fmtMoney(rate, "UGX"))
+    expect(dialog.querySelector("dl")?.textContent).not.toContain(fmtMoney(1000, "UGX"))
+    await click("Close")
+  }
+})
