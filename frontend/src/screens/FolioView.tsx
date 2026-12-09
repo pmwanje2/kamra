@@ -245,7 +245,7 @@ interface InvoiceData {
   credited_amount?: number
   credit_notes?: string[]
   credit_status?: "Credited" | "Partially credited" | null
-  settlement_preview?: { clearable_payment_difference?: number }
+  settlement?: { clearable?: boolean }
   settlement_balance?: number
   net_collectible_balance?: number
   summary_by_head: {
@@ -498,6 +498,22 @@ function LiveFolioView() {
   const [showRouting, setShowRouting] = useState(false)
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)
   const [allowance, setAllowance] = useState({ amount: "", reason: "", gst_rate: "0", reason_code: "" })
+  const creditAmount = Number(allowance.amount)
+  const creditRate = Number(allowance.gst_rate)
+  const validCredit = Number.isFinite(creditAmount) && creditAmount > 0
+  type CreditPreview = { balance_now: number; balance_after: number }
+  const [creditResult, setCreditResult] = useState<{
+    invoice: InvoiceData; amount: number; rate: number; preview?: CreditPreview; error?: string
+  }>()
+  useEffect(() => {
+    if (!data || data.folio.name !== name || !validCredit) return
+    let active = true
+    const input = { invoice: data, amount: creditAmount, rate: creditRate }
+    call<CreditPreview>("kamra.api.preview_allowance", { folio: name, amount: creditAmount, gst_rate: creditRate })
+      .then(preview => { if (active) setCreditResult({ ...input, preview }) })
+      .catch(error => { if (active) setCreditResult({ ...input, error: serverError(error) }) })
+    return () => { active = false }
+  }, [name, data, validCredit, creditAmount, creditRate])
   const [adjustCodes, setAdjustCodes] = useState<{ name: string; description: string }[]>([])
   const [allowanceNote, setAllowanceNote] = useState<string | null>(null)
   const [allowanceKey, setAllowanceKey] = useState(0)
@@ -751,12 +767,11 @@ function LiveFolioView() {
     taxRows.length > 0
   const showLineTax = taxed && !taxUnavailable
   const displayedBalance = windowBalance({ ...data, balance: folio.balance })
-  const creditDigits = moneyDigits(docCurrency, money.decimals ?? undefined)
-  const creditPlaces = Number(allowance.gst_rate) ? Math.max(2, creditDigits) : creditDigits
-  const creditAmount = roundMoney(Number(allowance.amount), creditPlaces)
-  const validCredit = Number.isFinite(creditAmount) && creditAmount > 0
-  const creditAfter = displayedBalance - (validCredit ? creditAmount : 0)
-  const createsCredit = creditAfter < 0 && creditAfter < displayedBalance
+  const currentCredit = creditResult?.invoice === data && creditResult.amount === creditAmount &&
+    creditResult.rate === creditRate ? creditResult : undefined
+  const creditNow = currentCredit?.preview?.balance_now ?? displayedBalance
+  const creditAfter = validCredit ? currentCredit?.preview?.balance_after : creditNow
+  const createsCredit = creditAfter != null && creditAfter < 0 && creditAfter < creditNow
   const balanceStatus = (value: number) => value < 0 ? t("hotel owes guest") : value > 0 ? t("guest owes hotel") : t("settled")
 
   const beforeArrival = !!(stay.reservation && stay.status && !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status))
@@ -2155,17 +2170,18 @@ function LiveFolioView() {
                   {t("Give the guest a credit")}
                 </div>
                 <div aria-live="polite" aria-label={t("Credit balance preview")} className="mb-3 space-y-1 text-sm">
-                  <p>{t("Balance now")} {amount(displayedBalance)} · {balanceStatus(displayedBalance)}</p>
-                  <p>{t("Balance after")} {amount(creditAfter)} · {balanceStatus(creditAfter)}
+                  <p>{t("Balance now")} {amount(creditNow)} · {balanceStatus(creditNow)}</p>
+                  <p>{t("Balance after")} {creditAfter == null ? "…" : <>{amount(creditAfter)} · {balanceStatus(creditAfter)}</>}
                     {createsCredit && <span className="ms-2 rounded bg-warning-soft px-2 text-warning-ink">
-                      {displayedBalance < 0 ? t("increases credit") : t("creates credit")}
+                      {creditNow < 0 ? t("increases credit") : t("creates credit")}
                     </span>}
                   </p>
+                  {currentCredit?.error && <p role="alert" className="text-danger-ink">{currentCredit.error}</p>}
                   {createsCredit && <p className="rounded border border-warning-ink p-2 text-warning-ink">
                     {t("This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.",
                       { after: fmtMoney(Math.abs(creditAfter), money) })}
                   </p>}
-                  {createsCredit && !!data.settlement_preview?.clearable_payment_difference &&
+                  {createsCredit && data.settlement?.clearable &&
                     <p>{t("You can clear the payment difference at check-out.")}</p>}
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
@@ -2232,7 +2248,7 @@ function LiveFolioView() {
                   )}
                   <Button className="min-h-11 sm:min-h-0"
                     variant="outline"
-                    disabled={busy || !validCredit || !(allowance.reason.trim() || allowance.reason_code)
+                    disabled={busy || !validCredit || creditAfter == null || !(allowance.reason.trim() || allowance.reason_code)
                       || allowancePin === ""}
                     onClick={() =>
                       act(async () => {

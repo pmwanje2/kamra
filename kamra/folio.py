@@ -644,27 +644,24 @@ def sync_deposit_payment_totals(*folios):
 					active[window.name].reload()
 
 
-def _recalculate(folio, *, payments_only: bool = False):
-	paid = _payments_total(folio)
-	if _is_closed_or_invoiced(folio) and folio.get("grand_total") is not None:
-		# Closed / invoiced folios have frozen charges, tax and grand_total;
-		# adding a payment or correction must never re-round them.
-		grand = Decimal(str(folio.grand_total or 0))
-		folio.payments_total = float(paid)
-		folio.balance = float(grand - paid)
-		return
+def _charge_totals(rows, *, update_lines=False):
 	charges = tax = Decimal(0)
-	for c in folio.charges:
+	for c in rows:
 		amount = Decimal(str(c.amount or 0))
 		line_tax = _line_tax(c, amount)
-		c.gst_amount = float(line_tax)
-		c.total = float(amount + line_tax)
+		if update_lines:
+			c.gst_amount = float(line_tax)
+			c.total = float(amount + line_tax)
 		charges += amount
 		tax += line_tax
+	return charges, tax
+
+
+def _rounded_grand_total(folio, charges, tax):
 	raw_grand = charges + tax
 	prop = folio.get("property")
 	rounded_grand = raw_grand
-	if prop and folio.charges and tax and not _is_closed_or_invoiced(folio):
+	if prop and tax and not _is_closed_or_invoiced(folio):
 		# Document-level currency minor-unit rounding (SAP TCURX style) applies
 		# only to open, uninvoiced folios with calculated tax. With tax == 0
 		# (including ERPNext-bridged folios where KMR-TAX-001 keeps lines untaxed
@@ -677,6 +674,35 @@ def _recalculate(folio, *, payments_only: bool = False):
 			from kamra.shares import independent_rounding_adjustment
 			basis += independent_rounding_adjustment(prop, folio.charges)
 		rounded_grand = round_rate_amount(basis, 0, "Nearest", currency)
+	return rounded_grand
+
+
+def allowance_balance_after(folio, balance_now, amount, gst_rate):
+	"""Apply the proposed credit to the document before rounding its new total."""
+	if _is_closed_or_invoiced(folio):
+		frappe.throw(frappe._("This folio has been invoiced. Post charges and adjustments on a new billing window."))
+	credit = Decimal(str(amount))
+	reversal = credit * Decimal(str(gst_rate or 0)) / 100
+	balance = Decimal(str(balance_now))
+	charges, tax = _charge_totals(folio.charges)
+	grand = folio.get("grand_total")
+	before = Decimal(str(grand)) if grand is not None else _rounded_grand_total(folio, charges, tax)
+	after = _rounded_grand_total(folio, charges - credit, tax - reversal)
+	return float(balance + after - before)
+
+
+def _recalculate(folio, *, payments_only: bool = False):
+	paid = _payments_total(folio)
+	if _is_closed_or_invoiced(folio) and folio.get("grand_total") is not None:
+		# Closed / invoiced folios have frozen charges, tax and grand_total;
+		# adding a payment or correction must never re-round them.
+		grand = Decimal(str(folio.grand_total or 0))
+		folio.payments_total = float(paid)
+		folio.balance = float(grand - paid)
+		return
+	charges, tax = _charge_totals(folio.charges, update_lines=True)
+	raw_grand = charges + tax
+	rounded_grand = _rounded_grand_total(folio, charges, tax)
 	if payments_only and folio.get("grand_total") is not None:
 		# Settlement writers (payment, refund, city ledger, re-close after
 		# cancel_invoice) must not re-round an already-computed bill whose
@@ -693,8 +719,7 @@ def _recalculate(folio, *, payments_only: bool = False):
 			folio.balance = float(stored_grand - paid)
 			return
 	grand = rounded_grand
-	if prop and folio.charges and tax and not _is_closed_or_invoiced(folio):
-		tax = grand - charges
+	tax = grand - charges
 	folio.charges_total = float(charges)
 	folio.tax_total = float(tax)
 	folio.grand_total = float(grand)

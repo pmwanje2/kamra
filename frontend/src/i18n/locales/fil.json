@@ -1980,5 +1980,19 @@
   "Guest Ledger Clearing": "Clearing account ng mga bisita",
   "Room & Tax Revenue": "Kita sa kuwarto at buwis",
   "City Ledger AR": "Mga singilin sa mga kompanya",
-  "Accounting GL control tie-out could not be verified.": "Hindi napatunayan ang pagtutugma ng mga control account sa pangkalahatang ledger."
+  "Accounting GL control tie-out could not be verified.": "Hindi napatunayan ang pagtutugma ng mga control account sa pangkalahatang ledger.",
+  "Give the guest a credit": "Bigyan ng kredito ang bisita",
+  "Credit amount": "Halaga ng kredito",
+  "Credit balance preview": "Saldo bago at pagkatapos ng kredito",
+  "Balance now": "Kasalukuyang saldo",
+  "Balance after": "Saldo pagkatapos ng kredito",
+  "hotel owes guest": "may utang ang hotel sa bisita",
+  "guest owes hotel": "may utang ang bisita sa hotel",
+  "settled": "bayad na",
+  "increases credit": "magdaragdag ng kredito",
+  "creates credit": "lilikha ng kredito",
+  "Send for approval": "Ipadala para maaprubahan",
+  "Post credit": "Itala ang kredito",
+  "You can clear the payment difference at check-out.": "Maaari mong ayusin ang diperensiya sa bayad sa pag-check out.",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "Magkakaroon ang hotel ng utang na {after} sa bisita. Binabawasan ng kredito ang utang ng bisita. Para maibalik ang pera, kailangan munang aprubahan ng superbisor ang kredito bago mo iproseso ang refund."
 }

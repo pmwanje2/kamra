@@ -4098,6 +4098,31 @@ def close_folio(folio: str, pin: str | None = None):
 	return {"invoice_number": invoice_number}
 
 
+def _allowance_amount(doc, amount, gst_rate):
+	if not flt(gst_rate):
+		from kamra.pricing import property_currency, round_rate_amount
+		amount = float(round_rate_amount(abs(flt(amount)), 0, "Nearest", property_currency(doc.property)))
+	else:
+		from kamra.pricing import night_rate_places
+		amount = round(abs(flt(amount)), night_rate_places(doc.property))
+	if not amount:
+		frappe.throw(_("Allowance amount is required."))
+	return amount
+
+
+@frappe.whitelist()
+@require_roles("Finance", "Front Desk", "Kamra Agent")
+def preview_allowance(folio: str, amount: float, gst_rate: float = 0):
+	"""Read the same signed settlement projection that posting checks under lock."""
+	from kamra.folio import allowance_balance_after, settlement_balance
+
+	doc = frappe.get_doc("Folio", folio)
+	doc.check_permission("read")
+	value = _allowance_amount(doc, amount, gst_rate)
+	balance = flt(settlement_balance(doc))
+	return {"balance_now": balance, "balance_after": allowance_balance_after(doc, balance, value, flt(gst_rate))}
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Finance", "Front Desk", "Kamra Agent")
 def post_allowance(folio: str, amount: float, reason: str = "",
@@ -4121,21 +4146,14 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	"request": ...}) routed to Approvals Inbox. AI agents can ask, never
 	approve. Every allowance that posts gets a voucher serial
 	(allowance_voucher)."""
-	from kamra.folio import settlement_balance
+	from kamra.folio import allowance_balance_after, settlement_balance
 	from kamra.localization import money_text
 	_pin_guard(folio, pin)
 	doc = frappe.get_doc("Folio", folio, for_update=True)
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is settled - pass the allowance on the "
 		               "guest's open folio, or cancel the invoice first."))
-	if not flt(gst_rate):
-		from kamra.pricing import property_currency, round_rate_amount
-		amount = float(round_rate_amount(abs(flt(amount)), 0, "Nearest", property_currency(doc.property)))
-	else:
-		from kamra.pricing import night_rate_places
-		amount = round(abs(flt(amount)), night_rate_places(doc.property))
-	if not amount:
-		frappe.throw(_("Allowance amount is required."))
+	amount = _allowance_amount(doc, amount, gst_rate)
 	text = _allowance_reason(reason_code, reason)
 	discount = _discount_allowance_fx.get()
 	fx_fields = discount[3] if discount and discount[1] == folio else {}
@@ -4191,7 +4209,7 @@ def post_allowance(folio: str, amount: float, reason: str = "",
 	agent = approval_policy.is_agent_origin()
 	amount_home = discount[2] if discount and discount[0] == doc.property else amount
 	balance_now = flt(settlement_balance(doc, for_update=True))
-	balance_after = balance_now - amount
+	balance_after = allowance_balance_after(doc, balance_now, amount, flt(gst_rate))
 	creates_credit = balance_after < 0 and balance_after < balance_now
 	preview = {"balance_now": balance_now, "balance_after": balance_after}
 	amount_needs_approval = _allowance_needs_approval(doc.property, amount_home, None, creates_credit=creates_credit)

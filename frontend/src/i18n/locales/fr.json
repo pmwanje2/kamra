@@ -8339,5 +8339,19 @@
   "The audit cannot verify the control account balances.": "L’audit ne peut pas vérifier les soldes des comptes de contrôle.",
   "Check the control account mappings and access to the general ledger, then reload End of Day.": "Vérifiez le paramétrage des comptes de contrôle et l’accès au grand livre, puis rechargez la clôture de journée.",
   "For {date}, the control balances could not be verified. Which account mappings or access settings should I check?": "Pour le {date}, les soldes des comptes de contrôle n’ont pas pu être vérifiés. Quelles affectations de comptes ou autorisations dois-je vérifier ?",
-  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "L’audit est bloqué jusqu’à la fin du regroupement des tickets. Le service financier peut autoriser la clôture avec ce décalage. Saisissez une note d’au moins 10 caractères."
+  "This blocks the audit until the POS merge finishes. Finance can approve closing with the timing difference: give a note of at least 10 characters.": "L’audit est bloqué jusqu’à la fin du regroupement des tickets. Le service financier peut autoriser la clôture avec ce décalage. Saisissez une note d’au moins 10 caractères.",
+  "Give the guest a credit": "Accorder un avoir au client",
+  "Credit amount": "Montant de l’avoir",
+  "Credit balance preview": "Aperçu du solde après avoir",
+  "Balance now": "Solde actuel",
+  "Balance after": "Solde après avoir",
+  "hotel owes guest": "l’hôtel doit de l’argent au client",
+  "guest owes hotel": "le client doit de l’argent à l’hôtel",
+  "settled": "soldé",
+  "increases credit": "augmente l’avoir",
+  "creates credit": "crée un avoir",
+  "Send for approval": "Envoyer pour approbation",
+  "Post credit": "Comptabiliser l’avoir",
+  "You can clear the payment difference at check-out.": "Vous pouvez régulariser l’écart de paiement au départ.",
+  "This would leave the hotel owing the guest {after}. A credit reduces what the guest owes. To give money back, a supervisor approves this credit and you then refund it.": "L’hôtel devrait alors {after} au client. Un avoir réduit la somme due par le client. Pour lui rendre de l’argent, faites approuver cet avoir par un responsable, puis effectuez le remboursement."
 }
