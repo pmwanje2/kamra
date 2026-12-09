@@ -511,6 +511,29 @@ class CorrectionTests(BookRateFixture, AuditTestCase):
 				self.assertNotIn("Refund", covered["sop"]["next_tip"] or "")
 			api._assert_settled(self.res)
 
+	def test_pending_checkout_rechecks_setting_and_complete_reservation(self):
+		from decimal import Decimal
+
+		from kamra.folio import post_remaining_nights
+		from kamra.settings import write_kv
+
+		post_remaining_nights(self.res)
+		balance = frappe.get_doc("Folio", self.folio).balance
+		api.add_folio_payment(self.folio, "Cash", balance + 10)
+		with patch("kamra.refunds.native_ready", return_value=True), patch(
+			"kamra.refunds.active_holds", return_value={self.row: Decimal("10")}
+		) as holds:
+			write_kv(PROP_A, "checkout_with_pending_refund", 0)
+			with self.assertRaisesRegex(frappe.ValidationError, "guest is owed"):
+				api.check_out(self.res.name)
+			write_kv(PROP_A, "checkout_with_pending_refund", 1)
+			holds.return_value = {self.row: Decimal("9.99")}
+			with self.assertRaisesRegex(frappe.ValidationError, "guest is owed"):
+				api.check_out(self.res.name)
+			holds.return_value = {self.row: Decimal("10")}
+			self.assertTrue(api.checkout_context(self.res.name)["can_checkout_with_pending_refund"])
+			self.assertTrue(api.check_out(self.res.name)["ok"])
+
 	def test_refund_cannot_exceed_exact_folio_credit(self):
 		make_property(PROP_A, currency="KWD", business_date=TODAY)
 		api.add_folio_charge(self.folio, "Misc", "Room extra", 100)

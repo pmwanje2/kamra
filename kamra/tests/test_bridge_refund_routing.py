@@ -640,3 +640,67 @@ class RefundRouting(unittest.TestCase):
 		self.folio.add_comment = Mock()
 		self.r.withdraw("PE")
 		self.assertEqual(self.r.active_holds("F", "USD"), {})
+
+class PendingRefundTests(unittest.TestCase):
+	def setUp(self):
+		self.fixture = RefundRouting()
+		self.fixture.setUp()
+		self.addCleanup(self.fixture.stack.close)
+		self.r = self.fixture.r
+
+	def test_only_full_governed_credit_allows_checkout(self):
+		from decimal import Decimal
+		for enabled, amount, expected in ((1, 5, True), (1, 4, False), (0, 5, False)):
+			with self.subTest(enabled=enabled, amount=amount):
+				self.assertEqual(self.r.covered_credit(enabled, Decimal(5), {"row": Decimal(amount)}) == 5, expected)
+
+	def test_sla_uses_exact_elapsed_hours(self):
+		from datetime import datetime, timedelta
+		now = datetime(2026, 12, 9, 15)
+		for age, expected in ((47, False), (48, False), (49, True)):
+			self.assertEqual(self.r.refund_overdue(now - timedelta(hours=age), now, 48), expected)
+
+	def test_independent_l3_release_and_reject(self):
+		f = self.fixture
+		f.pe.workflow_state = "Pending Approval"
+		f.pe.kamra_refund_destination = "Cash"
+		f.stub("check_reserved_credit")
+		f.user.user = "finance"
+		edges = [Row(action="Release", next_state="Submitted"), Row(action="Reject", next_state="Rejected")]
+		with patch.dict(sys.modules, {"frappe.model.workflow": Row(get_transitions=lambda pe: edges,
+				has_approval_access=lambda *args: True)}):
+			for action in ("Release", "Reject"):
+				with patch.object(self.r, "workflow", return_value=f.pe) as apply:
+					self.r.decide_refund("PE", action)
+					apply.assert_called_once_with(f.pe, action)
+			f.user.user = f.pe.owner
+			with self.assertRaises(PermissionError):
+				self.r.decide_refund("PE", "Release")
+
+	def test_inbox_excludes_owner_and_l1(self):
+		f = self.fixture
+		f.pe.workflow_state = "Draft"
+		f.pe.kamra_refund_destination = "Cash"
+		with patch.object(self.r, "within_limit", return_value=True):
+			self.assertFalse(self.r.governed_pending(f.pe, f.folio))
+		with patch.object(self.r, "within_limit", return_value=False):
+			self.assertTrue(self.r.governed_pending(f.pe, f.folio))
+			self.assertFalse(self.r.inbox_actions(f.pe, f.folio))
+
+	def test_pms_lists_only_independent_permitted_l2_requests(self):
+		f = self.fixture
+		f.user.user = "supervisor"
+		f.pe.update(workflow_state="Draft", kamra_refund_destination="Cash", has_permission=lambda perm: True)
+		f.folio.has_permission = lambda perm: True
+		f.frappe.get_doc = lambda dt, name: f.pe if dt == "Payment Entry" else f.folio
+		f.stub("pending_entries", return_value=[f.pe])
+		f.stub("approval_policy", return_value=(0, "Finance"))
+		f.stub("refund_supervisors", return_value=[{"user": "supervisor"}])
+		edge = Row(action="Approve Refund", next_state="Refund Approved")
+		with patch.dict(sys.modules, {"frappe.model.workflow": Row(get_transitions=lambda pe: [edge],
+				has_approval_access=lambda *args: True)}):
+			card, = self.r.approvals("Hotel")
+			self.assertEqual(card["name"], "PE")
+			self.assertIn("Approve Refund", card["actions"])
+			f.user.user = f.pe.owner
+			self.assertFalse(self.r.approvals("Hotel"))

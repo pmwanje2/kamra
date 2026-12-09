@@ -266,3 +266,31 @@ it("translates every checkout refund label in all eight dictionaries", () => {
     for (const label of labels) expect(dict[label]?.trim(), locale + " " + label).toBeTruthy()
   }
 })
+
+it.each([true, false])("gates Refund later on the server capability %s", async enabled => {
+  const ctx = {...checkoutFixture(), can_checkout_with_pending_refund: enabled}
+  vi.mocked(call).mockImplementation(async m => m.endsWith(".checkout_context") ? ctx : null)
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  try {
+    await act(async () => root.render(<MemoryRouter><CheckOutDialog reservation="R" onDone={vi.fn()} onClose={vi.fn()} /></MemoryRouter>))
+    await act(async () => [...host.querySelectorAll("button")].find(b => /Payment/.test(b.textContent!))!.click())
+    expect([...host.querySelectorAll("button")].some(b => b.textContent === "Refund later")).toBe(enabled)
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+})
+
+it("shows the native refund decision on a PMS approval card", async () => {
+  const {default: Approvals} = await import("../src/screens/AllowanceApprovals")
+  vi.mocked(call).mockResolvedValue({requests:[], refunds:[{name:"PE-42", folio:"F",
+    workflow_state:"Pending Approval", currency:"USD", amount:42, actions:["Release"]}]})
+  const host = document.createElement("div")
+  const root = createRoot(host)
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  try {
+    await act(async () => root.render(<MemoryRouter><Approvals /></MemoryRouter>))
+    expect(host.textContent).toContain("PE-42")
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "Release")!.click())
+    expect(call).toHaveBeenCalledWith("kamra.api.decide_folio_refund", {payment_entry:"PE-42", action:"Release"})
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals() }
+})
