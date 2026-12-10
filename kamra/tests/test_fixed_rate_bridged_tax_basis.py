@@ -368,6 +368,89 @@ class TestFixedRateBridgedTaxBasisAndEmptyApprovers(RateMatrixHarness):
 		entry = self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 0)
 		self.assertEqual(entry, Decimal("600543"))
 
+	def test_r2_p1a_bridged_zero_percent_template_on_inclusive_property_is_bookable(self):
+		# Exact dict returned by shipped Hotel Property Tax Basis bridge for 0% templates
+		# (0% templates carry inclusive=0 because a 0% template has no inclusion to compare).
+		for label, raw_rate in (("No VAT", 0.0), ("VAT 0%", 0)):
+			with self.subTest(label=label, raw_rate=raw_rate):
+				self.docs[("Property", self.prop)]["rates_include_tax"] = 1
+				self._enable_bridged_tax({"label": label, "rate": raw_rate, "inclusive": 0, "determined": 1})
+
+				self.assertEqual(
+					self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "gross", True, 0),
+					Decimal("600543"),
+				)
+				self.assertEqual(
+					self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 0),
+					Decimal("600543"),
+				)
+				class _ReachedQuote(Exception):
+					pass
+
+				captured_agreed = []
+
+				def _capture_quote(*_args, agreed_rate=None, **_kwargs):
+					captured_agreed.append(agreed_rate)
+					raise _ReachedQuote(agreed_rate)
+
+				for basis in ("gross", "net"):
+					with patch.object(self.fixed_rate.pricing, "quote", side_effect=_capture_quote):
+						with self.assertRaises(_ReachedQuote):
+							self.fixed_rate.plan_fixed_rate(
+								self.prop,
+								self.rt,
+								None,
+								"2026-12-10",
+								"2026-12-11",
+								amount=600543,
+								currency="UGX",
+								basis=basis,
+								adults=2,
+								children=0,
+								meal_plan=None,
+								business_date="2026-12-10",
+							)
+				self.assertEqual(captured_agreed, [600543.0, 600543.0])
+
+				opts = self.fixed_rate.booking_options_for_rates(self.prop)
+				self.assertEqual(
+					opts["tax_basis"],
+					{"label": label, "rate": 0.0, "inclusive": True, "determined": True},
+				)
+
+		# Symmetric: exclusive property with a 0% template marked inclusive=1 also uses property setting
+		self.docs[("Property", self.prop)]["rates_include_tax"] = 0
+		self._enable_bridged_tax({"label": "No VAT", "rate": 0.0, "inclusive": 1, "determined": 1})
+		self.assertEqual(
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "gross", False, 0),
+			Decimal("600543"),
+		)
+		self.assertEqual(
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", False, 0),
+			Decimal("600543"),
+		)
+		opts_exc = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertEqual(
+			opts_exc["tax_basis"],
+			{"label": "No VAT", "rate": 0.0, "inclusive": False, "determined": True},
+		)
+
+	def test_r2_p3_empty_none_and_bool_tax_rates_are_rejected_as_malformed(self):
+		self.docs[("Property", self.prop)]["rates_include_tax"] = 1
+		for bad_rate in (None, "", "   ", False, True):
+			with self.subTest(bad_rate=bad_rate):
+				self._enable_bridged_tax({"label": "VAT", "rate": bad_rate, "inclusive": 1, "determined": 1})
+				opts = self.fixed_rate.booking_options_for_rates(self.prop)
+				tb = opts["tax_basis"]
+				self.assertFalse(tb["determined"])
+				self.assertEqual(tb["rate"], 0.0)
+				self.assertEqual(tb["label"], "")
+				self.assertTrue(tb["inclusive"])
+
+				with self.assertRaises(ValidationError) as ctx:
+					self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 2)
+				self.assertIn("KMR-RATE-003", str(ctx.exception))
+
 	def test_p0_04_non_bridged_property_keeps_pack_room_gst_rate_unchanged(self):
 		self.erp_tax_active = False
 		self.pack_tax = Decimal("12")
