@@ -11,6 +11,7 @@ import {
   call,
   getCurrentProperty,
   setHousekeepingStatus,
+  stayWindowRefusalCode,
   type RepricePreview,
 } from "../lib/api"
 import { serverError } from "../lib/resource"
@@ -29,7 +30,7 @@ import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
 import CancelPanel from "../components/CancelPanel"
 import RoomChangeDialog from "../components/RoomChangeDialog"
-import BilledNightsPreview, { stayWindowRefusalCode } from "../components/BilledNightsPreview"
+import BilledNightsPreview from "../components/BilledNightsPreview"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { formatHoldExpiryForServer, formatHoldUntil, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { TapeUnassignedDock, type UnassignedBooking } from "../components/TapeUnassignedDock"

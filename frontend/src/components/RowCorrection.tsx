@@ -22,13 +22,18 @@ type Options = {
   actions: Action[]
   blocked: { id: string; reason: string }[]
   supervisors: { user: string; full_name: string; has_pin?: boolean; must_reset?: boolean; locked?: boolean }[]
+  audited_night?: boolean
+  audited_night_date?: string | null
+  audited_supervisors?: { user: string; full_name: string; has_pin?: boolean; must_reset?: boolean; locked?: boolean }[]
+  approval_control?: string
+  approval_waived_by_policy?: boolean
   refund_cap: number
   refund_decimals?: number
 }
 export default function RowCorrection({
   folio,
   row,
-  property,
+  businessDate: _businessDate,
   auditedNight = false,
   modes,
   tenderTypes,
@@ -42,6 +47,7 @@ export default function RowCorrection({
   folio: string
   row: string
   property?: string
+  businessDate?: string | null
   auditedNight?: boolean
   modes: TenderMode[]
   tenderTypes?: Record<string, string>
@@ -64,21 +70,29 @@ export default function RowCorrection({
     [user, setUser] = useState(""),
     [padOpen, setPadOpen] = useState(false),
     [padError, setPadError] = useState(""),
-    [forcedAudited, setForcedAudited] = useState(false),
-    [extraSupervisors, setExtraSupervisors] = useState<Options["supervisors"]>([])
+    [forcedAudited, setForcedAudited] = useState(false)
   const [amount, setAmount] = useState(""),
     [mode, setMode] = useState(""),
     [key, setKey] = useState(newIdempotencyKey)
-  const auditedApproval = id === "void_charge" && (auditedNight || forcedAudited)
-  const supervisorsList =
-    (options?.supervisors?.length ?? 0) > 0 ? options!.supervisors : extraSupervisors
+  const serverAudited = options?.audited_night
+  const auditedApproval =
+    id === "void_charge" &&
+    (forcedAudited || (serverAudited !== undefined ? Boolean(serverAudited) : Boolean(auditedNight)))
+  const supervisorsList = auditedApproval
+    ? (options?.audited_supervisors ?? options?.supervisors ?? [])
+    : (options?.supervisors ?? [])
   const supervisor = supervisorsList.find((s) => s.user === user)
   const action = options?.actions.find((a) => a.id === id),
     selectedReason = action?.reason_codes.find((c) => c.name === code),
+    auditedWaived =
+      auditedApproval &&
+      options?.approval_control === "manager_resign" &&
+      Boolean(options?.approval_waived_by_policy) &&
+      !action?.requires.includes("supervisor_user"),
     approvals =
-      auditedApproval ||
-      action?.requires.includes("supervisor_user") ||
-      (selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
+      (auditedApproval && !auditedWaived) ||
+      Boolean(action?.requires.includes("supervisor_user")) ||
+      Boolean(selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
 
   useEffect(() => {
     return () => {
@@ -89,19 +103,10 @@ export default function RowCorrection({
   }, [])
 
   useEffect(() => {
-    if (!auditedApproval || !options || options.supervisors.length > 0 || !property) return
-    let active = true
-    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", { property })
-      .then((list) => {
-        if (active && Array.isArray(list)) setExtraSupervisors(list)
-      })
-      .catch(() => {
-        if (active) setExtraSupervisors([])
-      })
-    return () => {
-      active = false
+    if (user && !supervisorsList.some((s) => s.user === user)) {
+      setUser("")
     }
-  }, [auditedApproval, options, property])
+  }, [user, supervisorsList])
   const refundLocaleUnavailable = id === "partial_refund" && !localeReady
   // Foreign notes (including system Cash) and wire transfers retain the original rate.
   const resolvedTypes = tenderTypes ?? loc.payment_tender_types
@@ -130,7 +135,6 @@ export default function RowCorrection({
     setPadOpen(false)
     setPadError("")
     setForcedAudited(false)
-    setExtraSupervisors([])
     setNote("")
     setAmount("")
     setMode("")
@@ -211,6 +215,18 @@ export default function RowCorrection({
       }, (message) => {
         if (message.includes("KMR-STAY-002")) {
           setForcedAudited(true)
+          setPadOpen(false)
+          setPadError("")
+          setError(message)
+          void call<Options>("kamra.api.payment_correction_options", {
+            folio,
+            payment_row: row,
+          })
+            .then((fresh) => {
+              if (fresh) setOptions(fresh)
+            })
+            .catch(() => {})
+          return
         }
         if (!approvals) {
           setError(message)

@@ -5,7 +5,7 @@ import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { erpPosUrl } from "../lib/erpBooks"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
-import { call, newIdempotencyKey, type BilledNightsPlan } from "../lib/api"
+import { call, newIdempotencyKey, stayWindowRefusalCode, type BilledNightsPlan } from "../lib/api"
 import { MAX_LINES, allocate, isCash, splitProblem, splitTotals, type PayLine } from "../lib/splitPayment"
 import { checkOutWithCredit } from "./CreditCheckout"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -23,7 +23,7 @@ import { StepFlowFooter, StepFlowHeader, useStepFlow, type FlowStep } from "./St
 import TillCard, { type TillState } from "./TillCard"
 import ChangeCompany from "./ChangeCompany"
 import FolioDiscount from "./FolioDiscount"
-import BilledNightsPreview, { stayWindowRefusalCode } from "./BilledNightsPreview"
+import BilledNightsPreview from "./BilledNightsPreview"
 import AlertBanner, { type GuestAlertItem } from "./AlertBanner"
 
 

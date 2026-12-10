@@ -1,12 +1,15 @@
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
 
 import { PostedReceiptLinks, type ReceiptRow, usePostedReceipt } from "./DepositPanel"
 import {
   call,
+  groupAmendDates,
+  groupAmendPreview,
   newIdempotencyKey,
+  stayWindowRefusalCode,
   type GroupAmendPreview,
 } from "../lib/api"
 import { useRealtime } from "../lib/realtime"
@@ -20,7 +23,7 @@ import { useCashierAuth } from "../lib/cashierAuth"
 import CheckInDialog from "./CheckInDialog"
 import CheckOutDialog from "./CheckOutDialog"
 import SupervisorSignOff from "./SupervisorSignOff"
-import BilledNightsPreview, { stayWindowRefusalCode } from "./BilledNightsPreview"
+import BilledNightsPreview from "./BilledNightsPreview"
 
 /** One group, in the order the desk works it. A "What to do next" box
  *  follows the group's stage (quotation, before arrival, arrival day, in
@@ -218,9 +221,18 @@ export default function GroupControl({
   const [groupRevSupervisorPin, setGroupRevSupervisorPin] = useState("")
   const [groupRevReason, setGroupRevReason] = useState("")
   const [groupRevCashierPin, setGroupRevCashierPin] = useState("")
-  const [groupRevSupervisors, setGroupRevSupervisors] = useState<{ user: string; full_name: string }[]>([])
   const groupPreviewSeq = useRef(0)
   const lastGroupPreviewKey = useRef("")
+  const preserveStaleOnNextPreview = useRef(false)
+  const groupRevSupervisors = useMemo(() => {
+    const raw =
+      groupPreview?.audited_supervisors ??
+      groupPreview?.rooms.find(
+        (rm) => !rm.error && !rm.blocked?.length && (rm.billed_nights?.audited_supervisors?.length ?? 0) > 0,
+      )?.billed_nights?.audited_supervisors ??
+      []
+    return raw.filter((s) => s.has_pin !== false)
+  }, [groupPreview])
   const [notice, setNotice] = useState<string | null>(null)
   const namesDirty = useRef(false)
 
@@ -252,8 +264,12 @@ export default function GroupControl({
     setGroupRevSupervisorPin("")
     setGroupRevCashierPin("")
     if (changed) {
-      setGroupStaleMessage(null)
-      setGroupRevReason("")
+      if (preserveStaleOnNextPreview.current) {
+        preserveStaleOnNextPreview.current = false
+      } else {
+        setGroupStaleMessage(null)
+        setGroupRevReason("")
+      }
     }
     if (!datesOpen || !groupDatesValid || !groupDatesDiffer) {
       setGroupPreviewLoading(false)
@@ -262,12 +278,7 @@ export default function GroupControl({
     setGroupPreviewLoading(true)
     setError(null)
     const targetRes = selectedKey ? selectedKey.split(",") : undefined
-    call<GroupAmendPreview>("kamra.api.group_amend_preview", {
-      group_booking: name,
-      check_in_date: newDates.check_in_date,
-      check_out_date: newDates.check_out_date,
-      ...(targetRes?.length ? { reservations: targetRes } : {}),
-    })
+    groupAmendPreview(name, newDates.check_in_date, newDates.check_out_date, targetRes)
       .then((pv) => {
         if (seq !== groupPreviewSeq.current) return
         setGroupPreview(pv)
@@ -284,24 +295,12 @@ export default function GroupControl({
   }, [name, datesOpen, newDates.check_in_date, newDates.check_out_date, selectedKey, groupDatesValid, groupDatesDiffer, groupPreviewVersion])
 
   useEffect(() => {
-    if (!groupPreview?.has_audited || !property) return
-    let live = true
-    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", {
-      property,
-    })
-      .then((list) => {
-        if (!live) return
-        const next = Array.isArray(list) ? list : []
-        setGroupRevSupervisors(next)
-        if (next.length === 1) setGroupRevSupervisor((prev) => prev || next[0].user)
-      })
-      .catch(() => {
-        if (live) setGroupRevSupervisors([])
-      })
-    return () => {
-      live = false
+    if (groupRevSupervisors.length === 1) {
+      setGroupRevSupervisor((prev) => prev || groupRevSupervisors[0].user)
+    } else if (groupRevSupervisor && !groupRevSupervisors.some((s) => s.user === groupRevSupervisor)) {
+      setGroupRevSupervisor("")
     }
-  }, [groupPreview?.has_audited, property])
+  }, [groupRevSupervisors, groupRevSupervisor])
 
   const latestLoad = useRef(0)
   const load = useCallback(() => {
@@ -802,12 +801,7 @@ export default function GroupControl({
                 ) {
                   await ensureUnlocked()
                 }
-                const out = await call<{
-                  results: { reservation: string; amended?: number; error?: string; skipped?: string; unchanged?: number }[]
-                }>("kamra.api.group_amend_dates", {
-                  group_booking: name,
-                  check_in_date: newDates.check_in_date,
-                  check_out_date: newDates.check_out_date,
+                const out = await groupAmendDates(name, newDates.check_in_date, newDates.check_out_date, {
                   confirm_price: 1,
                   ...(reservations?.length ? { reservations } : {}),
                   ...(Object.keys(reversalTokens).length ? { reversal_tokens: reversalTokens } : {}),
@@ -820,10 +814,23 @@ export default function GroupControl({
                       }
                     : {}),
                 })
-                const staleResult = (out.results ?? []).some((r) =>
+                const results = out.results ?? []
+                const succeeded = results.filter((r) => !r.error && !r.skipped)
+                const failed = results.filter((r) => Boolean(r.error || r.skipped))
+                const staleResult = results.some((r) =>
                   Boolean(r.error && r.error.includes("KMR-STAY-001")),
                 )
                 if (staleResult) {
+                  if (succeeded.length > 0) {
+                    setNotice(summarize(results, translate("moved")))
+                    load()
+                    reload()
+                  }
+                  const retryIds = failed.map((r) => r.reservation).filter(Boolean)
+                  if ((selected.size > 0 || succeeded.length > 0) && retryIds.length > 0) {
+                    preserveStaleOnNextPreview.current = true
+                    setSelected(new Set(retryIds))
+                  }
                   setGroupStaleMessage(translate("The bill changed. Check the credit again before you confirm."))
                   setGroupPreview(null)
                   setGroupPreviewVersion((v) => v + 1)
@@ -831,7 +838,7 @@ export default function GroupControl({
                 }
                 setDatesOpen(false)
                 setSelected(new Set())
-                setNotice(summarize(out.results, translate("moved")))
+                setNotice(summarize(results, translate("moved")))
                 load()
                 reload()
               } catch (e) {
@@ -884,6 +891,18 @@ export default function GroupControl({
 
                 {groupPreview && (
                   <div className="space-y-2" aria-live="polite">
+                    {!allRoomsBlocked && (
+                      <p data-testid="group-reprice-warning" className="rounded-lg border border-info-line bg-info-subtle px-3 py-2 text-xs text-info-ink">
+                        {translate(
+                          "Move {v0} room(s) to {v1} → {v2}? Each room's price is worked out again for the new dates.",
+                          {
+                            v0: String(movableRooms.length || amendCount),
+                            v1: newDates.check_in_date,
+                            v2: newDates.check_out_date,
+                          },
+                        )}
+                      </p>
+                    )}
                     {groupPreview.nights_count > 0 && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-line-strong bg-warning-subtle px-3 py-2 text-xs font-semibold text-warning-ink">
                         <span>{translate("Billed nights to credit: {nights}", { nights: groupPreview.nights_count })}</span>
@@ -902,26 +921,67 @@ export default function GroupControl({
                       </p>
                     )}
                     {groupPreview.rooms
-                      .filter((rm) => rm.billed_nights || rm.error)
-                      .map((rm) => (
-                        <div key={rm.reservation} className="space-y-1.5 rounded-lg border border-line bg-surface p-2.5 text-xs">
-                          <div className="font-medium text-ink">
-                            {rm.guest_name}
-                            {rm.room ? ` · ${rm.room}` : ""}
+                      .filter(
+                        (rm) =>
+                          rm.billed_nights ||
+                          rm.error ||
+                          (rm.price_preview &&
+                            (rm.price_preview.difference !== 0 || rm.price_preview.needs_confirmation)),
+                      )
+                      .map((rm) => {
+                        const pp = rm.price_preview
+                        const rmNights =
+                          pp?.nights?.length ||
+                          (rm.new_check_in && rm.new_check_out
+                            ? daysBetween(rm.new_check_in, rm.new_check_out)
+                            : daysBetween(newDates.check_in_date, newDates.check_out_date))
+                        return (
+                          <div key={rm.reservation} className="space-y-1.5 rounded-lg border border-line bg-surface p-2.5 text-xs">
+                            <div className="font-medium text-ink">
+                              {rm.guest_name}
+                              {rm.room ? ` · ${rm.room}` : ""}
+                            </div>
+                            {rm.error && (
+                              <p role="alert" className="text-danger-ink">{rm.error}</p>
+                            )}
+                            {pp && !rm.error && (
+                              <p
+                                className={
+                                  pp.difference > 0
+                                    ? "text-warning-ink"
+                                    : pp.difference < 0
+                                      ? "text-success-ink"
+                                      : "text-secondary-ink"
+                                }
+                              >
+                                {pp.difference === 0
+                                  ? translate("{n} nights. No change to the price.", { n: rmNights })
+                                  : pp.difference > 0
+                                    ? translate("{n} nights. Stay total {from} to {to} (+{amt}).", {
+                                        n: rmNights,
+                                        from: formatMoney(pp.current_amount),
+                                        to: formatMoney(pp.new_amount),
+                                        amt: formatMoney(pp.difference),
+                                      })
+                                    : translate("{n} nights. Stay total {from} to {to} (-{amt}).", {
+                                        n: rmNights,
+                                        from: formatMoney(pp.current_amount),
+                                        to: formatMoney(pp.new_amount),
+                                        amt: formatMoney(Math.abs(pp.difference)),
+                                      })}
+                              </p>
+                            )}
+                            {rm.billed_nights && (
+                              <BilledNightsPreview
+                                plan={rm.billed_nights}
+                                money={loc.currency ? loc : undefined}
+                                context="group"
+                                compact
+                              />
+                            )}
                           </div>
-                          {rm.error && (
-                            <p role="alert" className="text-danger-ink">{rm.error}</p>
-                          )}
-                          {rm.billed_nights && (
-                            <BilledNightsPreview
-                              plan={rm.billed_nights}
-                              money={loc.currency ? loc : undefined}
-                              context="group"
-                              compact
-                            />
-                          )}
-                        </div>
-                      ))}
+                        )
+                      })}
 
                     {needsAuditedSignOff && (
                       <div className="space-y-2">
@@ -979,7 +1039,9 @@ export default function GroupControl({
                           ? groupCreditAmt != null && groupCreditAmt > 0 && !groupPreview.redacted
                             ? translate("Credit {amt} and change the dates", { amt: formatMoney(groupCreditAmt) })
                             : translate("Confirm reversal and change the dates")
-                          : translate("Confirm new dates")}
+                          : movableRooms.some((rm) => rm.price_preview?.needs_confirmation)
+                            ? translate("Confirm new dates and price")
+                            : translate("Confirm new dates")}
                       </Button>
                     )}
                   </div>

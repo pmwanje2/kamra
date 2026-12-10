@@ -24,13 +24,14 @@ import {
   call,
   getCurrentProperty,
   newIdempotencyKey,
+  reverseUnusedNights,
+  stayWindowRefusalCode,
   type BilledNightsPlan,
   type ReferenceCurrency,
-  type ReverseUnusedNightsResult,
   type TariffReference,
 } from "../lib/api"
 import AdvanceBillDialog from "../components/AdvanceBillDialog"
-import BilledNightsPreview, { stayWindowRefusalCode } from "../components/BilledNightsPreview"
+import BilledNightsPreview from "../components/BilledNightsPreview"
 import SupervisorSignOff from "../components/SupervisorSignOff"
 import EditableNationality from "../components/EditableNationality"
 import LinkedRecords from "../components/LinkedRecords"
@@ -74,6 +75,7 @@ interface ChargedNightPreview {
 
 interface InvoiceData {
   pending_refunds?: import("../components/PendingRefundStatus").PendingRefund[]
+  business_date?: string
   can_generate_proforma: boolean
   can_deliver_proforma: boolean
   currency_decimals?: number
@@ -391,10 +393,11 @@ function isAuditedNightCharge(
 
 /** A charge line's actions on one compact line (OPERA folio billing); while the inline
  *  correction form is open it has the cell to itself, and Move comes back when it closes. */
-function ChargeActions({ folio, row, property, auditedNight, correct, onMove, act }: {
+function ChargeActions({ folio, row, property, businessDate, auditedNight, correct, onMove, act }: {
   folio: string
   row: string
   property?: string
+  businessDate?: string | null
   auditedNight?: boolean
   correct: boolean
   onMove: (() => void) | null
@@ -412,6 +415,7 @@ function ChargeActions({ folio, row, property, auditedNight, correct, onMove, ac
           folio={folio}
           row={row}
           property={property}
+          businessDate={businessDate}
           auditedNight={auditedNight}
           modes={[]}
           act={act}
@@ -561,7 +565,10 @@ function LiveFolioView() {
   const [unusedSupervisorPin, setUnusedSupervisorPin] = useState("")
   const [unusedReason, setUnusedReason] = useState("")
   const [unusedCashierPin, setUnusedCashierPin] = useState("")
-  const [unusedSupervisors, setUnusedSupervisors] = useState<{ user: string; full_name: string }[]>([])
+  const unusedSupervisors = useMemo(
+    () => (unusedPlan?.audited_supervisors ?? []).filter((s) => s.has_pin !== false),
+    [unusedPlan],
+  )
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)
   const [allowance, setAllowance] = useState({ amount: "", department: "", reason: "", gst_rate: "0", reason_code: "" })
   const creditAmount = Number(allowance.amount)
@@ -777,10 +784,7 @@ function LiveFolioView() {
     setUnusedCashierPin("")
     if (!unusedReservation || acceptedInvoiceLoadSeq !== latestLoad.current) return
     let active = true
-    call<ReverseUnusedNightsResult>("kamra.ledger.reverse_unused_nights", {
-      reservation: unusedReservation,
-      dry_run: 1,
-    })
+    reverseUnusedNights(unusedReservation, { dry_run: 1 })
       .then((res) => {
         if (!active) return
         const plan = res && typeof res === "object" && "billed_nights" in res ? res.billed_nights : null
@@ -799,24 +803,12 @@ function LiveFolioView() {
   }, [unusedReservation, acceptedInvoiceLoadSeq, unusedRefresh])
 
   useEffect(() => {
-    if (!unusedPlan?.requires?.supervisor || unusedPlan.blocked.length > 0 || !folioProperty) return
-    let active = true
-    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", {
-      property: folioProperty,
-    })
-      .then((list) => {
-        if (!active) return
-        const next = Array.isArray(list) ? list : []
-        setUnusedSupervisors(next)
-        if (next.length === 1) setUnusedSupervisor((prev) => prev || next[0].user)
-      })
-      .catch(() => {
-        if (active) setUnusedSupervisors([])
-      })
-    return () => {
-      active = false
+    if (unusedSupervisors.length === 1) {
+      setUnusedSupervisor((prev) => prev || unusedSupervisors[0].user)
+    } else if (unusedSupervisor && !unusedSupervisors.some((s) => s.user === unusedSupervisor)) {
+      setUnusedSupervisor("")
     }
-  }, [unusedPlan, folioProperty])
+  }, [unusedSupervisors, unusedSupervisor])
 
   const rates = loc.tax_rates
   const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)
@@ -1342,8 +1334,7 @@ function LiveFolioView() {
             if (unusedPlan.requires?.cashier_pin && !cashPin) {
               await ensureUnlocked()
             }
-            await call<ReverseUnusedNightsResult>("kamra.ledger.reverse_unused_nights", {
-              reservation: stay.reservation,
+            await reverseUnusedNights(stay.reservation, {
               dry_run: 0,
               confirm_reversal: unusedPlan.token,
               ...(unusedReason.trim() ? { reason: unusedReason.trim() } : {}),
@@ -2011,7 +2002,7 @@ function LiveFolioView() {
                           .filter((l) => !l.redacted && l.name && (!l.folio || l.folio === folio.name))
                           .map((l) => l.name as string),
                       )
-                      const openBusinessDate = unusedPlan?.business_date || doc?.date || null
+                      const openBusinessDate = data.business_date || unusedPlan?.business_date || null
                       return folio.charges.map((c, i) => {
                       const voided = !!c.reversal_of || folio.charges.some((r) => r.reversal_of === c.name)
                       const split = voided && (c.reversal_of
@@ -2096,6 +2087,7 @@ function LiveFolioView() {
                                 folio={folio.name}
                                 row={c.name}
                                 property={folioProperty}
+                                businessDate={openBusinessDate}
                                 auditedNight={auditedNightRow}
                                 act={act}
                                 correct={canRequestCorrection && c.charge_type !== "Allowance" && !voided}

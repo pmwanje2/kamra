@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -637,6 +638,41 @@ def _money_out(val: Decimal, places: int):
 	return _round_currency(val, places)
 
 
+def audited_approvers_for(prop: str, *, caller: str | None = None) -> list[dict]:
+	"""Return eligible Finance or Hotel Admin approvers for audited-night sign-off at ``prop``.
+
+	Always uses roles=("Finance", "Hotel Admin") with apply_floor_role_policy=False so
+	System Manager-only users and Administrator/Guest are never offered. Includes ``caller``
+	when ``caller`` holds Finance or Hotel Admin unless the horizontal DoA floor bridge
+	blocks self-signoff.
+	"""
+	if not prop:
+		return []
+	if "kamra.authz" not in sys.modules and not callable(getattr(frappe, "get_all", None)):
+		return []
+	try:
+		from kamra import authz
+	except ImportError:
+		return []
+	supervisors_fn = getattr(authz, "supervisors_for", None)
+	if not callable(supervisors_fn):
+		return []
+	bridge_fn = getattr(authz, "doa_floor_bridge_active", None)
+	bridge_active = bool(bridge_fn()) if callable(bridge_fn) else False
+	effective_caller = caller if caller is not None else getattr(getattr(frappe, "session", None), "user", None)
+	exclude = effective_caller if (bridge_active and effective_caller) else None
+	return list(
+		supervisors_fn(
+			prop,
+			roles=("Finance", "Hotel Admin"),
+			exclude=exclude,
+			include_pin_status=True,
+			apply_floor_role_policy=False,
+		)
+		or []
+	)
+
+
 def plan(
 	res,
 	check_in,
@@ -647,6 +683,7 @@ def plan(
 	old_check_in=None,
 	old_check_out=None,
 	allow_credit_note_settlement: bool = True,
+	include_approvers: bool = True,
 ) -> dict | None:
 	"""Night charges of this stay (and co-sharers on unconsumed shared nights)
 	outside the new window, across every folio.
@@ -1245,6 +1282,16 @@ def plan(
 		for item in repost_items
 	]
 
+	needs_supervisor = has_audited or has_settled_elsewhere
+	audited_supervisors = (
+		audited_approvers_for(
+			res.property,
+			caller=getattr(getattr(frappe, "session", None), "user", None),
+		)
+		if (include_approvers and needs_supervisor and not blocked_public)
+		else []
+	)
+
 	net_credit = total_credit - total_overage - total_repost
 	return {
 		"v": 1,
@@ -1262,8 +1309,9 @@ def plan(
 		"requires": {
 			"confirm": True,
 			"cashier_pin": cashier_pin_req,
-			"supervisor": has_audited or has_settled_elsewhere,
+			"supervisor": needs_supervisor,
 		},
+		"audited_supervisors": audited_supervisors,
 		"notices": notices,
 	}
 
@@ -1359,6 +1407,7 @@ def redact_plan_for_caller(p: dict | None) -> dict | None:
 		"blocked": blocked_out,
 		"reposted_packages": reposted_out,
 		"requires": dict(p.get("requires") or {}),
+		"audited_supervisors": [],
 		"notices": notices_out,
 	}
 
@@ -1861,6 +1910,7 @@ def guard(doc) -> None:
 		folios=folios,
 		old_check_in=prev.check_in_date,
 		old_check_out=prev.check_out_date,
+		include_approvers=False,
 	)
 	if not p:
 		return

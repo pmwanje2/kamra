@@ -7,23 +7,6 @@ import { ensureDictionary } from "../lib/locales"
 import { fmtMoney, type MoneyContext } from "../lib/money"
 import { cn } from "../lib/utils"
 
-export function stayWindowRefusalCode(err: unknown): string | null {
-  const { body } = (err ?? {}) as { body?: string }
-  if (typeof body === "string" && body) {
-    try {
-      const parsed = JSON.parse(body) as { refusal?: { code?: string } }
-      if (typeof parsed?.refusal?.code === "string" && parsed.refusal.code.startsWith("KMR-STAY-")) {
-        return parsed.refusal.code
-      }
-    } catch {
-      /* ignore non-JSON body */
-    }
-  }
-  const msg = err instanceof Error ? err.message : String(err ?? "")
-  const m = msg.match(/\b(KMR-STAY-\d{3})\b/)
-  return m ? m[1] : null
-}
-
 export interface BilledNightsPreviewProps {
   plan: BilledNightsPlan
   money?: MoneyContext | null

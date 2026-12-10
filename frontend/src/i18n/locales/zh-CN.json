@@ -8084,5 +8084,9 @@
   "Some rooms are blocked and cannot move until their closed bills are resolved.": "部分房间受阻，需先处理其已关闭客账后才能更改日期。",
   "This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.": "该房晚已完成日结。需要财务或酒店管理员提供原因并输入审批 PIN。",
   "Already billed": "已计费",
-  "Travel agent folio": "旅行社客账"
+  "Travel agent folio": "旅行社客账",
+  "Company folio": "公司客账",
+  "Supervisor user": "主管用户",
+  "Select a supervisor": "选择主管",
+  "Confirm correction": "确认更正"
 }

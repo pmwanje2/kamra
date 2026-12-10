@@ -8009,5 +8009,9 @@
   "Some rooms are blocked and cannot move until their closed bills are resolved.": "Alguns quartos estão bloqueados e não podem ser alterados até que suas contas fechadas sejam resolvidas.",
   "This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.": "Esta noite já foi auditada. É necessária a aprovação do Financeiro ou do Administrador do hotel com motivo e PIN.",
   "Already billed": "Já faturado",
-  "Travel agent folio": "Fólio da agência de viagens"
+  "Travel agent folio": "Fólio da agência de viagens",
+  "Company folio": "Extrato da empresa",
+  "Supervisor user": "Usuário supervisor",
+  "Select a supervisor": "Selecionar um supervisor",
+  "Confirm correction": "Confirmar correção"
 }

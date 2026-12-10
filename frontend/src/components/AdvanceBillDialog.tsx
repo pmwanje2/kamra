@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { CalendarClock, Info, Loader2, X } from "lucide-react"
 import {
-  call,
+  advanceBillPreview,
+  forceAdvanceBill,
   type AdvanceBillPreview,
 } from "../lib/api"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -51,13 +52,18 @@ export default function AdvanceBillDialog({
   // Default scope = Tonight (D5: never one-click entire stay)
   const [scope, setScope] = useState<ScopeMode>("tonight")
   const [count, setCount] = useState("1")
+  const [stayNights, setStayNights] = useState<number | null>(null)
   const [preview, setPreview] = useState<AdvanceBillPreview | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pin, setPin] = useState("")
 
-  const parsedCount = Math.max(1, Math.floor(Number(count) || 1))
+  const maxNights = Math.max(
+    1,
+    stayNights ?? (typeof preview?.stay_nights === "number" && preview.stay_nights > 0 ? preview.stay_nights : 30),
+  )
+  const parsedCount = Math.min(maxNights, Math.max(1, Math.floor(Number(count) || 1)))
   const nightsArg = scope === "count" ? String(parsedCount) : scope
 
   // Move focus into dialog on open and return focus to trigger on close
@@ -89,13 +95,13 @@ export default function AdvanceBillDialog({
     setError(null)
     setPreview(null)
     setPin("")
-    call<AdvanceBillPreview>("kamra.ledger.advance_bill_preview", {
-      reservation,
-      nights: nightsArg,
-    })
+    advanceBillPreview(reservation, nightsArg)
       .then((res) => {
         if (seq !== previewSeq.current) return
         setPreview(res)
+        if (typeof res.stay_nights === "number" && res.stay_nights > 0) {
+          setStayNights(res.stay_nights)
+        }
       })
       .catch((e) => {
         if (seq !== previewSeq.current) return
@@ -125,10 +131,7 @@ export default function AdvanceBillDialog({
       if (preview.require_cashier_pin && !enteredPin) {
         await ensureUnlocked()
       }
-      const res = await call<{ folio: string; nights_posted: string[]; amount: number; balance: number }>(
-        "kamra.ledger.force_advance_bill",
-        { reservation, nights: nightsArg, ...(enteredPin ? { pin: enteredPin } : {}) },
-      )
+      const res = await forceAdvanceBill(reservation, nightsArg, enteredPin || undefined)
       onPosted(res)
     } catch (e) {
       setError(serverError(e))
@@ -143,8 +146,6 @@ export default function AdvanceBillDialog({
     setPin("")
     onClose()
   }
-
-  const maxNights = Math.max(1, preview?.stay_nights?.length ?? 30)
 
   return (
     <div

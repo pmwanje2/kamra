@@ -2394,6 +2394,14 @@ export interface BilledNightNotice {
   redacted?: boolean
 }
 
+export interface AuditedSupervisor {
+  user: string
+  full_name: string
+  has_pin?: boolean
+  must_reset?: boolean
+  locked?: boolean
+}
+
 export interface BilledNightsPlan {
   v: number
   token: string
@@ -2419,6 +2427,7 @@ export interface BilledNightsPlan {
     cashier_pin: boolean
     supervisor: boolean
   }
+  audited_supervisors?: AuditedSupervisor[]
   notices: BilledNightNotice[]
 }
 
@@ -2536,6 +2545,7 @@ export interface GroupAmendPreview {
   nights_count: number
   has_blocked: boolean
   has_audited: boolean
+  audited_supervisors?: AuditedSupervisor[]
   redacted?: boolean
 }
 
@@ -2620,7 +2630,7 @@ export interface AdvanceBillPreview {
   check_out_date: string
   business_date: string
   requested_scope: string
-  stay_nights: string[]
+  stay_nights: number
   nights: string[]
   already_posted: string[]
   night_details: AdvanceBillNightDetail[]
@@ -2644,6 +2654,7 @@ export interface ReverseUnusedNightsResult {
   reservation: string
   reversed: boolean
   billed_nights: BilledNightsPlan | null
+  audited_supervisors?: AuditedSupervisor[]
   nights: string[]
   credit_total: number | null
   token?: string | null
@@ -2675,9 +2686,6 @@ export const reverseUnusedNights = (
     ...(opts.supervisor_user ? { supervisor_user: opts.supervisor_user } : {}),
     ...(opts.supervisor_pin ? { supervisor_pin: opts.supervisor_pin } : {}),
   })
-
-export const listSupervisors = (property: string) =>
-  call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", { property })
 
 export const setLateArrival = (reservation: string, late_arrival: boolean, eta?: string) =>
   call<{ ok: boolean }>("kamra.api.set_late_arrival", {

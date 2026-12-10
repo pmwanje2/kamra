@@ -1,7 +1,7 @@
 import PackageAllowancesCard from "../components/PackageAllowancesCard"
 import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { roomNumberFromKey } from "../lib/utils"
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useRealtime } from "../lib/realtime"
 import { StayRateNote } from "../components/ContractTariff"
@@ -33,6 +33,7 @@ import {
   promoteWaitlist,
   reservationDetail,
   setLateArrival,
+  stayWindowRefusalCode,
   verifyPrecheckin,
   type RepricePreview,
   type ReservationDetail as Detail,
@@ -55,7 +56,7 @@ import CheckInDialog from "../components/CheckInDialog"
 import AgreedRatePanel from "../components/AgreedRatePanel"
 import ChangesLog from "../components/ChangesLog"
 import SupervisorSignOff, { SignOffReasons } from "../components/SupervisorSignOff"
-import BilledNightsPreview, { stayWindowRefusalCode } from "../components/BilledNightsPreview"
+import BilledNightsPreview from "../components/BilledNightsPreview"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { supervisorArgs } from "../lib/reservationDiscount"
 import { useAuth } from "../lib/auth"
@@ -368,7 +369,6 @@ export default function ReservationDetail({
   const [reversalSupervisorPin, setReversalSupervisorPin] = useState("")
   const [reversalReason, setReversalReason] = useState("")
   const [reversalCashierPin, setReversalCashierPin] = useState("")
-  const [fetchedReversalSupervisors, setFetchedReversalSupervisors] = useState<{ user: string; full_name: string }[]>([])
   const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(d?.property ?? "")
   const dateGov = datePreview?.discount_governance ?? null
   const dateSignOff = supervisorArgs(dateGov, dateSupervisor, datePin)
@@ -402,12 +402,22 @@ export default function ReservationDetail({
   const reversalNeedsCashierPin = Boolean(
     billedNights && !reversalBlocked && billedNights.requires?.cashier_pin && !cashierPinStatus?.unlocked,
   )
-  const reversalSupervisors =
-    (datePreview?.supervisors?.length ?? 0) > 0 ? datePreview!.supervisors! : fetchedReversalSupervisors
+  const reversalSupervisors = useMemo(
+    () => (billedNights?.audited_supervisors ?? []).filter((s) => s.has_pin !== false),
+    [billedNights],
+  )
   const reversalSigned =
     !reversalNeedsSupervisor ||
     (Boolean(reversalSupervisor) && Boolean(reversalSupervisorPin.trim()) && Boolean(reversalReason.trim()))
   const reversalCashierReady = !reversalNeedsCashierPin || Boolean(reversalCashierPin.trim())
+
+  useEffect(() => {
+    if (reversalSupervisors.length === 1) {
+      setReversalSupervisor((prev) => prev || reversalSupervisors[0].user)
+    } else if (reversalSupervisor && !reversalSupervisors.some((s) => s.user === reversalSupervisor)) {
+      setReversalSupervisor("")
+    }
+  }, [reversalSupervisors, reversalSupervisor])
 
   useEffect(() => {
     return () => {
@@ -447,27 +457,6 @@ export default function ReservationDetail({
       previewReqSeq.current++
     }
   }, [name, ci, co, datesDiffer, datesValid, planDiffers, plan, previewVersion])
-
-  useEffect(() => {
-    if (!reversalNeedsSupervisor || !d?.property) return
-    if ((datePreview?.supervisors?.length ?? 0) > 0) return
-    let live = true
-    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", {
-      property: d.property,
-    })
-      .then((list) => {
-        if (!live) return
-        const next = Array.isArray(list) ? list : []
-        setFetchedReversalSupervisors(next)
-        if (next.length === 1) setReversalSupervisor((prev) => prev || next[0].user)
-      })
-      .catch(() => {
-        if (live) setFetchedReversalSupervisors([])
-      })
-    return () => {
-      live = false
-    }
-  }, [reversalNeedsSupervisor, d?.property, datePreview?.supervisors])
 
   // editable special requests
   const [req, setReq] = useState<string>("")

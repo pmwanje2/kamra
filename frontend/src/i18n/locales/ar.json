@@ -8114,5 +8114,10 @@
   "Some rooms are blocked and cannot move until their closed bills are resolved.": "بعض الغرف محجوبة ولا يمكن نقل تواريخها قبل تسوية فواتيرها المغلقة.",
   "This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.": "تم تدقيق هذه الليلة بالفعل. يلزم اعتماد المالية أو مدير الفندق مع ذكر السبب وإدخال رقم PIN.",
   "Already billed": "مفوتر بالفعل",
-  "Travel agent folio": "فاتورة وكيل السفر"
+  "Travel agent folio": "فاتورة وكيل السفر",
+  "Guest folio": "فاتورة النزيل",
+  "Move {v0} room(s) to {v1} → {v2}? Each room's price is worked out again for the new dates.": "نقل {v0} غرفة (غرف) إلى {v1} → {v2}؟ يُعاد احتساب سعر كل غرفة وفق التواريخ الجديدة.",
+  "Supervisor user": "مستخدم المشرف",
+  "Select a supervisor": "اختر مشرفًا",
+  "Confirm correction": "تأكيد التصحيح"
 }
