@@ -8008,5 +8008,7 @@
   "Variance — action required": "فرق — يلزم اتخاذ إجراء",
   "Finance or Night Auditor must run the close.": "يجب أن تنفّذ الإدارة المالية أو المدقق الليلي عملية الإقفال.",
   "Accounting is kept in external books.": "تُمسك الحسابات في دفاتر خارجية.",
-  "Accounting GL control balances agree.": "أرصدة حسابات المراقبة في دفتر الأستاذ العام متطابقة."
+  "Accounting GL control balances agree.": "أرصدة حسابات المراقبة في دفتر الأستاذ العام متطابقة.",
+  "No public rate": "لا يوجد سعر عام",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · متبقٍ {v2} · {v3}"
 }

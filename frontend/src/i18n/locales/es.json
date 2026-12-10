@@ -8044,5 +8044,7 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Una cuenta se contabilizó en otro establecimiento. Corrija el asiento. No se puede aprobar.",
   "Finance or Night Auditor must run the close.": "Finanzas o el auditor nocturno debe realizar el cierre.",
   "Accounting is kept in external books.": "La contabilidad se lleva en libros externos.",
-  "Accounting GL control balances agree.": "Los saldos de las cuentas de control del libro mayor coinciden."
+  "Accounting GL control balances agree.": "Los saldos de las cuentas de control del libro mayor coinciden.",
+  "No public rate": "Sin tarifa pública",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · disponibles: {v2} · {v3}"
 }

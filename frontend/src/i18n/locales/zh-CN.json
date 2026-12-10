@@ -7978,5 +7978,7 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "一笔账单已过账到其他酒店。请更正过账，此项无法审批。",
   "Finance or Night Auditor must run the close.": "须由财务人员或夜审员执行日结。",
   "Accounting is kept in external books.": "会计记录保存在外部账簿中。",
-  "Accounting GL control balances agree.": "总账控制账户余额一致。"
+  "Accounting GL control balances agree.": "总账控制账户余额一致。",
+  "No public rate": "无公开房价",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · 剩 {v2} · {v3}"
 }

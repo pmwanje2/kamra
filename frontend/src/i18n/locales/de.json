@@ -1463,5 +1463,7 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Eine Rechnung wurde auf einen anderen Betrieb gebucht. Korrigieren Sie die Buchung. Eine Freigabe ist ausgeschlossen.",
   "Finance or Night Auditor must run the close.": "Die Finanzabteilung oder der Nachtauditor muss den Tagesabschluss durchführen.",
   "Accounting is kept in external books.": "Die Buchhaltung wird extern geführt.",
-  "Accounting GL control balances agree.": "Die Kontrollsalden im Hauptbuch stimmen überein."
+  "Accounting GL control balances agree.": "Die Kontrollsalden im Hauptbuch stimmen überein.",
+  "No public rate": "Kein öffentlicher Tarif",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · {v2} verfügbar · {v3}"
 }

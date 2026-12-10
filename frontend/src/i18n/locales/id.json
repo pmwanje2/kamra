@@ -1463,5 +1463,7 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Tagihan dibukukan ke properti lain. Perbaiki pencatatannya karena transaksi ini tidak dapat disetujui.",
   "Finance or Night Auditor must run the close.": "Bagian Keuangan atau Auditor Malam harus menjalankan penutupan hari.",
   "Accounting is kept in external books.": "Pembukuan dilakukan di luar sistem.",
-  "Accounting GL control balances agree.": "Saldo akun kontrol buku besar cocok."
+  "Accounting GL control balances agree.": "Saldo akun kontrol buku besar cocok.",
+  "No public rate": "Tidak ada tarif publik",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · tersisa {v2} · {v3}"
 }

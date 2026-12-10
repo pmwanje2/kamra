@@ -2165,5 +2165,7 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Naitala ang isang singil sa ibang property. Itama ang pagkakatala dahil hindi ito maaaring aprubahan.",
   "Finance or Night Auditor must run the close.": "Dapat isagawa ng Finance o ng Night Auditor ang pagsasara ng araw.",
   "Accounting is kept in external books.": "Sa mga panlabas na aklat itinatala ang mga transaksiyon sa accounting.",
-  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger."
+  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger.",
+  "No public rate": "Walang pampublikong presyo",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · {v2} natitira · {v3}"
 }
