@@ -16914,6 +16914,21 @@ def property_locale(property: str | None = None):
 		vocab["outlet_payment_modes"] = [m for m in vocab["outlet_payment_modes"] if m in allowed_set]
 		if t_modes is not None:
 			t_modes = [row for row in t_modes if row["mode"] in allowed_set]
+	prop_inclusive = bool(cint(prop.get("rates_include_tax")))
+	before_msg = len(getattr(frappe.local, "message_log", None) or [])
+	try:
+		resolved_tax_basis = tax_basis(property)
+	except Exception as exc:
+		if getattr(frappe.local, "message_log", None):
+			del frappe.local.message_log[before_msg:]
+		resolved_tax_basis = {
+			"determined": False,
+			"inclusive": prop_inclusive,
+			"rate": 0,
+			"label": "",
+			"source": "property",
+			"reason": str(exc).strip() or type(exc).__name__,
+		}
 	return {**loc, **vocab,
 	        "cashier_allowed_modes": allowed,
 	        "date_format": date_fmt,
@@ -16923,7 +16938,8 @@ def property_locale(property: str | None = None):
 	        "integrations": integrations(pack),
 	        "tender_modes": t_modes,
 	        "fx_currencies": list_setting(property, "fx_currencies"),
-	        "tax_basis": tax_basis(property),
+	        "rates_include_tax": prop_inclusive,
+	        "tax_basis": resolved_tax_basis,
 	        "erp_tax_managed": bool(erp_determines_tax()),
 	        # the rate the server puts on any food & beverage charge, whatever
 	        # rate the caller picked (_resolve_charge_gst) - so the folio's

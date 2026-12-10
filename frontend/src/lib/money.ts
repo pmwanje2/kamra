@@ -26,6 +26,7 @@ interface Locale {
   currency_decimals?: Record<string, number>
   date_format?: string | null
   tax_label: string
+  rates_include_tax?: boolean
   tax_basis?: TaxBasis | null
   erp_tax_managed?: boolean
   tax_id_label: string
@@ -160,6 +161,7 @@ export function loadLocale(): Promise<Locale> {
         cashier_allowed_modes: null,
         tender_modes: null,
         fx_currencies: [],
+        rates_include_tax: undefined,
         tax_basis: null,
         erp_tax_managed: false,
         ...l,
