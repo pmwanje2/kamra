@@ -3316,3 +3316,12 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,سيتم ترحيل مخصص الباقة المستهلك ({0}: {1}) إلى الفاتورة كرسوم زيادة.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,ستنتقل إضافة الباقة ({0}: {1}) إلى {2} لتتوافق مع الإقامة الأقصر.
 Service Night,ليلة الإقامة
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,يشارك {0} هذه الغرفة وفاتورته لتاريخ {1} مغلقة. صحّح تلك الفاتورة أولاً.
+A co-sharer's bill for {0} is closed. Correct that bill first.,فاتورة أحد الشركاء في الغرفة لتاريخ {0} مغلقة. صحّح تلك الفاتورة أولاً.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,لا يمكن تأخير تاريخ تسجيل الوصول لغرفة مشتركة بعد ترحيل الليالي. افصل المشاركة أو عدّل الفاتورة المشتركة أولاً.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,ليلة {0} هي ليلة مشتركة مدققة ولا يمكن إعادة تقسيمها تلقائياً. عدّل الفواتير المشتركة في المالية أولاً.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,يتطلب عكس ليلة مدققة مستخدم المالية أو مدير الفندق من شاشة الفندق.
+A reason is required to sign off this date change. It goes on the record.,يلزم ذكر سبب لاعتماد تغيير التاريخ هذا. سيتم تسجيله في السجل.
+Supervisor PIN is required to sign off this date change.,رمز PIN للمشرف مطلوب لاعتماد تغيير التاريخ هذا.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,لا يمكن لـ {0} اعتماد هذا. يجب أن يوقّع عليه مستخدم المالية أو مدير الفندق.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,يتعلق تغيير التاريخ هذا بفاتورة مغلقة تم إصدار إشعار دائن لها ويجب اعتماده من المالية أو مدير الفندق.

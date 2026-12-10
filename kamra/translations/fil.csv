@@ -234,3 +234,12 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Ang nagamit na package allowance ({0}: {1}) ay ipo-post sa bill bilang overage charge.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Ang package add-on ({0}: {1}) ay ililipat sa {2} upang tumugma sa pinaikling pananatili.
 Service Night,Gabi ng pananatili
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,Kahati ni {0} ang kuwartong ito at sarado na ang kanyang bill para sa {1}. Ayusin muna ang bill na iyon.
+A co-sharer's bill for {0} is closed. Correct that bill first.,Sarado na ang bill ng isang kahati sa kuwarto para sa {0}. Ayusin muna ang bill na iyon.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,Hindi maaaring iurong nang mas huli ang check-in sa pinagsasaluhang kuwarto kapag may nai-post nang gabi. Ihiwalay muna ang share o ayusin ang pinagsasaluhang bill.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,Ang gabi ng {0} ay na-audit nang pinagsasaluhang gabi at hindi awtomatikong mahahati muli. Ayusin muna ang mga pinagsasaluhang bill sa Finance.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,Ang pag-reverse ng na-audit na gabi ay nangangailangan ng Finance o Hotel Admin sa screen ng hotel.
+A reason is required to sign off this date change. It goes on the record.,Kinakailangan ng dahilan upang aprubahan ang pagbabagong ito ng petsa. Itatala ito sa rekord.
+Supervisor PIN is required to sign off this date change.,Kinakailangan ang PIN ng supervisor upang aprubahan ang pagbabagong ito ng petsa.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,Hindi maaaring aprubahan ito ni {0}. Kinakailangang lagdaan ito ng Finance o Hotel Admin.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Ang pagbabagong ito ng petsa ay may kasamang na-credit na saradong invoice at dapat aprubahan ng Finance o Hotel Admin.

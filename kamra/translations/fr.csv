@@ -3437,3 +3437,12 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.
 Service Night,Nuitée de séjour
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} partage cette chambre et sa facture du {1} est clôturée. Corrigez d'abord cette facture.
+A co-sharer's bill for {0} is closed. Correct that bill first.,La facture d'un co-occupant pour le {0} est clôturée. Corrigez d'abord cette facture.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,Impossible de reporter l'arrivée sur une chambre partagée après l'imputation de nuits. Dissociez le partage ou ajustez d'abord la facture partagée.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,La nuit du {0} est une nuit partagée auditée et ne peut pas être répartie de nouveau automatiquement. Ajustez d'abord les factures partagées en Finance.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,L'annulation d'une nuit auditée nécessite un utilisateur Finance ou Administrateur hôtelier sur l'écran de l'hôtel.
+A reason is required to sign off this date change. It goes on the record.,Un motif est requis pour valider ce changement de dates. Il est enregistré dans le journal.
+Supervisor PIN is required to sign off this date change.,Le code PIN du superviseur est requis pour valider ce changement de dates.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} ne peut pas approuver cette opération. Un utilisateur Finance ou Administrateur hôtelier doit la valider.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Ce changement de dates concerne une facture clôturée ayant fait l'objet d'un avoir et doit être validé par la Finance ou l'Administrateur hôtelier.
