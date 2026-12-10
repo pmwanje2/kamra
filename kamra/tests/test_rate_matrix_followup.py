@@ -445,14 +445,16 @@ class ThreeDecimalReadersTest(QuotePatches, RateMatrixHarness):
 		self.assertEqual(bs["assets_total"], 35.832)
 		self.assertEqual(bs["net"], 23.888)
 
-		# _revenue preserves 3 decimals on KWD
+		# Books takes earned room revenue from the canonical basis, at KWD precision.
 		def rev_sql(query, params=None, as_dict=False):
-			if "GROUP BY fc.charge_type" in query:
-				return [Doc(charge_type="Room", amount=22.755)]
-			return [(0.0,)]
+			return [] if as_dict else [(0.0,)]
 
 		self.frappe.db.sql = rev_sql
-		rev = self.books._revenue("KWD Hotel", "2026-11-01", "2026-11-30")
+		with patch.object(
+			self.books.basis, "room_revenue", return_value={"earned": 22.755, "billed": 0.0}
+		) as basis:
+			rev = self.books._revenue("KWD Hotel", "2026-11-01", "2026-11-30")
+		basis.assert_called_once_with("KWD Hotel", "2026-11-01", "2026-11-30")
 		self.assertEqual(rev["rooms"], 22.755)
 
 
