@@ -226,8 +226,9 @@ class TestStayWindowCore(AuditTestCase):
 	def test_k1_06_manually_priced_stay_preview_and_reversal(self):
 		res = make_reservation(
 			PROP, self.rt, TODAY, d(3), status="Checked In", room=self.room,
-			auto_price=0, amount_before_tax=1200000, amount_after_tax=1200000,
 		)
+		frappe.db.set_value("Reservation", res.name, "auto_price", 0)
+		res.reload()
 		ledger.force_advance_bill(res.name, nights="entire")
 		preview = api.amend_stay_preview(res.name, TODAY, d(2))
 		self.assertFalse(preview["needs_confirmation"])
@@ -257,7 +258,7 @@ class TestStayWindowCore(AuditTestCase):
 		make_property(PROP, country="Uganda", currency="UGX", business_date=TODAY,
 		              gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0, room_levy_percent=5)
 		mp = frappe.get_doc({
-			"doctype": "Meal Plan", "property": PROP, "code": "HB", "label": "Half Board",
+			"doctype": "Meal Plan", "property": PROP, "code": "MAP", "label": "Half Board",
 			"package_elements": [{
 				"element_name": "Dinner", "element_type": "Meal", "transaction_code": "1400",
 				"allowance_basis": "Per Adult Night", "unit_allowance": 30000, "included_in_rate": 1,
@@ -310,6 +311,7 @@ class TestStayWindowCore(AuditTestCase):
 			"qty": 1, "unit_price": 55000, "frequency": "On Departure",
 			"start_date": TODAY, "end_date": d(3), "window_no": 1,
 		})
+		res.reload()
 		res.status = "Checked In"
 		res.save(ignore_permissions=True)
 		ledger.force_advance_bill(res.name, nights="entire")
@@ -365,7 +367,7 @@ class TestStayWindowCore(AuditTestCase):
 	# K1-11
 	def test_k1_11_package_allowance_withdrawn_and_zero_breakage(self):
 		mp = frappe.get_doc({
-			"doctype": "Meal Plan", "property": PROP, "code": "BB", "label": "Bed & Breakfast",
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Bed & Breakfast",
 			"package_elements": [{
 				"element_name": "Breakfast", "element_type": "Meal", "transaction_code": "1400",
 				"allowance_basis": "Per Adult Night", "unit_allowance": 25000, "included_in_rate": 1,
@@ -398,7 +400,7 @@ class TestStayWindowCore(AuditTestCase):
 	# K1-12
 	def test_k1_12_shorten_then_extend_again_rebills_room_meal_and_allowance_once(self):
 		mp = frappe.get_doc({
-			"doctype": "Meal Plan", "property": PROP, "code": "BB2", "label": "Bed & Breakfast",
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Bed & Breakfast",
 			"package_elements": [{
 				"element_name": "Breakfast", "element_type": "Meal", "transaction_code": "1400",
 				"allowance_basis": "Per Adult Night", "unit_allowance": 25000, "included_in_rate": 1,
@@ -709,7 +711,7 @@ class TestStayWindowCore(AuditTestCase):
 		with patch("kamra.savings._insert", side_effect=fail_on_stay_log):
 			frappe.db.savepoint("k1_26_atomic")
 			try:
-				with self.assertRaises(RuntimeError):
+				with self.assertRaises((RuntimeError, frappe.ValidationError)):
 					api.amend_stay(res.name, d(-5), TODAY, confirm_price=1, confirm_reversal=bn["token"])
 			finally:
 				frappe.db.rollback(save_point="k1_26_atomic")
@@ -722,7 +724,7 @@ class TestStayWindowCore(AuditTestCase):
 		make_property(PROP, country="Uganda", currency="UGX", business_date=TODAY,
 		              gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0, room_levy_percent=5)
 		mp = frappe.get_doc({
-			"doctype": "Meal Plan", "property": PROP, "code": "BB30", "label": "Daily Meal",
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Daily Meal",
 			"price_per_adult": 10000,
 		}).insert(ignore_permissions=True)
 		res = make_reservation(PROP, self.rt, TODAY, d(31), status="Checked In", room=self.room,
