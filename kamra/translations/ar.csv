@@ -3317,6 +3317,12 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,ستنتقل إضافة الباقة ({0}: {1}) إلى {2} لتتوافق مع الإقامة الأقصر.
 Service Night,ليلة الإقامة
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,KMR-DEP-001: في هذا الفندق، يتم استرداد مبلغ التأمين عبر طلب استرداد. استخدم التأمين ← طلب استرداد؛ ويوافق عليه شخص ثانٍ. لم يُدفع أي مبلغ.
+Front Desk May Close Day,يسمح للاستقبال بإغلاق اليوم
+"KMR-NA-001: Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin. Nothing was changed.",KMR-NA-001: يتطلب تجاوز فحص نهاية اليوم المانع وجود مدقق ليلي أو المالية أو مدير الفندق. لم يتم تغيير أي شيء.
+"KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: لا يمكنك اعتماد درج النقد المفتوح الخاص بك. أغلقه أو اطلب من مدقق ليلي آخر.
+KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: إغلاق اليوم يتطلب مدققًا ليليًا في هذا الفندق.
+"KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004: لا يمكن للمساعد الآلي تجاوز فحص نهاية اليوم المانع. اطلب من مدقق ليلي أو المالية أو مدير الفندق مراجعته واعتماده من شاشة الفندق. لم يتم تغيير أي شيء.
+No public rate,لا يوجد سعر عام
 Arrival date in the future,تاريخ الوصول في المستقبل
 Check-In Room Readiness,جاهزية الغرفة عند تسجيل الوصول
 "KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001: الغرفة {0} حالتها {1}. أدخل سبب تجاوز المشرف، أو اطلب من التدبير المنزلي تحديثها إلى {2} قبل تسجيل الوصول. لم يتغير شيء.

@@ -495,13 +495,16 @@ export interface Snapshot {
 export interface CalendarCell {
   date: string
   available: number
-  rate: number
+  rate: number | null
+  rate_label?: string | null
 }
 
 export interface CalendarRow {
   room_type: string
   room_type_name: string
   total_rooms: number
+  rate_plan?: string | null
+  rate_plan_label?: string | null
   cells: CalendarCell[]
 }
 
@@ -509,6 +512,9 @@ export interface CalendarData {
   start: string
   days: number
   dates: string[]
+  rate_plan?: string | null
+  rate_plan_label?: string | null
+  currency?: string | null
   room_types: CalendarRow[]
 }
 

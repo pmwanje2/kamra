@@ -56,6 +56,7 @@ from kamra.outlet_checks import pack_outlet_cache
 AUDIT_ROLES = ("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Hotel Admin", "Kamra Agent")
 AUDIT_READ_ROLES = (*AUDIT_ROLES, *audit_run_access.READ_ONLY_ROLES)
 GL_VARIANCE_OVERRIDE_ROLES = ("Finance", "Hotel Admin")
+NA_OVERRIDE_ROLES = ("Night Auditor", "Finance", "Accounts Manager", "Hotel Admin")
 
 RUN_AND_REPORT = "Run and report exceptions"
 HOLD_AND_ALERT = "Hold and alert"
@@ -1677,6 +1678,14 @@ def blocker_summary(blockers: list[dict]) -> str:
 	return "; ".join(f"{check['title']}: {detail(check)}" for check in blockers)
 
 
+def _open_till_sessions(check: dict) -> list[str]:
+	return sorted({
+		str(item.get("session")).strip()
+		for item in (check.get("items") or [])
+		if isinstance(item, dict) and str(item.get("session") or "").strip()
+	})
+
+
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
                          by: str | None = None, auto: bool = False) -> list[dict]:
 	for check in blockers:
@@ -1691,6 +1700,8 @@ def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
 		"at": at, "auto": 1 if auto else 0,
 		**({"gl_variance_override": True, "category": c.get("category"), "evidence": _gl_approval_evidence(c)}
 		   if c["key"] == "gl_control_tieout" and not auto else {}),
+		**({"sessions": _open_till_sessions(c)}
+		   if c["key"] == "open_tills" and not auto else {}),
 	} for c in blockers if c["key"] in keys]
 
 
@@ -1711,23 +1722,134 @@ def _approval_evidence_changed(check: dict, row: dict) -> bool:
 	return _gl_approval_evidence(check) != (row.get("evidence") or None)
 
 
+def _has_na_override_role(user: str | None = None) -> bool:
+	from kamra.authz import ADMIN
+	return bool((set(NA_OVERRIDE_ROLES) | set(ADMIN)) & set(frappe.get_roles(user)))
+
+
+def _user_is_agent(user: str | None = None) -> bool:
+	if user is None:
+		from kamra.approval_policy import is_agent_origin
+		return is_agent_origin()
+	return user != "Administrator" and "Kamra Agent" in frappe.get_roles(user)
+
+
+def can_acknowledge_checks(user: str | None = None) -> bool:
+	"""May `user` (default: current session) acknowledge a non-GL blocking check?"""
+	return not _user_is_agent(user) and _has_na_override_role(user)
+
+
+def _owns_open_till(property: str, check: dict, user: str | None = None) -> bool:
+	actor_raw = user or frappe.session.user or ""
+	actor = actor_raw.strip().casefold()
+	if not actor:
+		return False
+	for item in check.get("items") or []:
+		if isinstance(item, dict) and (item.get("user") or "").strip().casefold() == actor:
+			return True
+	if check.get("truncated"):
+		return bool(frappe.db.exists("Cashier Session", {
+			"property": property, "status": "Open", "user": actor_raw,
+		}))
+	return False
+
+
+def validate_blocker_override(property: str, check: dict | None = None) -> None:
+	"""Enforce Night Audit SoD for overriding non-GL blocking checks."""
+	from kamra.approval_policy import is_agent_origin
+	if is_agent_origin():
+		frappe.throw(
+			_("KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. "
+			  "Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. "
+			  "Nothing was changed."),
+			frappe.PermissionError,
+		)
+	if not _has_na_override_role():
+		frappe.throw(
+			_("KMR-NA-001: Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin. "
+			  "Nothing was changed."),
+			frappe.PermissionError,
+		)
+	if check and check.get("key") == "open_tills" and _owns_open_till(property, check):
+		frappe.throw(
+			_("KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor."),
+			frappe.PermissionError,
+		)
+
+
+def can_close_day(property: str, user: str | None = None) -> bool:
+	"""May `user` close the business date for `property`?"""
+	from kamra.authz import ADMIN
+	roles = set(frappe.get_roles(user))
+	if cint(_setting(property, "front_desk_may_close_day")):
+		return bool(roles & (set(AUDIT_ROLES) | set(ADMIN)))
+	return bool(roles & (set(NA_OVERRIDE_ROLES) | set(ADMIN) | {"Kamra Agent"}))
+
+
+def assert_can_close_day(property: str) -> None:
+	if not can_close_day(property):
+		frappe.throw(
+			_("KMR-NA-003: Closing the day needs a Night Auditor on this hotel."),
+			frappe.PermissionError,
+		)
+
+
+def _annotate_check_permissions(property: str, checks: list[dict]) -> list[dict]:
+	may_ack = can_acknowledge_checks()
+	out = []
+	for check in checks:
+		row = dict(check)
+		if row.get("key") != "gl_control_tieout":
+			if row.get("key") == "open_tills":
+				owns = _owns_open_till(property, row)
+				row["owns_open_till"] = owns
+				row["can_acknowledge"] = may_ack and not owns
+			else:
+				row["can_acknowledge"] = may_ack
+		out.append(row)
+	return out
+
+
 def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]:
 	"""Return draft acknowledgements that still apply to the live checks."""
 	unverified_outlets = {c["key"] for c in checks if _unverified_outlet(c)}
+	open_tills = next((c for c in checks if c["key"] == "open_tills"), None)
 	gl = next((c for c in checks if c["key"] == "gl_control_tieout"), {})
 	verified_variance = (gl.get("severity") == "block" and gl.get("count") and not gl.get("unverified")
 	                     and gl.get("approvable") is not False and _tieout_permits_override(gl.get("summary") or {}))
-	return [
-		row for row in _loads(raw, []) if row["key"] not in unverified_outlets
-		if row["key"] != "gl_control_tieout" or (
-			verified_variance and row.get("gl_variance_override") is True
-			and not _approval_evidence_changed(gl, row)
-			and (row.get("evidence") or row.get("by") == frappe.session.user)
-			and not row.get("auto") and row.get("by")
-			and len((row.get("note") or "").strip()) >= 10
-			and can_override_gl_variance(property, row["by"])
-		)
-	]
+	out = []
+	for row in _loads(raw, []):
+		if row["key"] in unverified_outlets:
+			continue
+		if row["key"] == "gl_control_tieout":
+			if (
+				verified_variance and row.get("gl_variance_override") is True
+				and not _approval_evidence_changed(gl, row)
+				and (row.get("evidence") or row.get("by") == frappe.session.user)
+				and not row.get("auto") and row.get("by")
+				and len((row.get("note") or "").strip()) >= 10
+				and can_override_gl_variance(property, row["by"])
+			):
+				out.append(row)
+			continue
+		by = row.get("by")
+		if by and not can_acknowledge_checks(by):
+			continue
+		if row["key"] == "open_tills" and open_tills:
+			if by and _owns_open_till(property, open_tills, by):
+				continue
+			if open_tills.get("count"):
+				acked_sessions = row.get("sessions")
+				live_sessions = set(_open_till_sessions(open_tills))
+				if (
+					open_tills.get("truncated")
+					or not isinstance(acked_sessions, list)
+					or (live_sessions - {str(s).strip() for s in acked_sessions})
+					or cint(open_tills.get("count")) > cint(row.get("count"))
+				):
+					continue
+		out.append(row)
+	return out
 
 
 # --- endpoints -----------------------------------------------------------------
@@ -1774,6 +1896,8 @@ def night_audit_precheck(property: str):
 		"checks": checks,
 		"blockers": blockers,
 		"can_run": not blockers,
+		"can_close": can_close_day(property),
+		"can_acknowledge": can_acknowledge_checks(),
 		"already_ran": bool(frappe.db.exists(
 			"Night Audit Run", {"property": property, "business_date": bd,
 			                    "status": ("!=", "Draft")})),
@@ -2922,6 +3046,9 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		"stuck_date": stuck,
 		"open_business_date": get_business_date(property),
 		"can_recover": _can_recover_business_date(),
+		"can_acknowledge": can_acknowledge_checks(),
+		"can_close": can_close_day(property),
+		"front_desk_may_close_day": cint(_setting(property, "front_desk_may_close_day")),
 	}
 	if audit:
 		# a finished run: the wizard resumes at its reports
@@ -2962,7 +3089,7 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	checks = run_checks(property, bd)
 	state = _loads(run.eod_state, {})
 	acks = draft_acknowledgements(property, checks, run.acknowledgements)
-	checks = _redact_check_figures(checks)
+	checks = _annotate_check_permissions(property, _redact_check_figures(checks))
 	sessions = _cashier_sessions(property, bd, warnings=base)
 	return {**base, "business_date": bd, "audit": draft, "ran": False,
 	        "status": "Draft", "current_step": cint(run.eod_step) or 1,
@@ -3012,6 +3139,10 @@ def eod_progress(property: str, step: int | None = None,
 	A blocked step cannot be marked done - acknowledge it first."""
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
+	if (key in ("run", "finalize") and status in ("done", "skipped")) or (
+		step is not None and cint(step) >= RUN_STEP
+	):
+		assert_can_close_day(property)
 	bd = _reviewed_business_date(property, business_date)
 	draft = _draft(property, bd, create=True)
 	doc = audit_run_access.load_for_operation(draft)
@@ -3053,6 +3184,8 @@ def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str
 	from kamra.crs import assert_property_access
 	from kamra.savings import log_action
 	assert_property_access(property)
+	if key != "gl_control_tieout":
+		validate_blocker_override(property)
 	reason = (reason or "").strip()
 	if len(reason) < 3:
 		frappe.throw(_("Give a reason for acknowledging this check."))
@@ -3072,6 +3205,8 @@ def eod_acknowledge(property: str, key: str, reason: str, expected_evidence: str
 	if check["severity"] != "block" or not check["count"]:
 		frappe.throw(_("{0} is not blocking the audit - nothing to "
 		               "acknowledge.").format(check["title"]))
+	if key != "gl_control_tieout":
+		validate_blocker_override(property, check)
 	draft = _draft(property, bd, create=True)
 	doc = audit_run_access.load_for_operation(draft)
 	acks = [a for a in _loads(doc.acknowledgements, []) if a["key"] != key]
@@ -3270,6 +3405,8 @@ def eod_overview():
 			"draft_step": cint(draft.eod_step) if draft else None,
 			"held": held,
 			"stuck_date": stuck, "can_recover": can_recover,
+			"can_close": can_close_day(p.name),
+			"front_desk_may_close_day": cint(_setting(p.name, "front_desk_may_close_day")),
 			"last_run": {"audit": last.name,
 			             "business_date": _iso(last.business_date),
 			             "status": last.status,
