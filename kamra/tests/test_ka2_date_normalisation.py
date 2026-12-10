@@ -1,5 +1,7 @@
 """Accounting dates for late postings and legacy advance billing."""
 
+from decimal import Decimal
+
 import frappe
 
 from kamra import audit_report, folio, ledger
@@ -35,7 +37,7 @@ class TestDateNormalisation(AuditTestCase):
 			dict(
 				posting_date=posted,
 				amount=amount,
-				total=amount,
+				total=fields.pop("total", amount),
 				transaction_code=ledger.code_for_charge_type(kind),
 				charge_type=kind,
 				**fields,
@@ -325,3 +327,94 @@ class TestDateNormalisation(AuditTestCase):
 
 	def test_historical_partial_split_without_lineage_preserves_move_day_proof(self):
 		self.assert_historical_move_unresolved("SPLIT", 40)
+
+	def assert_taxed_historical_move(self, kind, base, expected_reversal):
+		from kamra.patches.v48.normalise_blank_stay_date_charges import execute
+
+		doc = self.window(currency="USD")
+		target = frappe.get_doc("Folio", folio.open_window(reservation=doc.reservation, window_no=2))
+		moved = Decimal(base)
+		original = moved * 2 if kind == "SPLIT" else moved
+		tax = Decimal("0.05")
+
+		def taxed_charge(window, amount, billed):
+			return self.charge(
+				window,
+				billed=billed,
+				qty=1,
+				rate=amount,
+				amount=amount,
+				gst_rate=5,
+				gst_amount=amount * tax,
+				total=amount * (1 + tax),
+				description="Taxed night",
+			)
+
+		# The original folio and ledger agree on Dec 3. Only the move was entered on Dec 2.
+		source = taxed_charge(doc, original, THIRD)
+		source_entry = frappe.db.get_value("Folio Ledger Entry", {"source_name": source})
+		if kind == "TRANSFER":
+			frappe.db.delete("Folio Charge", {"name": source})
+		else:
+			remainder = original - moved
+			frappe.db.set_value(
+				"Folio Charge",
+				source,
+				{
+					"rate": remainder,
+					"amount": remainder,
+					"gst_amount": remainder * tax,
+					"total": remainder * (1 + tax),
+				},
+			)
+		gross = moved * (1 + tax)
+		# Pre-lineage reverse_ledger_for_charge rounded its float net to two places.
+		rounded = round(float(gross), 2)
+		self.assertEqual(rounded, expected_reversal)
+		ledger.write_ledger_entry(
+			property=doc.property,
+			folio=doc.name,
+			ledger="Guest",
+			credit=rounded,
+			description=f"{kind}: to {target.name}",
+			reversal_of=source_entry,
+			transaction_code=ledger.code_for_charge_type("Room"),
+			source_doctype="Folio Charge",
+			source_name=source,
+			business_date=SECOND,
+		)
+		child = taxed_charge(target, moved, SECOND)
+		debit = frappe.db.get_value("Folio Ledger Entry", {"source_name": child}, "debit")
+		self.assertEqual(Decimal(str(debit)), gross)
+		self.assertNotEqual(float(debit), rounded)
+
+		def daily_variances():
+			return [
+				audit_report._period(doc.property, "Day", day, day, 1)["departmental_reconciliation"][
+					"variance"
+				]
+				for day in (FIRST, SECOND, THIRD)
+			]
+
+		self.assertEqual(daily_variances(), [0, 0, 0])
+		preview = execute(folio=target.name, dry_run=True)
+		self.assertEqual(daily_variances(), [0, 0, 0])
+		applied = execute(folio=target.name)
+		self.assertEqual(daily_variances(), [0, 0, 0])
+		for result in (preview, applied):
+			self.assertEqual((result["candidate_count"], result["updated"]), (0, 0))
+			self.assertEqual(result["skipped"], [{"charge": child, "reason": "historical transfer or split"}])
+		# The adjacent cent belongs to a different charge even on the same window and move day.
+		other = taxed_charge(target, moved + Decimal("0.01"), SECOND)
+		self.assertEqual(
+			[r["charge"] for r in execute(folio=target.name, dry_run=True)["candidates"]], [other]
+		)
+
+	def test_taxed_historical_transfer_rounds_destination_debit(self):
+		self.assert_taxed_historical_move("TRANSFER", "95.24", 100.00)
+
+	def test_taxed_historical_split_rounds_destination_debit(self):
+		self.assert_taxed_historical_move("SPLIT", "95.24", 100.00)
+
+	def test_taxed_historical_transfer_rounds_source_bound_up(self):
+		self.assert_taxed_historical_move("TRANSFER", "95.16", 99.92)
