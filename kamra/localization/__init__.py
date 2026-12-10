@@ -454,6 +454,17 @@ def cash_denominations(pack) -> list[float]:
 
 
 OUTLET_TENDER_TYPES = ("Cash", "Card", "Instant")
+REFERENCE_REQUIRED_TENDER_TYPES = ("Instant", "Bank Transfer", "Card")
+
+
+def tender_requires_reference(property: str | None, mode: str | None) -> bool:
+	"""True when a payment in `mode` requires an external reference number
+	(Card, Instant / wallet, or Bank Transfer)."""
+	if not mode:
+		return False
+	from kamra.masters import payment_tender_type
+
+	return payment_tender_type(mode, property) in REFERENCE_REQUIRED_TENDER_TYPES
 
 
 def outlet_payment_modes(pack, property: str | None = None) -> list[str]:

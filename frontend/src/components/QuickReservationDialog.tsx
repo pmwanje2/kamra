@@ -25,6 +25,7 @@ import {
   type Stay,
 } from "../lib/quickReservation"
 import { currencyText } from "./ContractTariff"
+import { tenderNeedsReference } from "../lib/tender"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
 import DepositPanel, { type DepositState } from "./DepositPanel"
 import GuestQuickFields from "./quick/GuestQuickFields"
@@ -152,7 +153,7 @@ export default function QuickReservationDialog({
   const requiresInspection = Boolean(
     options?.property?.requires_inspection ?? options?.requires_inspection,
   )
-  const blocked = s.rooms
+  const roomBlocked = s.rooms
     .map((r, i) => {
       const q = rows[i]
       if (
@@ -195,6 +196,14 @@ export default function QuickReservationDialog({
       )
     })
     .find(Boolean)
+  const blocked =
+    roomBlocked ||
+    (s.mode === "Walk-in" &&
+    s.payment_amount > 0 &&
+    tenderNeedsReference(loc, s.payment_mode) &&
+    !s.payment_reference.trim()
+      ? "Enter the transaction reference"
+      : undefined)
   const homeAmounts = rows.map((quote, i) =>
     s.rooms[i].fixed_rate ? quote.fixed_rate?.total_home : quote.amount_after_tax,
   )
@@ -401,6 +410,8 @@ export default function QuickReservationDialog({
               <MoreDetailsDrawer
                 stay={s}
                 previews={(current ?? result)?.rows.map((q) => q.fixed_rate) ?? []}
+                totalHome={totalHome}
+                settlementQuote={fx}
                 {...{ options, change }}
               />
             )}

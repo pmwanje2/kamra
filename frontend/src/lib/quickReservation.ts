@@ -139,6 +139,7 @@ export function newStay(initial: BookingInitial) {
     id_type: "",
     payment_mode: "",
     payment_amount: 0,
+    payment_reference: "",
     currency: "",
     quote_id: "",
     discount_value: 0,
@@ -668,6 +669,7 @@ export function bookingRequest(
         id_number: s.id_number || undefined,
         payment_mode: s.payment_amount ? s.payment_mode : undefined,
         payment_amount: s.payment_amount,
+        payment_reference: s.payment_amount ? s.payment_reference.trim() || undefined : undefined,
         currency: s.currency || undefined,
         quote_id: s.quote_id || undefined,
         ...(r.dirtyRoomReason?.trim()

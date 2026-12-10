@@ -8275,14 +8275,26 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	discount (supervisor_user + supervisor_pin above the desk's limit), as in
 	create_booking - priced before the money is taken."""
 	from kamra.crs import assert_property_access
-	from kamra.localization import assert_payment_mode, validate_id_type
+	from kamra.localization import (
+		assert_payment_mode,
+		tender_requires_reference,
+		validate_id_type,
+	)
 	assert_property_access(property)
 
 	amount = float(payment_amount or 0)
 	if amount < 0:
 		frappe.throw(_("Payment amount cannot be negative."))
+	payment_reference = (payment_reference or "").strip() or None
 	if amount:
 		assert_payment_mode(property, payment_mode, currency, pack_only=True)
+		if tender_requires_reference(property, payment_mode) and not payment_reference:
+			frappe.throw(
+				_(
+					"KMR-PAY-002: {0} needs the payment reference (slip, approval or transaction number) "
+					"before the booking is made. Nothing was booked."
+				).format(payment_mode)
+			)
 	validate_id_type(property, id_type)
 
 	from kamra.business_date import effective_walk_in_check_in
