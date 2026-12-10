@@ -499,3 +499,97 @@ class TestEarnedDayReports(AuditTestCase):
 				else:
 					by_room = {row["room"]: row for row in insights["rooms"]}
 					self.assertEqual((by_room[stay_room]["nights"], by_room[stay_room]["revenue"]), (1, 1000.0))
+
+	def test_room_insights_excludes_pre_inventory_imported_stays_without_room(self):
+		"""P1-1: Imported past Checked Out stays with no room before rooms existed must not inflate occupancy."""
+		from kamra import migrate
+
+		make_property(PROP_A, business_date="2026-12-20", currency="USD")
+		rt = make_room_type(PROP_A, "STD", base_price=100)
+		rt_name = frappe.db.get_value("Room Type", rt, "room_type_name")
+		for num in ("101", "102", "103", "104"):
+			room = make_room(PROP_A, rt, num)
+			frappe.db.set_value("Room", room, "inventory_from_date", "2026-12-15")
+
+		# Import 10 five-night past Checked Out stays (50 room nights) with no room assigned, before 2026-12-15.
+		rows = [
+			"Guest Name,Mobile No,Room Type,Arrival Date,Departure Date,Adult,Child,Total Amount,Reservation Status,Business Source"
+		]
+		for i in range(10):
+			rows.append(
+				f"Imported Guest {i},+256700100{i:03d},{rt_name},2026-12-01,2026-12-06,1,0,500,Checked Out,Direct"
+			)
+		result = migrate.run_import(PROP_A, "\n".join(rows) + "\n", "auto")
+		self.assertEqual(result["created"], 10, result)
+		self.assertEqual(result["errors"], [], result)
+
+		insights = rooms._compute_insights(PROP_A, 30, getdate("2026-12-20"), True)
+		self.assertEqual(insights["summary"]["occupancy_pct"], 0.0)
+
+	def test_custom_occupancy_unreplayable_move_and_unattributed_room_charge(self):
+		"""P2-1 & P3-1: Unreplayable moves must not merge or drop stays; manual Room charge without stay is skipped."""
+		# P2-1a: moved into a room another guest occupied on that closed night -> 2 rooms (66.7%), not 1 (33.3%)
+		make_property(PROP_A, business_date=NIGHTS[0], currency="USD")
+		rt = make_room_type(PROP_A)
+		r1, r2, r3 = (make_room(PROP_A, rt, n) for n in ("101", "102", "103"))
+		for room in (r1, r2, r3):
+			frappe.db.set_value("Room", room, "inventory_from_date", NIGHTS[0])
+		stay_a = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r2)
+		stay_b = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r1)
+		self.line(frappe.get_doc("Folio", guest_folio(stay_a.name)), "Room", 1000, NIGHTS[0])
+		self.line(frappe.get_doc("Folio", guest_folio(stay_b.name)), "Room", 1000, NIGHTS[0])
+		frappe.db.set_value("Reservation", stay_b.name, "room", r2)
+		self._log_room_move(stay_b.name, r1, r2, effective_date=None)
+
+		# P3-1: a Room charge posted by hand to a master folio with no reservation must not add an occupied room
+		master = frappe.get_doc({
+			"doctype": "Folio", "property": PROP_A, "folio_type": "Group", "status": "Open",
+		}).insert(ignore_permissions=True)
+		master.append("charges", {
+			"posting_date": NIGHTS[0], "stay_date": NIGHTS[0], "charge_type": "Room",
+			"description": "Unattributed room fee", "qty": 1, "rate": 250, "amount": 250,
+			"gst_rate": 0, "auto_posted": 0,
+		})
+		master.save(ignore_permissions=True)
+
+		frappe.db.set_value("Property", PROP_A, "business_date", NIGHTS[1])
+		later = make_room(PROP_A, rt, "104")
+		frappe.db.set_value("Room", later, "inventory_from_date", NIGHTS[1])
+
+		closed_row = custom_reports._fetch_occupancy_by_day(PROP_A, NIGHTS[0], NIGHTS[0])[0]
+		self.assertEqual((closed_row["rooms_occupied"], closed_row["occupancy_pct"]), (2, 66.7))
+
+		# P2-1b: unreplayable move into a room that opened later must NOT drop stay_b
+		frappe.db.set_value("Reservation", stay_b.name, "room", later)
+		closed_row_later = custom_reports._fetch_occupancy_by_day(PROP_A, NIGHTS[0], NIGHTS[0])[0]
+		self.assertEqual((closed_row_later["rooms_occupied"], closed_row_later["occupancy_pct"]), (2, 66.7))
+
+	def test_room_insights_unreplayable_move_collision_and_later_room(self):
+		"""P2-2: Room Insights keeps property room_nights and occupancy when unreplayable move collides or moves to newer room."""
+		# P2-2a: collision with another guest in destination room r2
+		make_property(PROP_A, business_date=NIGHTS[0], currency="USD")
+		rt = make_room_type(PROP_A)
+		r1, r2, r3 = (make_room(PROP_A, rt, n) for n in ("101", "102", "103"))
+		for room in (r1, r2, r3):
+			frappe.db.set_value("Room", room, "inventory_from_date", NIGHTS[0])
+		stay_a = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r2)
+		stay_b = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r1)
+		self.line(frappe.get_doc("Folio", guest_folio(stay_a.name)), "Room", 1000, NIGHTS[0])
+		self.line(frappe.get_doc("Folio", guest_folio(stay_b.name)), "Room", 1000, NIGHTS[0])
+		frappe.db.set_value("Reservation", stay_b.name, "room", r2)
+		self._log_room_move(stay_b.name, r1, r2, effective_date=None)
+		frappe.db.set_value("Property", PROP_A, "business_date", NIGHTS[1])
+
+		ins_collision = rooms._compute_insights(PROP_A, 1, getdate(NIGHTS[1]), True)
+		self.assertEqual(ins_collision["summary"]["room_nights"], 2)
+		self.assertEqual(ins_collision["summary"]["occupancy_pct"], 66.7)
+		self.assertEqual(ins_collision["summary"]["revenue"], 2000.0)
+
+		# P2-2b: unreplayable move into a newly opened room (inventory_from_date > NIGHTS[0])
+		later = make_room(PROP_A, rt, "104")
+		frappe.db.set_value("Room", later, "inventory_from_date", NIGHTS[1])
+		frappe.db.set_value("Reservation", stay_b.name, "room", later)
+		ins_later = rooms._compute_insights(PROP_A, 1, getdate(NIGHTS[1]), True)
+		self.assertEqual(ins_later["summary"]["room_nights"], 2)
+		self.assertEqual(ins_later["summary"]["occupancy_pct"], 66.7)
+		self.assertEqual(ins_later["summary"]["revenue"], 2000.0)
