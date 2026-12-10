@@ -228,5 +228,21 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Tahanan kedaluwarsa dengan pembayaran {0}. Konfirmasi pemesanan atau kembalikan pembayaran sebelum melepaskan. Tidak ada perubahan.
 Not a held booking,Bukan pemesanan yang ditahan
 Payment held on reservation,Pembayaran ditahan pada reservasi
+A reason is required to void an audited night. It goes on the record.,Alasan diperlukan untuk membatalkan malam yang sudah diaudit. Ini akan dicatat.
+Advance bill only for active reservations.,Tagihan di muka hanya berlaku untuk reservasi aktif.
+Billed nights outside the stay,Malam ditagih di luar masa inap
+"Nights must be 'tonight', 'entire', or a positive number.","Malam harus berupa 'tonight', 'entire', atau angka positif."
+Reverse unused billed nights on the folio before closing the business date.,Balikkan malam ditagih yang tidak digunakan pada folio sebelum menutup tanggal bisnis.
+Supervisor PIN is required to void an audited night.,PIN supervisor diperlukan untuk membatalkan malam yang sudah diaudit.
+Unused billed night outside stay window reversed,Malam ditagih tidak terpakai di luar masa inap dibalikkan
+Unused-night recovery only applies to active or checked-out reservations.,Pemulihan malam yang tidak digunakan hanya berlaku untuk reservasi aktif atau sudah check-out.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,Tidak dapat mencatat log audit tagihan di muka. Pencatatan telah dibatalkan. Silakan coba lagi.
+Could not record the void audit log. The void was rolled back. Try again.,Tidak dapat mencatat log audit pembatalan. Pembatalan telah dikembalikan. Silakan coba lagi.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.",Malam tanggal {0} ada pada faktur {1} yang sudah diterbitkan. Terbitkan nota kredit sebesar {2} pada faktur tersebut sebagai gantinya.
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.",Malam tanggal {0} ada pada folio {1} yang sudah ditutup. Buka kembali folio atau terbitkan nota kredit sebesar {2} sebagai gantinya.
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,Malam yang ditagih di luar tanggal menginap berada pada folio yang sudah ditutup atau difakturkan dan tidak dapat dibalik secara otomatis.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,Ada malam yang ditagih di luar tanggal menginap. Konfirmasikan pembalikan sebelum melanjutkan.
+A reason is required to reverse an audited night. It goes on the record.,Alasan diperlukan untuk membalik malam yang sudah diaudit. Alasan ini akan dicatat.
+Supervisor PIN is required to reverse an audited night.,PIN supervisor diperlukan untuk membalik malam yang sudah diaudit.
 Confirm the nightly rate,Konfirmasi tarif per malam
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} setara dengan {2} per malam, {3}% dari tarif terbitan {4}. Periksa jumlah dan mata uangnya, lalu konfirmasi tarif. Tidak ada yang dipesan."

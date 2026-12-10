@@ -228,5 +228,21 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Haltefrist mit {0} Zahlung abgelaufen. Bestätigen Sie die Buchung oder erstatten Sie die Zahlung vor der Freigabe. Es wurde nichts geändert.
 Not a held booking,Keine gehaltene Buchung
 Payment held on reservation,Zahlung auf der Reservierung hinterlegt
+A reason is required to void an audited night. It goes on the record.,Zum Stornieren einer geprüften Nacht ist eine Begründung erforderlich. Sie wird protokolliert.
+Advance bill only for active reservations.,Vorausrechnungen sind nur für aktive Buchungen möglich.
+Billed nights outside the stay,Berechnete Nächte außerhalb des Aufenthalts
+"Nights must be 'tonight', 'entire', or a positive number.","Die Nächte müssen 'tonight', 'entire' oder eine positive Zahl sein."
+Reverse unused billed nights on the folio before closing the business date.,"Stornieren Sie nicht genutzte berechnete Nächte auf dem Folio, bevor Sie den Geschäftstag abschließen."
+Supervisor PIN is required to void an audited night.,Zum Stornieren einer geprüften Nacht ist eine Vorgesetzten-PIN erforderlich.
+Unused billed night outside stay window reversed,Nicht genutzte berechnete Nacht außerhalb des Aufenthaltszeitraums storniert
+Unused-night recovery only applies to active or checked-out reservations.,Die Korrektur nicht genutzter Nächte gilt nur für aktive oder ausgecheckte Buchungen.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,Das Prüfprotokoll für die Vorausabrechnung konnte nicht gespeichert werden. Die Buchung wurde rückgängig gemacht. Bitte versuchen Sie es erneut.
+Could not record the void audit log. The void was rolled back. Try again.,Das Prüfprotokoll für die Stornierung konnte nicht gespeichert werden. Die Stornierung wurde rückgängig gemacht. Bitte versuchen Sie es erneut.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.","Die Nacht vom {0} steht auf Rechnung {1}, die bereits ausgestellt wurde. Stellen Sie stattdessen eine Gutschrift über {2} zu dieser Rechnung aus."
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.","Die Nacht vom {0} steht auf Folio {1}, das bereits geschlossen ist. Öffnen Sie das Folio erneut oder stellen Sie stattdessen eine Gutschrift über {2} aus."
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,Eine berechnete Nacht außerhalb der Aufenthaltsdaten befindet sich auf einem geschlossenen oder fakturierten Folio und kann nicht automatisch storniert werden.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,"Berechnete Nächte liegen außerhalb der Aufenthaltsdaten. Bestätigen Sie die Stornierung, bevor Sie fortfahren."
+A reason is required to reverse an audited night. It goes on the record.,Für die Stornierung einer geprüften Nacht ist eine Begründung erforderlich. Sie wird protokolliert.
+Supervisor PIN is required to reverse an audited night.,Für die Stornierung einer geprüften Nacht ist eine Vorgesetzten-PIN erforderlich.
 Confirm the nightly rate,Übernachtungspreis bestätigen
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} entspricht {2} pro Nacht, {3}% Abweichung vom veröffentlichten Preis {4}. Prüfen Sie Betrag und Währung und bestätigen Sie dann den Preis. Es wurde nichts gebucht."
