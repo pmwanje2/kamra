@@ -3325,3 +3325,9 @@ Check-In Room Readiness,جاهزية الغرفة عند تسجيل الوصول
 KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: تسليم غرفة غير جاهزة يتطلب مشرفًا على شاشة الفندق.
 Room not ready,الغرفة غير جاهزة
 Supervisor required,مطلوب موافقة المشرف
+Clean,نظيفة
+Clean or Inspected,نظيفة أو مفحوصة
+Dirty,متسخة
+Inspected,تم الفحص
+Pickup,لمسة سريعة
+Ready,جاهزة

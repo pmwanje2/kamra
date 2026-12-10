@@ -3446,3 +3446,9 @@ Check-In Room Readiness,Disponibilité de la chambre au check-in
 KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003 : La remise d’une chambre qui n’est pas prête nécessite un responsable sur l’écran de l’hôtel.
 Room not ready,Chambre non prête
 Supervisor required,Responsable requis
+Clean,Propre
+Clean or Inspected,Propre ou Inspectée
+Dirty,À nettoyer
+Inspected,Inspectée
+Pickup,Retouche
+Ready,Prête

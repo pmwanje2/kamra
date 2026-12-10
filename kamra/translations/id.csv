@@ -175,3 +175,9 @@ Check-In Room Readiness,Kesiapan kamar saat check-in
 KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Menyerahkan kamar yang belum siap memerlukan supervisor di layar hotel.
 Room not ready,Kamar belum siap
 Supervisor required,Memerlukan supervisor
+Clean,Bersih
+Clean or Inspected,Bersih atau Sudah Diperiksa
+Dirty,Kotor
+Inspected,Sudah Diperiksa
+Pickup,Perapian Singkat
+Ready,Siap

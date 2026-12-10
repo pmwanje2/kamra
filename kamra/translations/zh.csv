@@ -2506,3 +2506,9 @@ Check-In Room Readiness,入住客房就绪策略
 KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003：交付未就绪客房需要主管在酒店端屏幕审批。
 Room not ready,客房未就绪
 Supervisor required,需要主管审批
+Clean,已清洁
+Clean or Inspected,干净或已查房
+Dirty,脏房
+Inspected,已查房
+Pickup,待微调
+Ready,就绪

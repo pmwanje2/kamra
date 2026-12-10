@@ -243,3 +243,9 @@ Check-In Room Readiness,Kahandaan ng kuwarto sa check-in
 KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Ang pagbigay ng kuwartong hindi pa handa ay nangangailangan ng supervisor sa screen ng hotel.
 Room not ready,Hindi pa handa ang kuwarto
 Supervisor required,Kailangan ng supervisor
+Clean,Malinis
+Clean or Inspected,Malinis o Nasuri
+Dirty,Marumi
+Inspected,Na-inspect
+Pickup,Mabilisang linis
+Ready,Handa

@@ -7787,7 +7787,9 @@ def checkin_context(reservation: str):
 def check_in(reservation: str, room: str | None = None,
              waive_early_checkin_reason: str | None = None,
              supervisor_user: str | None = None, supervisor_pin: str | None = None,
-             dirty_room_reason: str | None = None):
+             dirty_room_reason: str | None = None,
+             dirty_room_supervisor_user: str | None = None,
+             dirty_room_supervisor_pin: str | None = None):
 	"""Check the guest in: the last step of the guided check-in.
 
 	Hard gate: a room must be assigned (or passed here), the arrival date
@@ -7803,6 +7805,8 @@ def check_in(reservation: str, room: str | None = None,
 		supervisor_user=supervisor_user,
 		supervisor_pin=supervisor_pin,
 		dirty_room_reason=dirty_room_reason,
+		dirty_room_supervisor_user=dirty_room_supervisor_user,
+		dirty_room_supervisor_pin=dirty_room_supervisor_pin,
 	)
 
 
@@ -7810,6 +7814,8 @@ def _check_in(reservation: str, room: str | None = None,
               waive_early_checkin_reason: str | None = None,
               supervisor_user: str | None = None, supervisor_pin: str | None = None,
               dirty_room_reason: str | None = None,
+              dirty_room_supervisor_user: str | None = None,
+              dirty_room_supervisor_pin: str | None = None,
               *, _skip_arrival_date_guard: bool = False,
               _room_ready_override: dict | None = None):
 	doc = frappe.get_doc("Reservation", reservation)
@@ -7867,8 +7873,8 @@ def _check_in(reservation: str, room: str | None = None,
 			dirty_override = assert_room_ready(
 				doc,
 				room or doc.room,
-				supervisor_user=supervisor_user,
-				supervisor_pin=supervisor_pin,
+				supervisor_user=dirty_room_supervisor_user,
+				supervisor_pin=dirty_room_supervisor_pin,
 				reason=dirty_room_reason,
 				log=False,
 			)
@@ -8016,13 +8022,12 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 			from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 
 			lock_property_for_inventory(property)
-			clean_dirty_reason = (dirty_room_reason or "").strip()
 			dirty_override = assert_room_ready(
 				None,
 				room,
 				property=property,
-				supervisor_user=dirty_room_supervisor_user or (supervisor_user if clean_dirty_reason else None),
-				supervisor_pin=dirty_room_supervisor_pin or (supervisor_pin if clean_dirty_reason else None),
+				supervisor_user=dirty_room_supervisor_user,
+				supervisor_pin=dirty_room_supervisor_pin,
 				reason=dirty_room_reason,
 				log=False,
 			)

@@ -261,7 +261,11 @@ if not _HAS_FRAPPE:
 			sop.evaluate_checkin_step = lambda step, ctx: {
 				**step,
 				"relevant": 1,
-				"state": "done" if (ctx.get("room") or {}).get("room") or (ctx.get("room") or {}).get("room_number") else "todo",
+				"state": "done"
+				if (ctx.get("room") or {}).get("room")
+				or (ctx.get("room") or {}).get("room_number")
+				or (ctx.get("room") or {}).get("entire_place")
+				else "todo",
 				"tip": "",
 			}
 

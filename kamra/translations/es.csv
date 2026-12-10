@@ -3325,3 +3325,9 @@ Check-In Room Readiness,Estado de la habitación al check-in
 KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Entregar una habitación que no está lista requiere un supervisor en la pantalla del hotel.
 Room not ready,Habitación no lista
 Supervisor required,Se requiere supervisor
+Clean,Limpia
+Clean or Inspected,Limpia o Inspeccionada
+Dirty,Sucia
+Inspected,Inspeccionada
+Pickup,Retoque
+Ready,Lista

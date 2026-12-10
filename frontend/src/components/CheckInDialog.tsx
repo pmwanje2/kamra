@@ -596,24 +596,17 @@ export default function CheckInDialog(props: {
     setBusy(true)
     setError(null)
     try {
-      const supUser = needsDirtyOverride
-        ? dirtyRoomSupervisor
-        : waiveFee && fee?.waiver_approval_required
-          ? waiverSupervisor
-          : undefined
-      const supPin = needsDirtyOverride
-        ? dirtyRoomPin
-        : waiveFee && fee?.waiver_approval_required
-          ? waiverPin
-          : undefined
+      const waiveNeedsSup = Boolean(waiveFee && fee?.waiver_approval_required)
       const out = await call<{ room: string | null; keys?: { ok: boolean; queued?: boolean; message: string } }>(
         "kamra.api.check_in",
         {
           reservation: props.reservation,
           waive_early_checkin_reason: waiveFee && fee?.amount ? waiverReason.trim() : undefined,
+          supervisor_user: waiveNeedsSup ? waiverSupervisor : undefined,
+          pin_secret: waiveNeedsSup ? waiverPin : undefined,
           dirty_room_reason: needsDirtyOverride ? dirtyRoomReason.trim() : undefined,
-          supervisor_user: supUser,
-          pin_secret: supPin,
+          dirty_room_supervisor_user: needsDirtyOverride ? dirtyRoomSupervisor : undefined,
+          dirty_room_pin_secret: needsDirtyOverride ? dirtyRoomPin : undefined,
         },
       )
       setWaiverPin("")

@@ -95,6 +95,14 @@ def log_dirty_room_override(res, override: dict | None) -> None:
 		return
 	from kamra.savings import log_action
 
+	before_snapshot = {
+		"room": override["room"],
+		"room_number": override["room_number"],
+		"housekeeping_status": override["housekeeping_status"],
+		"required_status": override["required_status"],
+	}
+	if override.get("rooms"):
+		before_snapshot["rooms"] = override["rooms"]
 	log_action(
 		"dirty_room_checkin_override",
 		"Reservation",
@@ -103,13 +111,55 @@ def log_dirty_room_override(res, override: dict | None) -> None:
 		rationale=f"Room {override['room_number']} ({override['housekeeping_status']}): {override['reason']}",
 		approval_status="Approved",
 		approver=override["approver"],
-		before_snapshot={
-			"room": override["room"],
-			"room_number": override["room_number"],
-			"housekeeping_status": override["housekeeping_status"],
-			"required_status": override["required_status"],
-		},
+		before_snapshot=before_snapshot,
 	)
+
+
+def _resolve_readiness_rooms(res, room, prop: str) -> list[str]:
+	"""Resolve every physical room handed over at check-in, including composite/connecting members and whole villas."""
+	rooms: set[str] = set()
+	res_room = getattr(res, "room", None) if res is not None else None
+	if room and res is not None and room != res_room:
+		rooms.add(room)
+		unit = getattr(res, "sellable_unit", None)
+		if unit:
+			if hasattr(res, "unit_for_room") and callable(res.unit_for_room):
+				unit = res.unit_for_room(room) or unit
+			rooms.update(frappe.get_all("Sellable Unit Room", {"parent": unit}, pluck="room") or [])
+		return sorted(r for r in rooms if r)
+
+	if room:
+		rooms.add(room)
+	if res is not None:
+		if hasattr(res, "_physical_rooms") and callable(res._physical_rooms):
+			rooms.update(res._physical_rooms() or [])
+		if res_room:
+			rooms.add(res_room)
+		unit = getattr(res, "sellable_unit", None)
+		if unit:
+			rooms.update(frappe.get_all("Sellable Unit Room", {"parent": unit}, pluck="room") or [])
+		if not rooms and getattr(res, "room_type", None):
+			from kamra.kamra.doctype.reservation.reservation import entire_place_rooms, uses_member_rooms
+
+			if uses_member_rooms(prop, res.room_type):
+				for member in entire_place_rooms(prop, res.room_type) or []:
+					name = member["name"] if isinstance(member, dict) else getattr(member, "name", None)
+					if name:
+						rooms.add(name)
+	return sorted(r for r in rooms if r)
+
+
+def _unready_rooms(res, room, prop: str, policy: dict, *, for_update: bool = True) -> list[tuple[str, str, str]]:
+	rooms = _resolve_readiness_rooms(res, room, prop)
+	unready: list[tuple[str, str, str]] = []
+	for room_name in rooms:
+		info = frappe.db.get_value(
+			"Room", room_name, ["room_number", "housekeeping_status"], as_dict=True, for_update=for_update
+		) or {}
+		hk_status = info.get("housekeeping_status") or "Dirty"
+		if not is_room_status_ready(hk_status, requires_inspection=policy["requires_inspection"]):
+			unready.append((room_name, info.get("room_number") or room_name, hk_status))
+	return unready
 
 
 def assert_room_ready(
@@ -125,8 +175,10 @@ def assert_room_ready(
 	"""Enforce the property's check-in room readiness policy (BUG-P1-02).
 
 	Under ``Warn only``, returns None without blocking. Under ``Require ready``,
-	refuses non-ready rooms with KMR-CHK-001 (or KMR-CHK-003 for agent origin)
-	unless a human supervisor approves with their PIN and a non-empty reason.
+	checks every physical room being handed over (including connecting/composite
+	unit members and whole-villa member rooms) and refuses non-ready rooms with
+	KMR-CHK-001 (or KMR-CHK-003 for agent origin) unless a human supervisor
+	approves with their PIN and a non-empty reason.
 	"""
 	prop = property or getattr(res, "property", None)
 	if not prop:
@@ -135,30 +187,15 @@ def assert_room_ready(
 	if policy["policy"] != ROOM_READINESS_REQUIRE:
 		return None
 
-	rooms: list[str] = []
-	if room:
-		rooms = [room]
-	elif res is not None:
-		if getattr(res, "room", None):
-			rooms = [res.room]
-		elif hasattr(res, "_physical_rooms"):
-			rooms = list(res._physical_rooms() or [])
-	if not rooms:
-		return None
-
-	unready = None
-	for room_name in rooms:
-		info = frappe.db.get_value(
-			"Room", room_name, ["room_number", "housekeeping_status"], as_dict=True, for_update=True
-		) or {}
-		hk_status = info.get("housekeeping_status") or "Dirty"
-		if not is_room_status_ready(hk_status, requires_inspection=policy["requires_inspection"]):
-			unready = (room_name, info.get("room_number") or room_name, hk_status)
-			break
+	unready = _unready_rooms(res, room, prop, policy, for_update=True)
 	if not unready:
 		return None
 
-	bad_room, room_number, hk_status = unready
+	bad_room = unready[0][0]
+	room_number = ", ".join(num for _, num, _ in unready)
+	unique_statuses = list(dict.fromkeys(st for _, _, st in unready))
+	hk_status = ", ".join(unique_statuses)
+	hk_status_label = ", ".join(_(st) for st in unique_statuses)
 	from kamra import approval_policy
 
 	g = approval_policy.gate_existing(prop, "dirty_room_checkin", setting_on=True)
@@ -170,19 +207,20 @@ def assert_room_ready(
 		)
 
 	clean_reason = (reason or "").strip()
+	required_text = _("Inspected") if policy["requires_inspection"] else _("Clean or Inspected")
 	if not clean_reason:
 		if supervisor_user or supervisor_pin:
 			frappe.throw(
 				_("KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, "
 				  "or have housekeeping mark it {2} before check-in. Nothing was changed.")
-				.format(room_number, _(hk_status), _(policy["required_label"])),
+				.format(room_number, hk_status_label, required_text),
 				frappe.ValidationError,
 				title=_("Room not ready"),
 			)
 		frappe.throw(
 			_("KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, "
 			  "or a supervisor can approve handing it over now. Nothing was changed.")
-			.format(room_number, _(hk_status), _(policy["required_label"])),
+			.format(room_number, hk_status_label, required_text),
 			frappe.ValidationError,
 			title=_("Room not ready"),
 		)
@@ -191,7 +229,7 @@ def assert_room_ready(
 		frappe.throw(
 			_("KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, "
 			  "or a supervisor can approve handing it over now. Nothing was changed.")
-			.format(room_number, _(hk_status), _(policy["required_label"])),
+			.format(room_number, hk_status_label, required_text),
 			frappe.ValidationError,
 			title=_("Room not ready"),
 		)
@@ -218,6 +256,10 @@ def assert_room_ready(
 		"room_number": room_number,
 		"housekeeping_status": hk_status,
 		"required_status": policy["required_label"],
+		"rooms": [
+			{"room": rm, "room_number": num, "housekeeping_status": st}
+			for rm, num, st in unready
+		],
 	}
 	if log and getattr(res, "name", None):
 		log_dirty_room_override(res, override)
@@ -1068,11 +1110,7 @@ def _flow_payload(res, steps, ctx, guest) -> dict:
 	room_info = ctx.get("room") or {}
 	assigned_needs_override = (
 		policy["policy"] == ROOM_READINESS_REQUIRE
-		and bool(room_info.get("room"))
-		and not is_room_status_ready(
-			room_info.get("housekeeping_status"),
-			requires_inspection=policy["requires_inspection"],
-		)
+		and bool(_unready_rooms(res, room_info.get("room"), res.property, policy, for_update=False))
 	)
 	return {
 		"business_date": str(get_business_date(res.property)),
