@@ -8064,5 +8064,14 @@
   "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "رسوم الليالي المرحَّلة تلقائيًا التي يقع تاريخ خدمتها خارج تواريخ الإقامة. عكسها قبل الإغلاق يحافظ على دقة الغرف المباعة والإيرادات المكتسبة.",
   "Open each folio below and reverse the unused night charge before closing the day.": "افتح كل فاتورة أدناه واعكس رسوم الليلة غير المستخدمة قبل إغلاق اليوم.",
   "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "إذا كانت الفاتورة قد أُصدرت بالفعل، فأصدر إشعار دائن بالمبلغ المطابق من المالية أولًا.",
-  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "تبقى الليلة المفوترة في الفاتورة خلال التدقيق الليلي. عكسها في يوم لاحق لن يغيّر عدد الغرف لليوم المغلق."
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "تبقى الليلة المفوترة في الفاتورة خلال التدقيق الليلي. عكسها في يوم لاحق لن يغيّر عدد الغرف لليوم المغلق.",
+  "Rate from {date} ({n} day old)": "السعر من {date} (قبل {n} يوم)",
+  "Rate from {date} ({n} days old)": "السعر من {date} (قبل {n} أيام)",
+  "I checked the amount and currency (≈ {home} a night, {pct}%)": "لقد تحققت من المبلغ والعملة (≈ {home} لليلة، {pct}%)",
+  "Confirm the nightly rate amount and currency before booking.": "أكّد مبلغ السعر الليلي والعملة قبل إتمام الحجز.",
+  "Confirm fixed rates that differ from published by more than": "تأكيد الأسعار الثابتة التي تختلف عن السعر المنشور بأكثر من",
+  "Warn when an exchange rate is older than": "التحذير عندما يكون سعر الصرف أقدم من",
+  "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "يتطلب أي سعر يُدخل يدوياً ويختلف مقابله بالعملة المحلية عن السعر المنشور بأكثر من هذه النسبة في أي اتجاه تأكيداً صريحاً قبل الحجز لكل الأدوار. القيمة 0 تعطل الفحص.",
+  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "إظهار شارة كهرمانية بعمر السعر في منتقي أسعار الحجز عندما يكون سعر البيع المعتمد أقدم من هذا العدد من الأيام التقويمية. القيمة 0 تعطل التحذير.",
+  "I checked the amount and currency (≈ {home} a night, no published rate)": "لقد تحققت من المبلغ والعملة (≈ {home} لليلة، لا يوجد سعر منشور)"
 }

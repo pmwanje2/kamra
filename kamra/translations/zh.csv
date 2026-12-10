@@ -2576,3 +2576,6 @@ Billed nights fall outside the stay dates. Confirm the reversal before continuin
 A reason is required to reverse an audited night. It goes on the record.,冲回已夜审的房晚必须填写原因，该原因将被记入日志。
 Supervisor PIN is required to reverse an audited night.,冲回已夜审的房晚需要主管 PIN 码。
 "KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Choose Complimentary to keep the current price, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.",KMR-MOVE-001：此换房操作会更改住宿在 {0} 的折扣或固定房价。请选择「免费」以保留当前价格，或设置新房价（收益经理/酒店管理员）。未执行任何换房。
+Confirm the nightly rate,确认每晚房价
+"KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002：{0} {1} 折合每晚 {2}，与公布价 {4} 相差 {3}%。请核对金额与币种后确认房价。未创建任何预订。
+"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002：{0} {1} 相当于每晚 {2}，而公布房价为 {3}。请核对金额与币种后再确认房价。未创建任何预订。

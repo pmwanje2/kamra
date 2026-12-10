@@ -634,6 +634,11 @@ MODULES: tuple[Module, ...] = (
 				  editors=("Hotel Admin", "Finance"), hint=MANAGER_APPROVAL_HINT),
 				S("desk_rate_raise_limit_pct", "Front desk may raise a stay's rate by up to", "number", 0,
 				  min=0, max=500, unit="%", editors=("Hotel Admin", "Finance")),
+				S("rate_variance_confirm_pct", "Confirm fixed rates that differ from published by more than", "number", 0,
+				  min=0, max=1000, unit="%", editors=("Hotel Admin", "Finance"),
+				  hint="A hand-entered rate whose home equivalent differs from the published rate by more than this "
+				       "percentage in either direction requires explicit confirmation before booking, for every role. "
+				       "0 turns the check off."),
 			)),
 			Section("fx", "Exchange rates",
 			        "A guest paying in foreign money needs today's rate: typed in on the Currency Desk, "
@@ -647,6 +652,10 @@ MODULES: tuple[Module, ...] = (
 				S("fx_auto_fetch", "Fetch rates automatically every day", "check", 0,
 				  hint="Each business date, rates missing for these currencies are fetched online. "
 				       "Off: Finance fetches or types them on the Currency Desk."),
+				S("fx_stale_warning_days", "Warn when an exchange rate is older than", "number", 0,
+				  min=0, max=365, unit="days",
+				  hint="Show an amber age badge on the booking rate picker when the approved selling rate is "
+				       "older than this many calendar days. 0 turns the warning off."),
 			)),
 		),
 	),

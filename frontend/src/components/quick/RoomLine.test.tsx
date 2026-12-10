@@ -15,6 +15,7 @@ import type { TaxBasis } from "../../lib/api"
 import {
   bookingRequest,
   newStay,
+  rateProblem,
   type Line,
   type Options,
   type Preview,
@@ -932,5 +933,159 @@ describe("K-RATE-ENTRY: RoomLine & BookingDialog pre-Pencil preview, tax basis &
     await act(async () => setSelectValue(currencySelect, "USD"))
     const rateInput = host.querySelector('input[type="number"][step="any"]') as HTMLInputElement
     expect(rateInput.placeholder).toContain("Published: USD 150.00")
+  })
+
+  it("P2-2: RoomLine hides stale USD 350 variance checkbox while USD 350,000 quote loads and requires fresh confirmation", async () => {
+    localeState.rates_include_tax = true
+    localeState.tax_basis = null
+    callMock.mockResolvedValue([])
+    const reasons = [{ name: "RATE-PROMO", code: "RATE-PROMO", description: "Promotion", requires_supervisor: 0 }]
+    const usd350Preview: Preview = {
+      currency: "USD",
+      amount: 350,
+      basis: "gross",
+      home_currency: "UGX",
+      fx_rate: 4198.45,
+      fx_date: "2026-12-10",
+      nightly: [{ entry: 1469458, published: 629768 }],
+      total_home: 1469458,
+      total_quote_currency: 350,
+      raise_allowed: true,
+      needs_supervisor: false,
+      needs_variance_confirmation: true,
+      variance_pct: 133.3,
+      variance_entry_home: 1469458,
+      variance_published_home: 629768,
+      rate_variance_confirm_pct: 100,
+    }
+    const usd350kPreview: Preview = {
+      currency: "USD",
+      amount: 350000,
+      basis: "gross",
+      home_currency: "UGX",
+      fx_rate: 4198.45,
+      fx_date: "2026-12-10",
+      nightly: [{ entry: 1469457500, published: 629768 }],
+      total_home: 1469457500,
+      total_quote_currency: 350000,
+      raise_allowed: true,
+      needs_supervisor: false,
+      needs_variance_confirmation: true,
+      variance_pct: 233233.1,
+      variance_entry_home: 1469457500,
+      variance_published_home: 629768,
+      rate_variance_confirm_pct: 100,
+    }
+    const initialLine: Line = {
+      id: 1,
+      room_type: "STD",
+      room: "",
+      rate_plan: "",
+      meal_plan: "",
+      adults: 2,
+      children: 0,
+      supervisor: "",
+      pin: "",
+      fixed_rate: { amount: 350, currency: "USD", basis: "gross", reason_code: "RATE-PROMO", note: "" },
+    }
+    let latestLine = initialLine
+    let setQuoteState!: (next: QuickQuote | undefined) => void
+    let setLastPreviewState!: (next: Preview | undefined) => void
+
+    function Harness() {
+      const [line, setLine] = useState<Line>(initialLine)
+      const [quote, setQuote] = useState<QuickQuote | undefined>({ fixed_rate: usd350Preview } as QuickQuote)
+      const [lastPreview, setLastPreview] = useState<Preview | undefined>(usd350Preview)
+      latestLine = line
+      setQuoteState = setQuote
+      setLastPreviewState = setLastPreview
+      return (
+        <RoomLine
+          line={line}
+          stay={makeConfirmStay(line)}
+          options={makeRateOptions({
+            can_set_rate: true,
+            rate_variance_confirm_pct: 100,
+            fixed_rate_reason_codes: reasons,
+          })}
+          currencies={KRATE_CURRENCIES}
+          home="UGX"
+          quoted={Boolean(quote)}
+          quote={quote}
+          lastPreview={lastPreview}
+          change={(patch) => {
+            setLine((prev) => {
+              const next = { ...prev, ...patch }
+              latestLine = next
+              return next
+            })
+            // Simulate QuickReservationDialog clearing current quote while lastPreview remains stale
+            if (patch.fixed_rate && patch.fixed_rate.amount !== line.fixed_rate?.amount) {
+              setQuote(undefined)
+            }
+          }}
+          changeStay={() => {}}
+          remove={() => {}}
+        />
+      )
+    }
+
+    await act(async () => root.render(<Harness />))
+    await settle()
+
+    // Step 1: USD 350 live preview shows its confirmation checkbox
+    const label1 = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+    expect(label1).not.toBeNull()
+    expect(label1.textContent).toContain("UGX 1,469,458")
+
+    // Step 2: Change amount to USD 350,000 while fresh quote is still in flight (quote=undefined, lastPreview=USD 350)
+    const rateInput = host.querySelector('input[type="number"][step="any"]') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    await act(async () => {
+      setter.call(rateInput, "350000")
+      rateInput.dispatchEvent(new Event("input", { bubbles: true }))
+      rateInput.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    await settle()
+
+    // Stale USD 350 checkbox MUST be hidden so user cannot tick the old UGX 1,469,458 figure
+    expect(host.querySelector("[data-rate-variance-confirm]")).toBeNull()
+    expect(rateProblem(latestLine, undefined, reasons, true, 100)).toBeTruthy()
+    expect(rateProblem(latestLine, usd350Preview, reasons, true, 100)).toBeTruthy()
+
+    // Step 3: Fresh USD 350,000 quote arrives -> checkbox shows UGX 1,469,457,500 unchecked, submit blocked until ticked
+    await act(async () => {
+      setQuoteState({ fixed_rate: usd350kPreview } as QuickQuote)
+      setLastPreviewState(usd350kPreview)
+    })
+    await settle()
+
+    const label2 = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+    expect(label2).not.toBeNull()
+    expect(label2.textContent).toContain("UGX 1,469,457,500")
+    const checkbox2 = label2.querySelector('input[type="checkbox"]') as HTMLInputElement
+    expect(checkbox2.checked).toBe(false)
+    expect(rateProblem(latestLine, usd350kPreview, reasons, true, 100)).toBeTruthy()
+
+    // Ticking the fresh USD 350,000 checkbox unblocks submit
+    await act(async () => checkbox2.click())
+    expect(checkbox2.checked).toBe(true)
+    expect(rateProblem(latestLine, usd350kPreview, reasons, true, 100)).toBe("")
+
+    // Defense-in-depth: if published figure subsequently changes (e.g. season/room change), tick does NOT survive
+    const shiftedPublishedPreview: Preview = {
+      ...usd350kPreview,
+      nightly: [{ entry: 1469457500, published: 100000 }],
+      variance_published_home: 100000,
+      variance_pct: 1469357.5,
+    }
+    await act(async () => {
+      setQuoteState({ fixed_rate: shiftedPublishedPreview } as QuickQuote)
+      setLastPreviewState(shiftedPublishedPreview)
+    })
+    await settle()
+    const checkbox3 = host.querySelector('[data-rate-variance-confirm] input[type="checkbox"]') as HTMLInputElement
+    expect(checkbox3.checked).toBe(false)
+    expect(rateProblem(latestLine, shiftedPublishedPreview, reasons, true, 100)).toBeTruthy()
   })
 })
