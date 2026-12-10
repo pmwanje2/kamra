@@ -105,30 +105,33 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
           (explicitNames.size > 0 && !explicitNames.has(name))) legacy = true
     }
     const identity: Pack = {...source, legacy_outlet: legacy}
-    return {r, identity, receipts, historical, named, declarations}
-  })
-  // Resolve all outlet identities before assigning a receipt that omits its display name.
-  const identities = [...(referenceRows ?? []), ...resolved.map(entry => entry.identity)]
-  const joinKeys = resolved.map(({identity}) => outletJoinKey(identity, identities))
-  const outlets = resolved.map(({r, identity, receipts, historical, named, declarations}, index) => {
-    const name = outletName(r)
-    const legacy = identity.legacy_outlet
-    const joinKey = joinKeys[index]
-    const uniqueOutlet = joinKeys.indexOf(joinKey) === joinKeys.lastIndexOf(joinKey)
     const shared = receipts.length > 1 || declarations.length > 1 ||
       rows?.some(other => other !== r && outletId(other) === identity.outlet)
+    return {r, identity, historical, preferName: shared || named.length !== 1}
+  })
+  // Only attach a fallback receipt if the whole list identifies a single owner.
+  const identities = [...(referenceRows ?? []), ...resolved.map(entry => entry.identity)]
+  const candidates = resolved.map(entry => ({
+    ...entry, joinKey: outletJoinKey(entry.identity, identities), tenders: [] as Pack[],
+  }))
+  for (const payment of payments) {
+    const name = payment.outlet_name ?? payment.name
+    const key = outletJoinKey(payment, identities)
+    const matches = candidates.filter(({r, identity, historical, preferName, joinKey}) => {
+      if (payment.outlet !== identity.outlet) return false
+      if (historical && name && (preferName || Boolean(payment.legacy_outlet) !== Boolean(identity.legacy_outlet))) {
+        return name === outletName(r)
+      }
+      return key === joinKey
+    })
+    if (matches.length === 1) matches[0].tenders.push(payment)
+  }
+  const outlets = candidates.map(({r, identity, joinKey, tenders}) => {
     return {
-      ...r, legacy_outlet: legacy, joinKey, bills: r.bills ?? 0, covers: r.covers ?? 0,
+      ...r, legacy_outlet: identity.legacy_outlet, joinKey, bills: r.bills ?? 0, covers: r.covers ?? 0,
       average_check: r.average_check ?? (r.bills ? (r.net ?? r.total) / r.bills : null),
       outlet_id: outletId(r), outlet: outletName(r), net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
-      tenders: r.tenders ?? receipts.filter(v => {
-        const paymentName = v.outlet_name ?? v.name
-        if (!paymentName && !uniqueOutlet) return false
-        if (historical && paymentName && (shared || named.length !== 1 || Boolean(v.legacy_outlet) !== Boolean(legacy))) {
-          return paymentName === name
-        }
-        return outletJoinKey(v, identities) === joinKey
-      })
+      tenders: r.tenders ?? tenders
         .map((v: Pack) => ({...v, class: v.class ?? (v.is_room_charge ? "room_charge" : v.is_direct_bill ? "direct_bill" : v.mode?.toLowerCase().replaceAll(" ", "_"))})),
     }
   })
@@ -360,7 +363,7 @@ const settlements =
   "discounts item_discount order_discount service_charge tips round_off direct_payments room_postings direct_bill bills covers average_check"
 function outletLabels(rows: Pack[]) {
   const identities = new Map<string, Set<string>>()
-  const names = new Map<string, string>()
+  const names = new Map<string, string | null>()
   for (const row of rows) {
     const label = row.outlet_name || row.name
     if (!row.outlet || !label) continue
@@ -368,10 +371,13 @@ function outletLabels(rows: Pack[]) {
     const key = row.joinKey ?? outletJoinKey(row, rows)
     ids.add(key)
     identities.set(label, ids)
-    names.set(key, label)
+    if (!names.has(key)) names.set(key, label)
+    else if (names.get(key) !== label) names.set(key, null)
   }
-  return (row: Pack) => {
-    const label = row.outlet_name || row.name || names.get(outletJoinKey(row, rows)) || row.outlet
+  return (row: Pack, grouped = false) => {
+    const candidateName = names.get(row.joinKey ?? outletJoinKey(row, rows))
+    if (grouped && candidateName === null) return row.outlet
+    const label = row.outlet_name || row.name || candidateName || row.outlet
     return row.outlet && (identities.get(label)?.size || 0) > 1 ? label + " (" + row.outlet + ")" : label
   }
 }
@@ -603,7 +609,7 @@ function Pos({ p }: { p: Pack }) {
   const venues = new Map<string, {label: string; amounts: Map<string, number>}>()
   for (const payment of payments) {
     const key = outletJoinKey(payment, identities)
-    const venue = venues.get(key) ?? {label: label(payment), amounts: new Map<string, number>()}
+    const venue = venues.get(key) ?? {label: label(payment, true), amounts: new Map<string, number>()}
     venue.amounts.set(payment.mode, (venue.amounts.get(payment.mode) ?? 0) + Number(payment.amount))
     venues.set(key, venue)
   }

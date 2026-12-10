@@ -150,7 +150,7 @@ def _index_days(raw):
 	days = {}
 	for row in raw:
 		day = row["date"]
-		if "outlets" not in row and ("outlet" in row or "outlet_id" in row):
+		if "outlets" not in row and any(key in row for key in outlet_checks.OUTLET_ID_FIELDS):
 			group = days.setdefault(day, {"outlets": [], "payments_by_mode": []})
 			group["outlets"].append(row)
 			group["payments_by_mode"].extend(row.get("payments_by_mode", []))

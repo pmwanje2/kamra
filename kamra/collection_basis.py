@@ -36,12 +36,17 @@ def _is_opening(mode, reference):
 
 def _classification(row, tenders):
 	mode = row.get("mode") or ""
-	key = _key(mode)
-	ref = (row.get("reference") or "").lower()
-	if row.get("opening_original") or _is_opening(mode, ref):
+	if row.get("opening_original") or _is_opening(mode, row.get("reference")):
 		return None
 	if row.get("transferred_from") or row.get("transferred_to") or row.get("transfer_group_key"):
 		return "folio_transfer"
+	return _underlying_tender(row, tenders)
+
+
+def _underlying_tender(row, tenders):
+	mode = row.get("mode") or ""
+	key = _key(mode)
+	ref = (row.get("reference") or "").lower()
 	if ref.startswith(("city-ledger:", "city-ledger-back:")) or row.get("is_direct_bill"):
 		return "direct_bill"
 	if row.get("is_room_charge"):
@@ -181,6 +186,9 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 		category = kind if kind in _TRANSFERS else "direct_payments"
 		if kind == "company_credit":
 			category = "direct_bill"
+		elif kind == "folio_transfer" and _underlying_tender(row, tenders) in _DIRECT:
+			# The provider groups this detail by tender before applying the folio transfer marker.
+			category = "direct_payments"
 		# Opening and unknown tenders also explain provider totals. They must
 		# never come back into collections through the aggregate fallback.
 		matches = row.get("outlet_matches", [row.get("outlet")])

@@ -306,11 +306,14 @@ def outlet_revenue_summary(
 	)
 
 
+OUTLET_ID_FIELDS = ("outlet_id", "pos_profile", "outlet")
+
+
 def _outlet_id(row):
 	"""Canonical rows may carry the POS profile separately from the display label."""
 	if not isinstance(row, dict):
 		raise ValueError("Invalid outlet report row.")
-	for key in ("outlet_id", "pos_profile", "outlet"):
+	for key in OUTLET_ID_FIELDS:
 		if key in row:
 			return _text_value(row, key)
 	raise ValueError("Missing outlet identifier.")
