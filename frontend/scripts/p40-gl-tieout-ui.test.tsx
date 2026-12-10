@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { AuditPackView } from "../src/screens/AuditPack"
+import { AuditPackView, ControlTieOutCard } from "../src/screens/AuditPack"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 import { adoptUiLocale } from "../src/lib/money"
 import { completeTieOut } from "../src/lib/eod"
@@ -195,6 +195,19 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     setLang("en")
     document.documentElement.dir = "ltr"
     vi.unstubAllGlobals()
+  })
+
+  it.each(["balanced", "external-parked"] as const)("renders a saved gate-only %s decision without a fabricated ledger table", async decision => {
+    rpc.mockResolvedValue({})
+    const balanced = decision === "balanced"
+    const summary = {gate_only_decision: decision, close_gate: {status: balanced ? "Balanced" : "Unverified",
+      voucher_exceptions: balanced ? ["INV-451"] : []}}
+    await act(async () => root.render(<ControlTieOutCard saved tieout={summary as Parameters<typeof ControlTieOutCard>[0]["tieout"]} />))
+    expect(host.textContent).toContain(balanced ? "Accounting GL control balances agree." : "Accounting is kept in external books.")
+    expect(host.textContent).not.toContain("could not be verified")
+    expect(host.querySelector("table")).toBeNull()
+    if (balanced) expect(host.querySelector("details")?.textContent).toContain("INV-451")
+    else expect(host.textContent).not.toContain("Balanced")
   })
 
   it("AuditPackView (TrialBalance) renders Control Tie-Out: Balanced with 5 rows formatted at 3dp KWD", async () => {

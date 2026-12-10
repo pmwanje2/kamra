@@ -146,6 +146,80 @@ class TestApprovalEvidence(AuditTestCase):
 			[night_audit.check_gl_control_tieout(prop, bd)]))
 		frappe.set_user(self.approver)  # nosemgrep: frappe-setuser -- assigned test approver
 
+	def _front_desk_user(self):
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- create restricted test persona
+		return ensure_user("close.desk@test.local", ["Front Desk"])
+
+	def test_hold_activity_hides_voucher_details_from_front_desk(self):
+		from unittest.mock import patch
+
+		from kamra import agents_api, night_audit
+
+		desk = self._front_desk_user()
+		private = "Investigate USD 411.50 on INV-451"
+		self.payload.update(status="Unverified", category="1a", reason=private, remedy=private)
+		check = night_audit.check_gl_control_tieout(PROP_A, YESTERDAY)
+		with patch.object(night_audit, "alert_staff", return_value=True):
+			result = night_audit.hold_and_alert(PROP_A, YESTERDAY, [check])
+		self.assertIn(private, result["message"])
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- inspect the shared activity and its underlying record
+		row = agents_api.activity_feed(property=PROP_A, action_type="night_audit_held", limit=1)[0]
+		detail = agents_api.activity_detail(row.name)
+		doc = frappe.get_doc("Agent Action Log", row.name)
+		doc.check_permission("read")
+		for view in (row, detail, doc.as_dict()):
+			with self.subTest(view=list(view)):
+				self.assertNotRegex(frappe.as_json(view), r"INV-451|411[.]50")
+
+	def test_existing_hold_keeps_original_evidence_private_after_upgrade(self):
+		from kamra.patches.v48 import restrict_night_audit_hold_logs
+		from kamra.savings import log_action
+
+		desk = self._front_desk_user()
+		private = "Investigate USD 411.50 on INV-451"
+		name = log_action("night_audit_held", "Property", PROP_A, PROP_A, rationale=private,
+		                  after_snapshot={"remedy": private}, strict=True)
+		restrict_night_audit_hold_logs.execute()
+		restrict_night_audit_hold_logs.execute()
+		doc = frappe.get_doc("Agent Action Log", name)
+		self.assertEqual(frappe.parse_json(doc.private_hold_detail)["rationale"], private)
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- check field-level read filtering of a historical hold
+		doc.apply_fieldlevel_read_permissions()
+		self.assertNotRegex(frappe.as_json(doc.as_dict()), r"INV-451|411[.]50")
+
+	def test_restricted_approval_and_manual_close_use_safe_gl_refusal(self):
+		from kamra import folio, night_audit
+
+		desk = self._front_desk_user()
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- exercise both operator-facing refusal paths
+		self.payload.update(status="Unverified", category="1a", reason="Review USD 411.50 on INV-451")
+		for endpoint in ("approval", "close"):
+			with self.subTest(endpoint=endpoint):
+				with self.assertRaises(frappe.ValidationError) as caught:
+					if endpoint == "approval":
+						night_audit.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed evidence", "current", YESTERDAY)
+					else:
+						folio.run_night_audit(PROP_A, YESTERDAY, mode="manual")
+				self.assertIn("Evidence check needed", str(caught.exception))
+				self.assertNotRegex(str(caught.exception), r"INV-451|411[.]50")
+
+	def test_saved_pack_records_passing_second_gate_without_first_gate_figures(self):
+		from unittest.mock import patch
+
+		from kamra import night_audit
+
+		for decision, gate in (
+			("balanced", dict(status="Balanced", in_balance=True, evidence_verified=True, voucher_exceptions=["INV-451"])),
+			("external-parked", dict(status="Unverified", finance_mode="external-parked", zero_gl_ok=True)),
+		):
+			with (self.subTest(decision=decision), patch.object(night_audit, "_fetch_gl_control_tieout", return_value=None),
+			      patch.object(night_audit, "_fetch_close_gate_tieout", return_value=gate)):
+				pack = night_audit.build_pack(PROP_A, YESTERDAY, checks=[], acknowledgements=[], summary={}, no_shows=[], held_late=[])
+				summary = pack["gl_control_tieout"]
+				self.assertEqual(summary.get("gate_only_decision"), decision)
+				self.assertFalse(summary.get("controls"))
+				self.assertEqual(summary["close_gate"]["voucher_exceptions"], gate.get("voucher_exceptions"))
+
 	def test_changed_evidence_refuses_step_four_before_save(self):
 		from kamra import night_audit as na
 		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-GL-003"):
