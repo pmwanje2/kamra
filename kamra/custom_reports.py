@@ -913,16 +913,22 @@ def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 			{"p": property, "s": day, "e": day, "types": ("Room",)},
 		)
 	night = getdate(day)
+	first_inventory_day = min(first_days.values()) if first_days else None
 	occupied = {}
 	for stay, room, cutoff, stamp, category in rows:
 		if basis != "in_house":
 			if stamp:
 				room = stamp
 			elif cutoff or stay in moved:
-				room = _night_room_assignment(frappe.get_cached_doc("Reservation", stay), day)[0] or room
+				room = _night_room_assignment(frappe.get_cached_doc("Reservation", stay), day)[0]
 		if room and room in first_days and first_days[room] > night:
 			continue
-		occupied.setdefault(room or stay, category)
+		if not room and first_inventory_day is not None and night < first_inventory_day:
+			continue
+		key = room or stay
+		if not key:
+			continue
+		occupied.setdefault(key, category)
 	return sum(rules.counts("occupancy", category) for category in occupied.values())
 
 

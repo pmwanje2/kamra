@@ -906,11 +906,14 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 	@cache
 	def assigned(stay, day, current, cutoff):
 		if stay and (stay in moved or cutoff):
-			return _night_room_assignment(frappe.get_cached_doc("Reservation", stay), str(day))[0] or current
-		return current
+			hist = _night_room_assignment(frappe.get_cached_doc("Reservation", stay), str(day))[0]
+			return (hist, True) if hist else (current, False)
+		return (current, bool(current))
 
 	posted_rooms = {}
 	night_categories = {}
+	known_property_nights = {}
+	unreplayable_property_nights = {}
 	room_stays = {}
 	for name, date, stamped_room, category in frappe.db.sql(
 		"""
@@ -935,6 +938,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			posted_rooms[key] = (stamped_room, category)
 		if stamped_room in stats:
 			night_categories.setdefault((stamped_room, date), category)
+			known_property_nights.setdefault((stamped_room, date), category)
 			room_stays.setdefault(stamped_room, set()).add(name)
 
 	unattributed_night_categories = {}
@@ -955,26 +959,38 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		hi = min(getdate(s.check_out_date), end)
 		while day < hi:
 			stamped, category = posted_rooms.get((s.name, day), (None, s.category))
-			room = stamped or assigned(s.name, day, s.room, s.room_move_rate_cutoff)
+			if stamped:
+				room, known = stamped, True
+			else:
+				room, known = assigned(s.name, day, s.room, s.room_move_rate_cutoff)
 			if room in stats:
 				night_categories.setdefault((room, day), category)
 				room_stays.setdefault(room, set()).add(s.name)
+				if known:
+					known_property_nights.setdefault((room, day), category)
+				else:
+					unreplayable_property_nights.setdefault((s.share_group_id or s.name, day), category)
 			else:
 				unattributed_night_categories.setdefault((s.share_group_id or s.name, day), category)
 			day = getdate(add_days(day, 1))
 
 	first_days = {r.name: getdate(r.inventory_from_date or r.creation) for r in rooms}
+	first_inventory_day = min(first_days.values()) if first_days else None
 	# Imported stays count in room history. Property occupancy uses the canonical inventory window.
-	occupied_nights = 0
-	for (room, day), category in night_categories.items():
+	for (room, _day), category in night_categories.items():
 		stats[room]["nights"] += 1
 		if rules.counts("occupancy", category):
 			stats[room]["occupied_nights"] += 1
-			if day >= first_days[room]:
-				occupied_nights += 1
+	occupied_nights = 0
+	for (room, day), category in known_property_nights.items():
+		if rules.counts("occupancy", category) and day >= first_days[room]:
+			occupied_nights += 1
+	for (_key, day), category in unreplayable_property_nights.items():
+		if rules.counts("occupancy", category) and first_inventory_day is not None and day >= first_inventory_day:
+			occupied_nights += 1
 	unattributed_nights = len(unattributed_night_categories)
-	for category in unattributed_night_categories.values():
-		if rules.counts("occupancy", category):
+	for (_key, day), category in unattributed_night_categories.items():
+		if rules.counts("occupancy", category) and first_inventory_day is not None and day >= first_inventory_day:
 			occupied_nights += 1
 	for room, stays in room_stays.items():
 		stats[room]["stays"] = len(stays)
@@ -996,7 +1012,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			{"p": property, "s": start, "e": add_days(end, -1), "types": revenue_basis.ROOM_REVENUE_TYPES},
 			as_dict=True,
 		):
-			room = x.stamp or assigned(x.stay, x.service_day, x.room, x.cutoff)
+			room = x.stamp or assigned(x.stay, x.service_day, x.room, x.cutoff)[0]
 			amount = float(x.amount or 0)
 			if room in stats:
 				stats[room]["revenue"] += amount
@@ -1068,7 +1084,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		row["revenue"] = round(row["revenue"], revenue_places) if money else None
 		out_rooms.append(row)
 
-	total_nights = sum(r["nights"] for r in out_rooms) + unattributed_nights
+	total_nights = len(known_property_nights) + len(unreplayable_property_nights) + unattributed_nights
 	sellable = supply["sellable"]
 	by_use = sorted(out_rooms, key=lambda r: (-r["nights"], r["room_number"] or ""))
 	least = sorted(out_rooms, key=lambda r: (r["occupancy_pct"], r["nights"], r["room_number"] or ""))
