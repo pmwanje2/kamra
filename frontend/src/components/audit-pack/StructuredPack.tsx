@@ -76,7 +76,10 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
   const report = p.audit_report?.periods?.[index]
   const payload = p.period_payload?.[key] ?? (key === "day" && p.period_payload?.rooms ? p.period_payload : report)
   const section = p.revenue_centres?.[key] ?? (key === "day" ? p.pos_audit : undefined)
-  const rows = (p.period_payload ? payload?.outlets : undefined) ?? section?.outlets ?? report?.outlets
+  const periodRows = p.period_payload ? payload?.outlets : undefined
+  const referenceRows: Pack[] | undefined = section?.outlets ?? report?.outlets
+  const rows: Pack[] | undefined = periodRows ?? referenceRows
+  const payments: Pack[] = section?.payments_by_mode ?? report?.payments_by_mode ?? []
   const rooms = payload?.rooms ?? (report?.deferral && {
     billed: report.billed_revenue, earned: report.room_revenue, deferral: report.deferral,
   })
@@ -84,13 +87,26 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
   const outlets = (rows || []).map((r: Pack) => {
     // Period payload rows put the display name in outlet and the ID in outlet_id.
     const source = r.outlet_id && !r.name && !r.outlet_name ? {...r, outlet: r.outlet_id, name: r.outlet} : r
-    const joinKey = outletJoinKey(source, rows)
+    const historical = rows === periodRows && payload !== report && r.legacy_outlet == null
+    const name = outletName(r)
+    const declarations = historical ? referenceRows?.filter(o => outletId(o) === source.outlet) ?? [] : []
+    const named = declarations.filter(o => outletName(o) === name)
+    const legacy = named.length === 1 ? named[0].legacy_outlet : r.legacy_outlet
+    const joinKey = outletJoinKey({...source, legacy_outlet: legacy}, referenceRows ?? rows)
+    const receipts = payments.filter(v => v.outlet === source.outlet)
+    const shared = receipts.length > 1 || declarations.length > 1 ||
+      rows?.some(other => other !== r && outletId(other) === source.outlet)
     return {
-      ...r, joinKey, bills: r.bills ?? 0, covers: r.covers ?? 0,
+      ...r, legacy_outlet: legacy, joinKey, bills: r.bills ?? 0, covers: r.covers ?? 0,
       average_check: r.average_check ?? (r.bills ? (r.net ?? r.total) / r.bills : null),
       outlet_id: outletId(r), outlet: outletName(r), net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
-      tenders: r.tenders ?? (section?.payments_by_mode ?? report?.payments_by_mode ?? [])
-        .filter((v: Pack) => outletJoinKey(v, rows) === joinKey)
+      tenders: r.tenders ?? receipts.filter(v => {
+        const paymentName = v.outlet_name ?? v.name
+        if (historical && paymentName && (shared || named.length !== 1 || Boolean(v.legacy_outlet) !== Boolean(legacy))) {
+          return paymentName === name
+        }
+        return outletJoinKey(v, referenceRows ?? rows) === joinKey
+      })
         .map((v: Pack) => ({...v, class: v.class ?? (v.is_room_charge ? "room_charge" : v.is_direct_bill ? "direct_bill" : v.mode?.toLowerCase().replaceAll(" ", "_"))})),
     }
   })

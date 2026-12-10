@@ -362,10 +362,13 @@ def _canonical_outlets(summary):
 		if entity.name:
 			by_label.setdefault(entity.name, set()).add(index)
 
-	def matching_names(candidates, name):
+	def matching_names(candidates, name, *, search_other_outlets=False):
 		if not name:
 			return candidates
 		exact = {i for i in candidates if entities[i].name == name}
+		if not exact and search_other_outlets:
+			# A missing display name is weaker evidence than an exact name at another outlet.
+			exact = {i for i in by_label.get(name, ()) if entities[i].name == name}
 		return exact or {i for i in candidates if not entities[i].name}
 
 	# Promote a legacy aggregate only when a receipt links it to a unique profile.
@@ -377,7 +380,7 @@ def _canonical_outlets(summary):
 	for profile, label, name in receipts:
 		if not profile or profile in profiles:
 			continue
-		candidates = matching_names(by_label.get(label, set()), name)
+		candidates = matching_names(by_label.get(label, set()), name, search_other_outlets=True)
 		if not candidates and name:
 			candidates = matching_names(by_label.get(name, set()), name)
 
@@ -441,7 +444,9 @@ def _canonical_outlets(summary):
 			by_label.setdefault(label, set()).update(profile_matches(profile, label, name))
 
 	def legacy_matches(label, name):
-		matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
+		matches = matching_names(
+			by_id.get(label, set()) | by_label.get(label, set()), name, search_other_outlets=True
+		)
 		if not matches and name:
 			return matching_names(by_label.get(name, set()), name)
 		return matches
@@ -495,7 +500,10 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 	outlets = []
 	result = _canonical_outlets(result)
 	for row in result["outlets"]:
-		out = {k: _text_value(row, k) for k in ("outlet", "name")}
+		out = {
+			"outlet": _text_value(row, "outlet"),
+			"name": _text_value(row, "name") if row.get("name") not in (None, "") else "",
+		}
 		# Keep the resolved ID explicit for consumers reconciling this summary.
 		out["outlet_id"] = out["outlet"]
 		if _include_internal_keys:
