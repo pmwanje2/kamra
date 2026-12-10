@@ -292,3 +292,17 @@ Front Desk May Close Day,A Recepção Pode Fechar o Dia
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Fechar o dia exige um Auditor Noturno neste hotel.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Um assistente automatizado não pode ignorar uma verificação bloqueante do fechamento do dia. Peça a um Auditor Noturno, Finanças ou Administrador do hotel para revisar e confirmar na tela do hotel. Nada foi alterado."
 No public rate,Sem tarifa pública
+Arrival date in the future,Data de chegada futura
+Check-In Room Readiness,Prontidão do quarto no check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001: O quarto {0} está {1}. Informe um motivo para a autorização do supervisor ou peça à governança para marcá-lo como {2} antes do check-in. Nada foi alterado.
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: O quarto {0} está {1}. A governança deve marcá-lo como {2} antes do check-in, ou um supervisor pode aprovar a entrega agora. Nada foi alterado."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.",KMR-CHK-002: Esta reserva chega em {0}. Mova a chegada para hoje com Alterar estadia (o preço é revisto) e depois faça o check-in. Nada foi alterado.
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Entregar um quarto que não está pronto requer um supervisor na tela do hotel.
+Room not ready,Quarto não pronto
+Supervisor required,Supervisor obrigatório
+Clean,Limpo
+Clean or Inspected,Limpo ou Inspecionado
+Dirty,Sujo
+Inspected,Inspecionado
+Pickup,Retoque
+Ready,Pronto

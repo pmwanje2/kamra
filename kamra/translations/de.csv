@@ -173,3 +173,17 @@ Front Desk May Close Day,Empfang darf den Tag abschließen
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Für den Tagesabschluss ist in diesem Hotel ein Nachtauditor erforderlich.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Ein automatisierter Assistent kann keine blockierende Tagesabschlussprüfung übergehen. Bitten Sie einen Nachtauditor, die Finanzabteilung oder die Hotelverwaltung, dies am Hotelbildschirm zu prüfen und zu bestätigen. Es wurde nichts geändert."
 No public rate,Kein öffentlicher Tarif
+Arrival date in the future,Anreisedatum liegt in der Zukunft
+Check-In Room Readiness,Zimmerbereitschaft beim Check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001: Zimmer {0} ist {1}. Geben Sie einen Grund für die Vorgesetztenfreigabe an oder lassen Sie es vor dem Check-in vom Housekeeping als {2} markieren. Es wurde nichts geändert.
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: Zimmer {0} ist {1}. Das Housekeeping muss es vor dem Check-in als {2} markieren, oder eine vorgesetzte Person kann die sofortige Übergabe freigeben. Es wurde nichts geändert."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.",KMR-CHK-002: Diese Buchung reist am {0} an. Verschieben Sie die Anreise über Aufenthalt ändern auf heute (der Preis wird neu geprüft) und checken Sie dann ein. Es wurde nichts geändert.
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Die Übergabe eines nicht bereiten Zimmers erfordert eine vorgesetzte Person am Hotelbildschirm.
+Room not ready,Zimmer nicht bereit
+Supervisor required,Vorgesetztenfreigabe erforderlich
+Clean,Sauber
+Clean or Inspected,Sauber oder Geprüft
+Dirty,Schmutzig
+Inspected,Geprüft
+Pickup,Nachreinigung
+Ready,Bereit

@@ -465,6 +465,9 @@ class CheckInRelockTest(RateMatrixHarness):
 	def extra_modules(self):
 		checkin = ModuleType("kamra.checkin")
 		checkin.assert_ready = lambda doc, room=None: None
+		checkin.assert_arrival_date_ready = lambda doc: None
+		checkin.assert_room_ready = lambda *args, **kwargs: None
+		checkin.log_dirty_room_override = lambda *args, **kwargs: None
 		checkin.evaluate = lambda doc: ([], None)
 		checkin.soft_pending = lambda steps: []
 		checkin.after_check_in = lambda doc: None

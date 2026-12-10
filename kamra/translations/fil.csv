@@ -241,3 +241,17 @@ Front Desk May Close Day,Maaaring Isara ng Front Desk ang Araw
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Kailangan ng Night Auditor upang isara ang araw sa hotel na ito.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Hindi maaaring lampasan ng automated assistant ang nakaharang na pagsusuri sa End of Day. Humiling sa Night Auditor, Finance o Hotel Admin na suriin at kumpirmahin ito sa screen ng hotel. Walang binago."
 No public rate,Walang pampublikong presyo
+Arrival date in the future,Nasa hinaharap ang petsa ng pagdating
+Check-In Room Readiness,Kahandaan ng kuwarto sa check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.","KMR-CHK-001: Ang kuwarto {0} ay {1}. Maglagay ng dahilan para sa pag-override ng supervisor, o ipamarka ito ng housekeeping bilang {2} bago mag-check-in. Walang nabago."
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: Ang kuwarto {0} ay {1}. Dapat itong markahan ng housekeeping bilang {2} bago mag-check-in, o maaaring aprubahan ng supervisor ang pagbigay nito ngayon. Walang nabago."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.","KMR-CHK-002: Darating ang booking na ito sa {0}. Ilipat ang pagdating sa ngayon gamit ang Baguhin ang Pananatili (susuriin muli ang presyo), pagkatapos ay mag-check-in. Walang nabago."
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Ang pagbigay ng kuwartong hindi pa handa ay nangangailangan ng supervisor sa screen ng hotel.
+Room not ready,Hindi pa handa ang kuwarto
+Supervisor required,Kailangan ng supervisor
+Clean,Malinis
+Clean or Inspected,Malinis o Nasuri
+Dirty,Marumi
+Inspected,Na-inspect
+Pickup,Mabilisang linis
+Ready,Handa

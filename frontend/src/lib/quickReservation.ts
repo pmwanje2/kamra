@@ -76,6 +76,10 @@ export interface Line {
   restrictionUser?: string
   restrictionPin?: string
   restrictionKey?: string
+  roomStatus?: string
+  dirtyRoomReason?: string
+  dirtyRoomSupervisor?: string
+  dirtyRoomPin?: string
 }
 export function newStay(initial: BookingInitial) {
   const date = initial.date || todayPlus(0)
@@ -304,6 +308,13 @@ export function bookingRequest(
         payment_amount: s.payment_amount,
         currency: s.currency || undefined,
         quote_id: s.quote_id || undefined,
+        ...(r.dirtyRoomReason?.trim()
+          ? {
+              dirty_room_reason: r.dirtyRoomReason.trim(),
+              dirty_room_supervisor_user: r.dirtyRoomSupervisor || undefined,
+              dirty_room_supervisor_pin: r.dirtyRoomPin || undefined,
+            }
+          : {}),
       },
     }
   return {

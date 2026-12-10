@@ -27,6 +27,12 @@ import { Button } from "./ui/button"
 import { activeMoneyLocale, moneyDigits, moneyStep, useLocale } from "../lib/money"
 import { isPhoneComplete } from "../lib/phone"
 import { nightsBetween, parseDate, shiftDate } from "../lib/stay"
+import {
+  isRoomStatusReady,
+  roomNeedsSupervisor,
+  roomReadinessTone,
+  sortRoomsByReadiness,
+} from "../lib/roomReadiness"
 import { onSettingsChanged, onTariffsChanged } from "../lib/tariffSync"
 import { typedNights, type NightPrice } from "../lib/nightPrices"
 import {
@@ -880,7 +886,13 @@ export function BookingDialog(props: {
     return () => { live = false; clearTimeout(timer) }
   }, [extraQuoteKey, badDate, syncRev])
 
-  // walk-in: the actual rooms free tonight, clean ones first
+  const readinessPolicy =
+    options?.property?.checkin_room_readiness ?? options?.checkin_room_readiness ?? "Warn only"
+  const requiresInspection = Boolean(
+    options?.property?.requires_inspection ?? options?.requires_inspection,
+  )
+
+  // walk-in: the actual rooms free tonight, ready ones first
   useEffect(() => {
     if (!walkIn || !form.room_type || badDate) return
     setFreeRooms(null)
@@ -896,18 +908,7 @@ export function BookingDialog(props: {
     })
       .then((rs) => {
         if (!live) return
-        const rank = (r: FreeRoom) =>
-          r.housekeeping_status === "Clean" ||
-          r.housekeeping_status === "Inspected"
-            ? 0
-            : 1
-        const sorted = [...rs].sort(
-          (a, b) =>
-            rank(a) - rank(b) ||
-            a.room_number.localeCompare(b.room_number, undefined, {
-              numeric: true,
-            }),
-        )
+        const sorted = sortRoomsByReadiness(rs, requiresInspection)
         setFreeRooms(sorted)
         setWalk((w) => ({
           ...w,
@@ -920,7 +921,7 @@ export function BookingDialog(props: {
     return () => {
       live = false
     }
-  }, [walkIn, form.room_type, form.check_in_date, checkOut])
+  }, [walkIn, form.room_type, form.check_in_date, checkOut, requiresInspection])
 
   function shortErr(e: unknown): string {
     const body = (e as { body?: string }).body
@@ -1965,14 +1966,21 @@ export function BookingDialog(props: {
                       ) : freeRooms.length === 0 ? (
                         <option value="">{t("No free room tonight")}</option>
                       ) : (
-                        freeRooms.map((r) => (
-                          <option key={r.name} value={r.name}>
-                            {r.room_number}
-                            {r.housekeeping_status
-                              ? ` · ${t(r.housekeeping_status)}`
-                              : ""}
-                          </option>
-                        ))
+                        freeRooms.map((r) => {
+                          const statusLabel = r.housekeeping_status ? t(r.housekeeping_status) : ""
+                          const supLabel = roomNeedsSupervisor(
+                            r.housekeeping_status,
+                            readinessPolicy,
+                            requiresInspection,
+                          )
+                            ? ` · ${t("Needs supervisor")}`
+                            : ""
+                          return (
+                            <option key={r.name} value={r.name}>
+                              {`${r.room_number}${statusLabel ? ` · ${statusLabel}` : ""}${supLabel}`}
+                            </option>
+                          )
+                        })
                       )}
                     </select>
                     {freeRooms?.length === 0 && (
@@ -1982,14 +1990,43 @@ export function BookingDialog(props: {
                     )}
                     {(() => {
                       const r = freeRooms?.find((x) => x.name === walk.room)
-                      return r?.housekeeping_status &&
-                        !["Clean", "Inspected"].includes(r.housekeeping_status) ? (
-                        <p className="mt-1.5 text-xs text-warning-ink">
-                          {t("{room} hasn't been cleaned yet - housekeeping will see the room flip to occupied.", {
-                            room: r.room_number,
-                          })}
-                        </p>
-                      ) : null
+                      if (!r?.housekeeping_status) return null
+                      const needsSup = roomNeedsSupervisor(
+                        r.housekeeping_status,
+                        readinessPolicy,
+                        requiresInspection,
+                      )
+                      const statusLabel = t(r.housekeeping_status)
+                      return (
+                        <div className="mt-1.5 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${roomReadinessTone(r.housekeeping_status, requiresInspection)}`}
+                            >
+                              {statusLabel}
+                            </span>
+                            {needsSup && (
+                              <span className="inline-flex items-center rounded-full border border-warning-line bg-warning-subtle px-2 py-0.5 text-[11px] font-semibold text-warning-ink">
+                                {t("Needs supervisor")}
+                              </span>
+                            )}
+                          </div>
+                          {needsSup ? (
+                            <p className="text-xs text-warning-ink">
+                              {t("Room {room} is {status}. A supervisor PIN and reason will be needed to check in.", {
+                                room: r.room_number,
+                                status: statusLabel,
+                              })}
+                            </p>
+                          ) : !isRoomStatusReady(r.housekeeping_status, requiresInspection) ? (
+                            <p className="text-xs text-warning-ink">
+                              {t("{room} hasn't been cleaned yet - housekeeping will see the room flip to occupied.", {
+                                room: r.room_number,
+                              })}
+                            </p>
+                          ) : null}
+                        </div>
+                      )
                     })()}
                   </Field>
                 )}
