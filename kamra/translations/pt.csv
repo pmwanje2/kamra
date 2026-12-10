@@ -334,3 +334,16 @@ tax basis not determined,base tributária não determinada
 KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN. Nothing was changed.,KMR-PIN-001: Nenhum gerente deste estabelecimento possui um PIN de aprovação ainda. Um gerente cadastra um em Meu PIN de aprovação. Nada foi alterado.
 "KMR-RATE-003: This property is set to tax-inclusive rates, but the ERP sales tax template is tax-exclusive. Ask Finance to align the property's tax setting and sales tax template. Nothing was booked.","KMR-RATE-003: Este estabelecimento está configurado para tarifas com impostos incluídos, mas o modelo de imposto sobre vendas no ERP é sem impostos. Peça ao Financeiro para alinhar a configuração fiscal do estabelecimento e o modelo de imposto sobre vendas. Nada foi reservado."
 "KMR-RATE-003: This property is set to tax-exclusive rates, but the ERP sales tax template is tax-inclusive. Ask Finance to align the property's tax setting and sales tax template. Nothing was booked.","KMR-RATE-003: Este estabelecimento está configurado para tarifas sem impostos, mas o modelo de imposto sobre vendas no ERP é com impostos incluídos. Peça ao Financeiro para alinhar a configuração fiscal do estabelecimento e o modelo de imposto sobre vendas. Nada foi reservado."
+Confirm Held Booking on Advance Payment,Confirmar reserva em espera ao receber adiantamento
+Hold Release Fee Policy,Política de taxa ao liberar reserva em espera
+Hold expired,Reserva em espera expirada
+Hold limit exceeded,Limite de reserva em espera excedido
+Invalid hold expiry,Vencimento de reserva em espera inválido
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001: Escolha o fim da reserva em espera após {0} e até no máximo {1}.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002: Esta reserva em espera expirou em {0} e aguarda liberação. Crie uma nova reserva ou libere a reserva em espera primeiro.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003: Esta reserva em espera tem {0} pago. Confirme a reserva ou reembolse o pagamento primeiro. Nada foi alterado.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004: Apenas uma reserva em espera pode ser confirmada ou estendida aqui (esta está {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005: Uma reserva em espera pode durar no máximo {0} horas. Confirme a reserva em vez disso.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: A reserva em espera expirou com {0} pago. Confirme a reserva ou reembolse o pagamento antes de liberar. Nada foi alterado.
+Not a held booking,Não é uma reserva em espera
+Payment held on reservation,Pagamento retido na reserva

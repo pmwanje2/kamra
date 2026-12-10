@@ -86,6 +86,7 @@ export interface BookingInitial {
   adults?: number
   children?: number
   walkIn?: boolean
+  hold_expires_on?: string
 }
 
 export interface ShellContext {

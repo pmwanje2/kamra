@@ -283,3 +283,16 @@ tax basis not determined,hindi matukoy ang batayan ng buwis
 KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN. Nothing was changed.,KMR-PIN-001: Wala pang manager sa property na ito na may approval PIN. Magparehistro ang manager sa ilalim ng My Approval PIN. Walang nabago.
 "KMR-RATE-003: This property is set to tax-inclusive rates, but the ERP sales tax template is tax-exclusive. Ask Finance to align the property's tax setting and sales tax template. Nothing was booked.","KMR-RATE-003: Nakatakda ang property na ito sa mga presyong kasama na ang buwis, ngunit ang template ng sales tax sa ERP ay hindi kasama ang buwis. Hilingin sa Finance na itugma ang setting ng buwis ng property at ang template ng sales tax. Walang nai-book."
 "KMR-RATE-003: This property is set to tax-exclusive rates, but the ERP sales tax template is tax-inclusive. Ask Finance to align the property's tax setting and sales tax template. Nothing was booked.","KMR-RATE-003: Nakatakda ang property na ito sa mga presyong hindi kasama ang buwis, ngunit ang template ng sales tax sa ERP ay kasama na ang buwis. Hilingin sa Finance na itugma ang setting ng buwis ng property at ang template ng sales tax. Walang nai-book."
+Confirm Held Booking on Advance Payment,Kumpirmahin ang naka-hold na booking kapag may paunang bayad
+Hold Release Fee Policy,Patakaran sa bayad kapag nagbitaw ng hold
+Hold expired,Nag-expire na ang hold
+Hold limit exceeded,Lumampas sa limitasyon ng hold
+Invalid hold expiry,Hindi wastong oras ng pag-expire ng hold
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001: Pumili ng pagtatapos ng hold pagkatapos ng {0} at hindi lalampas sa {1}.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002: Nag-expire ang hold na ito noong {0} at naghihintay na mabitawan. Gumawa ng bagong booking o bitawan muna ang hold.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003: Ang hold na ito ay may bayad na {0}. Kumpirmahin ang booking o i-refund muna ang bayad. Walang binago.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004: Tanging naka-hold na booking lamang ang maaaring kumpirmahin o pahabain dito (ito ay {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005: Ang isang hold ay maaaring tumagal ng hanggang {0} oras lamang. Kumpirmahin na lang ang booking.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Nag-expire ang hold na may bayad na {0}. Kumpirmahin ang booking o i-refund ang bayad bago bitawan. Walang binago.
+Not a held booking,Hindi isang naka-hold na booking
+Payment held on reservation,May bayad na hawak sa reserbasyon

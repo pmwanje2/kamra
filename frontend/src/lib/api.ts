@@ -519,6 +519,8 @@ export interface CalendarData {
 }
 
 export interface BookingOptions {
+  hold_minutes?: number
+  hold_max_minutes?: number
   room_types: {
     name: string
     room_type_name: string
@@ -943,6 +945,18 @@ export const promoteWaitlist = (reservation: string) =>
   call<{ ok: boolean; reservation: string; room: string }>(
     "kamra.api.promote_waitlist",
     { reservation },
+  )
+
+export const confirmPendingReservation = (reservation: string) =>
+  call<{ reservation: string; status: string; deposit_state?: unknown }>(
+    "kamra.api.confirm_pending_reservation",
+    { reservation },
+  )
+
+export const extendHold = (reservation: string, hold_expires_on: string) =>
+  call<{ reservation: string; status: string; hold_expires_on: string }>(
+    "kamra.api.extend_hold",
+    { reservation, hold_expires_on },
   )
 
 // --- Banquets: the function business, enquiry → event order → bill ---
@@ -2072,6 +2086,10 @@ export interface ReservationDetail extends TariffReference {
   /** set when the stay is one room of a group booking */
   group: { name: string; group_name: string; rooms: number; to_check_in: number } | null
   status: string
+  hold_expires_on?: string | null
+  hold_minutes?: number
+  hold_max_minutes?: number
+  hold_release_fee_policy?: string
   source: string | null
   channel: string | null
   booking_type: string | null
@@ -2209,6 +2227,9 @@ export interface ReservationDetail extends TariffReference {
     can_no_show?: boolean
     can_quote: boolean
     can_amend: boolean
+    can_confirm_hold?: boolean
+    can_extend_hold?: boolean
+    can_release_hold?: boolean
     /** may fix a rate over a plan that takes no discount (kamra.api._can_set_rate) */
     can_set_rate?: boolean
     can_reinstate: boolean

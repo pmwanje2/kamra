@@ -898,6 +898,11 @@ def _confirm_status(res):
 	"""Held / Pending Payment → Confirmed: money has secured the booking."""
 	if res.status not in ("Pending Payment", "Held"):
 		return
+	if res.status == "Held":
+		from kamra.settings import get_setting
+
+		if not get_setting(res.property, "confirm_hold_on_advance"):
+			return
 	frappe.flags.kamra_status_transition = True
 	try:
 		res.status = "Confirmed"
@@ -905,6 +910,9 @@ def _confirm_status(res):
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_status_transition = False
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note="Hold confirmed on advance payment")
 	res.reload()
 
 
@@ -1169,13 +1177,50 @@ def release_access_instructions(reservation: str, force: int = 0):
 	return release_access(reservation, force=int(force or 0))
 
 
+def _lock_reservation_for_inventory(reservation: str):
+	"""Lock Property then Reservation FOR UPDATE under current_locking_read() (§1.1/§1.2)."""
+	res_prop = frappe.db.get_value("Reservation", reservation, "property")
+	if not res_prop:
+		frappe.throw(_("Reservation {0} not found.").format(reservation), frappe.DoesNotExistError)
+	assert_property_access(res_prop)
+	from kamra.folio import current_locking_read
+	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
+
+	with current_locking_read():
+		lock_property_for_inventory(res_prop)
+		return frappe.get_doc("Reservation", reservation, for_update=True)
+
+
+def _assert_active_hold_not_expired(res) -> None:
+	from kamra.reservation_state import hold_money_held, hold_now
+
+	if res.get("hold_expires_on") and get_datetime(res.hold_expires_on) <= hold_now(res.property):
+		# Holds that already carry net payment/deposit are deliberately kept by expire_holds
+		# (KMR-HOLD-006) so the desk — or record_advance — can confirm or extend them.
+		has_money, _total = hold_money_held(res)
+		if has_money:
+			return
+		exp_str = get_datetime(res.hold_expires_on).strftime("%Y-%m-%d %H:%M")
+		frappe.throw(
+			_(
+				"KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first."
+			).format(exp_str),
+			title=_("Hold expired"),
+		)
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Hotel Admin", "Kamra Agent")
 def confirm_pending_reservation(reservation: str):
-	"""Mark Held / Pending Payment / Requested as Confirmed (host or payment)."""
-	res = frappe.get_doc("Reservation", reservation)
-	if res.status not in ("Held", "Pending Payment", "Requested", "Waitlist"):
-		frappe.throw(f"Cannot confirm from status {res.status}.")
+	"""Confirm a Held or Pending Payment reservation without requiring payment."""
+	res = _lock_reservation_for_inventory(reservation)
+	if res.status not in ("Held", "Pending Payment"):
+		frappe.throw(
+			_("KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).").format(res.status),
+			title=_("Not a held booking"),
+		)
+	_assert_active_hold_not_expired(res)
+	prev_status = res.status
 	frappe.flags.kamra_status_transition = True
 	try:
 		res.status = "Confirmed"
@@ -1183,12 +1228,74 @@ def confirm_pending_reservation(reservation: str):
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_status_transition = False
+	from kamra.reservation_state import is_tx_aborting_db_error, resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note="Hold confirmed")
+	dep_state = None
 	try:
-		from kamra.deposit import ensure_deposit_for_reservation
+		from kamra.deposit import deposit_state, ensure_deposit_for_reservation
+
 		ensure_deposit_for_reservation(res)
-	except Exception:
-		frappe.log_error(title="Security deposit ensure on confirm failed")
-	return {"reservation": res.name, "status": res.status}
+		dep_state = deposit_state(res)
+	except Exception as exc:
+		if is_tx_aborting_db_error(exc):
+			raise
+		frappe.log_error(
+			title=f"Security deposit sync failed on hold confirm ({res.name})",
+			reference_doctype="Reservation",
+			reference_name=res.name,
+			defer_insert=True,
+		)
+	from kamra.savings import log_action
+
+	log_action(
+		"confirm_hold",
+		"Reservation",
+		res.name,
+		res.property,
+		rationale=f"Confirmed {prev_status} reservation {res.name}",
+	)
+	return {"reservation": res.name, "status": res.status, "deposit_state": dep_state}
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Hotel Admin", "Kamra Agent")
+def extend_hold(reservation: str, hold_expires_on: str):
+	"""Extend the expiry window of an active Held or Pending Payment reservation."""
+	res = _lock_reservation_for_inventory(reservation)
+	if res.status not in ("Held", "Pending Payment"):
+		frappe.throw(
+			_("KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).").format(res.status),
+			title=_("Not a held booking"),
+		)
+	_assert_active_hold_not_expired(res)
+	from kamra.reservation_state import desk_hold_expiry
+
+	# Blank requested expiry must refuse (never silently substitute the default).
+	target_expiry = hold_expires_on if hold_expires_on not in (None, "") else "invalid"
+	new_expiry = desk_hold_expiry(res.property, target_expiry, check_in_date=res.check_in_date)
+	old_expiry = str(res.hold_expires_on) if res.get("hold_expires_on") else None
+	res.hold_expires_on = new_expiry
+	res.save(ignore_permissions=True)
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note=f"Hold extended to {new_expiry}")
+	from kamra.savings import log_action
+
+	log_action(
+		"extend_hold",
+		"Reservation",
+		res.name,
+		res.property,
+		rationale=f"Extended hold {res.name}: {old_expiry or 'none'} → {new_expiry}",
+		before_snapshot={"hold_expires_on": old_expiry},
+		after_snapshot={"hold_expires_on": str(new_expiry)},
+	)
+	return {
+		"reservation": res.name,
+		"status": res.status,
+		"hold_expires_on": str(new_expiry),
+	}
 
 
 @frappe.whitelist()
@@ -2561,6 +2668,9 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	if doc.reservation and reconcile_advance:
 		from kamra.folio import reconcile_reservation_advance
 		reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=doc)
+	if doc.reservation and not bookkeeping_action:
+		from kamra.reservation_state import resolve_paid_hold_expiry_alerts_if_unfunded
+		resolve_paid_hold_expiry_alerts_if_unfunded(doc.reservation, note="Payment refunded")
 	if bookkeeping_action:
 		from kamra.savings import log_action
 		log_action(bookkeeping_action, "Folio", doc.name, doc.property,
@@ -7558,6 +7668,7 @@ def reservation_detail(reservation: str):
 		                                 fields=["name", "property"], limit_page_length=0):
 			pending.extend(pending_status(guest_bill))
 
+	from kamra.reservation_state import DEFAULT_HOLD_MINUTES, MAX_HOLD_MINUTES
 	return {
 		"name": res.name,
 		"pending_refunds": pending,
@@ -7572,6 +7683,10 @@ def reservation_detail(reservation: str):
 		               "cost_minor": res.relocation_cost_minor, "currency": res.relocation_currency,
 		               "reference": res.relocation_recovery_reference} if res.walked else None,
 		"status": res.status,
+		"hold_expires_on": _dt(res.get("hold_expires_on")) if res.get("hold_expires_on") else None,
+		"hold_minutes": int(get_setting(res.property, "hold_minutes") or DEFAULT_HOLD_MINUTES),
+		"hold_max_minutes": MAX_HOLD_MINUTES,
+		"hold_release_fee_policy": get_setting(res.property, "hold_release_fee_policy") or "No fee",
 		"source": res.source,
 		"channel": res.channel,
 		"channel_review_needed": channel_review_needed,
@@ -7662,12 +7777,15 @@ def reservation_detail(reservation: str):
 			"can_check_in": res.status == "Confirmed" and (
 				bool(res.room) or bool(res._composite_members()) or uses_member_rooms(res.property, res.room_type)),
 			"can_check_out": res.status == "Checked In",
-			"can_cancel": res.status in ("Confirmed", "Checked In"),
+			"can_cancel": res.status in ("Confirmed", "Checked In", "Held", "Pending Payment"),
 			# an arrival due on or before the business date (eod_mark_no_show)
 			"can_no_show": res.status == "Confirmed"
 			and getdate(res.check_in_date) <= getdate(get_business_date(res.property)),
 			"can_quote": res.status in _QUOTE_STATUSES,
-			"can_amend": res.status in ("Confirmed", "Checked In"),
+			"can_amend": res.status in ("Confirmed", "Checked In", "Held", "Pending Payment"),
+			"can_confirm_hold": res.status in ("Held", "Pending Payment"),
+			"can_extend_hold": res.status in ("Held", "Pending Payment"),
+			"can_release_hold": res.status in ("Held", "Pending Payment"),
 			# may fix a rate over a plan that takes no discount (_can_set_rate)
 			"can_set_rate": _can_set_rate(),
 			# undo checkout: same business day only (reinstate_checkout)
@@ -8415,8 +8533,22 @@ def _cancellation_terms(res):
 
 	policy = frappe.db.get_value(
 		"Property", res.property,
-		["free_cancel_days", "cancellation_fee"], as_dict=True)
+		["free_cancel_days", "cancellation_fee", "hold_release_fee_policy"], as_dict=True)
 	days_before = date_diff(res.check_in_date, nowdate())
+	is_hold = res.status in ("Held", "Pending Payment")
+	hold_fee_policy = (policy.get("hold_release_fee_policy") if policy else None) or "No fee"
+	if is_hold and hold_fee_policy != "Apply cancellation policy":
+		return {
+			"days_before_arrival": days_before,
+			"free_cancel_days": int(policy.free_cancel_days or 0) if policy else 0,
+			"inside_window": False,
+			"fee_basis": "None",
+			"tier": None,
+			"estimated_fee": 0.0,
+			"hold_release": True,
+			"hold_release_fee_policy": hold_fee_policy,
+		}
+	hold_meta = {"hold_release": True, "hold_release_fee_policy": hold_fee_policy} if is_hold else {}
 
 	from kamra.pricing import billing_room_type, nightly_billing_room_types, stay_season_rules
 
@@ -8435,6 +8567,7 @@ def _cancellation_terms(res):
 			         "label": rules["season"] or "Non-refundable dates"},
 			"non_refundable_season": rules["season"],
 			"estimated_fee": percent_fee(res, 100),
+			**hold_meta,
 		}
 
 	tier = cancellation_tier_for(res.property, days_before)
@@ -8447,6 +8580,7 @@ def _cancellation_terms(res):
 			"fee_basis": f"{pct:g}% of stay",
 			"tier": tier,
 			"estimated_fee": percent_fee(res, pct) if pct else 0.0,
+			**hold_meta,
 		}
 
 	inside_window = days_before < int(policy.free_cancel_days or 0)
@@ -8459,6 +8593,7 @@ def _cancellation_terms(res):
 		"fee_basis": basis,
 		"tier": None,
 		"estimated_fee": fee,
+		**hold_meta,
 	}
 
 
@@ -8498,6 +8633,7 @@ def _do_cancel(res, reason: str = "Guest request", note: str | None = None,
 			pct=tier["charge_pct"] if tier else None)
 
 	res.status = "Cancelled"
+	res.hold_expires_on = None
 	res.cancellation_reason = reason
 	res.cancellation_note = note or ""
 	res.cancellation_number = make_autoname("CXL-.YYYY.-.#####")
@@ -8511,6 +8647,9 @@ def _do_cancel(res, reason: str = "Guest request", note: str | None = None,
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_cancelling = False
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note="Hold released / reservation cancelled")
 
 	voucher_code = None
 	if int(issue_credit_note or 0) == 1:
@@ -8561,10 +8700,23 @@ def cancel_reservation(reservation: str, reason: str = "Guest request",
 
 	The cancellation is recorded in the action log.
 	"""
-	res = frappe.get_doc("Reservation", reservation)
-	if res.status != "Confirmed":
-		frappe.throw("Only confirmed bookings can be cancelled - "
+	res = _lock_reservation_for_inventory(reservation)
+	if res.status not in ("Confirmed", "Held", "Pending Payment"):
+		frappe.throw("Only confirmed or held bookings can be cancelled - "
 		             "checked-in stays check out.")
+	if res.status in ("Held", "Pending Payment"):
+		from kamra.reservation_state import hold_money_held
+
+		has_money, total_paid = hold_money_held(res)
+		if has_money:
+			from kamra.localization import money_text
+
+			frappe.throw(
+				_("KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.").format(
+					money_text(res.property, total_paid)
+				),
+				title=_("Payment held on reservation"),
+			)
 	return _do_cancel(res, reason=reason, note=note, waive_fee=waive_fee,
 	                  issue_credit_note=issue_credit_note)
 
@@ -9456,14 +9608,17 @@ def tape_chart(property: str, start_date: str | None = None, days: int = 14):
 			fields=["name", "room_type_name"])}
 	for r in rooms:
 		r["room_type_name"] = rt_names.get(r.room_type, r.room_type)
+	from kamra.reservation_state import LIVE_STATUSES
+
 	bookings = frappe.get_all(
 		"Reservation",
 		filters={
 			"property": property, "room": ("is", "set"),
-			"status": ("in", ["Confirmed", "Checked In"]),
+			"status": ("in", list(LIVE_STATUSES)),
 			"check_in_date": ("<", end), "check_out_date": (">=", start),
 		},
 		fields=["name", "room", "guest", "guest_name", "status",
+		        "hold_expires_on",
 		        "check_in_date", "check_out_date", "is_day_use", "adults",
 		        "planned_check_in_time", "planned_check_out_time",
 		        "precheckin_status", "source", "booking_type", "company",
@@ -9826,13 +9981,16 @@ def tape_chart_hourly(property: str, date: str | None = None):
 	for r in rooms:
 		r["room_type_name"] = rt_names.get(r.room_type, r.room_type)
 
+	from kamra.reservation_state import LIVE_STATUSES
+
 	rows = frappe.get_all(
 		"Reservation",
 		filters={"property": property, "room": ("is", "set"),
-		         "status": ("in", ["Confirmed", "Checked In"]),
+		         "status": ("in", list(LIVE_STATUSES)),
 		         "check_in_date": ("<=", str(d)),
 		         "check_out_date": (">=", str(d))},
-		fields=["name", "room", "guest", "guest_name", "status", "is_day_use",
+		fields=["name", "room", "guest", "guest_name", "status", "hold_expires_on",
+		        "is_day_use",
 		        "check_in_date", "check_out_date", "planned_check_in_time",
 		        "planned_check_out_time", "source", "booking_type", "company",
 		        "group_booking", "travel_agent"])
@@ -10048,7 +10206,7 @@ def _move_reservation(reservation, new_room, reason, confirm_price, rate_mode,
 	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 	lock_property_for_inventory(doc.property)
 	doc = frappe.get_doc("Reservation", reservation, for_update=True)
-	if doc.status not in ("Confirmed", "Checked In"):
+	if doc.status not in ("Confirmed", "Checked In", "Held", "Pending Payment"):
 		frappe.throw(_("Only active reservations can be moved."))
 	target = _room_move_target(
 		doc, new_room, strict=upgrade_type is not None or doc.status == "Checked In", lock=True)
@@ -12508,7 +12666,7 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
                  allow_finance_save: bool = False) -> dict:
 	"""amend_stay's writer, for callers that already checked access (the
 	early check-out shortens a stay through it)."""
-	if doc.status not in ("Confirmed", "Checked In"):
+	if doc.status not in ("Confirmed", "Checked In", "Held", "Pending Payment"):
 		frappe.throw("Only active reservations can be amended.")
 	orig_in, orig_out = doc.check_in_date, doc.check_out_date
 	old = f"{orig_in}→{orig_out}"
@@ -12834,9 +12992,12 @@ def booking_options(property: str):
 	sellable = _sellable_room_types(property, [rt["name"] for rt in all_room_types])
 	from kamra.authz import supervisors_for
 	from kamra.fixed_rate import booking_options_for_rates
+	from kamra.reservation_state import DEFAULT_HOLD_MINUTES, MAX_HOLD_MINUTES
 	prop_policy = _booking_property_policy(property)
 	return {
 		**booking_options_for_rates(property),
+		"hold_minutes": int(get_setting(property, "hold_minutes") or DEFAULT_HOLD_MINUTES),
+		"hold_max_minutes": MAX_HOLD_MINUTES,
 		"room_types": [rt for rt in all_room_types if rt["name"] in sellable],
 		"meal_plans": frappe.get_all(
 			"Meal Plan", filters={"property": property, "disabled": 0},
@@ -13723,6 +13884,12 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 	elif not int(waitlist or 0):
 		lock_sius_for_booking(property, room_type)
 
+	effective_status = "Waitlist" if int(waitlist or 0) else (status or "Confirmed")
+	if effective_status == "Held":
+		from kamra.reservation_state import desk_hold_expiry
+
+		hold_expires_on = desk_hold_expiry(property, hold_expires_on, check_in_date=check_in_date)
+
 	doc = frappe.get_doc({
 		"doctype": "Reservation",
 		"property": property,
@@ -14067,7 +14234,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
                          comp_supervisor_pin: str | None = None, travel_agent: str | None = None,
                          fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None, supervisor_pin=None, supervisor=None,
                          status: str | None = None, discount_type=None, discount_value=None,
-                         discount_reason=None, discount_currency=None, discount_note=None, night_discounts=None):
+                         discount_reason=None, discount_currency=None, discount_note=None, night_discounts=None,
+                         hold_expires_on: str | None = None):
 	"""Create a Group Booking plus one reservation per requested room.
 	`rooms` = [{"room_type": <name>, "count": 2, "room": <optional>,
 	"guest_name": <optional>, "night_prices": <optional>}, ...] (JSON string
@@ -14099,6 +14267,12 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 	):
 		frappe.throw(_("Group reservations must be Confirmed or Held."))
 	lines = [spec for spec in rooms for _n in range(int(spec.get("count", 1)))]
+	if any(spec.get("status", status) == "Held" for spec in lines):
+		from kamra.reservation_state import desk_hold_expiry
+
+		for spec in lines:
+			if spec.get("status", status) == "Held":
+				desk_hold_expiry(property, spec.get("hold_expires_on") or hold_expires_on, check_in_date=check_in_date)
 	from kamra.group_discounts import approve_discounts, room_discounts
 	discounts = room_discounts(lines, discount_type=discount_type, discount_value=discount_value,
 	                           discount_reason=discount_reason, discount_currency=discount_currency,
@@ -14190,6 +14364,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 					children=int(spec.get("children", 0)),
 					meal_plan=spec.get("meal_plan") or meal_plan,
 					rate_plan=spec.get("rate_plan") or rate_plan, status=spec.get("status", status),
+					hold_expires_on=spec.get("hold_expires_on") or hold_expires_on,
 					booking_type=booking_type or ("Corporate" if company else "Group"),
 					company=company, travel_agent=travel_agent,
 					group_booking=group.name, _group_discounts=group_discounts,

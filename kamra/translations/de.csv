@@ -215,3 +215,16 @@ tax basis not determined,Steuergrundlage nicht ermittelt
 KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN. Nothing was changed.,KMR-PIN-001: Noch keine Führungskraft dieses Hauses hat eine Freigabe-PIN. Eine Führungskraft richtet diese unter Meine Freigabe-PIN ein. Es wurde nichts geändert.
 "KMR-RATE-003: This property is set to tax-inclusive rates, but the ERP sales tax template is tax-exclusive. Ask Finance to align the property's tax setting and sales tax template. Nothing was booked.","KMR-RATE-003: Dieses Haus ist auf Preise inklusive Steuer eingestellt, die Umsatzsteuervorlage im ERP ist jedoch exklusive Steuer. Bitten Sie die Finanzabteilung, die Steuereinstellung des Hauses und die Umsatzsteuervorlage abzugleichen. Es wurde nichts gebucht."
 "KMR-RATE-003: This property is set to tax-exclusive rates, but the ERP sales tax template is tax-inclusive. Ask Finance to align the property's tax setting and sales tax template. Nothing was booked.","KMR-RATE-003: Dieses Haus ist auf Preise exklusive Steuer eingestellt, die Umsatzsteuervorlage im ERP ist jedoch inklusive Steuer. Bitten Sie die Finanzabteilung, die Steuereinstellung des Hauses und die Umsatzsteuervorlage abzugleichen. Es wurde nichts gebucht."
+Confirm Held Booking on Advance Payment,Gehaltene Buchung bei Anzahlung bestätigen
+Hold Release Fee Policy,Gebührenrichtlinie bei Freigabe einer Haltebuchung
+Hold expired,Haltefrist abgelaufen
+Hold limit exceeded,Haltelimit überschritten
+Invalid hold expiry,Ungültiges Ablaufdatum der Haltefrist
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001: Wählen Sie ein Ende der Haltefrist nach {0} und spätestens bis {1}.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002: Diese Haltefrist ist am {0} abgelaufen und wartet auf Freigabe. Erstellen Sie eine neue Buchung oder geben Sie die Haltebuchung zuerst frei.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003: Für diese Haltebuchung wurden {0} bezahlt. Bestätigen Sie die Buchung oder erstatten Sie zuerst die Zahlung. Es wurde nichts geändert.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004: Nur eine gehaltene Buchung kann hier bestätigt oder verlängert werden (diese hat den Status {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005: Eine Haltebuchung darf höchstens {0} Stunden dauern. Bestätigen Sie stattdessen die Buchung.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Haltefrist mit {0} Zahlung abgelaufen. Bestätigen Sie die Buchung oder erstatten Sie die Zahlung vor der Freigabe. Es wurde nichts geändert.
+Not a held booking,Keine gehaltene Buchung
+Payment held on reservation,Zahlung auf der Reservierung hinterlegt

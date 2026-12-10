@@ -1,7 +1,7 @@
 import { RoomDiscountOverride } from "./quick/RoomLine"
 import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
 import {
-  fixedArgs, fixedQuoteArgs, rateProblem as fixedRateProblem, publishedHomeRate, sharedRateReason, usePriceCurrencies, walkInArrival,
+  fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
@@ -165,6 +165,7 @@ export function BookingDialog(props: {
     supervisor_user?: string
     supervisor_pin?: string
     status?: string
+    hold_expires_on?: string
     notes?: string
     eta?: string
     source?: string
@@ -1042,6 +1043,10 @@ export function BookingDialog(props: {
           ...(discountGov?.needs_supervisor ? { supervisor: discountSupervisor, supervisor_pin: discountPin } : {}),
           ...sharedRateReason([agreed.fixed_rate, ...moreRooms.map(r => r.fixed_rate)]),
           status: props.initial.status ? (props.initial.status === "Held" ? "Held" : "Confirmed") : undefined,
+          hold_expires_on:
+            props.initial.status === "Held"
+              ? formatHoldExpiryForServer(props.initial.hold_expires_on)
+              : undefined,
           guest_name: form.guest_name,
         ...guestHandoff,
           phone: form.phone || undefined,
@@ -1091,6 +1096,10 @@ export function BookingDialog(props: {
         market_segment: form.market_segment || undefined,
         source: props.initial.source || undefined,
         status: props.initial.status || undefined,
+        hold_expires_on:
+          props.initial.status === "Held"
+            ? formatHoldExpiryForServer(props.initial.hold_expires_on)
+            : undefined,
         booked_by_name: onBehalf ? form.booked_by_name || undefined : undefined,
         booked_by_phone: onBehalf
           ? form.booked_by_phone || undefined

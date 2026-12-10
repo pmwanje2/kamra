@@ -400,6 +400,19 @@ class AriPushTestCase(AuditTestCase):
 class HoldExpiryTestCase(AuditTestCase):
 	def setUp(self):
 		super().setUp()
+		# expire_holds() runs one transaction per hold (full rollback after candidate
+		# selection and on skipped/failing rows). Keep AuditTestCase's savepoint intact
+		# by suppressing bare rollback() calls while still forwarding savepoint rollbacks.
+		real_rollback = frappe.local.db.rollback
+
+		def _preserve_audit_savepoint(*args, **kwargs):
+			if args or kwargs.get("save_point"):
+				return real_rollback(*args, **kwargs)
+			return None
+
+		self._stack.enter_context(
+			patch.object(frappe.local.db, "rollback", side_effect=_preserve_audit_savepoint)
+		)
 		make_property(PROP_A)
 		self.rt = make_room_type(PROP_A, "STD")
 		for n in ("101", "102", "103"):
@@ -460,8 +473,11 @@ class HoldExpiryTestCase(AuditTestCase):
 			return real(*args, **kw)
 
 		with patch.object(frappe, "get_doc", side_effect=flaky), \
+		     patch.object(frappe.local.db, "rollback") as rb, \
 		     patch.object(frappe, "log_error") as log:
 			expire_holds()  # never raises into the scheduler
+		# At least candidate-selection rollback + failing-hold rollback
+		self.assertGreaterEqual(rb.call_count, 2)
 		self.assertEqual(self.status(bad), "Held")
 		self.assertIn(other, seen)  # the job moved on past the failure
 		self.assertIn(f"Hold expiry failed for {bad}",
