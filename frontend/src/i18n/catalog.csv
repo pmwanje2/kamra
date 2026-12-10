@@ -3961,21 +3961,7 @@ Keys revoked for room {room}.,Keys revoked for room {room}.,أُلغيت مفا�
 Keys: between 1 and 10.,Keys: between 1 and 10.,المفاتيح: بين 1 و10.,Llaves: entre 1 y 10.,Chaves: entre 1 e 10.,房卡：1 至 10 张。,Clés : entre 1 et 10.,,,,,,needs_translation
 Kind,Kind,النوع,Tipo,Tipo,类型,Type,,,,screens/BanquetRegisters.tsx; screens/CashierBoard.tsx; screens/CashierShiftReport.tsx; screens/CashierTill.tsx; screens/ChannelHealth.tsx; screens/banquet/Economics.tsx,,needs_translation
 King,King,كينغ,King,Rei,大床,King,,,,,,needs_translation
-"King bed
-Lake view
-Free Wi-Fi","King bed
-Lake view
-Free Wi-Fi","سرير كينج
-إطلالة على البحيرة
-واي فاي مجاني","Cama king
-Vista al lago
-Wifi gratuito","Cama king size
-Vista para o lago
-Wi-Fi grátis","大床
-湖景
-免费 Wi-Fi","Lit King
-Vue sur le lac
-Wi-Fi gratuit",,,,components/RoomTypeMedia.tsx,,needs_translation
+King bedLake viewFree Wi-Fi,King bedLake viewFree Wi-Fi,سرير كينجإطلالة على البحيرةواي فاي مجاني,Cama kingVista al lagoWifi gratuito,Cama king sizeVista para o lagoWi-Fi grátis,大床湖景免费 Wi-Fi,Lit KingVue sur le lacWi-Fi gratuit,,,,components/RoomTypeMedia.tsx,,needs_translation
 Kitchen,Kitchen,مطبخ,Cocina,Cozinha,厨房,Cuisine,Küche,Kusina,Dapur,../../kamra/settings.py; components/RoomDrawer.tsx,,translated
 kitchen average,kitchen average,متوسط المطبخ,promedio de cocina,média da cozinha,厨房平均用时,moyenne cuisine,,,,screens/PosDashboard.tsx,,needs_translation
 Kitchen Display,Kitchen Display,شاشة المطبخ,Pantalla de cocina,Expositor de cozinha,厨房显示屏,Écran cuisine,,,,screens/KitchenPrinters.tsx,,needs_translation
@@ -6330,7 +6316,7 @@ Revenue today,Revenue today,إيرادات اليوم,Ingresos de hoy,Receita ho
 Reverse,Reverse,عكس,Revertir,Estornar,冲正,Contre-passer,,,,screens/Receivables.tsx,,needs_translation
 Reverse payment,Reverse payment,عكس الدفعة,Revertir pago,Estornar pagamento,冲正收款,Contre-passer le paiement,,,,screens/Receivables.tsx,,needs_translation
 Reversed,Reversed,معكوسة,Revertido,Estornado,已冲正,Contre-passé,,,,screens/Receivables.tsx,,needs_translation
-Review,Review,مراجعة,Revisar,Revisão,审核,Réviser,,,,screens/TapeChart.tsx,,needs_translation
+Review,Review,مراجعة,Revisar,Revisão,审核,Réviser,Prüfen,Suriin,Tinjau,screens/TapeChart.tsx,,needs_translation
 Review and close,Review and close,مراجعة وإغلاق,Revisar y cerrar,Revisar e fechar,审核并日结,Vérifier et clôturer,,,,screens/EndOfDay.tsx,,needs_translation
 Review payment,Review payment,مراجعة الدفعة,Revisar pago,Rever o pagamento,审核收款,Vérifier le paiement,,,,screens/CityLedgerPayment.tsx,,needs_translation
 Review the bill,Review the bill,مراجعة الفاتورة,Revisar la cuenta,Revisar a fatura,审核账单,Vérifier la note,,,,,,needs_translation
@@ -7178,35 +7164,7 @@ Supplies,Supplies,المستلزمات,Suministros,Suprimentos,用品,Fourniture
 swap room,swap room,تبديل الغرفة,cambiar habitación,trocar quarto,换房,échanger la chambre,,,,,,needs_translation
 Swap with occupied room,Swap with occupied room,التبديل مع غرفة مشغولة,Intercambiar con una habitación ocupada,,,Échanger avec une chambre occupée,,,,components/RoomChangeDialog.tsx,,needs_translation
 Swap with room {room},Swap with room {room},التبديل مع الغرفة {room},Intercambiar con la habitación {room},,,Échanger avec la chambre {room},,,,components/RoomChangeDialog.tsx,room,needs_translation
-"Swimming Pool
-Free Parking
-Complimentary Wi-Fi
-Fine-dining Restaurant
-Spa & Wellness","Swimming Pool
-Free Parking
-Complimentary Wi-Fi
-Fine-dining Restaurant
-Spa & Wellness","مسبح
-موقف سيارات مجاني
-واي فاي مجاني
-مطعم راقٍ
-سبا وعافية","Piscina
-Estacionamiento gratuito
-Wifi de cortesía
-Restaurante de alta cocina
-Spa y bienestar","Piscina
-Estacionamento Gratuito
-Wi-Fi gratuito
-Restaurante requintado
-Spa e Bem-Estar","游泳池
-免费停车
-免费 Wi-Fi
-精致餐厅
-水疗与康体","Piscine
-Parking gratuit
-Wi-Fi offert
-Restaurant gastronomique
-Spa et bien-être",,,,screens/BookingEngine.tsx,,needs_translation
+Swimming PoolFree ParkingComplimentary Wi-FiFine-dining RestaurantSpa & Wellness,Swimming PoolFree ParkingComplimentary Wi-FiFine-dining RestaurantSpa & Wellness,مسبحموقف سيارات مجانيواي فاي مجانيمطعم راقٍسبا وعافية,PiscinaEstacionamiento gratuitoWifi de cortesíaRestaurante de alta cocinaSpa y bienestar,PiscinaEstacionamento GratuitoWi-Fi gratuitoRestaurante requintadoSpa e Bem-Estar,游泳池免费停车免费 Wi-Fi精致餐厅水疗与康体,PiscineParking gratuitWi-Fi offertRestaurant gastronomiqueSpa et bien-être,,,,screens/BookingEngine.tsx,,needs_translation
 Switch app,Switch app,تبديل التطبيق,Cambiar aplicación,Trocar de aplicativo,切换应用,Changer d'application,,Palitan ang app,,AppShell.tsx,,needs_translation
 Switch between the front and back camera,Switch between the front and back camera,التبديل بين الكاميرا الأمامية والخلفية,Cambiar entre la cámara frontal y trasera,Alternar entre a câmera frontal e traseira,切换前后摄像头,Basculer entre la caméra avant et arrière,,,,components/CameraCapture.tsx,,needs_translation
 Switch camera,Switch camera,تبديل الكاميرا,Cambiar cámara,Trocar câmera,切换摄像头,Changer de caméra,,,,components/CameraCapture.tsx,,needs_translation
@@ -8528,5 +8486,9 @@ Variance — action required,Variance — action required,فرق — يلزم ا
 Accounting GL control balances agree.,Accounting GL control balances agree.,أرصدة حسابات المراقبة في دفتر الأستاذ العام متطابقة.,Los saldos de las cuentas de control del libro mayor coinciden.,Os saldos das contas de controle do razão coincidem.,总账控制账户余额一致。,Les soldes des comptes de contrôle du grand livre concordent.,Die Kontrollsalden im Hauptbuch stimmen überein.,Tugma ang mga balanse ng control account sa general ledger.,Saldo akun kontrol buku besar cocok.,,,translated
 Accounting is kept in external books.,Accounting is kept in external books.,تُمسك الحسابات في دفاتر خارجية.,La contabilidad se lleva en libros externos.,A contabilidade é mantida em livros externos.,会计记录保存在外部账簿中。,La comptabilité est tenue dans des livres externes.,Die Buchhaltung wird extern geführt.,Sa mga panlabas na aklat itinatala ang mga transaksiyon sa accounting.,Pembukuan dilakukan di luar sistem.,,,translated
 Finance or Night Auditor must run the close.,Finance or Night Auditor must run the close.,يجب أن تنفّذ الإدارة المالية أو المدقق الليلي عملية الإقفال.,Finanzas o el auditor nocturno debe realizar el cierre.,O Financeiro ou o auditor noturno deve realizar o fechamento.,须由财务人员或夜审员执行日结。,Le service financier ou l’auditeur de nuit doit effectuer la clôture.,Die Finanzabteilung oder der Nachtauditor muss den Tagesabschluss durchführen.,Dapat isagawa ng Finance o ng Night Auditor ang pagsasara ng araw.,Bagian Keuangan atau Auditor Malam harus menjalankan penutupan hari.,,,translated
+"Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.","Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.",يتطلب تجاوز فحص نهاية اليوم المانع وجود مدقق ليلي أو المالية أو مدير الفندق.,"Anular una comprobación bloqueante del cierre del día requiere un Auditor nocturno, Finanzas o Administrador del hotel.","Ignorar uma verificação bloqueante do fechamento do dia exige um Auditor Noturno, Finanças ou Administrador do hotel.",忽略阻塞日结的检查项需要夜审员、财务或酒店管理员权限。,"Lever un contrôle bloquant de fin de journée nécessite un auditeur de nuit, le service financier ou un administrateur hôtel.","Für das Übergehen einer blockierenden Tagesabschlussprüfung ist ein Nachtauditor, die Finanzabteilung oder die Hotelverwaltung erforderlich.","Kailangan ng Night Auditor, Finance o Hotel Admin upang lampasan ang nakaharang na pagsusuri sa End of Day.","Melewati pemeriksaan penutupan hari yang memblokir memerlukan Auditor Malam, Keuangan, atau Admin Hotel.",screens/EndOfDayWizard.tsx,,translated
+"You can't acknowledge your own open till. Close it, or ask another night auditor.","You can't acknowledge your own open till. Close it, or ask another night auditor.",لا يمكنك اعتماد درج النقد المفتوح الخاص بك. أغلقه أو اطلب من مدقق ليلي آخر.,No puede aprobar su propia caja abierta. Ciérrela o pídale a otro auditor nocturno que lo haga.,Você não pode aprovar o seu próprio caixa aberto. Feche-o ou peça a outro auditor noturno.,您不能确认自己名下未关闭的收银箱。请先关闭它，或请另一位夜审员处理。,Vous ne pouvez pas valider votre propre caisse ouverte. Fermez-la ou demandez à un autre auditeur de nuit.,Sie können Ihre eigene offene Kasse nicht bestätigen. Schließen Sie sie oder bitten Sie einen anderen Nachtauditor.,"Hindi mo maaaring kumpirmahin ang sarili mong bukas na kaha. Isara ito, o magpatulong sa ibang night auditor.",Anda tidak dapat menyetujui laci kas terbuka milik Anda sendiri. Tutup laci kas tersebut atau minta auditor malam lain.,screens/EndOfDayWizard.tsx,,translated
+Closing the day needs a Night Auditor on this hotel.,Closing the day needs a Night Auditor on this hotel.,إغلاق اليوم يتطلب مدققًا ليليًا في هذا الفندق.,Cerrar el día requiere un Auditor nocturno en este hotel.,Fechar o dia exige um Auditor Noturno neste hotel.,本酒店执行营业日日结需要夜审员权限。,Clôturer la journée nécessite un auditeur de nuit dans cet hôtel.,Für den Tagesabschluss ist in diesem Hotel ein Nachtauditor erforderlich.,Kailangan ng Night Auditor upang isara ang araw sa hotel na ito.,Menutup hari memerlukan Auditor Malam di hotel ini.,screens/EndOfDayWizard.tsx,,translated
+"Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.","Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.",أصلح {n} من الفحوصات المانعة، أو اطلب من مدقق ليلي أو المالية أو مدير الفندق تجاوزها.,"Resuelva {n} comprobación(es) bloqueante(s) o pida a un Auditor nocturno, Finanzas o Administrador del hotel que autorice la excepción.","Resolva {n} verificação(ões) bloqueante(s) ou peça a um Auditor Noturno, Finanças ou Administrador do hotel para autorizar a exceção.",请先解决 {n} 项阻塞检查，或请夜审员、财务或酒店管理员批准忽略。,"Résolvez {n} contrôle(s) bloquant(s), ou demandez à un auditeur de nuit, au service financier ou à un administrateur hôtel de les lever.","Beheben Sie {n} blockierende Prüfung(en) oder bitten Sie einen Nachtauditor, die Finanzabteilung oder die Hotelverwaltung um eine Ausnahme.","Lutasin ang {n} nakaharang na pagsusuri, o humiling sa Night Auditor, Finance o Hotel Admin ng eksepsiyon.","Selesaikan {n} pemeriksaan yang memblokir, atau minta Auditor Malam, Keuangan, atau Admin Hotel untuk memberikan pengecualian.",screens/EndOfDayWizard.tsx,n,translated
 No public rate,No public rate,لا يوجد سعر عام,Sin tarifa pública,Sem tarifa pública,无公开房价,Aucun tarif public,Kein öffentlicher Tarif,Walang pampublikong presyo,Tidak ada tarif publik,components/CalendarView.tsx,,translated
 {v0} · {v1} · {v2} left · {v3},{v0} · {v1} · {v2} left · {v3},{v0} · {v1} · متبقٍ {v2} · {v3},{v0} · {v1} · disponibles: {v2} · {v3},{v0} · {v1} · {v2} disponíveis · {v3},{v0} · {v1} · 剩 {v2} · {v3},{v0} · {v1} · {v2} restant(s) · {v3},{v0} · {v1} · {v2} verfügbar · {v3},{v0} · {v1} · {v2} natitira · {v3},{v0} · {v1} · tersisa {v2} · {v3},components/CalendarView.tsx,v0 v1 v2 v3,translated

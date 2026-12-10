@@ -3317,4 +3317,9 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,El complemento del paquete ({0}: {1}) se moverá al {2} para ajustarse a la estancia acortada.
 Service Night,Noche de estancia
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: En este hotel, el reembolso de un depósito es una solicitud de reembolso. Use Depósito → Solicitar reembolso; una segunda persona lo aprueba. No se pagó nada."
+Front Desk May Close Day,Recepción puede cerrar el día
+"KMR-NA-001: Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin. Nothing was changed.","KMR-NA-001: Anular una comprobación bloqueante del cierre del día requiere un Auditor nocturno, Finanzas o Administrador del hotel. No se modificó nada."
+"KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: No puede aprobar su propia caja abierta. Ciérrela o pídale a otro auditor nocturno que lo haga.
+KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Cerrar el día requiere un Auditor nocturno en este hotel.
+"KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Un asistente automatizado no puede anular una comprobación bloqueante del cierre del día. Pida a un Auditor nocturno, Finanzas o Administrador del hotel que la revise y la confirme en la pantalla del hotel. No se modificó nada."
 No public rate,Sin tarifa pública

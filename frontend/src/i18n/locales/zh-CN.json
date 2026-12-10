@@ -7979,6 +7979,10 @@
   "Finance or Night Auditor must run the close.": "须由财务人员或夜审员执行日结。",
   "Accounting is kept in external books.": "会计记录保存在外部账簿中。",
   "Accounting GL control balances agree.": "总账控制账户余额一致。",
+  "Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.": "忽略阻塞日结的检查项需要夜审员、财务或酒店管理员权限。",
+  "You can't acknowledge your own open till. Close it, or ask another night auditor.": "您不能确认自己名下未关闭的收银箱。请先关闭它，或请另一位夜审员处理。",
+  "Closing the day needs a Night Auditor on this hotel.": "本酒店执行营业日日结需要夜审员权限。",
+  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "请先解决 {n} 项阻塞检查，或请夜审员、财务或酒店管理员批准忽略。",
   "No public rate": "无公开房价",
   "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · 剩 {v2} · {v3}"
 }

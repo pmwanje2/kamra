@@ -4561,6 +4561,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 		frappe.local.lang = "en"
 	from kamra import night_audit as na
 	from kamra.business_date import ensure_business_date
+	if mode == "manual":
+		na.assert_can_close_day(property)
 	keys = na.parse_keys(acknowledge) if mode == "manual" else []
 	inline_gl = "gl_control_tieout" in keys
 	if gl_variance_fingerprint is not None:
@@ -4675,6 +4677,9 @@ def run_night_audit(property: str, business_date: str | None = None,
 					"; ".join(f"{c['title']} ({c['count']})" for c in missing))
 			frappe.throw(message, title=frappe._("Night audit pre-checks"))
 		fresh = [c for c in blockers if c["key"] not in drafted]
+		for check in fresh:
+			if check["key"] != "gl_control_tieout":
+				na.validate_blocker_override(property, check)
 		if fresh and len((note or "").strip()) < 3:
 			frappe.throw(frappe._("Give a reason for acknowledging the blocking "
 			                      "checks."))
