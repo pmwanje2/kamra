@@ -275,6 +275,7 @@ it("keeps the close refusal visible after reloading the session", async () => {
   await act(async () => close.click())
   expect(session).toHaveBeenCalledTimes(2)
   expect(host.textContent).toContain(refusal)
+  expect(host.textContent).toContain("Review the five control buckets below")
 })
 
 it("explains when property policy disables a category 2 override", async () => {
@@ -537,6 +538,7 @@ it("shows the second gate evidence blocker first when the first gate balances", 
   const close = button(/^Close blocked — GL tie-out$/)
   expect(close.disabled).toBe(true)
   expect(close.getAttribute("aria-describedby")).toBe("audit-blocker-owner")
+  expect(host.querySelector("#audit-blocker-owner > div")?.classList.contains("bg-danger-subtle")).toBe(true)
   expect(host.textContent).toContain("13 of 14 checks clear")
   expect(host.textContent).not.toContain("Warnings do not stop the close")
   expect(host.textContent!.indexOf("Evidence check needed")).toBeGreaterThan(-1)

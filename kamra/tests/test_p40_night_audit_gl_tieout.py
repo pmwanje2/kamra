@@ -15,6 +15,7 @@ Verifies the thin kamra/night_audit.py consumer against the exact
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import re
 import sys
@@ -217,6 +218,73 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				if g1 is block and g2 is hard:
 					self.assertIn(block["remedy"], check["remedy"])
 					self.assertIn(hard["remedy"], check["remedy"])
+
+	def test_matching_fingerprint_cannot_approve_a_hard_close_gate(self):
+		self.set_override_policy(1)
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="1b", approvable=True, fingerprint="same")
+		for status, category, approvable in (("Unverified", "1a", True), ("Variance", "2-hard", True),
+		                                    ("Variance", "1b", False), ("Balanced", "1b", True)):
+			with self.subTest(status=status, category=category):
+				self.gate = dict(status=status, category=category, approvable=approvable, fingerprint="same")
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertFalse(check["approvable"])
+				self.assertFalse(check["can_override_gl_variance"])
+				with self.assertRaises((ValidationError, self.frappe.PermissionError)):
+					self.night_audit.validate_gl_variance_override("USD Hotel", check, "Controller reviewed")
+
+	def test_installed_close_gate_without_message_fails_closed(self):
+		# Use the actual transport, including its response-type validation and request cleanup.
+		with patch.dict(sys.modules):
+			del sys.modules["kamra.erp_bridge"]
+			bridge = importlib.import_module("kamra.erp_bridge")
+			for reply in (None, "unexpected"):
+				with self.subTest(reply=reply):
+					executed = []
+					def execute():
+						executed.append(True)
+						if reply is not None:
+							self.frappe.response["message"] = reply
+					script = SimpleNamespace(execute_method=execute)
+					with patch.object(bridge, "get_bridge_script", return_value=script), patch.object(
+						self.night_audit, "_fetch_gl_control_tieout", return_value=_sample_tieout()
+					):
+						check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+					self.assertEqual(executed, [True])
+					self.assertTrue(check["unverified"])
+					self.assertEqual(self.night_audit.open_blockers([check]), [check])
+
+	def test_restricted_check_suppresses_provider_free_text(self):
+		private = "Review INV-451 for USD 411.50"
+		self.tieout_handler = lambda _: dict(status="Unverified", reason=private, remedy=private)
+		checks = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertIn(private, json.dumps(self.night_audit._redact_check_figures(checks)))
+		self.can_see_figures = False
+		check, = self.night_audit._redact_check_figures(checks)
+		self.assertTrue(check["action"])
+		self.assertNotRegex(json.dumps(check), r"INV-451|411[.]50")
+
+	def test_restricted_last_hold_omits_raw_rationale(self):
+		row = Doc(creation="2026-11-24 23:00", rationale="Held for INV-451 USD 411.50")
+		with patch.object(self.frappe, "get_all", return_value=[row]), patch.object(self.frappe.db, "get_value", return_value=None):
+			self.assertEqual(self.night_audit._last_hold("USD Hotel")["detail"], row.rationale)
+			self.can_see_figures = False
+			hold = self.night_audit._last_hold("USD Hotel")
+			self.assertEqual(hold["at"], row.creation)
+			self.assertTrue(hold["detail"])
+			self.assertNotRegex(hold["detail"], r"INV-451|411[.]50")
+
+	def test_unverified_first_gate_keeps_both_remedies_and_permission_guidance(self):
+		self.tieout_handler = lambda _: dict(status="Unverified", reason="Ledger unavailable", remedy="Check mapping")
+		for code in (None, "HSP-TIEOUT-PERM-001"):
+			with self.subTest(code=code):
+				self.gate = dict(status="Unverified", category="1a", error_code=code, remedy="Check voucher evidence")
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertIn("Check mapping", check["remedy"])
+				self.assertIn("Check voucher evidence", check["remedy"])
+				if code:
+					self.assertEqual(check["refusal_code"], code)
+					self.assertIn("Finance or Night Auditor must run the close", check["action"])
 
 	def test_close_gate_company_resolution(self):
 		self.add("Property", "Gate Hotel", company="Property Co")
