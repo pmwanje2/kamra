@@ -714,6 +714,10 @@ def settlement_proof(day, ledger_rows, collections, places):
 	          "gross": day["gross_revenue"], "pass_through": p, "payments": receipts,
 	          "city_transfers": sum(r["amount"] for r in transfers if not r.get("outlet")),
 	          "lhs": lhs, "rhs": None, "variance": None, "net_ledger_movement": None, "status": "Unverified"}
+	# Standalone saved proofs also need the period's reconciliation evidence.
+	for field in ("opening_receipts_to_reconcile", "warnings"):
+		if day.get(field):
+			result[field] = day[field]
 	package = balances.get("Package")
 	if package and all(package.get(k) is not None for k in ("brought_forward", "debit", "credit", "carried_forward")):
 		# Entitlements are credit-positive. Their sale already debits Guest and earns revenue.

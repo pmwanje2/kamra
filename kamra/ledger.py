@@ -576,12 +576,9 @@ def _classify_historical_advance(entry_or_row, reservation, snapshot):
 	desk_receipt = f"Advance receipt: {mode}"
 	if entry_or_row.get("idempotency_key") or (snapshot or {}).get("idempotency_key"):
 		return desk_receipt
-	if snapshot is None:
-		return UNVERIFIED_ADVANCE
-	if snapshot.get("reference") != f"opening-deposit:{reservation}":
+	if snapshot is not None and snapshot.get("reference") != f"opening-deposit:{reservation}":
 		return desk_receipt
-	if snapshot.get("mode") == "Prior-system advance":
-		return OPENING_DEPOSIT
+	# A desk receipt could use the import's exact reference and tender without a retry key.
 	return UNVERIFIED_ADVANCE
 
 

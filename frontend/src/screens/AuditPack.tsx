@@ -15,7 +15,7 @@ import { Card } from "../components/ui/card"
 import { Badge } from "../components/ui/badge"
 import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "../lib/money"
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
-import { StructuredPack as PackSheets, structuredTitles, chargeGroups, PackRevenue, PackOutlets, ProofBridge, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
+import { StructuredPack as PackSheets, structuredTitles, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
 export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
   const p = printablePack(props.p)
   return <>
@@ -869,6 +869,7 @@ function TrialBalance({ p }: { p: Pack }) {
           {key:"name",label:"Department"}, amountCol("net","Net"), amountCol("tax","Tax"), amountCol("gross","Gross"),
         ]}/>
         {p.version >= 3 && <ProofBridge proof={p.departmental_reconciliation} currency={p.currency} />}
+        <OpeningReceiptWarning period={p.audit_report?.periods?.[0]} proof={p.departmental_reconciliation} />
         {p.departmental_reconciliation.status && <>
           <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : p.departmental_reconciliation.status === "Out of Balance" ? "rose" : "amber"}>
             {t(p.departmental_reconciliation.status)}
