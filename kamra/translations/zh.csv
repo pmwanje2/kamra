@@ -2518,6 +2518,17 @@ Dirty,脏房
 Inspected,已查房
 Pickup,待微调
 Ready,就绪
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} 与该房间同住，且其 {1} 的账单已结账。请先更正该账单。
+A co-sharer's bill for {0} is closed. Correct that bill first.,同住客人在 {0} 的账单已结账。请先更正该账单。
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,同住房已有入账房晚后，无法推迟入住日期。请先解除同住或调整同住账单。
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,{0} 的房晚为已夜审的同住房晚，无法自动重新分摊。请先在财务中调整同住账单。
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,冲回已夜审房晚需要财务或酒店管理员在酒店界面操作。
+A reason is required to sign off this date change. It goes on the record.,批准此日期变更需要填写原因，该原因将被记入审计日志。
+Supervisor PIN is required to sign off this date change.,批准此日期变更需要输入主管 PIN 码。
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} 无权批准此操作。必须由财务或酒店管理员签批。
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,此日期变更涉及已冲红的结账发票，必须由财务或酒店管理员签批。
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",{0} 的房晚位于已开具的发票 {1} 上。必须由财务核实贷项通知单后再进行此更改。
+Could not preview date change for this room.,无法预览此房间的日期更改。
 Confirm Held Booking on Advance Payment,收到预付款时确认预留预订
 Hold Release Fee Policy,释放预留的费用政策
 Hold expired,预留已过期

@@ -187,6 +187,17 @@ Dirty,Kotor
 Inspected,Sudah Diperiksa
 Pickup,Perapian Singkat
 Ready,Siap
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} berbagi kamar ini dan tagihannya untuk {1} sudah ditutup. Koreksi tagihan tersebut terlebih dahulu.
+A co-sharer's bill for {0} is closed. Correct that bill first.,Tagihan tamu berbagi kamar untuk {0} sudah ditutup. Koreksi tagihan tersebut terlebih dahulu.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,Tanggal check-in kamar berbagi tidak dapat dimundurkan setelah malam diposting. Pisahkan berbagi kamar atau sesuaikan tagihan bersama terlebih dahulu.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,Malam tanggal {0} adalah malam berbagi yang sudah diaudit dan tidak dapat dibagi ulang secara otomatis. Sesuaikan tagihan bersama di Keuangan terlebih dahulu.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,Pembalikan malam yang sudah diaudit memerlukan pengguna Keuangan atau Admin Hotel di layar hotel.
+A reason is required to sign off this date change. It goes on the record.,Alasan diperlukan untuk menyetujui perubahan tanggal ini dan akan dicatat dalam log.
+Supervisor PIN is required to sign off this date change.,PIN supervisor diperlukan untuk menyetujui perubahan tanggal ini.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} tidak dapat menyetujui ini. Pengguna Keuangan atau Admin Hotel harus menyetujuinya.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Perubahan tanggal ini melibatkan faktur tertutup yang telah dikreditkan dan harus disetujui oleh Keuangan atau Admin Hotel.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Malam tanggal {0} tercatat pada faktur {1} yang sudah diterbitkan. Tim Keuangan harus memverifikasi nota kredit dan melakukan perubahan ini.
+Could not preview date change for this room.,Tidak dapat menampilkan pratinjau perubahan tanggal untuk kamar ini.
 Confirm Held Booking on Advance Payment,Konfirmasi reservasi ditahan saat uang muka diterima
 Hold Release Fee Policy,Kebijakan biaya pelepasan tahanan
 Hold expired,Tahanan kedaluwarsa
