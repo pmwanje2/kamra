@@ -137,7 +137,7 @@ it("keeps each saved tender with its outlet when a profile ID equals a legacy la
 })
 
 describe.each([1, 2])("tender fallback for %i historical unmarked period rows", count => {
-  it.each(["section outlets", "section payments only", "report payments only", "unnamed payments with section outlets"])(
+  it.each(["section outlets", "section payments only", "report payments only", "unnamed payments with section outlets", "only legacy receipt named"])(
     "keeps Bar and Cafe receipts separate using %s", source => {
       const outlets = sharedOutletSales.slice(0, count).map(({outlet, outlet_id, net, gross}) => ({
         outlet, outlet_id, net, gross, bills: 1, covers: 1,
@@ -147,7 +147,9 @@ describe.each([1, 2])("tender fallback for %i historical unmarked period rows", 
           outlet: r.outlet_id, name: r.outlet, legacy_outlet: r.legacy_outlet, total: r.net,
         })) : undefined,
         payments_by_mode: sharedOutletSales.map(r => ({
-          outlet: r.outlet_id, outlet_name: source.startsWith("unnamed") ? undefined : r.outlet,
+          outlet: r.outlet_id,
+          outlet_name: source.startsWith("unnamed") || (source === "only legacy receipt named" && !r.legacy_outlet)
+            ? undefined : r.outlet,
           legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
         })),
       }

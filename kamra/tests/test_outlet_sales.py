@@ -69,6 +69,19 @@ class TestOutletSales(TestCase):
 		self.assertEqual(row["unreconciled_balance"], 0)
 		self.assertEqual(row["average_check_per_cover"], 31191)
 
+	def test_unnamed_outlet_displays_provider_label_or_id(self):
+		for provider_label in ("Bar", "B1"):
+			with self.subTest(provider_label=provider_label):
+				payload = report()
+				raw = payload["outlets"][0]
+				raw.pop("name")
+				raw.update(outlet=provider_label, outlet_id="B1")
+				payload["payments_by_mode"] = []
+				self.provider.return_value = payload
+				(row,) = sales("Hotel", DAY, DAY)["outlets"]
+				self.assertEqual(row["outlet_id"], "B1")
+				self.assertEqual(row["outlet"], provider_label)
+
 	def test_aliases_and_partial_settlement(self):
 		payload = report()
 		row = payload["outlets"][0]
