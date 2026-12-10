@@ -94,13 +94,23 @@ class TestFixedRateVarianceConfirmSiteless(RateMatrixHarness):
 
 		savings_stub.log_action = _fake_log_action
 
-		return {
+		self._extra_stubs = {
 			"kamra.erp_bridge": erp_bridge,
 			"kamra.api": api_stub,
 			"kamra.ledger": ledger_stub,
 			"kamra.packages": packages_stub,
 			"kamra.savings": savings_stub,
 		}
+		return self._extra_stubs
+
+	def load(self, name):
+		for key, mod in getattr(self, "_extra_stubs", {}).items():
+			if key.startswith("kamra.") and key.count(".") == 1:
+				setattr(kamra, key.split(".", 1)[1], mod)
+		mod = super().load(name)
+		if name.startswith("kamra.") and name.count(".") == 1:
+			setattr(kamra, name.split(".", 1)[1], mod)
+		return mod
 
 	def setUp(self):
 		super().setUp()
