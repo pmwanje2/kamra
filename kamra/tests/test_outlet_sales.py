@@ -102,6 +102,43 @@ class TestOutletSales(TestCase):
 						self.assertEqual(row["tenders"], expected["tenders"])
 						self.assertEqual((row["outlet"], row["unreconciled_balance"]), ("B1", 0))
 
+	def test_native_day_preserves_nameless_legacy_provider_label(self):
+		row = dict(
+			outlet="Terminal 1", outlet_id="B1", legacy_outlet=True, food=77, beverage=0, bills=1, total=77
+		)
+		card = dict(
+			outlet="Terminal 1", mode="Card", amount=77, txns=1, is_room_charge=False, is_direct_bill=False
+		)
+		day = {"outlets": [row], "payments_by_mode": [card]}
+		self.provider.return_value = dict(day, by_date={DAY: day})
+		(expected,) = sales("Hotel", DAY, DAY)["outlets"]
+		self.assertEqual([t["amount"] for t in expected["tenders"]], [77])
+		self.assertEqual(expected["unreconciled_balance"], 0)
+		(daily,) = sales("Hotel", DAY, DAY, by_date=True)["by_date"][0]["outlets"]
+		self.assertEqual(daily, expected)
+
+	def test_flat_dated_outlet_id_only_row_matches_range(self):
+		row = dict(outlet_id="B1", food=77, beverage=0, bills=1, total=77)
+		self.provider.return_value = {"outlets": [row], "by_date": [dict(row, date=DAY)]}
+		(expected,) = sales("Hotel", DAY, DAY)["outlets"]
+		self.assertEqual((expected["outlet"], expected["gross"]), ("B1", 77))
+		(day,) = sales("Hotel", DAY, DAY, by_date=True)["by_date"]
+		self.assertTrue(day["available"], day.get("reason"))
+		self.assertEqual(day["outlets"], [expected])
+
+	def test_reconciliation_warnings_in_every_backend_language(self):
+		warnings = (
+			"Receipt matches multiple outlets. The receipt is included, but the category total is partial.",
+			"Some tenders could not be assigned to a single outlet. They are included in the report total.",
+		)
+		for path in (Path(__file__).resolve().parents[1] / "translations").glob("*.csv"):
+			with path.open(encoding="utf-8", newline="") as stream:
+				messages = {row[0]: row[1] for row in csv.reader(stream)}
+			for warning in warnings:
+				with self.subTest(locale=path.stem, warning=warning):
+					self.assertTrue(messages.get(warning))
+					self.assertNotEqual(messages[warning], warning)
+
 	def test_aliases_and_partial_settlement(self):
 		payload = report()
 		row = payload["outlets"][0]

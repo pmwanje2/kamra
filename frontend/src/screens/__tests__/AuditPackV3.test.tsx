@@ -165,7 +165,7 @@ describe.each([1, 2])("tender fallback for %i historical unmarked period rows", 
 })
 
 describe("historical period outlets without section outlets or saved tenders", () => {
-  function historicalPOS(namedReceipt: "Bar" | "Cafe") {
+  function historicalPOS(namedReceipt?: "Bar" | "Cafe") {
     const outlets = sharedOutletSales.map(({outlet, outlet_id, net, gross}) => ({
       outlet, outlet_id, net, gross, bills: 1, covers: 1,
     }))
@@ -175,6 +175,17 @@ describe("historical period outlets without section outlets or saved tenders", (
     }))
     return sheet({period_payload: {...fixture, outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
   }
+
+  it("keeps ambiguous unnamed receipts in collections without assigning them to outlet detail", () => {
+    const pos = historicalPOS()
+    const headings = [...pos.querySelectorAll("h4")]
+    const collections = headings.find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...collections.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+    const tenderRows = headings.filter(el => el.textContent === "Tender mix")
+      .flatMap(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent))
+    expect(tenderRows).toEqual([])
+  })
 
   it("uses saved period display names for the collections columns", () => {
     const pos = historicalPOS("Bar")

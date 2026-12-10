@@ -493,6 +493,20 @@ class TestCollectionBasis(AuditTestCase):
 		self.assertEqual((full["outlets"], full["total"], full["opening_receipts"]), (0, 0, 25))
 		self.assertEqual(full, from_hook)
 
+	def test_outlet_transfer_markers_survive_both_normalizations(self):
+		for marker in ("transfer_group_key", "transferred_from", "transferred_to"):
+			payment = tender("Card", 77, **{marker: "TRANSFER-1"})
+			expected = collections(PROP_A, TODAY, TODAY, [payment])
+			self.assertEqual((expected["outlets"], expected["total"]), (0, 0))
+			self.assertEqual(
+				expected["transfers"],
+				[{"class": "folio_transfer", "mode": "Folio Transfer", "amount": 77, "txns": 1}],
+			)
+			bridge, normalized = self.normalized_collection_reports(payment)
+			for path, result in (("bridge", bridge), ("normalized", normalized)):
+				with self.subTest(marker=marker, path=path):
+					self.assertEqual(result, expected)
+
 	def test_transfer_markers(self):
 		for fields in (
 			{"reference": "city-ledger:AR"},
