@@ -396,22 +396,30 @@ def collections(property_name, start_date, end_date, outlet_payments=None, *, tr
 				if transfer_details is not None:
 					outlet_name = row.get("outlet") if source == "outlets" else None
 					row_mode = row.get("mode") or _TRANSFERS[kind]
+					is_direct_bill = (
+						bool(row["is_direct_bill"])
+						if source == "outlets" and "is_direct_bill" in row
+						else kind in ("direct_bill", "company_credit")
+					)
 					detail = detailed_transfers.setdefault(
-						(source, outlet_name or "", row_mode, kind),
+						(source, outlet_name or "", row_mode, kind, is_direct_bill),
 						{
 							"mode": row_mode,
 							"class": kind,
 							"amount": Decimal(0),
 							"txns": 0,
-							"is_direct_bill": kind in ("direct_bill", "company_credit"),
+							"is_direct_bill": is_direct_bill,
 							"is_room_charge": kind == "room_charge",
 							**({"outlet": outlet_name} if outlet_name else {}),
 						},
 					)
 					detail["amount"] += amount
 					detail["txns"] += txns
-			elif kind in _DIRECT and (kind != "direct_payments" or source == "outlets"):
-				mode = row["mode"]
+			else:
+				mode = row.get("mode") or "(missing)"
+				if kind not in _DIRECT or (kind == "direct_payments" and source != "outlets"):
+					unknown.add(mode)
+					kind = "other"
 				slot = modes.setdefault(
 					(mode, kind),
 					{
@@ -425,8 +433,6 @@ def collections(property_name, start_date, end_date, outlet_payments=None, *, tr
 				slot[source] += amount
 				slot["txns"] += txns
 				totals[source] += amount
-			else:
-				unknown.add(row.get("mode") or "(missing)")
 	for mode in sorted(unknown):
 		warnings.append({"reason": "unclassified_payment_mode", "mode": mode})
 	mode_rows = []

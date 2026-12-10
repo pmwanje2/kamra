@@ -58,6 +58,7 @@ def violations(path, source):
 			if isinstance(ident, ast.Name)
 		}
 		denom_exprs = [ast.unparse(denom) for denom in denom_nodes]
+		assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and n.value is not None]
 		for node in ast.walk(fn):
 			if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(".sql") and node.args:
 				query = " ".join(
@@ -83,6 +84,17 @@ def violations(path, source):
 				if isinstance(node, ast.Assign)
 				else set()
 			)
+			# Propagate aliases (e.g. nights = total_rooms * days; sold / nights)
+			changed = bool(names)
+			while changed:
+				changed = False
+				for assign in assigns:
+					rhs_names = {ident.id for ident in ast.walk(assign.value) if isinstance(ident, ast.Name)}
+					if rhs_names.intersection(names):
+						lhs = {t.id for t in assign.targets if isinstance(t, ast.Name)}
+						if not lhs.issubset(names):
+							names.update(lhs)
+							changed = True
 			if (
 				names.intersection(denom_names)
 				or any(COUNT.search(use) for use in denom_exprs)

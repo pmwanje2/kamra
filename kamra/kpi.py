@@ -170,7 +170,10 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 		"warnings": [
 			*snapshot["warnings"],
 			*bridge["warnings"],
-			*(r.get("message") or r["reason"] for r in receipts["warnings"]),
+			*(
+				r.get("message") or (f"{r['reason']}: {r['mode']}" if r.get("mode") else r["reason"])
+				for r in receipts["warnings"]
+			),
 		],
 	}
 

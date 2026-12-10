@@ -266,11 +266,17 @@ def _desk_receipts(property, bd):
 
 def cashier_breakdown(property, bd, sessions, collections):
 	"""Attribute posted collections to users; retain differences from expected shift tenders."""
-	from kamra.ledger import _currency_places, _round_currency
+	from kamra.collection_basis import _desk_rows
 	from kamra.erp_books import erp_pos_url
+	from kamra.ledger import _currency_places, _round_currency
 
 	places = _currency_places(property)
-	desk = [{"user": r.received_by, "mode": r.mode, "amount": r.home_amount} for r in _desk_receipts(property, bd)]
+	opening_names = {row.name for row in _desk_rows(property, bd, bd) if row.get("opening_original")}
+	desk = [
+		{"user": r.received_by, "mode": r.mode, "amount": r.home_amount}
+		for r in _desk_receipts(property, bd)
+		if r.receipt not in opening_names
+	]
 	native = frappe.db.sql("""
 		SELECT posted_by AS user, outlet, mode, SUM(amount) AS amount FROM `tabCashier Transaction`
 		WHERE property=%s AND business_date=%s AND IFNULL(pos_order,'')!='' AND kind IN ('Payment','Refund')

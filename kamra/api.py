@@ -9252,14 +9252,14 @@ def tape_chart(property: str, start_date: str | None = None, days: int = 14):
 
 	# the day-by-day house position: sold vs capacity vs the overbooking
 	# ceiling, plus the demand tier the pricing engine is applying
-	from kamra.pricing import demand_tier, forecast_occupancy
+	from kamra.pricing import demand_tier, forecast_occupancy, forecast_sold_rooms
 	prop_ob = cint(frappe.get_cached_doc("Property", property).get("house_overbooking_limit"))
 	capacity = len(rooms)
 	position = []
 	for i in range(days):
 		d = str(add_days(start, i))
 		occ = forecast_occupancy(property, d)
-		sold = round(occ * capacity / 100) if capacity else 0
+		sold = forecast_sold_rooms(property, d)
 		tier = demand_tier(property, "", d, occupancy=occ)
 		position.append({
 			"date": d, "sold": sold, "capacity": capacity,
@@ -9373,7 +9373,7 @@ def position_briefing(property: str, date: str | None = None):
 	7-day outlook."""
 	from frappe.utils import getdate
 
-	from kamra.pricing import demand_tier, forecast_occupancy
+	from kamra.pricing import demand_tier, forecast_occupancy, forecast_sold_rooms
 
 	d = str(getdate(date or nowdate()))
 	prop = frappe.get_cached_doc("Property", property)
@@ -9433,7 +9433,7 @@ def position_briefing(property: str, date: str | None = None):
 	out = {
 		"date": d,
 		"occupancy": occ_today,
-		"sold": round(occ_today * capacity / 100) if capacity else 0,
+		"sold": forecast_sold_rooms(property, d),
 		"capacity": capacity,
 		"overbooking_pct": ob_pct,
 		"overbooking_limit": capacity + house_limit,
