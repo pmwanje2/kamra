@@ -905,6 +905,7 @@ def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) ->
 			currency_places=places,
 		)
 		row.update(
+			_period_categories=categories,
 			available_rooms=sellable,
 			occupancy_pct=occupancy_pct(row["rooms_occupied"], sellable),
 			adr=figures["adr"],
@@ -966,34 +967,50 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 	from kamra.folio import STANDS_ON_ITS_DATE
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.revenue_basis import EARNED_DAY, ROOM_REVENUE_TYPES
-	from kamra.rooms import _earned_room_lines
+	from kamra.rooms import _earned_room_lines, _room_postings
 
-	# A commission belongs to the reservation. Allocate it across its nights
-	# once per stay/night, even when the folio splits one charge into several.
-	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- fixed posting expressions, bound property and dates
+	places = _currency_places(property)
+	# Count a shared night for the primary sharer's source (stable stay ID breaks ties).
+	# Each stay's commission is independent of the sharer's source and the selected period.
+	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions are interpolated
 		f"""
 		WITH postings AS (
 			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
 			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
-			       {EARNED_DAY} AS day, fc.amount,
-			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing,
-			       COALESCE(r.commission_amount / NULLIF(r.nights, 0), 0) AS nightly_commission
+			       {EARNED_DAY} AS day, fc.amount, r.is_share_primary AS primary_share,
+			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
 			{_earned_room_lines()}
-		), nights AS (
-			SELECT label, stay, unit, day, SUM(amount) AS revenue, MAX(standing) AS sold,
-			       MAX(standing * nightly_commission) AS commission
-			FROM postings GROUP BY label, stay, unit, day
+		), ranked AS (
+			SELECT postings.*, ROW_NUMBER() OVER (PARTITION BY unit, day
+			       ORDER BY standing DESC, primary_share DESC, stay, label) AS ownership
+			FROM postings
+		), sales AS (
+			SELECT label, COUNT(DISTINCT stay) AS bookings, SUM(amount) AS revenue,
+			       SUM(standing AND ownership=1 AND unit IS NOT NULL) AS room_nights
+			FROM ranked GROUP BY label
+		), eligible AS (
+			SELECT DISTINCT r.name AS stay, COALESCE(r.source,'Direct') AS label, {EARNED_DAY} AS day,
+			       CAST(ROUND(r.commission_amount * %(scale)s) AS SIGNED) AS units
+			{_room_postings()}
+			  AND f.property=%(p)s AND r.name IN (SELECT stay FROM postings)
+			  AND r.commission_amount != 0 AND fc.charge_type='Room'
+			  AND NULLIF(fc.reversal_of,'') IS NULL AND NOT EXISTS (
+			    SELECT 1 FROM `tabFolio Charge` v WHERE v.reversal_of=fc.name AND v.parent=fc.parent)
+		), numbered AS (
+			SELECT eligible.*, ROW_NUMBER() OVER (PARTITION BY stay ORDER BY day) AS seq,
+			       COUNT(*) OVER (PARTITION BY stay) AS nights FROM eligible
+		), commissions AS (
+			SELECT label, SUM(SIGN(units) * ((ABS(units) DIV nights)
+			       + (seq <= MOD(ABS(units), nights)))) AS allocated
+			FROM numbered WHERE day BETWEEN %(s)s AND %(e)s GROUP BY label
 		)
-		SELECT label, COUNT(DISTINCT stay) AS bookings,
-		       COUNT(DISTINCT CASE WHEN sold THEN unit END, day) AS room_nights,
-		       SUM(revenue) AS revenue, SUM(commission) AS commission
-		FROM nights GROUP BY label ORDER BY revenue DESC, label
+		SELECT sales.*, COALESCE(allocated, 0) / %(scale)s AS commission
+		FROM sales LEFT JOIN commissions USING (label) ORDER BY revenue DESC, label
 		""",
-		{"p": property, "s": from_date, "e": to_date, "types": ROOM_REVENUE_TYPES},
+		{"p": property, "s": from_date, "e": to_date, "types": ROOM_REVENUE_TYPES, "scale": 10**places},
 		as_dict=True,
 	)
 	total = sum(row.revenue for row in rows)
-	places = _currency_places(property)
 	for row in rows:
 		row.share = round(100 * row.revenue / total, 1) if total else 0
 		row.revenue = _round_currency(row.revenue, places)
@@ -1565,12 +1582,39 @@ def _previous_range(from_date: str, to_date: str) -> tuple[str, str]:
 	return str(prev_from), str(prev_to)
 
 
+def _occupancy_period_rates(property, rows):
+	"""Calculate period ratios from filtered daily facts before projection or grouping."""
+	from kamra.ledger import _currency_places, _round_currency
+	from kamra.room_statistics import category_rules, occupancy_pct, room_figures, sum_categories
+
+	sellable = sum(row["available_rooms"] for row in rows)
+	places = _currency_places(property)
+	figures = room_figures(
+		category_rules(property),
+		room_revenue=sum(row["room_revenue"] for row in rows),
+		rooms_sold=sum(row["rooms_sold"] for row in rows),
+		by_category=sum_categories(row["_period_categories"] for row in rows),
+		revpar_rooms=sellable,
+		currency_places=places,
+	)
+	pax = sum(row["pax"] for row in rows)
+	return {
+		"occupancy_pct": occupancy_pct(sum(row["rooms_occupied"] for row in rows), sellable),
+		"adr": figures["adr"],
+		"revpar": figures["revpar"],
+		"revpax": _round_currency(sum(row["total_revenue"] for row in rows) / pax, places) if pax else 0,
+	}
+
+
 def _numeric_totals(payload: dict) -> dict[str, float]:
 	totals: dict[str, float] = {}
 	for c in payload.get("columns") or []:
 		if c.get("type") != "number":
 			continue
 		cid = c["id"]
+		if cid in payload.get("period_rates", {}):
+			totals[cid] = payload["period_rates"][cid]
+			continue
 		# averages (occ %, ADR) use mean; counts/sums use sum
 		if cid in (
 			"occupancy_pct",
@@ -1656,6 +1700,7 @@ def _run_dataset(
 	safe_sort = [s for s in (sort or []) if s.get("field") in allowed]
 
 	rows = _apply_filters(rows, safe_filters)
+	period_rates = _occupancy_period_rates(property, rows) if dataset_id == "occupancy_by_day" else {}
 	if safe_group:
 		rows = _apply_group(rows, safe_group, col_ids, ds.get("averages", ()))
 	rows = _apply_sort(rows, safe_sort)
@@ -1679,6 +1724,8 @@ def _run_dataset(
 		"row_count": len(rows),
 		"truncated": len(rows) >= MAX_ROWS,
 	}
+	if period_rates:
+		payload["period_rates"] = {key: value for key, value in period_rates.items() if key in col_ids}
 	if compare and ds.get("needs_range"):
 		pf, pt = _previous_range(from_date, to_date)
 		prev = _run_dataset(property, dataset_id, pf, pt, columns, filters, group_by, sort, compare=False)

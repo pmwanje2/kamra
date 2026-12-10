@@ -12,6 +12,7 @@ release_room_block, check_in / check_out and move_reservation.
 """
 
 import json
+from functools import cache, lru_cache
 
 import frappe
 from frappe import _
@@ -514,13 +515,13 @@ def _posted_room_revenue(reservations: list) -> dict:
 		"""
 		SELECT COALESCE(fc.reservation, f.reservation) AS res,
 		       COALESCE(SUM(fc.amount), 0) AS amount
-		FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON fc.parent = f.name
-		WHERE fc.charge_type IN ('Room', 'Rate Adjustment')
+		"""
+		+ _room_postings()
+		+ """
 		  AND COALESCE(fc.reservation, f.reservation) IN %(names)s
 		GROUP BY res
 		""",
-		{"names": tuple(reservations)},
+		{"names": tuple(reservations), "types": revenue_basis.ROOM_REVENUE_TYPES},
 		as_dict=True,
 	)
 	return {r.res: float(r.amount or 0) for r in rows}
@@ -574,8 +575,8 @@ def room_history(room: str, limit: int = 15):
 			got = posted.get(s.name)
 			# what the folio shows once nights are posted; the booked
 			# room amount until then
-			s["revenue"] = got if got else float(s.amount_before_tax or 0)
-			s["revenue_source"] = "posted" if got else "booked"
+			s["revenue"] = got if got is not None else float(s.amount_before_tax or 0)
+			s["revenue_source"] = "posted" if got is not None else "booked"
 		s.pop("amount_before_tax", None)
 
 	tasks = frappe.get_all(
@@ -781,7 +782,7 @@ def room_insights(
 	return out
 
 
-def _earned_room_lines():
+def _room_postings():
 	"""Room postings for reports that split canonical revenue by room or source."""
 	from kamra.audit_report import _exclude_venue_postings
 
@@ -791,11 +792,59 @@ def _earned_room_lines():
 		LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
 		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
-		WHERE f.property = %(p)s AND {revenue_basis.EARNED_IN_PERIOD}
-		  AND {revenue_basis.REVENUE_KIND} IN %(types)s
+		WHERE {revenue_basis.REVENUE_KIND} IN %(types)s
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		  AND IFNULL(fc.transaction_code, '') != '8900'
 		""" + _exclude_venue_postings()
+
+
+def _earned_room_lines():
+	return _room_postings() + " AND f.property = %(p)s AND " + revenue_basis.EARNED_IN_PERIOD
+
+
+def _pre_inventory_supply(property, rooms, start, end):
+	"""Recover room-level operating history when imported stays predate the inventory stamp."""
+	first_days = {r.name: getdate(r.inventory_from_date or r.creation) for r in rooms}
+	candidates = [room for room, first in first_days.items() if first > start]
+	if not candidates:
+		return {}
+	# Only use check-in as evidence for the current physical room on unmoved stays.
+	starts = frappe.db.sql(
+		"""
+		SELECT r.room, MIN(r.check_in_date) FROM `tabReservation` r
+		WHERE r.property=%s AND r.room IN %s AND r.status IN ('Checked In', 'Checked Out')
+		AND r.check_in_date < %s AND r.room_move_rate_cutoff IS NULL AND NOT EXISTS (
+		  SELECT 1 FROM `tabAgent Action Log` a WHERE a.property=r.property AND a.action_type='room_move'
+		  AND a.reference_doctype='Reservation' AND a.reference_name=r.name)
+		GROUP BY r.room""",
+		(property, candidates, end),
+	)
+	periods = {
+		room: (max(start, day), min(end, first_days[room]))
+		for room, day in starts
+		if max(start, day) < min(end, first_days[room])
+	}
+	if not periods:
+		return {}
+	# Canonical block spans are already clipped to the inventory stamp. Recover only the earlier portion.
+	off_sale = {room: set() for room in periods}
+	ooo = {room: set() for room in periods}
+	for room, lo, hi, reason in frappe.db.sql(
+		"""
+		SELECT room, from_date, IF(block_status='Released',
+		       LEAST(to_date, COALESCE(released_business_date, DATE(released_on), to_date)), to_date), reason
+		FROM `tabRoom Block` WHERE property=%s AND room IN %s AND block_status IN ('Active','Released')
+		  AND from_date < %s AND to_date > %s""",
+		(property, tuple(periods), end, start),
+	):
+		first, stop = periods[room]
+		days = range(max(lo, first).toordinal(), min(hi, stop).toordinal())
+		off_sale[room].update(days)
+		if reason == "Maintenance":
+			ooo[room].update(days)
+	return {
+		room: ((hi - lo).days - len(ooo[room]), len(off_sale[room])) for room, (lo, hi) in periods.items()
+	}
 
 
 def _compute_insights(property: str, days: int, today, money: bool, clean_to: str | None = None) -> dict:
@@ -841,10 +890,26 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 	# nights actually stayed (in-house or departed): closed nights keep the
 	# rate category stamped when they posted (OPERA End of Day), unposted
 	# nights follow the stay's current category (kamra.room_statistics)
-	from kamra.folio import STANDS_ON_ITS_DATE
+	from kamra.folio import STANDS_ON_ITS_DATE, _night_room_assignment
 	from kamra.room_statistics import POSTED_CATEGORY, STAY_CATEGORY, category_rules
 
 	rules = category_rules(property)
+	# Most stays never move. Replay the assignment ledger only for a moved stay.
+	moved = set(
+		frappe.get_all(
+			"Agent Action Log",
+			filters={"property": property, "action_type": "room_move", "reference_doctype": "Reservation"},
+			pluck="reference_name",
+			distinct=True,
+		)
+	)
+
+	@cache
+	def assigned(stay, day, current, cutoff):
+		if stay in moved or cutoff:
+			return _night_room_assignment(frappe.get_cached_doc("Reservation", stay), str(day))[0]
+		return current
+
 	posted_rooms = {}
 	night_categories = {}
 	room_stays = {}
@@ -874,7 +939,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			room_stays.setdefault(stamped_room, set()).add(name)
 
 	for s in frappe.db.sql(
-		"SELECT r.name, r.room, r.check_in_date, r.check_out_date, "
+		"SELECT r.name, r.room, r.check_in_date, r.check_out_date, r.room_move_rate_cutoff, "
 		+ STAY_CATEGORY
 		+ """ AS category
 			FROM `tabReservation` r
@@ -890,7 +955,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		hi = min(getdate(s.check_out_date), end)
 		while day < hi:
 			stamped, category = posted_rooms.get((s.name, day), (None, s.category))
-			room = stamped or s.room
+			room = stamped or assigned(s.name, day, s.room, s.room_move_rate_cutoff)
 			if room in stats:
 				night_categories.setdefault((room, day), category)
 				room_stays.setdefault(room, set()).add(s.name)
@@ -909,18 +974,18 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		revenue_places = _currency_places(property)
 		for x in frappe.db.sql(
 			"""
-				SELECT COALESCE(NULLIF(fc.share_room, ''), r.room) AS room,
-				       COALESCE(SUM(fc.amount), 0) AS amount
-				"""
+				SELECT COALESCE(NULLIF(fc.share_room, ''), NULLIF(orig.share_room, '')) AS stamp,
+				       r.name AS stay, r.room, r.room_move_rate_cutoff AS cutoff, """
+			+ revenue_basis.SERVICE_DAY
+			+ """ AS service_day, SUM(fc.amount) AS amount """
 			+ _earned_room_lines()
-			+ """
-				GROUP BY COALESCE(NULLIF(fc.share_room, ''), r.room)
-				""",
+			+ " GROUP BY stamp, stay, r.room, cutoff, service_day",
 			{"p": property, "s": start, "e": add_days(end, -1), "types": revenue_basis.ROOM_REVENUE_TYPES},
 			as_dict=True,
 		):
-			if x.room in stats:
-				stats[x.room]["revenue"] = float(x.amount or 0)
+			room = x.stamp or assigned(x.stay, x.service_day, x.room, x.cutoff)
+			if room in stats:
+				stats[room]["revenue"] += float(x.amount or 0)
 
 	# Historical packs can identify an outage count without identifying the rooms.
 	# Use named maintenance spans for individual rooms and canonical supply for the summary.
@@ -942,6 +1007,13 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		stats[room]["sellable_nights"] -= _overlap(lo, hi, start, end)
 	for room, lo, hi in off_sale:
 		stats[room]["out_of_service_nights"] += _overlap(lo, hi, start, end)
+
+	supply = room_supply.supply(property, start, last)
+	unattributed_ooo = sum(r["sellable_nights"] for r in stats.values()) - supply["sellable"]
+	early_supply = _pre_inventory_supply(property, rooms, start, end)
+	for room, (sellable, blocked) in early_supply.items():
+		stats[room]["sellable_nights"] += sellable
+		stats[room]["out_of_service_nights"] += blocked
 
 	# cleaning time: from In Progress to Done, out of the task change log
 	tasks = frappe.get_all(
@@ -982,7 +1054,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		out_rooms.append(row)
 
 	total_nights = sum(r["nights"] for r in out_rooms)
-	sellable = room_supply.supply(property, start, last)["sellable"]
+	sellable = supply["sellable"]
 	by_use = sorted(out_rooms, key=lambda r: (-r["nights"], r["room_number"] or ""))
 	least = sorted(out_rooms, key=lambda r: (r["occupancy_pct"], r["nights"], r["room_number"] or ""))
 	return {
@@ -994,6 +1066,9 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		"summary": {
 			"rooms": len(out_rooms),
 			"room_nights": total_nights,
+			"sellable_nights": sellable,
+			"unattributed_ooo_nights": unattributed_ooo,
+			"pre_inventory_sellable_nights": sum(v[0] for v in early_supply.values()),
 			"occupancy_pct": round(100 * occupied_nights / sellable, 1) if sellable else 0.0,
 			"revenue": round(sum(r["revenue"] or 0 for r in out_rooms), revenue_places) if money else None,
 			"out_of_service_nights": sum(r["out_of_service_nights"] for r in out_rooms),

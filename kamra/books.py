@@ -30,8 +30,6 @@ from kamra.authz import require_roles
 from kamra.erp_books import erp_pos_url, erp_screens, kept_in_erp, receivables_source, refuse_kept_in_erp
 
 FOLIO_SKIP = ("Opening Balance", "Room Levy")
-NOT_FOLIO = """IFNULL(fc.description, '') NOT LIKE '%%(ORD-%%'
-	  AND IFNULL(fc.description, '') NOT LIKE 'EVT-%%'"""
 
 
 # a function is revenue (and its tax collected) once it has been held
@@ -294,8 +292,19 @@ def cash_forecast(property: str, days: int = 5, opening: float | None = None):
 
 
 def _revenue(property: str, start, end) -> dict:
+	from kamra.audit_report import _ORDER_PATTERN, _exclude_venue_postings, _folio_revenue_origin
 	from kamra.ledger import CHARGE_TYPE_TO_CODE
 
+	external_pos = erp_pos_url()
+	# Under ERP ownership the local outlet ledger cannot establish origin.
+	# Explicit folio links still identify venue and native outlet postings.
+	if external_pos:
+		origin = (
+			_exclude_venue_postings()
+			+ " AND NULLIF(fc.native_pos_order,'') IS NULL AND NULLIF(orig.native_pos_order,'') IS NULL"
+		)
+	else:
+		origin = _folio_revenue_origin()
 	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; the interpolated text is a module constant
 		f"""
 		SELECT {basis.REVENUE_KIND} AS kind, fc.transaction_code, SUM(fc.amount) AS amount
@@ -304,7 +313,7 @@ def _revenue(property: str, start, end) -> dict:
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND {basis.EARNED_IN_PERIOD}
 		  AND {basis.REVENUE_KIND} NOT IN %(rooms)s
-		  AND fc.charge_type NOT IN %(skip)s AND {NOT_FOLIO}
+		  AND fc.charge_type NOT IN %(skip)s {origin}
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		GROUP BY kind, fc.transaction_code
 		""",
@@ -313,6 +322,7 @@ def _revenue(property: str, start, end) -> dict:
 			"s": start,
 			"e": end,
 			"rooms": basis.ROOM_REVENUE_TYPES,
+			"order_pattern": _ORDER_PATTERN,
 			"skip": (*FOLIO_SKIP, "Outlet Tip"),
 		},
 		as_dict=True,
@@ -330,7 +340,6 @@ def _revenue(property: str, start, end) -> dict:
 		group = (CHARGE_TYPE_TO_CODE.get(r.kind) or ("", "", "Other"))[2]
 		key = "allowances" if r.kind in ("Allowance", "Discount") else "fnb" if group == "F&B" else "other"
 		rev[key] += flt(r.amount)
-	external_pos = erp_pos_url()
 	if not external_pos:
 		rev["fnb"] += flt(
 			frappe.db.sql(
@@ -385,7 +394,7 @@ def tax_collected(property: str, start, end) -> float:
 		f"""SELECT COALESCE(SUM(fc.gst_amount), 0)
 		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
 		   WHERE f.property = %(p)s AND {basis.BILLED_IN_PERIOD}
-		     AND fc.charge_type NOT IN ('Opening Balance')""",
+		     AND fc.charge_type != 'Opening Balance' AND IFNULL(fc.transaction_code, '') != '8900'""",
 		{"p": property, "s": start, "e": end},
 	)[0][0]
 	banquet = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; the interpolated text is a module constant
