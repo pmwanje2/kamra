@@ -20,8 +20,8 @@ from kamra.tests.audit_fixtures import (
 	AuditTestCase,
 	ensure_user,
 	make_property,
-	make_room,
 	make_reservation,
+	make_room,
 	make_room_type,
 )
 
@@ -38,8 +38,8 @@ class DashboardRolesTestCase(AuditTestCase):
 		make_property(PROP_A, business_date=TODAY, country="India")
 		self.rt = make_room_type(PROP_A, "STD", base_price=1000)
 		self.room = make_room(PROP_A, self.rt, "101")
-		ooo = make_room(PROP_A, self.rt, "102")
-		frappe.db.set_value("Room", ooo, "housekeeping_status", "Out of Order")
+		self.ooo = make_room(PROP_A, self.rt, "102")
+		frappe.db.set_value("Room", self.ooo, "housekeeping_status", "Out of Order")
 		ensure_user(DESK, ["Front Desk"])
 		ensure_user(FIN, ["Finance"])
 
@@ -150,9 +150,10 @@ class DashboardRolesTestCase(AuditTestCase):
 		doc.save(ignore_permissions=True)
 
 	def test_manager_gets_this_year_against_last_year(self):
-		from frappe.utils import date_diff
-
 		from kamra.tests.audit_fixtures import guest_folio
+		# Property was operating across FY 2029-30 and FY 2030-31; Room 102 is only live OOO on TODAY.
+		for rm in (self.room, self.ooo):
+			frappe.db.set_value("Room", rm, "inventory_from_date", "2029-04-01")
 		res = make_reservation(PROP_A, self.rt, "2031-03-11", "2031-03-14",
 		                       status="Checked In", room=self.room)
 		folio = guest_folio(res.name)
@@ -162,7 +163,6 @@ class DashboardRolesTestCase(AuditTestCase):
 			# last year
 			("2030-03-12", "Room", 1500), ("2029-06-01", "Room", 800)):
 			self._charge(folio, day, kind, amount)
-		rooms = frappe.db.count("Room", {"property": PROP_A})
 		frappe.set_user(FIN)  # nosemgrep: frappe-setuser -- finance
 		self.assertNotIn("comparison", dashboards.property_dashboard(PROP_A, TODAY))
 		out = dashboards.property_dashboard(PROP_A, TODAY, with_comparison=1)
@@ -178,7 +178,8 @@ class DashboardRolesTestCase(AuditTestCase):
 		self.assertEqual(today["this_year"]["room_revenue"], 2000)
 		self.assertEqual(today["this_year"]["total_revenue"], 2500)
 		self.assertEqual(today["this_year"]["adr"], 2000)
-		self.assertEqual(today["this_year"]["revpar"], round(2000 / rooms))
+		# TODAY: 1 sellable room (Room 102 is live OOO today) -> 2000 / 1 = 2000
+		self.assertEqual(today["this_year"]["revpar"], 2000)
 		self.assertEqual(today["last_year"]["room_revenue"], 1500)
 		self.assertEqual(today["change_pct"]["room_revenue"], 33.3)
 
@@ -187,18 +188,19 @@ class DashboardRolesTestCase(AuditTestCase):
 		self.assertEqual(mtd["this_year"]["rooms_sold"], 2)
 		self.assertEqual(mtd["this_year"]["room_revenue"], 3000)
 		self.assertEqual(mtd["this_year"]["adr"], 1500)
-		self.assertEqual(mtd["this_year"]["occupancy_pct"], round(100 * 2 / (rooms * 12), 1))
+		# MTD (11 past days * 2 sellable + TODAY * 1 sellable = 23 sellable room-nights): 2 / 23 = 8.7%
+		self.assertEqual(mtd["this_year"]["occupancy_pct"], 8.7)
 		self.assertEqual(mtd["last_year"]["room_revenue"], 1500)
 		self.assertEqual(mtd["change_pct"]["room_revenue"], 100.0)
 
 		ytd = p["ytd"]
 		self.assertEqual((ytd["from_date"], ytd["ly_from_date"], ytd["ly_to_date"]),
 		                 ("2030-04-01", "2029-04-01", "2030-03-12"))
-		days = date_diff("2031-03-12", "2030-04-01") + 1
 		self.assertEqual(ytd["this_year"]["rooms_sold"], 3)
 		self.assertEqual(ytd["this_year"]["room_revenue"], 6000)
 		self.assertEqual(ytd["this_year"]["total_revenue"], 6500)
-		self.assertEqual(ytd["this_year"]["revpar"], round(6000 / (rooms * days)))
+		# YTD (345 past days * 2 sellable + TODAY * 1 sellable = 691 sellable room-nights): 6000 / 691 = 8.68
+		self.assertEqual(ytd["this_year"]["revpar"], 8.68)
 		self.assertEqual(ytd["last_year"]["rooms_sold"], 2)
 		self.assertEqual(ytd["last_year"]["room_revenue"], 2300)
 		self.assertEqual(ytd["change_pct"]["room_revenue"], round(100 * 3700 / 2300, 1))
@@ -207,12 +209,13 @@ class DashboardRolesTestCase(AuditTestCase):
 		ahead = p["on_the_books"]
 		self.assertEqual((ahead["from_date"], ahead["to_date"]), (TODAY, "2031-06-09"))
 		self.assertEqual(ahead["rooms_basis"], "sellable")
-		sellable = out["occupancy_now"]["sellable"]
+		self.assertEqual(out["occupancy_now"]["sellable"], 1)
 		self.assertEqual(ahead["this_year"]["rooms_sold"], 2)  # the 12th and 13th
-		self.assertEqual(ahead["this_year"]["occupancy_pct"], round(100 * 2 / (sellable * 90), 1))
-		# last year's 2030-03-12 and 2030-05-01 nights fall in the same 90
+		# Forward 90 nights with 1 live sellable room = 90 room-nights -> 2 / 90 = 2.2%
+		self.assertEqual(ahead["this_year"]["occupancy_pct"], 2.2)
+		# Last year's same 90 nights had 2 sellable rooms/night (180 room-nights) -> 2 / 180 = 1.1%
 		self.assertEqual(ahead["last_year"]["rooms_sold"], 2)
-		self.assertEqual(ahead["last_year"]["occupancy_pct"], round(100 * 2 / (sellable * 90), 1))
+		self.assertEqual(ahead["last_year"]["occupancy_pct"], 1.1)
 		self.assertEqual(ahead["change_pct"]["rooms_sold"], 0.0)
 		self.assertNotIn("room_revenue", ahead["this_year"])  # nothing posted yet
 		self.assertEqual(len(out["forecast"]), 90)

@@ -442,6 +442,27 @@ def capacity_overflow(cap, adults: int, children: int,
 	return max(int(extra_guests or 0), overflow), int(cap.get("max_extra_beds") or 0)
 
 
+def forecast_sold_rooms(property: str, date,
+                        exclude: str | None = None) -> int:
+	"""Number of rooms sold for a night (live Confirmed / Checked In bookings,
+	deduplicating shared rooms)."""
+	return int(
+		frappe.db.sql(
+			"""SELECT COUNT(DISTINCT CASE WHEN IFNULL(share_group_id, '') != ''
+			                            AND IFNULL(room, '') != ''
+			                       THEN CONCAT('room:', room) ELSE CONCAT('stay:', name) END)
+			   FROM `tabReservation`
+			   WHERE property = %(p)s AND status IN ('Confirmed', 'Checked In')
+			     AND name != %(x)s
+			     AND check_in_date <= %(d)s
+			     AND GREATEST(check_out_date,
+			                  DATE_ADD(check_in_date, INTERVAL 1 DAY)) > %(d)s""",
+			{"p": property, "d": str(date), "x": exclude or ""},
+		)[0][0]
+		or 0
+	)
+
+
 def forecast_occupancy(property: str, date,
                        exclude: str | None = None) -> float:
 	"""Property occupancy for a future date: live reservations covering that
@@ -450,20 +471,12 @@ def forecast_occupancy(property: str, date,
 	`exclude` leaves one reservation out - re-quoting a saved booking must
 	not count the booking itself, or an amendment would price against a
 	house the original booking never saw."""
-	total = frappe.db.count("Room", {"property": property})
+	from kamra.room_supply import supply
+
+	total = supply(property, date, date)["sellable"]
 	if not total:
 		return 0.0
-	sold = frappe.db.sql(
-		"""SELECT COUNT(DISTINCT CASE WHEN IFNULL(share_group_id, '') != ''
-		                            AND IFNULL(room, '') != ''
-		                       THEN CONCAT('room:', room) ELSE CONCAT('stay:', name) END)
-		   FROM `tabReservation`
-		   WHERE property = %(p)s AND status IN ('Confirmed', 'Checked In')
-		     AND name != %(x)s
-		     AND check_in_date <= %(d)s
-		     AND GREATEST(check_out_date,
-		                  DATE_ADD(check_in_date, INTERVAL 1 DAY)) > %(d)s""",
-		{"p": property, "d": str(date), "x": exclude or ""})[0][0]
+	sold = forecast_sold_rooms(property, date, exclude=exclude)
 	return round(sold / total * 100, 1)
 
 

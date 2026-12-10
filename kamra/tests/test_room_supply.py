@@ -199,8 +199,8 @@ class TestRoomSupply(AuditTestCase):
 			with self.subTest(reason=reason):
 				period = audit_report._period(prop, "Day", day, day, 2)
 				row = period["room_summary"]
-				self.assertEqual(period["available_rooms"], 1)
-				self.assertEqual(row["available_sellable"], period["available_rooms"])
+				self.assertEqual(period["available_rooms"], 2)
+				self.assertEqual(row["available_sellable"], 1)
 				self.assertEqual(row["physical_minus_ooo"], 2)
 
 	def test_history_requires_relevant_evidence(self):

@@ -137,6 +137,7 @@ def _snapshot(summary, places):
 		"tenders": _aggregate_tenders(t for group in payments.values() for t in group),
 		"taxes": summary["taxes_by_account"],
 		"postings": list(dict.fromkeys(summary["folio_source_refs"])),
+		"_source": summary,
 		"totals": _totals(rows, places),
 		"warnings": warnings,
 	}
@@ -311,15 +312,17 @@ def _daily_summary(raw, places):
 	return _snapshot(summary, places)
 
 
-def _public_sales(result):
+def _public_sales(result, include_source=False):
 	for snapshot in (result, *result.get("by_date", ())):
+		if not include_source:
+			snapshot.pop("_source", None)
 		for row in snapshot["outlets"]:
 			row.pop("outlet_key", None)
 			row.pop("outlet_label", None)
 	return result
 
 
-def sales(property_name, start_date, end_date, by_date=False):
+def sales(property_name, start_date, end_date, by_date=False, *, reader=None, include_source=False):
 	"""Read the full span once. Older bridges need up to 31 additional one-day reads."""
 	start, end = (date.fromisoformat(str(value)) for value in (start_date, end_date))
 	if start > end:
@@ -327,7 +330,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 	places = outlet_checks._places(property_name)
 
 	def read(first, last, *, split=False):
-		summary = outlet_checks.outlet_revenue_summary(
+		summary = (reader or outlet_checks.outlet_revenue_summary)(
 			property_name, first, last, by_date=split, _include_internal_keys=True
 		)
 		if summary is None:
@@ -336,9 +339,22 @@ def sales(property_name, start_date, end_date, by_date=False):
 			raise ValueError(summary["reason"])
 		return summary
 
+	def read_quiet(first, last, *, split=False):
+		import frappe
+
+		log = getattr(frappe.local, "message_log", None)
+		before = len(log) if isinstance(log, list) else None
+		try:
+			return read(first, last, split=split)
+		except Exception:
+			current = getattr(frappe.local, "message_log", None)
+			if isinstance(current, list):
+				del current[before or 0 :]
+			raise
+
 	empty = outlet_checks.normalize_erp_outlet_summary({"outlets": []}, places)
 	try:
-		summary = read(start, end, split=by_date)
+		summary = read_quiet(start, end, split=by_date)
 		result = _snapshot(summary, places)
 	except Exception as exc:
 		summary = empty
@@ -346,7 +362,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 		result["reason"] = str(exc)
 		result["warnings"].append(f"Outlet sales unavailable: {exc}")
 	if not by_date:
-		return _public_sales(result)
+		return _public_sales(result, include_source)
 
 	days = result["by_date"] = []
 	native = summary.get("by_date")
@@ -371,7 +387,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 					raise ValueError(result["reason"])
 				detail = _snapshot(summary, places)
 			else:
-				detail = _snapshot(read(day, day), places)
+				detail = _snapshot(read_quiet(day, day), places)
 		except Exception as exc:
 			detail = _snapshot(empty, places)
 			detail["reason"] = str(exc)
@@ -415,4 +431,4 @@ def sales(property_name, start_date, end_date, by_date=False):
 		}
 	if summary is empty:
 		result["postings"] = list(dict.fromkeys(ref for d in days for ref in d["postings"]))
-	return _public_sales(result)
+	return _public_sales(result, include_source)

@@ -72,7 +72,8 @@ class FlashOccupancyTestCase(AuditTestCase):
 		self.rt = make_room_type(PROP_A, "STD", base_price=1000)
 		self.rooms = [make_room(PROP_A, self.rt, f"5{i:02d}") for i in range(1, 14)]
 		frappe.db.set_value("Room", {"property": PROP_A},
-		                    {"housekeeping_status": "Clean", "occupancy_status": "Vacant"})
+		                    {"housekeeping_status": "Clean", "occupancy_status": "Vacant",
+		                     "inventory_from_date": d(-3)})
 
 	def check_in(self, room, check_in=None, check_out=None):
 		return make_reservation(PROP_A, self.rt, check_in or d(-1),

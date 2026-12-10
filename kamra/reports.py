@@ -14,25 +14,12 @@ from kamra.authz import require_roles
 from kamra.folio import STANDS_ON_ITS_DATE
 
 
-def _out_of_order(property: str, date: str, open_date: bool) -> int:
-	"""Rooms not for sale on date: Out of Order now for the open business
-	date (as dashboards._sellable), else under an Active Maintenance block."""
-	if open_date:
-		return frappe.db.count("Room", {
-			"property": property, "housekeeping_status": "Out of Order"})
-	return int(frappe.db.sql(
-		"""
-		SELECT COUNT(DISTINCT room) FROM `tabRoom Block`
-		WHERE property = %(p)s AND block_status = 'Active'
-		  AND reason = 'Maintenance' AND from_date <= %(d)s AND to_date > %(d)s
-		""", {"p": property, "d": date})[0][0] or 0)
-
-
 def _out_of_service(property: str) -> int:
-	"""Informational count of rooms in Out of Service (OS). Never deducted
-	from sellable inventory or RevPAR denominators."""
-	return frappe.db.count("Room", {
-		"property": property, "housekeeping_status": "Out of Service"})
+	from kamra.business_date import get_business_date
+	from kamra.room_supply import supply
+
+	day = get_business_date(property)
+	return supply(property, day, day)["oos"]
 
 
 PROJECTED_KEYS = ("projected_room_revenue", "projected_adr", "projected_revpar")
@@ -121,7 +108,7 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 		category = rules.of(night["category"] if night else posted_cat.get(row.name) or categories[row.name])
 		add_rooms(by, category, room, each.get(row.name, 0), room)
 	figures = room_figures(rules, room_revenue=revenue, rooms_sold=len(counted), by_category=by,
-	                       occupancy_rooms=total_rooms)
+	                       occupancy_rooms=total_rooms, currency_places=_minor_unit_for_currency(property_currency(property)))
 	return {
 		"projected_room_revenue": revenue,
 		"projected_adr": figures["adr"],
@@ -139,85 +126,49 @@ def _dashboard_outlets(property, start, end):
 	return _outlet_data(property, start, end)
 
 
-def _operated_revenue(property, start, end, summary):
-	from kamra import audit_report
-	if summary.get("provider_missing"):
-		f = audit_report._folio(property, start, end, folio_only=True)
-		return f["food"] + f["beverage"] + f["meal_plan_minibar"], f["other"], f["allowances"]
-	banquet = audit_report._banquets(property, start, end)["total"]
-	f = audit_report._folio(property, start, end, exclude_source_refs=summary["folio_source_refs"])
-	fnb = sum(o["total"] for o in summary["outlets"] if o["usali_department"] == "Food & Beverage") + f["food"] + f["beverage"] + f["meal_plan_minibar"]
-	other = f["other"] + banquet
-	other += sum(o["total"] for o in summary["outlets"] if o["usali_department"] != "Food & Beverage")
-	return fnb, other, f["allowances"]
+def _stats(property, lower, upper, *, id="day", outlet_data=None):
+	from kamra.kpi import period
+	from kamra.ledger import _currency_places, _round_currency
+
+	details = {}
+	p = period(property, lower, upper, id=id, outlet_data=outlet_data, details=details)
+	r = p["rooms"]
+	places = _currency_places(property)
+	pax = frappe.db.sql(
+		"""
+		SELECT COALESCE(SUM((adults + IFNULL(children,0)) *
+			DATEDIFF(LEAST(check_out_date, DATE_ADD(%(e)s, INTERVAL 1 DAY)),
+			         GREATEST(check_in_date, %(s)s))),0)
+		FROM `tabReservation` WHERE property=%(p)s AND status IN ('Checked In', 'Checked Out')
+		AND check_in_date <= %(e)s AND check_out_date > %(s)s""",
+		{"p": property, "s": lower, "e": upper},
+	)[0][0]
+	departments = {row["key"]: row["net"] for row in p["departments"]}
+	stats = {
+		"date": str(upper),
+		"rooms_sold": r["sold"],
+		"rooms_occupied": r["occupied"],
+		"available_rooms": p["supply"]["sellable"],
+		"occupancy_basis": "in_house" if p["status"] == "open" else "posted",
+		"pax": int(pax),
+		"revpax": _round_currency(p["total_revenue"] / int(pax), places) if pax else 0,
+		"room_revenue": r["earned"],
+		"fnb_revenue": departments["fnb"],
+		"other_revenue": departments["other"] + departments["banquets"],
+		"allowances": sum(p["allowances"].values()),
+		"total_revenue": p["total_revenue"],
+		"trevpar": p["trevpar"],
+		"outlet_warning": details["outlet_warning"],
+		"rooms_by_category": details["rooms_by_category"],
+		**{k: r[k] for k in ("occupancy_pct", "adr", "revpar")},
+		**(p["projected"] or {}),
+	}
+	return p, stats, details
 
 
 def _day_parts(property: str, date: str, total_rooms: int, outlet_data=None) -> tuple[dict, dict]:
-	"""_day_stats and the date's rooms by rate category, which _sum_days
-	totals for a span."""
-	from kamra.room_statistics import (
-		category_rules,
-		counted_occupied,
-		in_house_by_category,
-		occupied_by_category,
-		posted_rooms,
-		room_figures,
-		with_occupied,
-	)
-	rules = category_rules(property)
-	summary = outlet_data if outlet_data is not None else _dashboard_outlets(property, date, date)
-	rooms = posted_rooms(property, date, date, rules, exclude_source_refs=summary["folio_source_refs"])
-	fnb, other, allowances = _operated_revenue(property, date, date, summary)
-	sold = rooms["rooms_sold"]
-	rev = rooms["room_revenue"]
-	total_rev = rev + fnb + other + allowances
-	# guests (pax) in-house that night — the denominator for RevPAX
-	pax = int(frappe.db.sql(
-		"""
-		SELECT COALESCE(SUM(adults + IFNULL(children, 0)), 0)
-		FROM `tabReservation`
-		WHERE property = %(p)s AND status IN ('Checked In', 'Checked Out')
-		  AND check_in_date <= %(d)s AND check_out_date > %(d)s
-		""",
-		{"p": property, "d": date})[0][0] or 0)
-	# occupancy as OPERA's manager report counts it: rooms occupied over
-	# rooms not out of order. Room nights post at night audit, so until the
-	# audit closes the date the rooms occupied are the rooms in house.
-	from kamra.business_date import get_business_date
-	in_house = getdate(date) >= getdate(get_business_date(property))
-	occupied = sold
-	by = rooms["by_category"]
-	if in_house:
-		house = in_house_by_category(rules, property, date)
-		occupied = sum(house.values())
-		by = with_occupied(by, house)
-	available = max(total_rooms - _out_of_order(property, date, in_house), 0)
-	projected = _projected_room_revenue(property, date, total_rooms) \
-		if in_house else {}
-	figures = room_figures(rules, room_revenue=rev, rooms_sold=sold, by_category=by,
-	                       rooms_occupied=occupied, occupancy_rooms=available)
-	return ({
-		**projected,
-		"outlet_warning": summary.get("outlet_warning"),
-		"date": str(date),
-		"rooms_sold": sold,
-		# the rooms the occupancy counts (a category left out of it is not)
-		"rooms_occupied": counted_occupied(rules, occupied, occupied_by_category(by)),
-		"available_rooms": available,
-		"occupancy_basis": "in_house" if in_house else "posted",
-		"pax": pax,
-		"room_revenue": rev,
-		"fnb_revenue": fnb,
-		"other_revenue": other,
-		"allowances": allowances,
-		"total_revenue": total_rev,
-		# rooms_by_category, occupancy_pct, adr, revpar
-		**figures,
-		# RevPAX — total guest spend (room + all ancillary) per in-house guest.
-		# Captures the F&B / experiences / upgrades revenue that RevPAR misses.
-		"revpax": round(total_rev / pax, 0) if pax else 0,
-		"trevpar": total_rev / available if available else 0,
-	}, by)
+	_, stats, details = _stats(property, date, date, outlet_data=outlet_data)
+	return stats, details["by_category"]
 
 
 @frappe.whitelist()
@@ -351,8 +302,7 @@ def _collection_summary(property, start, end, outlet_data=None):
 
 @frappe.whitelist()
 @require_roles("Finance", "Revenue Manager", "Night Auditor", "Kamra Agent")
-def manager_flash(property: str, date: str | None = None,
-                  from_date: str | None = None):
+def manager_flash(property: str, date: str | None = None, from_date: str | None = None):
 	"""The daily flash: performance for the requested date, month to date,
 	movement, collections by mode, and the 7-day outlook. With from_date,
 	the day figures, trend, movement and collections cover from_date..date."""
@@ -364,138 +314,97 @@ def manager_flash(property: str, date: str | None = None,
 		counted_occupied,
 		occupancy_pct,
 	)
+
 	dates = report_dates(property, date)
 	date = dates["report_date"]
 	start = from_date or date
 	report_range_end(start, date)
-	total_rooms = frappe.db.count("Room", {"property": property}) or 0
-	sellable = max(total_rooms - _out_of_order(property, date, True), 0)
+	from kamra import kpi
 
 	month_start = getdate(date).replace(day=1)
-	from kamra.erp_books import erp_pos_url
-	summaries = {}
-	daily_basis = None
-	if erp_pos_url():
-		# Report each distinct span once. Source refs from the longest span
-		# also deduplicate its constituent room/folio posting days.
-		for lower in dict.fromkeys((str(month_start), str(start), str(date))):
-			summaries[lower] = _dashboard_outlets(property, lower, date)
-		daily_basis = {**summaries[min(summaries)], "outlets": []}
-	month, month_by = _days(property, month_start, getdate(date), total_rooms, daily_basis)
-	offset = (getdate(start) - month_start).days
-	if offset >= 0:
-		days, days_by = month[offset:], month_by[offset:]
+	# The default flash crosses month boundaries. An explicit selection keeps
+	# its own daily series; older bridges support up to 31 daily reads per span.
+	first = getdate(from_date or add_days(date, -13))
+	end = getdate(date)
+	trend = []
+	while first <= end:
+		last = min(getdate(add_days(first, 30)), end)
+		span = kpi.sales(property, first, last, by_date=True)
+		for day in span["by_date"]:
+			key = day["date"]
+			# Some providers attach posting lineage to the range only. References
+			# are unique and the folio query still selects this service day.
+			lineage = list(dict.fromkeys((*span["postings"], *day["postings"])))
+			p, stats, details = _stats(property, key, key, outlet_data={**day, "postings": lineage})
+			if not day["available"]:
+				stats.update(
+					dict.fromkeys(("fnb_revenue", "other_revenue", "total_revenue", "trevpar", "revpax"))
+				)
+				stats["reason"] = day["reason"]
+			trend.append(stats)
+		first = getdate(add_days(last, 1))
+	day_period, day_stats, day_details = p, stats, details
+	if str(start) == str(date) and span["by_date"][-1]["available"]:
+		today_period, today, info = day_period, day_stats, day_details
 	else:
-		earlier, earlier_by = _days(property, getdate(start), getdate(add_days(month_start, -1)), total_rooms, daily_basis)
-		days, days_by = earlier + month, earlier_by + month_by
-
+		today_period, today, info = _stats(property, start, date)
+	if str(month_start) == str(start):
+		mtd_period, mtd = {**today_period, "id": "mtd"}, today
+	else:
+		mtd_period, mtd, _ = _stats(property, month_start, date, id="mtd")
+	total_rooms = day_period["supply"]["physical"]
+	sellable = day_period["supply"]["sellable"]
 	movement = movement_counts(property, start, date)
-
-	collections = _collection_summary(property, start, date, summaries.get(str(start)))
-	def period(rows, categories, lower):
-		stats = dict(rows[0]) if len(rows) == 1 else _sum_days(property, rows, categories, total_rooms)
-		for outlet in summaries.get(str(lower), {}).get("outlets", []):
-			key = "fnb_revenue" if outlet["usali_department"] == "Food & Beverage" else "other_revenue"
-			stats[key] += outlet["total"]
-			stats["total_revenue"] += outlet["total"]
-		stats["trevpar"] = stats["total_revenue"] / stats["available_rooms"] if stats["available_rooms"] else 0
-		stats["revpax"] = round(stats["total_revenue"] / stats["pax"]) if stats["pax"] else 0
-		return stats
-
-	today = period(days, days_by, start)
-	mtd = period(month, month_by, month_start)
-	trend = days if len(days) > 1 else month[-14:]
-	if summaries and summaries[min(summaries)]["outlets"]:
-		# The range contract has no per-date breakdown. Historical daily
-		# totals cannot be inferred by spreading MTD sales across days.
-		unknown = dict.fromkeys(("fnb_revenue", "other_revenue", "total_revenue", "trevpar", "revpax"))
-		trend = [{**row, **unknown} for row in trend[:-1]] + [period(days[-1:], days_by[-1:], date)]
+	receipts = info["receipts"]
+	collections = {
+		**receipts,
+		"transfers": info["transfer_details"],
+		"date": str(start),
+		"source": "folio_and_outlets",
+		"grand_total": receipts["total"],
+		"outlet_warning": info["outlet_warning"],
+	}
 
 	# the next 7 nights on the books, occupancy by the property's rate
 	# categories (kamra.room_statistics)
 	rules = category_rules(property)
-	nights = booked_by_night(rules, property, add_days(date, 1), add_days(date, 8),
-	                         ("Confirmed", "Checked In"))
+	nights = booked_by_night(
+		rules, property, add_days(date, 1), add_days(date, 8), ("Confirmed", "Checked In")
+	)
 	outlook = []
 	for i in range(1, 8):
 		od = str(getdate(add_days(date, i)))
 		by = nights.get(od) or {}
 		booked = sum(by.values())
-		outlook.append({
-			"date": od, "booked": booked,
-			"occupancy_pct": occupancy_pct(counted_occupied(rules, booked, by), sellable),
-		})
+		outlook.append(
+			{
+				"date": od,
+				"booked": booked,
+				"occupancy_pct": occupancy_pct(counted_occupied(rules, booked, by), sellable),
+			}
+		)
 
 	return {
-		**dates, "outlet_warning": collections.get("outlet_warning"), "from_date": str(start), "total_rooms": total_rooms,
+		**dates,
+		"outlet_warning": collections.get("outlet_warning"),
+		"from_date": str(start),
+		"total_rooms": total_rooms,
 		"sellable": sellable,
-		"os_rooms": _out_of_service(property),
-		"available_rooms": days[-1]["available_rooms"],
-		"today": today, "mtd": mtd, "movement": movement,
+		"os_rooms": day_period["supply"]["oos"],
+		"periods": {"today": today_period, "mtd": mtd_period},
+		"available_rooms": sellable,
+		"today": today,
+		"mtd": mtd,
+		"movement": movement,
 		"collections": collections,
 		"trend": trend,
 		"outlook": outlook,
 	}
 
 
-def _days(property: str, d, end, total_rooms: int, outlet_data=None) -> tuple[list[dict], list[dict]]:
-	"""Each date's stats from d to end, and each date's rooms by rate
-	category (for _sum_days)."""
-	out, by = [], []
-	while d <= end:
-		stats, cats = _day_parts(property, str(d), total_rooms, outlet_data)
-		out.append(stats)
-		by.append(cats)
-		d = getdate(add_days(d, 1))
-	return out, by
-
-
-def _sum_days(property: str, days: list[dict], by_category: list[dict],
-              total_rooms: int) -> dict:
-	"""Several days' stats as one: totals, with rates over the whole span."""
-	from kamra.room_statistics import (
-		category_rules,
-		occupied_by_category,
-		room_figures,
-		sum_categories,
-	)
-	tot = {k: sum(d[k] for d in days) for k in
-	       ("rooms_sold", "rooms_occupied", "available_rooms", "pax", "room_revenue",
-	        "fnb_revenue", "other_revenue", "total_revenue")}
-	by = sum_categories(by_category)
-	# every room occupied, each day's rooms_occupied being the counted ones
-	figures = room_figures(category_rules(property), room_revenue=tot["room_revenue"],
-	                       rooms_sold=tot["rooms_sold"], by_category=by,
-	                       rooms_occupied=sum(occupied_by_category(by).values()),
-	                       occupancy_rooms=tot["available_rooms"])
-	return {**tot,
-	        "occupancy_basis": "in_house" if any(
-	            d["occupancy_basis"] == "in_house" for d in days) else "posted",
-	        **figures,
-	        "revpax": round(tot["total_revenue"] / tot["pax"], 0) if tot["pax"] else 0,
-	        "trevpar": tot["total_revenue"] / tot["available_rooms"] if tot["available_rooms"] else 0,
-	        "allowances": sum(d["allowances"] for d in days)}
-
-
 def range_stats(property: str, start, end, total_rooms: int) -> dict:
-	"""start..end as one span in a single query: the totals _sum_days(_days())
-	would give (a room sold is one reservation on one posting date), without
-	a query per day - year to date is a year of days."""
-	from kamra.room_statistics import category_rules, posted_rooms, room_figures
-	rules = category_rules(property)
-	summary = _dashboard_outlets(property, start, end)
-	rooms = posted_rooms(property, start, end, rules, exclude_source_refs=summary["folio_source_refs"])
-	bridged = _operated_revenue(property, start, end, summary)
-	total_revenue = rooms["room_revenue"] + sum(bridged)
-	# Comparison callers choose their inventory basis, including a precomputed
-	# sellable count for forward comparisons. Do not remove blocked rooms twice.
-	n = total_rooms * ((getdate(end) - getdate(start)).days + 1)
-	return {"outlet_warning": summary.get("outlet_warning"),
-	        "rooms_sold": rooms["rooms_sold"], "room_revenue": rooms["room_revenue"],
-	        "total_revenue": total_revenue,
-	        **room_figures(rules, room_revenue=rooms["room_revenue"],
-	                       rooms_sold=rooms["rooms_sold"], by_category=rooms["by_category"],
-	                       occupancy_rooms=n)}
+	p, stats, _ = _stats(property, start, end)
+	return {**stats, "period": p}
 
 
 def _month_bounds(period: str):
@@ -528,31 +437,30 @@ def budget_vs_actual(property: str, period: str | None = None):
 
 	period = period or nowdate()[:7]
 	start, nxt, days = _month_bounds(period)
-	total_rooms = frappe.db.count("Room", {"property": property}) or 0
 
 	# the nights that have happened: up to the business date (the night
 	# being audited next), else through today
-	business = frappe.db.get_value("Property", property, "business_date") \
-		if frappe.db.has_column("Property", "business_date") else None
-	upto = str(getdate(business)) if business else str(add_days(nowdate(), 1))
-	window_end = min(max(upto, start), nxt)
-	elapsed = date_diff(window_end, start)
-	room_nights = total_rooms * elapsed
+	from kamra.business_date import get_business_date
+	from kamra.kpi import period as period_kpis
 
-	from kamra.room_statistics import category_rules, posted_rooms, room_figures
-	rules = category_rules(property)
-	rooms = posted_rooms(property, start, add_days(nxt, -1), rules)
+	window_end = min(max(get_business_date(property), start), nxt)
+	elapsed = date_diff(window_end, start)
+	p = period_kpis(property, start, add_days(window_end, -1), id="mtd") if elapsed else None
+	room_nights = p["supply"]["sellable"] if p else 0
 	agg = frappe.db.sql(
 		"""
 		SELECT
-		  MAX(CASE WHEN fc.charge_type='Room' AND """ + STANDS_ON_ITS_DATE + """
+		  MAX(CASE WHEN fc.charge_type='Room' AND """
+		+ STANDS_ON_ITS_DATE
+		+ """
 		      THEN COALESCE(fc.stay_date, fc.posting_date) END) AS posted_through
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent=f.name
 		WHERE f.property=%(p)s AND COALESCE(fc.stay_date, fc.posting_date)>=%(s)s AND COALESCE(fc.stay_date, fc.posting_date)<%(n)s
 		""",
-		{"p": property, "s": start, "n": nxt}, as_dict=True)[0]
-	sold = rooms["rooms_sold"]
-	room_rev = rooms["room_revenue"]
+		{"p": property, "s": start, "n": window_end},
+		as_dict=True,
+	)[0]
+	sold = p["rooms"]["sold"] if p else 0
 	# sold nights in the same elapsed window, whether posted yet or not -
 	# and, stay by stay, how many of them End of Day hasn't posted. Per stay,
 	# not house totals: a no-show or cancellation fee posts a Room charge for
@@ -582,14 +490,8 @@ def budget_vs_actual(property: str, period: str | None = None):
 	unposted = sum(max(0, int(r.nights or 0) - int(posted_by_stay.get(r.name) or 0))
 	               for r in stays)
 
-	figures = room_figures(rules, room_revenue=room_rev, rooms_sold=sold,
-	                       by_category=rooms["by_category"], occupancy_rooms=room_nights)
-	actual = {
-		"room_revenue": round(room_rev, 0),
-		"occupancy_pct": figures["occupancy_pct"],
-		"adr": figures["adr"],
-		"revpar": figures["revpar"],
-	}
+	actual = {k: p["rooms"][k] if p else 0 for k in ("occupancy_pct", "adr", "revpar")}
+	actual["room_revenue"] = p["rooms"]["earned"] if p else 0
 	b = frappe.db.get_value(
 		"Revenue Budget", {"property": property, "period": period},
 		["name", "room_revenue_target", "occupancy_target", "adr_target",
@@ -610,7 +512,7 @@ def budget_vs_actual(property: str, period: str | None = None):
 			"variance": round(a - t, 1),
 			"attainment": round(100 * a / t, 0) if t else None,
 		})
-	return {"period": period, "days_elapsed": elapsed,
+	return {"period": period, "periods": {"mtd": p}, "days_elapsed": elapsed,
 	        "total_days": days, "rows": rows, "has_budget": bool(b),
 	        "basis": "posted",
 	        "posted_nights": sold,

@@ -8777,34 +8777,72 @@ def t391():
 
 @check("budget vs actual: occupancy over nights elapsed; unposted in-house nights are counted and explained")
 def t336():
-	from frappe.utils import date_diff
+	from frappe.utils import add_months
 
+	from kamra.folio import post_room_night
 	from kamra.reports import budget_vs_actual
 
-	period = nowdate()[:7]
-	before = budget_vs_actual(P, period)
-	start = period + "-01"
-	assert 0 <= before["days_elapsed"] <= before["total_days"], before
-	rooms = frappe.db.count("Room", {"property": P})
-	assert before["elapsed_room_nights"] == rooms * before["days_elapsed"], before
-	assert before["basis"] == "posted"
+	# Use the next calendar month so these simulated arrivals can be booked
+	# on any day the harness runs. The hotel's clock advances to service day 10.
+	start = getdate(add_months(nowdate(), 1)).replace(day=1)
+	period = start.strftime("%Y-%m")
+	prop = "EVAL Budget Supply"
+	rt, _, _ = _inv_property(prop, "BUD", rooms=0, with_villa=False)
 
-	# an in-house stay nobody has run End of Day for yet
-	ci, co = add_days(nowdate(), -1), add_days(nowdate(), 2)
-	_res(_guest("Eval Inhouse", "+91 70000 03360"), ci, co, allow_past=1)
-	after = budget_vs_actual(P, period)
-	window_end = add_days(start, after["days_elapsed"])
-	expect = max(0, date_diff(min(str(co), str(window_end)), max(str(ci), start)))
-	assert after["on_books_nights"] - before["on_books_nights"] == expect, (
-		before["on_books_nights"], after["on_books_nights"], expect)
-	assert after["unposted_nights"] - before["unposted_nights"] == expect, (before, after)
-	# nothing posted, nothing claimed as actual
+	def open_room(number, day):
+		frappe.db.set_value("Property", prop, "business_date", add_days(start, day - 1))
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Room",
+					"property": prop,
+					"room_number": number,
+					"room_type": rt,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+
+	first = open_room("101", 1)
+	posted = _stay(prop, rt, start, add_days(start, 2), room=first, status="Checked In")
+	for night in (start, add_days(start, 1)):
+		assert post_room_night(posted, night)
+	second = open_room("102", 7)
+	frappe.get_doc(
+		{
+			"doctype": "Room Block",
+			"property": prop,
+			"room": second,
+			"reason": "Maintenance",
+			"from_date": add_days(start, 6),
+			"to_date": add_days(start, 8),
+			"block_status": "Active",
+		}
+	).insert(ignore_permissions=True)
+	open_room("103", 10)
+
+	before = budget_vs_actual(prop, period)
+	assert before["days_elapsed"] == 9, before
+	inventory = before["periods"]["mtd"]["supply"]
+	assert (inventory["physical"], inventory["ooo"], inventory["sellable"]) == (12, 2, 10), inventory
+	# Room 101 contributes nine nights, 102 contributes three less two OOO,
+	# and 103 opens on the still-unserved business date.
+	assert before["elapsed_room_nights"] == 9 + (3 - 2), before
+	assert before["basis"] == "posted" and before["posted_nights"] == 2, before
+	occupancy = next(row["actual"] for row in before["rows"] if row["key"] == "occupancy_pct")
+	assert occupancy == 20, before
+
+	# Only night 9 of this new stay is elapsed; nights 10 and 11 are unserved.
+	_stay(prop, rt, add_days(start, 8), add_days(start, 11), room=second, status="Checked In")
+	after = budget_vs_actual(prop, period)
+	assert after["on_books_nights"] - before["on_books_nights"] == 1, (before, after)
+	assert after["unposted_nights"] - before["unposted_nights"] == 1, (before, after)
 	assert after["posted_nights"] == before["posted_nights"], (before, after)
 
-	# a month that hasn't started has no elapsed nights; a past one has all
-	future = budget_vs_actual(P, "2031-01")
+	future = budget_vs_actual(prop, getdate(add_months(start, 1)).strftime("%Y-%m"))
 	assert future["days_elapsed"] == 0 and future["rows"][1]["actual"] == 0, future
-	past = budget_vs_actual(P, "2020-02")
+	past = budget_vs_actual(prop, "2020-02")
 	assert past["days_elapsed"] == past["total_days"] == 29, past
 
 
