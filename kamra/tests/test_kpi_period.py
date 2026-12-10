@@ -182,7 +182,7 @@ class TestPeriod(AuditTestCase):
 					         {"mode": "Cash", "expected": 737750},
 					         {"mode": "Direct Bill", "expected": 256000},
 				         ]}]
-			return []
+			return None
 
 		with (
 			patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
