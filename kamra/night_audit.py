@@ -918,6 +918,7 @@ def _unverified_gl_tieout(property: str, bd: str, reason: str,
 	return {
 		"ok": False,
 		"status": "Unverified",
+		"category": "1a",
 		"in_balance": False,
 		"error_code": error_code,
 		"cause": "restricted" if error_code == "HSP-TIEOUT-PERM-001" else "unavailable",
@@ -1163,7 +1164,7 @@ _REVIEW_POSTED_INVOICE = "Review the invoice posted after cutoff"
 _WAIT_FOR_POS_MERGE = "Wait for the POS merge to finish, then reload End of Day."
 
 
-def _tieout_action(result: dict, close_gate=False) -> tuple[str, str]:
+def _tieout_action(result: dict, close_gate=False, *, first_balanced=False) -> tuple[str, str]:
 	"""Return the Desk translation key and the existing session-language action."""
 	category = result.get("category")
 	if close_gate:
@@ -1171,8 +1172,10 @@ def _tieout_action(result: dict, close_gate=False) -> tuple[str, str]:
 			action = "Evidence check needed"
 		elif category == "2-hard":
 			action = _RETRY_POS_MERGE
-		else:
+		elif first_balanced and category == "1b" and result.get("voucher_exceptions"):
 			action = "A bill is posted to another property. Correct the posting; it cannot be approved."
+		else:
+			action = "Reconcile the control account variance in Accounting before closing the business date."
 		return action, _(action)
 	reasons = {item.get("reason") for item in result.get("reconciling_items") or [] if isinstance(item, dict)}
 	if category == "2-hard" or "merge_failed" in reasons:
@@ -1217,7 +1220,8 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	        and check["count"] and check.get("fingerprint") and check["fingerprint"] == gate.get("fingerprint")):
 		return check
 	evidence = gate.get("status") != "Variance" or gate.get("category") == "1a"
-	action_key, action = _tieout_action(gate, close_gate=True)
+	action_key, action = _tieout_action(
+		gate, close_gate=True, first_balanced=(not check["count"] and not check["unverified"]))
 	remedy = gate.get("remedy") or gate.get("reason") or action
 	if check["count"]:
 		remedy = f"{check.get('remedy') or check['action']} · {remedy}"
@@ -1309,8 +1313,12 @@ def _restricted_gl_action(row, summary):
 			return first_action
 		gate = summary.get("close_gate") or {}
 		if gate.get("status") == "Variance" and row.get("approvable") is False:
-			return _tieout_action(gate, close_gate=True)
+			return _tieout_action(
+				gate, close_gate=True,
+				first_balanced=(summary.get("in_balance") is True and summary.get("status") == "Balanced"))
 		return first_action
+	elif row.get("refusal_code"):
+		key = "Evidence check needed"
 	elif summary.get("reconciliation") == "explained":
 		key = "The Guest Ledger Clearing difference is explained by post-cutoff consolidation."
 	else:
