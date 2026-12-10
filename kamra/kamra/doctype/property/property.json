@@ -33,6 +33,7 @@
   "early_checkin_fee_value",
   "early_checkin_waiver_approval",
   "complimentary_upgrade_approval",
+  "checkin_room_readiness",
   "checkout_time",
   "late_checkout_fee_mode",
   "late_checkout_fee_value",
@@ -834,6 +835,14 @@
    "fieldtype": "Check"
   },
   {
+   "default": "Warn only",
+   "description": "Whether check-in and walk-in warn or require a ready room before handing over keys. Ready means Inspected when inspection is enabled, otherwise Clean or Inspected.",
+   "fieldname": "checkin_room_readiness",
+   "fieldtype": "Select",
+   "label": "Check-In Room Readiness",
+   "options": "Warn only\nRequire ready"
+  },
+  {
    "fieldname": "door_lock_secret",
    "label": "Door Lock Secret",
    "fieldtype": "Password",
@@ -863,7 +872,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-24 09:00:00.000000",
+ "modified": "2026-12-10 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Property",

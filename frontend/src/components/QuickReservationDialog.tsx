@@ -5,6 +5,7 @@ import { useCashierAuth } from "../lib/cashierAuth"
 import { useT } from "../lib/i18n"
 import { useLocale } from "../lib/money"
 import { shiftDate, nightsBetween } from "../lib/stay"
+import { roomNeedsSupervisor } from "../lib/roomReadiness"
 import {
   bookingRequest,
   validateStay,
@@ -130,9 +131,21 @@ export default function QuickReservationDialog({
   }, [request])
   const current = result?.key === request ? result : undefined
   const rows = current?.rows ?? []
+  const readinessPolicy =
+    options?.property?.checkin_room_readiness ?? options?.checkin_room_readiness ?? "Warn only"
+  const requiresInspection = Boolean(
+    options?.property?.requires_inspection ?? options?.requires_inspection,
+  )
   const blocked = s.rooms
     .map((r, i) => {
       const q = rows[i]
+      if (
+        s.mode === "Walk-in" &&
+        r.room &&
+        roomNeedsSupervisor(r.roomStatus, readinessPolicy, requiresInspection) &&
+        (!r.dirtyRoomReason?.trim() || !r.dirtyRoomSupervisor || !r.dirtyRoomPin?.trim())
+      )
+        return "Supervisor approval and reason are required for a room that isn't ready."
       if (
         q?.restriction?.allowed === false &&
         (s.rooms.length > 1 ||
