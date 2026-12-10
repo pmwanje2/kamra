@@ -41,6 +41,7 @@ from kamra.tests.audit_fixtures import (
 class NightAuditTestCase(AuditTestCase):
 	def test_front_desk_sees_no_pos_figures(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit
 		keys = {"pos_audit", "receipt_detail", "pms_sales_by_type"}
 		with patch("kamra.dashboards.sees_figures", return_value=False):
@@ -697,12 +698,27 @@ class NightlySchedulerTestCase(AuditTestCase):
 
 
 class NightAuditPermissionTestCase(AuditTestCase):
-	"""kamra.api.run_night_audit: who may close the day."""
+	"""End of Day permissions per endpoint: view, acknowledge (SoD) and close."""
 
 	ALLOWED: ClassVar[dict] = {
 		"ut.audit.desk@test.local": ["Front Desk"],
+		"ut.audit.night@test.local": ["Night Auditor"],
 		"ut.audit.finance@test.local": ["Finance"],
+		"ut.audit.acctmgr@test.local": ["Accounts Manager"],
 		"ut.audit.agent@test.local": ["Kamra Agent"],
+		"ut.audit.admin@test.local": ["Hotel Admin"],
+	}
+	CLOSE_RESTRICTED_ALLOWED: ClassVar[dict] = {
+		"ut.audit.night@test.local": ["Night Auditor"],
+		"ut.audit.finance@test.local": ["Finance"],
+		"ut.audit.acctmgr@test.local": ["Accounts Manager"],
+		"ut.audit.agent@test.local": ["Kamra Agent"],
+		"ut.audit.admin@test.local": ["Hotel Admin"],
+	}
+	ACKNOWLEDGE_ALLOWED: ClassVar[dict] = {
+		"ut.audit.night@test.local": ["Night Auditor"],
+		"ut.audit.finance@test.local": ["Finance"],
+		"ut.audit.acctmgr@test.local": ["Accounts Manager"],
 		"ut.audit.admin@test.local": ["Hotel Admin"],
 	}
 	REFUSED: ClassVar[dict] = {
@@ -721,6 +737,7 @@ class NightAuditPermissionTestCase(AuditTestCase):
 
 	def test_front_office_and_finance_roles_may_run_it(self):
 		from kamra import api
+		frappe.db.set_value("Property", PROP_A, "front_desk_may_close_day", 1)
 		for email in self.ALLOWED:
 			frappe.set_user(email)  # nosemgrep: frappe-setuser -- acting as the persona
 			self.assertEqual(api.run_night_audit(PROP_A), {"audit": "stub"},
@@ -729,6 +746,49 @@ class NightAuditPermissionTestCase(AuditTestCase):
 		self.assertEqual(self.stub.call_count, len(self.ALLOWED))
 		self.stub.assert_called_with(PROP_A, None, acknowledge=None, note=None,
 		                             mode="manual")
+
+	def test_front_desk_cannot_close_when_property_restricts_day_close(self):
+		from kamra import api
+		frappe.db.set_value("Property", PROP_A, "front_desk_may_close_day", 0)
+		frappe.set_user("ut.audit.desk@test.local")  # nosemgrep: frappe-setuser -- acting as Front Desk
+		with self.assertRaisesRegex(frappe.PermissionError, "KMR-NA-003"):
+			api.run_night_audit(PROP_A)
+		self.stub.assert_not_called()
+		for email in self.CLOSE_RESTRICTED_ALLOWED:
+			frappe.set_user(email)  # nosemgrep: frappe-setuser -- acting as allowed close persona
+			self.assertEqual(api.run_night_audit(PROP_A), {"audit": "stub"}, email)
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
+		self.assertEqual(self.stub.call_count, len(self.CLOSE_RESTRICTED_ALLOWED))
+
+	def test_eod_acknowledge_enforces_override_roles_and_own_till_sod(self):
+		from kamra import night_audit
+		other_till = [{
+			"key": "open_tills", "title": "Open cashier tills", "severity": "block",
+			"count": 1, "items": [{"session": "CS-OTHER", "user": "ut.audit.desk@test.local"}],
+			"action": "Close each till.",
+		}]
+		with patch.object(night_audit, "run_checks", return_value=other_till):
+			frappe.set_user("ut.audit.desk@test.local")  # nosemgrep: frappe-setuser -- Front Desk refused
+			with self.assertRaisesRegex(frappe.PermissionError, "KMR-NA-001"):
+				night_audit.eod_acknowledge(PROP_A, "open_tills", "Desk override attempt")
+			frappe.set_user("ut.audit.agent@test.local")  # nosemgrep: frappe-setuser -- Agent refused
+			with self.assertRaisesRegex(frappe.PermissionError, "KMR-NA-004"):
+				night_audit.eod_acknowledge(PROP_A, "open_tills", "Agent override attempt")
+			for email in self.ACKNOWLEDGE_ALLOWED:
+				frappe.set_user(email)  # nosemgrep: frappe-setuser -- authorized override persona
+				res = night_audit.eod_acknowledge(PROP_A, "open_tills", "Counted next morning")
+				self.assertEqual(res["acknowledgement"]["by"], email)
+
+		own_till = [{
+			"key": "open_tills", "title": "Open cashier tills", "severity": "block",
+			"count": 1, "items": [{"session": "CS-OWN", "user": "ut.audit.night@test.local"}],
+			"action": "Close each till.",
+		}]
+		with patch.object(night_audit, "run_checks", return_value=own_till):
+			frappe.set_user("ut.audit.night@test.local")  # nosemgrep: frappe-setuser -- own till refused
+			with self.assertRaisesRegex(frappe.PermissionError, "KMR-NA-002"):
+				night_audit.eod_acknowledge(PROP_A, "open_tills", "Acknowledging own till")
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
 
 	def test_other_roles_are_refused(self):
 		from kamra import api
@@ -740,10 +800,13 @@ class NightAuditPermissionTestCase(AuditTestCase):
 		self.stub.assert_not_called()
 
 	def test_gate_is_introspectable(self):
-		from kamra import api
+		from kamra import api, night_audit
 		self.assertLessEqual({"Front Desk", "Finance", "Kamra Agent"},
 		                     set(api.run_night_audit._kamra_roles))
 		self.assertNotIn("Housekeeping", api.run_night_audit._kamra_roles)
+		self.assertEqual(night_audit.NA_OVERRIDE_ROLES,
+		                 ("Night Auditor", "Finance", "Accounts Manager", "Hotel Admin"))
+		self.assertEqual(night_audit.GL_VARIANCE_OVERRIDE_ROLES, ("Finance", "Hotel Admin"))
 
 
 def at_time(day: str, hhmm: str):
