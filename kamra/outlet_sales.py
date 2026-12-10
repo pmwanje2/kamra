@@ -150,7 +150,7 @@ def _index_days(raw):
 	days = {}
 	for row in raw:
 		day = row["date"]
-		if "outlet" in row:
+		if "outlets" not in row and ("outlet" in row or "outlet_id" in row):
 			group = days.setdefault(day, {"outlets": [], "payments_by_mode": []})
 			group["outlets"].append(row)
 			group["payments_by_mode"].extend(row.get("payments_by_mode", []))
@@ -250,12 +250,11 @@ def _daily_summary(raw, places):
 	parent_keys = []
 	for item in raw["outlets"]:
 		row = dict(item)
-		if row.get("legacy_outlet") and row.get("outlet_id") and "name" not in row:
-			# Serialized sales rows carry the provider label in outlet_id and display name in outlet.
-			row.setdefault("outlet_label", row["outlet_id"])
 		# Serialized sales rows use net and put the display name in outlet.
 		# A provider aggregate has total and may legitimately omit its name.
 		if "net" in row and "total" not in row:
+			if row.get("legacy_outlet") and row.get("outlet_id") and "name" not in row:
+				row.setdefault("outlet_label", row["outlet_id"])
 			row["total"] = row["net"]
 			row.setdefault("name", row.get("outlet"))
 		if "outlet" not in row:

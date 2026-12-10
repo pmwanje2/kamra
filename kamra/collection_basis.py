@@ -146,10 +146,7 @@ def _outlet_summary(property_name, start, end):
 	)
 	for row, payment in zip(raw.get("payments_by_mode", []), payments, strict=True):
 		payment["outlet_matches"] = row["outlet_matches"]
-		if "class" in row:
-			payment["class"] = outlet_checks._text_value(row, "class")
-		if "reference" in row:
-			payment["reference"] = outlet_checks._text_value(row, "reference", nullable=True)
+		outlet_checks._copy_payment_classification(row, payment)
 	outlets = []
 	for row in raw["outlets"]:
 		amounts = {

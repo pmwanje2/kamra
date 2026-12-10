@@ -109,10 +109,12 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
   })
   // Resolve all outlet identities before assigning a receipt that omits its display name.
   const identities = [...(referenceRows ?? []), ...resolved.map(entry => entry.identity)]
-  const outlets = resolved.map(({r, identity, receipts, historical, named, declarations}) => {
+  const joinKeys = resolved.map(({identity}) => outletJoinKey(identity, identities))
+  const outlets = resolved.map(({r, identity, receipts, historical, named, declarations}, index) => {
     const name = outletName(r)
     const legacy = identity.legacy_outlet
-    const joinKey = outletJoinKey(identity, identities)
+    const joinKey = joinKeys[index]
+    const uniqueOutlet = joinKeys.indexOf(joinKey) === joinKeys.lastIndexOf(joinKey)
     const shared = receipts.length > 1 || declarations.length > 1 ||
       rows?.some(other => other !== r && outletId(other) === identity.outlet)
     return {
@@ -121,6 +123,7 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
       outlet_id: outletId(r), outlet: outletName(r), net: r.net ?? r.total, gross: r.gross ?? r.gross_total,
       tenders: r.tenders ?? receipts.filter(v => {
         const paymentName = v.outlet_name ?? v.name
+        if (!paymentName && !uniqueOutlet) return false
         if (historical && paymentName && (shared || named.length !== 1 || Boolean(v.legacy_outlet) !== Boolean(legacy))) {
           return paymentName === name
         }

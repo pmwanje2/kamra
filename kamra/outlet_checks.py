@@ -490,6 +490,14 @@ def _without_outlet_keys(value):
 	return value
 
 
+def _copy_payment_classification(raw, payment):
+	if "class" in raw:
+		payment["class"] = _text_value(raw, "class")
+	for field in ("reference", "transfer_group_key", "transferred_from", "transferred_to"):
+		if field in raw:
+			payment[field] = _text_value(raw, field, nullable=True)
+
+
 def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False):
 	"""Normalize provider revenue. Entity keys are only used by internal sales joins."""
 	from kamra.ledger import _round_currency
@@ -610,10 +618,7 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 				payment[field] = raw[field]
 		if raw.get("outlet_name"):
 			payment["outlet_name"] = _text_value(raw, "outlet_name")
-		if "class" in raw:
-			payment["class"] = _text_value(raw, "class")
-		if "reference" in raw:
-			payment["reference"] = _text_value(raw, "reference", nullable=True)
+		_copy_payment_classification(raw, payment)
 	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"], strict=True):
 		if "customer_group" in raw:
 			posting["customer_group"] = _text_value(raw, "customer_group", nullable=True)
