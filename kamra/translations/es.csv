@@ -3316,6 +3316,7 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,La bonificación del paquete consumida ({0}: {1}) se cargará en la cuenta como cargo adicional.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,El complemento del paquete ({0}: {1}) se moverá al {2} para ajustarse a la estancia acortada.
 Service Night,Noche de estancia
+KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: En este hotel, el reembolso de un depósito es una solicitud de reembolso. Use Depósito → Solicitar reembolso; una segunda persona lo aprueba. No se pagó nada."
 {0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} comparte esta habitación y su cuenta del {1} está cerrada. Corrija esa cuenta primero.
 A co-sharer's bill for {0} is closed. Correct that bill first.,La cuenta de un acompañante compartido del {0} está cerrada. Corrija esa cuenta primero.
 Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,No se puede retrasar el check-in de una habitación compartida después de registrar noches. Separe la habitación compartida o ajuste la cuenta primero.

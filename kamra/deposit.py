@@ -25,7 +25,7 @@ release   preauth_control.release (zero GL, clears checkout block)
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -1093,14 +1093,30 @@ def apply_held_to_bill(res) -> float:
 	return amt
 
 
+def _guard_local_deposit_refund(windows) -> None:
+	from kamra.erp_bridge import get_bridge_script, is_bridge_active
+	from kamra.refunds import SCRIPT, bridge_site
+
+	if any(bridge_site(w) for w, _ in windows) or (
+		not windows and bool(get_bridge_script(SCRIPT) or is_bridge_active())
+	):
+		frappe.throw(
+			_("KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out."),
+			frappe.ValidationError,
+		)
+
+
 def refund_deposit(reservation: str, amount: float | None = None,
                    mode: str | None = None, note: str | None = None,
                    pin: str | None = None, *, folio: str | None = None) -> dict:
 	"""Return held funds in window order, or solely from the named Guest folio."""
 	from kamra.api import _refund_folio_payment
 	from kamra.folio import (
-		_security_deposit_row_ids, allocate_historical_security_refunds,
-		guest_security_windows, lock_guest_deposit_windows, refundable_security_on_folio,
+		_security_deposit_row_ids,
+		allocate_historical_security_refunds,
+		guest_security_windows,
+		lock_guest_deposit_windows,
+		refundable_security_on_folio,
 	)
 	from kamra.ledger import _fmt_currency, _money, _parse_currency_amount, _round_currency
 	from kamra.localization import assert_payment_mode
@@ -1128,11 +1144,13 @@ def refund_deposit(reservation: str, amount: float | None = None,
 		folio = form.get("folio")
 	names = guest_security_windows(res.name, res.property, for_update=True)
 	if not names or (folio is not None and folio not in names):
+		_guard_local_deposit_refund(())
 		frappe.throw(_("No guest folio for this stay."))
 	windows = []
 	for name in names:
 		window = frappe.get_doc("Folio", name, for_update=True)
 		windows.append((window, _security_deposit_row_ids(window)))
+	_guard_local_deposit_refund(windows)
 	historical = allocate_historical_security_refunds(windows, _money(dep.refunded_amount))
 	remaining = amt
 	allocations = []

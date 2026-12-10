@@ -6,17 +6,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Existing sites migrate with K-G2 (dashboard), K-G3 (rooms), and K-E2 (API).
+# Existing sites migrate with K-G3 (rooms) and K-E2 (API).
 # Match the individual statement as well as its owner so new queries are still checked.
 LEGACY = {
 	("api.py", "owner_briefing", 'rooms_total = frappe.db.count("Room", {"property": property})'),
 	("api.py", "position_briefing", 'capacity = frappe.db.count("Room", {"property": property})'),
-	("dashboards.py", "_sellable", 'return frappe.db.count("Room", {'),
-	(
-		"dashboards.py",
-		"_property_summary",
-		'total_rooms = frappe.db.count("Room", {"property": property}) or 0',
-	),
 	("rooms.py", "_compute_insights", "for x in frappe.db.sql("),
 }
 ROOM_SUM = re.compile(r"sum\s*\([^)]*\bamount\b", re.I)
@@ -119,6 +113,7 @@ def violations(path, source):
 			if (
 				names.intersection(denom_names)
 				or any(COUNT.search(use) for use in denom_exprs)
+				or path == "dashboards.py"
 				or fn.name in ("manager_flash", "budget_vs_actual", "_sellable")
 			):
 				if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:
@@ -221,6 +216,33 @@ class TestSourceGuard(unittest.TestCase):
 	total_rooms = frappe.db.count("Room", {"property": "P"})
 	nights = total_rooms * days
 	return sold / nights
+""",
+			)
+		)
+		# K-G2: dashboards.py forbids both posting-date room revenue and COUNT(Room) supply
+		self.assertTrue(
+			violations(
+				"dashboards.py",
+				"""def _property_summary(property):
+	total_rooms = frappe.db.count("Room", {"property": property}) or 0
+	return {"total_rooms": total_rooms}
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"dashboards.py",
+				"""def property_dashboard(property):
+	return frappe.db.sql("SELECT SUM(fc.amount) FROM `tabFolio Charge` fc WHERE fc.charge_type = 'Room' AND fc.posting_date BETWEEN %s AND %s")
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"dashboards.py",
+				"""def portfolio_dashboard():
+	n = frappe.db.sql("SELECT COUNT(*) FROM `tabRoom` WHERE property=%s")[0][0]
+	return n
 """,
 			)
 		)

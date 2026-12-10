@@ -3437,6 +3437,7 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.
 Service Night,Nuitée de séjour
+KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001 : Dans cet hôtel, le remboursement d'une caution passe par une demande de remboursement. Utilisez Caution → Demander un remboursement ; une seconde personne l'approuve. Rien n'a été versé."
 {0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} partage cette chambre et sa facture du {1} est clôturée. Corrigez d'abord cette facture.
 A co-sharer's bill for {0} is closed. Correct that bill first.,La facture d'un co-occupant pour le {0} est clôturée. Corrigez d'abord cette facture.
 Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,Impossible de reporter l'arrivée sur une chambre partagée après l'imputation de nuits. Dissociez le partage ou ajustez d'abord la facture partagée.
