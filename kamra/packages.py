@@ -537,6 +537,44 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str, *, fo
 	return doc.name
 
 
+def _extract_contract_fx(fx_posted: dict | None) -> dict:
+	"""Return CONTRACT_FX_FIELDS when a night's room posting carries foreign contract FX."""
+	from kamra.folio import CONTRACT_FX_FIELDS
+
+	if not fx_posted or not fx_posted.get("contract_currency"):
+		return {}
+	try:
+		rate = _dec(fx_posted.get("contract_fx_rate"))
+	except (InvalidOperation, TypeError, ValueError):
+		return {}
+	if not rate.is_finite() or rate <= 0:
+		return {}
+	return {field: fx_posted[field] for field in CONTRACT_FX_FIELDS if field in fx_posted}
+
+
+def _room_night_contract_fx(res, day: str) -> dict:
+	"""Contract FX stamped on the night's standing room line, else the stay's contract FX."""
+	if res.get("is_day_use") or res.get("share_group_id"):
+		return {}
+	from kamra.folio import NOT_VOIDED, contract_posting_fx
+
+	rows = frappe.db.sql(
+		"""SELECT fc.contract_currency, fc.contract_fx_rate, fc.contract_fx_date, fc.contract_fx_stale
+		   FROM `tabFolio Charge` fc
+		   WHERE fc.reservation = %(res)s AND fc.charge_type = 'Room'
+		     AND COALESCE(fc.stay_date, fc.posting_date) = %(day)s
+		     AND IFNULL(fc.reversal_of, '') = '' AND """ + NOT_VOIDED + """
+		   LIMIT 1""",
+		{"res": res.name, "day": day},
+		as_dict=True,
+	)
+	if rows and isinstance(rows[0], dict):
+		fx = _extract_contract_fx(rows[0])
+		if fx:
+			return fx
+	return _extract_contract_fx(contract_posting_fx(res))
+
+
 def post_package_night_split(
 	res,
 	package_doc,
@@ -599,6 +637,7 @@ def post_package_night_split(
 	elements_posted = 0
 	elements_amount = Decimal(0)
 	addon_posted_amount = Decimal(0)
+	element_fx = _extract_contract_fx(fx_posted)
 
 	for el_item in split["elements"]:
 		allowance = None
@@ -612,6 +651,7 @@ def post_package_night_split(
 		pending = any(c.get("idempotency_key") == el_key for f in folios.values() for c in f.charges if not c.creation)
 		if not pending and not _charge_key_standing(el_key):
 			_append_charge(folios, res, el_item["charge_type"], {
+				**element_fx,
 				**dates,
 				"charge_type": el_item["charge_type"],
 				"transaction_code": el_item["transaction_code"],
@@ -737,7 +777,9 @@ def repost_boundary_addon_elements(res, items: list[dict]) -> list[str]:
 			continue
 		day = item["stay_date"]
 		dates = night_charge_dates(res.property, day)
+		element_fx = _room_night_contract_fx(res, day)
 		_append_charge(folios, res, item["charge_type"], {
+			**element_fx,
 			**dates,
 			"charge_type": item["charge_type"],
 			"transaction_code": item["transaction_code"],
