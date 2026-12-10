@@ -157,6 +157,26 @@ class TestSourceGuard(unittest.TestCase):
 				"consumer.py",
 				"""def report(sold, days):
 	total_rooms = frappe.db.count("Room", {"property": "P"})
+	m: int = total_rooms * days
+	return sold / m
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"consumer.py",
+				"""def report(sold, days):
+	total_rooms = frappe.db.count("Room", {"property": "P"})
+	m, k = total_rooms * days, 1
+	return sold / m
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"consumer.py",
+				"""def report(sold, days):
+	total_rooms = frappe.db.count("Room", {"property": "P"})
 	nights = total_rooms * days
 	return sold / nights
 """,

@@ -326,8 +326,8 @@ class TestPeriod(AuditTestCase):
 			self.assertEqual(by_mode[mode]["difference"], 0, by_mode)
 
 	def test_outlet_company_credit_without_direct_bill_flag_stays_balanced(self):
-		"""R2 P3-1: Outlet mode named Company Credit with is_direct_bill=False must not double-count in settlement_proof."""
-		from kamra import night_audit
+		"""R2/R3 P1-1: Outlet mode named Company Credit with is_direct_bill=False and direct_bill=0 balances proof AND cashier breakdown."""
+		from kamra import audit_pack_details, night_audit
 
 		self.window(currency="UGX")
 		raw = {
@@ -348,6 +348,10 @@ class TestPeriod(AuditTestCase):
 				return raw if params["from_date"] <= basis.D1 <= params["to_date"] else {"outlets": [], "payments_by_mode": []}
 			return None
 
+		sessions = [{
+			"outlet": "Main Grill", "source": "pos", "user": "cashier@test.local", "opening_float": 0,
+			"payment_modes": [{"mode": "Company Credit", "expected": 256000}],
+		}]
 		with (
 			patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
 			patch("kamra.erp_bridge.bridge_call", side_effect=provider),
@@ -357,29 +361,36 @@ class TestPeriod(AuditTestCase):
 			proof = night_audit._departmental_reconciliation(
 				{"property": PROP_A, "audit_report": report, "manager_flash": flash}
 			)
+			breakdown = audit_pack_details.cashier_breakdown(PROP_A, basis.D1, sessions, flash["collections"])
 		self.assertEqual(proof["status"], "Balanced")
 		self.assertEqual(proof["variance"], 0)
+		by_mode = {row["mode"]: row for row in breakdown["cashier_collections_by_mode"]}
+		self.assertEqual(by_mode["Company Credit"]["amount"], 256000)
+		self.assertEqual(by_mode["Company Credit"]["attributed"], 256000)
+		self.assertEqual(by_mode["Company Credit"]["difference"], 0)
 
 	def test_tape_chart_and_position_briefing_report_direct_sold_with_ooo_rooms(self):
-		"""R2 P2-1: Tape chart and position briefing must return direct sold count, never occupancy * physical capacity."""
+		"""R2/R3 P1-2: Tape chart and position briefing must return direct sold count, never occupancy * physical capacity."""
 		from kamra import api
 		from kamra.tests.audit_fixtures import make_property, make_reservation
 
 		make_property(PROP_A, business_date=basis.D1, currency="USD")
 		rt = make_room_type(PROP_A, "STD", base_price=100)
 		rooms_list = [make_room(PROP_A, rt, f"2{i:02d}") for i in range(10)]
-		for ooo in rooms_list[8:]:
-			frappe.db.set_value("Room", ooo, "housekeeping_status", "Out of Order")
 		for r in rooms_list[:8]:
 			make_reservation(PROP_A, rt, basis.D1, basis.D2, status="Confirmed", room=r)
+		for ooo in rooms_list[8:]:
+			frappe.db.set_value("Room", ooo, "housekeeping_status", "Out of Order")
 
 		chart8 = api.tape_chart(PROP_A, basis.D1, days=1)["position"][0]
 		self.assertEqual((chart8["sold"], chart8["capacity"], chart8["overbooked"]), (8, 10, False))
 		brief8 = api.position_briefing(PROP_A, basis.D1)
 		self.assertEqual((brief8["sold"], brief8["capacity"]), (8, 10))
 
-		# 9th booking with 2 OOO rooms -> sold=9, capacity=10, still NOT overbooked against 10 physical rooms
+		# 9th booking committed before room 208 goes OOO -> sold=9, capacity=10, still NOT overbooked against 10 physical rooms
+		frappe.db.set_value("Room", rooms_list[8], "housekeeping_status", "Clean")
 		make_reservation(PROP_A, rt, basis.D1, basis.D2, status="Confirmed", room=rooms_list[8])
+		frappe.db.set_value("Room", rooms_list[8], "housekeeping_status", "Out of Order")
 		chart9 = api.tape_chart(PROP_A, basis.D1, days=1)["position"][0]
 		self.assertEqual((chart9["sold"], chart9["capacity"], chart9["overbooked"]), (9, 10, False))
 		brief9 = api.position_briefing(PROP_A, basis.D1)
@@ -411,21 +422,36 @@ class TestPeriod(AuditTestCase):
 		self.assertEqual(by_mode["Cash"]["difference"], 0.0)
 
 	def test_portfolio_aggregates_per_currency_with_exact_ratios(self):
-		"""R2 P3-3: kpi.portfolio aggregates numerators/denominators per currency and deduplicates properties."""
+		"""R2/R3 P3-1: kpi.portfolio deduplicates properties and computes ratio-of-sums (not average-of-ratios) per currency."""
 		from kamra.kpi import portfolio
 
+		# Two USD properties with unequal supply (1 room @ $100 vs 3 rooms with 1 sold @ $500):
+		# Simple average of ratios would give occ=66.7% and RevPAR=$133.33;
+		# canonical ratio-of-sums gives 2/4 = 50.0% occ, $600/2 = $300 ADR, $600/4 = $150 RevPAR.
 		doc_a = self.window(PROP_A, "USD")
-		doc_b = self.window(PROP_B, "KWD")
-		self.charge(doc_a, basis.D1, basis.D1, 200.5)
-		self.charge(doc_b, basis.D1, basis.D1, 1.234)
+		doc_b = self.window(PROP_B, "USD")
+		rt_b = frappe.db.get_value("Room Type", {"property": PROP_B}, "name")
+		for no in ("102", "103"):
+			rm = make_room(PROP_B, rt_b, no)
+			frappe.db.set_value("Room", rm, "inventory_from_date", basis.D1)
+		self.charge(doc_a, basis.D1, basis.D1, 100.0)
+		self.charge(doc_b, basis.D1, basis.D1, 500.0)
 		frappe.db.set_value("Property", PROP_A, "business_date", basis.D2)
 		frappe.db.set_value("Property", PROP_B, "business_date", basis.D2)
 
 		out = portfolio([PROP_A, PROP_B, PROP_A], basis.D1, basis.D1)
-		self.assertEqual(set(out), {"USD", "KWD"})
-		self.assertEqual(out["USD"]["adr"], 200.5)
-		self.assertEqual(out["USD"]["revpar"], 200.5)
-		self.assertEqual(out["USD"]["occupancy_pct"], 100.0)
-		self.assertEqual(out["KWD"]["adr"], 1.234)
-		self.assertEqual(out["KWD"]["revpar"], 1.234)
-		self.assertEqual(out["KWD"]["trevpar"], 1.234)
+		self.assertEqual(set(out), {"USD"})
+		usd = out["USD"]
+		self.assertEqual((usd["occupied"], usd["sellable"], usd["paid_rooms"]), (2, 4, 2))
+		self.assertEqual(usd["total_revenue"], 600.0)
+		self.assertEqual(usd["occupancy_pct"], 50.0)
+		self.assertEqual(usd["adr"], 300.0)
+		self.assertEqual(usd["revpar"], 150.0)
+		self.assertEqual(usd["trevpar"], 150.0)
+
+		# 3-decimal currency (KWD) stays segregated and rounded to 3dp
+		frappe.db.set_value("Property", PROP_B, "currency", "KWD")
+		out_multi = portfolio([PROP_A, PROP_B, PROP_B], basis.D1, basis.D1)
+		self.assertEqual(set(out_multi), {"USD", "KWD"})
+		self.assertEqual((out_multi["USD"]["sellable"], out_multi["USD"]["revpar"]), (1, 100.0))
+		self.assertEqual((out_multi["KWD"]["sellable"], out_multi["KWD"]["revpar"]), (3, 166.667))
