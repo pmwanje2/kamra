@@ -67,20 +67,22 @@ class TestNightAuditorAccess(IntegrationTestCase):
 		self.assertEqual([f.name for f in links["folios"]], [home_folio])
 
 
-from kamra.tests.audit_fixtures import AuditTestCase, PROP_A, TODAY, YESTERDAY, ensure_user, make_property
+from kamra.tests.audit_fixtures import PROP_A, TODAY, YESTERDAY, AuditTestCase, ensure_user, make_property
 
 
 class TestApprovedClose(AuditTestCase):
 	def test_suzanne_executes_only_live_finance_approval(self):
 		from unittest.mock import patch
-		from kamra import folio, night_audit as na, settings
+
+		from kamra import folio, settings
+		from kamra import night_audit as na
 
 		self.at(TODAY)
 		make_property(PROP_A, business_date=YESTERDAY)
 		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "1")
 		settings.clear_cache(PROP_A)
 		self.addCleanup(settings.clear_cache)
-		finance = ensure_user("accounts.k1@test.local", ["Accounts Manager"])
+		finance = ensure_user("finance.k1@test.local", ["Finance"])
 		suzanne = ensure_user("suzanne.k1@test.local", ["Night Auditor"])
 		key = "gl_control_tieout"
 		note = "Finance reviewed the invoice"
@@ -107,6 +109,7 @@ class TestApprovedClose(AuditTestCase):
 
 	def test_alert_delivery_respects_recipient_property_scope(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit
 
 		users = [frappe._dict(name=n, email=n) for n in ("allowed", "other", "unrestricted")]
@@ -126,20 +129,118 @@ class TestApprovedClose(AuditTestCase):
 class TestApprovalEvidence(AuditTestCase):
 	def setUp(self):
 		super().setUp()
-		from kamra import night_audit, settings
 		from unittest.mock import patch
+
+		from kamra import night_audit, settings
 		self.at(TODAY)
 		make_property(PROP_A, business_date=YESTERDAY)
 		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "1")
 		settings.clear_cache(PROP_A)
 		self.addCleanup(settings.clear_cache)
-		self.manager = ensure_user("finance.r2@test.local", ["Accounts Manager"])
+		self.manager = ensure_user("accounts.r2@test.local", ["Accounts Manager"])
+		self.approver = ensure_user("finance.r2@test.local", ["Finance"])
 		self.payload = dict(status="Variance", category="2", approvable=True,
 		                    fingerprint="current", controls=[{"status": "Variance", "variance": 999}])
 		self._stack.enter_context(patch.object(night_audit, "_fetch_gl_control_tieout", return_value=self.payload))
 		self._stack.enter_context(patch.object(night_audit, "run_checks", side_effect=lambda prop, bd, *args:
 			[night_audit.check_gl_control_tieout(prop, bd)]))
-		frappe.set_user(self.manager)  # nosemgrep: frappe-setuser -- assigned test approver
+		frappe.set_user(self.approver)  # nosemgrep: frappe-setuser -- assigned test approver
+
+	def _front_desk_user(self):
+		frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- create restricted test persona
+		return ensure_user("close.desk@test.local", ["Front Desk"])
+
+	def test_hold_activity_hides_voucher_details_from_front_desk(self):
+		from unittest.mock import patch
+
+		from kamra import agents_api, night_audit
+
+		desk = self._front_desk_user()
+		private = "Investigate USD 411.50 on INV-451"
+		self.payload.update(status="Unverified", category="1a", reason=private, remedy=private)
+		check = night_audit.check_gl_control_tieout(PROP_A, YESTERDAY)
+		with patch.object(night_audit, "alert_staff", return_value=True):
+			result = night_audit.hold_and_alert(PROP_A, YESTERDAY, [check])
+		self.assertIn(private, result["message"])
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- inspect the shared activity and its underlying record
+		row = agents_api.activity_feed(property=PROP_A, action_type="night_audit_held", limit=1)[0]
+		detail = agents_api.activity_detail(row.name)
+		doc = frappe.get_doc("Agent Action Log", row.name)
+		doc.check_permission("read")
+		for view in (row, detail, doc.as_dict()):
+			with self.subTest(view=list(view)):
+				self.assertNotRegex(frappe.as_json(view), r"INV-451|411[.]50")
+
+	def test_existing_hold_keeps_original_evidence_private_after_upgrade(self):
+		from kamra.patches.v48 import restrict_night_audit_hold_logs
+		from kamra.savings import log_action
+
+		desk = self._front_desk_user()
+		private = "Investigate USD 411.50 on INV-451"
+		name = log_action("night_audit_held", "Property", PROP_A, PROP_A, rationale=private,
+		                  after_snapshot={"remedy": private}, strict=True)
+		restrict_night_audit_hold_logs.execute()
+		restrict_night_audit_hold_logs.execute()
+		doc = frappe.get_doc("Agent Action Log", name)
+		self.assertEqual(frappe.parse_json(doc.private_hold_detail)["rationale"], private)
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- check field-level read filtering of a historical hold
+		doc.apply_fieldlevel_read_permissions()
+		self.assertNotRegex(frappe.as_json(doc.as_dict()), r"INV-451|411[.]50")
+
+	def test_restricted_approval_and_manual_close_use_safe_gl_refusal(self):
+		from kamra import folio, night_audit
+
+		desk = self._front_desk_user()
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- exercise both operator-facing refusal paths
+		self.payload.update(status="Unverified", category="1a", reason="Review USD 411.50 on INV-451")
+		for endpoint in ("approval", "close"):
+			with self.subTest(endpoint=endpoint):
+				with self.assertRaises(frappe.ValidationError) as caught:
+					if endpoint == "approval":
+						night_audit.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed evidence", "current", YESTERDAY)
+					else:
+						folio.run_night_audit(PROP_A, YESTERDAY, mode="manual")
+				self.assertIn("Evidence check needed", str(caught.exception))
+				self.assertNotRegex(str(caught.exception), r"INV-451|411[.]50")
+
+	def test_late_manual_gl_refusal_hides_provider_details_from_front_desk(self):
+		from unittest.mock import patch
+
+		from kamra import folio
+
+		desk = self._front_desk_user()
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- exercise the manual RPC as Front Desk
+		for code in ("HSP-NA-GL-003", "HSP-TIEOUT-GATE-001"):
+			def refuse(*args, **kwargs):
+				frappe.throw(f"[{code}] Investigate USD 411.50 on INV-451")
+
+			with self.subTest(code=code), patch.object(folio, "run_night_audit", side_effect=refuse):
+				mark = len(frappe.local.message_log)
+				try:
+					with self.assertRaisesRegex(frappe.ValidationError, code) as caught:
+						api.run_night_audit(PROP_A, YESTERDAY)
+					self.assertNotRegex(str(caught.exception), r"INV-451|411[.]50")
+					self.assertRegex(str(caught.exception), r"(?i)review|evidence|finance")
+					self.assertNotRegex(frappe.as_json(frappe.local.message_log[mark:]), r"INV-451|411[.]50")
+				finally:
+					del frappe.local.message_log[mark:]
+
+	def test_saved_pack_records_passing_second_gate_without_first_gate_figures(self):
+		from unittest.mock import patch
+
+		from kamra import night_audit
+
+		for decision, gate in (
+			("balanced", dict(status="Balanced", in_balance=True, evidence_verified=True, voucher_exceptions=["INV-451"])),
+			("external-parked", dict(status="Unverified", finance_mode="external-parked", zero_gl_ok=True)),
+		):
+			with (self.subTest(decision=decision), patch.object(night_audit, "_fetch_gl_control_tieout", return_value=None),
+			      patch.object(night_audit, "_fetch_close_gate_tieout", return_value=gate)):
+				pack = night_audit.build_pack(PROP_A, YESTERDAY, checks=[], acknowledgements=[], summary={}, no_shows=[], held_late=[])
+				summary = pack["gl_control_tieout"]
+				self.assertEqual(summary.get("gate_only_decision"), decision)
+				self.assertFalse(summary.get("controls"))
+				self.assertEqual(summary["close_gate"]["voucher_exceptions"], gate.get("voucher_exceptions"))
 
 	def test_changed_evidence_refuses_step_four_before_save(self):
 		from kamra import night_audit as na
@@ -154,7 +255,8 @@ class TestApprovalEvidence(AuditTestCase):
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
 	def test_legacy_step_four_approver_closes_using_saved_note(self):
-		from kamra import night_audit as na, folio
+		from kamra import folio
+		from kamra import night_audit as na
 		self.payload.pop("fingerprint")
 		check = na.check_gl_control_tieout(PROP_A, YESTERDAY)
 		saved = na.eod_acknowledge(PROP_A, check["key"], "Reviewed the clearing total", check.get("expected_evidence"), business_date=YESTERDAY)
@@ -178,7 +280,8 @@ class TestApprovalEvidence(AuditTestCase):
 		self.assertFalse(na._draft(PROP_A, YESTERDAY))
 
 	def test_changed_legacy_variance_at_close(self):
-		from kamra import folio, night_audit as na
+		from kamra import folio
+		from kamra import night_audit as na
 		evidence = self._display_legacy_variance()
 		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", evidence, business_date=YESTERDAY)
 		self.payload["controls"][0]["variance"] = 999
@@ -206,7 +309,9 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_legacy_approval_is_bound_to_each_piece_of_evidence_at_close(self):
 		from unittest.mock import patch
-		from kamra import folio, night_audit as na
+
+		from kamra import folio
+		from kamra import night_audit as na
 		evidence = self._display_timing_evidence()
 		saved = na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the timing total", evidence, business_date=YESTERDAY)
 		raw = frappe.as_json(saved["acknowledgements"])
@@ -237,9 +342,11 @@ class TestApprovalEvidence(AuditTestCase):
 			api.property_locale(PROP_B)
 
 	def test_accounts_manager_reads_history_and_pack_after_close(self):
-		from kamra import folio, night_audit as na
+		from kamra import folio
+		from kamra import night_audit as na
 		na.eod_acknowledge(PROP_A, "gl_control_tieout", "Reviewed the clearing total", "current", business_date=YESTERDAY)
 		audit = folio.run_night_audit(PROP_A, mode="manual")["audit"]
+		frappe.set_user(self.manager)  # nosemgrep: frappe-setuser -- read as Accounts Manager after Finance closes
 		with self.subTest(reader="history"):
 			self.assertIn(audit, [row.name for row in na.night_audit_history(PROP_A)])
 		with self.subTest(reader="pack"):
@@ -248,7 +355,8 @@ class TestApprovalEvidence(AuditTestCase):
 			self.assertIn("gl_control_tieout", result["pack"])
 
 	def test_category_two_exposes_disabled_property_policy(self):
-		from kamra import night_audit as na, settings
+		from kamra import night_audit as na
+		from kamra import settings
 		settings.write_kv(PROP_A, "allow_na_gl_variance_override", "0")
 		settings.clear_cache(PROP_A)
 		check = na.check_gl_control_tieout(PROP_A, YESTERDAY)
@@ -269,23 +377,27 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_disabled_approver_at_close(self):
 		auditor = self._approve_then_switch_to_auditor()
-		frappe.db.set_value("User", self.manager, "enabled", 0)
+		frappe.db.set_value("User", self.approver, "enabled", 0)
 		self._assert_close_requires_new_approval(auditor)
 
 	def test_reassigned_approver_at_close(self):
 		from kamra.tests.audit_fixtures import PROP_B
 		auditor = self._approve_then_switch_to_auditor()
 		make_property(PROP_B)
-		frappe.get_doc({"doctype": "User Permission", "user": self.manager,
+		frappe.get_doc({"doctype": "User Permission", "user": self.approver,
 		                "allow": "Property", "for_value": PROP_B}).insert(ignore_permissions=True)
-		frappe.clear_cache(user=self.manager)
-		self.addCleanup(frappe.clear_cache, user=self.manager)
+		frappe.clear_cache(user=self.approver)
+		self.addCleanup(frappe.clear_cache, user=self.approver)
 		self._assert_close_requires_new_approval(auditor)
 
 	def test_accounts_manager_can_inspect_approval_figures(self):
 		from kamra import night_audit as na
+		frappe.set_user(self.manager)  # nosemgrep: frappe-setuser -- verify Accounts Manager read and approval boundaries
 		check, = na._redact_check_figures(na.run_checks(PROP_A, YESTERDAY))
 		self.assertEqual(check["summary"], self.payload)
+		self.assertFalse(check["can_override_gl_variance"])
+		with self.assertRaises(frappe.PermissionError):
+			na.eod_acknowledge(PROP_A, check["key"], "Reviewed the clearing total", "current", business_date=YESTERDAY)
 
 	def test_accounts_manager_reads_finance_hold_in_bell(self):
 		from kamra import notifications
@@ -298,6 +410,7 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_failed_recipient_and_bell_writes_report_no_delivery(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit as na
 		user = frappe._dict(name=self.manager, email=self.manager)
 		with (
@@ -311,6 +424,7 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_bell_only_delivery_counts(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit as na
 		with patch.object(frappe, "get_all", return_value=[]):
 			self.assertTrue(na.alert_staff(PROP_A, ("Accounts Manager",), "Held", "Review"))
@@ -326,6 +440,7 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_internal_review_lock_preserves_writes_before_savepoint(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit
 		from kamra.tests.test_invoice_corrections import _second_connection
 
@@ -342,7 +457,9 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_request_snapshot_is_renewed_before_property_lock(self):
 		from unittest.mock import patch
+
 		from frappe.utils import CallbackManager
+
 		from kamra import night_audit
 
 		def close():
@@ -393,7 +510,7 @@ class TestApprovalEvidence(AuditTestCase):
 		note = "Reviewed the updated evidence"
 		result = api.run_night_audit(PROP_A, YESTERDAY, acknowledge=[key], note=note, expected_evidence="updated")
 		row, = frappe.parse_json(frappe.db.get_value("Night Audit Run", result["audit"], "acknowledgements"))
-		self.assertEqual((row["by"], row["note"], row["evidence"]), (self.manager, note, "updated"))
+		self.assertEqual((row["by"], row["note"], row["evidence"]), (self.approver, note, "updated"))
 
 	def test_inline_close_requires_matching_displayed_evidence(self):
 		args = dict(property=PROP_A, business_date=YESTERDAY, acknowledge=["gl_control_tieout"],
@@ -407,6 +524,7 @@ class TestApprovalEvidence(AuditTestCase):
 
 	def test_inline_close_requires_reviewed_date_before_lock(self):
 		from unittest.mock import patch
+
 		from kamra import folio
 		evidence = self._display_legacy_variance()
 		for fields in ({}, {"business_date": " "}):
@@ -417,7 +535,8 @@ class TestApprovalEvidence(AuditTestCase):
 				self.assertFalse(any(call.kwargs.get("for_update") for call in read.call_args_list))
 
 	def test_inline_close_rejects_review_from_previous_date(self):
-		from kamra import folio, night_audit as na
+		from kamra import folio
+		from kamra import night_audit as na
 		evidence = self._display_legacy_variance()
 		frappe.db.set_value("Property", PROP_A, "business_date", TODAY)
 		self.assertEqual(na.check_gl_control_tieout(PROP_A, TODAY)["expected_evidence"], evidence)
@@ -438,6 +557,7 @@ class TestReviewTransactions(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		from unittest.mock import patch
+
 		from kamra.tests.test_invoice_corrections import _second_connection
 
 		self.writer = _second_connection()
@@ -462,6 +582,7 @@ class TestReviewTransactions(IntegrationTestCase):
 
 	def test_draft_collision_preserves_pre_savepoint_marker(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit
 
 		self.reader.sql("INSERT INTO `tabToDo` (name) VALUES (%s)", self.marker)
@@ -484,6 +605,7 @@ class TestReviewTransactions(IntegrationTestCase):
 
 	def test_post_cmd_refreshes_snapshot(self):
 		from unittest.mock import patch
+
 		from kamra import night_audit
 
 		read = "SELECT name FROM `tabToDo` WHERE name=%s"

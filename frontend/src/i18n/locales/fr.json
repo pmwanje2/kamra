@@ -8475,5 +8475,15 @@
   "Reduce the bill": "Réduire la facture",
   "Record an advance payment": "Enregistrer un acompte",
   "Advance payment": "Acompte",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Utilisez Dépôt pour un acompte antérieur à la migration, y compris pour un client déjà présent. Sélectionnez Avance de l’ancien système et saisissez la référence du justificatif."
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Utilisez Dépôt pour un acompte antérieur à la migration, y compris pour un client déjà présent. Sélectionnez Avance de l’ancien système et saisissez la référence du justificatif.",
+  "Timing — Finance approval needed": "Décalage temporel — approbation de la finance requise",
+  "Variance — action required": "Écart — intervention requise",
+  "Evidence check needed": "Justificatifs à vérifier",
+  "Close blocked — GL tie-out": "Clôture bloquée par le rapprochement du grand livre",
+  "Outlet bills to review": "Notes des points de vente à vérifier",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "Le total concorde. Le service financier doit tout de même vérifier ces notes. Elles ne bloquent pas la clôture.",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Une note a été comptabilisée sur un autre établissement. Corrigez l’écriture. Elle ne peut pas être approuvée.",
+  "Finance or Night Auditor must run the close.": "Le service financier ou l’auditeur de nuit doit effectuer la clôture.",
+  "Accounting is kept in external books.": "La comptabilité est tenue dans des livres externes.",
+  "Accounting GL control balances agree.": "Les soldes des comptes de contrôle du grand livre concordent."
 }

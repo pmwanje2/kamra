@@ -1453,5 +1453,15 @@
   "Reduce the bill": "Rechnungsbetrag mindern",
   "Record an advance payment": "Vorauszahlung erfassen",
   "Advance payment": "Vorauszahlung",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Verwenden Sie für Vorauszahlungen vor der Migration den Typ Anzahlung, auch bei bereits eingecheckten Gästen. Wählen Sie Vorauszahlung aus dem Altsystem und geben Sie die Belegreferenz ein."
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Verwenden Sie für Vorauszahlungen vor der Migration den Typ Anzahlung, auch bei bereits eingecheckten Gästen. Wählen Sie Vorauszahlung aus dem Altsystem und geben Sie die Belegreferenz ein.",
+  "Timing — Finance approval needed": "Zeitliche Differenz — Finanzfreigabe erforderlich",
+  "Variance — action required": "Abweichung — Maßnahme erforderlich",
+  "Evidence check needed": "Belege prüfen",
+  "Close blocked — GL tie-out": "Tagesabschluss durch Hauptbuchabstimmung gesperrt",
+  "Outlet bills to review": "Zu prüfende Verkaufsstellenrechnungen",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "Die Gesamtsumme stimmt überein. Die Finanzabteilung sollte diese Rechnungen dennoch prüfen. Sie verhindern den Tagesabschluss nicht.",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Eine Rechnung wurde auf einen anderen Betrieb gebucht. Korrigieren Sie die Buchung. Eine Freigabe ist ausgeschlossen.",
+  "Finance or Night Auditor must run the close.": "Die Finanzabteilung oder der Nachtauditor muss den Tagesabschluss durchführen.",
+  "Accounting is kept in external books.": "Die Buchhaltung wird extern geführt.",
+  "Accounting GL control balances agree.": "Die Kontrollsalden im Hauptbuch stimmen überein."
 }

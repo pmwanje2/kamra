@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { AuditPackView } from "../src/screens/AuditPack"
+import { AuditPackView, ControlTieOutCard } from "../src/screens/AuditPack"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 import { adoptUiLocale } from "../src/lib/money"
 import { completeTieOut } from "../src/lib/eod"
@@ -195,6 +195,66 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     setLang("en")
     document.documentElement.dir = "ltr"
     vi.unstubAllGlobals()
+  })
+
+  it.each(["balanced", "external-parked"] as const)("renders a saved gate-only %s decision without a fabricated ledger table", async decision => {
+    rpc.mockResolvedValue({})
+    const balanced = decision === "balanced"
+    const summary = {gate_only_decision: decision, close_gate: {status: balanced ? "Balanced" : "Unverified",
+      voucher_exceptions: balanced ? ["INV-451"] : []}}
+    await act(async () => root.render(<ControlTieOutCard saved tieout={summary as Parameters<typeof ControlTieOutCard>[0]["tieout"]} />))
+    expect(host.textContent).toContain(balanced ? "Accounting GL control balances agree." : "Accounting is kept in external books.")
+    expect(host.textContent).not.toContain("could not be verified")
+    expect(host.querySelector("table")).toBeNull()
+    if (balanced) expect(host.querySelector("details")?.textContent).toContain("INV-451")
+    else expect(host.textContent).not.toContain("Balanced")
+  })
+
+  it.each(["balanced", "external-parked"] as const)("shows the saved %s outcome in the executive header and card", async decision => {
+    const balanced = decision === "balanced"
+    const label = balanced ? "Accounting GL control balances agree." : "Accounting is kept in external books."
+    rpc.mockResolvedValue({
+      audit: "GATE-ONLY", has_pack: true, run: {status: "Completed", business_date: "2026-11-24"},
+      pack: {business_date: "2026-11-24", statistics: {occupancy_pct: 75},
+        reports: [{key: "trial_balance"}], ledger_balances: {ledgers: []},
+        gl_control_tieout: {gate_only_decision: decision, close_gate: {status: balanced ? "Balanced" : "Unverified"}}},
+    })
+    await act(async () => root.render(<MemoryRouter><AuditPackView audit="GATE-ONLY" /></MemoryRouter>))
+    expect(host.querySelector('[data-testid="gl-control-tieout-card"]')?.textContent).toContain(label)
+    expect(host.textContent).toContain("75%")
+    expect(host.textContent).toContain(`GL control · ${label}`)
+  })
+
+  it.each([
+    ["1b", "Variance", "Variance — action required"],
+    ["2", "Variance", "Variance — action required"],
+    ["2-hard", "Variance", "Variance — action required"],
+    ["1a", "Unverified", "Evidence check needed"],
+  ] as const)("aligns the executive header with ControlTieOutCard when Gate 1 is balanced and Gate 2 blocks (%s)", async (blockedCategory, gateStatus, expectedLabel) => {
+    rpc.mockResolvedValue({
+      audit: "GATE2-BLOCK", has_pack: true, run: {status: "Completed", business_date: "2026-11-24"},
+      pack: {
+        business_date: "2026-11-24",
+        statistics: {occupancy_pct: 75},
+        reports: [{key: "trial_balance"}],
+        ledger_balances: {ledgers: []},
+        gl_control_tieout: {
+          status: "Balanced",
+          in_balance: true,
+          currency: "USD",
+          precision: 2,
+          tolerance: 0.01,
+          total_variance: 0,
+          controls: makeControls(),
+          blocked_category: blockedCategory,
+          close_gate: {status: gateStatus, category: blockedCategory},
+        },
+      },
+    })
+    await act(async () => root.render(<MemoryRouter><AuditPackView audit="GATE2-BLOCK" /></MemoryRouter>))
+    expect(host.querySelector('[data-testid="gl-control-tieout-card"]')?.textContent).toContain(expectedLabel)
+    expect(host.textContent).toContain(`GL control · ${expectedLabel}`)
+    expect(host.textContent).not.toContain("GL control · Balanced")
   })
 
   it("AuditPackView (TrialBalance) renders Control Tie-Out: Balanced with 5 rows formatted at 3dp KWD", async () => {
@@ -525,6 +585,58 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     await vi.waitFor(() => expect(host.textContent).toContain("Accounting GL control tie-out"))
   }
 
+  it.each([
+    ["2", true, "Timing — Finance approval needed", "warning"],
+    ["1b", true, "Variance — action required", "danger"],
+    ["1b", false, "Variance — action required", "danger"],
+    ["2-hard", false, "Variance — action required", "danger"],
+    ["1a", false, "Evidence check needed", "warning"],
+  ])("shows the close decision for %s (approval %s)", async (category, approvable, label, color) => {
+    await renderVarianceCheck({ category, approvable, unverified: category === "1a" })
+    const badge = [...host.querySelectorAll("span")].find(node => node.textContent === label)
+    expect(badge?.className).toContain(color)
+  })
+
+  it("submits the reviewed fingerprint and reloads a changed variance for review", async () => {
+    await renderVarianceCheck({ category: "1b", approvable: true, can_override_gl_variance: true, fingerprint: "reviewed" })
+    const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')!
+    const note = "Finance reviewed the outlet bills"
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, note)
+      reason.dispatchEvent(new Event("input", {bubbles: true}))
+    })
+    rpc.mockRejectedValueOnce({status: 417, body: JSON.stringify({exception: "ValidationError: [HSP-NA-GL-003] The variance changed."})})
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Override with reason"))!.click())
+    expect(rpc).toHaveBeenCalledWith("kamra.night_audit.eod_acknowledge", {
+      property: "Grand Plaza", key: "gl_control_tieout", reason: note, expected_evidence: "reviewed", business_date: "2026-11-24",
+    })
+    expect(rpc.mock.calls.filter(([method]) => method === "kamra.night_audit.eod_session")).toHaveLength(2)
+    expect(host.textContent).toContain("Review the five control buckets below")
+  })
+
+  it("shows a green balanced decision and keeps exception bills available for Finance", async () => {
+    const summary = {status: "Balanced", in_balance: true, controls: makeControls(), precision: 2,
+      tolerance: 0.01, total_variance: 0, close_gate: {status: "Balanced", voucher_exceptions: [{bill: "BILL-2"}]}}
+    await renderVarianceCheck({count: 0, items: [], summary})
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')!
+    expect(card.querySelector("span.text-success-ink")?.textContent).toBe("Balanced")
+    expect(card.querySelector("details")?.textContent).toContain("BILL-2")
+    expect(card.querySelector("details a")).toBeNull()
+    const close = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Close 24 Nov 2026"))
+    expect(close?.disabled).toBe(false)
+  })
+
+  it("lists voucher exceptions with a till link and plain bill reference", async () => {
+    vi.stubGlobal("kamra_erp_pos_url", "/pos")
+    const summary = {...openTillTieOut(), close_gate: {status: "Variance", category: "1b",
+      voucher_exceptions: [{pos_invoice: "BILL-4", till: "TILL-4", consolidated_invoice: "SI-4"}]}}
+    await renderVarianceCheck({ summary, category: "1b", approvable: false })
+    const list = [...host.querySelectorAll("details")].find(el => el.querySelector("summary")?.textContent?.includes("Outlet bills to review"))
+    expect(list?.textContent).toContain("BILL-4")
+    expect(list?.textContent).toContain("SI-4")
+    expect(list?.querySelector('a[href="/pos/open-entries?entry=TILL-4"]')).toBeTruthy()
+  })
+
   it("shows the Category 2 clearing figures on the wizard card", async () => {
     const summary = openTillTieOut()
     await renderVarianceCheck({summary, category: summary.category, items: [summary.controls[2]]})
@@ -771,4 +883,12 @@ it.each([null, 123, "", " "])("rejects malformed currency %j with explicit preci
 it("accepts a historical tie-out with omitted currency and explicit precision", () => {
   expect(completeTieOut({controls: makeControls(), precision: 2, status: "Balanced",
     in_balance: true, tolerance: 0.01, total_variance: 0})).toBe(true)
+})
+
+it("verifies the figures for a settlement variance and rejects a stale total", () => {
+  const controls = makeControls()
+  const extra = {...controls[0], key: "settlement:cash", gl_balance: controls[0].subledger_balance + 3, variance: 3, status: "Variance"}
+  const summary = {controls: [...controls, extra], currency: "USD", precision: 2, status: "Variance", in_balance: false, tolerance: 0.01, total_variance: 3}
+  expect(completeTieOut(summary)).toBe(true)
+  expect(completeTieOut({...summary, total_variance: 0})).toBe(false)
 })

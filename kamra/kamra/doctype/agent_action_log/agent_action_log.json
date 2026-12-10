@@ -30,7 +30,8 @@
   "column_break_snap",
   "after_snapshot",
   "sb_why",
-  "rationale"
+  "rationale",
+  "private_hold_detail"
  ],
  "fields": [
   {
@@ -181,18 +182,43 @@
    "fieldname": "rationale",
    "fieldtype": "Small Text",
    "label": "Rationale"
+  },
+  {
+   "fieldname": "private_hold_detail",
+   "fieldtype": "Long Text",
+   "label": "Original Night Audit Hold Detail",
+   "hidden": 1,
+   "no_copy": 1,
+   "permlevel": 1,
+   "print_hide": 1,
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Agent Action Log",
  "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
+  {
+   "role": "Finance",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "Hotel Admin",
+   "permlevel": 1,
+   "read": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 1,
+   "read": 1
+  },
   {
    "create": 1,
    "delete": 1,
