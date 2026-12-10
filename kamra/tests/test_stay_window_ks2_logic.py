@@ -1376,6 +1376,88 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 		self.assertNotIn("SQL syntax", err)
 		self.assertTrue(err)
 		self.assertEqual(len(rec.log_errors), 1)
+		self.assertTrue(rec.log_errors[0][1].get("defer_insert"))
+
+	def test_r3_p2_1_finance_credit_guidance_reports_exact_shortfall_with_siblings(self):
+		"""R3 P2-1: KMR-STAY-003 tells Finance the exact shortfall (required - credited) on a shared closed invoice."""
+		res1_rows = [
+			_AttrDict(
+				**_row(
+					name=f"FC-R1-D{idx}", folio="FOLIO-MASTER", folio_status="Closed",
+					sales_invoice="ACC-SINV-M1", stay_date=f"2031-03-{12 + idx}",
+					amount=400000, total=400000, line_reservation="RES-1", folio_reservation="",
+				),
+				other_reservation="RES-1",
+				other_check_in_date="2031-03-12",
+				other_check_out_date="2031-03-15",
+			)
+			for idx in range(3)
+		]
+		res2_row = _row(
+			name="FC-R2-D2", folio="FOLIO-MASTER", folio_status="Closed",
+			sales_invoice="ACC-SINV-M1", stay_date="2031-03-14",
+			amount=400000, total=400000, line_reservation="RES-2", folio_reservation="",
+		)
+		other_meta = {
+			"RES-1": {
+				"name": "RES-1",
+				"check_in_date": "2031-03-12",
+				"check_out_date": "2031-03-15",
+				"status": "Cancelled",
+			}
+		}
+
+		for label, credited, expected_shortfall, expected_text in (
+			("none_credited", 0.0, 1600000, "UGX 1,600,000"),
+			("partial_credited", 1000000.0, 600000, "UGX 600,000"),
+			("sibling_covered_only", 1200000.0, 400000, "UGX 400,000"),
+		):
+			with self.subTest(case=label):
+				cpos = {
+					"FOLIO-MASTER": {
+						"sales_invoice": "ACC-SINV-M1",
+						"credited_amount": credited,
+						"credit_notes": (["ACC-CN-1"] if credited > 0 else []),
+						"settlement_balance": 2400000.0 - credited,
+						"net_collectible_balance": 2400000.0 - credited,
+						"credit_status": ("Partially credited" if credited > 0 else None),
+					}
+				}
+				_, modules, _ = _load_env(
+					sql_rows_by_res={"RES-2": [res2_row]},
+					other_folio_rows_by_folio={"FOLIO-MASTER": res1_rows},
+					other_reservations=other_meta,
+					user="fin@harbourview.test",
+					has_sales_invoice=True,
+					credit_positions=cpos,
+				)
+				with patch.dict(sys.modules, modules):
+					sw = importlib.import_module("kamra.stay_window")
+					prev = _AttrDict(check_in_date="2031-03-12", check_out_date="2031-03-15", status="Checked In")
+					doc = _AttrDict(
+						name="RES-2", property="Crescent Bay", status="Checked In",
+						check_in_date="2031-03-12", check_out_date="2031-03-14",
+						flags=_AttrDict(
+							stay_reversal_path=True,
+							stay_reversal={
+								"token": "tok",
+								"reason": "Finance shortfall check",
+								"supervisor_user": "fin@harbourview.test",
+								"supervisor_pin": "4321",
+							},
+						),
+						is_new=lambda: False,
+						get_doc_before_save=lambda: prev,
+					)
+					p = sw.plan(doc, "2031-03-12", "2031-03-14", old_check_in="2031-03-12", old_check_out="2031-03-15")
+					blk = next(b for b in p["blocked"] if b["code"] == "KMR-STAY-003")
+					self.assertEqual(blk.get("required_credit"), 1600000)
+					self.assertEqual(blk.get("credited_amount"), int(credited))
+					self.assertEqual(blk.get("credit_shortfall"), expected_shortfall)
+					with self.assertRaises(_ValidationError) as ctx:
+						sw.guard(doc)
+					self.assertIn("KMR-STAY-003", str(ctx.exception))
+					self.assertIn(expected_text, str(ctx.exception))
 
 
 if __name__ == "__main__":
