@@ -49,14 +49,20 @@ def _housekeeping_slice(property: str):
 	}
 
 
-def _finance_slice(property: str, date: str):
-	"""Collections today (by mode), and money still owed on open folios."""
-	from kamra.api import cash_summary
-	collections = cash_summary(property, date)
+def _finance_slice(property: str, date: str, *, receipts: dict | None = None, outlet_data=None):
+	"""Collections (front desk + outlets, by mode), and money still owed on open folios."""
+	if receipts is None:
+		from kamra.collection_basis import collections
+
+		receipts = collections(property, date, date, outlet_payments=outlet_data)
 	outstanding, open_folios = _open_folio_totals(property)
 	return {
-		"collections_today": collections.get("grand_total", 0),
-		"collections_by_mode": collections.get("modes", []),
+		"collections_today": receipts["total"],
+		"collections_front_desk": receipts["front_desk"],
+		"collections_outlets": receipts["outlets"],
+		"collections_by_mode": receipts.get("modes", []),
+		"opening_receipts": receipts.get("opening_receipts", 0),
+		"transfers": receipts.get("transfers", []),
 		"outstanding": outstanding,
 		"open_folios": open_folios,
 	}
@@ -66,15 +72,114 @@ def _finance_slice(property: str, date: str):
 # departures, in house, rooms and occupancy (now and on the books), never
 # revenue, ADR, RevPAR, collections or outstanding
 FIGURE_ROLES = ("Finance", "Night Auditor", "Kamra Agent", *READ_ONLY_ROLES, *ADMIN)
-FIGURE_KEYS = ("occupancy_pct", "revenue_today", "revpar", "adr", "room_revenue_today",
-               "collections_today", "statistics", "finance", "outlook", "comparison")
+FIGURE_KEYS = (
+	"occupancy_pct", "revenue_today", "revpar", "trevpar", "adr", "room_revenue_today",
+	"allowances_today", "collections_today", "statistics", "finance",
+	"today", "mtd", "ytd", "collections", "trend", "outlook", "comparison",
+	"periods", "currency",
+)
 FORECAST_DAYS = 90
 
 
-def _sellable(property: str) -> int:
-	# out of order rooms are not for sale, as channel_manager._sellable counts
-	return frappe.db.count("Room", {
-		"property": property, "housekeeping_status": ("!=", "Out of Order")})
+def _sellable(property: str, date: str | None = None) -> int:
+	"""Canonical sellable supply: physical minus Out of Order (Out of Service stays in)."""
+	from kamra.business_date import get_business_date
+	from kamra.room_supply import supply
+
+	day = date or get_business_date(property)
+	return supply(property, day, day)["sellable"]
+
+
+def _sum_money(values, currency: str | None) -> float:
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _minor_unit
+
+	total = sum((Decimal(str(v or 0)) for v in values), Decimal(0))
+	return _round_currency(total, _minor_unit(currency))
+
+
+def _ytd_start(property: str, date):
+	from kamra.localization import financial_year_start, pack_for
+
+	return financial_year_start(pack_for(property), getdate(date))
+
+
+def _normalize_period_key(period: str | None) -> str:
+	key = (period or "day").strip().lower()
+	if key in ("day", "today"):
+		return "day"
+	if key in ("mtd", "month"):
+		return "mtd"
+	if key in ("ytd", "year"):
+		return "ytd"
+	frappe.throw(f"Unsupported period: {period}")
+
+
+def _canonical_periods(
+	property: str,
+	date: str,
+	from_date: str | None = None,
+	*,
+	day_period: dict | None = None,
+	mtd_period: dict | None = None,
+	details: dict | None = None,
+) -> dict:
+	"""Return canonical Period v1 payloads for day (or custom range), mtd and ytd."""
+	from kamra.kpi import period as period_kpis
+
+	end = getdate(date)
+	start = getdate(from_date) if from_date else end
+	if start > end:
+		frappe.throw("The end date is before the start date.")
+	month_start = end.replace(day=1)
+	fy_start = _ytd_start(property, end)
+
+	day_info: dict = {}
+	if day_period is None:
+		day_period = period_kpis(property, start, end, id="day", details=day_info)
+
+	mtd_info: dict = {}
+	if mtd_period is None:
+		if start == month_start:
+			mtd_period = {**day_period, "id": "mtd"}
+			mtd_info = day_info
+		else:
+			mtd_period = period_kpis(property, month_start, end, id="mtd", details=mtd_info)
+
+	ytd_info: dict = {}
+	if fy_start == month_start:
+		ytd_period = {**mtd_period, "id": "ytd"}
+		ytd_info = mtd_info
+	elif fy_start == start:
+		ytd_period = {**day_period, "id": "ytd"}
+		ytd_info = day_info
+	else:
+		ytd_period = period_kpis(property, fy_start, end, id="ytd", details=ytd_info)
+
+	if details is not None:
+		details["day"] = day_info
+		details["mtd"] = mtd_info
+		details["ytd"] = ytd_info
+	return {
+		"day": day_period,
+		"today": day_period,
+		"mtd": mtd_period,
+		"ytd": ytd_period,
+	}
+
+
+def _advances_held(property: str) -> float:
+	"""Net guest advances held on the Deposit subsidiary ledger as of the business date."""
+	from kamra.business_date import get_business_date
+	from kamra.ledger import _currency_places, _round_currency
+
+	row = frappe.db.sql(
+		"""SELECT COALESCE(SUM(credit - debit), 0)
+		   FROM `tabFolio Ledger Entry`
+		   WHERE property = %(p)s AND ledger = 'Deposit' AND business_date <= %(d)s""",
+		{"p": property, "d": get_business_date(property)},
+	)[0]
+	return _round_currency(row[0] or 0, _currency_places(property))
 
 
 def occupancy_now(property: str, hk: dict) -> dict:
@@ -181,20 +286,26 @@ def _change(this, last):
 	return round(100 * (this - last) / last, 1) if last else None
 
 
-def comparison(property: str, date: str, total_rooms: int, forecast: list[dict]) -> dict:
+def comparison(
+	property: str,
+	date: str,
+	total_rooms: int,
+	forecast: list[dict],
+	*,
+	current: dict | None = None,
+) -> dict:
 	"""Today, month to date, year to date and the next 90 days on the books,
 	each against the same dates one year back. Year to date starts at the
 	country pack's financial year (April in India). The 90 days are the
 	forecast's nights from tonight, over sellable rooms like the forecast."""
-	from kamra.localization import financial_year_start, pack_for
 	from kamra.reports import range_stats
 	from kamra.room_statistics import occupancy_pct
 	d = getdate(date)
 	ly = lambda x: getdate(add_years(x, -1))  # noqa: E731 - 29 Feb -> 28 Feb
-	fy = financial_year_start(pack_for(property), d)
+	fy = _ytd_start(property, d)
 	periods = []
 	for pid, start, end in (("today", d, d), ("mtd", d.replace(day=1), d), ("ytd", fy, d)):
-		this = range_stats(property, start, end, total_rooms)
+		this = (current or {}).get(pid) or range_stats(property, start, end, total_rooms)
 		last = range_stats(property, ly(start), ly(end), total_rooms)
 		periods.append({"id": pid, "from_date": str(start), "to_date": str(end),
 		                "ly_from_date": str(ly(start)), "ly_to_date": str(ly(end)),
@@ -261,20 +372,30 @@ def _pending_tariffs(property):
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Revenue Manager", "Night Auditor", "Hotel Admin",
                "Kamra Agent", reject_blank_property=True)
-def property_dashboard(property: str, date: str | None = None, with_comparison: int = 0):
+def property_dashboard(
+	property: str,
+	date: str | None = None,
+	with_comparison: int = 0,
+	from_date: str | None = None,
+):
 	"""Everything one hotel's dashboard needs, by department. The year on
 	year comparison is heavy, so only the Dashboard screen asks for it."""
+	from inspect import unwrap
+
+	from kamra.business_date import report_range_end
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
 	from kamra.movements import report_dates
 	dates = report_dates(property, date)
 	date = dates["report_date"]
+	if from_date:
+		report_range_end(from_date, date)
 	hk = _housekeeping_slice(property)
 	forecast = occupancy_forecast(property, date)
 	summary = forecast_summary(forecast, _sellable(property))
 	if not sees_figures():
 		from kamra.reports import movement_counts
-		move = movement_counts(property, date, date)
+		move = movement_counts(property, from_date or date, date)
 		return {
 			"property": property,
 			"property_name": frappe.db.get_value("Property", property, "property_name"),
@@ -287,54 +408,91 @@ def property_dashboard(property: str, date: str | None = None, with_comparison: 
 			"forecast": forecast,
 			"forecast_summary": summary,
 		}
-	from kamra.reports import manager_flash
-	flash = manager_flash(property, date)
+	from kamra.reports import _stats, manager_flash
+
+	flash = unwrap(manager_flash)(property, date, from_date)
+	day_period = flash["periods"]["today"]
+	mtd_period = flash["periods"]["mtd"]
 	today = flash.get("today") or {}
 	mtd = flash.get("mtd") or {}
 	move = flash.get("movement") or {}
-	finance = _finance_slice(property, date)
+	fy = _ytd_start(property, date)
+	if str(fy) == mtd_period["from_date"]:
+		ytd_period = {**mtd_period, "id": "ytd"}
+		ytd_stats = mtd
+	elif str(fy) == day_period["from_date"]:
+		ytd_period = {**day_period, "id": "ytd"}
+		ytd_stats = today
+	else:
+		ytd_period, ytd_stats, _ = _stats(property, fy, date, id="ytd")
+	periods = {
+		"day": day_period,
+		"today": day_period,
+		"mtd": mtd_period,
+		"ytd": ytd_period,
+	}
+	finance = _finance_slice(property, date, receipts=flash["collections"])
+	current = {
+		**({} if from_date else {"today": {**today, "period": day_period}}),
+		"mtd": {**mtd, "period": mtd_period},
+		"ytd": {**ytd_stats, "period": ytd_period},
+	}
 
 	return {
 		"property": property,
 		"property_name": frappe.db.get_value("Property", property, "property_name"),
-		**dates, "outlet_warning": flash.get("outlet_warning"),
-		"total_rooms": flash.get("total_rooms", 0),
+		**dates,
+		**({"from_date": flash["from_date"]} if from_date else {}),
+		"currency": day_period["currency"],
+		"outlet_warning": flash.get("outlet_warning"),
+		"total_rooms": day_period["supply"]["physical"],
+		"sellable": day_period["supply"]["sellable"],
+		"available_rooms": day_period["supply"]["sellable"],
+		"os_rooms": day_period["supply"]["oos"],
 		"pending_tariffs": _pending_tariffs(property),
-		# headline metrics
-		"occupancy_pct": today.get("occupancy_pct", 0),
+		"periods": periods,
+		# headline metrics (canonical day / selected range)
+		"occupancy_pct": day_period["rooms"]["occupancy_pct"],
 		"arrivals": move.get("arrivals", 0),
 		"departures": move.get("departures", 0),
 		"departures_overdue": move["departures_overdue"],
 		"checked_out": move["checked_out"],
 		"in_house": move.get("in_house", 0),
 		"no_shows": move.get("no_shows", 0),
-		# net of allowances (reports._day_stats)
-		"revenue_today": round(today.get("total_revenue", 0), 0),
-		# Room revenue ÷ rooms available today — same day as revenue_today.
-		# (MTD RevPAR lives under statistics.revpar for the flash report.)
-		"revpar": today.get("revpar", 0),
-		"adr": today.get("adr", 0),
-		"room_revenue_today": today.get("room_revenue", 0),
-		# credits to guests, apart from the gross departments (reports._day_stats)
-		"allowances_today": today.get("allowances", 0),
+		# net of allowances (canonical kpi.period)
+		"revenue_today": day_period["total_revenue"],
+		# Room revenue ÷ sellable rooms — same period as revenue_today.
+		# (MTD RevPAR lives under statistics.revpar and periods.mtd.)
+		"revpar": day_period["rooms"]["revpar"],
+		"trevpar": day_period["trevpar"],
+		"adr": day_period["rooms"]["adr"],
+		"room_revenue_today": day_period["rooms"]["earned"],
+		# credits to guests, apart from the gross departments
+		"allowances_today": _sum_money(day_period["allowances"].values(), day_period["currency"]),
 		"collections_today": finance["collections_today"],
-		# statistics (month to date)
+		# statistics (month to date, canonical mtd period)
 		"statistics": {
-			"mtd_occupancy_pct": mtd.get("occupancy_pct", 0),
-			"mtd_revenue": round(mtd.get("total_revenue", 0), 0),
-			"adr": mtd.get("adr", 0),
-			"revpar": mtd.get("revpar", 0),
-			"rooms_sold_mtd": mtd.get("rooms_sold", 0),
+			"mtd_occupancy_pct": mtd_period["rooms"]["occupancy_pct"],
+			"mtd_revenue": mtd_period["total_revenue"],
+			"adr": mtd_period["rooms"]["adr"],
+			"revpar": mtd_period["rooms"]["revpar"],
+			"trevpar": mtd_period["trevpar"],
+			"rooms_sold_mtd": mtd_period["rooms"]["sold"],
 		},
 		# department dashboards
 		"front_desk": move,
 		"housekeeping": hk,
 		"finance": finance,
+		"today": today,
+		"mtd": mtd,
+		"ytd": ytd_stats,
+		"collections": flash.get("collections"),
+		"trend": flash.get("trend", []),
 		"outlook": flash.get("outlook", []),
 		"occupancy_now": occupancy_now(property, hk),
 		"forecast": forecast,
 		"forecast_summary": summary,
-		**({"comparison": comparison(property, date, flash.get("total_rooms", 0), forecast)}
+		**({"comparison": comparison(property, date, day_period["supply"]["physical"], forecast, current=current)}
 		   if int(with_comparison or 0) else {}),
 	}
 
@@ -343,74 +501,329 @@ def _whole(amount) -> float:
 	"""Round money to whole units, half up - the way the portfolio shows it.
 	Python's round() is half-to-even (11792.5 -> 11792) while the browser
 	rounds half up (11,793), so a total rounded by one and a row by the other
-	disagreed by a unit. Rows are rounded here once; totals add the rounded
-	rows, so the tile is always the sum of the table."""
+	disagreed by a unit. Rows are rounded here once; same-currency totals add
+	the rounded rows, so each currency tile equals the sum of its table."""
 	return float(Decimal(str(amount or 0)).quantize(Decimal("1"), ROUND_HALF_UP))
 
 
-def _property_summary(property: str, date: str):
-	"""Compact headline numbers for one property in the portfolio table."""
-	total_rooms = frappe.db.count("Room", {"property": property}) or 0
+def _property_summary(
+	property: str,
+	date: str,
+	*,
+	from_date: str | None = None,
+	period: str | None = None,
+	_details_out: dict | None = None,
+):
+	"""Compact headline numbers and canonical periods for one property in the portfolio."""
 	from kamra.movements import departure_counts
-	from kamra.reports import _day_stats
-	s = _day_stats(property, date, total_rooms)
-	finance = _finance_slice(property, date)
+
+	period_details: dict = {}
+	periods = _canonical_periods(property, date, from_date, details=period_details)
+	active_key = "day" if from_date else _normalize_period_key(period)
+	active = periods[active_key]
+	active_details = period_details[active_key]
+	finance = _finance_slice(property, date, receipts=active_details["receipts"])
+	range_start = active["from_date"]
+	range_end = active["to_date"]
+	if _details_out is not None:
+		_details_out.update(period_details)
 	return {
 		"property": property,
 		"property_name": frappe.db.get_value("Property", property, "property_name"),
-		"total_rooms": total_rooms,
-		"occupancy_pct": s.get("occupancy_pct", 0),
-		"rooms_sold": s.get("rooms_sold", 0),
-		"outlet_warning": s.get("outlet_warning"),
-		# the rooms the occupancy counts, over the rooms not out of order
-		# (reports._day_stats): what the portfolio totals add up
-		"rooms_occupied": s.get("rooms_occupied", 0),
-		"available_rooms": s.get("available_rooms", 0),
+		"currency": active["currency"],
+		"total_rooms": active["supply"]["physical"],
+		"sellable": active["supply"]["sellable"],
+		"ooo": active["supply"]["ooo"],
+		"oos": active["supply"]["oos"],
+		"occupancy_pct": active["rooms"]["occupancy_pct"],
+		"rooms_sold": active["rooms"]["sold"],
+		"outlet_warning": active_details.get("outlet_warning"),
+		# the rooms occupancy counts, over sellable room-nights (kpi.period):
+		# what the portfolio totals add up
+		"rooms_occupied": active["rooms"]["occupied"],
+		"available_rooms": active["supply"]["sellable"],
+		"adr": active["rooms"]["adr"],
+		"revpar": active["rooms"]["revpar"],
+		"trevpar": active["trevpar"],
+		"room_revenue": active["rooms"]["earned"],
+		"total_revenue": active["total_revenue"],
+		"allowances": _sum_money(active["allowances"].values(), active["currency"]),
+		"collections": active["collections"]["total"],
+		"collections_front_desk": active["collections"]["front_desk"],
+		"collections_outlets": active["collections"]["outlets"],
+		"periods": periods,
 		"arrivals": frappe.db.count("Reservation", {
-			"property": property, "check_in_date": date,
-			"status": ("in", ["Confirmed", "Checked In"])}),
-		**departure_counts(property, date, date),
+			"property": property,
+			"check_in_date": ("between", [range_start, range_end]),
+			"status": ("in", ["Confirmed", "Checked In"]),
+		}),
+		**departure_counts(property, range_start, range_end),
 		"in_house": frappe.db.count("Reservation", {
-			"property": property, "status": "Checked In"}),
-		"revenue_today": _whole(s.get("total_revenue", 0)),
+			"property": property, "status": "Checked In",
+		}),
+		"revenue_today": _whole(active["total_revenue"]),
 		"collections_today": _whole(finance["collections_today"]),
 		"outstanding": _whole(finance["outstanding"]),
 	}
 
 
+def _aggregate_currency_buckets(
+	entries: list[tuple[dict, dict]],
+	period_key: str,
+	*,
+	include_operational: bool = False,
+) -> dict[str, dict]:
+	"""Aggregate canonical numerators and sellable denominators per currency (ratio-of-sums)."""
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _minor_unit
+	from kamra.room_statistics import occupancy_pct
+
+	buckets: dict[str, dict] = {}
+	for row, period_details in entries:
+		p = row["periods"][period_key]
+		d = period_details[period_key]
+		currency = p["currency"]
+		b = buckets.setdefault(
+			currency,
+			{
+				"currency": currency,
+				"properties": 0,
+				"physical": 0,
+				"ooo": 0,
+				"oos": 0,
+				"sellable": 0,
+				"rooms_sold": 0,
+				"occupied": 0,
+				"paid_rooms": 0,
+				"adr_revenue": Decimal(0),
+				"revpar_revenue": Decimal(0),
+				"earned_room_revenue": Decimal(0),
+				"billed_room_revenue": Decimal(0),
+				"total_revenue": Decimal(0),
+				"allowances": Decimal(0),
+				"collections": Decimal(0),
+				"collections_front_desk": Decimal(0),
+				"collections_outlets": Decimal(0),
+				**(
+					{
+						"total_rooms": 0,
+						"available_rooms": 0,
+						"rooms_occupied": 0,
+						"arrivals": 0,
+						"departures": 0,
+						"in_house": 0,
+						"revenue_today": 0.0,
+						"collections_today": 0.0,
+						"outstanding": 0.0,
+					}
+					if include_operational
+					else {}
+				),
+			},
+		)
+		b["properties"] += 1
+		b["physical"] += p["supply"]["physical"]
+		b["ooo"] += p["supply"]["ooo"]
+		b["oos"] += p["supply"]["oos"]
+		b["sellable"] += p["supply"]["sellable"]
+		b["rooms_sold"] += p["rooms"]["sold"]
+		b["occupied"] += p["rooms"]["occupied"]
+		b["paid_rooms"] += d["paid_rooms"]
+		b["adr_revenue"] += Decimal(str(d["adr_revenue"]))
+		b["revpar_revenue"] += Decimal(str(d["revpar_revenue"]))
+		b["earned_room_revenue"] += Decimal(str(p["rooms"]["earned"]))
+		b["billed_room_revenue"] += Decimal(str(p["rooms"]["billed"]))
+		b["total_revenue"] += Decimal(str(p["total_revenue"]))
+		b["allowances"] += sum((Decimal(str(v)) for v in p["allowances"].values()), Decimal(0))
+		b["collections"] += Decimal(str(p["collections"]["total"]))
+		b["collections_front_desk"] += Decimal(str(p["collections"]["front_desk"]))
+		b["collections_outlets"] += Decimal(str(p["collections"]["outlets"]))
+		if include_operational:
+			b["total_rooms"] += p["supply"]["physical"]
+			b["available_rooms"] += p["supply"]["sellable"]
+			b["rooms_occupied"] += p["rooms"]["occupied"]
+			b["arrivals"] += row["arrivals"]
+			b["departures"] += row["departures"]
+			b["in_house"] += row["in_house"]
+			b["revenue_today"] += row["revenue_today"]
+			b["collections_today"] += row["collections_today"]
+			b["outstanding"] += row["outstanding"]
+
+	for currency, b in buckets.items():
+		places = _minor_unit(currency)
+		b["occupancy_pct"] = occupancy_pct(b["occupied"], b["sellable"])
+		b["adr"] = _round_currency(b["adr_revenue"] / b["paid_rooms"], places) if b["paid_rooms"] else 0
+		b["revpar"] = _round_currency(b["revpar_revenue"] / b["sellable"], places) if b["sellable"] else 0
+		b["trevpar"] = _round_currency(b["total_revenue"] / b["sellable"], places) if b["sellable"] else 0
+		for key in (
+			"adr_revenue",
+			"revpar_revenue",
+			"earned_room_revenue",
+			"billed_room_revenue",
+			"total_revenue",
+			"allowances",
+			"collections",
+			"collections_front_desk",
+			"collections_outlets",
+		):
+			b[key] = _round_currency(b[key], places)
+	return buckets
+
+
 @frappe.whitelist()
 @require_roles("Finance", "Revenue Manager", "Hotel Admin", "Kamra Agent")
-def portfolio_dashboard(date: str | None = None):
+def portfolio_dashboard(
+	date: str | None = None,
+	from_date: str | None = None,
+	period: str | None = None,
+):
 	"""The chain's central view: headline metrics rolled up across every
 	property the signed-in user may access, plus a per-property table."""
 	from kamra.api import my_properties
-	rows = []
+	from kamra.business_date import get_business_date, report_range_end
+	from kamra.room_statistics import occupancy_pct
+
+	if from_date and date:
+		report_range_end(from_date, date)
+	active_key = "day" if from_date else _normalize_period_key(period)
+	entries: list[tuple[dict, dict]] = []
+	rows: list[dict] = []
+	seen: set[str] = set()
 	for prop in my_properties():
-		day = date or prop["business_date"]
-		rows.append({**_property_summary(prop["name"], day), "report_date": day})
+		name = prop["name"]
+		if name in seen:
+			continue
+		seen.add(name)
+		day = date or prop.get("business_date") or get_business_date(name)
+		if from_date:
+			report_range_end(from_date, day)
+		period_details: dict = {}
+		row = {
+			**_property_summary(
+				name,
+				day,
+				from_date=from_date,
+				period=active_key,
+				_details_out=period_details,
+			),
+			"report_date": str(day),
+		}
+		entries.append((row, period_details))
+		rows.append(row)
 	days = {row["report_date"] for row in rows}
 	date = date or (days.pop() if len(days) == 1 else None)
 
-	from kamra.room_statistics import occupancy_pct
-	rooms = sum(r["total_rooms"] for r in rows)
-	totals = {
-		"properties": len(rows),
-		"total_rooms": rooms,
-		# the rows' own occupancy, added up: rooms occupied over rooms
-		# available, each by its property's rate categories
-		"occupancy_pct": occupancy_pct(sum(r["rooms_occupied"] for r in rows),
-		                               sum(r["available_rooms"] for r in rows)),
-		"arrivals": sum(r["arrivals"] for r in rows),
-		"departures": sum(r["departures"] for r in rows),
-		"in_house": sum(r["in_house"] for r in rows),
-		# sums of the already-rounded rows: the tile equals the table
-		"revenue_today": sum(r["revenue_today"] for r in rows),
-		"collections_today": sum(r["collections_today"] for r in rows),
-		"outstanding": sum(r["outstanding"] for r in rows),
+	period_buckets = {
+		k: _aggregate_currency_buckets(entries, k) for k in ("day", "mtd", "ytd")
 	}
-	rows.sort(key=lambda r: r["revenue_today"], reverse=True)
-	return {"date": date, "totals": totals, "properties": rows,
-	        "outlet_warning": next((r["outlet_warning"] for r in rows if r.get("outlet_warning")), None)}
+	by_currency = _aggregate_currency_buckets(entries, active_key, include_operational=True)
+	mixed_currencies = len(by_currency) > 1
+
+	if len(by_currency) == 1:
+		only_currency, b = next(iter(by_currency.items()))
+		totals = {
+			"properties": b["properties"],
+			"currency": only_currency,
+			"mixed_currencies": False,
+			"total_rooms": b["total_rooms"],
+			"sellable": b["sellable"],
+			"available_rooms": b["sellable"],
+			"rooms_sold": b["rooms_sold"],
+			"rooms_occupied": b["rooms_occupied"],
+			"occupancy_pct": b["occupancy_pct"],
+			"arrivals": b["arrivals"],
+			"departures": b["departures"],
+			"in_house": b["in_house"],
+			"adr": b["adr"],
+			"revpar": b["revpar"],
+			"trevpar": b["trevpar"],
+			"earned_room_revenue": b["earned_room_revenue"],
+			"total_revenue": b["total_revenue"],
+			"collections": b["collections"],
+			"collections_front_desk": b["collections_front_desk"],
+			"collections_outlets": b["collections_outlets"],
+			# sums of the already-rounded rows: the tile equals the table
+			"revenue_today": b["revenue_today"],
+			"collections_today": b["collections_today"],
+			"outstanding": b["outstanding"],
+		}
+	elif mixed_currencies:
+		sellable = sum(b["sellable"] for b in by_currency.values())
+		occupied = sum(b["rooms_occupied"] for b in by_currency.values())
+		totals = {
+			"properties": len(rows),
+			"currency": None,
+			"mixed_currencies": True,
+			"total_rooms": sum(b["total_rooms"] for b in by_currency.values()),
+			"sellable": sellable,
+			"available_rooms": sellable,
+			"rooms_sold": sum(b["rooms_sold"] for b in by_currency.values()),
+			"rooms_occupied": occupied,
+			"occupancy_pct": occupancy_pct(occupied, sellable),
+			"arrivals": sum(b["arrivals"] for b in by_currency.values()),
+			"departures": sum(b["departures"] for b in by_currency.values()),
+			"in_house": sum(b["in_house"] for b in by_currency.values()),
+			# Mixed currencies are never added together; use by_currency[code].
+			"adr": None,
+			"revpar": None,
+			"trevpar": None,
+			"earned_room_revenue": None,
+			"total_revenue": None,
+			"collections": None,
+			"collections_front_desk": None,
+			"collections_outlets": None,
+			"revenue_today": None,
+			"collections_today": None,
+			"outstanding": None,
+		}
+	else:
+		totals = {
+			"properties": 0,
+			"currency": None,
+			"mixed_currencies": False,
+			"total_rooms": 0,
+			"sellable": 0,
+			"available_rooms": 0,
+			"rooms_sold": 0,
+			"rooms_occupied": 0,
+			"occupancy_pct": 0,
+			"arrivals": 0,
+			"departures": 0,
+			"in_house": 0,
+			"adr": 0,
+			"revpar": 0,
+			"trevpar": 0,
+			"earned_room_revenue": 0,
+			"total_revenue": 0,
+			"collections": 0,
+			"collections_front_desk": 0,
+			"collections_outlets": 0,
+			"revenue_today": 0,
+			"collections_today": 0,
+			"outstanding": 0,
+		}
+
+	if mixed_currencies:
+		rows.sort(key=lambda r: (r["currency"], -r["revenue_today"]))
+	else:
+		rows.sort(key=lambda r: r["revenue_today"], reverse=True)
+	return {
+		"date": date,
+		**({"from_date": str(from_date)} if from_date else {}),
+		"period": active_key,
+		"mixed_currencies": mixed_currencies,
+		"currencies": sorted(by_currency),
+		"totals": totals,
+		"by_currency": by_currency,
+		"periods": {
+			"day": period_buckets["day"],
+			"today": period_buckets["day"],
+			"mtd": period_buckets["mtd"],
+			"ytd": period_buckets["ytd"],
+		},
+		"properties": rows,
+		"outlet_warning": next((r["outlet_warning"] for r in rows if r.get("outlet_warning")), None),
+	}
 
 
 def owner_exceptions(property, day, *, include_items=False):
@@ -456,17 +869,34 @@ def owner_snapshot(property: str, date: str | None = None, from_date: str | None
 	from kamra.business_date import get_business_date
 	from kamra.ledger import DUE_BUCKETS, city_ledger_aging
 	from kamra.night_audit import AUDIT_ROLES, night_audit_history
-	from kamra.reports import manager_flash
+	from kamra.reports import _stats, manager_flash
 
 	if not date:
 		date = get_business_date(property)
 		if period == "yesterday":
 			date = add_days(date, -1)
-		elif period == "month":
+		elif period in ("month", "mtd"):
 			from_date = str(date)[:8] + "01"
 	# this endpoint's gate stands in for the inner endpoints' own gates,
 	# which predate the owner view and leave out some of its roles
 	flash = unwrap(manager_flash)(property, str(date), from_date)
+	day_period = flash["periods"]["today"]
+	mtd_period = flash["periods"]["mtd"]
+	fy = _ytd_start(property, date)
+	if str(fy) == mtd_period["from_date"]:
+		ytd_period = {**mtd_period, "id": "ytd"}
+		ytd_stats = flash.get("mtd") or {}
+	elif str(fy) == day_period["from_date"]:
+		ytd_period = {**day_period, "id": "ytd"}
+		ytd_stats = flash.get("today") or {}
+	else:
+		ytd_period, ytd_stats, _ = _stats(property, fy, str(date), id="ytd")
+	periods = {
+		"day": day_period,
+		"today": day_period,
+		"mtd": mtd_period,
+		"ytd": ytd_period,
+	}
 	outstanding, open_folios = _open_folio_totals(property)
 	try:
 		ar = unwrap(city_ledger_aging)(property)["totals"]
@@ -481,6 +911,11 @@ def owner_snapshot(property: str, date: str | None = None, from_date: str | None
 	places = _currency_places(property)
 	return {
 		**flash,
+		"currency": day_period["currency"],
+		"periods": periods,
+		"ytd": ytd_stats,
+		"deferred_revenue": day_period["rooms"]["deferral"]["closing"],
+		"advances_held": _advances_held(property),
 		"exceptions": owner_exceptions(property, date, include_items=True),
 		"pending_tariffs": _pending_tariffs(property),
 		"property": property,
