@@ -143,3 +143,126 @@ class TestPeriod(AuditTestCase):
 		self.assertEqual(sum(p["total_revenue"] for p in days), span["total_revenue"])
 		for row in span["departments"] + span["outlets"]:
 			self.assertEqual(row["net"] + row["tax"], row["gross"])
+
+	def test_closed_period_status_matches_frozen_ui_contract(self):
+		"""P1-1: Period.status emits 'closed' on audited dates and 'open' on open/future dates."""
+		from kamra.kpi import period
+
+		self.window(currency="UGX")
+		frappe.db.set_value("Property", PROP_A, "business_date", basis.D2)
+		self.assertEqual(period(PROP_A, basis.D1, basis.D1)["status"], "closed")
+		self.assertEqual(period(PROP_A, basis.D2, basis.D2)["status"], "open")
+
+	def test_pack_reconciliation_and_cashier_breakdown_preserve_outlet_direct_bill(self):
+		"""P1-2: Flash collections transfer rows keep is_direct_bill & outlet so the pack balances."""
+		from kamra import audit_pack_details, night_audit
+
+		self.window(currency="UGX")
+		raw = {
+			"outlets": [{
+				"outlet": "Main Grill", "name": "Main Grill", "bills": 24, "covers": 24,
+				"food": 842160, "beverage": 0, "alcohol": 0, "other": 0, "unclassified": 0,
+				"item_discount": 0, "order_discount": 0, "total": 842160, "tax": 151590, "gross_total": 993750,
+				"direct_payments": 737750, "direct_bill": 256000, "to_rooms": 0,
+			}],
+			"payments_by_mode": [
+				{"outlet": "Main Grill", "mode": "Cash", "amount": 737750, "txns": 18,
+				 "is_direct_bill": False, "is_room_charge": False},
+				{"outlet": "Main Grill", "mode": "Direct Bill", "amount": 256000, "txns": 6,
+				 "is_direct_bill": True, "is_room_charge": False},
+			],
+		}
+
+		def provider(method, **params):
+			if method.endswith("outlet_revenue_summary"):
+				return raw if params["from_date"] <= basis.D1 <= params["to_date"] else {"outlets": [], "payments_by_mode": []}
+			if method.endswith("outlet_cashier_sessions"):
+				return [{"outlet": "Main Grill", "user": "cashier@example.com", "source": "pos",
+				         "opening_float": 0, "payment_modes": [
+					         {"mode": "Cash", "expected": 737750},
+					         {"mode": "Direct Bill", "expected": 256000},
+				         ]}]
+			return []
+
+		with (
+			patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
+			patch("kamra.erp_bridge.bridge_call", side_effect=provider),
+		):
+			flash = reports.manager_flash(PROP_A, basis.D1)
+			report = audit_report.build(PROP_A, basis.D1)
+			pack = {
+				"property": PROP_A,
+				"audit_report": report,
+				"manager_flash": flash,
+			}
+			proof = night_audit._departmental_reconciliation(pack)
+			self.assertEqual(proof["status"], "Balanced")
+			self.assertEqual(proof["variance"], 0)
+			breakdown = audit_pack_details.cashier_breakdown(
+				PROP_A,
+				basis.D1,
+				[{"outlet": "Main Grill", "user": "cashier@example.com", "source": "pos",
+				  "opening_float": 0, "payment_modes": [
+					  {"mode": "Cash", "expected": 737750},
+					  {"mode": "Direct Bill", "expected": 256000},
+				  ]}],
+				flash["collections"],
+			)
+			by_mode = {row["mode"]: row for row in breakdown["cashier_collections_by_mode"]}
+			self.assertNotIn("Direct Bill", by_mode)
+			self.assertEqual(by_mode["Cash"]["difference"], 0)
+
+	def test_ordinary_advances_and_seeded_other_and_ota_prepaid_count_in_collections(self):
+		"""P1-3 & P2-2: Normal guest advances (+ refunds) and Other / OTA Prepaid count in collections."""
+		from kamra.collection_basis import collections
+
+		doc = self.window(currency="USD")
+		# Advance of 500 cash -> must count as 500
+		p1 = doc.append("payments", {"posting_date": basis.D1, "mode": "Cash", "payment_kind": "Advance", "amount": 500})
+		p1.db_insert()
+		c1 = collections(PROP_A, basis.D1, basis.D1, [])
+		self.assertEqual((c1["front_desk"], c1["total"]), (500.0, 500.0))
+
+		# Partial refund of 200 cash -> must net to 300, NOT -200
+		p2 = doc.append("payments", {"posting_date": basis.D1, "mode": "Cash", "payment_kind": "Refund",
+		                             "refund_of": p1.name, "amount": -200})
+		p2.db_insert()
+		c2 = collections(PROP_A, basis.D1, basis.D1, [])
+		self.assertEqual((c2["front_desk"], c2["total"]), (300.0, 300.0))
+
+		# Seeded Other and OTA Prepaid modes must be direct collections with zero warnings
+		p3 = doc.append("payments", {"posting_date": basis.D1, "mode": "Other", "payment_kind": "Payment", "amount": 120})
+		p3.db_insert()
+		p4 = doc.append("payments", {"posting_date": basis.D1, "mode": "OTA Prepaid", "payment_kind": "Payment", "amount": 80})
+		p4.db_insert()
+		c3 = collections(PROP_A, basis.D1, basis.D1, [])
+		self.assertEqual((c3["front_desk"], c3["total"]), (500.0, 500.0))
+		self.assertEqual(c3["warnings"], [])
+
+	def test_forecast_occupancy_revpax_precision_and_clean_outlet_message_log(self):
+		"""P3-1, P3-2 & P3-3: forecast_occupancy uses sellable, revpax uses currency minor unit, outlet errors clear message_log."""
+		from kamra import outlet_sales, pricing
+
+		doc = self.window(currency="KWD")
+		rt = make_room_type(PROP_A)
+		r2 = make_room(PROP_A, rt, "102")
+		frappe.db.set_value("Room", r2, "housekeeping_status", "Out of Order")
+		# 1 reservation in 2 physical rooms with 1 OOO -> 1 / 1 sellable = 100.0% (not 50.0%)
+		self.assertEqual(pricing.forecast_occupancy(PROP_A, basis.D1), 100.0)
+
+		# P3-2: KWD 3dp revpax = 1.234 / 2 adults = 0.617 (not rounded to 1)
+		self.charge(doc, basis.D1, basis.D1, 1.234)
+		frappe.db.set_value("Property", PROP_A, "business_date", basis.D2)
+		flash = reports.manager_flash(PROP_A, basis.D1)
+		self.assertEqual(flash["today"]["revpax"], 0.617)
+
+		# P3-3: swallowed provider error must not leak messages into frappe.local.message_log
+		frappe.local.message_log = ["existing-caller-msg"]
+
+		def failing_reader(*args, **kwargs):
+			frappe.local.message_log.append("stale-provider-error")
+			raise RuntimeError("bridge down")
+
+		res = outlet_sales.sales(PROP_A, basis.D1, basis.D2, by_date=True, reader=failing_reader)
+		self.assertIn("reason", res)
+		self.assertEqual(frappe.local.message_log, ["existing-caller-msg"])

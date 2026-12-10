@@ -96,6 +96,33 @@ class TestSourceGuard(unittest.TestCase):
 """,
 			)
 		)
+		# P2-3: IN ('Room', 'Rate Adjustment') by posting_date, compound denominator, and occupancy_pct helper
+		self.assertTrue(
+			violations(
+				"consumer.py",
+				"""def report():
+	return db.sql("select sum(fc.amount) from `tabFolio Charge` fc where fc.charge_type IN ('Room', 'Rate Adjustment') and fc.posting_date >= %s and fc.posting_date < %s")
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"consumer.py",
+				"""def report(sold, days):
+	total_rooms = frappe.db.count("Room", {"property": "P"})
+	return sold / (total_rooms * days)
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"consumer.py",
+				"""def report(sold):
+	total_rooms = frappe.db.count("Room", {"property": "P"})
+	return occupancy_pct(sold, total_rooms)
+""",
+			)
+		)
 
 	def test_application(self):
 		errors = []
