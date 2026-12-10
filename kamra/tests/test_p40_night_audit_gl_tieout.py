@@ -218,6 +218,18 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 					self.assertIn(block["remedy"], check["remedy"])
 					self.assertIn(hard["remedy"], check["remedy"])
 
+	def test_close_gate_company_resolution(self):
+		self.add("Property", "Gate Hotel", company="Property Co")
+		self.gate = {"status": "Balanced", "in_balance": True, "evidence_verified": True}
+		for supplied, field_exists, expected in (("Bridge Co", False, "Bridge Co"), (None, True, "Property Co"), (None, False, None)):
+			with self.subTest(supplied=supplied, field_exists=field_exists):
+				self.tieout_handler = lambda _: dict(_sample_tieout(), company=supplied)
+				with patch.object(self.frappe, "get_meta", return_value=SimpleNamespace(has_field=lambda field: field_exists)):
+					self.live_gl_checks("Gate Hotel", "2026-11-24")
+				method, form = self.bridge_calls[-1]
+				self.assertEqual(method, "hotel_night_audit.control_tieout")
+				self.assertEqual(form["company"], expected)
+
 	def test_redacts_close_gate_remedy_and_bills(self):
 		self.tieout_handler = lambda _: _sample_tieout()
 		self.gate = dict(status="Variance", category="1b", remedy="Fix INV-1", voucher_exceptions=[{"bill":"INV-1"}])

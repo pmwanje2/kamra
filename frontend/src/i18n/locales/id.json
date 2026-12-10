@@ -1453,5 +1453,12 @@
   "Reduce the bill": "Kurangi tagihan",
   "Record an advance payment": "Catat uang muka",
   "Advance payment": "Uang muka",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Gunakan Deposit untuk uang muka sebelum migrasi, termasuk bagi tamu yang sudah menginap. Pilih Uang muka dari sistem lama dan masukkan referensi bukti."
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Gunakan Deposit untuk uang muka sebelum migrasi, termasuk bagi tamu yang sudah menginap. Pilih Uang muka dari sistem lama dan masukkan referensi bukti.",
+  "Timing — Finance approval needed": "Selisih waktu — perlu persetujuan Keuangan",
+  "Variance — action required": "Selisih — perlu tindakan",
+  "Evidence check needed": "Bukti perlu diperiksa",
+  "Close blocked — GL tie-out": "Penutupan tertahan — rekonsiliasi buku besar",
+  "Outlet bills to review": "Tagihan gerai yang perlu ditinjau",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "Totalnya cocok. Bagian Keuangan tetap perlu meninjau tagihan ini, tetapi penutupan dapat dilanjutkan.",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Tagihan dibukukan ke properti lain. Perbaiki pencatatannya karena transaksi ini tidak dapat disetujui."
 }

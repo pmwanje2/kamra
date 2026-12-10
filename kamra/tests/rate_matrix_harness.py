@@ -282,6 +282,7 @@ class RateMatrixHarness(unittest.TestCase):
 			"hospitality_kamra.erp_receivables",
 			"hospitality_kamra.open_outlet_checks",
 			"hospitality_kamra.control_tieout",
+			"hotel_night_audit.control_tieout",
 		):
 			return None
 		if api_method != "hospitality_tariffs.tariff_rate":

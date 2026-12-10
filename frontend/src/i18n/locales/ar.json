@@ -7998,5 +7998,12 @@
   "Reduce the bill": "تخفيض الفاتورة",
   "Record an advance payment": "تسجيل دفعة مقدمة",
   "Advance payment": "دفعة مقدمة",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "استخدم الوديعة لدفعة مقدمة قبل الترحيل، بما في ذلك للنزيل المقيم. اختر الدفعة المقدمة من النظام السابق وأدخل مرجع الإثبات."
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "استخدم الوديعة لدفعة مقدمة قبل الترحيل، بما في ذلك للنزيل المقيم. اختر الدفعة المقدمة من النظام السابق وأدخل مرجع الإثبات.",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "رُحّلت فاتورة إلى منشأة أخرى. صحّح القيد، فلا يمكن اعتماده.",
+  "Close blocked — GL tie-out": "الإقفال متوقف بسبب مطابقة دفتر الأستاذ العام",
+  "Evidence check needed": "يلزم التحقق من المستندات",
+  "Outlet bills to review": "فواتير منافذ البيع المطلوب مراجعتها",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "الإجمالي متطابق. على الإدارة المالية مراجعة هذه الفواتير، وهي لا تمنع الإقفال.",
+  "Timing — Finance approval needed": "فرق توقيت — يلزم اعتماد الإدارة المالية",
+  "Variance — action required": "فرق — يلزم اتخاذ إجراء"
 }

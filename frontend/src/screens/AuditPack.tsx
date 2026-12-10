@@ -8,7 +8,7 @@ import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, Clock, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
 import { reconcilingItems, tieOutItemState, tieOutState, tieOutLabels, tieOutPrecision, completeTieOut, auditPack, rebuildAuditPack, type ControlTieOutSummary, type Pack, type PackResponse } from "../lib/eod"
-import { keptInErp, outletTillUrl } from "../lib/erpBooks"
+import { keptInErp, outletReferenceUrl, outletTillUrl } from "../lib/erpBooks"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { Card } from "../components/ui/card"
@@ -606,12 +606,14 @@ export function ControlTieOutCard({
   tieout,
   saved = false,
   actions = false,
+  blockedCategory = tieout?.blocked_category,
   tills = {},
   currency: overrideCurrency,
   symbol: overrideSymbol,
 }: {
   tieout: ControlTieOutSummary | null
   actions?: boolean
+  blockedCategory?: ControlTieOutSummary["category"]
   tills?: Record<string, {outlet?: string; user_name?: string}>
   saved?: boolean
   currency?: string
@@ -620,8 +622,16 @@ export function ControlTieOutCard({
   const { t } = useT()
   const packMoney = usePackMoney()
   const controls = Array.isArray(tieout?.controls) ? tieout.controls : []
-  const { items, state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available } = tieOutPresentation(tieout, actions)
-  if (!tieout || !available) {
+  const presentation = tieOutPresentation(tieout, actions)
+  const { items, verified, hiddenCutoff, operationalOnly, available } = presentation
+  const gateBlock = blockedCategory && tieout?.close_gate && (tieout.in_balance === true || blockedCategory !== tieout.category)
+  const state = gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state
+  const timing = gateBlock ? blockedCategory === "2" : presentation.timing
+  const isBalanced = !gateBlock && presentation.isBalanced
+  const tone = gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone
+  const exceptions = tieout?.close_gate?.voucher_exceptions
+  const bills = Array.isArray(exceptions) ? exceptions : []
+  if (!tieout || (!available && !gateBlock)) {
     return (
       <p className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-secondary-ink">
         {saved ? t("Accounting GL control tie-out could not be verified.") : t("Accounting GL control tie-out figures are restricted.")}
@@ -669,7 +679,8 @@ export function ControlTieOutCard({
         <div className="flex flex-wrap gap-2">
           <Badge tone={tone}>
             <StateIcon className="me-1 size-3.5 shrink-0" aria-hidden />
-            {isBalanced ? t("Control Tie-Out: Balanced") : isUnverified ? t("Control Tie-Out: Not verified")
+            {gateBlock ? (isUnverified ? t("Evidence check needed") : t("Variance — action required"))
+              : isBalanced && tieout.close_gate ? t("Balanced") : isBalanced ? t("Control Tie-Out: Balanced") : isUnverified ? t("Control Tie-Out: Not verified")
               : !verified ? t(tieOutLabels[state])
               : state === "variance" ? t("Control Tie-Out: Variance ({amount})", {amount: fmtWithCur(tieout.total_variance)})
               : t("Control Tie-Out: {state} ({amount})", {state: t(tieOutLabels[state]), amount: fmtWithCur(tieout.total_variance)})}
@@ -706,7 +717,21 @@ export function ControlTieOutCard({
         </section>
       )}
 
-      {operationalOnly || hiddenCutoff ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified ? (
+      {bills.length > 0 && <details className="text-sm">
+        <summary>{t("Outlet bills to review")}</summary>
+        {isBalanced && <p>{t("The total agrees. Finance should still review these bills; they do not stop the close.")}</p>}
+        <ul className="list-disc ps-5">{bills.map((item, index) => {
+          const refs = typeof item === "string" ? {bill: item} : item
+          if (!refs || typeof refs !== "object") return null
+          return <li key={index}>{["bill", "voucher", "voucher_no", "pos_invoice", "till", "pos_opening_entry", "consolidated_invoice", "sales_invoice"].map(field => {
+            const value = refs[field]
+            if (typeof value !== "string" || !value.trim()) return null
+            const url = outletReferenceUrl(field, value)
+            return <bdi className="me-2" key={field}>{url ? <a className="underline" href={url}>{value}</a> : value}</bdi>
+          })}</li>
+        })}</ul>
+      </details>}
+      {operationalOnly || hiddenCutoff || (gateBlock && !verified) ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified && !verified ? (
         <div className="rounded-lg border border-warning-line bg-surface px-3 py-2.5 text-sm text-warning-ink">
           {tieout.reason
             ? t(tieout.reason)

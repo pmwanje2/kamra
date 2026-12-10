@@ -437,14 +437,18 @@ function CheckBlock({
   const legacyCutoff = !check.action_key && glState === "posted_cutoff" && check.summary?.category == null && check.category == null &&
     check.action === "Reconcile the control account variance in Accounting before closing the business date."
   const timing = glState === "pending_till" || glState === "pending_merge" || glState === "posted_cutoff"
+  const evidenceNeeded = check.unverified || check.category === "1a"
+  const timingApproval = String(check.category) === "2" && (check.approvable ?? check.summary?.approvable ?? check.can_override_gl_variance) === true
   const needsAttention = check.count > 0 || !!check.unverified
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-ink">
           {t(check.title)}{" "}
-          <Badge tone={timing || glState === "unverified" || check.unverified ? "amber" : check.count === 0 ? "green" : check.severity === "block" ? "rose" : check.severity === "warn" ? "amber" : "zinc"}>
-            {check.unverified ? t("Not verified") : check.count}
+          <Badge tone={financeOverride && check.category && needsAttention ? (evidenceNeeded || timingApproval ? "amber" : "rose") : timing || glState === "unverified" || check.unverified ? "amber" : check.count === 0 ? "green" : check.severity === "block" ? "rose" : check.severity === "warn" ? "amber" : "zinc"}>
+            {financeOverride && needsAttention && check.category
+              ? evidenceNeeded ? t("Evidence check needed") : timingApproval ? t("Timing — Finance approval needed") : t("Variance — action required")
+              : check.unverified ? t("Not verified") : check.count}
           </Badge>
         </h3>
         {check.resolve && needsAttention && !isHubOrSelf(check.resolve) && !cashierLinkWithoutLocalTills && (
@@ -462,8 +466,8 @@ function CheckBlock({
       )}
       {financeOverride && needsAttention && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-sm">
-          {check.category && <><dt>{t("Category")}</dt><dd>{check.category}{glState && ` · ${t(tieOutLabels[glState])}`}</dd></>}
-          {check.remedy && !["2", "2-hard"].includes(String(check.category)) && <><dt>{t("Remedy")}</dt><dd>{check.remedy}</dd></>}
+          {check.category && <><dt>{t("Category")}</dt><dd>{check.category}{glState && !(needsAttention && glState === "balanced") && ` · ${t(tieOutLabels[glState])}`}</dd></>}
+          {check.remedy && (check.summary?.close_gate || !["2", "2-hard"].includes(String(check.category))) && <><dt>{t("Remedy")}</dt><dd>{check.remedy}</dd></>}
           {check.fingerprint && <><dt>{t("Fingerprint")}</dt><dd><code>{check.fingerprint}</code></dd></>}
         </dl>
       )}
@@ -604,6 +608,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
       return true
     } catch (e) {
       refusal = serverError(e)
+      if (refusal.includes("HSP-NA-GL-003")) refusal += " " + t("Review the five control buckets below to identify which account has a variance.")
       setErr(refusal)
       return false
     } finally {
@@ -682,28 +687,32 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   for (const check of state.checks) {
     if (unverifiedOutlet(check)) acked.delete(check.key)
   }
-  const open = (c: Check) => (c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key)
-  const blockers = state.checks.filter((c) => c.severity === "block" && (c.count > 0 || !!c.unverified) && !acked.has(c.key))
   const glTieOutCheck = state.checks.find((c) => c.key === "gl_control_tieout")
   const savedGlApproval = state.acknowledgements.some(a => a.key === "gl_control_tieout" && a.gl_variance_override)
   const cutoffCloseBlocked = !savedGlApproval && glTieOutCheck?.summary?.status === "Variance" && isCutoffTiming(glTieOutCheck?.summary) && glTieOutCheck?.can_override_gl_variance !== true
-  const ownerBlocker = cutoffCloseBlocked ? glTieOutCheck : blockers.find(requiresFinanceOverride)
+  const open = (c: Check) => (cutoffCloseBlocked && c === glTieOutCheck) ||
+    ((c.count > 0 || !!c.unverified) && c.severity !== "info" && !acked.has(c.key))
+  const blockers = state.checks.filter(c => c.severity === "block" && open(c))
+  const ownerBlocker = blockers.find(requiresFinanceOverride)
   const awaitingGlApproval = ownerBlocker && ownerBlocker.gl_override_policy_enabled !== false && !ownerBlocker.unverified && tieOutPermitsOverride(ownerBlocker) && (
     ownerBlocker.approvable === true || ownerBlocker.can_override_gl_variance || (cutoffCloseBlocked && !ownerBlocker.has_cutoff_close_role)
   )
   const balancedGlTieOut =
-    glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
+    !ownerBlocker && glTieOutCheck?.summary && glTieOutCheck.summary.in_balance === true && glTieOutCheck.summary.status === "Balanced"
       ? glTieOutCheck.summary
       : null
   const needs = state.checks
     .filter(open)
     .sort((a, b) => (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3))
+  const otherNeeds = needs.filter(c => c !== ownerBlocker)
   const counted_ = state.checks.filter((c) => c.severity !== "info")
   const clearN = counted_.length - needs.length
-  const clear = counted_.filter((c) => c.count === 0 && !c.unverified)
-  const fyi = state.checks.filter((c) => c.count > 0 && (c.severity === "info" || acked.has(c.key)))
+  const clear = counted_.filter((c) => c !== ownerBlocker && c.count === 0 && !c.unverified)
+  const fyi = state.checks.filter(c => !open(c) && (
+    (c.severity === "info" && (c.count > 0 || !!c.summary?.close_gate)) || (c.count > 0 && acked.has(c.key))
+  ))
   const ahead = state.business_date > state.server_date
-  const canClose = !state.ran && !ahead && !state.stuck_date && !cutoffCloseBlocked && blockers.length === 0
+  const canClose = !state.ran && !ahead && !state.stuck_date && blockers.length === 0
   const wizardCurrency = state.currency || loc.currency || undefined
   const wizardSymbol =
     state.currency_symbol !== undefined
@@ -864,11 +873,12 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           />
         )
       case "gl_control_tieout":
+        if (c.severity === "info" && c.summary?.close_gate) return <p>{t(c.action)}</p>
         if (c.unverified && !c.summary) {
           return <Message tone="block">{t("Control Tie-Out: Not verified")} — {t(c.action_key ?? c.action)}</Message>
         }
         return c.severity !== "info" && (
-          <ControlTieOutCard tieout={c.summary ?? null} currency={wizardCurrency} symbol={wizardSymbol} tills={tillJoin(state.checks)} actions />
+          <ControlTieOutCard tieout={c.summary ?? null} blockedCategory={c.unverified ? "1a" : c.count ? c.category : undefined} currency={wizardCurrency} symbol={wizardSymbol} tills={tillJoin(state.checks)} actions />
         )
       case "open_pos_bills":
         return <StepTable currency={wizardCurrency} cols={POS_COLS} rows={items} empty={c.unverified ? undefined : translate("Every outlet bill is settled.")} />
@@ -1116,7 +1126,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
             <Button className="min-h-11 md:min-h-9" disabled={mutationPending || !canClose} onClick={runAudit}
               aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
               {closing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
-              {closing ? t("Posting…") : t("Close {d}", { d: fmtDay(state.business_date) })}
+              {closing ? t("Posting…") : ownerBlocker?.category && !awaitingGlApproval ? t("Close blocked — GL tie-out") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
           )}
         </div>
@@ -1138,6 +1148,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           </Message>
         </div>
       )}
+      {ownerBlocker && !state.ran && checkCard(ownerBlocker)}
       {state.stuck_date && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink print:hidden">
           <p>
@@ -1207,10 +1218,10 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
             </div>
           </Card>
 
-          {needs.length > 0 && (
+          {otherNeeds.length > 0 && (
             <section className="space-y-3">
               <h2 className="text-sm font-semibold text-ink">{t("Needs you")}</h2>
-              {needs.map(checkCard)}
+              {otherNeeds.map(checkCard)}
             </section>
           )}
 

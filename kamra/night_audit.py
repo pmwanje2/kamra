@@ -36,25 +36,25 @@ Money and the date roll still go only through `kamra.folio.run_night_audit`.
 
 from __future__ import annotations
 
-import inspect
-from decimal import Decimal, InvalidOperation
-from html import escape
 import hashlib
+import inspect
 import json
 import re
+from decimal import Decimal, InvalidOperation
+from html import escape
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, now_datetime
 
 from kamra import audit_run_access
-from kamra.outlet_checks import pack_outlet_cache
-from kamra.labels import room_type_label
 from kamra.authz import require_roles
+from kamra.labels import room_type_label
+from kamra.outlet_checks import pack_outlet_cache
 
 AUDIT_ROLES = ("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Hotel Admin", "Kamra Agent")
 AUDIT_READ_ROLES = (*AUDIT_ROLES, *audit_run_access.READ_ONLY_ROLES)
-GL_VARIANCE_OVERRIDE_ROLES = ("Finance", "Accounts Manager", "Hotel Admin")
+GL_VARIANCE_OVERRIDE_ROLES = ("Finance", "Hotel Admin")
 
 RUN_AND_REPORT = "Run and report exceptions"
 HOLD_AND_ALERT = "Hold and alert"
@@ -72,6 +72,7 @@ ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
          "room_status", "vacant_rooms")
 
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
+CLOSE_GATE_TIEOUT_METHOD = "hotel_night_audit.control_tieout"
 _TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance",
                       "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items")
 
@@ -424,6 +425,7 @@ def auto_extend_departures(property: str, bd: str) -> list[dict]:
 	if not cint(_setting(property, "na_auto_extend")):
 		return []
 	from frappe.utils import add_days
+
 	from kamra.api import _amend_dates
 	out = []
 	for name in frappe.get_all(
@@ -675,7 +677,12 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 
 
 def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
-	from kamra.audit_report import _native_revenue_joins, _NATIVE_POSTING_MATCH, _NATIVE_POSTING_PERIOD, _ORDER_PATTERN
+	from kamra.audit_report import (
+		_NATIVE_POSTING_MATCH,
+		_NATIVE_POSTING_PERIOD,
+		_ORDER_PATTERN,
+		_native_revenue_joins,
+	)
 	rows = frappe.db.sql("""
 		SELECT bill.name AS bill_no, bill.name AS `order`, bill.kot_no, bill.table_no,
 		       bill.outlet AS outlet_id, COALESCE(outlet.outlet_name, bill.outlet) AS outlet,
@@ -922,7 +929,7 @@ def _unverified_gl_tieout(property: str, bd: str, reason: str,
 
 
 def _verified_gl_controls(result):
-	from decimal import Decimal, ROUND_HALF_UP, localcontext
+	from decimal import ROUND_HALF_UP, Decimal, localcontext
 	from math import isfinite
 
 	if result.get("ok") is False:
@@ -938,7 +945,7 @@ def _verified_gl_controls(result):
 	rows = result.get("controls")
 	total = result.get("total_variance")
 	tolerance = result.get("tolerance")
-	if not (isinstance(rows, list) and len(rows) == len(required) and finite(total)
+	if not (isinstance(rows, list) and finite(total)
 	        and total >= 0 and finite(tolerance) and tolerance >= 0):
 		return False
 	currency = result.get("currency")
@@ -967,7 +974,7 @@ def _verified_gl_controls(result):
 		if not isinstance(row, dict) or not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
 			return False
 		key = row.get("key")
-		if not isinstance(key, str) or key not in required or key in seen:
+		if not isinstance(key, str) or not key.strip() or key in seen:
 			return False
 		seen.add(key)
 		variance = row["variance"]
@@ -983,7 +990,7 @@ def _verified_gl_controls(result):
 			other_balanced = other_balanced and within
 		balanced = balanced and within
 		absolute_total += abs(units)
-	if absolute_total != minor_units(total):
+	if not required.issubset(seen) or absolute_total != minor_units(total):
 		return False
 	category = result.get("category")
 	if category in (3, "3") or result.get("reconciliation") == "explained":
@@ -1023,8 +1030,8 @@ def _verified_gl_controls(result):
 	        and result.get("status") == ("Balanced" if balanced else "Variance"))
 
 
-def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
-	"""Call the optional hospitality-gl-tieout bridge script.
+def _call_tieout(method, property, bd, **fields):
+	"""Call an optional GL control tie-out bridge script.
 
 	Returns None when the bridge script is absent or disabled (inert on non-ERP
 	sites). On any runtime or permission failure, fails closed as Unverified
@@ -1034,8 +1041,10 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 
 	before_log = len(getattr(frappe.local, "message_log", None) or ())
 	try:
+		if method == CLOSE_GATE_TIEOUT_METHOD and not fields.get("company") and frappe.get_meta("Property").has_field("company"):
+			fields["company"] = frappe.db.get_value("Property", property, "company")
 		result = erp_bridge.bridge_call(
-			GL_CONTROL_TIEOUT_METHOD, property=property, business_date=bd)
+			method, property=property, business_date=bd, **fields)
 	except Exception as exc:
 		log = getattr(frappe.local, "message_log", None)
 		if isinstance(log, list) and len(log) > before_log:
@@ -1057,6 +1066,25 @@ def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
 			property, bd,
 			"Accounting GL control tie-out returned an unexpected response.",
 		)
+	return result
+
+
+def _fetch_close_gate_tieout(property, bd, company):
+	return _call_tieout(CLOSE_GATE_TIEOUT_METHOD, property, bd, company=company)
+
+
+def passes_gate(g2):
+	return (
+		g2.get("status") == "Balanced" and g2.get("in_balance") is True and g2.get("evidence_verified") is True
+	) or (
+		g2.get("status") == "Unverified" and g2.get("finance_mode") == "external-parked" and g2.get("zero_gl_ok") is True
+	)
+
+
+def _fetch_gl_control_tieout(property: str, bd: str) -> dict | None:
+	result = _call_tieout(GL_CONTROL_TIEOUT_METHOD, property, bd)
+	if result is None:
+		return None
 	status = str(result.get("status") or "").strip()
 	if status not in ("Balanced", "Variance", "Unverified"):
 		unverified = _unverified_gl_tieout(
@@ -1115,12 +1143,12 @@ def _tieout_permits_override(summary: dict) -> bool:
 
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
 	action = _(check["action"])
-	if not can_override_gl_variance(property):
-		message = _("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy.")
-		frappe.throw(f"{message} {action}", frappe.PermissionError)
 	if check.get("unverified"):
 		message = _("Accounting GL control tie-out is unverified and cannot be overridden.")
 		frappe.throw(f"{message} {action}")
+	if not can_override_gl_variance(property):
+		message = _("Overriding an accounting GL control tie-out variance requires Finance or Hotel Admin access and an enabled property policy.")
+		frappe.throw(f"{message} {action}", frappe.PermissionError)
 	if check.get("approvable") is False or check.get("can_override_gl_variance") is False or not _tieout_permits_override(check.get("summary") or {}):
 		frappe.throw(action, frappe.PermissionError)
 	if len(reason) < 10:
@@ -1133,9 +1161,17 @@ _REVIEW_POSTED_INVOICE = "Review the invoice posted after cutoff"
 _WAIT_FOR_POS_MERGE = "Wait for the POS merge to finish, then reload End of Day."
 
 
-def _tieout_action(result: dict) -> tuple[str, str]:
+def _tieout_action(result: dict, close_gate=False) -> tuple[str, str]:
 	"""Return the Desk translation key and the existing session-language action."""
 	category = result.get("category")
+	if close_gate:
+		if result.get("status") != "Variance" or category == "1a":
+			action = "Evidence check needed"
+		elif category == "2-hard":
+			action = _RETRY_POS_MERGE
+		else:
+			action = "A bill is posted to another property. Correct the posting; it cannot be approved."
+		return action, _(action)
 	reasons = {item.get("reason") for item in result.get("reconciling_items") or [] if isinstance(item, dict)}
 	if category == "2-hard" or "merge_failed" in reasons:
 		return _RETRY_POS_MERGE, _(_RETRY_POS_MERGE)
@@ -1154,6 +1190,38 @@ def _tieout_action(result: dict) -> tuple[str, str]:
 def check_gl_control_tieout(property: str, bd: str) -> dict:
 	"""Reconcile hotel control subledgers against live Accounting GL balances."""
 	result = _fetch_gl_control_tieout(property, bd)
+	check = _gl_control_check(property, result)
+	gate = _fetch_close_gate_tieout(property, bd, (result or {}).get("company"))
+	if gate is None:
+		return check
+	check["summary"] = {**(result or {}), "close_gate": {
+		key: gate.get(key) for key in ("status", "category", "remedy", "voucher_exceptions")
+	}}
+	if check["unverified"]:
+		return check
+	if passes_gate(gate):
+		if result is None:
+			check["action"] = ("Accounting is kept in external books." if gate.get("finance_mode") == "external-parked"
+			                   else "Accounting GL control balances agree.")
+		return check
+	if check["count"] and check.get("fingerprint") and check["fingerprint"] == gate.get("fingerprint"):
+		return check
+	evidence = gate.get("status") != "Variance" or gate.get("category") == "1a"
+	action_key, action = _tieout_action(gate, close_gate=True)
+	remedy = gate.get("remedy") or gate.get("reason") or action
+	if check["count"]:
+		remedy = f"{check.get('remedy') or check['action']} · {remedy}"
+	check.update(severity="block", count=max(check["count"], int(not evidence)), unverified=evidence,
+	             category=gate.get("category") or ("1a" if evidence else "1b"), action_key=action_key,
+	             action=action, remedy=remedy, approvable=False, can_override_gl_variance=False)
+	if code := gate.get("refusal_code") or gate.get("error_code"):
+		check["refusal_code"] = code
+		if code == "HSP-TIEOUT-PERM-001":
+			check["action"] = check["action_key"] = "Finance or Night Auditor must run the close."
+	return check
+
+
+def _gl_control_check(property, result):
 	if result is None:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "info", [],
@@ -1180,8 +1248,8 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	if status == "Unverified" or result.get("category") == "1a" or not variances:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
-			"Accounting GL control tie-out could not be verified. Configure "
-			"control accounts and verify balances before closing.",
+			"Finance or Night Auditor must run the close." if metadata.get("refusal_code") == "HSP-TIEOUT-PERM-001"
+			else result.get("reason") or "Accounting GL control tie-out could not be verified. Configure control accounts and verify balances before closing.",
 			None, unverified=True, summary=result, can_override_gl_variance=False, **metadata)
 	eligible = _tieout_permits_override(result)
 	if "approvable" in result:
@@ -1247,6 +1315,9 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 						for item in summary.get("reconciling_items") or [] if isinstance(item, dict)
 					],
 				}
+			if gate := summary.get("close_gate"):
+				row["summary"] = {**(row["summary"] or {}), "close_gate": {k: gate.get(k) for k in ("status", "category")}}
+				row.pop("remedy", None)
 			row["items"] = [
 				{k: v for k, v in item.items() if k not in _TIEOUT_MONEY_KEYS}
 				if isinstance(item, dict) else item
@@ -1344,6 +1415,7 @@ def _in_house_names(property: str, bd: str) -> list[str]:
 
 def check_missing_posting_fx(property: str, bd: str) -> dict:
 	from urllib.parse import urlencode
+
 	from kamra.pricing import contract_fx_context, posting_fx_status
 
 	items = []
@@ -1411,6 +1483,7 @@ def check_vacant_rooms(property: str) -> dict:
 
 def _fx_expiry_items(property: str, bd: str) -> list[dict]:
 	from frappe.utils import add_days
+
 	from kamra.ledger import _settlement_terms, _settlement_window, home_currency
 	from kamra.localization import tender_modes
 	from kamra.pricing import workflow_state_field
@@ -1946,8 +2019,8 @@ def stuck_business_date(property: str) -> dict | None:
 def recover_stuck_business_date(property: str):
 	"""Advance the business date when a completed audit exists for the
 	current date but the roll did not stick. Never re-posts room nights."""
-	from kamra.crs import assert_property_access
 	from kamra.business_date import advance_business_date, get_business_date
+	from kamra.crs import assert_property_access
 	assert_property_access(property)
 	stuck = stuck_business_date(property)
 	if not stuck:
@@ -2168,9 +2241,10 @@ def next_auto_run(property: str, bd, now) -> str | None:
 	"""When the scheduler will next try to close the day, on the property
 	clock `now`; None when the automatic audit is off (manual only)."""
 	from datetime import timedelta, timezone
-
 	from zoneinfo import ZoneInfo
+
 	from frappe.utils import get_system_timezone
+
 	from kamra.folio import _scheduled_retry_at, audit_due_at
 	from kamra.no_show import property_timezone
 	if not _setting(property, "night_audit_auto"):
@@ -2257,7 +2331,7 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	if fingerprint != previous:
 		try:
 			name = frappe.db.get_value("Property", property, "property_name") or property
-			delivered = alert_staff(property, ("Night Auditor", *GL_VARIANCE_OVERRIDE_ROLES),
+			delivered = alert_staff(property, ("Night Auditor", "Accounts Manager", *GL_VARIANCE_OVERRIDE_ROLES),
 			                        f"Night audit held - {name}", escape(f"{name}: {msg}"))
 			if not delivered:
 				fingerprint = None
@@ -2460,8 +2534,14 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	         lambda: _raw(ledger.journal_by_transaction_code)(property, bd))
 	_section(pack, "ledger_balances",
 	         lambda: _raw(ledger.ledger_balances)(property, bd))
-	_section(pack, "gl_control_tieout",
-	         lambda: _fetch_gl_control_tieout(property, bd))
+	def posted_gl_summary():
+		check = check_gl_control_tieout(property, bd)
+		summary = check["summary"]
+		if summary and summary.get("close_gate") and (check["count"] or check["unverified"]):
+			return {**summary, "blocked_category": check.get("category") or ("1a" if check["unverified"] else "1b")}
+		return summary
+
+	_section(pack, "gl_control_tieout", posted_gl_summary)
 	if pack.get("gl_control_tieout") is None:
 		def bridge_cause():
 			if "gl_control_tieout" in pack.get("errors", {}):

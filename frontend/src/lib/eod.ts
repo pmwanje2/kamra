@@ -90,6 +90,8 @@ interface TieOutEvidence {
 }
 
 export interface ControlTieOutSummary extends TieOutEvidence {
+  blocked_category?: TieOutEvidence["category"]
+  close_gate?: { status?: string; category?: TieOutEvidence["category"]; remedy?: string; voucher_exceptions?: unknown }
   figures_hidden?: boolean
   ok?: boolean
   status: "Balanced" | "Variance" | "Unverified" | string
@@ -135,11 +137,11 @@ export function completeTieOut(tieout?: ControlTieOutSummary | null) {
   const rows = tieout?.controls
   const tolerance = tieout?.tolerance
   const total = tieout?.total_variance
-  if (!Array.isArray(rows) || rows.length !== requiredControls.length ||
+  if (!Array.isArray(rows) ||
       tolerance == null || !Number.isFinite(tolerance) || tolerance < 0 ||
       total == null || !Number.isFinite(total) || total < 0) return false
   const keys = new Set(rows.map(row => row?.key))
-  if (!requiredControls.every(key => keys.has(key))) return false
+  if (keys.size !== rows.length || rows.some(row => typeof row?.key !== "string" || !row.key.trim()) || !requiredControls.every(key => keys.has(key))) return false
   if (Object.prototype.hasOwnProperty.call(tieout, "currency") && (typeof tieout?.currency !== "string" || !tieout.currency.trim())) return false
   const places = tieOutPrecision(tieout)
   if (!Number.isInteger(places) || places < 0 || places > 20) return false

@@ -7968,5 +7968,12 @@
   "Reduce the bill": "调减账单",
   "Record an advance payment": "登记预付款",
   "Advance payment": "预付款",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "迁移前收取的预付款应使用押金类型，包括在住客人的预付款。选择原系统预付款并输入凭证编号。"
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "迁移前收取的预付款应使用押金类型，包括在住客人的预付款。选择原系统预付款并输入凭证编号。",
+  "Timing — Finance approval needed": "时间差异 — 需财务审批",
+  "Variance — action required": "差异 — 需处理",
+  "Evidence check needed": "需核查凭证",
+  "Close blocked — GL tie-out": "总账控制账户核对阻止日结",
+  "Outlet bills to review": "待复核的营业点账单",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "总额一致。财务仍应复核这些账单，但可继续日结。",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "一笔账单已过账到其他酒店。请更正过账，此项无法审批。"
 }

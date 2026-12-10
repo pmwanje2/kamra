@@ -264,6 +264,7 @@ it("keeps the typed reason and server refusal after an approval refresh", async 
   await act(async () => button(/Override with reason/).click())
   expect(session).toHaveBeenCalledTimes(2)
   expect.soft(host.textContent).toContain(refusal)
+  expect(host.textContent).toContain("Review the five control buckets below")
   expect(reason.value).toBe(note)
 })
 

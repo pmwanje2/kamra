@@ -2155,5 +2155,12 @@
   "Reduce the bill": "Bawasan ang singil",
   "Record an advance payment": "Magtala ng paunang bayad",
   "Advance payment": "Paunang bayad",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Gamitin ang Deposito para sa paunang bayad bago ang paglipat ng sistema, kahit naka-check in na ang bisita. Piliin ang Paunang bayad sa dating sistema at ilagay ang sanggunian ng katibayan."
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Gamitin ang Deposito para sa paunang bayad bago ang paglipat ng sistema, kahit naka-check in na ang bisita. Piliin ang Paunang bayad sa dating sistema at ilagay ang sanggunian ng katibayan.",
+  "Timing — Finance approval needed": "Pagkakaiba sa oras ng pagtatala — kailangan ng pag-apruba ng Finance",
+  "Variance — action required": "Pagkakaiba — kailangang aksiyunan",
+  "Evidence check needed": "Kailangang suriin ang katibayan",
+  "Close blocked — GL tie-out": "Hindi maisara ang araw dahil sa pagtutugma ng general ledger",
+  "Outlet bills to review": "Mga singil sa outlet na dapat suriin",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "Tugma ang kabuuan. Dapat pa ring suriin ng Finance ang mga singil na ito, ngunit maaaring isara ang araw.",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Naitala ang isang singil sa ibang property. Itama ang pagkakatala dahil hindi ito maaaring aprubahan."
 }

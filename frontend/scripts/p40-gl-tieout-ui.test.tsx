@@ -537,6 +537,35 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     expect(badge?.className).toContain(color)
   })
 
+  it("submits the reviewed fingerprint and reloads a changed variance for review", async () => {
+    await renderVarianceCheck({ category: "1b", approvable: true, can_override_gl_variance: true, fingerprint: "reviewed" })
+    const reason = host.querySelector<HTMLInputElement>('input[placeholder="Reason"]')!
+    const note = "Finance reviewed the outlet bills"
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, note)
+      reason.dispatchEvent(new Event("input", {bubbles: true}))
+    })
+    rpc.mockRejectedValueOnce({status: 417, body: JSON.stringify({exception: "ValidationError: [HSP-NA-GL-003] The variance changed."})})
+    await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Override with reason"))!.click())
+    expect(rpc).toHaveBeenCalledWith("kamra.night_audit.eod_acknowledge", {
+      property: "Grand Plaza", key: "gl_control_tieout", reason: note, expected_evidence: "reviewed", business_date: "2026-11-24",
+    })
+    expect(rpc.mock.calls.filter(([method]) => method === "kamra.night_audit.eod_session")).toHaveLength(2)
+    expect(host.textContent).toContain("Review the five control buckets below")
+  })
+
+  it("shows a green balanced decision and keeps exception bills available for Finance", async () => {
+    const summary = {status: "Balanced", in_balance: true, controls: makeControls(), precision: 2,
+      tolerance: 0.01, total_variance: 0, close_gate: {status: "Balanced", voucher_exceptions: [{bill: "BILL-2"}]}}
+    await renderVarianceCheck({count: 0, items: [], summary})
+    const card = host.querySelector('[data-testid="gl-control-tieout-card"]')!
+    expect(card.querySelector("span.text-success-ink")?.textContent).toBe("Balanced")
+    expect(card.querySelector("details")?.textContent).toContain("BILL-2")
+    expect(card.querySelector("details a")).toBeNull()
+    const close = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Close 24 Nov 2026"))
+    expect(close?.disabled).toBe(false)
+  })
+
   it("lists voucher exceptions with a till link and plain bill reference", async () => {
     vi.stubGlobal("kamra_erp_pos_url", "/pos")
     const summary = {...openTillTieOut(), close_gate: {status: "Variance", category: "1b",
@@ -794,4 +823,12 @@ it.each([null, 123, "", " "])("rejects malformed currency %j with explicit preci
 it("accepts a historical tie-out with omitted currency and explicit precision", () => {
   expect(completeTieOut({controls: makeControls(), precision: 2, status: "Balanced",
     in_balance: true, tolerance: 0.01, total_variance: 0})).toBe(true)
+})
+
+it("verifies the figures for a settlement variance and rejects a stale total", () => {
+  const controls = makeControls()
+  const extra = {...controls[0], key: "settlement:cash", gl_balance: controls[0].subledger_balance + 3, variance: 3, status: "Variance"}
+  const summary = {controls: [...controls, extra], currency: "USD", precision: 2, status: "Variance", in_balance: false, tolerance: 0.01, total_variance: 3}
+  expect(completeTieOut(summary)).toBe(true)
+  expect(completeTieOut({...summary, total_variance: 0})).toBe(false)
 })

@@ -7893,5 +7893,12 @@
   "Reduce the bill": "Reduzir a conta",
   "Record an advance payment": "Registrar um adiantamento",
   "Advance payment": "Pagamento antecipado",
-  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Use Depósito para um adiantamento anterior à migração, inclusive para hóspedes já hospedados. Selecione Adiantamento do sistema anterior e informe a referência do comprovante."
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Use Depósito para um adiantamento anterior à migração, inclusive para hóspedes já hospedados. Selecione Adiantamento do sistema anterior e informe a referência do comprovante.",
+  "Timing — Finance approval needed": "Diferença temporal — aprovação do Financeiro necessária",
+  "Variance — action required": "Divergência — ação necessária",
+  "Evidence check needed": "É necessário verificar os comprovantes",
+  "Close blocked — GL tie-out": "Fechamento bloqueado pela conciliação do razão",
+  "Outlet bills to review": "Contas dos pontos de venda para revisão",
+  "The total agrees. Finance should still review these bills; they do not stop the close.": "O total confere. O Financeiro ainda deve revisar estas contas, mas elas não impedem o fechamento.",
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Uma conta foi lançada em outra propriedade. Corrija o lançamento. Ele não pode ser aprovado."
 }
