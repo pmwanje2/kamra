@@ -458,6 +458,92 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 		res.reload()
 		self.assertEqual(str(res.check_out_date), d(1))
 
+	# R2 P1: Cancelled and No Show sibling stays on a shared closed master folio block credit-note reuse
+	def test_r2_p1_cancelled_and_no_show_siblings_on_shared_master_folio_block_credit_note_reuse(self):
+		from kamra import no_show
+
+		for idx, mode in enumerate(("cancelled", "no_show"), start=1):
+			with self.subTest(sibling_mode=mode):
+				out = api.create_group_with_rooming_list(
+					PROP,
+					f"UT R2 P1 {mode}",
+					TODAY,
+					d(3),
+					[{"room_type": self.rt, "rooms_blocked": 2}],
+					[
+						{"room_type": self.rt, "guest_name": f"R2P1 {mode} One"},
+						{"room_type": self.rt, "guest_name": f"R2P1 {mode} Two"},
+					],
+				)
+				gb_name = out["group_booking"]
+				r1, r2 = out["created"][:2]
+				rm1 = make_room(PROP, self.rt, f"43{idx}1")
+				rm2 = make_room(PROP, self.rt, f"43{idx}2")
+				frappe.db.set_value("Reservation", r1, "room", rm1)
+				frappe.db.set_value("Reservation", r2, "room", rm2)
+
+				master = folio_mod.open_group_folio(gb_name)
+				for rname in (r1, r2):
+					frappe.get_doc({
+						"doctype": "Routing Instruction",
+						"property": PROP,
+						"reservation": rname,
+						"target_type": "Group Master",
+						"codes": [{"charge_type": "Room"}],
+					}).insert(ignore_permissions=True)
+				ledger.force_advance_bill(r1, nights="entire")
+				ledger.force_advance_bill(r2, nights="entire")
+
+				if mode == "cancelled":
+					api.cancel_reservation(r1, reason="Guest cancelled", waive_fee=1)
+				else:
+					res1_doc = frappe.get_doc("Reservation", r1)
+					pol = no_show.policy(res1_doc.property)
+					folio_mod.apply_no_show(res1_doc, pol, no_show.fee_decision(res1_doc, pol), TODAY)
+
+				sinv = f"ACC-SINV-R2P1-{idx}-" + frappe.generate_hash(length=5)
+				self.link_sales_invoice(master, sinv)
+				frappe.db.set_value("Folio", master, "status", "Closed")
+
+				# Credit note of 1,200,000 covers ONLY room 1's 3 standing nights
+				self._insert_credit_note(sinv, master, 1200000, docstatus=1)
+
+				# Finance attempts to shorten room 2 by 1 night (400k) -> MUST be blocked KMR-STAY-003!
+				bn_blocked = self._as_user(FINANCE, api.amend_stay_preview, r2, TODAY, d(2))["billed_nights"]
+				self.assertTrue(any(b["code"] == "KMR-STAY-003" for b in bn_blocked["blocked"]))
+				with self.assertRaisesRegex(frappe.ValidationError, "KMR-STAY-003"):
+					self._as_user(
+						FINANCE,
+						api.amend_stay,
+						r2,
+						TODAY,
+						d(2),
+						confirm_price=1,
+						confirm_reversal=bn_blocked["token"],
+						reversal_supervisor_user=FINANCE,
+						reversal_supervisor_pin="4321",
+						reversal_reason=f"Attempt reusing {mode} sibling credit note",
+					)
+				self.assertEqual(str(frappe.db.get_value("Reservation", r2, "check_out_date")), d(3))
+
+				# Issue additional 400,000 credit note (total 1,600,000) -> room 2 shortening now succeeds!
+				self._insert_credit_note(sinv, master, 400000, docstatus=1)
+				bn_ok = self._as_user(FINANCE, api.amend_stay_preview, r2, TODAY, d(2))["billed_nights"]
+				self.assertEqual(bn_ok["blocked"], [])
+				self._as_user(
+					FINANCE,
+					api.amend_stay,
+					r2,
+					TODAY,
+					d(2),
+					confirm_price=1,
+					confirm_reversal=bn_ok["token"],
+					reversal_supervisor_user=FINANCE,
+					reversal_supervisor_pin="4321",
+					reversal_reason=f"Room 2 shortened after second credit note ({mode})",
+				)
+				self.assertEqual(str(frappe.db.get_value("Reservation", r2, "check_out_date")), d(2))
+
 	# R1 P3-2: Pure Finance calling amend_stay cannot extend or shift dates outside the existing window
 	def test_r1_p3_2_finance_amend_stay_rejects_extensions_and_shifts(self):
 		res, _ = self._make_audited_stay()
