@@ -897,12 +897,13 @@ def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 	from kamra.rooms import _earned_room_lines
 
 	if basis == "in_house":
+		# A due-out room stays occupied until the desk checks the guest out.
 		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
 			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, NULL, {STAY_CATEGORY}
 			FROM `tabReservation` r WHERE r.property=%s AND r.status='Checked In'
-			  AND r.check_in_date<=%s AND r.check_out_date>%s
+			  AND r.check_in_date<=%s
 			ORDER BY r.is_share_primary DESC, r.check_in_date, r.name""",
-			(property, day, day),
+			(property, day),
 		)
 	else:
 		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
@@ -949,8 +950,8 @@ def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) ->
 	for inventory in supply(property, from_date, to_date)["days"]:
 		sellable = inventory["sellable"]
 		row, categories = _day_parts(property, inventory["date"], sellable)
-		# The aggregate already covers the full inventory when every room has opened.
-		if inventory["physical"] < len(first_days):
+		# Live occupancy always uses the same physical-room and check-in rules.
+		if row["occupancy_basis"] == "in_house" or inventory["physical"] < len(first_days):
 			row["rooms_occupied"] = _inventory_occupancy(
 				property, inventory["date"], row["occupancy_basis"], rules, first_days, moved
 			)
@@ -1029,7 +1030,7 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 	from kamra.rooms import _earned_room_lines, _room_postings
 
 	places = _currency_places(property)
-	# Prefer the frozen room-night owner. Older snapshots have only the levy payer as lead.
+	# The frozen owner earns the night even before its folio posts. Each charge stays with its payer.
 	# Each stay's commission is independent of the sharer's source and the selected period.
 	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions are interpolated
 		f"""
@@ -1037,18 +1038,24 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
 			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
 			       {EARNED_DAY} AS day, fc.amount,
-			       (COALESCE(JSON_VALUE(fc.share_snapshot, '$.room_night_owner'),
-			                 JSON_VALUE(fc.share_snapshot, '$.lead'), '') = r.name) AS posted_lead,
+			       JSON_VALUE(fc.share_snapshot, '$.room_night_owner') AS night_owner,
+			       (COALESCE(JSON_VALUE(fc.share_snapshot, '$.lead'), '') = r.name) AS posted_lead,
 			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
 			{_earned_room_lines()}
 		), ranked AS (
 			SELECT postings.*, ROW_NUMBER() OVER (PARTITION BY unit, day
-			       ORDER BY standing DESC, posted_lead DESC, stay, label) AS ownership
+			       ORDER BY standing DESC, (night_owner IS NOT NULL) DESC, posted_lead DESC, stay, label) AS ownership
 			FROM postings
+		), contribution AS (
+			SELECT label, stay, amount, 0 AS nights FROM postings
+			UNION ALL
+			SELECT IF(owner.name IS NULL, ranked.label, COALESCE(owner.source, 'Direct')), NULL, 0, 1
+			FROM ranked LEFT JOIN `tabReservation` owner
+			  ON owner.name=ranked.night_owner AND owner.property=%(p)s
+			WHERE standing AND ownership=1 AND unit IS NOT NULL
 		), sales AS (
-			SELECT label, COUNT(DISTINCT stay) AS bookings, SUM(amount) AS revenue,
-			       SUM(standing AND ownership=1 AND unit IS NOT NULL) AS room_nights
-			FROM ranked GROUP BY label
+			SELECT label, COUNT(DISTINCT stay) AS bookings, SUM(amount) AS revenue, SUM(nights) AS room_nights
+			FROM contribution GROUP BY label
 		), eligible AS (
 			SELECT DISTINCT r.name AS stay, COALESCE(r.source,'Direct') AS label, {EARNED_DAY} AS day,
 			       CAST(ROUND(r.commission_amount * %(scale)s) AS SIGNED) AS units
