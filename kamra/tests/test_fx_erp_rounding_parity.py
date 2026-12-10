@@ -416,10 +416,18 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 		self.rounding_method = "Banker's Rounding (legacy)"
 		self.assertEqual(self.ns["fx_to_home"](11.944, 3.25, 2, fx_places=3), 38.82)
 		self.assertEqual(self.ns["fx_to_home"](100.4, 27.55, 0, fx_places=0), self.flt(self.flt(100.4, 0) * self.flt(27.55, 9), 0))
-		# High-precision rate rounded to 9 dp via flt(rate, 9)
+		# High-precision (>9 dp) rate must round to 9 dp via flt(rate, 9) before multiplying:
+		# without precision=9, 2_000_000_000 * 1.0000000004 = 2_000_000_000.8 -> 2_000_000_001.
 		self.assertEqual(self.ns["fx_to_home"](130, 4032.258064516, 0, fx_places=2), 524194.0)
-		# Zero normalizes to +0.0
-		self.assertEqual(self.ns["fx_to_home"](0, 4198.45, 0, fx_places=2), 0.0)
+		self.assertEqual(self.ns["fx_to_home"](2_000_000_000, 1.0000000004, 0, fx_places=2), 2_000_000_000.0)
+		# Negative zero normalizes to positive +0.0 (under Commercial Rounding, flt(-0.1, 0) yields -0.0;
+		# assertEqual alone treats -0.0 == 0.0, so assert copysign).
+		self.rounding_method = "Commercial Rounding"
+		neg_zero = self.ns["fx_to_home"](-0.1, 1.0, 0, fx_places=2)
+		self.assertEqual(neg_zero, 0.0)
+		self.assertEqual(math.copysign(1.0, neg_zero), 1.0)
+		self.rounding_method = "Banker's Rounding (legacy)"
+		self.assertEqual(math.copysign(1.0, self.ns["fx_to_home"](-0.0, 4198.45, 0, fx_places=2)), 1.0)
 
 	def test_payment_rate_usd_50_matches_rounding_method_and_passes_fx_places(self):
 		"""payment_rate(USD, 50) returns 209,922 under legacy Banker's and 209,923 under Commercial."""
@@ -619,7 +627,7 @@ try:
 		make_room_type,
 	)
 	from kamra.tests.test_payment_rate_window import BookRateFixture
-except Exception:
+except ImportError:
 	_real_frappe = None
 
 
@@ -669,20 +677,16 @@ if _real_frappe is not None:
 			self._clear_system_settings_cache()
 
 		def test_siteless_mirror_matches_real_frappe_flt(self):
-			"""Sanity-check that make_frappe_flt agrees with real frappe.utils.flt across all 3 methods."""
+			"""Sanity-check that make_frappe_flt agrees with real frappe.utils.flt on the canonical tie cases
+			shared across Frappe v16.25..v16.60.2 (full sweep parity is proven by test_fx_to_home_matches_real_flt_all_rounding_methods)."""
 			for method in ROUNDING_METHODS:
 				self._set_rounding_method(method)
 				mirror = make_frappe_flt(lambda m=method: m)
-				for rate, amounts in (
-					(4198.45, range(10, 1001, 10)),
-					(4400.50, range(1, 51)),
-					(5150.15, range(10, 201, 10)),
-				):
-					for amt in amounts:
-						self.assertEqual(
-							mirror(mirror(amt, 2) * mirror(rate, 9), 0),
-							_real_flt(_real_flt(amt, 2) * _real_flt(rate, 9), 0),
-						)
+				for amt in (10, 50, 90, 130):
+					self.assertEqual(
+						mirror(mirror(amt, 2) * mirror(4198.45, 9), 0),
+						_real_flt(_real_flt(amt, 2) * _real_flt(4198.45, 9), 0),
+					)
 				self.assertEqual(mirror(2.345, 2), _real_flt(2.345, 2))
 
 		def test_fx_to_home_matches_real_flt_all_rounding_methods(self):
