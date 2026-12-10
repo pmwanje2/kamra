@@ -8601,16 +8601,73 @@ def _assert_settled(doc, credit_override_reason: str | None = None) -> list[dict
 			position = settlement_position(doc.name, lock_refunds=True)
 	owed, refund = outstanding_amounts(position)
 	to_city_ledger = position["to_city_ledger"]
-	if owed:
-		frappe.throw(_("Cannot check out: {0} is still owed. Collect payment "
-		               "or transfer it to the city ledger before departure.").format(
-			_format_currency_amount(doc.property, owed)),
-		             title=_("Settle before check-out"))
-	if refund:
-		frappe.throw(_("Cannot check out: the guest is owed {0}. Issue the "
-		               "refund before departure.").format(
-			_format_currency_amount(doc.property, refund)),
-		             title=_("Settle before check-out"))
+	if owed or refund:
+		from kamra.ledger import _money
+		from kamra.settlement_difference import preview
+
+		def _fx_checkout_views(direction: int) -> list[dict]:
+			matching = [
+				row for row in position["folios"]
+				if not row["city_ledger_company"]
+				and ((row["balance"] > 0) if direction > 0 else (row["balance"] < 0))
+			]
+			if not matching:
+				return []
+			if direction > 0 and sum(_money(row["balance"]) for row in matching) != _money(owed):
+				return []
+			if direction < 0 and sum(_money(-row["balance"]) for row in matching) != _money(position["refund_due"]):
+				return []
+			return [preview(frappe.get_doc("Folio", row["name"])) for row in matching]
+
+		def _missing_9400(view: dict) -> bool:
+			if view["kind"] != "fx" or view["clearable"] or view.get("gl_code"):
+				return False
+			if view.get("reason") == "translation_rounding":
+				return True
+			return bool(
+				view.get("foreign_currency")
+				and _money(view.get("tolerance")) > 0
+				and max(abs(_money(view.get("residual"))), abs(_money(view.get("replacement_amount")))) <= _money(view.get("tolerance"))
+			)
+
+		if owed:
+			views = _fx_checkout_views(1)
+			amount_text = _format_currency_amount(doc.property, owed)
+			if views and all(v["kind"] == "fx" and v["clearable"] for v in views):
+				frappe.throw(
+					_("KMR-SET-003: {0} is still owed from exchange rounding. Clear it under Folio → "
+					  "Settlement difference (posts to Exchange Difference 9400), then check out.").format(amount_text),
+					title=_("Settle before check-out"),
+				)
+			if views and all(_missing_9400(v) for v in views):
+				frappe.throw(
+					_("KMR-SET-003: {0} is still owed from exchange rounding, but the ERP has no "
+					  "Exchange Difference posting (9400). Ask Finance to enable Exchange Difference "
+					  "(9400), then clear under Folio → Settlement difference.").format(amount_text),
+					title=_("Settle before check-out"),
+				)
+			frappe.throw(_("Cannot check out: {0} is still owed. Collect payment "
+			               "or transfer it to the city ledger before departure.").format(amount_text),
+			             title=_("Settle before check-out"))
+		if refund:
+			views = _fx_checkout_views(-1)
+			amount_text = _format_currency_amount(doc.property, refund)
+			if views and all(v["kind"] == "fx" and v["clearable"] for v in views):
+				frappe.throw(
+					_("KMR-SET-003: The guest is owed {0} from exchange rounding. Clear it under Folio → "
+					  "Settlement difference (posts to Exchange Difference 9400), then check out.").format(amount_text),
+					title=_("Settle before check-out"),
+				)
+			if views and all(_missing_9400(v) for v in views):
+				frappe.throw(
+					_("KMR-SET-003: The guest is owed {0} from exchange rounding, but the ERP has no "
+					  "Exchange Difference posting (9400). Ask Finance to enable Exchange Difference "
+					  "(9400), then clear under Folio → Settlement difference.").format(amount_text),
+					title=_("Settle before check-out"),
+				)
+			frappe.throw(_("Cannot check out: the guest is owed {0}. Issue the "
+			               "refund before departure.").format(amount_text),
+			             title=_("Settle before check-out"))
 	if position.get("refund_due"):
 		doc.flags.deferred_refund_folios = [f["name"] for f in position["folios"] if f["balance"] < 0]
 	# nothing moves until the guest's side is settled - and the company's

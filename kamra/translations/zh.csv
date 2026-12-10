@@ -2504,3 +2504,10 @@ Front Desk May Close Day,前台可执行日结
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003：本酒店执行营业日日结需要夜审员权限。
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004：自动助手不能忽略阻塞日结的检查项。请夜审员、财务或酒店管理员在酒店界面审核并确认。未作任何更改。
 No public rate,无公开房价
+KMR-SET-001: Mixed currencies or charges without a single foreign contract rate cannot be cleared as an exchange difference. Settle or adjust the folio manually.,KMR-SET-001：混合币种或未采用单一外币合同汇率的费用不能作为汇兑差额冲销。请手动结算或调整客账。
+Not clearable: the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400).,无法冲销：ERP 未启用汇兑差额过账（9400）。请联系财务启用汇兑差额（9400）。
+{0} (translation rounding),{0}（折算舍入）
+"KMR-SET-003: {0} is still owed from exchange rounding. Clear it under Folio → Settlement difference (posts to Exchange Difference 9400), then check out.",KMR-SET-003：因汇率舍入仍欠 {0}。请在客账 → 结算差额中冲销（过账至汇兑差额 9400），然后再办理退房。
+"KMR-SET-003: {0} is still owed from exchange rounding, but the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400), then clear under Folio → Settlement difference.",KMR-SET-003：因汇率舍入仍欠 {0}，但 ERP 未启用汇兑差额过账（9400）。请联系财务启用汇兑差额（9400），再在客账 → 结算差额中冲销。
+"KMR-SET-003: The guest is owed {0} from exchange rounding. Clear it under Folio → Settlement difference (posts to Exchange Difference 9400), then check out.",KMR-SET-003：因汇率舍入尚应退还宾客 {0}。请在客账 → 结算差额中冲销（过账至汇兑差额 9400），然后再办理退房。
+"KMR-SET-003: The guest is owed {0} from exchange rounding, but the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400), then clear under Folio → Settlement difference.",KMR-SET-003：因汇率舍入尚应退还宾客 {0}，但 ERP 未启用汇兑差额过账（9400）。请联系财务启用汇兑差额（9400），再在客账 → 结算差额中冲销。
