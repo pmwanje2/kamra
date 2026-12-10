@@ -9088,7 +9088,7 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 	room_types = frappe.get_all(
 		"Room Type",
 		filters={"property": property, "disabled": 0},
-		fields=["name", "room_type_name", "base_price"],
+		fields=["name", "room_type_name", "base_price", "adults_capacity"],
 		order_by="base_price asc",
 	)
 	default_plan = default_overnight_plan(property)
@@ -9100,15 +9100,15 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 	inclusive = bool(rates_include_tax(property))
 	home = property_currency(property)
 	no_public_rate = _("No public rate")
-	rate_cache: dict[tuple[str, str, str], float | None] = {}
+	rate_cache: dict[tuple, float | None] = {}
 
-	def _cell(date, available, rt_name):
+	def _cell(date, available, rt_name, adults):
 		rate = quote_plan_night_rate(
 			property,
 			rt_name,
 			date,
 			default_plan_name,
-			adults=2,
+			adults=adults,
 			children=0,
 			inclusive=inclusive,
 			home=home,
@@ -9126,6 +9126,7 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 	end = add_days(start, days)
 	rows = []
 	for rt in room_types:
+		rt_adults = max(1, min(2, cint(rt.get("adults_capacity")) or 2))
 		# nights the villa <-> room lockout or a group block takes off sale
 		locked = villa_locked_nights(property, rt.name, start, end)
 		held = block_hold_by_night(property, rt.name, dates)
@@ -9136,7 +9137,7 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 			for i, date in enumerate(dates):
 				cap = caps[i] if i < len(caps) else 0
 				avail = 0 if str(date) in locked else max(0, cap - held.get(str(date), 0))
-				cells.append(_cell(date, avail, rt.name))
+				cells.append(_cell(date, avail, rt.name, rt_adults))
 		else:
 			total = frappe.db.count(
 				"Room",
@@ -9162,7 +9163,7 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 					if getdate(b.check_in_date) <= d < getdate(b.check_out_date)
 				})
 				avail = 0 if str(date) in locked else max(0, total - taken - held.get(str(date), 0))
-				cells.append(_cell(date, avail, rt.name))
+				cells.append(_cell(date, avail, rt.name, rt_adults))
 		rows.append({
 			"room_type": rt.name,
 			"room_type_name": rt.room_type_name,

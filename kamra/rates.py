@@ -192,7 +192,7 @@ def quote_plan_night_rate(
 	if not rate_plan:
 		return None
 	day_key = str(getdate(day))
-	cache_key = (rate_plan, room_type, day_key)
+	cache_key = (rate_plan, room_type, day_key, int(adults), int(children), inclusive)
 	if cache is not None and cache_key in cache:
 		return cache[cache_key]
 	from kamra.pricing import (
