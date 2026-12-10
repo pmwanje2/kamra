@@ -198,9 +198,16 @@ def _price_night(res, date, members, carry, pending, lock, log_missing_fx):
 		leader.name, carry, pending, levy_inclusive=booked_levy_inclusive(rate_source.get("quote_snapshot")),
 	)
 	return {
-		"room": res.room, "gst": gst, "category": leader.rate_category or "",
-		"lead": leader.name, "fx": fx, "rate_split_mode": mode, "rates_include_tax": rates_include_tax(res.property),
-		"levy": levy, "rounding": rounding,
+		"room_night_owner": leader.name,
+		"room": res.room,
+		"gst": gst,
+		"category": leader.rate_category or "",
+		"lead": leader.name,
+		"fx": fx,
+		"rate_split_mode": mode,
+		"rates_include_tax": rates_include_tax(res.property),
+		"levy": levy,
+		"rounding": rounding,
 		"rates": {name: str(value) for name, value in rates.items()},
 		"taxes": {name: str(value) for name, value in taxes.items()},
 	}

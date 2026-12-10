@@ -165,3 +165,4 @@ Stay shortened: unused billed night reversed,Aufenthalt verkürzt: ungenutzte be
 Billed nights fall outside the new dates. Confirm the date change before continuing.,"Berechnete Nächte liegen außerhalb der neuen Daten. Bestätigen Sie die Datumsänderung, bevor Sie fortfahren."
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Verbrauchtes Paketkontingent ({0}: {1}) wird als Mehrbetrag auf die Rechnung gebucht.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,"Das Paket-Extra ({0}: {1}) wird auf {2} verschoben, passend zum verkürzten Aufenthalt."
+Service Night,Übernachtungsdatum

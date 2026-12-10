@@ -3315,3 +3315,4 @@ Stay shortened: unused billed night reversed,تقليص الإقامة: عكس �
 Billed nights fall outside the new dates. Confirm the date change before continuing.,تقع ليالٍ مفوترة خارج التواريخ الجديدة. أكّد تغيير التواريخ قبل المتابعة.
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,سيتم ترحيل مخصص الباقة المستهلك ({0}: {1}) إلى الفاتورة كرسوم زيادة.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,ستنتقل إضافة الباقة ({0}: {1}) إلى {2} لتتوافق مع الإقامة الأقصر.
+Service Night,ليلة الإقامة

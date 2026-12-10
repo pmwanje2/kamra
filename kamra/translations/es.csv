@@ -3315,3 +3315,4 @@ Stay shortened: unused billed night reversed,Estancia acortada: noche facturada 
 Billed nights fall outside the new dates. Confirm the date change before continuing.,Hay noches facturadas fuera de las nuevas fechas. Confirme el cambio de fechas antes de continuar.
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,La bonificación del paquete consumida ({0}: {1}) se cargará en la cuenta como cargo adicional.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,El complemento del paquete ({0}: {1}) se moverá al {2} para ajustarse a la estancia acortada.
+Service Night,Noche de estancia
