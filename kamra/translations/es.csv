@@ -3378,3 +3378,5 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: La reserva en espera venció con {0} pagado. Confirme la reserva o reembolse el pago antes de liberarla. No se realizó ningún cambio.
 Not a held booking,No es una reserva en espera
 Payment held on reservation,Pago retenido en la reserva
+Confirm the nightly rate,Confirmar la tarifa por noche
+"KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} equivale a {2} por noche, un {3}% respecto a la tarifa publicada {4}. Compruebe el importe y la moneda y luego confirme la tarifa. No se ha reservado nada."

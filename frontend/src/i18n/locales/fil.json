@@ -2221,5 +2221,13 @@
   "Confirm held bookings on advance payment": "Kumpirmahin ang mga naka-hold na booking kapag may paunang bayad",
   "Fee when releasing a hold": "Bayad kapag nagbitaw ng hold",
   "No fee": "Walang bayad",
-  "Apply cancellation policy": "Ilapat ang patakaran sa pagkansela"
+  "Apply cancellation policy": "Ilapat ang patakaran sa pagkansela",
+  "Rate from {date} ({n} day old)": "Palitan mula {date} ({n} araw na ang nakalipas)",
+  "Rate from {date} ({n} days old)": "Palitan mula {date} ({n} araw na ang nakalipas)",
+  "I checked the amount and currency (≈ {home} a night, {pct}%)": "Sinuri ko ang halaga at pera (≈ {home} kada gabi, {pct}%)",
+  "Confirm the nightly rate amount and currency before booking.": "Kumpirmahin ang halaga at pera ng presyo kada gabi bago mag-book.",
+  "Confirm fixed rates that differ from published by more than": "Kumpirmahin ang mga nakapirming presyo na naiiba sa nakalathala nang higit sa",
+  "Warn when an exchange rate is older than": "Magbabala kapag ang palitan ng pera ay mas luma kaysa sa",
+  "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "Ang manu-manong inilagay na presyo na ang katumbas sa lokal na pera ay naiiba sa nakalathalang presyo nang higit sa porsyentong ito sa alinmang direksyon ay nangangailangan ng malinaw na kumpirmasyon bago mag-book, para sa bawat tungkulin. Ang 0 ay nagpapahinto sa pagsusuri.",
+  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "Nagpapakita ng amber na badge ng edad sa tagapili ng presyo ng booking kapag ang aprubadong selling rate ay mas luma sa ganitong bilang ng araw sa kalendaryo. Ang 0 ay nagpapahinto sa babala."
 }

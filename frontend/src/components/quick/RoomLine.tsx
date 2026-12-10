@@ -310,6 +310,7 @@ export default function RoomLine({
           roomTypeBasePrice: options?.room_types?.find((r) => r.name === line.room_type)?.base_price,
         })}
         raiseLimit={options?.desk_rate_raise_limit_pct ?? preview?.raise_limit_pct}
+        rateVarianceConfirmPct={options?.rate_variance_confirm_pct}
         canSetRate={options?.can_set_rate}
         reasons={options?.fixed_rate_reason_codes}
       />

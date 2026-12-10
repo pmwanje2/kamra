@@ -8055,5 +8055,13 @@
   "Expires in {d}d {h}h": "تنتهي خلال {d} ي {h} س",
   "Confirm held bookings on advance payment": "تأكيد الحجوزات المؤقتة عند استلام دفعة مقدمة",
   "Fee when releasing a hold": "الرسوم عند إلغاء الحجز المؤقت",
-  "Apply cancellation policy": "تطبيق سياسة الإلغاء"
+  "Apply cancellation policy": "تطبيق سياسة الإلغاء",
+  "Rate from {date} ({n} day old)": "السعر من {date} (قبل {n} يوم)",
+  "Rate from {date} ({n} days old)": "السعر من {date} (قبل {n} أيام)",
+  "I checked the amount and currency (≈ {home} a night, {pct}%)": "لقد تحققت من المبلغ والعملة (≈ {home} لليلة، {pct}%)",
+  "Confirm the nightly rate amount and currency before booking.": "أكّد مبلغ السعر الليلي والعملة قبل إتمام الحجز.",
+  "Confirm fixed rates that differ from published by more than": "تأكيد الأسعار الثابتة التي تختلف عن السعر المنشور بأكثر من",
+  "Warn when an exchange rate is older than": "التحذير عندما يكون سعر الصرف أقدم من",
+  "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "يتطلب أي سعر يُدخل يدوياً ويختلف مقابله بالعملة المحلية عن السعر المنشور بأكثر من هذه النسبة في أي اتجاه تأكيداً صريحاً قبل الحجز لكل الأدوار. القيمة 0 تعطل الفحص.",
+  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "إظهار شارة كهرمانية بعمر السعر في منتقي أسعار الحجز عندما يكون سعر البيع المعتمد أقدم من هذا العدد من الأيام التقويمية. القيمة 0 تعطل التحذير."
 }

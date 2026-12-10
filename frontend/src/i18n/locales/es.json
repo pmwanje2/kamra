@@ -8091,5 +8091,13 @@
   "Expires in {d}d {h}h": "Vence en {d} d {h} h",
   "Confirm held bookings on advance payment": "Confirmar reservas en espera al recibir un anticipo",
   "Fee when releasing a hold": "Cargo al liberar una reserva en espera",
-  "Apply cancellation policy": "Aplicar política de cancelación"
+  "Apply cancellation policy": "Aplicar política de cancelación",
+  "Rate from {date} ({n} day old)": "Tipo de cambio del {date} (hace {n} día)",
+  "Rate from {date} ({n} days old)": "Tipo de cambio del {date} (hace {n} días)",
+  "I checked the amount and currency (≈ {home} a night, {pct}%)": "He comprobado el importe y la moneda (≈ {home} por noche, {pct}%)",
+  "Confirm the nightly rate amount and currency before booking.": "Confirme el importe y la moneda de la tarifa por noche antes de reservar.",
+  "Confirm fixed rates that differ from published by more than": "Confirmar tarifas fijas que difieran de la tarifa publicada en más de",
+  "Warn when an exchange rate is older than": "Advertir cuando un tipo de cambio tenga más de",
+  "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "Una tarifa introducida manualmente cuyo equivalente en moneda local difiera de la tarifa publicada en más de este porcentaje en cualquier dirección requiere confirmación explícita antes de reservar, para todos los roles. 0 desactiva la comprobación.",
+  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "Muestra una insignia ámbar de antigüedad en el selector de tarifas de reserva cuando el tipo de venta aprobado tenga más de este número de días naturales. 0 desactiva la advertencia."
 }

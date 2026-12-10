@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Pencil } from "lucide-react"
 import { isTaxUndetermined, type TaxBasis } from "../../lib/api"
 import { useT } from "../../lib/i18n"
@@ -6,6 +6,7 @@ import {
   fixedRateApproval,
   isMatchingRatePreview,
   needsRateReason,
+  rateVarianceInfo,
   type Line,
   type Preview,
   type RateReason,
@@ -31,6 +32,13 @@ function formatTaxTag(basis?: TaxBasis | null, locale?: string): string {
   return rawLabel
 }
 
+function formatSignedPercent(pct: number, locale?: string): string {
+  return new Intl.NumberFormat(locale || activeMoneyLocale(), {
+    maximumFractionDigits: 1,
+    signDisplay: "exceptZero",
+  }).format(pct)
+}
+
 export type RateLine = Pick<Line, "fixed_rate" | "pin" | "supervisor" | "id">
 export default function CurrencyRateField({
   line,
@@ -44,6 +52,7 @@ export default function CurrencyRateField({
   canSetRate,
   publishedRate,
   taxBasis,
+  rateVarianceConfirmPct,
   onBlockedChange,
 }: {
   line: RateLine
@@ -57,11 +66,13 @@ export default function CurrencyRateField({
   reasons?: RateReason[]
   publishedRate?: number
   taxBasis?: TaxBasis | null
+  rateVarianceConfirmPct?: number
   onBlockedChange?: (blocked: boolean) => void
 }) {
-  const { t } = useT()
+  const { t, tn } = useT()
   const loc = useLocale()
   const [selected, select] = useState(home)
+  const [supervisorBlocked, setSupervisorBlocked] = useState(false)
   const amountInputRef = useRef<HTMLInputElement>(null)
   const f = line.fixed_rate
   const currency =
@@ -95,6 +106,23 @@ export default function CurrencyRateField({
         )
     : undefined
   const activeCurrencyRow = currencies.find((c) => c.currency === currency && c.status === "Available")
+  const staleRateDate = activeCurrencyRow?.rate_date ?? activeCurrencyRow?.date ?? null
+  const showStaleBadge = Boolean(
+    !isHomeCurrency &&
+      activeCurrencyRow?.stale &&
+      activeCurrencyRow.age_days != null &&
+      Number.isFinite(activeCurrencyRow.age_days) &&
+      staleRateDate,
+  )
+  const activeVariance = f ? rateVarianceInfo(activePreview, rateVarianceConfirmPct) : null
+  const varianceBlocked = Boolean(f && activeVariance?.needsConfirmation && !f.confirm_variance)
+  const combinedBlocked = supervisorBlocked || varianceBlocked
+  useEffect(() => {
+    onBlockedChange?.(combinedBlocked)
+    return () => {
+      if (combinedBlocked) onBlockedChange?.(false)
+    }
+  }, [combinedBlocked, onBlockedChange])
   const previewHomeMatches =
     !preview?.home_currency || preview.home_currency.trim().toUpperCase() === home.trim().toUpperCase()
   const publishedHome =
@@ -129,7 +157,11 @@ export default function CurrencyRateField({
             const nextCurrency = e.target.value
             select(nextCurrency)
             if (f && nextCurrency !== f.currency) {
-              change({ fixed_rate: { ...f, currency: nextCurrency, amount: 0 }, supervisor: "", pin: "" })
+              change({
+                fixed_rate: { ...f, currency: nextCurrency, amount: 0, confirm_variance: false },
+                supervisor: "",
+                pin: "",
+              })
               amountInputRef.current?.focus()
             }
           }}
@@ -147,6 +179,20 @@ export default function CurrencyRateField({
           ))}
         </select>
       </label>
+      {showStaleBadge && staleRateDate && activeCurrencyRow?.age_days != null && (
+        <span
+          data-fx-stale-badge
+          role="status"
+          className="inline-flex items-center rounded-full border border-warning-line bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning-ink"
+        >
+          {tn(
+            activeCurrencyRow.age_days,
+            "Rate from {date} ({n} day old)",
+            "Rate from {date} ({n} days old)",
+            { date: tariffDate(staleRateDate, loc.locale) },
+          )}
+        </span>
+      )}
       {!f ? (
         <>
           {publishedLabel && !isHomeCurrency && (
@@ -185,7 +231,9 @@ export default function CurrencyRateField({
               value={f.amount || ""}
               placeholder={publishedLabel}
               aria-invalid={!(f.amount > 0)}
-              onChange={(e) => change({ fixed_rate: { ...f, amount: Number(e.target.value) } })}
+              onChange={(e) =>
+                change({ fixed_rate: { ...f, amount: Number(e.target.value), confirm_variance: false } })
+              }
             />
           </label>
           <label>
@@ -195,7 +243,11 @@ export default function CurrencyRateField({
               value={f.basis}
               onChange={(e) =>
                 change({
-                  fixed_rate: { ...f, basis: e.target.value === "gross" ? "gross" : "net" },
+                  fixed_rate: {
+                    ...f,
+                    basis: e.target.value === "gross" ? "gross" : "net",
+                    confirm_variance: false,
+                  },
                 })
               }
             >
@@ -238,10 +290,56 @@ export default function CurrencyRateField({
             </span>
           )}
           {needsRateReason(activePreview) && <RateReasonFields {...{ line, change, reasons }} required />}
-          <FixedRateSignOff {...{ line, preview: activePreview, reasons, canSetRate, change, onBlockedChange }} />
+          <FixedRateVarianceConfirm
+            {...{ line, preview: activePreview, home, rateVarianceConfirmPct, change }}
+          />
+          <FixedRateSignOff
+            {...{ line, preview: activePreview, reasons, canSetRate, change }}
+            onBlockedChange={setSupervisorBlocked}
+          />
         </>
       )}
     </div>
+  )
+}
+
+export function FixedRateVarianceConfirm({
+  line,
+  preview,
+  home,
+  rateVarianceConfirmPct,
+  change,
+}: {
+  line: RateLine
+  preview?: Preview
+  home: string
+  rateVarianceConfirmPct?: number
+  change: (patch: Partial<RateLine>) => void
+}) {
+  const { t } = useT()
+  const loc = useLocale()
+  const f = line.fixed_rate
+  if (!f) return null
+  const validPreview = isMatchingRatePreview(preview, f.currency || "", f) ? preview : undefined
+  const variance = rateVarianceInfo(validPreview, rateVarianceConfirmPct)
+  if (!variance?.needsConfirmation) return null
+  return (
+    <label
+      data-rate-variance-confirm
+      className="flex items-center gap-2 rounded-md border border-warning-line bg-warning-subtle px-2 py-1 text-xs font-medium text-warning-ink"
+    >
+      <input
+        type="checkbox"
+        checked={Boolean(f.confirm_variance)}
+        onChange={(e) => change({ fixed_rate: { ...f, confirm_variance: e.target.checked } })}
+      />
+      <span>
+        {t("I checked the amount and currency (≈ {home} a night, {pct}%)", {
+          home: currencyText(home, variance.entryHome, loc.locale),
+          pct: formatSignedPercent(variance.variancePct, loc.locale),
+        })}
+      </span>
+    </label>
   )
 }
 

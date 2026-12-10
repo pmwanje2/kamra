@@ -11,11 +11,16 @@ export interface FixedRate {
   basis: "gross" | "net"
   reason_code: string
   note: string
+  confirm_variance?: boolean
 }
 export interface PriceCurrency {
   currency: string
   status: string
   rate?: number
+  date?: string | null
+  rate_date?: string | null
+  age_days?: number | null
+  stale?: boolean
 }
 export interface Options extends BookingOptions {
   price_currencies?: PriceCurrency[]
@@ -26,6 +31,8 @@ export interface Options extends BookingOptions {
   sources?: (Choice | string)[]
   fixed_rate_reason_codes?: RateReason[]
   desk_rate_raise_limit_pct?: number
+  rate_variance_confirm_pct?: number
+  fx_stale_warning_days?: number
   rates_include_tax?: boolean
   tax_basis?: TaxBasis | null
   assign_room_on_booking?: boolean
@@ -55,6 +62,11 @@ export interface Preview extends Approval {
   raise_limit_pct?: number
   raise_pct?: number
   raise_allowed?: boolean
+  variance_pct?: number
+  rate_variance_confirm_pct?: number
+  needs_variance_confirmation?: boolean
+  variance_published_home?: number
+  variance_entry_home?: number
   message?: string
 }
 export function choices(rows?: (Choice | string)[]): Choice[] {
@@ -257,6 +269,7 @@ export function fixedArgs(f?: FixedRate) {
     ? {
         ...fixedQuoteArgs(f),
         fixed_rate_note: f.note || undefined,
+        ...(f.confirm_variance ? { fixed_rate_confirm_variance: 1 as const } : {}),
       }
     : {}
 }
@@ -365,16 +378,88 @@ export function signOffMissing(g: Approval | null | undefined, user: string, pin
     !(pin.trim() && g.supervisors?.some((s) => s.user === user))
   )
 }
+export interface RateVarianceInfo {
+  threshold: number
+  variancePct: number
+  entryHome: number
+  publishedHome: number
+  needsConfirmation: boolean
+}
+
+export function rateVarianceInfo(
+  preview?: Preview,
+  rateVarianceConfirmPct?: number,
+): RateVarianceInfo | null {
+  if (!preview) return null
+  const rawThreshold =
+    preview.rate_variance_confirm_pct != null && Number.isFinite(preview.rate_variance_confirm_pct)
+      ? preview.rate_variance_confirm_pct
+      : rateVarianceConfirmPct != null && Number.isFinite(rateVarianceConfirmPct)
+        ? rateVarianceConfirmPct
+        : 0
+  const threshold = rawThreshold > 0 ? rawThreshold : 0
+  let variancePct =
+    preview.variance_pct != null && Number.isFinite(preview.variance_pct)
+      ? preview.variance_pct
+      : undefined
+  let entryHome =
+    preview.variance_entry_home != null && Number.isFinite(preview.variance_entry_home)
+      ? preview.variance_entry_home
+      : preview.nightly?.[0]?.entry
+  let publishedHome =
+    preview.variance_published_home != null && Number.isFinite(preview.variance_published_home)
+      ? preview.variance_published_home
+      : preview.nightly?.[0]?.published
+
+  if (variancePct === undefined && preview.nightly?.length) {
+    let worstAbs = -1
+    for (const night of preview.nightly) {
+      if (
+        Number.isFinite(night.published) &&
+        night.published > 0 &&
+        Number.isFinite(night.entry)
+      ) {
+        const pct = ((night.entry - night.published) / night.published) * 100
+        if (Math.abs(pct) > worstAbs) {
+          worstAbs = Math.abs(pct)
+          variancePct = pct
+          entryHome = night.entry
+          publishedHome = night.published
+        }
+      }
+    }
+  }
+  if (variancePct === undefined || entryHome === undefined || publishedHome === undefined) {
+    return null
+  }
+  const needsConfirmation =
+    preview.needs_variance_confirmation !== undefined
+      ? Boolean(preview.needs_variance_confirmation)
+      : threshold > 0 && Math.abs(variancePct) > threshold
+  return {
+    threshold,
+    variancePct,
+    entryHome,
+    publishedHome,
+    needsConfirmation,
+  }
+}
+
 export function rateProblem(
   line: Pick<Line, "fixed_rate" | "supervisor" | "pin">,
   p?: Preview,
   reasons: RateReason[] = [],
   canSetRate = false,
+  rateVarianceConfirmPct?: number,
 ) {
   const f = line.fixed_rate
   if (!f) return ""
   if (!(f.amount > 0) || !Number.isFinite(f.amount)) return "Enter a positive nightly rate."
   if (!p || typeof p !== "object") return "Wait for the fixed rate quote."
+  const variance = rateVarianceInfo(p, rateVarianceConfirmPct)
+  if (variance?.needsConfirmation && !f.confirm_variance) {
+    return "Confirm the nightly rate amount and currency before booking."
+  }
   if (p.raise_allowed === false) return p.message || "Rate exceeds the desk limit."
   const reason = reasons.find((r) => r.name === f.reason_code)
   if (signOffMissing(fixedRateApproval(p, reason, canSetRate), line.supervisor, line.pin)) return "Manager sign-off required."

@@ -2559,3 +2559,5 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006：预留已过期且已付款 {0}。请在释放前确认预订或退还款项。未做任何更改。
 Not a held booking,非预留预订
 Payment held on reservation,预订中保留有付款
+Confirm the nightly rate,确认每晚房价
+"KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002：{0} {1} 折合每晚 {2}，与公布价 {4} 相差 {3}%。请核对金额与币种后确认房价。未创建任何预订。

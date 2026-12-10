@@ -296,3 +296,5 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Nag-expire ang hold na may bayad na {0}. Kumpirmahin ang booking o i-refund ang bayad bago bitawan. Walang binago.
 Not a held booking,Hindi isang naka-hold na booking
 Payment held on reservation,May bayad na hawak sa reserbasyon
+Confirm the nightly rate,Kumpirmahin ang presyo kada gabi
+"KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: Ang {0} {1} ay {2} kada gabi, {3}% mula sa nakalathalang {4}. Suriin ang halaga at pera, pagkatapos ay kumpirmahin ang presyo. Walang na-book."

@@ -1521,5 +1521,13 @@
   "Confirm held bookings on advance payment": "Konfirmasi reservasi ditahan saat uang muka diterima",
   "Fee when releasing a hold": "Biaya saat melepaskan tahanan",
   "No fee": "Tanpa biaya",
-  "Apply cancellation policy": "Terapkan kebijakan pembatalan"
+  "Apply cancellation policy": "Terapkan kebijakan pembatalan",
+  "Rate from {date} ({n} day old)": "Kurs dari {date} (berusia {n} hari)",
+  "Rate from {date} ({n} days old)": "Kurs dari {date} (berusia {n} hari)",
+  "I checked the amount and currency (≈ {home} a night, {pct}%)": "Saya telah memeriksa jumlah dan mata uang (≈ {home} per malam, {pct}%)",
+  "Confirm the nightly rate amount and currency before booking.": "Konfirmasi jumlah dan mata uang tarif per malam sebelum memesan.",
+  "Confirm fixed rates that differ from published by more than": "Konfirmasi tarif tetap yang berbeda dari tarif terbitan lebih dari",
+  "Warn when an exchange rate is older than": "Peringatkan bila kurs lebih lama dari",
+  "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "Tarif yang dimasukkan manual yang nilai setara mata uang lokalnya berbeda dari tarif terbitan lebih dari persentase ini ke arah mana pun memerlukan konfirmasi eksplisit sebelum pemesanan, untuk setiap peran. 0 menonaktifkan pemeriksaan.",
+  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "Tampilkan lencana usia berwarna kuning pada pemilih tarif pemesanan ketika kurs jual yang disetujui lebih lama dari jumlah hari kalender ini. 0 menonaktifkan peringatan."
 }
