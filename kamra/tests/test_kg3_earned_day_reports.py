@@ -117,3 +117,150 @@ class TestEarnedDayReports(AuditTestCase):
 		)
 		self.assertIn(("stay_date", "Service Night"), [(c["id"], c["label"]) for c in ds["columns"]])
 		self.assertEqual(custom_reports._fetch_folio_charges(PROP_A, NIGHTS[1], NIGHTS[1]), [])
+
+	def test_operational_room_history_predates_inventory_stamp(self):
+		doc = self.stay()
+		stay = frappe.get_doc("Reservation", doc.reservation)
+		# As in eval t363, historical stays establish that an imported room was in use.
+		end = getdate(CLOSE)
+		start = add_days(end, -30)
+		make_reservation(
+			PROP_A,
+			stay.room_type,
+			add_days(start, -5),
+			add_days(start, -2),
+			status="Checked Out",
+			room=stay.room,
+		)
+		frappe.db.set_value("Room", stay.room, "inventory_from_date", end)
+		frappe.get_doc(
+			dict(
+				doctype="Room Block",
+				property=PROP_A,
+				room=stay.room,
+				reason="Maintenance",
+				from_date=add_days(start, 2),
+				to_date=add_days(start, 5),
+				block_status="Active",
+			)
+		).insert()
+		row = rooms._compute_insights(PROP_A, 30, end, True)["rooms"][0]
+		self.assertEqual(
+			(row["out_of_service_nights"], row["sellable_nights"], row["occupancy_pct"]),
+			(3, 27, round(300 / 27, 1)),
+		)
+
+	def test_desk_discount_with_order_reference(self):
+		doc = self.stay()
+		self.line(doc, "Discount", -8, NIGHTS[0], description="Desk correction (ORD-123)")
+		audit = audit_report._period(PROP_A, "Day", NIGHTS[0], NIGHTS[0], 1)
+		self.assertEqual(audit["allowances"], -8)
+		self.assertEqual(books._revenue(PROP_A, NIGHTS[0], NIGHTS[0])["allowances"], audit["allowances"])
+
+	def test_performance_before_and_after_move(self):
+		from kamra.savings import log_action
+
+		doc = self.stay()
+		stay = frappe.get_doc("Reservation", doc.reservation)
+		old = stay.room
+		new = make_room(PROP_A, stay.room_type, "102")
+		frappe.db.set_value("Reservation", stay.name, "room", new)
+		log_action(
+			"room_move",
+			"Reservation",
+			stay.name,
+			PROP_A,
+			before_snapshot={"room": old, "assignment_since": NIGHTS[0]},
+			after_snapshot={"room": new, "effective_date": NIGHTS[1]},
+			strict=True,
+		)
+		for day, expected in zip(NIGHTS, (old, new, new), strict=True):
+			with self.subTest(day=day):
+				rows = rooms._compute_insights(PROP_A, 1, getdate(add_days(day, 1)), True)["rooms"]
+				self.assertEqual(
+					[(r["room"], r["nights"], r["revenue"]) for r in rows if r["nights"] or r["revenue"]],
+					[(expected, 1, 101.25)],
+				)
+
+	def test_closed_outage_without_identified_room(self):
+		self.stay()
+		make_room(PROP_A, make_room_type(PROP_A), "102")
+		frappe.db.set_value("Property", PROP_A, "business_date", CLOSE)
+		frappe.get_doc(
+			dict(
+				doctype="Night Audit Run",
+				property=PROP_A,
+				business_date=NIGHTS[0],
+				status="Completed",
+				report_pack=frappe.as_json({"room_status": {"out_of_order": 1, "out_of_service": 0}}),
+			)
+		).insert()
+		report = rooms._compute_insights(PROP_A, 1, getdate(NIGHTS[1]), True)
+		unassigned = report["summary"].get("unattributed_ooo_nights", 0)
+		self.assertEqual(sum(r["sellable_nights"] for r in report["rooms"]) - unassigned, 1)
+		self.assertEqual(report["summary"]["occupancy_pct"], 100)
+
+	def test_pack_and_comparison_weight_sellable_nights(self):
+		self.stay()
+		extra = make_room(PROP_A, make_room_type(PROP_A), "102")
+		frappe.db.set_value("Room", extra, "inventory_from_date", NIGHTS[1])
+		report = custom_reports._run_dataset(
+			PROP_A,
+			"occupancy_by_day",
+			NIGHTS[0],
+			NIGHTS[1],
+			columns=["occupancy_pct", "revpar"],
+			compare=True,
+		)
+		tiles = {r["label"]: r["value"] for r in custom_reports._pack_kpis([report])}
+		comp = {r["metric"]: r["this_period"] for r in report["comparison"]["rows"]}
+		self.assertEqual(tiles, {"Occ %": 66.7, "RevPAR": 67.5})
+		self.assertEqual(comp, tiles)
+
+	def test_contribution_distributes_commission_in_minor_units(self):
+		doc = self.stay()
+		for commission, expected in ((10, [3.34, 3.33, 3.33]), (30, [15, 15, 0])):
+			if commission == 30:
+				self.line(doc, "Room", -101.25, NIGHTS[2], CLOSE, reversal_of=doc.charges[2].name)
+			frappe.db.set_value("Reservation", doc.reservation, "commission_amount", commission)
+			with self.subTest(commission=commission):
+				daily = [
+					sum(r.commission for r in custom_reports._fetch_contribution(PROP_A, d, d))
+					for d in NIGHTS
+				]
+				self.assertEqual(daily, expected)
+				self.assertEqual(
+					custom_reports._fetch_contribution(PROP_A, NIGHTS[0], CLOSE)[0].commission, commission
+				)
+
+	def test_shared_room_night_has_one_source_owner(self):
+		doc = self.stay()
+		stay = frappe.get_doc("Reservation", doc.reservation)
+		room2 = make_room(PROP_A, stay.room_type, "102")
+		other = make_reservation(PROP_A, stay.room_type, NIGHTS[0], CLOSE, status="Checked In", room=room2)
+		frappe.db.set_value("Reservation", other.name, "source", "OTA")
+		frappe.db.set_value("Folio Charge", doc.charges[0].name, "share_room", stay.room)
+		self.line(
+			frappe.get_doc("Folio", guest_folio(other.name)), "Room", 30, NIGHTS[0], share_room=stay.room
+		)
+		rows = custom_reports._fetch_contribution(PROP_A, NIGHTS[0], NIGHTS[0])
+		self.assertEqual(len(rows), 2)
+		self.assertEqual(sum(r.revenue for r in rows), 131.25)
+		self.assertEqual(sum(r.room_nights for r in rows), 1)
+
+	def test_history_excludes_contra_and_preserves_posted_zero(self):
+		doc = self.stay()
+		room = frappe.db.get_value("Reservation", doc.reservation, "room")
+		originals = list(doc.charges)
+		self.line(doc, "Room", -9, NIGHTS[0], transaction_code="9100")
+		with self.subTest(stage="allowance"):
+			self.assertEqual(rooms.room_history(room)["stays"][0]["revenue"], 303.75)
+		for row in originals:
+			self.line(doc, "Room", -101.25, row.stay_date, CLOSE, reversal_of=row.name)
+		stay = rooms.room_history(room)["stays"][0]
+		self.assertEqual((stay["revenue"], stay["revenue_source"]), (0, "posted"))
+
+	def test_opening_code_carries_no_billed_tax(self):
+		doc = self.stay()
+		self.line(doc, "Misc", 100, NIGHTS[0], transaction_code="8900", gst_amount=5)
+		self.assertEqual(books.tax_collected(PROP_A, NIGHTS[0], NIGHTS[0]), 6)

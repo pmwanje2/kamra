@@ -165,6 +165,9 @@ class TestFinanceBooks(AuditTestCase):
 			books.cash_forecast(PROP_A, days=7)
 
 	def test_pnl_and_balance_sheet(self):
+		# Origin is established by the linked outlet bill, including for legacy descriptions.
+		order = frappe.get_doc({"doctype": "POS Order", "property": PROP_A, "status": "Delivered"})
+		order.db_insert()
 		folio = frappe.get_doc(
 			{
 				"doctype": "Folio",
@@ -209,7 +212,8 @@ class TestFinanceBooks(AuditTestCase):
 					{
 						"posting_date": d(0),
 						"charge_type": "Food & Beverage",
-						"description": "Cafe: Tea x1 (ORD-2031-00001)",
+						"description": f"Cafe: Tea x1 ({order.name})",
+						"native_pos_order": order.name,
 						"qty": 1,
 						"rate": 250,
 						"amount": 250,
