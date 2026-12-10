@@ -2302,5 +2302,8 @@
   "Extra Guests": "Dagdag na bisita",
   "Meal Plan": "Plano ng pagkain",
   "Company": "Kumpanya",
-  "Group": "Grupo"
+  "Group": "Grupo",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Ang pag-alis ay dapat sa araw ng pagdating o pagkatapos nito. Ang pananatili sa parehong araw ay nangangailangan ng taripa para sa paggamit sa araw.",
+  "Fewer nights": "Mas kaunting gabi",
+  "More nights": "Mas maraming gabi"
 }

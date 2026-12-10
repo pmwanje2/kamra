@@ -8119,5 +8119,8 @@
   "Move {v0} room(s) to {v1} → {v2}? Each room's price is worked out again for the new dates.": "نقل {v0} غرفة (غرف) إلى {v1} → {v2}؟ يُعاد احتساب سعر كل غرفة وفق التواريخ الجديدة.",
   "Supervisor user": "مستخدم المشرف",
   "Select a supervisor": "اختر مشرفًا",
-  "Confirm correction": "تأكيد التصحيح"
+  "Confirm correction": "تأكيد التصحيح",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "يجب أن يكون تاريخ المغادرة في يوم الوصول أو بعده. تتطلب الإقامات في اليوم نفسه سعر استخدام نهاري.",
+  "Fewer nights": "ليالٍ أقل",
+  "More nights": "ليالٍ أكثر"
 }

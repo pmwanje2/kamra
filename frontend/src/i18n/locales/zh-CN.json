@@ -8088,5 +8088,8 @@
   "Company folio": "公司客账",
   "Supervisor user": "主管用户",
   "Select a supervisor": "选择主管",
-  "Confirm correction": "确认更正"
+  "Confirm correction": "确认更正",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "离店日期必须在入住日期当天或之后。当日入住需要钟点房房价。",
+  "Fewer nights": "减少晚数",
+  "More nights": "增加晚数"
 }

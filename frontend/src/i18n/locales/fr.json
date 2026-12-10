@@ -8591,5 +8591,8 @@
   "Some rooms are blocked and cannot move until their closed bills are resolved.": "Certaines chambres sont bloquées et ne peuvent pas être déplacées tant que leurs factures clôturées ne sont pas résolues.",
   "This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.": "Cette nuitée est déjà clôturée. Une validation de la Finance ou d'un administrateur d'hôtel avec motif et code PIN est requise.",
   "Already billed": "Déjà facturé",
-  "Travel agent folio": "Folio agence de voyages"
+  "Travel agent folio": "Folio agence de voyages",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Le départ doit être le jour de l’arrivée ou après. Les séjours le jour même nécessitent un tarif d’usage de jour.",
+  "Fewer nights": "Moins de nuits",
+  "More nights": "Plus de nuits"
 }

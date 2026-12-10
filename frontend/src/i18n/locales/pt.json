@@ -8013,5 +8013,8 @@
   "Company folio": "Extrato da empresa",
   "Supervisor user": "Usuário supervisor",
   "Select a supervisor": "Selecionar um supervisor",
-  "Confirm correction": "Confirmar correção"
+  "Confirm correction": "Confirmar correção",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "A saída deve ser na data de chegada ou depois. Estadias no mesmo dia exigem uma tarifa de uso diurno.",
+  "Fewer nights": "Menos noites",
+  "More nights": "Mais noites"
 }
