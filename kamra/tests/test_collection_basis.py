@@ -493,6 +493,49 @@ class TestCollectionBasis(AuditTestCase):
 		self.assertEqual((full["outlets"], full["total"], full["opening_receipts"]), (0, 0, 25))
 		self.assertEqual(full, from_hook)
 
+	def test_opening_deposit_covers_its_underlying_provider_aggregate(self):
+		outlet = dict(outlet="bar", name="Bar", bills=1, food=0, beverage=0, total=0, direct_payments=0)
+		for mode, field in (
+			("Direct Bill", "direct_bill"),
+			("Company Credit", "direct_bill"),
+			("Room Charge", "to_rooms"),
+			("Package Allowance", "package_allowance_applied"),
+			("Cash", "direct_payments"),
+		):
+			raw = {
+				"outlets": [{**outlet, field: 77}],
+				"payments_by_mode": [tender(mode, 77, reference="opening-deposit:X")],
+			}
+			direct = collections(PROP_A, TODAY, TODAY, raw)
+			bridge, normalized = self.bridge_and_summary_reports(raw)
+			for path, report in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+				with self.subTest(path=path, mode=mode):
+					self.assertEqual(
+						(report["total"], report["opening_receipts"], report["transfers"]), (0, 77, [])
+					)
+					self.assertEqual(report["warnings"], [])
+
+	def test_defaulted_aggregates_survive_bridge_and_repeated_normalization(self):
+		from kamra.outlet_checks import normalize_erp_outlet_summary
+
+		outlet = dict(outlet="bar", name="Bar", bills=1, food=0, beverage=0, total=0)
+		for amounts, expected in (({}, 77), ({"direct_payments": 0}, 0)):
+			raw = {"outlets": [{**outlet, **amounts}], "payments_by_mode": [tender("Cash", 77)]}
+			once = normalize_erp_outlet_summary(raw, 0)
+			twice = normalize_erp_outlet_summary(once, 0)
+			with patch("kamra.erp_bridge.bridge_call", return_value=once):
+				bridge = collections(PROP_A, TODAY, TODAY)
+			repeated = collections(PROP_A, TODAY, TODAY, twice)
+			for path, report in (("bridge", bridge), ("repeated", repeated)):
+				with self.subTest(path=path, amounts=amounts):
+					self.assertEqual((report["outlets"], report["total"]), (expected, expected))
+					self.assertEqual(report["warnings"], [])
+			with self.subTest(path="metadata", amounts=amounts):
+				self.assertEqual(
+					twice["outlets"][0].get("defaulted_amount_fields"),
+					once["outlets"][0]["defaulted_amount_fields"],
+				)
+
 	def test_outlet_transfer_markers_survive_both_normalizations(self):
 		for marker in ("transfer_group_key", "transferred_from", "transferred_to"):
 			payment = tender("Card", 77, **{marker: "TRANSFER-1"})
