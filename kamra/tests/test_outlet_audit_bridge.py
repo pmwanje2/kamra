@@ -209,6 +209,9 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(night_audit.check_pos_room_postings(PROP_A, TODAY)["count"], 0)
 
 	def test_operated_departments_and_settlement_routes(self):
+		rt = make_room_type(PROP_A, "STD")
+		make_room(PROP_A, rt, "101")
+		make_room(PROP_A, rt, "102")
 		rows = [
 			dict(OUTLET, tax=12, covers=3, discounts=8),
 			dict(
