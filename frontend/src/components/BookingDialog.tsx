@@ -1,7 +1,7 @@
 import { RoomDiscountOverride } from "./quick/RoomLine"
 import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
 import {
-  fixedArgs, fixedQuoteArgs, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
+  fixedArgs, fixedQuoteArgs, rateProblem as fixedRateProblem, publishedHomeRate, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
@@ -1525,6 +1525,15 @@ export function BookingDialog(props: {
         {!done && agreed.fixed_rate && <section className="shrink-0 rounded border border-line bg-surface p-2 text-sm">
           <strong>{t("Active fixed rate")}</strong> {currencyText(agreed.fixed_rate.currency,agreed.fixed_rate.amount,loc.locale)} · {t(agreed.fixed_rate.basis === "gross" ? "incl. tax" : "excl. tax")}
           {editingAgreed ? <CurrencyRateField line={agreed} home={loc.currency} currencies={priceCurrencies}
+            inclusive={options?.rates_include_tax ?? loc.rates_include_tax}
+            taxBasis={options?.tax_basis !== undefined ? options.tax_basis : quoteTaxBasis}
+            publishedRate={publishedHomeRate({
+              home: loc.currency,
+              quote,
+              datedPlan: selectedRow,
+              datedNights: dated.data?.nights,
+              roomTypeBasePrice: selectedRt?.base_price,
+            })}
             canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
             change={changeAgreed}/> : <>
               <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
@@ -2524,7 +2533,15 @@ export function BookingDialog(props: {
                     )}
                     {r.fixed_rate && <CurrencyRateField
                       line={{id:i+1, fixed_rate:r.fixed_rate, supervisor:r.supervisor_user || "", pin:r.supervisor_pin || ""}}
-                      home={loc.currency} currencies={priceCurrencies} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
+                      home={loc.currency} currencies={priceCurrencies}
+                      inclusive={options?.rates_include_tax ?? loc.rates_include_tax}
+                      taxBasis={options?.tax_basis !== undefined ? options.tax_basis : (moreQuotes[i]?.tax_basis === undefined ? loc.tax_basis : moreQuotes[i]?.tax_basis)}
+                      publishedRate={publishedHomeRate({
+                        home: loc.currency,
+                        quote: moreQuotes[i],
+                        roomTypeBasePrice: options?.room_types.find((x) => x.name === r.room_type)?.base_price,
+                      })}
+                      canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
                       raiseLimit={options?.desk_rate_raise_limit_pct} preview={moreQuotes[i]?.fixed_rate}
                       change={patch => setMoreRooms(rs => rs.map((row, j) => j === i ? {
                         ...row, ...("fixed_rate" in patch ? {fixed_rate:patch.fixed_rate} : {}),

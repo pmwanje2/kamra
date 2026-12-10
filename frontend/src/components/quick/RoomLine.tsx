@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react"
 import { call, getCurrentProperty } from "../../lib/api"
 import { useT } from "../../lib/i18n"
 import {
+  isMatchingRatePreview,
+  publishedHomeRate,
   restrictionApprovalKey,
   type Line,
   type Stay,
@@ -205,8 +207,22 @@ export default function RoomLine({
       )}
       <CurrencyRateField
         {...{ line, currencies, home, change }}
-        preview={preview ?? lastPreview}
-        inclusive={options?.rates_include_tax ?? !!loc.tax_basis?.inclusive}
+        preview={
+          preview ??
+          (line.fixed_rate && isMatchingRatePreview(lastPreview, line.fixed_rate.currency, line.fixed_rate)
+            ? lastPreview
+            : undefined)
+        }
+        inclusive={options?.rates_include_tax ?? loc.rates_include_tax}
+        taxBasis={options?.tax_basis !== undefined ? options.tax_basis : quote?.tax_basis}
+        publishedRate={publishedHomeRate({
+          home,
+          quote,
+          lastPreview,
+          datedPlan: plan,
+          datedNights: dated.data?.nights,
+          roomTypeBasePrice: options?.room_types?.find((r) => r.name === line.room_type)?.base_price,
+        })}
         raiseLimit={options?.desk_rate_raise_limit_pct ?? preview?.raise_limit_pct}
         canSetRate={options?.can_set_rate}
         reasons={options?.fixed_rate_reason_codes}

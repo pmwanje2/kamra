@@ -1,10 +1,11 @@
 """Booking-time fixed nightly prices on the property's posting and tax basis."""
 
+import math
 from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime
+from frappe.utils import cint, getdate, now_datetime
 
 from kamra import approval_policy, erp_bridge, pricing
 from kamra.business_date import get_business_date
@@ -67,32 +68,42 @@ def _bridged_tax_basis(property):
 	return tax, None
 
 
+def _finite_non_negative_rate(raw) -> Decimal | None:
+	"""Parse a tax rate into a finite non-negative Decimal, rejecting NaN/Infinity."""
+	try:
+		dec = Decimal(str(raw or 0))
+	except (InvalidOperation, ValueError):
+		return None
+	if not dec.is_finite() or dec < 0:
+		return None
+	try:
+		flt_val = float(dec)
+	except (OverflowError, ValueError):
+		return None
+	if not math.isfinite(flt_val) or flt_val < 0:
+		return None
+	return dec
+
+
 def _options_tax_basis(property):
 	if not erp_bridge.erp_determines_tax():
 		return None
 	tax, _err = _bridged_tax_basis(property)
+	prop_inclusive = bool(pricing.rates_include_tax(property))
 	determined = bool(tax and tax.get("determined"))
+	rate = 0.0
 	if determined:
-		try:
-			rate = float(Decimal(str(tax.get("rate") or 0)))
-		except (InvalidOperation, ValueError):
+		dec = _finite_non_negative_rate(tax.get("rate"))
+		if dec is None:
 			determined = False
-			rate = 0.0
+		elif tax.get("inclusive") is not None and bool(cint(tax.get("inclusive"))) != prop_inclusive:
+			determined = False
 		else:
-			if rate < 0:
-				determined = False
-				rate = 0.0
-	else:
-		rate = 0.0
-	inclusive = (
-		bool(tax.get("inclusive"))
-		if determined and tax and tax.get("inclusive") is not None
-		else bool(pricing.rates_include_tax(property))
-	)
+			rate = float(dec)
 	return {
 		"label": str(tax.get("label") or "") if determined and tax else "",
 		"rate": rate,
-		"inclusive": inclusive,
+		"inclusive": prop_inclusive,
 		"determined": determined,
 	}
 
@@ -101,31 +112,39 @@ def _entry(property, room_type, home_amount, basis, inclusive, places):
 	if basis not in ("gross", "net"):
 		frappe.throw(_("Choose gross or net for the fixed rate."))
 	value = home_amount
+	prop_inclusive = bool(inclusive)
 	if erp_bridge.erp_determines_tax():
 		tax, error_reason = _bridged_tax_basis(property)
 		determined = bool(tax and tax.get("determined"))
 		slab = None
 		if determined:
-			try:
-				slab = Decimal(str(tax.get("rate") or 0))
-			except InvalidOperation:
+			slab = _finite_non_negative_rate(tax.get("rate"))
+			if slab is None:
 				determined = False
-			else:
-				if not slab.is_finite() or slab < 0:
-					determined = False
-		effective_inclusive = (
-			bool(tax.get("inclusive"))
-			if determined and tax and tax.get("inclusive") is not None
-			else bool(inclusive)
-		)
-		if (basis == "gross") != effective_inclusive:
+		if determined and tax and tax.get("inclusive") is not None and bool(cint(tax.get("inclusive"))) != prop_inclusive:
+			if prop_inclusive:
+				frappe.throw(
+					_(
+						"KMR-RATE-003: This property is set to tax-inclusive rates, but the ERP sales tax template is tax-exclusive. "
+						"Ask Finance to align the property's tax setting and sales tax template. "
+						"Nothing was booked."
+					)
+				)
+			frappe.throw(
+				_(
+					"KMR-RATE-003: This property is set to tax-exclusive rates, but the ERP sales tax template is tax-inclusive. "
+					"Ask Finance to align the property's tax setting and sales tax template. "
+					"Nothing was booked."
+				)
+			)
+		if (basis == "gross") != prop_inclusive:
 			if not determined:
 				reason = (
 					error_reason
 					or (str(tax.get("reason") or "").strip() if isinstance(tax, dict) else "")
 					or _("tax basis not determined")
 				)
-				if effective_inclusive:
+				if prop_inclusive:
 					frappe.throw(
 						_(
 							"KMR-RATE-003: This property's tax comes from the ERP and its rate could not be read ({0}). "
@@ -141,13 +160,13 @@ def _entry(property, room_type, home_amount, basis, inclusive, places):
 					).format(reason)
 				)
 			factor = Decimal(1) + slab / Decimal(100)
-			value = home_amount * factor if effective_inclusive else home_amount / factor
-	elif (basis == "gross") != inclusive:
+			value = home_amount * factor if prop_inclusive else home_amount / factor
+	elif (basis == "gross") != prop_inclusive:
 		rt = frappe.get_cached_doc("Room Type", room_type)
 		slab = pricing.room_gst_rate(property, rt, value)
 		for _attempt in range(2):
 			factor = 1 + Decimal(str(slab)) / 100
-			value = home_amount * factor if inclusive else home_amount / factor
+			value = home_amount * factor if prop_inclusive else home_amount / factor
 			next_slab = pricing.room_gst_rate(property, rt, value)
 			if slab == next_slab:
 				break

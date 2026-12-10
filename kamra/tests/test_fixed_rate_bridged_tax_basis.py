@@ -47,6 +47,7 @@ class TestFixedRateBridgedTaxBasisAndEmptyApprovers(RateMatrixHarness):
 
 		# Stub modules lazily imported by fixed_rate.py
 		api_stub = ModuleType("kamra.api")
+		api_stub.agent_channel = lambda: None
 		api_stub._can_set_rate = lambda: False
 		api_stub.desk_limit_pct = lambda prop: 10.0
 		api_stub.agreed_rate_reason_categories = lambda prop: ["Rate Change", "Discount"]
