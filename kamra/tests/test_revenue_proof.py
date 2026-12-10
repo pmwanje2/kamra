@@ -232,24 +232,49 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.UNVERIFIED_ADVANCE)
 				self.assert_origin_warning(True)
 
-	def test_explicit_prior_system_mode_proves_legacy_import(self):
-		frappe.get_doc({"doctype": "Payment Method", "property": PROP_A, "code": "Prior-system advance",
-		                "tender_type": "Other"}).insert()
+	def check_legacy_prior_system_tender(self, rebuild):
+		from kamra.patches.v40 import backfill_charge_ledger
+
+		self.disable_tills()
+		mode = "Prior-system advance"
+		frappe.get_doc({"doctype": "Payment Method", "property": PROP_A, "code": mode, "tender_type": "Other"}).insert()
 		stay = frappe.db.get_value("Folio", self.window, "reservation")
-		golive._post_deposit(PROP_A, {"reservation": stay, "amount": 7, "mode": "Prior-system advance"}, revenue.D1)
+		api.record_advance(stay, 7, mode, reference=f"opening-deposit:{stay}")
 		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
 		credit = ledger.original_payment_credit(self.window, payment).name
-		for description, marker, expected in (
-			("Advance Cash", ledger.OPENING_DEPOSIT, (0, 40.123, 0, [])),
-			("Advance Prior-system advance", ledger.UNVERIFIED_ADVANCE, (7, 33.123, 0, [payment])),
-		):
-			frappe.db.set_value("Folio Ledger Entry", credit, "description", description)
-			with patch.dict(frappe.flags, in_migrate=True):
+		self.assertEqual(
+			frappe.db.get_value("Folio Ledger Entry", credit, "description"), f"Advance receipt: {mode}"
+		)
+		self.assertEqual(self.amounts(), (7, 33.123, 0, []))
+		if rebuild:
+			frappe.db.delete("Folio Ledger Entry", credit)
+		else:
+			frappe.db.set_value("Folio Ledger Entry", credit, "description", f"Advance {mode}")
+
+		with patch.dict(frappe.flags, in_migrate=True):
+			for _ in range(2):
+				if rebuild:
+					backfill_charge_ledger.execute()
 				ledger.ensure_default_transaction_codes()
-			self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), marker)
-			self.assertEqual(self.amounts(), expected)
-			self.assert_origin_warning(bool(expected[-1]))
-			self.prune_payment_insert(self.window, payment)
+				credit = ledger.original_payment_credit(self.window, payment).name
+				self.assertEqual(
+					frappe.db.get_value("Folio Ledger Entry", credit, "description"),
+					ledger.UNVERIFIED_ADVANCE,
+				)
+				self.assertEqual(self.amounts(), (7, 33.123, 0, [payment]))
+				self.assert_origin_warning(True)
+				proof = audit_report._period(PROP_A, "Day", revenue.D1, revenue.D1, 1)[
+					"departmental_reconciliation"
+				]
+				self.assertEqual(proof["opening_receipts_to_reconcile"], [payment])
+				self.assertIn("opening_receipt_reconciliation_required", proof["warnings"])
+				self.prune_payment_insert(self.window, payment)
+
+	def test_legacy_prior_system_tender_with_import_reference_needs_reconciliation(self):
+		self.check_legacy_prior_system_tender(rebuild=False)
+
+	def test_v40_rebuilt_prior_system_tender_with_import_reference_needs_reconciliation(self):
+		self.check_legacy_prior_system_tender(rebuild=True)
 
 	def test_live_import_identity_survives_reference_edit_and_version_pruning(self):
 		self.change_reference(self.receipt)
