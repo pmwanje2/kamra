@@ -3961,7 +3961,21 @@ Keys revoked for room {room}.,Keys revoked for room {room}.,أُلغيت مفا�
 Keys: between 1 and 10.,Keys: between 1 and 10.,المفاتيح: بين 1 و10.,Llaves: entre 1 y 10.,Chaves: entre 1 e 10.,房卡：1 至 10 张。,Clés : entre 1 et 10.,,,,,,needs_translation
 Kind,Kind,النوع,Tipo,Tipo,类型,Type,,,,screens/BanquetRegisters.tsx; screens/CashierBoard.tsx; screens/CashierShiftReport.tsx; screens/CashierTill.tsx; screens/ChannelHealth.tsx; screens/banquet/Economics.tsx,,needs_translation
 King,King,كينغ,King,Rei,大床,King,,,,,,needs_translation
-King bedLake viewFree Wi-Fi,King bedLake viewFree Wi-Fi,سرير كينجإطلالة على البحيرةواي فاي مجاني,Cama kingVista al lagoWifi gratuito,Cama king sizeVista para o lagoWi-Fi grátis,大床湖景免费 Wi-Fi,Lit KingVue sur le lacWi-Fi gratuit,,,,components/RoomTypeMedia.tsx,,needs_translation
+"King bed
+Lake view
+Free Wi-Fi","King bed
+Lake view
+Free Wi-Fi","سرير كينج
+إطلالة على البحيرة
+واي فاي مجاني","Cama king
+Vista al lago
+Wifi gratuito","Cama king size
+Vista para o lago
+Wi-Fi grátis","大床
+湖景
+免费 Wi-Fi","Lit King
+Vue sur le lac
+Wi-Fi gratuit",,,,components/RoomTypeMedia.tsx,,needs_translation
 Kitchen,Kitchen,مطبخ,Cocina,Cozinha,厨房,Cuisine,Küche,Kusina,Dapur,../../kamra/settings.py; components/RoomDrawer.tsx,,translated
 kitchen average,kitchen average,متوسط المطبخ,promedio de cocina,média da cozinha,厨房平均用时,moyenne cuisine,,,,screens/PosDashboard.tsx,,needs_translation
 Kitchen Display,Kitchen Display,شاشة المطبخ,Pantalla de cocina,Expositor de cozinha,厨房显示屏,Écran cuisine,,,,screens/KitchenPrinters.tsx,,needs_translation
@@ -7164,7 +7178,35 @@ Supplies,Supplies,المستلزمات,Suministros,Suprimentos,用品,Fourniture
 swap room,swap room,تبديل الغرفة,cambiar habitación,trocar quarto,换房,échanger la chambre,,,,,,needs_translation
 Swap with occupied room,Swap with occupied room,التبديل مع غرفة مشغولة,Intercambiar con una habitación ocupada,,,Échanger avec une chambre occupée,,,,components/RoomChangeDialog.tsx,,needs_translation
 Swap with room {room},Swap with room {room},التبديل مع الغرفة {room},Intercambiar con la habitación {room},,,Échanger avec la chambre {room},,,,components/RoomChangeDialog.tsx,room,needs_translation
-Swimming PoolFree ParkingComplimentary Wi-FiFine-dining RestaurantSpa & Wellness,Swimming PoolFree ParkingComplimentary Wi-FiFine-dining RestaurantSpa & Wellness,مسبحموقف سيارات مجانيواي فاي مجانيمطعم راقٍسبا وعافية,PiscinaEstacionamiento gratuitoWifi de cortesíaRestaurante de alta cocinaSpa y bienestar,PiscinaEstacionamento GratuitoWi-Fi gratuitoRestaurante requintadoSpa e Bem-Estar,游泳池免费停车免费 Wi-Fi精致餐厅水疗与康体,PiscineParking gratuitWi-Fi offertRestaurant gastronomiqueSpa et bien-être,,,,screens/BookingEngine.tsx,,needs_translation
+"Swimming Pool
+Free Parking
+Complimentary Wi-Fi
+Fine-dining Restaurant
+Spa & Wellness","Swimming Pool
+Free Parking
+Complimentary Wi-Fi
+Fine-dining Restaurant
+Spa & Wellness","مسبح
+موقف سيارات مجاني
+واي فاي مجاني
+مطعم راقٍ
+سبا وعافية","Piscina
+Estacionamiento gratuito
+Wifi de cortesía
+Restaurante de alta cocina
+Spa y bienestar","Piscina
+Estacionamento Gratuito
+Wi-Fi gratuito
+Restaurante requintado
+Spa e Bem-Estar","游泳池
+免费停车
+免费 Wi-Fi
+精致餐厅
+水疗与康体","Piscine
+Parking gratuit
+Wi-Fi offert
+Restaurant gastronomique
+Spa et bien-être",,,,screens/BookingEngine.tsx,,needs_translation
 Switch app,Switch app,تبديل التطبيق,Cambiar aplicación,Trocar de aplicativo,切换应用,Changer d'application,,Palitan ang app,,AppShell.tsx,,needs_translation
 Switch between the front and back camera,Switch between the front and back camera,التبديل بين الكاميرا الأمامية والخلفية,Cambiar entre la cámara frontal y trasera,Alternar entre a câmera frontal e traseira,切换前后摄像头,Basculer entre la caméra avant et arrière,,,,components/CameraCapture.tsx,,needs_translation
 Switch camera,Switch camera,تبديل الكاميرا,Cambiar cámara,Trocar câmera,切换摄像头,Changer de caméra,,,,components/CameraCapture.tsx,,needs_translation

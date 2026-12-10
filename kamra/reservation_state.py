@@ -95,13 +95,13 @@ def assert_transition(old_status: str | None, new_status: str | None):
 		)
 
 
-def hold_expiry(minutes: int | None = None):
-	from frappe.utils import add_to_date, now_datetime
+def hold_expiry(minutes: int | None = None, property: str | None = None):
+	from frappe.utils import add_to_date
 
 	mins = int(minutes or DEFAULT_HOLD_MINUTES)
 	if mins < MIN_HOLD_MINUTES:
 		mins = MIN_HOLD_MINUTES
-	return add_to_date(now_datetime(), minutes=mins)
+	return add_to_date(hold_now(property), minutes=mins)
 
 
 def _parse_time_hms(val) -> tuple[int, int, int]:
@@ -311,15 +311,16 @@ def resolve_instant_status(
 	*,
 	advance_due: float,
 	hold_minutes: int | None = None,
+	property: str | None = None,
 ) -> tuple[str, object | None]:
 	"""Instant-book initial status from payment terms.
 
 	Pay-at-property (nothing due now) → Confirmed.
-	Advance required → Pending Payment with hold expiry.
+	Advance required → Pending Payment with hold expiry (property local time when configured).
 	"""
 	if float(advance_due or 0) <= 0:
 		return "Confirmed", None
-	return "Pending Payment", hold_expiry(hold_minutes)
+	return "Pending Payment", hold_expiry(hold_minutes, property=property)
 
 
 def lock_sius_for_booking(property: str, room_type: str) -> list[str]:
@@ -431,42 +432,137 @@ def _record_paid_hold_expiry_alert(doc, total_paid: float) -> bool:
 	return False
 
 
+def resolve_paid_hold_expiry_alerts(reservation: str | None, note: str | None = None) -> int:
+	"""Resolve active KMR-HOLD-006 alerts for a reservation (best-effort, never rolls back caller)."""
+	if not reservation:
+		return 0
+	import frappe
+	from frappe.utils import now_datetime
+
+	try:
+		if not frappe.db.exists("DocType", "Guest Alert"):
+			return 0
+		names = frappe.get_all(
+			"Guest Alert",
+			filters={
+				"reservation": reservation,
+				"alert_code": "KMR-HOLD-006",
+				"status": ("!=", "Resolved"),
+			},
+			pluck="name",
+			limit_page_length=0,
+		)
+		if not names:
+			return 0
+		now = now_datetime()
+		user = getattr(getattr(frappe, "session", None), "user", None) or "Administrator"
+		clean_note = (note or "").strip()[:500]
+		resolved = 0
+		for name in names:
+			try:
+				doc = frappe.get_doc("Guest Alert", name)
+				doc.status = "Resolved"
+				doc.resolved_by = user
+				doc.resolved_at = now
+				if clean_note:
+					doc.resolution_note = clean_note
+				doc.save(ignore_permissions=True)
+				resolved += 1
+			except Exception:
+				frappe.log_error(
+					title=f"Failed to resolve KMR-HOLD-006 alert {name}",
+					reference_doctype="Reservation",
+					reference_name=reservation,
+					defer_insert=True,
+				)
+		return resolved
+	except Exception:
+		frappe.log_error(
+			title=f"Failed to query KMR-HOLD-006 alerts for {reservation}",
+			reference_doctype="Reservation",
+			reference_name=reservation,
+			defer_insert=True,
+		)
+		return 0
+
+
+def resolve_paid_hold_expiry_alerts_if_unfunded(reservation: str | None, note: str | None = None) -> int:
+	"""Resolve active KMR-HOLD-006 alerts once a hold carries 0 net money (or is no longer open)."""
+	if not reservation:
+		return 0
+	import frappe
+
+	try:
+		if not frappe.db.exists("DocType", "Guest Alert"):
+			return 0
+		if not frappe.db.exists(
+			"Guest Alert",
+			{"reservation": reservation, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")},
+		):
+			return 0
+		res = frappe.db.get_value(
+			"Reservation",
+			reservation,
+			["name", "status", "advance_paid"],
+			as_dict=True,
+		)
+		if not res or res.get("status") not in ("Held", "Pending Payment"):
+			return resolve_paid_hold_expiry_alerts(reservation, note=note)
+		has_money, _total = hold_money_held(res)
+		if has_money:
+			return 0
+		return resolve_paid_hold_expiry_alerts(reservation, note=note)
+	except Exception:
+		frappe.log_error(
+			title=f"Failed to check KMR-HOLD-006 refund cleanup for {reservation}",
+			reference_doctype="Reservation",
+			reference_name=reservation,
+			defer_insert=True,
+		)
+		return 0
+
+
 def _alerted_money_held_reservations() -> set[str]:
-	"""Reservations already carrying an active KMR-HOLD-006 alert AND still holding money.
+	"""Open Held/Pending Payment reservations carrying an active KMR-HOLD-006 alert AND still holding money.
 
 	Excluded from candidate selection so permanently stuck paid holds cannot starve
-	the limit=200 batch; if their advance/deposit is later refunded to 0, they drop
-	out of this set and become eligible for expiry again.
+	the limit=200 batch; restricted to open holds so confirmed/cancelled stays never
+	bloat the NOT IN list, and if a hold's advance/deposit is later refunded to 0 it
+	drops out of this set and becomes eligible for expiry again.
 	"""
 	import frappe
 
 	if not frappe.db.exists("DocType", "Guest Alert"):
 		return set()
-	alerted = [
-		n
-		for n in frappe.get_all(
-			"Guest Alert",
-			filters={"alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")},
-			pluck="reservation",
-			limit_page_length=0,
-		)
-		if n
-	]
-	if not alerted:
-		return set()
-	adv_paid = set(
-		frappe.get_all(
-			"Reservation",
-			filters={"name": ("in", alerted), "advance_paid": (">", 0)},
-			pluck="name",
-			limit_page_length=0,
+	alerted = list(
+		dict.fromkeys(
+			n
+			for n in frappe.get_all(
+				"Guest Alert",
+				filters={"alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")},
+				pluck="reservation",
+				limit_page_length=0,
+			)
+			if n
 		)
 	)
+	if not alerted:
+		return set()
+	open_holds = frappe.get_all(
+		"Reservation",
+		filters={"name": ("in", alerted), "status": ("in", ["Held", "Pending Payment"])},
+		fields=["name", "advance_paid"],
+		limit_page_length=0,
+	)
+	if not open_holds:
+		return set()
+	open_names = [row["name"] for row in open_holds if row.get("name")]
+	adv_paid = {row["name"] for row in open_holds if float(row.get("advance_paid") or 0) > 0}
 	sd_paid: set[str] = set()
-	if frappe.db.exists("DocType", "Security Deposit"):
+	if open_names and frappe.db.exists("DocType", "Security Deposit"):
 		for sd in frappe.get_all(
 			"Security Deposit",
-			filters={"reservation": ("in", alerted)},
+			filters={"reservation": ("in", open_names)},
 			fields=["reservation", "balance", "collected_amount", "withheld_amount", "refunded_amount"],
 			limit_page_length=0,
 		):
@@ -604,6 +700,7 @@ def expire_holds() -> dict:
 			doc.cancelled_on = get_datetime(now_datetime())
 			doc.hold_expires_on = None
 			doc.save(ignore_permissions=True)
+			resolve_paid_hold_expiry_alerts(doc.name, note="Hold expired and released")
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- per-hold transaction under MariaDB 11.8 snapshot isolation; savepoints cannot recover ER_CHECKREAD (1020)
 			expired += 1
 		except Exception:

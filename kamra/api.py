@@ -910,6 +910,9 @@ def _confirm_status(res):
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_status_transition = False
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note="Hold confirmed on advance payment")
 	res.reload()
 
 
@@ -1225,10 +1228,22 @@ def confirm_pending_reservation(reservation: str):
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_status_transition = False
-	from kamra.deposit import deposit_state, ensure_deposit_for_reservation
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
 
-	ensure_deposit_for_reservation(res)
-	dep_state = deposit_state(res)
+	resolve_paid_hold_expiry_alerts(res.name, note="Hold confirmed")
+	dep_state = None
+	try:
+		from kamra.deposit import deposit_state, ensure_deposit_for_reservation
+
+		ensure_deposit_for_reservation(res)
+		dep_state = deposit_state(res)
+	except Exception:
+		frappe.log_error(
+			title=f"Security deposit sync failed on hold confirm ({res.name})",
+			reference_doctype="Reservation",
+			reference_name=res.name,
+			defer_insert=True,
+		)
 	from kamra.savings import log_action
 
 	log_action(
@@ -1260,6 +1275,9 @@ def extend_hold(reservation: str, hold_expires_on: str):
 	old_expiry = str(res.hold_expires_on) if res.get("hold_expires_on") else None
 	res.hold_expires_on = new_expiry
 	res.save(ignore_permissions=True)
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note=f"Hold extended to {new_expiry}")
 	from kamra.savings import log_action
 
 	log_action(
@@ -2648,6 +2666,9 @@ def _refund_folio_payment(folio: str, amount: float, mode: str, reason: str,
 	if doc.reservation and reconcile_advance:
 		from kamra.folio import reconcile_reservation_advance
 		reconcile_reservation_advance(doc.reservation, doc.property, changed_folio=doc)
+	if doc.reservation and not bookkeeping_action:
+		from kamra.reservation_state import resolve_paid_hold_expiry_alerts_if_unfunded
+		resolve_paid_hold_expiry_alerts_if_unfunded(doc.reservation, note="Payment refunded")
 	if bookkeeping_action:
 		from kamra.savings import log_action
 		log_action(bookkeeping_action, "Folio", doc.name, doc.property,
@@ -8543,6 +8564,9 @@ def _do_cancel(res, reason: str = "Guest request", note: str | None = None,
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_cancelling = False
+	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+
+	resolve_paid_hold_expiry_alerts(res.name, note="Hold released / reservation cancelled")
 
 	voucher_code = None
 	if int(issue_credit_note or 0) == 1:

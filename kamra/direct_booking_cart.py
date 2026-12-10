@@ -527,7 +527,9 @@ def book(property: str, lines, guest_name: str, phone: str, email: str = "",
 				estimated = line_totals[index]
 				requested = mode == "Request to Book"
 				status, expires = ("Requested", None) if requested else resolve_instant_status(
-					advance_due=estimated["advance_due"], hold_minutes=int(prop.get("hold_minutes") or 120),
+					advance_due=estimated["advance_due"],
+					hold_minutes=int(prop.get("hold_minutes") or 120),
+					property=prop.name,
 				)
 				booked = create_booking(
 					property=prop.name, guest_name=guest_name, phone=phone, source="Website",
