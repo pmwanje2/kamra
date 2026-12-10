@@ -680,9 +680,11 @@ def portfolio_dashboard(
 	"""The chain's central view: headline metrics rolled up across every
 	property the signed-in user may access, plus a per-property table."""
 	from kamra.api import my_properties
-	from kamra.business_date import get_business_date
+	from kamra.business_date import get_business_date, report_range_end
 	from kamra.room_statistics import occupancy_pct
 
+	if from_date and date:
+		report_range_end(from_date, date)
 	active_key = "day" if from_date else _normalize_period_key(period)
 	entries: list[tuple[dict, dict]] = []
 	rows: list[dict] = []
@@ -693,6 +695,8 @@ def portfolio_dashboard(
 			continue
 		seen.add(name)
 		day = date or prop.get("business_date") or get_business_date(name)
+		if from_date:
+			report_range_end(from_date, day)
 		period_details: dict = {}
 		row = {
 			**_property_summary(
