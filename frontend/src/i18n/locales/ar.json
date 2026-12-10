@@ -8055,5 +8055,8 @@
   "Expires in {d}d {h}h": "تنتهي خلال {d} ي {h} س",
   "Confirm held bookings on advance payment": "تأكيد الحجوزات المؤقتة عند استلام دفعة مقدمة",
   "Fee when releasing a hold": "الرسوم عند إلغاء الحجز المؤقت",
-  "Apply cancellation policy": "تطبيق سياسة الإلغاء"
+  "Apply cancellation policy": "تطبيق سياسة الإلغاء",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "يجب أن يكون تاريخ المغادرة في يوم الوصول أو بعده. تتطلب الإقامات في اليوم نفسه سعر استخدام نهاري.",
+  "Fewer nights": "ليالٍ أقل",
+  "More nights": "ليالٍ أكثر"
 }

@@ -2221,5 +2221,8 @@
   "Confirm held bookings on advance payment": "Kumpirmahin ang mga naka-hold na booking kapag may paunang bayad",
   "Fee when releasing a hold": "Bayad kapag nagbitaw ng hold",
   "No fee": "Walang bayad",
-  "Apply cancellation policy": "Ilapat ang patakaran sa pagkansela"
+  "Apply cancellation policy": "Ilapat ang patakaran sa pagkansela",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Ang pag-alis ay dapat sa araw ng pagdating o pagkatapos nito. Ang pananatili sa parehong araw ay nangangailangan ng taripa para sa paggamit sa araw.",
+  "Fewer nights": "Mas kaunting gabi",
+  "More nights": "Mas maraming gabi"
 }

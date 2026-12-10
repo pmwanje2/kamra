@@ -1521,5 +1521,8 @@
   "Confirm held bookings on advance payment": "Konfirmasi reservasi ditahan saat uang muka diterima",
   "Fee when releasing a hold": "Biaya saat melepaskan tahanan",
   "No fee": "Tanpa biaya",
-  "Apply cancellation policy": "Terapkan kebijakan pembatalan"
+  "Apply cancellation policy": "Terapkan kebijakan pembatalan",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Tanggal keluar harus pada atau setelah tanggal masuk. Masa inap di hari yang sama memerlukan tarif penggunaan siang hari.",
+  "Fewer nights": "Kurangi malam",
+  "More nights": "Tambah malam"
 }

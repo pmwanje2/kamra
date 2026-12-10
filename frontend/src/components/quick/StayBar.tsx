@@ -1,6 +1,14 @@
+import { useRef } from "react"
 import { useT } from "../../lib/i18n"
-import { nightsBetween } from "../../lib/stay"
-import { choices, type Stay, type Options } from "../../lib/quickReservation"
+import { shiftDate } from "../../lib/stay"
+import {
+  applyStayDates,
+  canSellDayUse,
+  choices,
+  stayNights,
+  type Stay,
+  type Options,
+} from "../../lib/quickReservation"
 export default function StayBar({
   stay,
   options,
@@ -13,6 +21,19 @@ export default function StayBar({
   resize: (delta: number) => void
 }) {
   const { t, tn } = useT()
+  const prevOvernight = useRef<Record<number, string>>({})
+  const dayUseSellable = canSellDayUse(options)
+  const minNights = dayUseSellable ? 0 : 1
+  const rawNights = stayNights(stay.check_in_date, stay.check_out_date)
+  const nights = Math.max(minNights, rawNights)
+  const changeDates = (patch: Partial<Stay>) =>
+    change(applyStayDates(stay, patch, options, prevOvernight.current))
+  const stepNights = (delta: number) => {
+    const nextNights = Math.max(minNights, rawNights + delta)
+    const nextOut = shiftDate(stay.check_in_date, nextNights)
+    if (!nextOut || nextOut === stay.check_out_date) return
+    changeDates({ check_out_date: nextOut })
+  }
   const allowed =
     stay.mode === "Confirm"
       ? stay.rooms.length > 1
@@ -30,12 +51,34 @@ export default function StayBar({
                 type={i % 2 ? "time" : "date"}
                 disabled={k === "check_in_date" && stay.mode === "Walk-in"}
                 value={stay[k]}
-                onChange={(e) => change({ [k]: e.target.value })}
+                onChange={(e) =>
+                  i % 2 ? change({ [k]: e.target.value }) : changeDates({ [k]: e.target.value })
+                }
               />
             </label>
           ),
       )}
-      <span>{tn(nightsBetween(stay.check_in_date, stay.check_out_date), "{n} night", "{n} nights")}</span>
+      <div>
+        {t("Nights")}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={t("Fewer nights")}
+            disabled={nights <= minNights}
+            onClick={() => stepNights(-1)}
+          >
+            −
+          </button>
+          <span>{nights === 0 ? t("Day use") : tn(nights, "{n} night", "{n} nights")}</span>
+          <button
+            type="button"
+            aria-label={t("More nights")}
+            onClick={() => stepNights(1)}
+          >
+            +
+          </button>
+        </div>
+      </div>
       <div>
         {t("Rooms")}
         <div className="flex items-center gap-2">

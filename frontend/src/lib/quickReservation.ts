@@ -3,7 +3,7 @@ import { isPhoneComplete } from "./phone"
 import type { Choice } from "./money"
 import type { BookingInitial } from "../AppShell"
 import type { BookingOptions, Quote, TaxBasis } from "./api"
-import { nightsBetween, shiftDate, todayPlus } from "./stay"
+import { nightsBetween, parseDate, shiftDate, todayPlus } from "./stay"
 
 export interface FixedRate {
   amount: number
@@ -421,10 +421,17 @@ export function bookingRequest(
   quotes: QuickQuote[] = [],
   options?: Options | null,
 ) {
+  const isSameDay =
+    Boolean(parseDate(s.check_in_date) && parseDate(s.check_out_date)) &&
+    s.check_in_date === s.check_out_date
+  const resolveRoomPlan = (ratePlan: string) =>
+    isSameDay
+      ? (resolveDayUsePlan(options, ratePlan) ?? ratePlan) || undefined
+      : ratePlan || undefined
   const rooms = s.rooms.map((r) => ({
     room_type: r.room_type,
     room: r.room || undefined,
-    rate_plan: r.rate_plan || undefined,
+    rate_plan: resolveRoomPlan(r.rate_plan),
     meal_plan: r.meal_plan || undefined,
     count: 1,
     adults: r.adults,
@@ -466,8 +473,9 @@ export function bookingRequest(
       },
     }
   const r = s.rooms[0]
+  const resolvedLine = isSameDay ? { ...r, rate_plan: resolveRoomPlan(r.rate_plan) ?? "" } : r
   const args = {
-    ...quoteArgs(property, s, r),
+    ...quoteArgs(property, s, resolvedLine),
     ...fixedArgs(r.fixed_rate),
     guest: s.guest || undefined,
     idempotency_key: idempotencyKey,
@@ -583,19 +591,190 @@ export function setPreferFull(viewer: string, value: boolean) {
   }
 }
 
+export const CHECK_OUT_DATE_ERROR =
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate."
+
+export function stayNights(checkIn: string, checkOut: string): number {
+  const start = parseDate(checkIn)
+  const end = parseDate(checkOut)
+  if (!start || !end) return 1
+  return Math.round(
+    (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+      Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) /
+      86_400_000,
+  )
+}
+
+export function planSellsStay(
+  plan: { stay_type?: string } | null | undefined,
+  nights: number,
+): boolean {
+  if (!plan || nights < 0) return false
+  const stay = plan.stay_type
+  return stay === "Overnight and Day Use" || stay === (nights === 0 ? "Day Use" : "Overnight")
+}
+
+export function resolveDayUsePlan(
+  options: Options | null | undefined,
+  currentPlan?: string,
+): string | null {
+  if (!options) return null
+  const plans = options.rate_plans ?? []
+  const defaultDayUse = options.default_plan_by_stay_type?.day_use || null
+  if (currentPlan) {
+    if (defaultDayUse === currentPlan) return currentPlan
+    const matched = plans.find((p) => p.name === currentPlan)
+    if (matched && planSellsStay(matched, 0)) return currentPlan
+  }
+  if (defaultDayUse) {
+    const listed = plans.find((p) => p.name === defaultDayUse)
+    if (!listed || !listed.stay_type || planSellsStay(listed, 0)) return defaultDayUse
+  }
+  const defaultMatch = plans.find((p) => p.is_default && planSellsStay(p, 0))
+  if (defaultMatch) return defaultMatch.name
+  const dedicated = plans.find((p) => p.stay_type === "Day Use")
+  if (dedicated) return dedicated.name
+  const shared = plans.find((p) => planSellsStay(p, 0))
+  return shared ? shared.name : null
+}
+
+export function canSellDayUse(options: Options | null | undefined): boolean {
+  return Boolean(resolveDayUsePlan(options))
+}
+
+export function resolveOvernightPlan(
+  options: Options | null | undefined,
+  currentPlan?: string,
+  previousPlan?: string,
+): string {
+  const plans = options?.rate_plans ?? []
+  const sellsOvernight = (name?: string | null): boolean => {
+    if (!name) return false
+    const listed = plans.find((p) => p.name === name)
+    if (!listed) return true
+    return !listed.stay_type || planSellsStay(listed, 1)
+  }
+  if (currentPlan && sellsOvernight(currentPlan)) return currentPlan
+  if (previousPlan && sellsOvernight(previousPlan)) return previousPlan
+  const defaultOvernight = options?.default_plan_by_stay_type?.overnight
+  if (defaultOvernight && sellsOvernight(defaultOvernight)) return defaultOvernight
+  const propDefault = options?.default_rate_plan || options?.default_plan
+  if (propDefault && sellsOvernight(propDefault)) return propDefault
+  const defaultMatch = plans.find((p) => p.is_default && planSellsStay(p, 1))
+  if (defaultMatch) return defaultMatch.name
+  const anyOvernight = plans.find((p) => planSellsStay(p, 1))
+  if (anyOvernight) return anyOvernight.name
+  const untyped = plans.find((p) => !p.stay_type)
+  return untyped ? untyped.name : ""
+}
+
+export function applyStayDates(
+  prev: Stay,
+  patch: Partial<Stay>,
+  options: Options | null | undefined,
+  rememberedOvernight?: Record<number, string>,
+): Partial<Stay> {
+  const nextCheckIn = patch.check_in_date ?? prev.check_in_date
+  const nextCheckOut = patch.check_out_date ?? prev.check_out_date
+  if (!parseDate(nextCheckIn) || !parseDate(nextCheckOut)) return patch
+  const prevValid = Boolean(parseDate(prev.check_in_date) && parseDate(prev.check_out_date))
+  const prevNights = prevValid ? stayNights(prev.check_in_date, prev.check_out_date) : 1
+  const nextNights = stayNights(nextCheckIn, nextCheckOut)
+  const baseRooms = patch.rooms ?? prev.rooms
+
+  if (nextNights === 0 && canSellDayUse(options)) {
+    let roomsChanged = false
+    const updatedRooms = baseRooms.map((r, i) => {
+      const prevPlan = prev.rooms[i]?.rate_plan ?? r.rate_plan
+      const targetPlan = resolveDayUsePlan(options, r.rate_plan) ?? r.rate_plan
+      if (rememberedOvernight && prevNights > 0 && prevPlan && prevPlan !== targetPlan) {
+        rememberedOvernight[r.id] = prevPlan
+      }
+      if (targetPlan !== r.rate_plan) {
+        roomsChanged = true
+        return { ...r, rate_plan: targetPlan }
+      }
+      return r
+    })
+    const timePatch: Partial<Stay> = {}
+    if (
+      prevNights > 0 &&
+      !("check_in_time" in patch) &&
+      !("check_out_time" in patch) &&
+      prev.check_in_time &&
+      prev.check_out_time &&
+      prev.check_out_time <= prev.check_in_time
+    ) {
+      timePatch.check_in_time = "10:00"
+      timePatch.check_out_time = "18:00"
+    }
+    return {
+      ...patch,
+      ...timePatch,
+      ...(roomsChanged ? { rooms: updatedRooms } : {}),
+    }
+  }
+
+  if (nextNights > 0) {
+    let roomsChanged = false
+    const updatedRooms = baseRooms.map((r) => {
+      const saved = prevNights === 0 ? rememberedOvernight?.[r.id] : undefined
+      if (saved && rememberedOvernight) delete rememberedOvernight[r.id]
+      const targetPlan = saved
+        ? resolveOvernightPlan(options, undefined, saved)
+        : r.rate_plan
+          ? resolveOvernightPlan(options, r.rate_plan)
+          : r.rate_plan
+      if (targetPlan !== r.rate_plan) {
+        roomsChanged = true
+        return { ...r, rate_plan: targetPlan }
+      }
+      return r
+    })
+    const timePatch: Partial<Stay> = {}
+    if (
+      prevNights === 0 &&
+      !("check_in_time" in patch) &&
+      !("check_out_time" in patch) &&
+      prev.check_in_time === "10:00" &&
+      prev.check_out_time === "18:00" &&
+      options?.property?.checkin_time &&
+      options?.property?.checkout_time
+    ) {
+      timePatch.check_in_time = options.property.checkin_time.slice(0, 5)
+      timePatch.check_out_time = options.property.checkout_time.slice(0, 5)
+    }
+    return {
+      ...patch,
+      ...timePatch,
+      ...(roomsChanged ? { rooms: updatedRooms } : {}),
+    }
+  }
+
+  return patch
+}
+
 export function validateStay(s: Stay, options: Options | null) {
   const issues: [string, string][] = []
   if (!s.guest_name.trim()) issues.push(["booking-guest", "Enter the guest name."])
   if (s.phone && !isPhoneComplete(s.phone, options?.property?.country))
     issues.push(["booking-phone", "Enter a valid guest phone."])
   if (s.mode === "Walk-in" && !s.rooms[0].room) issues.push(["", "Select a room."])
+  const validDates = Boolean(parseDate(s.check_in_date) && parseDate(s.check_out_date))
+  const nights = validDates ? stayNights(s.check_in_date, s.check_out_date) : -1
+  const dayUsePlan = resolveDayUsePlan(options)
   if (
     s.rooms.some(
-      (r) => !r.room_type || r.adults < 1 || r.children < 0 || (options?.rate_plan_required && !r.rate_plan),
+      (r) =>
+        !r.room_type ||
+        r.adults < 1 ||
+        r.children < 0 ||
+        (options?.rate_plan_required && !(r.rate_plan || (nights === 0 && dayUsePlan))),
     )
   )
     issues.push(["", "Check room details."])
-  if (s.check_in_date >= s.check_out_date) issues.push(["", "Check-out must follow check-in."])
+  if (!validDates || nights < 0 || (nights === 0 && !dayUsePlan))
+    issues.push(["", CHECK_OUT_DATE_ERROR])
   if (
     s.rooms.length === 1 &&
     !s.rooms[0].fixed_rate &&

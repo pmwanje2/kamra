@@ -8025,5 +8025,8 @@
   "Expires in {d}d {h}h": "{d} 天 {h} 小时后过期",
   "Confirm held bookings on advance payment": "收到预付款时自动确认预留预订",
   "Fee when releasing a hold": "释放预留时的费用策略",
-  "Apply cancellation policy": "按取消政策收费"
+  "Apply cancellation policy": "按取消政策收费",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "离店日期必须在入住日期当天或之后。当日入住需要钟点房房价。",
+  "Fewer nights": "减少晚数",
+  "More nights": "增加晚数"
 }

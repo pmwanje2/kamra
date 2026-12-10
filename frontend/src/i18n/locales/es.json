@@ -8091,5 +8091,8 @@
   "Expires in {d}d {h}h": "Vence en {d} d {h} h",
   "Confirm held bookings on advance payment": "Confirmar reservas en espera al recibir un anticipo",
   "Fee when releasing a hold": "Cargo al liberar una reserva en espera",
-  "Apply cancellation policy": "Aplicar política de cancelación"
+  "Apply cancellation policy": "Aplicar política de cancelación",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "La salida debe ser en la fecha de llegada o después. Las estancias del mismo día requieren una tarifa de uso diurno.",
+  "Fewer nights": "Menos noches",
+  "More nights": "Más noches"
 }

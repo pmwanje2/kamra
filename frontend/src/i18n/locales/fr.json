@@ -8532,5 +8532,8 @@
   "Expires in {d}d {h}h": "Expire dans {d} j {h} h",
   "Confirm held bookings on advance payment": "Confirmer les réservations en option à réception d’un acompte",
   "Fee when releasing a hold": "Frais lors de la libération d’une option",
-  "Apply cancellation policy": "Appliquer la politique d’annulation"
+  "Apply cancellation policy": "Appliquer la politique d’annulation",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Le départ doit être le jour de l’arrivée ou après. Les séjours le jour même nécessitent un tarif d’usage de jour.",
+  "Fewer nights": "Moins de nuits",
+  "More nights": "Plus de nuits"
 }

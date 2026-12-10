@@ -4,10 +4,12 @@ import { call, getCurrentProperty, newIdempotencyKey, serverError } from "../lib
 import { useCashierAuth } from "../lib/cashierAuth"
 import { useT } from "../lib/i18n"
 import { useLocale } from "../lib/money"
-import { shiftDate, nightsBetween } from "../lib/stay"
+import { shiftDate } from "../lib/stay"
 import { roomNeedsSupervisor } from "../lib/roomReadiness"
 import {
+  applyStayDates,
   bookingRequest,
+  canSellDayUse,
   defaultHoldExpiresOn,
   validateStay,
   handoff,
@@ -17,6 +19,7 @@ import {
   rateProblem,
   restrictionApprovalKey,
   setPreferFull,
+  stayNights,
   usePriceCurrencies,
   walkInArrival,
   signOffMissing,
@@ -63,13 +66,19 @@ export default function QuickReservationDialog({
   const dialog = useRef<HTMLDivElement>(null)
   const nextId = useRef(2)
   const holdExpiryEdited = useRef(Boolean(initial.hold_expires_on))
+  const prevOvernight = useRef<Record<number, string>>({})
+  const dayUseSellable = canSellDayUse(options)
   const change = (patch: Partial<Stay>) => {
     if ("hold_expires_on" in patch) {
       holdExpiryEdited.current = Boolean(patch.hold_expires_on)
     }
     set((prev) => {
-      const next = { ...prev, ...patch }
-      if ("check_in_date" in patch && !holdExpiryEdited.current && options) {
+      const effectivePatch =
+        "check_in_date" in patch || "check_out_date" in patch
+          ? applyStayDates(prev, patch, options, prevOvernight.current)
+          : patch
+      const next = { ...prev, ...effectivePatch }
+      if ("check_in_date" in effectivePatch && !holdExpiryEdited.current && options) {
         next.hold_expires_on = defaultHoldExpiresOn(options, undefined, next.check_in_date)
       }
       return next
@@ -126,7 +135,10 @@ export default function QuickReservationDialog({
       args.some(
         (a) =>
           !a.room_type ||
-          a.check_in_date >= a.check_out_date ||
+          !a.check_in_date ||
+          !a.check_out_date ||
+          a.check_out_date < a.check_in_date ||
+          (a.check_in_date === a.check_out_date && !dayUseSellable) ||
           (a.fixed_rate_amount != null && a.fixed_rate_amount <= 0),
       )
     )
@@ -144,7 +156,7 @@ export default function QuickReservationDialog({
       live = false
       clearTimeout(timer)
     }
-  }, [request])
+  }, [request, dayUseSellable])
   const current = result?.key === request ? result : undefined
   const rows = current?.rows ?? []
   const readinessPolicy =
@@ -332,12 +344,13 @@ export default function QuickReservationDialog({
                       return
                     }
                     const date = walkInArrival(options)
+                    const minNights = dayUseSellable ? 0 : 1
                     change({
                       mode,
                       check_in_date: date,
                       check_out_date: shiftDate(
                         date,
-                        Math.max(1, nightsBetween(s.check_in_date, s.check_out_date)),
+                        Math.max(minNights, stayNights(s.check_in_date, s.check_out_date)),
                       ),
                     })
                   }}

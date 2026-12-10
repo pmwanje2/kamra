@@ -1521,5 +1521,8 @@
   "Confirm held bookings on advance payment": "Gehaltene Reservierungen bei Anzahlung bestätigen",
   "Fee when releasing a hold": "Gebühr bei Freigabe einer gehaltenen Reservierung",
   "No fee": "Keine Gebühr",
-  "Apply cancellation policy": "Stornierungsrichtlinie anwenden"
+  "Apply cancellation policy": "Stornierungsrichtlinie anwenden",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Die Abreise muss am Anreisetag oder später liegen. Aufenthalte am selben Tag erfordern einen Tagesaufenthaltstarif.",
+  "Fewer nights": "Weniger Nächte",
+  "More nights": "Mehr Nächte"
 }
