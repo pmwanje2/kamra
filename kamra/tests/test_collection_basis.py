@@ -529,6 +529,32 @@ class TestCollectionBasis(AuditTestCase):
 							[("folio_transfer", amount)],
 						)
 
+	def test_marked_transfer_covers_its_provider_aggregate(self):
+		outlet = dict(outlet="bar", name="Bar", bills=1, food=0, beverage=0, total=0)
+		for mode, field in (
+			("Card", "direct_payments"),
+			("Voucher", "direct_payments"),
+			("Other", "direct_payments"),
+			("Room Charge", "to_rooms"),
+			("Direct Bill", "direct_bill"),
+			("Company Credit", "direct_bill"),
+			("Package Allowance", "package_allowance_applied"),
+		):
+			raw = {
+				"outlets": [{**outlet, field: 77}],
+				"payments_by_mode": [tender(mode, 77, transfer_group_key="TRANSFER-1")],
+			}
+			direct = collections(PROP_A, TODAY, TODAY, raw)
+			bridge, normalized = self.bridge_and_summary_reports(raw)
+			for path, result in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+				with self.subTest(path=path, mode=mode):
+					self.assertEqual((result["outlets"], result["total"]), (0, 0))
+					self.assertEqual(
+						result["transfers"],
+						[{"mode": "Folio Transfer", "class": "folio_transfer", "amount": 77, "txns": 1}],
+					)
+					self.assertEqual(result["warnings"], [])
+
 	def test_transfer_markers(self):
 		for fields in (
 			{"reference": "city-ledger:AR"},

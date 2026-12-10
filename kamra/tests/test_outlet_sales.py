@@ -464,6 +464,35 @@ class TestOutletSales(TestCase):
 					[("B1", "Bar", 77)],
 				)
 
+	def test_roll_up_preserves_same_day_legacy_outlets_matching_one_profile(self):
+		def outlet(label, amount, bills=1, **identity):
+			return dict(
+				outlet=label, name="Bar", food=amount, beverage=0, total=amount, bills=bills, **identity
+			)
+
+		def breakdown(report):
+			return sorted(
+				(bool(r.get("legacy_outlet")), r["outlet_id"], r["outlet"], r["net"], r["bills"])
+				for r in report["outlets"]
+			)
+
+		profile_day = [outlet("Lobby", 10, outlet_id="B1")]
+		legacy_day = [outlet("Lobby", 20), outlet("B1", 30)]
+		for rows in (legacy_day, list(reversed(legacy_day))):
+			for first, second in ((profile_day, rows), (rows, profile_day)):
+				with self.subTest(first=first, second=second):
+					self.provider.return_value = dict(
+						outlets=[outlet("Lobby", 30, 2, outlet_id="B1"), outlet("B1", 30)],
+						by_date={DAY: {"outlets": first}, END: {"outlets": second}},
+					)
+					full = sales("Hotel", DAY, END)
+					self.assertEqual(
+						breakdown(full), [(False, "B1", "Bar", 30, 2), (True, "B1", "Bar", 30, 1)]
+					)
+					daily = sales("Hotel", DAY, END, by_date=True)
+					self.assertEqual(breakdown(daily), breakdown(full))
+					self.assertEqual(daily["totals"], full["totals"])
+
 	def test_saved_summary_tenders_share_the_matched_outlets_legacy_flag(self):
 		from kamra.outlet_checks import normalize_erp_outlet_summary
 
