@@ -507,6 +507,28 @@ class TestCollectionBasis(AuditTestCase):
 				with self.subTest(marker=marker, path=path):
 					self.assertEqual(result, expected)
 
+	def test_folio_transfer_explains_direct_aggregate_by_underlying_tender(self):
+		outlet = dict(outlet="bar", name="Bar", bills=1, food=0, beverage=0, total=0)
+		for marker in ("transfer_group_key", "transferred_from", "transferred_to"):
+			for mode, amount, aggregate, collected in (
+				("Card", 77, 77, 0),
+				("Card", -77, -67, 10),
+				("Room Charge", 77, 10, 10),
+			):
+				raw = {
+					"outlets": [dict(outlet, direct_payments=aggregate)],
+					"payments_by_mode": [tender(mode, amount, **{marker: "TRANSFER-1"})],
+				}
+				direct = collections(PROP_A, TODAY, TODAY, raw)
+				bridge, normalized = self.bridge_and_summary_reports(raw)
+				for path, result in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+					with self.subTest(path=path, marker=marker, mode=mode, amount=amount):
+						self.assertEqual((result["outlets"], result["total"]), (collected, collected))
+						self.assertEqual(
+							[(t["class"], t["amount"]) for t in result["transfers"]],
+							[("folio_transfer", amount)],
+						)
+
 	def test_transfer_markers(self):
 		for fields in (
 			{"reference": "city-ledger:AR"},

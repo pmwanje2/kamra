@@ -165,7 +165,7 @@ describe.each([1, 2])("tender fallback for %i historical unmarked period rows", 
 })
 
 describe("historical period outlets without section outlets or saved tenders", () => {
-  function historicalPOS(namedReceipt?: "Bar" | "Cafe") {
+  function historicalPOS(namedReceipt?: "Bar" | "Cafe", reverseOutlets = false) {
     const outlets = sharedOutletSales.map(({outlet, outlet_id, net, gross}) => ({
       outlet, outlet_id, net, gross, bills: 1, covers: 1,
     }))
@@ -173,7 +173,7 @@ describe("historical period outlets without section outlets or saved tenders", (
       outlet: r.outlet_id, legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
       outlet_name: r.outlet === namedReceipt ? namedReceipt : undefined,
     }))
-    return sheet({period_payload: {...fixture, outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
+    return sheet({period_payload: {...fixture, outlets: reverseOutlets ? outlets.reverse() : outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
   }
 
   it("keeps ambiguous unnamed receipts in collections without assigning them to outlet detail", () => {
@@ -185,6 +185,31 @@ describe("historical period outlets without section outlets or saved tenders", (
     const tenderRows = headings.filter(el => el.textContent === "Tender mix")
       .flatMap(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent))
     expect(tenderRows).toEqual([])
+  })
+
+  it.each([false, true])("uses a neutral shared collection heading with reversed outlets %s", reverse => {
+    const pos = historicalPOS(undefined, reverse)
+    const table = [...pos.querySelectorAll("h4")].find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...table.querySelectorAll("thead th")].map(el => el.textContent)).toEqual(["Tender", "Bar", "Bar"])
+    expect([...table.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+  })
+
+  it("keeps named receipts unassigned when the historical ID and display name both collide", () => {
+    const outlets = sharedOutletSales.map(({outlet_id, net, gross}) => ({
+      outlet: "Bar", outlet_id, net, gross, bills: 1, covers: 1,
+    }))
+    const payments_by_mode = sharedOutletSales.map(r => ({
+      outlet: r.outlet_id, outlet_name: "Bar", legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
+    }))
+    const pos = sheet({period_payload: {...fixture, outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
+    const headings = [...pos.querySelectorAll("h4")]
+    const collections = headings.find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...collections.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+    const details = headings.filter(el => el.textContent === "Tender mix")
+      .flatMap(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent))
+    expect(details).toEqual([])
   })
 
   it("uses saved period display names for the collections columns", () => {

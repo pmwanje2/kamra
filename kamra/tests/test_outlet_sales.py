@@ -117,14 +117,16 @@ class TestOutletSales(TestCase):
 		(daily,) = sales("Hotel", DAY, DAY, by_date=True)["by_date"][0]["outlets"]
 		self.assertEqual(daily, expected)
 
-	def test_flat_dated_outlet_id_only_row_matches_range(self):
-		row = dict(outlet_id="B1", food=77, beverage=0, bills=1, total=77)
-		self.provider.return_value = {"outlets": [row], "by_date": [dict(row, date=DAY)]}
-		(expected,) = sales("Hotel", DAY, DAY)["outlets"]
-		self.assertEqual((expected["outlet"], expected["gross"]), ("B1", 77))
-		(day,) = sales("Hotel", DAY, DAY, by_date=True)["by_date"]
-		self.assertTrue(day["available"], day.get("reason"))
-		self.assertEqual(day["outlets"], [expected])
+	def test_flat_dated_single_identifier_row_matches_range(self):
+		for identifier in ("outlet", "outlet_id", "pos_profile"):
+			with self.subTest(identifier=identifier):
+				row = {identifier: "B1", "food": 77, "beverage": 0, "bills": 1, "total": 77}
+				self.provider.return_value = {"outlets": [row], "by_date": [dict(row, date=DAY)]}
+				(expected,) = sales("Hotel", DAY, DAY)["outlets"]
+				self.assertEqual((expected["outlet"], expected["gross"]), ("B1", 77))
+				(day,) = sales("Hotel", DAY, DAY, by_date=True)["by_date"]
+				self.assertTrue(day["available"], day.get("reason"))
+				self.assertEqual(day["outlets"], [expected])
 
 	def test_reconciliation_warnings_in_every_backend_language(self):
 		warnings = (
