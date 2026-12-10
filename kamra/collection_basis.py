@@ -183,12 +183,12 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 	uncertain = set()
 	for row in summary.get("payments_by_mode", []):
 		kind = _classification(row, tenders)
+		if kind == "folio_transfer":
+			# Provider aggregates group by tender, even when the posting is a folio transfer.
+			kind = _underlying_tender(row, tenders)
 		category = kind if kind in _TRANSFERS else "direct_payments"
 		if kind == "company_credit":
 			category = "direct_bill"
-		elif kind == "folio_transfer" and _underlying_tender(row, tenders) in _DIRECT:
-			# The provider groups this detail by tender before applying the folio transfer marker.
-			category = "direct_payments"
 		# Opening and unknown tenders also explain provider totals. They must
 		# never come back into collections through the aggregate fallback.
 		matches = row.get("outlet_matches", [row.get("outlet")])

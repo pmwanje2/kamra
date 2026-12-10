@@ -165,6 +165,7 @@ def _confirmed_profiles(days):
 	# A legacy label/name pair may refer to a profile seen on another day.
 	# Require both fields to agree and leave shared aliases or coexisting rows separate.
 	pairs = {}
+	declared_labels = set()
 	profiles = defaultdict(set)
 	for day in days:
 		for row in day["outlets"]:
@@ -172,6 +173,7 @@ def _confirmed_profiles(days):
 			if not isinstance(key, str):
 				continue
 			name = row["outlet"]
+			declared_labels.add((row["outlet_label"], name))
 			for label in (key, row["outlet_label"]):
 				pairs[label, name] = key
 				profiles[label].add(key)
@@ -181,12 +183,23 @@ def _confirmed_profiles(days):
 		for (label, name), key in pairs.items()
 		if profiles[label] == profiles[name] == {key}
 	}
+	rejected = set()
 	for day in days:
-		keys = {row["outlet_key"] for row in day["outlets"]}
-		for legacy in keys:
-			if confirmed.get(legacy) in keys:
-				confirmed.pop(legacy)
-	return confirmed
+		sources = defaultdict(set)
+		for row in day["outlets"]:
+			key = row["outlet_key"]
+			sources[confirmed.get(key, key)].add(key)
+		for profile, keys in sources.items():
+			if len(keys) < 2:
+				continue
+			# A declared profile owns its row. Otherwise only a unique declared
+			# label/name pair can claim it ahead of a coexisting ID-only alias.
+			matching_labels = keys & declared_labels
+			if profile not in keys and len(matching_labels) == 1:
+				rejected.update(keys - matching_labels)
+			else:
+				rejected.update(keys)
+	return {pair: profile for pair, profile in confirmed.items() if pair not in rejected}
 
 
 def _roll_up(days, places):
