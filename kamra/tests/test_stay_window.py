@@ -856,10 +856,10 @@ class TestStayWindowCore(AuditTestCase):
 		self._set_business_date(d(-1))
 		res = make_reservation(PROP, self.rt, d(-1), d(1), status="Checked In", room=self.room)
 		ledger.force_advance_bill(res.name, nights="entire")
-		# Inject a pre-K-S1 orphan billed night outside the current window (d(3))
+		# Inject a pre-K-S1 orphan billed night outside the stay window (d(4))
 		bill = frappe.get_doc("Folio", guest_folio(res.name))
 		bill.append("charges", {
-			"posting_date": d(-1), "stay_date": d(3), "charge_type": "Room",
+			"posting_date": d(-1), "stay_date": d(4), "charge_type": "Room",
 			"transaction_code": "1000", "description": "Pre-KS1 orphan night",
 			"qty": 1, "rate": 400000, "amount": 400000, "gst_rate": 0,
 			"auto_posted": 1, "reservation": res.name,
@@ -877,14 +877,15 @@ class TestStayWindowCore(AuditTestCase):
 		self.assertEqual(len(frappe.get_doc("Folio", bill.name).charges), charges_before)
 
 		# Also verify night_audit.auto_extend_departures extends without PIN error on a due-out orphan stay
+		self.setting("na_auto_extend", 1)
 		self._set_business_date(d(2))
 		auditor = ensure_user("ut-ks1-r2-auditor@kamra.local", ["Night Auditor"])
 		frappe.set_user(auditor)  # nosemgrep: frappe-setuser -- test night auditor auto-extend
 		try:
-			out = night_audit.auto_extend_departures(PROP)
+			out = night_audit.auto_extend_departures(PROP, d(2))
 		finally:
 			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
-		row = next(r for r in out["results"] if r["reservation"] == res.name)
+		row = next(r for r in out if r["reservation"] == res.name)
 		self.assertTrue(row.get("extended"), row)
 		self.assertEqual(str(res.reload().check_out_date), d(3))
 

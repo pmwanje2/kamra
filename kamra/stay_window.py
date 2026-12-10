@@ -70,6 +70,18 @@ def window(check_in, check_out) -> tuple[date, date]:
 	return start, end
 
 
+def is_pure_extension(old_in, old_out, new_in, new_out) -> bool:
+	"""True when the new window fully covers the prior window (extension or unchanged dates).
+
+	A pure extension cannot strand any stay night outside the new window.
+	"""
+	if not old_in or not old_out or not new_in or not new_out:
+		return False
+	old_w = window(old_in, old_out)
+	new_w = window(new_in, new_out)
+	return new_w[0] <= old_w[0] and new_w[1] >= old_w[1]
+
+
 def _classify_night_charge(row) -> date | None:
 	"""Strict allow-list (§3.1): return the service night date if row is a night charge, else None."""
 	if not cint(row.get("auto_posted")):
@@ -153,7 +165,12 @@ def _discover_stay_folios(res_name: str, *, prop: str | None = None, extra_folio
 			{"res": res_name},
 			as_dict=True,
 		)
-	return sorted({r["folio"] for r in rows if r.get("folio")} | {f for f in extra_folios if f})
+	found: set[str] = set()
+	for r in rows or ():
+		fname = r.get("folio") if isinstance(r, dict) else (r[0] if isinstance(r, (tuple, list)) and r else None)
+		if isinstance(fname, str) and fname:
+			found.add(fname)
+	return sorted(found | {f for f in extra_folios if f})
 
 
 def _load_stay_charges(res_name: str, *, folios=None, lock: bool = False, prop: str | None = None) -> list:
@@ -395,11 +412,15 @@ def plan(
 				"credit": Decimal(0),
 				"overage": Decimal(0),
 				"repost": Decimal(0),
+				"delta_net": Decimal(0),
+				"delta_tax": Decimal(0),
 				"balance_before": e["folio_balance"],
 				"rows": [],
 			},
 		)
 		f_bucket["credit"] += e["total"]
+		f_bucket["delta_net"] -= e["amount"]
+		f_bucket["delta_tax"] -= e["tax"]
 		f_bucket["rows"].append(e["name"])
 
 		if e["closed"]:
@@ -445,12 +466,12 @@ def plan(
 		old_win = window(orig_in, orig_out)
 		try:
 			from kamra.packages import boundary_addon_repost_plan
-
+		except ImportError:
+			boundary_addon_repost_plan = None
+		if callable(boundary_addon_repost_plan):
 			repost_items = boundary_addon_repost_plan(
 				res, old_win, (win_start, win_end), reversed_keys=reversed_pkg_keys
 			)
-		except Exception:
-			repost_items = []
 	repost_key_set = {item["idempotency_key"] for item in repost_items}
 
 	# Account for consumed package allowances that _adjust_provision(..., 0, void=True)
@@ -475,7 +496,8 @@ def plan(
 			continue
 		tc = rpa.get("transaction_code")
 		gst_rate = _dec(frappe.db.get_value("Transaction Code", tc, "default_tax_rate") or 0) if tc else Decimal(0)
-		excess_tax = _quantize(excess_net * gst_rate / Decimal(100), unit)
+		excess_tax_raw = excess_net * gst_rate / Decimal(100)
+		excess_tax = _quantize(excess_tax_raw, unit)
 		excess_gross = excess_net + excess_tax
 		target = (
 			open_line_target(res, rpa.get("charge_type") or "Misc")
@@ -490,11 +512,15 @@ def plan(
 					"credit": Decimal(0),
 					"overage": Decimal(0),
 					"repost": Decimal(0),
+					"delta_net": Decimal(0),
+					"delta_tax": Decimal(0),
 					"balance_before": _dec(frappe.db.get_value("Folio", target, "balance") or 0),
 					"rows": [],
 				},
 			)
 			fb["overage"] += excess_gross
+			fb["delta_net"] += excess_net
+			fb["delta_tax"] += excess_tax_raw
 		total_overage += excess_gross
 		overage_token_pairs.append((key, _dec_str(excess_net)))
 		overage_notices.append({
@@ -519,11 +545,15 @@ def plan(
 				"credit": Decimal(0),
 				"overage": Decimal(0),
 				"repost": Decimal(0),
+				"delta_net": Decimal(0),
+				"delta_tax": Decimal(0),
 				"balance_before": _dec(frappe.db.get_value("Folio", target, "balance") or 0),
 				"rows": [],
 			},
 		)
 		fb["repost"] += item["gross"]
+		fb["delta_net"] += _dec(item["amount"])
+		fb["delta_tax"] += _dec(item["amount"]) * _dec(item.get("gst_rate") or 0) / Decimal(100)
 		total_repost += item["gross"]
 		repost_token_triples.append((item["idempotency_key"], item["stay_date"], _dec_str(item["gross"])))
 		repost_notices.append({
@@ -551,6 +581,9 @@ def plan(
 		for n in nights_map.values()
 	]
 
+	charge_totals_fn = getattr(folio_mod, "_charge_totals", None)
+	rounded_grand_fn = getattr(folio_mod, "_rounded_grand_total", None)
+	closed_folios = {b["folio"] for b in blocked if b["code"] == "KMR-STAY-003"}
 	by_folio_out = []
 	for fname in sorted(by_folio_map):
 		fb = by_folio_map[fname]
@@ -558,7 +591,24 @@ def plan(
 		overage_q = _quantize(fb["overage"], unit)
 		repost_q = _quantize(fb["repost"], unit)
 		bal_before = _quantize(fb["balance_before"], unit)
-		bal_after = _quantize(bal_before - credit_q + overage_q + repost_q, unit)
+		if (
+			fb["delta_tax"] != 0
+			and fname not in closed_folios
+			and callable(charge_totals_fn)
+			and callable(rounded_grand_fn)
+			and frappe.db.exists("Folio", fname)
+		):
+			fdoc = frappe.get_doc("Folio", fname)
+			cur_charges, cur_tax = charge_totals_fn(fdoc.charges)
+			before_grand = (
+				_dec(fdoc.grand_total)
+				if fdoc.get("grand_total") is not None
+				else rounded_grand_fn(fdoc, cur_charges, cur_tax)
+			)
+			after_grand = rounded_grand_fn(fdoc, cur_charges + fb["delta_net"], cur_tax + fb["delta_tax"])
+			bal_after = _quantize(bal_before + after_grand - before_grand, unit)
+		else:
+			bal_after = _quantize(bal_before - credit_q + overage_q + repost_q, unit)
 		refund_due = max(Decimal(0), -bal_after)
 		entry_out = {
 			"folio": fname,
@@ -770,15 +820,18 @@ def guard(doc) -> None:
 		return
 	if not doc.get("check_in_date") or not doc.get("check_out_date"):
 		return
+	# Pure extensions and unchanged windows cannot strand any existing stay night outside the new window (R1 P1-2 / R2 P2-A).
+	if is_pure_extension(prev.check_in_date, prev.check_out_date, doc.check_in_date, doc.check_out_date):
+		doc.flags.pop("kamra_stay_locked_folios", None)
+		return
 	old_win = window(prev.check_in_date, prev.check_out_date)
 	new_win = window(doc.check_in_date, doc.check_out_date)
-	# Pure extensions and unchanged windows cannot strand any existing stay night outside the new window (R1 P1-2).
-	if new_win[0] <= old_win[0] and new_win[1] >= old_win[1]:
-		return
 
 	# Always lock before re-planning on a date contraction/shift so concurrent
 	# advance-bill or folio-close transactions serialize cleanly (I1 / K1-27).
-	folios = lock_stay_folios(doc.name, prop=doc.get("property"))
+	# Reuse folios already locked in this same transaction by _amend_dates (R2 P3-4).
+	locked_folios = doc.flags.pop("kamra_stay_locked_folios", None)
+	folios = locked_folios if locked_folios is not None else lock_stay_folios(doc.name, prop=doc.get("property"))
 	p = plan(
 		doc,
 		doc.check_in_date,

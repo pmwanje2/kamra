@@ -12031,13 +12031,23 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	doc = frappe.get_doc("Reservation", reservation)
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
+	orig_in, orig_out = doc.check_in_date, doc.check_out_date
 	plan = _plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date)
 	pv = _reprice_preview(doc, check_in_date=check_in_date,
 	                      check_out_date=check_out_date, **_party(adults, children), **plan)
 	from kamra import stay_window
-	billed_nights = stay_window.redact_plan_for_caller(
-		stay_window.plan(doc, check_in_date, check_out_date)
-	)
+	if stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
+		billed_nights = None
+	else:
+		billed_nights = stay_window.redact_plan_for_caller(
+			stay_window.plan(
+				doc,
+				check_in_date,
+				check_out_date,
+				old_check_in=orig_in,
+				old_check_out=orig_out,
+			)
+		)
 	return {**pv, "billed_nights": billed_nights, **_repriced_governance(doc),
 	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"], staff_beneficiary=doc.get("staff_beneficiary"))
 	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category,
@@ -12183,7 +12193,8 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	early check-out shortens a stay through it)."""
 	if doc.status not in ("Confirmed", "Checked In"):
 		frappe.throw("Only active reservations can be amended.")
-	old = f"{doc.check_in_date}→{doc.check_out_date}"
+	orig_in, orig_out = doc.check_in_date, doc.check_out_date
+	old = f"{orig_in}→{orig_out}"
 	old_party = f"{cint(doc.adults)}+{cint(doc.children)}"
 	old_plan = doc.get("rate_plan")
 	old_amount = float(doc.amount_after_tax or 0)
@@ -12192,11 +12203,18 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 		                 check_out_date=check_out_date, **(party or {}), **(plan or {})),
 		confirm_price)
 	from kamra import stay_window
-	sw_plan = stay_window.plan(doc, check_in_date, check_out_date)
-	if sw_plan:
-		from kamra.authz import require_cashier_pin
-		require_cashier_pin(doc.property, pin)
-		stay_window.lock_stay_folios(doc.name)
+	if not stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
+		sw_plan = stay_window.plan(
+			doc,
+			check_in_date,
+			check_out_date,
+			old_check_in=orig_in,
+			old_check_out=orig_out,
+		)
+		if sw_plan:
+			from kamra.authz import require_cashier_pin
+			require_cashier_pin(doc.property, pin)
+			doc.flags.kamra_stay_locked_folios = stay_window.lock_stay_folios(doc.name, prop=doc.property)
 	doc.flags.stay_reversal_path = True
 	doc.flags.stay_reversal = {
 		"token": confirm_reversal,
