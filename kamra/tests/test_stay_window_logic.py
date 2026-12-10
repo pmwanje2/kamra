@@ -606,6 +606,94 @@ class StayWindowSitelessTest(unittest.TestCase):
 			self.assertEqual(staged["plan"]["token"], pv["token"])
 			self.assertEqual(staged["plan"]["repost_total"], 90000)
 
+	def test_r2_p1_a_preview_source_captures_old_dates_before_reprice(self):
+		"""R2 P1-A: amend_stay_preview captures orig check_in/check_out before _reprice_preview mutates doc."""
+		api_src = (ROOT / "kamra" / "api.py").read_text(encoding="utf-8")
+		start = api_src.index("def amend_stay_preview(")
+		end = api_src.index("\ndef _is_tariff_target_plan(", start)
+		body = api_src[start:end]
+		self.assertIn("old_check_in=", body)
+		self.assertIn("old_check_out=", body)
+		self.assertIn("is_pure_extension", body)
+
+	def test_r2_p2_a_pure_extension_helper_and_amend_dates_guard(self):
+		"""R2 P2-A: is_pure_extension detects pure extensions; _amend_dates skips plan/PIN/locks on pure extensions."""
+		_frappe, modules = _load_stay_window(sql_rows=[])
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			self.assertTrue(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-11", "2031-03-15"))
+			self.assertTrue(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-10", "2031-03-13"))
+			self.assertTrue(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-11", "2031-03-13"))
+			self.assertFalse(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-11", "2031-03-12"))
+			self.assertFalse(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-12", "2031-03-15"))
+
+		api_src = (ROOT / "kamra" / "api.py").read_text(encoding="utf-8")
+		start = api_src.index("def _amend_dates(")
+		end = api_src.index("\n@frappe.whitelist(", start)
+		body = api_src[start:end]
+		self.assertIn("is_pure_extension", body)
+
+	def test_r2_p2_b_discover_stay_folios_handles_tuple_sql_stub(self):
+		"""R2 P2-B: _discover_stay_folios handles tuple rows like [(0,)] from siteless harnesses."""
+		frappe, modules = _load_stay_window(sql_rows=[])
+		frappe.db.sql = lambda *a, **kw: [(0,)]
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			self.assertEqual(sw._discover_stay_folios("RES-001", prop="Harbour View Lodge"), [])
+
+	def test_r2_p3_1_fractional_tax_document_level_rounding_matches_folio(self):
+		"""R2 P3-1: Fractional tax (Breakfast 25,035 @ 18% = 4,506.3) matches folio document-level rounding (429,541)."""
+		from decimal import Decimal
+		rows = [
+			_row(name="FC-R1", stay_date="2031-03-12", charge_type="Room", amount=400000, gst_rate=0, total=400000, folio_balance=859083),
+			_row(name="FC-B1", stay_date="2031-03-12", charge_type="Allowance", transaction_code="1400",
+			     idempotency_key="pkg:RES-001:EL-B:2031-03-12", amount=25035, gst_rate=18, total=29541.3, folio_balance=859083),
+			_row(name="FC-R2", stay_date="2031-03-13", charge_type="Room", amount=400000, gst_rate=0, total=400000, folio_balance=859083),
+			_row(name="FC-B2", stay_date="2031-03-13", charge_type="Allowance", transaction_code="1400",
+			     idempotency_key="pkg:RES-001:EL-B:2031-03-13", amount=25035, gst_rate=18, total=29541.3, folio_balance=859083),
+		]
+		frappe, modules = _load_stay_window(sql_rows=rows)
+		folio_doc = _AttrDict(
+			name="FOLIO-0001", property="Harbour View Lodge", status="Open",
+			grand_total=859083, balance=859083,
+			charges=[
+				_AttrDict(amount=400000, gst_rate=0),
+				_AttrDict(amount=25035, gst_rate=18),
+				_AttrDict(amount=400000, gst_rate=0),
+				_AttrDict(amount=25035, gst_rate=18),
+			],
+		)
+		frappe.db.exists = lambda dt, name=None: dt == "Folio" and name == "FOLIO-0001"
+		frappe.get_doc = lambda dt, name=None, **kw: folio_doc if dt == "Folio" else None
+		modules["kamra.folio"]._charge_totals = lambda charges: (
+			sum((Decimal(str(c.amount)) for c in charges), Decimal(0)),
+			sum((Decimal(str(c.amount)) * Decimal(str(c.gst_rate or 0)) / Decimal(100) for c in charges), Decimal(0)),
+		)
+		modules["kamra.folio"]._rounded_grand_total = lambda f, ch, tx: (ch + tx).quantize(Decimal("1"))
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+			                check_in_date="2031-03-12", check_out_date="2031-03-14")
+			p = sw.plan(res, "2031-03-12", "2031-03-13")
+			self.assertEqual(p["by_folio"][0]["balance_after"], 429541)
+
+	def test_r2_p3_3_boundary_repost_runtime_error_propagates(self):
+		"""R2 P3-3: Runtime errors in boundary_addon_repost_plan must not be silently swallowed."""
+		import types
+		rows = [_row(name="FC-1", stay_date="2031-03-13", charge_type="Room", amount=400000, total=400000)]
+		_frappe, modules = _load_stay_window(sql_rows=rows)
+		pkg_mod = types.ModuleType("kamra.packages")
+		def boom(*a, **kw):
+			raise RuntimeError("repost boom")
+		pkg_mod.boundary_addon_repost_plan = boom
+		modules["kamra.packages"] = pkg_mod
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+			                check_in_date="2031-03-12", check_out_date="2031-03-14")
+			with self.assertRaisesRegex(RuntimeError, "repost boom"):
+				sw.plan(res, "2031-03-12", "2031-03-13")
+
 
 if __name__ == "__main__":
 	unittest.main()

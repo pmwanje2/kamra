@@ -849,6 +849,64 @@ class TestStayWindowCore(AuditTestCase):
 		self.assertIn("KMR-STAY-003", msg)
 		self.assertIn("1,260,000", msg)
 
+	def test_k1_r2_pure_extension_with_pre_ks1_orphan_no_phantom_credit_or_pin(self):
+		"""R2 P2-A: Extending a stay that has a pre-K-S1 orphan night shows no phantom credit and needs no PIN/locks."""
+		from kamra import night_audit
+
+		self._set_business_date(d(-1))
+		res = make_reservation(PROP, self.rt, d(-1), d(1), status="Checked In", room=self.room)
+		ledger.force_advance_bill(res.name, nights="entire")
+		# Inject a pre-K-S1 orphan billed night outside the current window (d(3))
+		bill = frappe.get_doc("Folio", guest_folio(res.name))
+		bill.append("charges", {
+			"posting_date": d(-1), "stay_date": d(3), "charge_type": "Room",
+			"transaction_code": "1000", "description": "Pre-KS1 orphan night",
+			"qty": 1, "rate": 400000, "amount": 400000, "gst_rate": 0,
+			"auto_posted": 1, "reservation": res.name,
+		})
+		bill.save(ignore_permissions=True)
+		charges_before = len(bill.reload().charges)
+
+		self._set_business_date(TODAY)
+		frappe.db.set_value("Property", PROP, "require_cashier_pin", 1)
+		frappe.clear_document_cache("Property", PROP)
+
+		pv = api.amend_stay_preview(res.name, d(-1), d(2))
+		self.assertIsNone(pv["billed_nights"])
+		api.amend_stay(res.name, d(-1), d(2), confirm_price=1)
+		self.assertEqual(len(frappe.get_doc("Folio", bill.name).charges), charges_before)
+
+		# Also verify night_audit.auto_extend_departures extends without PIN error on a due-out orphan stay
+		self._set_business_date(d(2))
+		auditor = ensure_user("ut-ks1-r2-auditor@kamra.local", ["Night Auditor"])
+		frappe.set_user(auditor)  # nosemgrep: frappe-setuser -- test night auditor auto-extend
+		try:
+			out = night_audit.auto_extend_departures(PROP)
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
+		row = next(r for r in out["results"] if r["reservation"] == res.name)
+		self.assertTrue(row.get("extended"), row)
+		self.assertEqual(str(res.reload().check_out_date), d(3))
+
+	def test_k1_r2_fractional_tax_preview_matches_posted_balance_exact(self):
+		"""R2 P3-1: Preview balance_after matches posted folio balance to the minor unit with fractional tax."""
+		mp = frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Taxed Breakfast",
+			"package_elements": [{
+				"element_name": "Breakfast", "element_type": "Meal", "transaction_code": "1400",
+				"allowance_basis": "Per Room Night", "unit_allowance": 25035, "gst_rate": 18,
+				"included_in_rate": 0,
+			}],
+		}).insert(ignore_permissions=True)
+		res = make_reservation(PROP, self.rt, TODAY, d(2), status="Checked In", room=self.room,
+		                       meal_plan=mp.name, adults=1)
+		ledger.force_advance_bill(res.name, nights="entire")
+		bn = api.amend_stay_preview(res.name, TODAY, d(1))["billed_nights"]
+		self.assertEqual(bn["by_folio"][0]["balance_after"], 429541)
+		api.amend_stay(res.name, TODAY, d(1), confirm_price=1, confirm_reversal=bn["token"])
+		doc = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual(flt(doc.balance), bn["by_folio"][0]["balance_after"])
+
 
 class TestStayWindowConcurrency(IntegrationTestCase):
 	"""K1-27: Real two-connection races — amend vs advance-bill, and amend vs folio close."""
