@@ -167,3 +167,16 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Tambahan paket ({0}: {1}) akan dipindahkan ke {2} agar sesuai dengan masa inap yang dipersingkat.
 Service Night,Malam menginap
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: Di hotel ini, pengembalian deposit adalah permintaan pengembalian dana. Gunakan Deposit → Minta pengembalian dana; orang kedua menyetujuinya. Tidak ada dana yang dibayarkan."
+Confirm Held Booking on Advance Payment,Konfirmasi reservasi ditahan saat uang muka diterima
+Hold Release Fee Policy,Kebijakan biaya pelepasan tahanan
+Hold expired,Tahanan kedaluwarsa
+Hold limit exceeded,Batas waktu tahanan terlampaui
+Invalid hold expiry,Batas waktu tahanan tidak valid
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001: Pilih akhir tahanan setelah {0} dan paling lambat {1}.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002: Tahanan ini kedaluwarsa pada {0} dan menunggu pelepasan. Buat pemesanan baru atau lepaskan tahanan terlebih dahulu.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003: Tahanan ini sudah dibayar sebesar {0}. Konfirmasi pemesanan atau kembalikan pembayaran terlebih dahulu. Tidak ada perubahan.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004: Hanya pemesanan yang ditahan yang dapat dikonfirmasi atau diperpanjang di sini (status saat ini {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005: Tahanan dapat berlangsung paling lama {0} jam. Konfirmasi pemesanan saja.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Tahanan kedaluwarsa dengan pembayaran {0}. Konfirmasi pemesanan atau kembalikan pembayaran sebelum melepaskan. Tidak ada perubahan.
+Not a held booking,Bukan pemesanan yang ditahan
+Payment held on reservation,Pembayaran ditahan pada reservasi

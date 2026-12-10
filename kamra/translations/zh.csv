@@ -2498,3 +2498,16 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,套餐附加项（{0}：{1}）将移至 {2} 以匹配缩短后的入住日期。
 Service Night,住宿夜
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,KMR-DEP-001：本酒店的押金退还需提交退款申请。请使用「押金 → 申请退款」，由第二人审批。目前未支付任何款项。
+Confirm Held Booking on Advance Payment,收到预付款时确认预留预订
+Hold Release Fee Policy,释放预留的费用政策
+Hold expired,预留已过期
+Hold limit exceeded,超出预留时长上限
+Invalid hold expiry,无效的预留截止时间
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001：请选择晚于 {0} 且不晚于 {1} 的预留截止时间。
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002：此预留已于 {0} 过期并等待释放。请新建预订或先释放该预留。
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003：此预留已付款 {0}。请确认预订或先退还款项。未做任何更改。
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004：此处仅可确认或延长预留预订（当前状态为 {0}）。
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005：预留最长可持续 {0} 小时。请改为确认预订。
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006：预留已过期且已付款 {0}。请在释放前确认预订或退还款项。未做任何更改。
+Not a held booking,非预留预订
+Payment held on reservation,预订中保留有付款

@@ -7986,7 +7986,7 @@
   "No charge.": "不收费。",
   "No charge - releasing this hold returns the room to inventory.": "不收费——释放此保留将把客房退回可售库存。",
   "Held · until {time}": "预留 · 截至 {time}",
-  "Pending Payment · until {time}": "待付款 · 截至 {time}",
+  "Pending payment · until {time}": "待付款 · 截至 {time}",
   "Held reservation": "预留预订",
   "Pending payment hold": "待付款预留",
   "Confirm hold": "确认预留",

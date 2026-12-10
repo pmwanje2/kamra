@@ -8016,7 +8016,7 @@
   "No charge.": "بدون رسوم.",
   "No charge - releasing this hold returns the room to inventory.": "بدون رسوم - إلغاء هذا الحجز المؤقت يعيد الغرفة إلى المخزون.",
   "Held · until {time}": "مؤقت · حتى {time}",
-  "Pending Payment · until {time}": "بانتظار الدفع · حتى {time}",
+  "Pending payment · until {time}": "بانتظار الدفع · حتى {time}",
   "Held reservation": "حجز مؤقت",
   "Pending payment hold": "حجز مؤقت بانتظار الدفع",
   "Confirm hold": "تأكيد الحجز المؤقت",

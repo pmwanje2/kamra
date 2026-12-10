@@ -8493,7 +8493,7 @@
   "No charge.": "Sans frais.",
   "No charge - releasing this hold returns the room to inventory.": "Sans frais : libérer cette option remet la chambre en vente.",
   "Held · until {time}": "En option · jusqu’à {time}",
-  "Pending Payment · until {time}": "Paiement en attente · jusqu’à {time}",
+  "Pending payment · until {time}": "Paiement en attente · jusqu’à {time}",
   "Held reservation": "Réservation en option",
   "Pending payment hold": "Option en attente de paiement",
   "Confirm hold": "Confirmer l’option",

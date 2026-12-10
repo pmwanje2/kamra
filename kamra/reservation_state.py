@@ -126,38 +126,86 @@ def _parse_time_hms(val) -> tuple[int, int, int]:
 	return 14, 0, 0
 
 
-def _parse_requested_datetime(requested):
+def _resolve_hold_zone(property: str | None):
+	import datetime as dt
+	from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+	from frappe.utils import get_system_timezone
+
+	if property:
+		from kamra.no_show import property_timezone
+
+		zone = property_timezone(property)
+		if zone is not None:
+			return zone
+	try:
+		tz_name = (get_system_timezone() or "").strip()
+		return ZoneInfo(tz_name) if tz_name else dt.timezone.utc
+	except (ZoneInfoNotFoundError, ValueError, AttributeError):
+		return dt.timezone.utc
+
+
+def hold_now(property: str | None):
+	"""Naive wall-clock datetime aligned to the property's timezone when configured."""
+	from frappe.utils import get_datetime, now_datetime
+
+	if property:
+		from kamra.no_show import property_now
+
+		return get_datetime(property_now(property))
+	return get_datetime(now_datetime())
+
+
+def _parse_requested_datetime(requested, property: str | None = None):
 	import datetime as dt
 
 	from frappe.utils import get_datetime
 
+	parsed = None
 	if isinstance(requested, dt.datetime):
-		return requested
-	raw = str(requested).strip()
-	if "T" in raw:
-		raw = raw.replace("T", " ")
-	if raw.endswith("Z"):
-		raw = raw[:-1]
-	if len(raw) == 16:
-		raw += ":00"
-	return get_datetime(raw)
+		parsed = requested
+	elif isinstance(requested, str):
+		raw = requested.strip()
+		if not raw:
+			raise ValueError("Empty hold expiry")
+		try:
+			parsed = dt.datetime.fromisoformat(raw)
+		except ValueError:
+			# Do not silently pass malformed explicit-offset / Z strings to permissive parsers.
+			if any(ch in raw for ch in ("Z", "z", "+")) or (len(raw) > 10 and "-" in raw[10:]):
+				raise
+			candidate = raw.replace("T", " ")
+			if len(candidate) == 16:
+				candidate += ":00"
+			parsed = get_datetime(candidate)
+	else:
+		raise ValueError("Invalid hold expiry type")
+
+	if not isinstance(parsed, dt.datetime):
+		raise ValueError("Invalid hold expiry")
+	if parsed.tzinfo is not None:
+		zone = _resolve_hold_zone(property)
+		parsed = parsed.astimezone(zone).replace(tzinfo=None)
+	return parsed
 
 
 def desk_hold_expiry(property: str | None, requested=None, *, check_in_date=None):
 	"""Compute and validate a desk Held booking's expiry datetime.
 
-	Default is now + Property.hold_minutes (fallback DEFAULT_HOLD_MINUTES).
-	Explicit overrides must lie in [now + 5 min, min(now + 10080 min, arrival_dt)],
-	where arrival_dt = check_in_date + Property.checkin_time (or the default window
-	for a same-day late hold whose arrival_dt <= now).
+	Default is min(now + Property.hold_minutes, upper_cap) in property local time.
+	Explicit overrides must lie in [now + 5 min, upper_cap], where:
+	- arrival_dt = check_in_date + Property.checkin_time
+	- if arrival_dt >= now + 5 min: upper_cap = min(arrival_dt, now + 10080 min)
+	- if arrival_dt < now + 5 min (same-day near/late arrival):
+	  upper_cap = min(now + 10080 min, max(23:59 on check_in_date, now + 5 min)).
 	"""
 	import datetime as dt
 
 	import frappe
 	from frappe import _
-	from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
+	from frappe.utils import add_to_date, get_datetime, getdate
 
-	now = get_datetime(now_datetime())
+	now = hold_now(property)
 	prop = (
 		frappe.db.get_value("Property", property, ["hold_minutes", "checkin_time"], as_dict=True) or {}
 		if property
@@ -165,30 +213,33 @@ def desk_hold_expiry(property: str | None, requested=None, *, check_in_date=None
 	)
 	default_mins = int(prop.get("hold_minutes") or DEFAULT_HOLD_MINUTES)
 	default_mins = max(MIN_HOLD_MINUTES, min(MAX_HOLD_MINUTES, default_mins))
-	default_dt = get_datetime(add_to_date(now, minutes=default_mins))
-
-	if requested in (None, ""):
-		return default_dt
-
+	raw_default_dt = get_datetime(add_to_date(now, minutes=default_mins))
 	min_dt = get_datetime(add_to_date(now, minutes=MIN_HOLD_MINUTES))
 	max_cap_dt = get_datetime(add_to_date(now, minutes=MAX_HOLD_MINUTES))
 
 	arrival_dt = None
+	end_of_arrival_day = None
 	if check_in_date:
 		ci = getdate(check_in_date)
 		h, m, s = _parse_time_hms(prop.get("checkin_time"))
 		arrival_dt = dt.datetime(ci.year, ci.month, ci.day, h, m, s)
+		end_of_arrival_day = dt.datetime(ci.year, ci.month, ci.day, 23, 59, 0)
 
-	if arrival_dt is not None and arrival_dt <= now:
-		upper_cap, cap_source = default_dt, "default"
+	if arrival_dt is not None and arrival_dt < min_dt:
+		upper_cap = min(max_cap_dt, max(end_of_arrival_day, min_dt))
+		cap_source = "arrival"
 	elif arrival_dt is not None and arrival_dt < max_cap_dt:
 		upper_cap, cap_source = arrival_dt, "arrival"
 	else:
 		upper_cap, cap_source = max_cap_dt, "max"
 
+	default_dt = min(raw_default_dt, upper_cap)
+	if requested in (None, ""):
+		return default_dt
+
 	fmt = lambda d: d.strftime("%Y-%m-%d %H:%M")  # noqa: E731
 	try:
-		req_dt = _parse_requested_datetime(requested)
+		req_dt = _parse_requested_datetime(requested, property)
 	except Exception:
 		frappe.throw(
 			_("KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.").format(
@@ -221,22 +272,38 @@ def desk_hold_expiry(property: str | None, requested=None, *, check_in_date=None
 	return req_dt
 
 
+def _security_deposit_held_amount(sd) -> float:
+	"""Return net refundable security deposit balance (0 once refunded or withheld)."""
+	if not sd:
+		return 0.0
+	collected = float(sd.get("collected_amount") or 0)
+	withheld = float(sd.get("withheld_amount") or 0)
+	refunded = float(sd.get("refunded_amount") or 0)
+	has_bal = sd.get("balance") is not None
+	bal = max(0.0, float(sd.get("balance") or 0)) if has_bal else None
+	if withheld > 0 or refunded > 0:
+		net = max(0.0, collected - withheld - refunded)
+		held = min(bal, net) if bal is not None else net
+	else:
+		held = bal if bal is not None else max(0.0, collected)
+	return round(max(0.0, held), 6)
+
+
 def hold_money_held(res) -> tuple[bool, float]:
-	"""Return (has_money, total_paid) when a hold carries advance or security deposit."""
+	"""Return (has_money, total_paid) when a hold carries net advance or security deposit."""
 	import frappe
 
-	advance = float(res.get("advance_paid") or 0)
-	sd_collected = 0.0
+	advance = max(0.0, float(res.get("advance_paid") or 0))
+	sd_held = 0.0
 	if res.get("name") and frappe.db.exists("DocType", "Security Deposit"):
-		sd_collected = float(
-			frappe.db.get_value(
-				"Security Deposit",
-				{"reservation": res.name},
-				"collected_amount",
-			)
-			or 0
+		sd = frappe.db.get_value(
+			"Security Deposit",
+			{"reservation": res.name},
+			["balance", "collected_amount", "withheld_amount", "refunded_amount"],
+			as_dict=True,
 		)
-	total = advance + sd_collected
+		sd_held = _security_deposit_held_amount(sd)
+	total = round(advance + sd_held, 6)
 	return total > 0, total
 
 
@@ -311,8 +378,11 @@ HOLD_EXPIRY_REASON = "Other"
 HOLD_EXPIRY_NOTE = "Hold / payment window expired"
 
 
-def _record_paid_hold_expiry_alert(doc, total_paid: float) -> None:
-	"""Record a KMR-HOLD-006 alert/trace when an expired hold carries money."""
+def _record_paid_hold_expiry_alert(doc, total_paid: float) -> bool:
+	"""Record a KMR-HOLD-006 alert/trace when an expired hold carries money.
+
+	Returns True if a new alert/action log was written, False when already alerted.
+	"""
 	import frappe
 	from frappe import _
 
@@ -357,6 +427,125 @@ def _record_paid_hold_expiry_alert(doc, total_paid: float) -> None:
 			doc.property,
 			rationale=message,
 		)
+		return True
+	return False
+
+
+def _alerted_money_held_reservations() -> set[str]:
+	"""Reservations already carrying an active KMR-HOLD-006 alert AND still holding money.
+
+	Excluded from candidate selection so permanently stuck paid holds cannot starve
+	the limit=200 batch; if their advance/deposit is later refunded to 0, they drop
+	out of this set and become eligible for expiry again.
+	"""
+	import frappe
+
+	if not frappe.db.exists("DocType", "Guest Alert"):
+		return set()
+	alerted = [
+		n
+		for n in frappe.get_all(
+			"Guest Alert",
+			filters={"alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")},
+			pluck="reservation",
+			limit_page_length=0,
+		)
+		if n
+	]
+	if not alerted:
+		return set()
+	adv_paid = set(
+		frappe.get_all(
+			"Reservation",
+			filters={"name": ("in", alerted), "advance_paid": (">", 0)},
+			pluck="name",
+			limit_page_length=0,
+		)
+	)
+	sd_paid: set[str] = set()
+	if frappe.db.exists("DocType", "Security Deposit"):
+		for sd in frappe.get_all(
+			"Security Deposit",
+			filters={"reservation": ("in", alerted)},
+			fields=["reservation", "balance", "collected_amount", "withheld_amount", "refunded_amount"],
+			limit_page_length=0,
+		):
+			if _security_deposit_held_amount(sd) > 0 and sd.get("reservation"):
+				sd_paid.add(sd["reservation"])
+	return adv_paid | sd_paid
+
+
+def _select_expired_hold_candidates(site_now, *, limit: int = 200) -> list[str]:
+	"""Select up to `limit` expired holds deterministically without starvation.
+
+	Unpaid holds (advance_paid <= 0) are selected before unalerted paid holds,
+	both ordered by hold_expires_on ASC, name ASC. Already-alerted holds that
+	still carry money are excluded so they never crowd out the batch. Properties
+	with a configured timezone use their own property-local clock cutoff.
+	"""
+	import frappe
+	from frappe.utils import get_datetime
+
+	skip_names = sorted(_alerted_money_held_reservations())
+
+	tz_props = frappe.get_all(
+		"Property",
+		filters={"timezone": ("is", "set")},
+		fields=["name", "timezone"],
+		limit_page_length=0,
+	)
+	tz_cutoffs = {p["name"]: hold_now(p["name"]) for p in tz_props if (p.get("timezone") or "").strip()}
+
+	def _query_bucket(extra_filters: dict, cap: int) -> list[str]:
+		if cap <= 0:
+			return []
+		base_filters: dict = {
+			"status": ("in", ["Held", "Pending Payment"]),
+			**extra_filters,
+		}
+		if skip_names:
+			base_filters["name"] = ("not in", skip_names)
+
+		if not tz_cutoffs:
+			return frappe.get_all(
+				"Reservation",
+				filters={**base_filters, "hold_expires_on": ("<", site_now)},
+				pluck="name",
+				order_by="hold_expires_on asc, name asc",
+				limit=cap,
+			)
+
+		# Mix of timezone-configured properties and default-clock properties:
+		# query each cutoff accurately so a far-ahead timezone never misses expiries
+		# and a behind-UTC timezone never crowds out the batch with live holds.
+		collected: list[tuple[object, str]] = []
+		tz_names = sorted(tz_cutoffs)
+		for prop_name, prop_cutoff in tz_cutoffs.items():
+			for row in frappe.get_all(
+				"Reservation",
+				filters={**base_filters, "property": prop_name, "hold_expires_on": ("<", prop_cutoff)},
+				fields=["name", "hold_expires_on"],
+				order_by="hold_expires_on asc, name asc",
+				limit=cap,
+			):
+				collected.append((get_datetime(row["hold_expires_on"]), row["name"]))
+		for row in frappe.get_all(
+			"Reservation",
+			filters={**base_filters, "property": ("not in", tz_names), "hold_expires_on": ("<", site_now)},
+			fields=["name", "hold_expires_on"],
+			order_by="hold_expires_on asc, name asc",
+			limit=cap,
+		):
+			collected.append((get_datetime(row["hold_expires_on"]), row["name"]))
+		collected.sort(key=lambda pair: (pair[0], pair[1]))
+		return [name for _, name in collected[:cap]]
+
+	unpaid = _query_bucket({"advance_paid": ("<=", 0)}, limit)
+	if len(unpaid) >= limit:
+		return unpaid[:limit]
+	paid = _query_bucket({"advance_paid": (">", 0)}, limit - len(unpaid))
+	seen = set(unpaid)
+	return unpaid + [name for name in paid if name not in seen]
 
 
 def expire_holds() -> dict:
@@ -376,16 +565,13 @@ def expire_holds() -> dict:
 
 	if not frappe.db.has_column("Reservation", "hold_expires_on"):
 		return {"expired": 0}
-	now = get_datetime(now_datetime())
-	rows = frappe.get_all(
-		"Reservation",
-		filters={
-			"status": ("in", ["Held", "Pending Payment"]),
-			"hold_expires_on": ("<", now),
-		},
-		pluck="name",
-		limit=200,
-	)
+	site_now = get_datetime(now_datetime())
+	rows = _select_expired_hold_candidates(site_now, limit=200)
+	# Close the read-only candidate-selection snapshot before locking individual
+	# rows so each hold begins in a fresh transaction (MariaDB 11.8 safety).
+	frappe.db.rollback()
+	if not rows:
+		return {"expired": 0}
 	expired = 0
 	for name in rows:
 		try:
@@ -393,16 +579,20 @@ def expire_holds() -> dict:
 				doc = frappe.get_doc("Reservation", name, for_update=True)
 			# Re-check under the row lock in case another transaction confirmed,
 			# extended, or cancelled this hold after candidate selection.
+			res_now = hold_now(doc.property)
 			if (
 				doc.status not in ("Held", "Pending Payment")
 				or not doc.get("hold_expires_on")
-				or get_datetime(doc.hold_expires_on) >= now
+				or get_datetime(doc.hold_expires_on) >= res_now
 			):
+				frappe.db.rollback()
 				continue
 			has_money, total_paid = hold_money_held(doc)
 			if has_money:
-				_record_paid_hold_expiry_alert(doc, total_paid)
-				frappe.db.commit()  # nosemgrep: frappe-manual-commit -- per-hold transaction under MariaDB 11.8 snapshot isolation
+				if _record_paid_hold_expiry_alert(doc, total_paid):
+					frappe.db.commit()  # nosemgrep: frappe-manual-commit -- per-hold transaction under MariaDB 11.8 snapshot isolation
+				else:
+					frappe.db.rollback()
 				continue
 			frappe.flags.kamra_status_transition = True
 			frappe.flags.kamra_cancelling = True
@@ -411,7 +601,7 @@ def expire_holds() -> dict:
 			# specific cause goes in the free-text note
 			doc.cancellation_reason = HOLD_EXPIRY_REASON
 			doc.cancellation_note = HOLD_EXPIRY_NOTE
-			doc.cancelled_on = now
+			doc.cancelled_on = get_datetime(now_datetime())
 			doc.hold_expires_on = None
 			doc.save(ignore_permissions=True)
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- per-hold transaction under MariaDB 11.8 snapshot isolation; savepoints cannot recover ER_CHECKREAD (1020)

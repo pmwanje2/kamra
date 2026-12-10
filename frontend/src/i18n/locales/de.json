@@ -1474,7 +1474,7 @@
   "Held": "Gehalten",
   "Pending Payment": "Zahlung ausstehend",
   "Held · until {time}": "Gehalten · bis {time}",
-  "Pending Payment · until {time}": "Zahlung ausstehend · bis {time}",
+  "Pending payment · until {time}": "Zahlung ausstehend · bis {time}",
   "Held reservation": "Gehaltene Reservierung",
   "Pending payment hold": "Reservierung wartet auf Zahlung",
   "Confirm hold": "Reservierung bestätigen",

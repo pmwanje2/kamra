@@ -10,16 +10,16 @@ hold_expires_on are left untouched.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date
 
-from kamra.reservation_state import DEFAULT_HOLD_MINUTES, MAX_HOLD_MINUTES, MIN_HOLD_MINUTES
+from kamra.reservation_state import DEFAULT_HOLD_MINUTES, MAX_HOLD_MINUTES, MIN_HOLD_MINUTES, hold_now
 
 
 def execute():
 	if not frappe.db.has_column("Reservation", "hold_expires_on"):
 		return
-	now = now_datetime()
 	prop_minutes: dict[str, int] = {}
+	prop_now_cache: dict[str, object] = {}
 	last_name = ""
 	while rows := frappe.get_all(
 		"Reservation",
@@ -38,7 +38,8 @@ def execute():
 				raw = frappe.db.get_value("Property", prop, "hold_minutes") if prop else None
 				mins = int(raw or DEFAULT_HOLD_MINUTES)
 				prop_minutes[prop] = max(MIN_HOLD_MINUTES, min(MAX_HOLD_MINUTES, mins))
-			expiry = add_to_date(now, minutes=prop_minutes[prop])
+				prop_now_cache[prop] = hold_now(prop or None)
+			expiry = add_to_date(prop_now_cache[prop], minutes=prop_minutes[prop])
 			frappe.db.set_value(
 				"Reservation",
 				row["name"],

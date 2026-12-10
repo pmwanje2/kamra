@@ -3317,3 +3317,16 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,ستنتقل إضافة الباقة ({0}: {1}) إلى {2} لتتوافق مع الإقامة الأقصر.
 Service Night,ليلة الإقامة
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,KMR-DEP-001: في هذا الفندق، يتم استرداد مبلغ التأمين عبر طلب استرداد. استخدم التأمين ← طلب استرداد؛ ويوافق عليه شخص ثانٍ. لم يُدفع أي مبلغ.
+Confirm Held Booking on Advance Payment,تأكيد الحجز المؤقت عند استلام دفعة مقدمة
+Hold Release Fee Policy,سياسة رسوم تحرير الحجز المؤقت
+Hold expired,انتهت صلاحية الحجز المؤقت
+Hold limit exceeded,تم تجاوز الحد الأقصى لمدة الحجز المؤقت
+Invalid hold expiry,تاريخ انتهاء الحجز المؤقت غير صالح
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001: اختر نهاية للحجز المؤقت بعد {0} وفي موعد لا يتجاوز {1}.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002: انتهت صلاحية هذا الحجز المؤقت في {0} وهو بانتظار التحرير. أنشئ حجزاً جديداً أو حرّر الحجز المؤقت أولاً.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003: يحتوي هذا الحجز المؤقت على مبلغ مدفوع قدره {0}. أكّد الحجز أو استرد الدفعة أولاً. لم يتم إجراء أي تغيير.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004: يمكن تأكيد أو تمديد الحجوزات المؤقتة فقط هنا (هذا الحجز بحالة {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005: يمكن أن يستمر الحجز المؤقت لمدة أقصاها {0} ساعة. أكّد الحجز بدلاً من ذلك.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: انتهت صلاحية الحجز المؤقت مع وجود مبلغ مدفوع قدره {0}. أكّد الحجز أو استرد الدفعة قبل التحرير. لم يتم إجراء أي تغيير.
+Not a held booking,ليس حجزاً مؤقتاً
+Payment held on reservation,دفعة محتجزة على الحجز

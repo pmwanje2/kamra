@@ -8052,7 +8052,7 @@
   "No charge.": "Sin cargo.",
   "No charge - releasing this hold returns the room to inventory.": "Sin cargo: liberar esta reserva devuelve la habitación al inventario.",
   "Held · until {time}": "En espera · hasta {time}",
-  "Pending Payment · until {time}": "Pago pendiente · hasta {time}",
+  "Pending payment · until {time}": "Pago pendiente · hasta {time}",
   "Held reservation": "Reserva en espera",
   "Pending payment hold": "Reserva en espera de pago",
   "Confirm hold": "Confirmar reserva",

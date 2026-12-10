@@ -7911,7 +7911,7 @@
   "No charge.": "Sem cobrança.",
   "No charge - releasing this hold returns the room to inventory.": "Sem cobrança: liberar esta reserva devolve o quarto ao inventário.",
   "Held · until {time}": "Em espera · até {time}",
-  "Pending Payment · until {time}": "Pagamento pendente · até {time}",
+  "Pending payment · until {time}": "Pagamento pendente · até {time}",
   "Held reservation": "Reserva em espera",
   "Pending payment hold": "Reserva aguardando pagamento",
   "Confirm hold": "Confirmar reserva",

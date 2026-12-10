@@ -29,7 +29,7 @@ import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
 import CancelPanel from "../components/CancelPanel"
 import RoomChangeDialog from "../components/RoomChangeDialog"
-import { formatHoldExpiryForServer, formatLocalDateTimeInput } from "../lib/quickReservation"
+import { formatHoldExpiryForServer, formatHoldUntil, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { TapeUnassignedDock, type UnassignedBooking } from "../components/TapeUnassignedDock"
 import { TapeMobileCards, type RoomAttributeMeta } from "../components/TapeMobileCards"
 
@@ -62,13 +62,6 @@ interface TapeBooking {
 
 /** "14:30:00" → "14:30" for display. */
 const hhmm = (t?: string | null) => (t ? String(t).slice(0, 5) : "")
-
-/** Extract HH:MM from an ISO / Frappe datetime string like "2026-12-10 16:45:00". */
-function holdUntilHHMM(iso?: string | null): string {
-  if (!iso) return ""
-  const m = String(iso).match(/(\d{2}:\d{2})/)
-  return m ? m[1] : ""
-}
 
 function defaultExtendInput(current?: string | null): string {
   const m = String(current || "").match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
@@ -1388,7 +1381,11 @@ export default function TapeChart() {
                                     (c) => c.in_res === b.name || c.out_res === b.name)
                                   const roomDrop = dd?.mode === "move" && dd.room !== b.room
                                   const resizable = !b.is_day_use && !b.share_group_id
-                                  const holdUntil = holdUntilHHMM(b.hold_expires_on)
+                                  const holdUntil = formatHoldUntil(
+                                    b.hold_expires_on,
+                                    todayIso(),
+                                    uiDateLocale(moneyLocale()),
+                                  )
                                   const holdTag =
                                     b.status === "Held"
                                       ? holdUntil
@@ -1396,7 +1393,7 @@ export default function TapeChart() {
                                         : t("Held")
                                       : b.status === "Pending Payment"
                                         ? holdUntil
-                                          ? t("Pending Payment · until {time}", { time: holdUntil })
+                                          ? t("Pending payment · until {time}", { time: holdUntil })
                                           : t("Pending Payment")
                                         : ""
                                   return (
@@ -1676,7 +1673,13 @@ export default function TapeChart() {
                   </span>
                   {sel.hold_expires_on && (
                     <span className="text-xs font-medium text-secondary-ink tabular-nums">
-                      {t("Held · until {time}", { time: holdUntilHHMM(sel.hold_expires_on) })}
+                      {sel.status === "Pending Payment"
+                        ? t("Pending payment · until {time}", {
+                            time: formatHoldUntil(sel.hold_expires_on, todayIso(), uiDateLocale(moneyLocale())),
+                          })
+                        : t("Held · until {time}", {
+                            time: formatHoldUntil(sel.hold_expires_on, todayIso(), uiDateLocale(moneyLocale())),
+                          })}
                     </span>
                   )}
                 </div>

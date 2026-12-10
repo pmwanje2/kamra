@@ -3317,3 +3317,16 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,El complemento del paquete ({0}: {1}) se moverá al {2} para ajustarse a la estancia acortada.
 Service Night,Noche de estancia
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: En este hotel, el reembolso de un depósito es una solicitud de reembolso. Use Depósito → Solicitar reembolso; una segunda persona lo aprueba. No se pagó nada."
+Confirm Held Booking on Advance Payment,Confirmar reserva en espera al recibir un anticipo
+Hold Release Fee Policy,Política de cargos al liberar una reserva en espera
+Hold expired,Reserva en espera vencida
+Hold limit exceeded,Límite de reserva en espera excedido
+Invalid hold expiry,Vencimiento de reserva en espera no válido
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001: Elija un fin de reserva en espera después de {0} y a más tardar el {1}.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002: Esta reserva en espera venció a las {0} y está pendiente de liberación. Cree una nueva reserva o libere primero esta reserva en espera.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003: Esta reserva en espera tiene {0} pagado. Confirme la reserva o reembolse primero el pago. No se realizó ningún cambio.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004: Solo una reserva en espera puede confirmarse o ampliarse aquí (esta está en estado {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005: Una reserva en espera puede durar como máximo {0} horas. Confirme la reserva en su lugar.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: La reserva en espera venció con {0} pagado. Confirme la reserva o reembolse el pago antes de liberarla. No se realizó ningún cambio.
+Not a held booking,No es una reserva en espera
+Payment held on reservation,Pago retenido en la reserva

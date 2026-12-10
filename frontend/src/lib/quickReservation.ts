@@ -130,22 +130,93 @@ export function formatLocalDateTimeInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-export function defaultHoldExpiresOn(options: Options | null, now?: Date): string {
+function parseCheckInTimeHM(raw?: string | null): [number, number] {
+  const m = String(raw ?? "").trim().match(/^(\d{1,2}):(\d{2})/)
+  if (m) {
+    const h = Number(m[1])
+    const min = Number(m[2])
+    if (h >= 0 && h < 24 && min >= 0 && min < 60) return [h, min]
+  }
+  return [14, 0]
+}
+
+/**
+ * Mirror server `desk_hold_expiry` default clamping so the pre-filled UI default
+ * is always accepted by the server:
+ * - arrival >= now + 5m: cap default at min(arrival, now + 10080m)
+ * - arrival < now + 5m (same-day near/late arrival): cap at min(now + 10080m, max(23:59 on arrival date, now + 5m))
+ */
+export function defaultHoldExpiresOn(
+  options: Options | null,
+  now?: Date,
+  checkInDate?: string,
+): string {
   const rawMinutes = Number(options?.hold_minutes ?? 120)
   const mins = Number.isFinite(rawMinutes) ? Math.max(5, Math.min(10080, Math.round(rawMinutes))) : 120
   let base: Date
   if (now) {
     base = new Date(now.getTime())
   } else if (options?.property?.local_datetime) {
-    const m = options.property.local_datetime.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
+    const m = options.property.local_datetime.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/)
     base = m
-      ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]))
+      ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0))
       : new Date()
   } else {
     base = new Date()
   }
-  base.setMinutes(base.getMinutes() + mins)
-  return formatLocalDateTimeInput(base)
+  // datetime-local is minute-precision; round up partial seconds so default is never behind server now + 5m
+  if (base.getSeconds() > 0 || base.getMilliseconds() > 0) {
+    base.setMinutes(base.getMinutes() + 1, 0, 0)
+  } else {
+    base.setSeconds(0, 0)
+  }
+
+  const minMs = base.getTime() + 5 * 60_000
+  const maxCapMs = base.getTime() + 10080 * 60_000
+  const rawDefaultMs = base.getTime() + mins * 60_000
+
+  let upperCapMs = maxCapMs
+  const ciMatch = String(checkInDate ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (ciMatch) {
+    const ciY = Number(ciMatch[1])
+    const ciM = Number(ciMatch[2]) - 1
+    const ciD = Number(ciMatch[3])
+    const [h, min] = parseCheckInTimeHM(options?.property?.checkin_time)
+    const arrivalMs = new Date(ciY, ciM, ciD, h, min, 0, 0).getTime()
+    const endOfArrivalDayMs = new Date(ciY, ciM, ciD, 23, 59, 0, 0).getTime()
+    if (arrivalMs < minMs) {
+      upperCapMs = Math.min(maxCapMs, Math.max(endOfArrivalDayMs, minMs))
+    } else if (arrivalMs < maxCapMs) {
+      upperCapMs = arrivalMs
+    }
+  }
+
+  return formatLocalDateTimeInput(new Date(Math.min(rawDefaultMs, upperCapMs)))
+}
+
+/**
+ * Format a hold expiry timestamp for compact UI badges:
+ * - Same calendar date as referenceDate (default local today): "HH:MM"
+ * - Different calendar date (multi-day holds up to 7 days): "<short date> HH:MM"
+ */
+export function formatHoldUntil(
+  iso?: string | null,
+  referenceDate?: string,
+  dateLocale?: string | string[],
+): string {
+  if (!iso) return ""
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/)
+  if (!m) {
+    const fallback = String(iso).match(/(\d{2}:\d{2})/)
+    return fallback ? fallback[1] : ""
+  }
+  const datePart = `${m[1]}-${m[2]}-${m[3]}`
+  const timePart = m[4]
+  const today = referenceDate || todayPlus(0)
+  if (datePart === today) return timePart
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  const dayLabel = dt.toLocaleDateString(dateLocale || undefined, { day: "numeric", month: "short" })
+  return `${dayLabel} ${timePart}`
 }
 
 export function formatHoldExpiryForServer(value?: string | null): string | undefined {
@@ -263,6 +334,7 @@ export function bookingRequest(
   s: Stay,
   idempotencyKey?: string,
   quotes: QuickQuote[] = [],
+  options?: Options | null,
 ) {
   const rooms = s.rooms.map((r) => ({
     room_type: r.room_type,
@@ -288,7 +360,9 @@ export function bookingRequest(
   }
   const holdExpiresOn =
     s.mode === "Hold"
-      ? formatHoldExpiryForServer(s.hold_expires_on || defaultHoldExpiresOn(null))
+      ? formatHoldExpiryForServer(
+          s.hold_expires_on || defaultHoldExpiresOn(options ?? null, undefined, s.check_in_date),
+        )
       : undefined
   if (rooms.length > 1)
     return {

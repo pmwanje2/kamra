@@ -2175,7 +2175,7 @@
   "No charge - releasing this hold returns the room to inventory.": "Walang bayad - ibinabalik sa imbentaryo ang kuwarto kapag binitawan ang hold na ito.",
   "Pending Payment": "Naghihintay ng bayad",
   "Held · until {time}": "Naka-hold · hanggang {time}",
-  "Pending Payment · until {time}": "Naghihintay ng bayad · hanggang {time}",
+  "Pending payment · until {time}": "Naghihintay ng bayad · hanggang {time}",
   "Held reservation": "Naka-hold na reserbasyon",
   "Pending payment hold": "Hold na naghihintay ng bayad",
   "Confirm hold": "Kumpirmahin ang hold",

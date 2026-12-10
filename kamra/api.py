@@ -1102,10 +1102,19 @@ def _lock_reservation_for_inventory(reservation: str):
 
 
 def _assert_active_hold_not_expired(res) -> None:
-	if res.get("hold_expires_on") and get_datetime(res.hold_expires_on) <= get_datetime(now_datetime()):
+	from kamra.reservation_state import hold_money_held, hold_now
+
+	if res.get("hold_expires_on") and get_datetime(res.hold_expires_on) <= hold_now(res.property):
+		# Holds that already carry net payment/deposit are deliberately kept by expire_holds
+		# (KMR-HOLD-006) so the desk — or record_advance — can confirm or extend them.
+		has_money, _total = hold_money_held(res)
+		if has_money:
+			return
 		exp_str = get_datetime(res.hold_expires_on).strftime("%Y-%m-%d %H:%M")
 		frappe.throw(
-			_("KMR-HOLD-002: This hold expired at {0} and the room was released. Make a new booking.").format(exp_str),
+			_(
+				"KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first."
+			).format(exp_str),
 			title=_("Hold expired"),
 		)
 

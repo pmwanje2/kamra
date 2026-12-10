@@ -61,7 +61,19 @@ export default function QuickReservationDialog({
   const { status: pinStatus, ensureUnlocked } = useCashierAuth()
   const dialog = useRef<HTMLDivElement>(null)
   const nextId = useRef(2)
-  const change = (patch: Partial<Stay>) => set((prev) => ({ ...prev, ...patch }))
+  const holdExpiryEdited = useRef(Boolean(initial.hold_expires_on))
+  const change = (patch: Partial<Stay>) => {
+    if ("hold_expires_on" in patch) {
+      holdExpiryEdited.current = Boolean(patch.hold_expires_on)
+    }
+    set((prev) => {
+      const next = { ...prev, ...patch }
+      if ("check_in_date" in patch && !holdExpiryEdited.current && options) {
+        next.hold_expires_on = defaultHoldExpiresOn(options, undefined, next.check_in_date)
+      }
+      return next
+    })
+  }
   const foreign = s.mode === "Walk-in" && s.currency !== home ? s.currency : ""
   const fx = useSettlementQuote(property, foreign, s.payment_amount)
   useEffect(() => {
@@ -86,7 +98,9 @@ export default function QuickReservationDialog({
             check_out_date: shiftDate(date, initial.nights || 1),
             check_in_time: o.property?.checkin_time?.slice(0, 5) || "",
             check_out_time: o.property?.checkout_time?.slice(0, 5) || "",
-            hold_expires_on: prev.hold_expires_on || defaultHoldExpiresOn(o),
+            hold_expires_on: holdExpiryEdited.current
+              ? prev.hold_expires_on
+              : defaultHoldExpiresOn(o, undefined, date),
             rooms: prev.rooms.map((r) => ({
               ...r,
               room_type: r.room_type || o.room_types?.[0]?.name || "",
@@ -207,7 +221,7 @@ export default function QuickReservationDialog({
     setError("")
     try {
       if (s.mode === "Walk-in" && s.payment_amount > 0 && pinStatus?.required) await ensureUnlocked()
-      const req = bookingRequest(property, { ...s, quote_id: fx?.quote?.quote_id || "" }, key, rows)
+      const req = bookingRequest(property, { ...s, quote_id: fx?.quote?.quote_id || "" }, key, rows, options)
       const out = await call<{ reservation: string; deposit?: DepositState; skipped?: { reason: string }[] }>(
         req.method,
         req.args,
@@ -293,11 +307,15 @@ export default function QuickReservationDialog({
                   className={s.mode === mode ? "bg-accent-subtle text-accent-ink" : ""}
                   onClick={() => {
                     if (mode !== "Walk-in" || !options) {
-                      change(
-                        mode === "Hold" && !s.hold_expires_on
-                          ? { mode, hold_expires_on: defaultHoldExpiresOn(options) }
-                          : { mode },
-                      )
+                      if (mode === "Hold" && !holdExpiryEdited.current) {
+                        set((prev) => ({
+                          ...prev,
+                          mode,
+                          hold_expires_on: defaultHoldExpiresOn(options, undefined, prev.check_in_date),
+                        }))
+                      } else {
+                        change({ mode })
+                      }
                       return
                     }
                     const date = walkInArrival(options)

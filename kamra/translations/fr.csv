@@ -3444,7 +3444,7 @@ Hold expired,Option expirée
 Hold limit exceeded,Limite d'option dépassée
 Invalid hold expiry,Échéance d'option invalide
 KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001 : Choisissez une fin d'option après le {0} et au plus tard le {1}.
-KMR-HOLD-002: This hold expired at {0} and the room was released. Make a new booking.,KMR-HOLD-002 : Cette option a expiré à {0} et la chambre a été libérée. Créez une nouvelle réservation.
+KMR-HOLD-002: This hold expired at {0} and is awaiting release. Create a new booking or release the hold first.,KMR-HOLD-002 : Cette option a expiré à {0} et est en attente de libération. Créez une nouvelle réservation ou libérez d'abord l'option.
 "KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003 : Cette option comporte un paiement de {0}. Confirmez la réservation ou remboursez d'abord le paiement. Aucune modification n'a été apportée.
 KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004 : Seule une réservation en option peut être confirmée ou prolongée ici (celle-ci est {0}).
 KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005 : Une option peut durer au maximum {0} heures. Confirmez plutôt la réservation.

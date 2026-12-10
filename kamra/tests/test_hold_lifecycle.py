@@ -1274,6 +1274,8 @@ if not _HAS_FRAPPE:
 			store["security_deposits"]["RES-SD-CONF"] = {
 				"name": "SD-CONF",
 				"reservation": "RES-SD-CONF",
+				"status": "Collected",
+				"required_amount": 500.0,
 				"collected_amount": 500.0,
 				"refunded_amount": 0.0,
 				"withheld_amount": 0.0,

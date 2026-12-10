@@ -1474,7 +1474,7 @@
   "Held": "Ditahan",
   "Pending Payment": "Menunggu pembayaran",
   "Held · until {time}": "Ditahan · hingga {time}",
-  "Pending Payment · until {time}": "Menunggu pembayaran · hingga {time}",
+  "Pending payment · until {time}": "Menunggu pembayaran · hingga {time}",
   "Held reservation": "Reservasi ditahan",
   "Pending payment hold": "Tahanan menunggu pembayaran",
   "Confirm hold": "Konfirmasi tahanan",
