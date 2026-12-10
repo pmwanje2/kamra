@@ -555,6 +555,54 @@ class TestCollectionBasis(AuditTestCase):
 					)
 					self.assertEqual(result["warnings"], [])
 
+	def test_transfer_class_is_not_the_underlying_tender(self):
+		outlet = dict(outlet="bar", name="Bar", bills=1, food=0, beverage=0, total=0)
+		for mode, provider_class, field in (
+			("Cash", "folio_transfer", "direct_payments"),
+			("Corporate terminal", "Folio Transfer", "direct_bill"),
+			("Outlet entitlement", "package_allowance", "package_allowance_applied"),
+		):
+			raw = {
+				"outlets": [{**outlet, field: 77}],
+				"payments_by_mode": [tender(mode, 77, transfer_group_key="T", **{"class": provider_class})],
+			}
+			with patch(
+				"kamra.collection_basis.payment_tender_types",
+				return_value={"Corporate terminal": "direct_bill"},
+			):
+				direct = collections(PROP_A, TODAY, TODAY, raw)
+				bridge, normalized = self.bridge_and_summary_reports(raw)
+			for path, result in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+				with self.subTest(path=path, mode=mode):
+					self.assertEqual((result["outlets"], result["total"]), (0, 0))
+					self.assertEqual(
+						result["transfers"],
+						[{"mode": "Folio Transfer", "class": "folio_transfer", "amount": 77, "txns": 1}],
+					)
+					self.assertEqual(result["warnings"], [])
+
+	def test_partial_transfer_aggregate_aliases(self):
+		outlet = dict(outlet="bar", name="Bar", bills=1, food=0, beverage=0, total=0)
+		for mode, canonical, alias in (
+			("Direct Bill", "direct_bill", "to_company"),
+			("Package Allowance", "package_allowance_applied", "package_allowance"),
+		):
+			for amounts in ({alias: 100}, {canonical: 100}, {canonical: 100, alias: 120}):
+				raw = {
+					"outlets": [{**outlet, **amounts}],
+					"payments_by_mode": [tender(mode, 77, transfer_group_key="T")],
+				}
+				direct = collections(PROP_A, TODAY, TODAY, raw)
+				bridge, normalized = self.bridge_and_summary_reports(raw)
+				for path, result in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+					with self.subTest(path=path, amounts=amounts):
+						self.assertEqual((result["outlets"], result["total"]), (0, 0))
+						self.assertCountEqual(
+							[(r["mode"], r["amount"], r["txns"]) for r in result["transfers"]],
+							[("Folio Transfer", 77, 1), (mode, 23, 0)],
+						)
+						self.assertEqual(result["warnings"], [])
+
 	def test_transfer_markers(self):
 		for fields in (
 			{"reference": "city-ledger:AR"},
