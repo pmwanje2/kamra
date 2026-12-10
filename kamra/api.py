@@ -12035,7 +12035,9 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	pv = _reprice_preview(doc, check_in_date=check_in_date,
 	                      check_out_date=check_out_date, **_party(adults, children), **plan)
 	from kamra import stay_window
-	billed_nights = stay_window.plan(doc, check_in_date, check_out_date)
+	billed_nights = stay_window.redact_plan_for_caller(
+		stay_window.plan(doc, check_in_date, check_out_date)
+	)
 	return {**pv, "billed_nights": billed_nights, **_repriced_governance(doc),
 	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"], staff_beneficiary=doc.get("staff_beneficiary"))
 	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category,
@@ -15623,6 +15625,9 @@ def _each_room(rows: list, fn) -> dict:
 		except Exception as e:
 			frappe.db.rollback(save_point=sp)
 			frappe.clear_messages()
+			resp = getattr(frappe.local, "response", None)
+			if isinstance(resp, dict):
+				resp.pop("refusal", None)
 			results.append({"reservation": r.name, "error": str(e)})
 	return {"results": results}
 

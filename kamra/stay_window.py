@@ -27,6 +27,16 @@ _CORE_NIGHT_TYPES = frozenset(("Room", "Room Levy", "Extra Guests", "Meal Plan")
 _EXCLUDED_CHARGE_TYPES = frozenset(("Allowance", "Discount", "Early Departure", "Opening Balance"))
 _ACTIVE_STATUSES = frozenset(("Confirmed", "Held", "Pending Payment", "Checked In"))
 _NIGHTLY_FIXED_RE = re.compile(r":(\d{4}-\d{2}-\d{2})$")
+_DEFAULT_NOT_VOIDED = (
+	"(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS "
+	"(SELECT 1 FROM `tabFolio Charge` v WHERE v.parent = fc.parent AND v.reversal_of = fc.name))"
+)
+
+
+def _fallback_line_tax(row, amt: Decimal) -> Decimal:
+	if cint(row.get("tax_as_posted")):
+		return _dec(row.get("gst_amount"))
+	return amt * _dec(row.get("gst_rate")) / Decimal(100)
 
 
 class StayWindowError(frappe.ValidationError):
@@ -72,17 +82,17 @@ def _classify_night_charge(row) -> date | None:
 	fc_key = row.get("fixed_charge_key") or ""
 	if fc_key.endswith((":arrival", ":departure")):
 		return None
-	ct = row.get("charge_type") or ""
-	if ct in _EXCLUDED_CHARGE_TYPES:
-		return None
-
 	# 1. Nightly fixed charge (fc:<res>:<row>:YYYY-MM-DD)
 	m = _NIGHTLY_FIXED_RE.search(fc_key)
 	if m:
 		return getdate(m.group(1))
-	# 2. Package element (pkg:*) with stay_date set
+	# 2. Package element (pkg:*) with stay_date set — checked BEFORE _EXCLUDED_CHARGE_TYPES
+	#    because stock package code 1400 carries charge_type == "Allowance" (ledger.py:77).
 	if idem.startswith("pkg:") and row.get("stay_date"):
 		return getdate(row.get("stay_date"))
+	ct = row.get("charge_type") or ""
+	if ct in _EXCLUDED_CHARGE_TYPES:
+		return None
 	# 3. Core nightly charge types
 	if ct in _CORE_NIGHT_TYPES:
 		night = row.get("stay_date") or row.get("posting_date")
@@ -112,18 +122,63 @@ def _payee_label(row) -> str:
 	return "Guest"
 
 
-def _load_stay_charges(res_name: str, *, lock: bool = False) -> list:
-	"""Load live (NOT_VOIDED) folio charges belonging to res_name across every folio.
+def _discover_stay_folios(res_name: str, *, prop: str | None = None, extra_folios=()) -> list[str]:
+	"""Plain non-locking discovery of folios carrying lines for res_name.
 
-	Uses an OR predicate rather than COALESCE(NULLIF(...)) so MariaDB can use
-	the reservation index on tabFolio Charge and tabFolio (§3.3).
+	Never takes FOR UPDATE locks on tabFolio Charge or unindexed columns so
+	other hotels' transactions are never blocked.
 	"""
-	from kamra.folio import NOT_VOIDED, sales_invoice_field
+	if prop:
+		rows = frappe.db.sql(
+			"""
+			SELECT DISTINCT fc.parent AS folio
+			FROM `tabFolio Charge` fc
+			JOIN `tabFolio` f ON f.name = fc.parent
+			WHERE f.property = %(prop)s AND fc.reservation = %(res)s
+			UNION
+			SELECT name AS folio FROM `tabFolio` WHERE reservation = %(res)s
+			""",
+			{"res": res_name, "prop": prop},
+			as_dict=True,
+		)
+	else:
+		rows = frappe.db.sql(
+			"""
+			SELECT DISTINCT fc.parent AS folio
+			FROM `tabFolio Charge` fc
+			WHERE fc.reservation = %(res)s
+			UNION
+			SELECT name AS folio FROM `tabFolio` WHERE reservation = %(res)s
+			""",
+			{"res": res_name},
+			as_dict=True,
+		)
+	return sorted({r["folio"] for r in rows if r.get("folio")} | {f for f in extra_folios if f})
+
+
+def _load_stay_charges(res_name: str, *, folios=None, lock: bool = False, prop: str | None = None) -> list:
+	"""Load live (NOT_VOIDED) folio charges belonging to res_name across its folios.
+
+	Always scopes by indexed ``fc.parent IN %(folios)s`` so ``FOR UPDATE`` locks
+	only this stay's folio rows, never scanning or locking other hotels' charges.
+	"""
+	import kamra.folio as folio_mod
+
+	not_voided = getattr(folio_mod, "NOT_VOIDED", _DEFAULT_NOT_VOIDED)
+	sales_inv_fn = getattr(folio_mod, "sales_invoice_field", lambda: [])
+
+	target_folios = (
+		sorted({f for f in folios if f})
+		if folios is not None
+		else _discover_stay_folios(res_name, prop=prop)
+	)
+	if not target_folios:
+		return []
 
 	get_meta = getattr(frappe, "get_meta", None)
 	has_source_ref = bool(get_meta and get_meta("Folio Charge").has_field("source_ref"))
 	source_ref_col = "fc.source_ref" if has_source_ref else "NULL AS source_ref"
-	sales_inv_col = "f.sales_invoice" if sales_invoice_field() else "NULL AS sales_invoice"
+	sales_inv_col = "f.sales_invoice" if sales_inv_fn() else "NULL AS sales_invoice"
 
 	sql = f"""
 		SELECT
@@ -141,39 +196,36 @@ def _load_stay_charges(res_name: str, *, lock: bool = False) -> list:
 			f.property AS folio_property, f.reservation AS folio_reservation
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON f.name = fc.parent
-		WHERE (fc.reservation = %(res)s
+		WHERE fc.parent IN %(folios)s
+		  AND (fc.reservation = %(res)s
 		       OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s))
-		  AND {NOT_VOIDED}
+		  AND {not_voided}
 		ORDER BY f.name ASC, fc.idx ASC, fc.name ASC
 	""" + (" FOR UPDATE" if lock else "")
-	return frappe.db.sql(sql, {"res": res_name}, as_dict=True)
+	return frappe.db.sql(sql, {"res": res_name, "folios": tuple(target_folios)}, as_dict=True)
 
 
-def lock_stay_folios(res_name: str, *, extra_folios=()) -> list[str]:
+def lock_stay_folios(res_name: str, *, prop: str | None = None, extra_folios=()) -> list[str]:
 	"""Lock Reservation, Group Booking, and every Folio carrying lines of this stay
 	in canonical _lock_folio_scope order (Property -> Reservation -> Group -> Folio)."""
 	from kamra.api import _lock_folio_scope
 
-	rows = frappe.db.sql(
-		"""
-		SELECT DISTINCT fc.parent AS folio
-		FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON f.name = fc.parent
-		WHERE fc.reservation = %(res)s
-		   OR (IFNULL(fc.reservation, '') = '' AND f.reservation = %(res)s)
-		UNION
-		SELECT name AS folio FROM `tabFolio` WHERE reservation = %(res)s
-		""",
-		{"res": res_name},
-		as_dict=True,
-	)
-	folios = sorted({r["folio"] for r in rows if r.get("folio")} | {f for f in extra_folios if f})
+	folios = _discover_stay_folios(res_name, prop=prop, extra_folios=extra_folios)
 	_lock_folio_scope(reservations=[res_name], folios=folios, lock_groups=True)
+	# Re-discover after acquiring Reservation lock in case a concurrent writer
+	# (e.g. force_advance_bill) opened a new folio right before our lock wait.
+	after = _discover_stay_folios(res_name, prop=prop, extra_folios=folios)
+	if set(after) - set(folios):
+		_lock_folio_scope(reservations=[res_name], folios=after, lock_groups=True)
+		return after
 	return folios
 
 
-def _build_token(res_name: str, win_start: date, win_end: date, bd_str: str, entries: list[dict]) -> str:
-	"""Deterministic sha256 over reservation, window, business_date and each affected line."""
+def _build_token(res_name: str, win_start: date, win_end: date, bd_str: str,
+                 entries: list[dict], *, overages: list[tuple[str, str]] = (),
+                 reposts: list[tuple[str, str, str]] = ()) -> str:
+	"""Deterministic sha256 over reservation, window, business_date, affected lines,
+	package overages and moved boundary add-ons."""
 	rows_sig = [
 		[
 			e["folio"],
@@ -192,6 +244,10 @@ def _build_token(res_name: str, win_start: date, win_end: date, bd_str: str, ent
 		"business_date": bd_str,
 		"rows": rows_sig,
 	}
+	if overages:
+		payload["overages"] = sorted(list(pair) for pair in overages)
+	if reposts:
+		payload["reposts"] = sorted(list(triple) for triple in reposts)
 	raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
 	return hashlib.sha256(raw).hexdigest()
 
@@ -202,14 +258,26 @@ def _money_out(val: Decimal, places: int):
 	return _round_currency(val, places)
 
 
-def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
+def plan(
+	res,
+	check_in,
+	check_out,
+	*,
+	lock: bool = False,
+	folios=None,
+	old_check_in=None,
+	old_check_out=None,
+) -> dict | None:
 	"""Night charges of this stay outside the new window, across every folio.
 
 	Reads only. Returns None when there is nothing outside the window.
 	"""
+	import kamra.folio as folio_mod
 	from kamra.business_date import get_business_date
-	from kamra.folio import _line_tax
-	from kamra.ledger import _currency_places
+	from kamra.ledger import _currency_places, _format_currency_amount
+
+	_line_tax = getattr(folio_mod, "_line_tax", _fallback_line_tax)
+	open_line_target = getattr(folio_mod, "open_line_target", None)
 
 	if isinstance(res, str):
 		res = frappe.get_doc("Reservation", res, for_update=lock)
@@ -219,14 +287,16 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 	places = _currency_places(res.property)
 	unit = Decimal(10) ** -places
 
-	all_rows = _load_stay_charges(res.name, lock=lock)
+	all_rows = _load_stay_charges(res.name, folios=folios, lock=lock, prop=res.get("property"))
 	entries: list[dict] = []
 	manual_notices: list[dict] = []
 	discount_notices: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
 
 	for row in all_rows:
 		ct = row.get("charge_type") or ""
-		if ct in ("Discount", "Allowance"):
+		idem = row.get("idempotency_key") or ""
+		# Stock package code 1400 carries charge_type == "Allowance" — never misroute pkg: rows into discount notices.
+		if ct in ("Discount", "Allowance") and not idem.startswith("pkg:"):
 			amt = _dec(row.get("amount"))
 			tax = _line_tax(row, amt)
 			discount_notices[(row.folio, ct)] += amt + tax
@@ -282,7 +352,7 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 			"shared": shared,
 			"invoice_number": row.get("invoice_number") or "",
 			"sales_invoice": row.get("sales_invoice") or "",
-			"idempotency_key": row.get("idempotency_key") or "",
+			"idempotency_key": idem,
 			"folio_balance": _dec(row.get("folio_balance")),
 		})
 
@@ -294,11 +364,14 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 	blocked: list[dict] = []
 	total_credit = Decimal(0)
 	has_audited = False
+	reversed_pkg_keys: list[str] = []
 
 	for e in sorted(entries, key=lambda item: (item["night"], item["folio"], item["name"])):
 		total_credit += e["total"]
 		if e["state"] == "audited":
 			has_audited = True
+		if e["idempotency_key"].startswith("pkg:") and ":room:" not in e["idempotency_key"]:
+			reversed_pkg_keys.append(e["idempotency_key"])
 
 		night_bucket = nights_map.setdefault(
 			e["night"],
@@ -320,6 +393,8 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 			{
 				"folio": e["folio"],
 				"credit": Decimal(0),
+				"overage": Decimal(0),
+				"repost": Decimal(0),
 				"balance_before": e["folio_balance"],
 				"rows": [],
 			},
@@ -337,6 +412,7 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 				"night": e["night"],
 				"line": e["name"],
 				"amount": _money_out(_quantize(e["total"], unit), places),
+				"_amount_dec": e["total"],
 			})
 		elif e["shared"]:
 			blocked.append({
@@ -347,6 +423,123 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 				"line": e["name"],
 				"amount": _money_out(_quantize(e["total"], unit), places),
 			})
+
+	# Account for moved boundary add-on packages (e.g. Last Night Fixed Per Stay add-on)
+	# when the new boundary night already has a standing Room charge (R1 P2-2 / I4).
+	# Compute BEFORE overage so moved Fixed Per Stay elements keep their allowance intact.
+	repost_items: list[dict] = []
+	repost_notices: list[dict] = []
+	repost_token_triples: list[tuple[str, str, str]] = []
+	total_repost = Decimal(0)
+	orig_in = old_check_in
+	orig_out = old_check_out
+	if not orig_in or not orig_out:
+		prev_doc = res.get_doc_before_save() if hasattr(res, "get_doc_before_save") else None
+		if prev_doc and prev_doc.get("check_in_date") and prev_doc.get("check_out_date"):
+			orig_in = orig_in or prev_doc.check_in_date
+			orig_out = orig_out or prev_doc.check_out_date
+		else:
+			orig_in = orig_in or res.get("check_in_date")
+			orig_out = orig_out or res.get("check_out_date")
+	if orig_in and orig_out:
+		old_win = window(orig_in, orig_out)
+		try:
+			from kamra.packages import boundary_addon_repost_plan
+
+			repost_items = boundary_addon_repost_plan(
+				res, old_win, (win_start, win_end), reversed_keys=reversed_pkg_keys
+			)
+		except Exception:
+			repost_items = []
+	repost_key_set = {item["idempotency_key"] for item in repost_items}
+
+	# Account for consumed package allowances that _adjust_provision(..., 0, void=True)
+	# will post back onto the folio as outlet overage charges (R1 P2-1 / invariant I4).
+	overage_notices: list[dict] = []
+	overage_token_pairs: list[tuple[str, str]] = []
+	total_overage = Decimal(0)
+	pkg_folio_by_key = {e["idempotency_key"]: e["folio"] for e in entries if e["idempotency_key"]}
+	for key in dict.fromkeys(reversed_pkg_keys):
+		if key in repost_key_set:
+			continue
+		rpa = frappe.db.get_value(
+			"Reservation Package Allowance",
+			{"reservation": res.name, "idempotency_key": key},
+			["name", "status", "consumed_amount", "element_name", "transaction_code", "charge_type"],
+			as_dict=True,
+		)
+		if not rpa or rpa.get("status") in ("Settled", "Voided"):
+			continue
+		excess_net = _quantize(_dec(rpa.get("consumed_amount")), unit)
+		if excess_net <= 0:
+			continue
+		tc = rpa.get("transaction_code")
+		gst_rate = _dec(frappe.db.get_value("Transaction Code", tc, "default_tax_rate") or 0) if tc else Decimal(0)
+		excess_tax = _quantize(excess_net * gst_rate / Decimal(100), unit)
+		excess_gross = excess_net + excess_tax
+		target = (
+			open_line_target(res, rpa.get("charge_type") or "Misc")
+			if callable(open_line_target)
+			else pkg_folio_by_key.get(key)
+		) or pkg_folio_by_key.get(key)
+		if target:
+			fb = by_folio_map.setdefault(
+				target,
+				{
+					"folio": target,
+					"credit": Decimal(0),
+					"overage": Decimal(0),
+					"repost": Decimal(0),
+					"balance_before": _dec(frappe.db.get_value("Folio", target, "balance") or 0),
+					"rows": [],
+				},
+			)
+			fb["overage"] += excess_gross
+		total_overage += excess_gross
+		overage_token_pairs.append((key, _dec_str(excess_net)))
+		overage_notices.append({
+			"code": "package_allowance_overage",
+			"folio": target,
+			"element_name": rpa.get("element_name") or "",
+			"amount": _money_out(excess_gross, places),
+			"message": _(
+				"Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge."
+			).format(
+				rpa.get("element_name") or "",
+				_format_currency_amount(res.property, _money_out(excess_gross, places)),
+			),
+		})
+
+	for item in repost_items:
+		target = item["folio"]
+		fb = by_folio_map.setdefault(
+			target,
+			{
+				"folio": target,
+				"credit": Decimal(0),
+				"overage": Decimal(0),
+				"repost": Decimal(0),
+				"balance_before": _dec(frappe.db.get_value("Folio", target, "balance") or 0),
+				"rows": [],
+			},
+		)
+		fb["repost"] += item["gross"]
+		total_repost += item["gross"]
+		repost_token_triples.append((item["idempotency_key"], item["stay_date"], _dec_str(item["gross"])))
+		repost_notices.append({
+			"code": "package_boundary_reposted",
+			"folio": target,
+			"element_name": item["element_name"],
+			"stay_date": item["stay_date"],
+			"amount": _money_out(item["gross"], places),
+			"message": _(
+				"Package add-on ({0}: {1}) will move to {2} to match the shortened stay."
+			).format(
+				item["element_name"],
+				_format_currency_amount(res.property, _money_out(item["gross"], places)),
+				item["stay_date"],
+			),
+		})
 
 	nights_out = [
 		{
@@ -362,18 +555,25 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 	for fname in sorted(by_folio_map):
 		fb = by_folio_map[fname]
 		credit_q = _quantize(fb["credit"], unit)
+		overage_q = _quantize(fb["overage"], unit)
+		repost_q = _quantize(fb["repost"], unit)
 		bal_before = _quantize(fb["balance_before"], unit)
-		bal_after = _quantize(bal_before - credit_q, unit)
+		bal_after = _quantize(bal_before - credit_q + overage_q + repost_q, unit)
 		refund_due = max(Decimal(0), -bal_after)
-		by_folio_out.append({
+		entry_out = {
 			"folio": fname,
 			"credit": _money_out(credit_q, places),
 			"balance_before": _money_out(bal_before, places),
 			"balance_after": _money_out(bal_after, places),
 			"refund_due": _money_out(refund_due, places),
-		})
+		}
+		if overage_q:
+			entry_out["overage"] = _money_out(overage_q, places)
+		if repost_q:
+			entry_out["repost"] = _money_out(repost_q, places)
+		by_folio_out.append(entry_out)
 
-	notices = list(manual_notices)
+	notices = list(manual_notices) + overage_notices + repost_notices
 	for (fname, ct), dtotal in sorted(discount_notices.items()):
 		notices.append({
 			"code": "review_discount_or_allowance",
@@ -386,16 +586,53 @@ def plan(res, check_in, check_out, *, lock: bool = False) -> dict | None:
 		})
 
 	cashier_pin_req = bool(cint(frappe.db.get_value("Property", res.property, "require_cashier_pin")))
-	token = _build_token(res.name, win_start, win_end, bd_str, entries)
+	token = _build_token(
+		res.name,
+		win_start,
+		win_end,
+		bd_str,
+		entries,
+		overages=overage_token_pairs,
+		reposts=repost_token_triples,
+	)
 
+	blocked_public = [{k: v for k, v in b.items() if not k.startswith("_")} for b in blocked]
+	reposted_public = [
+		{
+			"stay_date": item["stay_date"],
+			"folio": item["folio"],
+			"package": item["package"],
+			"package_doctype": item["package_doctype"],
+			"package_name": item["package_name"],
+			"element_row": item["element_row"],
+			"element_name": item["element_name"],
+			"element_type": item["element_type"],
+			"transaction_code": item["transaction_code"],
+			"charge_type": item["charge_type"],
+			"consumption_day": item["consumption_day"],
+			"included_in_rate": item["included_in_rate"],
+			"idempotency_key": item["idempotency_key"],
+			"amount": _money_out(item["amount"], places),
+			"gst_rate": item["gst_rate"],
+			"tax": _money_out(item["tax"], places),
+			"gross": _money_out(item["gross"], places),
+		}
+		for item in repost_items
+	]
+
+	net_credit = total_credit - total_overage - total_repost
 	return {
 		"v": 1,
 		"token": token,
 		"business_date": bd_str,
 		"nights": nights_out,
 		"credit_total": _money_out(_quantize(total_credit, unit), places),
+		"overage_total": _money_out(_quantize(total_overage, unit), places),
+		"repost_total": _money_out(_quantize(total_repost, unit), places),
+		"net_credit_total": _money_out(_quantize(net_credit, unit), places),
 		"by_folio": by_folio_out,
-		"blocked": blocked,
+		"blocked": blocked_public,
+		"reposted_packages": reposted_public,
 		"requires": {
 			"confirm": True,
 			"cashier_pin": cashier_pin_req,
@@ -410,6 +647,83 @@ def _can_read_folio(folio_name: str) -> bool:
 		return bool(frappe.has_permission("Folio", "read", doc=folio_name))
 	except Exception:
 		return False
+
+
+def redact_plan_for_caller(p: dict | None) -> dict | None:
+	"""Strip folio names, invoice numbers, and amounts for any folio the caller
+	cannot read (ADR-0058 neutral disclosure)."""
+	if not p:
+		return p
+	folio_names = {fb["folio"] for fb in p.get("by_folio") or [] if fb.get("folio")}
+	folio_names.update(b["folio"] for b in p.get("blocked") or [] if b.get("folio"))
+	folio_names.update(n["folio"] for n in p.get("notices") or [] if n.get("folio"))
+	readable = {fname: _can_read_folio(fname) for fname in folio_names}
+	if all(readable.values()):
+		return p
+
+	nights_out = []
+	for night in p.get("nights") or []:
+		lines_out = []
+		any_hidden = False
+		for line in night.get("lines") or []:
+			fname = line.get("folio")
+			if fname and not readable.get(fname, False):
+				any_hidden = True
+				lines_out.append({
+					"charge_type": line.get("charge_type"),
+					"redacted": True,
+				})
+			else:
+				lines_out.append(dict(line))
+		nights_out.append({
+			"date": night.get("date"),
+			"state": night.get("state"),
+			"total": None if any_hidden else night.get("total"),
+			"lines": lines_out,
+		})
+
+	by_folio_out = [
+		dict(fb) if readable.get(fb.get("folio"), False) else {"redacted": True}
+		for fb in (p.get("by_folio") or [])
+	]
+	blocked_out = []
+	for b in p.get("blocked") or []:
+		if readable.get(b.get("folio"), False):
+			blocked_out.append(dict(b))
+		else:
+			blocked_out.append({
+				"code": b.get("code"),
+				"reason": b.get("reason"),
+				"night": b.get("night"),
+				"redacted": True,
+			})
+	notices_out = []
+	for n in p.get("notices") or []:
+		fname = n.get("folio")
+		if not fname or readable.get(fname, False):
+			notices_out.append(dict(n))
+		else:
+			notices_out.append({"code": n.get("code"), "redacted": True})
+	reposted_out = [
+		dict(r) if readable.get(r.get("folio"), False) else {"stay_date": r.get("stay_date"), "redacted": True}
+		for r in (p.get("reposted_packages") or [])
+	]
+	return {
+		"v": p.get("v", 1),
+		"token": p.get("token"),
+		"business_date": p.get("business_date"),
+		"nights": nights_out,
+		"credit_total": None,
+		"overage_total": None,
+		"repost_total": None,
+		"net_credit_total": None,
+		"redacted": True,
+		"by_folio": by_folio_out,
+		"blocked": blocked_out,
+		"reposted_packages": reposted_out,
+		"requires": dict(p.get("requires") or {}),
+		"notices": notices_out,
+	}
 
 
 def _throw_refusal(code: str, message: str, *, stage: str, recoverable: bool,
@@ -445,6 +759,8 @@ def _throw_refusal(code: str, message: str, *, stage: str, recoverable: bool,
 
 def guard(doc) -> None:
 	"""Reservation.validate hook: enforce invariant I1 and stage verified plan on doc.flags."""
+	# Always clear any prior staged reversal plan so re-saving with original dates never applies stale state (R1 P3-4).
+	doc.flags.pop("kamra_stay_reversal_plan", None)
 	if doc.is_new():
 		return
 	if doc.status not in _ACTIVE_STATUSES:
@@ -456,13 +772,22 @@ def guard(doc) -> None:
 		return
 	old_win = window(prev.check_in_date, prev.check_out_date)
 	new_win = window(doc.check_in_date, doc.check_out_date)
-	if old_win == new_win:
+	# Pure extensions and unchanged windows cannot strand any existing stay night outside the new window (R1 P1-2).
+	if new_win[0] <= old_win[0] and new_win[1] >= old_win[1]:
 		return
 
-	# Always lock before re-planning on a date change so concurrent advance-bill
-	# or folio-close transactions serialize cleanly (I1 / K1-27).
-	lock_stay_folios(doc.name)
-	p = plan(doc, doc.check_in_date, doc.check_out_date, lock=True)
+	# Always lock before re-planning on a date contraction/shift so concurrent
+	# advance-bill or folio-close transactions serialize cleanly (I1 / K1-27).
+	folios = lock_stay_folios(doc.name, prop=doc.get("property"))
+	p = plan(
+		doc,
+		doc.check_in_date,
+		doc.check_out_date,
+		lock=True,
+		folios=folios,
+		old_check_in=prev.check_in_date,
+		old_check_out=prev.check_out_date,
+	)
 	if not p:
 		return
 
@@ -488,29 +813,34 @@ def guard(doc) -> None:
 
 	# Blocked folios (closed/invoiced KMR-STAY-003, or shared nights KMR-STAY-004 in K-S1)
 	if p["blocked"]:
-		closed_block = next((b for b in p["blocked"] if b["code"] == "KMR-STAY-003"), None)
-		if closed_block:
+		closed_blocks = [b for b in p["blocked"] if b["code"] == "KMR-STAY-003"]
+		if closed_blocks:
+			closed_block = closed_blocks[0]
 			fname = closed_block["folio"]
 			if _can_read_folio(fname):
-				amt_text = _format_currency_amount(doc.property, closed_block["amount"])
+				folio_blocks = [b for b in closed_blocks if b["folio"] == fname]
+				# Sum ALL blocked lines on this closed/invoiced folio (R1 P1-4), not only the first line.
+				folio_entry = next((fb for fb in p["by_folio"] if fb["folio"] == fname), None)
+				folio_total = (
+					folio_entry["credit"]
+					if folio_entry is not None
+					else sum((_dec(b["amount"]) for b in folio_blocks), Decimal(0))
+				)
+				dates_label = ", ".join(sorted({b["night"] for b in folio_blocks}))
+				amt_text = _format_currency_amount(doc.property, folio_total)
 				if closed_block.get("invoice_number"):
 					msg = _(
 						"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates."
-					).format(closed_block["night"], closed_block["invoice_number"], amt_text)
+					).format(dates_label, closed_block["invoice_number"], amt_text)
 				else:
 					msg = _(
 						"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates."
-					).format(closed_block["night"], fname, amt_text)
+					).format(dates_label, fname, amt_text)
 				_throw_refusal(
 					"KMR-STAY-003",
 					msg,
 					stage="workflow_state",
 					recoverable=True,
-					next_steps=[{
-						"tool": "issue_credit_note",
-						"args": {"folio": fname, "amount": closed_block["amount"]},
-						"label": "Issue credit note",
-					}],
 				)
 			# Neutral denial when caller lacks read permission on the blocked folio (ADR-0058)
 			_throw_refusal(
@@ -530,32 +860,34 @@ def guard(doc) -> None:
 			recoverable=True,
 		)
 
-	# Audited nights (K-S1 refuses; K-S2 adds governed Finance/Hotel Admin sign-off)
+	# Audited nights (K-S1 refuses with honest recoverable=False; K-S2 adds Finance/Hotel Admin sign-off)
 	audited_night = next((n for n in p["nights"] if n["state"] == "audited"), None)
 	if audited_night:
-		from kamra.approval_policy import is_agent_origin
-
-		agent = bool(is_agent_origin())
 		_throw_refusal(
 			"KMR-STAY-002",
 			_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
 				audited_night["date"]
 			),
 			stage="controller_validate",
-			recoverable=not agent,
+			recoverable=False,
 		)
 
 	# Confirmation token check (KMR-STAY-001)
 	req = doc.flags.get("stay_reversal") or {}
 	given_token = (req.get("token") or "").strip()
 	if not given_token:
-		dates_label = ", ".join(n["date"] for n in p["nights"])
-		amt_text = _format_currency_amount(doc.property, p["credit_total"])
+		can_read_all = all(_can_read_folio(fb["folio"]) for fb in p["by_folio"])
+		if can_read_all:
+			dates_label = ", ".join(n["date"] for n in p["nights"])
+			amt_text = _format_currency_amount(doc.property, p["credit_total"])
+			msg = _("Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.").format(
+				len(p["nights"]), dates_label, amt_text
+			)
+		else:
+			msg = _("Billed nights fall outside the new dates. Confirm the date change before continuing.")
 		_throw_refusal(
 			"KMR-STAY-001",
-			_("Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.").format(
-				len(p["nights"]), dates_label, amt_text
-			),
+			msg,
 			stage="controller_validate",
 			recoverable=True,
 			next_steps=[{
@@ -633,9 +965,14 @@ def apply(doc) -> dict | None:
 			if key.startswith("pkg:") and ":room:" not in key:
 				pkg_keys.append(key)
 
-	# 2. Withdraw package allowances tied to reversed pkg: element rows (§8.1)
+	# 2. Withdraw package allowances tied to reversed pkg: element rows (§8.1),
+	# skipping Fixed Per Stay add-ons that are moving intact to the new boundary night.
+	repost_items = p.get("reposted_packages") or []
+	repost_key_set = {item["idempotency_key"] for item in repost_items}
 	withdrawn_allowances: list[str] = []
 	for key in dict.fromkeys(pkg_keys):
+		if key in repost_key_set:
+			continue
 		row_name = frappe.db.get_value(
 			"Reservation Package Allowance",
 			{"reservation": doc.name, "idempotency_key": key},
@@ -650,6 +987,13 @@ def apply(doc) -> dict | None:
 		_adjust_provision(doc, allowance, 0, void=True)
 		withdrawn_allowances.append(allowance.name)
 
+	# 2b. Re-post any moved boundary add-on packages (e.g. Last Night Fixed Per Stay add-on)
+	reposted_keys: list[str] = []
+	if repost_items:
+		from kamra.packages import repost_boundary_addon_elements
+
+		reposted_keys = repost_boundary_addon_elements(doc, repost_items)
+
 	# 3. Strict audit log row (§9.3 / K1-26)
 	nights_list = [n["date"] for n in p["nights"]]
 	snapshot = {
@@ -659,9 +1003,12 @@ def apply(doc) -> dict | None:
 		"token": p["token"],
 		"nights": nights_list,
 		"credit_total": p["credit_total"],
+		"overage_total": p.get("overage_total", 0),
+		"repost_total": p.get("repost_total", 0),
 		"by_folio": p["by_folio"],
 		"reversals": reversal_pairs,
 		"withdrawn_allowances": withdrawn_allowances,
+		"reposted_packages": reposted_keys,
 	}
 	log_action(
 		"stay_charges_reversed",

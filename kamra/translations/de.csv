@@ -162,3 +162,6 @@ Use Amend stay to change dates on a stay with billed nights.,"Verwenden Sie Aufe
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Eine manuell gebuchte Position ({0}) liegt außerhalb der neuen Aufenthaltsdaten und wird nicht automatisch storniert.
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,"Dieses Folio enthält einen Rabatt oder eine Gutschrift ({0}), die möglicherweise für den längeren Aufenthalt gewährt wurde. Prüfen Sie dies nach der Datumsänderung."
 Stay shortened: unused billed night reversed,Aufenthalt verkürzt: ungenutzte berechnete Nacht storniert
+Billed nights fall outside the new dates. Confirm the date change before continuing.,"Berechnete Nächte liegen außerhalb der neuen Daten. Bestätigen Sie die Datumsänderung, bevor Sie fortfahren."
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Verbrauchtes Paketkontingent ({0}: {1}) wird als Mehrbetrag auf die Rechnung gebucht.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,"Das Paket-Extra ({0}: {1}) wird auf {2} verschoben, passend zum verkürzten Aufenthalt."

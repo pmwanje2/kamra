@@ -230,3 +230,6 @@ Use Amend stay to change dates on a stay with billed nights.,Gamitin ang Baguhin
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Ang isang manu-manong singil ({0}) ay nasa labas ng bagong mga petsa ng pananatili at hindi awtomatikong ire-reverse.
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Ang folio na ito ay may Diskwento o Allowance ({0}) na maaaring ibinigay para sa mas mahabang pananatili. Suriin ito pagkatapos baguhin ang mga petsa.
 Stay shortened: unused billed night reversed,Pinaikli ang pananatili: ni-reverse ang hindi nagamit na nasingil na gabi
+Billed nights fall outside the new dates. Confirm the date change before continuing.,May mga nasingil na gabi na nasa labas ng bagong petsa. Kumpirmahin ang pagbabago ng petsa bago magpatuloy.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Ang nagamit na package allowance ({0}: {1}) ay ipo-post sa bill bilang overage charge.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Ang package add-on ({0}: {1}) ay ililipat sa {2} upang tumugma sa pinaikling pananatili.

@@ -3312,3 +3312,6 @@ Use Amend stay to change dates on a stay with billed nights.,استخدم تعد
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,يوجد رسم مُرحّل يدويًا ({0}) خارج تواريخ الإقامة الجديدة ولن يتم عكسه تلقائيًا.
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,يحتوي كشف الحساب هذا على خصم أو تسوية ({0}) ربما مُنحت للإقامة الأطول. راجعها بعد تغيير التواريخ.
 Stay shortened: unused billed night reversed,تقليص الإقامة: عكس ليلة مفوترة غير مستخدمة
+Billed nights fall outside the new dates. Confirm the date change before continuing.,تقع ليالٍ مفوترة خارج التواريخ الجديدة. أكّد تغيير التواريخ قبل المتابعة.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,سيتم ترحيل مخصص الباقة المستهلك ({0}: {1}) إلى الفاتورة كرسوم زيادة.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,ستنتقل إضافة الباقة ({0}: {1}) إلى {2} لتتوافق مع الإقامة الأقصر.

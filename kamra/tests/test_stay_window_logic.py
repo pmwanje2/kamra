@@ -502,7 +502,7 @@ class StayWindowSitelessTest(unittest.TestCase):
 	def test_r1_p2_3_redacts_preview_and_kmr_stay_001_without_folio_read(self):
 		"""R1 P2-3: Caller without Folio read permission gets redacted preview and neutral KMR-STAY-001."""
 		rows = [_row(name="FC-1", stay_date="2031-03-12", folio="FOLIO-SECRET-7", amount=400000, total=400000)]
-		frappe, modules = _load_stay_window(sql_rows=rows, can_read_folio=False)
+		_frappe, modules = _load_stay_window(sql_rows=rows, can_read_folio=False)
 		with patch.dict(sys.modules, modules):
 			sw = importlib.import_module("kamra.stay_window")
 			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
@@ -548,6 +548,63 @@ class StayWindowSitelessTest(unittest.TestCase):
 			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-002"):
 				sw.guard(doc)
 			self.assertFalse(frappe.local.response["refusal"]["recoverable"])
+
+	def test_r1_p2_2_preview_and_guard_tokens_match_for_moved_boundary_addon(self):
+		"""R1 P2-2: plan() during guard(doc) with new dates on doc uses prev dates so token & reposts match preview."""
+		import types
+		from decimal import Decimal
+		rows = [
+			_row(name="FC-R", stay_date="2031-03-14", charge_type="Room", amount=400000, total=400000,
+			     idempotency_key="pkg:RES-001:room:2031-03-14", folio_balance=1290000),
+			_row(name="FC-P", stay_date="2031-03-14", charge_type="Allowance", amount=90000, total=90000,
+			     idempotency_key="pkg:RES-001:EL-FAREWELL:stay", folio_balance=1290000),
+		]
+		rpa_row = _AttrDict(
+			name="RPA-FAREWELL", status="Open", consumed_amount=30000,
+			element_name="Farewell Dinner", transaction_code="1400", charge_type="Allowance",
+		)
+		_frappe, modules = _load_stay_window(sql_rows=rows, allowances={
+			"pkg:RES-001:EL-FAREWELL:stay": rpa_row,
+		})
+		pkg_mod = types.ModuleType("kamra.packages")
+		def fake_repost(res, old_win, new_win, *, reversed_keys=()):
+			if new_win[1] >= old_win[1]:
+				return []
+			return [{
+				"stay_date": "2031-03-13", "folio": "FOLIO-0001", "package": "HP-1",
+				"package_doctype": "Holiday Package", "package_name": "Farewell Dinner",
+				"element_row": "EL-FAREWELL", "element_name": "Farewell Dinner",
+				"element_type": "Meal", "transaction_code": "1400", "charge_type": "Allowance",
+				"consumption_day": "Default", "included_in_rate": 0,
+				"idempotency_key": "pkg:RES-001:EL-FAREWELL:stay",
+				"amount": Decimal("90000"), "gst_rate": 0.0, "tax": Decimal("0"), "gross": Decimal("90000"),
+			}]
+		pkg_mod.boundary_addon_repost_plan = fake_repost
+		modules["kamra.packages"] = pkg_mod
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			preview_res = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			)
+			pv = sw.plan(preview_res, "2031-03-12", "2031-03-14")
+			self.assertEqual(pv["repost_total"], 90000)
+			self.assertEqual(pv["overage_total"], 0)
+			self.assertEqual(pv["by_folio"][0]["balance_after"], 890000)
+
+			prev = _AttrDict(check_in_date="2031-03-12", check_out_date="2031-03-15", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-14",
+				flags=_AttrDict(stay_reversal_path=True, stay_reversal={"token": pv["token"]}),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			sw.guard(doc)
+			staged = doc.flags.get("kamra_stay_reversal_plan")
+			self.assertIsNotNone(staged)
+			self.assertEqual(staged["plan"]["token"], pv["token"])
+			self.assertEqual(staged["plan"]["repost_total"], 90000)
 
 
 if __name__ == "__main__":

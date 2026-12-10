@@ -162,3 +162,6 @@ Use Amend stay to change dates on a stay with billed nights.,Gunakan Ubah masa i
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Biaya yang diposting secara manual ({0}) berada di luar tanggal masa inap baru dan tidak akan dibalik secara otomatis.
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Folio ini memiliki Diskon atau Potongan ({0}) yang mungkin diberikan untuk masa inap lebih lama. Tinjau kembali setelah mengubah tanggal.
 Stay shortened: unused billed night reversed,Masa inap dipersingkat: malam tertagih yang tidak digunakan dibalik
+Billed nights fall outside the new dates. Confirm the date change before continuing.,Malam tertagih berada di luar tanggal baru. Konfirmasikan perubahan tanggal sebelum melanjutkan.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Tunjangan paket yang terpakai ({0}: {1}) akan diposting ke tagihan sebagai biaya kelebihan.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Tambahan paket ({0}: {1}) akan dipindahkan ke {2} agar sesuai dengan masa inap yang dipersingkat.

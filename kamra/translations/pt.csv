@@ -281,3 +281,6 @@ Use Amend stay to change dates on a stay with billed nights.,Use Alterar estadia
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Um lançamento manual ({0}) fica fora das novas datas da estadia e não será estornado automaticamente.
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Este fólio tem um desconto ou abatimento ({0}) que pode ter sido concedido para a estadia mais longa. Revise após alterar as datas.
 Stay shortened: unused billed night reversed,Estadia encurtada: noite faturada não utilizada estornada
+Billed nights fall outside the new dates. Confirm the date change before continuing.,Noites faturadas ficam fora das novas datas. Confirme a alteração de datas antes de continuar.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,O crédito de pacote consumido ({0}: {1}) será lançado na conta como cobrança excedente.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,O adicional do pacote ({0}: {1}) será movido para {2} para corresponder à estadia encurtada.

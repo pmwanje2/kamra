@@ -2493,3 +2493,6 @@ Use Amend stay to change dates on a stay with billed nights.,对于包含已计�
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,手动入账的费用（{0}）位于新的入住日期之外，不会自动冲回。
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,此账单包含可能因较长入住而给予的折扣或折让（{0}）。更改日期后请复核。
 Stay shortened: unused billed night reversed,缩短入住：已冲回未使用的已计费房晚
+Billed nights fall outside the new dates. Confirm the date change before continuing.,已计费的房晚超出新日期范围。请先确认更改日期后再继续。
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,已使用的套餐津贴（{0}：{1}）将作为超额费用计入账单。
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,套餐附加项（{0}：{1}）将移至 {2} 以匹配缩短后的入住日期。

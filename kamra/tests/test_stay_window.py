@@ -754,6 +754,8 @@ class TestStayWindowCore(AuditTestCase):
 
 	def test_k1_r1_early_departure_with_package_code_1400_no_overcharge(self):
 		"""R1 P1-1: Early departure reverses package element lines (code 1400 / Allowance) across all 3 policies."""
+		from kamra.checkout import early_departure_plan
+
 		mp = frappe.get_doc({
 			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Bed & Breakfast",
 			"package_elements": [{
@@ -761,16 +763,19 @@ class TestStayWindowCore(AuditTestCase):
 				"allowance_basis": "Per Adult Night", "unit_allowance": 25000, "included_in_rate": 0,
 			}],
 		}).insert(ignore_permissions=True)
-		for policy, expected in (("None", 450000.0), ("One Night", 850000.0), ("All Nights", 1250000.0)):
+		for idx, (policy, expected) in enumerate(
+			(("None", 450000.0), ("One Night", 850000.0), ("All Nights", 1250000.0)), start=1
+		):
 			with self.subTest(policy=policy):
-				self.setting("early_departure_fee_policy", policy)
-				res = make_reservation(PROP, self.rt, d(-1), d(2), status="Checked In", room=self.room,
-				                       meal_plan=mp.name, adults=2)
+				self.setting("early_departure_fee", policy)
 				self._set_business_date(d(-1))
+				rm = make_room(PROP, self.rt, f"ED{idx}")
+				res = make_reservation(PROP, self.rt, d(-1), d(2), status="Checked In", room=rm,
+				                       meal_plan=mp.name, adults=2)
 				ledger.force_advance_bill(res.name, nights="entire")
 				self._set_business_date(TODAY)
 				res.reload()
-				ed_plan = api.early_departure_plan(res.name)
+				ed_plan = early_departure_plan(res)
 				token = ed_plan["billed_nights"]["token"]
 				api.early_departure(res.name, "Guest leaving early", confirm_reversal=token)
 				doc = frappe.get_doc("Folio", guest_folio(res.name))
@@ -802,7 +807,7 @@ class TestStayWindowCore(AuditTestCase):
 
 	def test_k1_r1_last_night_fixed_addon_reposted_when_shortening(self):
 		"""R1 P2-2: Shortening an advance-billed stay preserves a Last Night Fixed Per Stay add-on on the new last night."""
-		holiday = frappe.get_doc({
+		frappe.get_doc({
 			"doctype": "Holiday Package", "property": PROP, "package_name": "Farewell Dinner",
 			"room_type": self.rt, "start_date": TODAY, "end_date": d(5), "package_nights": 2,
 			"price_2_pax": 800000, "elements": [{

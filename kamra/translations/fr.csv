@@ -3433,3 +3433,6 @@ Use Amend stay to change dates on a stay with billed nights.,Utilisez Modifier l
 A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Un frais saisi manuellement ({0}) se situe en dehors des nouvelles dates de séjour et ne sera pas annulé automatiquement.
 This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Ce folio comporte une remise ou un avoir ({0}) qui a pu être accordé pour le séjour plus long. Vérifiez-le après la modification des dates.
 Stay shortened: unused billed night reversed,Séjour raccourci : nuit facturée non utilisée annulée
+Billed nights fall outside the new dates. Confirm the date change before continuing.,Des nuits facturées tombent en dehors des nouvelles dates. Confirmez le changement de dates avant de continuer.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.

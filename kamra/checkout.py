@@ -954,8 +954,14 @@ def early_departure_plan(res) -> dict | None:
 	from kamra import stay_window
 	from kamra.credit import can_override
 	from kamra.ledger import _money
-	billed_nights = stay_window.plan(res, str(res.check_in_date), str(new_out))
-	credit = _money((billed_nights or {}).get("credit_total") or 0)
+	raw_billed = stay_window.plan(res, str(res.check_in_date), str(new_out))
+	billed_nights = stay_window.redact_plan_for_caller(raw_billed)
+	redacted = bool((billed_nights or {}).get("redacted"))
+	credit = _money(
+		(raw_billed or {}).get("net_credit_total")
+		if (raw_billed or {}).get("net_credit_total") is not None
+		else ((raw_billed or {}).get("credit_total") or 0)
+	)
 	fees_map = {"None": 0.0, "One Night": rates[0], "All Nights": _r(sum(rates), places)}
 	lines_map = {
 		"None": [],
@@ -970,10 +976,10 @@ def early_departure_plan(res) -> dict | None:
 			Decimal(0),
 		)
 		net_by_fee[fee_key] = {
-			"credit": _r(float(credit), places),
+			"credit": None if redacted else _r(float(credit), places),
 			"fee": _r(float(fee_net), places),
 			"fee_gross": _r(float(fee_gross), places),
-			"net_change": _r(float(fee_gross - credit), places),
+			"net_change": None if redacted else _r(float(fee_gross - credit), places),
 		}
 	return {
 		"booked_check_out": str(booked_out),
