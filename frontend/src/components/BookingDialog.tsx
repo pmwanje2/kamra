@@ -490,7 +490,7 @@ export function BookingDialog(props: {
   const autoRoomType = useRef(!props.initial.room_type)
   const optionsLoaded = useRef(false)
   const mealPlanTouched = useRef(false)
-  const ratePlanTouched = useRef(Boolean(props.initial.rate_plan))
+  const ratePlanTouched = useRef(initialDayUse && Boolean(props.initial.rate_plan))
 
   const [syncRev, setSyncRev] = useState(0)
   useEffect(() => {
