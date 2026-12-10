@@ -432,6 +432,51 @@ def _record_paid_hold_expiry_alert(doc, total_paid: float) -> bool:
 	return False
 
 
+_TX_ABORTING_DB_ERRNOS = frozenset({
+	1020,  # ER_CHECKREAD (MariaDB 11.8+ innodb_snapshot_isolation conflict — aborts active tx)
+	1205,  # ER_LOCK_WAIT_TIMEOUT
+	1213,  # ER_LOCK_DEADLOCK
+	1305,  # ER_SP_DOES_NOT_EXIST (savepoint lost after transaction abort)
+})
+
+
+def is_tx_aborting_db_error(exc: BaseException) -> bool:
+	"""Return True when exc signals a DB-level transaction abort/deadlock that must propagate."""
+	import frappe
+
+	db = getattr(frappe, "db", None)
+	is_deadlocked = getattr(db, "is_deadlocked", None)
+	is_timedout = getattr(db, "is_timedout", None)
+	seen: set[int] = set()
+	cur: BaseException | None = exc
+	while cur is not None and id(cur) not in seen:
+		seen.add(id(cur))
+		if type(cur).__name__ in ("QueryDeadlockError", "QueryTimeoutError"):
+			return True
+		if callable(is_deadlocked):
+			try:
+				if is_deadlocked(cur):
+					return True
+			except Exception:
+				pass
+		if callable(is_timedout):
+			try:
+				if is_timedout(cur):
+					return True
+			except Exception:
+				pass
+		args = getattr(cur, "args", ())
+		if args and isinstance(args[0], int) and args[0] in _TX_ABORTING_DB_ERRNOS:
+			return True
+		msg = str(cur)
+		if "1020" in msg and "Record has changed since last read" in msg:
+			return True
+		if "1213" in msg and "Deadlock" in msg:
+			return True
+		cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
+	return False
+
+
 def resolve_paid_hold_expiry_alerts(reservation: str | None, note: str | None = None) -> int:
 	"""Resolve active KMR-HOLD-006 alerts for a reservation (best-effort, never rolls back caller)."""
 	if not reservation:
@@ -468,7 +513,9 @@ def resolve_paid_hold_expiry_alerts(reservation: str | None, note: str | None = 
 					doc.resolution_note = clean_note
 				doc.save(ignore_permissions=True)
 				resolved += 1
-			except Exception:
+			except Exception as exc:
+				if is_tx_aborting_db_error(exc):
+					raise
 				frappe.log_error(
 					title=f"Failed to resolve KMR-HOLD-006 alert {name}",
 					reference_doctype="Reservation",
@@ -476,7 +523,9 @@ def resolve_paid_hold_expiry_alerts(reservation: str | None, note: str | None = 
 					defer_insert=True,
 				)
 		return resolved
-	except Exception:
+	except Exception as exc:
+		if is_tx_aborting_db_error(exc):
+			raise
 		frappe.log_error(
 			title=f"Failed to query KMR-HOLD-006 alerts for {reservation}",
 			reference_doctype="Reservation",
@@ -512,7 +561,9 @@ def resolve_paid_hold_expiry_alerts_if_unfunded(reservation: str | None, note: s
 		if has_money:
 			return 0
 		return resolve_paid_hold_expiry_alerts(reservation, note=note)
-	except Exception:
+	except Exception as exc:
+		if is_tx_aborting_db_error(exc):
+			raise
 		frappe.log_error(
 			title=f"Failed to check KMR-HOLD-006 refund cleanup for {reservation}",
 			reference_doctype="Reservation",

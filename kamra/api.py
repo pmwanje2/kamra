@@ -1228,7 +1228,7 @@ def confirm_pending_reservation(reservation: str):
 		res.save(ignore_permissions=True)
 	finally:
 		frappe.flags.kamra_status_transition = False
-	from kamra.reservation_state import resolve_paid_hold_expiry_alerts
+	from kamra.reservation_state import is_tx_aborting_db_error, resolve_paid_hold_expiry_alerts
 
 	resolve_paid_hold_expiry_alerts(res.name, note="Hold confirmed")
 	dep_state = None
@@ -1237,7 +1237,9 @@ def confirm_pending_reservation(reservation: str):
 
 		ensure_deposit_for_reservation(res)
 		dep_state = deposit_state(res)
-	except Exception:
+	except Exception as exc:
+		if is_tx_aborting_db_error(exc):
+			raise
 		frappe.log_error(
 			title=f"Security deposit sync failed on hold confirm ({res.name})",
 			reference_doctype="Reservation",
