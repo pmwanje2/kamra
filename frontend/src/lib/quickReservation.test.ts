@@ -298,3 +298,33 @@ describe("K-RATE-GUARD quickReservation fixedArgs & rateProblem", () => {
     )
   })
 })
+
+describe("K-TENDER quickReservation payment_reference", () => {
+  it("newStay initializes payment_reference and walk-in bookingRequest forwards trimmed payment_reference only when paying", () => {
+    const base = newStay({ date: "2026-12-10", nights: 1, room_type: "DLX", room: "101", walkIn: true })
+    expect((base as unknown as { payment_reference?: string }).payment_reference).toBe("")
+
+    const paid = {
+      ...base,
+      guest_name: "Ada Lovelace",
+      payment_mode: "Card",
+      payment_amount: 150000,
+      currency: "UGX",
+      payment_reference: "  AUTH-9090  ",
+    }
+    const paidReq = bookingRequest("PROP-1", paid, "idem-ktender-1")
+    expect(paidReq.method).toBe("kamra.api.walk_in")
+    expect(paidReq.args).toMatchObject({
+      payment_mode: "Card",
+      payment_amount: 150000,
+      payment_reference: "AUTH-9090",
+    })
+
+    // Whitespace-only reference or zero payment_amount omits payment_reference
+    const blankRefReq = bookingRequest("PROP-1", { ...paid, payment_reference: "   " }, "idem-ktender-2")
+    expect((blankRefReq.args as Record<string, unknown>).payment_reference).toBeUndefined()
+
+    const unpaidReq = bookingRequest("PROP-1", { ...paid, payment_amount: 0 }, "idem-ktender-3")
+    expect((unpaidReq.args as Record<string, unknown>).payment_reference).toBeUndefined()
+  })
+})

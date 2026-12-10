@@ -44,9 +44,13 @@ class TestV280CarrierContract(unittest.TestCase):
 		frappe_flt = make_frappe_flt()
 		utils = ModuleType("frappe.utils")
 		utils.add_days = lambda value, days: str(date.fromisoformat(value) + timedelta(days=days))
+		utils.getdate = lambda value: date.fromisoformat(str(value))
 		utils.flt = frappe_flt
+		def _throw(msg, *a, **k):
+			raise ValueError(msg)
 		namespace = {
-			"frappe": SimpleNamespace(get_all=lambda *args, **kwargs: [row]),
+			"frappe": SimpleNamespace(get_all=lambda *args, **kwargs: [row], throw=_throw, _=lambda s: s),
+			"_": lambda s: s,
 			"home_currency": lambda property: "UGX",
 			"get_business_date": lambda property: "2026-11-21",
 			"_settlement_window": lambda: 1,
@@ -60,10 +64,16 @@ class TestV280CarrierContract(unittest.TestCase):
 		}
 		payment_rate.decorator_list = []
 		module = ast.Module(
-			body=[ledger[name] for name in ("_settlement_rate", "_money", "round_cents", "fx_to_home", "payment_rate") if name in ledger],
+			body=[ledger[name] for name in ("_settlement_rate", "_tender_currencies", "_payment_fx_age", "_money", "round_cents", "fx_to_home", "payment_rate") if name in ledger],
 			type_ignores=[],
 		)
-		with patch.dict(sys.modules, {"frappe.utils": utils, "babel.numbers": numbers}):
+		with patch.dict(sys.modules, {
+			"frappe.utils": utils,
+			"babel.numbers": numbers,
+			"kamra.cashier": SimpleNamespace(cashier_allowed_modes=lambda p: None),
+			"kamra.localization": SimpleNamespace(tender_modes=lambda p: None),
+			"kamra.settings": SimpleNamespace(list_setting=lambda p, k: ["USD"], get_setting=lambda p, k, d=0: d),
+		}):
 			exec(compile(module, str(KAMRA / "ledger.py"), "exec"), namespace)
 			quote = namespace["payment_rate"]("Test Hotel", "USD", amount=130)
 			other = namespace["payment_rate"]("Test Hotel", "USD", amount=131)

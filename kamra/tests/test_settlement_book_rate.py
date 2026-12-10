@@ -62,15 +62,15 @@ class BookRateTests(unittest.TestCase):
 		          minor_unit=lambda p: Decimal(1), _EXCHANGE_STORAGE_LIMIT=10**12,
 		          _posting_currencies=lambda *a: set(self.book), hashlib=hashlib, json=json)
 		load_functions("pricing.py", "_dec posting_fx_rate", ns)
-		load_functions("ledger.py", "_money round_cents fx_to_home _settlement_rate _settlement_terms settlement_rate payment_rate list_exchange_rates currency_calculator validate_exchange_terms", ns)
+		load_functions("ledger.py", "_money round_cents fx_to_home _settlement_rate _settlement_terms _tender_currencies _payment_fx_age settlement_rate payment_rate list_exchange_rates currency_calculator validate_exchange_terms", ns)
 		load_functions("pos_interface.py", "_convert_to_home", ns)
 		self.fn = SimpleNamespace(**ns)
 		self.enterContext(patch.dict(sys.modules, {
-			"frappe": frappe, "frappe.utils": SimpleNamespace(add_days=add_days, flt=frappe_flt),
+			"frappe": frappe, "frappe.utils": SimpleNamespace(add_days=add_days, flt=frappe_flt, getdate=lambda d: date.fromisoformat(str(d))),
 			"babel.numbers": SimpleNamespace(get_currency_precision=lambda c: 0 if c == "UGX" else 2),
 			"kamra.ledger": self.fn, "kamra.business_date": self.fn,
 			"kamra.cashier": SimpleNamespace(cashier_allowed_modes=lambda p: self.allowed),
-			"kamra.settings": SimpleNamespace(list_setting=lambda p, key: ["gbp"]),
+			"kamra.settings": SimpleNamespace(list_setting=lambda p, key: ["gbp"], get_setting=lambda p, key, default=0: default),
 			"kamra.localization": SimpleNamespace(tender_modes=lambda p: self.matrix),
 			"kamra.pricing": SimpleNamespace(**ns, _minor_unit=lambda c: 2,
 			    posting_fx_status=lambda p,c,d: dict(currency=c, rate=float(self.book[c]), date="2026-12-01", status="Available")),
@@ -109,6 +109,7 @@ class BookRateTests(unittest.TestCase):
 			self.quote(amount=39)
 
 	def test_minor_units(self):
+		self.matrix = [{"mode": "Cash", "currencies": list(self.book)}]
 		for code in self.book:
 			rate, _ = self.fn.posting_fx_rate("Tankhill", code, self.day)
 			for amount in range(1, 1001):

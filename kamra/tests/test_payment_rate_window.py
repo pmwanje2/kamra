@@ -98,7 +98,10 @@ class SettlementRateTests(BookRateFixture, AuditTestCase):
 	def test_folio_quote_and_foreign_receipt_use_the_same_units(self):
 		from kamra import cashier
 		from kamra.folio import open_folio
+		from kamra.settings import clear_cache, write_kv
 
+		write_kv(PROP_A, "fx_currencies", "USD, KWD")
+		clear_cache(PROP_A)
 		cashier.open_session(PROP_A, 0)
 		rt = stocked_room_type(PROP_A, inventory=4)
 		for currency in ("USD", "KWD"):
