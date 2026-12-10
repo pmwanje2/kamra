@@ -222,6 +222,14 @@ describe("average check by outlet in the printed Settlement table", () => {
       }
     },
   )
+  it("uses the current outlet average when a partial historical payload only covers its shared-ID neighbour", () => {
+    const pos = sharedOutletSales.map(row => ({
+      outlet: row.outlet_id, name: row.outlet, legacy_outlet: row.legacy_outlet, total: row.net, bills: 1, covers: 1,
+    }))
+    const bar = {outlet: "Bar", outlet_id: "Bar", net: 77, average_check: 77, bills: 1, covers: 1}
+    expect(averages({pos_audit: {outlets: pos}, period_payload: {...fixture, outlets: [bar]}}))
+      .toEqual([["Bar", "77.00"], ["Cafe", "99.00"]])
+  })
   it("uses each current row when a name-only snapshot is ambiguous", () => {
     const outlet = {...fixture.outlets[0], outlet: "Grill", average_check: 99}
     expect(averages({period_payload: {...fixture, outlets: [outlet]}})).toEqual([["Grill (A)", "10.00"], ["Grill (B)", "20.00"]])
