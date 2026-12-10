@@ -1035,3 +1035,53 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 				self.assertTrue(check["unverified"])
 				self.assertEqual(check["refusal_code"], "HSP-NA-GL-004")
+
+	def test_unverified_gl_tieout_marks_category_1a(self):
+		for exc in (RuntimeError("bridge down"), self.frappe.PermissionError("[HSP-TIEOUT-PERM-001]: denied")):
+			with self.subTest(exc=type(exc).__name__):
+				def fail(_form, _exc=exc):
+					raise _exc
+				self.tieout_handler = fail
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertEqual(check.get("category"), "1a")
+				self.assertEqual(check["summary"].get("category"), "1a")
+
+	def test_late_refusal_with_clean_recheck_uses_evidence_check_needed(self):
+		row = {
+			"key": "gl_control_tieout",
+			"severity": "block",
+			"count": 0,
+			"unverified": False,
+			"refusal_code": "HSP-TIEOUT-GATE-001",
+		}
+		summary = {"status": "Balanced", "in_balance": True}
+		key, text = self.night_audit._restricted_gl_action(row, summary)
+		self.assertEqual(key, "Evidence check needed")
+		self.assertEqual(text, "Evidence check needed")
+		self.assertNotIn("agree", text.lower())
+
+	def test_close_gate_other_property_message_is_scoped_to_cross_property_1b(self):
+		balanced = _sample_tieout(clearing_variance=0)
+		variance = dict(_sample_tieout(clearing_variance=42), category="1b", fingerprint="fp-1", approvable=True)
+		cases = [
+			("open_till_cat2", balanced, {"status": "Variance", "category": "2", "remedy": "Close till"}, False),
+			("differing_fp_1b", variance, {"status": "Variance", "category": "1b", "fingerprint": "fp-2", "voucher_exceptions": ["INV-1"], "remedy": "Check GL"}, False),
+			("empty_vouchers_1b", balanced, {"status": "Variance", "category": "1b", "voucher_exceptions": [], "remedy": "External GL"}, False),
+			("cross_property_1b", balanced, {"status": "Variance", "category": "1b", "voucher_exceptions": ["INV-9"], "remedy": "Wrong property"}, True),
+		]
+		for label, first, gate, expect_other_prop in cases:
+			with self.subTest(case=label):
+				self.tieout_handler = lambda _f, _first=first: _first
+				with patch.object(self.night_audit, "_fetch_close_gate_tieout", return_value=gate):
+					check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				if expect_other_prop:
+					self.assertIn("another property", check["action"])
+				else:
+					self.assertNotIn("another property", check["action"])
+					self.assertEqual(check["action_key"], "Reconcile the control account variance in Accounting before closing the business date.")
+				_, restricted = self.night_audit._restricted_gl_action(check, check["summary"])
+				if expect_other_prop:
+					self.assertIn("another property", restricted)
+				else:
+					self.assertNotIn("another property", restricted)
