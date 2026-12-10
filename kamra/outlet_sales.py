@@ -253,7 +253,13 @@ def _daily_summary(raw, places):
 		if row.get("legacy_outlet") and row.get("outlet_id") and "name" not in row:
 			# Serialized sales rows carry the provider label in outlet_id and display name in outlet.
 			row.setdefault("outlet_label", row["outlet_id"])
-		row.setdefault("name", row["outlet"])
+		# Serialized sales rows use net and put the display name in outlet.
+		# A provider aggregate has total and may legitimately omit its name.
+		if "net" in row and "total" not in row:
+			row["total"] = row["net"]
+			row.setdefault("name", row.get("outlet"))
+		if "outlet" not in row:
+			row["outlet"] = outlet_checks._outlet_id(row)
 		# Flat daily rows may be serialized sales rows with a separate legacy key.
 		key = _entity_key(row, "outlet")
 		if isinstance(key, tuple):
@@ -261,8 +267,6 @@ def _daily_summary(raw, places):
 			row["legacy_outlet"] = True
 		if "beverage" not in row:
 			row["beverage"] = row.get("non_alcoholic_beverage", 0) + row.get("alcohol", 0)
-		if "net" in row:
-			row.setdefault("total", row["net"])
 		if "gross" in row:
 			row.setdefault("gross_total", row["gross"])
 		for tender in row.get("tenders", []):
@@ -275,7 +279,7 @@ def _daily_summary(raw, places):
 						for k in ("outlet_id", "pos_profile", "outlet_label", "legacy_outlet")
 						if k in row
 					},
-					"outlet_name": row["name"],
+					"outlet_name": row.get("name") or "",
 					"is_direct_bill": False,
 					"is_room_charge": False,
 					**tender,

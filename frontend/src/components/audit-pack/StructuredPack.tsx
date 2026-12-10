@@ -84,7 +84,7 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
     billed: report.billed_revenue, earned: report.room_revenue, deferral: report.deferral,
   })
   if (!rooms && !Array.isArray(rows)) return undefined
-  const outlets = (rows || []).map((r: Pack) => {
+  const resolved = (rows || []).map((r: Pack) => {
     // Period payload rows put the display name in outlet and the ID in outlet_id.
     const source = r.outlet_id && !r.name && !r.outlet_name ? {...r, outlet: r.outlet_id, name: r.outlet} : r
     const historical = rows === periodRows && payload !== report && r.legacy_outlet == null
@@ -95,12 +95,26 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
     let legacy = r.legacy_outlet
     if (named.length === 1) {
       legacy = named[0].legacy_outlet
-    } else if (historical && name && receipts.some(v => v.legacy_outlet && (v.outlet_name ?? v.name) === name)) {
-      legacy = true
+    } else if (historical && name && receipts.some(v => v.legacy_outlet)) {
+      const explicitNames = new Set([
+        ...receipts.filter(v => !v.legacy_outlet).map(v => v.outlet_name ?? v.name),
+        ...declarations.filter(o => !o.legacy_outlet).map(outletName),
+        ...(rows ?? []).filter(o => o.legacy_outlet === false && outletId(o) === source.outlet).map(outletName),
+      ].filter(Boolean))
+      if (receipts.some(v => v.legacy_outlet && (v.outlet_name ?? v.name) === name) ||
+          (explicitNames.size > 0 && !explicitNames.has(name))) legacy = true
     }
-    const joinKey = outletJoinKey({...source, legacy_outlet: legacy}, referenceRows ?? rows)
+    const identity: Pack = {...source, legacy_outlet: legacy}
+    return {r, identity, receipts, historical, named, declarations}
+  })
+  // Resolve all outlet identities before assigning a receipt that omits its display name.
+  const identities = [...(referenceRows ?? []), ...resolved.map(entry => entry.identity)]
+  const outlets = resolved.map(({r, identity, receipts, historical, named, declarations}) => {
+    const name = outletName(r)
+    const legacy = identity.legacy_outlet
+    const joinKey = outletJoinKey(identity, identities)
     const shared = receipts.length > 1 || declarations.length > 1 ||
-      rows?.some(other => other !== r && outletId(other) === source.outlet)
+      rows?.some(other => other !== r && outletId(other) === identity.outlet)
     return {
       ...r, legacy_outlet: legacy, joinKey, bills: r.bills ?? 0, covers: r.covers ?? 0,
       average_check: r.average_check ?? (r.bills ? (r.net ?? r.total) / r.bills : null),
@@ -110,7 +124,7 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
         if (historical && paymentName && (shared || named.length !== 1 || Boolean(v.legacy_outlet) !== Boolean(legacy))) {
           return paymentName === name
         }
-        return outletJoinKey(v, referenceRows ?? rows) === joinKey
+        return outletJoinKey(v, identities) === joinKey
       })
         .map((v: Pack) => ({...v, class: v.class ?? (v.is_room_charge ? "room_charge" : v.is_direct_bill ? "direct_bill" : v.mode?.toLowerCase().replaceAll(" ", "_"))})),
     }
@@ -348,9 +362,10 @@ function outletLabels(rows: Pack[]) {
     const label = row.outlet_name || row.name
     if (!row.outlet || !label) continue
     const ids = identities.get(label) || new Set<string>()
-    ids.add(outletJoinKey(row, rows))
+    const key = row.joinKey ?? outletJoinKey(row, rows)
+    ids.add(key)
     identities.set(label, ids)
-    names.set(outletJoinKey(row, rows), label)
+    names.set(key, label)
   }
   return (row: Pack) => {
     const label = row.outlet_name || row.name || names.get(outletJoinKey(row, rows)) || row.outlet
@@ -575,12 +590,16 @@ function Pos({ p }: { p: Pack }) {
   </>
   const controls = pos.controls
   const payments: Pack[] = pos.payments_by_mode || []
-  const label = outletLabels([...(pos.outlets || []), ...payments])
-  const rows = outlets(pos.outlets, savedPeriod(p)).map(r => ({...r, name:label(r)} as Pack))
+  const period = savedPeriod(p)
+  const savedOutlets = period?.outlets.map(o => ({outlet: o.outlet_id ?? o.outlet, name: o.outlet,
+    legacy_outlet: o.legacy_outlet, joinKey: o.joinKey})) ?? []
+  const identities = [...savedOutlets, ...(pos.outlets ?? [])]
+  const label = outletLabels([...identities, ...payments])
+  const rows = outlets(pos.outlets, period).map(r => ({...r, name:label(r)} as Pack))
   const modes = [...new Set(payments.map((r) => r.mode))]
   const venues = new Map<string, {label: string; amounts: Map<string, number>}>()
   for (const payment of payments) {
-    const key = outletJoinKey(payment, pos.outlets)
+    const key = outletJoinKey(payment, identities)
     const venue = venues.get(key) ?? {label: label(payment), amounts: new Map<string, number>()}
     venue.amounts.set(payment.mode, (venue.amounts.get(payment.mode) ?? 0) + Number(payment.amount))
     venues.set(key, venue)
