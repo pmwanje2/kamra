@@ -203,6 +203,28 @@ class TestApprovalEvidence(AuditTestCase):
 				self.assertIn("Evidence check needed", str(caught.exception))
 				self.assertNotRegex(str(caught.exception), r"INV-451|411[.]50")
 
+	def test_late_manual_gl_refusal_hides_provider_details_from_front_desk(self):
+		from unittest.mock import patch
+
+		from kamra import folio
+
+		desk = self._front_desk_user()
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- exercise the manual RPC as Front Desk
+		for code in ("HSP-NA-GL-003", "HSP-TIEOUT-GATE-001"):
+			def refuse(*args, **kwargs):
+				frappe.throw(f"[{code}] Investigate USD 411.50 on INV-451")
+
+			with self.subTest(code=code), patch.object(folio, "run_night_audit", side_effect=refuse):
+				mark = len(frappe.local.message_log)
+				try:
+					with self.assertRaisesRegex(frappe.ValidationError, code) as caught:
+						api.run_night_audit(PROP_A, YESTERDAY)
+					self.assertNotRegex(str(caught.exception), r"INV-451|411[.]50")
+					self.assertRegex(str(caught.exception), r"(?i)review|evidence|finance")
+					self.assertNotRegex(frappe.as_json(frappe.local.message_log[mark:]), r"INV-451|411[.]50")
+				finally:
+					del frappe.local.message_log[mark:]
+
 	def test_saved_pack_records_passing_second_gate_without_first_gate_figures(self):
 		from unittest.mock import patch
 

@@ -210,6 +210,21 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     else expect(host.textContent).not.toContain("Balanced")
   })
 
+  it.each(["balanced", "external-parked"] as const)("shows the saved %s outcome in the executive header and card", async decision => {
+    const balanced = decision === "balanced"
+    const label = balanced ? "Accounting GL control balances agree." : "Accounting is kept in external books."
+    rpc.mockResolvedValue({
+      audit: "GATE-ONLY", has_pack: true, run: {status: "Completed", business_date: "2026-11-24"},
+      pack: {business_date: "2026-11-24", statistics: {occupancy_pct: 75},
+        reports: [{key: "trial_balance"}], ledger_balances: {ledgers: []},
+        gl_control_tieout: {gate_only_decision: decision, close_gate: {status: balanced ? "Balanced" : "Unverified"}}},
+    })
+    await act(async () => root.render(<MemoryRouter><AuditPackView audit="GATE-ONLY" /></MemoryRouter>))
+    expect(host.querySelector('[data-testid="gl-control-tieout-card"]')?.textContent).toContain(label)
+    expect(host.textContent).toContain("75%")
+    expect(host.textContent).toContain(`GL control · ${label}`)
+  })
+
   it("AuditPackView (TrialBalance) renders Control Tie-Out: Balanced with 5 rows formatted at 3dp KWD", async () => {
     adoptUiLocale({ currency: "KWD", currency_symbol: "KD ", locale: "en-GB", decimals: 3 })
     rpc.mockReset().mockImplementation(async (method: string) => {

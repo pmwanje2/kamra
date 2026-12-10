@@ -273,6 +273,19 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		self.assertEqual(view["action"], check["action"])
 		self.assertEqual(view["action_key"], check["action_key"])
 
+	def test_restricted_failed_merge_remedy_survives_unmatched_gate_fingerprints(self):
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="2-hard",
+		                                     fingerprint="merge", approvable=False)
+		self.can_see_figures = False
+		for proof in ({"fingerprint": "other"}, {}):
+			with self.subTest(proof=proof):
+				self.gate = dict(status="Variance", category="1b", approvable=True, **proof)
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				view, = self.night_audit._redact_check_figures([check])
+				self.assertFalse(view["approvable"])
+				self.assertIn("Retry the failed POS merge", view["action"])
+				self.assertIn("Retry the failed POS merge", view["action_key"])
+
 	def test_restricted_saved_variance_rebuilds_both_action_fields(self):
 		self.can_see_figures = False
 		check = dict(key="gl_control_tieout", count=1, severity="block", action="USD 411.50",
