@@ -91,9 +91,14 @@ function savedPeriod(p: Pack, key: "day" | "mtd" | "ytd" = "day") {
     const name = outletName(r)
     const declarations = historical ? referenceRows?.filter(o => outletId(o) === source.outlet) ?? [] : []
     const named = declarations.filter(o => outletName(o) === name)
-    const legacy = named.length === 1 ? named[0].legacy_outlet : r.legacy_outlet
-    const joinKey = outletJoinKey({...source, legacy_outlet: legacy}, referenceRows ?? rows)
     const receipts = payments.filter(v => v.outlet === source.outlet)
+    let legacy = r.legacy_outlet
+    if (named.length === 1) {
+      legacy = named[0].legacy_outlet
+    } else if (historical && name && receipts.some(v => v.legacy_outlet && (v.outlet_name ?? v.name) === name)) {
+      legacy = true
+    }
+    const joinKey = outletJoinKey({...source, legacy_outlet: legacy}, referenceRows ?? rows)
     const shared = receipts.length > 1 || declarations.length > 1 ||
       rows?.some(other => other !== r && outletId(other) === source.outlet)
     return {

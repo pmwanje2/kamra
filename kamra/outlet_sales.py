@@ -105,7 +105,10 @@ def _snapshot(summary, places):
 		net = outlet["total"]
 		key = _entity_key(outlet, "outlet")
 		row.update(
-			outlet=outlet["name"],
+			outlet=outlet.get("name")
+			or outlet.get("outlet_label")
+			or outlet.get("outlet_id")
+			or outlet["outlet"],
 			outlet_id=outlet["outlet"],
 			outlet_key=key,
 			outlet_label=outlet.get("outlet_label", outlet["outlet"]),

@@ -13,7 +13,7 @@ const tenderLabels = {
   package_allowance: "Package Allowance",
   other: "Other",
 }
-function Outlet({ row, currency }: { row: OutletSalesRow; currency: string }) {
+function Outlet({ row, currency }: { row: OutletSalesRow & { outlet_id?: string }; currency: string }) {
   const { t, lang } = useT()
   const [open, setOpen] = useState(false)
   const money = (n: number) => fmtAmount(n, currency)
@@ -49,7 +49,7 @@ function Outlet({ row, currency }: { row: OutletSalesRow; currency: string }) {
       <tr>
         <th scope="row">
           <button type="button" className="underline" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {row.outlet}
+            {row.outlet || row.outlet_id || "—"}
           </button>
         </th>
         {[row.net, row.tax, row.gross].map((n, i) => (
