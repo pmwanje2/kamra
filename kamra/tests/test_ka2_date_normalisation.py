@@ -136,3 +136,74 @@ class TestDateNormalisation(AuditTestCase):
 			self.assertEqual(proof["departmental_reconciliation"]["variance"], 0)
 			if doc.property == PROP_A:
 				self.assertEqual(self.snapshot(docs[1], "Folio Charge"), other)
+
+	def test_legacy_room_and_levy_balance_both_days(self):
+		from kamra.patches.v48.normalise_blank_stay_date_charges import execute
+
+		doc = self.window(currency="USD")
+		room = self.charge(doc, amount=100)
+		levy = self.charge(doc, kind="Room Levy", amount=10)
+		preview = execute(folio=doc.name, dry_run=True)
+		result = execute(folio=doc.name)
+		variances = [
+			audit_report._period(PROP_A, "Day", day, day, 1)["departmental_reconciliation"]["variance"]
+			for day in (FIRST, THIRD)
+		]
+		self.assertEqual(variances, [0, 0])
+		self.assertEqual({c["charge"] for c in preview["candidates"]}, {room, levy})
+		self.assertEqual(result["updated"], 2)
+
+	def test_correction_history_excluded_from_rehearsal_and_apply(self):
+		from kamra import api
+		from kamra.patches.v48.normalise_blank_stay_date_charges import execute
+
+		doc = self.window()
+		original = self.charge(doc, kind="Extra Guests", description="Extra guest", qty=1, rate=100)
+		correction = api.correct_folio_charge(doc.name, original, reason="Correct guest fee", amount=80)
+		entry = frappe.db.get_value("Folio Ledger Entry", {"source_name": original})
+		self.assertTrue(
+			frappe.db.exists(
+				"Folio Ledger Entry", {"source_name": correction["reversal"], "reversal_of": entry}
+			)
+		)
+		self.assertEqual(frappe.db.get_value("Folio Charge", correction["repost"], "corrects_row"), original)
+
+		# Older histories can retain just the child link or just the ledger link.
+		child_only = self.charge(doc)
+		self.charge(doc, corrects_row=child_only)
+		ledger_only = self.charge(doc)
+		reversing = self.charge(doc, amount=-100, stay_date=THIRD)
+		frappe.db.set_value(
+			"Folio Ledger Entry",
+			{"source_name": reversing},
+			"reversal_of",
+			frappe.db.get_value("Folio Ledger Entry", {"source_name": ledger_only}),
+		)
+
+		rows = self.snapshot(doc, "Folio Charge")
+		preview = execute(dry_run=True, folio=doc.name)
+		result = execute(folio=doc.name)
+		self.assertEqual(preview["candidates"], [])
+		self.assertEqual(result["updated"], 0)
+		self.assertEqual(self.snapshot(doc, "Folio Charge"), rows)
+
+	def test_stale_folio_cannot_overwrite_repaired_dates(self):
+		from kamra.patches.v48.normalise_blank_stay_date_charges import execute
+
+		doc = self.window()
+		name = self.charge(doc, description="Legacy night", qty=1, rate=100)
+		doc.reload()
+		original_stamp = frappe.db.get_value("Folio Charge", name, "modified")
+		execute(dry_run=True, folio=doc.name)
+		self.assertEqual(str(frappe.db.get_value("Folio", doc.name, "modified")), str(doc.modified))
+		self.assertEqual(execute(folio=doc.name)["updated"], 1)
+		with self.assertRaises(frappe.TimestampMismatchError):
+			doc.save()
+		row = frappe.db.get_value(
+			"Folio Charge", name, ["posting_date", "stay_date", "modified"], as_dict=True
+		)
+		self.assertEqual((str(row.posting_date), str(row.stay_date)), (FIRST, THIRD))
+		self.assertGreater(row.modified, original_stamp)
+		stamp = doc.reload().modified
+		self.assertEqual(execute(folio=doc.name)["updated"], 0)
+		self.assertEqual(stamp, doc.reload().modified)
