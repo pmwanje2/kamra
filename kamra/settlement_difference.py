@@ -8,12 +8,36 @@ from frappe import _
 from kamra import folio as billing
 from kamra.business_date import get_business_date
 from kamra.ledger import _money, home_currency, record_charge_ledger
-from kamra.pricing import round_rate_amount
+from kamra.pricing import rate_quantum, round_rate_amount
 from kamra.settings import get_setting
 from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES, is_settlement_charge
 
 CODES = {"9400": "fx", "9410": "payment"}
+RATE_QUANTUM = Decimal("0.000000001")
 REFUSAL = "KMR-SET-001: No clearable settlement difference within this property's tolerance."
+
+
+def _is_legacy_package_element(row, reservation) -> bool:
+	"""True for auto-posted package element keys `pkg:<res>:<element>:<date|stay>` (not `:room:`)."""
+	if not reservation:
+		return False
+	key = (row.get("idempotency_key") if hasattr(row, "get") else getattr(row, "idempotency_key", None)) or ""
+	prefix = f"pkg:{reservation}:"
+	if not key.startswith(prefix):
+		return False
+	tail = key[len(prefix):]
+	if ":" not in tail:
+		return False
+	element, suffix = tail.rsplit(":", 1)
+	return bool(element) and element != "room" and bool(suffix)
+
+
+def _translation_rounding_bound(rate: Decimal, foreign_currency: str, home: str, n_lines: int) -> Decimal:
+	"""Worst-case home residual from per-line home rounding plus foreign minor-unit rounding."""
+	return (
+		Decimal("0.5") * rate * rate_quantum(currency=foreign_currency)
+		+ Decimal(n_lines + 1) * Decimal("0.5") * rate_quantum(currency=home)
+	)
 
 
 def _active(doc):
@@ -52,45 +76,91 @@ def _active_payments(doc, home):
 	return [row for row in payments if row.name not in reversed_rows]
 
 
-def _foreign(doc, charges, payments, home):
-	"""Use each posting's FX evidence. Legacy contract room nights may lack a stamp."""
+def _foreign_analysis(doc, charges, payments, home):
+	"""Use each posting's FX evidence. Legacy contract room and package-element lines may lack a stamp."""
 	if not any(p.currency and p.currency != home for p in payments):
-		return None
+		return None, None
 	# Mixed or undocumented FX tender cannot be valued in a single reference
 	# currency. Never use a domestic payment tolerance for that position.
 	if not charges:
-		return {}
+		return {}, None
 	currency = payments[0].currency
 	if not currency or currency == home or any(
 		p.currency != currency or not p.fx_amount for p in payments
 	):
-		return {}
+		return {}, None
 	if sum(_money(p.amount) for p in payments) != _money(doc.payments_total):
-		return {}  # e.g. a held security deposit is outside the bill
+		return {}, None  # e.g. a held security deposit is outside the bill
 	contract = None
 	foreign = Decimal(0)
 	rates = set()
 	for row in charges:
 		cur, rate = row.contract_currency, _money(row.contract_fx_rate)
-		if not cur and row.charge_type == "Room" and row.auto_posted and doc.reservation and not row.share_snapshot and not row.transfer_origin:
+		legacy_contract_line = (
+			row.auto_posted
+			and doc.reservation
+			and not row.share_snapshot
+			and not row.transfer_origin
+			and (row.charge_type == "Room" or _is_legacy_package_element(row, doc.reservation))
+		)
+		if not cur and legacy_contract_line:
 			if contract is None:
 				stay = frappe.get_doc("Reservation", doc.reservation)
 				contract = {} if stay.is_day_use else billing.contract_posting_fx(stay)
 			cur, rate = contract.get("contract_currency"), _money(contract.get("contract_fx_rate"))
-		if cur != currency or rate <= 0:
-			return {}
+		if cur != currency or not rate.is_finite() or rate <= 0:
+			return {}, None
 		foreign += _money(row.total) / rate
 		rates.add(rate)
 	tendered = sum(abs(_money(p.fx_amount)).copy_sign(_money(p.amount)) for p in payments)
 	charges_x = round_rate_amount(foreign, 0, currency=currency)
 	paid_x = round_rate_amount(tendered, 0, currency=currency)
+	charge_rates_9dp = {r.quantize(RATE_QUANTUM) for r in rates}
+	single_posting_rate = next(iter(charge_rates_9dp)) if len(charge_rates_9dp) == 1 else None
+	payment_rates_9dp = set()
+	stated_payment_rates = []
+	for p in payments:
+		fx_signed = abs(_money(p.fx_amount)).copy_sign(_money(p.amount))
+		stated = _money(p.get("exchange_rate") if hasattr(p, "get") else getattr(p, "exchange_rate", None))
+		if stated.is_finite() and stated > 0:
+			stated_payment_rates.append(stated)
+			payment_rates_9dp.add(stated.quantize(RATE_QUANTUM))
+		elif fx_signed:
+			payment_rates_9dp.add((_money(p.amount) / fx_signed).quantize(RATE_QUANTUM))
+		else:
+			payment_rates_9dp.add(Decimal(0))
 	posting_rate = None
 	if len(rates) == 1:
-		posting_rate = float(rates.pop())
+		posting_rate = float(next(iter(rates)))
+	elif single_posting_rate is not None:
+		posting_rate = float(single_posting_rate)
 	elif foreign:
 		posting_rate = float(sum(_money(c.total) for c in charges) / foreign)
-	return dict(foreign_currency=currency, foreign_charges=float(charges_x), foreign_payments=float(paid_x),
-		posting_rate=posting_rate, payment_rate=float(_money(doc.payments_total) / tendered) if tendered else None)
+	if len(stated_payment_rates) == len(payments) and len(payment_rates_9dp) == 1:
+		payment_rate = float(next(iter(payment_rates_9dp)))
+	else:
+		payment_rate = float(_money(doc.payments_total) / tendered) if tendered else None
+	single_rate_match = single_posting_rate is not None and payment_rates_9dp == {single_posting_rate}
+	foreign_dict = dict(
+		foreign_currency=currency,
+		foreign_charges=float(charges_x),
+		foreign_payments=float(paid_x),
+		posting_rate=posting_rate,
+		payment_rate=payment_rate,
+	)
+	rounding_info = (
+		single_posting_rate,
+		single_rate_match,
+		bool(tendered > 0 and charges_x == paid_x),
+		currency,
+		len(charges),
+	)
+	return foreign_dict, rounding_info
+
+
+def _foreign(doc, charges, payments, home):
+	"""Use each posting's FX evidence. Legacy contract room and package-element lines may lack a stamp."""
+	return _foreign_analysis(doc, charges, payments, home)[0]
 
 
 def _tolerance(doc, is_fx):
@@ -128,8 +198,12 @@ def reconcile_linked_difference(doc, payment, replacement=None, *, reason=None):
 			view = preview(doc, for_update=True, include_cleared=True)
 			home = view["home_currency"]
 			currency = payment.currency or home
+			within_policy = (
+				view.get("reason") == "translation_rounding"
+				or abs(_money(row.total)) <= _money(view["tolerance"])
+			)
 			if (view["clearable"] and view["transaction_code"] == row.transaction_code
-					and abs(_money(row.total)) <= _money(view["tolerance"])
+					and within_policy
 					and currency == (replacement.currency or home)
 					and _money(payment.amount) == _money(replacement.amount)
 					and (currency == home or _money(payment.fx_amount) == _money(replacement.fx_amount))):
@@ -151,7 +225,7 @@ def preview(doc, *, for_update=False, include_cleared=False):
 	result = dict(folio=doc.name, modified=str(doc.modified), home_currency=home, residual=float(residual),
 		kind="none", charge_type=None, transaction_code=None, tolerance=0.0, clearable=False,
 		foreign_currency=None, foreign_charges=None, foreign_payments=None, posting_rate=None, payment_rate=None,
-		reason_if_not_clearable=_(REFUSAL))
+		reason=None, reason_if_not_clearable=_(REFUSAL))
 	if (not residual and not include_cleared) or doc.status == "Closed" or billing.invoiced(doc) or _split_payees(doc, for_update):
 		return result
 	active = _active(doc)
@@ -159,25 +233,55 @@ def preview(doc, *, for_update=False, include_cleared=False):
 	# Replacement reverses the previous posting. Test the full proposed
 	# replacement against policy so successive small edits cannot accumulate.
 	residual -= sum(_money(c.total) for c in active if is_settlement_charge(c))
-	foreign = _foreign(doc, charges, _active_payments(doc, home), home)
+	foreign, rounding_info = _foreign_analysis(doc, charges, _active_payments(doc, home), home)
 	is_fx = foreign is not None
 	code = "9400" if is_fx else "9410"
 	tolerance = _tolerance(doc, is_fx)
-	within_limit = tolerance > 0 and max(abs(residual), abs(_money(doc.balance))) <= tolerance
-	gl = _destination_gl(doc, code, for_update) if within_limit else None
-	clearable = within_limit and bool(gl) and (not is_fx or bool(foreign))
+	max_abs_residual = max(abs(residual), abs(_money(doc.balance)))
+	within_limit = tolerance > 0 and max_abs_residual <= tolerance
+	is_rounding = False
+	if foreign and rounding_info:
+		single_rate, rates_match, fx_equal, fx_cur, n_lines = rounding_info
+		if single_rate is not None and rates_match and fx_equal:
+			is_rounding = max_abs_residual <= _translation_rounding_bound(single_rate, fx_cur, home, n_lines)
+	eligible = is_rounding or (within_limit and (not is_fx or bool(foreign)))
+	gl = _destination_gl(doc, code, for_update) if eligible else None
+	clearable = eligible and bool(gl)
+	held_for_refund = False
 	if clearable and doc.balance < 0:
 		# A native refund request has already reserved this guest credit.
 		from kamra.refunds import active_holds, native_ready
 		if native_ready() and active_holds(doc.name, home, lock=for_update):
 			clearable = False
+			held_for_refund = True
 	result.update(foreign or {})
-	result.update(kind=CODES[code], transaction_code=code, charge_type=SETTLEMENT_CHARGE_TYPES[code], gl_code=gl,
-		tolerance=float(tolerance), clearable=clearable, replacement_amount=float(-residual))
+	result.update(
+		kind=CODES[code],
+		transaction_code=code,
+		charge_type=SETTLEMENT_CHARGE_TYPES[code],
+		gl_code=gl,
+		tolerance=float(tolerance),
+		clearable=clearable,
+		reason="translation_rounding" if is_rounding else None,
+		replacement_amount=float(-residual),
+	)
 	if clearable:
 		result["reason_if_not_clearable"] = None
-	elif not gl and within_limit:
-		result["reason_if_not_clearable"] = _("Settlement transaction code {0} needs Finance configuration.").format(code)
+	elif held_for_refund:
+		result["reason_if_not_clearable"] = _(REFUSAL)
+	elif is_fx and not foreign:
+		result["reason_if_not_clearable"] = _(
+			"KMR-SET-001: Mixed currencies or charges without a single foreign contract rate "
+			"cannot be cleared as an exchange difference. Settle or adjust the folio manually."
+		)
+	elif not gl and eligible:
+		if code == "9400":
+			result["reason_if_not_clearable"] = _(
+				"Not clearable: the ERP has no Exchange Difference posting (9400). "
+				"Ask Finance to enable Exchange Difference (9400)."
+			)
+		else:
+			result["reason_if_not_clearable"] = _("Settlement transaction code {0} needs Finance configuration.").format(code)
 	return result
 
 
@@ -216,12 +320,17 @@ def clear(folio, key, expected_modified):
 	date = get_business_date(doc.property)
 	stay_date = max((str(c.stay_date) for c in _active(doc) if c.stay_date), default=date)
 	amount = view["replacement_amount"]
+	description = (
+		_("{0} (translation rounding)").format(view["charge_type"])
+		if view.get("reason") == "translation_rounding"
+		else _("{0} within property tolerance {1} {2}").format(
+			view["charge_type"], view["home_currency"], view["tolerance"])
+	)
 	line = doc.append("charges", dict(posting_date=date, stay_date=stay_date, reservation=doc.reservation,
 		amount=amount, qty=1, rate=amount, gst_rate=0, auto_posted=1, idempotency_key=key,
 		charge_type=view["charge_type"], transaction_code=view["transaction_code"], gl_code=view["gl_code"],
 		settlement_payment_rows=json.dumps([p.name for p in _active_payments(doc, view["home_currency"])]),
-		description=_("{0} within property tolerance {1} {2}").format(
-			view["charge_type"], view["home_currency"], view["tolerance"])))
+		description=description))
 	billing._recalculate(doc)
 	if doc.balance:
 		frappe.throw(_(REFUSAL))
