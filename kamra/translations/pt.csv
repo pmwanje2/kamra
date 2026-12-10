@@ -285,6 +285,7 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,O crédito de pacote consumido ({0}: {1}) será lançado na conta como cobrança excedente.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,O adicional do pacote ({0}: {1}) será movido para {2} para corresponder à estadia encurtada.
 Service Night,Noite da estadia
+KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: Neste hotel, o reembolso de um depósito é um pedido de reembolso. Use Depósito → Solicitar reembolso; uma segunda pessoa o aprova. Nada foi pago."
 Arrival date in the future,Data de chegada futura
 Check-In Room Readiness,Prontidão do quarto no check-in
 "KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001: O quarto {0} está {1}. Informe um motivo para a autorização do supervisor ou peça à governança para marcá-lo como {2} antes do check-in. Nada foi alterado.

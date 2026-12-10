@@ -166,6 +166,7 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Tunjangan paket yang terpakai ({0}: {1}) akan diposting ke tagihan sebagai biaya kelebihan.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Tambahan paket ({0}: {1}) akan dipindahkan ke {2} agar sesuai dengan masa inap yang dipersingkat.
 Service Night,Malam menginap
+KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: Di hotel ini, pengembalian deposit adalah permintaan pengembalian dana. Gunakan Deposit → Minta pengembalian dana; orang kedua menyetujuinya. Tidak ada dana yang dibayarkan."
 Arrival date in the future,Tanggal kedatangan masih di masa mendatang
 Check-In Room Readiness,Kesiapan kamar saat check-in
 "KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.","KMR-CHK-001: Kamar {0} berstatus {1}. Masukkan alasan persetujuan supervisor, atau minta housekeeping menandainya {2} sebelum check-in. Tidak ada yang diubah."
