@@ -11,9 +11,61 @@ charge and ledger transaction classifications also require reconciliation.
 """
 
 from datetime import date
+from decimal import Decimal
 
 import frappe
 from frappe.utils import now_datetime
+
+
+def _reversal_side_matches(source, moved, reversal):
+	"""Match an exact posting or the two-place float rounding of the old reversal writer."""
+	if None in (source, moved, reversal):
+		return False
+	if moved == reversal and source >= reversal:
+		return True
+	# Only the writer's inputs were rounded. Compare its result to the stored
+	# reversal at full precision, including Python round's half-cent behaviour.
+	stored = Decimal(str(reversal))
+	return Decimal(str(round(float(moved), 2))) == stored and Decimal(str(round(float(source), 2))) >= stored
+
+
+def _historical_move_entries(rows, dry_run):
+	entries = tuple(
+		row.earlier_entry for row in rows if row.earlier_entry and row.links == 1 and row.matching
+	)
+	if not entries:
+		return set()
+
+	# One lookup for all possible receipts. A split can reverse just part of
+	# the source balance. Keep every indistinguishable destination for review.
+	receipts = frappe.db.sql(
+		"""
+		SELECT e.name, e.debit, e.credit, rev.credit AS reversed_debit, rev.debit AS reversed_credit,
+		       src.debit AS source_debit, src.credit AS source_credit
+		FROM `tabFolio Ledger Entry` e
+		JOIN `tabFolio Ledger Entry` rev
+		  ON rev.property = e.property AND rev.ledger = e.ledger AND rev.source_doctype = e.source_doctype
+		  AND rev.folio != e.folio AND rev.source_name != e.source_name
+		  AND rev.business_date = e.business_date AND rev.owner = e.owner AND rev.creation <= e.creation
+		  AND IFNULL(rev.transfer_target_charge, '') = ''
+		  AND rev.description IN (CONCAT('TRANSFER: to ', e.folio), CONCAT('SPLIT: to ', e.folio))
+		  AND rev.transaction_code <=> e.transaction_code
+		JOIN `tabFolio Ledger Entry` src ON src.name = rev.reversal_of
+		  AND src.property = rev.property AND src.folio = rev.folio AND src.ledger = rev.ledger
+		  AND src.source_doctype = rev.source_doctype AND src.source_name = rev.source_name
+		  AND IFNULL(src.reversal_of, '') = '' AND src.transaction_code <=> rev.transaction_code
+		WHERE e.name IN %s
+		"""
+		+ ("" if dry_run else " FOR UPDATE"),
+		(entries,),
+		as_dict=True,
+	)
+	return {
+		r.name
+		for r in receipts
+		if _reversal_side_matches(r.source_debit, r.debit, r.reversed_debit)
+		and _reversal_side_matches(r.source_credit, r.credit, r.reversed_credit)
+	}
 
 
 def execute(dry_run=False, hotel_property=None, folio=None):
@@ -44,21 +96,7 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		           OR IFNULL(e.transfer_source_ref, '') != '') OR EXISTS (
 		               SELECT 1 FROM `tabFolio Ledger Entry` receipt WHERE receipt.transfer_target_charge = fc.name
 		           ) AS transferred,
-		       MAX(e.business_date < fc.posting_date AND EXISTS (
-		           SELECT 1 FROM `tabFolio Ledger Entry` rev
-		           JOIN `tabFolio Ledger Entry` src ON src.name = rev.reversal_of
-		             AND src.property = rev.property AND src.folio = rev.folio AND src.ledger = rev.ledger
-		             AND src.source_doctype = rev.source_doctype AND src.source_name = rev.source_name
-		             AND IFNULL(src.reversal_of, '') = '' AND src.transaction_code <=> rev.transaction_code
-		             AND src.debit >= rev.credit AND src.credit >= rev.debit
-		           WHERE rev.property = e.property AND rev.ledger = e.ledger AND rev.source_doctype = e.source_doctype
-		             AND rev.folio != e.folio AND rev.source_name != e.source_name
-		             AND rev.business_date = e.business_date AND rev.owner = e.owner AND rev.creation <= e.creation
-		             AND IFNULL(rev.transfer_target_charge, '') = ''
-		             AND rev.description IN (CONCAT('TRANSFER: to ', e.folio), CONCAT('SPLIT: to ', e.folio))
-		             AND rev.transaction_code <=> e.transaction_code
-		             AND rev.credit = e.debit AND rev.debit = e.credit
-		       )) AS historical_move,
+		       MAX(CASE WHEN e.business_date < fc.posting_date THEN e.name END) AS earlier_entry,
 		       MAX(IFNULL(fc.transaction_code, '') != '' AND IFNULL(e.transaction_code, '') != ''
 		           AND NOT (tc.txn_type <=> ledger_tc.txn_type)) AS code_conflict,
 		       MAX(e.folio = f.name AND e.property = f.property AND e.ledger = 'Guest'
@@ -91,6 +129,7 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 
 	# Frappe stores naive site-local timestamps. SQL NOW(6) uses the DB session timezone.
 	modified = now_datetime()
+	historical_moves = _historical_move_entries(rows, dry_run)
 	candidates = []
 	skipped = []
 	for row in rows:
@@ -113,7 +152,7 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		# Older writers named the destination in the source reversal. Its opposite
 		# amount can identify several possible receiving entries, especially on a
 		# partial split. None of those entries establishes an original billing day.
-		if row.historical_move:
+		if row.earlier_entry in historical_moves:
 			skipped.append({"charge": row.charge, "reason": "historical transfer or split"})
 			continue
 		candidates.append(
