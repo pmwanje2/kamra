@@ -209,6 +209,72 @@ describe("K-DAYUSE StayBar nights stepper and plan switching (BUG-P1-04)", () =>
     }
   })
 
+  it("P3-1: preserves a dual-purpose Overnight and Day Use plan picked on 0 nights when stepping back to 1 night", () => {
+    const mixedOptions = {
+      ...DAY_USE_OPTIONS,
+      rate_plans: [
+        { name: "BAR", rate_plan_name: "Flexible Overnight", code: "BAR", is_default: 1, stay_type: "Overnight" },
+        { name: "DAY", rate_plan_name: "Day Pass", code: "DAY", stay_type: "Day Use" },
+        { name: "FLEX", rate_plan_name: "Flexible All-Stay", code: "FLEX", stay_type: "Overnight and Day Use" },
+      ],
+    } as unknown as Options
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
+    let latest: Stay = { ...base, rooms: [{ ...base.rooms[0], rate_plan: "BAR" }] }
+    let setExternalStay: ((next: Stay) => void) | null = null
+
+    function DualPlanHarness() {
+      const [stay, setStay] = useState(latest)
+      latest = stay
+      setExternalStay = (next) => {
+        latest = next
+        setStay(next)
+      }
+      return (
+        <StayBar
+          stay={stay}
+          options={mixedOptions}
+          change={(patch) => {
+            setStay((prev) => {
+              const next = { ...prev, ...patch }
+              latest = next
+              return next
+            })
+          }}
+          resize={() => {}}
+        />
+      )
+    }
+
+    try {
+      act(() => root.render(<DualPlanHarness />))
+      act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Fewer nights"]')!.click())
+      expect(latest.check_out_date).toBe("2026-12-10")
+      expect(latest.rooms[0].rate_plan).toBe("DAY")
+
+      // User explicitly picks FLEX (Overnight and Day Use) while on 0 nights
+      act(() => {
+        setExternalStay!({
+          ...latest,
+          rooms: [{ ...latest.rooms[0], rate_plan: "FLEX" }],
+        })
+      })
+      expect(latest.rooms[0].rate_plan).toBe("FLEX")
+
+      // Stepping back to 1 night must keep FLEX instead of clobbering it with remembered BAR
+      act(() => host.querySelector<HTMLButtonElement>('button[aria-label="More nights"]')!.click())
+      expect(latest.check_out_date).toBe("2026-12-11")
+      expect(latest.rooms[0].rate_plan).toBe("FLEX")
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("clamps nights at >= 1 and disables stepping to 0 when no day-use plan is sellable", () => {
     const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
     const initial: Stay = {

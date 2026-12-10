@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react"
+import { StrictMode, act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter } from "react-router-dom"
@@ -16,7 +16,17 @@ import CancelPanel from "../components/CancelPanel"
 import QuickReservationDialog from "../components/QuickReservationDialog"
 import StayBar from "../components/quick/StayBar"
 import { setCurrentProperty } from "./api"
-import { bookingRequest, defaultHoldExpiresOn, newStay, validateStay, type Options } from "./quickReservation"
+import {
+  applyStayDates,
+  bookingRequest,
+  defaultHoldExpiresOn,
+  handoff,
+  newStay,
+  quoteArgs,
+  resolveDayUsePlan,
+  validateStay,
+  type Options,
+} from "./quickReservation"
 
 describe("K-HOLD quickReservation & CancelPanel (H15, H16)", () => {
   it("H15: bookingRequest in Hold mode sends hold_expires_on for single and group bookings", () => {
@@ -133,13 +143,13 @@ const DAY_USE_MESSAGE =
 const DAY_USE_BY_DEFAULT_OPTIONS = {
   room_types: [{ name: "RT-STD", room_type_name: "Standard", base_price: 100 }],
   rate_plans: [
-    { name: "BAR", rate_plan_name: "Flexible Overnight", code: "BAR", is_default: 1, stay_type: "Overnight" },
-    { name: "DAY", rate_plan_name: "Day Pass", code: "DAY", stay_type: "Day Use" },
+    { name: "BAR", rate_plan_name: "Flexible Overnight", code: "BAR", stay_type: "Overnight" },
+    { name: "DAY", rate_plan_name: "Day Pass", code: "DAY", is_default: 1, stay_type: "Day Use" },
     { name: "DAY-BLK", rate_plan_name: "Block Day Use", code: "DAY-BLK", stay_type: "Day Use" },
   ],
-  default_plan: "BAR",
-  default_rate_plan: "BAR",
-  default_plan_by_stay_type: { overnight: "BAR", day_use: "DAY" },
+  default_plan: "DAY",
+  default_rate_plan: "DAY",
+  default_plan_by_stay_type: { overnight: null, day_use: "DAY" },
   rate_plan_required: true,
   property: {
     local_datetime: "2026-12-10T09:00:00",
@@ -151,8 +161,17 @@ const DAY_USE_BY_DEFAULT_OPTIONS = {
 } as unknown as Options
 
 const DAY_USE_IN_CATALOG_ONLY_OPTIONS = {
-  ...DAY_USE_BY_DEFAULT_OPTIONS,
+  room_types: [{ name: "RT-STD", room_type_name: "Standard", base_price: 100 }],
+  rate_plans: [
+    { name: "BAR", rate_plan_name: "Flexible Overnight", code: "BAR", is_default: 1, stay_type: "Overnight" },
+    { name: "DAY", rate_plan_name: "Day Pass", code: "DAY", stay_type: "Day Use" },
+    { name: "DAY-BLK", rate_plan_name: "Block Day Use", code: "DAY-BLK", stay_type: "Day Use" },
+  ],
+  default_plan: "BAR",
+  default_rate_plan: "BAR",
   default_plan_by_stay_type: { overnight: "BAR", day_use: null },
+  rate_plan_required: true,
+  property: DAY_USE_BY_DEFAULT_OPTIONS.property,
 } as unknown as Options
 
 const COMBINED_STAY_TYPE_OPTIONS = {
@@ -181,16 +200,53 @@ const OVERNIGHT_ONLY_OPTIONS = {
 } as unknown as Options
 
 describe("K-DAYUSE same-day booking path (BUG-P1-04)", () => {
-  it("validateStay allows check_in == check_out when options sell day use via default_plan_by_stay_type or rate_plans", () => {
+  it("validateStay allows check_in == check_out with a sellable day-use plan or optional blank plan, and rejects missing/incompatible plans", () => {
     const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD", guest_name: "Ada Lovelace" })
-    const sameDay = {
+    const sameDayDayPlan = {
       ...base,
       check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "DAY" }],
     }
+    const sameDayFlexPlan = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "FLEX" }],
+    }
+    const sameDayBlankPlan = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "" }],
+    }
+    const sameDayOvernightPlan = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "BAR" }],
+    }
+    const optionalDayUseOptions = {
+      ...DAY_USE_IN_CATALOG_ONLY_OPTIONS,
+      rate_plan_required: false,
+    } as unknown as Options
 
-    expect(validateStay(sameDay, DAY_USE_BY_DEFAULT_OPTIONS)).toEqual([])
-    expect(validateStay(sameDay, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toEqual([])
-    expect(validateStay(sameDay, COMBINED_STAY_TYPE_OPTIONS)).toEqual([])
+    expect(validateStay(sameDayDayPlan, DAY_USE_BY_DEFAULT_OPTIONS)).toEqual([])
+    expect(validateStay(sameDayDayPlan, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toEqual([])
+    expect(validateStay(sameDayFlexPlan, COMBINED_STAY_TYPE_OPTIONS)).toEqual([])
+    // Blank plan allowed when rate_plan_required is false (keeps quote & booking in lockstep)
+    expect(validateStay(sameDayBlankPlan, optionalDayUseOptions)).toEqual([])
+    // Blank plan refused when rate_plan_required is true (bookingRequest must not silently substitute)
+    expect(validateStay(sameDayBlankPlan, DAY_USE_BY_DEFAULT_OPTIONS)).toContainEqual(["", "Check room details."])
+    expect(validateStay(sameDayBlankPlan, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toContainEqual(["", "Check room details."])
+    // Overnight-only plan refused on same-day stay even when options sell day use
+    expect(validateStay(sameDayOvernightPlan, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toContainEqual(["", DAY_USE_MESSAGE])
+    // Multi-room same-day stay rejects when any room carries an overnight-only plan
+    const mixedGroup = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [
+        { ...base.rooms[0], id: 1, rate_plan: "DAY" },
+        { ...base.rooms[0], id: 2, rate_plan: "BAR" },
+      ],
+    }
+    expect(validateStay(mixedGroup, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toContainEqual(["", DAY_USE_MESSAGE])
   })
 
   it("validateStay rejects same-day without a sellable day-use plan and rejects check_out < check_in with localized day-use message", () => {
@@ -211,92 +267,224 @@ describe("K-DAYUSE same-day booking path (BUG-P1-04)", () => {
     expect(validateStay(inverted, DAY_USE_BY_DEFAULT_OPTIONS)).toContainEqual(["", DAY_USE_MESSAGE])
   })
 
-  it("bookingRequest sends equal check_in_date == check_out_date and resolves the day-use rate_plan for confirm, walk-in, and group stays", () => {
+  it("P2-2: bookingRequest sends the room's actual quoted rate_plan without silently substituting another plan across confirm, walk-in, and group stays", () => {
     const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD", guest_name: "Ada Lovelace" })
-    const sameDayWithOvernightPlan = {
+    const optionalDayUseOptions = {
+      ...DAY_USE_IN_CATALOG_ONLY_OPTIONS,
+      rate_plan_required: false,
+    } as unknown as Options
+
+    // applyStayDates chooses the plan ONCE when transitioning 1 -> 0 nights
+    const overnightStay = {
       ...base,
-      check_out_date: "2026-12-10",
       rooms: [{ ...base.rooms[0], rate_plan: "BAR" }],
     }
-
-    const singleReq = bookingRequest(
-      "PROP-1",
-      sameDayWithOvernightPlan,
-      "idem-du-1",
-      [],
-      DAY_USE_IN_CATALOG_ONLY_OPTIONS,
-    )
+    const dayUseStay = {
+      ...overnightStay,
+      ...applyStayDates(overnightStay, { check_out_date: "2026-12-10" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS),
+    }
+    expect(dayUseStay.rooms[0].rate_plan).toBe("DAY")
+    const singleQuote = quoteArgs("PROP-1", dayUseStay, dayUseStay.rooms[0])
+    const singleReq = bookingRequest("PROP-1", dayUseStay, "idem-du-1", [], DAY_USE_IN_CATALOG_ONLY_OPTIONS)
     expect(singleReq.method).toBe("kamra.api.create_booking")
     expect(singleReq.args).toMatchObject({
       check_in_date: "2026-12-10",
       check_out_date: "2026-12-10",
-      rate_plan: "DAY",
+      rate_plan: singleQuote.rate_plan,
     })
+    expect(singleReq.args.rate_plan).toBe("DAY")
 
-    // Preserves an already-selected sellable day-use plan instead of clobbering it
+    // Blank plan (e.g. rate_plan_required: false or negotiated company day-use rate) stays undefined in BOTH quote and booking
+    const blankCompanyStay = {
+      ...base,
+      company: "ACME",
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "" }],
+    }
+    const blankDateTransition = applyStayDates(
+      { ...blankCompanyStay, check_out_date: "2026-12-11" },
+      { check_out_date: "2026-12-10" },
+      optionalDayUseOptions,
+    )
+    expect(blankDateTransition.rooms).toBeUndefined()
+    const blankQuote = quoteArgs("PROP-1", blankCompanyStay, blankCompanyStay.rooms[0])
+    const blankSingleReq = bookingRequest("PROP-1", blankCompanyStay, "idem-du-blank", [], optionalDayUseOptions)
+    expect(blankQuote.rate_plan).toBeUndefined()
+    expect(blankSingleReq.args.rate_plan).toBeUndefined()
+
+    // Explicit day-use plan preserved
     const explicitBlockDayUse = {
       ...base,
       check_out_date: "2026-12-10",
       rooms: [{ ...base.rooms[0], rate_plan: "DAY-BLK" }],
     }
-    const blockReq = bookingRequest(
-      "PROP-1",
-      explicitBlockDayUse,
-      "idem-du-2",
-      [],
-      DAY_USE_BY_DEFAULT_OPTIONS,
-    )
+    const blockQuote = quoteArgs("PROP-1", explicitBlockDayUse, explicitBlockDayUse.rooms[0])
+    const blockReq = bookingRequest("PROP-1", explicitBlockDayUse, "idem-du-2", [], DAY_USE_BY_DEFAULT_OPTIONS)
     expect(blockReq.args).toMatchObject({
       check_in_date: "2026-12-10",
       check_out_date: "2026-12-10",
-      rate_plan: "DAY-BLK",
+      rate_plan: blockQuote.rate_plan,
     })
+    expect(blockReq.args.rate_plan).toBe("DAY-BLK")
 
-    // Walk-in day-use
-    const walkInDayUse = {
-      ...sameDayWithOvernightPlan,
+    // Walk-in day-use: blank rate_plan must match quote (undefined), explicit FLEX matches FLEX
+    const walkInBlank = {
+      ...base,
       mode: "Walk-in",
+      company: "ACME",
+      check_out_date: "2026-12-10",
       rooms: [{ ...base.rooms[0], room: "ROOM-101", rate_plan: "" }],
     }
-    const walkInReq = bookingRequest(
-      "PROP-1",
-      walkInDayUse,
-      "idem-du-3",
-      [],
-      COMBINED_STAY_TYPE_OPTIONS,
-    )
-    expect(walkInReq.method).toBe("kamra.api.walk_in")
-    expect(walkInReq.args).toMatchObject({
+    const walkInBlankQuote = quoteArgs("PROP-1", walkInBlank, walkInBlank.rooms[0])
+    const walkInBlankReq = bookingRequest("PROP-1", walkInBlank, "idem-du-3", [], {
+      ...COMBINED_STAY_TYPE_OPTIONS,
+      rate_plan_required: false,
+    } as unknown as Options)
+    expect(walkInBlankReq.method).toBe("kamra.api.walk_in")
+    expect(walkInBlankQuote.rate_plan).toBeUndefined()
+    expect(walkInBlankReq.args.rate_plan).toBeUndefined()
+
+    const walkInFlex = {
+      ...walkInBlank,
+      rooms: [{ ...base.rooms[0], room: "ROOM-101", rate_plan: "FLEX" }],
+    }
+    const walkInFlexQuote = quoteArgs("PROP-1", walkInFlex, walkInFlex.rooms[0])
+    const walkInFlexReq = bookingRequest("PROP-1", walkInFlex, "idem-du-3b", [], COMBINED_STAY_TYPE_OPTIONS)
+    expect(walkInFlexReq.args).toMatchObject({
       check_in_date: "2026-12-10",
       check_out_date: "2026-12-10",
-      rate_plan: "FLEX",
+      rate_plan: walkInFlexQuote.rate_plan,
     })
+    expect(walkInFlexReq.args.rate_plan).toBe("FLEX")
 
-    // Group day-use
+    // Group day-use: each room keeps its exact quoted plan (never silently rewritten)
     const groupDayUse = {
-      ...sameDayWithOvernightPlan,
+      ...base,
+      check_out_date: "2026-12-10",
       rooms: [
-        { ...base.rooms[0], id: 1, rate_plan: "BAR" },
+        { ...base.rooms[0], id: 1, rate_plan: "" },
         { ...base.rooms[0], id: 2, rate_plan: "DAY-BLK" },
       ],
     }
-    const groupReq = bookingRequest(
-      "PROP-1",
-      groupDayUse,
-      "idem-du-4",
-      [],
-      DAY_USE_IN_CATALOG_ONLY_OPTIONS,
-    )
+    const groupQuotes = groupDayUse.rooms.map((r) => quoteArgs("PROP-1", groupDayUse, r))
+    const groupReq = bookingRequest("PROP-1", groupDayUse, "idem-du-4", [], optionalDayUseOptions)
     expect(groupReq.method).toBe("kamra.api.create_group_booking")
-    expect(groupReq.args).toMatchObject({
-      check_in_date: "2026-12-10",
-      check_out_date: "2026-12-10",
-      rate_plan: "DAY",
-      rooms: [
-        expect.objectContaining({ rate_plan: "DAY" }),
-        expect.objectContaining({ rate_plan: "DAY-BLK" }),
-      ],
+    if (!("rooms" in groupReq.args)) throw new Error("Expected group request rooms")
+    expect(groupReq.args.rate_plan).toBe(groupQuotes[0].rate_plan)
+    expect(groupReq.args.rate_plan).toBeUndefined()
+    expect(groupReq.args.rooms).toEqual([
+      expect.objectContaining({ rate_plan: undefined }),
+      expect.objectContaining({ rate_plan: "DAY-BLK" }),
+    ])
+  })
+
+  it("P2-1: handoff sends nights: 0 along with day-use rate_plan and slot times for same-day drafts", () => {
+    const base = newStay({ date: "2030-03-10", nights: 1, room_type: "RT-STD", guest_name: "Ada Lovelace" })
+    const sameDay = {
+      ...base,
+      check_out_date: "2030-03-10",
+      check_in_time: "09:30",
+      check_out_time: "16:00",
+      rooms: [{ ...base.rooms[0], rate_plan: "DAY-BLK" }],
+    }
+    expect(handoff(sameDay)).toMatchObject({
+      mode: "full",
+      date: "2030-03-10",
+      nights: 0,
+      rate_plan: "DAY-BLK",
+      check_in_time: "09:30",
+      check_out_time: "16:00",
     })
+
+    const twoNight = { ...base, check_out_date: "2030-03-12" }
+    expect(handoff(twoNight).nights).toBe(2)
+  })
+
+  it("P3-1: applyStayDates keeps a dual-purpose Overnight and Day Use plan like FLEX when stepping 0 -> 1 night, while restoring BAR from DAY", () => {
+    const dualCatalogOptions = {
+      ...DAY_USE_IN_CATALOG_ONLY_OPTIONS,
+      rate_plans: [
+        { name: "BAR", rate_plan_name: "Flexible Overnight", code: "BAR", is_default: 1, stay_type: "Overnight" },
+        { name: "DAY", rate_plan_name: "Day Pass", code: "DAY", stay_type: "Day Use" },
+        { name: "FLEX", rate_plan_name: "Flexible All-Stay", code: "FLEX", stay_type: "Overnight and Day Use" },
+      ],
+    } as unknown as Options
+    const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
+    const start = { ...base, rooms: [{ ...base.rooms[0], rate_plan: "BAR" }] }
+
+    // 1 -> 0 remembers BAR and switches to DAY; user explicitly picks FLEX; 0 -> 1 keeps FLEX
+    const rememberedFlex: Record<number, string> = {}
+    const atDayUse = {
+      ...start,
+      ...applyStayDates(start, { check_out_date: "2026-12-10" }, dualCatalogOptions, rememberedFlex),
+    }
+    expect(atDayUse.rooms[0].rate_plan).toBe("DAY")
+    expect(rememberedFlex[1]).toBe("BAR")
+
+    const switchedToFlex = { ...atDayUse, rooms: [{ ...atDayUse.rooms[0], rate_plan: "FLEX" }] }
+    const backToOvernightWithFlex = {
+      ...switchedToFlex,
+      ...applyStayDates(switchedToFlex, { check_out_date: "2026-12-11" }, dualCatalogOptions, rememberedFlex),
+    }
+    expect(backToOvernightWithFlex.rooms[0].rate_plan).toBe("FLEX")
+
+    // 1 -> 0 -> 1 while still on day-use-only DAY restores remembered BAR
+    const rememberedDay: Record<number, string> = {}
+    const atDayOnly = {
+      ...start,
+      ...applyStayDates(start, { check_out_date: "2026-12-10" }, dualCatalogOptions, rememberedDay),
+    }
+    expect(atDayOnly.rooms[0].rate_plan).toBe("DAY")
+    const backToOvernightFromDay = {
+      ...atDayOnly,
+      ...applyStayDates(atDayOnly, { check_out_date: "2026-12-11" }, dualCatalogOptions, rememberedDay),
+    }
+    expect(backToOvernightFromDay.rooms[0].rate_plan).toBe("BAR")
+  })
+
+  it("P3-3: resolveDayUsePlan skips complimentary, house-use, and sign-off category plans when an ordinary sellable day-use plan exists", () => {
+    const withCompAndHouseBeforeStandard = {
+      room_types: [{ name: "RT-STD", room_type_name: "Standard", base_price: 100 }],
+      rate_plans: [
+        { name: "BAR", rate_plan_name: "Best Available", code: "BAR", is_default: 1, stay_type: "Overnight", rate_category: "Standard" },
+        { name: "COMP-DAY", rate_plan_name: "Complimentary Day Use", code: "COMP-DAY", stay_type: "Day Use", rate_category: "Complimentary" },
+        { name: "HOUSE-DAY", rate_plan_name: "Day House Use", code: "HOUSE-DAY", stay_type: "Day Use", rate_category: "House Use" },
+        { name: "EMP-DAY", rate_plan_name: "Day Staff Rate", code: "EMP-DAY", stay_type: "Day Use", rate_category: "Employee" },
+        { name: "DAY", rate_plan_name: "Day Pass", code: "DAY", stay_type: "Day Use", rate_category: "Standard" },
+      ],
+      default_plan: "BAR",
+      default_rate_plan: "BAR",
+      default_plan_by_stay_type: { overnight: "BAR", day_use: null },
+      property: DAY_USE_BY_DEFAULT_OPTIONS.property,
+    } as unknown as Options
+
+    expect(resolveDayUsePlan(withCompAndHouseBeforeStandard)).toBe("DAY")
+    // Explicit user choice of a comp day-use plan is still honoured when already selected
+    expect(resolveDayUsePlan(withCompAndHouseBeforeStandard, "COMP-DAY")).toBe("COMP-DAY")
+
+    // Even when a complimentary day-use plan has is_default: 1 (excluded by server booking_default_plan),
+    // prefer an ordinary Overnight and Day Use plan over it
+    const defaultCompWithOrdinaryFlex = {
+      ...withCompAndHouseBeforeStandard,
+      rate_plans: [
+        { name: "COMP-DAY", rate_plan_name: "Complimentary Day Use", code: "COMP-DAY", is_default: 1, stay_type: "Day Use", rate_category: "Complimentary" },
+        { name: "FLEX", rate_plan_name: "Flexible All-Stay", code: "FLEX", stay_type: "Overnight and Day Use", rate_category: null },
+      ],
+      default_plan: null,
+      default_rate_plan: null,
+      default_plan_by_stay_type: { overnight: null, day_use: null },
+    } as unknown as Options
+    expect(resolveDayUsePlan(defaultCompWithOrdinaryFlex)).toBe("FLEX")
+
+    // Falls back to complimentary/house-use day-use plan only when no ordinary day-use plan exists
+    const compOnlyDayUse = {
+      ...withCompAndHouseBeforeStandard,
+      rate_plans: [
+        { name: "BAR", rate_plan_name: "Best Available", code: "BAR", is_default: 1, stay_type: "Overnight", rate_category: "Standard" },
+        { name: "COMP-DAY", rate_plan_name: "Complimentary Day Use", code: "COMP-DAY", stay_type: "Day Use", rate_category: "Complimentary" },
+      ],
+    } as unknown as Options
+    expect(resolveDayUsePlan(compOnlyDayUse)).toBe("COMP-DAY")
   })
 
   it("QuickReservationDialog quotes and books same-day day-use when stepping to 0 nights, and restores overnight plan on step back up", async () => {
@@ -341,14 +529,18 @@ describe("K-DAYUSE same-day booking path (BUG-P1-04)", () => {
       await act(async () => {
         root.render(
           createElement(
-            MemoryRouter,
+            StrictMode,
             null,
-            createElement(QuickReservationDialog, {
-              initial: { date: "2026-12-10", nights: 1, room_type: "RT-STD", guest_name: "Ada Lovelace" },
-              viewer: "desk@example.invalid",
-              onBooked,
-              onClose,
-            }),
+            createElement(
+              MemoryRouter,
+              null,
+              createElement(QuickReservationDialog, {
+                initial: { date: "2026-12-10", nights: 1, room_type: "RT-STD", guest_name: "Ada Lovelace" },
+                viewer: "desk@example.invalid",
+                onBooked,
+                onClose,
+              }),
+            ),
           ),
         )
       })
@@ -425,7 +617,7 @@ describe("K-DAYUSE same-day booking path (BUG-P1-04)", () => {
       fetchSpy.mockRestore()
       vi.unstubAllGlobals()
     }
-  })
+  }, 15_000)
 
   it("ships localized day-use validation and stepper strings in all 8 locales", () => {
     const locales = {
