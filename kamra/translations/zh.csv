@@ -2559,3 +2559,4 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006：预留已过期且已付款 {0}。请在释放前确认预订或退还款项。未做任何更改。
 Not a held booking,非预留预订
 Payment held on reservation,预订中保留有付款
+"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.",KMR-MOVE-001：此换房操作会更改住宿在 {0} 的折扣或固定房价。请使用「保留已入账金额」，或设置新房价（收益经理/酒店管理员）。未执行任何换房。

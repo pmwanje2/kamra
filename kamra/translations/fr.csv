@@ -3499,3 +3499,4 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006 : L'option a expiré avec {0} payé. Confirmez la réservation ou remboursez le paiement avant de la libérer. Aucune modification n'a été apportée.
 Not a held booking,Pas une réservation en option
 Payment held on reservation,Paiement détenu sur la réservation
+"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.","KMR-MOVE-001 : Ce changement de chambre modifierait la remise ou le tarif fixe du séjour le {0}. Utilisez « Conserver le montant facturé », ou définissez un nouveau tarif (Revenue Manager/Administrateur hôtel). Aucun déplacement n'a été effectué."

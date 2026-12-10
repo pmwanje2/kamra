@@ -1473,6 +1473,20 @@ class Reservation(Document):
 		dropped = [n for n in nights_were - nights
 		           if first and first <= getdate(n[0]) < last]
 		if stay != stay_was or not nights <= nights_were or dropped:
+			if self.flags.get("kamra_room_move"):
+				affected = {n[0] for n in dropped} | {n[0] for n in nights - nights_were}
+				if stay != stay_was:
+					affected.update(self.stay_nights())
+				dates = ", ".join(sorted(affected)) or _("a night")
+				frappe.throw(
+					_(
+						"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. "
+						"Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). "
+						"Nothing was moved."
+					).format(dates),
+					frappe.PermissionError,
+					title=_("Discount"),
+				)
 			frappe.throw(_("A discount is given on the booking screen, with a reason, and "
 			               "signed off by a supervisor when it needs one."),
 			             frappe.PermissionError, title=_("Discount"))

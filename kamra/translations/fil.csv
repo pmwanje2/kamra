@@ -296,3 +296,4 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Nag-expire ang hold na may bayad na {0}. Kumpirmahin ang booking o i-refund ang bayad bago bitawan. Walang binago.
 Not a held booking,Hindi isang naka-hold na booking
 Payment held on reservation,May bayad na hawak sa reserbasyon
+"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.","KMR-MOVE-001: Babaguhin ng paglipat na ito ang diskwento o nakapirming presyo ng pananatili sa {0}. Gamitin ang Panatilihin ang nasingil, o magtakda ng bagong presyo (Revenue Manager/Hotel Admin). Walang inilipat."

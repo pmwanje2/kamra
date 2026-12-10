@@ -228,3 +228,4 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Tahanan kedaluwarsa dengan pembayaran {0}. Konfirmasi pemesanan atau kembalikan pembayaran sebelum melepaskan. Tidak ada perubahan.
 Not a held booking,Bukan pemesanan yang ditahan
 Payment held on reservation,Pembayaran ditahan pada reservasi
+"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.","KMR-MOVE-001: Pemindahan ini akan mengubah diskon atau tarif tetap masa inap pada {0}. Gunakan Pertahankan nilai tagihan, atau tetapkan tarif baru (Manajer pendapatan/Admin hotel). Tidak ada yang dipindahkan."
