@@ -27,6 +27,8 @@ vi.mock("../RateOptions", () => ({
 }))
 
 vi.mock("../../lib/money", () => ({
+  activeMoneyLocale: () => "en-UG",
+  fmtAmount: (amount: number) => String(amount),
   useLocale: () => ({ currency: "UGX", decimals: 0, locale: "en-UG", tax_basis: { inclusive: false, label: "VAT" } }),
   fmtMoney: (amount: number) => `UGX ${amount}`,
   moneyStep: () => 1,
@@ -404,8 +406,84 @@ describe("CheckInDialog readiness override and future-arrival guard UX", () => {
       expect.objectContaining({
         reservation: "RES-1",
         dirty_room_reason: "VIP arrived early",
-        supervisor_user: "gm@hotel.test",
-        pin_secret: "4821",
+        dirty_room_supervisor_user: "gm@hotel.test",
+        dirty_room_pin_secret: "4821",
+      }),
+    )
+    const sent = callMock.mock.calls.find(([m]) => m === "kamra.api.check_in")?.[1] as Record<string, unknown>
+    expect(sent.supervisor_user).toBeUndefined()
+    expect(sent.pin_secret).toBeUndefined()
+  })
+
+  it("keeps early check-in waiver and dirty-room supervisor credentials separate when both are needed", async () => {
+    const flow = baseFlow({
+      early_checkin_fee: {
+        amount: 50000,
+        currency: "UGX",
+        places: 0,
+        waiver_approval_required: true,
+        supervisors: [{ user: "fom@hotel.test", full_name: "Front Office Manager" }],
+      },
+    })
+    callMock.mockImplementation((method: string) => {
+      if (method === "kamra.checkin.checkin_flow") return Promise.resolve(flow)
+      if (method === "kamra.api.check_in") return Promise.resolve({ ok: true, room: "R-102" })
+      return Promise.resolve({})
+    })
+
+    render(<CheckInDialog reservation="RES-1" onDone={() => {}} onClose={() => {}} />)
+    await flush()
+
+    const setValue = (el: HTMLInputElement | HTMLSelectElement, val: string) => {
+      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, val)
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }))
+    }
+
+    // Enable early check-in fee waiver
+    const waiveCheckbox = host.querySelector('input[type="checkbox"]') as HTMLInputElement
+    act(() => {
+      waiveCheckbox.click()
+    })
+
+    const reasonInput = host.querySelector('input[aria-label="Dirty room override reason"]') as HTMLInputElement
+    const waiverLabel = Array.from(host.querySelectorAll("label")).find((l) =>
+      l.textContent?.includes("Waiver reason"),
+    )
+    const waiverReasonInput = waiverLabel?.querySelector("input") as HTMLInputElement
+    const managerSelects = Array.from(host.querySelectorAll('select[aria-label="Manager"]')) as HTMLSelectElement[]
+    const pinInputs = Array.from(host.querySelectorAll('input[aria-label="Manager PIN"]')) as HTMLInputElement[]
+    expect(managerSelects).toHaveLength(2)
+    expect(pinInputs).toHaveLength(2)
+
+    act(() => {
+      setValue(reasonInput, "VIP arrived early")
+      setValue(managerSelects[0], "gm@hotel.test")
+      setValue(pinInputs[0], "4821")
+      setValue(waiverReasonInput, "Loyalty tier benefit")
+      setValue(managerSelects[1], "fom@hotel.test")
+      setValue(pinInputs[1], "9911")
+    })
+
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Check in to room 102"),
+    ) as HTMLButtonElement
+    expect(confirmBtn.disabled).toBe(false)
+    await act(async () => {
+      confirmBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(callMock).toHaveBeenCalledWith(
+      "kamra.api.check_in",
+      expect.objectContaining({
+        reservation: "RES-1",
+        waive_early_checkin_reason: "Loyalty tier benefit",
+        supervisor_user: "fom@hotel.test",
+        pin_secret: "9911",
+        dirty_room_reason: "VIP arrived early",
+        dirty_room_supervisor_user: "gm@hotel.test",
+        dirty_room_pin_secret: "4821",
       }),
     )
   })

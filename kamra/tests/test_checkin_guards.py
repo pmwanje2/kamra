@@ -10,9 +10,11 @@ inside a live Frappe v16 bench (`bench run-tests --module kamra.tests.test_check
 from __future__ import annotations
 
 import ast
+import csv
 import datetime as dt
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -21,6 +23,28 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 KAMRA_DIR = ROOT / "kamra"
 LOCALES_DIR = ROOT / "frontend" / "src" / "i18n" / "locales"
+CATALOG_CSV = ROOT / "frontend" / "src" / "i18n" / "catalog.csv"
+BACKEND_TRANSLATIONS_DIR = KAMRA_DIR / "translations"
+
+BACKEND_ROOM_STATUS_KEYS = (
+	"Dirty",
+	"Clean",
+	"Inspected",
+	"Clean or Inspected",
+	"Pickup",
+	"Ready",
+)
+
+CATALOG_LANG_COLUMNS = (
+	"arabic",
+	"spanish",
+	"portuguese",
+	"chinese",
+	"french",
+	"german",
+	"filipino",
+	"indonesian",
+)
 
 EXPECTED_LOCALE_FILES = (
 	"ar.json",
@@ -132,6 +156,7 @@ class TestCheckinGuardsContract(unittest.TestCase):
 	def test_authz_scrubs_dirty_room_supervisor_pin(self):
 		source = (KAMRA_DIR / "authz.py").read_text(encoding="utf-8")
 		self.assertIn('"dirty_room_supervisor_pin"', source)
+		self.assertIn('"dirty_room_pin_secret"', source)
 
 	def test_all_eight_frontend_locales_have_checkin_guard_translations(self):
 		for filename in EXPECTED_LOCALE_FILES:
@@ -147,6 +172,35 @@ class TestCheckinGuardsContract(unittest.TestCase):
 							f"{filename} placeholder mismatch for {key!r}",
 						)
 
+	def test_backend_translations_cover_room_status_words(self):
+		csv_files = sorted(BACKEND_TRANSLATIONS_DIR.glob("*.csv"))
+		self.assertEqual(len(csv_files), 8)
+		for path in csv_files:
+			with path.open("r", encoding="utf-8", newline="") as handle:
+				rows = list(csv.reader(handle))
+			bad = [(idx + 1, len(row)) for idx, row in enumerate(rows) if len(row) != 2]
+			self.assertEqual(bad, [], f"{path.name} has non-2-column rows: {bad}")
+			mapping = {row[0]: row[1] for row in rows}
+			missing = [k for k in BACKEND_ROOM_STATUS_KEYS if not (mapping.get(k) or "").strip()]
+			self.assertEqual(missing, [], f"{path.name} missing room status keys: {missing}")
+
+	def test_frontend_i18n_catalog_preserves_checkin_guard_strings(self):
+		with CATALOG_CSV.open("r", encoding="utf-8-sig", newline="") as handle:
+			rows = {row["key"]: row for row in csv.DictReader(handle)}
+		missing_keys = [key for key in NEW_UI_KEYS if key not in rows]
+		self.assertEqual(missing_keys, [], f"catalog.csv missing keys: {missing_keys}")
+		for key in NEW_UI_KEYS:
+			row = rows[key]
+			for col in CATALOG_LANG_COLUMNS:
+				val = (row.get(col) or "").strip()
+				with self.subTest(key=key, column=col):
+					self.assertTrue(val, f"catalog.csv missing {col} translation for {key!r}")
+					self.assertEqual(
+						_placeholders(val),
+						_placeholders(key),
+						f"catalog.csv {col} placeholder mismatch for {key!r}",
+					)
+
 
 if not _HAS_FRAPPE:
 	from kamra.tests.rate_matrix_harness import Doc, PermissionDenied, RateMatrixHarness, ValidationError
@@ -155,7 +209,14 @@ if not _HAS_FRAPPE:
 		"""Siteless behavioral tests exercising real kamra.checkin, kamra.api,
 		kamra.settings, kamra.approval_policy, and kamra.business_date (C1-C9 + group)."""
 
-		modules = ("kamra.settings", "kamra.approval_policy", "kamra.authz", "kamra.checkin", "kamra.api")
+		modules = (
+			"kamra.settings",
+			"kamra.approval_policy",
+			"kamra.authz",
+			"kamra.kamra.doctype.reservation.reservation",
+			"kamra.checkin",
+			"kamra.api",
+		)
 
 		def extra_modules(self):
 			traces = ModuleType("kamra.traces")
@@ -190,23 +251,7 @@ if not _HAS_FRAPPE:
 			guest_docs.id_status = lambda *a, **kw: "none"
 			guest_docs.used_stays_count = lambda *a, **kw: 0
 
-			res_mod = ModuleType("kamra.kamra.doctype.reservation.reservation")
 			self.lock_calls = []
-
-			def _lock_prop(prop):
-				self.lock_calls.append(prop)
-
-			res_mod.lock_property_for_inventory = _lock_prop
-			res_mod.entire_place_rooms = lambda *a, **kw: []
-			res_mod.uses_member_rooms = lambda *a, **kw: False
-			res_mod.villa_lockout_conflict = lambda *a, **kw: False
-
-			res_pkg = ModuleType("kamra.kamra.doctype.reservation")
-			res_pkg.reservation = res_mod
-			dt_pkg = ModuleType("kamra.kamra.doctype")
-			dt_pkg.reservation = res_pkg
-			inner_pkg = ModuleType("kamra.kamra")
-			inner_pkg.doctype = dt_pkg
 
 			turnover = ModuleType("kamra.turnover")
 			turnover.get_turnover_profile = self._get_turnover_profile
@@ -279,10 +324,6 @@ if not _HAS_FRAPPE:
 				"kamra.credit": credit,
 				"kamra.no_show": no_show,
 				"kamra.guest_documents": guest_docs,
-				"kamra.kamra": inner_pkg,
-				"kamra.kamra.doctype": dt_pkg,
-				"kamra.kamra.doctype.reservation": res_pkg,
-				"kamra.kamra.doctype.reservation.reservation": res_mod,
 				"kamra.turnover": turnover,
 				"kamra.sop": sop,
 				"kamra.ledger": ledger,
@@ -318,6 +359,12 @@ if not _HAS_FRAPPE:
 			self.business_date_str = "2026-12-10"
 			self.created_bookings = []
 			self.verify_calls = []
+
+			# Wire real Reservation module's lock & villa helpers for siteless tests
+			self.reservation.lock_property_for_inventory = lambda prop: self.lock_calls.append(prop)
+			self.reservation.entire_place_rooms = lambda *a, **kw: []
+			self.reservation.uses_member_rooms = lambda *a, **kw: False
+			self.reservation.villa_lockout_conflict = lambda *a, **kw: False
 
 			# Enhance in-memory DB stub with dict-filter get_value, set_value, savepoint, cache
 			self._cache = {}
@@ -391,6 +438,7 @@ if not _HAS_FRAPPE:
 			self.records["Turnover Profile"] = []
 			self.records["Property Setting"] = []
 			self.records["Reservation"] = []
+			self.records["Sellable Unit Room"] = []
 
 			# Wire lightweight checkin helpers so checkin_flow / check_in run cleanly
 			self.checkin.checkin_steps = lambda prop: [{"step_key": "assign_room", "title": "Room", "is_blocking": 1, "sequence": 10}]
@@ -498,7 +546,7 @@ if not _HAS_FRAPPE:
 
 		def _make_stay(self, name="RES-001", *, room="Grand Hotel-102", check_in_date="2026-12-10",
 		               check_out_date="2026-12-12", status="Confirmed", agreed_rate=200000,
-		               group_booking=None):
+		               group_booking=None, sellable_unit=None):
 			saved_snapshots = []
 			stay = self.add(
 				"Reservation",
@@ -517,10 +565,11 @@ if not _HAS_FRAPPE:
 				agreed_rate=agreed_rate,
 				group_booking=group_booking,
 				source="Direct",
-				sellable_unit=None,
+				sellable_unit=sellable_unit,
+				occupied_members=[],
 			)
-			stay._composite_members = lambda: []
-			stay._physical_rooms = lambda: [stay.room] if stay.room else []
+			stay._composite_members = lambda for_update=False: []
+			stay._physical_rooms = lambda: self.reservation.Reservation._physical_rooms(stay)
 
 			def _save():
 				saved_snapshots.append(Doc(status=stay.status, room=stay.room, agreed_rate=stay.agreed_rate))
@@ -581,8 +630,8 @@ if not _HAS_FRAPPE:
 			with self.assertRaisesRegex(ValidationError, "KMR-CHK-001"):
 				self.api.check_in(
 					stay.name,
-					supervisor_user="gm@hotel.test",
-					supervisor_pin="4821",
+					dirty_room_supervisor_user="gm@hotel.test",
+					dirty_room_supervisor_pin="4821",
 					dirty_room_reason="   ",
 				)
 			self.assertEqual(stay.status, "Confirmed")
@@ -591,8 +640,8 @@ if not _HAS_FRAPPE:
 			with self.assertRaisesRegex(ValidationError, "Wrong cashier PIN"):
 				self.api.check_in(
 					stay.name,
-					supervisor_user="gm@hotel.test",
-					supervisor_pin="0000",
+					dirty_room_supervisor_user="gm@hotel.test",
+					dirty_room_supervisor_pin="0000",
 					dirty_room_reason="VIP guest insisted",
 				)
 			self.assertEqual(stay.status, "Confirmed")
@@ -602,8 +651,8 @@ if not _HAS_FRAPPE:
 			self.action_logs.clear()
 			out = self.api.check_in(
 				stay.name,
-				supervisor_user="gm@hotel.test",
-				supervisor_pin="4821",
+				dirty_room_supervisor_user="gm@hotel.test",
+				dirty_room_supervisor_pin="4821",
 				dirty_room_reason="VIP guest arrived early and approved",
 			)
 			self.assertTrue(out["ok"])
@@ -636,8 +685,8 @@ if not _HAS_FRAPPE:
 			with self.assertRaises(PermissionDenied) as ctx2:
 				self.api.check_in(
 					stay.name,
-					supervisor_user="gm@hotel.test",
-					supervisor_pin="4821",
+					dirty_room_supervisor_user="gm@hotel.test",
+					dirty_room_supervisor_pin="4821",
 					dirty_room_reason="Agent attempting override",
 				)
 			self.assertIn("KMR-CHK-003", str(ctx2.exception))
@@ -803,6 +852,198 @@ if not _HAS_FRAPPE:
 			self.assertEqual(flow["room_readiness"]["required_label"], "Inspected")
 			self.assertEqual(flow["room_readiness"]["supervisors"], [{"user": "gm@hotel.test", "full_name": "Duty Manager"}])
 
+		def test_p1_2_frontdesk_eval_desk_stay_aligns_and_restores_business_date(self):
+			eval_stub = ModuleType("kamra.scripts.eval_harness")
+			eval_stub.P = "Grand Hotel"
+			scripts_pkg = ModuleType("kamra.scripts")
+			scripts_pkg.__path__ = [str(KAMRA_DIR / "scripts")]
+			scripts_pkg.eval_harness = eval_stub
+			with patch.dict(sys.modules, {"kamra.scripts": scripts_pkg, "kamra.scripts.eval_harness": eval_stub}):
+				fd_eval = self.load("kamra.scripts.frontdesk_eval")
+
+			fd_eval.RT = "STD"
+			checked_out = []
+			orig_bd = self.prop.business_date
+
+			def _fake_book(guest_name, phone, ci, co, **kw):
+				stay = self._make_stay("RES-FD4", room=self.room_clean.name, check_in_date=ci, check_out_date=co)
+				return {"reservation": stay.name}
+
+			with (
+				patch.object(fd_eval, "_book", side_effect=_fake_book),
+				patch.object(self.api, "check_out", side_effect=lambda name: checked_out.append(name)),
+				patch.object(self.frappe, "set_user", lambda user: None),
+			):
+				with fd_eval._desk_stay("FD Minibar", "+91 71000 00004", "2032-02-01", "2032-02-02") as res_name:
+					self.assertEqual(self.docs["Reservation", res_name].status, "Checked In")
+					# Property.business_date must already be restored before the journey body runs
+					self.assertEqual(self.prop.business_date, orig_bd)
+			self.assertEqual(checked_out, ["RES-FD4"])
+			self.assertEqual(self.prop.business_date, orig_bd)
+
+		def test_p1_3_direct_save_validate_check_in_path_enforces_guards_and_exemptions(self):
+			self.prop.checkin_room_readiness = "Require ready"
+			validate_path = self.reservation.Reservation.validate_check_in_path
+
+			# Direct Confirmed -> Checked In on a Dirty room as Front Desk -> KMR-CHK-001 (no override)
+			stay_dirty = self._make_stay("RES-DIRECT-DIRTY", room=self.room_dirty.name, status="Checked In")
+			stay_dirty._doc_before_save = Doc(status="Confirmed")
+			with self.assertRaisesRegex(ValidationError, "KMR-CHK-001"):
+				validate_path(stay_dirty)
+
+			# Direct Confirmed -> Checked In on a Dirty room as Kamra Agent -> KMR-CHK-003
+			self.agent_origin = True
+			try:
+				with self.assertRaisesRegex(PermissionDenied, "KMR-CHK-003"):
+					validate_path(stay_dirty)
+			finally:
+				self.agent_origin = False
+
+			# Direct Confirmed -> Checked In on a future arrival -> KMR-CHK-002
+			stay_future = self._make_stay(
+				"RES-DIRECT-FUTURE", room=self.room_clean.name, check_in_date="2026-12-21",
+				check_out_date="2026-12-23", status="Checked In",
+			)
+			stay_future._doc_before_save = Doc(status="Confirmed")
+			with self.assertRaisesRegex(ValidationError, "KMR-CHK-002"):
+				validate_path(stay_future)
+
+			# Genuine exemptions must still succeed:
+			# 1. Same-day checkout reinstatement (previous.status == "Checked Out")
+			stay_reinstate = self._make_stay("RES-DIRECT-REINSTATE", room=self.room_dirty.name, status="Checked In")
+			stay_reinstate._doc_before_save = Doc(status="Checked Out")
+			validate_path(stay_reinstate)
+
+			# 2. Go-live / migration carried-forward import
+			stay_golive = self._make_stay("RES-DIRECT-GOLIVE", room=self.room_dirty.name, status="Checked In")
+			stay_golive._doc_before_save = Doc(status="Confirmed")
+			stay_golive.flags.carried_forward = True
+			validate_path(stay_golive)
+
+			# 3. Historical / seeder allow_past_check_in and ignore_validate flags
+			for flag_name in ("allow_past_check_in", "ignore_validate"):
+				stay_flag = self._make_stay(
+					f"RES-DIRECT-{flag_name}", room=self.room_dirty.name,
+					check_in_date="2026-12-21", check_out_date="2026-12-23", status="Checked In",
+				)
+				stay_flag._doc_before_save = Doc(status="Confirmed")
+				stay_flag.flags[flag_name] = True
+				validate_path(stay_flag)
+
+			# 4. Already Checked In save (e.g. note edit)
+			stay_inhouse = self._make_stay(
+				"RES-DIRECT-INHOUSE", room=self.room_dirty.name,
+				check_in_date="2026-12-21", check_out_date="2026-12-23", status="Checked In",
+			)
+			stay_inhouse._doc_before_save = Doc(status="Checked In")
+			validate_path(stay_inhouse)
+
+		def test_p2_1_composite_connecting_room_checks_every_physical_member(self):
+			self.prop.checkin_room_readiness = "Require ready"
+			self.records["Sellable Unit Room"] = [
+				Doc(parent="SU-CONNECT-1", room=self.room_clean.name),
+				Doc(parent="SU-CONNECT-1", room=self.room_dirty.name),
+				Doc(parent="SU-CONNECT-2", room=self.room_dirty.name),
+				Doc(parent="SU-CONNECT-2", room=self.room_pickup.name),
+			]
+
+			# Primary room is Clean (101), but connecting member 102 is Dirty
+			stay = self._make_stay(
+				"RES-COMP-1", room=self.room_clean.name, sellable_unit="SU-CONNECT-1",
+			)
+			with self.assertRaises(ValidationError) as ctx:
+				self.api.check_in(stay.name)
+			msg = str(ctx.exception)
+			self.assertIn("KMR-CHK-001", msg)
+			self.assertIn("102", msg)
+			self.assertEqual(stay.status, "Confirmed")
+
+			# Agent origin on composite room with Dirty member -> KMR-CHK-003
+			self.agent_origin = True
+			try:
+				with self.assertRaisesRegex(PermissionDenied, "KMR-CHK-003"):
+					self.api.check_in(stay.name)
+			finally:
+				self.agent_origin = False
+
+			# Direct save on composite room with Dirty member -> KMR-CHK-001 naming 102
+			stay_direct = self._make_stay(
+				"RES-COMP-DIRECT", room=self.room_clean.name, sellable_unit="SU-CONNECT-1", status="Checked In",
+			)
+			stay_direct._doc_before_save = Doc(status="Confirmed")
+			with self.assertRaises(ValidationError) as ctx_dir:
+				self.reservation.Reservation.validate_check_in_path(stay_direct)
+			self.assertIn("KMR-CHK-001", str(ctx_dir.exception))
+			self.assertIn("102", str(ctx_dir.exception))
+
+			# Multiple unready members (room=None, sellable_unit has 102 Dirty + 105 Pickup) names BOTH
+			stay_two = self._make_stay("RES-COMP-2", room=None, sellable_unit="SU-CONNECT-2")
+			stay_two._composite_members = lambda for_update=False: [
+				Doc(name=self.room_dirty.name, room_number="102"),
+				Doc(name=self.room_pickup.name, room_number="105"),
+			]
+			with self.assertRaises(ValidationError) as ctx2:
+				self.api.check_in(stay_two.name)
+			self.assertIn("KMR-CHK-001", str(ctx2.exception))
+			self.assertIn("102", str(ctx2.exception))
+			self.assertIn("105", str(ctx2.exception))
+
+			# Supervisor override with explicit credentials allows composite check-in
+			self.verify_calls.clear()
+			self.action_logs.clear()
+			out = self.api.check_in(
+				stay.name,
+				dirty_room_supervisor_user="gm@hotel.test",
+				dirty_room_supervisor_pin="4821",
+				dirty_room_reason="Supervisor cleared connecting room 102",
+			)
+			self.assertTrue(out["ok"])
+			self.assertEqual(stay.status, "Checked In")
+			self.assertEqual(len(self.verify_calls), 1)
+
+			# Single-room stay moving off Dirty 102 onto Clean 101 via check_in(..., room=101) succeeds
+			stay_swap = self._make_stay("RES-SWAP-CLEAN", room=self.room_dirty.name)
+			out_swap = self.api.check_in(stay_swap.name, room=self.room_clean.name)
+			self.assertTrue(out_swap["ok"])
+			self.assertEqual(stay_swap.status, "Checked In")
+
+		def test_p3_1_discount_and_waiver_pin_cannot_silently_approve_dirty_room(self):
+			self.prop.checkin_room_readiness = "Require ready"
+			self.local_clock = dt.datetime(2026, 12, 10, 15, 0)
+			booked_calls = []
+
+			def _fake_create_booking(**kwargs):
+				booked_calls.append(kwargs)
+				stay = self._make_stay("RES-WI-REUSE", room=kwargs["room"])
+				return {"reservation": stay.name, "room": kwargs["room"], "guest": "GUEST-1"}
+
+			# 1. walk_in: discount supervisor_user/supervisor_pin MUST NOT approve dirty room
+			self.verify_calls.clear()
+			with patch.object(self.api, "_create_booking", side_effect=_fake_create_booking):
+				with self.assertRaisesRegex(ValidationError, "KMR-CHK-001"):
+					self.api.walk_in(
+						"Grand Hotel", "STD", self.room_dirty.name, "2026-12-11", "Walk-In Discount Reuse",
+						supervisor_user="gm@hotel.test",
+						supervisor_pin="4821",
+						dirty_room_reason="Tried reusing discount PIN",
+					)
+			self.assertEqual(booked_calls, [])
+			self.assertEqual(self.verify_calls, [])
+
+			# 2. check_in: early-checkin waiver supervisor_user/supervisor_pin MUST NOT approve dirty room
+			stay = self._make_stay("RES-CHK-REUSE", room=self.room_dirty.name)
+			self.verify_calls.clear()
+			with self.assertRaisesRegex(ValidationError, "KMR-CHK-001"):
+				self.api.check_in(
+					stay.name,
+					waive_early_checkin_reason="VIP waiver",
+					supervisor_user="gm@hotel.test",
+					supervisor_pin="4821",
+					dirty_room_reason="Tried reusing waiver PIN",
+				)
+			self.assertEqual(stay.status, "Confirmed")
+			self.assertEqual(self.verify_calls, [])
+
 
 if _HAS_FRAPPE:
 
@@ -813,17 +1054,34 @@ if _HAS_FRAPPE:
 
 		def setUp(self):
 			super().setUp()
-			self.at(TODAY, "kamra.api", "kamra.business_date", "kamra.folio", "kamra.checkin")
+			self.at(TODAY, "kamra.api", "kamra.business_date", "kamra.folio", "kamra.ledger")
+			self._stack.enter_context(
+				patch("kamra.no_show.property_now", return_value=dt.datetime(2031, 3, 12, 15, 0))
+			)
+			self._stack.enter_context(
+				patch("kamra.kamra.doctype.reservation.reservation.today", return_value=TODAY)
+			)
 			make_property(PROP_A, business_date=TODAY, currency="UGX")
 			frappe.db.set_value("Property", PROP_A, "checkin_room_readiness", "Warn only")
+			frappe.clear_document_cache("Property", PROP_A)
 			self.rt = make_room_type(PROP_A, "STD", base_price=200000)
-			self.clean_room = make_room(PROP_A, self.rt, "101", housekeeping_status="Clean")
-			self.dirty_room = make_room(PROP_A, self.rt, "102", housekeeping_status="Dirty")
-			self.inspected_room = make_room(PROP_A, self.rt, "103", housekeeping_status="Inspected")
+			self.clean_room = make_room(PROP_A, self.rt, "101")
+			self.dirty_room = make_room(PROP_A, self.rt, "102")
+			self.inspected_room = make_room(PROP_A, self.rt, "103")
+			frappe.db.set_value(
+				"Room", self.clean_room, {"housekeeping_status": "Clean", "occupancy_status": "Vacant"}
+			)
+			frappe.db.set_value(
+				"Room", self.dirty_room, {"housekeeping_status": "Dirty", "occupancy_status": "Vacant"}
+			)
+			frappe.db.set_value(
+				"Room", self.inspected_room, {"housekeeping_status": "Inspected", "occupancy_status": "Vacant"}
+			)
 			self.desk = ensure_user("kcheckin.desk@test.local", ["Front Desk"])
 			self.manager = ensure_user("kcheckin.manager@test.local", ["Hotel Admin"])
+			self.agent = ensure_user("kcheckin.agent@test.local", ["Kamra Agent"])
 			authz._save_cashier_pin_hash(self.manager, authz.hash_cashier_pin("4821"))
-			for user in (self.desk, self.manager):
+			for user in (self.desk, self.manager, self.agent):
 				frappe.db.delete("User Permission", {"user": user, "allow": "Property"})
 				frappe.get_doc(
 					doctype="User Permission", user=user, allow="Property", for_value=PROP_A
@@ -833,17 +1091,20 @@ if _HAS_FRAPPE:
 
 		def _set_readiness(self, mode: str, requires_inspection: int = 0):
 			frappe.db.set_value("Property", PROP_A, "checkin_room_readiness", mode)
+			frappe.clear_document_cache("Property", PROP_A)
 			tp_name = frappe.db.get_value("Turnover Profile", {"property": PROP_A, "is_default": 1}, "name")
 			if tp_name:
 				frappe.db.set_value("Turnover Profile", tp_name, "requires_inspection", requires_inspection)
+				frappe.clear_document_cache("Turnover Profile", tp_name)
 			else:
-				frappe.get_doc({
+				tp = frappe.get_doc({
 					"doctype": "Turnover Profile",
 					"property": PROP_A,
 					"profile_name": "Default",
 					"is_default": 1,
 					"requires_inspection": requires_inspection,
 				}).insert(ignore_permissions=True)
+				frappe.clear_document_cache("Turnover Profile", tp.name)
 			settings.clear_cache(PROP_A)
 
 		def test_c1_dirty_room_refused_under_require_ready(self):
@@ -857,12 +1118,12 @@ if _HAS_FRAPPE:
 		def test_c2_clean_room_refused_when_inspection_required(self):
 			self._set_readiness("Require ready", 1)
 			stay = make_reservation(PROP_A, self.rt, TODAY, d(2), room=self.clean_room)
+			insp_stay = make_reservation(PROP_A, self.rt, TODAY, d(2), room=self.inspected_room)
 			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-001"):
 				api.check_in(stay.name)
 			self.assertEqual(stay.reload().status, "Confirmed")
 
-			insp_stay = make_reservation(PROP_A, self.rt, TODAY, d(2), room=self.inspected_room)
 			api.check_in(insp_stay.name)
 			self.assertEqual(insp_stay.reload().status, "Checked In")
 
@@ -872,8 +1133,8 @@ if _HAS_FRAPPE:
 			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
 			api.check_in(
 				stay.name,
-				supervisor_user=self.manager,
-				supervisor_pin="4821",
+				dirty_room_supervisor_user=self.manager,
+				dirty_room_supervisor_pin="4821",
 				dirty_room_reason="VIP guest agreed to early room handover",
 			)
 			self.assertEqual(stay.reload().status, "Checked In")
@@ -896,8 +1157,8 @@ if _HAS_FRAPPE:
 				with self.assertRaisesRegex(frappe.PermissionError, "KMR-CHK-003"):
 					api.check_in(
 						stay.name,
-						supervisor_user=self.manager,
-						supervisor_pin="4821",
+						dirty_room_supervisor_user=self.manager,
+						dirty_room_supervisor_pin="4821",
 						dirty_room_reason="Agent override attempt",
 					)
 			self.assertEqual(stay.reload().status, "Confirmed")
@@ -953,3 +1214,115 @@ if _HAS_FRAPPE:
 			self.assertEqual(len(out["skipped"]), 1)
 			self.assertIn("KMR-CHK-001", out["skipped"][0]["reason"])
 			self.assertEqual(dirty_stay.reload().status, "Confirmed")
+
+		def test_p1_3_direct_save_and_set_value_enforces_guards_and_keeps_exemptions(self):
+			import frappe.client
+
+			self._set_readiness("Require ready", 0)
+			dirty_stay = make_reservation(PROP_A, self.rt, TODAY, d(2), room=self.dirty_room)
+			future_stay = make_reservation(PROP_A, self.rt, d(5), d(7), room=self.clean_room)
+
+			# Front Desk direct doc.save() & frappe.client.set_value on Dirty room -> KMR-CHK-001
+			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
+			doc = frappe.get_doc("Reservation", dirty_stay.name)
+			doc.status = "Checked In"
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-001"):
+				doc.save()
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-001"):
+				frappe.client.set_value("Reservation", dirty_stay.name, "status", "Checked In")
+			self.assertEqual(dirty_stay.reload().status, "Confirmed")
+
+			# Front Desk direct doc.save() & set_value on future arrival -> KMR-CHK-002
+			fdoc = frappe.get_doc("Reservation", future_stay.name)
+			fdoc.status = "Checked In"
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-002"):
+				fdoc.save()
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-002"):
+				frappe.client.set_value("Reservation", future_stay.name, "status", "Checked In")
+			self.assertEqual(future_stay.reload().status, "Confirmed")
+
+			# Kamra Agent direct doc.save() & set_value on Dirty room -> KMR-CHK-003
+			frappe.set_user(self.agent)  # nosemgrep: frappe-setuser -- test persona
+			adoc = frappe.get_doc("Reservation", dirty_stay.name)
+			adoc.status = "Checked In"
+			with self.assertRaisesRegex(frappe.PermissionError, "KMR-CHK-003"):
+				adoc.save()
+			with self.assertRaisesRegex(frappe.PermissionError, "KMR-CHK-003"):
+				frappe.client.set_value("Reservation", dirty_stay.name, "status", "Checked In")
+			self.assertEqual(dirty_stay.reload().status, "Confirmed")
+
+			# Go-live carried-forward import on Dirty room still succeeds
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+			gl_doc = frappe.get_doc("Reservation", dirty_stay.name)
+			gl_doc.flags.carried_forward = True
+			gl_doc.status = "Checked In"
+			gl_doc.save(ignore_permissions=True)
+			self.assertEqual(dirty_stay.reload().status, "Checked In")
+
+			# Same-day checkout reinstatement under Require ready (after checkout marks room Dirty) still succeeds
+			reinst_stay = make_reservation(PROP_A, self.rt, d(-1), d(1), status="Checked In", room=self.clean_room)
+			with patch.dict(frappe.flags, allow_unsettled_checkout=True):
+				api.check_out(reinst_stay.name)
+			self.assertEqual(frappe.db.get_value("Room", self.clean_room, "housekeeping_status"), "Dirty")
+			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
+			out = api.reinstate_checkout(reinst_stay.name, "Checked out by mistake")
+			self.assertTrue(out["ok"])
+			self.assertEqual(reinst_stay.reload().status, "Checked In")
+
+		def test_p2_1_composite_unit_with_dirty_member_refused(self):
+			self._set_readiness("Require ready", 0)
+			family = make_room_type(PROP_A, "FAM", base_price=350000)
+			unit = frappe.get_doc({
+				"doctype": "Sellable Unit",
+				"property": PROP_A,
+				"room_type": family,
+				"unit_name": "Connecting 101-102",
+				"unit_kind": "composite",
+				"is_active": 1,
+				"physical_rooms": [{"room": self.clean_room}, {"room": self.dirty_room}],
+			}).insert(ignore_permissions=True)
+			stay = make_reservation(PROP_A, family, TODAY, d(2), sellable_unit=unit.name)
+
+			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				api.check_in(stay.name)
+			self.assertIn("KMR-CHK-001", str(ctx.exception))
+			self.assertIn("102", str(ctx.exception))
+
+			# Direct save on composite stay also refuses with KMR-CHK-001
+			doc = frappe.get_doc("Reservation", stay.name)
+			doc.status = "Checked In"
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-001"):
+				doc.save()
+
+			# Kamra Agent on composite stay with Dirty member -> KMR-CHK-003
+			frappe.set_user(self.agent)  # nosemgrep: frappe-setuser -- test persona
+			with self.assertRaisesRegex(frappe.PermissionError, "KMR-CHK-003"):
+				api.check_in(stay.name)
+
+			# Explicit supervisor override allows composite check-in
+			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
+			api.check_in(
+				stay.name,
+				dirty_room_supervisor_user=self.manager,
+				dirty_room_supervisor_pin="4821",
+				dirty_room_reason="Supervisor cleared connecting room 102",
+			)
+			self.assertEqual(stay.reload().status, "Checked In")
+
+		def test_p3_1_walk_in_discount_pin_cannot_silently_approve_dirty_room(self):
+			self._set_readiness("Require ready", 0)
+			before = frappe.db.count("Reservation", {"property": PROP_A, "room": self.dirty_room})
+			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- test persona
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-CHK-001"):
+				api.walk_in(
+					PROP_A,
+					self.rt,
+					self.dirty_room,
+					d(1),
+					"Discount Reuse Walk-In",
+					supervisor_user=self.manager,
+					supervisor_pin="4821",
+					dirty_room_reason="Tried reusing discount PIN",
+				)
+			self.assertEqual(frappe.db.count("Reservation", {"property": PROP_A, "room": self.dirty_room}), before)
