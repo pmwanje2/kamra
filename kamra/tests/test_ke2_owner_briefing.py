@@ -39,6 +39,13 @@ D_DEC12 = "2026-12-12"
 class TestKE2OwnerBriefingCanonicalKPI(AuditTestCase):
 	properties = (PROP_A, PROP_B)
 
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from kamra.tests.bridge_fields import ensure_bridge_field
+
+		ensure_bridge_field("Folio Charge", "source_ref")
+
 	def setUp(self):
 		super().setUp()
 		ensure_user(DESK, ["Front Desk"])
@@ -338,3 +345,84 @@ class TestKE2OwnerBriefingCanonicalKPI(AuditTestCase):
 		frappe.set_user(GM)  # nosemgrep: frappe-setuser -- blank property guard
 		with self.assertRaises(frappe.ValidationError):
 			api.owner_briefing("   ", D_DEC9)
+
+	def test_cross_day_outlet_room_charge_matches_flash_and_avoids_double_count(self):
+		"""Cross-day POS bill (Dec 8 Grill CHECK-X charged to folio on Dec 9) matches flash/dashboard/owner_snapshot."""
+		_, _, doc = self._stock_property(
+			PROP_A,
+			currency="UGX",
+			country="Uganda",
+			business_date=D_DEC9,
+			room_count=5,
+			ooo_count=1,
+		)
+		self._charge(doc, D_DEC8, D_DEC8, 300000, share_room="cd1")
+		self._charge(doc, D_DEC9, D_DEC9, 300000, share_room="cd2")
+		fnb_row = self._charge(doc, D_DEC9, D_DEC9, 100000, kind="Food & Beverage")
+		frappe.db.set_value("Folio Charge", fnb_row, "source_ref", "KE2-CHECK-X")
+
+		outlet_dec8 = {
+			"outlets": [
+				{
+					"outlet": "Main Grill",
+					"name": "Main Grill",
+					"bills": 1,
+					"covers": 1,
+					"food": 100000,
+					"beverage": 0,
+					"alcohol": 0,
+					"other": 0,
+					"unclassified": 0,
+					"item_discount": 0,
+					"order_discount": 0,
+					"total": 100000,
+					"tax": 0,
+					"gross_total": 100000,
+					"direct_payments": 0,
+					"direct_bill": 0,
+					"to_rooms": 100000,
+				}
+			],
+			"payments_by_mode": [
+				{
+					"outlet": "Main Grill",
+					"mode": "Room Charge",
+					"amount": 100000,
+					"txns": 1,
+					"is_direct_bill": False,
+					"is_room_charge": True,
+				}
+			],
+			"folio_source_refs": ["KE2-CHECK-X"],
+		}
+
+		def provider(method, **params):
+			if method.endswith("outlet_revenue_summary"):
+				if params["from_date"] <= D_DEC8 <= params["to_date"]:
+					return outlet_dec8
+				return {"outlets": [], "payments_by_mode": [], "folio_source_refs": []}
+			return None
+
+		frappe.set_user(GM)  # nosemgrep: frappe-setuser -- Hotel Admin user
+		with (
+			patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
+			patch("kamra.erp_bridge.bridge_call", side_effect=provider),
+		):
+			brief = api.owner_briefing(PROP_A, D_DEC9)
+			flash = reports.manager_flash(PROP_A, D_DEC9)
+			dash = dashboards.property_dashboard(PROP_A, D_DEC9)
+			owner = dashboards.owner_snapshot(PROP_A, D_DEC9)
+
+		self.assertEqual(brief["periods"]["today"], flash["periods"]["today"])
+		self.assertEqual(brief["periods"]["day"], dash["periods"]["day"])
+		self.assertEqual(brief["periods"]["today"], owner["periods"]["today"])
+		today_fnb = next(d for d in brief["periods"]["today"]["departments"] if d["key"] == "fnb")
+		self.assertEqual(today_fnb["net"], 0.0)
+		self.assertEqual(brief["revenue_today"], 300000.0)
+		self.assertEqual(brief["trevpar"], 75000.0)
+		self.assertEqual(brief["yesterday"]["total_revenue"], 400000.0)
+		self.assertEqual(
+			brief["yesterday"]["total_revenue"] + brief["revenue_today"],
+			brief["periods"]["mtd"]["total_revenue"],
+		)
+		self.assertEqual(brief["periods"]["mtd"]["total_revenue"], 700000.0)

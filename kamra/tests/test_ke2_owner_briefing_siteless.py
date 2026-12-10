@@ -220,6 +220,9 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 	def extra_modules(self):
 		self.period_table: dict[tuple[str, str, str], tuple[dict, dict]] = {}
 		self.period_calls: list[tuple[str, str, str, str]] = []
+		self.period_outlet_calls: list[tuple[str, str, str, str, dict | None]] = []
+		self.sales_calls: list[tuple[str, str, str, bool]] = []
+		self.sales_override: dict | None = None
 		self.supply_table: dict[tuple[str, str, str], dict] = {}
 		self.collection_table: dict[tuple[str, str, str], dict] = {}
 		self.fy_month_day: dict[str, tuple[int, int]] = {}
@@ -232,9 +235,38 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 		self.reservation_counts: dict[tuple[str, str, str], int] = {}
 		self.availability_calls: list[tuple[str, str, int]] = []
 
+		def fake_sales(prop, start, end, *, by_date=False):
+			s, e = str(getdate(start)), str(getdate(end))
+			self.sales_calls.append((prop, s, e, bool(by_date)))
+			if self.sales_override is not None:
+				return self.sales_override
+			rows = []
+			cur = getdate(s)
+			last = getdate(e)
+			while cur <= last:
+				rows.append(
+					{
+						"date": str(cur),
+						"available": True,
+						"outlets": [],
+						"postings": [],
+						"warnings": [],
+						"_source": {"outlets": [], "payments_by_mode": []},
+					}
+				)
+				cur = cur + datetime.timedelta(days=1)
+			return {
+				"outlets": [],
+				"postings": [],
+				"warnings": [],
+				"_source": {"outlets": [], "payments_by_mode": []},
+				"by_date": rows,
+			}
+
 		def fake_period(prop, start, end, *, id="day", outlet_data=None, details=None):
 			key = (prop, str(getdate(start)), str(getdate(end)))
 			self.period_calls.append((*key, id))
+			self.period_outlet_calls.append((*key, id, outlet_data))
 			p, info = self.period_table[key]
 			out = {**p, "id": id}
 			if details is not None:
@@ -370,7 +402,7 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 			),
 			"kamra.room_supply": _stub("kamra.room_supply", supply=fake_supply),
 			"kamra.collection_basis": _stub("kamra.collection_basis", collections=fake_collections),
-			"kamra.kpi": _stub("kamra.kpi", period=fake_period),
+			"kamra.kpi": _stub("kamra.kpi", period=fake_period, sales=fake_sales),
 			"kamra.room_statistics": _stub(
 				"kamra.room_statistics",
 				occupancy_pct=_occupancy_pct,
@@ -918,6 +950,62 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 		with self.assertRaises(ValidationError):
 			self.api.owner_briefing("   ", "2026-12-09")
 
+	def test_owner_briefing_passes_14_day_outlet_span_lineage_and_falls_back_when_unavailable(self):
+		self._seed_harbour_dec9()
+		prop = "Harbour View"
+		self.sales_calls.clear()
+		self.period_outlet_calls.clear()
+		self.sales_override = {
+			"outlets": [],
+			"postings": ["CHECK-SPAN-DEC8"],
+			"warnings": [],
+			"_source": {"outlets": [], "payments_by_mode": []},
+			"by_date": [
+				{
+					"date": "2026-12-08",
+					"available": True,
+					"outlets": [],
+					"postings": ["CHECK-YEST"],
+					"warnings": [],
+					"_source": {"outlets": [], "payments_by_mode": []},
+				},
+				{
+					"date": "2026-12-09",
+					"available": True,
+					"outlets": [],
+					"postings": ["CHECK-TODAY"],
+					"warnings": [],
+					"_source": {"outlets": [], "payments_by_mode": []},
+				},
+			],
+		}
+		self.api.owner_briefing(prop, "2026-12-09")
+		self.assertEqual(self.sales_calls, [(prop, "2026-11-26", "2026-12-09", True)])
+		today_call = next(c for c in self.period_outlet_calls if c[1] == "2026-12-09" and c[2] == "2026-12-09")
+		yest_call = next(c for c in self.period_outlet_calls if c[1] == "2026-12-08" and c[2] == "2026-12-08")
+		self.assertIsNotNone(today_call[4])
+		self.assertEqual(today_call[4]["postings"], ["CHECK-SPAN-DEC8", "CHECK-TODAY"])
+		self.assertIsNotNone(yest_call[4])
+		self.assertEqual(yest_call[4]["postings"], ["CHECK-SPAN-DEC8", "CHECK-YEST"])
+
+		# When a daily outlet slice is unavailable, fall back to outlet_data=None (matching manager_flash)
+		self.period_outlet_calls.clear()
+		self.sales_override = {
+			"outlets": [],
+			"postings": ["CHECK-SPAN-DEC8"],
+			"warnings": [],
+			"_source": {"outlets": [], "payments_by_mode": []},
+			"by_date": [
+				{"date": "2026-12-08", "available": False, "reason": "bridge timeout", "outlets": [], "postings": []},
+				{"date": "2026-12-09", "available": False, "reason": "bridge timeout", "outlets": [], "postings": []},
+			],
+		}
+		self.api.owner_briefing(prop, "2026-12-09")
+		today_fb = next(c for c in self.period_outlet_calls if c[1] == "2026-12-09" and c[2] == "2026-12-09")
+		yest_fb = next(c for c in self.period_outlet_calls if c[1] == "2026-12-08" and c[2] == "2026-12-08")
+		self.assertIsNone(today_fb[4])
+		self.assertIsNone(yest_fb[4])
+
 
 class TestKE2OwnerBriefingRealKpiComposition(RateMatrixHarness):
 	"""Runs real kamra.kpi.period + kamra.room_statistics + kamra.api.owner_briefing together sitelessly."""
@@ -929,6 +1017,8 @@ class TestKE2OwnerBriefingRealKpiComposition(RateMatrixHarness):
 		self.collection_calls: list[tuple[str, str, str]] = []
 		self.revenue_calls: list[tuple[str, str, str]] = []
 		self.user_perms: dict[str, dict] = {}
+		self.cross_day_folio_fnb: dict[str, list[tuple[str, float]]] = {}
+		self.dec8_postings: list[str] = []
 
 		def fake_supply(prop, start, end):
 			s, e = str(getdate(start)), str(getdate(end))
@@ -963,41 +1053,74 @@ class TestKE2OwnerBriefingRealKpiComposition(RateMatrixHarness):
 
 		def fake_outlet_sales(prop, start, end, *, by_date=False, reader=None, include_source=False):
 			s, e = str(getdate(start)), str(getdate(end))
-			if s == e == "2026-12-08":
-				outlets = [
-					{
-						"outlet": "Main Grill",
-						"food": 498939.0,
-						"non_alcoholic_beverage": 305085.0,
-						"alcohol": 38136.0,
-						"other": 0.0,
-						"unclassified": 0.0,
-						"bills": 27,
-						"covers": 27,
-						"average_check": 31191.0,
-						"item_discount": 60250.0,
-						"order_discount": 30000.0,
-						"net": 842160.0,
-						"tax": 151590.0,
-						"gross": 993750.0,
-						"tenders": [
-							{"mode": "Cash", "class": "cash", "amount": 677750.0, "txns": 18},
-							{"mode": "Room Charge", "class": "room_charge", "amount": 60000.0, "txns": 3},
-							{"mode": "Direct Bill", "class": "direct_bill", "amount": 256000.0, "txns": 6},
-						],
-					}
-				]
-			else:
-				outlets = []
-			return {
-				"outlets": outlets,
-				"postings": [],
+
+			def _day_snapshot(day_key):
+				if day_key == "2026-12-08":
+					outlets = [
+						{
+							"outlet": "Main Grill",
+							"food": 498939.0,
+							"non_alcoholic_beverage": 305085.0,
+							"alcohol": 38136.0,
+							"other": 0.0,
+							"unclassified": 0.0,
+							"bills": 27,
+							"covers": 27,
+							"average_check": 31191.0,
+							"item_discount": 60250.0,
+							"order_discount": 30000.0,
+							"net": 842160.0,
+							"tax": 151590.0,
+							"gross": 993750.0,
+							"tenders": [
+								{"mode": "Cash", "class": "cash", "amount": 677750.0, "txns": 18},
+								{"mode": "Room Charge", "class": "room_charge", "amount": 60000.0, "txns": 3},
+								{"mode": "Direct Bill", "class": "direct_bill", "amount": 256000.0, "txns": 6},
+							],
+						}
+					]
+					postings = list(self.dec8_postings)
+				else:
+					outlets = []
+					postings = []
+				return {
+					"date": day_key,
+					"available": True,
+					"outlets": outlets,
+					"postings": postings,
+					"warnings": [],
+					"_source": {"outlets": outlets, "payments_by_mode": []},
+				}
+
+			includes_dec8 = s <= "2026-12-08" <= e
+			dec8_snap = _day_snapshot("2026-12-08") if includes_dec8 else _day_snapshot("2026-12-09")
+			result = {
+				"outlets": dec8_snap["outlets"] if includes_dec8 else [],
+				"postings": list(self.dec8_postings) if includes_dec8 else [],
 				"warnings": [],
-				"_source": {"outlets": outlets, "payments_by_mode": []},
+				"_source": {"outlets": dec8_snap["outlets"] if includes_dec8 else [], "payments_by_mode": []},
 			}
+			if by_date:
+				rows = []
+				cur = getdate(s)
+				last = getdate(e)
+				while cur <= last:
+					rows.append(_day_snapshot(str(cur)))
+					cur = cur + datetime.timedelta(days=1)
+				result["by_date"] = rows
+			return result
 
 		def fake_department_tree(prop, start, end, refs, room, outlets, banquets, places):
-			fnb_net = sum(o["net"] for o in outlets)
+			s, e = str(getdate(start)), str(getdate(end))
+			excluded = set(refs or ())
+			folio_fnb = sum(
+				amt
+				for day_key, lines in self.cross_day_folio_fnb.items()
+				if s <= day_key <= e
+				for ref, amt in lines
+				if ref not in excluded
+			)
+			fnb_net = sum(o["net"] for o in outlets) + folio_fnb
 			fnb_tax = sum(o["tax"] for o in outlets)
 			tree = [
 				{"name": "Rooms", "net": room["room_revenue"], "tax": 0.0, "gross": room["room_revenue"], "children": []},
@@ -1005,7 +1128,7 @@ class TestKE2OwnerBriefingRealKpiComposition(RateMatrixHarness):
 				{"name": "Banquets & Catering", "net": 0.0, "tax": 0.0, "gross": 0.0, "children": []},
 				{"name": "Other Operated Departments", "net": 0.0, "tax": 0.0, "gross": 0.0, "children": []},
 			]
-			alw_rooms = -50000.0 if str(getdate(start)) == str(getdate(end)) == "2026-12-08" else 0.0
+			alw_rooms = -50000.0 if s == e == "2026-12-08" else 0.0
 			bridge = {
 				"allowance_breakdown": {
 					"rooms": alw_rooms,
@@ -1174,3 +1297,15 @@ class TestKE2OwnerBriefingRealKpiComposition(RateMatrixHarness):
 		self.assertEqual(brief["yesterday"]["trevpar"], 189814.0)
 		self.assertEqual(brief["yesterday"]["collections"]["total"], 877750.0)
 		self.assertEqual(brief["yesterday"]["collections"]["opening_receipts"], 6677666.0)
+
+	def test_cross_day_outlet_room_charge_excluded_from_today_via_14_day_span_lineage(self):
+		"""A Dec 8 Grill bill (CHECK-X) room-charged on Dec 9 must not double-count into today's F&B."""
+		prop = "Real KPI Hotel"
+		self.dec8_postings = ["CHECK-X"]
+		self.cross_day_folio_fnb = {"2026-12-09": [("CHECK-X", 100000.0)]}
+
+		brief = self.api.owner_briefing(prop, "2026-12-09")
+		today_fnb = next(d for d in brief["periods"]["today"]["departments"] if d["key"] == "fnb")
+		self.assertEqual(today_fnb["net"], 0.0)
+		self.assertEqual(brief["revenue_today"], 690387.0)
+		self.assertEqual(brief["trevpar"], 69039.0)

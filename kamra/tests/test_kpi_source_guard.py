@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Legacy sites pending migration (position_briefing, rooms._compute_insights).
+# Legacy sites pending follow-up PRs:
+# - api.py position_briefing: overbooking capacity denominator (tracked outside K-E2)
+# - rooms.py _compute_insights: Room Insights legacy query (tracked under Room Insights follow-up)
 # Match the individual statement as well as its owner so new queries are still checked.
 LEGACY = {
 	("api.py", "position_briefing", 'capacity = frappe.db.count("Room", {"property": property})'),
