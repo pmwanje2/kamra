@@ -458,6 +458,9 @@ def _canonical_outlets(summary):
 			matches = profile_matches(profile, label, name)
 		else:
 			matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
+			if not matches and name:
+				# A terminal shared by several outlets can have an alias for just one.
+				matches = matching_names(by_label.get(name, set()), name)
 		payment = dict(row, outlet_matches=[canonical[i]["outlet_key"] for i in sorted(matches)])
 		if name:
 			payment["outlet_name"] = name

@@ -52,7 +52,7 @@ export function chargeGroups(p: Pack, legacyTitle: string): { title: string; row
 }
 
 type PackPeriod = Omit<PeriodPayload, "outlets"> & {
-  outlets: (PeriodPayload["outlets"][number] & { outlet_id?: string; joinKey: string })[]
+  outlets: (PeriodPayload["outlets"][number] & { outlet_id?: string; legacy_outlet?: boolean; joinKey: string })[]
 }
 
 const outletName = (row: Pack) => row.outlet_name || row.name || row.outlet
@@ -341,10 +341,17 @@ function outlets(rows: Pack[] = [], period?: PackPeriod): Pack[] {
     if (!period) return row.bills && row.gross_total != null ? row.gross_total / row.bills : null
     const id = outletId(row)
     const key = outletJoinKey(row, rows)
-    let saved = id ? period.outlets.find(outlet => outlet.outlet_id && outlet.joinKey === key) : undefined
+    const name = outletName(row)
+    let matches = id ? period.outlets.filter(outlet => outlet.outlet_id && outlet.joinKey === key) : []
+    if (matches.length > 1) {
+      matches = matches.filter(outlet => outlet.outlet === name)
+    } else if (!matches.length && id && row.legacy_outlet) {
+      // Early v3 payloads omitted the legacy marker even when two rows shared an ID.
+      matches = period.outlets.filter(outlet => outlet.legacy_outlet == null && outlet.outlet_id === id && outlet.outlet === name)
+    }
+    let saved = matches.length === 1 ? matches[0] : undefined
     if (!saved) {
       // Older snapshots only stored names. Match one only if both lists identify a single outlet.
-      const name = outletName(row)
       const candidates = period.outlets.filter(outlet => outlet.outlet === name)
       if (name && candidates.length === 1 && (!id || !candidates[0].outlet_id)
           && rows.filter(other => outletName(other) === name).length === 1) {

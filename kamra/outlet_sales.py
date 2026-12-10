@@ -116,6 +116,8 @@ def _snapshot(summary, places):
 			),
 			tenders=_aggregate_tenders(payments[key]),
 		)
+		if outlet.get("legacy_outlet"):
+			row["legacy_outlet"] = True
 		paid = sum(Decimal(str(t["amount"])) for t in row["tenders"])
 		outstanding = Decimal(str(row["gross"])) - paid
 		if "unreconciled_balance" not in outlet:
@@ -201,6 +203,8 @@ def _roll_up(days, places):
 			outlet=rows[0]["outlet"],
 			tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]),
 		)
+		if all(r.get("legacy_outlet") for r in rows):
+			row["legacy_outlet"] = True
 		row["bills"], row["covers"] = int(row["bills"]), int(row["covers"])
 		_averages(row, places)
 		outlets.append(row)
@@ -243,6 +247,9 @@ def _daily_summary(raw, places):
 	parent_keys = []
 	for item in raw["outlets"]:
 		row = dict(item)
+		if row.get("legacy_outlet") and row.get("outlet_id") and "name" not in row:
+			# Serialized sales rows carry the provider label in outlet_id and display name in outlet.
+			row.setdefault("outlet_label", row["outlet_id"])
 		row.setdefault("name", row["outlet"])
 		# Flat daily rows may be serialized sales rows with a separate legacy key.
 		key = _entity_key(row, "outlet")
