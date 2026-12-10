@@ -26,6 +26,7 @@ NIGHT_CHARGE_TYPES = ("Room", "Room Levy", "Extra Guests", "Meal Plan", "Rate Ad
 _CORE_NIGHT_TYPES = frozenset(("Room", "Room Levy", "Extra Guests", "Meal Plan"))
 _EXCLUDED_CHARGE_TYPES = frozenset(("Allowance", "Discount", "Early Departure", "Opening Balance"))
 _ACTIVE_STATUSES = frozenset(("Confirmed", "Held", "Pending Payment", "Checked In"))
+_INACTIVE_SHARE_STATUSES = frozenset(("Cancelled", "No Show", "Checked Out"))
 _NIGHTLY_FIXED_RE = re.compile(r":(\d{4}-\d{2}-\d{2})$")
 _DEFAULT_NOT_VOIDED = (
 	"(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS "
@@ -259,7 +260,8 @@ def _load_co_sharer_charges(
 		  AND (fc.reservation IN %(res_list)s
 		       OR (IFNULL(fc.reservation, '') = '' AND f.reservation IN %(res_list)s))
 		  AND fc.auto_posted = 1
-		  AND fc.charge_type IN ('Room', 'Room Levy')
+		  AND (fc.charge_type IN ('Room', 'Room Levy')
+		       OR (fc.charge_type = 'Rate Adjustment' AND fc.stay_date IS NOT NULL))
 		  AND {not_voided}
 		ORDER BY f.name ASC, fc.idx ASC, fc.name ASC
 	""" + (" FOR UPDATE" if lock else "")
@@ -268,9 +270,15 @@ def _load_co_sharer_charges(
 	for row in rows or ():
 		if not cint(row.get("auto_posted")):
 			continue
-		if (row.get("charge_type") or "") not in ("Room", "Room Levy"):
+		if row.get("native_pos_order") or row.get("source_ref"):
 			continue
-		night_val = row.get("stay_date") or row.get("posting_date")
+		ct = row.get("charge_type") or ""
+		if ct in ("Room", "Room Levy"):
+			night_val = row.get("stay_date") or row.get("posting_date")
+		elif ct == "Rate Adjustment" and row.get("stay_date"):
+			night_val = row.get("stay_date")
+		else:
+			continue
 		if not night_val:
 			continue
 		if getdate(night_val) in nights:
@@ -343,7 +351,8 @@ def _share_member_names(res_name: str, *, prop: str | None = None, share_group: 
 	names = {res_name}
 	for m in members or ():
 		mname = m.get("name") if isinstance(m, dict) else getattr(m, "name", None)
-		if mname:
+		mstatus = (m.get("status") if isinstance(m, dict) else getattr(m, "status", "")) or ""
+		if mname and mstatus not in _INACTIVE_SHARE_STATUSES:
 			names.add(mname)
 	return sorted(names)
 
@@ -413,6 +422,75 @@ def _build_token(res_name: str, win_start: date, win_end: date, bd_str: str,
 	return hashlib.sha256(raw).hexdigest()
 
 
+def _other_stays_orphaned_gross_on_folio(
+	folio_name: str,
+	exclude_res_name: str,
+	*,
+	exclude_names=(),
+	lock: bool = False,
+	line_tax_fn=_fallback_line_tax,
+) -> Decimal:
+	"""Sum gross of standing night charges on ``folio_name`` belonging to OTHER reservations
+	whose service night already lies outside that reservation's current stay window.
+
+	Prevents one credit note on a shared closed folio (e.g. a Group Master or Company folio)
+	from covering multiple stays' orphaned nights (R1 P1-2).
+	"""
+	if not folio_name:
+		return Decimal(0)
+
+	import kamra.folio as folio_mod
+
+	not_voided = getattr(folio_mod, "NOT_VOIDED", _DEFAULT_NOT_VOIDED)
+	get_meta = getattr(frappe, "get_meta", None)
+	has_source_ref = bool(get_meta and get_meta("Folio Charge").has_field("source_ref"))
+	source_ref_col = "fc.source_ref" if has_source_ref else "NULL AS source_ref"
+
+	sql = f"""
+		SELECT
+			fc.name, fc.parent AS folio, fc.posting_date, fc.stay_date,
+			fc.charge_type, fc.amount, fc.gst_rate, fc.gst_amount,
+			fc.tax_as_posted, fc.total, fc.auto_posted,
+			fc.idempotency_key, fc.fixed_charge_key,
+			fc.native_pos_order, {source_ref_col},
+			r.name AS other_reservation,
+			r.check_in_date AS other_check_in_date,
+			r.check_out_date AS other_check_out_date
+		FROM `tabFolio Charge` fc
+		JOIN `tabFolio` f ON f.name = fc.parent
+		JOIN `tabReservation` r ON r.name = COALESCE(NULLIF(fc.reservation, ''), f.reservation)
+		WHERE fc.parent = %(folio)s
+		  AND r.name != %(exclude_res)s
+		  AND fc.auto_posted = 1
+		  AND {not_voided}
+		ORDER BY r.name ASC, fc.idx ASC, fc.name ASC
+	""" + (" FOR UPDATE" if lock else "")
+	rows = frappe.db.sql(sql, {"folio": folio_name, "exclude_res": exclude_res_name}, as_dict=True)
+	excluded = set(exclude_names or ())
+	total = Decimal(0)
+	for row in rows or ():
+		if not isinstance(row, dict):
+			continue
+		if row.get("name") in excluded:
+			continue
+		other_res = row.get("other_reservation") or ""
+		if not other_res or other_res == exclude_res_name:
+			continue
+		other_in = row.get("other_check_in_date")
+		other_out = row.get("other_check_out_date")
+		if not other_in or not other_out:
+			continue
+		night = _classify_night_charge(row)
+		if night is None:
+			continue
+		o_start, o_end = window(other_in, other_out)
+		if o_start <= night < o_end:
+			continue
+		amt = _dec(row.get("amount"))
+		total += amt + line_tax_fn(row, amt)
+	return total
+
+
 def _erp_credit_note_coverage(
 	folio_row: dict,
 	prop: str,
@@ -420,7 +498,6 @@ def _erp_credit_note_coverage(
 	unit: Decimal,
 	*,
 	lock: bool = False,
-	trusted_approver: str | None = None,
 ) -> dict:
 	"""Check whether submitted ERPNext return credit notes cover ``required_gross`` (§6.2)."""
 	sinv = folio_row.get("sales_invoice") or ""
@@ -435,26 +512,15 @@ def _erp_credit_note_coverage(
 	if frappe.has_permission("Sales Invoice", ptype="read"):
 		positions_fn = getattr(folio_mod, "credit_note_positions", None)
 		if callable(positions_fn):
-			positions = positions_fn([folio_row], prop, read_note_numbers=True)
+			positions = positions_fn(
+				[folio_row],
+				prop,
+				read_note_numbers=True,
+				for_update=lock,
+				require_complete=lock,
+			)
 			if positions:
 				pos = positions[0]
-	elif trusted_approver:
-		# Verified Finance / Hotel Admin supervisor signing off at a Front Desk screen (§6.2):
-		# check submitted return Sales Invoices against the active billing invoice chain.
-		prev_user = getattr(frappe.session, "user", None)
-		if prev_user and (
-			frappe.has_permission("Sales Invoice", ptype="read", user=trusted_approver)
-			or {"Finance", "Hotel Admin"}.intersection(frappe.get_roles(trusted_approver))
-		):
-			positions_fn = getattr(folio_mod, "credit_note_positions", None)
-			if callable(positions_fn):
-				frappe.session.user = trusted_approver
-				try:
-					positions = positions_fn([folio_row], prop, read_note_numbers=True)
-					if positions:
-						pos = positions[0]
-				finally:
-					frappe.session.user = prev_user
 
 	if not pos:
 		return {"covered": False, "credited_amount": Decimal(0), "credit_notes": [], "sales_invoice": sinv}
@@ -485,7 +551,6 @@ def plan(
 	folios=None,
 	old_check_in=None,
 	old_check_out=None,
-	trusted_approver: str | None = None,
 ) -> dict | None:
 	"""Night charges of this stay (and co-sharers on unconsumed shared nights)
 	outside the new window, across every folio.
@@ -635,7 +700,8 @@ def plan(
 			if callable(share_group_members):
 				for m in share_group_members(res, lock=lock) or ():
 					mname = m.get("name") if isinstance(m, dict) else getattr(m, "name", None)
-					if mname and mname != res.name:
+					mstatus = (m.get("status") if isinstance(m, dict) else getattr(m, "status", "")) or ""
+					if mname and mname != res.name and mstatus not in _INACTIVE_SHARE_STATUSES:
 						peers.append(mname)
 						peer_guest_by_res[mname] = (
 							(m.get("guest_name") if isinstance(m, dict) else getattr(m, "guest_name", "")) or ""
@@ -722,7 +788,15 @@ def plan(
 		sample = f_entries[0]
 		if not sample.get("sales_invoice"):
 			continue
-		req_gross = sum((item["total"] for item in f_entries), Decimal(0))
+		this_gross = sum((item["total"] for item in f_entries), Decimal(0))
+		other_gross = _other_stays_orphaned_gross_on_folio(
+			fname,
+			res.name,
+			exclude_names={item["name"] for item in f_entries},
+			lock=lock,
+			line_tax_fn=_line_tax,
+		)
+		req_gross = this_gross + other_gross
 		folio_row = {
 			"name": fname,
 			"folio": fname,
@@ -731,7 +805,7 @@ def plan(
 			"grand_total": float(sample["folio_grand_total"]),
 		}
 		cov = _erp_credit_note_coverage(
-			folio_row, res.property, req_gross, unit, lock=lock, trusted_approver=trusted_approver,
+			folio_row, res.property, req_gross, unit, lock=lock,
 		)
 		if cov["covered"]:
 			has_settled_elsewhere = True
@@ -1083,7 +1157,9 @@ def plan(
 
 def _can_read_folio(folio_name: str) -> bool:
 	try:
-		return bool(frappe.has_permission("Folio", "read", doc=folio_name))
+		if frappe.has_permission("Folio", "read", doc=folio_name):
+			return True
+		return False
 	except Exception:
 		return False
 
@@ -1414,32 +1490,6 @@ def guard(doc) -> None:
 	req = doc.flags.get("stay_reversal") or {}
 	approver = req.get("approver")
 	waiver = None
-	signoff_verified = False
-
-	# If a Front Desk caller supplied Finance/Hotel Admin supervisor sign-off on an
-	# ERP-invoiced closed folio they lacked Sales Invoice read permission to inspect,
-	# verify sign-off and re-evaluate ERP credit-note coverage under the approver (§6.2).
-	if (
-		p["blocked"]
-		and all(b["code"] == "KMR-STAY-003" and b.get("is_erp_invoice") for b in p["blocked"])
-		and not frappe.has_permission("Sales Invoice", "read")
-		and (req.get("supervisor_user") or req.get("supervisor_pin"))
-	):
-		has_aud_pre = any(n["state"] == "audited" for n in p["nights"])
-		approver, waiver = _verify_manager_signoff(
-			doc, p, req, has_audited=has_aud_pre, has_settled_elsewhere=True,
-		)
-		signoff_verified = True
-		p = plan(
-			doc,
-			doc.check_in_date,
-			doc.check_out_date,
-			lock=True,
-			folios=folios,
-			old_check_in=prev.check_in_date,
-			old_check_out=prev.check_out_date,
-			trusted_approver=approver,
-		) or p
 
 	# Blocked folios (closed/invoiced KMR-STAY-003, or shared-room blocks KMR-STAY-004)
 	if p["blocked"]:
@@ -1533,7 +1583,7 @@ def guard(doc) -> None:
 	# Audited nights (§9.1) and ERPNext credit-note closed-folio sign-off (§6.2)
 	has_audited = any(n["state"] == "audited" for n in p["nights"])
 	has_settled_elsewhere = any(fb.get("settled_elsewhere") for fb in p["by_folio"])
-	if (has_audited or has_settled_elsewhere) and not signoff_verified:
+	if has_audited or has_settled_elsewhere:
 		approver, waiver = _verify_manager_signoff(
 			doc, p, req, has_audited=has_audited, has_settled_elsewhere=has_settled_elsewhere,
 		)

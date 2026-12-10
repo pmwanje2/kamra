@@ -12165,27 +12165,60 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 		doc = frappe.get_doc("Reservation", reservation)
 		from kamra.crs import assert_property_access
 		assert_property_access(doc.property)
-		_discount_sign_off(doc, supervisor_user, supervisor_pin)
-		if staff_beneficiary is not None:
-			from kamra.authz import ADMIN, role_label
-			caller_roles = set(frappe.get_roles())
-			if "Finance" in caller_roles and not (caller_roles & (set(ADMIN) | {"Front Desk", "Kamra Agent"})):
-				allowed = ", ".join(role_label(r) for r in ("Front Desk", "Kamra Agent"))
+		party = _party(adults, children)
+		plan = _plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date)
+		allow_finance_save = False
+		if not frappe.has_permission("Reservation", "write", doc=doc):
+			from kamra import stay_window
+			from kamra.authz import role_label
+			allowed = ", ".join(role_label(r) for r in ("Front Desk", "Kamra Agent"))
+			orig_in, orig_out = doc.check_in_date, doc.check_out_date
+			if (
+				staff_beneficiary is not None
+				or party
+				or plan
+				or getdate(check_in_date) < getdate(orig_in)
+				or getdate(check_out_date) > getdate(orig_out)
+				or stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date)
+			):
 				frappe.throw(
 					f"Not permitted - needs one of: {allowed}.",
 					frappe.PermissionError,
 				)
+			sw_plan = stay_window.plan(
+				doc,
+				check_in_date,
+				check_out_date,
+				old_check_in=orig_in,
+				old_check_out=orig_out,
+			)
+			has_finance_scope = bool(
+				sw_plan
+				and (
+					(sw_plan.get("requires") or {}).get("supervisor")
+					or any(b.get("code") == "KMR-STAY-003" for b in (sw_plan.get("blocked") or []))
+				)
+			)
+			if not has_finance_scope:
+				frappe.throw(
+					f"Not permitted - needs one of: {allowed}.",
+					frappe.PermissionError,
+				)
+			allow_finance_save = True
+		_discount_sign_off(doc, supervisor_user, supervisor_pin)
+		if staff_beneficiary is not None:
 			doc.staff_beneficiary = staff_beneficiary
 		_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
 		_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
 		return _amend_dates(
 			doc, check_in_date, check_out_date, confirm_price,
-			party=_party(adults, children),
-			plan=_plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date),
+			party=party,
+			plan=plan,
 			confirm_reversal=confirm_reversal, pin=pin,
 			reversal_supervisor_user=reversal_supervisor_user,
 			reversal_supervisor_pin=reversal_supervisor_pin,
 			reversal_reason=reversal_reason,
+			allow_finance_save=allow_finance_save,
 		)
 
 	return _with_snapshot_retry(_run)
@@ -12196,7 +12229,8 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
                  plan: dict | None = None, *, confirm_reversal: str | None = None,
                  pin: str | None = None, reversal_supervisor_user: str | None = None,
                  reversal_supervisor_pin: str | None = None,
-                 reversal_reason: str | None = None) -> dict:
+                 reversal_reason: str | None = None,
+                 allow_finance_save: bool = False) -> dict:
 	"""amend_stay's writer, for callers that already checked access (the
 	early check-out shortens a stay through it)."""
 	if doc.status not in ("Confirmed", "Checked In"):
@@ -12211,11 +12245,6 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 		                 check_out_date=check_out_date, **(party or {}), **(plan or {})),
 		confirm_price)
 	from kamra import stay_window
-	from kamra.authz import ADMIN, role_label
-	caller_roles = set(frappe.get_roles())
-	finance_only = bool("Finance" in caller_roles and not (caller_roles & (set(ADMIN) | {"Front Desk", "Kamra Agent"})))
-	allowed_amend_roles = ", ".join(role_label(r) for r in ("Front Desk", "Kamra Agent")) if finance_only else ""
-	sw_plan = None
 	if not stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
 		sw_plan = stay_window.plan(
 			doc,
@@ -12224,19 +12253,6 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 			old_check_in=orig_in,
 			old_check_out=orig_out,
 		)
-		if finance_only:
-			has_finance_scope = bool(
-				sw_plan
-				and (
-					(sw_plan.get("requires") or {}).get("supervisor")
-					or any(b.get("code") == "KMR-STAY-003" for b in (sw_plan.get("blocked") or []))
-				)
-			)
-			if party or plan or not has_finance_scope:
-				frappe.throw(
-					f"Not permitted - needs one of: {allowed_amend_roles}.",
-					frappe.PermissionError,
-				)
 		if sw_plan:
 			has_open_lines = any(
 				not line.get("settled_elsewhere")
@@ -12249,11 +12265,6 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 			doc.flags.kamra_stay_locked_folios = stay_window.lock_stay_folios(
 				doc.name, prop=doc.property, share_group=doc.get("share_group_id"),
 			)
-	elif finance_only:
-		frappe.throw(
-			f"Not permitted - needs one of: {allowed_amend_roles}.",
-			frappe.PermissionError,
-		)
 	doc.flags.stay_reversal_path = True
 	doc.flags.stay_reversal = {
 		"token": confirm_reversal,
@@ -12263,8 +12274,7 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	}
 	if plan:
 		doc.flags.kamra_rate_plan_change = True
-	# Finance has no Reservation DocPerm write; gate above restricts pure Finance to governed audited/credit-note sign-off.
-	doc.save(ignore_permissions=finance_only or bool(doc.flags.get("ignore_permissions")))
+	doc.save(ignore_permissions=allow_finance_save or bool(doc.flags.get("ignore_permissions")))
 	rev = doc.flags.pop("kamra_stay_reversal_result", None)
 	from kamra.savings import log_action
 	discount_approver = (doc.flags.get("kamra_discount_governance") or {}).get("approver")
@@ -15849,20 +15859,39 @@ def group_amend_preview(group_booking: str, check_in_date: str,
 	total_credit = Decimal(0)
 	total_overage = Decimal(0)
 	total_repost = Decimal(0)
-	total_net = Decimal(0)
 	total_nights = 0
 	any_blocked = False
 	any_audited = False
 	any_redacted = False
+	seen_credit_lines: set[tuple[str, str]] = set()
 
 	for r in rows:
 		doc = frappe.get_doc("Reservation", r.name)
 		orig_in, orig_out = doc.check_in_date, doc.check_out_date
+		target_ci = target_co = None
 		try:
 			target_ci, target_co = _group_room_target_dates(r, old_ci, old_co, new_ci, new_co)
-		except frappe.ValidationError as exc:
+			if stay_window.is_pure_extension(orig_in, orig_out, target_ci, target_co):
+				bn = None
+			else:
+				bn = stay_window.redact_plan_for_caller(
+					stay_window.plan(
+						doc,
+						str(target_ci),
+						str(target_co),
+						old_check_in=orig_in,
+						old_check_out=orig_out,
+					)
+				)
+			pv = _reprice_preview(doc, check_in_date=str(target_ci), check_out_date=str(target_co))
+		except Exception as exc:
+			if _is_snapshot_conflict(exc) or isinstance(exc, frappe.PermissionError):
+				raise
 			frappe.clear_messages()
-			rooms_out.append({
+			resp = getattr(frappe.local, "response", None)
+			if isinstance(resp, dict):
+				resp.pop("refusal", None)
+			err_row = {
 				"reservation": r.name,
 				"guest_name": doc.guest_name,
 				"room": doc.room,
@@ -15873,30 +15902,42 @@ def group_amend_preview(group_booking: str, check_in_date: str,
 				"credit_total": 0,
 				"blocked": [],
 				"token": None,
-			})
+			}
+			if target_ci is not None and target_co is not None:
+				err_row["new_check_in"] = str(target_ci)
+				err_row["new_check_out"] = str(target_co)
+			rooms_out.append(err_row)
 			continue
 
-		if stay_window.is_pure_extension(orig_in, orig_out, target_ci, target_co):
-			bn = None
-		else:
-			bn = stay_window.redact_plan_for_caller(
-				stay_window.plan(
-					doc,
-					str(target_ci),
-					str(target_co),
-					old_check_in=orig_in,
-					old_check_out=orig_out,
-				)
-			)
-		pv = _reprice_preview(doc, check_in_date=str(target_ci), check_out_date=str(target_co))
 		if bn:
 			if bn.get("redacted"):
 				any_redacted = True
 			else:
-				total_credit += Decimal(str(bn.get("credit_total") or 0))
+				room_lines = [
+					line
+					for night in (bn.get("nights") or [])
+					for line in (night.get("lines") or [])
+				]
+				has_overlap = any(
+					(line.get("folio") or "", line.get("name") or "") in seen_credit_lines
+					for line in room_lines
+					if line.get("name")
+				)
+				if not has_overlap:
+					for line in room_lines:
+						if line.get("name"):
+							seen_credit_lines.add((line.get("folio") or "", line.get("name") or ""))
+					total_credit += Decimal(str(bn.get("credit_total") or 0))
+				else:
+					for line in room_lines:
+						key = (line.get("folio") or "", line.get("name") or "")
+						if key[1] and key in seen_credit_lines:
+							continue
+						if key[1]:
+							seen_credit_lines.add(key)
+						total_credit += Decimal(str(line.get("total") or 0))
 				total_overage += Decimal(str(bn.get("overage_total") or 0))
 				total_repost += Decimal(str(bn.get("repost_total") or 0))
-				total_net += Decimal(str(bn.get("net_credit_total") or 0))
 			total_nights += len(bn.get("nights") or [])
 			if bn.get("blocked"):
 				any_blocked = True
@@ -15918,6 +15959,7 @@ def group_amend_preview(group_booking: str, check_in_date: str,
 			"token": (bn["token"] if bn else None),
 		})
 
+	total_net = total_credit - total_overage - total_repost
 	return {
 		"group_booking": gb.name,
 		"check_in_date": str(new_ci),

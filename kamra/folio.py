@@ -4243,8 +4243,24 @@ def _credit_projections(folios, property, *, read_note_numbers=True, for_update=
 	return positions
 
 
-def credit_note_positions(folios, property: str, *, read_note_numbers: bool = True) -> list[dict]:
-	return [position for position, _ in _credit_projections(folios, property, read_note_numbers=read_note_numbers)]
+def credit_note_positions(
+	folios,
+	property: str,
+	*,
+	read_note_numbers: bool = True,
+	for_update: bool = False,
+	require_complete: bool = False,
+) -> list[dict]:
+	return [
+		position
+		for position, _ in _credit_projections(
+			folios,
+			property,
+			read_note_numbers=read_note_numbers,
+			for_update=for_update,
+			require_complete=require_complete,
+		)
+	]
 
 
 def settlement_balance(doc, *, for_update=False):
