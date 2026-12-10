@@ -5,7 +5,9 @@ Rehearse first (optional hotel_property and folio arguments scope either run):
 
     bench --site SITE execute kamra.patches.v48.normalise_blank_stay_date_charges.execute --kwargs '{"dry_run":true}'
 
-Corrected and reversed charges retain their historical dates.
+Corrected and reversed charges retain their historical dates. Review transfer and
+split descendants manually: their ledger entries date the move or split. Conflicting
+charge and ledger transaction classifications also require reconciliation.
 """
 
 from datetime import date
@@ -36,23 +38,35 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		"""
 		SELECT fc.name AS charge, f.name AS folio, fc.posting_date,
 		       COUNT(e.name) AS links, MAX(e.business_date) AS billed,
+		       MAX(IFNULL(fc.split_of, '') != '') AS split_part,
+		       MAX(IFNULL(fc.transfer_origin, '') != '' OR IFNULL(fc.transfer_group_key, '') != ''
+		           OR IFNULL(e.transfer_target_charge, '') != '' OR IFNULL(e.transfer_source_total, 0) != 0
+		           OR IFNULL(e.transfer_source_ref, '') != '') OR EXISTS (
+		               SELECT 1 FROM `tabFolio Ledger Entry` receipt WHERE receipt.transfer_target_charge = fc.name
+		           ) AS transferred,
+		       MAX(IFNULL(fc.transaction_code, '') != '' AND IFNULL(e.transaction_code, '') != ''
+		           AND NOT (tc.txn_type <=> ledger_tc.txn_type)) AS code_conflict,
 		       MAX(e.folio = f.name AND e.property = f.property AND e.ledger = 'Guest'
 		           AND IFNULL(e.reversal_of, '') = '') AS matching
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON f.name = fc.parent
 		LEFT JOIN `tabFolio Ledger Entry` e ON e.source_doctype = 'Folio Charge' AND e.source_name = fc.name
-		LEFT JOIN `tabTransaction Code` tc ON tc.name = COALESCE(NULLIF(fc.transaction_code, ''), e.transaction_code)
+		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+		LEFT JOIN `tabTransaction Code` ledger_tc ON ledger_tc.name = e.transaction_code
 		LEFT JOIN `tabFolio Ledger Entry` reversing_entry ON reversing_entry.reversal_of = e.name
 		WHERE IFNULL(fc.stay_date, '') = ''
-		  AND IFNULL(fc.reversal_of, '') = '' AND IFNULL(fc.corrects_row, '') = ''
-		  AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` rev WHERE rev.reversal_of = fc.name)
-		  AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` corr WHERE corr.corrects_row = fc.name)
 		  AND fc.charge_type NOT IN ('Opening Balance', 'Advance', 'Security Deposit', 'Deposit', 'Transfer')
 		"""
 		+ (" AND " + " AND ".join(scope) if scope else "")
 		+ """
 		GROUP BY fc.name, f.name, fc.posting_date
-		HAVING MAX(tc.txn_type IN ('Revenue', 'Tax')) = 1 AND COUNT(reversing_entry.name) = 0
+		HAVING split_part OR transferred OR (
+		    (MAX(tc.txn_type IN ('Revenue', 'Tax')) = 1 OR MAX(ledger_tc.txn_type IN ('Revenue', 'Tax')) = 1)
+		    AND COUNT(reversing_entry.name) = 0
+		    AND MAX(IFNULL(fc.reversal_of, '') != '' OR IFNULL(fc.corrects_row, '') != '') = 0
+		    AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` rev WHERE rev.reversal_of = fc.name)
+		    AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` corr WHERE corr.corrects_row = fc.name)
+		)
 		ORDER BY fc.name
 		"""
 		+ ("" if dry_run else " FOR UPDATE"),
@@ -65,9 +79,15 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 	candidates = []
 	skipped = []
 	for row in rows:
+		if row.split_part or row.transferred:
+			skipped.append({"charge": row.charge, "reason": "split" if row.split_part else "transfer"})
+			continue
 		if row.links != 1 or not row.matching or not row.billed:
 			reason = "missing" if not row.links else "ambiguous" if row.links > 1 else "invalid"
 			skipped.append({"charge": row.charge, "reason": reason})
+			continue
+		if row.code_conflict:
+			skipped.append({"charge": row.charge, "reason": "transaction code conflict"})
 			continue
 		# Invalid legacy zero dates can be returned as strings by the DB driver.
 		if not isinstance(row.billed, date) or not isinstance(row.posting_date, date):
