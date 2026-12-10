@@ -297,6 +297,47 @@ class TestNightAuditSoD(RateMatrixHarness):
 		stale = json.dumps([{"key": "open_tills", "by": "auditor@tankhill.test", "note": "Approved earlier"}])
 		self.assertEqual(self.night_audit.draft_acknowledgements(self.prop, [check], stale), [])
 
+	def test_open_tills_ack_invalidated_when_new_or_unreviewed_till_opens(self):
+		# R1 P2-1: An open_tills acknowledgement covers only the till sessions reviewed at ack time.
+		self._as("auditor@tankhill.test", ["Night Auditor"])
+		initial_check = self._open_tills_check([{"session": "CS-1", "user": "cashier@tankhill.test"}])
+		draft = self._make_draft()
+		with (
+			patch.object(self.night_audit, "_draft", return_value=draft.name),
+			patch.object(self.night_audit, "run_checks", return_value=[initial_check]),
+		):
+			result = self.night_audit.eod_acknowledge(self.prop, "open_tills", "Reviewed cashier till CS-1")
+		ack_row = result["acknowledgement"]
+		self.assertEqual(ack_row.get("sessions"), ["CS-1"])
+
+		# Same open till -> ack still applies.
+		kept = self.night_audit.draft_acknowledgements(self.prop, [initial_check], draft.acknowledgements)
+		self.assertEqual(len(kept), 1)
+
+		# Front Desk opens a new till CS-2 after the Night Auditor's ack -> ack MUST be dropped.
+		with_new_till = self._open_tills_check([
+			{"session": "CS-1", "user": "cashier@tankhill.test"},
+			{"session": "CS-2", "user": "winnie@tankhill.test"},
+		])
+		self.assertEqual(
+			self.night_audit.draft_acknowledgements(self.prop, [with_new_till], draft.acknowledgements),
+			[],
+		)
+
+		# CS-1 closed and a different till CS-2 opened (same count=1, different session) -> ack MUST be dropped.
+		swapped_till = self._open_tills_check([{"session": "CS-2", "user": "winnie@tankhill.test"}])
+		self.assertEqual(
+			self.night_audit.draft_acknowledgements(self.prop, [swapped_till], draft.acknowledgements),
+			[],
+		)
+
+		# Truncated open_tills list cannot prove all live tills were reviewed -> fail closed.
+		truncated_check = {**initial_check, "truncated": True}
+		self.assertEqual(
+			self.night_audit.draft_acknowledgements(self.prop, [truncated_check], draft.acknowledgements),
+			[],
+		)
+
 	# --- N3: Authorized roles not owning till can acknowledge & log -----------
 
 	def test_n3_override_roles_not_owning_till_acknowledge_and_log(self):
