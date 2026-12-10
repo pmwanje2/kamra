@@ -7950,5 +7950,14 @@
   "Expires in {d}d {h}h": "Expira em {d} d {h} h",
   "Confirm held bookings on advance payment": "Confirmar reservas em espera ao receber adiantamento",
   "Fee when releasing a hold": "Taxa ao liberar uma reserva em espera",
-  "Apply cancellation policy": "Aplicar política de cancelamento"
+  "Apply cancellation policy": "Aplicar política de cancelamento",
+  "Billed nights outside the stay": "Noites faturadas fora da estadia",
+  "No billed nights outside their stay dates.": "Nenhuma noite faturada fora das datas da estadia.",
+  "Reverse unused billed nights on the folio before closing the business date.": "Estorne as noites faturadas não utilizadas no fólio antes de fechar a data comercial.",
+  "Billed nights outside the stay block the audit": "Noites faturadas fora da estadia bloqueiam o fechamento",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Off: listed as a warning.": "Lançamentos noturnos automáticos ativos cuja data de serviço está fora da estadia. Desativado: listado como aviso.",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "Lançamentos noturnos automáticos ativos cuja data de serviço está fora da estadia. Estorná-los antes do fechamento mantém precisos os quartos vendidos e a receita auferida.",
+  "Open each folio below and reverse the unused night charge before closing the day.": "Abra cada fólio abaixo e estorne o lançamento da noite não utilizada antes de fechar o dia.",
+  "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "Se o fólio já estiver faturado, emita primeiro uma nota de crédito no valor exato em Finanças.",
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "A noite faturada permanece no fólio durante a auditoria noturna. Estorná-la em um dia posterior manterá inalterada a contagem de quartos do dia fechado."
 }

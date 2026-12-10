@@ -15,7 +15,12 @@ from typing import Any
 import frappe
 from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
-from kamra.authz import INVOICE_CORRECTION_ROLES, PROFORMA_GENERATION_ROLES, require_roles
+from kamra.authz import (
+	INVOICE_CORRECTION_ROLES,
+	PROFORMA_GENERATION_ROLES,
+	require_roles,
+	scrub_pin_arguments,
+)
 from kamra.business_date import get_business_date
 from kamra.erp_books import erp_screens, kept_in_erp, receivables_source, refuse_kept_in_erp
 from kamra.settlement_codes import SETTLEMENT_CHARGE_TYPES, is_settlement_charge
@@ -2505,13 +2510,463 @@ def city_ledger_account(account: str):
 
 # ── Advance / Force bill ─────────────────────────────────────────────────────
 
+_ADVANCE_BILL_ACTIVE_STATUSES = frozenset(("Confirmed", "Checked In", "Held", "Pending Payment"))
+_RECOVERY_ELIGIBLE_STATUSES = frozenset(("Confirmed", "Checked In", "Held", "Pending Payment", "Checked Out"))
+
+
+def _advance_bill_scope(res, nights: str = "entire", *, lock: bool = False) -> dict:
+	"""Shared night selection for both advance_bill_preview and force_advance_bill (§14.4).
+
+	Reads only; never opens a folio, posts charges, or emits webhooks.
+	"""
+	from frappe.utils import add_days, date_diff, getdate
+
+	from kamra.folio import _posted_charge_folio
+
+	if res.status not in _ADVANCE_BILL_ACTIVE_STATUSES:
+		frappe.throw(frappe._("Advance bill only for active reservations."))
+
+	ci = getdate(res.check_in_date)
+	co = getdate(res.check_out_date)
+	stay = max(date_diff(co, ci), 1)
+	raw = "" if nights is None else str(nights).strip().lower()
+	if raw in ("tonight", "1"):
+		n = 1
+		scope_label = "tonight" if raw == "tonight" else "1"
+	elif raw in ("entire", "all", ""):
+		n = stay
+		scope_label = "entire"
+	else:
+		try:
+			parsed = int(raw)
+		except ValueError:
+			frappe.throw(frappe._("Nights must be 'tonight', 'entire', or a positive number."))
+		n = max(1, min(parsed, stay))
+		scope_label = str(n)
+
+	bd = getdate(get_business_date(res.property))
+	start = ci if res.status != "Checked In" else max(ci, bd)
+	shared = bool(res.get("share_group_id"))
+	share_ineligible = shared and (not res.get("room") or res.status not in ("Checked In", "Checked Out", "Confirmed"))
+
+	to_post: list[str] = []
+	already_posted: list[str] = []
+	previous_target: str | None = None
+
+	for i in range(n):
+		day = add_days(start, i)
+		if getdate(day) >= co:
+			break
+		day_str = str(getdate(day))
+		existing = _posted_charge_folio(res.name, "Room", day_str, lock=lock)
+		if existing:
+			previous_target = previous_target or existing
+			already_posted.append(day_str)
+			continue
+		if share_ineligible:
+			continue
+		to_post.append(day_str)
+
+	return {
+		"to_post": to_post,
+		"already_posted": already_posted,
+		"previous_target": previous_target,
+		"scope": scope_label,
+		"requested_nights": n,
+		"stay_nights": stay,
+		"business_date": str(bd),
+		"start": str(start),
+		"check_in_date": str(ci),
+		"check_out_date": str(co),
+	}
+
+
+def _advance_bill_nights(res, nights: str = "entire", *, lock: bool = False) -> list[str]:
+	"""Return the exact chronological list of unposted stay dates for an advance bill."""
+	return _advance_bill_scope(res, nights, lock=lock)["to_post"]
+
+
+def _preview_resolve_target_folios(res, charge_type: str, amount: Decimal, day: str, *,
+                                   gst_rate: float = 0.0, tax: Decimal | None = None,
+                                   pending: list[tuple] | None = None) -> list[dict]:
+	"""Pure read-only target folio resolution (never creates a folio or locks rows)."""
+	from kamra import folio as folio_mod
+	from kamra import routing as routing_mod
+
+	def _ro_window(reservation=None, group_booking=None, window_no=1, for_update=False):
+		fname = folio_mod.window_folio(
+			reservation=reservation,
+			group_booking=group_booking,
+			window_no=window_no,
+			for_update=False,
+			existing_only=True,
+		)
+		if fname:
+			return fname
+		if group_booking:
+			return f"__pending__:Group:{int(window_no or 1)}"
+		return f"__pending__:Guest:{int(window_no or 1)}"
+
+	parts = routing_mod.route(
+		res,
+		charge_type,
+		float(amount),
+		day,
+		gst_rate=gst_rate,
+		tax=float(tax) if tax is not None else None,
+		pending=tuple(pending or ()),
+		resolve_window=_ro_window,
+		for_update=False,
+	)
+	if parts:
+		return parts
+
+	kind = folio_mod.legacy_billing_type(res, charge_type, for_update=False)
+	fname = None
+	if kind == "Group" and res.get("group_booking"):
+		fname = folio_mod.window_folio(group_booking=res.group_booking, window_no=1, for_update=False, existing_only=True)
+	elif kind == "Company":
+		existing_co = folio_mod.existing_company_folio(res, for_update=False)
+		if existing_co and not folio_mod._is_closed_or_invoiced(existing_co):
+			fname = existing_co.name
+	else:
+		existing_g = folio_mod.existing_guest_window(res.name, for_update=False)
+		if existing_g and not folio_mod._is_closed_or_invoiced(existing_g):
+			fname = existing_g.name
+	target_key = fname or f"__pending__:{kind}:{2 if kind == 'Company' else 1}"
+	return [{"folio": target_key, "amount": float(amount), "routing_instruction": None}]
+
+
+def _preview_folio_meta(target_key: str, res) -> dict:
+	"""Read-only display metadata for an existing or not-yet-opened target folio."""
+	if target_key.startswith("__pending__:"):
+		_, kind, win_s = target_key.split(":", 2)
+		payee = res.get("company") if kind == "Company" and res.get("company") else kind
+		return {
+			"folio": None,
+			"folio_type": kind,
+			"window_no": int(win_s),
+			"payee": payee,
+			"readable": True,
+		}
+	from kamra.stay_window import _can_read_folio, _payee_label
+
+	if not _can_read_folio(target_key):
+		return {
+			"folio": None,
+			"folio_type": None,
+			"window_no": None,
+			"payee": None,
+			"readable": False,
+		}
+	row = frappe.db.get_value(
+		"Folio",
+		target_key,
+		["name", "folio_type", "window_no", "payee_type", "payee_company", "payee_agent"],
+		as_dict=True,
+	) or frappe._dict(name=target_key, folio_type="Guest", window_no=1)
+	return {
+		"folio": target_key,
+		"folio_type": row.get("folio_type") or "Guest",
+		"window_no": cint(row.get("window_no") or 1),
+		"payee": _payee_label(row),
+		"readable": True,
+	}
+
+
+def _estimate_advance_bill_night(res, day: str, *, rounding_cache: dict, prop_doc, unit: Decimal,
+                                 pending_routed: list[tuple]) -> list[dict]:
+	"""Pure read-only estimate of all charge lines post_room_night will post for ``day``."""
+	from kamra import folio as folio_mod
+	from kamra.packages import active_package_for_reservation
+
+	shared = bool(res.get("share_group_id"))
+	pkg_doc = None if shared else active_package_for_reservation(res, day)
+	lines: list[dict] = []
+	room_gst = None
+
+	share = None
+	if shared:
+		from kamra.shares import nightly_share
+
+		share = nightly_share(
+			res, day, lock=False, advance_bill=True, log_missing_fx=False, rounding_cache=rounding_cache,
+		)
+		if share is None:
+			return []
+
+	day_use = None if share else folio_mod._day_use_room_charge(res, day)
+	current = None
+	if share:
+		night_rate, gst_rate = float(share["rate"]), float(share["gst"] or 0)
+	elif day_use:
+		night_rate, gst_rate = float(day_use[0]), float(day_use[1] or 0)
+	else:
+		current = (
+			folio_mod.current_date_contract_night(res, day, log_missing=False)
+			if hasattr(folio_mod, "current_date_contract_night")
+			else None
+		)
+		if current:
+			night_rate, gst_rate = float(current["rate"]), float(current["gst_rate"] or 0)
+		else:
+			night_rate = float(folio_mod._nightly_room_rate(res, day))
+			gst_rate = float(folio_mod._nightly_gst(res, day) or 0)
+
+	night_rate = float(folio_mod._posting_rate(night_rate, gst_rate, res.property))
+	night_quote = {} if share else folio_mod._quoted_room_night(res, day)
+	if share:
+		sold_gross, components = None, {}
+	else:
+		night_rate, sold_gross, components = folio_mod._room_posting_budget(
+			res, night_rate, gst_rate, night_quote, use_quote=not current and not day_use, package=pkg_doc,
+		)
+
+	def _emit(ct: str, net_val, tax_rate: float, explicit_tax: Decimal | None = None):
+		net_dec = _money(net_val)
+		if explicit_tax is not None:
+			tax_dec = _money(explicit_tax)
+		else:
+			tax_dec = net_dec * _money(tax_rate) / Decimal(100)
+		parts = _preview_resolve_target_folios(
+			res, ct, net_dec, day, gst_rate=tax_rate, tax=explicit_tax, pending=pending_routed,
+		)
+		for part in parts:
+			p_net = _money(part["amount"])
+			if len(parts) > 1 and "gst_amount" in part:
+				p_tax = _money(part["gst_amount"])
+			elif len(parts) == 1:
+				p_tax = tax_dec
+			else:
+				p_tax = p_net * _money(tax_rate) / Decimal(100)
+			if part.get("routing_instruction") and hasattr(folio_mod, "routed_figure"):
+				pending_routed.append((
+					part["routing_instruction"],
+					day,
+					folio_mod.routed_figure(res.property, ct, float(p_net), float(p_tax)),
+				))
+			lines.append({
+				"charge_type": ct,
+				"target_key": part["folio"],
+				"amount": p_net,
+				"tax": p_tax,
+				"total": p_net + p_tax,
+			})
+
+	if pkg_doc is not None:
+		from kamra.packages import redeemed_by_element, split_package_night
+
+		pkg_room_gst = float(night_quote.get("room_gst_rate", gst_rate) or 0)
+		split = split_package_night(
+			res,
+			pkg_doc,
+			night_rate,
+			day,
+			gst_rate=pkg_room_gst,
+			redeemed=redeemed_by_element(res.name, day),
+			sold_gross=sold_gross,
+		)
+		room_net = _money(split.get("room_net", night_rate))
+		room_tax = _money(split["room_tax"]) if split.get("room_tax") is not None else None
+		_emit("Room", room_net, pkg_room_gst, explicit_tax=room_tax)
+		for el in split.get("elements") or ():
+			el_amt = _money(el.get("amount"))
+			if el_amt <= 0:
+				continue
+			el_gst = float(el.get("gst_rate") or 0)
+			el_tax = _money(el["tax"]) if el.get("tax") is not None else None
+			_emit(el.get("charge_type") or "Allowance", el_amt, el_gst, explicit_tax=el_tax)
+		room_gst = gst_rate
+		levy_gst_input = pkg_room_gst if components else gst_rate
+	else:
+		explicit_room_tax = None
+		if share and share.get("tax") is not None:
+			explicit_room_tax = _money(share["tax"])
+		elif sold_gross is not None:
+			explicit_room_tax = _money(sold_gross) - _money(night_rate)
+		_emit("Room", night_rate, gst_rate, explicit_tax=explicit_room_tax)
+		room_gst = gst_rate
+		levy_gst_input = gst_rate
+
+	# Room Levy (mirrors folio._post_room_levy read-only)
+	frozen_levy = share.get("levy") if share else None
+	included_levy = components.get("included") if components else None
+	levy_explicit_tax = None
+	if frozen_levy is not None:
+		levy_amt = _money(frozen_levy.get("amounts", {}).get(res.name, 0))
+		levy_gst = float(frozen_levy.get("gst") or 0)
+		levy_explicit_tax = _money(frozen_levy.get("taxes", {}).get(res.name, 0))
+	elif included_levy is not None:
+		levy_amt = _money(included_levy[0])
+		levy_explicit_tax = _money(included_levy[1])
+		levy_gst = float(included_levy[2] if included_levy[2] is not None else levy_gst_input)
+	else:
+		pct = float(prop_doc.get("room_levy_percent") or 0)
+		fixed = float(prop_doc.get("room_levy_per_night") or 0) if not share or share["lead"] == res.name else 0.0
+		taxable = int(prop_doc.get("room_levy_taxable") if prop_doc.get("room_levy_taxable") is not None else 1)
+		levy_gst = levy_gst_input if taxable else 0.0
+		levy_amt = sum(folio_mod.room_levy_components(night_rate, pct, fixed, unit), Decimal(0))
+		if not levy_gst:
+			levy_amt = levy_amt.quantize(unit, rounding=ROUND_HALF_UP)
+	if levy_amt > 0 and not folio_mod._charge_posted(res.name, "Room Levy", day):
+		_emit("Room Levy", levy_amt, levy_gst, explicit_tax=levy_explicit_tax)
+
+	# Extra Guests
+	over_cap = float(res.get("over_capacity_charge") or 0)
+	if over_cap > 0 and not folio_mod._charge_posted(res.name, "Extra Guests", day):
+		_emit("Extra Guests", over_cap, float(room_gst or 0))
+
+	# Meal Plan (non-package)
+	if res.get("meal_plan") and not folio_mod._charge_posted(res.name, "Meal Plan", day):
+		mp = frappe.get_doc("Meal Plan", res.meal_plan)
+		locked = folio_mod.locked_night(res, day)
+		if locked is not None:
+			meal_amount = float(locked.meal_amount or 0)
+		elif mp.get("package_elements"):
+			meal_amount = 0.0
+		else:
+			meal_amount = (
+				(res.adults or 1) * float(mp.price_per_adult or 0)
+				+ (res.children or 0) * float(mp.price_per_child or 0)
+			)
+		meal_gst = float(folio_mod._fnb_gst(res.property) or 0)
+		if meal_amount and not meal_gst:
+			from kamra.pricing import property_currency, round_rate_amount
+
+			meal_amount = float(round_rate_amount(meal_amount, 0, "Nearest", property_currency(res.property)))
+		if meal_amount and not folio_mod._meal_plan_allowance_posted(res.name, day):
+			_emit("Meal Plan", meal_amount, meal_gst)
+
+	return lines
+
+
+@frappe.whitelist()
+@require_roles("Front Desk", "Finance", "Kamra Agent")
+def advance_bill_preview(reservation: str, nights: str = "tonight"):
+	"""Pure read-only preview of an advance bill: exact nights, estimated amount, and target folios.
+
+	Uses the exact same night selector (_advance_bill_nights) as force_advance_bill.
+	Never opens a folio, posts charges, takes write locks, rolls back a savepoint, or emits webhooks.
+	"""
+	from kamra.crs import assert_property_access
+
+	res = frappe.get_doc("Reservation", reservation)
+	assert_property_access(res.property)
+	scope = _advance_bill_scope(res, nights, lock=False)
+	places = max(_currency_places(res.property), 2)
+	unit = Decimal(10) ** -_currency_places(res.property)
+	prop_doc = frappe.get_cached_doc("Property", res.property)
+
+	rounding_cache: dict = {}
+	pending_routed: list[tuple] = []
+	folio_meta_cache: dict[str, dict] = {}
+	by_target: dict[str, dict] = {}
+	night_details: list[dict] = []
+	total_est = Decimal(0)
+	any_redacted = False
+
+	def _meta(tkey: str) -> dict:
+		if tkey not in folio_meta_cache:
+			folio_meta_cache[tkey] = _preview_folio_meta(tkey, res)
+		return folio_meta_cache[tkey]
+
+	for day in scope["to_post"]:
+		day_lines = _estimate_advance_bill_night(
+			res, day, rounding_cache=rounding_cache, prop_doc=prop_doc, unit=unit, pending_routed=pending_routed,
+		)
+		if not day_lines:
+			continue
+		day_total = Decimal(0)
+		day_redacted = False
+		lines_out = []
+		for ln in day_lines:
+			meta = _meta(ln["target_key"])
+			day_total += ln["total"]
+			total_est += ln["total"]
+			bucket = by_target.setdefault(
+				ln["target_key"],
+				{
+					"folio": meta["folio"],
+					"folio_type": meta["folio_type"],
+					"window_no": meta["window_no"],
+					"payee": meta["payee"],
+					"readable": meta["readable"],
+					"nights": [],
+					"amount": Decimal(0),
+				},
+			)
+			if day not in bucket["nights"]:
+				bucket["nights"].append(day)
+			bucket["amount"] += ln["total"]
+			if not meta["readable"]:
+				day_redacted = True
+				any_redacted = True
+				lines_out.append({"charge_type": ln["charge_type"], "redacted": True})
+			else:
+				lines_out.append({
+					"charge_type": ln["charge_type"],
+					"folio": meta["folio"],
+					"folio_type": meta["folio_type"],
+					"window_no": meta["window_no"],
+					"payee": meta["payee"],
+					"amount": _round_currency(ln["amount"], places),
+					"tax": _round_currency(ln["tax"], places),
+					"total": _round_currency(ln["total"], places),
+				})
+		primary_meta = _meta(day_lines[0]["target_key"])
+		night_details.append({
+			"date": day,
+			"folio": primary_meta["folio"] if primary_meta["readable"] else None,
+			"payee": primary_meta["payee"] if primary_meta["readable"] else None,
+			"total": None if day_redacted else _round_currency(day_total, places),
+			"lines": lines_out,
+			**({"redacted": True} if day_redacted else {}),
+		})
+
+	target_folios_out = []
+	for bucket in by_target.values():
+		if not bucket["readable"]:
+			target_folios_out.append({"nights": bucket["nights"], "redacted": True})
+		else:
+			target_folios_out.append({
+				"folio": bucket["folio"],
+				"folio_type": bucket["folio_type"],
+				"window_no": bucket["window_no"],
+				"payee": bucket["payee"],
+				"nights": bucket["nights"],
+				"amount": _round_currency(bucket["amount"], places),
+			})
+
+	return {
+		"reservation": res.name,
+		"property": res.property,
+		"status": res.status,
+		"check_in_date": scope["check_in_date"],
+		"check_out_date": scope["check_out_date"],
+		"business_date": scope["business_date"],
+		"requested_scope": scope["scope"],
+		"stay_nights": scope["stay_nights"],
+		"nights": [n["date"] for n in night_details],
+		"already_posted": scope["already_posted"],
+		"night_details": night_details,
+		"estimated_amount": None if any_redacted else _round_currency(total_est, places),
+		"target_folios": target_folios_out,
+		"require_cashier_pin": bool(cint(frappe.db.get_value("Property", res.property, "require_cashier_pin"))),
+		**({"redacted": True} if any_redacted else {}),
+	}
+
+
 @frappe.whitelist(methods=["POST"])
+@scrub_pin_arguments
 @require_roles("Front Desk", "Finance", "Kamra Agent")
 def force_advance_bill(reservation: str, nights: str = "entire",
                        pin: str | None = None):
 	"""Post future room (+ meal) charges ahead of night audit.
 
 	nights: 'tonight' | 'entire' | integer string of nights.
+	Writes one strict Agent Action Log row recording nights, folio, amount,
+	requested scope, stay dates, and balance before/after; log failure rolls
+	back the entire posting. Idempotent retries post nothing and log nothing.
 	"""
 	from kamra.folio import advance_share_targets
 	from kamra.shares import current_inventory_reads
@@ -2525,74 +2980,308 @@ def force_advance_bill(reservation: str, nights: str = "entire",
 
 
 def _advance_bill_locked(reservation, nights, pin):
-	from frappe.utils import add_days, date_diff, getdate
-
 	from kamra.authz import require_cashier_pin
-	from kamra.folio import lock_room_night_group, open_folio, post_room_night
+	from kamra.folio import (
+		lock_room_night_group,
+		open_folio,
+		payment_savepoint,
+		post_room_night,
+		sales_invoice_field,
+		settlement_balance,
+	)
 
 	# Reservation.load_from_db takes the property inventory lock before the
 	# locking read, including when another transaction just added the first peer.
 	res = frappe.get_doc("Reservation", reservation, for_update=True)
+	# Validate PIN and status BEFORE entering the savepoint so failed PIN attempts persist.
 	require_cashier_pin(res.property, pin)
-	if res.status not in ("Confirmed", "Checked In", "Held", "Pending Payment"):
-		frappe.throw("Advance bill only for active reservations.")
-	lock_room_night_group(res)
-	folio_name = open_folio(res)
-	ci = getdate(res.check_in_date)
-	co = getdate(res.check_out_date)
-	stay = max(date_diff(co, ci), 1)
-	if str(nights).lower() in ("tonight", "1"):
-		n = 1
-	elif str(nights).lower() in ("entire", "all", ""):
-		n = stay
-	else:
-		n = max(1, min(int(nights), stay))
+	if res.status not in _ADVANCE_BILL_ACTIVE_STATUSES:
+		frappe.throw(frappe._("Advance bill only for active reservations."))
 
-	posted = []
-	start = ci if res.status != "Checked In" else max(ci, getdate(get_business_date(res.property)))
-	# a night routed to the Company or Group bill lands on that folio, not the
-	# guest's: what was posted is judged across every folio of the stay
-	from kamra.folio import _posted_charge_folio
+	with payment_savepoint():
+		lock_room_night_group(res)
+		folio_name = open_folio(res)
+		shared = bool(res.get("share_group_id"))
+		scope = _advance_bill_scope(res, nights, lock=shared)
 
-	shared = bool(res.get("share_group_id"))
+		# Snapshot balances of existing stay / group folios before posting for the strict audit log.
+		folio_fields = ["name", "property", "balance", "grand_total", *sales_invoice_field()]
+		balances_before: dict[str, float] = {}
+		existing_folio_rows = frappe.get_all(
+			"Folio",
+			filters={"reservation": res.name, "status": "Open"},
+			fields=folio_fields,
+		) or []
+		if res.get("group_booking"):
+			existing_folio_rows.extend(
+				frappe.get_all(
+					"Folio",
+					filters={"group_booking": res.group_booking, "folio_type": "Group", "status": "Open"},
+					fields=folio_fields,
+				) or []
+			)
+		for frow in existing_folio_rows:
+			if frow and frow.get("name"):
+				balances_before[frow["name"]] = settlement_balance(frow, for_update=shared)
+		if folio_name and folio_name not in balances_before:
+			fdoc = frappe.db.get_value("Folio", folio_name, folio_fields, as_dict=True, for_update=shared)
+			if fdoc:
+				balances_before[folio_name] = settlement_balance(fdoc, for_update=shared)
 
-	def stay_lines():
-		return frappe.db.get_values("Folio Charge", filters={
-			"parenttype": "Folio", "reservation": res.name},
-			fieldname=["name", "total", "parent", "charge_type"], order_by="creation asc, name asc",
-			as_dict=True, for_update=shared)
+		def stay_lines():
+			return frappe.db.get_values("Folio Charge", filters={
+				"parenttype": "Folio", "reservation": res.name},
+				fieldname=["name", "total", "parent", "charge_type"], order_by="creation asc, name asc",
+				as_dict=True, for_update=shared)
 
-	previous_target = None
-	before = {r.name for r in stay_lines()}
-	for i in range(n):
-		day = add_days(start, i)
-		if getdate(day) >= co:
-			break
-		existing = _posted_charge_folio(res.name, "Room", str(day), lock=shared)
-		if existing:
-			previous_target = previous_target or existing
-			continue
-		ok = post_room_night(res, str(day), advance_bill=True)
-		if ok:
-			posted.append(str(day))
-	# post_room_night saved every folio it posted to; the bill shown is the
-	# one the nights went to (the guest's, unless they route elsewhere)
-	new = [r for r in stay_lines() if r.name not in before]
-	places = max(_currency_places(res.property), 2)
-	amount = _round_currency(sum((_money(r.total) for r in new), Decimal(0)), places)
-	target = next((r.parent for r in new if r.charge_type == "Room"),
-	              new[0].parent if new else previous_target or folio_name)
-	from kamra.folio import sales_invoice_field, settlement_balance
-	target_folio = frappe.db.get_value(
-		"Folio", target, ["name", "property", "balance", "grand_total", *sales_invoice_field()],
-		as_dict=True, for_update=shared,
+		posted = []
+		before = {r.name for r in stay_lines()}
+		for day in scope["to_post"]:
+			ok = post_room_night(res, day, advance_bill=True)
+			if ok:
+				posted.append(day)
+
+		# post_room_night saved every folio it posted to; the bill shown is the
+		# one the nights went to (the guest's, unless they route elsewhere)
+		new = [r for r in stay_lines() if r.name not in before]
+		places = max(_currency_places(res.property), 2)
+		amount = _round_currency(sum((_money(r.total) for r in new), Decimal(0)), places)
+		target = next((r.parent for r in new if r.charge_type == "Room"),
+		              new[0].parent if new else scope["previous_target"] or folio_name)
+		target_folio = frappe.db.get_value(
+			"Folio", target, folio_fields,
+			as_dict=True, for_update=shared,
+		)
+		balance_after = settlement_balance(target_folio, for_update=shared)
+
+		# K3-01 / K3-02 / K3-04 (§9.3): Write ONE strict audit log row when nights actually posted;
+		# idempotent retries with 0 newly posted nights log nothing.
+		if posted:
+			from kamra.savings import log_action
+
+			balance_before = balances_before.get(target, 0.0)
+			touched_folios = sorted({r.parent for r in new if r.get("parent")}) or [target]
+			stay_dates = [scope["check_in_date"], scope["check_out_date"]]
+			try:
+				log_action(
+					"force_advance_bill",
+					"Reservation",
+					res.name,
+					res.property,
+					rationale=(
+						f"Advance-billed {len(posted)} night(s) ({', '.join(posted)}) "
+						f"[scope={scope['scope']}] on folio {target} for {amount} "
+						f"(stay {stay_dates[0]}->{stay_dates[1]}; "
+						f"balance {balance_before} -> {balance_after})"
+					),
+					channel="MCP" if frappe.flags.get("kamra_agent_call") else "Desk",
+					before_snapshot={
+						"folio": target,
+						"balance": balance_before,
+						"stay_dates": stay_dates,
+						"requested_scope": scope["scope"],
+					},
+					after_snapshot={
+						"folio": target,
+						"folios": touched_folios,
+						"nights": posted,
+						"amount": amount,
+						"requested_scope": scope["scope"],
+						"stay_dates": stay_dates,
+						"balance_before": balance_before,
+						"balance_after": balance_after,
+					},
+					strict=True,
+				)
+			except Exception as exc:
+				from kamra.stay_window import _is_db_conflict
+
+				if isinstance(exc, (frappe.ValidationError, frappe.PermissionError)) or _is_db_conflict(exc):
+					raise
+				log_err = getattr(frappe, "log_error", None)
+				if callable(log_err):
+					try:
+						log_err(
+							title=f"Advance bill audit log failure: {type(exc).__name__}",
+							message=(
+								f"Strict Agent Action Log insert failed for Reservation {res.name}: "
+								f"{type(exc).__name__}"
+							),
+							defer_insert=True,
+						)
+					except Exception:
+						pass
+				frappe.throw(
+					frappe._(
+						"Could not record the advance-bill audit log. The posting was rolled back. Try again."
+					),
+					frappe.ValidationError,
+				)
+
+		return {
+			"folio": target,
+			"nights_posted": posted,
+			"amount": amount,
+			"balance": balance_after,
+		}
+
+
+@frappe.whitelist(methods=["POST"])
+@scrub_pin_arguments
+@require_roles("Front Desk", "Finance", "Hotel Admin", "Kamra Agent")
+def reverse_unused_nights(
+	reservation: str,
+	confirm_reversal: str | None = None,
+	reason: str | None = None,
+	pin: str | None = None,
+	supervisor_user: str | None = None,
+	supervisor_pin: str | None = None,
+	dry_run: int = 1,
+):
+	"""Recover standing auto-posted night charges outside a reservation's current stay window (§13.1).
+
+	Runs stay_window.plan() against the stay's current [check_in_date, check_out_date), then
+	stay_window.apply() when dry_run=0. Dry run by default (dry_run=1 writes nothing).
+	Safe to repeat: a second run finds nothing. Enforces the §6 matrix (Front Desk for
+	unconsumed nights; Finance or Hotel Admin with sign-off for audited nights; KMR-STAY-003
+	for closed/invoiced folios; works for Checked Out stays with an Open folio).
+	"""
+	from kamra import stay_window
+	from kamra.api import _with_snapshot_retry
+	from kamra.authz import require_cashier_pin
+	from kamra.crs import assert_property_access
+	from kamra.folio import payment_savepoint
+
+	res = frappe.get_doc("Reservation", reservation)
+	assert_property_access(res.property)
+	if res.status not in _RECOVERY_ELIGIBLE_STATUSES:
+		frappe.throw(frappe._("Unused-night recovery only applies to active or checked-out reservations."))
+
+	if cint(dry_run):
+		p = stay_window.plan(
+			res,
+			res.check_in_date,
+			res.check_out_date,
+			lock=False,
+			old_check_in=res.check_in_date,
+			old_check_out=res.check_out_date,
+			allow_credit_note_settlement=False,
+		)
+		redacted = stay_window.redact_plan_for_caller(p)
+		return {
+			"dry_run": True,
+			"reservation": res.name,
+			"reversed": False,
+			"billed_nights": redacted,
+			"nights": [n["date"] for n in p["nights"]] if p else [],
+			"credit_total": (redacted or {}).get("credit_total") if p else 0,
+			"token": p["token"] if p else None,
+			"blocked": (redacted or {}).get("blocked", []) if p else [],
+			"reversals": [],
+		}
+
+	# Quick non-locking pre-check: if nothing is outside the stay window, return cleanly.
+	pre_plan = stay_window.plan(
+		res,
+		res.check_in_date,
+		res.check_out_date,
+		lock=False,
+		old_check_in=res.check_in_date,
+		old_check_out=res.check_out_date,
+		allow_credit_note_settlement=False,
 	)
-	return {
-		"folio": target,
-		"nights_posted": posted,
-		"amount": amount,
-		"balance": settlement_balance(target_folio, for_update=shared),
+	if not pre_plan:
+		return {
+			"dry_run": False,
+			"reservation": res.name,
+			"reversed": False,
+			"billed_nights": None,
+			"nights": [],
+			"credit_total": 0,
+			"by_folio": [],
+			"co_sharers": [],
+			"reversals": [],
+			"withdrawn_allowances": [],
+			"approver": None,
+		}
+
+	# Check cashier PIN BEFORE entering snapshot retry / savepoint so failed PIN attempts persist.
+	has_open_lines = any(
+		not line.get("settled_elsewhere")
+		for night in (pre_plan.get("nights") or [])
+		for line in (night.get("lines") or [])
+	)
+	if not pre_plan.get("blocked") and has_open_lines:
+		require_cashier_pin(res.property, pin)
+
+	req = {
+		"token": confirm_reversal,
+		"reason": reason,
+		"supervisor_user": supervisor_user,
+		"supervisor_pin": supervisor_pin,
 	}
+
+	def _run():
+		folios = stay_window.lock_stay_folios(
+			reservation, prop=res.property, share_group=res.get("share_group_id"),
+		)
+		locked_res = frappe.get_doc("Reservation", reservation, for_update=True)
+		if locked_res.status not in _RECOVERY_ELIGIBLE_STATUSES:
+			frappe.throw(frappe._("Unused-night recovery only applies to active or checked-out reservations."))
+		p = stay_window.plan(
+			locked_res,
+			locked_res.check_in_date,
+			locked_res.check_out_date,
+			lock=True,
+			folios=folios,
+			old_check_in=locked_res.check_in_date,
+			old_check_out=locked_res.check_out_date,
+			allow_credit_note_settlement=False,
+		)
+		if not p:
+			return {
+				"dry_run": False,
+				"reservation": locked_res.name,
+				"reversed": False,
+				"billed_nights": None,
+				"nights": [],
+				"credit_total": 0,
+				"by_folio": [],
+				"co_sharers": [],
+				"reversals": [],
+				"withdrawn_allowances": [],
+				"approver": None,
+			}
+		win = stay_window.window(locked_res.check_in_date, locked_res.check_out_date)
+		staged = stay_window.verify_plan(
+			locked_res,
+			p,
+			req,
+			old_window=win,
+			new_window=win,
+			default_reason=frappe._("Unused billed night outside stay window reversed"),
+			preview_tool="reverse_unused_nights",
+			preview_args={"reservation": locked_res.name, "dry_run": 1},
+		)
+		with payment_savepoint():
+			locked_res.flags.kamra_stay_reversal_plan = staged
+			result = stay_window.apply(locked_res)
+		redacted = stay_window.redact_plan_for_caller(p)
+		return {
+			"dry_run": False,
+			"reservation": locked_res.name,
+			"reversed": True,
+			"billed_nights": redacted,
+			"nights": result["nights"],
+			"credit_total": (redacted or {}).get("credit_total"),
+			"by_folio": (redacted or {}).get("by_folio", []),
+			"co_sharers": (redacted or {}).get("co_sharers", []),
+			"reversals": result["reversals"],
+			"withdrawn_allowances": result["withdrawn_allowances"],
+			"approver": result["approver"],
+		}
+
+	return _with_snapshot_retry(_run)
 
 
 # ── Proforma + Credit Note ───────────────────────────────────────────────────

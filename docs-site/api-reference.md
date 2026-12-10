@@ -5,7 +5,7 @@ outline: 2
 # Maximus REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **582 endpoints**, generated from the source
+the UI and the AI use. **584 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -766,6 +766,11 @@ path): the line stays and a signed reversal line with the reason and
 user follows it (folio.void_charge). PIN-guarded like other money
 actions for humans; agents are accountable through the action log.
 
+Voiding an audited night charge (both stay_date and posting_date before
+the open business date) follows §6 / §9.2: Front Desk and agents are
+refused (KMR-STAY-002); Finance or Hotel Admin sign-off with a reason
+and manager_resign approval gate is required.
+
 | Param | Required | Default |
 | --- | --- | --- |
 | `folio` | yes |  |
@@ -774,6 +779,7 @@ actions for humans; agents are accountable through the action log.
 | `pin` | no | `None` |
 | `reason_code` | no | `None` |
 | `supervisor_pin` | no | `None` |
+| `supervisor_user` | no | `None` |
 
 ### `kamra.api.correct_folio_charge`
 
@@ -1676,12 +1682,12 @@ suggestion plus every room the desk may hand over instead.
 
 Check the guest in: the last step of the guided check-in.
 
-Hard gate: a room must be assigned (or passed here). Soft-required
-steps (ID, deposit, registration card, …) may still be open  -  the desk
-is warned and finishes them later. The check-in checklist
-shows which steps block arrival and which can be completed later. Records who checked the guest
-in and when; a connected door-lock system then makes the keys recorded
-in the Keys step.
+Hard gate: a room must be assigned (or passed here), the arrival date
+must be on or before the property's open business date (KMR-CHK-002),
+and under Require ready the room must be ready or approved by a
+supervisor with their PIN and a reason (KMR-CHK-001 / KMR-CHK-003).
+Soft-required steps (ID, deposit, registration card, …) may still be
+open  -  the desk is warned and finishes them later.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -1689,7 +1695,11 @@ in the Keys step.
 | `room` | no | `None` |
 | `waive_early_checkin_reason` | no | `None` |
 | `supervisor_user` | no | `None` |
+| `dirty_room_reason` | no | `None` |
+| `dirty_room_supervisor_user` | no | `None` |
 | `pin_secret` | no |  |
+| `dirty_room_pin_secret` | yes |  |
+| `dirty_room_supervisor_pin` | yes |  |
 
 ### `kamra.api.walk_in`
 
@@ -1778,6 +1788,9 @@ create_booking - priced before the money is taken.
 | `fixed_rate_reason_code` | no | `None` |
 | `fixed_rate_note` | no | `None` |
 | `salutation` | no | `None` |
+| `dirty_room_reason` | no | `None` |
+| `dirty_room_supervisor_user` | no | `None` |
+| `dirty_room_supervisor_pin` | no | `None` |
 
 ### `kamra.api.upload_occupant_id`
 
@@ -2002,7 +2015,7 @@ inside the Housekeeping module (#99).
 
 **GET/POST** · roles: `Front Desk`, `Maximus Assistant`
 
-Per room-type, per date: rooms available and the 2-adult rate.
+Per room-type, per date: rooms available and the 2-adult quoted default-plan rate.
 Powers the calendar view and, later, the agent's availability tool.
 
 | Param | Required | Default |
@@ -6206,6 +6219,7 @@ year comparison is heavy, so only the Dashboard screen asks for it.
 | `property` | yes |  |
 | `date` | no | `None` |
 | `with_comparison` | no | `0` |
+| `from_date` | no | `None` |
 
 ### `kamra.dashboards.portfolio_dashboard`
 
@@ -6217,6 +6231,8 @@ property the signed-in user may access, plus a per-property table.
 | Param | Required | Default |
 | --- | --- | --- |
 | `date` | no | `None` |
+| `from_date` | no | `None` |
+| `period` | no | `None` |
 
 ### `kamra.dashboards.owner_snapshot`
 
@@ -6685,6 +6701,20 @@ first) and recent payments - what the payment screen needs.
 | --- | --- | --- |
 | `account` | yes |  |
 
+### `kamra.ledger.advance_bill_preview`
+
+**GET/POST** · roles: `Front Desk`, `Finance`, `Maximus Assistant`
+
+Pure read-only preview of an advance bill: exact nights, estimated amount, and target folios.
+
+Uses the exact same night selector (_advance_bill_nights) as force_advance_bill.
+Never opens a folio, posts charges, takes write locks, rolls back a savepoint, or emits webhooks.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `nights` | no | `'tonight'` |
+
 ### `kamra.ledger.force_advance_bill`
 
 **POST** · roles: `Front Desk`, `Finance`, `Maximus Assistant`
@@ -6692,12 +6722,37 @@ first) and recent payments - what the payment screen needs.
 Post future room (+ meal) charges ahead of night audit.
 
 nights: 'tonight' | 'entire' | integer string of nights.
+Writes one strict Agent Action Log row recording nights, folio, amount,
+requested scope, stay dates, and balance before/after; log failure rolls
+back the entire posting. Idempotent retries post nothing and log nothing.
 
 | Param | Required | Default |
 | --- | --- | --- |
 | `reservation` | yes |  |
 | `nights` | no | `'entire'` |
 | `pin` | no | `None` |
+
+### `kamra.ledger.reverse_unused_nights`
+
+**POST** · roles: `Front Desk`, `Finance`, `Hotel Admin`, `Maximus Assistant`
+
+Recover standing auto-posted night charges outside a reservation's current stay window (§13.1).
+
+Runs stay_window.plan() against the stay's current [check_in_date, check_out_date), then
+stay_window.apply() when dry_run=0. Dry run by default (dry_run=1 writes nothing).
+Safe to repeat: a second run finds nothing. Enforces the §6 matrix (Front Desk for
+unconsumed nights; Finance or Hotel Admin with sign-off for audited nights; KMR-STAY-003
+for closed/invoiced folios; works for Checked Out stays with an Open folio).
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `reservation` | yes |  |
+| `confirm_reversal` | no | `None` |
+| `reason` | no | `None` |
+| `pin` | no | `None` |
+| `supervisor_user` | no | `None` |
+| `supervisor_pin` | no | `None` |
+| `dry_run` | no | `1` |
 
 ### `kamra.ledger.generate_proforma`
 

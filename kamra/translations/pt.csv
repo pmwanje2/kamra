@@ -347,4 +347,20 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: A reserva em espera expirou com {0} pago. Confirme a reserva ou reembolse o pagamento antes de liberar. Nada foi alterado.
 Not a held booking,Não é uma reserva em espera
 Payment held on reservation,Pagamento retido na reserva
+A reason is required to void an audited night. It goes on the record.,É necessário informar um motivo para estornar uma noite auditada. Isso fica registrado.
+Advance bill only for active reservations.,A fatura antecipada só se aplica a reservas ativas.
+Billed nights outside the stay,Noites faturadas fora da estadia
+"Nights must be 'tonight', 'entire', or a positive number.","As noites devem ser 'tonight', 'entire' ou um número positivo."
+Reverse unused billed nights on the folio before closing the business date.,Estorne as noites faturadas não utilizadas no fólio antes de fechar a data comercial.
+Supervisor PIN is required to void an audited night.,É necessário o PIN do supervisor para estornar uma noite auditada.
+Unused billed night outside stay window reversed,Noite faturada não utilizada fora do período da estadia estornada
+Unused-night recovery only applies to active or checked-out reservations.,A recuperação de noites não utilizadas aplica-se apenas a reservas ativas ou com check-out realizado.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,Não foi possível registar o registo de auditoria da faturação antecipada. O lançamento foi revertido. Tente novamente.
+Could not record the void audit log. The void was rolled back. Try again.,Não foi possível registar o registo de auditoria da anulação. A anulação foi revertida. Tente novamente.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.","A noite de {0} está na fatura {1}, que já foi emitida. Emita em vez disso uma nota de crédito de {2} sobre essa fatura."
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.","A noite de {0} está no fólio {1}, que já está fechado. Reabra o fólio ou emita em vez disso uma nota de crédito de {2}."
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,Uma noite faturada fora das datas da estadia está num fólio fechado ou faturado e não pode ser estornada automaticamente.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,Existem noites faturadas fora das datas da estadia. Confirme o estorno antes de continuar.
+A reason is required to reverse an audited night. It goes on the record.,É necessário um motivo para estornar uma noite auditada. Ficará registado.
+Supervisor PIN is required to reverse an audited night.,É necessário o PIN de um supervisor para estornar uma noite auditada.
 "KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.",KMR-MOVE-001: Esta transferência alteraria o desconto ou a tarifa fixa da estadia em {0}. Use Manter o valor faturado ou defina uma nova tarifa (Gestor de receitas/Administrador do hotel). Nada foi movido.

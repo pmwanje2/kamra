@@ -23,12 +23,16 @@ from kamra.tests.audit_fixtures import (
 	TODAY,
 	AuditTestCase,
 	d,
+	ensure_user,
 	guest_folio,
 	make_property,
 	make_reservation,
 	make_room,
 	make_room_type,
 )
+
+FINANCE = "void-stats-finance@test.local"
+FINANCE_PIN = "4321"
 
 
 class VoidStatisticsTestCase(AuditTestCase):
@@ -45,6 +49,12 @@ class VoidStatisticsTestCase(AuditTestCase):
 		self.res = make_reservation(PROP_A, self.rt, TODAY, d(2),
 		                            status="Checked In", room=self.room)
 		self.folio = guest_folio(self.res.name)
+		ensure_user(FINANCE, ["Finance"])
+		frappe.db.delete("Cashier PIN", {"name": FINANCE})
+		frappe.get_doc({"doctype": "Cashier PIN", "user": FINANCE, "pin": FINANCE_PIN}).insert(
+			ignore_permissions=True
+		)
+		frappe.cache.delete_value(f"kamra_supervisor_pin_fails:{FINANCE}")
 
 	def night(self, res=None, day=TODAY):
 		res = res or self.res
@@ -64,7 +74,11 @@ class VoidStatisticsTestCase(AuditTestCase):
 	def test_a_void_after_the_audit_keeps_the_closed_night_sold(self):
 		folio, row, amount = self.night()
 		self.audit_to(d(1))
-		api.void_folio_charge(folio, row, reason="UT wrong rate")
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-STAY-002"):
+			api.void_folio_charge(folio, row, reason="UT wrong rate")
+		api.void_folio_charge(
+			folio, row, reason="UT wrong rate", supervisor_user=FINANCE, supervisor_pin=FINANCE_PIN,
+		)
 		closed, today = _day_stats(PROP_A, TODAY, 2), _day_stats(PROP_A, d(1), 2)
 		# the closed night keeps its room sold and its revenue
 		self.assertEqual((closed["rooms_sold"], closed["room_revenue"]), (1, amount))
@@ -78,7 +92,9 @@ class VoidStatisticsTestCase(AuditTestCase):
 	def test_budget_counts_the_closed_night_once_and_the_void_date_as_unposted(self):
 		folio, row, _amount = self.night()
 		self.audit_to(d(1))
-		api.void_folio_charge(folio, row, reason="UT wrong rate")
+		api.void_folio_charge(
+			folio, row, reason="UT wrong rate", supervisor_user=FINANCE, supervisor_pin=FINANCE_PIN,
+		)
 		self.audit_to(d(2))
 		out = budget_vs_actual(PROP_A, TODAY[:7])
 		# night 1 is posted (and stays so); night 2 was never posted - the
@@ -128,7 +144,9 @@ class VoidStatisticsTestCase(AuditTestCase):
 		# not a room night posted off the rate
 		_folio, row, _amount = self.night()
 		self.audit_to(d(1))
-		api.void_folio_charge(self.folio, row, reason="UT wrong rate")
+		api.void_folio_charge(
+			self.folio, row, reason="UT wrong rate", supervisor_user=FINANCE, supervisor_pin=FINANCE_PIN,
+		)
 		self.assertEqual(night_audit.check_rate_variance(PROP_A, d(1))["items"], [])
 
 	def test_outlet_bills_on_rooms_ignore_a_voided_bill(self):

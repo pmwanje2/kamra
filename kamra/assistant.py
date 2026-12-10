@@ -222,7 +222,8 @@ EXTRA_TOOLS = {
 		"wrong guest): the line stays and a reversal line with the reason "
 		"follows it. Pass the folio and the charge line's id (the "
 		"`name` field of the charge row from get_folio). For a settled/invoiced "
-		"folio use apply_allowance instead.",
+		"folio use apply_allowance instead. Voiding an audited past night "
+		"requires Finance or Hotel Admin sign-off at the hotel screen.",
 		{"folio": {"type": "string"}, "charge_row": {"type": "string"},
 		 "reason": {"type": "string"}}, False, True),
 	"apply_allowance": (
