@@ -16,6 +16,8 @@ _DIRECT = {
 	"foreign_cash",
 	"payment_link",
 	"direct_payments",
+	"other",
+	"ota_prepaid",
 }
 _TRANSFERS = {
 	"room_charge": "Room Charge",
@@ -176,8 +178,6 @@ def _desk_rows(property_name, start, end):
 		.on(folio.name == payment.parent)
 		.select(
 			payment.mode,
-			payment.payment_kind,
-			original.payment_kind.as_("original_kind"),
 			payment.amount,
 			payment.reference,
 			payment.transferred_from,
@@ -210,14 +210,9 @@ def _desk_rows(property_name, start, end):
 		if row.amount > 0:
 			posting["opening_original"] = row.name in opening and not row.transfer_group_key
 		elif row.original_name:
-			if row.original_name in opening or row.original_kind in ("Advance", "Security Deposit"):
-				correction = _opening_debit(row, snapshots)
-				posting["opening_original"] = bool(posting.get("opening_original")) or (
-					row.original_name in opening and correction
-				)
-				posting["advance_correction"] = bool(posting.get("advance_correction")) or (
-					row.original_kind in ("Advance", "Security Deposit") and correction
-				)
+			posting["opening_original"] = bool(posting.get("opening_original")) or (
+				row.original_name in opening and _opening_debit(row, snapshots)
+			)
 	return postings.values()
 
 
@@ -340,10 +335,10 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 			amount = Decimal(str(outlet[field]))
 			amount = _round_currency(amount - covered[key, kind], places)
 			if amount:
-				yield {"mode": mode, "amount": amount, "txns": 0}
+				yield {"outlet": outlet.get("outlet"), "mode": mode, "amount": amount, "txns": 0}
 
 
-def collections(property_name, start_date, end_date, outlet_payments=None):
+def collections(property_name, start_date, end_date, outlet_payments=None, *, transfer_details=None):
 	"""Return signed receipts, opening advances and transfers for an inclusive period.
 
 	outlet_payments accepts payments_by_mode rows or a full outlet revenue summary.
@@ -373,7 +368,7 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 
 	desk = _desk_rows(property_name, start_date, end_date)
 	tenders = payment_tender_types(property_name, include_disabled=True)
-	modes, transfers = {}, {}
+	modes, transfers, detailed_transfers = {}, {}, {}
 	totals = defaultdict(Decimal)
 	unknown = set()
 	for source, rows in (
@@ -398,10 +393,23 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 				)
 				slot["amount"] += amount
 				slot["txns"] += txns
-			elif source == "front_desk" and (
-				row.get("payment_kind") in ("Advance", "Security Deposit") or row.get("advance_correction")
-			):
-				continue
+				if transfer_details is not None:
+					outlet_name = row.get("outlet") if source == "outlets" else None
+					row_mode = row.get("mode") or _TRANSFERS[kind]
+					detail = detailed_transfers.setdefault(
+						(source, outlet_name or "", row_mode, kind),
+						{
+							"mode": row_mode,
+							"class": kind,
+							"amount": Decimal(0),
+							"txns": 0,
+							"is_direct_bill": kind in ("direct_bill", "company_credit"),
+							"is_room_charge": kind == "room_charge",
+							**({"outlet": outlet_name} if outlet_name else {}),
+						},
+					)
+					detail["amount"] += amount
+					detail["txns"] += txns
 			elif kind in _DIRECT and (kind != "direct_payments" or source == "outlets"):
 				mode = row["mode"]
 				slot = modes.setdefault(
@@ -431,6 +439,10 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 				"outlets": float(row["outlets"]),
 				"total": float(row["front_desk"] + row["outlets"]),
 			}
+		)
+	if transfer_details is not None:
+		transfer_details.extend(
+			{**r, "amount": float(r["amount"])} for _, r in sorted(detailed_transfers.items())
 		)
 	return {
 		"front_desk": float(totals["front_desk"]),

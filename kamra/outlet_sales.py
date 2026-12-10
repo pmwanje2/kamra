@@ -339,9 +339,22 @@ def sales(property_name, start_date, end_date, by_date=False, *, reader=None, in
 			raise ValueError(summary["reason"])
 		return summary
 
+	def read_quiet(first, last, *, split=False):
+		import frappe
+
+		log = getattr(frappe.local, "message_log", None)
+		before = len(log) if isinstance(log, list) else None
+		try:
+			return read(first, last, split=split)
+		except Exception:
+			current = getattr(frappe.local, "message_log", None)
+			if isinstance(current, list):
+				del current[before or 0 :]
+			raise
+
 	empty = outlet_checks.normalize_erp_outlet_summary({"outlets": []}, places)
 	try:
-		summary = read(start, end, split=by_date)
+		summary = read_quiet(start, end, split=by_date)
 		result = _snapshot(summary, places)
 	except Exception as exc:
 		summary = empty
@@ -374,7 +387,7 @@ def sales(property_name, start_date, end_date, by_date=False, *, reader=None, in
 					raise ValueError(result["reason"])
 				detail = _snapshot(summary, places)
 			else:
-				detail = _snapshot(read(day, day), places)
+				detail = _snapshot(read_quiet(day, day), places)
 		except Exception as exc:
 			detail = _snapshot(empty, places)
 			detail["reason"] = str(exc)

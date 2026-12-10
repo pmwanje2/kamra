@@ -128,10 +128,12 @@ def _dashboard_outlets(property, start, end):
 
 def _stats(property, lower, upper, *, id="day", outlet_data=None):
 	from kamra.kpi import period
+	from kamra.ledger import _currency_places, _round_currency
 
 	details = {}
 	p = period(property, lower, upper, id=id, outlet_data=outlet_data, details=details)
 	r = p["rooms"]
+	places = _currency_places(property)
 	pax = frappe.db.sql(
 		"""
 		SELECT COALESCE(SUM((adults + IFNULL(children,0)) *
@@ -149,7 +151,7 @@ def _stats(property, lower, upper, *, id="day", outlet_data=None):
 		"available_rooms": p["supply"]["sellable"],
 		"occupancy_basis": "in_house" if p["status"] == "open" else "posted",
 		"pax": int(pax),
-		"revpax": round(p["total_revenue"] / int(pax)) if pax else 0,
+		"revpax": _round_currency(p["total_revenue"] / int(pax), places) if pax else 0,
 		"room_revenue": r["earned"],
 		"fnb_revenue": departments["fnb"],
 		"other_revenue": departments["other"] + departments["banquets"],
@@ -356,6 +358,7 @@ def manager_flash(property: str, date: str | None = None, from_date: str | None 
 	receipts = info["receipts"]
 	collections = {
 		**receipts,
+		"transfers": info["transfer_details"],
 		"date": str(start),
 		"source": "folio_and_outlets",
 		"grand_total": receipts["total"],

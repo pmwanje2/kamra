@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Existing sites migrate with K-G2 (dashboard) and K-E2 (API). Match the
-# individual statement as well as its owner so new queries are still checked.
+# Existing sites migrate with K-G2 (dashboard), K-G3 (rooms), and K-E2 (API).
+# Match the individual statement as well as its owner so new queries are still checked.
 LEGACY = {
 	("api.py", "owner_briefing", 'rooms_total = frappe.db.count("Room", {"property": property})'),
 	("api.py", "position_briefing", 'capacity = frappe.db.count("Room", {"property": property})'),
@@ -17,14 +17,31 @@ LEGACY = {
 		"_property_summary",
 		'total_rooms = frappe.db.count("Room", {"property": property}) or 0',
 	),
+	("rooms.py", "_compute_insights", "for x in frappe.db.sql("),
 }
 ROOM_SUM = re.compile(r"sum\s*\([^)]*\bamount\b", re.I)
-ROOM_FILTER = re.compile(r"charge_type\s*=\s*['\"]room['\"]", re.I)
+ROOM_FILTER = re.compile(r"charge_type\s*(?:=\s*['\"]room['\"]|\bin\s*\([^)]*['\"]room['\"])", re.I)
 BILL_DATE = re.compile(r"\bposting_date\s*(?:between|[=<>])", re.I)
 COUNT = re.compile(
 	r"""frappe\.db\.count\(\s*["']Room["']|count\(\s*(?:distinct\s+)?room\s*\)|count\(\*\)\s+from\s+`tabRoom`""",
 	re.I,
 )
+DENOM_HELPERS = {"occupancy_pct", "pct_of"}
+
+
+def _denom_nodes(fn):
+	nodes = []
+	for n in ast.walk(fn):
+		if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div):
+			nodes.append(n.right)
+		elif isinstance(n, ast.keyword) and n.arg in ("occupancy_rooms", "revpar_rooms"):
+			nodes.append(n.value)
+		elif isinstance(n, ast.Call):
+			callee = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", None)
+			if callee in DENOM_HELPERS:
+				nodes.extend(n.args[1:])
+				nodes.extend(kw.value for kw in n.keywords)
+	return nodes
 
 
 def violations(path, source):
@@ -33,6 +50,14 @@ def violations(path, source):
 	for fn in ast.walk(ast.parse(source)):
 		if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
 			continue
+		denom_nodes = _denom_nodes(fn)
+		denom_names = {
+			ident.id
+			for denom in denom_nodes
+			for ident in ast.walk(denom)
+			if isinstance(ident, ast.Name)
+		}
+		denom_exprs = [ast.unparse(denom) for denom in denom_nodes]
 		for node in ast.walk(fn):
 			if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(".sql") and node.args:
 				query = " ".join(
@@ -46,7 +71,8 @@ def violations(path, source):
 					and BILL_DATE.search(query.partition("WHERE")[2] or query.partition("where")[2])
 					and not re.search(r"group by[^;]*stay_date", query, re.I | re.S)
 				):
-					errors.append((fn.name, node.lineno, "posting-day room revenue"))
+					if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:
+						errors.append((fn.name, node.lineno, "posting-day room revenue"))
 			if not isinstance(node, (ast.Assign, ast.Return)) or node.value is None:
 				continue
 			expr = ast.unparse(node.value)
@@ -57,19 +83,9 @@ def violations(path, source):
 				if isinstance(node, ast.Assign)
 				else set()
 			)
-			uses = [
-				ast.unparse(n.right)
-				for n in ast.walk(fn)
-				if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
-			]
-			uses += [
-				ast.unparse(n.value)
-				for n in ast.walk(fn)
-				if isinstance(n, ast.keyword) and n.arg in ("occupancy_rooms", "revpar_rooms")
-			]
 			if (
-				names.intersection(uses)
-				or any(COUNT.search(use) for use in uses)
+				names.intersection(denom_names)
+				or any(COUNT.search(use) for use in denom_exprs)
 				or fn.name in ("manager_flash", "budget_vs_actual", "_sellable")
 			):
 				if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:

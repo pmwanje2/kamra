@@ -119,7 +119,10 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 	departments = [{**row, "key": _DEPARTMENTS[row["name"]]} for row in tree if row["name"] in _DEPARTMENTS]
 	allowances = bridge["allowance_breakdown"]
 	total = _round_currency(sum(r["net"] for r in departments) + sum(allowances.values()), places)
-	receipts = collection_basis.collections(property, start, end, outlet_payments=source)
+	transfer_details = [] if details is not None else None
+	receipts = collection_basis.collections(
+		property, start, end, outlet_payments=source, transfer_details=transfer_details
+	)
 	projected = None
 	if start == end == open_day:
 		from kamra.reports import _projected_room_revenue
@@ -131,6 +134,7 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 			by_category=by,
 			rooms_by_category=figures["rooms_by_category"],
 			receipts=receipts,
+			transfer_details=transfer_details,
 			outlet_warning=warning,
 			paid_rooms=room["rooms_sold"]
 			- sum(by[c]["rooms"] for c in rules.out_of.get("adr", ()) if c in by),
@@ -143,7 +147,7 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 		"id": id,
 		"from_date": str(start),
 		"to_date": str(end),
-		"status": "audited" if end < open_day else "open",
+		"status": "closed" if end < open_day else "open",
 		"currency": property_currency(property),
 		"supply": {k: v for k, v in inventory.items() if k != "days"},
 		"rooms": {
