@@ -905,8 +905,8 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 
 	@cache
 	def assigned(stay, day, current, cutoff):
-		if stay in moved or cutoff:
-			return _night_room_assignment(frappe.get_cached_doc("Reservation", stay), str(day))[0]
+		if stay and (stay in moved or cutoff):
+			return _night_room_assignment(frappe.get_cached_doc("Reservation", stay), str(day))[0] or current
 		return current
 
 	posted_rooms = {}
@@ -937,12 +937,13 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			night_categories.setdefault((stamped_room, date), category)
 			room_stays.setdefault(stamped_room, set()).add(name)
 
+	unattributed_night_categories = {}
 	for s in frappe.db.sql(
-		"SELECT r.name, r.room, r.check_in_date, r.check_out_date, r.room_move_rate_cutoff, "
+		"SELECT r.name, r.room, r.share_group_id, r.check_in_date, r.check_out_date, r.room_move_rate_cutoff, "
 		+ STAY_CATEGORY
 		+ """ AS category
 			FROM `tabReservation` r
-			WHERE r.property = %(p)s AND r.room IS NOT NULL AND r.room != ''
+			WHERE r.property = %(p)s
 			  AND r.status IN ('Checked In', 'Checked Out')
 			  AND r.check_in_date < %(end)s AND r.check_out_date > %(start)s
 			ORDER BY r.is_share_primary DESC, r.check_in_date, r.name
@@ -958,6 +959,8 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			if room in stats:
 				night_categories.setdefault((room, day), category)
 				room_stays.setdefault(room, set()).add(s.name)
+			else:
+				unattributed_night_categories.setdefault((s.share_group_id or s.name, day), category)
 			day = getdate(add_days(day, 1))
 
 	first_days = {r.name: getdate(r.inventory_from_date or r.creation) for r in rooms}
@@ -969,10 +972,15 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			stats[room]["occupied_nights"] += 1
 			if day >= first_days[room]:
 				occupied_nights += 1
+	unattributed_nights = len(unattributed_night_categories)
+	for category in unattributed_night_categories.values():
+		if rules.counts("occupancy", category):
+			occupied_nights += 1
 	for room, stays in room_stays.items():
 		stats[room]["stays"] = len(stays)
 
 	revenue_places = 0
+	unattributed_revenue = 0.0
 	if money:
 		from kamra.ledger import _currency_places
 
@@ -989,8 +997,11 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 			as_dict=True,
 		):
 			room = x.stamp or assigned(x.stay, x.service_day, x.room, x.cutoff)
+			amount = float(x.amount or 0)
 			if room in stats:
-				stats[room]["revenue"] += float(x.amount or 0)
+				stats[room]["revenue"] += amount
+			else:
+				unattributed_revenue += amount
 
 	# Historical packs can identify an outage count without identifying the rooms.
 	# Use named maintenance spans for individual rooms and canonical supply for the summary.
@@ -1044,6 +1055,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		if mins is not None:
 			row["clean_minutes"].append(mins)
 
+	raw_total_revenue = sum(r["revenue"] for r in stats.values()) + unattributed_revenue
 	all_minutes = []
 	out_rooms = []
 	for row in stats.values():
@@ -1056,7 +1068,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		row["revenue"] = round(row["revenue"], revenue_places) if money else None
 		out_rooms.append(row)
 
-	total_nights = sum(r["nights"] for r in out_rooms)
+	total_nights = sum(r["nights"] for r in out_rooms) + unattributed_nights
 	sellable = supply["sellable"]
 	by_use = sorted(out_rooms, key=lambda r: (-r["nights"], r["room_number"] or ""))
 	least = sorted(out_rooms, key=lambda r: (r["occupancy_pct"], r["nights"], r["room_number"] or ""))
@@ -1069,11 +1081,13 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		"summary": {
 			"rooms": len(out_rooms),
 			"room_nights": total_nights,
+			"unattributed_nights": unattributed_nights,
 			"sellable_nights": sellable,
 			"unattributed_ooo_nights": unattributed_ooo,
 			"pre_inventory_sellable_nights": sum(v[0] for v in early_supply.values()),
 			"occupancy_pct": round(100 * occupied_nights / sellable, 1) if sellable else 0.0,
-			"revenue": round(sum(r["revenue"] or 0 for r in out_rooms), revenue_places) if money else None,
+			"revenue": round(raw_total_revenue, revenue_places) if money else None,
+			"unattributed_revenue": round(unattributed_revenue, revenue_places) if money else None,
 			"out_of_service_nights": sum(r["out_of_service_nights"] for r in out_rooms),
 			"avg_clean_minutes": round(sum(all_minutes) / len(all_minutes), 1) if all_minutes else None,
 			"timed_cleans": len(all_minutes),
