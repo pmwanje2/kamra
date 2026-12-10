@@ -46,9 +46,9 @@ def effective_walk_in_check_in(property: str) -> str:
 
 
 def night_charge_dates(property: str, stay_date) -> dict:
-	"""Identify the service night and cap its posting at the open business date."""
+	"""Keep the actual service night and bill on the open business date."""
 	night = getdate(stay_date)
-	return {"stay_date": str(night), "posting_date": str(min(night, getdate(get_business_date(property))))}
+	return {"stay_date": str(night), "posting_date": get_business_date(property)}
 
 
 def ensure_business_date(property: str) -> str:

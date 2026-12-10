@@ -148,3 +148,5 @@ Preview the rate or supply an idempotency key before posting a charged-night adj
 Idempotency key already used,Kunci idempotensi sudah digunakan
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Ubah atau ganti pengembalian dana yang tertunda. Jumlahnya melebihi saldo kredit yang tersedia pada folio atau bukti pembayaran.
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Potongan ini melebihi tagihan hingga saat ini ({earned}). Jika tamu sudah membayar di muka, catat uang mukanya. Jika tarif yang disepakati lebih rendah, ubah tarifnya."
+"Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Bukti pembayaran cocok dengan beberapa gerai. Bukti pembayaran sudah disertakan, tetapi total kategori belum lengkap."
+Some tenders could not be assigned to a single outlet. They are included in the report total.,Beberapa pembayaran tidak dapat dikaitkan dengan satu gerai tertentu. Pembayaran tersebut sudah termasuk dalam total laporan.

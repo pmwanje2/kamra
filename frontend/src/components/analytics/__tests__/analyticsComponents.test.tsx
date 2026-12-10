@@ -127,6 +127,12 @@ it("expands outlet categories, yields, deductions and unreconciled tenders", () 
   click(button)
   expect(host.textContent).not.toContain("Net per cover")
 })
+it.each([["B1", "B1"], ["", "—"]])("labels an unnamed outlet button with ID '%s'", (id, label) => {
+  const outlet = { ...period.outlets[0], outlet: "", outlet_id: id }
+  render(<OutletSalesTable period={{ ...period, outlets: [outlet] }} />)
+  expect(host.querySelector("tbody button")?.textContent).toBe(label)
+})
+
 it.each([3, 0])("uses the supplied average check and reports net per cover for %i covers", (covers) => {
   const outlet = { ...period.outlets[0], average_check: 12345, covers }
   render(<OutletSalesTable period={{ ...period, outlets: [outlet] }} />)
