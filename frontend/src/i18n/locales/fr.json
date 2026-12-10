@@ -8550,5 +8550,8 @@
   "Warn when an exchange rate is older than": "Avertir lorsqu'un taux de change date de plus de",
   "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "Un tarif saisi manuellement dont l'équivalent en devise locale s'écarte du tarif publié de plus de ce pourcentage dans un sens ou dans l'autre exige une confirmation explicite avant la réservation, pour tous les rôles. 0 désactive le contrôle.",
   "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "Affiche un badge ambre d'ancienneté dans le sélecteur de tarif de réservation lorsque le taux de vente approuvé date de plus de ce nombre de jours calendaires. 0 désactive l'avertissement.",
-  "I checked the amount and currency (≈ {home} a night, no published rate)": "J'ai vérifié le montant et la devise (≈ {home} par nuit, aucun tarif publié)"
+  "I checked the amount and currency (≈ {home} a night, no published rate)": "J'ai vérifié le montant et la devise (≈ {home} par nuit, aucun tarif publié)",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Le départ doit être le jour de l’arrivée ou après. Les séjours le jour même nécessitent un tarif d’usage de jour.",
+  "Fewer nights": "Moins de nuits",
+  "More nights": "Plus de nuits"
 }

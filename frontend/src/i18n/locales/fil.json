@@ -2239,5 +2239,8 @@
   "Warn when an exchange rate is older than": "Magbabala kapag ang palitan ng pera ay mas luma kaysa sa",
   "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "Ang manu-manong inilagay na presyo na ang katumbas sa lokal na pera ay naiiba sa nakalathalang presyo nang higit sa porsyentong ito sa alinmang direksyon ay nangangailangan ng malinaw na kumpirmasyon bago mag-book, para sa bawat tungkulin. Ang 0 ay nagpapahinto sa pagsusuri.",
   "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "Nagpapakita ng amber na badge ng edad sa tagapili ng presyo ng booking kapag ang aprubadong selling rate ay mas luma sa ganitong bilang ng araw sa kalendaryo. Ang 0 ay nagpapahinto sa babala.",
-  "I checked the amount and currency (≈ {home} a night, no published rate)": "Sinuri ko ang halaga at pera (≈ {home} kada gabi, walang nakalathalang presyo)"
+  "I checked the amount and currency (≈ {home} a night, no published rate)": "Sinuri ko ang halaga at pera (≈ {home} kada gabi, walang nakalathalang presyo)",
+  "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Ang pag-alis ay dapat sa araw ng pagdating o pagkatapos nito. Ang pananatili sa parehong araw ay nangangailangan ng taripa para sa paggamit sa araw.",
+  "Fewer nights": "Mas kaunting gabi",
+  "More nights": "Mas maraming gabi"
 }
