@@ -818,6 +818,7 @@ def plan(
 
 	credit_note_by_folio: dict[str, dict] = {}
 	unreadable_erp_cn_folios: set[str] = set()
+	erp_credit_shortfall_by_folio: dict[str, tuple[Decimal, Decimal, Decimal]] = {}
 	credit_note_token_triples: list[tuple[str, str, str]] = []
 	has_settled_elsewhere = False
 	for fname, f_entries in sorted(closed_entries_by_folio.items()):
@@ -852,6 +853,11 @@ def plan(
 				credit_note_token_triples.append((fname, cn, _dec_str(cov["credited_amount"])))
 		elif cov.get("unreadable_credit_notes"):
 			unreadable_erp_cn_folios.add(fname)
+		else:
+			req_q = _quantize(req_gross, unit)
+			credited_q = _quantize(cov.get("credited_amount") or Decimal(0), unit)
+			shortfall_q = max(Decimal(0), req_q - credited_q)
+			erp_credit_shortfall_by_folio[fname] = (req_q, credited_q, shortfall_q)
 
 	nights_map: dict[str, dict] = {}
 	by_folio_map: dict[str, dict] = {}
@@ -927,6 +933,11 @@ def plan(
 			}
 			if e["folio"] in unreadable_erp_cn_folios:
 				block_entry["unreadable_credit_notes"] = True
+			elif e["folio"] in erp_credit_shortfall_by_folio:
+				req_q, credited_q, shortfall_q = erp_credit_shortfall_by_folio[e["folio"]]
+				block_entry["required_credit"] = _money_out(req_q, places)
+				block_entry["credited_amount"] = _money_out(credited_q, places)
+				block_entry["credit_shortfall"] = _money_out(shortfall_q, places)
 			blocked.append(block_entry)
 		elif e["shared"] and e["state"] == "audited":
 			blocked.append({
@@ -1548,7 +1559,14 @@ def guard(doc) -> None:
 					else sum((_dec(b["amount"]) for b in folio_blocks), Decimal(0))
 				)
 				dates_label = ", ".join(sorted({b["night"] for b in folio_blocks}))
-				amt_text = _format_currency_amount(doc.property, folio_total)
+				shortfall = next(
+					(b["credit_shortfall"] for b in folio_blocks if b.get("credit_shortfall") is not None),
+					None,
+				)
+				amt_text = _format_currency_amount(
+					doc.property,
+					shortfall if shortfall is not None and _dec(shortfall) > 0 else folio_total,
+				)
 				if any(b.get("unreadable_credit_notes") for b in folio_blocks) and closed_block.get("invoice_number"):
 					msg = _(
 						"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change."
