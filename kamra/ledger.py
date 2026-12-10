@@ -566,6 +566,7 @@ def save_folio(folio_doc, session: str | None = None) -> None:
 
 SECURITY_DEPOSIT_REFUND_SOURCE = "Security Deposit Refund"
 OPENING_DEPOSIT = "Opening deposit (prior system)"
+VERIFIED_ADVANCE_PREFIX = "Verified advance receipt: "
 UNVERIFIED_ADVANCE = "Advance origin requires reconciliation"
 VERIFIED_PAYOUT = "Verified payment refund"
 
@@ -573,7 +574,7 @@ VERIFIED_PAYOUT = "Verified payment refund"
 def _classify_historical_advance(entry_or_row, reservation, snapshot):
 	"""Classify a legacy credit using the original receipt and any surviving desk retry key."""
 	mode = (snapshot or {}).get("mode") or entry_or_row.get("mode") or ""
-	desk_receipt = f"Advance receipt: {mode}"
+	desk_receipt = f"{VERIFIED_ADVANCE_PREFIX}{mode}"
 	if entry_or_row.get("idempotency_key") or (snapshot or {}).get("idempotency_key"):
 		return desk_receipt
 	if snapshot is not None and snapshot.get("reference") != f"opening-deposit:{reservation}":
@@ -597,7 +598,8 @@ def _backfill_payment_provenance():
 	"""Freeze surviving posting evidence before old document versions are pruned."""
 	from kamra.corrections import posted_payment_action
 
-	entries = frappe.db.sql("""
+	entries = frappe.db.sql(
+		"""
 		SELECT e.name, e.folio, f.reservation, e.credit, e.description, e.source_name, e.posted_by, e.business_date,
 		       fp.mode, fp.refund_of, fp.amount, fp.correction_signature, fp.reference, fp.idempotency_key
 		FROM `tabFolio Ledger Entry` e JOIN `tabFolio Payment` fp ON fp.name=e.source_name AND fp.parent=e.folio
@@ -605,9 +607,12 @@ def _backfill_payment_provenance():
 		WHERE e.source_doctype='Folio Payment' AND (
 		    (e.credit>0 AND e.ledger='Deposit' AND IFNULL(e.session,'')=''
 		     AND fp.payment_kind='Advance' AND IFNULL(fp.repost_of,'')='' AND IFNULL(fp.transfer_group_key,'')=''
-		     AND e.description LIKE 'Advance %%' AND e.description NOT LIKE 'Advance receipt:%%')
-		    OR (e.debit>0 AND IFNULL(e.reversal_of,'')='' AND LENGTH(fp.correction_signature)=64 AND IFNULL(e.description,'')!=%s)
-		) ORDER BY e.folio, e.name""", (VERIFIED_PAYOUT,), as_dict=True)
+		     AND e.description LIKE 'Advance %%' AND e.description != %(unverified)s)
+		    OR (e.debit>0 AND IFNULL(e.reversal_of,'')='' AND LENGTH(fp.correction_signature)=64 AND IFNULL(e.description,'')!=%(payout)s)
+		) ORDER BY e.folio, e.name""",
+		{"unverified": UNVERIFIED_ADVANCE, "payout": VERIFIED_PAYOUT},
+		as_dict=True,
+	)
 	last_folio = None
 	for entry in entries:
 		if entry.folio != last_folio:
@@ -698,7 +703,7 @@ def record_payment_ledger(
 		if opening_deposit and not ordinary_receipt:
 			description = OPENING_DEPOSIT
 		else:
-			description = description or f"Advance receipt: {mode}"
+			description = description or f"{VERIFIED_ADVANCE_PREFIX}{mode}"
 	else:
 		description = f"{kind} {mode}".strip()
 
