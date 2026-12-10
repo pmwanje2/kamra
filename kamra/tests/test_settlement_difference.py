@@ -299,3 +299,203 @@ class SettlementDifferenceTest(AuditTestCase):
 		self.assertEqual((entry.credit, entry.reversal_of, entry.transaction_code), (original.debit, original.name, "9410"))
 		with self.assertRaises(frappe.ValidationError):
 			folio.void_charge(self.bill, sale.name, "Duplicate void")
+
+	def _post_tankhill_two_nights(
+		self,
+		*,
+		stamp_elements=True,
+		payment_amount=1557625,
+		payment_fx=371.0,
+		payment_rate=4198.45,
+		extra_payments=(),
+	):
+		import json
+
+		stay = frappe.get_doc("Reservation", self.stay)
+		stay.db_set(
+			"contract_tariff",
+			json.dumps({
+				"tariff": {
+					"is_tariff": 1,
+					"currency": "USD",
+					"property_currency": "UGX",
+					"nightly": 185.50,
+					"fx_rate": 4198.45,
+					"fx_date": str(d(-2)),
+					"fx_stale": 0,
+					"agreed_rate": 778812,
+				},
+				"fx_lock_policy": "Fixed at Reservation",
+				"agreed_rate": 778812,
+			}),
+		)
+		fx_fields = (
+			{"contract_currency": "USD", "contract_fx_rate": 4198.45, "contract_fx_date": str(d(-2))}
+			if stamp_elements
+			else {}
+		)
+		doc = frappe.get_doc("Folio", self.bill)
+		for day in (d(-2), d(-1)):
+			doc.append(
+				"charges",
+				dict(
+					posting_date=day,
+					stay_date=day,
+					reservation=self.stay,
+					charge_type="Room",
+					idempotency_key=f"pkg:{self.stay}:room:{day}",
+					description="Room 101 · Bed & Breakfast",
+					amount=702812,
+					rate=702812,
+					qty=1,
+					auto_posted=1,
+					contract_currency="USD",
+					contract_fx_rate=4198.45,
+					contract_fx_date=str(d(-2)),
+				),
+			)
+			doc.append(
+				"charges",
+				dict(
+					posting_date=day,
+					stay_date=day,
+					reservation=self.stay,
+					charge_type="Meal Plan",
+					idempotency_key=f"pkg:{self.stay}:EL-BFAST:{day}",
+					description="Bed & Breakfast · Breakfast",
+					amount=76000,
+					rate=76000,
+					qty=1,
+					auto_posted=1,
+					**fx_fields,
+				),
+			)
+		doc.append(
+			"payments",
+			dict(
+				posting_date=TODAY,
+				mode="Foreign Cash",
+				payment_kind="Payment",
+				amount=payment_amount,
+				currency="USD",
+				fx_amount=payment_fx,
+				exchange_rate=payment_rate,
+			),
+		)
+		for extra in extra_payments:
+			doc.append("payments", extra)
+		folio._recalculate(doc)
+		doc.save()
+
+	def test_translation_rounding_with_breakfast_package_clears_at_zero_tolerance(self):
+		self._post_tankhill_two_nights(stamp_elements=True)
+		view = self.preview()
+		self.assertEqual(view["kind"], "fx")
+		self.assertEqual(view["reason"], "translation_rounding")
+		self.assertEqual(view["residual"], -1)
+		self.assertEqual(view["tolerance"], 0.0)
+		self.assertTrue(view["clearable"])
+		self.assert_posted("fx", "9400", 1)
+
+	def test_package_element_stamps_contract_fx_from_room_night(self):
+		from kamra import packages
+
+		stay = frappe.get_doc("Reservation", self.stay)
+		package = frappe.get_doc({
+			"doctype": "Holiday Package",
+			"property": PROP_A,
+			"package_name": "K-FX-CLEAR B&B",
+			"room_type": stay.room_type,
+			"start_date": d(-2),
+			"end_date": TODAY,
+			"package_nights": 2,
+			"price_2_pax": 778812,
+			"elements": [{
+				"element_name": "Breakfast",
+				"element_type": "Meal",
+				"transaction_code": ledger.code_for_charge_type("Meal Plan") or "2100",
+				"allowance_basis": "Per Room Night",
+				"unit_allowance": 76000,
+				"included_in_rate": 1,
+			}],
+		}).insert(ignore_permissions=True)
+		folios = {}
+		packages.post_package_night_split(
+			stay,
+			package,
+			778812,
+			0,
+			d(-1),
+			folios=folios,
+			room_desc="Room 101",
+			fx_posted={
+				"contract_currency": "USD",
+				"contract_fx_rate": 4198.45,
+				"contract_fx_date": str(d(-1)),
+				"contract_fx_stale": 0,
+			},
+		)
+		folio.save_folios(folios)
+		doc = frappe.get_doc("Folio", self.bill)
+		elem = next(c for c in doc.charges if c.idempotency_key and ":room:" not in c.idempotency_key)
+		self.assertEqual((elem.contract_currency, float(elem.contract_fx_rate), str(elem.contract_fx_date)),
+			("USD", 4198.45, str(d(-1))))
+
+	def test_legacy_package_element_inherits_contract_fx_in_foreign(self):
+		self._post_tankhill_two_nights(stamp_elements=False)
+		view = self.preview()
+		self.assertEqual(view["kind"], "fx")
+		self.assertEqual(view["reason"], "translation_rounding")
+		self.assertEqual((view["foreign_currency"], view["foreign_charges"], view["foreign_payments"]),
+			("USD", 371.0, 371.0))
+		self.assertTrue(view["clearable"])
+
+	def test_genuine_rate_movement_not_classified_as_translation_rounding(self):
+		self._post_tankhill_two_nights(
+			stamp_elements=True,
+			payment_amount=1558124,
+			payment_fx=371.0,
+			payment_rate=4199.795148248,
+		)
+		view = self.preview()
+		self.assertEqual(view["kind"], "fx")
+		self.assertIsNone(view["reason"])
+		self.assertFalse(view["clearable"])
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-001"):
+			self.clear()
+
+	def test_mixed_tender_stays_unclassified_with_explanatory_reason(self):
+		self._post_tankhill_two_nights(
+			stamp_elements=True,
+			payment_amount=1259535,
+			payment_fx=300.0,
+			payment_rate=4198.45,
+			extra_payments=(
+				dict(
+					posting_date=TODAY,
+					mode="Cash",
+					payment_kind="Payment",
+					amount=298090,
+					currency="UGX",
+					fx_amount=298090,
+					exchange_rate=1,
+				),
+			),
+		)
+		view = self.preview()
+		self.assertEqual(view["kind"], "fx")
+		self.assertIsNone(view["foreign_currency"])
+		self.assertIsNone(view["reason"])
+		self.assertFalse(view["clearable"])
+		self.assertIn("Mixed currencies", view["reason_if_not_clearable"])
+
+	def test_translation_rounding_without_9400_gl_explains_finance_action(self):
+		self._post_tankhill_two_nights(stamp_elements=True)
+		frappe.db.set_value("Transaction Code", "9400", "gl_code", "")
+		view = self.preview()
+		self.assertEqual(view["kind"], "fx")
+		self.assertEqual(view["reason"], "translation_rounding")
+		self.assertFalse(view["clearable"])
+		self.assertIn("Exchange Difference", view["reason_if_not_clearable"])
+		self.assertIn("9400", view["reason_if_not_clearable"])
+		self.assertIn("Finance", view["reason_if_not_clearable"])
