@@ -20,8 +20,8 @@ from kamra.tests.audit_fixtures import (
 	AuditTestCase,
 	ensure_user,
 	make_property,
-	make_room,
 	make_reservation,
+	make_room,
 	make_room_type,
 )
 

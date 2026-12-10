@@ -57,8 +57,28 @@ def violations(path, source):
 			for ident in ast.walk(denom)
 			if isinstance(ident, ast.Name)
 		}
+		def target_names(target):
+			if isinstance(target, ast.Name):
+				return {target.id}
+			if isinstance(target, (ast.Tuple, ast.List)):
+				out = set()
+				for elt in target.elts:
+					out.update(target_names(elt))
+				return out
+			return set()
+
+		def assign_lhs(stmt):
+			if isinstance(stmt, ast.Assign):
+				out = set()
+				for t in stmt.targets:
+					out.update(target_names(t))
+				return out
+			if isinstance(stmt, ast.AnnAssign):
+				return target_names(stmt.target)
+			return set()
+
 		denom_exprs = [ast.unparse(denom) for denom in denom_nodes]
-		assigns = [n for n in ast.walk(fn) if isinstance(n, ast.Assign) and n.value is not None]
+		assigns = [n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
 		for node in ast.walk(fn):
 			if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(".sql") and node.args:
 				query = " ".join(
@@ -74,24 +94,20 @@ def violations(path, source):
 				):
 					if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:
 						errors.append((fn.name, node.lineno, "posting-day room revenue"))
-			if not isinstance(node, (ast.Assign, ast.Return)) or node.value is None:
+			if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.Return)) or node.value is None:
 				continue
 			expr = ast.unparse(node.value)
 			if not COUNT.search(expr):
 				continue
-			names = (
-				{t.id for t in node.targets if isinstance(t, ast.Name)}
-				if isinstance(node, ast.Assign)
-				else set()
-			)
-			# Propagate aliases (e.g. nights = total_rooms * days; sold / nights)
+			names = assign_lhs(node)
+			# Propagate aliases (e.g. nights = total_rooms * days, m: int = ..., m, k = ...)
 			changed = bool(names)
 			while changed:
 				changed = False
 				for assign in assigns:
 					rhs_names = {ident.id for ident in ast.walk(assign.value) if isinstance(ident, ast.Name)}
 					if rhs_names.intersection(names):
-						lhs = {t.id for t in assign.targets if isinstance(t, ast.Name)}
+						lhs = assign_lhs(assign)
 						if not lhs.issubset(names):
 							names.update(lhs)
 							changed = True

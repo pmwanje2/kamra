@@ -49,6 +49,11 @@ def _underlying_tender(row, tenders, *, ignore_transfer_class=False):
 	mode = row.get("mode") or ""
 	key = _key(mode)
 	ref = (row.get("reference") or "").lower()
+	if row.get("_explicit_direct_payment"):
+		kind = _key(row.get("class"))
+		tender = _key(tenders.get(mode))
+		result = next((c for c in (tender, kind) if c and c not in _TRANSFERS), "other")
+		return "mobile_money" if result in ("instant", "upi") else result
 	if ref.startswith(("city-ledger:", "city-ledger-back:")) or row.get("is_direct_bill"):
 		return "direct_bill"
 	if row.get("is_room_charge"):
@@ -62,6 +67,26 @@ def _underlying_tender(row, tenders, *, ignore_transfer_class=False):
 			return candidate
 	result = tender or kind or key
 	return "mobile_money" if result in ("instant", "upi") else result
+
+
+def _is_explicit_outlet_direct_payment(row, kind, outlet_by_key, explicit_direct_bill):
+	"""Honour explicit is_direct_bill=False when the outlet's direct_bill total is already accounted for."""
+	if kind not in ("company_credit", "direct_bill"):
+		return False
+	if "is_direct_bill" not in row or row.get("is_direct_bill"):
+		return False
+	matches = row.get("outlet_matches", [row.get("outlet")])
+	if not matches:
+		return False
+	for m in matches:
+		outlet = outlet_by_key.get(m)
+		if not outlet:
+			return False
+		if "direct_bill" not in outlet or "direct_bill" in outlet.get("defaulted_amount_fields", ()):
+			return False
+		if Decimal(str(outlet["direct_bill"])) != explicit_direct_bill[m]:
+			return False
+	return True
 
 
 def _opening_credits(names):
@@ -284,14 +309,25 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 	# the tender rows for each outlet and category (including signed reversals).
 	outlets = summary.get("outlets", [])
 	labels = {row["outlet_key"]: row["outlet"] for row in outlets if "outlet_key" in row}
+	outlet_by_key = {row.get("outlet_key", row.get("outlet")): row for row in outlets}
+	explicit_direct_bill = defaultdict(Decimal)
+	for row in summary.get("payments_by_mode", []):
+		if row.get("is_direct_bill"):
+			matches = row.get("outlet_matches", [row.get("outlet")])
+			if len(matches) == 1:
+				explicit_direct_bill[matches[0]] += Decimal(str(row["amount"]))
 	covered = defaultdict(Decimal)
 	uncertain = set()
 	for row in summary.get("payments_by_mode", []):
 		# Provider aggregates group opening deposits and folio transfers by their original tender.
 		kind = _underlying_tender(row, tenders, ignore_transfer_class=True)
-		category = kind if kind in _TRANSFERS else "direct_payments"
-		if kind == "company_credit":
-			category = "direct_bill"
+		if _is_explicit_outlet_direct_payment(row, kind, outlet_by_key, explicit_direct_bill):
+			row = {**row, "_explicit_direct_payment": True}
+			category = "direct_payments"
+		else:
+			category = kind if kind in _TRANSFERS else "direct_payments"
+			if kind == "company_credit":
+				category = "direct_bill"
 		# Opening and unknown tenders also explain provider totals. They must
 		# never come back into collections through the aggregate fallback.
 		matches = row.get("outlet_matches", [row.get("outlet")])
@@ -396,11 +432,7 @@ def collections(property_name, start_date, end_date, outlet_payments=None, *, tr
 				if transfer_details is not None:
 					outlet_name = row.get("outlet") if source == "outlets" else None
 					row_mode = row.get("mode") or _TRANSFERS[kind]
-					is_direct_bill = (
-						bool(row["is_direct_bill"])
-						if source == "outlets" and "is_direct_bill" in row
-						else kind in ("direct_bill", "company_credit")
-					)
+					is_direct_bill = kind in ("direct_bill", "company_credit")
 					detail = detailed_transfers.setdefault(
 						(source, outlet_name or "", row_mode, kind, is_direct_bill),
 						{
