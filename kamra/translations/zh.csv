@@ -2503,6 +2503,7 @@ Front Desk May Close Day,前台可执行日结
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002：您不能确认自己名下未关闭的收银箱。请先关闭它，或请另一位夜审员处理。
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003：本酒店执行营业日日结需要夜审员权限。
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004：自动助手不能忽略阻塞日结的检查项。请夜审员、财务或酒店管理员在酒店界面审核并确认。未作任何更改。
+No public rate,无公开房价
 tax basis not determined,未确定计税依据
 "KMR-RATE-003: This property's tax comes from the ERP and its rate could not be read ({0}). Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template. Nothing was booked.",KMR-RATE-003：该酒店的税费由 ERP 决定，且无法读取税率（{0}）。请输入含税房价，或请财务修复该酒店的销售税模板。未创建任何预订。
 "KMR-RATE-003: This property's tax comes from the ERP and its rate could not be read ({0}). Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template. Nothing was booked.",KMR-RATE-003：该酒店的税费由 ERP 决定，且无法读取税率（{0}）。请输入不含税房价，或请财务修复该酒店的销售税模板。未创建任何预订。

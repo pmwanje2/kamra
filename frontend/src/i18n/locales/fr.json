@@ -8490,6 +8490,8 @@
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Vous ne pouvez pas valider votre propre caisse ouverte. Fermez-la ou demandez à un autre auditeur de nuit.",
   "Closing the day needs a Night Auditor on this hotel.": "Clôturer la journée nécessite un auditeur de nuit dans cet hôtel.",
   "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Résolvez {n} contrôle(s) bloquant(s), ou demandez à un auditeur de nuit, au service financier ou à un administrateur hôtel de les lever.",
+  "No public rate": "Aucun tarif public",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · {v2} restant(s) · {v3}",
   "Published: {amount}": "Tarif publié : {amount}",
   "excl. {tax}": "hors {tax}",
   "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003 : Impossible de lire le taux de taxe depuis l’ERP. Saisissez le tarif taxes comprises ou demandez au service financier de corriger le modèle de taxe de vente de l’établissement.",
