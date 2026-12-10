@@ -2498,6 +2498,11 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,套餐附加项（{0}：{1}）将移至 {2} 以匹配缩短后的入住日期。
 Service Night,住宿夜
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,KMR-DEP-001：本酒店的押金退还需提交退款申请。请使用「押金 → 申请退款」，由第二人审批。目前未支付任何款项。
+Front Desk May Close Day,前台可执行日结
+"KMR-NA-001: Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin. Nothing was changed.",KMR-NA-001：忽略阻塞日结的检查项需要夜审员、财务或酒店管理员权限。未作任何更改。
+"KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002：您不能确认自己名下未关闭的收银箱。请先关闭它，或请另一位夜审员处理。
+KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003：本酒店执行营业日日结需要夜审员权限。
+"KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004：自动助手不能忽略阻塞日结的检查项。请夜审员、财务或酒店管理员在酒店界面审核并确认。未作任何更改。
 {0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} 与该房间同住，且其 {1} 的账单已结账。请先更正该账单。
 A co-sharer's bill for {0} is closed. Correct that bill first.,同住客人在 {0} 的账单已结账。请先更正该账单。
 Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,同住房已有入账房晚后，无法推迟入住日期。请先解除同住或调整同住账单。

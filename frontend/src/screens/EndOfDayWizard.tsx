@@ -430,7 +430,12 @@ function CheckBlock({
   const unknownTillBreakdown = isTillCheck && check.truncated && check.front_desk_count == null
   const cashierLinkWithoutLocalTills = localTillCount === 0 && check.resolve === "/cashier/sessions"
   const financeOverride = requiresFinanceOverride(check)
-  const canOverride = !outletUnavailable && (!financeOverride || (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check)))
+  const canAcknowledgeCheck = !financeOverride && state.can_acknowledge !== false && check.can_acknowledge !== false
+  const canOverride = !outletUnavailable && (
+    financeOverride
+      ? (!check.unverified && check.can_override_gl_variance === true && tieOutPermitsOverride(check))
+      : canAcknowledgeCheck
+  )
   const minReasonLen = financeOverride ? 10 : 3
   const glState = financeOverride && check.summary ? tieOutState(check.summary) : undefined
   // Older saved checks used one accounting instruction for every variance.
@@ -505,6 +510,13 @@ function CheckBlock({
             </Button>
           </div>
         </div>
+      )}
+      {blocking && !ack && !state.ran && !financeOverride && !outletUnavailable && !canOverride && (
+        <p className="rounded-lg border border-warning-line bg-warning-subtle/40 px-3 py-2 text-xs text-warning-ink">
+          {check.owns_open_till
+            ? t("You can't acknowledge your own open till. Close it, or ask another night auditor.")
+            : t("Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.")}
+        </p>
       )}
       {ack && (
         <p className="text-xs text-muted-ink">
@@ -718,7 +730,8 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
     (c.severity === "info" && (c.count > 0 || !!c.summary?.close_gate)) || (c.count > 0 && acked.has(c.key))
   ))
   const ahead = state.business_date > state.server_date
-  const canClose = !state.ran && !ahead && !state.stuck_date && blockers.length === 0
+  const closeAllowedByRole = state.can_close !== false
+  const canClose = !state.ran && !ahead && !state.stuck_date && blockers.length === 0 && closeAllowedByRole
   const wizardCurrency = state.currency || loc.currency || undefined
   const wizardSymbol =
     state.currency_symbol !== undefined
@@ -1130,13 +1143,19 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           </Badge>
           {!state.ran && (
             <Button className="min-h-11 md:min-h-9" disabled={mutationPending || !canClose} onClick={runAudit}
-              aria-describedby={ownerBlocker ? "audit-blocker-owner" : undefined}>
+              aria-describedby={ownerBlocker ? "audit-blocker-owner" : !closeAllowedByRole ? "audit-close-role" : undefined}>
               {closing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
               {closing ? t("Posting…") : ownerBlocker?.category && !awaitingGlApproval ? t("Close blocked — GL tie-out") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
           )}
         </div>
       </div>
+
+      {!state.ran && !closeAllowedByRole && (
+        <div id="audit-close-role" className="print:hidden">
+          <Message tone="block">{t("Closing the day needs a Night Auditor on this hotel.")}</Message>
+        </div>
+      )}
 
       {!state.ran && ownerBlocker && (
         <div id="audit-blocker-owner" className="print:hidden">
@@ -1213,10 +1232,14 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
                   : blockers.some(unverifiedOutlet)
                     ? t("Restore outlet verification before closing the day.")
                     : blockers.length
-                      ? t("Fix or override {n} blocking check(s) to close the day.", { n: blockers.length })
-                      : needs.length
-                        ? t("Warnings do not stop the close. Look them over first.")
-                        : t("Everything is clear. Closing posts room and tax for every in-house guest and rolls the date. It cannot be undone.")}
+                      ? (state.can_acknowledge === false
+                        ? t("Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.", { n: blockers.length })
+                        : t("Fix or override {n} blocking check(s) to close the day.", { n: blockers.length }))
+                      : !closeAllowedByRole
+                        ? t("Closing the day needs a Night Auditor on this hotel.")
+                        : needs.length
+                          ? t("Warnings do not stop the close. Look them over first.")
+                          : t("Everything is clear. Closing posts room and tax for every in-house guest and rolls the date. It cannot be undone.")}
               </span>
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-subtle" aria-hidden>

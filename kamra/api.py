@@ -284,47 +284,102 @@ def set_room_rate(property: str, room_type: str, start_date: str,
 	}
 
 
+def _sum_briefing_money(values, currency: str | None) -> float:
+	from decimal import Decimal
+
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _minor_unit
+
+	total = sum((Decimal(str(v or 0)) for v in values), Decimal(0))
+	return _round_currency(total, _minor_unit(currency))
+
+
+def _owner_briefing_periods(property: str, day, yesterday):
+	"""Return canonical Period v1 payloads for today, yesterday, MTD and YTD."""
+	from kamra import kpi
+	from kamra.kpi import period as period_kpis
+	from kamra.localization import financial_year_start, pack_for
+
+	# Match manager_flash's 14-day outlet span lineage so cross-day POS room
+	# charges are excluded consistently across owner_briefing, flash and dashboards.
+	span = kpi.sales(property, add_days(day, -13), day, by_date=True)
+	by_date = {row["date"]: row for row in span.get("by_date", ())}
+
+	def _outlet_for(target):
+		row = by_date.get(str(target))
+		if not row or not row.get("available"):
+			return None
+		lineage = list(dict.fromkeys((*span.get("postings", ()), *row.get("postings", ()))))
+		return {**row, "postings": lineage}
+
+	day_details: dict = {}
+	day_period = period_kpis(
+		property, day, day, id="day", outlet_data=_outlet_for(day), details=day_details
+	)
+	yesterday_details: dict = {}
+	yesterday_period = period_kpis(
+		property,
+		yesterday,
+		yesterday,
+		id="day",
+		outlet_data=_outlet_for(yesterday),
+		details=yesterday_details,
+	)
+
+	month_start = day.replace(day=1)
+	if month_start == day:
+		mtd_period = {**day_period, "id": "mtd"}
+	else:
+		mtd_period = period_kpis(property, month_start, day, id="mtd")
+
+	fy_start = financial_year_start(pack_for(property), day)
+	if fy_start == month_start:
+		ytd_period = {**mtd_period, "id": "ytd"}
+	else:
+		ytd_period = period_kpis(property, fy_start, day, id="ytd")
+
+	return (
+		{
+			"day": day_period,
+			"today": day_period,
+			"yesterday": yesterday_period,
+			"mtd": mtd_period,
+			"ytd": ytd_period,
+		},
+		day_details,
+		yesterday_details,
+	)
+
+
 @frappe.whitelist()
-@require_roles()
+@require_roles(reject_blank_property=True)
 def owner_briefing(property: str, date: str | None = None):
 	"""Deterministic numbers for the owner's morning briefing (PRD FR-70).
 	An LLM turns this into prose; it never invents the figures."""
-	from frappe.utils import getdate
-
+	from kamra.business_date import get_business_date
 	from kamra.dashboards import owner_exceptions
 
-	date = date or nowdate()
-	yesterday = add_days(date, -1)
+	assert_property_access(property)
 
-	rooms_total = frappe.db.count("Room", {"property": property})
+	resolved_date = (date.strip() if isinstance(date, str) else date) or get_business_date(property)
+	day = getdate(resolved_date)
+	day_str = str(day)
+	yesterday = getdate(add_days(day, -1))
+	yesterday_str = str(yesterday)
+
+	periods, day_details, yesterday_details = _owner_briefing_periods(property, day, yesterday)
+	day_period = periods["day"]
+	yesterday_period = periods["yesterday"]
+	currency = day_period["currency"]
+
 	arrivals = frappe.db.count(
 		"Reservation",
-		{"property": property, "status": "Confirmed", "check_in_date": date},
+		{"property": property, "status": "Confirmed", "check_in_date": day_str},
 	)
 	departures = frappe.db.count(
 		"Reservation",
-		{"property": property, "status": "Checked In", "check_out_date": date},
+		{"property": property, "status": "Checked In", "check_out_date": day_str},
 	)
-
-	# yesterday's room revenue + rooms sold from posted folio charges, as
-	# every report counts them (kamra.room_statistics); occupancy is the
-	# house now: the rooms in house, by the same rule
-	from kamra.room_statistics import (
-		category_rules,
-		counted_occupied,
-		in_house_by_category,
-		posted_rooms,
-		room_figures,
-	)
-	from kamra.room_statistics import occupancy_pct as pct_of
-	rules = category_rules(property)
-	house = in_house_by_category(rules, property)
-	occupied = counted_occupied(rules, sum(house.values()), house)
-	rooms = posted_rooms(property, yesterday, yesterday, rules)
-	room_revenue = rooms["room_revenue"]
-	figures = room_figures(rules, room_revenue=room_revenue, rooms_sold=rooms["rooms_sold"],
-	                       by_category=rooms["by_category"], occupancy_rooms=rooms_total)
-	occupancy_pct, adr, revpar = pct_of(occupied, rooms_total), figures["adr"], figures["revpar"]
 
 	open_tickets = frappe.get_all(
 		"Service Ticket",
@@ -338,16 +393,16 @@ def owner_briefing(property: str, date: str | None = None):
 		SELECT COALESCE(SUM(minutes_saved), 0) FROM `tabAgent Action Log`
 		WHERE property = %(property)s AND DATE(creation) = %(date)s
 		""",
-		{"property": property, "date": yesterday},
+		{"property": property, "date": yesterday_str},
 	)[0][0]
 
 	audit = frappe.db.get_value(
-		"Night Audit Run", {"property": property, "business_date": yesterday,
+		"Night Audit Run", {"property": property, "business_date": yesterday_str,
 		                    "status": ("!=", "Draft")},
 		["name", "room_charges_posted", "no_shows_flagged"], as_dict=True,
 	)
 
-	next_7 = availability_calendar(property, date, 7)
+	next_7 = availability_calendar(property, day_str, 7)
 	pickup = [
 		{"date": c["date"],
 		 "rooms_available": sum(
@@ -357,16 +412,48 @@ def owner_briefing(property: str, date: str | None = None):
 	] if next_7["room_types"] else []
 
 	return {
-		"date": str(getdate(date)),
-		"occupancy_pct": occupancy_pct,
-		"rooms_occupied": occupied,
-		"rooms_total": rooms_total,
+		"date": day_str,
+		"currency": currency,
+		"occupancy_pct": day_period["rooms"]["occupancy_pct"],
+		"rooms_occupied": day_period["rooms"]["occupied"],
+		"rooms_total": day_period["supply"]["physical"],
+		"sellable": day_period["supply"]["sellable"],
+		"available_rooms": day_period["supply"]["sellable"],
+		"ooo_rooms": day_period["supply"]["ooo"],
+		"os_rooms": day_period["supply"]["oos"],
+		"room_revenue_today": day_period["rooms"]["earned"],
+		"revenue_today": day_period["total_revenue"],
+		"adr": day_period["rooms"]["adr"],
+		"revpar": day_period["rooms"]["revpar"],
+		"trevpar": day_period["trevpar"],
+		"allowances_today": _sum_briefing_money(day_period["allowances"].values(), currency),
+		"collections_today": day_period["collections"]["total"],
+		"collections": day_period["collections"],
+		"outlet_warning": day_details.get("outlet_warning"),
+		"periods": periods,
 		"arrivals_today": arrivals,
 		"departures_today": departures,
 		"yesterday": {
-			"exceptions": owner_exceptions(property, yesterday),
-			"room_revenue": room_revenue, "adr": adr, "revpar": revpar,
-			"rooms_by_category": figures["rooms_by_category"],
+			"date": yesterday_str,
+			"exceptions": owner_exceptions(property, yesterday_str),
+			"rooms_sold": yesterday_period["rooms"]["sold"],
+			"rooms_occupied": yesterday_period["rooms"]["occupied"],
+			"sellable": yesterday_period["supply"]["sellable"],
+			"occupancy_pct": yesterday_period["rooms"]["occupancy_pct"],
+			"room_revenue": yesterday_period["rooms"]["earned"],
+			"billed_room_revenue": yesterday_period["rooms"]["billed"],
+			"deferral": yesterday_period["rooms"]["deferral"],
+			"adr": yesterday_period["rooms"]["adr"],
+			"revpar": yesterday_period["rooms"]["revpar"],
+			"trevpar": yesterday_period["trevpar"],
+			"departments": yesterday_period["departments"],
+			"outlets": yesterday_period["outlets"],
+			"allowances": yesterday_period["allowances"],
+			"allowances_total": _sum_briefing_money(yesterday_period["allowances"].values(), currency),
+			"total_revenue": yesterday_period["total_revenue"],
+			"collections": yesterday_period["collections"],
+			"outlet_warning": yesterday_details.get("outlet_warning"),
+			"rooms_by_category": yesterday_details.get("rooms_by_category", {}),
 			"night_audit": audit,
 			"agent_minutes_saved": float(minutes or 0),
 		},
@@ -6472,7 +6559,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
 	# Night audit is a front-desk / night-auditor ritual, not admin-only.
 	from kamra.folio import run_night_audit as _run
-	from kamra.night_audit import record_run
+	from kamra.night_audit import assert_can_close_day, record_run
+	assert_can_close_day(property)
 	evidence = {"expected_evidence": expected_evidence} if expected_evidence is not None else {}
 	if gl_variance_fingerprint is not None:
 		evidence["gl_variance_fingerprint"] = gl_variance_fingerprint

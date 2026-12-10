@@ -7034,11 +7034,25 @@ def t205():
 	assert out["can_run"] == (not out["blockers"])
 
 
+def _na_other_cashier_tills():
+	"""Ensure open tills on P belong to another cashier while testing open_tills acknowledgement."""
+	owner = frappe.session.user
+	sessions = frappe.get_all(
+		"Cashier Session",
+		filters={"property": P, "status": "Open", "user": owner},
+		pluck="name",
+	)
+	for s in sessions:
+		frappe.db.set_value("Cashier Session", s, "user", "eval.cashier@test.local")
+	return sessions, owner
+
+
 @check("a manual night audit is refused with an open till until acknowledged with a reason")
 def t206():
 	from kamra import api
 	_na_reset()
 	_na_till()
+	reassigned, prev_owner = _na_other_cashier_tills()
 
 	def run():
 		blockers = _na_blockers()
@@ -7054,7 +7068,11 @@ def t206():
 		except frappe.ValidationError:
 			pass
 		return api.run_night_audit(P, acknowledge=blockers, note="Eval: counted in the morning")
-	out = _audit_eval(nowdate(), f"{nowdate()} 23:00", run)
+	try:
+		out = _audit_eval(nowdate(), f"{nowdate()} 23:00", run)
+	finally:
+		for s in reassigned:
+			frappe.db.set_value("Cashier Session", s, "user", prev_owner)
 	assert "open_tills" in out["acknowledged"], out
 	import json as _json
 	acks = _json.loads(frappe.db.get_value("Night Audit Run", out["audit"], "acknowledgements"))
@@ -7203,19 +7221,24 @@ def t213():
 	frappe.db.set_value("Property", P, "business_date", nowdate())
 	frappe.db.delete("Night Audit Run", {"property": P, "business_date": nowdate()})
 	_na_till()
-	s = night_audit.eod_session(P)
-	assert s["status"] == "Draft" and len(s["steps"]) == 12, s["steps"]
-	assert not night_audit.night_audit_precheck(P)["already_ran"]
-	for key in s["blockers"]:
-		night_audit.eod_acknowledge(P, key, "Eval: acknowledged in the wizard")
-	night_audit.eod_progress(P, step=9, notes="Eval notes for the GM")
-	from datetime import datetime
-	from unittest.mock import patch
+	reassigned, prev_owner = _na_other_cashier_tills()
+	try:
+		s = night_audit.eod_session(P)
+		assert s["status"] == "Draft" and len(s["steps"]) == 12, s["steps"]
+		assert not night_audit.night_audit_precheck(P)["already_ran"]
+		for key in s["blockers"]:
+			night_audit.eod_acknowledge(P, key, "Eval: acknowledged in the wizard")
+		night_audit.eod_progress(P, step=9, notes="Eval notes for the GM")
+		from datetime import datetime
+		from unittest.mock import patch
 
-	from kamra import folio
-	with patch.object(folio, "audit_clock",
-	                  return_value=datetime.strptime(f"{nowdate()} 23:00", "%Y-%m-%d %H:%M")):
-		out = api.run_night_audit(P)
+		from kamra import folio
+		with patch.object(folio, "audit_clock",
+		                  return_value=datetime.strptime(f"{nowdate()} 23:00", "%Y-%m-%d %H:%M")):
+			out = api.run_night_audit(P)
+	finally:
+		for sess in reassigned:
+			frappe.db.set_value("Cashier Session", sess, "user", prev_owner)
 	assert out["audit"] == s["audit"], out
 	assert frappe.db.get_value("Night Audit Run", out["audit"], "auditor_notes") == "Eval notes for the GM"
 	pack = night_audit.night_audit_pack(out["audit"])["pack"]
