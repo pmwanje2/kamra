@@ -196,14 +196,15 @@ function bookRateDate(date: string, locale: string) {
 }
 
 export default function TenderPicker({
-  home, chosen, modes, rates = {}, rateDetails, onChange, fixedCurrency,
+  home, chosen, modes, rates = {}, rateDetails, onChange, onModeChange, fixedCurrency,
 }: {
   home: string
   chosen: Choice
   modes: PickerMode[]
   rateDetails?: Rate[]
   rates?: SettlementRates
-  onChange: (value: Choice, source?: "mode" | "currency") => void
+  onChange: (value: Choice) => void
+  onModeChange?: (value: Choice) => void
   fixedCurrency?: string
 }) {
   const { t } = useT()
@@ -230,7 +231,7 @@ export default function TenderPicker({
               if (chosen.mode === mode) return
               const enabled = currencies.filter(code => rates[code] > 0)
               const currency = fixedCurrency || (currencies.includes(home) ? home : enabled.length === 1 ? enabled[0] : "")
-              onChange({ mode, currency }, "mode")
+              ;(onModeChange ?? onChange)({ mode, currency })
             }}>
             {t(mode)}
           </button>
@@ -252,16 +253,13 @@ export default function TenderPicker({
                   className={pill(code === chosen.currency)}
                   onClick={() => {
                     if (code !== chosen.currency)
-                      onChange(
-                        {
-                          currency: code,
-                          mode: active?.useForeignCash && code !== home
-                            && modes.some((m) => m.mode === "Foreign Cash" && m.currencies.includes(code))
-                            ? "Foreign Cash"
-                            : chosen.mode,
-                        },
-                        "currency",
-                      )
+                      onChange({
+                        currency: code,
+                        mode: active?.useForeignCash && code !== home
+                          && modes.some((m) => m.mode === "Foreign Cash" && m.currencies.includes(code))
+                          ? "Foreign Cash"
+                          : chosen.mode,
+                      })
                   }}>
                   {code}
                 </button>

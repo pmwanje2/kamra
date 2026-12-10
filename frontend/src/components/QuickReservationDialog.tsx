@@ -203,14 +203,14 @@ export default function QuickReservationDialog({
       )
     })
     .find(Boolean)
-  const blocked =
-    roomBlocked ||
-    (s.mode === "Walk-in" &&
+  const missingWalkInReference =
+    s.mode === "Walk-in" &&
     s.payment_amount > 0 &&
     tenderNeedsReference(loc, s.payment_mode) &&
     !s.payment_reference.trim()
-      ? "Enter the transaction reference"
-      : undefined)
+  const blocked =
+    roomBlocked || (missingWalkInReference ? "Enter the transaction reference" : undefined)
+  const dialogAlert = error || current?.error || roomBlocked
   const homeAmounts = rows.map((quote, i) =>
     s.rooms[i].fixed_rate ? quote.fixed_rate?.total_home : quote.amount_after_tax,
   )
@@ -432,9 +432,9 @@ export default function QuickReservationDialog({
             {foreign && s.payment_amount > 0 && totalHome != null && (
               <SettlementPreview result={fx} amount={s.payment_amount} balance={totalHome} />
             )}
-            {(error || current?.error || blocked) && (
+            {dialogAlert && (
               <p role="alert" className="text-danger-ink">
-                {t(error || current?.error || blocked || "")}
+                {t(dialogAlert)}
               </p>
             )}
             {attempted && issues.length > 0 && (

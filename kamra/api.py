@@ -2045,7 +2045,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
-		r = payment_rate(doc.property, currency, amount, folio=doc.name)
+		r = payment_rate(doc.property, currency, amount, folio=doc.name, mode=mode)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
 		fx = {"currency": r["currency"], "fx_amount": r["fx_amount"],
@@ -2422,7 +2422,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 				rate_date = pay.get("exchange_rate_date")
 				home_amt = fx_to_home(fx_refund, rate, get_currency_precision(home), fx_places=fx_places)
 			else:
-				r = payment_rate(doc.property, req_ccy, fx_refund)
+				r = payment_rate(doc.property, req_ccy, fx_refund, mode=mode, for_refund=True)
 				rate = r["rate"]
 				rate_date = r["rate_date"]
 				home_amt = r["home_amount"]
@@ -2460,7 +2460,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 			frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 		fx_places = _minor_unit(req_ccy)
 		fx_refund = float(_parse_currency_amount(amount, fx_places))
-		r = payment_rate(doc.property, req_ccy, fx_refund)
+		r = payment_rate(doc.property, req_ccy, fx_refund, mode=mode, for_refund=True)
 		fx_meta = {
 			"currency": r["currency"],
 			"fx_amount": -fx_refund,

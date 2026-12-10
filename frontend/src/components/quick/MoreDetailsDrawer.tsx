@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useT } from "../../lib/i18n"
 import { activeMoneyLocale, useLocale } from "../../lib/money"
 import { getCurrentProperty } from "../../lib/api"
@@ -17,7 +17,6 @@ export default function MoreDetailsDrawer({
   change,
   totalHome,
   settlementQuote,
-  onBlockedChange,
 }: {
   stay: Stay
   previews: (Preview | undefined)[]
@@ -25,7 +24,6 @@ export default function MoreDetailsDrawer({
   change: (patch: Partial<Stay>) => void
   totalHome?: number
   settlementQuote?: ReturnType<typeof useSettlementQuote>
-  onBlockedChange?: (blocked: boolean) => void
 }) {
   const { t, tn } = useT()
   const loc = useLocale()
@@ -40,34 +38,32 @@ export default function MoreDetailsDrawer({
     .trim()
     .toUpperCase()
   const homeUpper = home.trim().toUpperCase()
-  const currencyPicked = useRef(Boolean(stay.currency))
+  const [autoDefault, setAutoDefault] = useState(() => !stay.currency && !(stay.payment_amount > 0))
   const prevStayCurrency = useRef(stayFixedCurrency)
-  if (prevStayCurrency.current !== stayFixedCurrency) {
+  useEffect(() => {
+    if (prevStayCurrency.current === stayFixedCurrency) return
     prevStayCurrency.current = stayFixedCurrency
-    currencyPicked.current = false
-  }
+    if (!(stay.payment_amount > 0)) {
+      setAutoDefault(true)
+    }
+  }, [stayFixedCurrency, stay.payment_amount])
+  const canAutoSwitch = autoDefault && !(stay.payment_amount > 0)
   const chosen = resolveWalkInTender(
     modes,
     home,
-    { mode: stay.payment_mode, currency: currencyPicked.current ? stay.currency : "" },
+    { mode: stay.payment_mode, currency: canAutoSwitch ? "" : stay.currency },
     stayFixedCurrency,
     today,
   )
   useEffect(() => {
-    if (!walk || !loaded || currencyPicked.current || !chosen.mode || !chosen.currency) return
+    if (!walk || !loaded || !canAutoSwitch || !chosen.mode || !chosen.currency) return
     if (stay.payment_mode !== chosen.mode || stay.currency !== chosen.currency) {
       change({ payment_mode: chosen.mode, currency: chosen.currency })
     }
-  }, [walk, loaded, chosen.mode, chosen.currency, stay.payment_mode, stay.currency, change])
+  }, [walk, loaded, canAutoSwitch, chosen.mode, chosen.currency, stay.payment_mode, stay.currency, change])
 
   const needsReference = walk && tenderNeedsReference(loc, chosen.mode)
   const missingReference = Boolean(needsReference && stay.payment_amount > 0 && !stay.payment_reference.trim())
-  useEffect(() => {
-    onBlockedChange?.(missingReference)
-    return () => {
-      if (missingReference) onBlockedChange?.(false)
-    }
-  }, [missingReference, onBlockedChange])
 
   const previewMatchesStay =
     !firstPreview?.currency || firstPreview.currency.trim().toUpperCase() === stayFixedCurrency
@@ -222,21 +218,34 @@ export default function MoreDetailsDrawer({
             modes={modes}
             rates={today}
             rateDetails={rates}
-            onChange={(c, source) => {
-              if (source === "mode") {
-                currencyPicked.current = false
-                const next = resolveWalkInTender(
-                  modes,
-                  home,
-                  { mode: c.mode, currency: "" },
-                  stayFixedCurrency,
-                  today,
-                )
-                change({ payment_mode: next.mode, currency: next.currency })
-              } else {
-                currencyPicked.current = true
+            onChange={(c) => {
+              setAutoDefault(false)
+              change({ payment_mode: c.mode, currency: c.currency })
+            }}
+            onModeChange={(c) => {
+              const target = modes.find((m) => m.mode === c.mode)
+              if (target?.useForeignCash) {
+                setAutoDefault(false)
                 change({ payment_mode: c.mode, currency: c.currency })
+                return
               }
+              if (stay.payment_amount > 0) {
+                setAutoDefault(false)
+                const keepCurrency = stay.currency && target?.currencies.includes(stay.currency)
+                  ? stay.currency
+                  : c.currency
+                change({ payment_mode: c.mode, currency: keepCurrency })
+                return
+              }
+              setAutoDefault(true)
+              const next = resolveWalkInTender(
+                modes,
+                home,
+                { mode: c.mode, currency: "" },
+                stayFixedCurrency,
+                today,
+              )
+              change({ payment_mode: next.mode, currency: next.currency })
             }}
           />
           {showStaleBadge && staleMeta?.rate_date && staleMeta.age_days != null && (
@@ -273,13 +282,15 @@ export default function MoreDetailsDrawer({
               min="0"
               step="any"
               value={stay.payment_amount || ""}
-              onChange={(e) =>
+              onChange={(e) => {
+                const amount = Number(e.target.value)
+                if (amount > 0) setAutoDefault(false)
                 change({
-                  payment_amount: Number(e.target.value),
+                  payment_amount: amount,
                   payment_mode: chosen.mode,
                   currency: chosen.currency,
                 })
-              }
+              }}
             />
           </label>
           {needsReference && (

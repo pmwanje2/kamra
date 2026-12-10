@@ -37,8 +37,10 @@ export function tenderNeedsReference(
   )
 }
 
+export type WalkInTenderMode = TenderMode & { useForeignCash?: boolean }
+
 export function resolveWalkInTender(
-  modes: TenderMode[],
+  modes: WalkInTenderMode[],
   home: string,
   requested: TenderChoice,
   preferredCurrency?: string | null,
@@ -61,7 +63,12 @@ export function resolveWalkInTender(
     item.currencies.includes(preferred) &&
     Number(tenderableRates[preferred]) > 0
   ) {
-    return { mode: item.mode, currency: preferred }
+    const promoted =
+      item.useForeignCash &&
+      modes.some((m) => m.mode === "Foreign Cash" && m.currencies.includes(preferred))
+        ? "Foreign Cash"
+        : item.mode
+    return { mode: promoted, currency: preferred }
   }
   if (item.currencies.includes(home)) {
     return { mode: item.mode, currency: home }

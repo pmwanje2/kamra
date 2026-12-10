@@ -2582,3 +2582,5 @@ Confirm the nightly rate,确认每晚房价
 "KMR-PAY-002: {0} needs the payment reference (slip, approval or transaction number) before the booking is made. Nothing was booked.",KMR-PAY-002：{0} 需要先填写付款参考号（小票号、授权号或交易号），然后才能创建预订。未创建任何预订。
 "KMR-FX-003: {0} is not accepted as {1} at this property. Take a currency listed under Exchange rates, or record the payment in {2}. Nothing was paid.",KMR-FX-003：本酒店不支持以 {1} 方式收取 {0}。请收取“汇率”中列出的币种，或使用 {2} 登记付款。未登记任何付款。
 "KMR-FX-003: {0} is not accepted for payment at this property. Take a currency listed under Exchange rates, or record the payment in {1}. Nothing was paid.",KMR-FX-003：本酒店不支持使用 {0} 付款。请收取“汇率”中列出的币种，或使用 {1} 登记付款。未登记任何付款。
+"KMR-FX-003: {0} is not accepted as {1} at this property. Take a currency listed under Exchange rates, or record the refund in {2}. Nothing was refunded.",KMR-FX-003：本酒店不支持以 {1} 方式退还 {0}。请使用“汇率”中列出的币种，或使用 {2} 登记退款。未登记任何退款。
+"KMR-FX-003: {0} is not accepted for refunds at this property. Take a currency listed under Exchange rates, or record the refund in {1}. Nothing was refunded.",KMR-FX-003：本酒店不支持使用 {0} 退款。请使用“汇率”中列出的币种，或使用 {1} 登记退款。未登记任何退款。
