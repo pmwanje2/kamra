@@ -315,14 +315,129 @@ class TestFixedRateVarianceConfirmSiteless(RateMatrixHarness):
 		)
 		self.assertTrue(plan_low.get("variance_confirmed"))
 
-		# Within +/- 50% threshold passes without confirmation
-		for safe_amount in (400000, 900000):
+		# Within ratio threshold 50% (published/entry <= 1.5 -> entry >= 419,846; entry/published <= 1.5 -> entry <= 944,652)
+		for safe_amount in (450000, 900000):
 			with self.subTest(safe_amount=safe_amount):
 				q_ok, gate_ok = self._plan(safe_amount, currency="UGX")
 				self.assertFalse(q_ok["fixed_rate"]["needs_variance_confirmation"])
 				self.fixed_rate.authorize(
 					self.prop, q_ok["fixed_rate"], gate_ok, "RATE-PROMO", "", None, None
 				)
+
+	def test_p1_2_downward_ratio_measure_at_threshold_100(self):
+		"""P1-2: Downward slips trigger KMR-RATE-002 at threshold=100 via symmetric ratio measure."""
+		self.can_set_rate_flag = True
+		self.kv_settings["rate_variance_confirm_pct"] = 100
+
+		# UGX 350 on UGX 629,768 -> ratio = (629768 - 350)/350 * 100 = 179,833.7% > 100%
+		q_low, gate_low = self._plan(350, currency="UGX")
+		plan_low = q_low["fixed_rate"]
+		self.assertTrue(plan_low["needs_variance_confirmation"])
+		self.assertLess(plan_low["variance_pct"], -99.9)
+		with self.assertRaises(self.fixed_rate.RateVarianceConfirmationRequired) as ctx:
+			self.fixed_rate.authorize(self.prop, plan_low, gate_low, "RATE-PROMO", "", None, None)
+		msg = str(ctx.exception)
+		self.assertIn("KMR-RATE-002", msg)
+		self.assertIn("-99.9%", msg)
+		self.assertIn("Nothing was booked", msg)
+
+		# Confirmed downward slip at threshold 100 passes
+		self.fixed_rate.authorize(
+			self.prop, plan_low, gate_low, "RATE-PROMO", "", None, None, confirm_rate_variance=1
+		)
+		self.assertTrue(plan_low.get("variance_confirmed"))
+
+		# -60% (ratio 150% > 100%) and just below 0.5x published (314,883 -> ratio 100.0006% > 100%) trigger
+		for trigger_amount in (251907, 314883, 1259537):
+			with self.subTest(trigger_amount=trigger_amount):
+				q_hit, gate_hit = self._plan(trigger_amount, currency="UGX")
+				self.assertTrue(q_hit["fixed_rate"]["needs_variance_confirmation"])
+				with self.assertRaises(self.fixed_rate.RateVarianceConfirmationRequired):
+					self.fixed_rate.authorize(
+						self.prop, q_hit["fixed_rate"], gate_hit, "RATE-PROMO", "", None, None
+					)
+
+		# Exact 0.5x (314,884 -> ratio 100%), exact 2x (1,259,536 -> ratio 100%), and interior amounts pass
+		for safe_amount in (314884, 400000, 900000, 1259536):
+			with self.subTest(safe_amount=safe_amount):
+				q_ok, gate_ok = self._plan(safe_amount, currency="UGX")
+				self.assertFalse(q_ok["fixed_rate"]["needs_variance_confirmation"])
+				self.fixed_rate.authorize(
+					self.prop, q_ok["fixed_rate"], gate_ok, "RATE-PROMO", "", None, None
+				)
+
+	def test_p2_1_all_zero_published_season_triggers_kmr_rate_002_without_zero_pct(self):
+		"""P2-1: When every night has published <= 0, positive entry exceeds any positive threshold."""
+		self.can_set_rate_flag = True
+		self.published_home = Decimal("0")
+		self.kv_settings["rate_variance_confirm_pct"] = 100
+
+		q, gate = self._plan(350000, currency="USD")
+		plan = q["fixed_rate"]
+		self.assertTrue(plan["needs_variance_confirmation"])
+		self.assertEqual(plan["variance_published_home"], 0.0)
+		self.assertIsNone(plan["variance_pct"])
+
+		with self.assertRaises(self.fixed_rate.RateVarianceConfirmationRequired) as ctx:
+			self.fixed_rate.authorize(self.prop, plan, gate, "RATE-PROMO", "", None, None)
+		msg = str(ctx.exception)
+		self.assertIn("KMR-RATE-002", msg)
+		self.assertIn("USD 350,000.00", msg)
+		self.assertIn("UGX 1,469,457,500", msg)
+		self.assertIn("UGX 0", msg)
+		self.assertIn("Nothing was booked", msg)
+		self.assertNotIn("0%", msg)
+		self.assertIsNone(FORBIDDEN_VENDOR_RE.search(msg), msg)
+
+		# Confirmed booking passes and writes clean audit rationale without misleading 0%
+		gate2, approver = self.fixed_rate.authorize(
+			self.prop, plan, gate, "RATE-PROMO", "Zero season override", None, None, confirm_rate_variance=1
+		)
+		self.assertTrue(plan.get("variance_confirmed"))
+		terms = self.fixed_rate.booking_terms(plan, "RATE-PROMO", "Zero season override")
+		fake_night = Doc(stay_date="2026-12-11", rate_code_amount=0, db_set=lambda *a, **k: None)
+		fake_doc = Doc(property=self.prop, name="RES-2026-ZERO", fixed_rate=1, night_rates=[fake_night])
+		self.fixed_rate.record_booking(fake_doc, plan, gate2, approver, terms)
+		self.assertEqual(len(self.logged_actions), 1)
+		rationale = self.logged_actions[0].get("rationale") or ""
+		self.assertIn("KMR-RATE-002", rationale)
+		self.assertNotIn("0% vs", rationale)
+
+		# Setting 0 still disables gate even for all-zero published season
+		self.kv_settings["rate_variance_confirm_pct"] = 0
+		q_off, gate_off = self._plan(350000, currency="USD")
+		self.assertFalse(q_off["fixed_rate"]["needs_variance_confirmation"])
+		self.fixed_rate.authorize(self.prop, q_off["fixed_rate"], gate_off, "RATE-PROMO", "", None, None)
+
+	def test_p3_2_near_threshold_variance_never_rounds_down_to_threshold(self):
+		"""P3-2: Variance exceeding threshold by a tiny fraction never displays rounded down to threshold."""
+		self.can_set_rate_flag = True
+		self.kv_settings["rate_variance_confirm_pct"] = 100
+
+		# 1,259,537 vs 629,768 -> +100.0001587886...% -> must not display as "+100%"
+		q_up, gate_up = self._plan(1259537, currency="UGX")
+		self.assertTrue(q_up["fixed_rate"]["needs_variance_confirmation"])
+		with self.assertRaises(self.fixed_rate.RateVarianceConfirmationRequired) as ctx_up:
+			self.fixed_rate.authorize(self.prop, q_up["fixed_rate"], gate_up, "RATE-PROMO", "", None, None)
+		msg_up = str(ctx_up.exception)
+		self.assertIn("KMR-RATE-002", msg_up)
+		self.assertIn("+100.0002%", msg_up)
+		self.assertNotIn("+100%", msg_up)
+
+		# 314,883 vs 629,768 -> -50.0001587886...% (ratio 100.000635%) -> must not display as "-50%"
+		q_dn, gate_dn = self._plan(314883, currency="UGX")
+		self.assertTrue(q_dn["fixed_rate"]["needs_variance_confirmation"])
+		with self.assertRaises(self.fixed_rate.RateVarianceConfirmationRequired) as ctx_dn:
+			self.fixed_rate.authorize(self.prop, q_dn["fixed_rate"], gate_dn, "RATE-PROMO", "", None, None)
+		msg_dn = str(ctx_dn.exception)
+		self.assertIn("-50.0002%", msg_dn)
+		self.assertNotIn("-50%", msg_dn)
+
+		# Ultra-tiny overshoot rounds away from zero at 4 decimal places
+		self.assertEqual(
+			self.fixed_rate._fmt_signed_pct(Decimal("100.0000001"), threshold=Decimal("100")),
+			"+100.0001",
+		)
 
 	def test_setting_zero_disables_gate_backward_compatible(self):
 		self.can_set_rate_flag = True
@@ -562,6 +677,109 @@ if _real_frappe is not None:
 					fixed_rate_confirm_variance=1,
 				)
 				self.assertTrue(_real_frappe.db.exists("Reservation", ok["reservation"]))
+
+		def test_manager_ugx_350_blocked_at_threshold_100(self):
+			"""P1-2 bench: UGX 350 on UGX 629,768 room must refuse at OD-1 threshold 100."""
+			set_setting(PROP_GUARD, "rate_variance_confirm_pct", 100)
+			exc_cls = _kamra_fixed_rate.RateVarianceConfirmationRequired
+
+			q = _kamra_api.get_quote(
+				**self.stay,
+				fixed_rate_amount=350,
+				fixed_rate_currency="UGX",
+				fixed_rate_basis="gross",
+			)
+			self.assertTrue(q["fixed_rate"]["needs_variance_confirmation"])
+			self.assertLess(q["fixed_rate"]["variance_pct"], -99.9)
+
+			with self.assertRaises(exc_cls) as ctx:
+				_kamra_api.create_booking(
+					**self.stay,
+					guest_name="Downward Fat Finger 100",
+					fixed_rate_amount=350,
+					fixed_rate_currency="UGX",
+					fixed_rate_basis="gross",
+					fixed_rate_reason_code="RATE-PROMO",
+				)
+			self.assertIn("KMR-RATE-002", str(ctx.exception))
+			self.assertIn("-99.9%", str(ctx.exception))
+			self.assertEqual(_real_frappe.db.count("Reservation", {"property": PROP_GUARD}), 0)
+
+			booked = _kamra_api.create_booking(
+				**self.stay,
+				guest_name="Downward Fat Finger 100 Confirmed",
+				fixed_rate_amount=350,
+				fixed_rate_currency="UGX",
+				fixed_rate_basis="gross",
+				fixed_rate_reason_code="RATE-PROMO",
+				fixed_rate_confirm_variance=1,
+			)
+			self.assertTrue(_real_frappe.db.exists("Reservation", booked["reservation"]))
+
+		def test_all_zero_published_season_blocked_and_confirmed(self):
+			"""P2-1 bench: Room with an absolute 0-priced season must not silently bypass KMR-RATE-002."""
+			set_setting(PROP_GUARD, "rate_variance_confirm_pct", 100)
+			season = _real_frappe.get_doc(
+				{
+					"doctype": "Season",
+					"property": PROP_GUARD,
+					"season_name": "UT Zero Published Season",
+					"room_type": self.rt,
+					"start_date": d(1),
+					"end_date": d(3),
+					"adjustment_type": "Absolute",
+					"adjustment_value": 0,
+					"priority": 100,
+				}
+			).insert(ignore_permissions=True)
+			self.addCleanup(
+				lambda: _real_frappe.db.exists("Season", season.name)
+				and _real_frappe.delete_doc("Season", season.name, force=True, ignore_permissions=True)
+			)
+			stay_zero = dict(self.stay)
+			exc_cls = _kamra_fixed_rate.RateVarianceConfirmationRequired
+
+			q = _kamra_api.get_quote(
+				**stay_zero,
+				fixed_rate_amount=350000,
+				fixed_rate_currency="USD",
+				fixed_rate_basis="gross",
+			)
+			self.assertTrue(q["fixed_rate"]["needs_variance_confirmation"])
+			self.assertEqual(q["fixed_rate"]["variance_published_home"], 0.0)
+			self.assertIsNone(q["fixed_rate"]["variance_pct"])
+
+			with self.assertRaises(exc_cls) as ctx:
+				_kamra_api.create_booking(
+					**stay_zero,
+					guest_name="Zero Season Fat Finger",
+					fixed_rate_amount=350000,
+					fixed_rate_currency="USD",
+					fixed_rate_basis="gross",
+					fixed_rate_reason_code="RATE-PROMO",
+				)
+			msg = str(ctx.exception)
+			self.assertIn("KMR-RATE-002", msg)
+			self.assertIn("UGX 0", msg)
+			self.assertNotIn("0%", msg)
+			self.assertEqual(_real_frappe.db.count("Reservation", {"property": PROP_GUARD}), 0)
+
+			booked = _kamra_api.create_booking(
+				**stay_zero,
+				guest_name="Zero Season Confirmed",
+				fixed_rate_amount=350000,
+				fixed_rate_currency="USD",
+				fixed_rate_basis="gross",
+				fixed_rate_reason_code="RATE-PROMO",
+				confirm_rate_variance=1,
+			)
+			self.assertTrue(_real_frappe.db.exists("Reservation", booked["reservation"]))
+			log = _real_frappe.db.get_value(
+				"Agent Action Log",
+				{"reference_name": booked["reservation"], "action_type": "fixed_rate_set"},
+				"rationale",
+			)
+			self.assertIn("KMR-RATE-002", log or "")
 
 		def test_create_group_booking_refuses_atomically_on_one_bad_row(self):
 			set_setting(PROP_GUARD, "rate_variance_confirm_pct", 100)

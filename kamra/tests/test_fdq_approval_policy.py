@@ -26,6 +26,7 @@ class ApprovalPolicyTests(AuditTestCase):
 			for control in CONTROLS:
 				self.assertEqual(settings.get_setting(prop, "approval_pin_" + control), 1)
 			self.assertEqual(settings.get_setting(prop, "desk_rate_raise_limit_pct"), 0)
+			self.assertEqual(settings.get_setting(prop, "rate_variance_confirm_pct"), 0)
 
 	def test_policy_precedence(self):
 		from kamra.approval_policy import Gate, gate
@@ -142,13 +143,21 @@ class ApprovalPolicyTests(AuditTestCase):
 		section = mod["sections"][ids.index("cashier") + 1]
 		self.assertEqual(section["id"], "manager_approvals")
 		keys = [s["key"] for s in section["settings"]]
-		self.assertEqual(keys, ["approval_pin_" + c for c in CONTROLS] + ["desk_rate_raise_limit_pct"])
+		self.assertEqual(
+			keys,
+			["approval_pin_" + c for c in CONTROLS]
+			+ ["desk_rate_raise_limit_pct", "rate_variance_confirm_pct"],
+		)
 		for key in keys:
 			self.assertEqual(settings.SETTINGS[key][1].editors, ("Hotel Admin", "Finance"))
 		frappe.set_user(ensure_user("ut-fdq-desk@kamra.local", ["Front Desk"]))  # nosemgrep: frappe-setuser -- test fixture
 		for key in keys:
 			with self.assertRaises(frappe.PermissionError):
-				settings.save_settings(PROP_A, "finance", {key: 3 if key == keys[-1] else 0})
+				settings.save_settings(
+					PROP_A,
+					"finance",
+					{key: 3 if key in ("desk_rate_raise_limit_pct", "rate_variance_confirm_pct") else 0},
+				)
 
 	def test_effective_ai_tier(self):
 		def save(**changes):

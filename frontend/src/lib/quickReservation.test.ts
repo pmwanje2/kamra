@@ -10,8 +10,10 @@ import {
   defaultHoldExpiresOn,
   fixedArgs,
   fixedQuoteArgs,
+  isMatchingRatePreview,
   newStay,
   rateProblem,
+  rateVarianceInfo,
   type FixedRate,
   type Options,
   type Preview,
@@ -211,5 +213,88 @@ describe("K-RATE-GUARD quickReservation fixedArgs & rateProblem", () => {
         100,
       ),
     ).toBe("")
+  })
+
+  it("P1-2 & P2-1: rateVarianceInfo uses symmetric ratio measure at threshold 100 and flags all-zero published nights", () => {
+    // UGX 350 vs UGX 629,768 at threshold 100 -> ratio 179,834% > 100%, signed -99.94%
+    const low = rateVarianceInfo(
+      {
+        currency: "UGX",
+        amount: 350,
+        basis: "gross",
+        home_currency: "UGX",
+        nightly: [{ entry: 350, published: 629768 }],
+      },
+      100,
+    )
+    expect(low?.needsConfirmation).toBe(true)
+    expect(low?.variancePct).toBeLessThan(-99.9)
+
+    // Exact 0.5x published (314,884) -> ratio 100% <= 100% -> false; -60% (251,907) -> ratio 150% > 100% -> true
+    expect(
+      rateVarianceInfo({ currency: "UGX", nightly: [{ entry: 314884, published: 629768 }] }, 100)?.needsConfirmation,
+    ).toBe(false)
+    expect(
+      rateVarianceInfo({ currency: "UGX", nightly: [{ entry: 251907, published: 629768 }] }, 100)?.needsConfirmation,
+    ).toBe(true)
+
+    // All-zero published night with positive entry triggers confirmation at any positive threshold
+    const zeroPub = rateVarianceInfo(
+      {
+        currency: "USD",
+        amount: 350000,
+        basis: "gross",
+        home_currency: "UGX",
+        nightly: [{ entry: 1469457500, published: 0 }],
+      },
+      100,
+    )
+    expect(zeroPub?.needsConfirmation).toBe(true)
+    expect(zeroPub?.variancePct).toBeNull()
+    expect(zeroPub?.publishedHome).toBe(0)
+    expect(
+      rateVarianceInfo({ currency: "USD", nightly: [{ entry: 1469457500, published: 0 }] }, 0)?.needsConfirmation,
+    ).toBe(false)
+  })
+
+  it("P2-2: isMatchingRatePreview verifies amount, currency, and basis; rateProblem blocks stale previews", () => {
+    const usd350Preview: Preview = {
+      currency: "USD",
+      amount: 350,
+      basis: "gross",
+      home_currency: "UGX",
+      nightly: [{ entry: 1469458, published: 629768 }],
+      total_home: 1469458,
+      total_quote_currency: 350,
+      raise_allowed: true,
+      needs_supervisor: false,
+      needs_variance_confirmation: true,
+      variance_pct: 133.3,
+      variance_entry_home: 1469458,
+      variance_published_home: 629768,
+      rate_variance_confirm_pct: 100,
+    }
+    const matching: FixedRate = {
+      amount: 350,
+      currency: "USD",
+      basis: "gross",
+      reason_code: "RATE-PROMO",
+      note: "",
+    }
+    const editedAmount: FixedRate = { ...matching, amount: 350000, confirm_variance: true }
+    const editedBasis: FixedRate = { ...matching, basis: "net", confirm_variance: true }
+
+    expect(isMatchingRatePreview(usd350Preview, "USD", matching)).toBe(true)
+    expect(isMatchingRatePreview(usd350Preview, "USD", editedAmount)).toBe(false)
+    expect(isMatchingRatePreview(usd350Preview, "USD", editedBasis)).toBe(false)
+
+    const reasons = [{ name: "RATE-PROMO", description: "Promotion", requires_supervisor: 0 }]
+    // Even if confirm_variance was true, a stale preview with mismatched amount/basis must block submit
+    expect(rateProblem({ supervisor: "", pin: "", fixed_rate: editedAmount }, usd350Preview, reasons, true, 100)).toBe(
+      "Wait for the fixed rate quote.",
+    )
+    expect(rateProblem({ supervisor: "", pin: "", fixed_rate: editedBasis }, usd350Preview, reasons, true, 100)).toBe(
+      "Wait for the fixed rate quote.",
+    )
   })
 })

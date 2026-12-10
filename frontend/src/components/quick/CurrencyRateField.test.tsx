@@ -675,3 +675,130 @@ it("K-RATE-GUARD (P1-06): stale foreign FX renders amber age badge pre-Pencil an
   await act(async () => setSelectValue(currencySelect, "UGX"))
   expect(host.querySelector("[data-fx-stale-badge]")).toBeNull()
 })
+
+it("K-RATE-GUARD R1 (P1-2): UGX 350 on UGX 629,768 at threshold 100 renders checkbox and blocks submit", async () => {
+  const lowPreview100: Preview = {
+    currency: "UGX",
+    amount: 350,
+    basis: "gross",
+    home_currency: "UGX",
+    fx_rate: 1,
+    fx_date: "2026-12-10",
+    nightly: [{ entry: 350, published: 629768 }],
+    total_home: 350,
+    total_quote_currency: 350,
+    raise_allowed: true,
+    needs_supervisor: false,
+  }
+  const hLow = renderHarness({
+    initial: {
+      id: 1,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350,
+        currency: "UGX",
+        basis: "gross",
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    },
+    canSetRate: true,
+    rateVarianceConfirmPct: 100,
+    preview: lowPreview100,
+    publishedRate: 629768,
+  })
+  await hLow.mount()
+  const lowLabel = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+  expect(lowLabel).not.toBeNull()
+  expect(lowLabel.textContent).toContain("I checked the amount and currency (≈ UGX 350 a night, -99.9%)")
+  expect(rateProblem(hLow.getLine(), lowPreview100, REASONS, true, 100)).toBeTruthy()
+})
+
+it("K-RATE-GUARD R1 (P2-1): all-zero published night renders confirmation checkbox without misleading 0% or NaN", async () => {
+  const zeroPubPreview: Preview = {
+    currency: "USD",
+    amount: 350000,
+    basis: "gross",
+    home_currency: "UGX",
+    fx_rate: 4198.45,
+    fx_date: "2026-12-10",
+    nightly: [{ entry: 1469457500, published: 0 }],
+    total_home: 1469457500,
+    total_quote_currency: 350000,
+    raise_allowed: true,
+    needs_supervisor: false,
+    variance_pct: null,
+    variance_published_home: 0,
+    variance_entry_home: 1469457500,
+    needs_variance_confirmation: true,
+    rate_variance_confirm_pct: 100,
+  }
+  const hZero = renderHarness({
+    initial: {
+      id: 2,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350000,
+        currency: "USD",
+        basis: "gross",
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    },
+    canSetRate: true,
+    rateVarianceConfirmPct: 100,
+    preview: zeroPubPreview,
+  })
+  await hZero.mount()
+  const zeroLabel = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+  expect(zeroLabel).not.toBeNull()
+  expect(zeroLabel.textContent).toContain("UGX 1,469,457,500")
+  expect(zeroLabel.textContent).not.toContain("0%")
+  expect(zeroLabel.textContent).not.toContain("NaN")
+  expect(rateProblem(hZero.getLine(), zeroPubPreview, REASONS, true, 100)).toBeTruthy()
+})
+
+it("K-RATE-GUARD R1 (P3-2): near-threshold +100.0001588% at threshold 100 displays +100.0002%, never +100%", async () => {
+  const nearThresholdPreview: Preview = {
+    currency: "UGX",
+    amount: 1259537,
+    basis: "gross",
+    home_currency: "UGX",
+    fx_rate: 1,
+    fx_date: "2026-12-10",
+    nightly: [{ entry: 1259537, published: 629768 }],
+    total_home: 1259537,
+    total_quote_currency: 1259537,
+    raise_allowed: true,
+    needs_supervisor: false,
+    variance_pct: 100.0001587886,
+    variance_published_home: 629768,
+    variance_entry_home: 1259537,
+    needs_variance_confirmation: true,
+    rate_variance_confirm_pct: 100,
+  }
+  const hNear = renderHarness({
+    initial: {
+      id: 3,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 1259537,
+        currency: "UGX",
+        basis: "gross",
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    },
+    canSetRate: true,
+    rateVarianceConfirmPct: 100,
+    preview: nearThresholdPreview,
+  })
+  await hNear.mount()
+  const nearLabel = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+  expect(nearLabel).not.toBeNull()
+  expect(nearLabel.textContent).toContain("+100.0002%")
+  expect(nearLabel.textContent).not.toContain("+100%)")
+})
