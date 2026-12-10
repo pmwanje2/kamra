@@ -2529,6 +2529,17 @@ Supervisor PIN is required to sign off this date change.,批准此日期变更�
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,此日期变更涉及已冲红的结账发票，必须由财务或酒店管理员签批。
 "The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",{0} 的房晚位于已开具的发票 {1} 上。必须由财务核实贷项通知单后再进行此更改。
 Could not preview date change for this room.,无法预览此房间的日期更改。
+KMR-SET-001: Mixed currencies or charges without a single foreign contract rate cannot be cleared as an exchange difference. Settle or adjust the folio manually.,KMR-SET-001：混合币种或未采用单一外币合同汇率的费用不能作为汇兑差额冲销。请手动结算或调整客账。
+Not clearable: the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400).,无法冲销：ERP 未启用汇兑差额过账（9400）。请联系财务启用汇兑差额（9400）。
+{0} (translation rounding),{0}（折算舍入）
+"KMR-SET-003: {0} is still owed from exchange rounding. Use Clear {0} & continue on the check-out sheet (posts to Exchange Difference 9400), then check out. The stay is still checked in.",KMR-SET-003：因汇兑舍入尚欠 {0}。请在退房页面使用“核销 {0} 并继续”（过账至汇兑损益 9400），然后再办理退房。入住状态未变更。
+"KMR-SET-003: {0} is still owed from exchange rounding, but the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400), then use Clear {0} & continue on the check-out sheet. The stay is still checked in.",KMR-SET-003：因汇兑舍入尚欠 {0}，但 ERP 未配置汇兑损益过账（9400）。请联系财务启用汇兑损益（9400），然后在退房页面使用“核销 {0} 并继续”。入住状态未变更。
+"KMR-SET-003: The guest is owed {0} from exchange rounding. Use Clear {0} & continue on the check-out sheet (posts to Exchange Difference 9400), then check out. The stay is still checked in.",KMR-SET-003：因汇兑舍入应退客人 {0}。请在退房页面使用“核销 {0} 并继续”（过账至汇兑损益 9400），然后再办理退房。入住状态未变更。
+"KMR-SET-003: The guest is owed {0} from exchange rounding, but the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400), then use Clear {0} & continue on the check-out sheet. The stay is still checked in.",KMR-SET-003：因汇兑舍入应退客人 {0}，但 ERP 未配置汇兑损益过账（9400）。请联系财务启用汇兑损益（9400），然后在退房页面使用“核销 {0} 并继续”。入住状态未变更。
+"KMR-SET-003: {0} is still owed from an exchange-rate difference. Use Clear {0} & continue on the check-out sheet (posts to Exchange Difference 9400), then check out. The stay is still checked in.",KMR-SET-003：因汇率差异尚欠 {0}。请在退房页面使用“核销 {0} 并继续”（过账至汇兑损益 9400），然后再办理退房。入住状态未变更。
+"KMR-SET-003: {0} is still owed from an exchange-rate difference, but the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400), then use Clear {0} & continue on the check-out sheet. The stay is still checked in.",KMR-SET-003：因汇率差异尚欠 {0}，但 ERP 未配置汇兑损益过账（9400）。请联系财务启用汇兑损益（9400），然后在退房页面使用“核销 {0} 并继续”。入住状态未变更。
+"KMR-SET-003: The guest is owed {0} from an exchange-rate difference. Use Clear {0} & continue on the check-out sheet (posts to Exchange Difference 9400), then check out. The stay is still checked in.",KMR-SET-003：因汇率差异应退客人 {0}。请在退房页面使用“核销 {0} 并继续”（过账至汇兑损益 9400），然后再办理退房。入住状态未变更。
+"KMR-SET-003: The guest is owed {0} from an exchange-rate difference, but the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400), then use Clear {0} & continue on the check-out sheet. The stay is still checked in.",KMR-SET-003：因汇率差异应退客人 {0}，但 ERP 未配置汇兑损益过账（9400）。请联系财务启用汇兑损益（9400），然后在退房页面使用“核销 {0} 并继续”。入住状态未变更。
 Confirm Held Booking on Advance Payment,收到预付款时确认预留预订
 Hold Release Fee Policy,释放预留的费用政策
 Hold expired,预留已过期
