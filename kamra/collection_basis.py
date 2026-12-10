@@ -69,8 +69,12 @@ def _underlying_tender(row, tenders, *, ignore_transfer_class=False):
 	return "mobile_money" if result in ("instant", "upi") else result
 
 
-def _is_explicit_outlet_direct_payment(row, kind, outlet_by_key, explicit_direct_bill):
-	"""Honour explicit is_direct_bill=False when the outlet's direct_bill total is already accounted for."""
+def _is_explicit_outlet_direct_payment(
+	row, kind, outlet_by_key, other_direct, false_direct_bill, explicit_direct_bill, places, round_fn
+):
+	"""Honour explicit is_direct_bill=False when the outlet's direct_payments
+	aggregate explains the row (including days with unpaid credit sales in direct_bill),
+	or when direct_bill is already accounted for by explicit is_direct_bill=True rows."""
 	if kind not in ("company_credit", "direct_bill"):
 		return False
 	if "is_direct_bill" not in row or row.get("is_direct_bill"):
@@ -82,9 +86,21 @@ def _is_explicit_outlet_direct_payment(row, kind, outlet_by_key, explicit_direct
 		outlet = outlet_by_key.get(m)
 		if not outlet:
 			return False
-		if "direct_bill" not in outlet or "direct_bill" in outlet.get("defaulted_amount_fields", ()):
-			return False
-		if Decimal(str(outlet["direct_bill"])) != explicit_direct_bill[m]:
+		defaulted = outlet.get("defaulted_amount_fields", ())
+		dp_explains = False
+		if "direct_payments" in outlet and "direct_payments" not in defaulted:
+			unexplained_dp = Decimal(str(outlet["direct_payments"])) - other_direct[m]
+			cand = false_direct_bill[m] if len(matches) == 1 else Decimal(str(row["amount"]))
+			if cand > 0 and round_fn(unexplained_dp - cand, places) >= 0:
+				dp_explains = True
+			elif cand < 0 and round_fn(unexplained_dp - cand, places) <= 0:
+				dp_explains = True
+		db_covered = (
+			"direct_bill" in outlet
+			and "direct_bill" not in defaulted
+			and Decimal(str(outlet["direct_bill"])) == explicit_direct_bill[m]
+		)
+		if not (dp_explains or db_covered):
 			return False
 	return True
 
@@ -307,21 +323,34 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 
 	# Older providers may supply settlement totals without mode detail. Prefer
 	# the tender rows for each outlet and category (including signed reversals).
+	places = _currency_places(property_name)
 	outlets = summary.get("outlets", [])
 	labels = {row["outlet_key"]: row["outlet"] for row in outlets if "outlet_key" in row}
 	outlet_by_key = {row.get("outlet_key", row.get("outlet")): row for row in outlets}
+	other_direct = defaultdict(Decimal)
+	false_direct_bill = defaultdict(Decimal)
 	explicit_direct_bill = defaultdict(Decimal)
 	for row in summary.get("payments_by_mode", []):
+		matches = row.get("outlet_matches", [row.get("outlet")])
+		if len(matches) != 1:
+			continue
+		m = matches[0]
+		amt = Decimal(str(row["amount"]))
+		row_kind = _underlying_tender(row, tenders, ignore_transfer_class=True)
 		if row.get("is_direct_bill"):
-			matches = row.get("outlet_matches", [row.get("outlet")])
-			if len(matches) == 1:
-				explicit_direct_bill[matches[0]] += Decimal(str(row["amount"]))
+			explicit_direct_bill[m] += amt
+		elif row_kind in ("company_credit", "direct_bill") and "is_direct_bill" in row:
+			false_direct_bill[m] += amt
+		elif row_kind not in _TRANSFERS:
+			other_direct[m] += amt
 	covered = defaultdict(Decimal)
 	uncertain = set()
 	for row in summary.get("payments_by_mode", []):
 		# Provider aggregates group opening deposits and folio transfers by their original tender.
 		kind = _underlying_tender(row, tenders, ignore_transfer_class=True)
-		if _is_explicit_outlet_direct_payment(row, kind, outlet_by_key, explicit_direct_bill):
+		if _is_explicit_outlet_direct_payment(
+			row, kind, outlet_by_key, other_direct, false_direct_bill, explicit_direct_bill, places, _round_currency
+		):
 			row = {**row, "_explicit_direct_payment": True}
 			category = "direct_payments"
 		else:
@@ -349,7 +378,6 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 			if warning not in warnings:
 				warnings.append(warning)
 		yield row
-	places = _currency_places(property_name)
 	for outlet in outlets:
 		if outlet.get("conflicting_profiles"):
 			warnings.append(

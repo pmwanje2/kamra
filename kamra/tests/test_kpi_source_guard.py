@@ -60,6 +60,8 @@ def violations(path, source):
 		def target_names(target):
 			if isinstance(target, ast.Name):
 				return {target.id}
+			if isinstance(target, ast.Starred):
+				return target_names(target.value)
 			if isinstance(target, (ast.Tuple, ast.List)):
 				out = set()
 				for elt in target.elts:
@@ -73,12 +75,15 @@ def violations(path, source):
 				for t in stmt.targets:
 					out.update(target_names(t))
 				return out
-			if isinstance(stmt, ast.AnnAssign):
+			if isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
 				return target_names(stmt.target)
 			return set()
 
 		denom_exprs = [ast.unparse(denom) for denom in denom_nodes]
-		assigns = [n for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
+		assigns = [
+			n for n in ast.walk(fn)
+			if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.value is not None
+		]
 		for node in ast.walk(fn):
 			if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(".sql") and node.args:
 				query = " ".join(
@@ -94,7 +99,7 @@ def violations(path, source):
 				):
 					if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:
 						errors.append((fn.name, node.lineno, "posting-day room revenue"))
-			if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.Return)) or node.value is None:
+			if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)) or node.value is None:
 				continue
 			expr = ast.unparse(node.value)
 			if not COUNT.search(expr):
