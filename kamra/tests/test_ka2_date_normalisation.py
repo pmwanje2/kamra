@@ -274,3 +274,54 @@ class TestDateNormalisation(AuditTestCase):
 		other = self.charge(doc, kind="Room")
 		frappe.db.set_value("Folio Charge", other, "transaction_code", "9001")
 		self.assert_unresolved(doc, [levy, other], "transaction code conflict")
+
+	def historical_move(self, kind, amount):
+		# The old writer removed or reduced the source child in place. The only
+		# trail was the source ledger reversal followed by the receiving debit.
+		doc, source, extra = self.moved_night()
+		description = "Legacy night"
+		if kind == "SPLIT":
+			frappe.db.set_value(
+				"Folio Charge", source, {"rate": 100 - amount, "amount": 100 - amount, "total": 100 - amount}
+			)
+			description += " · split"
+		else:
+			frappe.db.delete("Folio Charge", {"name": source})
+		reversal = ledger.reverse_ledger_for_charge(
+			doc.property, doc.name, source, f"to {extra}", amount=amount, prefix=kind
+		)
+		self.assertTrue(reversal)
+		target = frappe.get_doc("Folio", extra)
+		child = self.charge(
+			target,
+			billed=SECOND,
+			amount=amount,
+			qty=1,
+			rate=amount,
+			description=description,
+			reservation=doc.reservation,
+		)
+		return doc, target, child
+
+	def assert_historical_move_unresolved(self, kind, amount):
+		from kamra.patches.v48.normalise_blank_stay_date_charges import execute
+
+		doc, target, child = self.historical_move(kind, amount)
+		move_day = audit_report._period(doc.property, "Day", SECOND, SECOND, 1)
+		self.assertEqual(move_day["departmental_reconciliation"]["variance"], 0)
+		self.assert_unresolved(doc, [child], "historical transfer or split")
+
+		# A second indistinguishable destination debit is just as uncertain.
+		# A different amount in the same folio is still eligible for repair.
+		description = frappe.db.get_value("Folio Charge", child, "description")
+		duplicate = self.charge(target, billed=SECOND, amount=amount, description=description)
+		other = self.charge(target, billed=SECOND, amount=amount + 1, description=description)
+		preview = execute(dry_run=True, folio=target.name)
+		self.assertEqual([r["charge"] for r in preview["candidates"]], [other])
+		self.assertEqual({r["charge"] for r in preview["skipped"]}, {child, duplicate})
+
+	def test_historical_transfer_without_receipts_preserves_move_day_proof(self):
+		self.assert_historical_move_unresolved("TRANSFER", 100)
+
+	def test_historical_partial_split_without_lineage_preserves_move_day_proof(self):
+		self.assert_historical_move_unresolved("SPLIT", 40)
