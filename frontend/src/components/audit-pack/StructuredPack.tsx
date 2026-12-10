@@ -111,6 +111,18 @@ export function PackOutlets({p, periodKey = "day"}: {p: Pack; periodKey?: "day" 
   </>
 }
 
+export function OpeningReceiptWarning({ period, proof }: {period?: Pack; proof?: Pack}) {
+  const sources = [period, proof]
+  const ids = [...new Set<string>(sources.flatMap(source => source?.opening_receipts_to_reconcile ?? []))]
+  if (!ids.length && !sources.some(source => source?.warnings?.includes("opening_receipt_reconciliation_required"))) {
+    return null
+  }
+  return <aside className="my-2 rounded-lg border border-warning bg-warning-subtle p-3">
+    <strong>{t("Opening receipts require reconciliation")}</strong>
+    {ids.length > 0 && <div>{ids.join(", ")}</div>}
+  </aside>
+}
+
 export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}) {
   const fields = [
     ["deferral_movement", "Deferral movement", "lhs"],
@@ -119,7 +131,8 @@ export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}
   ]
   const rows = proof.bridge_rows ?? fields.filter(([key]) => proof[key] != null)
     .map(([key, name, side]) => ({name, side, amount: proof[key]}))
-  return <Table title="Settlement" rows={rows} fields="name side amount" currency={currency} />
+  return <Table title="Settlement" rows={rows.map((row: Pack) => ({...row, name: t(row.name)}))}
+    fields="name side amount" currency={currency} />
 }
 
 function OriginalSections({p}: {p: Pack}) {
@@ -800,11 +813,12 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
                 <Table title="Departmental reconciliation" rows={[dept]} fields="net tax gross pass_through lhs" />
                 <Table title="Settlement" rows={[dept]} fields="payments city_receipts city_transfers write_offs delta_g delta_a delta_x delta_d delta_k net_ledger_movement rhs variance status" />
                 {p.version >= 3 && <ProofBridge proof={dept} currency={p.currency} />}
-                {dept.package_entitlement && <Table title="Package entitlement ledger" rows={[dept.package_entitlement]} fields="opening movement closing" />}
               </>
             ) : (
               status("Unverified", t("Departmental reconciliation unavailable"))
             )}
+            <OpeningReceiptWarning period={r} proof={dept} />
+            {dept?.package_entitlement && <Table title="Package entitlement ledger" rows={[dept.package_entitlement]} fields="opening movement closing" />}
             {warning(r.outlet_warning)}
             <Table
               title="Gross + allowance = direct tenders + room postings + house postings"

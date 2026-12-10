@@ -697,7 +697,7 @@ def _post_deposit(property: str, item: dict, bd: str):
 	})
 	_recalculate(doc)
 	doc.save(ignore_permissions=True)
-	record_payment_ledger(doc, row.as_dict())
+	record_payment_ledger(doc, row.as_dict(), opening_deposit=True)
 	if historical:
 		for reference in dict.fromkeys(item["evidence"]):
 			file = _evidence_file(reference, res.name, doc.name, for_update=True)

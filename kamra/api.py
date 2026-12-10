@@ -1882,7 +1882,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		folio=doc.name, reference=reference, notes=fx_note, session=sess,
 		tender_validated=True, currency=pay.currency, fx_amount=float(pay.fx_amount or 0))
 	from kamra import ledger as _ledger_mod
-	_ledger_mod.record_payment_ledger(doc, pay.as_dict(), session=sess)
+	_ledger_mod.record_payment_ledger(doc, pay.as_dict(), session=sess, ordinary_receipt=True)
 	if (
 		prev_grand is not None
 		and abs(float(doc.grand_total or 0) - float(prev_grand)) > 1e-9

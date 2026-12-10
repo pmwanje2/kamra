@@ -4,9 +4,13 @@ import frappe
 from kamra import api, folio
 from kamra.room_statistics import posted_rooms
 from kamra.tests.audit_fixtures import (
-	PROP_A, AuditTestCase, make_property, make_reservation, make_room, make_room_type,
+	PROP_A,
+	AuditTestCase,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
 )
-
 
 BUSINESS_DAY = "2026-11-26"
 FUTURE_NIGHT = "2026-11-30"
@@ -42,8 +46,9 @@ class TestFolioNightDates(AuditTestCase):
 		booked = posted_rooms(PROP_A, BUSINESS_DAY, BUSINESS_DAY)
 		stayed = posted_rooms(PROP_A, FUTURE_NIGHT, FUTURE_NIGHT)
 		self.assertEqual((booked["rooms_sold"], stayed["rooms_sold"]), (0, 1))
-		self.assertGreater(booked["room_revenue"], 0)
-		self.assertEqual(stayed["room_revenue"], 0)
+		# Revenue belongs to the service night even when the ledger bills earlier.
+		self.assertEqual(booked["room_revenue"], 0)
+		self.assertGreater(stayed["room_revenue"], 0)
 		self.assertFalse(folio.post_room_night(res, FUTURE_NIGHT))
 		self.assertEqual(folio.post_remaining_nights(res), 4)
 		self.assertEqual(folio.post_remaining_nights(res), 0)

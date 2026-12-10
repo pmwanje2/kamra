@@ -3297,6 +3297,7 @@ Audit Status History,Historique des statuts pour l’audit
 Transferred Charge,Frais transférés
 Transferred Source Reference,Référence de l’écriture d’origine transférée
 Transferred Source Total,Total de l’écriture d’origine transférée
+Reconcile the missing original payment credit before posting its reversal.,Rapprochez le crédit du paiement d’origine manquant avant de comptabiliser sa contrepassation.
 Reconcile the missing ledger posting before transferring this charge.,Rapprochez l’écriture comptable manquante avant de transférer ces frais.
 Fixed Charges Amount,Montant des frais fixes
 Package Elements Amount,Montant des éléments du forfait

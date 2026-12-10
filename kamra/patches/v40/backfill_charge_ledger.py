@@ -123,7 +123,12 @@ def _true_up(folio, source_name, diff, label):
 def execute():
 	if not frappe.db.table_exists("Folio Ledger Entry"):
 		return
-	from kamra.ledger import record_charge_ledger, record_payment_ledger
+	from kamra.ledger import (
+		_classify_historical_advance,
+		posted_payment_snapshots,
+		record_charge_ledger,
+		record_payment_ledger,
+	)
 
 	for row in _orphaned_entries():
 		_true_up(row.folio, row.source_name, row.net, "BACKFILL line gone")
@@ -143,6 +148,7 @@ def execute():
 		                     business_date=str(row.posting_date)
 		                     if row.posting_date else None)
 
+	snapshots = None
 	for row in frappe.db.sql(
 		"""
 		SELECT p.name, p.parent, p.posting_date
@@ -157,10 +163,23 @@ def execute():
 	):
 		if folio is None or folio.name != row.parent:
 			folio = frappe.get_doc("Folio", row.parent)
+			snapshots = None
 		payment = next((p for p in folio.payments if p.name == row.name), None)
 		if not payment:
 			continue
-		record_payment_ledger(folio, payment.as_dict())
+		description = None
+		if (
+			payment.payment_kind == "Advance"
+			and payment.amount > 0
+			and not payment.transfer_group_key
+			and not payment.repost_of
+		):
+			if snapshots is None:
+				snapshots = posted_payment_snapshots(folio.name)
+			description = _classify_historical_advance(
+				payment, folio.reservation, snapshots.get(payment.name)
+			)
+		record_payment_ledger(folio, payment.as_dict(), description=description)
 		if row.posting_date:
 			entry = frappe.db.get_value(
 				"Folio Ledger Entry",
