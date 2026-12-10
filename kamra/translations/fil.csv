@@ -244,3 +244,5 @@ A reason is required to sign off this date change. It goes on the record.,Kinaka
 Supervisor PIN is required to sign off this date change.,Kinakailangan ang PIN ng supervisor upang aprubahan ang pagbabagong ito ng petsa.
 {0} cannot approve this. A Finance or Hotel Admin user must sign this off.,Hindi maaaring aprubahan ito ni {0}. Kinakailangang lagdaan ito ng Finance o Hotel Admin.
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Ang pagbabagong ito ng petsa ay may kasamang na-credit na saradong invoice at dapat aprubahan ng Finance o Hotel Admin.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Ang gabi ng {0} ay nasa invoice {1} na naibigay na. Kailangang beripikahin ng Finance ang credit note at gawin ang pagbabagong ito.
+Could not preview date change for this room.,Hindi ma-preview ang pagbabago ng petsa para sa kuwartong ito.

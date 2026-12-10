@@ -176,3 +176,5 @@ A reason is required to sign off this date change. It goes on the record.,Für d
 Supervisor PIN is required to sign off this date change.,Für die Freigabe dieser Datumsänderung ist eine Vorgesetzten-PIN erforderlich.
 {0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} kann dies nicht genehmigen. Ein Finanz- oder Hotel-Admin-Benutzer muss dies freigeben.
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Diese Datumsänderung betrifft eine gutgeschriebene abgeschlossene Rechnung und muss von der Buchhaltung oder einem Hotel-Admin freigegeben werden.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Die Nacht vom {0} steht auf der bereits ausgestellten Rechnung {1}. Die Finanzabteilung muss die Gutschrift prüfen und diese Änderung vornehmen.
+Could not preview date change for this room.,Die Vorschau der Datumsänderung für dieses Zimmer konnte nicht geladen werden.

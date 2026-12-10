@@ -15891,13 +15891,18 @@ def group_amend_preview(group_booking: str, check_in_date: str,
 			resp = getattr(frappe.local, "response", None)
 			if isinstance(resp, dict):
 				resp.pop("refusal", None)
+			if isinstance(exc, frappe.ValidationError):
+				err_msg = str(exc)
+			else:
+				frappe.log_error(title=f"Group amend preview failed for {r.name}")
+				err_msg = _("Could not preview date change for this room.")
 			err_row = {
 				"reservation": r.name,
 				"guest_name": doc.guest_name,
 				"room": doc.room,
 				"old_check_in": str(orig_in),
 				"old_check_out": str(orig_out),
-				"error": str(exc),
+				"error": err_msg,
 				"billed_nights": None,
 				"credit_total": 0,
 				"blocked": [],

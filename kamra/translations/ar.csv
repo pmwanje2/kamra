@@ -3326,3 +3326,5 @@ A reason is required to sign off this date change. It goes on the record.,يلز
 Supervisor PIN is required to sign off this date change.,رمز PIN للمشرف مطلوب لاعتماد تغيير التاريخ هذا.
 {0} cannot approve this. A Finance or Hotel Admin user must sign this off.,لا يمكن لـ {0} اعتماد هذا. يجب أن يوقّع عليه مستخدم المالية أو مدير الفندق.
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,يتعلق تغيير التاريخ هذا بفاتورة مغلقة تم إصدار إشعار دائن لها ويجب اعتماده من المالية أو مدير الفندق.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",ليلة {0} مدرجة في الفاتورة {1} الصادرة بالفعل. يجب على قسم المالية التحقق من إشعار الدائن وإجراء هذا التغيير.
+Could not preview date change for this room.,تعذّرت معاينة تغيير التواريخ لهذه الغرفة.

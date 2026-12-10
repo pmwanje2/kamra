@@ -431,10 +431,13 @@ def _other_stays_orphaned_gross_on_folio(
 	line_tax_fn=_fallback_line_tax,
 ) -> Decimal:
 	"""Sum gross of standing night charges on ``folio_name`` belonging to OTHER reservations
-	whose service night already lies outside that reservation's current stay window.
+	whose service night already lies outside that reservation's current stay window, or whose
+	reservation is Cancelled or No Show (all standing night charges treated as orphaned,
+	failing closed so one credit note on a shared folio cannot settle two stays).
 
-	Prevents one credit note on a shared closed folio (e.g. a Group Master or Company folio)
-	from covering multiple stays' orphaned nights (R1 P1-2).
+	When ``lock=True``, locks only ``tabFolio Charge`` rows on this already-locked folio and
+	reads ``tabReservation`` dates/status in a separate non-locking query so lock order
+	(Property -> Reservations -> Group -> Folios) is never violated.
 	"""
 	if not folio_name:
 		return Decimal(0)
@@ -446,6 +449,7 @@ def _other_stays_orphaned_gross_on_folio(
 	has_source_ref = bool(get_meta and get_meta("Folio Charge").has_field("source_ref"))
 	source_ref_col = "fc.source_ref" if has_source_ref else "NULL AS source_ref"
 
+	folio_res = frappe.db.get_value("Folio", folio_name, "reservation") or ""
 	sql = f"""
 		SELECT
 			fc.name, fc.parent AS folio, fc.posting_date, fc.stay_date,
@@ -453,39 +457,62 @@ def _other_stays_orphaned_gross_on_folio(
 			fc.tax_as_posted, fc.total, fc.auto_posted,
 			fc.idempotency_key, fc.fixed_charge_key,
 			fc.native_pos_order, {source_ref_col},
-			r.name AS other_reservation,
-			r.check_in_date AS other_check_in_date,
-			r.check_out_date AS other_check_out_date
+			fc.reservation AS line_reservation
 		FROM `tabFolio Charge` fc
-		JOIN `tabFolio` f ON f.name = fc.parent
-		JOIN `tabReservation` r ON r.name = COALESCE(NULLIF(fc.reservation, ''), f.reservation)
 		WHERE fc.parent = %(folio)s
-		  AND r.name != %(exclude_res)s
 		  AND fc.auto_posted = 1
 		  AND {not_voided}
-		ORDER BY r.name ASC, fc.idx ASC, fc.name ASC
+		ORDER BY fc.idx ASC, fc.name ASC
 	""" + (" FOR UPDATE" if lock else "")
-	rows = frappe.db.sql(sql, {"folio": folio_name, "exclude_res": exclude_res_name}, as_dict=True)
+	rows = frappe.db.sql(sql, {"folio": folio_name}, as_dict=True)
 	excluded = set(exclude_names or ())
-	total = Decimal(0)
+
+	candidate_rows = []
+	other_res_names: set[str] = set()
 	for row in rows or ():
 		if not isinstance(row, dict):
 			continue
 		if row.get("name") in excluded:
 			continue
-		other_res = row.get("other_reservation") or ""
+		other_res = row.get("line_reservation") or row.get("other_reservation") or folio_res
 		if not other_res or other_res == exclude_res_name:
 			continue
-		other_in = row.get("other_check_in_date")
-		other_out = row.get("other_check_out_date")
-		if not other_in or not other_out:
+		candidate_rows.append((other_res, row))
+		other_res_names.add(other_res)
+
+	if not candidate_rows:
+		return Decimal(0)
+
+	res_rows = frappe.db.sql(
+		"""
+		SELECT name, check_in_date, check_out_date, status
+		FROM `tabReservation`
+		WHERE name IN %(names)s
+		""",
+		{"names": tuple(sorted(other_res_names))},
+		as_dict=True,
+	)
+	res_meta = {
+		r["name"]: r for r in (res_rows or ()) if isinstance(r, dict) and r.get("name")
+	}
+
+	total = Decimal(0)
+	for other_res, row in candidate_rows:
+		meta = res_meta.get(other_res)
+		if not meta:
 			continue
 		night = _classify_night_charge(row)
 		if night is None:
 			continue
-		o_start, o_end = window(other_in, other_out)
-		if o_start <= night < o_end:
-			continue
+		status = (meta.get("status") or "").strip()
+		if status not in ("Cancelled", "No Show"):
+			other_in = meta.get("check_in_date")
+			other_out = meta.get("check_out_date")
+			if not other_in or not other_out:
+				continue
+			o_start, o_end = window(other_in, other_out)
+			if o_start <= night < o_end:
+				continue
 		amt = _dec(row.get("amount"))
 		total += amt + line_tax_fn(row, amt)
 	return total
@@ -508,8 +535,10 @@ def _erp_credit_note_coverage(
 
 	req_q = _quantize(required_gross, unit)
 
+	can_read_sinv = False
 	pos = None
 	if frappe.has_permission("Sales Invoice", ptype="read"):
+		can_read_sinv = True
 		positions_fn = getattr(folio_mod, "credit_note_positions", None)
 		if callable(positions_fn):
 			positions = positions_fn(
@@ -523,7 +552,13 @@ def _erp_credit_note_coverage(
 				pos = positions[0]
 
 	if not pos:
-		return {"covered": False, "credited_amount": Decimal(0), "credit_notes": [], "sales_invoice": sinv}
+		return {
+			"covered": False,
+			"credited_amount": Decimal(0),
+			"credit_notes": [],
+			"sales_invoice": sinv,
+			"unreadable_credit_notes": not can_read_sinv,
+		}
 
 	credited = _quantize(_dec(pos.get("credited_amount")), unit)
 	notes = [str(n) for n in (pos.get("credit_notes") or []) if n]
@@ -782,6 +817,7 @@ def plan(
 			closed_entries_by_folio[e["folio"]].append(e)
 
 	credit_note_by_folio: dict[str, dict] = {}
+	unreadable_erp_cn_folios: set[str] = set()
 	credit_note_token_triples: list[tuple[str, str, str]] = []
 	has_settled_elsewhere = False
 	for fname, f_entries in sorted(closed_entries_by_folio.items()):
@@ -814,6 +850,8 @@ def plan(
 				item["settled_elsewhere"] = True
 			for cn in cov["credit_notes"]:
 				credit_note_token_triples.append((fname, cn, _dec_str(cov["credited_amount"])))
+		elif cov.get("unreadable_credit_notes"):
+			unreadable_erp_cn_folios.add(fname)
 
 	nights_map: dict[str, dict] = {}
 	by_folio_map: dict[str, dict] = {}
@@ -876,7 +914,7 @@ def plan(
 		f_bucket["rows"].append(e["name"])
 
 		if e["closed"] and not e["settled_elsewhere"]:
-			blocked.append({
+			block_entry = {
 				"code": "KMR-STAY-003",
 				"reason": "closed_folio",
 				"folio": e["folio"],
@@ -886,7 +924,10 @@ def plan(
 				"line": e["name"],
 				"amount": _money_out(_quantize(e["total"], unit), places),
 				"_amount_dec": e["total"],
-			})
+			}
+			if e["folio"] in unreadable_erp_cn_folios:
+				block_entry["unreadable_credit_notes"] = True
+			blocked.append(block_entry)
 		elif e["shared"] and e["state"] == "audited":
 			blocked.append({
 				"code": "KMR-STAY-004",
@@ -1508,7 +1549,11 @@ def guard(doc) -> None:
 				)
 				dates_label = ", ".join(sorted({b["night"] for b in folio_blocks}))
 				amt_text = _format_currency_amount(doc.property, folio_total)
-				if closed_block.get("invoice_number"):
+				if any(b.get("unreadable_credit_notes") for b in folio_blocks) and closed_block.get("invoice_number"):
+					msg = _(
+						"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change."
+					).format(dates_label, closed_block["invoice_number"])
+				elif closed_block.get("invoice_number"):
 					msg = _(
 						"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates."
 					).format(dates_label, closed_block["invoice_number"], amt_text)

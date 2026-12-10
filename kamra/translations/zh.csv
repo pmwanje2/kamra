@@ -2507,3 +2507,5 @@ A reason is required to sign off this date change. It goes on the record.,批准
 Supervisor PIN is required to sign off this date change.,批准此日期变更需要输入主管 PIN 码。
 {0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} 无权批准此操作。必须由财务或酒店管理员签批。
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,此日期变更涉及已冲红的结账发票，必须由财务或酒店管理员签批。
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",{0} 的房晚位于已开具的发票 {1} 上。必须由财务核实贷项通知单后再进行此更改。
+Could not preview date change for this room.,无法预览此房间的日期更改。

@@ -176,3 +176,5 @@ A reason is required to sign off this date change. It goes on the record.,Alasan
 Supervisor PIN is required to sign off this date change.,PIN supervisor diperlukan untuk menyetujui perubahan tanggal ini.
 {0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} tidak dapat menyetujui ini. Pengguna Keuangan atau Admin Hotel harus menyetujuinya.
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Perubahan tanggal ini melibatkan faktur tertutup yang telah dikreditkan dan harus disetujui oleh Keuangan atau Admin Hotel.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Malam tanggal {0} tercatat pada faktur {1} yang sudah diterbitkan. Tim Keuangan harus memverifikasi nota kredit dan melakukan perubahan ini.
+Could not preview date change for this room.,Tidak dapat menampilkan pratinjau perubahan tanggal untuk kamar ini.
