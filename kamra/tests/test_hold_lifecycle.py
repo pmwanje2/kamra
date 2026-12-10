@@ -14,6 +14,7 @@ and inside a live Frappe v16 bench (`bench run-tests --module kamra.tests.test_h
 
 from __future__ import annotations
 
+import ast
 import datetime as dt
 import importlib
 import json
@@ -126,6 +127,11 @@ class _FakeDoc(_AttrDict):
 		doctype = self.get("doctype")
 		if doctype == "Reservation" and self.get("name"):
 			self._store["reservations"][self["name"]] = dict(self)
+		elif doctype == "Guest Alert" and self.get("name"):
+			for idx, alert in enumerate(self._store["alerts"]):
+				if alert.get("name") == self["name"]:
+					self._store["alerts"][idx] = dict(self)
+					break
 		return self
 
 	def insert(self, ignore_permissions=False):
@@ -271,12 +277,13 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 
 	frappe_mod.throw = _throw
 
-	def _log_error(title="", message="", reference_doctype=None, reference_name=None):
+	def _log_error(title="", message="", reference_doctype=None, reference_name=None, defer_insert=False):
 		store["error_logs"].append({
 			"title": title,
 			"message": message,
 			"reference_doctype": reference_doctype,
 			"reference_name": reference_name,
+			"defer_insert": defer_insert,
 		})
 
 	frappe_mod.log_error = _log_error
@@ -431,6 +438,11 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 			if not prop:
 				raise _DoesNotExistError(f"Property {name} not found")
 			return _FakeDoc({"doctype": "Property", **prop}, store)
+		if arg1 == "Guest Alert":
+			alert = next((a for a in store["alerts"] if a.get("name") == name), None)
+			if not alert:
+				raise _DoesNotExistError(f"Guest Alert {name} not found")
+			return _FakeDoc({"doctype": "Guest Alert", **alert}, store)
 		raise _DoesNotExistError(f"{arg1} {name} not found")
 
 	def _get_all(doctype, filters=None, fields=None, pluck=None, order_by=None, limit=None, limit_page_length=None, distinct=False):
@@ -1587,6 +1599,314 @@ if not _HAS_FRAPPE:
 						)
 					self.assertEqual(len(store["groups"]), before_groups)
 
+		def test_p2_a_online_hold_expiry_uses_property_clock(self):
+			"""P2-A: Online Pending Payment hold_expires_on uses property clock (not site clock).
+
+			Reproduces Asia/Kolkata site (19:38) vs Asia/Tokyo property (23:08):
+			a fresh 120-minute online hold must expire at 01:08 next day (Tokyo local),
+			not 21:38 (site clock), so expire_holds() does not immediately cancel it
+			and desk confirm succeeds without KMR-HOLD-002.
+			"""
+			_, store, _, modules = self._load(now=dt.datetime(2026, 12, 10, 19, 38, 0))
+			store["system_timezone"] = "Asia/Kolkata"
+			store["properties"]["PROP-TYO"] = {
+				**store["properties"]["PROP-1"],
+				"name": "PROP-TYO",
+				"timezone": "Asia/Tokyo",
+				"hold_minutes": 120,
+			}
+			store["properties"]["PROP-NO-TZ"] = {
+				**store["properties"]["PROP-1"],
+				"name": "PROP-NO-TZ",
+				"timezone": "",
+				"hold_minutes": 120,
+			}
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				api = importlib.import_module("kamra.api")
+
+				# Tokyo local time is 23:08; +120 min is 2026-12-11 01:08:00
+				status, expiry = rs.resolve_instant_status(
+					advance_due=500.0,
+					hold_minutes=120,
+					property="PROP-TYO",
+				)
+				self.assertEqual(status, "Pending Payment")
+				self.assertEqual(_parse_datetime(expiry), dt.datetime(2026, 12, 11, 1, 8, 0))
+				self.assertEqual(
+					_parse_datetime(rs.hold_expiry(120, property="PROP-TYO")),
+					dt.datetime(2026, 12, 11, 1, 8, 0),
+				)
+
+				# Fallback to site clock only when property is None or has no timezone
+				self.assertEqual(
+					_parse_datetime(rs.hold_expiry(120, property=None)),
+					dt.datetime(2026, 12, 10, 21, 38, 0),
+				)
+				self.assertEqual(
+					_parse_datetime(rs.hold_expiry(120, property="PROP-NO-TZ")),
+					dt.datetime(2026, 12, 10, 21, 38, 0),
+				)
+
+				# Fresh online hold must survive expire_holds() and confirm cleanly
+				self._seed_res(
+					store,
+					"RES-TYO-ONLINE",
+					property="PROP-TYO",
+					status="Pending Payment",
+					advance_paid=0.0,
+					hold_expires_on=expiry,
+				)
+				out = rs.expire_holds()
+				self.assertEqual(out["expired"], 0)
+				self.assertEqual(store["reservations"]["RES-TYO-ONLINE"]["status"], "Pending Payment")
+
+				conf = api.confirm_pending_reservation("RES-TYO-ONLINE")
+				self.assertEqual(conf["status"], "Confirmed")
+				self.assertIsNone(store["reservations"]["RES-TYO-ONLINE"]["hold_expires_on"])
+
+			# Both booking-engine and direct-cart callers must pass property= to resolve_instant_status
+			for rel_path in ("public_api.py", "direct_booking_cart.py"):
+				tree = ast.parse((KAMRA / rel_path).read_text())
+				calls = [
+					node
+					for node in ast.walk(tree)
+					if isinstance(node, ast.Call)
+					and isinstance(node.func, ast.Name)
+					and node.func.id == "resolve_instant_status"
+				]
+				self.assertTrue(calls, f"Expected resolve_instant_status call in {rel_path}")
+				for call in calls:
+					self.assertTrue(
+						any(kw.arg == "property" for kw in call.keywords),
+						f"{rel_path}:{call.lineno} must pass property= to resolve_instant_status",
+					)
+
+		def test_p3_2_kmr_hold_006_alert_lifecycle_and_open_hold_scoping(self):
+			"""P3-2: KMR-HOLD-006 alerts resolve on confirm/extend/cancel/refund and skip list ignores closed stays."""
+			frappe_mod, store, _, modules = self._load()
+
+			def _add_alert(res_name: str, alert_name: str):
+				store["alerts"].append({
+					"name": alert_name,
+					"property": "PROP-1",
+					"scope": "Reservation",
+					"reservation": res_name,
+					"guest": "GUEST-1",
+					"trigger_area": "Reservation",
+					"severity": "Warning",
+					"alert_code": "KMR-HOLD-006",
+					"display_mode": "Until Resolved",
+					"status": "Active",
+					"message": "KMR-HOLD-006: Hold expired with USD 200.00 paid.",
+				})
+
+			def _alert_status(alert_name: str) -> str:
+				return next(a["status"] for a in store["alerts"] if a["name"] == alert_name)
+
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				api = importlib.import_module("kamra.api")
+
+				# (a) _alerted_money_held_reservations includes ONLY open Held/Pending Payment holds
+				self._seed_res(store, "RES-OPEN-H", status="Held", advance_paid=200.0)
+				_add_alert("RES-OPEN-H", "ALT-OPEN-H")
+
+				self._seed_res(store, "RES-OPEN-PP", status="Pending Payment", advance_paid=0.0)
+				store["security_deposits"]["RES-OPEN-PP"] = {
+					"name": "SD-OPEN-PP",
+					"reservation": "RES-OPEN-PP",
+					"collected_amount": 500.0,
+					"withheld_amount": 0.0,
+					"refunded_amount": 0.0,
+					"balance": 500.0,
+				}
+				_add_alert("RES-OPEN-PP", "ALT-OPEN-PP")
+
+				self._seed_res(store, "RES-CONF-STALE", status="Confirmed", advance_paid=200.0)
+				store["security_deposits"]["RES-CONF-STALE"] = {
+					"name": "SD-CONF-STALE",
+					"reservation": "RES-CONF-STALE",
+					"collected_amount": 500.0,
+					"withheld_amount": 0.0,
+					"refunded_amount": 0.0,
+					"balance": 500.0,
+				}
+				_add_alert("RES-CONF-STALE", "ALT-CONF-STALE")
+
+				self._seed_res(store, "RES-CXL-STALE", status="Cancelled", advance_paid=200.0)
+				_add_alert("RES-CXL-STALE", "ALT-CXL-STALE")
+
+				self.assertEqual(
+					rs._alerted_money_held_reservations(),
+					{"RES-OPEN-H", "RES-OPEN-PP"},
+				)
+
+				# (b) confirm_pending_reservation resolves active KMR-HOLD-006 alert
+				self._seed_res(
+					store,
+					"RES-CONFIRM-ALT",
+					status="Held",
+					advance_paid=200.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				_add_alert("RES-CONFIRM-ALT", "ALT-CONFIRM")
+				conf = api.confirm_pending_reservation("RES-CONFIRM-ALT")
+				self.assertEqual(conf["status"], "Confirmed")
+				self.assertEqual(_alert_status("ALT-CONFIRM"), "Resolved")
+				conf_alert = next(a for a in store["alerts"] if a["name"] == "ALT-CONFIRM")
+				self.assertTrue(conf_alert.get("resolved_by"))
+				self.assertIsNotNone(conf_alert.get("resolved_at"))
+
+				# (c) _confirm_status auto-confirm on advance resolves active KMR-HOLD-006 alert
+				self._seed_res(store, "RES-AUTOCONF-ALT", status="Held", advance_paid=200.0)
+				_add_alert("RES-AUTOCONF-ALT", "ALT-AUTOCONF")
+				api._confirm_status(frappe_mod.get_doc("Reservation", "RES-AUTOCONF-ALT"))
+				self.assertEqual(store["reservations"]["RES-AUTOCONF-ALT"]["status"], "Confirmed")
+				self.assertEqual(_alert_status("ALT-AUTOCONF"), "Resolved")
+
+				# (d) extend_hold resolves active KMR-HOLD-006 alert
+				self._seed_res(
+					store,
+					"RES-EXTEND-ALT",
+					status="Held",
+					advance_paid=200.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				_add_alert("RES-EXTEND-ALT", "ALT-EXTEND")
+				ext = api.extend_hold("RES-EXTEND-ALT", "2026-12-10 16:00:00")
+				self.assertEqual(ext["reservation"], "RES-EXTEND-ALT")
+				self.assertEqual(_alert_status("ALT-EXTEND"), "Resolved")
+
+				# (e) cancel_reservation / release hold resolves active KMR-HOLD-006 alert
+				self._seed_res(
+					store,
+					"RES-CANCEL-ALT",
+					status="Held",
+					advance_paid=0.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 14, 0, 0),
+				)
+				_add_alert("RES-CANCEL-ALT", "ALT-CANCEL")
+				api.cancel_reservation("RES-CANCEL-ALT", reason="Guest request")
+				self.assertEqual(store["reservations"]["RES-CANCEL-ALT"]["status"], "Cancelled")
+				self.assertEqual(_alert_status("ALT-CANCEL"), "Resolved")
+
+				# (f) Refund resolution helper keeps alert active while funds remain, resolves once net funds == 0
+				self._seed_res(
+					store,
+					"RES-REFUND-ALT",
+					status="Held",
+					advance_paid=0.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				store["security_deposits"]["RES-REFUND-ALT"] = {
+					"name": "SD-REFUND-ALT",
+					"reservation": "RES-REFUND-ALT",
+					"collected_amount": 500.0,
+					"withheld_amount": 0.0,
+					"refunded_amount": 0.0,
+					"balance": 500.0,
+				}
+				_add_alert("RES-REFUND-ALT", "ALT-REFUND")
+				rs.resolve_paid_hold_expiry_alerts_if_unfunded("RES-REFUND-ALT", note="Advance refunded")
+				self.assertEqual(_alert_status("ALT-REFUND"), "Active")
+				store["security_deposits"]["RES-REFUND-ALT"].update({"refunded_amount": 500.0, "balance": 0.0})
+				rs.resolve_paid_hold_expiry_alerts_if_unfunded("RES-REFUND-ALT", note="Security deposit refunded")
+				self.assertEqual(_alert_status("ALT-REFUND"), "Resolved")
+
+				# (g) expire_holds resolves lingering KMR-HOLD-006 alert when auto-cancelling an unfunded hold
+				self._seed_res(
+					store,
+					"RES-EXP-ALT",
+					status="Held",
+					advance_paid=0.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				_add_alert("RES-EXP-ALT", "ALT-EXP")
+				out = rs.expire_holds()
+				self.assertGreaterEqual(out["expired"], 1)
+				self.assertEqual(store["reservations"]["RES-EXP-ALT"]["status"], "Cancelled")
+				self.assertEqual(_alert_status("ALT-EXP"), "Resolved")
+
+			# Verify refund call sites wire alert resolution
+			for rel_path, fn_name in (
+				("api.py", "_refund_folio_payment"),
+				("deposit.py", "refund_deposit"),
+				("folio.py", "reconcile_reservation_advance"),
+			):
+				tree = ast.parse((KAMRA / rel_path).read_text())
+				fn = next(
+					(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn_name),
+					None,
+				)
+				self.assertIsNotNone(fn, f"Missing {fn_name} in {rel_path}")
+				called = {
+					n.func.id
+					for n in ast.walk(fn)
+					if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+				}
+				self.assertIn(
+					"resolve_paid_hold_expiry_alerts_if_unfunded",
+					called,
+					f"{rel_path}:{fn_name} must call resolve_paid_hold_expiry_alerts_if_unfunded",
+				)
+
+		def test_p3_6_confirm_pending_reservation_survives_deposit_sync_failure(self):
+			"""P3-6: Display-only deposit errors in confirm_pending_reservation must not roll back confirm."""
+			_, store, _, modules = self._load()
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				deposit_mod = sys.modules["kamra.deposit"]
+
+				self._seed_res(
+					store,
+					"RES-DEP-ERR-1",
+					status="Held",
+					advance_paid=200.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 12, 0, 0),
+				)
+				with patch.object(
+					deposit_mod,
+					"ensure_deposit_for_reservation",
+					side_effect=RuntimeError("deposit policy exploded"),
+				):
+					out = api.confirm_pending_reservation("RES-DEP-ERR-1")
+				self.assertEqual(out["reservation"], "RES-DEP-ERR-1")
+				self.assertEqual(out["status"], "Confirmed")
+				self.assertIsNone(out["deposit_state"])
+				self.assertEqual(store["reservations"]["RES-DEP-ERR-1"]["status"], "Confirmed")
+				self.assertIsNone(store["reservations"]["RES-DEP-ERR-1"]["hold_expires_on"])
+				self.assertTrue(
+					any(
+						e.get("reference_name") == "RES-DEP-ERR-1" and e.get("defer_insert") is True
+						for e in store["error_logs"]
+					),
+					f"Expected deferred error log for RES-DEP-ERR-1, got {store['error_logs']}",
+				)
+
+				self._seed_res(
+					store,
+					"RES-DEP-ERR-2",
+					status="Held",
+					hold_expires_on=dt.datetime(2026, 12, 10, 12, 0, 0),
+				)
+				with patch.object(
+					deposit_mod,
+					"deposit_state",
+					side_effect=RuntimeError("deposit_state exploded"),
+				):
+					out2 = api.confirm_pending_reservation("RES-DEP-ERR-2")
+				self.assertEqual(out2["reservation"], "RES-DEP-ERR-2")
+				self.assertEqual(out2["status"], "Confirmed")
+				self.assertIsNone(out2["deposit_state"])
+				self.assertTrue(
+					any(
+						e.get("reference_name") == "RES-DEP-ERR-2" and e.get("defer_insert") is True
+						for e in store["error_logs"]
+					),
+					f"Expected deferred error log for RES-DEP-ERR-2, got {store['error_logs']}",
+				)
+
 
 if _HAS_FRAPPE:
 
@@ -1658,6 +1978,17 @@ if _HAS_FRAPPE:
 			self.assertTrue(
 				frappe.db.exists("Guest Alert", {"reservation": paid.name, "alert_code": "KMR-HOLD-006"})
 			)
+			# P3-2: Confirming the alerted paid hold resolves its KMR-HOLD-006 alert
+			from kamra import api
+
+			conf_paid = api.confirm_pending_reservation(paid.name)
+			self.assertEqual(conf_paid["status"], "Confirmed")
+			self.assertFalse(
+				frappe.db.exists(
+					"Guest Alert",
+					{"reservation": paid.name, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")},
+				)
+			)
 
 		def test_r1_fixes_money_held_expired_refunded_sd_and_same_day_clamp(self):
 			from kamra import api
@@ -1676,19 +2007,30 @@ if _HAS_FRAPPE:
 			self.assertEqual(ext["reservation"], paid_exp_ext.name)
 
 			# P1-2: Refunded Security Deposit (balance=0) allows release and expire_holds
+			# Reuse the Security Deposit auto-created by Reservation.after_insert (unique on reservation)
 			sd_res = make_reservation(PROP_A, self.rt, d(12), d(14), status="Held", room=self.r1)
 			frappe.db.set_value("Reservation", sd_res.name, "hold_expires_on", past)
-			frappe.get_doc({
-				"doctype": "Security Deposit",
-				"reservation": sd_res.name,
-				"property": PROP_A,
-				"guest": sd_res.guest,
-				"status": "Refunded",
-				"required_amount": 500,
-				"collected_amount": 500,
-				"refunded_amount": 500,
-				"withheld_amount": 0,
-			}).insert(ignore_permissions=True)
+			sd_name = frappe.db.get_value("Security Deposit", {"reservation": sd_res.name}, "name")
+			if sd_name:
+				sd_doc = frappe.get_doc("Security Deposit", sd_name)
+			else:
+				sd_doc = frappe.get_doc({
+					"doctype": "Security Deposit",
+					"reservation": sd_res.name,
+					"property": PROP_A,
+					"guest": sd_res.guest,
+					"required_amount": 500,
+				})
+			sd_doc.status = "Refunded"
+			sd_doc.required_amount = 500
+			sd_doc.collected_amount = 500
+			sd_doc.refunded_amount = 500
+			sd_doc.withheld_amount = 0
+			sd_doc.balance = 0
+			if sd_name:
+				sd_doc.save(ignore_permissions=True)
+			else:
+				sd_doc.insert(ignore_permissions=True)
 			self.assertEqual(hold_money_held(frappe.get_doc("Reservation", sd_res.name)), (False, 0.0))
 			with patch.object(frappe.local.db, "rollback"):
 				out = expire_holds()
@@ -1703,6 +2045,34 @@ if _HAS_FRAPPE:
 				self.assertEqual(omitted, get_datetime(f"{TODAY} 11:00:00"))
 				explicit = desk_hold_expiry(PROP_A, f"{TODAY} 11:00:00", check_in_date=TODAY)
 				self.assertEqual(explicit, omitted)
+
+			# P2-A: Online hold expiry aligns with property timezone (Asia/Tokyo vs Asia/Kolkata site)
+			from kamra.reservation_state import resolve_instant_status
+
+			frappe.db.set_value("Property", PROP_A, "timezone", "Asia/Tokyo")
+			try:
+				with (
+					patch("frappe.utils.get_system_timezone", return_value="Asia/Kolkata"),
+					patch("frappe.utils.now_datetime", return_value=get_datetime(f"{TODAY} 19:38:00")),
+				):
+					st, exp = resolve_instant_status(advance_due=500, hold_minutes=120, property=PROP_A)
+					self.assertEqual(st, "Pending Payment")
+					self.assertEqual(get_datetime(exp), get_datetime(f"{d(1)} 01:08:00"))
+			finally:
+				frappe.db.set_value("Property", PROP_A, "timezone", None)
+
+			# P3-6: confirm_pending_reservation survives display-only deposit sync failure
+			dep_err_res = make_reservation(PROP_A, self.rt, d(12), d(14), status="Held", room=self.r2)
+			frappe.db.set_value("Reservation", dep_err_res.name, "hold_expires_on", add_to_date(now_datetime(), minutes=60))
+			with (
+				patch("kamra.deposit.ensure_deposit_for_reservation", side_effect=RuntimeError("boom")),
+				patch.object(frappe, "log_error") as mock_log,
+			):
+				conf_err = api.confirm_pending_reservation(dep_err_res.name)
+			self.assertEqual(conf_err["status"], "Confirmed")
+			self.assertIsNone(conf_err["deposit_state"])
+			mock_log.assert_called_once()
+			self.assertIs(mock_log.call_args.kwargs.get("defer_insert"), True)
 
 		def test_h6_h7_h8_h9_h10_h11_h12_h13_h14_lifecycle(self):
 			from kamra import api
