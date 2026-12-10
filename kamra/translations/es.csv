@@ -3322,6 +3322,7 @@ Front Desk May Close Day,Recepción puede cerrar el día
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: No puede aprobar su propia caja abierta. Ciérrela o pídale a otro auditor nocturno que lo haga.
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Cerrar el día requiere un Auditor nocturno en este hotel.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Un asistente automatizado no puede anular una comprobación bloqueante del cierre del día. Pida a un Auditor nocturno, Finanzas o Administrador del hotel que la revise y la confirme en la pantalla del hotel. No se modificó nada."
+No public rate,Sin tarifa pública
 {0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} comparte esta habitación y su cuenta del {1} está cerrada. Corrija esa cuenta primero.
 A co-sharer's bill for {0} is closed. Correct that bill first.,La cuenta de un acompañante compartido del {0} está cerrada. Corrija esa cuenta primero.
 Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,No se puede retrasar el check-in de una habitación compartida después de registrar noches. Separe la habitación compartida o ajuste la cuenta primero.

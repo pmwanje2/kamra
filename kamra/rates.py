@@ -144,6 +144,113 @@ def effective_rate_plan_required(property: str, active_plans: list[dict] | None 
 	return bool(get_setting(property, "rate_plan_required")) or all_active_plans_use_tariffs(property, active_plans)
 
 
+def default_overnight_plan(property: str, plans: list[dict] | None = None) -> dict | None:
+	"""Resolve the property's booking default overnight plan, matching `booking_options`."""
+	from kamra.rate_plan_eligibility import plan_sells_stay
+	from kamra.settings import get_setting
+
+	if plans is None:
+		plan_fields = [
+			"name", "rate_plan_name", "code", "is_default",
+			"rate_category", "stay_type", "billing_basis",
+		]
+		meta = frappe.get_meta("Rate Plan")
+		if meta.has_field("custom_tariff_price_list"):
+			plan_fields.extend(("custom_tariff_price_list", "base_rate_plan"))
+		if meta.has_field("currency"):
+			plan_fields.append("currency")
+		plans = frappe.get_all(
+			"Rate Plan",
+			filters={"property": property, "disabled": 0},
+			fields=plan_fields,
+			order_by="rate_plan_name asc, name asc",
+		)
+	raw_required = bool(get_setting(property, "rate_plan_required"))
+	all_tariff = all_active_plans_use_tariffs(property, plans)
+	default_name = booking_default_plan(property, plans, allow_sole=raw_required or all_tariff)
+	if not default_name:
+		return None
+	return next((p for p in plans if p["name"] == default_name and plan_sells_stay(p, 1)), None)
+
+
+def quote_plan_night_rate(
+	property: str,
+	room_type: str,
+	day,
+	rate_plan: str | None,
+	*,
+	adults: int = 2,
+	children: int = 0,
+	inclusive: bool | None = None,
+	home: str | None = None,
+	cache: dict | None = None,
+) -> float | None:
+	"""Quote one night under `rate_plan` through `pricing.quote_with_contract`
+	(the same quote path `rate_options` and `rate_calendar` use). Memoised per
+	`(rate_plan, room_type, date)`. Returns None when no plan applies or the
+	tariff resolver refuses; never falls back to a Room Type shelf `base_price`."""
+	if not rate_plan:
+		return None
+	day_key = str(getdate(day))
+	cache_key = (rate_plan, room_type, day_key, int(adults), int(children), inclusive)
+	if cache is not None and cache_key in cache:
+		return cache[cache_key]
+	from kamra.pricing import (
+		ContractRateRefused,
+		property_currency,
+		quote_with_contract,
+		rates_include_tax,
+		round_rate_amount,
+	)
+
+	next_day = add_days(day_key, 1)
+	try:
+		q = quote_with_contract(
+			property,
+			room_type,
+			day_key,
+			next_day,
+			int(adults),
+			int(children),
+			rate_plan=rate_plan,
+			check_voucher_limits=False,
+		)
+	except ContractRateRefused:
+		rate = None
+	else:
+		if q.get("tariff"):
+			own = {
+				str(night["date"]): night["agreed_rate"]
+				for night in (q["tariff"].get("nights") or [])
+			}
+			rate = float(own.get(day_key, q["agreed_rate"]))
+		else:
+			if inclusive is None:
+				inclusive = bool(rates_include_tax(property))
+			if home is None:
+				home = property_currency(property)
+			acc = q["line_items"][0]
+			if q.get("room_levy_inclusive"):
+				if inclusive:
+					levy_item = next(
+						(item for item in q["line_items"] if item.get("component") == "room_levy"),
+						None,
+					)
+					gross = (
+						acc["amount"]
+						+ acc["tax_amount"]
+						+ (levy_item["amount"] + levy_item["tax_amount"] if levy_item else 0)
+					)
+				else:
+					gross = q.get("tariff_net_total", acc["amount"])
+			else:
+				gross = acc["amount"] + (acc["tax_amount"] if inclusive else 0)
+			rate = float(round_rate_amount(gross, 0, currency=home))
+	if cache is not None:
+		cache[cache_key] = rate
+	return rate
+
+
 @frappe.whitelist()
 @require_roles(*RATE_ROLES, scope={"room_type": "Room Type"})
 def room_type_tariffs(room_type: str):

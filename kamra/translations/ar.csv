@@ -3322,6 +3322,7 @@ Front Desk May Close Day,يسمح للاستقبال بإغلاق اليوم
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: لا يمكنك اعتماد درج النقد المفتوح الخاص بك. أغلقه أو اطلب من مدقق ليلي آخر.
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: إغلاق اليوم يتطلب مدققًا ليليًا في هذا الفندق.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004: لا يمكن للمساعد الآلي تجاوز فحص نهاية اليوم المانع. اطلب من مدقق ليلي أو المالية أو مدير الفندق مراجعته واعتماده من شاشة الفندق. لم يتم تغيير أي شيء.
+No public rate,لا يوجد سعر عام
 {0} shares this room and their bill for {1} is closed. Correct that bill first.,يشارك {0} هذه الغرفة وفاتورته لتاريخ {1} مغلقة. صحّح تلك الفاتورة أولاً.
 A co-sharer's bill for {0} is closed. Correct that bill first.,فاتورة أحد الشركاء في الغرفة لتاريخ {0} مغلقة. صحّح تلك الفاتورة أولاً.
 Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,لا يمكن تأخير تاريخ تسجيل الوصول لغرفة مشتركة بعد ترحيل الليالي. افصل المشاركة أو عدّل الفاتورة المشتركة أولاً.
