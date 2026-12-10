@@ -224,6 +224,8 @@ export interface Check extends TieOutEvidence {
   gl_override_policy_enabled?: boolean
   has_cutoff_close_role?: boolean | null
   can_override_gl_variance?: boolean
+  can_acknowledge?: boolean
+  owns_open_till?: boolean
   total?: number | null
   summary?: ControlTieOutSummary | null
 }
@@ -276,6 +278,9 @@ export interface Session {
 
 export interface EodState {
   can_recover: boolean
+  can_acknowledge?: boolean
+  can_close?: boolean
+  front_desk_may_close_day?: number
   prechecks_source?: string
   prechecks_rebuilt_at?: string
   property: string
@@ -316,6 +321,8 @@ export interface EodState {
 
 export interface OverviewRow {
   can_recover: boolean
+  can_close?: boolean
+  front_desk_may_close_day?: number
   property: string
   property_name: string
   business_date: string

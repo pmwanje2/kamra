@@ -313,6 +313,9 @@ MODULES: tuple[Module, ...] = (
 				       "nightly rate is listed as a rate variance."),
 				S("allow_na_gl_variance_override", "Allow accounting GL variance overrides", "check", 0,
 				  hint="Finance or Hotel Admin can acknowledge a verified accounting GL variance with a reason."),
+				S("front_desk_may_close_day", "Allow Front Desk to close the day", "check", 1, P,
+				  hint="On: Front Desk can close the business date from End of Day. "
+				       "Off: closing the day needs a Night Auditor, Finance, Accounts Manager or Hotel Admin."),
 				S("na_auto_audit_with_blockers", "Scheduled audit when checks block", "select",
 				  "Run and report exceptions",
 				  options=("Run and report exceptions", "Hold and alert"),

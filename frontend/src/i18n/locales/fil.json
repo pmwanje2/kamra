@@ -2165,5 +2165,10 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Naitala ang isang singil sa ibang property. Itama ang pagkakatala dahil hindi ito maaaring aprubahan.",
   "Finance or Night Auditor must run the close.": "Dapat isagawa ng Finance o ng Night Auditor ang pagsasara ng araw.",
   "Accounting is kept in external books.": "Sa mga panlabas na aklat itinatala ang mga transaksiyon sa accounting.",
-  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger."
+  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger.",
+  "Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.": "Kailangan ng Night Auditor, Finance o Hotel Admin upang lampasan ang nakaharang na pagsusuri sa End of Day.",
+  "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Hindi mo maaaring kumpirmahin ang sarili mong bukas na kaha. Isara ito, o magpatulong sa ibang night auditor.",
+  "Closing the day needs a Night Auditor on this hotel.": "Kailangan ng Night Auditor upang isara ang araw sa hotel na ito.",
+  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Lutasin ang {n} nakaharang na pagsusuri, o humiling sa Night Auditor, Finance o Hotel Admin ng eksepsiyon.",
+  "Review": "Suriin"
 }
