@@ -2575,3 +2575,4 @@ A billed night outside the stay dates is on a closed or invoiced folio and canno
 Billed nights fall outside the stay dates. Confirm the reversal before continuing.,存在超出入住日期的已计费房晚。请确认冲回后再继续。
 A reason is required to reverse an audited night. It goes on the record.,冲回已夜审的房晚必须填写原因，该原因将被记入日志。
 Supervisor PIN is required to reverse an audited night.,冲回已夜审的房晚需要主管 PIN 码。
+"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Choose Complimentary to keep the current price, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.",KMR-MOVE-001：此换房操作会更改住宿在 {0} 的折扣或固定房价。请选择「免费」以保留当前价格，或设置新房价（收益经理/酒店管理员）。未执行任何换房。

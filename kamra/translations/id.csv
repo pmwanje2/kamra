@@ -244,3 +244,4 @@ A billed night outside the stay dates is on a closed or invoiced folio and canno
 Billed nights fall outside the stay dates. Confirm the reversal before continuing.,Ada malam yang ditagih di luar tanggal menginap. Konfirmasikan pembalikan sebelum melanjutkan.
 A reason is required to reverse an audited night. It goes on the record.,Alasan diperlukan untuk membalik malam yang sudah diaudit. Alasan ini akan dicatat.
 Supervisor PIN is required to reverse an audited night.,PIN supervisor diperlukan untuk membalik malam yang sudah diaudit.
+"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. Choose Complimentary to keep the current price, or set a new rate (Revenue Manager/Hotel Admin). Nothing was moved.","KMR-MOVE-001: Pemindahan ini akan mengubah diskon atau tarif tetap masa inap pada {0}. Pilih Gratis untuk mempertahankan harga saat ini, atau tetapkan tarif baru (Manajer pendapatan/Admin hotel). Tidak ada yang dipindahkan."
