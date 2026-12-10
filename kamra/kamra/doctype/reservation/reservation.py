@@ -804,6 +804,8 @@ class Reservation(Document):
 		self.validate_check_in_path()
 		self.govern_discount()
 		self.guard_rate_plan()
+		from kamra import stay_window
+		stay_window.guard(self)
 		self.stamp_room_assignment()
 		if self.status == "Checked In" and (not prev_doc or prev_doc.status == "Confirmed"):
 			if not self.room or self._composite_members(for_update=True):
@@ -3291,6 +3293,8 @@ class Reservation(Document):
 				for line in lines:
 					line["description"] += f" · {audit}"
 			post_rate_lines(self, lines)
+		from kamra import stay_window
+		stay_window.apply(self)
 		previous = self.get_doc_before_save()
 		old_status = previous.status if previous else None
 		if self.status == old_status:

@@ -456,15 +456,13 @@ def _adjust_provision(res, row, amount, *, void=False, folios=None):
 
 
 def void_unsold_provisional(res, *, day=None, from_date=None, through=None, keep=()):
-	"""Reverse provisional credits. An existing inclusion charge is evidence of a sale."""
+	"""Reverse provisional credits. Only a standing inclusion charge is evidence of a sale."""
 	allowance = frappe.qb.DocType("Reservation Package Allowance")
-	charge = frappe.qb.DocType("Folio Charge")
-	query = (frappe.qb.from_(allowance).left_join(charge)
-		.on(charge.idempotency_key == allowance.idempotency_key)
-		.select(allowance.name)
+	query = (frappe.qb.from_(allowance)
+		.select(allowance.name, allowance.idempotency_key)
 		.where((allowance.reservation == res.name) & (allowance.property == res.property)
 			& (allowance.reconciled_sale == 0) & allowance.status.isin(["Open", "Consumed"])
-			& allowance.idempotency_key.like("pkg:%") & charge.name.isnull()))
+			& allowance.idempotency_key.like("pkg:%")))
 	if day is not None:
 		query = query.where(allowance.business_date == day)
 	if from_date is not None:
@@ -473,7 +471,9 @@ def void_unsold_provisional(res, *, day=None, from_date=None, through=None, keep
 		query = query.where(allowance.business_date <= through)
 	if keep:
 		query = query.where(allowance.idempotency_key.notin(keep))
-	for name, in query.for_update().run():
+	for name, key in query.for_update().run():
+		if key and _charge_key_standing(key):
+			continue
 		row = frappe.get_doc("Reservation Package Allowance", name, for_update=True)
 		_adjust_provision(res, row, 0, void=True)
 
@@ -497,7 +497,7 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str, *, fo
 			frappe.db.set_value("Reservation Package Allowance", existing.name, "idempotency_key", key)
 	if existing:
 		if (existing.status != "Settled"
-				and not frappe.db.exists("Folio Charge", {"idempotency_key": key})):
+				and not _charge_key_standing(key)):
 			row = frappe.get_doc("Reservation Package Allowance", existing.name, for_update=True)
 			amount = el_item["amount"]
 			if folios is None:
@@ -885,14 +885,17 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 	unit = minor_unit(res.property)
 	bd = str(getdate(business_date or get_business_date(res.property)))
 
+	from kamra.folio import STANDS_ON_ITS_DATE
+
 	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
 	sql = """
 		SELECT name, allocated_amount, consumed_amount
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s AND status = 'Open'
 		    AND NOT (COALESCE(reconciled_sale, 0) = 0 AND COALESCE(idempotency_key, '') LIKE 'pkg:%%'
-		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` charge
-		            WHERE charge.idempotency_key = `tabReservation Package Allowance`.idempotency_key))
+		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` fc
+		            WHERE fc.idempotency_key = `tabReservation Package Allowance`.idempotency_key
+		              AND """ + STANDS_ON_ITS_DATE + """))
 	"""
 	params = {"res": res.name, "prop": res.property}
 	if business_date:

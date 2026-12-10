@@ -146,18 +146,21 @@ EXTRA_TOOLS = {
 	"amend_stay_preview": (
 		"amend_stay_preview",
 		"What new dates would do to a stay's bill (current vs new total, new "
-		"nightly rates). Read-only - call before amend_stay.",
+		"nightly rates, and billed_nights with the confirmation token for any "
+		"already-billed nights outside the new dates). Read-only - call before amend_stay.",
 		{"reservation": {"type": "string"}, "check_in_date": {"type": "string"},
 		 "check_out_date": {"type": "string"}}, False, False),
 	"amend_stay": (
 		"amend_stay",
 		"Change a stay's dates (extend/shorten). Re-prices and re-checks "
-		"overlaps. When the total changes it is refused unless confirm_price=1: "
-		"run amend_stay_preview, tell the user the new price, and only pass "
-		"confirm_price=1 once they agree.",
+		"overlaps. Run amend_stay_preview first, tell the user the new price "
+		"and any billed_nights credit, and pass confirm_price=1 (when total "
+		"changes) and confirm_reversal (the preview token when billed nights "
+		"fall outside the new dates) once they agree.",
 		{"reservation": {"type": "string"}, "check_in_date": {"type": "string"},
 		 "check_out_date": {"type": "string"},
-		 "confirm_price": {"type": "integer"}}, False, True),
+		 "confirm_price": {"type": "integer"},
+		 "confirm_reversal": {"type": "string"}}, False, True),
 	"move_room": (
 		"move_reservation",
 		"Move OR upgrade a stay to a different room - a same-type swap, or a "

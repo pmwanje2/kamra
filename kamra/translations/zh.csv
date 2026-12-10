@@ -2481,3 +2481,15 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.",此项减免超过截至目前已产生的费用（{earned}）。如果客人已提前付款，请登记预付款。如果约定了较低的房价，请修改房价。
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.",该收据与多个营业点匹配。收据已计入报表，但该类别的小计不完整。
 Some tenders could not be assigned to a single outlet. They are included in the report total.,部分收款无法归入单一营业点。这些款项已计入报表总额。
+Billed nights,已计费房晚
+"Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.",将冲回的已计费房晚：{0}（{1}）。请核对冲回金额 {2} 后再确认。
+The bill changed. Check the credit again before you confirm.,账单已变更。请在确认前重新核对冲回金额。
+The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.,{0} 的房晚已日结关闭。必须由财务或酒店管理员签字批准。
+"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates.",{0} 的房晚位于已开具的发票 {1} 上。请先对该发票冲减 {2}，然后再更改日期。
+"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates.",{0} 的房晚位于已关闭的账单 {1} 上。请先冲减 {2}，然后再更改日期。
+A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.,新日期之外的已计费房晚位于已关闭或已开票的账单上，无法自动更改。
+The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first.,{0} 的房晚位于合住房间账单上，无法在此自动冲回。请先调整合住账单。
+Use Amend stay to change dates on a stay with billed nights.,对于包含已计费房晚的入住单，请使用修改入住日期来更改日期。
+A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,手动入账的费用（{0}）位于新的入住日期之外，不会自动冲回。
+This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,此账单包含可能因较长入住而给予的折扣或折让（{0}）。更改日期后请复核。
+Stay shortened: unused billed night reversed,缩短入住：已冲回未使用的已计费房晚

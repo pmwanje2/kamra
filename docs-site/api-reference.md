@@ -5,7 +5,7 @@ outline: 2
 # Maximus REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **567 endpoints**, generated from the source
+the UI and the AI use. **581 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -189,7 +189,7 @@ payments for properties that have not opened a till yet.
 
 Take a deposit / advance on a booking before arrival (#114). Opens
 the guest folio early so the money sits on the stay from day one and
-the balance at check-in is right; recorded through add_folio_payment,
+the balance at check-in is right; recorded through the shared receipt writer,
 so the till, cashier PIN and ledger see it like any other payment.
 A Held / Pending Payment booking is confirmed by it.
 
@@ -635,13 +635,85 @@ safe_exec creates separate flags. Expose only the active method's verified actor
 | `reason_code` | no | `None` |
 | `reason` | no | `None` |
 | `idempotency_key` | no | `None` |
-| `pin` | no | `None` |
-| `supervisor_pin` | no | `None` |
 | `supervisor_user` | no | `None` |
 | `refund_amount` | no | `None` |
 | `destination_mode` | no | `None` |
 | `action_type` | no | `None` |
 | `reason_note` | no | `None` |
+| `pin_secret` | yes |  |
+| `confirm_pin_secret` | no |  |
+| `pin` | yes |  |
+| `supervisor_pin` | no |  |
+
+### `kamra.api.refund_options`
+
+**GET/POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Maximus Assistant`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `folio` | yes |  |
+
+### `kamra.api.request_folio_refund`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Maximus Assistant`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `folio` | yes |  |
+| `payment_row` | yes |  |
+| `amount` | yes |  |
+| `reason_code` | yes |  |
+| `note` | no | `''` |
+| `idempotency_key` | no | `''` |
+| `destination_mode` | no | `None` |
+| `lane` | no | `'desk'` |
+| `pin_secret` | yes |  |
+
+### `kamra.api.approve_folio_refund`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Accounts Manager`, `Accounts User`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `payment_entry` | yes |  |
+| `supervisor_user` | yes |  |
+| `pin_secret` | no |  |
+
+### `kamra.api.pay_out_folio_refund`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `payment_entry` | yes |  |
+| `reference_no` | yes |  |
+| `pin_secret` | yes |  |
+
+### `kamra.api.decide_folio_refund`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Accounts Manager`, `Accounts User`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `payment_entry` | yes |  |
+| `action` | yes |  |
+
+### `kamra.api.send_refund_for_release`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `payment_entry` | yes |  |
+
+### `kamra.api.withdraw_folio_refund`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Maximus Assistant`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `payment_entry` | yes |  |
+| `reason` | no | `''` |
 
 ### `kamra.api.refund_folio_payment`
 
@@ -992,7 +1064,7 @@ Read folios at this property with their current collectible balances.
 
 ### `kamra.api.reservation_folios`
 
-**GET/POST** · roles: `Finance`, `Front Desk`, `Maximus Assistant`
+**GET/POST** · roles: `Finance`, `Front Desk`, `Night Auditor`, `Maximus Assistant`
 
 All folios of a stay (guest + splits) with balances - plus the
 group master folio when the stay belongs to a group, so charges can
@@ -1070,6 +1142,7 @@ their later charges open a new group bill.
 | `pin` | no | `None` |
 | `credit_override_reason` | no | `None` |
 | `window_no` | no | `None` |
+| `idempotency_key` | no | `None` |
 
 ### `kamra.api.close_folio`
 
@@ -1088,11 +1161,27 @@ guest is in house.
 | `folio` | yes |  |
 | `pin` | no | `None` |
 
+### `kamra.api.preview_allowance`
+
+**GET/POST** · roles: `Finance`, `Front Desk`, `Maximus Assistant`
+
+Read the same signed settlement projection that posting checks under lock.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `folio` | yes |  |
+| `amount` | yes |  |
+| `gst_rate` | no | `0` |
+
 ### `kamra.api.post_allowance`
 
 **POST** · roles: `Finance`, `Front Desk`, `Maximus Assistant`
 
 Write off part of a bill against a specific folio, with a reason.
+
+An allowance that creates or increases guest credit requires a distinct
+approver at any amount. The pending response includes KMR-ALW-010 and
+the signed settlement balances before and after the proposed credit.
 
 When the property wants a manager's approval (Settings, Finance:
 allowance_approval / allowance_approval_above) or the reason code needs
@@ -1115,6 +1204,7 @@ approve. Every allowance that posts gets a voucher serial
 | `reason_code` | no | `None` |
 | `supervisor` | no | `None` |
 | `supervisor_pin` | no | `None` |
+| `idempotency_key` | no | `None` |
 
 ### `kamra.api.folio_discount_currency`
 
@@ -1148,6 +1238,11 @@ lines without posting.
 | `voucher_code` | no | `None` |
 | `preview` | no | `0` |
 | `discount_currency` | no | `None` |
+| `revenue_groups` | no | `None` |
+| `charge_types` | no | `None` |
+| `staff_beneficiary` | no | `None` |
+| `supervisor` | no | `None` |
+| `idempotency_key` | no | `None` |
 | `pin_secret` | yes |  |
 | `pin` | yes |  |
 
@@ -1174,7 +1269,7 @@ decide.
 
 ### `kamra.api.allowance_requests`
 
-**GET/POST** · roles: `Finance`, `Front Desk`, `Hotel Admin`, `Maximus Assistant`
+**GET/POST** · roles: `Finance`, `Front Desk`, `Hotel Admin`, `Maximus Assistant`, `Accounts Manager`, `Accounts User`
 
 Allowances waiting for a manager (or decided ones, by status), with
 the stay they are for. can_decide says if the caller may approve.
@@ -1235,9 +1330,12 @@ re-bill instead; the folio is not reopened here.
 
 ### `kamra.api.folio_invoice`
 
-**GET/POST** · roles: `Finance`, `Front Desk`, `Maximus Assistant`
+**GET/POST** · roles: `Finance`, `Front Desk`, `Night Auditor`, `Maximus Assistant`, `Accounts Manager`, `Accounts User`
 
 Everything the bill needs to print itself.
+
+The PMS folio screen may opt into an issued-proforma view indicator when
+the caller can deliver that document but has no live invoice access.
 
 A tax invoice is a legal document, not a screenshot of a table: the
 service code belongs on each LINE (a room night, a restaurant cover
@@ -1274,6 +1372,7 @@ Statement fields (stable for integrations):
 | Param | Required | Default |
 | --- | --- | --- |
 | `folio` | yes |  |
+| `allow_proforma_fallback` | no | `False` |
 
 ### `kamra.api.reprint_fiscal_folio`
 
@@ -1294,7 +1393,7 @@ logged with its revision.
 
 ### `kamra.api.run_night_audit`
 
-**GET/POST** · roles: `Front Desk`, `Finance`, `Night Auditor`, `Maximus Assistant`
+**GET/POST** · roles: `Front Desk`, `Finance`, `Accounts Manager`, `Night Auditor`, `Maximus Assistant`
 
 Close the current business date. Refused while a blocking pre-check
 has items, unless each is
@@ -1306,6 +1405,8 @@ listed in `acknowledge` (check keys) with a `note` giving the reason.
 | `business_date` | no | `None` |
 | `acknowledge` | no | `None` |
 | `note` | no | `None` |
+| `expected_evidence` | no | `None` |
+| `gl_variance_fingerprint` | no | `None` |
 
 ### `kamra.api.gstr1_rows`
 
@@ -1496,7 +1597,7 @@ linked ToDo), or reopen it.
 
 ### `kamra.api.reservation_detail`
 
-**GET/POST** · roles: `Front Desk`, `Maximus Assistant`, `Finance`, `Revenue Manager`
+**GET/POST** · roles: `Front Desk`, `Night Auditor`, `Maximus Assistant`, `Finance`, `Revenue Manager`
 
 Everything about one booking in a single call - stay, money, guest,
 booker and the actions currently available. Powers the reservation drawer.
@@ -1606,9 +1707,8 @@ does itself (room, who pays, the ID when given).
 It is the same writers chained (create_booking → check_in →
 add_folio_payment), inside one request, so it is all-or-nothing: a
 refused PIN or a room that just sold rolls the booking back too.
-Arrival is always today (calendar, like every new booking - a lagging
-night audit must not turn walk-ins away); a future stay is a normal
-booking, not a walk-in.
+Before 06:00 property time, yesterday is the arrival date if it is still
+open. Otherwise arrival is on the property's current calendar date.
 
 An OTA guest who books and arrives the same day is a walk-in booked
 via that site: booked_via / ota_ref / ota_total / ota_commission_pct
@@ -1666,6 +1766,18 @@ create_booking - priced before the money is taken.
 | `comp_supervisor_user` | no | `None` |
 | `comp_supervisor_pin` | no | `None` |
 | `travel_agent` | no | `None` |
+| `restriction_override_reason` | no | `None` |
+| `restriction_supervisor_user` | no | `None` |
+| `restriction_supervisor_pin` | no | `None` |
+| `restriction_override_violations` | no | `None` |
+| `staff_beneficiary` | no | `None` |
+| `check_in_date` | no | `None` |
+| `fixed_rate_amount` | no | `None` |
+| `fixed_rate_currency` | no | `None` |
+| `fixed_rate_basis` | no | `None` |
+| `fixed_rate_reason_code` | no | `None` |
+| `fixed_rate_note` | no | `None` |
+| `salutation` | no | `None` |
 
 ### `kamra.api.upload_occupant_id`
 
@@ -1771,6 +1883,7 @@ Safe to call again and again: opening the sheet writes nothing.
 | Param | Required | Default |
 | --- | --- | --- |
 | `reservation` | yes |  |
+| `capability_contract` | no | `0` |
 
 ### `kamra.api.reverse_check_in`
 
@@ -1832,24 +1945,29 @@ under "All Nights" every booked night is billed as before.
 | `early_reason` | no | `None` |
 | `early_fee` | no | `None` |
 | `alert_override_reason` | no | `None` |
+| `pin` | no | `None` |
+| `confirm_reversal` | no | `None` |
 
 ### `kamra.api.early_departure`
 
 **POST** · roles: `Front Desk`, `Finance`, `Maximus Assistant`
 
 A guest in house is leaving before the booked date: shorten the stay
-to today through the amend path (availability, channel manager and
-price follow), post the property's early-departure charge for the
-unused nights (None / One Night / All Nights) and log the reason. Then
-settle and check out as usual. `fee` other than the property's policy
-needs Finance or a Hotel Admin. checkout_context shows the plan
-(`early_departure`) before anything changes.
+to today through the amend path (availability, channel manager, unused
+advance-billed night reversals and price follow), post the property's
+early-departure charge for the unused nights (None / One Night / All
+Nights) and log the reason. Then settle and check out as usual. `fee`
+other than the property's policy needs Finance or a Hotel Admin.
+checkout_context shows the plan (`early_departure`) before anything
+changes.
 
 | Param | Required | Default |
 | --- | --- | --- |
 | `reservation` | yes |  |
 | `reason` | yes |  |
 | `fee` | no | `None` |
+| `pin` | no | `None` |
+| `confirm_reversal` | no | `None` |
 
 ### `kamra.api.set_housekeeping_status`
 
@@ -2086,6 +2204,7 @@ supervisor has to sign it off. Nothing is written.
 | `reservation` | yes |  |
 | `agreed_rate` | yes |  |
 | `override_currency` | no | `None` |
+| `charged_nights` | no | `None` |
 
 ### `kamra.api.set_agreed_rate`
 
@@ -2099,14 +2218,17 @@ rate-change policy.
 
 reason_code is a Rate Change reason (RATE-PROMO, RATE-MGR, ...).
 Revenue Manager / Hotel Admin set any positive rate. The front desk may
-only lower it, by up to rate_override_limit_pct (Finance settings);
+raise within desk_rate_raise_limit_pct, or above it with a distinct Revenue Manager / Hotel Admin PIN,
+and lower it by up to rate_override_limit_pct (Finance settings);
 a bigger cut, or a reason code that requires a supervisor, is signed
 off by a Hotel Admin or Finance user with their PIN (supervisor + pin).
 An AI agent may only apply a cut within the front desk's limit, for a
 signed-in Front Desk / Revenue Manager / Hotel Admin; anything that
 needs a supervisor (and any supervisor + pin it passes) is refused, for
 a manager to approve on the hotel screen.
-Call rate_override_preview first and pass confirm_price=1.
+Call rate_override_preview first and pass confirm_price=1. Posting a
+charged-night difference also requires the preview's expected_modified or
+a stable idempotency_key for this submission.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -2115,9 +2237,15 @@ Call rate_override_preview first and pass confirm_price=1.
 | `reason_code` | yes |  |
 | `reason` | no | `''` |
 | `confirm_price` | no | `0` |
-| `pin` | no | `None` |
 | `supervisor` | no | `None` |
 | `override_currency` | no | `None` |
+| `charged_nights` | no | `None` |
+| `supervisor_user` | no | `None` |
+| `expected_modified` | no | `None` |
+| `idempotency_key` | no | `None` |
+| `pin_secret` | yes |  |
+| `pin` | yes |  |
+| `supervisor_pin` | no |  |
 
 ### `kamra.api.discount_preview`
 
@@ -2253,6 +2381,12 @@ keeps its amount. Nights already charged are never re-priced in place:
 the property's rate-change policy keeps them or credits them
 (Reservation.hold_charged_nights).
 
+If advance-billed nights fall outside the new dates, amend_stay_preview
+returns `billed_nights` with the exact credit and confirmation `token`;
+pass `confirm_reversal` (that token, plus `pin` where the property
+requires a cashier PIN) so those unused nights are reversed atomically
+with the date change.
+
 A discounted stay's new nights take its discount and the discount rules
 again (discount_governance): a cut over the desk's limit or under the
 rate floor is signed off with supervisor_user + supervisor_pin.
@@ -2280,6 +2414,16 @@ with comp_supervisor_user + comp_supervisor_pin (comp_rate_governance).
 | `rate_plan` | no | `None` |
 | `comp_supervisor_user` | no | `None` |
 | `comp_supervisor_pin` | no | `None` |
+| `restriction_override_reason` | no | `None` |
+| `restriction_supervisor_user` | no | `None` |
+| `restriction_supervisor_pin` | no | `None` |
+| `restriction_override_violations` | no | `None` |
+| `staff_beneficiary` | no | `None` |
+| `confirm_reversal` | no | `None` |
+| `pin` | no | `None` |
+| `reversal_supervisor_user` | no | `None` |
+| `reversal_supervisor_pin` | no | `None` |
+| `reversal_reason` | no | `None` |
 
 ### `kamra.api.correct_charged_nights`
 
@@ -2291,8 +2435,8 @@ is reversed and posted again at that rate (both lines dated the business
 date, the night named in the description, each taxed at its own rate);
 nights still to come take the rate directly. Posted lines are never
 edited. Only when the property's rate-change policy is Correct
-back-dated rates; needs a reason and the PIN of the Finance / Hotel
-Admin user approving it (supervisor, default the caller). On a
+back-dated rates; needs a reason and, when policy requires it, the PIN of the
+Finance / Hotel Admin approver (supervisor, default the caller). On a
 discounted stay the re-quote takes the discount rules again, and that
 approver signs them off too - a person other than the caller (an
 over-limit cut by a Finance user, any night at no charge). dry_run=1
@@ -2333,7 +2477,7 @@ Everything the booking form needs to render its dropdowns.
 
 ### `kamra.api.get_quote`
 
-**GET/POST** · roles: `Front Desk`, `Maximus Assistant`
+**GET/POST** · roles: `Front Desk`, `Revenue Manager`, `Maximus Assistant`
 
 Price a stay. With a company and no rate plan, the company's
 negotiated plan applies - the same plan create_booking stores.
@@ -2379,6 +2523,13 @@ screen can send one payload, and ignored.
 | `supervisor_pin` | no | `None` |
 | `supervisor_user` | no | `None` |
 | `travel_agent` | no | `None` |
+| `group_booking` | no | `None` |
+| `reservation` | no | `None` |
+| `staff_beneficiary` | no | `None` |
+| `fixed_rate_amount` | no | `None` |
+| `fixed_rate_currency` | no | `None` |
+| `fixed_rate_basis` | no | `None` |
+| `fixed_rate_reason_code` | no | `None` |
 
 ### `kamra.api.create_booking`
 
@@ -2483,6 +2634,17 @@ on the discount's audit row. Leaving them out books exactly as before.
 | `comp_supervisor_user` | no | `None` |
 | `comp_supervisor_pin` | no | `None` |
 | `sellable_unit` | no | `None` |
+| `restriction_override_reason` | no | `None` |
+| `restriction_supervisor_user` | no | `None` |
+| `restriction_supervisor_pin` | no | `None` |
+| `restriction_override_violations` | no | `None` |
+| `staff_beneficiary` | no | `None` |
+| `fixed_rate_amount` | no | `None` |
+| `fixed_rate_currency` | no | `None` |
+| `fixed_rate_basis` | no | `None` |
+| `fixed_rate_reason_code` | no | `None` |
+| `fixed_rate_note` | no | `None` |
+| `salutation` | no | `None` |
 
 ### `kamra.api.waitlist`
 
@@ -2525,7 +2687,11 @@ Create a Group Booking plus one reservation per requested room.
 `rooms` = [{"room_type": &lt;name>, "count": 2, "room": &lt;optional>,
 "guest_name": &lt;optional>, "night_prices": &lt;optional>}, ...] (JSON string
 ok). A row's `night_prices` ([{date, price}], as in create_booking) price
-that row's rooms night by night; every row keeps its own.
+that row's rooms night by night; every row keeps its own. A room can
+override the group rate plan, fixed-rate reason and note. A fixed rate uses
+only its own room’s supervisor and PIN.
+Reservations default to Confirmed. Held reservations use an Open group header
+when every room is held.
 
 `master_index` picks the main room (the index of the room as expanded
 by count, default the first): its guest pays what `master_pays` covers
@@ -2564,6 +2730,18 @@ comp_supervisor_user + comp_supervisor_pin (create_booking).
 | `comp_supervisor_user` | no | `None` |
 | `comp_supervisor_pin` | no | `None` |
 | `travel_agent` | no | `None` |
+| `fixed_rate_reason_code` | no | `None` |
+| `fixed_rate_note` | no | `None` |
+| `salutation` | no | `None` |
+| `supervisor_pin` | no | `None` |
+| `supervisor` | no | `None` |
+| `status` | no | `None` |
+| `discount_type` | no | `None` |
+| `discount_value` | no | `None` |
+| `discount_reason` | no | `None` |
+| `discount_currency` | no | `None` |
+| `discount_note` | no | `None` |
+| `night_discounts` | no | `None` |
 
 ### `kamra.api.rooming_list_template`
 
@@ -2700,14 +2878,14 @@ Free a held room before its end date (the room returns to sale).
 
 ### `kamra.api.cashier_pin_status`
 
-**GET/POST** · roles: `Finance`, `Front Desk`, `Revenue Manager`, `Housekeeping`, `F&B Manager`
+**GET/POST** · roles: `Finance`, `Front Desk`, `Night Auditor`, `Revenue Manager`, `Housekeeping`, `F&B Manager`
 
 Does this property demand a PIN on money actions, and does the
 signed-in user have one set yet? Includes unlock / lockout state.
 
 | Param | Required | Default |
 | --- | --- | --- |
-| `property` | yes |  |
+| `property` | no | `None` |
 
 ### `kamra.api.my_pin_status`
 
@@ -2741,7 +2919,7 @@ Admin reset: wipe the user's PIN and force re-enrollment.
 
 ### `kamra.api.verify_cashier_pin`
 
-**POST** · roles: `Finance`, `Front Desk`, `Revenue Manager`, `Housekeeping`, `F&B Manager`
+**POST** · roles: `Finance`, `Front Desk`, `Night Auditor`, `Revenue Manager`, `Housekeeping`, `F&B Manager`
 
 Validate the PIN and open a 15-minute sliding unlock window.
 
@@ -2749,7 +2927,7 @@ HTTP callers send `property` and `pin_secret` in the POST body.
 
 | Param | Required | Default |
 | --- | --- | --- |
-| `property` | yes |  |
+| `property` | no | `None` |
 | `pin_secret` | yes |  |
 
 ### `kamra.api.group_price_preview`
@@ -2808,6 +2986,32 @@ the quotation went out less than a minute ago.
 | --- | --- | --- |
 | `reservation` | yes |  |
 
+### `kamra.api.latest_folio_proforma`
+
+**GET/POST**
+
+Open the most recent issued guest document without exposing the live ledger.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `folio` | yes |  |
+
+### `kamra.api.download_proforma_pdf`
+
+**GET/POST**
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `proforma` | yes |  |
+
+### `kamra.api.email_proforma`
+
+**POST**
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `proforma` | yes |  |
+
 ### `kamra.api.group_detail`
 
 **GET/POST** · roles: `Front Desk`, `Revenue Manager`, `Maximus Assistant`
@@ -2851,9 +3055,8 @@ free room of its type (the picked ones, or all).
 **POST** · roles: `Front Desk`, `Maximus Assistant`
 
 Cancel the group's confirmed rooms (the picked ones, or all), each
-under the cancellation policy. When no active room is left the group
-itself is marked Cancelled - unless nothing was cancelled here, or a
-room has already stayed.
+under the cancellation policy. A full cancellation also closes an empty
+group. A room that has stayed keeps the group open.
 
 | Param | Required | Default |
 | --- | --- | --- |
@@ -2983,7 +3186,7 @@ Platform-wide / service keys stay on the Developers page (IT admin).
 
 ### `kamra.api.linked_records`
 
-**GET/POST** · roles: `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`
+**GET/POST** · roles: `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Night Auditor`
 
 The connective tissue: for any record, everything it's attached to -
 guest, reservation(s), folio(s), company, group, event - so every screen
@@ -2996,7 +3199,7 @@ can offer one-tap paths to billing and editing. One endpoint, all types.
 
 ### `kamra.api.property_locale`
 
-**GET/POST** · roles: `Front Desk`, `Finance`, `Revenue Manager`, `Housekeeping`, `Maximus Assistant`, `F&B Manager`
+**GET/POST** · roles: `Front Desk`, `Night Auditor`, `Finance`, `Accounts Manager`, `Revenue Manager`, `Housekeeping`, `Maximus Assistant`, `F&B Manager`
 
 Currency, number locale and tax vocabulary for this property, from its
 localization pack. Drives the frontend's money formatting and tax dropdowns
@@ -3005,7 +3208,7 @@ integrations (gateways, tax return, ID checks) this property has.
 
 | Param | Required | Default |
 | --- | --- | --- |
-| `property` | yes |  |
+| `property` | no | `None` |
 
 ### `kamra.api.verify_tax_id`
 
@@ -3079,6 +3282,25 @@ for NEFT processing (e.g. Tuesday/Saturday payout batches).
 | Param | Required | Default |
 | --- | --- | --- |
 | `property` | yes |  |
+
+### `kamra.api.settlement_difference_preview`
+
+**GET/POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Maximus Assistant`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `folio` | yes |  |
+
+### `kamra.api.clear_settlement_difference`
+
+**POST** · roles: `Front Desk`, `Hotel Admin`, `Finance`, `Maximus Assistant`
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `folio` | yes |  |
+| `idempotency_key` | yes |  |
+| `expected_modified` | no | `None` |
+| `pin` | no | `None` |
 
 
 ## Share reservations (shared rooms, separate guest folios)
@@ -3894,7 +4116,7 @@ Only items that matter for the modules this property runs.
 
 | Param | Required | Default |
 | --- | --- | --- |
-| `property` | yes |  |
+| `property` | no | `None` |
 
 
 ## Rates (rate calendar, what moves a rate)
@@ -6458,7 +6680,7 @@ nights: 'tonight' | 'entire' | integer string of nights.
 
 ### `kamra.ledger.generate_proforma`
 
-**POST** · roles: `Front Desk`, `Finance`, `Maximus Assistant`
+**POST**
 
 A pro forma bill: an estimate, never an invoice. For a stay still in
 progress (Checked In, or Confirmed with a deposit folio) it adds the
@@ -6500,6 +6722,7 @@ and tried again) - never credited twice over.
 | `folio` | yes |  |
 | `document` | no | `'Guest Folio'` |
 | `reason` | no | `None` |
+| `internal_number` | no | `None` |
 
 ### `kamra.ledger.folio_reprint_details`
 
@@ -6587,7 +6810,7 @@ Quick-checkout every Checked In reservation on a group, or only the
 
 **POST** · roles: `Finance`, `Hotel Admin`
 
-Set today's (business date) rate for one foreign currency. Rates are
+Set the cash desk buy/sell rates for the business date. Rates are
 home-currency units per 1 foreign unit. A rate typed in here is Manual
 and wins over a fetched (Online) one for the same day: a later fetch
 leaves it alone.
@@ -6596,9 +6819,9 @@ leaves it alone.
 | --- | --- | --- |
 | `property` | yes |  |
 | `currency` | yes |  |
-| `buy_rate` | yes |  |
-| `sell_rate` | yes |  |
-| `service_tax_pct` | no | `0` |
+| `buy_rate` | no | `None` |
+| `sell_rate` | no | `None` |
+| `service_tax_pct` | no | `None` |
 | `max_exchange` | no | `None` |
 
 ### `kamra.ledger.fetch_exchange_rates`
@@ -6650,6 +6873,8 @@ Resolve the Finance-published settlement rate for this property's open business 
 | `property` | yes |  |
 | `currency` | yes |  |
 | `amount` | no | `None` |
+| `folio` | no | `None` |
+| `reservation` | no | `None` |
 
 ### `kamra.ledger.folio_in_currency`
 
@@ -7156,6 +7381,7 @@ pack. Does not re-post charges or roll the business date.
 | Param | Required | Default |
 | --- | --- | --- |
 | `audit` | yes |  |
+| `rebuild_reason` | no | `None` |
 
 ### `kamra.night_audit.recover_stuck_business_date`
 
@@ -7224,6 +7450,7 @@ A blocked step cannot be marked done - acknowledge it first.
 | `status` | no | `None` |
 | `key` | no | `None` |
 | `notes` | no | `None` |
+| `business_date` | no | `None` |
 
 ### `kamra.night_audit.eod_acknowledge`
 
@@ -7237,6 +7464,8 @@ Who and when are recorded on the run and in the Activity log.
 | `property` | yes |  |
 | `key` | yes |  |
 | `reason` | yes |  |
+| `expected_evidence` | no | `None` |
+| `business_date` | no | `None` |
 
 ### `kamra.night_audit.no_show_preview`
 
@@ -8309,15 +8538,25 @@ Resolve /stay/:slug to a listing or multi-listing site.
 | --- | --- | --- |
 | `slug` | yes |  |
 
+### `kamra.public_api.start_social_login` <Badge type='tip' text='public' />
+
+**POST**
+
+Issue a fresh authorization URL for the selected, currently enabled provider.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `provider` | yes |  |
+
 ### `kamra.public_api.site_info` <Badge type='tip' text='public' />
 
 **GET/POST**
 
 Public site metadata for the login/boot screen.
 
-demo_mode is true only on the seeded demo site, where the login screen
-can offer demonstration accounts. The running version is public on purpose: it is
-what a bug report and the login screen quote.
+demo_mode identifies the seeded playground for the authenticated shell.
+Local demo sign-in also requires the site to allow password login.
+The login screen and bug reports use the public version.
 
 ### `kamra.public_api.default_property` <Badge type='tip' text='public' />
 

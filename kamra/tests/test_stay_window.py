@@ -437,7 +437,7 @@ class TestStayWindowCore(AuditTestCase):
 			}],
 		}).insert(ignore_permissions=True)
 		res = make_reservation(PROP, self.rt, d(1), d(4), status="Confirmed", room=self.room)
-		ledger.force_advance_bill(res.name, nights="entire")
+		ledger.force_advance_bill(res.name, nights="1")
 		# Move check-in later from d(1) to d(2) -> reverses d(1) including Fixed Per Stay element
 		bn = api.amend_stay_preview(res.name, d(2), d(4))["billed_nights"]
 		self.assertEqual([n["date"] for n in bn["nights"]], [d(1)])

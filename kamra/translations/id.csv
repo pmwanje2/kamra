@@ -150,3 +150,15 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Potongan ini melebihi tagihan hingga saat ini ({earned}). Jika tamu sudah membayar di muka, catat uang mukanya. Jika tarif yang disepakati lebih rendah, ubah tarifnya."
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Bukti pembayaran cocok dengan beberapa gerai. Bukti pembayaran sudah disertakan, tetapi total kategori belum lengkap."
 Some tenders could not be assigned to a single outlet. They are included in the report total.,Beberapa pembayaran tidak dapat dikaitkan dengan satu gerai tertentu. Pembayaran tersebut sudah termasuk dalam total laporan.
+Billed nights,Malam yang sudah ditagih
+"Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.","Malam yang sudah ditagih dan akan dikreditkan: {0} ({1}). Periksa kredit sebesar {2}, lalu konfirmasi."
+The bill changed. Check the credit again before you confirm.,Tagihan berubah. Periksa kembali kredit sebelum mengonfirmasi.
+The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.,Malam tanggal {0} sudah ditutup. Pengguna Keuangan atau Admin Hotel harus menyetujuinya.
+"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates.","Malam tanggal {0} berada pada faktur {1} yang sudah diterbitkan. Kreditkan {2} pada faktur tersebut terlebih dahulu, lalu ubah tanggal."
+"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates.","Malam tanggal {0} berada pada folio {1} yang sudah ditutup. Kreditkan {2} terlebih dahulu, lalu ubah tanggal."
+A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.,Malam yang sudah ditagih di luar tanggal baru berada pada folio yang sudah ditutup atau difakturkan dan tidak dapat diubah secara otomatis.
+The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first.,Malam tanggal {0} berada pada tagihan kamar bersama dan tidak dapat dibalik secara otomatis di sini. Sesuaikan tagihan bersama terlebih dahulu.
+Use Amend stay to change dates on a stay with billed nights.,Gunakan Ubah masa inap untuk mengubah tanggal pada masa inap yang memiliki malam tertagih.
+A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Biaya yang diposting secara manual ({0}) berada di luar tanggal masa inap baru dan tidak akan dibalik secara otomatis.
+This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Folio ini memiliki Diskon atau Potongan ({0}) yang mungkin diberikan untuk masa inap lebih lama. Tinjau kembali setelah mengubah tanggal.
+Stay shortened: unused billed night reversed,Masa inap dipersingkat: malam tertagih yang tidak digunakan dibalik

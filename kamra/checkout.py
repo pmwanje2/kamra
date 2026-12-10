@@ -949,31 +949,60 @@ def early_departure_plan(res) -> dict | None:
 	policy = get_setting(res.property, "early_departure_fee")
 	if policy not in EARLY_FEES:
 		policy = "All Nights"
+	from decimal import Decimal
+
+	from kamra import stay_window
 	from kamra.credit import can_override
+	from kamra.ledger import _money
+	billed_nights = stay_window.plan(res, str(res.check_in_date), str(new_out))
+	credit = _money((billed_nights or {}).get("credit_total") or 0)
+	fees_map = {"None": 0.0, "One Night": rates[0], "All Nights": _r(sum(rates), places)}
+	lines_map = {
+		"None": [],
+		"One Night": [{"nights": 1, "amount": rates[0], "tax_rate": taxes[0]}],
+		"All Nights": list(by_tax.values()),
+	}
+	net_by_fee = {}
+	for fee_key in EARLY_FEES:
+		fee_net = _money(fees_map[fee_key])
+		fee_gross = sum(
+			(_money(l["amount"]) * (Decimal(1) + _money(l["tax_rate"]) / Decimal(100)) for l in lines_map[fee_key]),
+			Decimal(0),
+		)
+		net_by_fee[fee_key] = {
+			"credit": _r(float(credit), places),
+			"fee": _r(float(fee_net), places),
+			"fee_gross": _r(float(fee_gross), places),
+			"net_change": _r(float(fee_gross - credit), places),
+		}
 	return {
 		"booked_check_out": str(booked_out),
 		"new_check_out": str(new_out),
 		"unused_nights": len(unused),
 		"policy": policy,
-		"fees": {"None": 0.0, "One Night": rates[0],
-		         "All Nights": _r(sum(rates), places)},
-		"lines": {"None": [],
-		          "One Night": [{"nights": 1, "amount": rates[0], "tax_rate": taxes[0]}],
-		          "All Nights": list(by_tax.values())},
+		"fees": fees_map,
+		"lines": lines_map,
+		"billed_nights": billed_nights,
+		"net_by_fee": net_by_fee,
 		"can_override": can_override(),
 	}
 
 
 def apply_early_departure(reservation: str, reason: str,
-                          fee: str | None = None) -> dict:
+                          fee: str | None = None, *, pin: str | None = None,
+                          confirm_reversal: str | None = None) -> dict:
 	"""Shorten a stay that is leaving early and post its early-departure
 	charge. The stay goes through the amend path (api._amend_dates), so
-	availability, the channel manager and the price all follow; the booked
-	date and the reason stay on the reservation for the Early departures
-	report. `fee` other than the property's policy is Finance's or a Hotel
-	Admin's call (kamra.credit.can_override), never an agent's."""
+	availability, the channel manager, unused advance-billed night reversals
+	and the price all follow; the booked date and the reason stay on the
+	reservation for the Early departures report. `fee` other than the
+	property's policy is Finance's or a Hotel Admin's call
+	(kamra.credit.can_override), never an agent's."""
+	from kamra import stay_window
+
 	# locked: two clicks at once must not shorten and charge twice; the
 	# second waits, then finds the stay already shortened and stops
+	stay_window.lock_stay_folios(reservation)
 	res = frappe.get_doc("Reservation", reservation, for_update=True)
 	plan = early_departure_plan(res)
 	if not plan:
@@ -990,6 +1019,8 @@ def apply_early_departure(reservation: str, reason: str,
 		               "charge from the property's policy ({0}).").format(_(plan["policy"])),
 		             frappe.PermissionError)
 	amount = plan["fees"][fee]
+	sw_plan = plan.get("billed_nights")
+	reversal_token = confirm_reversal if confirm_reversal is not None else (sw_plan["token"] if sw_plan else None)
 	from kamra.api import _amend_dates
 	note = (f"early departure, {plan['unused_nights']} night(s) unused, "
 	        f"charge {fee}" + (f" (policy {plan['policy']})" if fee != plan["policy"] else "")
@@ -997,8 +1028,12 @@ def apply_early_departure(reservation: str, reason: str,
 	# the guest has agreed to leave: the desk confirmed the shorter stay.
 	# Role-gated by the caller; Finance has no Reservation DocPerm.
 	res.flags.ignore_permissions = True
-	_amend_dates(res, str(res.check_in_date), plan["new_check_out"],
-	             confirm_price=1, note=note[:500])
+	amend_out = _amend_dates(
+		res, str(res.check_in_date), plan["new_check_out"],
+		confirm_price=1, note=note[:500],
+		confirm_reversal=reversal_token, pin=pin,
+		reversal_reason=f"Early departure: {reason}",
+	)
 	frappe.db.set_value("Reservation", res.name, {
 		"booked_check_out_date": res.get("booked_check_out_date") or plan["booked_check_out"],
 		"early_departure_reason": reason[:500]}, update_modified=False)
@@ -1009,7 +1044,7 @@ def apply_early_departure(reservation: str, reason: str,
 		# the charge stands in for room nights: it bills where the room does
 		# (a company that pays the room pays it), as check-out would have
 		# billed those nights
-		folio = frappe.get_doc("Folio", target_folio(res, "Room"))
+		folio = frappe.get_doc("Folio", target_folio(res, "Room"), for_update=True)
 		# its own charge type, not Room: a Room line is a posted night
 		# (deduped by date, counted in room nights and ADR); the rate rides
 		# on the line, so each slab bills exactly
@@ -1026,8 +1061,12 @@ def apply_early_departure(reservation: str, reason: str,
 			})
 		_recalculate(folio)
 		save_folio(folio)
-	return {"ok": True, "reservation": res.name,
-	        "check_out_date": plan["new_check_out"],
-	        "booked_check_out": plan["booked_check_out"],
-	        "unused_nights": plan["unused_nights"],
-	        "fee": fee, "amount": amount}
+	out = {"ok": True, "reservation": res.name,
+	       "check_out_date": plan["new_check_out"],
+	       "booked_check_out": plan["booked_check_out"],
+	       "unused_nights": plan["unused_nights"],
+	       "fee": fee, "amount": amount}
+	if amend_out.get("reversed_nights"):
+		out["reversed_nights"] = amend_out["reversed_nights"]
+		out["reversed_credit"] = amend_out["reversed_credit"]
+	return out
