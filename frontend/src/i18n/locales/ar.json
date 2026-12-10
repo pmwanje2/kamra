@@ -8005,5 +8005,8 @@
   "Outlet bills to review": "فواتير منافذ البيع المطلوب مراجعتها",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "الإجمالي متطابق. على الإدارة المالية مراجعة هذه الفواتير، وهي لا تمنع الإقفال.",
   "Timing — Finance approval needed": "فرق توقيت — يلزم اعتماد الإدارة المالية",
-  "Variance — action required": "فرق — يلزم اتخاذ إجراء"
+  "Variance — action required": "فرق — يلزم اتخاذ إجراء",
+  "Finance or Night Auditor must run the close.": "يجب أن تنفّذ الإدارة المالية أو المدقق الليلي عملية الإقفال.",
+  "Accounting is kept in external books.": "تُمسك الحسابات في دفاتر خارجية.",
+  "Accounting GL control balances agree.": "أرصدة حسابات المراقبة في دفتر الأستاذ العام متطابقة."
 }

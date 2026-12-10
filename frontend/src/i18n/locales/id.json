@@ -1460,5 +1460,8 @@
   "Close blocked — GL tie-out": "Penutupan tertahan — rekonsiliasi buku besar",
   "Outlet bills to review": "Tagihan gerai yang perlu ditinjau",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "Totalnya cocok. Bagian Keuangan tetap perlu meninjau tagihan ini, tetapi penutupan dapat dilanjutkan.",
-  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Tagihan dibukukan ke properti lain. Perbaiki pencatatannya karena transaksi ini tidak dapat disetujui."
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Tagihan dibukukan ke properti lain. Perbaiki pencatatannya karena transaksi ini tidak dapat disetujui.",
+  "Finance or Night Auditor must run the close.": "Bagian Keuangan atau Auditor Malam harus menjalankan penutupan hari.",
+  "Accounting is kept in external books.": "Pembukuan dilakukan di luar sistem.",
+  "Accounting GL control balances agree.": "Saldo akun kontrol buku besar cocok."
 }

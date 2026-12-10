@@ -263,6 +263,14 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		self.assertTrue(check["action"])
 		self.assertNotRegex(json.dumps(check), r"INV-451|411[.]50")
 
+	def test_restricted_saved_variance_rebuilds_both_action_fields(self):
+		self.can_see_figures = False
+		check = dict(key="gl_control_tieout", count=1, severity="block", action="USD 411.50",
+		             action_key="INV-451", summary={"status": "Variance"})
+		row, = self.night_audit._redact_check_figures([check])
+		self.assertNotRegex(json.dumps(row), r"INV-451|411[.]50")
+		self.assertIn("Reconcile", row["action"])
+
 	def test_restricted_last_hold_omits_raw_rationale(self):
 		row = Doc(creation="2026-11-24 23:00", rationale="Held for INV-451 USD 411.50")
 		with patch.object(self.frappe, "get_all", return_value=[row]), patch.object(self.frappe.db, "get_value", return_value=None):

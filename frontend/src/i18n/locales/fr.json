@@ -8482,5 +8482,8 @@
   "Close blocked — GL tie-out": "Clôture bloquée par le rapprochement du grand livre",
   "Outlet bills to review": "Notes des points de vente à vérifier",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "Le total concorde. Le service financier doit tout de même vérifier ces notes. Elles ne bloquent pas la clôture.",
-  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Une note a été comptabilisée sur un autre établissement. Corrigez l’écriture. Elle ne peut pas être approuvée."
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Une note a été comptabilisée sur un autre établissement. Corrigez l’écriture. Elle ne peut pas être approuvée.",
+  "Finance or Night Auditor must run the close.": "Le service financier ou l’auditeur de nuit doit effectuer la clôture.",
+  "Accounting is kept in external books.": "La comptabilité est tenue dans des livres externes.",
+  "Accounting GL control balances agree.": "Les soldes des comptes de contrôle du grand livre concordent."
 }

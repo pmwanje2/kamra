@@ -7900,5 +7900,8 @@
   "Close blocked — GL tie-out": "Fechamento bloqueado pela conciliação do razão",
   "Outlet bills to review": "Contas dos pontos de venda para revisão",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "O total confere. O Financeiro ainda deve revisar estas contas, mas elas não impedem o fechamento.",
-  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Uma conta foi lançada em outra propriedade. Corrija o lançamento. Ele não pode ser aprovado."
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Uma conta foi lançada em outra propriedade. Corrija o lançamento. Ele não pode ser aprovado.",
+  "Finance or Night Auditor must run the close.": "O Financeiro ou o auditor noturno deve realizar o fechamento.",
+  "Accounting is kept in external books.": "A contabilidade é mantida em livros externos.",
+  "Accounting GL control balances agree.": "Os saldos das contas de controle do razão coincidem."
 }

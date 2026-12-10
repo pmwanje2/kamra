@@ -2162,5 +2162,8 @@
   "Close blocked — GL tie-out": "Hindi maisara ang araw dahil sa pagtutugma ng general ledger",
   "Outlet bills to review": "Mga singil sa outlet na dapat suriin",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "Tugma ang kabuuan. Dapat pa ring suriin ng Finance ang mga singil na ito, ngunit maaaring isara ang araw.",
-  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Naitala ang isang singil sa ibang property. Itama ang pagkakatala dahil hindi ito maaaring aprubahan."
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Naitala ang isang singil sa ibang property. Itama ang pagkakatala dahil hindi ito maaaring aprubahan.",
+  "Finance or Night Auditor must run the close.": "Dapat isagawa ng Finance o ng Night Auditor ang pagsasara ng araw.",
+  "Accounting is kept in external books.": "Sa mga panlabas na aklat itinatala ang mga transaksiyon sa accounting.",
+  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger."
 }

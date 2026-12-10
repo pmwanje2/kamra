@@ -598,6 +598,13 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
 
   const mutationPending = !!busy || closing
 
+  function reviewError(error: unknown) {
+    const message = serverError(error)
+    return message.includes("HSP-NA-GL-003")
+      ? message + " " + t("Review the five control buckets below to identify which account has a variance.")
+      : message
+  }
+
   async function act(label: string, fn: () => Promise<unknown>) {
     if (mutationPending) return false
     setBusy(label)
@@ -607,8 +614,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
       await fn()
       return true
     } catch (e) {
-      refusal = serverError(e)
-      if (refusal.includes("HSP-NA-GL-003")) refusal += " " + t("Review the five control buckets below to identify which account has a variance.")
+      refusal = reviewError(e)
       setErr(refusal)
       return false
     } finally {
@@ -671,7 +677,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         }
       }
     } catch (e) {
-      const refusal = serverError(e)
+      const refusal = reviewError(e)
       setErr(refusal)
       await load(refusal, notes !== (state.notes ?? "") ? state : undefined)
     } finally {

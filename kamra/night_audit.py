@@ -42,6 +42,7 @@ import json
 import re
 from decimal import Decimal, InvalidOperation
 from html import escape
+from types import NoneType
 
 import frappe
 from frappe import _
@@ -1030,7 +1031,7 @@ def _verified_gl_controls(result):
 	        and result.get("status") == ("Balanced" if balanced else "Variance"))
 
 
-def _call_tieout(method, property, bd, **fields):
+def _call_tieout(method, property, bd, *, response_types=(dict, NoneType), **fields):
 	"""Call an optional GL control tie-out bridge script.
 
 	Returns None when the bridge script is absent or disabled (inert on non-ERP
@@ -1044,7 +1045,7 @@ def _call_tieout(method, property, bd, **fields):
 		if method == CLOSE_GATE_TIEOUT_METHOD and not fields.get("company") and frappe.get_meta("Property").has_field("company"):
 			fields["company"] = frappe.db.get_value("Property", property, "company")
 		result = erp_bridge.bridge_call(
-			method, property=property, business_date=bd, **fields)
+			method, response_types=response_types, property=property, business_date=bd, **fields)
 	except Exception as exc:
 		log = getattr(frappe.local, "message_log", None)
 		if isinstance(log, list) and len(log) > before_log:
@@ -1070,7 +1071,7 @@ def _call_tieout(method, property, bd, **fields):
 
 
 def _fetch_close_gate_tieout(property, bd, company):
-	return _call_tieout(CLOSE_GATE_TIEOUT_METHOD, property, bd, company=company)
+	return _call_tieout(CLOSE_GATE_TIEOUT_METHOD, property, bd, company=company, response_types=(dict,))
 
 
 def passes_gate(g2):
@@ -1155,6 +1156,7 @@ def validate_gl_variance_override(property: str, check: dict, reason: str) -> No
 		frappe.throw(_("Give a reason of at least 10 characters for overriding an accounting GL control tie-out variance."))
 
 
+_CLOSE_PERMISSION = "Finance or Night Auditor must run the close."
 _RETRY_POS_MERGE = "Retry the failed POS merge named below before closing the business date."
 _CLOSE_OUTLET_TILL = "Close the outlet till named below. Its bills then post to the general ledger and the control account balances."
 _REVIEW_POSTED_INVOICE = "Review the invoice posted after cutoff"
@@ -1197,14 +1199,21 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	check["summary"] = {**(result or {}), "close_gate": {
 		key: gate.get(key) for key in ("status", "category", "remedy", "voucher_exceptions")
 	}}
-	if check["unverified"]:
-		return check
 	if passes_gate(gate):
 		if result is None:
 			check["action"] = ("Accounting is kept in external books." if gate.get("finance_mode") == "external-parked"
 			                   else "Accounting GL control balances agree.")
 		return check
-	if check["count"] and check.get("fingerprint") and check["fingerprint"] == gate.get("fingerprint"):
+	code = gate.get("refusal_code") or gate.get("error_code")
+	if check["unverified"]:
+		remedies = [check.get("remedy") or check["action"], gate.get("remedy") or gate.get("reason")]
+		check["remedy"] = " · ".join(dict.fromkeys(r for r in remedies if r))
+		if code == "HSP-TIEOUT-PERM-001":
+			check.update(refusal_code=code, action=_CLOSE_PERMISSION, action_key=_CLOSE_PERMISSION)
+		return check
+	if (gate.get("status") == "Variance" and gate.get("category") in ("1b", "2", 2)
+	        and gate.get("approvable", True) is True and code != "HSP-TIEOUT-PERM-001"
+	        and check["count"] and check.get("fingerprint") and check["fingerprint"] == gate.get("fingerprint")):
 		return check
 	evidence = gate.get("status") != "Variance" or gate.get("category") == "1a"
 	action_key, action = _tieout_action(gate, close_gate=True)
@@ -1214,10 +1223,10 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	check.update(severity="block", count=max(check["count"], int(not evidence)), unverified=evidence,
 	             category=gate.get("category") or ("1a" if evidence else "1b"), action_key=action_key,
 	             action=action, remedy=remedy, approvable=False, can_override_gl_variance=False)
-	if code := gate.get("refusal_code") or gate.get("error_code"):
+	if code:
 		check["refusal_code"] = code
 		if code == "HSP-TIEOUT-PERM-001":
-			check["action"] = check["action_key"] = "Finance or Night Auditor must run the close."
+			check["action"] = check["action_key"] = _CLOSE_PERMISSION
 	return check
 
 
@@ -1248,7 +1257,7 @@ def _gl_control_check(property, result):
 	if status == "Unverified" or result.get("category") == "1a" or not variances:
 		return _check(
 			"gl_control_tieout", "Accounting GL control tie-out", "block", [],
-			"Finance or Night Auditor must run the close." if metadata.get("refusal_code") == "HSP-TIEOUT-PERM-001"
+			_CLOSE_PERMISSION if metadata.get("refusal_code") == "HSP-TIEOUT-PERM-001"
 			else result.get("reason") or "Accounting GL control tie-out could not be verified. Configure control accounts and verify balances before closing.",
 			None, unverified=True, summary=result, can_override_gl_variance=False, **metadata)
 	eligible = _tieout_permits_override(result)
@@ -1278,6 +1287,29 @@ def _visible_acknowledgements(acks: list[dict]) -> list[dict]:
 	return acks if sees_figures() else [_ack_metadata(ack) for ack in acks]
 
 
+def _restricted_gl_action(row, summary):
+	"""Rebuild guidance from the decision, including for previously saved prechecks."""
+	if row.get("refusal_code") == "HSP-TIEOUT-PERM-001":
+		key = _CLOSE_PERMISSION
+	elif row.get("unverified"):
+		key = "Evidence check needed"
+	elif row.get("severity") == "info":
+		key = "Accounting GL control tie-out is not enabled for this property."
+		if summary.get("close_gate"):
+			key = ("Accounting is kept in external books." if summary["close_gate"].get("status") == "Unverified"
+			       else "Accounting GL control balances agree.")
+	elif row.get("count"):
+		gate = summary.get("close_gate") or {}
+		if gate.get("status") == "Variance" and row.get("approvable") is False:
+			return _tieout_action(gate, close_gate=True)
+		return _tieout_action(summary)
+	elif summary.get("reconciliation") == "explained":
+		key = "The Guest Ledger Clearing difference is explained by post-cutoff consolidation."
+	else:
+		key = "All five accounting GL control buckets agree within currency tolerance."
+	return key, _(key)
+
+
 def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 	"""Strip GL financial totals from prechecks when the user cannot see figures."""
 	if not checks:
@@ -1292,6 +1324,8 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			row["acknowledgement"] = _ack_metadata(row["acknowledgement"])
 		if row.get("key") == "gl_control_tieout":
 			summary = row.get("summary") or {}
+			row.pop("remedy", None)
+			row["action_key"], row["action"] = _restricted_gl_action(row, summary)
 			row.pop("reconciled_timing", None)
 			row["summary"] = None
 			if summary.get("category") in (3, "3") and _verified_gl_controls(summary):
@@ -1317,7 +1351,6 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 				}
 			if gate := summary.get("close_gate"):
 				row["summary"] = {**(row["summary"] or {}), "close_gate": {k: gate.get(k) for k in ("status", "category")}}
-				row.pop("remedy", None)
 			row["items"] = [
 				{k: v for k, v in item.items() if k not in _TIEOUT_MONEY_KEYS}
 				if isinstance(item, dict) else item
@@ -1684,7 +1717,9 @@ def _last_hold(property: str) -> dict | None:
 		"creation", order_by="creation desc")
 	if last_run and last_run > row[0].creation:
 		return None
-	return {"at": str(row[0].creation), "detail": row[0].rationale}
+	from kamra.dashboards import sees_figures
+	detail = row[0].rationale if sees_figures() else _("The scheduled audit held the date. Clear the blockers and run End of Day, then print the pack.")
+	return {"at": str(row[0].creation), "detail": detail}
 
 
 @frappe.whitelist()

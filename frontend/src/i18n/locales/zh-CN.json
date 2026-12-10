@@ -7975,5 +7975,8 @@
   "Close blocked — GL tie-out": "总账控制账户核对阻止日结",
   "Outlet bills to review": "待复核的营业点账单",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "总额一致。财务仍应复核这些账单，但可继续日结。",
-  "A bill is posted to another property. Correct the posting; it cannot be approved.": "一笔账单已过账到其他酒店。请更正过账，此项无法审批。"
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "一笔账单已过账到其他酒店。请更正过账，此项无法审批。",
+  "Finance or Night Auditor must run the close.": "须由财务人员或夜审员执行日结。",
+  "Accounting is kept in external books.": "会计记录保存在外部账簿中。",
+  "Accounting GL control balances agree.": "总账控制账户余额一致。"
 }

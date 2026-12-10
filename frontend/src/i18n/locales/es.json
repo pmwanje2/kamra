@@ -8041,5 +8041,8 @@
   "Close blocked — GL tie-out": "Cierre bloqueado por la conciliación del libro mayor",
   "Outlet bills to review": "Cuentas de puntos de venta por revisar",
   "The total agrees. Finance should still review these bills; they do not stop the close.": "El total coincide. Finanzas debe revisar estas cuentas, aunque no impiden el cierre.",
-  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Una cuenta se contabilizó en otro establecimiento. Corrija el asiento. No se puede aprobar."
+  "A bill is posted to another property. Correct the posting; it cannot be approved.": "Una cuenta se contabilizó en otro establecimiento. Corrija el asiento. No se puede aprobar.",
+  "Finance or Night Auditor must run the close.": "Finanzas o el auditor nocturno debe realizar el cierre.",
+  "Accounting is kept in external books.": "La contabilidad se lleva en libros externos.",
+  "Accounting GL control balances agree.": "Los saldos de las cuentas de control del libro mayor coinciden."
 }
