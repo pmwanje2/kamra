@@ -439,6 +439,14 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		self.assertIn(payload["error_code"], result["message"])
 		self.assertIn(payload["error_code"], self.alert.call_args.args[-1])
 
+	def test_close_gate_remedy_in_hold(self):
+		with patch.object(na_mod, "_fetch_gl_control_tieout", return_value={"status":"Balanced", "in_balance":True}), patch.object(
+			na_mod, "_fetch_close_gate_tieout", create=True, return_value={"status":"Unverified", "category":"1a", "remedy":"Verify the voucher"}
+		):
+			check = na_mod.check_gl_control_tieout(PROP_A, YESTERDAY)
+			result = na_mod.hold_and_alert(PROP_A, YESTERDAY, [check])
+		self.assertIn("Verify the voucher", result["message"])
+
 	def test_closed_log_allows_recovery_without_reposting(self):
 		self.tick("03:00")
 		frappe.db.set_value("Property", PROP_A, "business_date", YESTERDAY)
