@@ -10343,6 +10343,7 @@ def _move_reservation(reservation, new_room, reason, confirm_price, rate_mode,
 	doc.flags.kamra_room_move_audit = True
 	doc.original_room_type = doc.get("original_room_type") or old_type
 	before_rate = flt(doc.get("agreed_rate"))
+	before_fixed = cint(doc.get("fixed_rate"))
 	preview = _move_price(doc, new_type, rate_mode, agreed_rate,
 	                      authoritative=upgrade_type is not None)
 	_require_price_confirmation(preview, confirm_price)
@@ -10355,10 +10356,14 @@ def _move_reservation(reservation, new_room, reason, confirm_price, rate_mode,
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(doc.property)
 	eps = 0.5 * (10 ** -places)
-	if rate_mode == "custom" or abs(flt(doc.get("agreed_rate")) - before_rate) >= eps:
+	if (rate_mode == "custom"
+			or abs(flt(doc.get("agreed_rate")) - before_rate) >= eps
+			or (doc.flags.get("kamra_contract_relocked")
+			    and cint(doc.get("fixed_rate")) != before_fixed)):
 		# the room move is a governed writer of the agreed rate
 		# (Reservation.guard_agreed_rate): a custom rate is a manager's, even
-		# at the rate the stay already holds; the new room's own rate clears it
+		# at the rate the stay already holds; the new room's own rate clears it,
+		# including when the destination contract tariff equals before_rate
 		doc.flags.kamra_agreed_rate_override = True
 	if rate_mode == "custom":
 		doc.fixed_rate = 1  # a rate set by hand: OPERA's Fixed Rate

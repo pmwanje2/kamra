@@ -1,0 +1,1 @@
+test_room_move_keep_rate_fixed
