@@ -258,6 +258,45 @@ class TestOutletSales(TestCase):
 							{"Bar": [(77, 1)], "Cafe": [(99, 1)], "Spa": [(50, 1)]},
 						)
 
+	def test_saved_period_outlet_rows_preserve_legacy_identity(self):
+		expected = json.loads((Path(__file__).parent / "fixtures/shared_outlet_sales.json").read_text())
+		outlets, payments = [], []
+		for row in expected:
+			identity = (
+				{"outlet": "Bar"} if row["outlet"] == "Bar" else {"outlet": "Kitchen", "outlet_id": "Bar"}
+			)
+			outlets.append(
+				dict(
+					identity,
+					name=row["outlet"],
+					food=row["net"],
+					beverage=0,
+					total=row["net"],
+					bills=1,
+					covers=1,
+				)
+			)
+			payments.append(
+				dict(
+					identity,
+					outlet_name=row["outlet"],
+					mode="Card",
+					amount=row["net"],
+					txns=1,
+					is_room_charge=False,
+					is_direct_bill=False,
+				)
+			)
+		self.provider.return_value = dict(outlets=outlets, payments_by_mode=payments)
+		fields = set(expected[0]) | {"outlet_key"}
+		for split in (False, True):
+			report = sales("Hotel", DAY, DAY, by_date=split)
+			for snapshot in [report, *report.get("by_date", [])]:
+				with self.subTest(split=split, date=snapshot.get("date")):
+					self.assertEqual(
+						[{k: v for k, v in r.items() if k in fields} for r in snapshot["outlets"]], expected
+					)
+
 	def test_roll_up_combines_receipt_confirmed_and_declared_profile(self):
 		def report_for(amount, bills, *, declared):
 			row = dict(outlet="B1", name="Bar", food=amount, beverage=0, bills=bills, total=amount)
@@ -430,6 +469,18 @@ class TestOutletSales(TestCase):
 			self.assertEqual({r["outlet"] for r in rows}, {GOLD["outlet"]})
 			for row in rows:
 				self.assertEqual(row["tenders"], GOLD["tenders"])
+
+	def test_serialized_legacy_daily_row_keeps_provider_label(self):
+		payload = report()
+		payload["by_date"] = [dict(GOLD, outlet_id="GRILL", legacy_outlet=True)]
+		self.provider.return_value = payload
+		result = sales("Hotel", DAY, END, by_date=True)
+		for snapshot in (result, result["by_date"][0]):
+			(row,) = snapshot["outlets"]
+			self.assertEqual(
+				(row["outlet_id"], row["outlet"], row.get("legacy_outlet")), ("GRILL", GOLD["outlet"], True)
+			)
+			self.assertEqual(row["tenders"], GOLD["tenders"])
 
 	def test_native_rows_with_explicit_ids_keep_their_own_tenders(self):
 		payload = report()

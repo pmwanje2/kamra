@@ -309,6 +309,39 @@ class TestCollectionBasis(AuditTestCase):
 						[w["reason"] for w in data["warnings"]], ["ambiguous_outlet"] if ambiguous else []
 					)
 
+	def test_shared_terminal_uses_receipt_name_when_its_profile_alias_conflicts(self):
+		bar = dict(
+			outlet="Bar",
+			outlet_id="B1",
+			name="Bar",
+			direct_payments=40,
+			bills=1,
+			food=40,
+			beverage=0,
+			total=40,
+		)
+		cafe = dict(bar, outlet="Cafe", outlet_id="C1", name="Cafe", direct_payments=37, food=37, total=37)
+		rows = [
+			tender("Card", 40, outlet="Terminal 1", outlet_name="Bar", outlet_id="B1"),
+			tender("Card", 37, outlet="Terminal 1", outlet_name="Cafe"),
+		]
+		for ambiguous in (False, True):
+			outlets = [bar, cafe, dict(cafe, outlet_id="C2")] if ambiguous else [bar, cafe]
+			for receipts in (rows, rows[::-1]):
+				raw = dict(outlets=outlets, payments_by_mode=receipts)
+				bridge, normalized = self.bridge_and_summary_reports(raw)
+				for path, data in (
+					("raw", collections(PROP_A, TODAY, TODAY, raw)),
+					("bridge", bridge),
+					("normalized", normalized),
+				):
+					with self.subTest(path=path, ambiguous=ambiguous, first=receipts[0]["amount"]):
+						self.assertEqual((data["outlets"], data["total"]), (77, 77))
+						self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 2)])
+						self.assertEqual(
+							[w["reason"] for w in data["warnings"]], ["ambiguous_outlet"] if ambiguous else []
+						)
+
 	def test_explicit_receipt_identifies_legacy_aggregate_by_display_name(self):
 		self.assert_outlet_settlements(
 			[dict(outlet="Terminal 1", name="Bar", direct_payments=77)],

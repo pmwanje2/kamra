@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { REPORTS, StructuredPack } from "../AuditPack"
+import sharedOutletSales from "../../../../kamra/tests/fixtures/shared_outlet_sales.json"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
 
 const date = "2026-12-08"
@@ -207,6 +208,20 @@ describe("average check by outlet in the printed Settlement table", () => {
     }))
     expect(averages({period_payload: {...fixture, outlets}})).toEqual([["Grill (A)", "11.00"], ["Grill (B)", "21.00"]])
   })
+  it.each(["sales output", "historical payload", "historical payload with settlement totals omitted"])(
+    "disambiguates the shared outlet ID in %s", source => {
+      const outlets = sharedOutletSales.map(({legacy_outlet, ...row}) =>
+        source === "sales output" && legacy_outlet ? {...row, legacy_outlet} : row)
+      const pos = sharedOutletSales.map(row => ({
+        outlet: row.outlet_id, name: row.outlet, legacy_outlet: row.legacy_outlet, covers: 1, bills: 1,
+        gross_total: row.gross, total: source.endsWith("omitted") ? undefined : row.net,
+      }))
+      for (const saved of [outlets, [...outlets].reverse()]) {
+        expect(averages({pos_audit: {outlets: pos}, period_payload: {...fixture, outlets: saved}}))
+          .toEqual([["Bar", "77.00"], ["Cafe", "99.00"]])
+      }
+    },
+  )
   it("uses each current row when a name-only snapshot is ambiguous", () => {
     const outlet = {...fixture.outlets[0], outlet: "Grill", average_check: 99}
     expect(averages({period_payload: {...fixture, outlets: [outlet]}})).toEqual([["Grill (A)", "10.00"], ["Grill (B)", "20.00"]])
