@@ -631,3 +631,63 @@ class AvailabilityCalendarParityTest(RateMatrixHarness):
 		self.assertEqual(std_row["rate_plan"], "CONTRACT")
 		self.assertEqual([c["rate"] for c in std_row["cells"]], [474000.0, 547000.0])
 
+	def test_single_occupancy_room_quotes_one_adult_not_unbookable_two(self):
+		# P2-1: room type with adults_capacity=1 must quote 1 adult (54,000), not unbookable 2 adults (72,000).
+		sgl = "Test Hotel-SGL"
+		self.records["Room Type"].append(self.add(
+			"Room Type", sgl, property="Test Hotel", disabled=0, room_type_code="SGL",
+			room_type_name="Single", base_price=80000, single_occupancy_price=60000,
+			base_occupancy=2, adults_capacity=1,
+		))
+		self.records["Room"].append(self.add(
+			"Room", "SGL-101", property="Test Hotel", room_type=sgl, status="Available",
+		))
+		self.docs["Rate Plan", "CONTRACT"].is_default = 0
+		self.docs["Rate Plan", "CORP"].is_default = 1
+		self.records["Rate Plan"] = [
+			self.docs["Rate Plan", "CONTRACT"],
+			self.docs["Rate Plan", "CORP"],
+		]
+		cal = self.api.availability_calendar("Test Hotel", DATES[0], 1)
+		sgl_row = self.row_for(cal, sgl)
+		self.assertEqual(sgl_row["cells"][0]["rate"], 54000.0)
+		# Cache key must also distinguish adults=1 vs adults=2 when a cache is reused across callers.
+		cache: dict = {}
+		r1 = self.rates.quote_plan_night_rate("Test Hotel", sgl, DATES[0], "CORP", adults=1, cache=cache)
+		r2 = self.rates.quote_plan_night_rate("Test Hotel", sgl, DATES[0], "CORP", adults=2, cache=cache)
+		self.assertEqual((r1, r2), (54000.0, 72000.0))
+
+	def test_levy_inclusive_pricing_matches_amount_after_tax_and_tariff_net_total(self):
+		# P2-2: pin both tax-inclusive and tax-exclusive paths of the room_levy_inclusive branch.
+		self.docs["Rate Plan", "CONTRACT"].is_default = 0
+		self.docs["Rate Plan", "CORP"].is_default = 1
+		self.records["Rate Plan"] = [
+			self.docs["Rate Plan", "CONTRACT"],
+			self.docs["Rate Plan", "CORP"],
+		]
+		self.room_tax = 18
+		for tax_inclusive, expected_key in ((1, "amount_after_tax"), (0, "tariff_net_total")):
+			with self.subTest(rates_include_tax=tax_inclusive):
+				self.docs[("Property", "Test Hotel")].update(
+					country="Uganda",
+					rates_include_tax=tax_inclusive,
+					room_levy_inclusive=1,
+					room_levy_per_night=2000,
+					room_levy_label="",
+				)
+				direct = self.pricing.quote_with_contract(
+					"Test Hotel", STD, DATES[0], DATES[1], 2, 0, rate_plan="CORP", check_voucher_limits=False,
+				)
+				self.assertTrue(direct.get("room_levy_inclusive"))
+				expected = float(self.pricing.round_rate_amount(direct[expected_key], 0, currency="UGX"))
+				cal = self.api.availability_calendar("Test Hotel", DATES[0], 1)
+				actual = self.row_for(cal, STD)["cells"][0]["rate"]
+				self.assertEqual(actual, expected)
+				self.assertEqual(actual, 90000.0)
+				# Ensure this differs from the non-levy-inclusive formula so reverting the branch fails.
+				acc = direct["line_items"][0]
+				non_levy = float(self.pricing.round_rate_amount(
+					acc["amount"] + (acc["tax_amount"] if tax_inclusive else 0), 0, currency="UGX",
+				))
+				self.assertNotEqual(actual, non_levy)
+
