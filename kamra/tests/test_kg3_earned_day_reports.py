@@ -607,6 +607,16 @@ class TestEarnedDayReports(AuditTestCase):
 		frappe.db.set_value("Room", r1, "inventory_from_date", NIGHTS[0])
 		frappe.db.set_value("Room", r2, "inventory_from_date", NIGHTS[1])
 
+		# Pre-inventory roomless stay & pre-inventory unreplayable move (night before r1 opened on NIGHTS[0])
+		pre_night = str(add_days(getdate(NIGHTS[0]), -1))
+		pre_roomless = make_reservation(PROP_A, rt, pre_night, NIGHTS[0], status="Checked In", room=r1)
+		self.line(frappe.get_doc("Folio", guest_folio(pre_roomless.name)), "Room", 500, pre_night)
+		frappe.db.set_value("Reservation", pre_roomless.name, {"room": "", "status": "Checked Out"})
+		pre_moved = make_reservation(PROP_A, rt, pre_night, NIGHTS[0], status="Checked In", room=r1)
+		self.line(frappe.get_doc("Folio", guest_folio(pre_moved.name)), "Room", 500, pre_night)
+		self._log_room_move(pre_moved.name, r1, r2, effective_date=None)
+		frappe.db.set_value("Reservation", pre_moved.name, {"room": r2, "status": "Checked Out"})
+
 		stay_a = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r1)
 		self.line(frappe.get_doc("Folio", guest_folio(stay_a.name)), "Room", 1000, NIGHTS[0])
 		master = frappe.get_doc({
@@ -622,15 +632,6 @@ class TestEarnedDayReports(AuditTestCase):
 		frappe.db.set_value("Property", PROP_A, "business_date", NIGHTS[1])
 		closed_row = custom_reports._fetch_occupancy_by_day(PROP_A, NIGHTS[0], NIGHTS[0])[0]
 		self.assertEqual((closed_row["rooms_occupied"], closed_row["occupancy_pct"]), (1, 100.0))
-
-		# Pre-inventory roomless stay & pre-inventory unreplayable move (night before r1 opened on NIGHTS[0])
-		pre_night = str(add_days(getdate(NIGHTS[0]), -1))
-		pre_roomless = make_reservation(PROP_A, rt, pre_night, NIGHTS[0], status="Checked In", room=r1)
-		self.line(frappe.get_doc("Folio", guest_folio(pre_roomless.name)), "Room", 500, pre_night)
-		frappe.db.set_value("Reservation", pre_roomless.name, "room", "")
-		pre_moved = make_reservation(PROP_A, rt, pre_night, NIGHTS[0], status="Checked In", room=r1)
-		self._log_room_move(pre_moved.name, r1, r2, effective_date=None)
-		frappe.db.set_value("Reservation", pre_moved.name, "room", r2)
 
 		pre_row = custom_reports._fetch_occupancy_by_day(PROP_A, pre_night, pre_night)[0]
 		self.assertEqual((pre_row["rooms_occupied"], pre_row["occupancy_pct"]), (0, 0.0))
