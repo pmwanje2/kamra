@@ -39,8 +39,12 @@ class TestV280CarrierContract(unittest.TestCase):
 		row.get = lambda key: getattr(row, key, None)
 		numbers = ModuleType("babel.numbers")
 		numbers.get_currency_precision = {"UGX": 0}.__getitem__
+		from kamra.tests.test_fx_erp_rounding_parity import make_frappe_flt
+
+		frappe_flt = make_frappe_flt()
 		utils = ModuleType("frappe.utils")
 		utils.add_days = lambda value, days: str(date.fromisoformat(value) + timedelta(days=days))
+		utils.flt = frappe_flt
 		namespace = {
 			"frappe": SimpleNamespace(get_all=lambda *args, **kwargs: [row]),
 			"home_currency": lambda property: "UGX",
@@ -48,7 +52,7 @@ class TestV280CarrierContract(unittest.TestCase):
 			"_settlement_window": lambda: 1,
 			"settlement_rate": lambda p, c, d: dict(rate=4198.45, rate_date=d, rate_type="M",
 				rate_source="Currency Exchange", valid_through=d),
-			"flt": float,
+			"flt": frappe_flt,
 			"Decimal": Decimal,
 			"ROUND_HALF_UP": ROUND_HALF_UP,
 			"hashlib": hashlib,
@@ -63,7 +67,8 @@ class TestV280CarrierContract(unittest.TestCase):
 			exec(compile(module, str(KAMRA / "ledger.py"), "exec"), namespace)
 			quote = namespace["payment_rate"]("Test Hotel", "USD", amount=130)
 			other = namespace["payment_rate"]("Test Hotel", "USD", amount=131)
-		self.assertEqual((quote["rate"], quote["home_amount"]), (4198.45, 545799))
+		# 130 * 4198.45 = 545,798.5 -> 545,798 under Frappe default "Banker's Rounding (legacy)"
+		self.assertEqual((quote["rate"], quote["home_amount"]), (4198.45, 545798))
 		self.assertRegex(quote["quote_id"], r"^[0-9a-f]{64}$")
 		self.assertNotEqual(quote["quote_id"], other["quote_id"])
 
