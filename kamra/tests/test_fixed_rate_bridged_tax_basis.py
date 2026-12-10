@@ -1,0 +1,319 @@
+"""RED->GREEN tests for Kamra Wave A PR K-RATE-ENTRY (P0-04 bridged ERP tax basis & P2-01 KMR-PIN-001).
+
+Runs both siteless (``python3 -m unittest kamra.tests.test_fixed_rate_bridged_tax_basis``)
+and inside a Frappe bench (registered under ``kamra/tests/ci_modules.d/``).
+"""
+
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
+
+import kamra
+from kamra.tests.rate_matrix_harness import Doc, PermissionDenied, RateMatrixHarness, ValidationError
+
+FORBIDDEN_VENDOR_RE = re.compile(
+	r"(?<![a-z0-9])(?:Kamra|Frappe|ERPNext|URY|Tridz|BuildSuite)(?![a-z0-9])"
+	r"|kamrapms\.com|github\.com/Kamra|HeyKoala"
+	r"|IndianRupee|BadgeIndianRupee|CurrencyRupee|\u20b9",
+	re.I,
+)
+
+
+class TestFixedRateBridgedTaxBasisAndEmptyApprovers(RateMatrixHarness):
+	modules = (
+		"kamra.settings",
+		"kamra.authz",
+		"kamra.approval_policy",
+		"kamra.pricing",
+		"kamra.fixed_rate",
+	)
+
+	def extra_modules(self):
+		self.erp_tax_active = False
+		self.tax_basis_response = None
+		self.tax_basis_error = None
+		self.doa_script = None
+		self.bridge_scripts: dict[str, object] = {}
+
+		erp_bridge = ModuleType("kamra.erp_bridge")
+		erp_bridge.erp_determines_tax = lambda: bool(self.erp_tax_active)
+		erp_bridge.is_bridge_active = lambda: bool(self.erp_tax_active)
+		erp_bridge.get_bridge_script = self._get_bridge_script
+		erp_bridge.bridge_call = self._bridge_call
+		erp_bridge.call_bridge_script = lambda script, form, response_types=None: {"ok": 1}
+
+		# Stub modules lazily imported by fixed_rate.py
+		api_stub = ModuleType("kamra.api")
+		api_stub._can_set_rate = lambda: False
+		api_stub.desk_limit_pct = lambda prop: 10.0
+		api_stub.agreed_rate_reason_categories = lambda prop: ["Rate Change", "Discount"]
+		api_stub.rate_plan_discount_eligible = lambda plan, require=False: True
+		api_stub._verify_discount_supervisor = (
+			lambda prop, supervisor, pin, amount_home=0.0, requester=None: self.authz.verify_supervisor(
+				prop, supervisor, pin, requester=requester
+			)
+		)
+
+		ledger_stub = ModuleType("kamra.ledger")
+		ledger_stub.ensure_default_reason_codes = lambda: None
+		ledger_stub.list_exchange_rates = lambda prop: {
+			"business_date": "2026-12-10",
+			"posting_rates": [
+				{"currency": "USD", "rate": 4198.45, "status": "Available", "date": "2026-12-10"},
+				{"currency": "GBP", "rate": 5434.78, "status": "Available", "date": "2026-12-10"},
+			],
+		}
+
+		packages_stub = ModuleType("kamra.packages")
+		packages_stub.meal_element_package = lambda doc, prop: None
+		packages_stub.split_package_night = lambda *args, **kwargs: {"elements": [], "room_net": Decimal(0)}
+
+		return {
+			"kamra.erp_bridge": erp_bridge,
+			"kamra.api": api_stub,
+			"kamra.ledger": ledger_stub,
+			"kamra.packages": packages_stub,
+		}
+
+	def _get_bridge_script(self, method: str):
+		if method == "hospitality_kamra.tax_basis" and self.erp_tax_active:
+			return object()
+		if method in ("siteops_doa.verify_floor_authority", "siteops_doa.verify_floor_pin"):
+			return self.doa_script
+		return self.bridge_scripts.get(method)
+
+	def _bridge_call(self, api_method: str, *, response_types=None, **form):
+		self.bridge_calls.append((api_method, dict(form)))
+		if api_method == "hospitality_kamra.tax_basis":
+			if not self.erp_tax_active:
+				return None
+			if self.tax_basis_error is not None:
+				raise self.tax_basis_error
+			return self.tax_basis_response
+		return super().bridge_call(api_method, response_types=response_types, **form)
+
+	def setUp(self):
+		super().setUp()
+		for attr, mod in (
+			("settings", self.settings),
+			("authz", self.authz),
+			("approval_policy", self.approval_policy),
+			("pricing", self.pricing),
+			("fixed_rate", self.fixed_rate),
+		):
+			p = patch.object(kamra, attr, mod, create=True)
+			p.start()
+			self.addCleanup(p.stop)
+
+		self.prop = "Tankhill Inn"
+		self.add(
+			"Property",
+			self.prop,
+			property_name=self.prop,
+			currency="UGX",
+			business_date="2026-12-10",
+			rates_include_tax=1,
+			gst_rate_low=18,
+			gst_rate_high=18,
+		)
+		self.rt = "STD"
+		self.add("Room Type", self.rt, property=self.prop, base_price=629768)
+		self.frappe.local.message_log = []
+		self.frappe.session.user = "desk@tankhill.local"
+		self.authz.restricted_properties = lambda user=None: None
+
+		# On Uganda bridged sites, the country pack returns 0% (KMR-TAX-001) because ERP owns tax.
+		self.pack_tax = Decimal("18")
+		self.pricing.room_gst_rate = lambda prop, rt, value: Decimal("0") if self.erp_tax_active else self.pack_tax
+
+	def _enable_bridged_tax(self, response, *, error=None):
+		self.erp_tax_active = True
+		self.tax_basis_response = response
+		self.tax_basis_error = error
+
+	# ── P0-04: Bridged ERP tax basis in _entry and booking_options_for_rates ──
+
+	def test_p0_04_bridged_inclusive_net_entry_uses_erp_18_pct_not_0_pct_pack_slab(self):
+		self._enable_bridged_tax({"label": "VAT", "rate": 18, "inclusive": True, "determined": True})
+
+		# GBP 110.50 @ 5434.78 = UGX 600,543 (nearest whole UGX)
+		gbp_amount = Decimal("110.50")
+		fx_rate = Decimal("5434.78")
+		home_amount = self.pricing.round_rate_amount(gbp_amount * fx_rate, 0, "Nearest", "UGX")
+		self.assertEqual(home_amount, Decimal("600543"))
+
+		# At 0 decimals (whole UGX): round(600543 * 1.18) = 708641 (NOT 600543!)
+		entry_0dp = self.fixed_rate._entry(self.prop, self.rt, home_amount, "net", True, 0)
+		self.assertEqual(entry_0dp, Decimal("708641"))
+
+		# At night_rate_places (2dp): 600543 * 1.18 = 708640.74 (NOT 600543.00!)
+		entry_2dp = self.fixed_rate._entry(self.prop, self.rt, home_amount, "net", True, 2)
+		self.assertEqual(entry_2dp, Decimal("708640.74"))
+
+		# Matching basis ("gross") leaves home_amount unchanged
+		self.assertEqual(
+			self.fixed_rate._entry(self.prop, self.rt, home_amount, "gross", True, 0),
+			Decimal("600543"),
+		)
+
+		# booking_options_for_rates exposes structured tax_basis
+		opts = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertEqual(
+			opts["tax_basis"],
+			{"label": "VAT", "rate": 18.0, "inclusive": True, "determined": True},
+		)
+
+	def test_p0_04_bridged_undetermined_refuses_mismatched_basis_with_kmr_rate_003(self):
+		# Case 1: Inclusive property, determined=False, basis="net" -> KMR-RATE-003
+		self._enable_bridged_tax({"label": "", "rate": 0, "inclusive": 0, "determined": False})
+		with self.assertRaises(ValidationError) as ctx:
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 2)
+		msg = str(ctx.exception)
+		self.assertIn("KMR-RATE-003", msg)
+		self.assertIn("tax-inclusive", msg)
+		self.assertIn("Finance", msg)
+		self.assertIn("Nothing was booked", msg)
+		self.assertIsNone(FORBIDDEN_VENDOR_RE.search(msg), msg)
+
+		# Matching basis ("gross") on inclusive property is still accepted when determined=False
+		self.assertEqual(
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "gross", True, 0),
+			Decimal("600543"),
+		)
+
+		# booking_options_for_rates reports determined=False and keeps property inclusive flag
+		opts = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertEqual(opts["tax_basis"]["determined"], False)
+		self.assertEqual(opts["tax_basis"]["inclusive"], True)
+
+		# Case 2: Exclusive property, determined=False, basis="gross" -> KMR-RATE-003
+		self.docs[("Property", self.prop)]["rates_include_tax"] = 0
+		with self.assertRaises(ValidationError) as ctx_exc:
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "gross", False, 2)
+		msg_exc = str(ctx_exc.exception)
+		self.assertIn("KMR-RATE-003", msg_exc)
+		self.assertIn("tax-exclusive", msg_exc)
+		self.assertIn("Finance", msg_exc)
+		self.assertIn("Nothing was booked", msg_exc)
+		self.assertIsNone(FORBIDDEN_VENDOR_RE.search(msg_exc), msg_exc)
+
+		# Matching basis ("net") on exclusive property is accepted when determined=False
+		self.assertEqual(
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", False, 0),
+			Decimal("600543"),
+		)
+
+	def test_p0_04_bridged_tax_basis_bridge_error_refuses_with_kmr_rate_003_and_options_degrade(self):
+		self._enable_bridged_tax(None, error=ValidationError("HSP-TAX-002: Missing tax template"))
+		with self.assertRaises(ValidationError) as ctx:
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 2)
+		msg = str(ctx.exception)
+		self.assertIn("KMR-RATE-003", msg)
+		self.assertIn("HSP-TAX-002", msg)
+
+		opts = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertEqual(opts["tax_basis"]["determined"], False)
+
+	def test_p0_04_bridged_exclusive_gross_entry_divides_by_1_18(self):
+		self.docs[("Property", self.prop)]["rates_include_tax"] = 0
+		self._enable_bridged_tax({"label": "VAT", "rate": 18, "inclusive": False, "determined": True})
+
+		# 118,000 gross / 1.18 = 100,000 net
+		entry = self.fixed_rate._entry(self.prop, self.rt, Decimal("118000"), "gross", False, 2)
+		self.assertEqual(entry, Decimal("100000.00"))
+
+		# Even if Property.rates_include_tax lags behind ERP, determined ERP inclusive=False governs
+		entry_override = self.fixed_rate._entry(self.prop, self.rt, Decimal("118000"), "gross", True, 2)
+		self.assertEqual(entry_override, Decimal("100000.00"))
+
+	def test_p0_04_bridged_determined_zero_percent_is_valid(self):
+		self._enable_bridged_tax({"label": "VAT", "rate": 0, "inclusive": True, "determined": True})
+
+		# Determined 0% slab is valid: net equals gross with no KMR-RATE-003 refusal
+		entry = self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 0)
+		self.assertEqual(entry, Decimal("600543"))
+
+	def test_p0_04_non_bridged_property_keeps_pack_room_gst_rate_unchanged(self):
+		self.erp_tax_active = False
+		self.pack_tax = Decimal("12")
+
+		entry = self.fixed_rate._entry(self.prop, self.rt, Decimal("100000"), "net", True, 2)
+		self.assertEqual(entry, Decimal("112000.00"))
+
+		# Non-bridged booking_options_for_rates returns tax_basis=None
+		opts = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertIn("tax_basis", opts)
+		self.assertIsNone(opts["tax_basis"])
+
+	# ── P2-01: Empty approver list -> KMR-PIN-001 on server ──
+
+	def test_p2_01_verify_supervisor_refuses_with_kmr_pin_001_when_no_approver_enrolled_standalone(self):
+		self.doa_script = None
+		self.records["Has Role"] = []
+		self.records["Cashier PIN"] = []
+		self.records["User"] = []
+
+		with self.assertRaises(PermissionDenied) as ctx:
+			self.authz.verify_supervisor(self.prop, None, None, requester="desk@tankhill.local")
+		msg = str(ctx.exception)
+		self.assertIn("KMR-PIN-001", msg)
+		self.assertIn(
+			"No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.",
+			msg,
+		)
+		self.assertIsNone(FORBIDDEN_VENDOR_RE.search(msg), msg)
+
+	def test_p2_01_verify_supervisor_refuses_with_kmr_pin_001_when_no_approver_enrolled_doa_bridge(self):
+		self.doa_script = object()
+		self.records["Has Role"] = []
+		self.records["User"] = []
+
+		with self.assertRaises(PermissionDenied) as ctx:
+			self.authz.verify_supervisor(self.prop, "", None, requester="desk@tankhill.local")
+		msg = str(ctx.exception)
+		self.assertIn("KMR-PIN-001", msg)
+		self.assertIn(
+			"No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.",
+			msg,
+		)
+
+	def test_p2_01_fixed_rate_authorize_refuses_with_kmr_pin_001_when_supervisors_for_empty(self):
+		self.records["Has Role"] = []
+		self.records["Cashier PIN"] = []
+		self.records["User"] = []
+		self.add(
+			"Reason Code",
+			"RATE-PROMO",
+			disabled=0,
+			category="Rate Change",
+			requires_supervisor=0,
+		)
+		self.frappe.db.get_value = lambda dt, flt, fn="name", as_dict=False, **kw: (
+			Doc(name="RATE-PROMO", requires_supervisor=0)
+			if dt == "Reason Code"
+			else self.get_value(dt, flt, fn, as_dict=as_dict, **kw)
+		)
+
+		plan = {
+			"raise_allowed": True,
+			"nightly": [{"date": "2026-12-10", "published": 629768, "entry": 400000}],
+		}
+		gate = SimpleNamespace(required=True, waived=False, policy_state="pin_required")
+
+		with self.assertRaises(PermissionDenied) as ctx:
+			self.fixed_rate.authorize(self.prop, plan, gate, "RATE-PROMO", "Agreed", None, None)
+		self.assertIn("KMR-PIN-001", str(ctx.exception))
+
+	def test_p2_01_regression_supervisor_required_when_enrolled_approver_exists(self):
+		self.doa_script = None
+		self.records["Has Role"] = [Doc(parent="gm@tankhill.local", parenttype="User", role="Hotel Admin")]
+		self.records["Cashier PIN"] = [Doc(name="gm@tankhill.local")]
+		self.records["User"] = [
+			Doc(name="gm@tankhill.local", full_name="General Manager", enabled=1, user_type="System User")
+		]
+
+		with self.assertRaisesRegex(PermissionDenied, "SUPERVISOR_REQUIRED"):
+			self.authz.verify_supervisor(self.prop, None, None, requester="desk@tankhill.local")
