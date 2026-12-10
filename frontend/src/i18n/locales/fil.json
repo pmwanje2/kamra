@@ -2165,5 +2165,22 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Naitala ang isang singil sa ibang property. Itama ang pagkakatala dahil hindi ito maaaring aprubahan.",
   "Finance or Night Auditor must run the close.": "Dapat isagawa ng Finance o ng Night Auditor ang pagsasara ng araw.",
   "Accounting is kept in external books.": "Sa mga panlabas na aklat itinatala ang mga transaksiyon sa accounting.",
-  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger."
+  "Accounting GL control balances agree.": "Tugma ang mga balanse ng control account sa general ledger.",
+  "Clean": "Malinis",
+  "Dirty": "Marumi",
+  "Pickup": "Mabilisang linis",
+  "Ready": "Handa",
+  "Needs supervisor": "Kailangan ng supervisor",
+  "Dirty room override reason": "Dahilan ng pag-override sa hindi pa handang kuwarto",
+  "Supervisor approval to check into a room that isn't ready": "Aprubal ng supervisor para mag-check-in sa kuwartong hindi pa handa",
+  "Supervisor approval and reason are required for a room that isn't ready.": "Kailangan ng aprubal ng supervisor at dahilan para sa kuwartong hindi pa handa.",
+  "Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.": "Ang kuwarto {room} ay {status}. Dapat itong markahan ng Housekeeping bilang {required}, o maaaring aprubahan ng supervisor ang pagbigay nito ngayon.",
+  "Room {room} is {status}. A supervisor PIN and reason will be needed to check in.": "Ang kuwarto {room} ay {status}. Kakailanganin ng PIN ng supervisor at dahilan para makapag-check-in.",
+  "This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.": "Darating ang booking na ito sa {date}. Ilipat muna ang pagdating sa ngayon gamit ang Baguhin ang Pananatili bago mag-check-in.",
+  "Move the arrival to today with Amend Stay before checking in.": "Ilipat ang pagdating sa ngayon gamit ang Baguhin ang Pananatili bago mag-check-in.",
+  "Complete the supervisor approval and reason for the unready room.": "Kumpletuhin ang aprubal ng supervisor at dahilan para sa hindi pa handang kuwarto.",
+  "Clean or Inspected": "Malinis o Nasuri",
+  "Room readiness at check-in": "Kahandaan ng kuwarto sa check-in",
+  "Warn only": "Babala lamang",
+  "Require ready": "Kailangan handa"
 }

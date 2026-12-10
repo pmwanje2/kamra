@@ -554,6 +554,9 @@ export interface BookingOptions {
   ota_commission?: Record<string, number>
   /** may type a night's price (Revenue Manager / Hotel Admin) */
   can_set_rate?: boolean
+  checkin_room_readiness?: "Warn only" | "Require ready"
+  requires_inspection?: boolean | 0 | 1
+  room_readiness_supervisors?: { user: string; full_name: string }[]
   experiences: {
     name: string
     experience_name: string
@@ -573,6 +576,8 @@ export interface BookingOptions {
     pets_allowed: 0 | 1
     pet_charge: number
     pet_charge_basis: "Per stay" | "Per night"
+    checkin_room_readiness?: "Warn only" | "Require ready"
+    requires_inspection?: 0 | 1
     /** the property's standard times, HH:MM */
     checkin_time: string
     checkout_time: string

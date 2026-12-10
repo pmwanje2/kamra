@@ -7903,5 +7903,18 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Uma conta foi lançada em outra propriedade. Corrija o lançamento. Ele não pode ser aprovado.",
   "Finance or Night Auditor must run the close.": "O Financeiro ou o auditor noturno deve realizar o fechamento.",
   "Accounting is kept in external books.": "A contabilidade é mantida em livros externos.",
-  "Accounting GL control balances agree.": "Os saldos das contas de controle do razão coincidem."
+  "Accounting GL control balances agree.": "Os saldos das contas de controle do razão coincidem.",
+  "Needs supervisor": "Requer supervisor",
+  "Dirty room override reason": "Motivo da autorização de quarto não pronto",
+  "Supervisor approval to check into a room that isn't ready": "Aprovação do supervisor para fazer check-in em quarto não pronto",
+  "Supervisor approval and reason are required for a room that isn't ready.": "Aprovação do supervisor e motivo são obrigatórios para um quarto que não está pronto.",
+  "Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.": "O quarto {room} está {status}. A governança deve marcá-lo como {required}, ou um supervisor pode aprovar a entrega agora.",
+  "Room {room} is {status}. A supervisor PIN and reason will be needed to check in.": "O quarto {room} está {status}. Serão necessários o PIN de um supervisor e um motivo para o check-in.",
+  "This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.": "Esta reserva chega em {date}. Altere a chegada para hoje com Alterar estadia antes de fazer check-in.",
+  "Move the arrival to today with Amend Stay before checking in.": "Altere a chegada para hoje com Alterar estadia antes de fazer check-in.",
+  "Complete the supervisor approval and reason for the unready room.": "Preencha a aprovação do supervisor e o motivo para o quarto não pronto.",
+  "Clean or Inspected": "Limpo ou Inspecionado",
+  "Room readiness at check-in": "Prontidão do quarto no check-in",
+  "Warn only": "Apenas avisar",
+  "Require ready": "Exigir pronto"
 }

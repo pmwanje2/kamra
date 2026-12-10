@@ -820,7 +820,12 @@ def t17():
 		property=P, room_type=RT, check_in_date="2031-01-05",
 		check_out_date="2031-01-06", guest_name="Eval Addon",
 		phone="+91 70000 00014", addons=[{"experience": exp.name, "qty": 2}])
-	api.check_in(out["reservation"], _ledger_room("Z17"))
+	saved_bd = frappe.db.get_value("Property", P, "business_date")
+	frappe.db.set_value("Property", P, "business_date", "2031-01-05")
+	try:
+		api.check_in(out["reservation"], _ledger_room("Z17"))
+	finally:
+		frappe.db.set_value("Property", P, "business_date", saved_bd)
 	folio = frappe.db.get_value(
 		"Folio", {"reservation": out["reservation"], "folio_type": "Guest"})
 	fd = frappe.get_doc("Folio", folio)
@@ -2341,7 +2346,12 @@ def t42():
 	d = api.reservation_detail(res.name)
 	assert d["warnings"]["id_document_missing"] is True, d["warnings"]
 	assert d["actions"]["can_check_in"] is True, "a missing ID blocked check-in"
-	api.check_in(res.name, room)
+	saved_bd = frappe.db.get_value("Property", P, "business_date")
+	frappe.db.set_value("Property", P, "business_date", "2035-02-01")
+	try:
+		api.check_in(res.name, room)
+	finally:
+		frappe.db.set_value("Property", P, "business_date", saved_bd)
 	assert frappe.db.get_value("Reservation", res.name, "status") == "Checked In"
 	frappe.db.set_value("Reservation", res.name, "id_document",
 	                    frappe.db.get_value("File", _id_files(res.name)[0], "file_url"))
@@ -2366,7 +2376,12 @@ def t42():
 	res2 = _res(g2, "2035-03-01", "2035-03-03", room)
 	tok2 = frappe.db.get_value("Reservation", res2.name, "precheckin_token")
 	pub.precheckin_upload_id(tok2, _id_photo())
-	api.check_in(res2.name, room)
+	saved_bd2 = frappe.db.get_value("Property", P, "business_date")
+	frappe.db.set_value("Property", P, "business_date", "2035-03-01")
+	try:
+		api.check_in(res2.name, room)
+	finally:
+		frappe.db.set_value("Property", P, "business_date", saved_bd2)
 	_checkout_unsettled(res2.name)
 	assert len(_id_files(res2.name)) == 1, "Store mode discarded the scan anyway"
 	for n in _id_files(res2.name):  # this one has no retention to clean it up
@@ -4702,11 +4717,15 @@ def t94():
 		"check_out_date": add_days(today, 6), "adults": 2, "auto_price": 1,
 	}).insert(ignore_permissions=True)
 	assert not api.reservation_detail(r2.name)["actions"]["can_check_in"]
+	saved_vp_bd = frappe.db.get_value("Property", VP, "business_date")
+	frappe.db.set_value("Property", VP, "business_date", add_days(today, 5))
 	try:
 		api.check_in(r2.name)
 		raise AssertionError("room-type stay checked in with no room")
 	except frappe.ValidationError as e:
 		assert "Assign a room" in str(e), e
+	finally:
+		frappe.db.set_value("Property", VP, "business_date", saved_vp_bd)
 
 
 @check("HK phone: posting a charge or delivering laundry keeps the staff session")
@@ -6293,7 +6312,12 @@ def t133():
 			property=P, room_type=RT, check_in_date="2036-05-10",
 			check_out_date="2036-05-11", guest_name="Eval Ledger Addon",
 			phone="+91 70000 00135", addons=[{"experience": exp.name, "qty": 1}])
-		api.check_in(out["reservation"], _ledger_room("Z133"))
+		saved_bd = frappe.db.get_value("Property", P, "business_date")
+		frappe.db.set_value("Property", P, "business_date", "2036-05-10")
+		try:
+			api.check_in(out["reservation"], _ledger_room("Z133"))
+		finally:
+			frappe.db.set_value("Property", P, "business_date", saved_bd)
 		folio = frappe.db.get_value(
 			"Folio", {"reservation": out["reservation"], "folio_type": "Guest"})
 		kinds = {c.charge_type for c in frappe.get_doc("Folio", folio).charges}
@@ -7381,7 +7405,12 @@ def t216():
 	assert res.pets == 2
 	assert abs(res.amount_after_tax - q["amount_after_tax"]) < 0.01, (
 		res.amount_after_tax, q["amount_after_tax"])
-	api.check_in(res.name, _ledger_room("Z216"))
+	saved_bd = frappe.db.get_value("Property", P, "business_date")
+	frappe.db.set_value("Property", P, "business_date", "2031-03-10")
+	try:
+		api.check_in(res.name, _ledger_room("Z216"))
+	finally:
+		frappe.db.set_value("Property", P, "business_date", saved_bd)
 	open_folio(frappe.get_doc("Reservation", res.name))  # reopening must not re-post
 	folio = frappe.get_doc("Folio", frappe.db.get_value(
 		"Folio", {"reservation": res.name, "folio_type": "Guest"}))
@@ -8556,7 +8585,12 @@ def t224():
 		property=P, room_type=RT, check_in_date="2031-04-10",
 		check_out_date="2031-04-12", guest_name="Eval OB Desk",
 		phone="+91 70000 22809")
-	api.check_in(out["reservation"], _ledger_room("Z224"))
+	saved_bd = frappe.db.get_value("Property", P, "business_date")
+	frappe.db.set_value("Property", P, "business_date", "2031-04-10")
+	try:
+		api.check_in(out["reservation"], _ledger_room("Z224"))
+	finally:
+		frappe.db.set_value("Property", P, "business_date", saved_bd)
 	folio = frappe.db.get_value("Folio", {"reservation": out["reservation"],
 	                                      "folio_type": "Guest"})
 	try:

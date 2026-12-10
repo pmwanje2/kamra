@@ -7746,7 +7746,13 @@ def checkin_context(reservation: str):
 				}
 				break
 
+	from kamra.business_date import get_business_date
+	from kamra.checkin import room_readiness_policy
+	policy = room_readiness_policy(res.property)
 	return {
+		"business_date": str(get_business_date(res.property)),
+		"checkin_room_readiness": policy["policy"],
+		"requires_inspection": int(policy["requires_inspection"]),
 		"reservation": {
 			"name": res.name, "status": res.status,
 			"guest": res.guest, "guest_name": res.guest_name,
@@ -7780,15 +7786,32 @@ def checkin_context(reservation: str):
 @require_roles("Front Desk", "Night Auditor", "Kamra Agent")
 def check_in(reservation: str, room: str | None = None,
              waive_early_checkin_reason: str | None = None,
-             supervisor_user: str | None = None, supervisor_pin: str | None = None):
+             supervisor_user: str | None = None, supervisor_pin: str | None = None,
+             dirty_room_reason: str | None = None):
 	"""Check the guest in: the last step of the guided check-in.
 
-	Hard gate: a room must be assigned (or passed here). Soft-required
-	steps (ID, deposit, registration card, …) may still be open — the desk
-	is warned and finishes them later. The check-in checklist
-	shows which steps block arrival and which can be completed later. Records who checked the guest
-	in and when; a connected door-lock system then makes the keys recorded
-	in the Keys step."""
+	Hard gate: a room must be assigned (or passed here), the arrival date
+	must be on or before the property's open business date (KMR-CHK-002),
+	and under Require ready the room must be ready or approved by a
+	supervisor with their PIN and a reason (KMR-CHK-001 / KMR-CHK-003).
+	Soft-required steps (ID, deposit, registration card, …) may still be
+	open — the desk is warned and finishes them later."""
+	return _check_in(
+		reservation,
+		room=room,
+		waive_early_checkin_reason=waive_early_checkin_reason,
+		supervisor_user=supervisor_user,
+		supervisor_pin=supervisor_pin,
+		dirty_room_reason=dirty_room_reason,
+	)
+
+
+def _check_in(reservation: str, room: str | None = None,
+              waive_early_checkin_reason: str | None = None,
+              supervisor_user: str | None = None, supervisor_pin: str | None = None,
+              dirty_room_reason: str | None = None,
+              *, _skip_arrival_date_guard: bool = False,
+              _room_ready_override: dict | None = None):
 	doc = frappe.get_doc("Reservation", reservation)
 	assert_property_access(doc.property)
 	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
@@ -7799,12 +7822,22 @@ def check_in(reservation: str, room: str | None = None,
 			frappe.throw(_("Use Move Room to change a checked-in reservation's room."))
 		return {"ok": True, "reservation": doc.name, "room": doc.room,
 		        "checked_in_by": doc.get("checked_in_by")}
+	from kamra.checkin import (
+		after_check_in,
+		assert_arrival_date_ready,
+		assert_ready,
+		assert_room_ready,
+		early_checkin_fee,
+		evaluate,
+		log_dirty_room_override,
+		post_early_checkin_fee,
+		soft_pending,
+	)
+	if doc.status == "Confirmed" and not _skip_arrival_date_guard:
+		assert_arrival_date_ready(doc)
 	from kamra.traces import assert_no_blocking_alerts
 	assert_no_blocking_alerts(
 		"Check-In", doc.property, reservation=doc.name, guest=doc.guest
-	)
-	from kamra.checkin import (
-		after_check_in, assert_ready, early_checkin_fee, evaluate, post_early_checkin_fee, soft_pending,
 	)
 	fee = early_checkin_fee(doc)
 	waiver = (waive_early_checkin_reason or "").strip()
@@ -7827,8 +7860,18 @@ def check_in(reservation: str, room: str | None = None,
 				amount=fee["amount"], currency=fee["currency"], after={"approver": approver})
 		doc.early_checkin_waived_reason = waiver
 		doc.flags.kamra_room_move_audit = True
+	dirty_override = _room_ready_override
 	if doc.status == "Confirmed":
 		assert_ready(doc, room=room)
+		if dirty_override is None:
+			dirty_override = assert_room_ready(
+				doc,
+				room or doc.room,
+				supervisor_user=supervisor_user,
+				supervisor_pin=supervisor_pin,
+				reason=dirty_room_reason,
+				log=False,
+			)
 	if room:
 		doc.room = room
 	if doc.status != "Checked In":
@@ -7846,6 +7889,8 @@ def check_in(reservation: str, room: str | None = None,
 			           rationale=waiver, approver=approver, before_snapshot=fee)
 		else:
 			post_early_checkin_fee(doc, fee["amount"])
+	if dirty_override:
+		log_dirty_room_override(doc, dirty_override)
 	if doc.room:
 		where = frappe.db.get_value("Room", doc.room, "room_number") or doc.room
 	else:
@@ -7898,7 +7943,10 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
             check_in_date: str | None = None,
             fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
-            fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None):
+            fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None,
+            dirty_room_reason: str | None = None,
+            dirty_room_supervisor_user: str | None = None,
+            dirty_room_supervisor_pin: str | None = None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -7955,6 +8003,29 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		from kamra.cashier import require_open_session
 		require_cashier_pin(property, pin)
 		require_open_session(property)
+
+	# Room readiness guard under property lock BEFORE creating any reservation (BUG-P1-02).
+	dirty_override = None
+	if not cint(defer_check_in):
+		is_replay = bool(
+			idempotency_key
+			and frappe.db.exists("Reservation", {"property": property, "idempotency_key": idempotency_key})
+		)
+		if not is_replay:
+			from kamra.checkin import assert_room_ready
+			from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
+
+			lock_property_for_inventory(property)
+			clean_dirty_reason = (dirty_room_reason or "").strip()
+			dirty_override = assert_room_ready(
+				None,
+				room,
+				property=property,
+				supervisor_user=dirty_room_supervisor_user or (supervisor_user if clean_dirty_reason else None),
+				supervisor_pin=dirty_room_supervisor_pin or (supervisor_pin if clean_dirty_reason else None),
+				reason=dirty_room_reason,
+				log=False,
+			)
 
 	booked = _create_booking(
 		_allow_walk_in_arrival=True,
@@ -8028,7 +8099,12 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 			   if booked.get("credit_warning") else {}),
 		}
 
-	check_in(reservation, room)
+	_check_in(
+		reservation,
+		room,
+		_skip_arrival_date_guard=True,
+		_room_ready_override=dirty_override,
+	)
 	folio = frappe.db.get_value("Folio", folio_filter)
 
 	if amount:
@@ -12506,7 +12582,9 @@ def booking_options(property: str):
 		if agent.get("negotiated_rate_plan") and agent.negotiated_rate_plan not in active_names:
 			agent.negotiated_rate_plan = travel_agent_rate_plan(property, agent.name)
 	sellable = _sellable_room_types(property, [rt["name"] for rt in all_room_types])
+	from kamra.authz import supervisors_for
 	from kamra.fixed_rate import booking_options_for_rates
+	prop_policy = _booking_property_policy(property)
 	return {
 		**booking_options_for_rates(property),
 		"room_types": [rt for rt in all_room_types if rt["name"] in sellable],
@@ -12533,7 +12611,11 @@ def booking_options(property: str):
 			        "gst_rate"],
 			order_by="price asc",
 		),
-		"property": _booking_property_policy(property),
+		"property": prop_policy,
+		"checkin_room_readiness": prop_policy["checkin_room_readiness"],
+		"requires_inspection": bool(prop_policy["requires_inspection"]),
+		"room_readiness_supervisors": supervisors_for(property, exclude=frappe.session.user)
+		if prop_policy["checkin_room_readiness"] == "Require ready" else [],
 		"ota_channels": _ota_channels(property),
 		"ota_commission": channel_commission_pcts(),
 		# who may type a night's price on the booking screen (night_prices)
@@ -12573,18 +12655,23 @@ def _ota_channels(property: str) -> list[str]:
 
 def _booking_property_policy(property: str) -> dict:
 	"""Property policy fields for the booking dialog — never null strings."""
+	from kamra.checkin import room_readiness_policy
 	from kamra.no_show import property_now
 
 	prop = frappe.db.get_value(
 		"Property", property,
 		["sell_message", "free_cancel_days", "cancellation_fee",
 		 "no_show_charge", "deposit_pct", "country", "pets_allowed",
-		 "pet_charge", "pet_charge_basis", "checkin_time", "checkout_time", "business_date"],
+		 "pet_charge", "pet_charge_basis", "checkin_time", "checkout_time",
+		 "business_date", "checkin_room_readiness"],
 		as_dict=True,
 	) or {}
+	readiness = room_readiness_policy(property)
 	local_now = property_now(property)
 	prop["local_datetime"] = local_now.isoformat()
 	prop["business_date"] = str(prop.get("business_date") or local_now.date())
+	prop["checkin_room_readiness"] = prop.get("checkin_room_readiness") or readiness["policy"]
+	prop["requires_inspection"] = int(readiness["requires_inspection"])
 	# the property's standard times: the booking dialog offers them as the
 	# arrival and departure time of an overnight stay
 	prop["checkin_time"] = str(prop.get("checkin_time") or "14:00")[:5]
@@ -15851,12 +15938,13 @@ def group_check_in(group_booking: str, reservations=None):
 
 	gb = frappe.get_doc("Group Booking", group_booking)
 	today = get_business_date(gb.property)
-	filters = {"group_booking": gb.name, "status": "Confirmed",
-	           "check_in_date": ("<=", today)}
+	filters = {"group_booking": gb.name, "status": "Confirmed"}
 	if reservations:
 		if isinstance(reservations, str):
 			reservations = frappe.parse_json(reservations)
 		filters["name"] = ("in", list(reservations))
+	else:
+		filters["check_in_date"] = ("<=", today)
 	arrivals = frappe.get_all("Reservation", filters=filters,
 	                          fields=["name", "guest_name", "room", "check_in_date"],
 	                          order_by="creation asc")

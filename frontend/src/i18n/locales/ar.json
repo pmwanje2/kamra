@@ -8008,5 +8008,18 @@
   "Variance — action required": "فرق — يلزم اتخاذ إجراء",
   "Finance or Night Auditor must run the close.": "يجب أن تنفّذ الإدارة المالية أو المدقق الليلي عملية الإقفال.",
   "Accounting is kept in external books.": "تُمسك الحسابات في دفاتر خارجية.",
-  "Accounting GL control balances agree.": "أرصدة حسابات المراقبة في دفتر الأستاذ العام متطابقة."
+  "Accounting GL control balances agree.": "أرصدة حسابات المراقبة في دفتر الأستاذ العام متطابقة.",
+  "Needs supervisor": "يتطلب مشرفًا",
+  "Dirty room override reason": "سبب تجاوز تسليم غرفة غير جاهزة",
+  "Supervisor approval to check into a room that isn't ready": "موافقة المشرف لتسجيل الوصول في غرفة غير جاهزة",
+  "Supervisor approval and reason are required for a room that isn't ready.": "موافقة المشرف والسبب مطلوبان لتسجيل الوصول في غرفة غير جاهزة.",
+  "Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.": "الغرفة {room} حالتها {status}. يجب على التدبير المنزلي تحديثها إلى {required}، أو يمكن للمشرف الموافقة على تسليمها الآن.",
+  "Room {room} is {status}. A supervisor PIN and reason will be needed to check in.": "الغرفة {room} حالتها {status}. سيلزم رمز PIN للمشرف وسبب لإتمام تسجيل الوصول.",
+  "This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.": "تاريخ وصول هذا الحجز هو {date}. انقل تاريخ الوصول إلى اليوم عبر تعديل الإقامة قبل تسجيل الوصول.",
+  "Move the arrival to today with Amend Stay before checking in.": "انقل تاريخ الوصول إلى اليوم عبر تعديل الإقامة قبل تسجيل الوصول.",
+  "Complete the supervisor approval and reason for the unready room.": "أكمل موافقة المشرف والسبب للغرفة غير الجاهزة.",
+  "Clean or Inspected": "نظيفة أو مفحوصة",
+  "Room readiness at check-in": "جاهزية الغرفة عند تسجيل الوصول",
+  "Warn only": "تحذير فقط",
+  "Require ready": "اشتراط الجاهزية"
 }

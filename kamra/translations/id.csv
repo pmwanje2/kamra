@@ -166,3 +166,11 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Tunjangan paket yang terpakai ({0}: {1}) akan diposting ke tagihan sebagai biaya kelebihan.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Tambahan paket ({0}: {1}) akan dipindahkan ke {2} agar sesuai dengan masa inap yang dipersingkat.
 Service Night,Malam menginap
+Arrival date in the future,Tanggal kedatangan masih di masa mendatang
+Check-In Room Readiness,Kesiapan kamar saat check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.","KMR-CHK-001: Kamar {0} berstatus {1}. Masukkan alasan persetujuan supervisor, atau minta housekeeping menandainya {2} sebelum check-in. Tidak ada yang diubah."
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: Kamar {0} berstatus {1}. Housekeeping harus menandainya {2} sebelum check-in, atau supervisor dapat menyetujui penyerahannya sekarang. Tidak ada yang diubah."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.","KMR-CHK-002: Pemesanan ini tiba pada {0}. Pindahkan kedatangan ke hari ini dengan Ubah Masa Inap (harga diperiksa ulang), lalu check-in. Tidak ada yang diubah."
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Menyerahkan kamar yang belum siap memerlukan supervisor di layar hotel.
+Room not ready,Kamar belum siap
+Supervisor required,Memerlukan supervisor

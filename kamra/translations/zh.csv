@@ -2497,3 +2497,11 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,已使用的套餐津贴（{0}：{1}）将作为超额费用计入账单。
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,套餐附加项（{0}：{1}）将移至 {2} 以匹配缩短后的入住日期。
 Service Night,住宿夜
+Arrival date in the future,到店日期在未来
+Check-In Room Readiness,入住客房就绪策略
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001：客房 {0} 当前为{1}。请输入主管放行原因，或请客房部在入住前将其标记为{2}。未做任何更改。
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.",KMR-CHK-001：客房 {0} 当前为{1}。客房部须在入住前将其标记为{2}，或由主管批准立即交房。未做任何更改。
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.",KMR-CHK-002：该预订的到店日期为 {0}。请先通过“修改住宿”将到店日期改为今天（系统会重新核价），然后再办理入住。未做任何更改。
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003：交付未就绪客房需要主管在酒店端屏幕审批。
+Room not ready,客房未就绪
+Supervisor required,需要主管审批

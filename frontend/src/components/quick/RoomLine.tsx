@@ -11,6 +11,12 @@ import {
   type QuickQuote,
 } from "../../lib/quickReservation"
 import { useLocale } from "../../lib/money"
+import {
+  roomNeedsSupervisor,
+  roomReadinessTone,
+  sortRoomsByReadiness,
+  type RoomReadinessRoom,
+} from "../../lib/roomReadiness"
 import { useRateOptions } from "../RateOptions"
 import { TariffNight, formatFxRate } from "../ContractTariff"
 import SupervisorSignOff from "../SupervisorSignOff"
@@ -79,12 +85,17 @@ export default function RoomLine({
   const restrictionNeedsManager = restriction?.needs_supervisor ?? !deskOverride
   const restrictionManagers = restriction?.supervisors ?? dated.data?.restriction_supervisors ?? []
   const plan = dated.data?.plans?.find((p) => p.name === line.rate_plan)
-  const [rooms, setRooms] = useState<{ name: string; room_number: string }[]>([])
+  const readinessPolicy =
+    options?.property?.checkin_room_readiness ?? options?.checkin_room_readiness ?? "Warn only"
+  const requiresInspection = Boolean(
+    options?.property?.requires_inspection ?? options?.requires_inspection,
+  )
+  const [rooms, setRooms] = useState<RoomReadinessRoom[]>([])
   useEffect(() => {
     let live = true
     setRooms([])
     if (line.room_type)
-      call<typeof rooms>("kamra.api.available_rooms", {
+      call<RoomReadinessRoom[]>("kamra.api.available_rooms", {
         property: getCurrentProperty(),
         room_type: line.room_type,
         ready_now: stay.mode === "Walk-in" ? 1 : undefined,
@@ -93,13 +104,24 @@ export default function RoomLine({
         check_out_date: stay.check_out_date,
       })
         .then((list) => {
-          if (live) setRooms(list ?? [])
+          if (live) setRooms(sortRoomsByReadiness(list ?? [], requiresInspection))
         })
         .catch(() => {})
     return () => {
       live = false
     }
-  }, [line.room_type, stay.check_in_date, stay.check_out_date, stay.mode])
+  }, [line.room_type, stay.check_in_date, stay.check_out_date, stay.mode, requiresInspection])
+  const selectedRoom = rooms.find((r) => r.name === line.room)
+  const selectedStatus = selectedRoom?.housekeeping_status ?? line.roomStatus ?? null
+  const dirtyWalkInNeedsSupervisor =
+    stay.mode === "Walk-in" &&
+    Boolean(line.room) &&
+    roomNeedsSupervisor(selectedStatus, readinessPolicy, requiresInspection)
+  useEffect(() => {
+    if (selectedRoom?.housekeeping_status && line.roomStatus !== selectedRoom.housekeeping_status) {
+      change({ roomStatus: selectedRoom.housekeeping_status })
+    }
+  }, [selectedRoom?.housekeeping_status, line.roomStatus, change])
   return (
     <section className="rounded-lg border border-line p-2">
       <div className="quick-grid">
@@ -108,7 +130,16 @@ export default function RoomLine({
           <select
             aria-label={t("Room type")}
             value={line.room_type}
-            onChange={(e) => change({ room_type: e.target.value, room: "" })}
+            onChange={(e) =>
+              change({
+                room_type: e.target.value,
+                room: "",
+                roomStatus: undefined,
+                dirtyRoomReason: "",
+                dirtyRoomSupervisor: "",
+                dirtyRoomPin: "",
+              })
+            }
           >
             {options?.room_types?.map((r) => (
               <option key={r.name} value={r.name}>
@@ -153,17 +184,38 @@ export default function RoomLine({
             <select
               aria-label={t("Room")}
               value={line.room}
-              onChange={(e) => change({ room: e.target.value })}
+              onChange={(e) => {
+                const nextRoom = rooms.find((r) => r.name === e.target.value)
+                const nextStatus = nextRoom?.housekeeping_status ?? undefined
+                const nextNeedsSup =
+                  stay.mode === "Walk-in" &&
+                  roomNeedsSupervisor(nextStatus, readinessPolicy, requiresInspection)
+                change({
+                  room: e.target.value,
+                  roomStatus: nextStatus,
+                  ...(nextNeedsSup
+                    ? {}
+                    : { dirtyRoomReason: "", dirtyRoomSupervisor: "", dirtyRoomPin: "" }),
+                })
+              }}
             >
               <option />
               {line.room && !rooms.some((r) => r.name === line.room) && (
                 <option value={line.room}>{line.room}</option>
               )}
-              {rooms.map((r) => (
-                <option key={r.name} value={r.name}>
-                  {r.room_number}
-                </option>
-              ))}
+              {rooms.map((r) => {
+                const statusLabel = r.housekeeping_status ? t(r.housekeeping_status) : ""
+                const supLabel =
+                  stay.mode === "Walk-in" &&
+                  roomNeedsSupervisor(r.housekeeping_status, readinessPolicy, requiresInspection)
+                    ? ` · ${t("Needs supervisor")}`
+                    : ""
+                return (
+                  <option key={r.name} value={r.name}>
+                    {`${r.room_number}${statusLabel ? ` · ${statusLabel}` : ""}${supLabel}`}
+                  </option>
+                )
+              })}
             </select>
           </label>
         )}
@@ -179,6 +231,40 @@ export default function RoomLine({
           </label>
         ))}
       </div>
+      {selectedRoom?.housekeeping_status && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <span
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 font-semibold ${roomReadinessTone(selectedRoom.housekeeping_status, requiresInspection)}`}
+          >
+            {t(selectedRoom.housekeeping_status)}
+          </span>
+          {dirtyWalkInNeedsSupervisor && (
+            <span className="inline-flex items-center rounded-full border border-warning-line bg-warning-subtle px-2 py-0.5 font-semibold text-warning-ink">
+              {t("Needs supervisor")}
+            </span>
+          )}
+        </div>
+      )}
+      {dirtyWalkInNeedsSupervisor && (
+        <div className="mt-2 space-y-2 rounded-lg border border-warning-line bg-warning-subtle/40 p-2">
+          <label className="text-xs">
+            {t("Dirty room override reason")}
+            <input
+              aria-label={t("Dirty room override reason")}
+              value={line.dirtyRoomReason || ""}
+              onChange={(e) => change({ dirtyRoomReason: e.target.value })}
+            />
+          </label>
+          <SupervisorSignOff
+            reason={t("Supervisor approval to check into a room that isn't ready")}
+            supervisors={options?.room_readiness_supervisors ?? []}
+            supervisor={line.dirtyRoomSupervisor || ""}
+            pin={line.dirtyRoomPin || ""}
+            onSupervisor={(dirtyRoomSupervisor) => change({ dirtyRoomSupervisor })}
+            onPin={(dirtyRoomPin) => change({ dirtyRoomPin })}
+          />
+        </div>
+      )}
       {quoted && plan?.tariff && !line.fixed_rate && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span>{t("Rates for these dates")}</span>

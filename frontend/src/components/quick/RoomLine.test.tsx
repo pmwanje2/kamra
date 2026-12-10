@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
-import fs from "node:fs"
-import path from "node:path"
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import arLocale from "../../i18n/locales/ar.json"
+import deLocale from "../../i18n/locales/de.json"
+import esLocale from "../../i18n/locales/es.json"
+import filLocale from "../../i18n/locales/fil.json"
+import frLocale from "../../i18n/locales/fr.json"
+import idLocale from "../../i18n/locales/id.json"
+import ptLocale from "../../i18n/locales/pt.json"
+import zhLocale from "../../i18n/locales/zh-CN.json"
 import { bookingRequest, newStay, type Line, type Options, type Stay } from "../../lib/quickReservation"
 import RoomLine from "./RoomLine"
 import CheckInDialog from "../CheckInDialog"
@@ -26,15 +32,16 @@ vi.mock("../../lib/money", () => ({
   moneyStep: () => 1,
 }))
 
-vi.mock("../../lib/i18n", () => ({
-  useT: () => ({
-    t: (s: string, vars?: Record<string, string | number>) =>
-      vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`)) : s,
-  }),
-  t: (s: string, vars?: Record<string, string | number>) =>
-    vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`)) : s,
-  useUILanguage: () => "en",
-}))
+vi.mock("../../lib/i18n", () => {
+  const t = (s: string, vars?: Record<string, string | number>) =>
+    vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`)) : s
+  const useTValue = { t }
+  return {
+    useT: () => useTValue,
+    t,
+    useUILanguage: () => "en",
+  }
+})
 
 let host: HTMLDivElement
 let root: Root
@@ -371,6 +378,36 @@ describe("CheckInDialog readiness override and future-arrival guard UX", () => {
     ) as HTMLButtonElement
     expect(confirmBtn).toBeTruthy()
     expect(confirmBtn.disabled).toBe(true)
+
+    // Filling reason + supervisor + PIN enables Check in and sends override payload
+    const reasonInput = host.querySelector('input[aria-label="Dirty room override reason"]') as HTMLInputElement
+    const managerSelect = host.querySelector('select[aria-label="Manager"]') as HTMLSelectElement
+    const pinInput = host.querySelector('input[aria-label="Manager PIN"]') as HTMLInputElement
+    const setValue = (el: HTMLInputElement | HTMLSelectElement, val: string) => {
+      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, val)
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }))
+    }
+    act(() => {
+      setValue(reasonInput, "VIP arrived early")
+      setValue(managerSelect, "gm@hotel.test")
+      setValue(pinInput, "4821")
+    })
+    expect(confirmBtn.disabled).toBe(false)
+    await act(async () => {
+      confirmBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(callMock).toHaveBeenCalledWith(
+      "kamra.api.check_in",
+      expect.objectContaining({
+        reservation: "RES-1",
+        dirty_room_reason: "VIP arrived early",
+        supervisor_user: "gm@hotel.test",
+        pin_secret: "4821",
+      }),
+    )
   })
 
   it("blocks future-dated arrival on confirm step with Amend Stay guidance", async () => {
@@ -404,8 +441,16 @@ describe("CheckInDialog readiness override and future-arrival guard UX", () => {
 })
 
 describe("i18n coverage across all 8 locale JSON files", () => {
-  const localeDir = path.resolve(process.cwd(), "src/i18n/locales")
-  const files = ["ar.json", "de.json", "es.json", "fil.json", "fr.json", "id.json", "pt.json", "zh-CN.json"]
+  const locales: Array<[string, Record<string, string>]> = [
+    ["ar.json", arLocale],
+    ["de.json", deLocale],
+    ["es.json", esLocale],
+    ["fil.json", filLocale],
+    ["fr.json", frLocale],
+    ["id.json", idLocale],
+    ["pt.json", ptLocale],
+    ["zh-CN.json", zhLocale],
+  ]
   const requiredKeys = [
     "Needs supervisor",
     "Dirty room override reason",
@@ -419,8 +464,7 @@ describe("i18n coverage across all 8 locale JSON files", () => {
     "Clean or Inspected",
   ]
 
-  it.each(files)("contains all K-CHECKIN strings in %s", (filename) => {
-    const dict = JSON.parse(fs.readFileSync(path.join(localeDir, filename), "utf8")) as Record<string, string>
+  it.each(locales)("contains all K-CHECKIN strings in %s", (filename, dict) => {
     for (const key of requiredKeys) {
       expect(dict[key], `${filename} missing ${key}`).toBeTruthy()
     }

@@ -8485,5 +8485,18 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Une note a été comptabilisée sur un autre établissement. Corrigez l’écriture. Elle ne peut pas être approuvée.",
   "Finance or Night Auditor must run the close.": "Le service financier ou l’auditeur de nuit doit effectuer la clôture.",
   "Accounting is kept in external books.": "La comptabilité est tenue dans des livres externes.",
-  "Accounting GL control balances agree.": "Les soldes des comptes de contrôle du grand livre concordent."
+  "Accounting GL control balances agree.": "Les soldes des comptes de contrôle du grand livre concordent.",
+  "Needs supervisor": "Validation responsable requise",
+  "Dirty room override reason": "Motif de dérogation pour chambre non prête",
+  "Supervisor approval to check into a room that isn't ready": "Validation d'un responsable pour enregistrer une chambre non prête",
+  "Supervisor approval and reason are required for a room that isn't ready.": "La validation d'un responsable et un motif sont requis pour une chambre non prête.",
+  "Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.": "La chambre {room} est {status}. Le service des étages doit la marquer {required}, ou un responsable peut approuver sa remise maintenant.",
+  "Room {room} is {status}. A supervisor PIN and reason will be needed to check in.": "La chambre {room} est {status}. Le code PIN d'un responsable et un motif seront nécessaires pour le check-in.",
+  "This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.": "Cette réservation arrive le {date}. Déplacez l'arrivée à aujourd'hui via Modifier le séjour avant d'enregistrer l'arrivée.",
+  "Move the arrival to today with Amend Stay before checking in.": "Déplacez l'arrivée à aujourd'hui via Modifier le séjour avant d'enregistrer l'arrivée.",
+  "Complete the supervisor approval and reason for the unready room.": "Complétez la validation du responsable et le motif pour la chambre non prête.",
+  "Clean or Inspected": "Propre ou Inspectée",
+  "Room readiness at check-in": "Disponibilité de la chambre au check-in",
+  "Warn only": "Avertir uniquement",
+  "Require ready": "Exiger une chambre prête"
 }

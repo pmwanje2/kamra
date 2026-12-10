@@ -3437,3 +3437,11 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.
 Service Night,Nuitée de séjour
+Arrival date in the future,Date d’arrivée future
+Check-In Room Readiness,Disponibilité de la chambre au check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.","KMR-CHK-001 : La chambre {0} est {1}. Saisissez un motif pour la dérogation du responsable, ou demandez au service des étages de la marquer {2} avant le check-in. Rien n’a été modifié."
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001 : La chambre {0} est {1}. Le service des étages doit la marquer {2} avant le check-in, ou un responsable peut approuver sa remise maintenant. Rien n’a été modifié."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.","KMR-CHK-002 : Cette réservation arrive le {0}. Déplacez l’arrivée à aujourd’hui via Modifier le séjour (le tarif est revérifié), puis effectuez le check-in. Rien n’a été modifié."
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003 : La remise d’une chambre qui n’est pas prête nécessite un responsable sur l’écran de l’hôtel.
+Room not ready,Chambre non prête
+Supervisor required,Responsable requis

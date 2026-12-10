@@ -363,7 +363,8 @@ if not _HAS_FRAPPE:
 			)
 			self.rt = self.add("Room Type", "STD", property="Grand Hotel", room_type_name="Standard", base_price=200000)
 			self.records["Room Type"] = [self.rt]
-			self.add("Guest", "GUEST-1", full_name="Amina Kato", phone="+256700000001")
+			guest = self.add("Guest", "GUEST-1", full_name="Amina Kato", phone="+256700000001")
+			guest.as_dict = lambda: dict(guest)
 			self.room_clean = self.add(
 				"Room", "Grand Hotel-101", property="Grand Hotel", room_type="STD",
 				room_number="101", housekeeping_status="Clean", occupancy_status="Vacant",
@@ -792,7 +793,8 @@ if not _HAS_FRAPPE:
 			self.assertEqual(opts["room_readiness_supervisors"], [{"user": "gm@hotel.test", "full_name": "Duty Manager"}])
 
 			stay = self._make_stay("RES-FLOW", room=self.room_clean.name)
-			self.add("Guest", "GUEST-1", full_name="Amina Kato", phone="+256700000001")
+			guest = self.add("Guest", "GUEST-1", full_name="Amina Kato", phone="+256700000001")
+			guest.as_dict = lambda: dict(guest)
 			flow = self.checkin.checkin_flow(stay.name)
 			self.assertEqual(flow["business_date"], "2026-12-10")
 			self.assertEqual(flow["room_readiness"]["policy"], "Require ready")

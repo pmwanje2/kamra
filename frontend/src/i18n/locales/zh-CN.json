@@ -7978,5 +7978,18 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "一笔账单已过账到其他酒店。请更正过账，此项无法审批。",
   "Finance or Night Auditor must run the close.": "须由财务人员或夜审员执行日结。",
   "Accounting is kept in external books.": "会计记录保存在外部账簿中。",
-  "Accounting GL control balances agree.": "总账控制账户余额一致。"
+  "Accounting GL control balances agree.": "总账控制账户余额一致。",
+  "Needs supervisor": "需主管审批",
+  "Dirty room override reason": "未就绪客房放行原因",
+  "Supervisor approval to check into a room that isn't ready": "主管审批入住未就绪客房",
+  "Supervisor approval and reason are required for a room that isn't ready.": "入住未就绪客房需要主管审批并填写原因。",
+  "Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.": "客房 {room} 当前状态为{status}。客房部须将其标记为{required}，或由主管批准立即交房。",
+  "Room {room} is {status}. A supervisor PIN and reason will be needed to check in.": "客房 {room} 当前状态为{status}。办理入住时需要主管 PIN 码和原因。",
+  "This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.": "该预订的到店日期为 {date}。请先通过“修改住宿”将到店日期改为今天，再办理入住。",
+  "Move the arrival to today with Amend Stay before checking in.": "请先通过“修改住宿”将到店日期改为今天，再办理入住。",
+  "Complete the supervisor approval and reason for the unready room.": "请填写主管审批和未就绪客房放行原因。",
+  "Clean or Inspected": "干净或已查房",
+  "Room readiness at check-in": "入住客房就绪策略",
+  "Warn only": "仅提醒",
+  "Require ready": "必须就绪"
 }

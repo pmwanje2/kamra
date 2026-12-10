@@ -8044,5 +8044,18 @@
   "A bill is posted to another property. Correct the posting; it cannot be approved.": "Una cuenta se contabilizó en otro establecimiento. Corrija el asiento. No se puede aprobar.",
   "Finance or Night Auditor must run the close.": "Finanzas o el auditor nocturno debe realizar el cierre.",
   "Accounting is kept in external books.": "La contabilidad se lleva en libros externos.",
-  "Accounting GL control balances agree.": "Los saldos de las cuentas de control del libro mayor coinciden."
+  "Accounting GL control balances agree.": "Los saldos de las cuentas de control del libro mayor coinciden.",
+  "Needs supervisor": "Requiere supervisor",
+  "Dirty room override reason": "Motivo de autorización de habitación no lista",
+  "Supervisor approval to check into a room that isn't ready": "Aprobación de supervisor para registrar entrada en una habitación no lista",
+  "Supervisor approval and reason are required for a room that isn't ready.": "Se requieren aprobación de supervisor y motivo para una habitación que no está lista.",
+  "Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.": "La habitación {room} está {status}. Ama de llaves debe marcarla como {required}, o un supervisor puede aprobar su entrega ahora.",
+  "Room {room} is {status}. A supervisor PIN and reason will be needed to check in.": "La habitación {room} está {status}. Se necesitará el PIN de un supervisor y un motivo para registrar la entrada.",
+  "This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.": "Esta reserva llega el {date}. Mueva la llegada a hoy con Modificar estancia antes de registrar la entrada.",
+  "Move the arrival to today with Amend Stay before checking in.": "Mueva la llegada a hoy con Modificar estancia antes de registrar la entrada.",
+  "Complete the supervisor approval and reason for the unready room.": "Complete la aprobación del supervisor y el motivo para la habitación no lista.",
+  "Clean or Inspected": "Limpia o Inspeccionada",
+  "Room readiness at check-in": "Estado de la habitación al check-in",
+  "Warn only": "Solo advertir",
+  "Require ready": "Exigir lista"
 }
