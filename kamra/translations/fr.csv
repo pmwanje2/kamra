@@ -3443,6 +3443,7 @@ Front Desk May Close Day,La réception peut clôturer la journée
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002 : Vous ne pouvez pas valider votre propre caisse ouverte. Fermez-la ou demandez à un autre auditeur de nuit.
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003 : Clôturer la journée nécessite un auditeur de nuit dans cet hôtel.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004 : Un assistant automatisé ne peut pas lever un contrôle bloquant de fin de journée. Demandez à un auditeur de nuit, au service financier ou à un administrateur hôtel de le vérifier et de le valider à l'écran de l'hôtel. Rien n'a été modifié."
+No public rate,Aucun tarif public
 Confirm Held Booking on Advance Payment,Confirmer la réservation en option à réception d'un acompte
 Hold Release Fee Policy,Politique de frais lors de la libération d'une option
 Hold expired,Option expirée

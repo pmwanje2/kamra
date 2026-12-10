@@ -131,20 +131,47 @@ export function CalendarView(props: {
               </tr>
             </thead>
             <tbody>
-              {data.room_types.map((rt) => (
+              {data.room_types.map((rt) => {
+                const planLabel = rt.rate_plan_label || rt.rate_plan || null
+                const noPublicRate = translate("No public rate")
+                return (
                 <tr key={rt.room_type}>
                   <td className="sticky left-0 whitespace-nowrap bg-surface py-1 pr-3 font-medium">
-                    {rt.room_type_name}
-                    <span className="ml-1 text-xs font-normal text-muted-ink">
-                      ×{rt.total_rooms}
-                    </span>
+                    <div>
+                      {rt.room_type_name}
+                      <span className="ml-1 text-xs font-normal text-muted-ink">
+                        ×{rt.total_rooms}
+                      </span>
+                    </div>
+                    {planLabel && (
+                      <div className="text-[10px] font-normal text-muted-ink">
+                        {planLabel}
+                      </div>
+                    )}
                   </td>
-                  {rt.cells.map((c) => (
+                  {rt.cells.map((c) => {
+                    const rateText = c.rate == null ? noPublicRate : `${cur()}${inr(c.rate)}`
+                    const title =
+                      c.rate == null
+                        ? translate("{v0} · {v1} · {v2} left · {v3}", {
+                            v0: String(rt.room_type_name),
+                            v1: String(c.date),
+                            v2: String(c.available),
+                            v3: noPublicRate,
+                          })
+                        : translate("{v0} · {v1} · {v2} left · {v3}{v4}", {
+                            v0: String(rt.room_type_name),
+                            v1: String(c.date),
+                            v2: String(c.available),
+                            v3: String(cur()),
+                            v4: String(inr(c.rate)),
+                          })
+                    return (
                     <td key={c.date} className="p-0.5">
                       <button
                         onClick={() => props.onPick?.(rt.room_type, c.date)}
                         disabled={c.available === 0 || !props.onPick}
-                        title={translate("{v0} · {v1} · {v2} left · {v3}{v4}", { v0: String(rt.room_type_name), v1: String(c.date), v2: String(c.available), v3: String(cur()), v4: String(inr(c.rate)) })}
+                        title={title}
                         className={cn(
                           "w-full rounded-md border border-line px-1 py-1.5 text-center transition-colors",
                           props.onPick && "hover:border-accent-control",
@@ -157,13 +184,15 @@ export function CalendarView(props: {
                           {c.available}
                         </div>
                         <div className="mt-0.5 text-[10px] leading-none opacity-70">
-                          {cur()}{inr(c.rate)}
+                          {rateText}
                         </div>
                       </button>
                     </td>
-                  ))}
+                    )
+                  })}
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

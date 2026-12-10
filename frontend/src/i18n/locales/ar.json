@@ -8013,6 +8013,8 @@
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "لا يمكنك اعتماد درج النقد المفتوح الخاص بك. أغلقه أو اطلب من مدقق ليلي آخر.",
   "Closing the day needs a Night Auditor on this hotel.": "إغلاق اليوم يتطلب مدققًا ليليًا في هذا الفندق.",
   "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "أصلح {n} من الفحوصات المانعة، أو اطلب من مدقق ليلي أو المالية أو مدير الفندق تجاوزها.",
+  "No public rate": "لا يوجد سعر عام",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · متبقٍ {v2} · {v3}",
   "Hold until": "الحجز المؤقت حتى",
   "Releasing…": "جارٍ الإلغاء…",
   "Keep the hold": "الإبقاء على الحجز المؤقت",

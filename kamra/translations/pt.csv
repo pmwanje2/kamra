@@ -291,6 +291,7 @@ Front Desk May Close Day,A Recepção Pode Fechar o Dia
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: Você não pode aprovar o seu próprio caixa aberto. Feche-o ou peça a outro auditor noturno.
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Fechar o dia exige um Auditor Noturno neste hotel.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Um assistente automatizado não pode ignorar uma verificação bloqueante do fechamento do dia. Peça a um Auditor Noturno, Finanças ou Administrador do hotel para revisar e confirmar na tela do hotel. Nada foi alterado."
+No public rate,Sem tarifa pública
 Confirm Held Booking on Advance Payment,Confirmar reserva em espera ao receber adiantamento
 Hold Release Fee Policy,Política de taxa ao liberar reserva em espera
 Hold expired,Reserva em espera expirada

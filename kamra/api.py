@@ -9285,11 +9285,13 @@ def room_board(property: str):
 @frappe.whitelist()
 @require_roles("Front Desk", "Kamra Agent")
 def availability_calendar(property: str, start_date: str | None = None, days: int = 14):
-	"""Per room-type, per date: rooms available and the 2-adult rate.
+	"""Per room-type, per date: rooms available and the 2-adult quoted default-plan rate.
 	Powers the calendar view and, later, the agent's availability tool."""
 	from kamra.group_blocks import block_hold_by_night
 	from kamra.kamra.doctype.reservation.reservation import villa_locked_nights
-	from kamra.pricing import occupancy_rate, season_adjust
+	from kamra.pricing import property_currency, rates_include_tax
+	from kamra.rates import default_overnight_plan, quote_plan_night_rate
+	from kamra.reservation_state import LIVE_STATUSES
 	from kamra.shares import inventory_key
 	from kamra.siu.availability import capacity_by_night, has_active_sius
 
@@ -9300,23 +9302,45 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 	room_types = frappe.get_all(
 		"Room Type",
 		filters={"property": property, "disabled": 0},
-		fields=["name", "room_type_name", "base_price"],
+		fields=["name", "room_type_name", "base_price", "adults_capacity"],
 		order_by="base_price asc",
 	)
-	from frappe.utils import getdate
+	default_plan = default_overnight_plan(property)
+	default_plan_name = default_plan["name"] if default_plan else None
+	default_plan_label = (
+		(default_plan.get("rate_plan_name") or default_plan_name)
+		if default_plan else None
+	)
+	inclusive = bool(rates_include_tax(property))
+	home = property_currency(property)
+	no_public_rate = _("No public rate")
+	rate_cache: dict[tuple, float | None] = {}
+
+	def _cell(date, available, rt_name, adults):
+		rate = quote_plan_night_rate(
+			property,
+			rt_name,
+			date,
+			default_plan_name,
+			adults=adults,
+			children=0,
+			inclusive=inclusive,
+			home=home,
+			cache=rate_cache,
+		)
+		cell = {
+			"date": str(date),
+			"available": available,
+			"rate": rate,
+		}
+		if rate is None:
+			cell["rate_label"] = no_public_rate
+		return cell
 
 	end = add_days(start, days)
 	rows = []
 	for rt in room_types:
-		rt_doc = frappe.get_doc("Room Type", rt.name)
-
-		def _display_rate(date, rt_doc=rt_doc, rt_name=rt.name):
-			"""The 2-adult shelf rate for one night. Priced per night rather
-			than once for the range, so a day-scoped rule (small-group
-			pricing, a weekend season) shows on the right columns."""
-			return float(season_adjust(
-				property, date, occupancy_rate(rt_doc, 2, 0, date), rt_name))
-
+		rt_adults = max(1, min(2, cint(rt.get("adults_capacity")) or 2))
 		# nights the villa <-> room lockout or a group block takes off sale
 		locked = villa_locked_nights(property, rt.name, start, end)
 		held = block_hold_by_night(property, rt.name, dates)
@@ -9326,12 +9350,8 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 			cells = []
 			for i, date in enumerate(dates):
 				cap = caps[i] if i < len(caps) else 0
-				cells.append({
-					"date": str(date),
-					"available": 0 if str(date) in locked
-					else max(0, cap - held.get(str(date), 0)),
-					"rate": _display_rate(date),
-				})
+				avail = 0 if str(date) in locked else max(0, cap - held.get(str(date), 0))
+				cells.append(_cell(date, avail, rt.name, rt_adults))
 		else:
 			total = frappe.db.count(
 				"Room",
@@ -9343,7 +9363,7 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 				"Reservation",
 				filters={
 					"room_type": rt.name,
-					"status": ("in", ["Confirmed", "Checked In"]),
+					"status": ("in", list(LIVE_STATUSES)),
 					"check_in_date": ("<", end),
 					"check_out_date": (">", start),
 				},
@@ -9356,20 +9376,25 @@ def availability_calendar(property: str, start_date: str | None = None, days: in
 					inventory_key(b) for b in bookings
 					if getdate(b.check_in_date) <= d < getdate(b.check_out_date)
 				})
-				cells.append({
-					"date": str(date),
-					"available": 0 if str(date) in locked
-					else max(0, total - taken - held.get(str(date), 0)),
-					"rate": _display_rate(date),
-				})
+				avail = 0 if str(date) in locked else max(0, total - taken - held.get(str(date), 0))
+				cells.append(_cell(date, avail, rt.name, rt_adults))
 		rows.append({
 			"room_type": rt.name,
 			"room_type_name": rt.room_type_name,
 			"total_rooms": total,
+			"rate_plan": default_plan_name,
+			"rate_plan_label": default_plan_label,
 			"cells": cells,
 		})
-	return {"start": str(start), "days": days, "dates": [str(d) for d in dates],
-	        "room_types": rows}
+	return {
+		"start": str(start),
+		"days": days,
+		"dates": [str(d) for d in dates],
+		"rate_plan": default_plan_name,
+		"rate_plan_label": default_plan_label,
+		"currency": home,
+		"room_types": rows,
+	}
 
 
 @frappe.whitelist()

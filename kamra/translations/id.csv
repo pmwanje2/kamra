@@ -172,6 +172,7 @@ Front Desk May Close Day,Resepsionis Boleh Menutup Hari
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: Anda tidak dapat menyetujui laci kas terbuka milik Anda sendiri. Tutup laci kas tersebut atau minta auditor malam lain.
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Menutup hari memerlukan Auditor Malam di hotel ini.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Asisten otomatis tidak dapat melewati pemeriksaan penutupan hari yang memblokir. Minta Auditor Malam, Keuangan, atau Admin Hotel untuk meninjau dan menyetujuinya di layar hotel. Tidak ada yang diubah."
+No public rate,Tidak ada tarif publik
 Confirm Held Booking on Advance Payment,Konfirmasi reservasi ditahan saat uang muka diterima
 Hold Release Fee Policy,Kebijakan biaya pelepasan tahanan
 Hold expired,Tahanan kedaluwarsa

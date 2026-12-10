@@ -3322,6 +3322,7 @@ Front Desk May Close Day,يسمح للاستقبال بإغلاق اليوم
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002: لا يمكنك اعتماد درج النقد المفتوح الخاص بك. أغلقه أو اطلب من مدقق ليلي آخر.
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: إغلاق اليوم يتطلب مدققًا ليليًا في هذا الفندق.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004: لا يمكن للمساعد الآلي تجاوز فحص نهاية اليوم المانع. اطلب من مدقق ليلي أو المالية أو مدير الفندق مراجعته واعتماده من شاشة الفندق. لم يتم تغيير أي شيء.
+No public rate,لا يوجد سعر عام
 Confirm Held Booking on Advance Payment,تأكيد الحجز المؤقت عند استلام دفعة مقدمة
 Hold Release Fee Policy,سياسة رسوم تحرير الحجز المؤقت
 Hold expired,انتهت صلاحية الحجز المؤقت

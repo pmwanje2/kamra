@@ -1469,6 +1469,8 @@
   "Closing the day needs a Night Auditor on this hotel.": "Für den Tagesabschluss ist in diesem Hotel ein Nachtauditor erforderlich.",
   "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Beheben Sie {n} blockierende Prüfung(en) oder bitten Sie einen Nachtauditor, die Finanzabteilung oder die Hotelverwaltung um eine Ausnahme.",
   "Review": "Prüfen",
+  "No public rate": "Kein öffentlicher Tarif",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · {v2} verfügbar · {v3}",
   "Hold until": "Reservierung halten bis",
   "Release hold": "Haltefrist freigeben",
   "Releasing…": "Wird freigegeben…",
