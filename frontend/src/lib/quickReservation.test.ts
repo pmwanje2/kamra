@@ -20,12 +20,19 @@ import {
   applyStayDates,
   bookingRequest,
   defaultHoldExpiresOn,
+  fixedArgs,
+  fixedQuoteArgs,
   handoff,
+  isMatchingRatePreview,
   newStay,
   quoteArgs,
+  rateProblem,
+  rateVarianceInfo,
   resolveDayUsePlan,
   validateStay,
+  type FixedRate,
   type Options,
+  type Preview,
 } from "./quickReservation"
 
 describe("K-HOLD quickReservation & CancelPanel (H15, H16)", () => {
@@ -637,5 +644,176 @@ describe("K-DAYUSE same-day booking path (BUG-P1-04)", () => {
         expect(dict[key], `${code}: ${key} should not fall back to English`).not.toBe(key)
       }
     }
+  })
+})
+
+describe("K-RATE-GUARD quickReservation fixedArgs & rateProblem", () => {
+  it("fixedArgs sends fixed_rate_confirm_variance=1 only when confirmed, while fixedQuoteArgs omits it", () => {
+    const unconfirmed: FixedRate = {
+      amount: 350000,
+      currency: "USD",
+      basis: "gross",
+      reason_code: "RATE-PROMO",
+      note: "",
+    }
+    expect(fixedArgs(unconfirmed)).not.toHaveProperty("fixed_rate_confirm_variance")
+
+    const confirmed: FixedRate = { ...unconfirmed, confirm_variance: true }
+    expect(fixedArgs(confirmed)).toMatchObject({
+      fixed_rate_amount: 350000,
+      fixed_rate_currency: "USD",
+      fixed_rate_basis: "gross",
+      fixed_rate_confirm_variance: 1,
+    })
+    expect(fixedQuoteArgs(confirmed)).not.toHaveProperty("fixed_rate_confirm_variance")
+
+    // Single booking, walk-in, and group booking forward fixed_rate_confirm_variance per room
+    const baseStay = {
+      ...newStay({ date: "2026-12-15", nights: 2, room_type: "RT-STD" }),
+      guest_name: "Ada Lovelace",
+      rooms: [{ ...newStay({ date: "2026-12-15", nights: 2, room_type: "RT-STD" }).rooms[0], fixed_rate: confirmed }],
+    }
+    const singleReq = bookingRequest("PROP-1", baseStay, "idem-var-1")
+    expect(singleReq.method).toBe("kamra.api.create_booking")
+    expect(singleReq.args).toMatchObject({ fixed_rate_confirm_variance: 1 })
+
+    const walkInReq = bookingRequest("PROP-1", { ...baseStay, mode: "Walk-in" }, "idem-var-2")
+    expect(walkInReq.method).toBe("kamra.api.walk_in")
+    expect(walkInReq.args).toMatchObject({ fixed_rate_confirm_variance: 1 })
+
+    const groupStay = {
+      ...baseStay,
+      rooms: [
+        { ...baseStay.rooms[0], id: 1, fixed_rate: unconfirmed },
+        { ...baseStay.rooms[0], id: 2, fixed_rate: confirmed },
+      ],
+    }
+    const groupReq = bookingRequest("PROP-1", groupStay, "idem-var-3")
+    expect(groupReq.method).toBe("kamra.api.create_group_booking")
+    const groupRooms = (groupReq.args as { rooms: Record<string, unknown>[] }).rooms
+    expect(groupRooms[0]).not.toHaveProperty("fixed_rate_confirm_variance")
+    expect(groupRooms[1]).toMatchObject({ fixed_rate_confirm_variance: 1 })
+  })
+
+  it("rateProblem blocks submit when preview exceeds rate_variance_confirm_pct until confirm_variance is ticked", () => {
+    const preview: Preview = {
+      currency: "USD",
+      home_currency: "UGX",
+      nightly: [{ entry: 1469457500, published: 629768 }],
+      total_home: 1469457500,
+      total_quote_currency: 350000,
+      raise_allowed: true,
+      needs_supervisor: false,
+      needs_variance_confirmation: true,
+      variance_pct: 233233.1,
+      rate_variance_confirm_pct: 100,
+    }
+    const reasons = [{ name: "RATE-PROMO", description: "Promotion", requires_supervisor: 0 }]
+    const line = {
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350000,
+        currency: "USD",
+        basis: "gross" as const,
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    }
+    expect(rateProblem(line, preview, reasons, true, 100)).toBe(
+      "Confirm the nightly rate amount and currency before booking.",
+    )
+    expect(
+      rateProblem(
+        { ...line, fixed_rate: { ...line.fixed_rate, confirm_variance: true } },
+        preview,
+        reasons,
+        true,
+        100,
+      ),
+    ).toBe("")
+  })
+
+  it("P1-2 & P2-1: rateVarianceInfo uses symmetric ratio measure at threshold 100 and flags all-zero published nights", () => {
+    // UGX 350 vs UGX 629,768 at threshold 100 -> ratio 179,834% > 100%, signed -99.94%
+    const low = rateVarianceInfo(
+      {
+        currency: "UGX",
+        amount: 350,
+        basis: "gross",
+        home_currency: "UGX",
+        nightly: [{ entry: 350, published: 629768 }],
+      },
+      100,
+    )
+    expect(low?.needsConfirmation).toBe(true)
+    expect(low?.variancePct).toBeLessThan(-99.9)
+
+    // Exact 0.5x published (314,884) -> ratio 100% <= 100% -> false; -60% (251,907) -> ratio 150% > 100% -> true
+    expect(
+      rateVarianceInfo({ currency: "UGX", nightly: [{ entry: 314884, published: 629768 }] }, 100)?.needsConfirmation,
+    ).toBe(false)
+    expect(
+      rateVarianceInfo({ currency: "UGX", nightly: [{ entry: 251907, published: 629768 }] }, 100)?.needsConfirmation,
+    ).toBe(true)
+
+    // All-zero published night with positive entry triggers confirmation at any positive threshold
+    const zeroPub = rateVarianceInfo(
+      {
+        currency: "USD",
+        amount: 350000,
+        basis: "gross",
+        home_currency: "UGX",
+        nightly: [{ entry: 1469457500, published: 0 }],
+      },
+      100,
+    )
+    expect(zeroPub?.needsConfirmation).toBe(true)
+    expect(zeroPub?.variancePct).toBeNull()
+    expect(zeroPub?.publishedHome).toBe(0)
+    expect(
+      rateVarianceInfo({ currency: "USD", nightly: [{ entry: 1469457500, published: 0 }] }, 0)?.needsConfirmation,
+    ).toBe(false)
+  })
+
+  it("P2-2: isMatchingRatePreview verifies amount, currency, and basis; rateProblem blocks stale previews", () => {
+    const usd350Preview: Preview = {
+      currency: "USD",
+      amount: 350,
+      basis: "gross",
+      home_currency: "UGX",
+      nightly: [{ entry: 1469458, published: 629768 }],
+      total_home: 1469458,
+      total_quote_currency: 350,
+      raise_allowed: true,
+      needs_supervisor: false,
+      needs_variance_confirmation: true,
+      variance_pct: 133.3,
+      variance_entry_home: 1469458,
+      variance_published_home: 629768,
+      rate_variance_confirm_pct: 100,
+    }
+    const matching: FixedRate = {
+      amount: 350,
+      currency: "USD",
+      basis: "gross",
+      reason_code: "RATE-PROMO",
+      note: "",
+    }
+    const editedAmount: FixedRate = { ...matching, amount: 350000, confirm_variance: true }
+    const editedBasis: FixedRate = { ...matching, basis: "net", confirm_variance: true }
+
+    expect(isMatchingRatePreview(usd350Preview, "USD", matching)).toBe(true)
+    expect(isMatchingRatePreview(usd350Preview, "USD", editedAmount)).toBe(false)
+    expect(isMatchingRatePreview(usd350Preview, "USD", editedBasis)).toBe(false)
+
+    const reasons = [{ name: "RATE-PROMO", description: "Promotion", requires_supervisor: 0 }]
+    // Even if confirm_variance was true, a stale preview with mismatched amount/basis must block submit
+    expect(rateProblem({ supervisor: "", pin: "", fixed_rate: editedAmount }, usd350Preview, reasons, true, 100)).toBe(
+      "Wait for the fixed rate quote.",
+    )
+    expect(rateProblem({ supervisor: "", pin: "", fixed_rate: editedBasis }, usd350Preview, reasons, true, 100)).toBe(
+      "Wait for the fixed rate quote.",
+    )
   })
 })

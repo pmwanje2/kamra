@@ -1,5 +1,5 @@
 import { RoomDiscountOverride } from "./quick/RoomLine"
-import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
+import CurrencyRateField, { FixedRateSignOff, FixedRateVarianceConfirm, type RateLine } from "./quick/CurrencyRateField"
 import {
   fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, resolveDayUsePlan, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
@@ -1302,10 +1302,16 @@ export function BookingDialog(props: {
   const extraNeedsReason =
     form.over_capacity_guests > 0 && !form.over_capacity_reason.trim()
 
-  const agreedProblem = fixedRateProblem(agreed, quote?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)
+  const agreedProblem = fixedRateProblem(
+      agreed,
+      quote?.fixed_rate,
+      options?.fixed_rate_reason_codes,
+      options?.can_set_rate,
+      options?.rate_variance_confirm_pct,
+    )
     || moreRooms.map((r, i) => fixedRateProblem({
       fixed_rate: r.fixed_rate, supervisor: r.supervisor_user || "", pin: r.supervisor_pin || "",
-    }, moreQuotes[i]?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)).find(Boolean)
+    }, moreQuotes[i]?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate, options?.rate_variance_confirm_pct)).find(Boolean)
   const problems: {field: string; severity: "error"; message: string}[] = []
   function requireField(blocked: boolean, field: string, message: string) {
     if (blocked) problems.push({field, severity: "error", message})
@@ -1559,8 +1565,9 @@ export function BookingDialog(props: {
               datedNights: dated.data?.nights,
               roomTypeBasePrice: selectedRt?.base_price,
             })}
-            canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
+            canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} rateVarianceConfirmPct={options?.rate_variance_confirm_pct} preview={quote?.fixed_rate}
             change={changeAgreed}/> : <>
+              <FixedRateVarianceConfirm line={agreed} preview={quote?.fixed_rate} home={loc.currency} rateVarianceConfirmPct={options?.rate_variance_confirm_pct} change={changeAgreed} />
               <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
               <button type="button" className="px-2" onClick={()=>setEditingAgreed(true)}>{t("Edit nightly rate")}</button>
               <button type="button" onClick={()=>setAgreed({id:0,pin:"",supervisor:""})}>{t("Use published rate")}</button>
@@ -2604,7 +2611,7 @@ export function BookingDialog(props: {
                         roomTypeBasePrice: options?.room_types.find((x) => x.name === r.room_type)?.base_price,
                       })}
                       canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
-                      raiseLimit={options?.desk_rate_raise_limit_pct} preview={moreQuotes[i]?.fixed_rate}
+                      raiseLimit={options?.desk_rate_raise_limit_pct} rateVarianceConfirmPct={options?.rate_variance_confirm_pct} preview={moreQuotes[i]?.fixed_rate}
                       change={patch => setMoreRooms(rs => rs.map((row, j) => j === i ? {
                         ...row, ...("fixed_rate" in patch ? {fixed_rate:patch.fixed_rate} : {}),
                         supervisor_user:patch.supervisor ?? row.supervisor_user, supervisor_pin:patch.pin ?? row.supervisor_pin,

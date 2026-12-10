@@ -193,7 +193,13 @@ export default function QuickReservationDialog({
         (s.rooms.length > 1 || !s.staff_beneficiary.trim())
       )
         return "A staff beneficiary is required."
-      return rateProblem(r, q?.fixed_rate, options?.fixed_rate_reason_codes, options?.can_set_rate)
+      return rateProblem(
+        r,
+        q?.fixed_rate,
+        options?.fixed_rate_reason_codes,
+        options?.can_set_rate,
+        options?.rate_variance_confirm_pct,
+      )
     })
     .find(Boolean)
   const homeAmounts = rows.map((quote, i) =>
