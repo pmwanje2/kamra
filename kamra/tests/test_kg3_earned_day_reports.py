@@ -344,8 +344,24 @@ class TestEarnedDayReports(AuditTestCase):
 					self.assertEqual((row["rooms_occupied"], row["occupancy_pct"]), (1, expected))
 					self.assertEqual(row["room_revenue"], 131.25)
 
-	def test_full_rate_each_uses_posted_primary_for_shared_night(self):
-		from kamra import folio, shares
+	def test_due_out_occupancy_survives_future_room_opening(self):
+		make_property(PROP_A, business_date=NIGHTS[0], currency="USD")
+		rt = make_room_type(PROP_A)
+		room = make_room(PROP_A, rt, "101")
+		make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], room=room, status="Checked In")
+		frappe.db.set_value("Property", PROP_A, "business_date", NIGHTS[1])
+
+		def occupancy():
+			row = custom_reports._fetch_occupancy_by_day(PROP_A, NIGHTS[1], NIGHTS[1])[0]
+			return row["rooms_occupied"], row["available_rooms"], row["occupancy_pct"]
+
+		self.assertEqual(occupancy(), (1, 1, 100))
+		vacant = make_room(PROP_A, rt, "102")
+		frappe.db.set_value("Room", vacant, "inventory_from_date", CLOSE)
+		self.assertEqual(occupancy(), (1, 1, 100))
+
+	def full_rate_each_stays(self):
+		from kamra import shares
 
 		make_property(PROP_A, business_date=NIGHTS[0], currency="USD")
 		rt = make_room_type(PROP_A)
@@ -361,6 +377,31 @@ class TestEarnedDayReports(AuditTestCase):
 			stay.source = source
 			stay.status = "Checked In"
 			stay.save()
+		return secondary, primary
+
+	def test_secondary_only_posting_credits_the_frozen_owner(self):
+		from kamra import folio
+
+		secondary, primary = self.full_rate_each_stays()
+		self.assertTrue(folio.post_room_night(secondary.reload(), NIGHTS[0]))
+		charge = frappe.db.get_value(
+			"Folio Charge",
+			{"reservation": secondary.name, "charge_type": "Room"},
+			["amount", "share_snapshot"],
+			as_dict=True,
+		)
+		self.assertEqual(frappe.parse_json(charge.share_snapshot)["room_night_owner"], primary.name)
+		self.assertGreater(charge.amount, 0)
+		rows = custom_reports._fetch_contribution(PROP_A, NIGHTS[0], NIGHTS[0])
+		self.assertEqual(
+			{r.label: (r.room_nights, r.revenue, r.bookings) for r in rows},
+			{"Manual": (1, 0, 0), "OTA": (0, charge.amount, 1)},
+		)
+
+	def test_full_rate_each_uses_posted_primary_for_shared_night(self):
+		from kamra import folio
+
+		secondary, primary = self.full_rate_each_stays()
 		# The secondary posts first and the primary reuses that frozen allocation.
 		for stay in (secondary, primary):
 			self.assertTrue(folio.post_room_night(stay.reload(), NIGHTS[0]))
@@ -373,7 +414,7 @@ class TestEarnedDayReports(AuditTestCase):
 			self.assertGreater(row.amount, 0)
 			self.assertEqual(frappe.parse_json(row.share_snapshot)["lead"], stay.name)
 		for current in (primary, secondary):
-			for stay in stays:
+			for stay in (secondary, primary):
 				frappe.db.set_value(
 					"Reservation", stay.name, "is_share_primary", int(stay.name == current.name)
 				)
