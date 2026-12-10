@@ -534,9 +534,9 @@ class SettlementDifferenceTest(AuditTestCase):
 			"price_2_pax": 778812,
 			"elements": [{
 				"element_name": "Spa Credit",
-				"element_type": "Other",
+				"element_type": "Spa",
 				"transaction_code": ledger.code_for_charge_type("Meal Plan") or "2100",
-				"allowance_basis": "Per Stay",
+				"allowance_basis": "Per Room Night",
 				"unit_allowance": 76000,
 				"included_in_rate": 0,
 			}],
@@ -623,7 +623,7 @@ class SettlementDifferenceTest(AuditTestCase):
 		msg_off = str(ctx_off.exception)
 		self.assertIn("KMR-SET-003", msg_off)
 		self.assertIn("from exchange rounding", msg_off)
-		self.assertIn("Clear UGX 1 & continue on the check-out sheet", msg_off)
+		self.assertIn("Clear Sh1 & continue on the check-out sheet", msg_off)
 		self.assertIn("The stay is still checked in.", msg_off)
 		self.assertNotIn("Folio \u2192 Settlement difference", msg_off)
 
@@ -667,7 +667,7 @@ class SettlementDifferenceTest(AuditTestCase):
 		self.assertIn("KMR-SET-003", msg_fx)
 		self.assertIn("from an exchange-rate difference", msg_fx)
 		self.assertNotIn("from exchange rounding", msg_fx)
-		self.assertIn("Clear UGX 576 & continue on the check-out sheet", msg_fx)
+		self.assertIn("Clear Sh576 & continue on the check-out sheet", msg_fx)
 		self.assertIn("The stay is still checked in.", msg_fx)
 
 		# Genuine non-FX credit stays generic without KMR-SET-003

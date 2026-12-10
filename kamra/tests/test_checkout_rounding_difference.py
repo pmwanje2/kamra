@@ -505,8 +505,8 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 		appended_room: list[dict] = []
 		room_row = [{
 			"contract_currency": "USD",
-			"contract_fx_rate": 4198.45,
-			"contract_fx_date": "2026-12-01",
+			"contract_fx_rate": 4205.0,
+			"contract_fx_date": "2026-12-02",
 			"contract_fx_stale": 0,
 		}]
 		with (
@@ -521,8 +521,8 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 		self.assertEqual(keys, [item["idempotency_key"]])
 		self.assertEqual(len(appended_room), 1)
 		self.assertEqual(appended_room[0].get("contract_currency"), "USD")
-		self.assertEqual(appended_room[0].get("contract_fx_rate"), 4198.45)
-		self.assertEqual(appended_room[0].get("contract_fx_date"), "2026-12-01")
+		self.assertEqual(appended_room[0].get("contract_fx_rate"), 4205.0)
+		self.assertEqual(appended_room[0].get("contract_fx_date"), "2026-12-02")
 		self.assertEqual(appended_room[0].get("contract_fx_stale"), 0)
 
 		# (b) No standing room line on stay_date falls back to contract_posting_fx(res)
