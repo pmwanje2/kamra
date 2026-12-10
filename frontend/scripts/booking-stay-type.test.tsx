@@ -219,3 +219,121 @@ it("P2-1: opens in Day use mode preserving handed-over times and rate plan when 
     vi.unstubAllGlobals()
   }
 }, 15_000)
+
+it("R2 P2: overnight handoff with default rate_plan still switches to a company's negotiated plan", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  const host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  const catalog = [
+    { name: "BAR", rate_plan_name: "Flexible night", is_default: 1, stay_type: "Overnight" },
+    { name: "CORP", rate_plan_name: "Corporate rate", stay_type: "Overnight" },
+  ]
+  const quoteCalls: Record<string, unknown>[] = []
+  rpc.mockReset()
+  rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => {
+    if (method === "kamra.api.property_locale") return { locale: "en", currency: "USD", payment_modes: ["Cash"] }
+    if (method === "kamra.api.booking_options") {
+      return {
+        room_types: [{ name: "Room", room_type_name: "Room", base_price: 100, adults_capacity: 2 }],
+        rate_plans: catalog,
+        default_plan: "BAR",
+        default_rate_plan: "BAR",
+        default_plan_by_stay_type: { overnight: "BAR", day_use: null },
+        rate_plan_required: true,
+        companies: [{ name: "ACME", company_name: "Acme Corp", negotiated_rate_plan: "CORP" }],
+        experiences: [],
+        travel_agents: [],
+        meal_plans: [],
+        ota_channels: [],
+        property: { checkin_time: "14:00", checkout_time: "11:00" },
+      }
+    }
+    if (method === "kamra.rates.rate_options") {
+      const preferred = args.company === "ACME" ? "CORP" : "BAR"
+      return {
+        default_plan: preferred,
+        stay_type: "Overnight",
+        plans: catalog.map((row) => ({
+          ...row,
+          label: row.rate_plan_name,
+          sellable: true,
+          available: true,
+          vs_plain: 0,
+          room_total: row.name === "CORP" ? 80 : 100,
+        })),
+        nights: [],
+        plain: { room_total: 100 },
+      }
+    }
+    if (method === "kamra.api.get_quote") {
+      quoteCalls.push(args)
+      return {
+        nightly: [{ date: args.check_in_date, rate: args.rate_plan === "CORP" ? 80 : 100 }],
+        nights: 1,
+        room_total: args.rate_plan === "CORP" ? 80 : 100,
+        meal_total: 0,
+        tax_amount: 0,
+        discount: 0,
+        amount_before_tax: args.rate_plan === "CORP" ? 80 : 100,
+        amount_after_tax: args.rate_plan === "CORP" ? 80 : 100,
+        currency: "USD",
+      }
+    }
+    return []
+  })
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <BookingDialog
+            initial={{
+              room_type: "Room",
+              date: "2030-03-10",
+              nights: 1,
+              rate_plan: "BAR",
+            }}
+            onClose={() => {}}
+            onBooked={() => {}}
+          />
+        </MemoryRouter>,
+      ),
+    )
+
+    const picker = () => host.querySelector<HTMLSelectElement>("#booking-rate-plan")!
+    await vi.waitFor(async () => {
+      await act(() => new Promise((resolve) => setTimeout(resolve, 25)))
+      expect(picker().value).toBe("BAR")
+    })
+
+    // Expand Company section and select ACME (negotiated plan CORP)
+    const moreBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("Company, add-ons"),
+    )
+    expect(moreBtn).toBeTruthy()
+    await act(async () => moreBtn!.click())
+
+    const companySelect = Array.from(host.querySelectorAll<HTMLSelectElement>("select")).find((s) =>
+      Array.from(s.options).some((o) => o.value === "ACME"),
+    )
+    expect(companySelect).toBeTruthy()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!
+      setter.call(companySelect, "ACME")
+      companySelect!.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    await vi.waitFor(
+      async () => {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 25)))
+        expect(picker().value).toBe("CORP")
+        expect(quoteCalls.some((q) => q.company === "ACME" && q.rate_plan === "CORP")).toBe(true)
+      },
+      { timeout: 3000 },
+    )
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+}, 15_000)
