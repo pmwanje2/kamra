@@ -281,11 +281,16 @@ class CrossReportConsistencyTests(AuditTestCase):
 		return {k: row.get(k) for k in keys}
 
 	def test_the_nights_posted_are_the_plans_prices(self):
-		posted = [round(flt(c.amount), 2) for res in self.stays
-		          for c in frappe.get_all("Folio Charge", filters={
-				"reservation": res.name, "charge_type": "Room", "stay_date": YESTERDAY},
-			fields=["amount"])]
-		self.assertEqual(posted, [1000, 1500, 0, 0])
+		for res, price in zip(self.stays, (1000, 1500, 0, 0), strict=True):
+			rows = frappe.get_all(
+				"Folio Charge",
+				filters={"reservation": res.name, "charge_type": "Room"},
+				fields=["stay_date", "posting_date", "amount"],
+			)
+			self.assertEqual(
+				[(str(row.stay_date), str(row.posting_date), round(flt(row.amount), 2)) for row in rows],
+				[(YESTERDAY, TODAY, price)],
+			)
 
 	def test_the_flash_day_leaves_comp_and_house_use_out_of_adr(self):
 		day = reports._day_stats(PROP_S, YESTERDAY, 4)

@@ -207,3 +207,70 @@ class TestDateNormalisation(AuditTestCase):
 		stamp = doc.reload().modified
 		self.assertEqual(execute(folio=doc.name)["updated"], 0)
 		self.assertEqual(stamp, doc.reload().modified)
+
+	def moved_night(self):
+		doc = self.window(currency="USD")
+		row = self.charge(doc, qty=1, rate=100, description="Legacy night", reservation=doc.reservation)
+		extra = folio.open_window(reservation=doc.reservation, window_no=2)
+		frappe.db.set_value("Property", doc.property, "business_date", SECOND)
+		return doc, row, extra
+
+	def assert_unresolved(self, doc, rows, reason):
+		from kamra.patches.v48.normalise_blank_stay_date_charges import execute
+
+		def proofs():
+			return [
+				audit_report._period(doc.property, "Day", day, day, 1)["departmental_reconciliation"][
+					"variance"
+				]
+				for day in (FIRST, SECOND, THIRD)
+			]
+
+		before = proofs()
+		dates = [
+			frappe.db.get_value("Folio Charge", r, ["posting_date", "stay_date", "modified"]) for r in rows
+		]
+		preview = execute(hotel_property=doc.property, dry_run=True)
+		applied = execute(hotel_property=doc.property)
+		for summary in (preview, applied):
+			self.assertEqual(summary["candidates"], [])
+			self.assertEqual(summary["updated"], 0)
+			self.assertTrue(
+				{(r, reason) for r in rows} <= {(r["charge"], r["reason"]) for r in summary["skipped"]}
+			)
+		self.assertEqual(proofs(), before)
+		self.assertEqual(
+			[frappe.db.get_value("Folio Charge", r, ["posting_date", "stay_date", "modified"]) for r in rows],
+			dates,
+		)
+
+	def test_transferred_legacy_night_requires_reconciliation(self):
+		from kamra import api
+
+		doc, original, extra = self.moved_night()
+		api.transfer_folio_charge(doc.name, original, extra)
+		target = frappe.db.get_value("Folio Charge", {"parent": extra, "charge_type": "Room"})
+		self.assertTrue(frappe.db.exists("Folio Ledger Entry", {"transfer_target_charge": target}))
+		self.assert_unresolved(doc, [target], "transfer")
+		# On legacy transfers the source ledger reversal can be the sole surviving link.
+		frappe.db.set_value("Folio Charge", target, {"transfer_origin": None, "transfer_group_key": None})
+		self.assert_unresolved(doc, [target], "transfer")
+
+	def test_split_legacy_night_requires_reconciliation(self):
+		from kamra import api
+
+		doc, original, extra = self.moved_night()
+		split = api.split_folio_charge(doc.name, original, extra, amount=40)
+		self.assertEqual((split["kept"], split["moved"]), (60, 40))
+		parts = frappe.get_all("Folio Charge", filters={"split_of": original}, pluck="name")
+		self.assertEqual(len(parts), 3)  # includes the split reversal
+		self.assert_unresolved(doc, parts, "split")
+
+	def test_contradictory_ledger_classification_requires_reconciliation(self):
+		doc = self.window(currency="USD")
+		levy = self.charge(doc, kind="Room Levy", amount=10)
+		frappe.db.set_value("Folio Ledger Entry", {"source_name": levy}, "transaction_code", "9001")
+		# The ledger cannot override an ineligible code on the charge either.
+		other = self.charge(doc, kind="Room")
+		frappe.db.set_value("Folio Charge", other, "transaction_code", "9001")
+		self.assert_unresolved(doc, [levy, other], "transaction code conflict")

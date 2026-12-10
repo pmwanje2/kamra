@@ -524,19 +524,31 @@ class PostedNightCategoryImmutabilityTests(AuditTestCase):
 	def test_posted_nights_stamp_category_and_survive_mid_stay_plan_changes(self):
 		from kamra import dashboards, reports
 		from kamra import folio as folio_mod
+
 		# 1. Every posted Room / Rate Adjustment line stamped its category at posting time
 		for stay, cat in zip(
 			self.stays,
 			("Standard", "Standard", "Complimentary", "Complimentary", "House Use"),
 			strict=True,
 		):
-			rows = frappe.get_all(
+			rooms = frappe.get_all(
 				"Folio Charge",
-				filters={"reservation": stay.name, "charge_type": ("in", ["Room", "Rate Adjustment"])},
-				pluck="rate_category",
+				filters={"reservation": stay.name, "charge_type": "Room"},
+				fields=["stay_date", "posting_date", "rate_category"],
 			)
-			self.assertTrue(rows)
-			self.assertEqual(set(rows), {cat})
+			self.assertEqual(
+				[(str(row.stay_date), str(row.posting_date), row.rate_category) for row in rooms],
+				[(YESTERDAY, TODAY, cat)],
+			)
+		adjustments = frappe.get_all(
+			"Folio Charge",
+			filters={"reservation": self.stays[0].name, "charge_type": "Rate Adjustment"},
+			fields=["posting_date", "rate_category", "amount"],
+		)
+		self.assertEqual(
+			[(str(row.posting_date), row.rate_category, row.amount) for row in adjustments],
+			[(YESTERDAY, "Standard", 100)],
+		)
 		self._assert_yesterday_unchanged()
 
 		# 2. COMP -> BAR mid-stay: closed YESTERDAY ADR must stay 1050 (not 700)

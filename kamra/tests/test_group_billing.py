@@ -297,9 +297,11 @@ class GroupBillingTestCase(AuditTestCase):
 		out = ledger.force_advance_bill(r2.name, "entire")
 		self.assertEqual(out["nights_posted"], [TODAY, d(1)])
 		bill = frappe.db.get_value("Folio", {"group_booking": gb.name, "folio_type": "Group"})
-		routed = [c for c in frappe.get_doc("Folio", bill).charges
-		          if c.reservation == r2.name and str(c.stay_date) in out["nights_posted"]]
-		self.assertEqual(len([c for c in routed if c.charge_type == "Room"]), 2)
+		routed = [c for c in frappe.get_doc("Folio", bill).charges if c.reservation == r2.name]
+		self.assertCountEqual(
+			[(str(c.stay_date), str(c.posting_date)) for c in routed if c.charge_type == "Room"],
+			[(TODAY, TODAY), (d(1), TODAY)],
+		)
 		self.assertGreater(out["amount"], 0)
 		self.assertAlmostEqual(out["amount"], sum(c.total for c in routed), 2)
 		# pressed again, nothing posts and nothing is counted twice
