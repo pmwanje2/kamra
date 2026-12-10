@@ -2504,6 +2504,20 @@ Front Desk May Close Day,前台可执行日结
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003：本酒店执行营业日日结需要夜审员权限。
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.",KMR-NA-004：自动助手不能忽略阻塞日结的检查项。请夜审员、财务或酒店管理员在酒店界面审核并确认。未作任何更改。
 No public rate,无公开房价
+Arrival date in the future,到店日期在未来
+Check-In Room Readiness,入住客房就绪策略
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001：客房 {0} 当前为{1}。请输入主管放行原因，或请客房部在入住前将其标记为{2}。未做任何更改。
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.",KMR-CHK-001：客房 {0} 当前为{1}。客房部须在入住前将其标记为{2}，或由主管批准立即交房。未做任何更改。
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.",KMR-CHK-002：该预订的到店日期为 {0}。请先通过“修改住宿”将到店日期改为今天（系统会重新核价），然后再办理入住。未做任何更改。
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003：交付未就绪客房需要主管在酒店端屏幕审批。
+Room not ready,客房未就绪
+Supervisor required,需要主管审批
+Clean,已清洁
+Clean or Inspected,干净或已查房
+Dirty,脏房
+Inspected,已查房
+Pickup,待微调
+Ready,就绪
 Confirm Held Booking on Advance Payment,收到预付款时确认预留预订
 Hold Release Fee Policy,释放预留的费用政策
 Hold expired,预留已过期

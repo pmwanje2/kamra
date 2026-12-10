@@ -173,6 +173,20 @@ Front Desk May Close Day,Resepsionis Boleh Menutup Hari
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Menutup hari memerlukan Auditor Malam di hotel ini.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Asisten otomatis tidak dapat melewati pemeriksaan penutupan hari yang memblokir. Minta Auditor Malam, Keuangan, atau Admin Hotel untuk meninjau dan menyetujuinya di layar hotel. Tidak ada yang diubah."
 No public rate,Tidak ada tarif publik
+Arrival date in the future,Tanggal kedatangan masih di masa mendatang
+Check-In Room Readiness,Kesiapan kamar saat check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.","KMR-CHK-001: Kamar {0} berstatus {1}. Masukkan alasan persetujuan supervisor, atau minta housekeeping menandainya {2} sebelum check-in. Tidak ada yang diubah."
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: Kamar {0} berstatus {1}. Housekeeping harus menandainya {2} sebelum check-in, atau supervisor dapat menyetujui penyerahannya sekarang. Tidak ada yang diubah."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.","KMR-CHK-002: Pemesanan ini tiba pada {0}. Pindahkan kedatangan ke hari ini dengan Ubah Masa Inap (harga diperiksa ulang), lalu check-in. Tidak ada yang diubah."
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Menyerahkan kamar yang belum siap memerlukan supervisor di layar hotel.
+Room not ready,Kamar belum siap
+Supervisor required,Memerlukan supervisor
+Clean,Bersih
+Clean or Inspected,Bersih atau Sudah Diperiksa
+Dirty,Kotor
+Inspected,Sudah Diperiksa
+Pickup,Perapian Singkat
+Ready,Siap
 Confirm Held Booking on Advance Payment,Konfirmasi reservasi ditahan saat uang muka diterima
 Hold Release Fee Policy,Kebijakan biaya pelepasan tahanan
 Hold expired,Tahanan kedaluwarsa

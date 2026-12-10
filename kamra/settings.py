@@ -132,6 +132,11 @@ MODULES: tuple[Module, ...] = (
 				S("early_checkin_fee_value", "Early Check-In Fee Value", "number", 0, P, min=0),
 				S("early_checkin_waiver_approval", "Require Early Check-In Waiver Approval", "check", 0, P),
 				S("complimentary_upgrade_approval", "Require Complimentary Upgrade Approval", "check", 0, P),
+				S("checkin_room_readiness", "Room readiness at check-in", "select", "Warn only", P,
+				  options=("Warn only", "Require ready"),
+				  hint="Warn only: desk sees the room's housekeeping status and can proceed. "
+				       "Require ready: room must be Clean or Inspected (Inspected when inspection is enabled), "
+				       "or a supervisor approves handing it over with their PIN and a reason. AI agents cannot override."),
 				S("late_checkout_fee_mode", "Late check-out fee", "select", "None", P,
 				  options=("None", "Fixed", "Percent of Night"),
 				  hint="The Late check-out step starts on this fee. Percent of Night is a % of the last room night."),

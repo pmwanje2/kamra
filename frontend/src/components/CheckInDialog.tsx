@@ -19,6 +19,7 @@ import SupervisorSignOff from "./SupervisorSignOff"
 import { formatMoveDelta } from "../lib/pmsOperations"
 import { fmtMoney, moneyStep, useLocale } from "../lib/money"
 import { useT, t as translateUI, useUILanguage } from "../lib/i18n"
+import { roomNeedsSupervisor, sortRoomsByReadiness } from "../lib/roomReadiness"
 import { cn } from "../lib/utils"
 import { Button } from "./ui/button"
 import { Badge } from "./ui/badge"
@@ -69,6 +70,15 @@ interface Room {
 
 
 interface Flow {
+  business_date?: string
+  room_readiness?: {
+    policy: "Warn only" | "Require ready"
+    requires_inspection: boolean
+    required_label: string
+    ready_statuses: string[]
+    needs_supervisor: boolean
+    supervisors?: { user: string; full_name: string }[]
+  }
   early_checkin_fee?: {
     amount: number
     currency: string
@@ -339,9 +349,23 @@ export default function CheckInDialog(props: {
   const [waiverReason, setWaiverReason] = useState("")
   const [waiverSupervisor, setWaiverSupervisor] = useState("")
   const [waiverPin, setWaiverPin] = useState("")
+  const [dirtyRoomReason, setDirtyRoomReason] = useState("")
+  const [dirtyRoomSupervisor, setDirtyRoomSupervisor] = useState("")
+  const [dirtyRoomPin, setDirtyRoomPin] = useState("")
   const fee = flow?.early_checkin_fee
+  const readiness = flow?.room_readiness
+  const readinessPolicy = readiness?.policy ?? "Warn only"
+  const requiresInspection = Boolean(readiness?.requires_inspection)
+  const needsDirtyOverride = Boolean(readiness?.needs_supervisor)
+  const futureArrival = Boolean(
+    flow?.business_date &&
+      flow?.reservation?.check_in_date &&
+      flow.reservation.check_in_date > flow.business_date,
+  )
   const waiverIncomplete = !!fee?.amount && waiveFee &&
     (!waiverReason.trim() || (fee.waiver_approval_required && !(waiverSupervisor && waiverPin)))
+  const dirtyOverrideIncomplete =
+    needsDirtyOverride && (!dirtyRoomReason.trim() || !dirtyRoomSupervisor || !dirtyRoomPin.trim())
   const [error, setError] = useState<string | null>(null)
   const [finished, setFinished] = useState<{
     room: string | null
@@ -572,16 +596,21 @@ export default function CheckInDialog(props: {
     setBusy(true)
     setError(null)
     try {
+      const waiveNeedsSup = Boolean(waiveFee && fee?.waiver_approval_required)
       const out = await call<{ room: string | null; keys?: { ok: boolean; queued?: boolean; message: string } }>(
         "kamra.api.check_in",
         {
           reservation: props.reservation,
           waive_early_checkin_reason: waiveFee && fee?.amount ? waiverReason.trim() : undefined,
-          supervisor_user: waiveFee && fee?.waiver_approval_required ? waiverSupervisor : undefined,
-          pin_secret: waiveFee && fee?.waiver_approval_required ? waiverPin : undefined,
+          supervisor_user: waiveNeedsSup ? waiverSupervisor : undefined,
+          pin_secret: waiveNeedsSup ? waiverPin : undefined,
+          dirty_room_reason: needsDirtyOverride ? dirtyRoomReason.trim() : undefined,
+          dirty_room_supervisor_user: needsDirtyOverride ? dirtyRoomSupervisor : undefined,
+          dirty_room_pin_secret: needsDirtyOverride ? dirtyRoomPin : undefined,
         },
       )
       setWaiverPin("")
+      setDirtyRoomPin("")
       setFinished({ room: flow?.room.room_number ?? out.room, keys: out.keys ?? null })
     } catch (e) {
       setError(serverError(e))
@@ -684,11 +713,24 @@ export default function CheckInDialog(props: {
           onBack={nav.isFirst ? undefined : nav.back}
           onSkip={optional ? onSkip : undefined}
           onContinue={onContinue}
-          continueDisabled={isConfirm && (!!flow?.missing_required.length || hasBlockingAlert || waiverIncomplete)}
+          continueDisabled={
+            isConfirm &&
+            (!!flow?.missing_required.length ||
+              hasBlockingAlert ||
+              waiverIncomplete ||
+              dirtyOverrideIncomplete ||
+              futureArrival)
+          }
           disabledReason={
-            waiverIncomplete ? t("Complete the fee waiver details.") : hasBlockingAlert
-              ? t("Resolve blocking alerts before check-in.")
-              : t("Assign a room before check-in.")
+            futureArrival
+              ? t("Move the arrival to today with Amend Stay before checking in.")
+              : dirtyOverrideIncomplete
+                ? t("Complete the supervisor approval and reason for the unready room.")
+                : waiverIncomplete
+                  ? t("Complete the fee waiver details.")
+                  : hasBlockingAlert
+                    ? t("Resolve blocking alerts before check-in.")
+                    : t("Assign a room before check-in.")
           }
           continueLabel={
             busy
@@ -716,6 +758,53 @@ export default function CheckInDialog(props: {
           {t("Loading…")}
         </p>
       )}
+      {isConfirm && futureArrival && r && (
+        <section
+          role="alert"
+          className="mb-3 rounded-lg border border-danger-line bg-danger-subtle px-4 py-3 text-sm font-medium text-danger-ink"
+        >
+          {t("This booking arrives on {date}. Move the arrival to today with Amend Stay before checking in.", {
+            date: r.check_in_date,
+          })}
+        </section>
+      )}
+      {isConfirm && needsDirtyOverride && flow && (() => {
+        const roomStatusLabel = t(flow.room.housekeeping_status ?? "Dirty")
+        const requiredStatusLabel = t(readiness?.required_label ?? "Clean or Inspected")
+        return (
+          <section className="mb-3 space-y-2 rounded-lg border border-warning-line bg-warning-subtle/40 p-3 [&_input[type=password]]:min-h-11 [&_select]:min-h-11">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-warning-line bg-warning-subtle px-2.5 py-0.5 text-xs font-semibold text-warning-ink">
+                {t("Needs supervisor")}
+              </span>
+              <span className="text-sm font-medium text-ink">
+                {t("Room {room} is {status}. Housekeeping must mark it {required}, or a supervisor can approve handing it over now.", {
+                  room: flow.room.room_number ?? "",
+                  status: roomStatusLabel,
+                  required: requiredStatusLabel,
+                })}
+              </span>
+            </div>
+            <label className="block text-sm">
+              {t("Dirty room override reason")}
+              <input
+                aria-label={t("Dirty room override reason")}
+                className="mt-1 block min-h-11 w-full rounded-md border border-control bg-surface px-2"
+                value={dirtyRoomReason}
+                onChange={(event) => setDirtyRoomReason(event.target.value)}
+              />
+            </label>
+            <SupervisorSignOff
+              reason={t("Supervisor approval to check into a room that isn't ready")}
+              supervisors={readiness?.supervisors ?? []}
+              supervisor={dirtyRoomSupervisor}
+              pin={dirtyRoomPin}
+              onSupervisor={setDirtyRoomSupervisor}
+              onPin={setDirtyRoomPin}
+            />
+          </section>
+        )
+      })()}
       {isConfirm && !!fee?.amount && (
         <section className="mb-3 space-y-2 rounded-lg border border-control p-3 [&_input[type=password]]:min-h-11 [&_select]:min-h-11">
           <p className="font-medium">
@@ -997,9 +1086,16 @@ export default function CheckInDialog(props: {
                       )}
                     </div>
                     {flow.room.housekeeping_status && (
-                      <span className={cn("ms-auto rounded-full border px-2.5 py-0.5 text-xs font-semibold", hkTone[flow.room.housekeeping_status] ?? "border-line text-secondary-ink")}>
-                        {t(flow.room.housekeeping_status)}
-                      </span>
+                      <div className="ms-auto flex flex-wrap items-center gap-1.5">
+                        <span className={cn("rounded-full border px-2.5 py-0.5 text-xs font-semibold", hkTone[flow.room.housekeeping_status] ?? "border-line text-secondary-ink")}>
+                          {t(flow.room.housekeeping_status)}
+                        </span>
+                        {needsDirtyOverride && (
+                          <span className="rounded-full border border-warning-line bg-warning-subtle px-2.5 py-0.5 text-xs font-semibold text-warning-ink">
+                            {t("Needs supervisor")}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                   {flow.room.housekeeping_status === "Dirty" && (
@@ -1033,25 +1129,39 @@ export default function CheckInDialog(props: {
                     </p>
                   ) : (
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {flow.rooms.map((x) => (
-                        <button
-                          key={x.name}
-                          type="button"
-                          onClick={() => setRoom(x.name)}
-                          aria-pressed={room === x.name}
-                          className={cn(
-                            "rounded-xl border p-3 text-start transition",
-                            room === x.name
-                              ? "border-accent-control bg-accent-subtle ring-2 ring-brand-100"
-                              : "border-line bg-surface hover:border-accent-line-strong",
-                          )}
-                        >
-                          <span className="block text-lg font-semibold">{x.room_number}</span>
-                          <span className={cn("mt-1 inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold", hkTone[x.housekeeping_status] ?? "border-line text-secondary-ink")}>
-                            {t(x.housekeeping_status || "Unknown")}
-                          </span>
-                        </button>
-                      ))}
+                      {sortRoomsByReadiness(flow.rooms, requiresInspection).map((x) => {
+                        const needsSup = roomNeedsSupervisor(
+                          x.housekeeping_status,
+                          readinessPolicy,
+                          requiresInspection,
+                        )
+                        return (
+                          <button
+                            key={x.name}
+                            type="button"
+                            onClick={() => setRoom(x.name)}
+                            aria-pressed={room === x.name}
+                            className={cn(
+                              "rounded-xl border p-3 text-start transition",
+                              room === x.name
+                                ? "border-accent-control bg-accent-subtle ring-2 ring-brand-100"
+                                : "border-line bg-surface hover:border-accent-line-strong",
+                            )}
+                          >
+                            <span className="block text-lg font-semibold">{x.room_number}</span>
+                            <span className="mt-1 flex flex-wrap items-center gap-1">
+                              <span className={cn("inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold", hkTone[x.housekeeping_status] ?? "border-line text-secondary-ink")}>
+                                {t(x.housekeeping_status || "Unknown")}
+                              </span>
+                              {needsSup && (
+                                <span className="inline-block rounded-full border border-warning-line bg-warning-subtle px-2 py-0.5 text-[11px] font-semibold text-warning-ink">
+                                  {t("Needs supervisor")}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                   <Button variant="outline" onClick={() => setUpgrade(true)}>
