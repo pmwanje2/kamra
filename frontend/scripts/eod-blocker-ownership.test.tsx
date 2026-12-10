@@ -526,3 +526,18 @@ it.each([null, "   ", "  Recover the missing snapshot  "])("submits a rebuild on
     ? [{ audit: "Run", rebuild_reason: "Recover the missing snapshot" }]
     : [])
 })
+
+it("shows the second gate evidence blocker first when the first gate balances", async () => {
+  const checks = Array.from({length: 13}, (_, i) => ({key: String(i), title: String(i), action: "", severity: "block", count: 0, items: []}))
+  session.mockResolvedValue({...openSession, checks: [...checks, {key: "gl_control_tieout", title: "GL", action: "Review",
+    severity: "block", count: 0, unverified: true, category: "1a", items: [],
+    summary: {status: "Balanced", in_balance: true, close_gate: {status: "Unverified", category: "1a"}}}]})
+  await renderRoutedWizard()
+  const close = button(/^Close blocked — GL tie-out$/)
+  expect(close.disabled).toBe(true)
+  expect(close.getAttribute("aria-describedby")).toBe("audit-blocker-owner")
+  expect(host.textContent).toContain("13 of 14 checks clear")
+  expect(host.textContent).not.toContain("Warnings do not stop the close")
+  expect(host.textContent!.indexOf("Evidence check needed")).toBeGreaterThan(-1)
+  expect(host.textContent!.indexOf("Evidence check needed")).toBeLessThan(host.textContent!.indexOf("13 of 14 checks clear"))
+})

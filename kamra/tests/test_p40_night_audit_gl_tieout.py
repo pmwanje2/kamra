@@ -168,6 +168,8 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def bridge_call(self, api_method, *, response_types=None, **form):
 		self.bridge_calls.append((api_method, dict(form)))
+		if api_method == "hotel_night_audit.control_tieout":
+			return getattr(self, "gate", None)
 		if api_method == "hospitality_kamra.control_tieout":
 			return self.tieout_handler(form)
 		if api_method in (
@@ -185,6 +187,59 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
+
+	def test_combined_close_gates(self):
+		balanced = _sample_tieout()
+		block = dict(_sample_tieout(clearing_variance=1), category="1b", approvable=True, fingerprint="v8", remedy="Check clearing")
+		good = dict(status="Balanced", in_balance=True, evidence_verified=True, voucher_exceptions=[{"pos_invoice": "INV-1"}])
+		parked = dict(status="Unverified", finance_mode="external-parked", zero_gl_ok=True)
+		evidence = dict(status="Unverified", category="1a", remedy="Verify the posting")
+		hard = dict(status="Variance", category="1b", fingerprint="v6", remedy="Correct the posting", voucher_exceptions=good["voucher_exceptions"])
+		for g1, g2, blocked, unverified, approvable in (
+			(None, None, False, False, False), (block, None, True, False, True),
+			(None, parked, False, False, False), (balanced, good, False, False, False),
+			(block, dict(hard, fingerprint="v8"), True, False, True),
+			(balanced, evidence, True, True, False), (balanced, dict(good, evidence_verified=False), True, True, False),
+			(balanced, hard, True, False, False), (balanced, dict(hard, category="2-hard"), True, False, False),
+			(block, hard, True, False, False), (dict(evidence, reason="Missing ledger"), good, True, True, False),
+		):
+			with self.subTest(g1=g1 and g1["status"], g2=g2):
+				self.tieout_handler = lambda _: g1
+				self.gate = g2
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertEqual(bool(check["count"] or check["unverified"]), blocked)
+				self.assertEqual(check["unverified"], unverified)
+				self.assertEqual(bool(check.get("approvable")), approvable)
+				if g2:
+					self.assertEqual(check["summary"]["close_gate"]["status"], g2["status"])
+				if g1 is None:
+					self.assertEqual(check["severity"], "info")
+				if g1 is block and g2 is hard:
+					self.assertIn(block["remedy"], check["remedy"])
+					self.assertIn(hard["remedy"], check["remedy"])
+
+	def test_redacts_close_gate_remedy_and_bills(self):
+		self.tieout_handler = lambda _: _sample_tieout()
+		self.gate = dict(status="Variance", category="1b", remedy="Fix INV-1", voucher_exceptions=[{"bill":"INV-1"}])
+		checks = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.can_see_figures = False
+		check, = self.night_audit._redact_check_figures(checks)
+		self.assertEqual(check["summary"]["close_gate"], {"status":"Variance", "category":"1b"})
+		self.assertNotIn("INV-1", json.dumps(check))
+
+	def test_extra_settlement_row_is_verified(self):
+		result = _sample_tieout()
+		result["controls"].append(dict(result["controls"][0], key="settlement:cash", gl_balance=251, variance=1, status="Variance"))
+		result.update(total_variance=1, status="Variance", in_balance=False)
+		self.assertTrue(self.night_audit._verified_gl_controls(result))
+		result["total_variance"] = 0
+		self.assertFalse(self.night_audit._verified_gl_controls(result))
+
+	def test_front_desk_permission_action(self):
+		self.roles = ["Front Desk"]
+		self.tieout_handler = lambda _: dict(status="Unverified", error_code="HSP-TIEOUT-PERM-001")
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertIn("Finance or Night Auditor must run the close", check["action"])
 
 	def test_control_variance_sign(self):
 		payload = _sample_tieout(clearing_variance=-50)
@@ -400,7 +455,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def test_eod_gl_variance_override_requires_policy_and_role(self):
 		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=0.05)
 		reason = "Controller approved pending reconciliation"
-		for role in ("Night Auditor", "Kamra Agent", "Front Desk", "Finance", "Hotel Admin"):
+		for role in ("Night Auditor", "Kamra Agent", "Front Desk", "Accounts Manager", "Finance", "Hotel Admin"):
 			for enabled in (0, 1):
 				with self.subTest(role=role, enabled=enabled):
 					self.roles = [role]

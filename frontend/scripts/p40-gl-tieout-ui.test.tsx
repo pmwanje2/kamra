@@ -525,6 +525,29 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     await vi.waitFor(() => expect(host.textContent).toContain("Accounting GL control tie-out"))
   }
 
+  it.each([
+    ["2", true, "Timing — Finance approval needed", "warning"],
+    ["1b", true, "Variance — action required", "danger"],
+    ["1b", false, "Variance — action required", "danger"],
+    ["2-hard", false, "Variance — action required", "danger"],
+    ["1a", false, "Evidence check needed", "warning"],
+  ])("shows the close decision for %s (approval %s)", async (category, approvable, label, color) => {
+    await renderVarianceCheck({ category, approvable, unverified: category === "1a" })
+    const badge = [...host.querySelectorAll("span")].find(node => node.textContent === label)
+    expect(badge?.className).toContain(color)
+  })
+
+  it("lists voucher exceptions with a till link and plain bill reference", async () => {
+    vi.stubGlobal("kamra_erp_pos_url", "/pos")
+    const summary = {...openTillTieOut(), close_gate: {status: "Variance", category: "1b",
+      voucher_exceptions: [{pos_invoice: "BILL-4", till: "TILL-4", consolidated_invoice: "SI-4"}]}}
+    await renderVarianceCheck({ summary, category: "1b", approvable: false })
+    const list = [...host.querySelectorAll("details")].find(el => el.querySelector("summary")?.textContent?.includes("Outlet bills to review"))
+    expect(list?.textContent).toContain("BILL-4")
+    expect(list?.textContent).toContain("SI-4")
+    expect(list?.querySelector('a[href="/pos/open-entries?entry=TILL-4"]')).toBeTruthy()
+  })
+
   it("shows the Category 2 clearing figures on the wizard card", async () => {
     const summary = openTillTieOut()
     await renderVarianceCheck({summary, category: summary.category, items: [summary.controls[2]]})
