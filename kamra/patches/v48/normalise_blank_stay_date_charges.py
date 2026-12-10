@@ -1,16 +1,17 @@
-"""Repair advance-billed revenue charges from cutover, on explicit operator request.
+"""Repair advance-billed revenue and tax charges from cutover, on explicit operator request.
 
 Run only after hotel-revenue-recognition@8 is live or recognition is confirmed off.
 Rehearse first (optional hotel_property and folio arguments scope either run):
 
     bench --site SITE execute kamra.patches.v48.normalise_blank_stay_date_charges.execute --kwargs '{"dry_run":true}'
 
-Both sides of a void are historical evidence and stay together on their original dates.
+Corrected and reversed charges retain their historical dates.
 """
 
 from datetime import date
 
 import frappe
+from frappe.utils import now_datetime
 
 
 def execute(dry_run=False, hotel_property=None, folio=None):
@@ -24,6 +25,11 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		scope.append("f.name = %(folio)s")
 		params["folio"] = folio
 
+	# Some sites have a legacy reversal link in addition to the standard child fields.
+	if frappe.get_meta("Folio Charge").has_field("reverses_entry"):
+		scope.append("""IFNULL(fc.reverses_entry, '') = '' AND NOT EXISTS (
+			SELECT 1 FROM `tabFolio Charge` legacy WHERE legacy.reverses_entry = fc.name)""")
+
 	# Count source links before checking their dates. Even a second entry dated
 	# after the charge makes the intended billing date ambiguous.
 	rows = frappe.db.sql(
@@ -36,15 +42,17 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		JOIN `tabFolio` f ON f.name = fc.parent
 		LEFT JOIN `tabFolio Ledger Entry` e ON e.source_doctype = 'Folio Charge' AND e.source_name = fc.name
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = COALESCE(NULLIF(fc.transaction_code, ''), e.transaction_code)
-		LEFT JOIN `tabFolio Charge` rev ON rev.reversal_of = fc.name
+		LEFT JOIN `tabFolio Ledger Entry` reversing_entry ON reversing_entry.reversal_of = e.name
 		WHERE IFNULL(fc.stay_date, '') = ''
-		  AND IFNULL(fc.reversal_of, '') = '' AND rev.name IS NULL
+		  AND IFNULL(fc.reversal_of, '') = '' AND IFNULL(fc.corrects_row, '') = ''
+		  AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` rev WHERE rev.reversal_of = fc.name)
+		  AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` corr WHERE corr.corrects_row = fc.name)
 		  AND fc.charge_type NOT IN ('Opening Balance', 'Advance', 'Security Deposit', 'Deposit', 'Transfer')
 		"""
 		+ (" AND " + " AND ".join(scope) if scope else "")
 		+ """
 		GROUP BY fc.name, f.name, fc.posting_date
-		HAVING MAX(tc.txn_type = 'Revenue') = 1
+		HAVING MAX(tc.txn_type IN ('Revenue', 'Tax')) = 1 AND COUNT(reversing_entry.name) = 0
 		ORDER BY fc.name
 		"""
 		+ ("" if dry_run else " FOR UPDATE"),
@@ -52,6 +60,8 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		as_dict=True,
 	)
 
+	# Frappe stores naive site-local timestamps. SQL NOW(6) uses the DB session timezone.
+	modified = now_datetime()
 	candidates = []
 	skipped = []
 	for row in rows:
@@ -74,12 +84,25 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 			}
 		)
 		if not dry_run:
-			frappe.db.set_value(
-				"Folio Charge",
-				row.charge,
-				{"stay_date": row.posting_date, "posting_date": row.billed},
-				update_modified=False,
+			frappe.db.sql(
+				"""UPDATE `tabFolio Charge` SET stay_date = %s, posting_date = %s,
+				          modified = GREATEST(%s, COALESCE(modified + INTERVAL 1 MICROSECOND, %s))
+				   WHERE name = %s""",
+				(row.posting_date, row.billed, modified, modified, row.charge),
 			)
+
+	if candidates and not dry_run:
+		# A stale parent save would rewrite its children. Advance each affected
+		# folio's optimistic-lock timestamp in the same transaction as the repair.
+		folios = sorted({candidate["folio"] for candidate in candidates})
+		frappe.db.sql(
+			"""UPDATE `tabFolio` SET modified = GREATEST(%s, COALESCE(modified + INTERVAL 1 MICROSECOND, %s))
+			   WHERE name IN %s""",
+			(modified, modified, tuple(folios)),
+		)
+		for name in folios:
+			frappe.clear_document_cache("Folio", name)
+
 	return {
 		"candidates": candidates,
 		"candidate_count": len(candidates),
