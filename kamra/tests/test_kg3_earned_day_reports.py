@@ -421,3 +421,81 @@ class TestEarnedDayReports(AuditTestCase):
 			with self.subTest(current=current.name):
 				rows = custom_reports._fetch_contribution(PROP_A, NIGHTS[0], NIGHTS[0])
 				self.assertEqual({r.label: r.room_nights for r in rows}, {"Manual": 1, "OTA": 0})
+
+	def _log_room_move(self, reservation, before_room, after_room, effective_date=None):
+		after = {"room": after_room}
+		if effective_date is not None:
+			after["effective_date"] = effective_date
+		doc = frappe.get_doc(
+			{
+				"doctype": "Agent Action Log",
+				"property": PROP_A,
+				"action_type": "room_move",
+				"reference_doctype": "Reservation",
+				"reference_name": reservation,
+				"before_snapshot": frappe.as_json({"room": before_room}),
+				"after_snapshot": frappe.as_json(after),
+			}
+		)
+		doc.db_insert()
+
+	def test_custom_occupancy_keeps_blank_room_and_unreplayable_moved_stays(self):
+		for case in ("blank_room", "moved_then_different_room", "dateless_move_log"):
+			with self.subTest(case=case):
+				self.tearDown()
+				self.setUp()
+				make_property(PROP_A, business_date=NIGHTS[0], currency="USD")
+				rt = make_room_type(PROP_A)
+				r1, r2, r3 = (make_room(PROP_A, rt, n) for n in ("101", "102", "103"))
+				for room in (r1, r2, r3):
+					frappe.db.set_value("Room", room, "inventory_from_date", NIGHTS[0])
+				stay_room = "" if case == "blank_room" else (r3 if case == "moved_then_different_room" else r2)
+				res = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r1)
+				frappe.db.set_value("Reservation", res.name, "room", stay_room)
+				if case == "moved_then_different_room":
+					self._log_room_move(res.name, r1, r2, effective_date=NIGHTS[0])
+				elif case == "dateless_move_log":
+					self._log_room_move(res.name, r1, r2, effective_date=None)
+
+				open_row = custom_reports._fetch_occupancy_by_day(PROP_A, NIGHTS[0], NIGHTS[0])[0]
+				self.assertEqual((open_row["rooms_occupied"], open_row["occupancy_pct"]), (1, 33.3))
+
+				self.line(frappe.get_doc("Folio", guest_folio(res.name)), "Room", 1000, NIGHTS[0])
+				frappe.db.set_value("Property", PROP_A, "business_date", NIGHTS[1])
+				later = make_room(PROP_A, rt, "104")
+				frappe.db.set_value("Room", later, "inventory_from_date", NIGHTS[1])
+				closed_row = custom_reports._fetch_occupancy_by_day(PROP_A, NIGHTS[0], NIGHTS[0])[0]
+				self.assertEqual((closed_row["rooms_occupied"], closed_row["occupancy_pct"]), (1, 33.3))
+
+	def test_room_insights_preserves_unreplayable_moved_and_unattributed_stays(self):
+		for case in ("moved_then_different_room", "dateless_move_log", "blank_room"):
+			with self.subTest(case=case):
+				self.tearDown()
+				self.setUp()
+				make_property(PROP_A, business_date=NIGHTS[0], currency="USD")
+				rt = make_room_type(PROP_A)
+				r1, r2, r3 = (make_room(PROP_A, rt, n) for n in ("101", "102", "103"))
+				for room in (r1, r2, r3):
+					frappe.db.set_value("Room", room, "inventory_from_date", NIGHTS[0])
+				stay_room = "" if case == "blank_room" else (r3 if case == "moved_then_different_room" else r2)
+				res = make_reservation(PROP_A, rt, NIGHTS[0], NIGHTS[1], status="Checked In", room=r1)
+				frappe.db.set_value("Reservation", res.name, "room", stay_room)
+				if case == "moved_then_different_room":
+					self._log_room_move(res.name, r1, r2, effective_date=NIGHTS[0])
+				elif case == "dateless_move_log":
+					self._log_room_move(res.name, r1, r2, effective_date=None)
+				self.line(frappe.get_doc("Folio", guest_folio(res.name)), "Room", 1000, NIGHTS[0])
+				frappe.db.set_value("Property", PROP_A, "business_date", NIGHTS[1])
+
+				insights = rooms._compute_insights(PROP_A, 1, getdate(NIGHTS[1]), True)
+				earned = revenue_basis.room_revenue(PROP_A, NIGHTS[0], NIGHTS[0])["earned"]
+				self.assertEqual(earned, 1000.0)
+				self.assertEqual(insights["summary"]["room_nights"], 1)
+				self.assertEqual(insights["summary"]["occupancy_pct"], 33.3)
+				self.assertEqual(insights["summary"]["revenue"], earned)
+				if case == "blank_room":
+					self.assertEqual(insights["summary"]["unattributed_nights"], 1)
+					self.assertEqual(insights["summary"]["unattributed_revenue"], 1000.0)
+				else:
+					by_room = {row["room"]: row for row in insights["rooms"]}
+					self.assertEqual((by_room[stay_room]["nights"], by_room[stay_room]["revenue"]), (1, 1000.0))
