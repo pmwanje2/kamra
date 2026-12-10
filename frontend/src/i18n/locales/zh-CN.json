@@ -7956,5 +7956,13 @@
   "Unreconciled Balance": "未调节余额",
   "View calculation": "查看计算过程",
   "{period} · {sellable} sellable": "{period} · 可售 {sellable}",
-  "{sold} of {sellable} sellable · {ooo} OOO": "已售 {sold} / 可售 {sellable} · 故障 {ooo}"
+  "{sold} of {sellable} sellable · {ooo} OOO": "已售 {sold} / 可售 {sellable} · 故障 {ooo}",
+  "Prior-system advance": "原系统预付款",
+  "Advance amount": "预付款金额",
+  "Evidence reference": "凭证编号",
+  "Post advance": "过账预付款",
+  "Reduce the bill": "调减账单",
+  "Record an advance payment": "登记预付款",
+  "Advance payment": "预付款",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "迁移前收取的预付款应使用押金类型，包括在住客人的预付款。选择原系统预付款并输入凭证编号。"
 }

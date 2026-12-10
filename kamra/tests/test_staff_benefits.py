@@ -4,8 +4,7 @@ from decimal import Decimal
 from unittest.mock import Mock, call, patch
 
 import kamra
-
-from kamra.tests.rate_matrix_harness import Doc, RateMatrixHarness, ValidationError
+from kamra.tests.rate_matrix_harness import TODAY, Doc, RateMatrixHarness, ValidationError
 from kamra.tests.test_rate_matrix_parity_r6 import stub_module
 from kamra.tests.test_rate_matrix_parity_r11 import _tax_invoice_localization
 
@@ -45,6 +44,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 			binding = patch.object(kamra, "staff_benefits", adapter, create=True)
 			binding.start()
 			self.addCleanup(binding.stop)
+		self.frappe.get_cached_value = self.get_value
 		self.frappe.db.get_values = lambda doctype, filters, fieldname, **kw: self.get_all(doctype, filters, fieldname)
 		self.records["Employee"] = []
 		self.employee = self.add("Employee", "E1", status="Active", user_id="employee@test")
@@ -57,7 +57,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 		self.frappe.get_attr = lambda path: lambda **kw: self.policy
 		self.bill = self.add("Folio", "F1", property="Test Hotel", status="Open", balance=500,
 		                     charges=[Doc(name=str(i), amount=100, gst_rate=0, charge_type=group,
-		                                  transaction_code=code, is_alcohol=alcohol)
+		                                  posting_date=TODAY, transaction_code=code, is_alcohol=alcohol)
 		                              for i, (group, code, alcohol) in enumerate([
 		                                  ("Spa", "5000", 0), ("Food & Beverage", "2010", 0),
 		                                  ("Food & Beverage", "2020", 1), ("Room", "1000", 0)])])
@@ -74,7 +74,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 		                              reason="Staff", **kw)
 
 	def test_discount_preview_uses_rounded_ugx_document_total(self):
-		self.bill.charges = [Doc(name="room", amount=70, gst_rate=18, charge_type="Room")]
+		self.bill.charges = [Doc(name="room", amount=70, gst_rate=18, charge_type="Room", posting_date=TODAY)]
 		self.bill.balance = self.bill.grand_total = 83
 		with patch.object(self.pricing, "property_currency", return_value="UGX"):
 			self.assertEqual(self.api.post_discount("F1", value=50, preview=1)["balance_after"], 41)
@@ -103,11 +103,13 @@ class StaffBenefitsTest(RateMatrixHarness):
 
 	def test_folio_save_refuses_new_and_edited_credit(self):
 		controller = self.load("kamra.kamra.doctype.folio.folio").Folio
+		room = Doc(name="room", charge_type="Room", amount=10, posting_date=TODAY)
+		payment = Doc(amount=10)
 		for previous in ([], [Doc(name="credit", charge_type="Allowance", amount=-5)]):
 			with self.subTest(previous=previous):
-				old = Doc(status="Open", charges=previous, balance=-5 if previous else 0)
-				doc = controller(name="F1", status="Open", property="Test Hotel", payments=[],
-				                 charges=[Doc(name="credit", charge_type="Allowance", amount=-10)],
+				old = Doc(status="Open", charges=[room, *previous], payments=[payment], balance=-5 if previous else 0)
+				doc = controller(name="F1", status="Open", property="Test Hotel", payments=[payment],
+				                 charges=[room, Doc(name="credit", charge_type="Allowance", amount=-10)],
 				                 _doc_before_save=old, flags=Doc(), balance=0)
 				with patch.object(self.ledger, "stamp_gl_codes"), patch("kamra.room_statistics.stamp_room_rate_category"):
 					with self.assertRaisesRegex(ValidationError, "KMR-ALW-010"):
@@ -168,7 +170,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 			self.assertEqual(self.discount()["total"], 20)
 			with self.assertRaises(ValidationError):
 				self.discount()
-			self.bill.charges.append(Doc(name="extra", charge_type="Spa", gst_rate=0, amount=50))
+			self.bill.charges.append(Doc(name="extra", charge_type="Spa", gst_rate=0, amount=50, posting_date=TODAY))
 			self.assertEqual(self.discount()["total"], 10)
 			self.bill.charges.append(Doc(name="void", reversal_of="A1", amount=20, charge_type="Allowance"))
 			self.assertEqual(self.discount(preview=1)["total"], 20)
@@ -221,7 +223,7 @@ class StaffBenefitsTest(RateMatrixHarness):
 
 	def test_configured_alcohol_code_is_excluded_even_without_flag(self):
 		self.bill.charges.append(Doc(name="special", charge_type="Food & Beverage", transaction_code="2999",
-		                             amount=100, gst_rate=0))
+		                             amount=100, gst_rate=0, posting_date=TODAY))
 		with patch("kamra.settings.get_setting", return_value="2999"):
 			self.assertEqual(self.discount(preview=1)["total"], 20)
 

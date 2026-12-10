@@ -405,6 +405,7 @@ class MoneyEventsTestCase(_WebhookCase):
 	def test_approval_requested_then_decided(self):
 		from kamra import api
 		_res, folio = self.stay()
+		api.add_folio_charge(folio, "Laundry", "Completed laundry service", 900, gst_rate=0)
 		with patch("kamra.api._allowance_needs_approval", return_value=True), \
 				patch("kamra.api._may_approve_allowance", return_value=False):
 			out = api.post_allowance(folio, 900, reason="Big ask")

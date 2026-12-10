@@ -7986,5 +7986,13 @@
   "Unreconciled Balance": "الرصيد غير المطابق",
   "View calculation": "عرض الحساب",
   "{period} · {sellable} sellable": "{period} · {sellable} قابلة للبيع",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} من {sellable} قابلة للبيع · {ooo} خارج النظام"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} من {sellable} قابلة للبيع · {ooo} خارج النظام",
+  "Prior-system advance": "دفعة مقدمة من النظام السابق",
+  "Advance amount": "مبلغ الدفعة المقدمة",
+  "Evidence reference": "مرجع الإثبات",
+  "Post advance": "ترحيل الدفعة المقدمة",
+  "Reduce the bill": "تخفيض الفاتورة",
+  "Record an advance payment": "تسجيل دفعة مقدمة",
+  "Advance payment": "دفعة مقدمة",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "استخدم الوديعة لدفعة مقدمة قبل الترحيل، بما في ذلك للنزيل المقيم. اختر الدفعة المقدمة من النظام السابق وأدخل مرجع الإثبات."
 }

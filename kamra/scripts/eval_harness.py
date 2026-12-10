@@ -6299,6 +6299,7 @@ def t133():
 		kinds = {c.charge_type for c in frappe.get_doc("Folio", folio).charges}
 		assert {"Cleaning Fee", "Misc"} <= kinds, kinds
 		_assert_folio_on_ledger(folio)
+		api.add_folio_charge(folio, "Laundry", "Completed laundry service", 100, gst_rate=0)
 		_allowance_approval_off()
 		api.post_allowance(folio, 100, "eval service recovery")
 		_assert_folio_on_ledger(folio)

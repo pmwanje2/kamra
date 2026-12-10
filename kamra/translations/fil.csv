@@ -215,3 +215,4 @@ Creating guest credit requires a distinct supervisor's PIN.,Kailangan ang PIN ng
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Silipin ang rate o magbigay ng idempotency key bago i-post ang pagsasaayos para sa gabing nasingil na.
 Idempotency key already used,Nagamit na ang idempotency key
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Baguhin o palitan ang nakabinbing refund. Lumampas ito sa magagamit na kredito sa folio o resibo.
+"This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Mas malaki ang bawas na ito kaysa sa mga singil sa ngayon ({earned}). Kung nagbayad nang maaga ang bisita, itala ito bilang paunang bayad. Kung mas mababang presyo ang napagkasunduan, baguhin ang presyo."

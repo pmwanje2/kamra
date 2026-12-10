@@ -147,3 +147,4 @@ Creating guest credit requires a distinct supervisor's PIN.,Für eine Gästeguts
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,Vor dem Buchen einer Anpassung für eine bereits berechnete Nacht die Tarifvorschau öffnen oder einen Idempotenzschlüssel angeben.
 Idempotency key already used,Idempotenzschlüssel bereits verwendet
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Ändern oder ersetzen Sie die ausstehende Erstattung. Sie übersteigt das verfügbare Guthaben des Folios oder des Zahlungsbelegs.
+"This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Dieser Nachlass übersteigt die bisher angefallenen Kosten ({earned}). Hat der Gast im Voraus bezahlt, erfassen Sie eine Vorauszahlung. Wurde ein niedrigerer Preis vereinbart, ändern Sie den Preis."
