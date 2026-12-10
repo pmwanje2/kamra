@@ -1678,6 +1678,14 @@ def blocker_summary(blockers: list[dict]) -> str:
 	return "; ".join(f"{check['title']}: {detail(check)}" for check in blockers)
 
 
+def _open_till_sessions(check: dict) -> list[str]:
+	return sorted({
+		str(item.get("session")).strip()
+		for item in (check.get("items") or [])
+		if isinstance(item, dict) and str(item.get("session") or "").strip()
+	})
+
+
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
                          by: str | None = None, auto: bool = False) -> list[dict]:
 	for check in blockers:
@@ -1692,6 +1700,8 @@ def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
 		"at": at, "auto": 1 if auto else 0,
 		**({"gl_variance_override": True, "category": c.get("category"), "evidence": _gl_approval_evidence(c)}
 		   if c["key"] == "gl_control_tieout" and not auto else {}),
+		**({"sessions": _open_till_sessions(c)}
+		   if c["key"] == "open_tills" and not auto else {}),
 	} for c in blockers if c["key"] in keys]
 
 
@@ -1825,8 +1835,19 @@ def draft_acknowledgements(property: str, checks: list[dict], raw) -> list[dict]
 		by = row.get("by")
 		if by and not can_acknowledge_checks(by):
 			continue
-		if row["key"] == "open_tills" and open_tills and by and _owns_open_till(property, open_tills, by):
-			continue
+		if row["key"] == "open_tills" and open_tills:
+			if by and _owns_open_till(property, open_tills, by):
+				continue
+			if open_tills.get("count"):
+				acked_sessions = row.get("sessions")
+				live_sessions = set(_open_till_sessions(open_tills))
+				if (
+					open_tills.get("truncated")
+					or not isinstance(acked_sessions, list)
+					or (live_sessions - {str(s).strip() for s in acked_sessions})
+					or cint(open_tills.get("count")) > cint(row.get("count"))
+				):
+					continue
 		out.append(row)
 	return out
 
