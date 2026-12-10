@@ -378,14 +378,17 @@ class TestPeriod(AuditTestCase):
 			(
 				"unpaid_only",
 				306000,
+				256000,
 				50000,
 				[{"outlet": "Main Grill", "mode": "Company Credit", "amount": 256000, "txns": 6,
 				  "is_direct_bill": False, "is_room_charge": False}],
 				[("Direct Bill", 50000)],
+				True,
 			),
 			(
 				"house_account_plus_unpaid",
 				336000,
+				256000,
 				80000,
 				[
 					{"outlet": "Main Grill", "mode": "Company Credit", "amount": 256000, "txns": 6,
@@ -394,20 +397,35 @@ class TestPeriod(AuditTestCase):
 					 "is_direct_bill": True, "is_room_charge": False},
 				],
 				[("Direct Bill", 30000), ("House Account", 50000)],
+				True,
+			),
+			(
+				"negative_package_allowance_plus_unpaid",
+				301000,
+				251000,
+				50000,
+				[
+					{"outlet": "Main Grill", "mode": "Company Credit", "amount": 256000, "txns": 6,
+					 "is_direct_bill": False, "is_room_charge": False},
+					{"outlet": "Main Grill", "mode": "Package Allowance", "amount": -5000, "txns": 1,
+					 "is_direct_bill": False, "is_room_charge": False},
+				],
+				[("Direct Bill", 50000), ("Package Allowance", -5000)],
+				False,
 			),
 		)
 		sessions = [{
 			"outlet": "Main Grill", "source": "pos", "user": "cashier@test.local", "opening_float": 0,
 			"payment_modes": [{"mode": "Company Credit", "expected": 256000}],
 		}]
-		for label, gross, direct_bill, rows, expected_transfers in cases:
+		for label, gross, direct_payments, direct_bill, rows, expected_transfers, expect_no_dp_residual in cases:
 			with self.subTest(case=label):
 				raw = {
 					"outlets": [{
 						"outlet": "Main Grill", "name": "Main Grill", "bills": 7, "covers": 7,
 						"food": gross, "beverage": 0, "alcohol": 0, "other": 0, "unclassified": 0,
 						"item_discount": 0, "order_discount": 0, "total": gross, "tax": 0, "gross_total": gross,
-						"direct_payments": 256000, "direct_bill": direct_bill, "to_rooms": 0,
+						"direct_payments": direct_payments, "direct_bill": direct_bill, "to_rooms": 0,
 					}],
 					"payments_by_mode": rows,
 				}
@@ -430,7 +448,8 @@ class TestPeriod(AuditTestCase):
 				self.assertEqual(proof["status"], "Balanced")
 				self.assertEqual(proof["variance"], 0)
 				by_mode = {row["mode"]: row for row in breakdown["cashier_collections_by_mode"]}
-				self.assertNotIn("Direct Payments", by_mode)
+				if expect_no_dp_residual:
+					self.assertNotIn("Direct Payments", by_mode)
 				self.assertEqual(by_mode["Company Credit"]["amount"], 256000)
 				self.assertEqual(by_mode["Company Credit"]["attributed"], 256000)
 				self.assertEqual(by_mode["Company Credit"]["difference"], 0)
