@@ -281,6 +281,34 @@ class TestCollectionBasis(AuditTestCase):
 					self.assertEqual((data["outlets"], data["total"]), (77, 77))
 					self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 2)])
 
+	def test_unidentified_terminal_settles_explicit_outlet(self):
+		bar = dict(
+			outlet="Bar",
+			outlet_id="B1",
+			name="Bar",
+			direct_payments=77,
+			bills=2,
+			food=77,
+			beverage=0,
+			total=77,
+		)
+		rows = [
+			tender("Card", 40, outlet="T1", outlet_name="Bar", outlet_id="B1"),
+			tender("Card", 37, outlet="T2", outlet_name="Bar"),
+		]
+		for ambiguous in (False, True):
+			outlets = [bar, dict(bar, outlet="Annex", outlet_id="B2")] if ambiguous else [bar]
+			raw = dict(outlets=outlets, payments_by_mode=rows)
+			bridge, normalized = self.bridge_and_summary_reports(raw)
+			direct = collections(PROP_A, TODAY, TODAY, raw)
+			for path, data in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
+				with self.subTest(path=path, ambiguous=ambiguous):
+					self.assertEqual((data["outlets"], data["total"]), (77, 77))
+					self.assertEqual([(r["mode"], r["txns"]) for r in data["modes"]], [("Card", 2)])
+					self.assertEqual(
+						[w["reason"] for w in data["warnings"]], ["ambiguous_outlet"] if ambiguous else []
+					)
+
 	def test_explicit_receipt_identifies_legacy_aggregate_by_display_name(self):
 		self.assert_outlet_settlements(
 			[dict(outlet="Terminal 1", name="Bar", direct_payments=77)],

@@ -135,6 +135,45 @@ it("keeps each saved tender with its outlet when a profile ID equals a legacy la
     .toEqual([["Card77.00"], ["Card99.00"]])
 })
 
+describe.each(["legacy label equals a profile ID", "two legacy outlets share a label"])("%s", scenario => {
+  function savedPOS() {
+    const shared = scenario === "two legacy outlets share a label"
+    const outlet = shared ? "Shared" : "Bar"
+    const outlets = [
+      {outlet, name: "Bar", legacy_outlet: true, bills: 1, covers: 1, total: 77, gross_total: 77},
+      {outlet, name: "Cafe", legacy_outlet: shared, bills: 1, covers: 1, total: 99, gross_total: 99},
+    ]
+    const payments_by_mode = outlets.map(r => ({
+      outlet, outlet_name: r.name, legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.total, txns: 1,
+    }))
+    return sheet({period_payload: undefined, pos_audit: {outlets, payments_by_mode}}, "POS & Outlets")
+  }
+
+  function table(title: string) {
+    return [...savedPOS().querySelectorAll("h4")].find(el => el.textContent === title)!
+      .parentElement!.querySelector("table")!
+  }
+
+  it("renders a collections column per outlet", () => {
+    const collections = table("Collections by mode and outlet")
+    expect([...collections.querySelectorAll("thead th")].map(el => el.textContent)).toEqual(["Tender", "Bar", "Cafe"])
+    expect([...collections.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+  })
+
+  it("looks up the saved average for each settlement row", () => {
+    const settlement = table("Settlement")
+    const average = [...settlement.querySelectorAll("thead th")].findIndex(th => th.textContent === "Average check")
+    expect([...settlement.querySelectorAll("tbody tr")].map(tr => [tr.children[0].textContent, tr.children[average].textContent]))
+      .toEqual([["Bar", "77.00"], ["Cafe", "99.00"]])
+  })
+
+  it("prints each named receipt in its own tender mix", () => {
+    const titles = [...savedPOS().querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+    expect(titles.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+      .toEqual([["Card77.00"], ["Card99.00"]])
+  })
+})
+
 it("links normalized archive filenames and falls back for paths outside the archive roots", () => {
   const href = (path: string) => sheet({audit: "AUD-1", previous_revision_url: path}, "Night Audit")
     .querySelector("aside a")?.getAttribute("href")
