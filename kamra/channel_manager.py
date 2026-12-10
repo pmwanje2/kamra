@@ -1274,6 +1274,41 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 				conn, doc, e, reason,
 				not_applied_why="contract-tariff stay requires desk review",
 			)
+		from kamra import stay_window
+		if (
+			e.get("check_in") and e.get("check_out")
+			and not stay_window.is_pure_extension(
+				doc.check_in_date, doc.check_out_date, e["check_in"], e["check_out"]
+			)
+		):
+			sw_folios = stay_window.lock_stay_folios(
+				doc.name, prop=conn.property, lock_inventory=False, share_group=doc.get("share_group_id"),
+			)
+			sw_plan = stay_window.plan(
+				doc, e["check_in"], e["check_out"],
+				lock=True, folios=sw_folios,
+				old_check_in=doc.check_in_date, old_check_out=doc.check_out_date,
+			)
+			if sw_plan:
+				billed_dates = ", ".join(n["date"] for n in (sw_plan.get("nights") or []))
+				if not billed_dates:
+					billed_dates = ", ".join(
+						sorted({b["night"] for b in (sw_plan.get("blocked") or []) if b.get("night")})
+					)
+				base_reason = requested_reason or _describe_requested_modify(conn, e, room_type)
+				reason = (
+					f"{base_reason}; billed nights outside new dates: {billed_dates}"
+					if billed_dates
+					else f"{base_reason}; stay has billed nights outside new dates"
+				)
+				return _flag_for_review(
+					conn, doc, e, reason,
+					not_applied_why=(
+						f"advance-billed nights ({billed_dates}) require desk review via Amend stay"
+						if billed_dates
+						else "advance-billed nights require desk review via Amend stay"
+					),
+				)
 		old_doc = frappe.get_doc("Reservation", existing.name)
 		if requested_reason:
 			e = dict(e, notes="\n".join(s for s in (e.get("notes"), requested_reason) if s))

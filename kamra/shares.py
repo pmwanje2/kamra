@@ -100,6 +100,55 @@ def _member_rows(res, *, lock=False, date=None, statuses=None):
 	return frappe.db.sql(query, args, as_dict=True)
 
 
+def share_group_members(res, *, lock: bool = False) -> list:
+	"""All reservations belonging to ``res``'s share group at the same property."""
+	return _member_rows(res, lock=lock)
+
+
+def has_posted_share_nights(res, *, lock: bool = False) -> bool:
+	"""True when any reservation in this share group has a standing auto-posted night charge."""
+	group = res.get("share_group_id")
+	if not group:
+		return False
+	members = _member_rows(res, lock=lock)
+	names = sorted({m.name for m in members} | ({res.name} if res.get("name") else set()))
+	if not names:
+		return False
+	from kamra.folio import NOT_VOIDED
+
+	folio_rows = frappe.db.sql(
+		"""
+		SELECT DISTINCT fc.parent AS folio
+		FROM `tabFolio Charge` fc
+		JOIN `tabFolio` f ON f.name = fc.parent
+		WHERE f.property = %(property)s AND fc.reservation IN %(names)s
+		UNION
+		SELECT name AS folio FROM `tabFolio`
+		WHERE property = %(property)s AND reservation IN %(names)s
+		""",
+		{"property": res.property, "names": tuple(names)},
+		as_dict=True,
+	)
+	folios = sorted({r.get("folio") for r in (folio_rows or ()) if isinstance(r, dict) and r.get("folio")})
+	if not folios:
+		return False
+	return bool(frappe.db.sql(
+		f"""
+		SELECT fc.name
+		FROM `tabFolio Charge` fc
+		JOIN `tabFolio` f ON f.name = fc.parent
+		WHERE fc.parent IN %(folios)s
+		  AND f.property = %(property)s
+		  AND (fc.reservation IN %(names)s
+		       OR (IFNULL(fc.reservation, '') = '' AND f.reservation IN %(names)s))
+		  AND fc.auto_posted = 1
+		  AND fc.charge_type IN ('Room', 'Room Levy', 'Extra Guests', 'Meal Plan', 'Rate Adjustment')
+		  AND {NOT_VOIDED}
+		LIMIT 1""" + (" FOR UPDATE" if lock else ""),
+		{"property": res.property, "names": tuple(names), "folios": tuple(folios)},
+	))
+
+
 def _frozen_night(res, date, lock, folios):
 	"""Return the frozen allocation and whether its lines still await a batch save."""
 	from kamra.folio import STANDS_ON_ITS_DATE

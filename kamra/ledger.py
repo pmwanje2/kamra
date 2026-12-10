@@ -3699,11 +3699,10 @@ def round_cents(value, places: int | None = None, *,
 	return 0.0 if val == 0 else val
 
 
-def fx_to_home(fx_amount, rate, digits=2) -> float:
-	"""Foreign money received -> home amount posted. Half up to the home minor unit."""
-	unit = Decimal(1).scaleb(-digits)
-	return float((_money(fx_amount) * _money(rate)).quantize(
-		unit, rounding=ROUND_HALF_UP))
+def fx_to_home(fx_amount, rate, digits=2, *, fx_places: int | None = None) -> float:
+	"""Foreign money received -> home amount posted, using the site's flt() rounding rule."""
+	val = float(flt(flt(fx_amount, fx_places) * flt(rate, 9), digits))
+	return 0.0 if val == 0 else val
 
 
 def home_to_fx(amount, rate, digits: int = 2) -> float:
@@ -3768,7 +3767,7 @@ def payment_rate(property: str, currency: str, amount: float | None = None,
 			home_places = _settlement_places(home_places, settlement_balance(doc))
 		out["home_decimals"] = home_places
 		out["fx_amount"] = foreign
-		out["home_amount"] = fx_to_home(foreign, rate, home_places)
+		out["home_amount"] = fx_to_home(foreign, rate, home_places, fx_places=fx_places)
 		# An opaque confirmation ties the preview to the exact terms, including a Finance rate change.
 		out["quote_id"] = hashlib.sha256(json.dumps([property, bd, currency, foreign,
 			terms["rate_date"], rate, home, out["home_amount"], terms["rate_type"],

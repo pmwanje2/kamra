@@ -3444,6 +3444,31 @@ Front Desk May Close Day,La réception peut clôturer la journée
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003 : Clôturer la journée nécessite un auditeur de nuit dans cet hôtel.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004 : Un assistant automatisé ne peut pas lever un contrôle bloquant de fin de journée. Demandez à un auditeur de nuit, au service financier ou à un administrateur hôtel de le vérifier et de le valider à l'écran de l'hôtel. Rien n'a été modifié."
 No public rate,Aucun tarif public
+Arrival date in the future,Date d’arrivée future
+Check-In Room Readiness,Disponibilité de la chambre au check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.","KMR-CHK-001 : La chambre {0} est {1}. Saisissez un motif pour la dérogation du responsable, ou demandez au service des étages de la marquer {2} avant le check-in. Rien n’a été modifié."
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001 : La chambre {0} est {1}. Le service des étages doit la marquer {2} avant le check-in, ou un responsable peut approuver sa remise maintenant. Rien n’a été modifié."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.","KMR-CHK-002 : Cette réservation arrive le {0}. Déplacez l’arrivée à aujourd’hui via Modifier le séjour (le tarif est revérifié), puis effectuez le check-in. Rien n’a été modifié."
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003 : La remise d’une chambre qui n’est pas prête nécessite un responsable sur l’écran de l’hôtel.
+Room not ready,Chambre non prête
+Supervisor required,Responsable requis
+Clean,Propre
+Clean or Inspected,Propre ou Inspectée
+Dirty,À nettoyer
+Inspected,Inspectée
+Pickup,Retouche
+Ready,Prête
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} partage cette chambre et sa facture du {1} est clôturée. Corrigez d'abord cette facture.
+A co-sharer's bill for {0} is closed. Correct that bill first.,La facture d'un co-occupant pour le {0} est clôturée. Corrigez d'abord cette facture.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,Impossible de reporter l'arrivée sur une chambre partagée après l'imputation de nuits. Dissociez le partage ou ajustez d'abord la facture partagée.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,La nuit du {0} est une nuit partagée auditée et ne peut pas être répartie de nouveau automatiquement. Ajustez d'abord les factures partagées en Finance.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,L'annulation d'une nuit auditée nécessite un utilisateur Finance ou Administrateur hôtelier sur l'écran de l'hôtel.
+A reason is required to sign off this date change. It goes on the record.,Un motif est requis pour valider ce changement de dates. Il est enregistré dans le journal.
+Supervisor PIN is required to sign off this date change.,Le code PIN du superviseur est requis pour valider ce changement de dates.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} ne peut pas approuver cette opération. Un utilisateur Finance ou Administrateur hôtelier doit la valider.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Ce changement de dates concerne une facture clôturée ayant fait l'objet d'un avoir et doit être validé par la Finance ou l'Administrateur hôtelier.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.","La nuit du {0} figure sur la facture {1}, qui est déjà émise. Le service Finance doit vérifier l'avoir et effectuer cette modification."
+Could not preview date change for this room.,Impossible de prévisualiser la modification des dates pour cette chambre.
 tax basis not determined,base fiscale non déterminée
 "KMR-RATE-003: This property's tax comes from the ERP and its rate could not be read ({0}). Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template. Nothing was booked.",KMR-RATE-003 : La taxe de cet établissement provient de l’ERP et son taux n’a pas pu être lu ({0}). Saisissez le tarif taxes comprises ou demandez au service financier de corriger le modèle de taxe de vente de l’établissement. Rien n’a été réservé.
 "KMR-RATE-003: This property's tax comes from the ERP and its rate could not be read ({0}). Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template. Nothing was booked.",KMR-RATE-003 : La taxe de cet établissement provient de l’ERP et son taux n’a pas pu être lu ({0}). Saisissez le tarif hors taxes ou demandez au service financier de corriger le modèle de taxe de vente de l’établissement. Rien n’a été réservé.

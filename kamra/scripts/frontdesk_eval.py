@@ -88,7 +88,16 @@ def _desk_stay(guest_name, phone, ci, co):
 	from kamra import api
 	with at_the_desk():
 		reservation = _book(guest_name, phone, ci, co)["reservation"]
-		api.check_in(reservation)
+	saved_bd = frappe.db.get_value("Property", P, "business_date")
+	align_bd = str(ci) > str(saved_bd or nowdate())
+	if align_bd:
+		frappe.db.set_value("Property", P, "business_date", ci)
+	try:
+		with at_the_desk():
+			api.check_in(reservation)
+	finally:
+		if align_bd:
+			frappe.db.set_value("Property", P, "business_date", saved_bd)
 	try:
 		yield reservation
 	finally:

@@ -352,7 +352,16 @@ export async function call<T = unknown>(
     // Match server-localized quotations and cancellation notices to the desk language.
     params = { ...params, _lang: getLang() }
   }
-  if (method === "kamra.packages.reconcile_package_allowances" || method === "kamra.api.check_in" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room" || method === "kamra.api.approve_folio_refund") {
+  if (method === "kamra.api.check_in") {
+    const { supervisor_pin, pin_secret, dirty_room_supervisor_pin, dirty_room_pin_secret, ...fields } = params
+    const waiverPin = pin_secret ?? supervisor_pin
+    const dirtyPin = dirty_room_pin_secret ?? dirty_room_supervisor_pin
+    params = {
+      ...fields,
+      ...(waiverPin !== undefined ? { pin_secret: waiverPin } : {}),
+      ...(dirtyPin !== undefined ? { dirty_room_pin_secret: dirtyPin } : {}),
+    }
+  } else if (method === "kamra.packages.reconcile_package_allowances" || method === "kamra.api.move_reservation" || method === "kamra.api.move_room" || method === "kamra.api.approve_folio_refund") {
     const { supervisor_pin, pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? supervisor_pin }
   }
@@ -560,6 +569,9 @@ export interface BookingOptions {
   ota_commission?: Record<string, number>
   /** may type a night's price (Revenue Manager / Hotel Admin) */
   can_set_rate?: boolean
+  checkin_room_readiness?: "Warn only" | "Require ready"
+  requires_inspection?: boolean | 0 | 1
+  room_readiness_supervisors?: { user: string; full_name: string }[]
   experiences: {
     name: string
     experience_name: string
@@ -579,6 +591,8 @@ export interface BookingOptions {
     pets_allowed: 0 | 1
     pet_charge: number
     pet_charge_basis: "Per stay" | "Per night"
+    checkin_room_readiness?: "Warn only" | "Require ready"
+    requires_inspection?: 0 | 1
     /** the property's standard times, HH:MM */
     checkin_time: string
     checkout_time: string

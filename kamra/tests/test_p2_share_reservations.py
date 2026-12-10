@@ -87,13 +87,14 @@ class TestP2ShareReservations(AuditTestCase):
 		from kamra.shares import nightly_share_rate
 
 		secondary = self.add_sharer(d(1), d(3))
-		self.check_in(self.primary, secondary)
+		self.check_in(self.primary)
 		self.assertEqual(nightly_share_rate(self.primary, d(0)), Decimal(101))
+		self.assertEqual(folio.run_night_audit(PROPERTY, d(0))["room_charges_posted"], 1)
+		self.at(d(1))
+		self.check_in(secondary)
 		self.assertEqual(nightly_share_rate(self.primary, d(1)), Decimal("50.50"))
 		self.assertEqual(nightly_share_rate(secondary, d(2)), Decimal("50.50"))
 		self.assertEqual(nightly_share_rate(self.primary, d(3)), Decimal(101))
-		self.assertEqual(folio.run_night_audit(PROPERTY, d(0))["room_charges_posted"], 1)
-		self.at(d(1))
 		self.assertEqual(folio.run_night_audit(PROPERTY, d(1))["room_charges_posted"], 2)
 		for res, expected in [(self.primary, [50.5, 101]), (secondary, [50.5])]:
 			self.assertFalse(folio.post_room_night(res, d(1)))
