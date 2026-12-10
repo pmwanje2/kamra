@@ -890,6 +890,39 @@ def _revpax(revenue, pax, places):
 	return _round_currency(revenue / pax, places) if pax else 0
 
 
+def _inventory_occupancy(property, day, basis, rules, first_days, moved):
+	"""Count physical rooms on the report's live or posted basis, within their inventory dates."""
+	from kamra.folio import STANDS_ON_ITS_DATE, _night_room_assignment
+	from kamra.room_statistics import POSTED_CATEGORY, STAY_CATEGORY
+	from kamra.rooms import _earned_room_lines
+
+	if basis == "in_house":
+		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
+			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, NULL, {STAY_CATEGORY}
+			FROM `tabReservation` r WHERE r.property=%s AND r.status='Checked In'
+			  AND r.check_in_date<=%s AND r.check_out_date>%s
+			ORDER BY r.is_share_primary DESC, r.check_in_date, r.name""",
+			(property, day, day),
+		)
+	else:
+		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
+			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, fc.share_room, {POSTED_CATEGORY}
+			{_earned_room_lines()} AND {STANDS_ON_ITS_DATE}
+			ORDER BY fc.creation, fc.name""",
+			{"p": property, "s": day, "e": day, "types": ("Room",)},
+		)
+	night = getdate(day)
+	occupied = {}
+	for stay, room, cutoff, stamp, category in rows:
+		if stamp:
+			room = stamp
+		elif cutoff or stay in moved:
+			room = _night_room_assignment(frappe.get_cached_doc("Reservation", stay), day)[0]
+		if room in first_days and first_days[room] <= night:
+			occupied.setdefault(room, category)
+	return sum(rules.counts("occupancy", category) for category in occupied.values())
+
+
 def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	from kamra.ledger import _currency_places
 	from kamra.reports import _day_parts
@@ -898,10 +931,29 @@ def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) ->
 
 	rules = category_rules(property)
 	places = _currency_places(property)
+	first_days = dict(
+		frappe.db.sql(
+			"""SELECT name, COALESCE(inventory_from_date, DATE(creation)) FROM `tabRoom` WHERE property=%s""",
+			(property,),
+		)
+	)
+	moved = set(
+		frappe.get_all(
+			"Agent Action Log",
+			filters={"property": property, "action_type": "room_move", "reference_doctype": "Reservation"},
+			pluck="reference_name",
+			distinct=True,
+		)
+	)
 	rows = []
 	for inventory in supply(property, from_date, to_date)["days"]:
 		sellable = inventory["sellable"]
 		row, categories = _day_parts(property, inventory["date"], sellable)
+		# The aggregate already covers the full inventory when every room has opened.
+		if inventory["physical"] < len(first_days):
+			row["rooms_occupied"] = _inventory_occupancy(
+				property, inventory["date"], row["occupancy_basis"], rules, first_days, moved
+			)
 		figures = room_figures(
 			rules,
 			room_revenue=row["room_revenue"],
@@ -977,7 +1029,7 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 	from kamra.rooms import _earned_room_lines, _room_postings
 
 	places = _currency_places(property)
-	# Use the lead saved at posting. Stable stay IDs break ties and cover legacy snapshots.
+	# Prefer the frozen room-night owner. Older snapshots have only the levy payer as lead.
 	# Each stay's commission is independent of the sharer's source and the selected period.
 	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions are interpolated
 		f"""
@@ -985,7 +1037,8 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
 			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
 			       {EARNED_DAY} AS day, fc.amount,
-			       COALESCE(JSON_VALUE(fc.share_snapshot, '$.lead') = r.name, 0) AS posted_lead,
+			       (COALESCE(JSON_VALUE(fc.share_snapshot, '$.room_night_owner'),
+			                 JSON_VALUE(fc.share_snapshot, '$.lead'), '') = r.name) AS posted_lead,
 			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
 			{_earned_room_lines()}
 		), ranked AS (
