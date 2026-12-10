@@ -1468,5 +1468,11 @@
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Sie können Ihre eigene offene Kasse nicht bestätigen. Schließen Sie sie oder bitten Sie einen anderen Nachtauditor.",
   "Closing the day needs a Night Auditor on this hotel.": "Für den Tagesabschluss ist in diesem Hotel ein Nachtauditor erforderlich.",
   "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Beheben Sie {n} blockierende Prüfung(en) oder bitten Sie einen Nachtauditor, die Finanzabteilung oder die Hotelverwaltung um eine Ausnahme.",
-  "Review": "Prüfen"
+  "Review": "Prüfen",
+  "incl. {tax}": "inkl. {tax}",
+  "Published: {amount}": "Veröffentlicht: {amount}",
+  "excl. {tax}": "zzgl. {tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: Der Steuersatz konnte nicht aus dem ERP gelesen werden. Geben Sie den Preis inklusive Steuer ein oder bitten Sie die Finanzabteilung, die Umsatzsteuervorlage des Hauses zu korrigieren.",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: Der Steuersatz konnte nicht aus dem ERP gelesen werden. Geben Sie den Preis exklusive Steuer ein oder bitten Sie die Finanzabteilung, die Umsatzsteuervorlage des Hauses zu korrigieren.",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001: Noch keine Führungskraft dieses Hauses hat eine Freigabe-PIN. Eine Führungskraft richtet diese unter Meine Freigabe-PIN ein."
 }

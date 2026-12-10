@@ -7907,5 +7907,10 @@
   "Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.": "Ignorar uma verificação bloqueante do fechamento do dia exige um Auditor Noturno, Finanças ou Administrador do hotel.",
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Você não pode aprovar o seu próprio caixa aberto. Feche-o ou peça a outro auditor noturno.",
   "Closing the day needs a Night Auditor on this hotel.": "Fechar o dia exige um Auditor Noturno neste hotel.",
-  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Resolva {n} verificação(ões) bloqueante(s) ou peça a um Auditor Noturno, Finanças ou Administrador do hotel para autorizar a exceção."
+  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Resolva {n} verificação(ões) bloqueante(s) ou peça a um Auditor Noturno, Finanças ou Administrador do hotel para autorizar a exceção.",
+  "Published: {amount}": "Publicado: {amount}",
+  "excl. {tax}": "sem {tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: Não foi possível ler a alíquota de imposto no ERP. Informe a tarifa com impostos incluídos ou peça ao Financeiro para corrigir o modelo de imposto sobre vendas do estabelecimento.",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: Não foi possível ler a alíquota de imposto no ERP. Informe a tarifa sem impostos ou peça ao Financeiro para corrigir o modelo de imposto sobre vendas do estabelecimento.",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001: Nenhum gerente deste estabelecimento possui um PIN de aprovação ainda. Um gerente cadastra um em Meu PIN de aprovação."
 }

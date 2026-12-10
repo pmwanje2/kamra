@@ -31,12 +31,6 @@ it("P2-01 UI: empty supervisors list renders KMR-PIN-001 guidance, reports block
     const [supervisor, setSupervisor] = useState("stale.mgr@tankhill.local")
     const [pin, setPin] = useState("1234")
     const [blocked, setBlocked] = useState(false)
-    const extra = {
-      onBlockedChange: (next: boolean) => {
-        setBlocked(next)
-        onBlockedChange(next)
-      },
-    }
     return (
       <div>
         <SupervisorSignOff
@@ -45,7 +39,10 @@ it("P2-01 UI: empty supervisors list renders KMR-PIN-001 guidance, reports block
           pin={pin}
           onSupervisor={setSupervisor}
           onPin={setPin}
-          {...(extra as Record<string, unknown>)}
+          onBlockedChange={(next) => {
+            setBlocked(next)
+            onBlockedChange(next)
+          }}
         />
         <button type="button" disabled={blocked || !supervisor || !pin.trim()}>
           Confirm
@@ -73,7 +70,6 @@ it("P2-01 UI: non-empty supervisors list renders approver controls and reports u
   function ParentDialog() {
     const [supervisor, setSupervisor] = useState("")
     const [pin, setPin] = useState("")
-    const extra = { onBlockedChange }
     return (
       <SupervisorSignOff
         supervisors={[{ user: "gm@tankhill.local", full_name: "General Manager" }]}
@@ -81,7 +77,7 @@ it("P2-01 UI: non-empty supervisors list renders approver controls and reports u
         pin={pin}
         onSupervisor={setSupervisor}
         onPin={setPin}
-        {...(extra as Record<string, unknown>)}
+        onBlockedChange={onBlockedChange}
       />
     )
   }

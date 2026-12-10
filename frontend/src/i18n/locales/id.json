@@ -1468,5 +1468,11 @@
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Anda tidak dapat menyetujui laci kas terbuka milik Anda sendiri. Tutup laci kas tersebut atau minta auditor malam lain.",
   "Closing the day needs a Night Auditor on this hotel.": "Menutup hari memerlukan Auditor Malam di hotel ini.",
   "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Selesaikan {n} pemeriksaan yang memblokir, atau minta Auditor Malam, Keuangan, atau Admin Hotel untuk memberikan pengecualian.",
-  "Review": "Tinjau"
+  "Review": "Tinjau",
+  "incl. {tax}": "termasuk {tax}",
+  "Published: {amount}": "Tarif publikasi: {amount}",
+  "excl. {tax}": "belum termasuk {tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: Tarif pajak tidak dapat dibaca dari ERP. Masukkan tarif termasuk pajak, atau minta Keuangan memperbaiki templat pajak penjualan properti.",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: Tarif pajak tidak dapat dibaca dari ERP. Masukkan tarif belum termasuk pajak, atau minta Keuangan memperbaiki templat pajak penjualan properti.",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001: Belum ada manajer di properti ini yang memiliki PIN persetujuan. Manajer mendaftarkannya di bawah PIN Persetujuan Saya."
 }

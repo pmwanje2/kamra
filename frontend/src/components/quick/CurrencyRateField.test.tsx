@@ -75,10 +75,6 @@ function renderHarness(props: {
   function Harness() {
     const [line, setLine] = useState<RateLine>(props.initial)
     latest = line
-    const extra = {
-      ...(props.publishedRate !== undefined ? { publishedRate: props.publishedRate } : {}),
-      ...(props.taxBasis !== undefined ? { taxBasis: props.taxBasis } : {}),
-    }
     return (
       <CurrencyRateField
         line={line}
@@ -87,6 +83,8 @@ function renderHarness(props: {
         inclusive={props.inclusive ?? true}
         preview={props.preview}
         reasons={props.reasons ?? REASONS}
+        publishedRate={props.publishedRate}
+        taxBasis={props.taxBasis}
         change={(patch) => {
           setLine((prev) => {
             const next = { ...prev, ...patch }
@@ -95,7 +93,6 @@ function renderHarness(props: {
             return next
           })
         }}
-        {...(extra as Record<string, unknown>)}
       />
     )
   }

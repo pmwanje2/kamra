@@ -358,7 +358,11 @@ test("surfaces quote policy, empty supervisor lists and closed rates", async () 
       await page.getByRole("button", { name: "New booking", exact: true }).click()
       const d = page.getByRole("dialog")
       await d.getByText("Approval waived by property policy").waitFor()
-      await d.getByText("No manager with a cashier PIN can approve here yet.").waitFor()
+      await d
+        .getByText(
+          "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.",
+        )
+        .waitFor()
       await d.getByText("Closed to arrival", { exact: true }).first().waitFor()
       expect(await d.getByRole("button", { name: "Confirm booking" }).isDisabled()).toBe(true)
     },
@@ -410,7 +414,13 @@ test.each([
       await expect.poll(() => confirm.isEnabled()).toBe(true)
       if (mode === "full") await dialog.getByRole("button", { name: "Edit nightly rate" }).click()
       expect(await dialog.getByLabel("Manager PIN").count()).toBe(0)
-      expect(await dialog.getByText("No manager with a cashier PIN can approve here yet.").count()).toBe(0)
+      expect(
+        await dialog
+          .getByText(
+            "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.",
+          )
+          .count(),
+      ).toBe(0)
       return
     }
     await dialog.getByLabel("Manager PIN").waitFor()

@@ -8012,5 +8012,10 @@
   "Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.": "يتطلب تجاوز فحص نهاية اليوم المانع وجود مدقق ليلي أو المالية أو مدير الفندق.",
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "لا يمكنك اعتماد درج النقد المفتوح الخاص بك. أغلقه أو اطلب من مدقق ليلي آخر.",
   "Closing the day needs a Night Auditor on this hotel.": "إغلاق اليوم يتطلب مدققًا ليليًا في هذا الفندق.",
-  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "أصلح {n} من الفحوصات المانعة، أو اطلب من مدقق ليلي أو المالية أو مدير الفندق تجاوزها."
+  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "أصلح {n} من الفحوصات المانعة، أو اطلب من مدقق ليلي أو المالية أو مدير الفندق تجاوزها.",
+  "Published: {amount}": "السعر المنشور: {amount}",
+  "excl. {tax}": "غير شامل {tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: تعذر قراءة نسبة الضريبة من نظام ERP. أدخل السعر شاملاً للضريبة، أو اطلب من الإدارة المالية تصحيح قالب ضريبة المبيعات للمنشأة.",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: تعذر قراءة نسبة الضريبة من نظام ERP. أدخل السعر غير شامل للضريبة، أو اطلب من الإدارة المالية تصحيح قالب ضريبة المبيعات للمنشأة.",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001: لا يوجد مدير في هذه المنشأة لديه رمز PIN للموافقة بعد. يقوم المدير بتسجيل رمز تحت رمز PIN الخاص بي للموافقة."
 }
