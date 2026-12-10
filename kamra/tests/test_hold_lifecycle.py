@@ -1,0 +1,1341 @@
+# Copyright (c) 2026, HeyKoala and contributors
+# For license information, please see license.txt
+
+"""Tests for K-HOLD (BUG-P0-01: Complete OPERA Held Reservation Lifecycle).
+
+Covers H1-H14 from the remediation blueprint (§3.4), Property / settings
+registration, booking_options hold limits, lock ordering (§1.1), MariaDB 11.8
+snapshot-isolation safety (§1.2), white-label role labels, and the OD-3
+backfill patch.
+
+Runs both standalone (`python3 -m unittest kamra.tests.test_hold_lifecycle`)
+and inside a live Frappe v16 bench (`bench run-tests --module kamra.tests.test_hold_lifecycle`).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib
+import json
+import sys
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+KAMRA = ROOT / "kamra"
+
+try:
+	import frappe
+	from frappe.utils import add_to_date, get_datetime, now_datetime
+
+	from kamra.tests.audit_fixtures import (
+		PROP_A,
+		TODAY,
+		AuditTestCase,
+		d,
+		ensure_user,
+		make_property,
+		make_reservation,
+		make_room,
+		make_room_type,
+	)
+
+	_HAS_FRAPPE = True
+except ModuleNotFoundError:
+	_HAS_FRAPPE = False
+
+
+class _AttrDict(dict):
+	def __getattr__(self, key):
+		return self.get(key)
+
+	def __setattr__(self, key, value):
+		self[key] = value
+
+
+class _ValidationError(Exception):
+	pass
+
+
+class _PermissionError(Exception):
+	pass
+
+
+class _DoesNotExistError(Exception):
+	pass
+
+
+class _DuplicateEntryError(Exception):
+	pass
+
+
+class _QueryDeadlockError(Exception):
+	pass
+
+
+class _TimestampMismatchError(Exception):
+	pass
+
+
+def _parse_date(value) -> dt.date:
+	if isinstance(value, dt.datetime):
+		return value.date()
+	if isinstance(value, dt.date):
+		return value
+	return dt.date.fromisoformat(str(value)[:10])
+
+
+def _parse_datetime(value) -> dt.datetime:
+	if isinstance(value, dt.datetime):
+		return value
+	if isinstance(value, dt.date):
+		return dt.datetime(value.year, value.month, value.day)
+	raw = str(value).strip().replace("T", " ")
+	if raw.endswith("Z"):
+		raw = raw[:-1]
+	if len(raw) == 10:
+		raw += " 00:00:00"
+	elif len(raw) == 16:
+		raw += ":00"
+	return dt.datetime.fromisoformat(raw)
+
+
+def _add_days(value, days: int) -> str:
+	return (_parse_date(value) + dt.timedelta(days=int(days))).isoformat()
+
+
+def _add_to_date(value, *, days=0, hours=0, minutes=0, seconds=0, as_string=False):
+	base = _parse_datetime(value)
+	res = base + dt.timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+	return res.strftime("%Y-%m-%d %H:%M:%S") if as_string else res
+
+
+class _FakeDoc(_AttrDict):
+	def __init__(self, data: dict, store: dict):
+		super().__init__(data)
+		object.__setattr__(self, "_store", store)
+		self.flags = _AttrDict()
+
+	def save(self, ignore_permissions=False):
+		hooks = self._store.get("on_save")
+		if hooks:
+			hooks(self)
+		doctype = self.get("doctype")
+		if doctype == "Reservation" and self.get("name"):
+			self._store["reservations"][self["name"]] = dict(self)
+		return self
+
+	def insert(self, ignore_permissions=False):
+		doctype = self.get("doctype")
+		if doctype == "Reservation":
+			seq = self._store["seq"].get("RES", 0) + 1
+			self._store["seq"]["RES"] = seq
+			self["name"] = self.get("name") or f"RES-2026-{seq:05d}"
+			self["nights"] = max(0, (_parse_date(self["check_out_date"]) - _parse_date(self["check_in_date"])).days)
+			self["amount_after_tax"] = float(self.get("amount_after_tax") or 1000.0)
+			self["discount_amount"] = float(self.get("discount_amount") or 0.0)
+			self._store["reservations"][self["name"]] = dict(self)
+		elif doctype == "Guest Alert":
+			seq = self._store["seq"].get("ALT", 0) + 1
+			self._store["seq"]["ALT"] = seq
+			self["name"] = self.get("name") or f"ALT-{seq:05d}"
+			self._store["alerts"].append(dict(self))
+		elif doctype == "Group Booking":
+			seq = self._store["seq"].get("GRP", 0) + 1
+			self._store["seq"]["GRP"] = seq
+			self["name"] = self.get("name") or f"GRP-{seq:05d}"
+			self._store["groups"][self["name"]] = dict(self)
+		return self
+
+	def reload(self):
+		if self.get("doctype") == "Reservation" and self.get("name") in self._store["reservations"]:
+			self.update(self._store["reservations"][self["name"]])
+		return self
+
+	def as_dict(self):
+		return {k: v for k, v in self.items() if k != "flags"}
+
+	def has_permission(self, ptype="read"):
+		return True
+
+	def _composite_members(self):
+		return []
+
+
+def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=False):
+	"""Build an isolated in-memory Frappe stub executing real Kamra code."""
+	clock = {"now": now}
+	store = {
+		"properties": {
+			"PROP-1": {
+				"name": "PROP-1",
+				"property_name": "Harbour View",
+				"hold_minutes": 120,
+				"checkin_time": "14:00:00",
+				"checkout_time": "11:00:00",
+				"confirm_hold_on_advance": 1,
+				"hold_release_fee_policy": "No fee",
+				"free_cancel_days": 7,
+				"cancellation_fee": "First Night",
+				"no_show_charge": "First Night",
+				"deposit_pct": 25,
+				"security_deposit_amount": 500,
+				"currency": "USD",
+				"country": "United States",
+				"business_date": now.date().isoformat(),
+				"hourly_view_start": "06:00:00",
+				"hourly_view_end": "23:00:00",
+				"sell_message": "",
+			}
+		},
+		"reservations": {},
+		"security_deposits": {},
+		"alerts": [],
+		"action_logs": [],
+		"error_logs": [],
+		"groups": {},
+		"locks": [],
+		"commits": 0,
+		"rollbacks": 0,
+		"savepoints": [],
+		"current_locking_reads": 0,
+		"policy_fees_posted": [],
+		"ensured_deposits": [],
+		"seq": {},
+		"rooms": [
+			_AttrDict(
+				name="RM-101",
+				room_number="101",
+				room_type="RT-STD",
+				property="PROP-1",
+				housekeeping_status="Inspected",
+				occupancy_status="Vacant",
+				floor="1",
+			),
+			_AttrDict(
+				name="RM-102",
+				room_number="102",
+				room_type="RT-STD",
+				property="PROP-1",
+				housekeeping_status="Inspected",
+				occupancy_status="Vacant",
+				floor="1",
+			),
+		],
+		"room_types": [
+			_AttrDict(
+				name="RT-STD",
+				room_type_code="STD",
+				room_type_name="Standard",
+				base_price=200.0,
+				adults_capacity=2,
+				children_capacity=1,
+				room_category="Private",
+				max_extra_beds=0,
+			)
+		],
+		"kv": {},
+		"on_save": None,
+		"on_before_lock_reservation": None,
+	}
+
+	frappe_mod = ModuleType("frappe")
+	frappe_mod._ = lambda s: s
+	frappe_mod._dict = _AttrDict
+	frappe_mod.ValidationError = _ValidationError
+	frappe_mod.PermissionError = _PermissionError
+	frappe_mod.DoesNotExistError = _DoesNotExistError
+	frappe_mod.DuplicateEntryError = _DuplicateEntryError
+	frappe_mod.QueryDeadlockError = _QueryDeadlockError
+	frappe_mod.TimestampMismatchError = _TimestampMismatchError
+	frappe_mod.session = SimpleNamespace(user="desk@harbour.test")
+	frappe_mod.flags = _AttrDict()
+	frappe_mod.local = SimpleNamespace(response={}, message_log=[])
+	frappe_mod.conf = {
+		"kamra_white_label": "1" if white_label else "0",
+		"kamra_product_name": "Maximus Hotel" if white_label else "Kamra",
+		"kamra_assistant_name": "Eve" if white_label else "Kamra Agent",
+	}
+	frappe_mod.whitelist = lambda *a, **kw: (lambda fn: fn) if not a or not callable(a[0]) else a[0]
+	frappe_mod.get_roles = lambda user=None: list(roles)
+	frappe_mod.clear_messages = lambda: None
+	frappe_mod.clear_cache = lambda *a, **kw: None
+	frappe_mod.parse_json = lambda v: json.loads(v) if isinstance(v, str) else v
+	frappe_mod.as_json = lambda v: json.dumps(v)
+
+	def _throw(msg, exc=None, title=None):
+		raise (exc or _ValidationError)(str(msg))
+
+	frappe_mod.throw = _throw
+
+	def _log_error(title="", message="", reference_doctype=None, reference_name=None):
+		store["error_logs"].append({
+			"title": title,
+			"message": message,
+			"reference_doctype": reference_doctype,
+			"reference_name": reference_name,
+		})
+
+	frappe_mod.log_error = _log_error
+
+	cache_store: dict = {}
+
+	class _Cache:
+		def hget(self, key, field):
+			return cache_store.get((key, field))
+
+		def hset(self, key, field, val):
+			cache_store[(key, field)] = val
+
+		def hdel(self, key, field):
+			cache_store.pop((key, field), None)
+
+		def delete_key(self, key):
+			for k in [k for k in cache_store if k[0] == key]:
+				cache_store.pop(k, None)
+
+	frappe_mod.cache = lambda: _Cache()
+
+	def _matches(row: dict, filters) -> bool:
+		if not filters:
+			return True
+		for field, cond in filters.items():
+			val = row.get(field)
+			if isinstance(cond, tuple) and len(cond) == 2:
+				op, target = cond
+				op_l = str(op).lower()
+				if op_l == "in":
+					if val not in target:
+						return False
+				elif op_l == "!=":
+					if val == target:
+						return False
+				elif op_l == "<":
+					if val is None or _parse_datetime(val) >= _parse_datetime(target):
+						return False
+				elif op_l == "<=":
+					if val is None or str(val)[:10] > str(target)[:10]:
+						return False
+				elif op_l == ">=":
+					if val is None or str(val)[:10] < str(target)[:10]:
+						return False
+				elif op_l == ">":
+					if val is None or str(val) <= str(target):
+						return False
+				elif op_l == "is":
+					if target == "set" and not val:
+						return False
+					if target == "not set" and val not in (None, ""):
+						return False
+			else:
+				if val != cond:
+					return False
+		return True
+
+	def _get_value(doctype, name_or_filters, fieldname=None, as_dict=False, for_update=False, order_by=None):
+		if for_update:
+			store["locks"].append((doctype, name_or_filters))
+		if doctype == "Property":
+			prop = store["properties"].get(name_or_filters)
+			if not prop:
+				return None
+			if isinstance(fieldname, (list, tuple)):
+				return _AttrDict({k: prop.get(k) for k in fieldname}) if as_dict else tuple(prop.get(k) for k in fieldname)
+			return prop.get(fieldname)
+		if doctype == "Reservation":
+			if isinstance(name_or_filters, dict):
+				row = next((r for r in store["reservations"].values() if _matches(r, name_or_filters)), None)
+			else:
+				row = store["reservations"].get(name_or_filters)
+			if not row:
+				return None
+			if isinstance(fieldname, (list, tuple)):
+				return _AttrDict({k: row.get(k) for k in fieldname}) if as_dict else tuple(row.get(k) for k in fieldname)
+			return row.get(fieldname)
+		if doctype == "Security Deposit":
+			if isinstance(name_or_filters, dict):
+				res_name = name_or_filters.get("reservation")
+				sd = store["security_deposits"].get(res_name)
+			else:
+				sd = next((s for s in store["security_deposits"].values() if s.get("name") == name_or_filters), None)
+			if not sd:
+				return None
+			if isinstance(fieldname, (list, tuple)):
+				return _AttrDict({k: sd.get(k) for k in fieldname}) if as_dict else tuple(sd.get(k) for k in fieldname)
+			return sd.get(fieldname)
+		if doctype == "Room":
+			rm = next((r for r in store["rooms"] if r.name == name_or_filters), None)
+			if not rm:
+				return None
+			return rm.get(fieldname)
+		if doctype == "Room Type":
+			rt = next((r for r in store["room_types"] if r.name == name_or_filters), None)
+			if not rt:
+				return None
+			return rt.get(fieldname)
+		return None
+
+	def _set_value(doctype, name, fieldname, val=None, update_modified=True):
+		updates = fieldname if isinstance(fieldname, dict) else {fieldname: val}
+		if doctype == "Reservation" and name in store["reservations"]:
+			store["reservations"][name].update(updates)
+		elif doctype == "Property" and name in store["properties"]:
+			store["properties"][name].update(updates)
+
+	def _exists(doctype, name_or_filters=None):
+		if doctype == "DocType":
+			return name_or_filters in {"Security Deposit", "Guest Alert", "Reservation", "Property"}
+		if doctype == "Property":
+			return name_or_filters in store["properties"]
+		if doctype == "Guest":
+			return True
+		if doctype == "Room":
+			return bool(store["rooms"])
+		if doctype == "Guest Alert" and isinstance(name_or_filters, dict):
+			return any(_matches(a, name_or_filters) for a in store["alerts"])
+		return False
+
+	def _get_doc(arg1, name=None, for_update=False):
+		if isinstance(arg1, dict):
+			return _FakeDoc(dict(arg1), store)
+		if arg1 == "Reservation":
+			if for_update:
+				hook = store.get("on_before_lock_reservation")
+				if hook:
+					hook(name)
+				store["locks"].append(("Reservation", name))
+			row = store["reservations"].get(name)
+			if not row:
+				raise _DoesNotExistError(f"Reservation {name} not found")
+			return _FakeDoc({"doctype": "Reservation", **row}, store)
+		if arg1 == "Property":
+			prop = store["properties"].get(name)
+			if not prop:
+				raise _DoesNotExistError(f"Property {name} not found")
+			return _FakeDoc({"doctype": "Property", **prop}, store)
+		raise _DoesNotExistError(f"{arg1} {name} not found")
+
+	def _get_all(doctype, filters=None, fields=None, pluck=None, order_by=None, limit=None, limit_page_length=None, distinct=False):
+		if doctype == "Reservation":
+			rows = [dict(r) for r in store["reservations"].values() if _matches(r, filters)]
+			if order_by == "name":
+				rows.sort(key=lambda r: r.get("name") or "")
+		elif doctype == "Room":
+			rows = [dict(r) for r in store["rooms"] if _matches(r, filters)]
+		elif doctype == "Room Type":
+			rows = [dict(r) for r in store["room_types"] if _matches(r, filters)]
+		elif doctype == "Property Setting":
+			rows = [{"key": k, "value": v} for k, v in store["kv"].items()]
+		else:
+			rows = []
+		if limit:
+			rows = rows[:limit]
+		elif limit_page_length:
+			rows = rows[:limit_page_length]
+		if pluck:
+			return [r.get(pluck) for r in rows]
+		if fields:
+			return [_AttrDict({f: r.get(f) for f in fields}) for r in rows]
+		return [_AttrDict(r) for r in rows]
+
+	def _commit():
+		store["commits"] += 1
+
+	def _rollback(save_point=None):
+		if save_point:
+			store["savepoints"].append(("rollback", save_point))
+		else:
+			store["rollbacks"] += 1
+
+	def _savepoint(name):
+		store["savepoints"].append(("create", name))
+
+	frappe_mod.db = SimpleNamespace(
+		get_value=_get_value,
+		set_value=_set_value,
+		exists=_exists,
+		has_column=lambda dt_name, col: True,
+		commit=_commit,
+		rollback=_rollback,
+		savepoint=_savepoint,
+		sql=lambda *a, **kw: [],
+		count=lambda *a, **kw: 0,
+	)
+	frappe_mod.get_doc = _get_doc
+	frappe_mod.get_cached_doc = _get_doc
+	frappe_mod.get_cached_value = _get_value
+	frappe_mod.get_all = _get_all
+	frappe_mod.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False, get_field=lambda f: None)
+	frappe_mod.delete_doc = lambda *a, **kw: None
+
+	utils_mod = ModuleType("frappe.utils")
+	utils_mod.now_datetime = lambda: clock["now"]
+	utils_mod.nowdate = lambda: clock["now"].date().isoformat()
+	utils_mod.today = lambda: clock["now"].date().isoformat()
+	utils_mod.getdate = _parse_date
+	utils_mod.get_datetime = _parse_datetime
+	utils_mod.add_days = _add_days
+	utils_mod.add_to_date = _add_to_date
+	utils_mod.date_diff = lambda a, b: (_parse_date(a) - _parse_date(b)).days
+	utils_mod.cint = lambda v: int(v or 0)
+	utils_mod.flt = lambda v: float(v or 0)
+	frappe_mod.utils = utils_mod
+
+	naming_mod = ModuleType("frappe.model.naming")
+
+	def _make_autoname(pattern):
+		seq = store["seq"].get("CXL", 0) + 1
+		store["seq"]["CXL"] = seq
+		return f"CXL-2026-{seq:05d}"
+
+	naming_mod.make_autoname = _make_autoname
+
+	model_mod = ModuleType("frappe.model")
+	model_mod.naming = naming_mod
+
+	# Stub heavy kamra submodules that depend on real Frappe Document subclasses
+	res_doc_mod = ModuleType("kamra.kamra.doctype.reservation.reservation")
+
+	def _lock_prop(prop):
+		store["locks"].append(("Property", prop))
+
+	res_doc_mod.lock_property_for_inventory = _lock_prop
+	res_doc_mod.uses_member_rooms = lambda prop, rt: False
+	res_doc_mod.InventoryRefused = _ValidationError
+
+	folio_mod = ModuleType("kamra.folio")
+
+	@contextmanager
+	def _current_locking_read():
+		store["current_locking_reads"] += 1
+		yield
+
+	folio_mod.current_locking_read = _current_locking_read
+	folio_mod.COMPANY_BILLING_DEFAULTS = {"Room only": [], "Room and F&B": []}
+
+	@contextmanager
+	def _payment_savepoint():
+		yield
+
+	folio_mod.payment_savepoint = _payment_savepoint
+	folio_mod.policy_fee = lambda res, basis: 200.0 if basis != "None" else 0.0
+	folio_mod.percent_fee = lambda res, pct: round(float(res.get("amount_after_tax") or 1000.0) * pct / 100.0, 2)
+
+	def _post_policy_fee(res, basis, desc, pct=None):
+		fee = 200.0 if pct is None else round(float(res.get("amount_after_tax") or 1000.0) * pct / 100.0, 2)
+		store["policy_fees_posted"].append((res.name, basis, fee))
+		return fee
+
+	folio_mod.post_policy_fee = _post_policy_fee
+	folio_mod.room_assignment_start = lambda doc, room: str(doc.check_in_date)
+
+	deposit_mod = ModuleType("kamra.deposit")
+
+	def _ensure_deposit(res, amount=0):
+		res_name = res if isinstance(res, str) else res.name
+		store["ensured_deposits"].append(res_name)
+		if res_name not in store["security_deposits"]:
+			store["security_deposits"][res_name] = {
+				"name": f"SD-{res_name}",
+				"reservation": res_name,
+				"status": "Required",
+				"required_amount": 500.0,
+				"collected_amount": 0.0,
+				"balance": 0.0,
+			}
+		return store["security_deposits"][res_name]["name"]
+
+	def _dep_state(res):
+		res_name = res if isinstance(res, str) else res.name
+		sd = store["security_deposits"].get(res_name)
+		return {
+			"name": sd["name"] if sd else None,
+			"status": sd["status"] if sd else "Required",
+			"required": sd["required_amount"] if sd else 500.0,
+			"collected": sd["collected_amount"] if sd else 0.0,
+			"balance": sd["balance"] if sd else 0.0,
+		}
+
+	deposit_mod.ensure_deposit_for_reservation = _ensure_deposit
+	deposit_mod.deposit_state = _dep_state
+
+	savings_mod = ModuleType("kamra.savings")
+
+	def _log_action(action_type, reference_doctype=None, reference_name=None, property=None, **kw):
+		store["action_logs"].append({
+			"action_type": action_type,
+			"reference_doctype": reference_doctype,
+			"reference_name": reference_name,
+			"property": property,
+			**kw,
+		})
+		return f"AAL-{len(store['action_logs'])}"
+
+	savings_mod.log_action = _log_action
+
+	crs_mod = ModuleType("kamra.crs")
+	crs_mod.assert_property_access = lambda prop: None
+
+	authz_mod = ModuleType("kamra.authz")
+	authz_mod.ADMIN = ("Hotel Admin", "System Manager", "Administrator")
+	authz_mod.PROFORMA_DELIVERY_ROLES = ("Front Desk",)
+	authz_mod.proforma_capabilities = lambda *a, **kw: {}
+	authz_mod.act_as = lambda *a, **kw: nullcontext()
+	authz_mod.assert_property_access = lambda prop: None
+	authz_mod.require_it_admin = lambda fn: fn
+	authz_mod.scrub_pin_arguments = lambda fn: fn
+
+	def _require_roles(*req_roles, scope=None, reject_blank_property=False):
+		allowed = set(req_roles) | set(authz_mod.ADMIN)
+
+		def deco(fn):
+			def wrapped(*args, **kwargs):
+				from kamra.branding import role_label
+
+				if not (allowed & set(frappe_mod.get_roles())):
+					frappe_mod.throw(
+						f"Not permitted - needs one of: {', '.join(role_label(r) for r in sorted(req_roles))}.",
+						frappe_mod.PermissionError,
+					)
+				return fn(*args, **kwargs)
+
+			wrapped._kamra_roles = allowed
+			wrapped.__name__ = fn.__name__
+			return wrapped
+
+		return deco
+
+	authz_mod.require_roles = _require_roles
+
+	ownership_mod = ModuleType("kamra.ownership")
+	ownership_mod.local_only = lambda *a, **kw: (lambda fn: fn)
+	ownership_mod.require_local_fiscal = lambda *a, **kw: None
+	ownership_mod.require_local_tax = lambda *a, **kw: None
+
+	labels_mod = ModuleType("kamra.labels")
+	labels_mod.meal_plan_label = lambda *a, **kw: ""
+	labels_mod.room_type_label = lambda *a, **kw: ""
+
+	install_mod = ModuleType("kamra.install")
+	install_mod.AGENT_EMAIL = "agent@test.local"
+
+	approval_mod = ModuleType("kamra.approval_policy")
+	approval_mod.GATES = {}
+
+	loc_mod = ModuleType("kamra.localization")
+	loc_mod.money_text = lambda prop, amt: f"USD {float(amt):,.2f}"
+	loc_mod.resolve_country = lambda prop, d=None: "United States"
+	loc_mod.setting_default = lambda prop, key: None
+
+	masters_mod = ModuleType("kamra.masters")
+	masters_mod.CANCELLATION = "Cancellation Reason"
+	masters_mod.OTHER_REASON = "Other"
+	masters_mod.enabled_codes = lambda kind: {"Guest request", "Other", "No show"}
+
+	pricing_mod = ModuleType("kamra.pricing")
+	pricing_mod.billing_room_type = lambda res: res.get("room_type")
+	pricing_mod.nightly_billing_room_types = lambda res: {}
+	pricing_mod.stay_season_rules = lambda *a, **kw: {"non_refundable": False, "season": None}
+	pricing_mod.property_currency = lambda prop: "USD"
+	pricing_mod.effective_rate_currency = lambda prop, **kw: "USD"
+	pricing_mod.contract_rate = lambda *a, **kw: None
+	pricing_mod.normalize_discounts = lambda *a, **kw: None
+	pricing_mod.resolve_booking_rate_plan = lambda prop, rt, ci, co, **kw: kw.get("rate_plan")
+	pricing_mod.resolve_group_rate_plan = lambda prop, **kw: kw.get("rate_plan")
+	pricing_mod.booking_advance_amount = lambda total, pct, cur: round(float(total or 0) * float(pct or 0) / 100.0, 2)
+	pricing_mod._minor_unit = lambda cur: 2
+	pricing_mod.forecast_sold_rooms = lambda *a, **kw: 0
+	pricing_mod.forecast_occupancy = lambda *a, **kw: 0.0
+	pricing_mod.demand_tier = lambda *a, **kw: {"premium_pct": 0, "min_rate": 0}
+	pricing_mod.negotiated_rate_plan = lambda *a, **kw: None
+	pricing_mod.travel_agent_rate_plan = lambda *a, **kw: None
+	pricing_mod.house_position = lambda *a, **kw: []
+
+	day_use_mod = ModuleType("kamra.day_use")
+	day_use_mod.format_hhmm = lambda v: str(v)[:5] if v else ""
+
+	stay_window_mod = ModuleType("kamra.stay_window")
+	stay_window_mod.is_pure_extension = lambda *a, **kw: True
+	stay_window_mod.plan = lambda *a, **kw: None
+
+	no_show_mod = ModuleType("kamra.no_show")
+	no_show_mod.property_now = lambda prop: clock["now"]
+
+	channel_mod = ModuleType("kamra.channel_manager")
+	channel_mod.OTA_CHANNELS = []
+	channel_mod.channel_commission_pcts = lambda: {}
+	channel_mod.canonical_channel = lambda v: v or None
+	channel_mod.lock_channel_rates = lambda *a, **kw: None
+	channel_mod.set_ota_commission = lambda *a, **kw: None
+
+	rates_mod = ModuleType("kamra.rates")
+	rates_mod.all_active_plans_use_tariffs = lambda prop, plans: False
+	rates_mod.booking_default_plan = lambda prop, plans, **kw: None
+	rates_mod.picker_currency = lambda plan: "USD"
+
+	rpe_mod = ModuleType("kamra.rate_plan_eligibility")
+	rpe_mod.plan_sells_stay = lambda p, length: True
+
+	fixed_rate_mod = ModuleType("kamra.fixed_rate")
+	fixed_rate_mod.booking_options_for_rates = lambda prop: {}
+	fixed_rate_mod.group_room_inputs = lambda rooms: rooms if isinstance(rooms, list) else json.loads(rooms)
+
+	siu_avail_mod = ModuleType("kamra.siu.availability")
+	siu_avail_mod.has_active_sius = lambda prop, rt: False
+	siu_mod = ModuleType("kamra.siu")
+	siu_mod.availability = siu_avail_mod
+
+	booking_refs_mod = ModuleType("kamra.booking_refs")
+	booking_refs_mod.resolve_room_type = lambda prop, rt: rt
+	booking_refs_mod.resolve_meal_plan = lambda prop, mp: mp
+	booking_refs_mod.resolve_rate_plan = lambda prop, rp: rp
+
+	group_blocks_mod = ModuleType("kamra.group_blocks")
+	group_blocks_mod.group_rate = lambda gb, rt: 0
+
+	group_discounts_mod = ModuleType("kamra.group_discounts")
+	group_discounts_mod.room_discounts = lambda lines, **kw: [{} for _ in lines]
+	group_discounts_mod.approve_discounts = lambda *a, **kw: None
+
+	credit_mod = ModuleType("kamra.credit")
+	credit_mod.credit_applies = lambda company: False
+	credit_mod.credit_policy = lambda prop: "off"
+
+	phone_mod = ModuleType("kamra.phone")
+	phone_mod.matching = lambda phone, prop: phone
+
+	# Contextlib helper needed by authz stub
+	from contextlib import nullcontext
+
+	modules = {
+		"frappe": frappe_mod,
+		"frappe.utils": utils_mod,
+		"frappe.model": model_mod,
+		"frappe.model.naming": naming_mod,
+		"kamra.kamra.doctype.reservation.reservation": res_doc_mod,
+		"kamra.folio": folio_mod,
+		"kamra.deposit": deposit_mod,
+		"kamra.savings": savings_mod,
+		"kamra.crs": crs_mod,
+		"kamra.authz": authz_mod,
+		"kamra.ownership": ownership_mod,
+		"kamra.labels": labels_mod,
+		"kamra.install": install_mod,
+		"kamra.approval_policy": approval_mod,
+		"kamra.localization": loc_mod,
+		"kamra.masters": masters_mod,
+		"kamra.pricing": pricing_mod,
+		"kamra.day_use": day_use_mod,
+		"kamra.stay_window": stay_window_mod,
+		"kamra.no_show": no_show_mod,
+		"kamra.channel_manager": channel_mod,
+		"kamra.rates": rates_mod,
+		"kamra.rate_plan_eligibility": rpe_mod,
+		"kamra.fixed_rate": fixed_rate_mod,
+		"kamra.siu": siu_mod,
+		"kamra.siu.availability": siu_avail_mod,
+		"kamra.booking_refs": booking_refs_mod,
+		"kamra.group_blocks": group_blocks_mod,
+		"kamra.group_discounts": group_discounts_mod,
+		"kamra.credit": credit_mod,
+		"kamra.phone": phone_mod,
+	}
+	return frappe_mod, store, clock, modules
+
+
+if not _HAS_FRAPPE:
+
+	class TestHoldLifecycleSiteless(unittest.TestCase):
+		"""Siteless tests executing real Kamra modules for K-HOLD (H1-H14 + settings + patch)."""
+
+		FROZEN = dt.datetime(2026, 12, 10, 10, 0, 0)
+
+		def _load(self, *, now=None, roles=("Front Desk",), white_label=False):
+			frappe_mod, store, clock, modules = _build_siteless_env(
+				now=now or self.FROZEN,
+				roles=roles,
+				white_label=white_label,
+			)
+			for mod_name in (
+				"kamra.branding",
+				"kamra.reservation_state",
+				"kamra.settings",
+				"kamra.api",
+				"kamra.patches.v48.backfill_held_reservation_expiry",
+			):
+				sys.modules.pop(mod_name, None)
+			return frappe_mod, store, clock, modules
+
+		def _seed_res(self, store, name="RES-HOLD-1", **overrides):
+			row = {
+				"name": name,
+				"property": "PROP-1",
+				"guest": "GUEST-1",
+				"guest_name": "Ada Lovelace",
+				"room_type": "RT-STD",
+				"room": "RM-101",
+				"status": "Held",
+				"check_in_date": "2026-12-15",
+				"check_out_date": "2026-12-17",
+				"is_day_use": 0,
+				"adults": 2,
+				"children": 0,
+				"amount_after_tax": 1000.0,
+				"advance_paid": 0.0,
+				"hold_expires_on": dt.datetime(2026, 12, 10, 12, 0, 0),
+			}
+			row.update(overrides)
+			store["reservations"][name] = row
+			return row
+
+		def test_property_schema_and_settings_register_hold_controls(self):
+			"""Property DocType and settings.py expose confirm_hold_on_advance & hold_release_fee_policy."""
+			schema = json.loads((KAMRA / "kamra/doctype/property/property.json").read_text())
+			fields = {f["fieldname"]: f for f in schema["fields"]}
+			self.assertIn("confirm_hold_on_advance", fields)
+			self.assertEqual(fields["confirm_hold_on_advance"]["fieldtype"], "Check")
+			self.assertEqual(str(fields["confirm_hold_on_advance"].get("default")), "1")
+			self.assertIn("hold_release_fee_policy", fields)
+			self.assertEqual(fields["hold_release_fee_policy"]["fieldtype"], "Select")
+			self.assertEqual(
+				fields["hold_release_fee_policy"]["options"],
+				"No fee\nApply cancellation policy",
+			)
+			self.assertEqual(fields["hold_release_fee_policy"].get("default"), "No fee")
+
+			_, _, _, modules = self._load()
+			with patch.dict(sys.modules, modules):
+				settings = importlib.import_module("kamra.settings")
+				self.assertIn("confirm_hold_on_advance", settings.SETTINGS)
+				self.assertIn("hold_release_fee_policy", settings.SETTINGS)
+				mod_c, spec_c = settings.SETTINGS["confirm_hold_on_advance"]
+				self.assertEqual(mod_c.id, "front-desk")
+				self.assertEqual(spec_c.store, "property")
+				self.assertEqual(spec_c.default, 1)
+				mod_p, spec_p = settings.SETTINGS["hold_release_fee_policy"]
+				self.assertEqual(mod_p.id, "front-desk")
+				self.assertEqual(spec_p.store, "property")
+				self.assertEqual(spec_p.default, "No fee")
+				self.assertEqual(spec_p.options, ("No fee", "Apply cancellation policy"))
+
+		def test_h1_desk_create_booking_held_defaults_expiry_from_hold_minutes(self):
+			"""H1: Desk create_booking Held with no expiry sets hold_expires_on = now + hold_minutes."""
+			_, store, _, modules = self._load()
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				with (
+					patch.object(api, "_resolve_row_guest", return_value=("GUEST-1", False)),
+					patch.object(api, "_blacklist_gate"),
+					patch.object(api, "_check_night_prices", return_value=None),
+					patch.object(api, "_stay_slot", return_value=(None, None)),
+					patch.object(api, "_refuse_taken_ota_ref"),
+					patch.object(api, "_sellable_room_types", return_value={"RT-STD"}),
+					patch.object(api, "available_rooms", return_value=[{"name": "RM-101"}]),
+					patch.object(api, "_phone_for", return_value=None),
+					patch.object(api, "_discount_sign_off"),
+					patch.object(api, "_comp_sign_off"),
+					patch.object(api, "_restriction_sign_off"),
+					patch.object(api, "agent_channel", return_value=None),
+				):
+					out = api.create_booking(
+						property="PROP-1",
+						room_type="RT-STD",
+						check_in_date="2026-12-15",
+						check_out_date="2026-12-17",
+						guest_name="Ada Lovelace",
+						status="Held",
+					)
+				saved = store["reservations"][out["reservation"]]
+				self.assertEqual(saved["status"], "Held")
+				self.assertIsNotNone(saved["hold_expires_on"], "Desk Held booking must default hold_expires_on")
+				self.assertEqual(
+					_parse_datetime(saved["hold_expires_on"]),
+					self.FROZEN + dt.timedelta(minutes=120),
+				)
+
+		def test_h2_desk_hold_expiry_bounds_and_codes(self):
+			"""H2: Past expiry or after arrival raises KMR-HOLD-001; over 7-day max raises KMR-HOLD-005."""
+			_, store, _, modules = self._load()
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				# Default = now + 120 min
+				self.assertEqual(
+					rs.desk_hold_expiry("PROP-1", None, check_in_date="2026-12-15"),
+					self.FROZEN + dt.timedelta(minutes=120),
+				)
+				# Past / below 5-minute floor -> KMR-HOLD-001
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-001"):
+					rs.desk_hold_expiry("PROP-1", "2026-12-10 09:50:00", check_in_date="2026-12-15")
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-001"):
+					rs.desk_hold_expiry("PROP-1", "2026-12-10 10:03:00", check_in_date="2026-12-15")
+				# After arrival (check_in 2026-12-12 14:00) -> KMR-HOLD-001
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-001"):
+					rs.desk_hold_expiry("PROP-1", "2026-12-12 15:00:00", check_in_date="2026-12-12")
+				# Beyond 10080-minute (168h) property max when arrival is further out -> KMR-HOLD-005
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-005.*168"):
+					rs.desk_hold_expiry("PROP-1", "2026-12-20 12:00:00", check_in_date="2026-12-25")
+				# Same-day late hold (arrival_dt <= now): cap is default window (now + 120m)
+				store["properties"]["PROP-1"]["checkin_time"] = "09:00:00"
+				self.assertEqual(
+					rs.desk_hold_expiry("PROP-1", "2026-12-10 11:30:00", check_in_date="2026-12-10"),
+					dt.datetime(2026, 12, 10, 11, 30, 0),
+				)
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-001"):
+					rs.desk_hold_expiry("PROP-1", "2026-12-10 13:00:00", check_in_date="2026-12-10")
+
+		def test_h3_expire_holds_cancels_expired_commits_per_hold_and_keeps_live(self):
+			"""H3: expire_holds cancels expired holds using per-hold commit + locking read, leaves live holds untouched."""
+			_, store, _, modules = self._load()
+			self._seed_res(store, "RES-EXP-1", hold_expires_on=self.FROZEN - dt.timedelta(minutes=5))
+			self._seed_res(store, "RES-LIVE-1", hold_expires_on=self.FROZEN + dt.timedelta(minutes=30))
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				out = rs.expire_holds()
+				self.assertEqual(out["expired"], 1)
+				self.assertEqual(store["reservations"]["RES-EXP-1"]["status"], "Cancelled")
+				self.assertIsNone(store["reservations"]["RES-EXP-1"]["hold_expires_on"])
+				self.assertEqual(store["reservations"]["RES-LIVE-1"]["status"], "Held")
+				self.assertGreaterEqual(store["current_locking_reads"], 1)
+				self.assertIn(("Reservation", "RES-EXP-1"), store["locks"])
+				# Transaction per row (commit per hold, NOT savepoint per row per §1.2)
+				self.assertEqual(store["commits"], 1)
+				self.assertEqual(store["savepoints"], [])
+
+		def test_h4_expire_holds_skips_when_confirmed_concurrently_before_lock(self):
+			"""H4: Candidate confirmed by another transaction before FOR UPDATE lock is NOT cancelled."""
+			_, store, _, modules = self._load()
+			self._seed_res(store, "RES-RACE-1", hold_expires_on=self.FROZEN - dt.timedelta(minutes=5))
+
+			def _concurrent_confirm(res_name):
+				if res_name == "RES-RACE-1":
+					store["reservations"][res_name]["status"] = "Confirmed"
+					store["reservations"][res_name]["hold_expires_on"] = None
+
+			store["on_before_lock_reservation"] = _concurrent_confirm
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				out = rs.expire_holds()
+				self.assertEqual(out["expired"], 0)
+				self.assertEqual(store["reservations"]["RES-RACE-1"]["status"], "Confirmed")
+
+		def test_h5_expire_holds_skips_money_held_and_records_kmr_hold_006(self):
+			"""H5: Expired hold with advance_paid > 0 or collected SD is never auto-cancelled; logs KMR-HOLD-006."""
+			_, store, _, modules = self._load()
+			self._seed_res(
+				store,
+				"RES-ADV-1",
+				advance_paid=250.0,
+				hold_expires_on=self.FROZEN - dt.timedelta(minutes=10),
+			)
+			self._seed_res(
+				store,
+				"RES-SD-1",
+				advance_paid=0.0,
+				hold_expires_on=self.FROZEN - dt.timedelta(minutes=10),
+			)
+			store["security_deposits"]["RES-SD-1"] = {
+				"name": "SD-1",
+				"reservation": "RES-SD-1",
+				"collected_amount": 500.0,
+				"balance": 500.0,
+			}
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				out = rs.expire_holds()
+				self.assertEqual(out["expired"], 0)
+				self.assertEqual(store["reservations"]["RES-ADV-1"]["status"], "Held")
+				self.assertEqual(store["reservations"]["RES-SD-1"]["status"], "Held")
+				codes = {a.get("alert_code") for a in store["alerts"]}
+				self.assertIn("KMR-HOLD-006", codes)
+				alerted_res = {a.get("reservation") for a in store["alerts"] if a.get("alert_code") == "KMR-HOLD-006"}
+				self.assertEqual(alerted_res, {"RES-ADV-1", "RES-SD-1"})
+
+		def test_h6_and_h7_confirm_pending_reservation_lock_order_expiry_and_deposit_state(self):
+			"""H6 & H7: Expired hold refuses with KMR-HOLD-002; non-held refuses with KMR-HOLD-004; valid confirms with lock order + deposit_state."""
+			_, store, _, modules = self._load()
+			self._seed_res(store, "RES-EXP", hold_expires_on=self.FROZEN - dt.timedelta(minutes=1))
+			self._seed_res(store, "RES-CONF", status="Confirmed", hold_expires_on=None)
+			self._seed_res(store, "RES-OK", hold_expires_on=self.FROZEN + dt.timedelta(minutes=60))
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				# H6: expired hold
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-002"):
+					api.confirm_pending_reservation("RES-EXP")
+				self.assertEqual(store["reservations"]["RES-EXP"]["status"], "Held")
+
+				# Non-held status -> KMR-HOLD-004
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-004"):
+					api.confirm_pending_reservation("RES-CONF")
+
+				# H7: valid hold confirms without payment, clears expiry, ensures SD, returns deposit_state
+				store["locks"].clear()
+				out = api.confirm_pending_reservation("RES-OK")
+				self.assertEqual(out["status"], "Confirmed")
+				self.assertEqual(store["reservations"]["RES-OK"]["status"], "Confirmed")
+				self.assertIsNone(store["reservations"]["RES-OK"]["hold_expires_on"])
+				self.assertIn("RES-OK", store["ensured_deposits"])
+				self.assertIn("deposit_state", out)
+				self.assertEqual(out["deposit_state"]["status"], "Required")
+				# §1.1 lock order: Property lock strictly before Reservation FOR UPDATE
+				self.assertEqual(
+					store["locks"][:2],
+					[("Property", "PROP-1"), ("Reservation", "RES-OK")],
+				)
+
+		def test_h8_and_h9_cancel_reservation_on_held_fee_policy_and_money_guard(self):
+			"""H8 & H9: Held release charges 0 by default (policy fee if configured); refuses money-held with KMR-HOLD-003."""
+			_, store, _, modules = self._load()
+			self._seed_res(
+				store,
+				"RES-FREE",
+				check_in_date="2026-12-11",  # inside 7-day cancel window
+				check_out_date="2026-12-13",
+			)
+			self._seed_res(
+				store,
+				"RES-PAID",
+				advance_paid=150.0,
+				check_in_date="2026-12-11",
+				check_out_date="2026-12-13",
+			)
+			self._seed_res(
+				store,
+				"RES-POLICY",
+				check_in_date="2026-12-11",
+				check_out_date="2026-12-13",
+			)
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				# H8: No fee by default even inside cancellation window
+				store["locks"].clear()
+				res_free = api.cancel_reservation("RES-FREE", reason="Guest request")
+				self.assertEqual(res_free["fee"], 0.0)
+				self.assertTrue(res_free["cancellation_number"].startswith("CXL-"))
+				self.assertEqual(store["reservations"]["RES-FREE"]["status"], "Cancelled")
+				self.assertIsNone(store["reservations"]["RES-FREE"]["hold_expires_on"])
+				self.assertEqual(store["policy_fees_posted"], [])
+				self.assertEqual(
+					store["locks"][:2],
+					[("Property", "PROP-1"), ("Reservation", "RES-FREE")],
+				)
+
+				# H9: Held with advance paid -> KMR-HOLD-003
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-003"):
+					api.cancel_reservation("RES-PAID", reason="Guest request")
+				self.assertEqual(store["reservations"]["RES-PAID"]["status"], "Held")
+
+				# Configured "Apply cancellation policy" posts cancellation fee
+				store["properties"]["PROP-1"]["hold_release_fee_policy"] = "Apply cancellation policy"
+				res_pol = api.cancel_reservation("RES-POLICY", reason="Guest request")
+				self.assertGreater(res_pol["fee"], 0.0)
+				self.assertEqual(len(store["policy_fees_posted"]), 1)
+
+		def test_h10_amend_and_move_allow_held_and_pending_payment(self):
+			"""H10: _amend_dates and _move_reservation admit Held and Pending Payment stays."""
+			_, store, _, modules = self._load()
+			self._seed_res(store, "RES-AMEND", status="Held")
+			self._seed_res(store, "RES-MOVE", status="Pending Payment")
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				doc = _FakeDoc({"doctype": "Reservation", **store["reservations"]["RES-AMEND"]}, store)
+				with patch.object(
+					api,
+					"_reprice_preview",
+					return_value={"needs_confirmation": False, "difference": 0, "current_amount": 1000, "new_amount": 1000},
+				):
+					out = api._amend_dates(doc, "2026-12-16", "2026-12-18", confirm_price=1)
+				self.assertTrue(out["ok"])
+
+				# Overlap guard on save still rejects conflicts
+				def _raise_overlap(saved_doc):
+					raise _ValidationError("Room RM-101 is already booked for these dates.")
+
+				store["on_save"] = _raise_overlap
+				with (
+					patch.object(
+						api,
+						"_reprice_preview",
+						return_value={"needs_confirmation": False, "difference": 0, "current_amount": 1000, "new_amount": 1000},
+					),
+					self.assertRaisesRegex(_ValidationError, "already booked"),
+				):
+					api._amend_dates(doc, "2026-12-17", "2026-12-19", confirm_price=1)
+				store["on_save"] = None
+
+				# _move_reservation allows Pending Payment (same-room no-op proves status gate passed)
+				target = _AttrDict(name="RM-101", room_type="RT-STD")
+				with patch.object(api, "_room_move_target", return_value=target):
+					mv = api._move_reservation("RES-MOVE", "RM-101", "", 0, "destination", None, None, None, None)
+				self.assertTrue(mv["ok"])
+
+		def test_h11_extend_hold_updates_within_cap_and_enforces_codes_and_white_label_role(self):
+			"""H11: extend_hold validates cap (KMR-HOLD-001/005), expired (002), status (004), lock order, white-label role."""
+			_, store, _, modules = self._load()
+			self._seed_res(store, "RES-EXT", check_in_date="2026-12-25", check_out_date="2026-12-27")
+			self._seed_res(store, "RES-SHORT", check_in_date="2026-12-12", check_out_date="2026-12-14")
+			self._seed_res(store, "RES-EXP", hold_expires_on=self.FROZEN - dt.timedelta(minutes=5))
+			self._seed_res(store, "RES-CONF", status="Confirmed", hold_expires_on=None)
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				store["locks"].clear()
+				out = api.extend_hold("RES-EXT", "2026-12-11 18:00:00")
+				self.assertEqual(out["reservation"], "RES-EXT")
+				self.assertEqual(_parse_datetime(out["hold_expires_on"]), dt.datetime(2026, 12, 11, 18, 0, 0))
+				self.assertEqual(
+					store["locks"][:2],
+					[("Property", "PROP-1"), ("Reservation", "RES-EXT")],
+				)
+				self.assertTrue(any(log["action_type"] == "extend_hold" for log in store["action_logs"]))
+
+				# Beyond arrival -> KMR-HOLD-001
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-001"):
+					api.extend_hold("RES-SHORT", "2026-12-12 18:00:00")
+				# Beyond property 168h max -> KMR-HOLD-005
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-005"):
+					api.extend_hold("RES-EXT", "2026-12-20 12:00:00")
+				# Expired hold -> KMR-HOLD-002
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-002"):
+					api.extend_hold("RES-EXP", "2026-12-10 15:00:00")
+				# Non-held -> KMR-HOLD-004
+				with self.assertRaisesRegex(_ValidationError, "KMR-HOLD-004"):
+					api.extend_hold("RES-CONF", "2026-12-10 15:00:00")
+
+			# Role refusal on white-labelled site never leaks literal "Kamra Agent"
+			_, _, _, wl_modules = self._load(roles=("Housekeeping",), white_label=True)
+			with patch.dict(sys.modules, wl_modules):
+				api_wl = importlib.import_module("kamra.api")
+				with self.assertRaises(_PermissionError) as ctx:
+					api_wl.extend_hold("RES-EXT", "2026-12-11 18:00:00")
+				self.assertNotIn("Kamra Agent", str(ctx.exception))
+				self.assertIn("Eve (service)", str(ctx.exception))
+
+		def test_h12_tape_chart_and_hourly_include_held_and_pending_payment_with_expiry(self):
+			"""H12: tape_chart and tape_chart_hourly query LIVE_STATUSES and return hold_expires_on."""
+			_, store, _, modules = self._load()
+			self._seed_res(
+				store,
+				"RES-H",
+				status="Held",
+				room="RM-101",
+				check_in_date="2026-12-10",
+				check_out_date="2026-12-12",
+				hold_expires_on="2026-12-10 14:00:00",
+			)
+			self._seed_res(
+				store,
+				"RES-PP",
+				status="Pending Payment",
+				room="RM-102",
+				check_in_date="2026-12-10",
+				check_out_date="2026-12-12",
+				hold_expires_on="2026-12-10 13:30:00",
+			)
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				chart = api.tape_chart("PROP-1", start_date="2026-12-10", days=7)
+				by_name = {b["name"]: b for r in chart["rooms"] for b in r["bookings"]}
+				self.assertIn("RES-H", by_name)
+				self.assertIn("RES-PP", by_name)
+				self.assertEqual(by_name["RES-H"]["hold_expires_on"], "2026-12-10 14:00:00")
+				self.assertEqual(by_name["RES-PP"]["hold_expires_on"], "2026-12-10 13:30:00")
+
+				hourly = api.tape_chart_hourly("PROP-1", date="2026-12-10")
+				h_by_name = {b["name"]: b for r in hourly["rooms"] for b in r["bookings"]}
+				self.assertIn("RES-H", h_by_name)
+				self.assertIn("RES-PP", h_by_name)
+				self.assertEqual(h_by_name["RES-H"]["hold_expires_on"], "2026-12-10 14:00:00")
+
+		def test_h13_held_cannot_transition_directly_to_checked_in(self):
+			"""H13: Regression guard — Held -> Checked In remains refused by assert_transition."""
+			_, _, _, modules = self._load()
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				with self.assertRaisesRegex(_ValidationError, "Cannot move reservation from Held to Checked In"):
+					rs.assert_transition("Held", "Checked In")
+
+		def test_h14_confirm_status_honours_confirm_hold_on_advance_setting(self):
+			"""H14: confirm_hold_on_advance=0 leaves Held as Held while Pending Payment still confirms."""
+			_, store, _, modules = self._load()
+			store["properties"]["PROP-1"]["confirm_hold_on_advance"] = 0
+			self._seed_res(store, "RES-H", status="Held")
+			self._seed_res(store, "RES-PP", status="Pending Payment")
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				held_doc = _FakeDoc({"doctype": "Reservation", **store["reservations"]["RES-H"]}, store)
+				api._confirm_status(held_doc)
+				self.assertEqual(store["reservations"]["RES-H"]["status"], "Held")
+
+				pp_doc = _FakeDoc({"doctype": "Reservation", **store["reservations"]["RES-PP"]}, store)
+				api._confirm_status(pp_doc)
+				self.assertEqual(store["reservations"]["RES-PP"]["status"], "Confirmed")
+
+				# With setting ON (default=1), Held confirms on advance
+				store["properties"]["PROP-1"]["confirm_hold_on_advance"] = 1
+				api._confirm_status(held_doc)
+				self.assertEqual(store["reservations"]["RES-H"]["status"], "Confirmed")
+
+		def test_booking_options_exposes_hold_minutes_and_max(self):
+			"""booking_options returns hold_minutes and hold_max_minutes for the booking UI."""
+			_, store, _, modules = self._load()
+			store["properties"]["PROP-1"]["hold_minutes"] = 180
+			with patch.dict(sys.modules, modules):
+				api = importlib.import_module("kamra.api")
+				with patch.object(api, "discount_options", return_value={}):
+					opts = api.booking_options("PROP-1")
+				self.assertEqual(opts["hold_minutes"], 180)
+				self.assertEqual(opts["hold_max_minutes"], 10080)
+
+		def test_od3_backfill_patch_sets_expiry_never_cancels_and_is_idempotent(self):
+			"""OD-3 migration patch sets hold_expires_on for NULL Held rows, never cancels, and is registered."""
+			patches_txt = (KAMRA / "patches.txt").read_text()
+			self.assertIn("kamra.patches.v48.backfill_held_reservation_expiry", patches_txt)
+
+			_, store, _, modules = self._load()
+			self._seed_res(store, "RES-NULL-1", status="Held", hold_expires_on=None)
+			existing_exp = self.FROZEN + dt.timedelta(hours=5)
+			self._seed_res(store, "RES-SET-1", status="Held", hold_expires_on=existing_exp)
+			with patch.dict(sys.modules, modules):
+				patch_mod = importlib.import_module("kamra.patches.v48.backfill_held_reservation_expiry")
+				patch_mod.execute()
+				self.assertEqual(store["reservations"]["RES-NULL-1"]["status"], "Held")
+				self.assertEqual(
+					_parse_datetime(store["reservations"]["RES-NULL-1"]["hold_expires_on"]),
+					self.FROZEN + dt.timedelta(minutes=120),
+				)
+				self.assertEqual(store["reservations"]["RES-SET-1"]["hold_expires_on"], existing_exp)
+				# Idempotent second run does not overwrite existing expiries
+				first_exp = store["reservations"]["RES-NULL-1"]["hold_expires_on"]
+				patch_mod.execute()
+				self.assertEqual(store["reservations"]["RES-NULL-1"]["hold_expires_on"], first_exp)
+
+
+if _HAS_FRAPPE:
+
+	class TestHoldLifecycleIntegration(AuditTestCase):
+		"""Live Frappe + MariaDB integration tests for K-HOLD (H1-H14)."""
+
+		properties = (PROP_A,)
+
+		def setUp(self):
+			super().setUp()
+			self.at(TODAY, "kamra.folio", "kamra.business_date", "kamra.api")
+			make_property(
+				PROP_A,
+				business_date=TODAY,
+				hold_minutes=120,
+				free_cancel_days=7,
+				cancellation_fee="First Night",
+				security_deposit_amount=500,
+				confirm_hold_on_advance=1,
+				hold_release_fee_policy="No fee",
+			)
+			self.rt = make_room_type(PROP_A, "STD", base_price=1000)
+			self.r1 = make_room(PROP_A, self.rt, "101")
+			self.r2 = make_room(PROP_A, self.rt, "102")
+			self.desk = ensure_user("ut.khold.desk@test.local", ["Front Desk"])
+			frappe.set_user(self.desk)  # nosemgrep: frappe-setuser -- desk persona
+
+		def test_h1_h2_create_booking_held_expiry(self):
+			from kamra import api
+
+			frozen = get_datetime(f"{TODAY} 10:00:00")
+			with patch("frappe.utils.now_datetime", return_value=frozen):
+				out = api.create_booking(
+					property=PROP_A,
+					room_type=self.rt,
+					check_in_date=d(5),
+					check_out_date=d(7),
+					guest_name="UT Hold Guest",
+					status="Held",
+				)
+				exp = frappe.db.get_value("Reservation", out["reservation"], "hold_expires_on")
+				self.assertEqual(get_datetime(exp), add_to_date(frozen, minutes=120))
+
+				with self.assertRaisesRegex(frappe.ValidationError, "KMR-HOLD-001"):
+					api.create_booking(
+						property=PROP_A,
+						room_type=self.rt,
+						check_in_date=d(2),
+						check_out_date=d(4),
+						guest_name="UT Late Hold",
+						status="Held",
+						hold_expires_on=f"{d(3)} 12:00:00",
+					)
+
+		def test_h3_h4_h5_expire_holds_locked_and_money_safe(self):
+			from kamra.reservation_state import expire_holds
+
+			lapsed = make_reservation(PROP_A, self.rt, d(5), d(7), status="Held", room=self.r1)
+			paid = make_reservation(PROP_A, self.rt, d(8), d(10), status="Held", room=self.r2)
+			past = add_to_date(now_datetime(), minutes=-15)
+			frappe.db.set_value("Reservation", lapsed.name, "hold_expires_on", past)
+			frappe.db.set_value("Reservation", paid.name, {"hold_expires_on": past, "advance_paid": 200})
+			out = expire_holds()
+			self.assertGreaterEqual(out["expired"], 1)
+			self.assertEqual(frappe.db.get_value("Reservation", lapsed.name, "status"), "Cancelled")
+			self.assertEqual(frappe.db.get_value("Reservation", paid.name, "status"), "Held")
+			self.assertTrue(
+				frappe.db.exists("Guest Alert", {"reservation": paid.name, "alert_code": "KMR-HOLD-006"})
+			)
+
+		def test_h6_h7_h8_h9_h10_h11_h12_h13_h14_lifecycle(self):
+			from kamra import api
+
+			# H6 & H7: confirm_pending_reservation
+			exp_res = make_reservation(PROP_A, self.rt, d(5), d(7), status="Held", room=self.r1)
+			frappe.db.set_value("Reservation", exp_res.name, "hold_expires_on", add_to_date(now_datetime(), minutes=-5))
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-HOLD-002"):
+				api.confirm_pending_reservation(exp_res.name)
+
+			live_res = make_reservation(PROP_A, self.rt, d(10), d(12), status="Held", room=self.r1)
+			frappe.db.set_value("Reservation", live_res.name, "hold_expires_on", add_to_date(now_datetime(), minutes=60))
+
+			# H12: tape_chart includes Held with hold_expires_on
+			chart = api.tape_chart(PROP_A, start_date=d(10), days=5)
+			found = {b["name"]: b for r in chart["rooms"] for b in r["bookings"]}
+			self.assertIn(live_res.name, found)
+			self.assertIsNotNone(found[live_res.name]["hold_expires_on"])
+
+			# H11: extend_hold
+			new_exp = add_to_date(now_datetime(), minutes=240)
+			ext = api.extend_hold(live_res.name, str(new_exp))
+			self.assertEqual(ext["reservation"], live_res.name)
+
+			# H10: amend_stay on Held
+			am = api.amend_stay(live_res.name, d(10), d(13), confirm_price=1)
+			self.assertTrue(am["ok"])
+
+			# H13: check_in on Held still refused
+			with self.assertRaises(frappe.ValidationError):
+				api.check_in(live_res.name)
+
+			# H7: confirm valid Held
+			conf = api.confirm_pending_reservation(live_res.name)
+			self.assertEqual(conf["status"], "Confirmed")
+			self.assertIn("deposit_state", conf)
+
+			# H8: cancel Held free inside window
+			free_hold = make_reservation(PROP_A, self.rt, d(1), d(2), status="Held", room=self.r2)
+			frappe.db.set_value("Reservation", free_hold.name, "hold_expires_on", add_to_date(now_datetime(), minutes=60))
+			cxl = api.cancel_reservation(free_hold.name, reason="Guest request")
+			self.assertEqual(cxl["fee"], 0.0)
+			self.assertTrue(cxl["cancellation_number"])
+
+			# H9: cancel Held with advance refused with KMR-HOLD-003
+			paid_hold = make_reservation(PROP_A, self.rt, d(15), d(17), status="Held", room=self.r2)
+			frappe.db.set_value(
+				"Reservation",
+				paid_hold.name,
+				{"hold_expires_on": add_to_date(now_datetime(), minutes=60), "advance_paid": 100},
+			)
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-HOLD-003"):
+				api.cancel_reservation(paid_hold.name, reason="Guest request")
+
+			# H14: confirm_hold_on_advance = 0 keeps Held
+			frappe.db.set_value("Property", PROP_A, "confirm_hold_on_advance", 0)
+			held_doc = frappe.get_doc("Reservation", paid_hold.name)
+			api._confirm_status(held_doc)
+			self.assertEqual(frappe.db.get_value("Reservation", paid_hold.name, "status"), "Held")
