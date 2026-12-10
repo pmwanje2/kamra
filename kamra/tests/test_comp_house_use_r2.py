@@ -522,21 +522,33 @@ class PostedNightCategoryImmutabilityTests(AuditTestCase):
 		self.assertEqual(ins["summary"]["occupancy_pct"], 80.0)
 
 	def test_posted_nights_stamp_category_and_survive_mid_stay_plan_changes(self):
-		from kamra import dashboards, folio as folio_mod, reports
+		from kamra import dashboards, reports
+		from kamra import folio as folio_mod
+
 		# 1. Every posted Room / Rate Adjustment line stamped its category at posting time
 		for stay, cat in zip(
 			self.stays,
 			("Standard", "Standard", "Complimentary", "Complimentary", "House Use"),
 			strict=True,
 		):
-			rows = frappe.get_all(
+			rooms = frappe.get_all(
 				"Folio Charge",
-				filters={"reservation": stay.name, "posting_date": YESTERDAY,
-				         "charge_type": ("in", ["Room", "Rate Adjustment"])},
-				pluck="rate_category",
+				filters={"reservation": stay.name, "charge_type": "Room"},
+				fields=["stay_date", "posting_date", "rate_category"],
 			)
-			self.assertTrue(rows)
-			self.assertEqual(set(rows), {cat})
+			self.assertEqual(
+				[(str(row.stay_date), str(row.posting_date), row.rate_category) for row in rooms],
+				[(YESTERDAY, TODAY, cat)],
+			)
+		adjustments = frappe.get_all(
+			"Folio Charge",
+			filters={"reservation": self.stays[0].name, "charge_type": "Rate Adjustment"},
+			fields=["posting_date", "rate_category", "amount"],
+		)
+		self.assertEqual(
+			[(str(row.posting_date), row.rate_category, row.amount) for row in adjustments],
+			[(YESTERDAY, "Standard", 100)],
+		)
 		self._assert_yesterday_unchanged()
 
 		# 2. COMP -> BAR mid-stay: closed YESTERDAY ADR must stay 1050 (not 700)
@@ -905,7 +917,8 @@ class ClosedNightVoidAndRepostTests(AuditTestCase):
 		return folio.name, row.name
 
 	def test_voiding_a_closed_night_on_a_later_date_never_reposts_or_doubles_stats(self):
-		from kamra import audit_report, folio as folio_mod, reports, room_statistics
+		from kamra import audit_report, reports, room_statistics
+		from kamra import folio as folio_mod
 		stay = self._stay(self.rooms[0], self.bar, ci=YESTERDAY, co=d(1))
 		self.assertTrue(folio_mod.post_room_night(frappe.get_doc("Reservation", stay.name), YESTERDAY))
 
@@ -944,7 +957,8 @@ class ClosedNightVoidAndRepostTests(AuditTestCase):
 		self.assertEqual((audit_yest["rooms_sold"], audit_yest["room_revenue"], audit_yest["adr"]), (1, 1000.0, 1000))
 
 	def test_same_date_void_and_repost_uses_active_category_and_standing_projected_revenue(self):
-		from kamra import folio as folio_mod, reports, room_statistics
+		from kamra import folio as folio_mod
+		from kamra import reports, room_statistics
 		self._set_business_date(TODAY)
 		# Stay 1 starts on BAR, posts TODAY (Standard 1000), voids same day, switches to HOUSE, re-posts (House Use 0)
 		stay_house = self._stay(self.rooms[0], self.bar, ci=TODAY, co=d(2))
@@ -974,7 +988,8 @@ class ClosedNightVoidAndRepostTests(AuditTestCase):
 		self.assertEqual(proj["projected_revpar"], 250)
 
 	def test_projected_revenue_ignores_same_date_voided_room_before_repost(self):
-		from kamra import folio as folio_mod, reports
+		from kamra import folio as folio_mod
+		from kamra import reports
 		self._set_business_date(TODAY)
 		stay = self._stay(self.rooms[0], self.bar, ci=TODAY, co=d(2))
 		self.assertTrue(folio_mod.post_room_night(frappe.get_doc("Reservation", stay.name), TODAY))
@@ -1229,6 +1244,7 @@ class BackfillRateCategoryChainTests(AuditTestCase):
 
 	def test_backfill_logs_the_rows_of_a_stay_whose_rate_plan_changed_instead_of_guessing(self):
 		from unittest.mock import patch
+
 		from kamra import folio as folio_mod
 		from kamra.patches.v47 import backfill_folio_charge_rate_category
 

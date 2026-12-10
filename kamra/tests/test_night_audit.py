@@ -258,7 +258,8 @@ class NightAuditTestCase(AuditTestCase):
 		posted = folio_mod.post_remaining_nights(res)
 		self.assertEqual(posted, 2)
 		q = quote(PROP_A, self.rt, d(-3), d(-1), 2, 0, rate_plan=plan)
-		rows = sorted(self.room_nights(res), key=lambda r: str(r.posting_date))
+		# Late-posted nights share a billing day. Compare quoted rates in service order.
+		rows = sorted(self.room_nights(res), key=lambda r: str(r.stay_date))
 		# 1000 then 1200 (season), each 10% off
 		self.assertEqual([round(float(r.amount), 2) for r in rows], [900, 1080])
 		self.assertAlmostEqual(sum(float(r.amount) for r in rows),
