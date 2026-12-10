@@ -3421,3 +3421,4 @@ Some tenders could not be assigned to a single outlet. They are included in the 
 Finance or Night Auditor must run the close.,Le service financier ou l’auditeur de nuit doit exécuter la clôture.
 Original Night Audit Hold Detail,Détail initial du blocage d’audit de nuit
 "The scheduled audit held the date. Clear the blockers and run End of Day, then print the pack.","L’audit planifié a retenu la date. Levez les blocages et exécutez la clôture de journée, puis imprimez le dossier."
+Service Night,Nuitée de séjour

@@ -11,8 +11,9 @@ import csv
 import io
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 import frappe
 from frappe import _
@@ -20,8 +21,8 @@ from frappe.utils import add_days, date_diff, getdate, now_datetime, nowdate
 
 from kamra.authz import require_roles
 from kamra.branding import product_name
-from kamra.pos import _full_name, _served_by
 from kamra.crs import assert_property_access
+from kamra.pos import _full_name, _served_by
 
 MAX_RANGE_DAYS = 92
 MAX_ROWS = 5000
@@ -42,8 +43,7 @@ def _col(id: str, label: str, typ: str = "string") -> Column:
 	return {"id": id, "label": label, "type": typ}
 
 
-HK_ROLES = ("Housekeeping", "Housekeeping Supervisor", "Front Desk",
-            "Hotel Admin", "Kamra Agent")
+HK_ROLES = ("Housekeeping", "Housekeeping Supervisor", "Front Desk", "Hotel Admin", "Kamra Agent")
 
 DATASETS: dict[str, Dataset] = {
 	"arrivals": {
@@ -51,8 +51,7 @@ DATASETS: dict[str, Dataset] = {
 		"label": "Arrivals",
 		"description": "Confirmed and checked-in arrivals by check-in date.",
 		"module": "front-desk",
-		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-		          "Kamra Agent", "Night Auditor"),
+		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager", "Kamra Agent", "Night Auditor"),
 		"date_field": "check_in_date",
 		"needs_range": True,
 		"columns": [
@@ -77,8 +76,7 @@ DATASETS: dict[str, Dataset] = {
 		"label": "Departures",
 		"description": "Checked-in and checked-out departures by check-out date.",
 		"module": "front-desk",
-		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-		          "Kamra Agent", "Night Auditor"),
+		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager", "Kamra Agent", "Night Auditor"),
 		"date_field": "check_out_date",
 		"needs_range": True,
 		"columns": [
@@ -98,8 +96,7 @@ DATASETS: dict[str, Dataset] = {
 		"label": "In-house guests",
 		"description": "Guests currently checked in (as of to-date).",
 		"module": "front-desk",
-		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-		          "Kamra Agent", "Night Auditor"),
+		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager", "Kamra Agent", "Night Auditor"),
 		"date_field": None,
 		"needs_range": False,
 		"columns": [
@@ -121,8 +118,7 @@ DATASETS: dict[str, Dataset] = {
 		"label": "No-shows & cancellations",
 		"description": "No-shows and cancelled stays by check-in date.",
 		"module": "front-desk",
-		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-		          "Kamra Agent", "Night Auditor"),
+		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager", "Kamra Agent", "Night Auditor"),
 		"date_field": "check_in_date",
 		"needs_range": True,
 		"columns": [
@@ -144,8 +140,16 @@ DATASETS: dict[str, Dataset] = {
 		"roles": ("Finance", "Hotel Admin", "Revenue Manager", "Kamra Agent", "Front Desk", "Night Auditor"),
 		# the desk runs this for occupancy; the money columns are for
 		# kamra.dashboards.FIGURE_ROLES only
-		"money_columns": ("adr", "revpar", "revpax", "room_revenue", "fnb_revenue",
-		                  "other_revenue", "allowances", "total_revenue"),
+		"money_columns": (
+			"adr",
+			"revpar",
+			"revpax",
+			"room_revenue",
+			"fnb_revenue",
+			"other_revenue",
+			"allowances",
+			"total_revenue",
+		),
 		"date_field": "date",
 		"needs_range": True,
 		"columns": [
@@ -173,6 +177,7 @@ DATASETS: dict[str, Dataset] = {
 		"needs_range": True,
 		"columns": [
 			_col("posting_date", "Date", "date"),
+			_col("stay_date", "Service Night", "date"),
 			_col("folio", "Folio"),
 			_col("reservation", "Reservation"),
 			_col("guest_name", "Guest"),
@@ -238,10 +243,9 @@ DATASETS: dict[str, Dataset] = {
 		"id": "department_revenue",
 		"label": "Revenue by department",
 		"description": "Rooms, each outlet, banquets and each minor department "
-		               "(laundry, spa, taxi...), as on the night audit report.",
+		"(laundry, spa, taxi...), as on the night audit report.",
 		"module": "finance",
-		"roles": ("Finance", "Revenue Manager", "Hotel Admin", "Night Auditor",
-		          "Kamra Agent"),
+		"roles": ("Finance", "Revenue Manager", "Hotel Admin", "Night Auditor", "Kamra Agent"),
 		"date_field": None,
 		"needs_range": True,
 		"columns": [
@@ -380,8 +384,14 @@ DATASETS: dict[str, Dataset] = {
 		"label": "Service tickets",
 		"description": "Guest and maintenance tickets created in the date range.",
 		"module": "operations",
-		"roles": ("Front Desk", "Housekeeping", "Housekeeping Supervisor",
-		          "Hotel Admin", "Kamra Agent", "Finance"),
+		"roles": (
+			"Front Desk",
+			"Housekeeping",
+			"Housekeeping Supervisor",
+			"Hotel Admin",
+			"Kamra Agent",
+			"Finance",
+		),
 		"date_field": "creation",
 		"needs_range": True,
 		"averages": ("resolution_minutes", "response_minutes"),
@@ -435,8 +445,7 @@ DATASETS: dict[str, Dataset] = {
 		"label": "Shift handover",
 		"description": "Cashier shift handovers by shift date.",
 		"module": "front-desk",
-		"roles": ("Front Desk", "Finance", "Hotel Admin", "Kamra Agent",
-		          "Night Auditor"),
+		"roles": ("Front Desk", "Finance", "Hotel Admin", "Kamra Agent", "Night Auditor"),
 		"date_field": "shift_date",
 		"needs_range": True,
 		"columns": [
@@ -457,8 +466,7 @@ DATASETS: dict[str, Dataset] = {
 		"label": "Early departures",
 		"description": "Guests who checked out before their scheduled departure.",
 		"module": "front-desk",
-		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-		          "Kamra Agent", "Night Auditor"),
+		"roles": ("Front Desk", "Finance", "Hotel Admin", "Revenue Manager", "Kamra Agent", "Night Auditor"),
 		"date_field": "actual_check_out",
 		"needs_range": True,
 		"columns": [
@@ -499,7 +507,7 @@ DATASETS: dict[str, Dataset] = {
 		"id": "dso",
 		"label": "Days sales outstanding (DSO)",
 		"description": "Per company: city ledger billed and paid in the period, the balance at its end, "
-		               "and DSO = closing balance / billed x days. The last row is all companies.",
+		"and DSO = closing balance / billed x days. The last row is all companies.",
 		"module": "finance",
 		"roles": ("Finance", "Hotel Admin", "Kamra Agent"),
 		"needs_range": True,
@@ -523,16 +531,33 @@ PACKS: dict[str, dict] = {
 	"front_office": {
 		"label": "Front Office pack",
 		"description": "Occupancy by day, arrivals by source, in-house by room "
-		               "type, no-shows, early departures and shift handovers.",
+		"type, no-shows, early departures and shift handovers.",
 		"sections": [
-			{"title": "Occupancy by day", "dataset": "occupancy_by_day",
-			 "columns": ["date", "rooms_sold", "occupancy_pct", "adr", "revpar",
-			             "room_revenue", "total_revenue"]},
-			{"title": "Arrivals by source", "dataset": "arrivals",
-			 "columns": ["source", "nights", "adults", "children"], "group_by": ["source"]},
-			{"title": "In house by room type", "dataset": "in_house",
-			 "columns": ["room_type", "nights", "adults", "children"],
-			 "group_by": ["room_type"]},
+			{
+				"title": "Occupancy by day",
+				"dataset": "occupancy_by_day",
+				"columns": [
+					"date",
+					"rooms_sold",
+					"occupancy_pct",
+					"adr",
+					"revpar",
+					"room_revenue",
+					"total_revenue",
+				],
+			},
+			{
+				"title": "Arrivals by source",
+				"dataset": "arrivals",
+				"columns": ["source", "nights", "adults", "children"],
+				"group_by": ["source"],
+			},
+			{
+				"title": "In house by room type",
+				"dataset": "in_house",
+				"columns": ["room_type", "nights", "adults", "children"],
+				"group_by": ["room_type"],
+			},
 			{"title": "No-shows and cancellations", "dataset": "no_shows_cancels"},
 			{"title": "Early departures", "dataset": "early_departures"},
 			{"title": "Shift handovers", "dataset": "shift_handover"},
@@ -541,87 +566,163 @@ PACKS: dict[str, dict] = {
 	"housekeeping": {
 		"label": "Housekeeping pack",
 		"description": "Room status now, cleans by type and by attendant with "
-		               "average minutes, and lost and found.",
+		"average minutes, and lost and found.",
 		"sections": [
-			{"title": "Room status", "dataset": "room_status",
-			 "columns": ["housekeeping_status", "rooms"],
-			 "group_by": ["housekeeping_status"]},
-			{"title": "Tasks by type", "dataset": "hk_tasks",
-			 "columns": ["task_type", "tasks", "breached", "clean_minutes"],
-			 "group_by": ["task_type"]},
-			{"title": "Tasks by attendant", "dataset": "hk_tasks",
-			 "columns": ["assigned_to_user", "tasks", "breached", "clean_minutes"],
-			 "group_by": ["assigned_to_user"]},
-			{"title": "Lost and found", "dataset": "lost_found",
-			 "columns": ["found_on", "item_description", "found_in_room",
-			             "status", "returned_on"]},
+			{
+				"title": "Room status",
+				"dataset": "room_status",
+				"columns": ["housekeeping_status", "rooms"],
+				"group_by": ["housekeeping_status"],
+			},
+			{
+				"title": "Tasks by type",
+				"dataset": "hk_tasks",
+				"columns": ["task_type", "tasks", "breached", "clean_minutes"],
+				"group_by": ["task_type"],
+			},
+			{
+				"title": "Tasks by attendant",
+				"dataset": "hk_tasks",
+				"columns": ["assigned_to_user", "tasks", "breached", "clean_minutes"],
+				"group_by": ["assigned_to_user"],
+			},
+			{
+				"title": "Lost and found",
+				"dataset": "lost_found",
+				"columns": ["found_on", "item_description", "found_in_room", "status", "returned_on"],
+			},
 		],
 	},
 	"fnb": {
 		"label": "F&B pack",
 		"description": "Sales and covers by outlet, orders by status, "
-		               "items sold by menu name, and kitchen turnaround.",
+		"items sold by menu name, and kitchen turnaround.",
 		"sections": [
-			{"title": "Sales by outlet", "dataset": "pos_orders",
-			 "columns": ["outlet", "covers", "grand_total"], "group_by": ["outlet"]},
-			{"title": "Orders by status", "dataset": "pos_orders",
-			 "columns": ["status", "covers", "grand_total"], "group_by": ["status"]},
-			{"title": "Items by menu", "dataset": "pos_items",
-			 "columns": ["item_name", "qty", "amount"], "group_by": ["item_name"]},
-			{"title": "Kitchen turnaround", "dataset": "kitchen_times",
-			 "columns": ["outlet", "qty", "wait_minutes", "cook_minutes",
-			             "pass_minutes", "total_minutes"], "group_by": ["outlet"]},
+			{
+				"title": "Sales by outlet",
+				"dataset": "pos_orders",
+				"columns": ["outlet", "covers", "grand_total"],
+				"group_by": ["outlet"],
+			},
+			{
+				"title": "Orders by status",
+				"dataset": "pos_orders",
+				"columns": ["status", "covers", "grand_total"],
+				"group_by": ["status"],
+			},
+			{
+				"title": "Items by menu",
+				"dataset": "pos_items",
+				"columns": ["item_name", "qty", "amount"],
+				"group_by": ["item_name"],
+			},
+			{
+				"title": "Kitchen turnaround",
+				"dataset": "kitchen_times",
+				"columns": ["outlet", "qty", "wait_minutes", "cook_minutes", "pass_minutes", "total_minutes"],
+				"group_by": ["outlet"],
+			},
 		],
 	},
 	"engineering": {
 		"label": "Engineering pack",
 		"description": "Tickets by category and priority, open work, SLA "
-		               "breaches and average resolution time.",
+		"breaches and average resolution time.",
 		"sections": [
-			{"title": "Tickets by category", "dataset": "service_tickets",
-			 "columns": ["category", "tickets", "breached", "resolution_minutes"],
-			 "group_by": ["category"]},
-			{"title": "Tickets by priority", "dataset": "service_tickets",
-			 "columns": ["priority", "tickets", "breached", "resolution_minutes"],
-			 "group_by": ["priority"]},
-			{"title": "Open tickets", "dataset": "service_tickets",
-			 "columns": ["name", "subject", "category", "priority", "status",
-			             "room", "due_by", "breached"],
-			 "filters": [{"field": "status", "op": "=", "value": "Open"}]},
-			{"title": "SLA breaches", "dataset": "service_tickets",
-			 "columns": ["name", "subject", "category", "priority", "status",
-			             "room", "due_by", "resolved_on"],
-			 "filters": [{"field": "breached", "op": "=", "value": 1}]},
+			{
+				"title": "Tickets by category",
+				"dataset": "service_tickets",
+				"columns": ["category", "tickets", "breached", "resolution_minutes"],
+				"group_by": ["category"],
+			},
+			{
+				"title": "Tickets by priority",
+				"dataset": "service_tickets",
+				"columns": ["priority", "tickets", "breached", "resolution_minutes"],
+				"group_by": ["priority"],
+			},
+			{
+				"title": "Open tickets",
+				"dataset": "service_tickets",
+				"columns": [
+					"name",
+					"subject",
+					"category",
+					"priority",
+					"status",
+					"room",
+					"due_by",
+					"breached",
+				],
+				"filters": [{"field": "status", "op": "=", "value": "Open"}],
+			},
+			{
+				"title": "SLA breaches",
+				"dataset": "service_tickets",
+				"columns": [
+					"name",
+					"subject",
+					"category",
+					"priority",
+					"status",
+					"room",
+					"due_by",
+					"resolved_on",
+				],
+				"filters": [{"field": "breached", "op": "=", "value": 1}],
+			},
 		],
 	},
 	"laundry": {
 		"label": "Laundry pack",
-		"description": "Volume by guest vs house, by item and status, with "
-		               "turnaround hours.",
+		"description": "Volume by guest vs house, by item and status, with turnaround hours.",
 		"sections": [
-			{"title": "Volume by guest vs house", "dataset": "laundry_orders",
-			 "columns": ["order_type", "qty", "amount"], "group_by": ["order_type"]},
-			{"title": "By item", "dataset": "laundry_orders",
-			 "columns": ["item_name", "qty", "amount"], "group_by": ["item_name"]},
-			{"title": "By status", "dataset": "laundry_orders",
-			 "columns": ["status", "qty", "amount"], "group_by": ["status"]},
-			{"title": "Turnaround", "dataset": "laundry_orders",
-			 "columns": ["name", "order_type", "status", "turnaround_hours", "qty"],
-			 "group_by": ["name"]},
+			{
+				"title": "Volume by guest vs house",
+				"dataset": "laundry_orders",
+				"columns": ["order_type", "qty", "amount"],
+				"group_by": ["order_type"],
+			},
+			{
+				"title": "By item",
+				"dataset": "laundry_orders",
+				"columns": ["item_name", "qty", "amount"],
+				"group_by": ["item_name"],
+			},
+			{
+				"title": "By status",
+				"dataset": "laundry_orders",
+				"columns": ["status", "qty", "amount"],
+				"group_by": ["status"],
+			},
+			{
+				"title": "Turnaround",
+				"dataset": "laundry_orders",
+				"columns": ["name", "order_type", "status", "turnaround_hours", "qty"],
+				"group_by": ["name"],
+			},
 		],
 	},
 	"hotel_manager": {
 		"label": "Hotel Manager pack",
 		"description": "Occupancy and revenue by day, revenue by source, "
-		               "collections by mode, charges by type, voids.",
+		"collections by mode, charges by type, voids.",
 		"sections": [
 			{"title": "Occupancy and revenue", "dataset": "occupancy_by_day"},
 			{"title": "Revenue by department", "dataset": "department_revenue"},
 			{"title": "Revenue by source", "dataset": "contribution"},
-			{"title": "Collections by mode", "dataset": "payments",
-			 "columns": ["mode", "amount"], "group_by": ["mode"]},
-			{"title": "Charges by type", "dataset": "folio_charges",
-			 "columns": ["charge_type", "amount"], "group_by": ["charge_type"]},
+			{
+				"title": "Collections by mode",
+				"dataset": "payments",
+				"columns": ["mode", "amount"],
+				"group_by": ["mode"],
+			},
+			{
+				"title": "Charges by type",
+				"dataset": "folio_charges",
+				"columns": ["charge_type", "amount"],
+				"group_by": ["charge_type"],
+			},
 			{"title": "Voids and allowances", "dataset": "voids"},
 		],
 		# a manager's pack: occupancy and money, so never the front desk
@@ -633,16 +734,20 @@ PACKS: dict[str, dict] = {
 def _pack_sections(property: str, pack_id: str) -> list[dict]:
 	"""The sections of a pack this user may run on this property."""
 	from kamra.dashboards import sees_figures
+
 	if PACKS[pack_id].get("figures") and not sees_figures():
 		return []
-	return [s for s in PACKS[pack_id]["sections"]
-	        if _dataset_allowed(DATASETS[s["dataset"]])
-	        and _module_enabled(property, DATASETS[s["dataset"]].get("module"))]
+	return [
+		s
+		for s in PACKS[pack_id]["sections"]
+		if _dataset_allowed(DATASETS[s["dataset"]])
+		and _module_enabled(property, DATASETS[s["dataset"]].get("module"))
+	]
 
 
 def _pack_id(dataset: str | None) -> str | None:
 	if dataset and dataset.startswith(PACK_PREFIX):
-		pid = dataset[len(PACK_PREFIX):]
+		pid = dataset[len(PACK_PREFIX) :]
 		if pid not in PACKS:
 			frappe.throw(_("Unknown report pack: {0}").format(pid))
 		return pid
@@ -670,6 +775,7 @@ def _module_enabled(property: str, module: str | None) -> bool:
 
 	if module == "fnb":
 		from kamra.erp_books import erp_pos_url
+
 		if erp_pos_url():
 			return False
 	return not module or module in enabled_modules(property)
@@ -703,12 +809,25 @@ def _guard_range(from_date: str | None, to_date: str | None, needs_range: bool):
 # Fetchers
 # ---------------------------------------------------------------------------
 
-def _fetch_reservations(property: str, from_date: str, to_date: str,
-                        date_field: str, statuses: list[str]) -> list[dict]:
+
+def _fetch_reservations(
+	property: str, from_date: str, to_date: str, date_field: str, statuses: list[str]
+) -> list[dict]:
 	fields = [
-		"name", "guest_name", "room_type", "room", "status", "source",
-		"channel", "check_in_date", "check_out_date", "nights", "adults",
-		"children", "company", "eta",
+		"name",
+		"guest_name",
+		"room_type",
+		"room",
+		"status",
+		"source",
+		"channel",
+		"check_in_date",
+		"check_out_date",
+		"nights",
+		"adults",
+		"children",
+		"company",
+		"eta",
 	]
 	return frappe.get_all(
 		"Reservation",
@@ -724,22 +843,27 @@ def _fetch_reservations(property: str, from_date: str, to_date: str,
 
 
 def _fetch_arrivals(property: str, from_date: str, to_date: str, **_) -> list[dict]:
-	return _fetch_reservations(
-		property, from_date, to_date, "check_in_date",
-		["Confirmed", "Checked In"])
+	return _fetch_reservations(property, from_date, to_date, "check_in_date", ["Confirmed", "Checked In"])
 
 
 def _fetch_departures(property: str, from_date: str, to_date: str, **_) -> list[dict]:
-	return _fetch_reservations(
-		property, from_date, to_date, "check_out_date",
-		["Checked In", "Checked Out"])
+	return _fetch_reservations(property, from_date, to_date, "check_out_date", ["Checked In", "Checked Out"])
 
 
 def _fetch_in_house(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	# as-of to_date: checked in on or before, checking out after
 	fields = [
-		"name", "guest_name", "room_type", "room", "status", "source",
-		"check_in_date", "check_out_date", "nights", "adults", "children",
+		"name",
+		"guest_name",
+		"room_type",
+		"room",
+		"status",
+		"source",
+		"check_in_date",
+		"check_out_date",
+		"nights",
+		"adults",
+		"children",
 		"company",
 	]
 	return frappe.get_all(
@@ -756,32 +880,116 @@ def _fetch_in_house(property: str, from_date: str, to_date: str, **_) -> list[di
 	)
 
 
-def _fetch_no_shows_cancels(property: str, from_date: str, to_date: str,
-                            **_) -> list[dict]:
-	return _fetch_reservations(
-		property, from_date, to_date, "check_in_date",
-		["No Show", "Cancelled"])
+def _fetch_no_shows_cancels(property: str, from_date: str, to_date: str, **_) -> list[dict]:
+	return _fetch_reservations(property, from_date, to_date, "check_in_date", ["No Show", "Cancelled"])
 
 
-def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str,
-                            **_) -> list[dict]:
-	from kamra.reports import _day_stats
+def _revpax(revenue, pax, places):
+	from kamra.ledger import _round_currency
 
-	total_rooms = frappe.db.count("Room", {"property": property}) or 0
+	return _round_currency(revenue / pax, places) if pax else 0
+
+
+def _inventory_occupancy(property, day, basis, rules, first_days, moved):
+	"""Count physical rooms on the report's live or posted basis, within their inventory dates."""
+	from kamra.folio import STANDS_ON_ITS_DATE, _night_room_assignment
+	from kamra.room_statistics import POSTED_CATEGORY, STAY_CATEGORY
+	from kamra.rooms import _earned_room_lines
+
+	if basis == "in_house":
+		# A due-out room stays occupied until the desk checks the guest out.
+		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
+			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, NULL, {STAY_CATEGORY}
+			FROM `tabReservation` r WHERE r.property=%s AND r.status='Checked In'
+			  AND r.check_in_date<=%s
+			ORDER BY r.is_share_primary DESC, r.check_in_date, r.name""",
+			(property, day),
+		)
+	else:
+		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
+			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, fc.share_room, {POSTED_CATEGORY}
+			{_earned_room_lines()} AND {STANDS_ON_ITS_DATE}
+			ORDER BY fc.creation, fc.name""",
+			{"p": property, "s": day, "e": day, "types": ("Room",)},
+		)
+	night = getdate(day)
+	first_inventory_day = min(first_days.values()) if first_days else None
+	occupied = {}
+	for stay, room, cutoff, stamp, category in rows:
+		if basis != "in_house":
+			if stamp:
+				room = stamp
+			elif cutoff or stay in moved:
+				room = _night_room_assignment(frappe.get_cached_doc("Reservation", stay), day)[0]
+		if room and room in first_days and first_days[room] > night:
+			continue
+		if not room and first_inventory_day is not None and night < first_inventory_day:
+			continue
+		key = room or stay
+		if not key:
+			continue
+		occupied.setdefault(key, category)
+	count = sum(rules.counts("occupancy", category) for category in occupied.values())
+	physical = sum(1 for first in first_days.values() if first <= night)
+	return min(count, physical)
+
+
+def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) -> list[dict]:
+	from kamra.ledger import _currency_places
+	from kamra.reports import _day_parts
+	from kamra.room_statistics import category_rules, occupancy_pct, room_figures
+	from kamra.room_supply import supply
+
+	rules = category_rules(property)
+	places = _currency_places(property)
+	first_days = dict(
+		frappe.db.sql(
+			"""SELECT name, COALESCE(inventory_from_date, DATE(creation)) FROM `tabRoom` WHERE property=%s""",
+			(property,),
+		)
+	)
+	moved = set(
+		frappe.get_all(
+			"Agent Action Log",
+			filters={"property": property, "action_type": "room_move", "reference_doctype": "Reservation"},
+			pluck="reference_name",
+			distinct=True,
+		)
+	)
 	rows = []
-	d = getdate(from_date)
-	end = getdate(to_date)
-	while d <= end and len(rows) < MAX_ROWS:
-		rows.append(_day_stats(property, str(d), total_rooms))
-		d = getdate(add_days(d, 1))
+	for inventory in supply(property, from_date, to_date)["days"]:
+		sellable = inventory["sellable"]
+		row, categories = _day_parts(property, inventory["date"], sellable)
+		# Live occupancy always uses the same physical-room and check-in rules.
+		if row["occupancy_basis"] == "in_house" or inventory["physical"] < len(first_days):
+			row["rooms_occupied"] = _inventory_occupancy(
+				property, inventory["date"], row["occupancy_basis"], rules, first_days, moved
+			)
+		figures = room_figures(
+			rules,
+			room_revenue=row["room_revenue"],
+			rooms_sold=row["rooms_sold"],
+			by_category=categories,
+			revpar_rooms=sellable,
+			currency_places=places,
+		)
+		row.update(
+			_period_categories=categories,
+			available_rooms=sellable,
+			occupancy_pct=occupancy_pct(row["rooms_occupied"], sellable),
+			adr=figures["adr"],
+			revpar=figures["revpar"],
+			trevpar=row["total_revenue"] / sellable if sellable else 0,
+			revpax=_revpax(row["total_revenue"], row["pax"], places),
+		)
+		rows.append(row)
 	return rows
 
 
-def _fetch_folio_charges(property: str, from_date: str, to_date: str,
-                         **_) -> list[dict]:
+def _fetch_folio_charges(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	return frappe.db.sql(
 		"""
-		SELECT fc.posting_date, f.name AS folio,
+		SELECT fc.posting_date, fc.stay_date, f.name AS folio,
 		       COALESCE(fc.reservation, f.reservation) AS reservation,
 		       f.guest_name, fc.charge_type, fc.description, fc.amount
 		FROM `tabFolio Charge` fc
@@ -796,8 +1004,7 @@ def _fetch_folio_charges(property: str, from_date: str, to_date: str,
 	)
 
 
-def _fetch_payments(property: str, from_date: str, to_date: str,
-                    **_) -> list[dict]:
+def _fetch_payments(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	return frappe.db.sql(
 		"""
 		SELECT DATE(fp.posting_date) AS posting_date, f.name AS folio,
@@ -814,8 +1021,7 @@ def _fetch_payments(property: str, from_date: str, to_date: str,
 	)
 
 
-def _fetch_department_revenue(property: str, from_date: str, to_date: str,
-                              **_) -> list[dict]:
+def _fetch_department_revenue(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	from kamra.audit_report import departments
 
 	return departments(property, from_date, to_date)
@@ -827,15 +1033,70 @@ def _fetch_voids(property: str, from_date: str, to_date: str, **_) -> list[dict]
 	return void_allowance_report(property, from_date, to_date)
 
 
-def _fetch_contribution(property: str, from_date: str, to_date: str,
-                        **_) -> list[dict]:
-	from kamra.reports import contribution
+def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> list[dict]:
+	from kamra.folio import STANDS_ON_ITS_DATE
+	from kamra.ledger import _currency_places, _round_currency
+	from kamra.revenue_basis import EARNED_DAY, ROOM_REVENUE_TYPES
+	from kamra.rooms import _earned_room_lines, _room_postings
 
-	return contribution(property, from_date, to_date, by="source").get("rows") or []
+	places = _currency_places(property)
+	# The frozen owner earns the night even before its folio posts. Each charge stays with its payer.
+	# Each stay's commission is independent of the sharer's source and the selected period.
+	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions are interpolated
+		f"""
+		WITH postings AS (
+			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
+			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
+			       {EARNED_DAY} AS day, fc.amount,
+			       JSON_VALUE(fc.share_snapshot, '$.room_night_owner') AS night_owner,
+			       (COALESCE(JSON_VALUE(fc.share_snapshot, '$.lead'), '') = r.name) AS posted_lead,
+			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
+			{_earned_room_lines()}
+		), ranked AS (
+			SELECT postings.*, ROW_NUMBER() OVER (PARTITION BY unit, day
+			       ORDER BY standing DESC, (night_owner IS NOT NULL) DESC, posted_lead DESC, stay, label) AS ownership
+			FROM postings
+		), contribution AS (
+			SELECT label, stay, amount, 0 AS nights FROM postings
+			UNION ALL
+			SELECT IF(owner.name IS NULL, ranked.label, COALESCE(owner.source, 'Direct')), NULL, 0, 1
+			FROM ranked LEFT JOIN `tabReservation` owner
+			  ON owner.name=ranked.night_owner AND owner.property=%(p)s
+			WHERE standing AND ownership=1 AND unit IS NOT NULL
+		), sales AS (
+			SELECT label, COUNT(DISTINCT stay) AS bookings, SUM(amount) AS revenue, SUM(nights) AS room_nights
+			FROM contribution GROUP BY label
+		), eligible AS (
+			SELECT DISTINCT r.name AS stay, COALESCE(r.source,'Direct') AS label, {EARNED_DAY} AS day,
+			       CAST(ROUND(r.commission_amount * %(scale)s) AS SIGNED) AS units
+			{_room_postings()}
+			  AND f.property=%(p)s AND r.name IN (SELECT stay FROM postings)
+			  AND r.commission_amount != 0 AND fc.charge_type='Room'
+			  AND NULLIF(fc.reversal_of,'') IS NULL AND NOT EXISTS (
+			    SELECT 1 FROM `tabFolio Charge` v WHERE v.reversal_of=fc.name AND v.parent=fc.parent)
+		), numbered AS (
+			SELECT eligible.*, ROW_NUMBER() OVER (PARTITION BY stay ORDER BY day) AS seq,
+			       COUNT(*) OVER (PARTITION BY stay) AS nights FROM eligible
+		), commissions AS (
+			SELECT label, SUM(SIGN(units) * ((ABS(units) DIV nights)
+			       + (seq <= MOD(ABS(units), nights)))) AS allocated
+			FROM numbered WHERE day BETWEEN %(s)s AND %(e)s GROUP BY label
+		)
+		SELECT sales.*, COALESCE(allocated, 0) / %(scale)s AS commission
+		FROM sales LEFT JOIN commissions USING (label) ORDER BY revenue DESC, label
+		""",
+		{"p": property, "s": from_date, "e": to_date, "types": ROOM_REVENUE_TYPES, "scale": 10**places},
+		as_dict=True,
+	)
+	total = sum(row.revenue for row in rows)
+	for row in rows:
+		row.share = round(100 * row.revenue / total, 1) if total else 0
+		row.revenue = _round_currency(row.revenue, places)
+		row.commission = _round_currency(row.commission, places)
+	return rows
 
 
-def _fetch_hk_tasks(property: str, from_date: str, to_date: str,
-                    **_) -> list[dict]:
+def _fetch_hk_tasks(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.get_all(
 		"Housekeeping Task",
 		filters={
@@ -843,20 +1104,29 @@ def _fetch_hk_tasks(property: str, from_date: str, to_date: str,
 			"creation": ["between", [from_date, f"{to_date} 23:59:59"]],
 		},
 		fields=[
-			"name", "room", "task_type", "priority", "status",
-			"assigned_to_user", "due_by", "breached", "creation",
+			"name",
+			"room",
+			"task_type",
+			"priority",
+			"status",
+			"assigned_to_user",
+			"due_by",
+			"breached",
+			"creation",
 		],
 		order_by="creation desc",
 		limit_page_length=MAX_ROWS,
 	)
 	from kamra.rooms import _minutes, _task_timeline
 
-	timeline = _task_timeline([r.name for r in rows if r.status in ("Done", "Verified")
-	                           and r.task_type != "Inspection"])
+	timeline = _task_timeline(
+		[r.name for r in rows if r.status in ("Done", "Verified") and r.task_type != "Inspection"]
+	)
 	for r in rows:
 		tl = timeline.get(r.name, {})
-		r["clean_minutes"] = _minutes((tl.get("started") or {}).get("at"),
-		                              (tl.get("done") or tl.get("verified") or {}).get("at"))
+		r["clean_minutes"] = _minutes(
+			(tl.get("started") or {}).get("at"), (tl.get("done") or tl.get("verified") or {}).get("at")
+		)
 		r["tasks"] = 1
 		r["creation"] = str(r.get("creation") or "")
 		r["due_by"] = str(r.get("due_by") or "") if r.get("due_by") else ""
@@ -866,26 +1136,37 @@ def _fetch_hk_tasks(property: str, from_date: str, to_date: str,
 
 def _fetch_room_status(property: str, **_) -> list[dict]:
 	rows = frappe.get_all(
-		"Room", filters={"property": property},
-		fields=["room_number", "room_type", "floor", "housekeeping_status",
-		        "occupancy_status"],
-		order_by="room_number asc", limit_page_length=MAX_ROWS)
+		"Room",
+		filters={"property": property},
+		fields=["room_number", "room_type", "floor", "housekeeping_status", "occupancy_status"],
+		order_by="room_number asc",
+		limit_page_length=MAX_ROWS,
+	)
 	return [{**r, "room": r.pop("room_number"), "rooms": 1} for r in rows]
 
 
-def _fetch_lost_found(property: str, from_date: str, to_date: str,
-                      **_) -> list[dict]:
+def _fetch_lost_found(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.get_all(
 		"Lost And Found Item",
 		filters={"property": property, "found_on": ["between", [from_date, to_date]]},
-		fields=["name", "found_on", "item_description", "condition",
-		        "found_in_room", "found_by", "status", "guest", "returned_on"],
-		order_by="found_on desc", limit_page_length=MAX_ROWS)
+		fields=[
+			"name",
+			"found_on",
+			"item_description",
+			"condition",
+			"found_in_room",
+			"found_by",
+			"status",
+			"guest",
+			"returned_on",
+		],
+		order_by="found_on desc",
+		limit_page_length=MAX_ROWS,
+	)
 	return [{**r, "items": 1} for r in rows]
 
 
-def _fetch_pos_orders(property: str, from_date: str, to_date: str,
-                      **_) -> list[dict]:
+def _fetch_pos_orders(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.get_all(
 		"POS Order",
 		filters={
@@ -893,31 +1174,42 @@ def _fetch_pos_orders(property: str, from_date: str, to_date: str,
 			"creation": ["between", [from_date, f"{to_date} 23:59:59"]],
 		},
 		fields=[
-			"name", "outlet", "status", "room", "customer_name", "guest",
-			"guests", "order_total", "creation", "captain", "waiter", "settled_by",
+			"name",
+			"outlet",
+			"status",
+			"room",
+			"customer_name",
+			"guest",
+			"guests",
+			"order_total",
+			"creation",
+			"captain",
+			"waiter",
+			"settled_by",
 		],
 		order_by="creation desc",
 		limit_page_length=MAX_ROWS,
 	)
 	out = []
 	for r in rows:
-		out.append({
-			"name": r.name,
-			"outlet": r.get("outlet"),
-			"posting_date": str(r.get("creation") or "")[:10],
-			"status": r.get("status"),
-			"guest_name": r.get("customer_name") or r.get("guest") or "",
-			"room": r.get("room"),
-			"covers": int(r.get("guests") or 0),
-			"grand_total": float(r.get("order_total") or 0),
-			"served_by": _served_by(r) or "",
-			"cashier": _full_name(r.settled_by) or "",
-		})
+		out.append(
+			{
+				"name": r.name,
+				"outlet": r.get("outlet"),
+				"posting_date": str(r.get("creation") or "")[:10],
+				"status": r.get("status"),
+				"guest_name": r.get("customer_name") or r.get("guest") or "",
+				"room": r.get("room"),
+				"covers": int(r.get("guests") or 0),
+				"grand_total": float(r.get("order_total") or 0),
+				"served_by": _served_by(r) or "",
+				"cashier": _full_name(r.settled_by) or "",
+			}
+		)
 	return out
 
 
-def _fetch_kitchen_times(property: str, from_date: str, to_date: str,
-                         **_) -> list[dict]:
+def _fetch_kitchen_times(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	"""Fired lines with their kitchen stamps. A step nobody tapped (no
 	Start on an auto-KOT outlet is filled at fire; no Picked up) stays
 	blank rather than guessed."""
@@ -936,8 +1228,7 @@ def _fetch_kitchen_times(property: str, from_date: str, to_date: str,
 		ORDER BY po.creation DESC, poi.idx
 		LIMIT %(lim)s
 		""",
-		{"p": property, "f": from_date, "t": f"{to_date} 23:59:59",
-		 "lim": MAX_ROWS},
+		{"p": property, "f": from_date, "t": f"{to_date} 23:59:59", "lim": MAX_ROWS},
 		as_dict=True,
 	)
 	for r in rows:
@@ -964,8 +1255,7 @@ def _elapsed_minutes(start, end) -> float | None:
 	return round((b - a).total_seconds() / 60.0, 1)
 
 
-def _fetch_pos_items(property: str, from_date: str, to_date: str,
-                     **_) -> list[dict]:
+def _fetch_pos_items(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	return frappe.db.sql(
 		"""
 		SELECT COALESCE(poi.item_name, poi.menu_item) AS item_name,
@@ -979,14 +1269,12 @@ def _fetch_pos_items(property: str, from_date: str, to_date: str,
 		ORDER BY po.creation DESC, poi.idx
 		LIMIT %(lim)s
 		""",
-		{"p": property, "f": from_date, "t": f"{to_date} 23:59:59",
-		 "lim": MAX_ROWS},
+		{"p": property, "f": from_date, "t": f"{to_date} 23:59:59", "lim": MAX_ROWS},
 		as_dict=True,
 	)
 
 
-def _fetch_service_tickets(property: str, from_date: str, to_date: str,
-                           **_) -> list[dict]:
+def _fetch_service_tickets(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.get_all(
 		"Service Ticket",
 		filters={
@@ -994,41 +1282,50 @@ def _fetch_service_tickets(property: str, from_date: str, to_date: str,
 			"creation": ["between", [from_date, f"{to_date} 23:59:59"]],
 		},
 		fields=[
-			"name", "subject", "category", "priority", "status", "source",
-			"room", "guest_name", "assigned_to_user", "breached", "creation",
-			"due_by", "resolved_on", "first_response_at",
+			"name",
+			"subject",
+			"category",
+			"priority",
+			"status",
+			"source",
+			"room",
+			"guest_name",
+			"assigned_to_user",
+			"breached",
+			"creation",
+			"due_by",
+			"resolved_on",
+			"first_response_at",
 		],
 		order_by="creation desc",
 		limit_page_length=MAX_ROWS,
 	)
 	out = []
 	for r in rows:
-		out.append({
-			"name": r.name,
-			"subject": r.get("subject") or "",
-			"category": r.get("category"),
-			"priority": r.get("priority"),
-			"status": r.get("status"),
-			"source": r.get("source"),
-			"room": r.get("room"),
-			"guest_name": r.get("guest_name") or "",
-			"assigned_to_user": r.get("assigned_to_user") or "",
-			"breached": 1 if r.get("breached") else 0,
-			"tickets": 1,
-			"resolution_minutes": _elapsed_minutes(r.get("creation"),
-			                                       r.get("resolved_on")),
-			"response_minutes": _elapsed_minutes(r.get("creation"),
-			                                     r.get("first_response_at")),
-			"creation": str(r.get("creation") or ""),
-			"due_by": str(r.get("due_by") or "") if r.get("due_by") else "",
-			"resolved_on": (str(r.get("resolved_on") or "")
-			                if r.get("resolved_on") else ""),
-		})
+		out.append(
+			{
+				"name": r.name,
+				"subject": r.get("subject") or "",
+				"category": r.get("category"),
+				"priority": r.get("priority"),
+				"status": r.get("status"),
+				"source": r.get("source"),
+				"room": r.get("room"),
+				"guest_name": r.get("guest_name") or "",
+				"assigned_to_user": r.get("assigned_to_user") or "",
+				"breached": 1 if r.get("breached") else 0,
+				"tickets": 1,
+				"resolution_minutes": _elapsed_minutes(r.get("creation"), r.get("resolved_on")),
+				"response_minutes": _elapsed_minutes(r.get("creation"), r.get("first_response_at")),
+				"creation": str(r.get("creation") or ""),
+				"due_by": str(r.get("due_by") or "") if r.get("due_by") else "",
+				"resolved_on": (str(r.get("resolved_on") or "") if r.get("resolved_on") else ""),
+			}
+		)
 	return out
 
 
-def _fetch_laundry_orders(property: str, from_date: str, to_date: str,
-                          **_) -> list[dict]:
+def _fetch_laundry_orders(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.db.sql(
 		"""
 		SELECT lo.name, lo.order_type, lo.room, lo.status, lo.express,
@@ -1041,38 +1338,34 @@ def _fetch_laundry_orders(property: str, from_date: str, to_date: str,
 		ORDER BY lo.creation DESC, li.idx
 		LIMIT %(lim)s
 		""",
-		{"p": property, "f": from_date, "t": f"{to_date} 23:59:59",
-		 "lim": MAX_ROWS},
+		{"p": property, "f": from_date, "t": f"{to_date} 23:59:59", "lim": MAX_ROWS},
 		as_dict=True,
 	)
 	out = []
 	for r in rows:
-		mins = _elapsed_minutes(r.get("collected_at") or r.get("creation"),
-		                        r.get("delivered_at"))
-		out.append({
-			"name": r.name,
-			"order_type": r.get("order_type") or "Guest",
-			"room": r.get("room") or "",
-			"status": r.get("status"),
-			"express": 1 if r.get("express") else 0,
-			"item_name": r.get("item_name") or "",
-			"service_type": r.get("service_type") or "",
-			"qty": int(r.get("qty") or 0),
-			"returned_qty": int(r.get("returned_qty") or 0),
-			"amount": float(r.get("amount") or 0),
-			"turnaround_hours": (round(mins / 60.0, 1) if mins is not None
-			                     else None),
-			"collected_at": (str(r.get("collected_at") or "")
-			                 if r.get("collected_at") else ""),
-			"delivered_at": (str(r.get("delivered_at") or "")
-			                 if r.get("delivered_at") else ""),
-			"creation": str(r.get("creation") or ""),
-		})
+		mins = _elapsed_minutes(r.get("collected_at") or r.get("creation"), r.get("delivered_at"))
+		out.append(
+			{
+				"name": r.name,
+				"order_type": r.get("order_type") or "Guest",
+				"room": r.get("room") or "",
+				"status": r.get("status"),
+				"express": 1 if r.get("express") else 0,
+				"item_name": r.get("item_name") or "",
+				"service_type": r.get("service_type") or "",
+				"qty": int(r.get("qty") or 0),
+				"returned_qty": int(r.get("returned_qty") or 0),
+				"amount": float(r.get("amount") or 0),
+				"turnaround_hours": (round(mins / 60.0, 1) if mins is not None else None),
+				"collected_at": (str(r.get("collected_at") or "") if r.get("collected_at") else ""),
+				"delivered_at": (str(r.get("delivered_at") or "") if r.get("delivered_at") else ""),
+				"creation": str(r.get("creation") or ""),
+			}
+		)
 	return out
 
 
-def _fetch_shift_handover(property: str, from_date: str, to_date: str,
-                          **_) -> list[dict]:
+def _fetch_shift_handover(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.get_all(
 		"Shift Handover",
 		filters={
@@ -1080,8 +1373,15 @@ def _fetch_shift_handover(property: str, from_date: str, to_date: str,
 			"shift_date": ["between", [from_date, to_date]],
 		},
 		fields=[
-			"name", "shift_date", "shift", "status", "handed_over_to",
-			"opening_cash", "cash_collected", "payouts", "closing_cash",
+			"name",
+			"shift_date",
+			"shift",
+			"status",
+			"handed_over_to",
+			"opening_cash",
+			"cash_collected",
+			"payouts",
+			"closing_cash",
 			"handover_notes",
 		],
 		order_by="shift_date desc, shift asc",
@@ -1089,23 +1389,24 @@ def _fetch_shift_handover(property: str, from_date: str, to_date: str,
 	)
 	out = []
 	for r in rows:
-		out.append({
-			"name": r.name,
-			"shift_date": str(r.get("shift_date") or ""),
-			"shift": r.get("shift"),
-			"status": r.get("status"),
-			"handed_over_to": r.get("handed_over_to") or "",
-			"opening_cash": float(r.get("opening_cash") or 0),
-			"cash_collected": float(r.get("cash_collected") or 0),
-			"payouts": float(r.get("payouts") or 0),
-			"closing_cash": float(r.get("closing_cash") or 0),
-			"handover_notes": r.get("handover_notes") or "",
-		})
+		out.append(
+			{
+				"name": r.name,
+				"shift_date": str(r.get("shift_date") or ""),
+				"shift": r.get("shift"),
+				"status": r.get("status"),
+				"handed_over_to": r.get("handed_over_to") or "",
+				"opening_cash": float(r.get("opening_cash") or 0),
+				"cash_collected": float(r.get("cash_collected") or 0),
+				"payouts": float(r.get("payouts") or 0),
+				"closing_cash": float(r.get("closing_cash") or 0),
+				"handover_notes": r.get("handover_notes") or "",
+			}
+		)
 	return out
 
 
-def _fetch_early_departures(property: str, from_date: str, to_date: str,
-                            **_) -> list[dict]:
+def _fetch_early_departures(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	rows = frappe.db.sql(
 		"""
 		SELECT name, guest_name, room_type, room, check_in_date,
@@ -1127,24 +1428,27 @@ def _fetch_early_departures(property: str, from_date: str, to_date: str,
 	out = []
 	for r in rows:
 		short = date_diff(r.check_out_date, getdate(r.actual_check_out))
-		out.append({
-			"name": r.name,
-			"guest_name": r.get("guest_name") or "",
-			"room_type": r.get("room_type"),
-			"room": r.get("room"),
-			"check_in_date": str(r.get("check_in_date") or ""),
-			"check_out_date": str(r.get("check_out_date") or ""),
-			"actual_check_out": str(r.get("actual_check_out") or ""),
-			"nights_short": max(int(short or 0), 0),
-			"company": r.get("company") or "",
-			"source": r.get("source") or "",
-			"reason": r.get("early_departure_reason") or "",
-		})
+		out.append(
+			{
+				"name": r.name,
+				"guest_name": r.get("guest_name") or "",
+				"room_type": r.get("room_type"),
+				"room": r.get("room"),
+				"check_in_date": str(r.get("check_in_date") or ""),
+				"check_out_date": str(r.get("check_out_date") or ""),
+				"actual_check_out": str(r.get("actual_check_out") or ""),
+				"nights_short": max(int(short or 0), 0),
+				"company": r.get("company") or "",
+				"source": r.get("source") or "",
+				"reason": r.get("early_departure_reason") or "",
+			}
+		)
 	return out
 
 
 def _fetch_overdue_by_company(property: str, **_) -> list[dict]:
 	from kamra.ledger import city_ledger_aging
+
 	return [a for a in city_ledger_aging(property)["accounts"] if a["overdue"] > 0]
 
 
@@ -1181,12 +1485,18 @@ def _fetch_dso(property: str, from_date: str, to_date: str, **kw) -> list[dict]:
 		JOIN `tabCity Ledger Account` a ON a.name = e.account
 		WHERE a.property = %(p)s
 		GROUP BY a.company ORDER BY a.company
-		""", {"p": property, "f": from_date, "t": to_date}, as_dict=True)
+		""",
+		{"p": property, "f": from_date, "t": to_date},
+		as_dict=True,
+	)
 	days = date_diff(to_date, from_date) + 1
 	rows = [r for r in rows if r.billed or r.paid or r.closing_balance]
-	rows.append({"company": _("All companies"),
-	             **{k: sum(float(r[k] or 0) for r in rows)
-	                for k in ("billed", "paid", "closing_balance")}})
+	rows.append(
+		{
+			"company": _("All companies"),
+			**{k: sum(float(r[k] or 0) for r in rows) for k in ("billed", "paid", "closing_balance")},
+		}
+	)
 	for r in rows:
 		for k in ("billed", "paid", "closing_balance"):
 			r[k] = round(float(r[k] or 0), 2)
@@ -1274,14 +1584,18 @@ def _apply_sort(rows: list[dict], sort_spec: list[dict]) -> list[dict]:
 			continue
 		rev = (spec.get("dir") or "asc").lower() == "desc"
 		result.sort(
-			key=lambda r, f=field: (r.get(f) is None, r.get(f) if not isinstance(r.get(f), (int, float)) else _num(r.get(f))),
+			key=lambda r, f=field: (
+				r.get(f) is None,
+				r.get(f) if not isinstance(r.get(f), (int, float)) else _num(r.get(f)),
+			),
 			reverse=rev,
 		)
 	return result
 
 
-def _apply_group(rows: list[dict], group_by: list[str],
-                 columns: list[str], averages: tuple = ()) -> list[dict]:
+def _apply_group(
+	rows: list[dict], group_by: list[str], columns: list[str], averages: tuple = ()
+) -> list[dict]:
 	"""Group by fields; numeric columns are summed (or averaged over rows that
 	have a value, for `averages`), others take first value."""
 	if not group_by:
@@ -1325,6 +1639,7 @@ def _columns(ds: Dataset) -> list[Column]:
 	if not money:
 		return ds["columns"]
 	from kamra.dashboards import sees_figures
+
 	if sees_figures():
 		return ds["columns"]
 	return [c for c in ds["columns"] if c["id"] not in money]
@@ -1345,45 +1660,76 @@ def _previous_range(from_date: str, to_date: str) -> tuple[str, str]:
 	return str(prev_from), str(prev_to)
 
 
+def _occupancy_period_rates(property, rows):
+	"""Calculate period ratios from filtered daily facts before projection or grouping."""
+	from kamra.ledger import _currency_places
+	from kamra.room_statistics import category_rules, occupancy_pct, room_figures, sum_categories
+
+	sellable = sum(row["available_rooms"] for row in rows)
+	places = _currency_places(property)
+	figures = room_figures(
+		category_rules(property),
+		room_revenue=sum(row["room_revenue"] for row in rows),
+		rooms_sold=sum(row["rooms_sold"] for row in rows),
+		by_category=sum_categories(row["_period_categories"] for row in rows),
+		revpar_rooms=sellable,
+		currency_places=places,
+	)
+	pax = sum(row["pax"] for row in rows)
+	return {
+		"occupancy_pct": occupancy_pct(sum(row["rooms_occupied"] for row in rows), sellable),
+		"adr": figures["adr"],
+		"revpar": figures["revpar"],
+		"revpax": _revpax(sum(row["total_revenue"] for row in rows), pax, places),
+	}
+
+
 def _numeric_totals(payload: dict) -> dict[str, float]:
 	totals: dict[str, float] = {}
 	for c in payload.get("columns") or []:
 		if c.get("type") != "number":
 			continue
 		cid = c["id"]
+		if cid in payload.get("period_rates", {}):
+			totals[cid] = payload["period_rates"][cid]
+			continue
 		# averages (occ %, ADR) use mean; counts/sums use sum
-		if cid in ("occupancy_pct", "adr", "revpar", "revpax",
-		           "clean_minutes", "resolution_minutes", "response_minutes",
-		           "turnaround_hours"):
-			vals = [_num(r.get(cid)) for r in payload["rows"]
-			        if r.get(cid) is not None]
+		if cid in (
+			"occupancy_pct",
+			"adr",
+			"revpar",
+			"revpax",
+			"clean_minutes",
+			"resolution_minutes",
+			"response_minutes",
+			"turnaround_hours",
+		):
+			vals = [_num(r.get(cid)) for r in payload["rows"] if r.get(cid) is not None]
 			totals[cid] = round(sum(vals) / len(vals), 2) if vals else 0.0
 		else:
-			totals[cid] = round(
-				sum(_num(r.get(cid)) for r in payload["rows"]), 2)
+			totals[cid] = round(sum(_num(r.get(cid)) for r in payload["rows"]), 2)
 	return totals
 
 
-def _build_comparison(current: dict, previous: dict,
-                      label_by_id: dict[str, str] | None = None) -> dict:
+def _build_comparison(current: dict, previous: dict, label_by_id: dict[str, str] | None = None) -> dict:
 	"""Metric / this / previous / variance rows for numeric columns."""
 	cur = _numeric_totals(current)
 	prev = _numeric_totals(previous)
-	labels = label_by_id or {
-		c["id"]: c["label"] for c in (current.get("columns") or [])}
+	labels = label_by_id or {c["id"]: c["label"] for c in (current.get("columns") or [])}
 	rows = []
 	for cid, this_v in cur.items():
 		prev_v = prev.get(cid, 0.0)
 		var = round(this_v - prev_v, 2)
-		pct = (round(var / abs(prev_v) * 100, 1)
-		       if prev_v else (100.0 if this_v else 0.0))
-		rows.append({
-			"metric": labels.get(cid, cid),
-			"this_period": this_v,
-			"previous_period": prev_v,
-			"variance": var,
-			"variance_pct": pct,
-		})
+		pct = round(var / abs(prev_v) * 100, 1) if prev_v else (100.0 if this_v else 0.0)
+		rows.append(
+			{
+				"metric": labels.get(cid, cid),
+				"this_period": this_v,
+				"previous_period": prev_v,
+				"variance": var,
+				"variance_pct": pct,
+			}
+		)
 	return {
 		"from_date": current.get("from_date"),
 		"to_date": current.get("to_date"),
@@ -1432,6 +1778,7 @@ def _run_dataset(
 	safe_sort = [s for s in (sort or []) if s.get("field") in allowed]
 
 	rows = _apply_filters(rows, safe_filters)
+	period_rates = _occupancy_period_rates(property, rows) if dataset_id == "occupancy_by_day" else {}
 	if safe_group:
 		rows = _apply_group(rows, safe_group, col_ids, ds.get("averages", ()))
 	rows = _apply_sort(rows, safe_sort)
@@ -1455,11 +1802,11 @@ def _run_dataset(
 		"row_count": len(rows),
 		"truncated": len(rows) >= MAX_ROWS,
 	}
+	if period_rates:
+		payload["period_rates"] = {key: value for key, value in period_rates.items() if key in col_ids}
 	if compare and ds.get("needs_range"):
 		pf, pt = _previous_range(from_date, to_date)
-		prev = _run_dataset(
-			property, dataset_id, pf, pt, columns, filters, group_by, sort,
-			compare=False)
+		prev = _run_dataset(property, dataset_id, pf, pt, columns, filters, group_by, sort, compare=False)
 		payload["comparison"] = _build_comparison(payload, prev)
 	return payload
 
@@ -1467,6 +1814,7 @@ def _run_dataset(
 # ---------------------------------------------------------------------------
 # Export helpers
 # ---------------------------------------------------------------------------
+
 
 def _to_csv(payload: dict) -> str:
 	cols = [c["id"] for c in payload["columns"]]
@@ -1488,10 +1836,13 @@ def _table_html(payload: dict, lang: str = "en") -> str:
 	cols = payload["columns"]
 	ths = "".join(f"<th>{esc(_tr(c['label'], lang))}</th>" for c in cols)
 	trs = "".join(
-		"<tr>" + "".join(
-			f"<td>{esc(str(row.get(c['id']) if row.get(c['id']) is not None else ''))}</td>"
-			for c in cols) + "</tr>"
-		for row in payload["rows"])
+		"<tr>"
+		+ "".join(
+			f"<td>{esc(str(row.get(c['id']) if row.get(c['id']) is not None else ''))}</td>" for c in cols
+		)
+		+ "</tr>"
+		for row in payload["rows"]
+	)
 	return f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>"
 
 
@@ -1540,7 +1891,7 @@ def _comparison_html(comparison: dict, lang: str = "en") -> str:
 	]
 	payload = {"columns": cols, "rows": comparison["rows"]}
 	heading = _tr("vs previous period", lang)
-	return (f"<h3>{esc(heading)}</h3>\n{_table_html(payload, lang)}\n")
+	return f"<h3>{esc(heading)}</h3>\n{_table_html(payload, lang)}\n"
 
 
 def _kpi_html(kpis: list[dict], lang: str = "en") -> str:
@@ -1556,37 +1907,36 @@ def _kpi_html(kpis: list[dict], lang: str = "en") -> str:
 			cls = "up" if var > 0 else ("down" if var < 0 else "")
 			sign = "+" if var > 0 else ""
 			pct = k.get("variance_pct")
-			delta = (f'<div class="delta {cls}">{esc(sign)}{esc(str(var))}'
-			         + (f" ({sign}{esc(str(pct))}%)" if pct is not None else "")
-			         + "</div>")
+			delta = (
+				f'<div class="delta {cls}">{esc(sign)}{esc(str(var))}'
+				+ (f" ({sign}{esc(str(pct))}%)" if pct is not None else "")
+				+ "</div>"
+			)
 		tiles.append(
 			f'<div class="kpi"><div class="lbl">{esc(_tr(k["label"], lang))}</div>'
-			f'<div class="val">{esc(str(k["value"]))}</div>{delta}</div>')
+			f'<div class="val">{esc(str(k["value"]))}</div>{delta}</div>'
+		)
 	return f'<div class="kpis">{"".join(tiles)}</div>\n'
 
 
 def _to_html(payload: dict, lang: str = "en") -> str:
-	meta = (f"{payload.get('property')} · {payload.get('from_date')} → "
-	        f"{payload.get('to_date')} · "
-	        + _tr("{0} rows", lang).format(payload.get("row_count", 0)))
+	meta = f"{payload.get('property')} · {payload.get('from_date')} → {payload.get('to_date')} · " + _tr(
+		"{0} rows", lang
+	).format(payload.get("row_count", 0))
 	body = _table_html(payload, lang)
 	if payload.get("comparison"):
 		body += _comparison_html(payload["comparison"], lang)
-	return _page_html(_tr(payload.get("title") or "Report", lang), meta,
-	                  body, lang)
+	return _page_html(_tr(payload.get("title") or "Report", lang), meta, body, lang)
 
 
 def _pack_kpis(sections: list[dict]) -> list[dict]:
 	"""KPI tiles from an occupancy_by_day section when the pack has one."""
-	occ = next((s for s in sections if s.get("dataset") == "occupancy_by_day"),
-	           None)
+	occ = next((s for s in sections if s.get("dataset") == "occupancy_by_day"), None)
 	if not occ:
 		return []
 	label_of = {c["id"]: c["label"] for c in occ.get("columns") or []}
-	cmp_by_label = {
-		r["metric"]: r for r in (occ.get("comparison") or {}).get("rows", [])}
-	wanted = ("rooms_sold", "occupancy_pct", "adr", "revpar",
-	          "room_revenue", "total_revenue")
+	cmp_by_label = {r["metric"]: r for r in (occ.get("comparison") or {}).get("rows", [])}
+	wanted = ("rooms_sold", "occupancy_pct", "adr", "revpar", "room_revenue", "total_revenue")
 	totals = _numeric_totals(occ)
 	out = []
 	for cid in wanted:
@@ -1611,8 +1961,9 @@ def _pack_html(pack: dict, lang: str = "en") -> str:
 			body += _comparison_html(s["comparison"], lang)
 	meta = f"{pack['property']} · {pack['from_date']} → {pack['to_date']}"
 	if pack.get("previous_from_date"):
-		meta += (f" · {_tr('vs previous period', lang)} "
-		         f"{pack['previous_from_date']} → {pack['previous_to_date']}")
+		meta += (
+			f" · {_tr('vs previous period', lang)} {pack['previous_from_date']} → {pack['previous_to_date']}"
+		)
 	return _page_html(_tr(pack["title"], lang), meta, body, lang)
 
 
@@ -1620,9 +1971,18 @@ def _pack_html(pack: dict, lang: str = "en") -> str:
 # Whitelist API
 # ---------------------------------------------------------------------------
 
+
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-               "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Front Desk",
+	"Finance",
+	"Hotel Admin",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def list_report_datasets(property: str):
 	"""Whitelisted datasets the current user may run on this property."""
 	assert_property_access(property)
@@ -1632,21 +1992,31 @@ def list_report_datasets(property: str):
 			continue
 		if not _module_enabled(property, ds.get("module")):
 			continue
-		out.append({
-			"id": ds["id"],
-			"label": ds["label"],
-			"description": ds["description"],
-			"module": ds.get("module"),
-			"needs_range": ds["needs_range"],
-			"columns": _columns(ds),
-			"filter_ops": list(OPS.keys()),
-		})
+		out.append(
+			{
+				"id": ds["id"],
+				"label": ds["label"],
+				"description": ds["description"],
+				"module": ds.get("module"),
+				"needs_range": ds["needs_range"],
+				"columns": _columns(ds),
+				"filter_ops": list(OPS.keys()),
+			}
+		)
 	return out
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-               "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Front Desk",
+	"Finance",
+	"Hotel Admin",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def list_report_packs(property: str):
 	"""Department packs with the sections this user may run here."""
 	assert_property_access(property)
@@ -1654,18 +2024,37 @@ def list_report_packs(property: str):
 	for pid, pack in PACKS.items():
 		sections = _pack_sections(property, pid)
 		if sections:
-			out.append({"id": PACK_PREFIX + pid, "label": pack["label"],
-			            "description": pack["description"],
-			            "sections": [s["title"] for s in sections]})
+			out.append(
+				{
+					"id": PACK_PREFIX + pid,
+					"label": pack["label"],
+					"description": pack["description"],
+					"sections": [s["title"] for s in sections],
+				}
+			)
 	return out
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-               "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
-def run_report_pack(property: str, pack: str, from_date: str | None = None,
-                    to_date: str | None = None, format: str | None = "json",
-                    lang: str | None = "en", compare: int | str | None = 1):
+@require_roles(
+	"Front Desk",
+	"Finance",
+	"Hotel Admin",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
+def run_report_pack(
+	property: str,
+	pack: str,
+	from_date: str | None = None,
+	to_date: str | None = None,
+	format: str | None = "json",
+	lang: str | None = "en",
+	compare: int | str | None = 1,
+):
 	"""Run a department pack (id from list_report_packs) for a date range.
 	format=json (sections of rows) or html (one printable page).
 	compare=1 (default) adds this-vs-previous totals on each section."""
@@ -1673,37 +2062,58 @@ def run_report_pack(property: str, pack: str, from_date: str | None = None,
 	pid = _pack_id(pack if pack.startswith(PACK_PREFIX) else PACK_PREFIX + pack)
 	sections = _pack_sections(property, pid)
 	if not sections:
-		frappe.throw(_("Your role cannot run any part of this pack."),
-		             frappe.PermissionError)
+		frappe.throw(_("Your role cannot run any part of this pack."), frappe.PermissionError)
 	to_date = to_date or add_days(nowdate(), -1)
 	from_date = from_date or add_days(to_date, -6)
 	do_compare = _truthy(1 if compare is None else compare)
-	out = {"pack": PACK_PREFIX + pid, "title": PACKS[pid]["label"],
-	       "property": property, "from_date": from_date, "to_date": to_date,
-	       "sections": []}
+	out = {
+		"pack": PACK_PREFIX + pid,
+		"title": PACKS[pid]["label"],
+		"property": property,
+		"from_date": from_date,
+		"to_date": to_date,
+		"sections": [],
+	}
 	if do_compare:
 		pf, pt = _previous_range(from_date, to_date)
 		out["previous_from_date"] = pf
 		out["previous_to_date"] = pt
 	for s in sections:
-		res = _run_dataset(property, s["dataset"], from_date, to_date,
-		                   s.get("columns"), s.get("filters"), s.get("group_by"),
-		                   compare=do_compare and DATASETS[s["dataset"]].get(
-			                   "needs_range", False))
+		res = _run_dataset(
+			property,
+			s["dataset"],
+			from_date,
+			to_date,
+			s.get("columns"),
+			s.get("filters"),
+			s.get("group_by"),
+			compare=do_compare and DATASETS[s["dataset"]].get("needs_range", False),
+		)
 		res["title"] = s["title"]
 		out["sections"].append(res)
 	out["row_count"] = sum(s["row_count"] for s in out["sections"])
 	out["kpis"] = _pack_kpis(out["sections"])
 	if (format or "json").lower() == "html":
-		return {"format": "html", "title": out["title"],
-		        "filename": _filename(out, "html"),
-		        "content": _pack_html(out, lang or "en")}
+		return {
+			"format": "html",
+			"title": out["title"],
+			"filename": _filename(out, "html"),
+			"content": _pack_html(out, lang or "en"),
+		}
 	return out
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-               "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Front Desk",
+	"Finance",
+	"Hotel Admin",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def list_custom_reports(property: str):
 	"""Saved reports visible to this user on the property."""
 	assert_property_access(property)
@@ -1712,9 +2122,17 @@ def list_custom_reports(property: str):
 		"Kamra Custom Report",
 		filters={"property": property},
 		fields=[
-			"name", "title", "dataset", "is_shared", "owner",
-			"schedule_frequency", "schedule_time", "schedule_weekday",
-			"recipients", "last_sent_on", "modified",
+			"name",
+			"title",
+			"dataset",
+			"is_shared",
+			"owner",
+			"schedule_frequency",
+			"schedule_time",
+			"schedule_weekday",
+			"recipients",
+			"last_sent_on",
+			"modified",
 		],
 		order_by="modified desc",
 		limit_page_length=200,
@@ -1724,18 +2142,20 @@ def list_custom_reports(property: str):
 		ds = DATASETS.get(r.dataset)
 		if ds and not _dataset_allowed(ds):
 			continue
-		pid = r.dataset[len(PACK_PREFIX):] if r.dataset.startswith(PACK_PREFIX) else None
+		pid = r.dataset[len(PACK_PREFIX) :] if r.dataset.startswith(PACK_PREFIX) else None
 		if pid and (pid not in PACKS or not _pack_sections(property, pid)):
 			continue
 		if pid:
 			ds = {"label": PACKS[pid]["label"]}
 		if r.is_shared or r.owner == user or _can_edit():
-			visible.append({
-				**r,
-				"is_shared": bool(r.is_shared),
-				"can_edit": r.owner == user or _can_edit(),
-				"dataset_label": (ds or {}).get("label") or r.dataset,
-			})
+			visible.append(
+				{
+					**r,
+					"is_shared": bool(r.is_shared),
+					"can_edit": r.owner == user or _can_edit(),
+					"dataset_label": (ds or {}).get("label") or r.dataset,
+				}
+			)
 	return visible
 
 
@@ -1754,8 +2174,16 @@ def _assert_can_edit_doc(doc):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-               "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Front Desk",
+	"Finance",
+	"Hotel Admin",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def get_custom_report(name: str, property: str | None = None):
 	"""Full saved definition for the builder."""
 	doc = _load_report(name, property)
@@ -1786,8 +2214,17 @@ def get_custom_report(name: str, property: str | None = None):
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Hotel Admin", "System Manager", "Front Desk",
-               "Revenue Manager", "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Finance",
+	"Hotel Admin",
+	"System Manager",
+	"Front Desk",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def save_custom_report(
 	property: str,
 	title: str,
@@ -1812,8 +2249,7 @@ def save_custom_report(
 	if not ds:
 		frappe.throw(_("Unknown dataset: {0}").format(dataset))
 	if pid and not _pack_sections(property, pid):
-		frappe.throw(_("Your role cannot run any part of this pack."),
-		             frappe.PermissionError)
+		frappe.throw(_("Your role cannot run any part of this pack."), frappe.PermissionError)
 	if not pid and not _dataset_allowed(ds):
 		frappe.throw(_("Your role cannot save this dataset."), frappe.PermissionError)
 
@@ -1840,8 +2276,7 @@ def save_custom_report(
 	doc.dataset = dataset
 	doc.is_shared = 1 if str(is_shared) in ("1", "True", "true") else 0
 	if doc.is_shared and not _can_edit():
-		frappe.throw(_("Only Finance or Hotel Admin can share a report."),
-		             frappe.PermissionError)
+		frappe.throw(_("Only Finance or Hotel Admin can share a report."), frappe.PermissionError)
 	doc.columns_json = json.dumps(cols)
 	doc.filters_json = json.dumps(flts)
 	doc.group_by_json = json.dumps(grp)
@@ -1855,8 +2290,7 @@ def save_custom_report(
 	if freq != "Off" and not doc.recipients:
 		frappe.throw(_("Add at least one recipient email for a scheduled report."))
 	if freq != "Off" and not _can_edit():
-		frappe.throw(_("Only Finance or Hotel Admin can schedule email."),
-		             frappe.PermissionError)
+		frappe.throw(_("Only Finance or Hotel Admin can schedule email."), frappe.PermissionError)
 
 	doc.save(ignore_permissions=True)
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persists saved report before returning to SPA/MCP; reviewed as intentional
@@ -1864,8 +2298,17 @@ def save_custom_report(
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Hotel Admin", "System Manager", "Front Desk",
-               "Revenue Manager", "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Finance",
+	"Hotel Admin",
+	"System Manager",
+	"Front Desk",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def delete_custom_report(name: str, property: str | None = None):
 	"""Delete a saved report the user can edit."""
 	doc = _load_report(name, property)
@@ -1876,8 +2319,16 @@ def delete_custom_report(name: str, property: str | None = None):
 
 
 @frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Hotel Admin", "Revenue Manager",
-               "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Front Desk",
+	"Finance",
+	"Hotel Admin",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def run_custom_report(
 	property: str,
 	dataset: str | None = None,
@@ -1914,28 +2365,36 @@ def run_custom_report(
 		title = None
 
 	if _pack_id(ds_id):
-		res = run_report_pack(property, ds_id, from_date, to_date, format, lang,
-		                      compare=compare if compare is not None else 1)
+		res = run_report_pack(
+			property, ds_id, from_date, to_date, format, lang, compare=compare if compare is not None else 1
+		)
 		if title and isinstance(res, dict):
 			res["title"] = title
 		return res
 
 	payload = _run_dataset(
-		property, ds_id, from_date, to_date, cols, flts, grp, srt,
-		compare=_truthy(compare))
+		property, ds_id, from_date, to_date, cols, flts, grp, srt, compare=_truthy(compare)
+	)
 	if title:
 		payload["title"] = title
 	payload["lang"] = lang or "en"
 
 	fmt = (format or "json").lower()
 	if fmt == "csv":
-		return {"format": "csv", "filename": _filename(payload, "csv"),
-		        "content": _to_csv(payload), **{k: payload[k] for k in
-		        ("title", "from_date", "to_date", "row_count", "dataset")}}
+		return {
+			"format": "csv",
+			"filename": _filename(payload, "csv"),
+			"content": _to_csv(payload),
+			**{k: payload[k] for k in ("title", "from_date", "to_date", "row_count", "dataset")},
+		}
 	if fmt == "html":
-		return {"format": "html", "filename": _filename(payload, "html"),
-		        "content": _to_html(payload, lang or "en"),
-		        "title": payload["title"], "row_count": payload["row_count"]}
+		return {
+			"format": "html",
+			"filename": _filename(payload, "html"),
+			"content": _to_html(payload, lang or "en"),
+			"title": payload["title"],
+			"row_count": payload["row_count"],
+		}
 	return payload
 
 
@@ -1948,8 +2407,17 @@ def _filename(payload: dict, ext: str) -> str:
 
 
 @frappe.whitelist(methods=["POST"])
-@require_roles("Finance", "Hotel Admin", "System Manager", "Front Desk",
-               "Revenue Manager", "Housekeeping", "Kamra Agent", "Night Auditor", "F&B Manager")
+@require_roles(
+	"Finance",
+	"Hotel Admin",
+	"System Manager",
+	"Front Desk",
+	"Revenue Manager",
+	"Housekeeping",
+	"Kamra Agent",
+	"Night Auditor",
+	"F&B Manager",
+)
 def email_custom_report(
 	property: str,
 	recipients: str,
@@ -1976,9 +2444,16 @@ def email_custom_report(
 		from_date = to_date
 
 	meta = run_custom_report(
-		property=property, dataset=dataset, from_date=from_date,
-		to_date=to_date, columns=columns, filters=filters,
-		group_by=group_by, sort=sort, name=name, format="json",
+		property=property,
+		dataset=dataset,
+		from_date=from_date,
+		to_date=to_date,
+		columns=columns,
+		filters=filters,
+		group_by=group_by,
+		sort=sort,
+		name=name,
+		format="json",
 		lang=lang or "en",
 	)
 	fmt = (attach_format or "csv").lower()
@@ -1992,7 +2467,11 @@ def email_custom_report(
 		content = _to_csv(meta)
 		fname = _filename(meta, "csv")
 
-	title = _tr(meta["title"], lang) if meta.get("title") else _tr("{product} report", lang).format(product=product_name())
+	title = (
+		_tr(meta["title"], lang)
+		if meta.get("title")
+		else _tr("{product} report", lang).format(product=product_name())
+	)
 	esc = frappe.utils.escape_html
 	frappe.sendmail(
 		recipients=emails,
@@ -2002,18 +2481,20 @@ def email_custom_report(
 			f"<p>{esc(title)}</p>"
 			f"<p>{esc(str(meta.get('property')))} · "
 			f"{esc(str(meta.get('from_date')))} → {esc(str(meta.get('to_date')))} · "
-			+ esc(_tr("{0} rows", lang).format(meta.get("row_count", 0))) + "</p>"
+			+ esc(_tr("{0} rows", lang).format(meta.get("row_count", 0)))
+			+ "</p>"
 			f"<p>{esc(_tr('The report is attached.', lang))}</p></div>"
 		),
-		attachments=[{
-			"fname": fname,
-			"fcontent": content.encode("utf-8") if isinstance(content, str) else content,
-		}],
+		attachments=[
+			{
+				"fname": fname,
+				"fcontent": content.encode("utf-8") if isinstance(content, str) else content,
+			}
+		],
 	)
 
 	if name:
-		frappe.db.set_value("Kamra Custom Report", name, "last_sent_on",
-		                    now_datetime())
+		frappe.db.set_value("Kamra Custom Report", name, "last_sent_on", now_datetime())
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persist last_sent_on after mail; reviewed as intentional
 
 	return {"ok": True, "sent_to": emails, "row_count": meta.get("row_count", 0)}
@@ -2028,6 +2509,7 @@ def send_after_night_audit(property: str, business_date: str):
 	goes as its owner, like the timed schedule, so a report never shows
 	more than its owner may see."""
 	from kamra.authz import act_as
+
 	for r in frappe.get_all(
 		"Kamra Custom Report",
 		filters={"property": property, "schedule_frequency": AFTER_AUDIT},
@@ -2038,13 +2520,16 @@ def send_after_night_audit(property: str, business_date: str):
 		try:
 			with act_as(r.owner):
 				email_custom_report(
-					property=property, recipients=r.recipients, name=r.name,
-					from_date=business_date, to_date=business_date,
-					attach_format="csv", lang=r.lang or "en",
+					property=property,
+					recipients=r.recipients,
+					name=r.name,
+					from_date=business_date,
+					to_date=business_date,
+					attach_format="csv",
+					lang=r.lang or "en",
 				)
 		except Exception:
-			frappe.log_error(title=f"After-audit report failed: {r.name}",
-			                 message=frappe.get_traceback())
+			frappe.log_error(title=f"After-audit report failed: {r.name}", message=frappe.get_traceback())
 
 
 def _weekday_code(dt: datetime) -> str:
@@ -2062,9 +2547,21 @@ def run_scheduled_custom_reports():
 		"Kamra Custom Report",
 		filters={"schedule_frequency": ["in", ["Daily", "Weekly", "Monthly"]]},
 		fields=[
-			"name", "owner", "property", "title", "dataset", "schedule_frequency",
-			"schedule_time", "schedule_weekday", "recipients", "last_sent_on",
-			"columns_json", "filters_json", "group_by_json", "sort_json", "lang",
+			"name",
+			"owner",
+			"property",
+			"title",
+			"dataset",
+			"schedule_frequency",
+			"schedule_time",
+			"schedule_weekday",
+			"recipients",
+			"last_sent_on",
+			"columns_json",
+			"filters_json",
+			"group_by_json",
+			"sort_json",
+			"lang",
 		],
 	)
 	for r in rows:

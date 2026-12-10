@@ -3300,3 +3300,4 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.",يتجاوز هذا التخفيض قيمة الرسوم المستحقة حتى الآن ({earned}). إذا دفع النزيل مقدماً، فسجّل دفعة مقدمة. وإذا اتُّفق على سعر أقل، فعدّل السعر.
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.",يطابق الإيصال أكثر من نقطة بيع. تم احتساب الإيصال، لكن إجمالي الفئة جزئي.
 Some tenders could not be assigned to a single outlet. They are included in the report total.,تعذّر إسناد بعض المدفوعات إلى نقطة بيع واحدة. وهي مشمولة في إجمالي التقرير.
+Service Night,ليلة الإقامة

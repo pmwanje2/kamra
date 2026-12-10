@@ -150,3 +150,4 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Dieser Nachlass übersteigt die bisher angefallenen Kosten ({earned}). Hat der Gast im Voraus bezahlt, erfassen Sie eine Vorauszahlung. Wurde ein niedrigerer Preis vereinbart, ändern Sie den Preis."
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Der Beleg passt zu mehreren Verkaufsstellen. Er ist berücksichtigt, die Kategoriesumme ist jedoch unvollständig."
 Some tenders could not be assigned to a single outlet. They are included in the report total.,Einige Zahlungen konnten keiner einzelnen Verkaufsstelle zugeordnet werden. Sie sind in der Gesamtsumme des Berichts enthalten.
+Service Night,Übernachtungsdatum

@@ -2481,3 +2481,4 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.",此项减免超过截至目前已产生的费用（{earned}）。如果客人已提前付款，请登记预付款。如果约定了较低的房价，请修改房价。
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.",该收据与多个营业点匹配。收据已计入报表，但该类别的小计不完整。
 Some tenders could not be assigned to a single outlet. They are included in the report total.,部分收款无法归入单一营业点。这些款项已计入报表总额。
+Service Night,住宿夜

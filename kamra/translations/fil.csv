@@ -218,3 +218,4 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Mas malaki ang bawas na ito kaysa sa mga singil sa ngayon ({earned}). Kung nagbayad nang maaga ang bisita, itala ito bilang paunang bayad. Kung mas mababang presyo ang napagkasunduan, baguhin ang presyo."
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Tumutugma ang resibo sa higit sa isang outlet. Kasama ang resibo sa ulat, ngunit hindi kumpleto ang kabuuan para sa kategorya."
 Some tenders could not be assigned to a single outlet. They are included in the report total.,Hindi matukoy kung saang outlet nabibilang ang ilang bayad. Kasama ang mga ito sa kabuuang halaga sa ulat.
+Service Night,Gabi ng pananatili
