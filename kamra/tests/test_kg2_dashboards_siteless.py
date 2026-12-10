@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from types import ModuleType, SimpleNamespace
 
 from kamra.tests.rate_matrix_harness import RateMatrixHarness, getdate
@@ -22,7 +22,8 @@ def _minor_unit(currency: str | None) -> int:
 
 def _round_currency(amount, places: int) -> float:
 	q = Decimal(1).scaleb(-places)
-	return float(Decimal(str(amount or 0)).quantize(q))
+	val = float(Decimal(str(amount or 0)).quantize(q, rounding=ROUND_HALF_UP))
+	return 0.0 if val == 0 else val
 
 
 def _occupancy_pct(occupied: int, sellable: int) -> float:
@@ -359,6 +360,7 @@ class TestKG2DashboardsSiteless(RateMatrixHarness):
 				return d.replace(year=d.year + int(years), day=28)
 
 		self.utils.add_years = add_years
+		self.dashboards.add_years = add_years
 		self.frappe.clear_last_message = lambda: None
 		self.frappe.has_permission = lambda *a, **kw: False
 
@@ -672,7 +674,7 @@ class TestKG2DashboardsSiteless(RateMatrixHarness):
 			("2025-12-08", "2025-12-08", "day"),
 			("2025-12-01", "2025-12-08", "mtd"),
 			("2025-01-01", "2025-12-08", "ytd"),
-			("2025-12-08", "2025-12-09", "day"),
+			("2025-12-08", "2026-03-07", "day"),
 		):
 			self.period_table[("Hotel A", s, e)] = _make_period(
 				"Hotel A",
