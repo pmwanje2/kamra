@@ -586,6 +586,17 @@ function PosEntryReferences({ opening, closing }: { opening?: string | null; clo
   </>
 }
 
+function gateOnlyPresentation(tieout?: ControlTieOutSummary | null, blockedCategory = tieout?.blocked_category) {
+  if (!tieout || tieout.status || blockedCategory) return
+  const decision = tieout.gate_only_decision
+  if (decision === "balanced" && tieout.close_gate?.status === "Balanced") {
+    return {decision, label: translate("Accounting GL control balances agree."), tone: "green"} as const
+  }
+  if (decision === "external-parked" && tieout.close_gate?.status === "Unverified") {
+    return {decision, label: translate("Accounting is kept in external books."), tone: "sky"} as const
+  }
+}
+
 function tieOutPresentation(tieout?: ControlTieOutSummary | null, actions = false) {
   const classification = tieOutState(tieout)
   const verified = tieout?.figures_hidden !== true && completeTieOut(tieout)
@@ -625,14 +636,11 @@ export function ControlTieOutCard({
   const presentation = tieOutPresentation(tieout, actions)
   const { items, verified, hiddenCutoff, operationalOnly, available } = presentation
   const gateBlock = blockedCategory && tieout?.close_gate && (tieout.in_balance === true || blockedCategory !== tieout.category)
-  const gateOnly = !blockedCategory && !tieout?.status && (
-    (tieout?.gate_only_decision === "balanced" && tieout.close_gate?.status === "Balanced") ||
-    (tieout?.gate_only_decision === "external-parked" && tieout.close_gate?.status === "Unverified")
-  ) ? tieout.gate_only_decision : undefined
-  const state = gateOnly === "balanced" ? "balanced" : (gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state)
+  const gateOnly = gateOnlyPresentation(tieout, blockedCategory)
+  const state = gateOnly?.decision === "balanced" ? "balanced" : (gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state)
   const timing = gateBlock ? blockedCategory === "2" : presentation.timing
-  const isBalanced = gateOnly === "balanced" || (!gateBlock && presentation.isBalanced)
-  const tone = gateOnly ? (isBalanced ? "green" : "sky") : gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone
+  const isBalanced = gateOnly?.decision === "balanced" || (!gateBlock && presentation.isBalanced)
+  const tone = gateOnly?.tone ?? (gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone)
   const exceptions = tieout?.close_gate?.voucher_exceptions
   const bills = Array.isArray(exceptions) ? exceptions : []
   if (!tieout || (!available && !gateBlock && !gateOnly)) {
@@ -651,7 +659,7 @@ export function ControlTieOutCard({
   const fmt = (n: unknown) => fmtAmount(n, resolvedCurrency, resolvedDigits)
   const fmtWithCur = (n: unknown) => `${resolvedSymbol}${fmt(n)}`
   const isUnverified = state === "unverified"
-  const toneClass = gateOnly === "external-parked" ? "border-line bg-surface" : isBalanced ? "border-success-line bg-success-subtle/40"
+  const toneClass = gateOnly?.decision === "external-parked" ? "border-line bg-surface" : isBalanced ? "border-success-line bg-success-subtle/40"
     : tone === "amber" ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/40"
   const varianceInk = state === "explained" ? "text-secondary-ink" : timing ? "text-warning-ink" : "text-danger-ink"
   const showBreakdown = state === "variance" && verified &&
@@ -663,7 +671,7 @@ export function ControlTieOutCard({
 
   return (
     <section
-      data-tieout-state={gateOnly ?? state}
+      data-tieout-state={gateOnly?.decision ?? state}
       data-testid="gl-control-tieout-card"
       aria-label={t("Accounting GL Control Tie-Out")}
       className={cn("mb-4 space-y-3 rounded-xl border p-4 text-start", toneClass)}
@@ -683,8 +691,7 @@ export function ControlTieOutCard({
         <div className="flex flex-wrap gap-2">
           <Badge tone={tone}>
             <StateIcon className="me-1 size-3.5 shrink-0" aria-hidden />
-            {gateOnly === "external-parked" ? t("Accounting is kept in external books.")
-              : gateOnly === "balanced" ? t("Accounting GL control balances agree.")
+            {gateOnly ? gateOnly.label
               : gateBlock ? (isUnverified ? t("Evidence check needed") : t("Variance — action required"))
               : isBalanced && tieout.close_gate ? t("Balanced") : isBalanced ? t("Control Tie-Out: Balanced") : isUnverified ? t("Control Tie-Out: Not verified")
               : !verified ? t(tieOutLabels[state])
@@ -1377,8 +1384,9 @@ function ExecutiveStrip({ p }: { p: Pack }) {
   const day = p.manager_flash?.today || p.statistics
   if (!day || p.figures_hidden) return null
   const {state, tone} = tieOutPresentation(p.gl_control_tieout)
+  const gateOnly = gateOnlyPresentation(p.gl_control_tieout)
   return <div className="mb-4 space-y-2 print:hidden">
-    <Badge tone={tone}>{t("GL control")} · {t(tieOutLabels[state])}</Badge>
+    <Badge tone={gateOnly?.tone ?? tone}>{t("GL control")} · {gateOnly?.label ?? t(tieOutLabels[state])}</Badge>
     <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
       <Stat label="Occupancy" value={day.occupancy_pct == null ? "—" : day.occupancy_pct + "%"}/>
       <Stat label="ADR / RevPAR" value={money(day.adr) + " / " + money(day.revpar)}/>

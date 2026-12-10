@@ -1221,6 +1221,10 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	remedy = gate.get("remedy") or gate.get("reason") or action
 	if check["count"]:
 		remedy = f"{check.get('remedy') or check['action']} · {remedy}"
+		if (check.get("category") == "2-hard" and gate.get("category") == "1b"
+		        and gate.get("approvable") is True and not evidence):
+			# The failed merge still needs repair even when the approval evidence differs.
+			action_key, action = _tieout_action(result)
 	check.update(severity="block", count=max(check["count"], int(not evidence)), unverified=evidence,
 	             category=gate.get("category") or ("1a" if evidence else "1b"), action_key=action_key,
 	             action=action, remedy=remedy, approvable=False, can_override_gl_variance=False)
@@ -2204,7 +2208,10 @@ def record_run(property: str, trigger: str, fn):
 	None means there was nothing to do, and nothing is logged. A failure is
 	rolled back, logged, alerted to Hotel Admin (scheduled runs) and raised."""
 	from kamra.business_date import get_business_date
+	from kamra.dashboards import sees_figures
 	started = now_datetime()
+	message_count = len(frappe.local.message_log)
+	public_refusal = None
 	frappe.db.savepoint("kamra_na_run")
 	try:
 		out = fn()
@@ -2225,8 +2232,15 @@ def record_run(property: str, trigger: str, fn):
 				alert_staff(property, ("Hotel Admin",), f"Night audit failed - {name}",
 				            f"{name}: the scheduled night audit failed: {msg}")
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the failure log must survive the caller's rollback
-			raise
+			if not (refused and code and not sees_figures()):
+				raise
+			del frappe.local.message_log[message_count:]
+			public_refusal = (_("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.")
+			                  if code[1] == "HSP-NA-GL-003" else f"[{code[1]}] {_(_CLOSE_PERMISSION)}")
 
+	# Raise outside the handler so neither the response messages nor the traceback include the provider text.
+	if public_refusal:
+		frappe.throw(public_refusal)
 	if out is None:
 		return None
 	if out.get("held"):
