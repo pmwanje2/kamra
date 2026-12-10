@@ -164,6 +164,33 @@ describe.each([1, 2])("tender fallback for %i historical unmarked period rows", 
   )
 })
 
+describe("historical period outlets without section outlets or saved tenders", () => {
+  function historicalPOS(namedReceipt: "Bar" | "Cafe") {
+    const outlets = sharedOutletSales.map(({outlet, outlet_id, net, gross}) => ({
+      outlet, outlet_id, net, gross, bills: 1, covers: 1,
+    }))
+    const payments_by_mode = sharedOutletSales.map(r => ({
+      outlet: r.outlet_id, legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
+      outlet_name: r.outlet === namedReceipt ? namedReceipt : undefined,
+    }))
+    return sheet({period_payload: {...fixture, outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
+  }
+
+  it("uses saved period display names for the collections columns", () => {
+    const pos = historicalPOS("Bar")
+    const table = [...pos.querySelectorAll("h4")].find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...table.querySelectorAll("thead th")].map(el => el.textContent)).toEqual(["Tender", "Bar", "Cafe"])
+    expect([...table.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+  })
+
+  it("assigns the unnamed legacy tender when only the explicit Cafe receipt is named", () => {
+    const titles = [...historicalPOS("Cafe").querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+    expect(titles.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+      .toEqual([["Card77.00"], ["Card99.00"]])
+  })
+})
+
 describe.each(["legacy label equals a profile ID", "two legacy outlets share a label"])("%s", scenario => {
   function savedPOS() {
     const shared = scenario === "two legacy outlets share a label"

@@ -82,6 +82,26 @@ class TestOutletSales(TestCase):
 				self.assertEqual(row["outlet_id"], "B1")
 				self.assertEqual(row["outlet"], provider_label)
 
+	def test_daily_nameless_aggregate_reconciles_like_the_range(self):
+		tender = dict(mode="Card", amount=77, txns=1)
+		for name in ({}, {"name": ""}):
+			for identity in ({"outlet": "B1"}, {"outlet": "B1", "outlet_id": "B1"}):
+				with self.subTest(name=name, identity=identity):
+					raw = dict(outlet="B1", outlet_id="B1", food=77, beverage=0, bills=1, total=77, **name)
+					receipt = dict(
+						identity, outlet_name="Bar", is_room_charge=False, is_direct_bill=False, **tender
+					)
+					day = {"outlets": [raw], "payments_by_mode": [receipt]}
+					self.provider.return_value = dict(day, by_date={DAY: day})
+					(expected,) = sales("Hotel", DAY, DAY)["outlets"]
+					self.assertEqual(expected["tenders"], [dict(tender, **{"class": "card"})])
+					self.assertEqual((expected["outlet"], expected["unreconciled_balance"]), ("B1", 0))
+					result = sales("Hotel", DAY, DAY, by_date=True)
+					for snapshot in (result["by_date"][0], result):
+						(row,) = snapshot["outlets"]
+						self.assertEqual(row["tenders"], expected["tenders"])
+						self.assertEqual((row["outlet"], row["unreconciled_balance"]), ("B1", 0))
+
 	def test_aliases_and_partial_settlement(self):
 		payload = report()
 		row = payload["outlets"][0]
