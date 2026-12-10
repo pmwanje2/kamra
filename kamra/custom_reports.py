@@ -884,6 +884,12 @@ def _fetch_no_shows_cancels(property: str, from_date: str, to_date: str, **_) ->
 	return _fetch_reservations(property, from_date, to_date, "check_in_date", ["No Show", "Cancelled"])
 
 
+def _revpax(revenue, pax, places):
+	from kamra.ledger import _round_currency
+
+	return _round_currency(revenue / pax, places) if pax else 0
+
+
 def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) -> list[dict]:
 	from kamra.ledger import _currency_places
 	from kamra.reports import _day_parts
@@ -911,6 +917,7 @@ def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) ->
 			adr=figures["adr"],
 			revpar=figures["revpar"],
 			trevpar=row["total_revenue"] / sellable if sellable else 0,
+			revpax=_revpax(row["total_revenue"], row["pax"], places),
 		)
 		rows.append(row)
 	return rows
@@ -970,19 +977,20 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 	from kamra.rooms import _earned_room_lines, _room_postings
 
 	places = _currency_places(property)
-	# Count a shared night for the primary sharer's source (stable stay ID breaks ties).
+	# Use the lead saved at posting. Stable stay IDs break ties and cover legacy snapshots.
 	# Each stay's commission is independent of the sharer's source and the selected period.
 	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions are interpolated
 		f"""
 		WITH postings AS (
 			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
 			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
-			       {EARNED_DAY} AS day, fc.amount, r.is_share_primary AS primary_share,
+			       {EARNED_DAY} AS day, fc.amount,
+			       COALESCE(JSON_VALUE(fc.share_snapshot, '$.lead') = r.name, 0) AS posted_lead,
 			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
 			{_earned_room_lines()}
 		), ranked AS (
 			SELECT postings.*, ROW_NUMBER() OVER (PARTITION BY unit, day
-			       ORDER BY standing DESC, primary_share DESC, stay, label) AS ownership
+			       ORDER BY standing DESC, posted_lead DESC, stay, label) AS ownership
 			FROM postings
 		), sales AS (
 			SELECT label, COUNT(DISTINCT stay) AS bookings, SUM(amount) AS revenue,
@@ -1584,7 +1592,7 @@ def _previous_range(from_date: str, to_date: str) -> tuple[str, str]:
 
 def _occupancy_period_rates(property, rows):
 	"""Calculate period ratios from filtered daily facts before projection or grouping."""
-	from kamra.ledger import _currency_places, _round_currency
+	from kamra.ledger import _currency_places
 	from kamra.room_statistics import category_rules, occupancy_pct, room_figures, sum_categories
 
 	sellable = sum(row["available_rooms"] for row in rows)
@@ -1602,7 +1610,7 @@ def _occupancy_period_rates(property, rows):
 		"occupancy_pct": occupancy_pct(sum(row["rooms_occupied"] for row in rows), sellable),
 		"adr": figures["adr"],
 		"revpar": figures["revpar"],
-		"revpax": _round_currency(sum(row["total_revenue"] for row in rows) / pax, places) if pax else 0,
+		"revpax": _revpax(sum(row["total_revenue"] for row in rows), pax, places),
 	}
 
 

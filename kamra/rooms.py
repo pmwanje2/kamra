@@ -802,9 +802,8 @@ def _earned_room_lines():
 	return _room_postings() + " AND f.property = %(p)s AND " + revenue_basis.EARNED_IN_PERIOD
 
 
-def _pre_inventory_supply(property, rooms, start, end):
+def _pre_inventory_supply(property, first_days, start, end):
 	"""Recover room-level operating history when imported stays predate the inventory stamp."""
-	first_days = {r.name: getdate(r.inventory_from_date or r.creation) for r in rooms}
 	candidates = [room for room, first in first_days.items() if first > start]
 	if not candidates:
 		return {}
@@ -961,9 +960,15 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 				room_stays.setdefault(room, set()).add(s.name)
 			day = getdate(add_days(day, 1))
 
-	for (room, _date), category in night_categories.items():
+	first_days = {r.name: getdate(r.inventory_from_date or r.creation) for r in rooms}
+	# Imported stays count in room history. Property occupancy uses the canonical inventory window.
+	occupied_nights = 0
+	for (room, day), category in night_categories.items():
 		stats[room]["nights"] += 1
-		stats[room]["occupied_nights"] += int(rules.counts("occupancy", category))
+		if rules.counts("occupancy", category):
+			stats[room]["occupied_nights"] += 1
+			if day >= first_days[room]:
+				occupied_nights += 1
 	for room, stays in room_stays.items():
 		stats[room]["stays"] = len(stays)
 
@@ -996,7 +1001,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 	off_sale, maintenance = room_supply._room_block_spans(property, last)
 	live_blocked = {room for room, lo, hi in maintenance if lo <= open_day < hi}
 	for room in rooms:
-		first = getdate(room.inventory_from_date or room.creation)
+		first = first_days[room.name]
 		live_ooo = (
 			max(first, start) <= open_day < end
 			and room.housekeeping_status == "Out of Order"
@@ -1010,7 +1015,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 
 	supply = room_supply.supply(property, start, last)
 	unattributed_ooo = sum(r["sellable_nights"] for r in stats.values()) - supply["sellable"]
-	early_supply = _pre_inventory_supply(property, rooms, start, end)
+	early_supply = _pre_inventory_supply(property, first_days, start, end)
 	for room, (sellable, blocked) in early_supply.items():
 		stats[room]["sellable_nights"] += sellable
 		stats[room]["out_of_service_nights"] += blocked
@@ -1041,11 +1046,9 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 
 	all_minutes = []
 	out_rooms = []
-	occupied_nights = 0
 	for row in stats.values():
 		sellable = row["sellable_nights"]
 		occupied = row.pop("occupied_nights")
-		occupied_nights += occupied
 		row["occupancy_pct"] = round(100 * occupied / sellable, 1) if sellable else 0.0
 		mins = row.pop("clean_minutes")
 		all_minutes += mins
