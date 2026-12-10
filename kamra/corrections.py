@@ -90,16 +90,28 @@ def _block(doc, row, charge, entry):
 
 
 def options(doc, name):
+	from kamra import stay_window
+	from kamra.authz import supervisors_for
+
 	row, charge = _row(doc, name)
 	entry = None if charge else original_payment_credit(doc.name, row.name)
 	out = _options(doc, row, charge, entry, _open_original_session(doc, entry))
-	from kamra.authz import supervisors_for
-
-	out["supervisors"] = (
-		supervisors_for(doc.property, exclude=frappe.session.user, include_pin_status=True)
-		if any(a["requires"] or any(c.requires_approval for c in a["reason_codes"]) for a in out["actions"])
-		else []
-	)
+	needs_sup = any(a["requires"] or any(c.requires_approval for c in a["reason_codes"]) for a in out["actions"])
+	if out.get("audited_night"):
+		audited_sups = (
+			stay_window.audited_approvers_for(doc.property, caller=frappe.session.user)
+			if out["actions"]
+			else []
+		)
+		out["audited_supervisors"] = audited_sups
+		out["supervisors"] = audited_sups if needs_sup else []
+	else:
+		out["audited_supervisors"] = []
+		out["supervisors"] = (
+			supervisors_for(doc.property, exclude=frappe.session.user, include_pin_status=True)
+			if needs_sup
+			else []
+		)
 	return out
 
 
@@ -127,13 +139,18 @@ def _prior_posting(doc, row):
 
 
 def _options(doc, row, charge, entry, session, refund_amount=None):
-	from kamra import approval_policy
+	from kamra import approval_policy, stay_window
 	from kamra.folio import settlement_balance
 	from kamra.payment_transfers import _remaining_transferable
 
 	balance = settlement_balance(doc)
 	blocked = _block(doc, row, charge, entry)
 	prior = _prior_posting(doc, row)
+	audited_night = (
+		stay_window.is_audited_night_charge(row, get_business_date(doc.property))
+		if charge
+		else None
+	)
 	residual = Decimal(0) if charge else _remaining_transferable(doc, row)
 	places = max(_settlement_places(_currency_places(doc.property), balance),
 	             _settlement_places(2, row.amount), _settlement_places(2, residual))
@@ -167,20 +184,43 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 			amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else float(residual)
 			if action == "partial_refund":
 				amount_home = refund_cap if refund_amount is None else refund_amount
-			always = not charge or prior
-			g = approval_policy.gate(doc.property, "corrections",
-				legacy_required=bool(always or any(c.requires_supervisor for c in codes)), amount_home=amount_home)
-			for c in codes:
-				c.requires_approval = bool(g.required and (always or c.requires_supervisor))
-			actions.append(
-				dict(
-					id=action,
-					label=LABELS[action],
-					requires=["supervisor_user", "supervisor_pin"] if always and g.required else [],
-					approval_waived_by_policy=g.waived, approval_control=g.control, policy_state=g.policy_state,
-					reason_codes=codes,
+			if charge and audited_night is not None:
+				g = approval_policy.gate(
+					doc.property,
+					"manager_resign",
+					legacy_required=True,
+					amount_home=amount_home,
 				)
-			)
+				needs_signoff = bool(g.required or not stay_window._can_sign_off_stay_window(frappe.session.user))
+				waived_effective = bool(g.waived and not needs_signoff)
+				for c in codes:
+					c.requires_approval = needs_signoff
+				actions.append(
+					dict(
+						id=action,
+						label=LABELS[action],
+						requires=["supervisor_user", "supervisor_pin"] if needs_signoff else [],
+						approval_waived_by_policy=waived_effective,
+						approval_control=g.control,
+						policy_state=g.policy_state if waived_effective else None,
+						reason_codes=codes,
+					)
+				)
+			else:
+				always = not charge or prior
+				g = approval_policy.gate(doc.property, "corrections",
+					legacy_required=bool(always or any(c.requires_supervisor for c in codes)), amount_home=amount_home)
+				for c in codes:
+					c.requires_approval = bool(g.required and (always or c.requires_supervisor))
+				actions.append(
+					dict(
+						id=action,
+						label=LABELS[action],
+						requires=["supervisor_user", "supervisor_pin"] if always and g.required else [],
+						approval_waived_by_policy=g.waived, approval_control=g.control, policy_state=g.policy_state,
+						reason_codes=codes,
+					)
+				)
 	ids = {a["id"] for a in actions}
 	return dict(
 		actions=actions,
@@ -192,7 +232,9 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 		blocked_reason=blocked or (denied[0]["reason"] if denied and not actions else ""),
 		residual=float(residual),
 		refund_cap=refund_cap, refund_decimals=_settlement_places(_currency_places(doc.property), refund_cap),
-		approval_control="corrections",
+		audited_night=bool(audited_night is not None),
+		audited_night_date=str(audited_night) if audited_night is not None else None,
+		approval_control="manager_resign" if (charge and audited_night is not None) else "corrections",
 		approval_waived_by_policy=any(a["approval_waived_by_policy"] for a in actions),
 		policy_state=next((a["policy_state"] for a in actions if a["policy_state"]), None),
 	)
@@ -250,7 +292,44 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	reason = next((c for c in allowed["reason_codes"] if c.name == code), None)
 	if not reason:
 		frappe.throw("Choose an enabled reason for this action.")
-	from kamra import approval_policy
+	from kamra import approval_policy, stay_window
+	from kamra.folio import payment_savepoint
+
+	why = f"{code}: {note.strip()}"
+	audited_night = (
+		stay_window.is_audited_night_charge(row, get_business_date(doc.property))
+		if charge
+		else None
+	)
+	if charge and audited_night is not None:
+		# Verify audited-night sign-off (manager_resign gate, Finance/Hotel Admin ONLY,
+		# agent refused with KMR-STAY-002) BEFORE entering a savepoint so wrong supervisor
+		# PIN attempts persist and are never rolled back.
+		approved, audited_waiver = stay_window.verify_audited_void_signoff(
+			doc.property,
+			folio,
+			row,
+			audited_night,
+			reason=why,
+			supervisor_user=supervisor_user,
+			supervisor_pin=supervisor_pin,
+		)
+		metadata = dict(idempotency_key=key, correction_signature=signature, correction_approved_by=approved)
+		with payment_savepoint():
+			if audited_waiver:
+				approval_policy.record_waiver(
+					audited_waiver["gate"],
+					property=doc.property,
+					action=audited_waiver["action"],
+					reference_doctype="Folio",
+					reference_name=doc.name,
+					reason_code=code,
+					reason=why,
+					amount=audited_waiver["amount"],
+					after={"row": name, "approver": audited_waiver["approver"], "stay_date": str(audited_night)},
+				)
+			return void_charge(folio, name, why, correction=metadata, approver=approved, strict_log=True)
+
 	amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else amount or opts["residual"]
 	g = approval_policy.gate(doc.property, "corrections",
 		legacy_required=bool(not charge or reason.requires_supervisor or _prior_posting(doc, row)),
@@ -272,7 +351,6 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 			reference_name=doc.name, reason_code=code, reason=note, amount=amount_home,
 			after={"row": name, "approver": approved})
 	metadata = dict(idempotency_key=key, correction_signature=signature, correction_approved_by=approved)
-	why = f"{code}: {note.strip()}"
 	if charge:
 		return void_charge(folio, name, why, correction=metadata)
 	amount = amount or opts["residual"]
