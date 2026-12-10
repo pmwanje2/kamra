@@ -1,7 +1,7 @@
 """Booking-time fixed nightly prices on the property's posting and tax basis."""
 
 import math
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, ROUND_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -29,14 +29,36 @@ def _fmt_currency_amount(amount, currency) -> str:
 	return format(rounded, ",f")
 
 
-def _fmt_signed_pct(pct) -> str:
-	val = float(pct or 0)
-	if val == 0:
-		return "0"
-	text = f"{val:+,.1f}"
-	if text.endswith(".0"):
-		text = text[:-2]
+def _format_signed_decimal(val: Decimal, digits: int) -> str:
+	text = f"{val:+,.{digits}f}"
+	if "." in text:
+		text = text.rstrip("0").rstrip(".")
 	return text
+
+
+def _fmt_signed_pct(pct, *, threshold=None) -> str:
+	if pct is None:
+		return "0"
+	d = Decimal(str(pct))
+	if not d.is_finite() or d == 0:
+		return "0"
+	t = Decimal(str(threshold)) if threshold is not None else Decimal(0)
+	boundary = None
+	if t > 0:
+		if d > t:
+			boundary = t
+		elif d < 0:
+			down = -(Decimal(100) * t) / (Decimal(100) + t)
+			if d < down:
+				boundary = down
+	if boundary is None:
+		text = f"{float(d):+,.1f}"
+		return text[:-2] if text.endswith(".0") else text
+	for digits in (1, 2, 3, 4):
+		rounded = d.quantize(Decimal(10) ** -digits, rounding=ROUND_HALF_UP)
+		if (d > 0 and rounded > boundary) or (d < 0 and rounded < boundary):
+			return _format_signed_decimal(rounded, digits)
+	return _format_signed_decimal(d.quantize(Decimal("0.0001"), rounding=ROUND_UP), 4)
 
 
 def format_fixed_rate_memo(contract_tariff, home_currency):
@@ -250,7 +272,10 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	rails = frappe.get_all("Rate Guardrail", filters={"property": property, "disabled": 0},
 	                       fields=["room_type", "floor_price", "days_of_week"])
 	cut = increase = difference = Decimal(0)
-	max_variance_abs = worst_variance_pct = worst_published = Decimal(0)
+	max_variance_ratio = worst_published = Decimal(0)
+	worst_variance_pct = None
+	has_positive_published = False
+	has_zero_published = False
 	floor = False
 	rows = []
 	# Use the same taxable rate and rounding remainder that apply_quote locks on insert.
@@ -263,14 +288,21 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 		published = Decimal(str(ref["sold_room_gross"])) if inclusive and "sold_room_gross" in ref else pricing.entry_rate(
 			ref.get("planned_rate", ref.get("quoted_base_rate", ref["rate"])), ref["gst_rate"], inclusive, places)
 		if published > 0:
-			pct = 100 * (published - entry) / published
+			pct = Decimal(100) * (published - entry) / published
 			cut, increase = max(cut, pct), max(increase, -pct)
 			signed_var = -pct
-			abs_var = abs(signed_var)
-			if abs_var > max_variance_abs or worst_published == 0:
-				max_variance_abs = abs_var
+			ratio_pct = (
+				Decimal(100) * (entry - published) / published
+				if entry >= published
+				else Decimal(100) * (published - entry) / entry
+			)
+			if not has_positive_published or ratio_pct > max_variance_ratio:
+				has_positive_published = True
+				max_variance_ratio = ratio_pct
 				worst_variance_pct = signed_var
 				worst_published = published
+		else:
+			has_zero_published = True
 		difference += max(0, published - entry)
 		rail = pricing.rail_for_day(rails, room_type, getdate(day).strftime("%a").lower())
 		floor |= bool(rail and rail.floor_price and entry < Decimal(str(rail.floor_price)))
@@ -301,8 +333,14 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	                            amount_home=float(difference))
 	limit = float(get_setting(property, "desk_rate_raise_limit_pct", 0) or 0)
 	variance_threshold = _non_negative_setting(property, "rate_variance_confirm_pct")
-	needs_variance_confirmation = bool(variance_threshold > 0 and max_variance_abs > variance_threshold)
-	if worst_published == 0 and rows:
+	needs_variance_confirmation = bool(
+		variance_threshold > 0
+		and (has_zero_published or (has_positive_published and max_variance_ratio > variance_threshold))
+	)
+	if has_zero_published and (not has_positive_published or max_variance_ratio <= variance_threshold):
+		worst_published = Decimal(0)
+		worst_variance_pct = None
+	elif not has_positive_published and rows:
 		worst_published = Decimal(str(rows[0]["published"]))
 	total = Decimal(str(q["amount_after_tax"]))
 	if card.get("tariff"):
@@ -315,7 +353,7 @@ def plan_fixed_rate(property, room_type, rate_plan, check_in_date, check_out_dat
 	                       cut_pct=float(cut), raise_pct=float(increase), needs_supervisor=gate.required,
 	                       approval_waived_by_policy=gate.waived, policy_state=gate.policy_state,
 	                       raise_allowed=manager or float(increase) <= limit + 0.005, raise_limit_pct=limit,
-	                       variance_pct=float(worst_variance_pct),
+	                       variance_pct=float(worst_variance_pct) if worst_variance_pct is not None else None,
 	                       rate_variance_confirm_pct=float(variance_threshold),
 	                       needs_variance_confirmation=needs_variance_confirmation,
 	                       variance_published_home=float(worst_published),
@@ -342,12 +380,20 @@ def authorize(property, plan, gate, reason_code, note, supervisor, pin, *, confi
 			published_home = plan.get("variance_published_home", plan["nightly"][0]["published"])
 			home_text = f"{home} {_fmt_currency_amount(entry_home, home)}"
 			published_text = f"{home} {_fmt_currency_amount(published_home, home)}"
-			pct_text = _fmt_signed_pct(plan.get("variance_pct", 0))
-			frappe.throw(
-				_(
+			variance_pct = plan.get("variance_pct")
+			if variance_pct is None or Decimal(str(published_home)) <= 0:
+				message = _(
+					"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. "
+					"Check the amount and currency, then confirm the rate. Nothing was booked."
+				).format(cur, amount_text, home_text, published_text)
+			else:
+				pct_text = _fmt_signed_pct(variance_pct, threshold=plan.get("rate_variance_confirm_pct"))
+				message = _(
 					"KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. "
 					"Check the amount and currency, then confirm the rate. Nothing was booked."
-				).format(cur, amount_text, home_text, pct_text, published_text),
+				).format(cur, amount_text, home_text, pct_text, published_text)
+			frappe.throw(
+				message,
 				exc=RateVarianceConfirmationRequired,
 				title=_("Confirm the nightly rate"),
 			)
@@ -475,12 +521,16 @@ def record_booking(doc, plan, gate, approver, terms):
 		cur = plan["currency"]
 		entry_home = plan.get("variance_entry_home", plan["nightly"][0]["entry"])
 		published_home = plan.get("variance_published_home", plan["nightly"][0]["published"])
+		variance_pct = plan.get("variance_pct")
+		if variance_pct is None or Decimal(str(published_home)) <= 0:
+			vs_text = f"vs published {home} {_fmt_currency_amount(published_home, home)}"
+		else:
+			pct_text = _fmt_signed_pct(variance_pct, threshold=plan.get("rate_variance_confirm_pct"))
+			vs_text = f"{pct_text}% vs published {home} {_fmt_currency_amount(published_home, home)}"
 		rationale = (
 			f"Rate variance confirmed (KMR-RATE-002): {cur} {_fmt_currency_amount(plan['amount'], cur)} "
 			f"= {home} {_fmt_currency_amount(entry_home, home)}/night "
-			f"({_fmt_signed_pct(plan.get('variance_pct', 0))}% vs published "
-			f"{home} {_fmt_currency_amount(published_home, home)}; "
-			f"threshold {plan.get('rate_variance_confirm_pct', 0)}%)"
+			f"({vs_text}; threshold {plan.get('rate_variance_confirm_pct', 0)}%)"
 		)
 	log_action("fixed_rate_set", **reference, strict=True, approver=approver,
 	           rationale=rationale, before_snapshot=before, after_snapshot=after)

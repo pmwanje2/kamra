@@ -246,3 +246,4 @@ A reason is required to reverse an audited night. It goes on the record.,Alasan 
 Supervisor PIN is required to reverse an audited night.,PIN supervisor diperlukan untuk membalik malam yang sudah diaudit.
 Confirm the nightly rate,Konfirmasi tarif per malam
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} setara dengan {2} per malam, {3}% dari tarif terbitan {4}. Periksa jumlah dan mata uangnya, lalu konfirmasi tarif. Tidak ada yang dipesan."
+"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} setara dengan {2} per malam, sedangkan tarif terbitan adalah {3}. Periksa jumlah dan mata uang, lalu konfirmasikan tarif. Tidak ada pemesanan yang dibuat."

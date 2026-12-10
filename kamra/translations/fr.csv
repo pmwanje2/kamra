@@ -3517,3 +3517,4 @@ A reason is required to reverse an audited night. It goes on the record.,Un moti
 Supervisor PIN is required to reverse an audited night.,Un code PIN de responsable est requis pour contre-passer une nuitée auditée.
 Confirm the nightly rate,Confirmer le tarif par nuit
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002 : {0} {1} représente {2} par nuit, soit {3}% par rapport au tarif publié {4}. Vérifiez le montant et la devise, puis confirmez le tarif. Aucune réservation n'a été créée."
+"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002 : {0} {1} représente {2} par nuit, alors que le tarif publié est de {3}. Vérifiez le montant et la devise, puis confirmez le tarif. Aucune réservation n'a été créée."

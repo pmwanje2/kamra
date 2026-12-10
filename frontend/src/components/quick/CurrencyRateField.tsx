@@ -5,8 +5,10 @@ import { useT } from "../../lib/i18n"
 import {
   fixedRateApproval,
   isMatchingRatePreview,
+  isVarianceConfirmed,
   needsRateReason,
   rateVarianceInfo,
+  varianceConfirmKey,
   type Line,
   type Preview,
   type RateReason,
@@ -32,11 +34,39 @@ function formatTaxTag(basis?: TaxBasis | null, locale?: string): string {
   return rawLabel
 }
 
-function formatSignedPercent(pct: number, locale?: string): string {
+function formatSignedPercent(pct: number, threshold?: number, locale?: string): string {
+  let value = pct
+  let digits = 1
+  if (threshold != null && Number.isFinite(threshold) && threshold > 0) {
+    if (pct > threshold) {
+      while (digits < 4) {
+        const scale = 10 ** digits
+        if (Math.round(pct * scale) / scale > threshold) break
+        digits += 1
+      }
+      const scale = 10 ** digits
+      if (Math.round(pct * scale) / scale <= threshold) {
+        value = Math.ceil(pct * scale) / scale
+      }
+    } else if (pct < 0) {
+      const downBoundary = -(100 * threshold) / (100 + threshold)
+      if (pct < downBoundary) {
+        while (digits < 4) {
+          const scale = 10 ** digits
+          if (Math.round(pct * scale) / scale < downBoundary) break
+          digits += 1
+        }
+        const scale = 10 ** digits
+        if (Math.round(pct * scale) / scale >= downBoundary) {
+          value = -Math.ceil(Math.abs(pct) * scale) / scale
+        }
+      }
+    }
+  }
   return new Intl.NumberFormat(locale || activeMoneyLocale(), {
-    maximumFractionDigits: 1,
+    maximumFractionDigits: digits,
     signDisplay: "exceptZero",
-  }).format(pct)
+  }).format(value)
 }
 
 export type RateLine = Pick<Line, "fixed_rate" | "pin" | "supervisor" | "id">
@@ -115,7 +145,7 @@ export default function CurrencyRateField({
       staleRateDate,
   )
   const activeVariance = f ? rateVarianceInfo(activePreview, rateVarianceConfirmPct) : null
-  const varianceBlocked = Boolean(f && activeVariance?.needsConfirmation && !f.confirm_variance)
+  const varianceBlocked = Boolean(f && activeVariance?.needsConfirmation && !isVarianceConfirmed(f, activeVariance))
   const combinedBlocked = supervisorBlocked || varianceBlocked
   useEffect(() => {
     onBlockedChange?.(combinedBlocked)
@@ -158,7 +188,13 @@ export default function CurrencyRateField({
             select(nextCurrency)
             if (f && nextCurrency !== f.currency) {
               change({
-                fixed_rate: { ...f, currency: nextCurrency, amount: 0, confirm_variance: false },
+                fixed_rate: {
+                  ...f,
+                  currency: nextCurrency,
+                  amount: 0,
+                  confirm_variance: false,
+                  confirm_variance_key: undefined,
+                },
                 supervisor: "",
                 pin: "",
               })
@@ -232,7 +268,14 @@ export default function CurrencyRateField({
               placeholder={publishedLabel}
               aria-invalid={!(f.amount > 0)}
               onChange={(e) =>
-                change({ fixed_rate: { ...f, amount: Number(e.target.value), confirm_variance: false } })
+                change({
+                  fixed_rate: {
+                    ...f,
+                    amount: Number(e.target.value),
+                    confirm_variance: false,
+                    confirm_variance_key: undefined,
+                  },
+                })
               }
             />
           </label>
@@ -247,6 +290,7 @@ export default function CurrencyRateField({
                     ...f,
                     basis: e.target.value === "gross" ? "gross" : "net",
                     confirm_variance: false,
+                    confirm_variance_key: undefined,
                   },
                 })
               }
@@ -319,10 +363,19 @@ export function FixedRateVarianceConfirm({
   const { t } = useT()
   const loc = useLocale()
   const f = line.fixed_rate
-  if (!f) return null
-  const validPreview = isMatchingRatePreview(preview, f.currency || "", f) ? preview : undefined
-  const variance = rateVarianceInfo(validPreview, rateVarianceConfirmPct)
-  if (!variance?.needsConfirmation) return null
+  const validPreview = f && isMatchingRatePreview(preview, f.currency || "", f) ? preview : undefined
+  const variance = f ? rateVarianceInfo(validPreview, rateVarianceConfirmPct) : null
+  const confirmKey = f && variance ? varianceConfirmKey(f, variance) : undefined
+  const staleConfirm = Boolean(
+    f?.confirm_variance && f.confirm_variance_key && confirmKey && f.confirm_variance_key !== confirmKey,
+  )
+  useEffect(() => {
+    if (staleConfirm && f) {
+      change({ fixed_rate: { ...f, confirm_variance: false, confirm_variance_key: undefined } })
+    }
+  }, [staleConfirm, f, change])
+  if (!f || !variance?.needsConfirmation) return null
+  const checked = isVarianceConfirmed(f, variance)
   return (
     <label
       data-rate-variance-confirm
@@ -330,14 +383,26 @@ export function FixedRateVarianceConfirm({
     >
       <input
         type="checkbox"
-        checked={Boolean(f.confirm_variance)}
-        onChange={(e) => change({ fixed_rate: { ...f, confirm_variance: e.target.checked } })}
+        checked={checked}
+        onChange={(e) =>
+          change({
+            fixed_rate: {
+              ...f,
+              confirm_variance: e.target.checked,
+              confirm_variance_key: e.target.checked ? confirmKey : undefined,
+            },
+          })
+        }
       />
       <span>
-        {t("I checked the amount and currency (≈ {home} a night, {pct}%)", {
-          home: currencyText(home, variance.entryHome, loc.locale),
-          pct: formatSignedPercent(variance.variancePct, loc.locale),
-        })}
+        {variance.variancePct != null
+          ? t("I checked the amount and currency (≈ {home} a night, {pct}%)", {
+              home: currencyText(home, variance.entryHome, loc.locale),
+              pct: formatSignedPercent(variance.variancePct, variance.threshold, loc.locale),
+            })
+          : t("I checked the amount and currency (≈ {home} a night, no published rate)", {
+              home: currencyText(home, variance.entryHome, loc.locale),
+            })}
       </span>
     </label>
   )

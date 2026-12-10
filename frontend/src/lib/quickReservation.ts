@@ -1,6 +1,6 @@
 import { useMemo } from "react"
 import { isPhoneComplete } from "./phone"
-import type { Choice } from "./money"
+import { roundMoney, type Choice } from "./money"
 import type { BookingInitial } from "../AppShell"
 import type { BookingOptions, Quote, TaxBasis } from "./api"
 import { nightsBetween, shiftDate, todayPlus } from "./stay"
@@ -12,6 +12,7 @@ export interface FixedRate {
   reason_code: string
   note: string
   confirm_variance?: boolean
+  confirm_variance_key?: string
 }
 export interface PriceCurrency {
   currency: string
@@ -62,7 +63,7 @@ export interface Preview extends Approval {
   raise_limit_pct?: number
   raise_pct?: number
   raise_allowed?: boolean
-  variance_pct?: number
+  variance_pct?: number | null
   rate_variance_confirm_pct?: number
   needs_variance_confirmation?: boolean
   variance_published_home?: number
@@ -302,6 +303,20 @@ export function isMatchingRatePreview(
   ) {
     return false
   }
+  if (fixedRate) {
+    if (preview.basis && fixedRate.basis && preview.basis !== fixedRate.basis) {
+      return false
+    }
+    if (preview.amount != null && Number.isFinite(Number(preview.amount))) {
+      const cur = currency || fixedRate.currency || ""
+      const previewCur = preview.currency || cur
+      const entered = roundMoney(Number(fixedRate.amount), cur)
+      const quoted = roundMoney(Number(preview.amount), previewCur)
+      if (Math.abs(entered - quoted) > 1e-6) {
+        return false
+      }
+    }
+  }
   return true
 }
 export function publishedHomeRate(args: {
@@ -380,10 +395,35 @@ export function signOffMissing(g: Approval | null | undefined, user: string, pin
 }
 export interface RateVarianceInfo {
   threshold: number
-  variancePct: number
+  variancePct: number | null
   entryHome: number
   publishedHome: number
   needsConfirmation: boolean
+}
+
+function varianceRatioPct(entry: number, published: number): number {
+  if (!Number.isFinite(entry) || entry <= 0) return Number.POSITIVE_INFINITY
+  if (!Number.isFinite(published) || published <= 0) return Number.POSITIVE_INFINITY
+  return entry >= published
+    ? ((entry - published) / published) * 100
+    : ((published - entry) / entry) * 100
+}
+
+export function varianceConfirmKey(
+  f: Pick<FixedRate, "amount" | "currency" | "basis">,
+  variance: Pick<RateVarianceInfo, "entryHome" | "publishedHome">,
+): string {
+  const cur = (f.currency || "").trim().toUpperCase()
+  return JSON.stringify([cur, roundMoney(Number(f.amount), cur), f.basis, variance.entryHome, variance.publishedHome])
+}
+
+export function isVarianceConfirmed(
+  f: FixedRate,
+  variance: Pick<RateVarianceInfo, "entryHome" | "publishedHome">,
+): boolean {
+  if (!f.confirm_variance) return false
+  if (!f.confirm_variance_key) return true
+  return f.confirm_variance_key === varianceConfirmKey(f, variance)
 }
 
 export function rateVarianceInfo(
@@ -398,10 +438,13 @@ export function rateVarianceInfo(
         ? rateVarianceConfirmPct
         : 0
   const threshold = rawThreshold > 0 ? rawThreshold : 0
-  let variancePct =
-    preview.variance_pct != null && Number.isFinite(preview.variance_pct)
-      ? preview.variance_pct
-      : undefined
+  const hasExplicitVariancePct = preview.variance_pct !== undefined
+  let variancePct: number | null | undefined =
+    preview.variance_pct === null
+      ? null
+      : preview.variance_pct != null && Number.isFinite(preview.variance_pct)
+        ? preview.variance_pct
+        : undefined
   let entryHome =
     preview.variance_entry_home != null && Number.isFinite(preview.variance_entry_home)
       ? preview.variance_entry_home
@@ -411,31 +454,72 @@ export function rateVarianceInfo(
       ? preview.variance_published_home
       : preview.nightly?.[0]?.published
 
-  if (variancePct === undefined && preview.nightly?.length) {
-    let worstAbs = -1
+  let maxRatio = -1
+  let hasPositive = false
+  let hasZeroPublished = false
+  let zeroEntry: number | undefined
+
+  if (preview.nightly?.length) {
     for (const night of preview.nightly) {
-      if (
-        Number.isFinite(night.published) &&
-        night.published > 0 &&
-        Number.isFinite(night.entry)
-      ) {
-        const pct = ((night.entry - night.published) / night.published) * 100
-        if (Math.abs(pct) > worstAbs) {
-          worstAbs = Math.abs(pct)
-          variancePct = pct
-          entryHome = night.entry
-          publishedHome = night.published
+      if (!Number.isFinite(night.entry) || night.entry <= 0) continue
+      if (Number.isFinite(night.published) && night.published > 0) {
+        const ratio = varianceRatioPct(night.entry, night.published)
+        const signedPct = ((night.entry - night.published) / night.published) * 100
+        if (!hasPositive || ratio > maxRatio) {
+          hasPositive = true
+          maxRatio = ratio
+          if (!hasExplicitVariancePct) {
+            variancePct = signedPct
+            entryHome = night.entry
+            publishedHome = night.published
+          }
         }
+      } else if (Number.isFinite(night.published) && night.published <= 0) {
+        hasZeroPublished = true
+        if (zeroEntry === undefined) zeroEntry = night.entry
       }
     }
+  } else if (entryHome !== undefined && publishedHome !== undefined && Number.isFinite(entryHome) && entryHome > 0) {
+    if (Number.isFinite(publishedHome) && publishedHome > 0) {
+      hasPositive = true
+      maxRatio = varianceRatioPct(entryHome, publishedHome)
+    } else if (Number.isFinite(publishedHome) && publishedHome <= 0) {
+      hasZeroPublished = true
+      zeroEntry = entryHome
+    }
   }
-  if (variancePct === undefined || entryHome === undefined || publishedHome === undefined) {
+
+  if (hasZeroPublished && (!hasPositive || maxRatio <= threshold)) {
+    if (!hasExplicitVariancePct) {
+      variancePct = null
+      publishedHome = 0
+      if (zeroEntry !== undefined) entryHome = zeroEntry
+    }
+  }
+
+  if (entryHome === undefined || publishedHome === undefined) {
     return null
   }
+  if (variancePct === undefined) {
+    if (publishedHome <= 0 && entryHome > 0) {
+      variancePct = null
+    } else if (publishedHome > 0) {
+      variancePct = ((entryHome - publishedHome) / publishedHome) * 100
+    } else {
+      return null
+    }
+  }
+
+  const ratioForCheck =
+    hasZeroPublished
+      ? Number.POSITIVE_INFINITY
+      : hasPositive
+        ? maxRatio
+        : varianceRatioPct(entryHome, publishedHome)
   const needsConfirmation =
     preview.needs_variance_confirmation !== undefined
       ? Boolean(preview.needs_variance_confirmation)
-      : threshold > 0 && Math.abs(variancePct) > threshold
+      : threshold > 0 && ratioForCheck > threshold
   return {
     threshold,
     variancePct,
@@ -455,9 +539,10 @@ export function rateProblem(
   const f = line.fixed_rate
   if (!f) return ""
   if (!(f.amount > 0) || !Number.isFinite(f.amount)) return "Enter a positive nightly rate."
-  if (!p || typeof p !== "object") return "Wait for the fixed rate quote."
+  if (!p || typeof p !== "object" || !isMatchingRatePreview(p, f.currency, f))
+    return "Wait for the fixed rate quote."
   const variance = rateVarianceInfo(p, rateVarianceConfirmPct)
-  if (variance?.needsConfirmation && !f.confirm_variance) {
+  if (variance?.needsConfirmation && !isVarianceConfirmed(f, variance)) {
     return "Confirm the nightly rate amount and currency before booking."
   }
   if (p.raise_allowed === false) return p.message || "Rate exceeds the desk limit."

@@ -3396,3 +3396,4 @@ A reason is required to reverse an audited night. It goes on the record.,يلز�
 Supervisor PIN is required to reverse an audited night.,يلزم رمز PIN للمشرف لعكس ليلة مدقَّقة.
 Confirm the nightly rate,تأكيد السعر الليلي
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002: المبلغ {0} {1} يعادل {2} لليلة، بفارق {3}% عن السعر المنشور {4}. تحقق من المبلغ والعملة ثم أكّد السعر. لم يتم إنشاء أي حجز.
+"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002: {0} {1} يعادل {2} لليلة الواحدة، بينما السعر المنشور هو {3}. راجع المبلغ والعملة ثم أكّد السعر. لم يتم إنشاء أي حجز.

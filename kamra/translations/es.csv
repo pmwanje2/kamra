@@ -3396,3 +3396,4 @@ A reason is required to reverse an audited night. It goes on the record.,Se requ
 Supervisor PIN is required to reverse an audited night.,Se requiere el PIN de un supervisor para revertir una noche auditada.
 Confirm the nightly rate,Confirmar la tarifa por noche
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} equivale a {2} por noche, un {3}% respecto a la tarifa publicada {4}. Compruebe el importe y la moneda y luego confirme la tarifa. No se ha reservado nada."
+"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} equivale a {2} por noche, mientras que la tarifa publicada es {3}. Revise el importe y la moneda y confirme la tarifa. No se creó ninguna reserva."

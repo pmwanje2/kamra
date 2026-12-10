@@ -8042,5 +8042,6 @@
   "Confirm fixed rates that differ from published by more than": "当固定房价与公布价相差超过以下比例时需确认",
   "Warn when an exchange rate is older than": "当汇率超过以下天数时显示警告",
   "A hand-entered rate whose home equivalent differs from the published rate by more than this percentage in either direction requires explicit confirmation before booking, for every role. 0 turns the check off.": "手动输入的房价若折合本币后与公布价在任一方向上相差超过此百分比，所有角色在预订前都必须明确确认。设为 0 关闭此检查。",
-  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "当已审批的卖出汇率超过此日历天数时，在预订房价选择器上显示琥珀色账龄徽章。设为 0 关闭警告。"
+  "Show an amber age badge on the booking rate picker when the approved selling rate is older than this many calendar days. 0 turns the warning off.": "当已审批的卖出汇率超过此日历天数时，在预订房价选择器上显示琥珀色账龄徽章。设为 0 关闭警告。",
+  "I checked the amount and currency (≈ {home} a night, no published rate)": "我已核对金额和币种（≈ 每晚 {home}，无公布房价）"
 }

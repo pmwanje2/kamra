@@ -314,3 +314,4 @@ A reason is required to reverse an audited night. It goes on the record.,Kailang
 Supervisor PIN is required to reverse an audited night.,Kailangan ng PIN ng supervisor upang i-reverse ang na-audit na gabi.
 Confirm the nightly rate,Kumpirmahin ang presyo kada gabi
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: Ang {0} {1} ay {2} kada gabi, {3}% mula sa nakalathalang {4}. Suriin ang halaga at pera, pagkatapos ay kumpirmahin ang presyo. Walang na-book."
+"KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: Ang {0} {1} ay {2} kada gabi, habang ang nakalathalang presyo ay {3}. Suriin ang halaga at pera, pagkatapos ay kumpirmahin ang presyo. Walang nagawang reserbasyon."
