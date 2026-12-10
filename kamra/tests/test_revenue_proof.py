@@ -200,7 +200,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				ledger.ensure_default_transaction_codes()
 				markers = [frappe.db.get_value("Folio Ledger Entry", credit, "description") for credit in credits]
 				results.append((self.amounts(), markers))
-		self.assertEqual(results, [((45.123, 0, 0, [self.receipt]), [ledger.UNVERIFIED_ADVANCE, "Advance receipt: Cash"])] * 2)
+		self.assertEqual(results, [((45.123, 0, 0, [self.receipt]), [ledger.UNVERIFIED_ADVANCE, "Verified advance receipt: Cash"])] * 2)
 		self.assert_origin_warning(True)
 
 	def test_keyed_advance_with_exact_import_reference(self):
@@ -232,6 +232,36 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.UNVERIFIED_ADVANCE)
 				self.assert_origin_warning(True)
 
+	def test_legacy_tender_named_receipt_cash_is_reconciled_once(self):
+		self.disable_tills()
+		mode = "receipt: Cash"
+		frappe.get_doc(
+			{"doctype": "Payment Method", "property": PROP_A, "code": mode, "tender_type": "Other"}
+		).insert()
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		api.record_advance(stay, 7, mode, reference=f"opening-deposit:{stay}")
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
+		credit = ledger.original_payment_credit(self.window, payment).name
+		# The pre-upgrade writer prefixed every configurable tender name with "Advance ".
+		frappe.db.set_value("Folio Ledger Entry", credit, "description", f"Advance {mode}")
+		self.prune_payment_insert(self.window, payment)
+
+		with (
+			patch.dict(frappe.flags, in_migrate=True),
+			patch.object(
+				ledger, "_classify_historical_advance", wraps=ledger._classify_historical_advance
+			) as classify,
+		):
+			for _ in range(2):
+				ledger.ensure_default_transaction_codes()
+				self.assertEqual(
+					frappe.db.get_value("Folio Ledger Entry", credit, "description"),
+					ledger.UNVERIFIED_ADVANCE,
+				)
+				self.assertEqual(self.amounts(), (7, 33.123, 0, [payment]))
+				self.assert_origin_warning(True)
+			self.assertEqual(sum(call.args[0].source_name == payment for call in classify.call_args_list), 1)
+
 	def check_legacy_prior_system_tender(self, rebuild):
 		from kamra.patches.v40 import backfill_charge_ledger
 
@@ -243,7 +273,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
 		credit = ledger.original_payment_credit(self.window, payment).name
 		self.assertEqual(
-			frappe.db.get_value("Folio Ledger Entry", credit, "description"), f"Advance receipt: {mode}"
+			frappe.db.get_value("Folio Ledger Entry", credit, "description"), f"Verified advance receipt: {mode}"
 		)
 		self.assertEqual(self.amounts(), (7, 33.123, 0, []))
 		if rebuild:
@@ -311,7 +341,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 			self.assertEqual(self.amounts(), (7, 33.123, 0, []))
 			self.assertEqual(
 				frappe.db.get_value("Folio Ledger Entry", credit, "description"),
-				"Advance receipt: Prior-system advance",
+				"Verified advance receipt: Prior-system advance",
 			)
 
 	def check_rebuilt_desk_credit(self, key):
@@ -328,7 +358,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 			rebuilt = ledger.original_payment_credit(self.window, payment).name
 			self.assertEqual(
 				frappe.db.get_value("Folio Ledger Entry", rebuilt, "description"),
-				"Advance receipt: Cash" if key else ledger.UNVERIFIED_ADVANCE,
+				"Verified advance receipt: Cash" if key else ledger.UNVERIFIED_ADVANCE,
 			)
 			self.assertEqual(self.amounts(), (9, 33.123, 0, [] if key else [payment]))
 			self.assert_origin_warning(not key)
