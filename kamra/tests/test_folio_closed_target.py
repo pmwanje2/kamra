@@ -69,9 +69,13 @@ class FolioClosedTargetTestCase(AuditTestCase):
 		self.assertFalse(frappe.get_doc("Folio", closed).charges,
 		                 "the invoiced folio must stay frozen")
 		rooms = frappe.get_all(
-			"Folio Charge", filters={"reservation": res.name, "charge_type": "Room"},
-			fields=["parent", "posting_date"])
-		self.assertEqual(sorted(str(r.posting_date) for r in rooms), [d(-2), d(-1)])
+			"Folio Charge",
+			filters={"reservation": res.name, "charge_type": "Room"},
+			fields=["parent", "stay_date", "posting_date"],
+		)
+		# R14: a late charge keeps its service night and bills on the open business date.
+		self.assertEqual(sorted(str(r.stay_date) for r in rooms), [d(-2), d(-1)])
+		self.assertEqual([str(r.posting_date) for r in rooms], [TODAY, TODAY])
 		for r in rooms:
 			self.assertNotEqual(r.parent, closed)
 			self.assertEqual(

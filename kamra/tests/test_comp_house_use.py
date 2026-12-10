@@ -283,7 +283,7 @@ class CrossReportConsistencyTests(AuditTestCase):
 	def test_the_nights_posted_are_the_plans_prices(self):
 		posted = [round(flt(c.amount), 2) for res in self.stays
 		          for c in frappe.get_all("Folio Charge", filters={
-				"reservation": res.name, "charge_type": "Room", "posting_date": YESTERDAY},
+				"reservation": res.name, "charge_type": "Room", "stay_date": YESTERDAY},
 			fields=["amount"])]
 		self.assertEqual(posted, [1000, 1500, 0, 0])
 

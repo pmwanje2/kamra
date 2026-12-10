@@ -7,7 +7,14 @@ import frappe
 
 from kamra import folio, ledger, shares
 from kamra.tests.audit_fixtures import (
-	TODAY, AuditTestCase, charges, d, make_guest, make_property, make_reservation, make_room,
+	TODAY,
+	AuditTestCase,
+	charges,
+	d,
+	make_guest,
+	make_property,
+	make_reservation,
+	make_room,
 	make_room_type,
 )
 
@@ -70,5 +77,5 @@ class ShareBillingR5Tests(AuditTestCase):
 				for stay in (a, b):
 					self.assertFalse(stay.reload().share_group_id)
 					self.assertTrue(folio.post_room_night(stay, d(1)))
-					self.assertEqual({str(r.posting_date): Decimal(str(r.amount)) for r in charges(stay.name, "Room")}[d(1)],
+					self.assertEqual({str(r.stay_date): Decimal(str(r.amount)) for r in charges(stay.name, "Room")}[d(1)],
 					                 Decimal(rate))

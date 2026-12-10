@@ -298,7 +298,7 @@ class GroupBillingTestCase(AuditTestCase):
 		self.assertEqual(out["nights_posted"], [TODAY, d(1)])
 		bill = frappe.db.get_value("Folio", {"group_booking": gb.name, "folio_type": "Group"})
 		routed = [c for c in frappe.get_doc("Folio", bill).charges
-		          if c.reservation == r2.name and str(c.posting_date) in out["nights_posted"]]
+		          if c.reservation == r2.name and str(c.stay_date) in out["nights_posted"]]
 		self.assertEqual(len([c for c in routed if c.charge_type == "Room"]), 2)
 		self.assertGreater(out["amount"], 0)
 		self.assertAlmostEqual(out["amount"], sum(c.total for c in routed), 2)
