@@ -36,7 +36,7 @@ def _is_opening(mode, reference):
 
 def _classification(row, tenders):
 	mode = row.get("mode") or ""
-	if row.get("opening_original") or _is_opening(mode, row.get("reference")):
+	if row.get("opening_original", _is_opening(mode, row.get("reference"))):
 		return None
 	if row.get("transferred_from") or row.get("transferred_to") or row.get("transfer_group_key"):
 		return "folio_transfer"
@@ -62,12 +62,73 @@ def _underlying_tender(row, tenders, *, ignore_transfer_class=False):
 	return "mobile_money" if result in ("instant", "upi") else result
 
 
+def _opening_credits(names):
+	"""Resolve each credit's posted origin, including ancestors outside the report dates."""
+	from kamra.ledger import OPENING_DEPOSIT
+
+	if not names:
+		return set()
+	rows = frappe.db.sql(
+		"""
+		WITH RECURSIVE sources(receipt, name, parent) AS (
+			SELECT name, name, parent FROM `tabFolio Payment` WHERE name IN %(names)s
+			UNION DISTINCT
+			SELECT s.receipt, orig.name, orig.parent FROM sources s
+			JOIN `tabFolio Payment` p ON p.name=s.name
+			JOIN `tabFolio Payment` orig ON orig.name=p.repost_of AND orig.parent=s.parent
+			UNION DISTINCT
+			SELECT s.receipt, orig.name, orig.parent FROM sources s
+			JOIN `tabFolio Payment` dest ON dest.name=s.name AND dest.amount>0
+			JOIN `tabFolio Payment` src ON src.transfer_group_key=dest.transfer_group_key
+				AND src.parent=dest.transferred_from AND src.transferred_to=s.parent AND src.amount<0
+			JOIN `tabFolio Payment` orig ON orig.parent=src.parent
+				AND SUBSTRING_INDEX(src.transfer_group_key, ':', 2)=CONCAT('PT:', orig.name)
+			JOIN `tabFolio` f ON f.name=src.parent
+			JOIN `tabFolio` target ON target.name=s.parent AND target.property=f.property
+		)
+		SELECT s.receipt, p.mode, p.reference, e.name, e.description
+		FROM sources s JOIN `tabFolio Payment` p ON p.name=s.name
+		LEFT JOIN `tabFolio Ledger Entry` e ON e.folio=s.parent AND e.source_doctype='Folio Payment'
+			AND e.source_name=s.name AND e.credit>0
+		""",
+		{"names": tuple(names)},
+	)
+	# Legacy and ERP receipts can predate the payment ledger.
+	return {
+		receipt
+		for receipt, mode, ref, entry, description in rows
+		if description == OPENING_DEPOSIT or (not entry and _is_opening(mode, ref))
+	}
+
+
+def _opening_debit(row, snapshots):
+	from kamra.corrections import posted_payment_action
+	from kamra.ledger import VERIFIED_PAYOUT, posted_payment_snapshots
+
+	if row.reversed_credit or row.has_repost:
+		return True
+	if row.debit_description == VERIFIED_PAYOUT:
+		return False
+	action = posted_payment_action(row, row.debit_description)
+	if action is None and len(row.correction_signature or "") == 64:
+		if row.parent not in snapshots:
+			snapshots[row.parent] = posted_payment_snapshots(row.parent)
+		action = posted_payment_action(row, snapshots[row.parent].get(row.name, {}).get("reference"))
+	if action is None:
+		# Older unjournaled corrections have only the link to the original receipt.
+		return not row.debit_entry and not row.correction_signature
+	return action in ("reverse_payment", "reclassify_tender")
+
+
 def _desk_rows(property_name, start, end):
-	from frappe.query_builder.functions import Coalesce
+	from frappe.query_builder.functions import Coalesce, Concat
 
 	payment = frappe.qb.DocType("Folio Payment")
 	folio = frappe.qb.DocType("Folio")
 	original = payment.as_("original")
+	debit = frappe.qb.DocType("Folio Ledger Entry").as_("debit")
+	credit = frappe.qb.DocType("Folio Ledger Entry").as_("credit")
+	repost = payment.as_("repost")
 	link = original.name == payment.refund_of
 	meta = frappe.get_meta("Folio Payment")
 	for field in ("reversal_of", "reverses_payment"):
@@ -78,8 +139,6 @@ def _desk_rows(property_name, start, end):
 				reversal |= original.payment_entry == target
 			link |= (Coalesce(payment.refund_of, "") == "") & (Coalesce(target, "") != "") & reversal
 
-	# The original can precede the report period. Classify its stored mode and
-	# reference in Python with the same predicate as the posting itself.
 	rows = (
 		frappe.qb.from_(payment)
 		.left_join(original)
@@ -89,6 +148,29 @@ def _desk_rows(property_name, start, end):
 			& (original.parent == payment.parent)
 			& (original.parenttype == "Folio")
 			& link
+		)
+		.left_join(debit)
+		.on(
+			(payment.amount < 0)
+			& (debit.folio == payment.parent)
+			& (debit.source_doctype == "Folio Payment")
+			& (debit.source_name == payment.name)
+			& (debit.debit > 0)
+		)
+		.left_join(credit)
+		.on(
+			(credit.name == debit.reversal_of)
+			& (credit.folio == payment.parent)
+			& (credit.source_doctype == "Folio Payment")
+			& (credit.source_name == payment.refund_of)
+			& (credit.credit > 0)
+		)
+		.left_join(repost)
+		.on(
+			(payment.amount < 0)
+			& (repost.parent == payment.parent)
+			& (repost.repost_of == payment.refund_of)
+			& (repost.idempotency_key == Concat(payment.idempotency_key, ":repost"))
 		)
 		.join(folio)
 		.on(folio.name == payment.parent)
@@ -100,8 +182,15 @@ def _desk_rows(property_name, start, end):
 			payment.transferred_to,
 			payment.transfer_group_key,
 			payment.name,
-			original.mode.as_("original_mode"),
-			original.reference.as_("original_reference"),
+			payment.parent,
+			payment.refund_of,
+			payment.correction_signature,
+			original.name.as_("original_name"),
+			debit.name.as_("debit_entry"),
+			debit.posted_by,
+			debit.description.as_("debit_description"),
+			credit.name.as_("reversed_credit"),
+			repost.name.as_("has_repost"),
 		)
 		.where(
 			(payment.parenttype == "Folio")
@@ -110,12 +199,18 @@ def _desk_rows(property_name, start, end):
 		)
 		.run(as_dict=True)
 	)
+	opening = _opening_credits({row.name if row.amount > 0 else row.original_name for row in rows} - {None})
+	snapshots = {}
 	# A linked ERP entry may cover multiple positive rows. Count its correction once.
 	postings = {}
 	for row in rows:
 		posting = postings.setdefault(row.name, row)
-		if _is_opening(row.original_mode, row.original_reference):
-			posting["opening_original"] = True
+		if row.amount > 0:
+			posting["opening_original"] = row.name in opening and not row.transfer_group_key
+		elif row.original_name:
+			posting["opening_original"] = bool(posting.get("opening_original")) or (
+				row.original_name in opening and _opening_debit(row, snapshots)
+			)
 	return postings.values()
 
 
@@ -159,6 +254,11 @@ def _outlet_summary(property_name, start, end):
 		amounts = {
 			field: outlet_checks._amount(row, field, places) for field, _, _ in _OUTLET_TOTALS if field in row
 		}
+		defaulted = row.get("defaulted_amount_fields", ())
+		if not isinstance(defaulted, (list, tuple)) or not all(
+			isinstance(field, str) and field.strip() for field in defaulted
+		):
+			raise outlet_checks.InvalidOutletResponse("Invalid defaulted amount fields.")
 		for field in ("conflicting_profiles", "defaulted_amount_fields"):
 			if field in row:
 				amounts[field] = row[field]
