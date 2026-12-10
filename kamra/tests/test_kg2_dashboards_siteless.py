@@ -793,3 +793,27 @@ class TestKG2DashboardsSiteless(RateMatrixHarness):
 		self.assertEqual(empty["totals"]["properties"], 0)
 		self.assertEqual(empty["totals"]["revenue_today"], 0)
 		self.assertIsNone(empty["totals"]["currency"])
+
+	def test_portfolio_dashboard_enforces_92_day_range_limit(self):
+		self._seed_single_property()
+		long_day = _make_period(
+			"Hotel A",
+			"2025-12-01",
+			"2026-12-08",
+			id="day",
+			currency="USD",
+			open_day="2026-12-09",
+			physical=3730,
+			ooo=0,
+			oos=0,
+			sold=100,
+			occupied=100,
+			earned=10000.0,
+			billed=10000.0,
+		)
+		self.period_table[("Hotel A", "2025-12-01", "2026-12-08")] = long_day
+		with self.assertRaisesRegex(self.frappe.ValidationError, "92 days or less"):
+			self.dashboards.portfolio_dashboard("2026-12-08", from_date="2025-12-01")
+
+		with self.assertRaisesRegex(self.frappe.ValidationError, "before the start date"):
+			self.dashboards.portfolio_dashboard("2026-12-01", from_date="2026-12-08")
