@@ -225,9 +225,140 @@ class TestFixedRateBridgedTaxBasisAndEmptyApprovers(RateMatrixHarness):
 		entry = self.fixed_rate._entry(self.prop, self.rt, Decimal("118000"), "gross", False, 2)
 		self.assertEqual(entry, Decimal("100000.00"))
 
-		# Even if Property.rates_include_tax lags behind ERP, determined ERP inclusive=False governs
-		entry_override = self.fixed_rate._entry(self.prop, self.rt, Decimal("118000"), "gross", True, 2)
-		self.assertEqual(entry_override, Decimal("100000.00"))
+	def test_p3_02_bridged_erp_property_basis_conflict_refuses_consistently_in_entry_plan_and_options(self):
+		# Property is tax-inclusive (rates_include_tax=1), ERP template says exclusive (inclusive=False).
+		# _entry must NOT silently turn gross 118,000 into 100,000 while plan_fixed_rate locks on inclusive basis.
+		self.docs[("Property", self.prop)]["rates_include_tax"] = 1
+		self._enable_bridged_tax({"label": "VAT", "rate": 18, "inclusive": False, "determined": True})
+
+		with self.assertRaises(ValidationError) as ctx_entry:
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("118000"), "gross", True, 2)
+		msg = str(ctx_entry.exception)
+		self.assertIn("KMR-RATE-003", msg)
+		self.assertIn("Finance", msg)
+		self.assertIn("Nothing was booked", msg)
+		self.assertIsNone(FORBIDDEN_VENDOR_RE.search(msg), msg)
+
+		with self.assertRaises(ValidationError) as ctx_plan:
+			self.fixed_rate.plan_fixed_rate(
+				self.prop,
+				self.rt,
+				None,
+				"2026-12-10",
+				"2026-12-11",
+				amount=118000,
+				currency="UGX",
+				basis="gross",
+				adults=2,
+				children=0,
+				meal_plan=None,
+				business_date="2026-12-10",
+			)
+		self.assertIn("KMR-RATE-003", str(ctx_plan.exception))
+
+		opts = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertEqual(opts["tax_basis"]["determined"], False)
+		self.assertEqual(opts["tax_basis"]["inclusive"], True)
+
+		# Reverse conflict: property exclusive, ERP determined inclusive -> also refuses with KMR-RATE-003
+		self.docs[("Property", self.prop)]["rates_include_tax"] = 0
+		self._enable_bridged_tax({"label": "VAT", "rate": 18, "inclusive": True, "determined": True})
+		with self.assertRaises(ValidationError) as ctx_rev:
+			self.fixed_rate._entry(self.prop, self.rt, Decimal("100000"), "net", False, 2)
+		self.assertIn("KMR-RATE-003", str(ctx_rev.exception))
+		self.assertIn("Nothing was booked", str(ctx_rev.exception))
+		opts_rev = self.fixed_rate.booking_options_for_rates(self.prop)
+		self.assertEqual(opts_rev["tax_basis"]["determined"], False)
+		self.assertEqual(opts_rev["tax_basis"]["inclusive"], False)
+
+	def test_p3_03_options_tax_basis_rejects_nan_infinity_and_negative_rates(self):
+		for bad_rate in (float("nan"), float("inf"), float("-inf"), "NaN", "Infinity", "-Infinity", "1e400", -5):
+			with self.subTest(bad_rate=bad_rate):
+				self._enable_bridged_tax({"label": "VAT", "rate": bad_rate, "inclusive": True, "determined": True})
+				opts = self.fixed_rate.booking_options_for_rates(self.prop)
+				tb = opts["tax_basis"]
+				self.assertFalse(tb["determined"])
+				self.assertEqual(tb["rate"], 0.0)
+				self.assertEqual(tb["label"], "")
+				self.assertTrue(tb["inclusive"])
+
+				with self.assertRaises(ValidationError) as ctx:
+					self.fixed_rate._entry(self.prop, self.rt, Decimal("600543"), "net", True, 2)
+				self.assertIn("KMR-RATE-003", str(ctx.exception))
+
+	def test_p2_01_property_locale_guards_tax_basis_errors_and_scrubs_message_log(self):
+		import sys
+		from unittest.mock import Mock
+
+		from kamra.tests.test_settlement_book_rate import Row, load_functions
+
+		for exc_cls, exc_msg, rates_inc in (
+			(ValidationError, "HSP-TAX-002: Missing sales tax template", 1),
+			(PermissionDenied, "HSP-TAX-002: Tax bridge permission denied", 0),
+		):
+			with self.subTest(exc=exc_cls.__name__, rates_include_tax=rates_inc):
+				msg_log = ["existing-notice"]
+
+				def failing_tax_basis(_prop):
+					msg_log.append("HSP-TAX-002 leaked toast")
+					raise exc_cls(exc_msg)
+
+				prop_doc = Row(name=self.prop, currency="UGX", locale="en-UG", rates_include_tax=rates_inc)
+				fake_frappe = SimpleNamespace(
+					ValidationError=ValidationError,
+					PermissionError=PermissionDenied,
+					local=SimpleNamespace(message_log=msg_log),
+					get_cached_doc=lambda dt, name: prop_doc,
+					throw=lambda m, e=ValidationError: (_ for _ in ()).throw(e(m)),
+					_=str,
+				)
+				pack = Mock()
+				pack.locale.return_value = {"currency": "UGX", "locale": "en-UG", "currency_symbol": "UGX "}
+				pack.fnb_tax_rate.return_value = 0
+
+				loc_mod = SimpleNamespace(
+					front_desk_vocabulary=lambda _p, _prop: {
+						"payment_modes": ["Cash"],
+						"outlet_payment_modes": ["Cash"],
+						"foreign_cash_mode": None,
+						"cash_fx_posting_mode": None,
+					},
+					integrations=lambda _p: {},
+					pack_for=lambda _prop: pack,
+					services_tax_rate=lambda _p, _prop: 0,
+					tender_choices=lambda _prop, cash_fx_allowed=False: [],
+				)
+				cashier_mod = SimpleNamespace(
+					cashier_allowed_modes=lambda _prop: None,
+					cashier_mode_is_allowed=lambda mode, allowed: bool(mode),
+				)
+				modules = {
+					"kamra.erp_bridge": SimpleNamespace(erp_determines_tax=lambda: True),
+					"kamra.localization": loc_mod,
+					"kamra.masters": SimpleNamespace(desk_vocabulary=lambda: {}),
+					"kamra.pricing": SimpleNamespace(tax_basis=failing_tax_basis),
+					"kamra.settings": SimpleNamespace(
+						get_setting=lambda _p, _k, default=None: default,
+						list_setting=lambda _p, _k: ["USD"],
+					),
+					"kamra.cashier": cashier_mod,
+				}
+				ns = {"frappe": fake_frappe, "_": str, "cint": int, "_FNB_WORDS": ()}
+				load_functions("api.py", "property_locale", ns)
+
+				with patch.dict(sys.modules, modules):
+					out = ns["property_locale"](self.prop)
+
+				# Prior message_log preserved, leaked bridge error scrubbed
+				self.assertEqual(msg_log, ["existing-notice"])
+				self.assertIs(out["rates_include_tax"], bool(rates_inc))
+				tb = out["tax_basis"]
+				self.assertIsInstance(tb, dict)
+				self.assertIs(tb["determined"], False)
+				self.assertIs(tb["inclusive"], bool(rates_inc))
+				self.assertEqual(tb["rate"], 0)
+				self.assertEqual(tb["source"], "property")
+				self.assertIn("HSP-TAX-002", tb["reason"])
 
 	def test_p0_04_bridged_determined_zero_percent_is_valid(self):
 		self._enable_bridged_tax({"label": "VAT", "rate": 0, "inclusive": True, "determined": True})

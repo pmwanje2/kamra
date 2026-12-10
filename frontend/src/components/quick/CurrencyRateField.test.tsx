@@ -4,7 +4,12 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { TaxBasis } from "../../lib/api"
 import type { Preview, PriceCurrency, RateReason } from "../../lib/quickReservation"
-import CurrencyRateField, { type RateLine } from "./CurrencyRateField"
+import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./CurrencyRateField"
+
+const mockLocaleState = vi.hoisted(() => ({
+  rates_include_tax: true as boolean | undefined,
+  tax_basis: null as TaxBasis | null,
+}))
 
 vi.mock("../../lib/money", async (original) => {
   const money = await original<typeof import("../../lib/money")>()
@@ -15,7 +20,8 @@ vi.mock("../../lib/money", async (original) => {
     currency_symbol: "UGX ",
     decimals: 0,
     currency_decimals: { UGX: 0, USD: 2, GBP: 2, EUR: 2 },
-    tax_basis: null,
+    rates_include_tax: mockLocaleState.rates_include_tax,
+    tax_basis: mockLocaleState.tax_basis,
   })
   return { ...money, locale, useLocale: locale }
 })
@@ -35,6 +41,8 @@ let root: Root
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockLocaleState.rates_include_tax = true
+  mockLocaleState.tax_basis = null
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   host = document.createElement("div")
   document.body.append(host)
@@ -80,7 +88,7 @@ function renderHarness(props: {
         line={line}
         home={props.home ?? "UGX"}
         currencies={props.currencies ?? CURRENCIES}
-        inclusive={props.inclusive ?? true}
+        inclusive={props.inclusive}
         preview={props.preview}
         reasons={props.reasons ?? REASONS}
         publishedRate={props.publishedRate}
@@ -198,6 +206,7 @@ it("P3-02: switching currency before Pencil previews published rate in chosen cu
   const onLineChange = vi.fn()
   const h = renderHarness({
     initial: { id: 1, supervisor: "", pin: "" },
+    inclusive: true,
     publishedRate: 629768,
     onLineChange,
   })
@@ -275,11 +284,36 @@ it("P0-04 UI: labels tax basis select with ERP tax_basis ('incl. VAT 18%' / 'exc
   const basisSelect2 = host.querySelector('select[aria-label="Tax basis"]') as HTMLSelectElement
   expect((basisSelect2.querySelector('option[value="gross"]') as HTMLOptionElement).textContent).toBe("incl. VAT 18%")
   expect((basisSelect2.querySelector('option[value="net"]') as HTMLOptionElement).textContent).toBe("excl. VAT 18%")
+  // Fractional tax rate (e.g. 16.5%) formats cleanly via Intl.NumberFormat without .toFixed(2)
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const h3 = renderHarness({
+    initial: {
+      id: 3,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 110.5,
+        currency: "GBP",
+        basis: "gross",
+        reason_code: "",
+        note: "",
+      },
+    },
+    taxBasis: { label: "VAT", rate: 16.5, inclusive: true, determined: true },
+  })
+  await h3.mount()
+  const basisSelect3 = host.querySelector('select[aria-label="Tax basis"]') as HTMLSelectElement
+  expect((basisSelect3.querySelector('option[value="gross"]') as HTMLOptionElement).textContent).toBe("incl. VAT 16.5%")
+  expect((basisSelect3.querySelector('option[value="net"]') as HTMLOptionElement).textContent).toBe("excl. VAT 16.5%")
 })
 
-it("P0-04 UI: when tax_basis.determined is false, disables the mismatched basis option with KMR-RATE-003 explanation", async () => {
-  // Inclusive property -> net ("excl.") is mismatched and disabled
-  const inclusiveHarness = renderHarness({
+it("P0-04 / P2-1 UI: real undetermined bridge shape (determined: 0, inclusive: 0) on inclusive property keeps incl. enabled and disables excl. with KMR-RATE-003", async () => {
+  // Real shipped bridge returns { label: "Sales tax not set up", rate: 0, inclusive: 0, determined: 0 }.
+  // Case 1: inclusive prop omitted (as in BookingDialog before wiring) with loc.rates_include_tax = true
+  mockLocaleState.rates_include_tax = true
+  mockLocaleState.tax_basis = { label: "Sales tax not set up", rate: 0, inclusive: 0, determined: 0 }
+  const omittedPropHarness = renderHarness({
     initial: {
       id: 1,
       supervisor: "",
@@ -292,8 +326,38 @@ it("P0-04 UI: when tax_basis.determined is false, disables the mismatched basis 
         note: "",
       },
     },
+    inclusive: undefined,
+    taxBasis: undefined,
+  })
+  await omittedPropHarness.mount()
+
+  const selectOmitted = host.querySelector('select[aria-label="Tax basis"]') as HTMLSelectElement
+  const grossOmitted = selectOmitted.querySelector('option[value="gross"]') as HTMLOptionElement
+  const netOmitted = selectOmitted.querySelector('option[value="net"]') as HTMLOptionElement
+  expect(grossOmitted.disabled).toBe(false)
+  expect(netOmitted.disabled).toBe(true)
+  expect(netOmitted.title).toContain("KMR-RATE-003")
+  expect(host.textContent).toContain("Enter the rate tax-inclusive")
+  expect(host.textContent).not.toContain("Enter the rate tax-exclusive")
+
+  // Case 2: inclusive={true} explicitly passed with real bridge { determined: false, inclusive: false }
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const inclusiveHarness = renderHarness({
+    initial: {
+      id: 2,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 600000,
+        currency: "UGX",
+        basis: "gross",
+        reason_code: "",
+        note: "",
+      },
+    },
     inclusive: true,
-    taxBasis: { label: "", rate: 0, inclusive: true, determined: false },
+    taxBasis: { label: "Sales tax not set up", rate: 0, inclusive: false, determined: false },
   })
   await inclusiveHarness.mount()
 
@@ -303,14 +367,15 @@ it("P0-04 UI: when tax_basis.determined is false, disables the mismatched basis 
   expect(grossInc.disabled).toBe(false)
   expect(netInc.disabled).toBe(true)
   expect(netInc.title).toContain("KMR-RATE-003")
-  expect(host.textContent).toContain("KMR-RATE-003")
+  expect(host.textContent).toContain("Enter the rate tax-inclusive")
 
-  // Exclusive property -> gross ("incl.") is mismatched and disabled
+  // Case 3: Exclusive property -> gross ("incl.") is mismatched and disabled
   await act(async () => root.unmount())
   root = createRoot(host)
+  mockLocaleState.rates_include_tax = false
   const exclusiveHarness = renderHarness({
     initial: {
-      id: 2,
+      id: 3,
       supervisor: "",
       pin: "",
       fixed_rate: {
@@ -322,7 +387,7 @@ it("P0-04 UI: when tax_basis.determined is false, disables the mismatched basis 
       },
     },
     inclusive: false,
-    taxBasis: { label: "", rate: 0, inclusive: false, determined: false },
+    taxBasis: { label: "Sales tax not set up", rate: 0, inclusive: false, determined: false },
   })
   await exclusiveHarness.mount()
 
@@ -332,5 +397,94 @@ it("P0-04 UI: when tax_basis.determined is false, disables the mismatched basis 
   expect(grossExc.disabled).toBe(true)
   expect(netExc.disabled).toBe(false)
   expect(grossExc.title).toContain("KMR-RATE-003")
-  expect(host.textContent).toContain("KMR-RATE-003")
+  expect(host.textContent).toContain("Enter the rate tax-exclusive")
+})
+
+it("P2-3: switching UGX 350,000 -> USD with stale UGX preview does not render '1 USD = 1 UGX', stale -44.4%, or stale sign-off", async () => {
+  const staleUgxPreview: Preview = {
+    currency: "UGX",
+    home_currency: "UGX",
+    fx_rate: 1,
+    fx_date: "2026-12-10",
+    nightly: [{ entry: 350000, published: 629768 }],
+    cut_pct: 44.4,
+    needs_supervisor: true,
+    supervisors: [{ user: "gm@tankhill.local", full_name: "General Manager" }],
+  }
+  const h = renderHarness({
+    initial: {
+      id: 1,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350000,
+        currency: "UGX",
+        basis: "gross",
+        reason_code: "",
+        note: "",
+      },
+    },
+    inclusive: true,
+    preview: staleUgxPreview,
+    publishedRate: 629768,
+  })
+  await h.mount()
+
+  // Before switch: UGX preview is live -> shows -44.4% and Manager PIN, hides home Locked rate
+  expect(host.textContent).toContain("−44.4%")
+  expect(host.querySelector('input[aria-label="Manager PIN"]')).not.toBeNull()
+  expect(host.textContent).not.toContain("Locked rate:")
+
+  // Switch currency UGX -> USD while the same stale UGX preview prop remains passed in
+  const currencySelect = host.querySelector('select[aria-label="Currency"]') as HTMLSelectElement
+  await act(async () => setSelectValue(currencySelect, "USD"))
+
+  expect(h.getLine().fixed_rate?.currency).toBe("USD")
+  expect(h.getLine().fixed_rate?.amount).toBe(0)
+  expect(host.textContent).not.toContain("1 USD = 1 UGX")
+  expect(host.textContent).not.toContain("Locked rate:")
+  expect(host.textContent).not.toContain("−44.4%")
+  expect(host.querySelector('input[aria-label="Manager PIN"]')).toBeNull()
+  expect(host.querySelector('select[aria-label="Reason code"]')).toBeNull()
+  const rateInput = host.querySelector('input[type="number"]') as HTMLInputElement
+  expect(rateInput.placeholder).toContain("Published: USD 150.00")
+
+  // Even after typing a USD amount before the new USD quote returns, stale UGX preview must stay suppressed
+  await act(async () => setInputValue(rateInput, "150"))
+  expect(host.textContent).not.toContain("1 USD = 1 UGX")
+  expect(host.textContent).not.toContain("Locked rate:")
+  expect(host.textContent).not.toContain("−44.4%")
+  expect(host.querySelector('input[aria-label="Manager PIN"]')).toBeNull()
+})
+
+it("P3-5: FixedRateSignOff forwards onBlockedChange when supervisors list is empty", async () => {
+  const onBlockedChange = vi.fn()
+  const line: RateLine = {
+    id: 1,
+    supervisor: "",
+    pin: "",
+    fixed_rate: {
+      amount: 100,
+      currency: "USD",
+      basis: "gross",
+      reason_code: "RATE-PROMO",
+      note: "",
+    },
+  }
+  await act(async () =>
+    root.render(
+      <FixedRateSignOff
+        line={line}
+        preview={{ currency: "USD", needs_supervisor: true, supervisors: [] }}
+        reasons={REASONS}
+        canSetRate={false}
+        change={() => {}}
+        onBlockedChange={onBlockedChange}
+      />,
+    ),
+  )
+
+  expect(host.textContent).toContain("KMR-PIN-001")
+  expect(host.querySelector('[data-blocked="true"]')).not.toBeNull()
+  expect(onBlockedChange).toHaveBeenCalledWith(true)
 })
