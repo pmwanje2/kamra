@@ -92,6 +92,7 @@ import FolioView from "../src/screens/FolioView"
 import RowCorrection from "../src/components/RowCorrection"
 import { adoptUiLocale } from "../src/lib/money"
 import { setLang } from "../src/lib/dir"
+import { ensureDictionary } from "../src/lib/locales"
 
 const FRONTEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -2008,6 +2009,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
 
     // 3. Arabic RTL layout check with KWD 3dp and ltr monetary isolation
     adoptUiLocale(KWD_LOCALE)
+    await ensureDictionary("ar")
     setLang("ar")
     document.documentElement.dir = "rtl"
     rpc.mockReset().mockImplementation(async (method: string) => {
