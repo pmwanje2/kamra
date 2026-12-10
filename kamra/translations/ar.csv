@@ -3316,3 +3316,4 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,سيتم ترحيل مخصص الباقة المستهلك ({0}: {1}) إلى الفاتورة كرسوم زيادة.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,ستنتقل إضافة الباقة ({0}: {1}) إلى {2} لتتوافق مع الإقامة الأقصر.
 Service Night,ليلة الإقامة
+KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,KMR-DEP-001: في هذا الفندق، يتم استرداد مبلغ التأمين عبر طلب استرداد. استخدم التأمين ← طلب استرداد؛ ويوافق عليه شخص ثانٍ. لم يُدفع أي مبلغ.
