@@ -73,4 +73,22 @@ describe("K-TENDER frontend/src/lib/tender", () => {
       currency: "UGX",
     })
   })
+
+  it("P2-2: resolveWalkInTender promotes standalone Cash + foreign preferred currency to Foreign Cash", () => {
+    const standaloneModes = [
+      { mode: "Cash", currencies: ["UGX", "USD"], useForeignCash: true },
+      { mode: "Card", currencies: ["UGX"] },
+      { mode: "Foreign Cash", currencies: ["USD"] },
+    ]
+    const rates = { USD: 4198.45 }
+    expect(
+      resolveWalkInTender(standaloneModes, "UGX", { mode: "", currency: "" }, "USD", rates),
+    ).toEqual({ mode: "Foreign Cash", currency: "USD" })
+    expect(
+      resolveWalkInTender(standaloneModes, "UGX", { mode: "Cash", currency: "" }, "USD", rates),
+    ).toEqual({ mode: "Foreign Cash", currency: "USD" })
+    expect(
+      resolveWalkInTender(standaloneModes, "UGX", { mode: "Cash", currency: "UGX" }, "USD", rates),
+    ).toEqual({ mode: "Cash", currency: "UGX" })
+  })
 })

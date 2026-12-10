@@ -23,7 +23,9 @@ const mockState = vi.hoisted(() => ({
     { mode: "Card", currencies: ["UGX"] },
     { mode: "Bank Transfer", currencies: ["UGX", "USD"] },
     { mode: "Mobile Money", currencies: ["UGX"] },
-  ],
+  ] as { mode: string; currencies: string[] }[] | null,
+  paymentModes: ["Cash", "Card", "Bank Transfer", "Mobile Money"],
+  cashFxPostingMode: undefined as string | null | undefined,
   paymentTenderTypes: {
     Cash: "Cash",
     "Foreign Cash": "Foreign Cash",
@@ -71,8 +73,9 @@ vi.mock("../../lib/money", async (original) => {
     currency_symbol: "UGX ",
     decimals: 0,
     currency_decimals: { UGX: 0, USD: 2, EUR: 2, GBP: 2 },
-    payment_modes: ["Cash", "Card", "Bank Transfer", "Mobile Money"],
+    payment_modes: mockState.paymentModes,
     payment_tender_types: mockState.paymentTenderTypes,
+    cash_fx_posting_mode: mockState.cashFxPostingMode,
     tender_modes: mockState.tenderModes,
     fx_currencies: ["USD"],
   })
@@ -95,6 +98,8 @@ beforeEach(() => {
       stale: false,
     },
   ]
+  mockState.paymentModes = ["Cash", "Card", "Bank Transfer", "Mobile Money"]
+  mockState.cashFxPostingMode = undefined
   mockState.tenderModes = [
     { mode: "Cash", currencies: ["UGX", "USD"] },
     { mode: "Card", currencies: ["UGX"] },
@@ -137,41 +142,32 @@ const BASE_OPTIONS = {
 async function renderDrawer(props: {
   initial: Stay
   previews?: (Preview | undefined)[]
-  onBlockedChange?: (blocked: boolean) => void
 }) {
   let latest = props.initial
+  let updateStay!: (patch: Partial<Stay>) => void
   function Harness() {
     const [stay, setStay] = useState<Stay>(props.initial)
     latest = stay
-    const Drawer = MoreDetailsDrawer as unknown as React.ComponentType<{
-      stay: Stay
-      options: Options | null
-      previews: (Preview | undefined)[]
-      change: (patch: Partial<Stay>) => void
-      onBlockedChange?: (blocked: boolean) => void
-    }>
+    updateStay = (patch) => setStay((prev) => ({ ...prev, ...patch }))
     return (
-      <Drawer
+      <MoreDetailsDrawer
         stay={stay}
         options={BASE_OPTIONS}
         previews={props.previews ?? []}
         change={(patch) => setStay((prev) => ({ ...prev, ...patch }))}
-        onBlockedChange={props.onBlockedChange}
       />
     )
   }
   await act(async () => {
     root.render(<Harness />)
   })
-  return { getStay: () => latest }
+  return { getStay: () => latest, updateStay }
 }
 
 describe("K-TENDER MoreDetailsDrawer (P1-04, P2-02, P1-06)", () => {
-  it("P1-04: Card, Instant, and Bank Transfer show Reference input and block submit until non-blank", async () => {
-    const blockedStates: boolean[] = []
+  it("P1-04: Card, Instant, and Bank Transfer show Reference input and mark invalid until non-blank", async () => {
     const { getStay } = await renderDrawer({
       initial: makeWalkInStay({ payment_mode: "Card", currency: "UGX", payment_amount: 100000 }),
-      onBlockedChange: (b) => blockedStates.push(b),
     })
 
     const refInput = host.querySelector<HTMLInputElement>('input[aria-label="Reference"]')
@@ -179,30 +175,29 @@ describe("K-TENDER MoreDetailsDrawer (P1-04, P2-02, P1-06)", () => {
     expect(refInput?.required).toBe(true)
     expect(refInput?.getAttribute("aria-invalid")).toBe("true")
     expect(host.textContent).toContain("Enter the transaction reference")
-    expect(blockedStates.at(-1)).toBe(true)
 
-    // Whitespace-only still blocks submit
+    // Whitespace-only remains invalid
     await act(async () => {
       setInputValue(refInput!, "   ")
     })
-    expect(blockedStates.at(-1)).toBe(true)
+    expect(refInput?.getAttribute("aria-invalid")).toBe("true")
+    expect(host.textContent).toContain("Enter the transaction reference")
 
-    // Non-blank reference clears error and unblocks submit
+    // Non-blank reference clears error
     await act(async () => {
       setInputValue(refInput!, "AUTH-4455")
     })
     expect((getStay() as Stay & { payment_reference?: string }).payment_reference).toBe("AUTH-4455")
-    expect(blockedStates.at(-1)).toBe(false)
+    expect(refInput?.getAttribute("aria-invalid")).toBe("false")
     expect(host.textContent).not.toContain("Enter the transaction reference")
 
-    // Switching to Cash hides Reference input and stays unblocked
+    // Switching to Cash hides Reference input
     const cashBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Cash")
     expect(cashBtn).toBeDefined()
     await act(async () => {
       cashBtn!.click()
     })
     expect(host.querySelector('input[aria-label="Reference"]')).toBeNull()
-    expect(blockedStates.at(-1)).toBe(false)
 
     // Switching to Mobile Money (Instant) shows Reference input again
     const momoBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Mobile Money")
@@ -211,6 +206,80 @@ describe("K-TENDER MoreDetailsDrawer (P1-04, P2-02, P1-06)", () => {
       momoBtn!.click()
     })
     expect(host.querySelector('input[aria-label="Reference"]')).not.toBeNull()
+  })
+
+  it("P2-1: already-entered payment amount is NOT silently re-denominated when stay currency changes", async () => {
+    const base = makeWalkInStay({ payment_mode: "Cash", currency: "UGX", payment_amount: 0 })
+    const { getStay, updateStay } = await renderDrawer({ initial: base })
+
+    const amountInput = host.querySelector<HTMLInputElement>('input[type="number"]')
+    expect(amountInput).not.toBeNull()
+    await act(async () => {
+      setInputValue(amountInput!, "440837")
+    })
+    expect(getStay().payment_amount).toBe(440837)
+    expect(getStay().currency).toBe("UGX")
+
+    // Now set a USD fixed rate on the stay -> must keep UGX (must NOT turn 440,837 UGX into 440,837 USD!)
+    await act(async () => {
+      updateStay({
+        rooms: [
+          {
+            ...base.rooms[0],
+            fixed_rate: { amount: 105, currency: "USD", basis: "gross", reason_code: "RATE-PROMO", note: "" },
+          },
+        ],
+      })
+    })
+    expect(getStay().currency).toBe("UGX")
+    expect(getStay().payment_amount).toBe(440837)
+  })
+
+  it("P2-2: standalone Cash promotes auto-default to Foreign Cash and clicking Cash returns to home UGX", async () => {
+    mockState.tenderModes = null
+    mockState.paymentModes = ["Cash", "Card"]
+    mockState.cashFxPostingMode = "Foreign Cash"
+    const base = makeWalkInStay()
+    const usdStay: Stay = {
+      ...base,
+      rooms: [
+        {
+          ...base.rooms[0],
+          fixed_rate: { amount: 105, currency: "USD", basis: "gross", reason_code: "RATE-PROMO", note: "" },
+        },
+      ],
+    }
+    const { getStay } = await renderDrawer({ initial: usdStay })
+
+    // Opens auto-defaulted to Foreign Cash + USD (no dual {Cash, USD} state)
+    expect(getStay().payment_mode).toBe("Foreign Cash")
+    expect(getStay().currency).toBe("USD")
+    const foreignCashBtn = Array.from(host.querySelectorAll('div[aria-label="Payment mode"] button')).find(
+      (b) => b.textContent?.trim() === "Foreign Cash",
+    )
+    expect(foreignCashBtn?.getAttribute("aria-pressed")).toBe("true")
+
+    // Clicking Cash mode button switches back to home-currency Cash (UGX)
+    const cashBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('div[aria-label="Payment mode"] button')).find(
+      (b) => b.textContent?.trim() === "Cash",
+    )
+    expect(cashBtn).toBeDefined()
+    await act(async () => {
+      cashBtn!.click()
+    })
+    expect(getStay().payment_mode).toBe("Cash")
+    expect(getStay().currency).toBe("UGX")
+
+    // Clicking USD pill on standalone Cash promotes back to Foreign Cash + USD
+    const usdPill = Array.from(host.querySelectorAll<HTMLButtonElement>('div[aria-label="Tender currency"] button')).find(
+      (b) => b.textContent?.trim() === "USD",
+    )
+    expect(usdPill).toBeDefined()
+    await act(async () => {
+      usdPill!.click()
+    })
+    expect(getStay().payment_mode).toBe("Foreign Cash")
+    expect(getStay().currency).toBe("USD")
   })
 
   it("P2-02: USD fixed-rate stay + Cash accepting USD defaults to USD and shows dual-currency due line", async () => {

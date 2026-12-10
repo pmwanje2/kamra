@@ -170,6 +170,21 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 				return "Foreign Cash"
 			return "Cash"
 
+		def _currency_allows(tender_type, currency, home):
+			if currency == home:
+				return tender_type != "Foreign Cash"
+			return tender_type in ("Cash", "Foreign Cash", "Bank Transfer")
+
+		def _matrix_allows(matrix, mode, currency, tender_type, *, property, home):
+			if not _currency_allows(tender_type, currency, home):
+				return False
+			if currency != home and tender_type in ("Cash", "Foreign Cash") and mode in self.tender_types:
+				mapped = foreign_cash_mapping(property, matrix)
+				if mapped is None:
+					return False
+				mode = mapped
+			return matrix is None or any(row["mode"] == mode and currency in row["currencies"] for row in matrix)
+
 		self.enterContext(
 			patch.dict(
 				sys.modules,
@@ -192,6 +207,7 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 						FOREIGN_CURRENCY_TENDER_TYPES=("Cash", "Foreign Cash", "Bank Transfer"),
 						tender_modes=lambda prop: self.matrix,
 						_foreign_cash_mapping=foreign_cash_mapping,
+						_matrix_allows=_matrix_allows,
 					),
 					"kamra.masters": SimpleNamespace(
 						disabled_payment_methods=lambda prop: set(self.disabled_methods),
@@ -312,6 +328,41 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 		self.assertEqual((by_cur["USD"]["rate_date"], by_cur["USD"]["age_days"], by_cur["USD"]["stale"]), ("2026-12-01", 9, True))
 		self.assertEqual((by_cur["GBP"]["rate_date"], by_cur["GBP"]["age_days"], by_cur["GBP"]["stale"]), ("2026-12-09", 1, False))
 		self.assertEqual((by_cur["EUR"]["rate_date"], by_cur["EUR"]["age_days"], by_cur["EUR"]["stale"]), ("2026-12-10", 0, False))
+
+	def test_p3_1_tender_currencies_delegates_to_matrix_allows_and_matches_posting(self):
+		fn = self.ns["_tender_currencies"]
+
+		# Counterexample 1: Cash row groups all notes, cashier allowed only Foreign Cash -> USD allowed
+		self.matrix = [{"mode": "Cash", "currencies": ["UGX", "USD"]}]
+		self.allowed_modes = ["Foreign Cash"]
+		self.assertEqual(fn(self.prop, mode="Foreign Cash"), {"USD"})
+		self.assertEqual(fn(self.prop), {"USD"})
+
+		# Counterexample 2: Card row erroneously lists USD -> posting refuses, so _tender_currencies must too
+		self.matrix = [{"mode": "Card", "currencies": ["UGX", "USD"]}]
+		self.allowed_modes = None
+		self.assertEqual(fn(self.prop, mode="Card"), {"UGX"})
+		self.assertEqual(fn(self.prop), {"UGX"})
+
+	def test_p3_2_payment_fx_age_reuses_shared_staleness_helpers(self):
+		ledger_src = (KAMRA / "ledger.py").read_text(encoding="utf-8")
+		fixed_src = (KAMRA / "fixed_rate.py").read_text(encoding="utf-8")
+		self.assertIn("fx_staleness", ledger_src, "_payment_fx_age must reuse kamra.fx_staleness")
+		self.assertIn("fx_staleness", fixed_src, "fixed_rate must share kamra.fx_staleness with ledger")
+		self.warning_days = "invalid"
+		res = self.ns["_payment_fx_age"](self.prop, "2026-12-01", "2026-12-10")
+		self.assertEqual(res, {"rate_date": "2026-12-01", "age_days": 9, "stale": False})
+
+	def test_p3_3_refund_kmr_fx_003_says_nothing_was_refunded(self):
+		with self.assertRaises(_ValidationError) as ctx:
+			self.ns["payment_rate"](self.prop, "EUR", amount=50, mode="Foreign Cash", for_refund=True)
+		msg = str(ctx.exception)
+		self.assertIn("KMR-FX-003", msg)
+		self.assertIn("Nothing was refunded.", msg)
+		self.assertNotIn("Nothing was paid.", msg)
+
+		api_src = (KAMRA / "api.py").read_text(encoding="utf-8")
+		self.assertIn("for_refund=True", api_src, "Refund callers in kamra/api.py must pass for_refund=True")
 
 
 try:
