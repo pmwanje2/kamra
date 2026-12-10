@@ -3,7 +3,7 @@
     exactly what was printed that night. One report at a time with Print /
     Download PDF (the browser's Save as PDF), or Print all as one A4 run. */
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { Fragment, createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, Clock, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
@@ -15,9 +15,13 @@ import { Card } from "../components/ui/card"
 import { Badge } from "../components/ui/badge"
 import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "../lib/money"
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
-import { StructuredPack as PackSheets, structuredTitles } from "../components/audit-pack/StructuredPack"
+import { StructuredPack as PackSheets, structuredTitles, chargeGroups, PackRevenue, PackOutlets, ProofBridge, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
 export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
-  return <PackSheets {...props} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved />} />
+  const p = printablePack(props.p)
+  return <>
+    {(props.selected == null || props.selected === 0) && <PackWarnings p={p} />}
+    <PackSheets {...props} p={p} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved />} />
+  </>
 }
 import { useAuth } from "../lib/auth"
 import { cn } from "../lib/utils"
@@ -232,17 +236,19 @@ function RevenueCentres({ p }: { p: Pack }) {
   const { money } = usePackMoney()
   return <>{(["day", "mtd"] as const).map(key => {
     const section = p.revenue_centres?.[key]
-    if (!section) return null
+    if (!section) return <PackOutlets key={key} p={p} periodKey={key} />
     const sales = section.outlets || []
     return <section key={key} className="mb-6">
       <h4 className="font-semibold">{t(key === "day" ? "Day" : "Month to date")}</h4>
       <OutletWarning warning={section.outlet_warning}/>
+      {p.version >= 3 ? <PackOutlets p={p} periodKey={key} /> : <>
       <Sub>{t("Outlet sales summary")}</Sub>
       <DataTable dense rows={sales} cols={[
         {key: "name", label: "Outlet"}, countCol("bills","Bills"), countCol("covers","Covers"),
         amountCol("food","Food"), amountCol("beverage","Beverage"), amountCol("other","Other"),
         amountCol("total","Net"), amountCol("tax","Tax"), amountCol("gross_total","Gross"),
       ]} total={{name:t("Total"), total:money(sum(sales,"total")), tax:money(sum(sales,"tax")), gross_total:money(sum(sales,"gross_total"))}}/>
+      </>}
       {sales.some((o: Period) => o.cost_center || o.discounts || o.service_charge || o.tips || o.round_off || o.alcohol != null || o.non_alcoholic_beverage != null) && <>
         <Sub>{t("Sales detail")}</Sub>
         <DataTable dense rows={sales} cols={[{key:"name",label:"Outlet"},{key:"cost_center",label:"Cost centre"},
@@ -862,6 +868,7 @@ function TrialBalance({ p }: { p: Pack }) {
         <DataTable rows={p.departmental_reconciliation.departments || []} cols={[
           {key:"name",label:"Department"}, amountCol("net","Net"), amountCol("tax","Tax"), amountCol("gross","Gross"),
         ]}/>
+        {p.version >= 3 && <ProofBridge proof={p.departmental_reconciliation} currency={p.currency} />}
         {p.departmental_reconciliation.status && <>
           <Badge tone={p.departmental_reconciliation.status === "Balanced" ? "green" : p.departmental_reconciliation.status === "Out of Balance" ? "rose" : "amber"}>
             {t(p.departmental_reconciliation.status)}
@@ -930,7 +937,34 @@ function TrialBalance({ p }: { p: Pack }) {
   )
 }
 
-function Occupancy({ p }: { p: Pack }) {
+// Both print layouts use the same charge grouping. Prefer the saved v3 list,
+// including an explicitly empty list, over the earlier billed-ahead field.
+function printablePack(p: Pack): Pack {
+  return p.version >= 3 && Array.isArray(p.billed_ahead_room_charges)
+    ? {...p, billed_ahead_charges: p.billed_ahead_room_charges}
+    : p
+}
+
+function PackWarnings({ p }: { p: Pack }) {
+  const { t } = useT()
+  if (!(p.version >= 3) || p.figures_hidden || !Array.isArray(p.warnings)) return null
+  const warnings = p.warnings.filter(w => w && typeof w.message === "string")
+  if (!warnings.length) return null
+  return <aside style={{page: "audit"}}>
+    <Sub>{t("Warnings")}</Sub>
+    <ul className="space-y-1">
+      {warnings.map((w, i) => <li className="break-inside-avoid" key={i}>
+        <Badge tone={w.severity === "info" ? "sky" : "amber"}>{w.severity === "info" ? t("Info") : t("Warning")}</Badge>
+        {" "}{w.message}{w.code && <> (<code>{w.code}</code>)</>}
+        {w.day_count != null && <> · {t("Day")} {w.day_count}</>}
+        {w.mtd_count != null && <> · {t("Month to date")} {w.mtd_count}</>}
+      </li>)}
+    </ul>
+  </aside>
+}
+
+function Occupancy({ p: saved }: { p: Pack }) {
+  const p = printablePack(saved)
   const { t } = useT()
   const { money, symbol } = usePackMoney()
   const s = p.statistics || {}
@@ -958,7 +992,7 @@ function Occupancy({ p }: { p: Pack }) {
       {p.room_status && <>
         <Sub>{t("Room status and pax summary")}</Sub>
         <DataTable compact rows={[p.room_status]} cols={[countCol("total_rooms","Rooms"),countCol("sellable","Sellable"),
-          countCol("out_of_order","Out of order"),countCol("out_of_service","Out of service"),countCol("occupied","Occupied"),countCol("vacant","Vacant")]}/>
+          countCol("out_of_order","Out of order"),{...countCol("out_of_service","Out of service"), ...(revisionPack(p) && {render: (row: Pack) => <>{row.out_of_service} <OriginalCloseBadge /></>})},countCol("occupied","Occupied"),countCol("vacant","Vacant")]}/>
         <DataTable compact rows={["arrived","stayover","checked_out"].map((key,i) => ({
           label:t(["Arrived","Stayover","Checked out"][i]), rooms:p.room_status[key+"_rooms"],
           adults:p.room_status[key+"_adults"], children:p.room_status[key+"_children"],
@@ -966,12 +1000,14 @@ function Occupancy({ p }: { p: Pack }) {
         <Sub>{t("Pax by rate plan")}</Sub>
         <DataTable rows={p.room_status.pax_by_rate_plan || []} cols={[{key:"rate_plan",label:"Rate plan"}, countCol("adults","Adults"),countCol("children","Children")]}/>
       </>}
-      {p.room_charges && <>
-        <Sub>{t("Room charges detail")}</Sub>
-        <DataTable dense rows={p.room_charges} cols={[{key:"stay_date",label:"Night",kind:"date"},{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
+      <PackWarnings p={p} />
+      <PackRevenue p={p} />
+      {(p.room_charges || (p.version >= 3 && p.billed_ahead_charges)) && chargeGroups(p, "Room charges detail").map(({title, rows}) => <Fragment key={title}>
+        <Sub>{title}</Sub>
+        <DataTable dense rows={rows} cols={[{key:"stay_date",label:"Night",kind:"date"},{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
           amountCol("standard_rate","Standard rate"),amountCol("booked_rate","Booked rate"),amountCol("posted_rate","Posted"),
           amountCol("tax","Tax"),amountCol("total","Total"),countCol("variance_pct","Var %"),{key:"checked_in_by",label:"Check-in user"}]}/>
-      </>}
+      </Fragment>)}
       {p.checked_out_settlements && <>
         <Sub>{t("Checked-out settlement summary")}</Sub>
         <DataTable dense rows={p.checked_out_settlements} cols={[{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
@@ -1028,7 +1064,7 @@ function NoShows({ p }: { p: Pack }) {
         empty={translate("None held.")}
       />
       {!p.figures_hidden && <>
-      <Sub>{t("No-shows still in credit (refund or keep)")}</Sub>
+      <Sub>{t("No-shows still in credit (refund or keep)")}{revisionPack(p) && <> <OriginalCloseBadge /></>}</Sub>
       <DataTable
         cols={[
           { key: "reservation", label: "Confirmation" },
@@ -1156,7 +1192,7 @@ function Exceptions({ p }: { p: Pack }) {
       )}
       <DataTable
         cols={[
-          { key: "title", label: "Check", render: (r) => t(r.title) },
+          { key: "title", label: "Check", render: (r) => revisionPack(p) && ["high_balance", "credit_limit", "overdue_ar"].includes(r.key) ? <>{t(r.title)} <OriginalCloseBadge /></> : t(r.title) },
           { key: "severity", label: "Severity", render: (r) => t(r.severity) },
           { key: "count", label: "Items", kind: "num", render: (r) => (r.unverified ? t("Not verified") : String(r.count ?? 0)) },
           {
@@ -1329,7 +1365,7 @@ function ReportSheet({ p, report, first }: { p: Pack; report: (typeof REPORTS)[n
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2 border-b border-line pb-2">
         <div>
           <div className="text-xs text-muted-ink">{p.property_name}{p.city ? ` · ${p.city}` : ""}</div>
-          <h3 className="text-base font-semibold text-ink">{t(report.title)}</h3>
+          <h3 className="text-base font-semibold text-ink">{t(report.title)}{report.key === "city_ledger" && revisionPack(p) && <> <OriginalCloseBadge /></>}</h3>
         </div>
         <div className="text-end text-xs text-muted-ink">
           <div>{t("Business date {d}", { d: fmtDay(p.business_date) })}</div>
@@ -1345,7 +1381,13 @@ function ReportSheet({ p, report, first }: { p: Pack; report: (typeof REPORTS)[n
   )
 }
 
-export function AuditPackView({ audit, embedded = false }: { audit: string; embedded?: boolean }) {
+type AuditPackViewProps = { audit: string; embedded?: boolean }
+
+export function AuditPackView(props: AuditPackViewProps) {
+  return <AuditPackContent key={props.audit} {...props} />
+}
+
+function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   useLocale()
   const { t } = useT()
   const [data, setData] = useState<PackResponse | null>(null)
@@ -1356,9 +1398,9 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   const [active, setActive] = useState("structured-0")
   const [all, setAll] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [rebuildError, setRebuildError] = useState<string | null>(null)
 
   useEffect(() => {
-    setData(null)
     auditPack(audit).then(setData).catch((e) => setErr(serverError(e)))
   }, [audit])
 
@@ -1383,23 +1425,31 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   }
 
   async function rebuild() {
+    setRebuildError(null)
+    const reason = window.prompt(t("Enter a reason note."))?.trim()
+    if (reason === undefined) return
+    if (!reason) {
+      setRebuildError(t("Enter a reason note."))
+      return
+    }
     setBusy(true)
-    setErr(null)
     try {
-      setData(await rebuildAuditPack(audit))
+      setData(await rebuildAuditPack(audit, reason))
     } catch (e) {
-      setErr(serverError(e))
+      setRebuildError(serverError(e))
     } finally {
       setBusy(false)
     }
   }
 
+  const rebuildFeedback = rebuildError && <p role="alert" className="text-sm text-danger-text print:hidden">{rebuildError}</p>
   if (err) return <p className="text-sm text-danger-text">{err}</p>
   if (!data) return <p className="text-sm text-muted-ink">{t("Loading the audit pack…")}</p>
   if (!data.has_pack || !data.pack)
     return (
       <Card className="space-y-3 p-5 text-sm text-secondary-ink">
         <p>{data.message || t("No audit pack was saved for this run.")}</p>
+        {rebuildFeedback}
         {data.can_rebuild !== false && (
           <Button disabled={busy} onClick={rebuild}>
             {busy ? t("Building…") : t("Rebuild pack to print")}
@@ -1407,15 +1457,17 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
         )}
       </Card>
     )
-  const p = data.pack
+  const p = data.pack.prior_revision_file
+    ? { ...data.pack, previous_revision_url: data.pack.prior_revision_file }
+    : data.pack
   // the server leaves the money reports out of the pack for the front desk
   const reports = REPORTS.filter(r => (!p.figures_hidden || ["journal","cashier_summary","no_shows","exceptions"].includes(r.key)) && (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
-    && (!["revenue_centres", "approvals_waived", "fixed_rate_variance"].includes(r.key) || p[r.key]))
+    && (!["revenue_centres", "approvals_waived", "fixed_rate_variance"].includes(r.key) || p[r.key] || (p.version >= 3 && r.key === "revenue_centres" && p.period_payload)))
   const structured = p.version >= 2 && !p.figures_hidden
   const selected = structured && active.startsWith("structured-") ? Number(active.slice(11)) : undefined
   const current = reports.some((r) => r.key === active) ? active : reports[0]?.key
   const structuredReport = (
-    <StructuredPack p={p} printedBy={user || "—"} printedAt={printedAt} selected={all ? undefined : selected}/>
+    <StructuredPack p={p} audit={audit} showRevision={printing} printedBy={user || "—"} printedAt={printedAt} selected={all ? undefined : selected}/>
   )
   const printableReport = printing
     ? createPortal(<div className="audit-print-root">{structuredReport}</div>, document.body)
@@ -1477,7 +1529,12 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
             </Badge>
             <span className="text-xs text-muted-ink">{data.audit}</span>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {data.can_rebuild && (
+              <Button variant="outline" disabled={busy} onClick={rebuild}>
+                {busy ? t("Building…") : t("Rebuild pack")}
+              </Button>
+            )}
             <Button variant="outline" onClick={() => print(false)}>
               <Printer className="size-4" aria-hidden />
               {t("Print")}
@@ -1488,6 +1545,8 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
             </Button>
           </div>
         </div>
+        {rebuildFeedback}
+        {!p.figures_hidden && !printing && <RevisionBanner p={p} audit={audit}/>}
         <PackMoney.Provider value={{currency:p.currency, symbol:p.currency_symbol}}><ExecutiveStrip p={p}/></PackMoney.Provider>
         <div className="space-y-8">
           {structured && (selected != null || all) ? printableReport : shown.map((r, i) => (
