@@ -239,14 +239,16 @@ class TestCutoverPaymentHistory(AuditTestCase):
 		golive._post_deposit(PROP_A, {"reservation": stay, "amount": 7, "mode": "Prior-system advance"}, revenue.D1)
 		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
 		credit = ledger.original_payment_credit(self.window, payment).name
-		# First use just the insert-time mode, then just the legacy ledger description.
-		for description in ("Advance Cash", "Advance Prior-system advance"):
+		for description, marker, expected in (
+			("Advance Cash", ledger.OPENING_DEPOSIT, (0, 40.123, 0, [])),
+			("Advance Prior-system advance", ledger.UNVERIFIED_ADVANCE, (7, 33.123, 0, [payment])),
+		):
 			frappe.db.set_value("Folio Ledger Entry", credit, "description", description)
 			with patch.dict(frappe.flags, in_migrate=True):
 				ledger.ensure_default_transaction_codes()
-			self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.OPENING_DEPOSIT)
-			self.assertEqual(self.amounts(), (0, 40.123, 0, []))
-			self.assert_origin_warning(False)
+			self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), marker)
+			self.assertEqual(self.amounts(), expected)
+			self.assert_origin_warning(bool(expected[-1]))
 			self.prune_payment_insert(self.window, payment)
 
 	def test_live_import_identity_survives_reference_edit_and_version_pruning(self):
@@ -259,3 +261,81 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				self.assertEqual(frappe.db.get_value("Folio Ledger Entry", credit, "description"), ledger.OPENING_DEPOSIT)
 				self.assertEqual(self.amounts(), (0, 33.123, 0, []))
 				self.assert_origin_warning(False)
+
+	def test_desk_reference_precedes_configurable_prior_system_tender(self):
+		self.disable_tills()
+		frappe.get_doc(
+			{
+				"doctype": "Payment Method",
+				"property": PROP_A,
+				"code": "Prior-system advance",
+				"tender_type": "Other",
+			}
+		).insert()
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		api.record_advance(stay, 7, "Prior-system advance")
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 7})
+		self.assertEqual(
+			ledger.posted_payment_snapshots(self.window)[payment]["reference"], f"deposit:{stay}"
+		)
+		credit = ledger.original_payment_credit(self.window, payment).name
+		frappe.db.set_value("Folio Ledger Entry", credit, "description", "Advance Prior-system advance")
+		for _ in range(2):
+			with patch.dict(frappe.flags, in_migrate=True):
+				ledger.ensure_default_transaction_codes()
+			self.assertEqual(self.amounts(), (7, 33.123, 0, []))
+			self.assertEqual(
+				frappe.db.get_value("Folio Ledger Entry", credit, "description"),
+				"Advance receipt: Prior-system advance",
+			)
+
+	def check_rebuilt_desk_credit(self, key):
+		from kamra.patches.v40 import backfill_charge_ledger
+
+		self.disable_tills()
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		api.record_advance(stay, 9, "Cash", reference=f"opening-deposit:{stay}", idempotency_key=key)
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "amount": 9})
+		credit = ledger.original_payment_credit(self.window, payment).name
+		frappe.db.delete("Folio Ledger Entry", credit)
+		for _ in range(2):
+			backfill_charge_ledger.execute()
+			rebuilt = ledger.original_payment_credit(self.window, payment).name
+			self.assertEqual(
+				frappe.db.get_value("Folio Ledger Entry", rebuilt, "description"),
+				"Advance receipt: Cash" if key else ledger.UNVERIFIED_ADVANCE,
+			)
+			self.assertEqual(self.amounts(), (9, 33.123, 0, [] if key else [payment]))
+			self.assert_origin_warning(not key)
+
+	def test_v40_rebuilds_keyed_credit_as_desk_receipt(self):
+		self.check_rebuilt_desk_credit("desk-nine")
+
+	def test_v40_rebuilds_ambiguous_credit_for_reconciliation(self):
+		self.check_rebuilt_desk_credit(None)
+
+	def check_offsetting_currency_rows(self, mode):
+		api.add_folio_payment(self.window, mode, 100, reference="desk-payment")
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "reference": "desk-payment"})
+		api.correct_folio_payment(
+			self.window,
+			payment,
+			action_type="reverse_payment",
+			reason_code="REV-ERR",
+			reason_note="Correction",
+			idempotency_key="undo-100",
+			**self.approval,
+		)
+		period = audit_report._period(PROP_A, "Day", revenue.D1, revenue.D1, 1)
+		rows = period["collections"]["by_tender_currency"]
+		self.assertEqual(
+			[(r["mode"], r["currency"], r.get("txns"), r["home_amount"], r["fx_amount"]) for r in rows],
+			[(mode, "KWD", 2, 0, 0)],
+		)
+		self.assertEqual(self.amounts(), (0, 33.123, 0, []))
+
+	def test_offsetting_card_transactions_survive_cash_exclusion(self):
+		self.check_offsetting_currency_rows("Card")
+
+	def test_excluded_cash_receipt_reduces_currency_count(self):
+		self.check_offsetting_currency_rows("Cash")

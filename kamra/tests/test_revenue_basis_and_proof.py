@@ -87,7 +87,7 @@ class TestRevenueBasis(AuditTestCase):
 			row = doc.append("payments", dict(posting_date=D1, mode=mode, payment_kind="Advance",
 			                                  amount=amount, reference=reference))
 			row.db_insert()
-			ledger.record_payment_ledger(doc, row.as_dict())
+			ledger.record_payment_ledger(doc, row.as_dict(), opening_deposit=True)
 		for day, revenue, tax, movement, lhs in [(D1, 0, 2, 134, 181), (D2, 130, 4, -134, 0)]:
 			period = audit_report._period(PROP_A, "Day", day, day, 1)
 			proof = period["departmental_reconciliation"]
@@ -139,7 +139,7 @@ class TestRevenueBasis(AuditTestCase):
 		original = doc.append("payments", dict(posting_date=D1, mode="Cash", payment_kind="Advance",
 		                                      reference=f"opening-deposit:{doc.reservation}", amount=33))
 		original.db_insert()
-		ledger.record_payment_ledger(doc, original.as_dict())
+		ledger.record_payment_ledger(doc, original.as_dict(), opening_deposit=True)
 		frappe.db.set_value("Property", PROP_A, "business_date", D2)
 		frappe.clear_document_cache("Property", PROP_A)
 		# Older correction writers committed the action in this fingerprint on the debit.
@@ -364,7 +364,7 @@ class TestRevenueBasis(AuditTestCase):
 			row = doc.append("payments", dict(posting_date=D1, mode="Cash", payment_kind=kind,
 			                                  reference=reference, currency=currency, fx_amount=fx, amount=home))
 			row.db_insert()
-			ledger.record_payment_ledger(doc, row.as_dict())
+			ledger.record_payment_ledger(doc, row.as_dict(), opening_deposit=kind == "Advance")
 		p = self.period(D1)
 		self.assertEqual((p["prior_system_advances"], p["collections"]["grand_total"]), (33.001, 4.008))
 		self.assertEqual(p["departmental_reconciliation"]["variance"], 0)
