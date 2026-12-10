@@ -1,0 +1,37 @@
+[
+  {
+    "outlet": "Bar",
+    "outlet_id": "Bar",
+    "net": 77,
+    "gross": 77,
+    "average_check": 77,
+    "covers": 1,
+    "bills": 1,
+    "tenders": [
+      {
+        "mode": "Card",
+        "amount": 77,
+        "txns": 1,
+        "class": "card"
+      }
+    ],
+    "legacy_outlet": true
+  },
+  {
+    "outlet": "Cafe",
+    "outlet_id": "Bar",
+    "net": 99,
+    "gross": 99,
+    "average_check": 99,
+    "covers": 1,
+    "bills": 1,
+    "tenders": [
+      {
+        "mode": "Card",
+        "amount": 99,
+        "txns": 1,
+        "class": "card"
+      }
+    ]
+  }
+]

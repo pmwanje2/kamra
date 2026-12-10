@@ -2,6 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { REPORTS, StructuredPack } from "../AuditPack"
+import sharedOutletSales from "../../../../kamra/tests/fixtures/shared_outlet_sales.json"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
 
 import { ProofBridge } from "../../components/audit-pack/StructuredPack"
@@ -183,6 +184,152 @@ it("uses the saved net average throughout the printed POS sheet", () => {
   expect([...new Set(averages)]).toEqual(["31,191.00"])
 })
 
+it("keeps each saved tender with its outlet when a profile ID equals a legacy label", () => {
+  const pos = sheet({period_payload: undefined, pos_audit: {
+    outlets: [
+      {outlet: "Bar", name: "Bar", total: 77, gross_total: 77, legacy_outlet: true},
+      {outlet: "Bar", name: "Cafe", total: 99, gross_total: 99},
+    ],
+    payments_by_mode: [
+      {outlet: "Bar", mode: "Card", amount: 77, legacy_outlet: true},
+      {outlet: "Bar", mode: "Card", amount: 99},
+    ],
+  }}, "POS & Outlets")
+  const groups = [...pos.querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+  expect(groups.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+    .toEqual([["Card77.00"], ["Card99.00"]])
+})
+
+describe.each([1, 2])("tender fallback for %i historical unmarked period rows", count => {
+  it.each(["section outlets", "section payments only", "report payments only", "unnamed payments with section outlets", "only legacy receipt named"])(
+    "keeps Bar and Cafe receipts separate using %s", source => {
+      const outlets = sharedOutletSales.slice(0, count).map(({outlet, outlet_id, net, gross}) => ({
+        outlet, outlet_id, net, gross, bills: 1, covers: 1,
+      }))
+      const saved = {
+        outlets: source.includes("section outlets") ? sharedOutletSales.map(r => ({
+          outlet: r.outlet_id, name: r.outlet, legacy_outlet: r.legacy_outlet, total: r.net,
+        })) : undefined,
+        payments_by_mode: sharedOutletSales.map(r => ({
+          outlet: r.outlet_id,
+          outlet_name: source.startsWith("unnamed") || (source === "only legacy receipt named" && !r.legacy_outlet)
+            ? undefined : r.outlet,
+          legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
+        })),
+      }
+      const pos = sheet({
+        period_payload: {...fixture, outlets},
+        ...(source === "report payments only" ? {audit_report: {periods: [saved]}} : {pos_audit: saved}),
+      }, "POS & Outlets")
+      const titles = [...pos.querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+      expect(titles.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+        .toEqual([["Card77.00"], ["Card99.00"]].slice(0, count))
+    },
+  )
+})
+
+describe("historical period outlets without section outlets or saved tenders", () => {
+  function historicalPOS(namedReceipt?: "Bar" | "Cafe", reverseOutlets = false) {
+    const outlets = sharedOutletSales.map(({outlet, outlet_id, net, gross}) => ({
+      outlet, outlet_id, net, gross, bills: 1, covers: 1,
+    }))
+    const payments_by_mode = sharedOutletSales.map(r => ({
+      outlet: r.outlet_id, legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
+      outlet_name: r.outlet === namedReceipt ? namedReceipt : undefined,
+    }))
+    return sheet({period_payload: {...fixture, outlets: reverseOutlets ? outlets.reverse() : outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
+  }
+
+  it("keeps ambiguous unnamed receipts in collections without assigning them to outlet detail", () => {
+    const pos = historicalPOS()
+    const headings = [...pos.querySelectorAll("h4")]
+    const collections = headings.find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...collections.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+    const tenderRows = headings.filter(el => el.textContent === "Tender mix")
+      .flatMap(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent))
+    expect(tenderRows).toEqual([])
+  })
+
+  it.each([false, true])("uses a neutral shared collection heading with reversed outlets %s", reverse => {
+    const pos = historicalPOS(undefined, reverse)
+    const table = [...pos.querySelectorAll("h4")].find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...table.querySelectorAll("thead th")].map(el => el.textContent)).toEqual(["Tender", "Bar", "Bar"])
+    expect([...table.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+  })
+
+  it("keeps named receipts unassigned when the historical ID and display name both collide", () => {
+    const outlets = sharedOutletSales.map(({outlet_id, net, gross}) => ({
+      outlet: "Bar", outlet_id, net, gross, bills: 1, covers: 1,
+    }))
+    const payments_by_mode = sharedOutletSales.map(r => ({
+      outlet: r.outlet_id, outlet_name: "Bar", legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
+    }))
+    const pos = sheet({period_payload: {...fixture, outlets}, pos_audit: {payments_by_mode}}, "POS & Outlets")
+    const headings = [...pos.querySelectorAll("h4")]
+    const collections = headings.find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...collections.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+    const details = headings.filter(el => el.textContent === "Tender mix")
+      .flatMap(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent))
+    expect(details).toEqual([])
+  })
+
+  it("uses saved period display names for the collections columns", () => {
+    const pos = historicalPOS("Bar")
+    const table = [...pos.querySelectorAll("h4")].find(el => el.textContent === "Collections by mode and outlet")!
+      .parentElement!.querySelector("table")!
+    expect([...table.querySelectorAll("thead th")].map(el => el.textContent)).toEqual(["Tender", "Bar", "Cafe"])
+    expect([...table.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+  })
+
+  it("assigns the unnamed legacy tender when only the explicit Cafe receipt is named", () => {
+    const titles = [...historicalPOS("Cafe").querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+    expect(titles.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+      .toEqual([["Card77.00"], ["Card99.00"]])
+  })
+})
+
+describe.each(["legacy label equals a profile ID", "two legacy outlets share a label"])("%s", scenario => {
+  function savedPOS() {
+    const shared = scenario === "two legacy outlets share a label"
+    const outlet = shared ? "Shared" : "Bar"
+    const outlets = [
+      {outlet, name: "Bar", legacy_outlet: true, bills: 1, covers: 1, total: 77, gross_total: 77},
+      {outlet, name: "Cafe", legacy_outlet: shared, bills: 1, covers: 1, total: 99, gross_total: 99},
+    ]
+    const payments_by_mode = outlets.map(r => ({
+      outlet, outlet_name: r.name, legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.total, txns: 1,
+    }))
+    return sheet({period_payload: undefined, pos_audit: {outlets, payments_by_mode}}, "POS & Outlets")
+  }
+
+  function table(title: string) {
+    return [...savedPOS().querySelectorAll("h4")].find(el => el.textContent === title)!
+      .parentElement!.querySelector("table")!
+  }
+
+  it("renders a collections column per outlet", () => {
+    const collections = table("Collections by mode and outlet")
+    expect([...collections.querySelectorAll("thead th")].map(el => el.textContent)).toEqual(["Tender", "Bar", "Cafe"])
+    expect([...collections.querySelectorAll("tbody td")].map(el => el.textContent)).toEqual(["77.00", "99.00"])
+  })
+
+  it("looks up the saved average for each settlement row", () => {
+    const settlement = table("Settlement")
+    const average = [...settlement.querySelectorAll("thead th")].findIndex(th => th.textContent === "Average check")
+    expect([...settlement.querySelectorAll("tbody tr")].map(tr => [tr.children[0].textContent, tr.children[average].textContent]))
+      .toEqual([["Bar", "77.00"], ["Cafe", "99.00"]])
+  })
+
+  it("prints each named receipt in its own tender mix", () => {
+    const titles = [...savedPOS().querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+    expect(titles.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+      .toEqual([["Card77.00"], ["Card99.00"]])
+  })
+})
+
 it("links normalized archive filenames and falls back for paths outside the archive roots", () => {
   const href = (path: string) => sheet({audit: "AUD-1", previous_revision_url: path}, "Night Audit")
     .querySelector("aside a")?.getAttribute("href")
@@ -215,6 +362,28 @@ describe("average check by outlet in the printed Settlement table", () => {
       average_check: r.total + 1,
     }))
     expect(averages({period_payload: {...fixture, outlets}})).toEqual([["Grill (A)", "11.00"], ["Grill (B)", "21.00"]])
+  })
+  it.each(["sales output", "historical payload", "historical payload with settlement totals omitted"])(
+    "disambiguates the shared outlet ID in %s", source => {
+      const outlets = sharedOutletSales.map(({legacy_outlet, ...row}) =>
+        source === "sales output" && legacy_outlet ? {...row, legacy_outlet} : row)
+      const pos = sharedOutletSales.map(row => ({
+        outlet: row.outlet_id, name: row.outlet, legacy_outlet: row.legacy_outlet, covers: 1, bills: 1,
+        gross_total: row.gross, total: source.endsWith("omitted") ? undefined : row.net,
+      }))
+      for (const saved of [outlets, [...outlets].reverse()]) {
+        expect(averages({pos_audit: {outlets: pos}, period_payload: {...fixture, outlets: saved}}))
+          .toEqual([["Bar", "77.00"], ["Cafe", "99.00"]])
+      }
+    },
+  )
+  it("uses the current outlet average when a partial historical payload only covers its shared-ID neighbour", () => {
+    const pos = sharedOutletSales.map(row => ({
+      outlet: row.outlet_id, name: row.outlet, legacy_outlet: row.legacy_outlet, total: row.net, bills: 1, covers: 1,
+    }))
+    const bar = {outlet: "Bar", outlet_id: "Bar", net: 77, average_check: 77, bills: 1, covers: 1}
+    expect(averages({pos_audit: {outlets: pos}, period_payload: {...fixture, outlets: [bar]}}))
+      .toEqual([["Bar", "77.00"], ["Cafe", "99.00"]])
   })
   it("uses each current row when a name-only snapshot is ambiguous", () => {
     const outlet = {...fixture.outlets[0], outlet: "Grill", average_check: 99}

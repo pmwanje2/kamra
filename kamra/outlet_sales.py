@@ -80,27 +80,47 @@ def _averages(row, places):
 		)
 
 
+def _entity_key(row, fallback):
+	key = row.get("outlet_key", row[fallback])
+	# JSON summaries represent legacy (label, name) keys as arrays.
+	return tuple(key) if isinstance(key, list) else key
+
+
 def _snapshot(summary, places):
+	from frappe import _
+
 	payments = defaultdict(list)
 	for p in summary["payments_by_mode"]:
-		payments[p["outlet"]].append(
+		payments[_entity_key(p, "outlet")].append(
 			{"mode": p["mode"], "class": _tender_class(p), "amount": p["amount"], "txns": p["txns"]}
 		)
 	rows = []
 	warnings = []
+	if None in payments:
+		warnings.append(
+			_("Some tenders could not be assigned to a single outlet. They are included in the report total.")
+		)
 	for outlet in summary["outlets"]:
 		row = {key: outlet.get(key, 0) for key in _FIELDS}
 		net = outlet["total"]
+		key = _entity_key(outlet, "outlet")
 		row.update(
-			outlet=outlet["name"],
+			outlet=outlet.get("name")
+			or outlet.get("outlet_label")
+			or outlet.get("outlet_id")
+			or outlet["outlet"],
 			outlet_id=outlet["outlet"],
+			outlet_key=key,
+			outlet_label=outlet.get("outlet_label", outlet["outlet"]),
 			net=net,
 			gross=outlet["gross_total"],
 			non_alcoholic_beverage=outlet.get(
 				"non_alcoholic_beverage", _round_currency(outlet["beverage"] - row["alcohol"], places)
 			),
-			tenders=_aggregate_tenders(payments[outlet["outlet"]]),
+			tenders=_aggregate_tenders(payments[key]),
 		)
+		if outlet.get("legacy_outlet"):
+			row["legacy_outlet"] = True
 		paid = sum(Decimal(str(t["amount"])) for t in row["tenders"])
 		outstanding = Decimal(str(row["gross"])) - paid
 		if "unreconciled_balance" not in outlet:
@@ -114,7 +134,7 @@ def _snapshot(summary, places):
 		rows.append(row)
 	return {
 		"outlets": rows,
-		"tenders": _aggregate_tenders(p for row in rows for p in row["tenders"]),
+		"tenders": _aggregate_tenders(t for group in payments.values() for t in group),
 		"taxes": summary["taxes_by_account"],
 		"postings": list(dict.fromkeys(summary["folio_source_refs"])),
 		"totals": _totals(rows, places),
@@ -130,7 +150,7 @@ def _index_days(raw):
 	days = {}
 	for row in raw:
 		day = row["date"]
-		if "outlet" in row:
+		if "outlets" not in row and any(key in row for key in outlet_checks.OUTLET_ID_FIELDS):
 			group = days.setdefault(day, {"outlets": [], "payments_by_mode": []})
 			group["outlets"].append(row)
 			group["payments_by_mode"].extend(row.get("payments_by_mode", []))
@@ -141,19 +161,66 @@ def _index_days(raw):
 	return days
 
 
+def _confirmed_profiles(days):
+	# A legacy label/name pair may refer to a profile seen on another day.
+	# Require both fields to agree and leave shared aliases or coexisting rows separate.
+	pairs = {}
+	declared_labels = set()
+	profiles = defaultdict(set)
+	for day in days:
+		for row in day["outlets"]:
+			key = row["outlet_key"]
+			if not isinstance(key, str):
+				continue
+			name = row["outlet"]
+			declared_labels.add((row["outlet_label"], name))
+			for label in (key, row["outlet_label"]):
+				pairs[label, name] = key
+				profiles[label].add(key)
+			profiles[name].add(key)
+	confirmed = {
+		(label, name): key
+		for (label, name), key in pairs.items()
+		if profiles[label] == profiles[name] == {key}
+	}
+	rejected = set()
+	for day in days:
+		sources = defaultdict(set)
+		for row in day["outlets"]:
+			key = row["outlet_key"]
+			sources[confirmed.get(key, key)].add(key)
+		for profile, keys in sources.items():
+			if len(keys) < 2:
+				continue
+			# A declared profile owns its row. Otherwise only a unique declared
+			# label/name pair can claim it ahead of a coexisting ID-only alias.
+			matching_labels = keys & declared_labels
+			if profile not in keys and len(matching_labels) == 1:
+				rejected.update(keys - matching_labels)
+			else:
+				rejected.update(keys)
+	return {pair: profile for pair, profile in confirmed.items() if pair not in rejected}
+
+
 def _roll_up(days, places):
+	confirmed = _confirmed_profiles(days)
+
 	grouped = defaultdict(list)
 	for day in days:
 		for row in day["outlets"]:
-			grouped[row["outlet_id"]].append(row)
+			key = _entity_key(row, "outlet_id")
+			grouped[confirmed.get(key, key)].append(row)
 	outlets = []
-	for outlet_id, rows in grouped.items():
+	for key, rows in grouped.items():
 		row = _totals(rows, places)
 		row.update(
-			outlet_id=outlet_id,
+			outlet_id=key if isinstance(key, str) else rows[0]["outlet_id"],
+			outlet_key=key,
 			outlet=rows[0]["outlet"],
 			tenders=_aggregate_tenders(t for r in rows for t in r["tenders"]),
 		)
+		if all(r.get("legacy_outlet") for r in rows):
+			row["legacy_outlet"] = True
 		row["bills"], row["covers"] = int(row["bills"]), int(row["covers"])
 		_averages(row, places)
 		outlets.append(row)
@@ -192,21 +259,39 @@ def _daily_summary(raw, places):
 	# each outlet; older summaries put payment lines alongside the outlets.
 	outlets = []
 	payments = list(raw.get("payments_by_mode", []))
+	nested_start = len(payments)
+	parent_keys = []
 	for item in raw["outlets"]:
 		row = dict(item)
-		row.setdefault("name", row["outlet"])
+		# Serialized sales rows use net and put the display name in outlet.
+		# A provider aggregate has total and may legitimately omit its name.
+		if "net" in row and "total" not in row:
+			if row.get("legacy_outlet") and row.get("outlet_id") and "name" not in row:
+				row.setdefault("outlet_label", row["outlet_id"])
+			row["total"] = row["net"]
+			row.setdefault("name", row.get("outlet"))
+		if "outlet" not in row:
+			row["outlet"] = outlet_checks._outlet_id(row)
+		# Flat daily rows may be serialized sales rows with a separate legacy key.
+		key = _entity_key(row, "outlet")
+		if isinstance(key, tuple):
+			row["outlet_label"], row["name"] = key
+			row["legacy_outlet"] = True
 		if "beverage" not in row:
 			row["beverage"] = row.get("non_alcoholic_beverage", 0) + row.get("alcohol", 0)
-		if "net" in row:
-			row.setdefault("total", row["net"])
 		if "gross" in row:
 			row.setdefault("gross_total", row["gross"])
 		for tender in row.get("tenders", []):
+			parent_keys.append(outlet_checks._outlet_identity(row, "name").entity_key)
 			payments.append(
 				{
 					"outlet": row["outlet"],
-					"outlet_id": outlet_checks._outlet_id(row),
-					"outlet_name": row["name"],
+					**{
+						k: row[k]
+						for k in ("outlet_id", "pos_profile", "outlet_label", "legacy_outlet")
+						if k in row
+					},
+					"outlet_name": row.get("name") or "",
 					"is_direct_bill": False,
 					"is_room_charge": False,
 					**tender,
@@ -214,7 +299,24 @@ def _daily_summary(raw, places):
 			)
 		outlets.append(row)
 	report = dict(raw, outlets=outlets, payments_by_mode=payments)
-	return _snapshot(outlet_checks._normalize_revenue(report, places), places)
+	summary = outlet_checks.normalize_erp_outlet_summary(report, places, _include_internal_keys=True)
+	# Nested tenders already identify their parent, including legacy outlets with shared labels.
+	if parent_keys:
+		resolved = {
+			outlet_checks._outlet_identity(row, "name").entity_key: row["outlet_key"]
+			for row in summary["outlets"]
+		}
+		for payment, key in zip(summary["payments_by_mode"][nested_start:], parent_keys, strict=True):
+			payment["outlet_key"] = resolved[key]
+	return _snapshot(summary, places)
+
+
+def _public_sales(result):
+	for snapshot in (result, *result.get("by_date", ())):
+		for row in snapshot["outlets"]:
+			row.pop("outlet_key", None)
+			row.pop("outlet_label", None)
+	return result
 
 
 def sales(property_name, start_date, end_date, by_date=False):
@@ -225,14 +327,16 @@ def sales(property_name, start_date, end_date, by_date=False):
 	places = outlet_checks._places(property_name)
 
 	def read(first, last, *, split=False):
-		summary = outlet_checks.outlet_revenue_summary(property_name, first, last, by_date=split)
+		summary = outlet_checks.outlet_revenue_summary(
+			property_name, first, last, by_date=split, _include_internal_keys=True
+		)
 		if summary is None:
 			raise ValueError("provider unavailable")
 		if summary.get("available") is False:
 			raise ValueError(summary["reason"])
 		return summary
 
-	empty = outlet_checks._normalize_revenue({"outlets": []}, places)
+	empty = outlet_checks.normalize_erp_outlet_summary({"outlets": []}, places)
 	try:
 		summary = read(start, end, split=by_date)
 		result = _snapshot(summary, places)
@@ -242,7 +346,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 		result["reason"] = str(exc)
 		result["warnings"].append(f"Outlet sales unavailable: {exc}")
 	if not by_date:
-		return result
+		return _public_sales(result)
 
 	days = result["by_date"] = []
 	native = summary.get("by_date")
@@ -282,7 +386,7 @@ def sales(property_name, start_date, end_date, by_date=False):
 	if summary is empty or len(covered) == (end - start).days + 1:
 		rows = _roll_up(covered, places)
 		totals = _totals(rows, places)
-		tenders = _aggregate_tenders(t for row in rows for t in row["tenders"])
+		tenders = _aggregate_tenders(t for day in covered for t in day["tenders"])
 		if summary is not empty and (
 			totals != result["totals"]
 			or sorted(tenders, key=_tender_key) != sorted(result["tenders"], key=_tender_key)
@@ -290,8 +394,13 @@ def sales(property_name, start_date, end_date, by_date=False):
 			result["warnings"].append("Range and daily outlet sales differ. Totals use the daily breakdown.")
 		taxes = _roll_up_taxes(covered, places)
 		daily_reconciled = all(_unattributed_vat(d["totals"]["tax"], d["taxes"]) == 0 for d in covered)
-		if (not daily_reconciled or not taxes) and result["taxes"] and (
-			result["totals"]["tax"] == totals["tax"] and _unattributed_vat(totals["tax"], result["taxes"]) == 0
+		if (
+			(not daily_reconciled or not taxes)
+			and result["taxes"]
+			and (
+				result["totals"]["tax"] == totals["tax"]
+				and _unattributed_vat(totals["tax"], result["taxes"]) == 0
+			)
 		):
 			taxes = result["taxes"]
 		elif not daily_reconciled:
@@ -306,4 +415,4 @@ def sales(property_name, start_date, end_date, by_date=False):
 		}
 	if summary is empty:
 		result["postings"] = list(dict.fromkeys(ref for d in days for ref in d["postings"]))
-	return result
+	return _public_sales(result)
