@@ -478,7 +478,7 @@ def is_tx_aborting_db_error(exc: BaseException) -> bool:
 
 
 def resolve_paid_hold_expiry_alerts(reservation: str | None, note: str | None = None) -> int:
-	"""Resolve active KMR-HOLD-006 alerts for a reservation (best-effort, never rolls back caller)."""
+	"""Resolve active KMR-HOLD-006 alerts for a reservation (logs non-aborting errors; propagates DB aborts/deadlocks)."""
 	if not reservation:
 		return 0
 	import frappe

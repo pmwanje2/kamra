@@ -812,6 +812,8 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 if not _HAS_FRAPPE:
 
 	class TestHoldLifecycleSiteless(unittest.TestCase):
+		"""Siteless tests executing real Kamra modules for K-HOLD (H1-H14 + settings + patch)."""
+
 		def tearDown(self):
 			import kamra as _kamra_pkg
 
@@ -823,8 +825,6 @@ if not _HAS_FRAPPE:
 			):
 				if f"kamra.{sub}" not in sys.modules and hasattr(_kamra_pkg, sub):
 					delattr(_kamra_pkg, sub)
-
-		"""Siteless tests executing real Kamra modules for K-HOLD (H1-H14 + settings + patch)."""
 
 		FROZEN = dt.datetime(2026, 12, 10, 10, 0, 0)
 
@@ -2262,9 +2262,6 @@ if _HAS_FRAPPE:
 			from kamra import api
 			from kamra.reservation_state import expire_holds
 
-			class OperationalError(Exception):
-				pass
-
 			prev_user = frappe.session.user
 			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- refund setup
 			self.addCleanup(frappe.set_user, prev_user)
@@ -2310,10 +2307,16 @@ if _HAS_FRAPPE:
 			)
 			self.assertTrue(alert_name)
 			alert_cls = frappe.get_doc("Guest Alert", alert_name).__class__
-			err_1020 = OperationalError(1020, "Record has changed since last read in table 'tabGuest Alert'")
-			with patch.object(alert_cls, "save", side_effect=err_1020):
-				with self.assertRaises(OperationalError):
-					api.refund_folio_payment(folio_name, 100, "Cash", "Guest refund")
+			err_1020 = frappe.QueryDeadlockError(
+				1020, "Record has changed since last read in table 'tabGuest Alert'"
+			)
+			frappe.db.savepoint("ut_khold_1020_refund")
+			try:
+				with patch.object(alert_cls, "save", side_effect=err_1020):
+					with self.assertRaises(frappe.QueryDeadlockError):
+						api.refund_folio_payment(folio_name, 100, "Cash", "Guest refund")
+			finally:
+				frappe.db.rollback(save_point="ut_khold_1020_refund")
 
 			# Without error, full refund resolves the KMR-HOLD-006 alert cleanly
 			res_ok = api.refund_folio_payment(folio_name, 100, "Cash", "Guest refund")
@@ -2325,6 +2328,10 @@ if _HAS_FRAPPE:
 			# (d) confirm_pending_reservation propagates MariaDB 1020 from deposit sync
 			dep_1020_res = make_reservation(PROP_A, self.rt, d(29), d(31), status="Held", room=self.r2)
 			frappe.db.set_value("Reservation", dep_1020_res.name, "hold_expires_on", add_to_date(now_datetime(), minutes=60))
-			with patch("kamra.deposit.ensure_deposit_for_reservation", side_effect=err_1020):
-				with self.assertRaises(OperationalError):
-					api.confirm_pending_reservation(dep_1020_res.name)
+			frappe.db.savepoint("ut_khold_1020_dep")
+			try:
+				with patch("kamra.deposit.ensure_deposit_for_reservation", side_effect=err_1020):
+					with self.assertRaises(frappe.QueryDeadlockError):
+						api.confirm_pending_reservation(dep_1020_res.name)
+			finally:
+				frappe.db.rollback(save_point="ut_khold_1020_dep")
