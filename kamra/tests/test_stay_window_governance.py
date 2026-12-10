@@ -12,7 +12,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import flt
 
-from kamra import api, ledger, room_statistics
+from kamra import api, ledger, night_audit, room_statistics
 from kamra import folio as folio_mod
 from kamra.ledger import ensure_default_transaction_codes
 from kamra.settings import clear_cache, write_kv
@@ -350,3 +350,123 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 					)
 				res.reload()
 				self.assertEqual(str(res.check_out_date), d(3))
+
+	# R1 P1-2: Shared closed Group Master folio — one credit note cannot settle two stays
+	def test_r1_p1_2_shared_closed_master_folio_credit_note_cannot_settle_two_stays(self):
+		out = api.create_group_with_rooming_list(
+			PROP,
+			"UT Closed Master CN Group",
+			TODAY,
+			d(3),
+			[{"room_type": self.rt, "rooms_blocked": 2}],
+			[
+				{"room_type": self.rt, "guest_name": "Master CN Guest One"},
+				{"room_type": self.rt, "guest_name": "Master CN Guest Two"},
+			],
+		)
+		gb_name = out["group_booking"]
+		r1, r2 = out["created"][:2]
+		rm1 = make_room(PROP, self.rt, "421")
+		rm2 = make_room(PROP, self.rt, "422")
+		frappe.db.set_value("Reservation", r1, "room", rm1)
+		frappe.db.set_value("Reservation", r2, "room", rm2)
+
+		master = folio_mod.open_group_folio(gb_name)
+		for rname in (r1, r2):
+			frappe.get_doc({
+				"doctype": "Routing Instruction",
+				"property": PROP,
+				"reservation": rname,
+				"target_type": "Group Master",
+				"codes": [{"charge_type": "Room"}],
+			}).insert(ignore_permissions=True)
+		ledger.force_advance_bill(r1, nights="entire")
+		ledger.force_advance_bill(r2, nights="entire")
+
+		sinv = "ACC-SINV-MSTR-" + frappe.generate_hash(length=6)
+		self.link_sales_invoice(master, sinv)
+		frappe.db.set_value("Folio", master, "status", "Closed")
+
+		# Issue ONE UGX 400,000 credit note on the shared master folio
+		self._insert_credit_note(sinv, master, 400000, docstatus=1)
+
+		# Stay 1 shortens by 1 night (400k) -> covered by the single 400k credit note -> succeeds
+		bn1 = self._as_user(FINANCE, api.amend_stay_preview, r1, TODAY, d(2))["billed_nights"]
+		self.assertEqual(bn1["blocked"], [])
+		self._as_user(
+			FINANCE,
+			api.amend_stay,
+			r1,
+			TODAY,
+			d(2),
+			confirm_price=1,
+			confirm_reversal=bn1["token"],
+			reversal_supervisor_user=FINANCE,
+			reversal_supervisor_pin="4321",
+			reversal_reason="Room 1 shortened against first credit note",
+		)
+		self.assertEqual(str(frappe.db.get_value("Reservation", r1, "check_out_date")), d(2))
+
+		# Stay 2 tries to shorten by 1 night (400k) against the SAME 400k credit note -> REFUSED KMR-STAY-003!
+		bn2 = self._as_user(FINANCE, api.amend_stay_preview, r2, TODAY, d(2))["billed_nights"]
+		self.assertTrue(any(b["code"] == "KMR-STAY-003" for b in bn2["blocked"]))
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-STAY-003"):
+			self._as_user(
+				FINANCE,
+				api.amend_stay,
+				r2,
+				TODAY,
+				d(2),
+				confirm_price=1,
+				confirm_reversal=bn2["token"],
+				reversal_supervisor_user=FINANCE,
+				reversal_supervisor_pin="4321",
+				reversal_reason="Room 2 attempt reusing room 1 credit note",
+			)
+		self.assertEqual(str(frappe.db.get_value("Reservation", r2, "check_out_date")), d(3))
+
+		# Issue a SECOND UGX 400,000 credit note (total 800,000) -> Stay 2 now succeeds!
+		self._insert_credit_note(sinv, master, 400000, docstatus=1)
+		bn2_ok = self._as_user(FINANCE, api.amend_stay_preview, r2, TODAY, d(2))["billed_nights"]
+		self.assertEqual(bn2_ok["blocked"], [])
+		self._as_user(
+			FINANCE,
+			api.amend_stay,
+			r2,
+			TODAY,
+			d(2),
+			confirm_price=1,
+			confirm_reversal=bn2_ok["token"],
+			reversal_supervisor_user=FINANCE,
+			reversal_supervisor_pin="4321",
+			reversal_reason="Room 2 shortened after second credit note issued",
+		)
+		self.assertEqual(str(frappe.db.get_value("Reservation", r2, "check_out_date")), d(2))
+
+	# R1 P1-1: Finance running night_audit.auto_extend_departures must not be blocked by amend_stay's Finance gate
+	def test_r1_p1_1_finance_auto_extend_departures_succeeds(self):
+		write_kv(PROP, "na_auto_extend", 1)
+		clear_cache(PROP)
+		rm = make_room(PROP, self.rt, "425")
+		res = make_reservation(
+			PROP, self.rt, d(-1), TODAY, status="Checked In", room=rm,
+			guest=make_guest("Auto", last_name="Extend"),
+		)
+		out = self._as_user(FINANCE, night_audit.auto_extend_departures, PROP, TODAY)
+		row = next(item for item in out if item["reservation"] == res.name)
+		self.assertTrue(row["extended"], row)
+		res.reload()
+		self.assertEqual(str(res.check_out_date), d(1))
+
+	# R1 P3-2: Pure Finance calling amend_stay cannot extend or shift dates outside the existing window
+	def test_r1_p3_2_finance_amend_stay_rejects_extensions_and_shifts(self):
+		res, _ = self._make_audited_stay()
+		# Pure extension -> PermissionError
+		with self.assertRaises(frappe.PermissionError):
+			self._as_user(FINANCE, api.amend_stay, res.name, d(-3), d(1), confirm_price=1)
+		# Shift dropping an audited night while extending check-out past TODAY -> PermissionError
+		with self.assertRaises(frappe.PermissionError):
+			self._as_user(FINANCE, api.amend_stay, res.name, d(-1), d(2), confirm_price=1)
+		res.reload()
+		self.assertEqual(str(res.check_in_date), d(-3))
+		self.assertEqual(str(res.check_out_date), TODAY)

@@ -10,6 +10,7 @@ import ast
 import csv
 import datetime as dt
 import importlib
+import inspect
 import sys
 import unittest
 from decimal import Decimal
@@ -101,6 +102,7 @@ def _row(**overrides):
 def _load_env(
 	*,
 	sql_rows_by_res=None,
+	other_folio_rows_by_folio=None,
 	share_members=None,
 	has_posted_share=False,
 	business_date="2031-03-12",
@@ -108,6 +110,7 @@ def _load_env(
 	user="desk@harbourview.test",
 	user_roles=None,
 	can_read_folio=True,
+	can_read_sales_invoice=True,
 	agent_origin=False,
 	manager_resign_on=True,
 	verify_supervisor_fn=None,
@@ -116,9 +119,11 @@ def _load_env(
 ):
 	user_roles = user_roles or {"desk@harbourview.test": ["Front Desk"], "fin@harbourview.test": ["Finance"]}
 	sql_rows_by_res = sql_rows_by_res or {}
+	other_folio_rows_by_folio = other_folio_rows_by_folio or {}
 	waivers = []
 	logs = []
 	voided_calls = []
+	credit_position_calls = []
 
 	frappe = ModuleType("frappe")
 	frappe.ValidationError = _ValidationError
@@ -129,19 +134,26 @@ def _load_env(
 	frappe.session = SimpleNamespace(user=user)
 	frappe.flags = _AttrDict()
 	frappe.local = SimpleNamespace(response={})
+	frappe.whitelist = lambda *a, **kw: (lambda fn: fn)
+	frappe.clear_messages = lambda: None
 
 	def _throw(msg, exc=None, title=None):
 		raise (exc or _ValidationError)(msg)
 
 	frappe.throw = _throw
-	if callable(can_read_folio):
-		frappe.has_permission = lambda doctype, ptype="read", doc=None, user=None: (
-			can_read_folio(doc) if doctype == "Folio" else True
-		)
-	else:
-		frappe.has_permission = lambda doctype, ptype="read", doc=None, user=None: (
-			can_read_folio if doctype == "Folio" else True
-		)
+
+	def _has_permission(doctype, ptype="read", doc=None, user=None):
+		if doctype == "Folio":
+			return can_read_folio(doc) if callable(can_read_folio) else bool(can_read_folio)
+		if doctype == "Sales Invoice":
+			return (
+				can_read_sales_invoice(user)
+				if callable(can_read_sales_invoice)
+				else bool(can_read_sales_invoice)
+			)
+		return True
+
+	frappe.has_permission = _has_permission
 	frappe.get_roles = lambda u=None: list(user_roles.get(u or frappe.session.user, []))
 	frappe.get_meta = lambda dt: SimpleNamespace(
 		has_field=lambda f: (dt == "Folio" and f == "sales_invoice" and has_sales_invoice)
@@ -160,6 +172,13 @@ def _load_env(
 				for row in sql_rows_by_res.get(r, []):
 					folios.add(row["folio"])
 			return [{"folio": f} for f in sorted(folios)]
+		if "tabReservation" in query and "folio" in params:
+			exclude_res = params.get("exclude_res") or params.get("res")
+			return [
+				row
+				for row in other_folio_rows_by_folio.get(params["folio"], [])
+				if row.get("other_reservation") != exclude_res
+			]
 		if "res_list" in params:
 			out = []
 			for r in params["res_list"]:
@@ -202,17 +221,21 @@ def _load_env(
 		return {"reversals": [{"original": r, "reversal": f"REV-{r}"} for r in rows]}
 
 	folio_mod.void_charges = _void_charges
-	folio_mod.credit_note_positions = lambda folios, prop, read_note_numbers=True: [
-		(credit_positions or {}).get(f.get("name") or f.get("folio"), {
-			"sales_invoice": f.get("sales_invoice"),
-			"credited_amount": 0.0,
-			"credit_notes": [],
-			"settlement_balance": float(f.get("balance") or 0),
-			"net_collectible_balance": float(f.get("balance") or 0),
-			"credit_status": None,
-		})
-		for f in folios
-	]
+	def _credit_note_positions(folios, prop, *, read_note_numbers=True, **kw):
+		credit_position_calls.append({"read_note_numbers": read_note_numbers, **kw})
+		return [
+			(credit_positions or {}).get(f.get("name") or f.get("folio"), {
+				"sales_invoice": f.get("sales_invoice"),
+				"credited_amount": 0.0,
+				"credit_notes": [],
+				"settlement_balance": float(f.get("balance") or 0),
+				"net_collectible_balance": float(f.get("balance") or 0),
+				"credit_status": None,
+			})
+			for f in folios
+		]
+
+	folio_mod.credit_note_positions = _credit_note_positions
 
 	ap_mod = ModuleType("kamra.approval_policy")
 	ap_mod.is_agent_origin = lambda: agent_origin
@@ -272,7 +295,21 @@ def _load_env(
 		"kamra.savings": savings_mod,
 	}
 	sys.modules.pop("kamra.stay_window", None)
-	return frappe, modules, SimpleNamespace(waivers=waivers, logs=logs, voided_calls=voided_calls)
+	return frappe, modules, SimpleNamespace(
+		waivers=waivers,
+		logs=logs,
+		voided_calls=voided_calls,
+		credit_position_calls=credit_position_calls,
+	)
+
+
+def _exec_module_functions(rel_path: str, names: set[str], namespace: dict) -> dict:
+	path = ROOT / rel_path
+	tree = ast.parse(path.read_text(encoding="utf-8"))
+	selected = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+	ns = dict(namespace)
+	exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), ns)
+	return ns
 
 
 class TestStayWindowKS2Logic(unittest.TestCase):
@@ -285,7 +322,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			               share_group="SG-1", share_room="201")],
 		}
 		members = [_AttrDict(name="RES-A", guest_name="Nadia Mensah"), _AttrDict(name="RES-B", guest_name="Kofi Boateng")]
-		frappe, modules, rec = _load_env(sql_rows_by_res=rows, share_members=members)
+		_, modules, _ = _load_env(sql_rows_by_res=rows, share_members=members)
 		with patch.dict(sys.modules, modules):
 			sw = importlib.import_module("kamra.stay_window")
 			res = _AttrDict(
@@ -309,7 +346,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			               guest_name="Secret Peer", share_group="SG-1", share_room="201")],
 		}
 		members = [_AttrDict(name="RES-A", guest_name="Nadia Mensah"), _AttrDict(name="RES-B", guest_name="Secret Peer")]
-		frappe, modules, _ = _load_env(
+		_, modules, _ = _load_env(
 			sql_rows_by_res=rows, share_members=members,
 			can_read_folio=lambda f: f == "FOLIO-A",
 		)
@@ -329,7 +366,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			self.assertNotIn("FOLIO-B", str(ctx.exception))
 
 		# Readable co-sharer closed folio names the co-sharer guest and date (K2-04 / §9.5)
-		frappe_r, modules_r, _ = _load_env(
+		_, modules_r, _ = _load_env(
 			sql_rows_by_res=rows, share_members=members,
 			can_read_folio=True,
 		)
@@ -349,7 +386,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 
 	def test_ks2_05_shared_check_in_later_with_posted_nights_blocks_kmr_stay_004(self):
 		members = [_AttrDict(name="RES-A", guest_name="Nadia Mensah"), _AttrDict(name="RES-B", guest_name="Kofi Boateng")]
-		frappe, modules, _ = _load_env(sql_rows_by_res={}, share_members=members, has_posted_share=True)
+		_, modules, _ = _load_env(sql_rows_by_res={}, share_members=members, has_posted_share=True)
 		with patch.dict(sys.modules, modules):
 			sw = importlib.import_module("kamra.stay_window")
 			res = _AttrDict(
@@ -363,7 +400,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 	def test_ks2_11_and_13_audited_signoff_and_policy_off_waiver(self):
 		rows = {"RES-001": [_row(name="FC-1", folio="FOLIO-1", stay_date="2031-03-11", amount=400000, total=400000)]}
 		# 1. Finance PIN succeeds
-		frappe, modules, rec = _load_env(sql_rows_by_res=rows, user="desk@harbourview.test", manager_resign_on=True)
+		_, modules, rec = _load_env(sql_rows_by_res=rows, user="desk@harbourview.test", manager_resign_on=True)
 		with patch.dict(sys.modules, modules):
 			sw = importlib.import_module("kamra.stay_window")
 			prev = _AttrDict(check_in_date="2031-03-09", check_out_date="2031-03-12", status="Checked In")
@@ -392,7 +429,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			self.assertEqual(rec.logs[-1][1]["approver"], "fin@harbourview.test")
 
 		# 2. Policy off: Finance signs without PIN -> waiver recorded
-		frappe2, modules2, rec2 = _load_env(sql_rows_by_res=rows, user="fin@harbourview.test", manager_resign_on=False)
+		_, modules2, rec2 = _load_env(sql_rows_by_res=rows, user="fin@harbourview.test", manager_resign_on=False)
 		with patch.dict(sys.modules, modules2):
 			sw2 = importlib.import_module("kamra.stay_window")
 			prev = _AttrDict(check_in_date="2031-03-09", check_out_date="2031-03-12", status="Checked In")
@@ -423,7 +460,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			)]
 		}
 		# Covered by submitted credit note -> allowed with Finance sign-off, closed folio untouched!
-		frappe, modules, rec = _load_env(
+		_, modules, rec = _load_env(
 			sql_rows_by_res=rows, user="fin@harbourview.test", has_sales_invoice=True,
 			credit_positions={"FOLIO-CLOSED": {
 				"sales_invoice": "ACC-SINV-1", "credited_amount": 400000.0,
@@ -462,7 +499,7 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			self.assertEqual(rec.logs[-1][1]["after_snapshot"]["credit_notes"], ["ACC-CN-99"])
 
 		# Too small credit note -> blocked KMR-STAY-003
-		frappe2, modules2, _ = _load_env(
+		_, modules2, _ = _load_env(
 			sql_rows_by_res=rows, user="fin@harbourview.test", has_sales_invoice=True,
 			credit_positions={"FOLIO-CLOSED": {
 				"sales_invoice": "ACC-SINV-1", "credited_amount": 399999.0,
@@ -517,6 +554,551 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 			self.assertEqual(missing, [], f"{lang}.csv missing K-S2 strings: {missing}")
 			for src in expected:
 				self.assertTrue(entries[src].strip(), f"{lang}.csv empty translation for {src!r}")
+
+	def test_r1_p1_1_and_p3_2_finance_gate_in_amend_stay_not_shared_amend_dates(self):
+		"""P1-1 + P3-2: shared _amend_dates must stay ungated for early_departure & auto_extend_departures;
+		amend_stay must gate callers lacking Reservation write permission strictly inside the window."""
+		frappe, modules, _ = _load_env(
+			user="fin@harbourview.test",
+			user_roles={"fin@harbourview.test": ["Finance"]},
+		)
+		can_write = {"value": False}
+
+		def _has_perm(doctype, ptype="read", doc=None, user=None):
+			if doctype == "Reservation" and ptype == "write":
+				return can_write["value"]
+			return True
+
+		frappe.has_permission = _has_perm
+		authz_mod = modules["kamra.authz"]
+		authz_mod.ADMIN = ("System Manager", "Administrator", "Hotel Admin")
+		authz_mod.role_label = lambda r: "Assistant" if r == "Kamra Agent" else r
+		authz_mod.require_cashier_pin = lambda prop, pin: None
+		crs_mod = ModuleType("kamra.crs")
+		crs_mod.assert_property_access = lambda prop: None
+		modules["kamra.crs"] = crs_mod
+
+		sw_plan_result = {"value": None}
+		sw_stub = ModuleType("kamra.stay_window")
+		sw_stub.is_pure_extension = lambda old_in, old_out, new_in, new_out: (
+			_parse_date(new_in) <= _parse_date(old_in) and _parse_date(new_out) >= _parse_date(old_out)
+		)
+		sw_stub.plan = lambda *a, **kw: sw_plan_result["value"]
+		sw_stub.lock_stay_folios = lambda *a, **kw: []
+		modules["kamra.stay_window"] = sw_stub
+
+		saved_calls = []
+
+		def _make_doc(*, ignore_permissions=False):
+			doc = _AttrDict(
+				name="RES-FIN-1",
+				property="Crescent Bay",
+				status="Checked In",
+				check_in_date="2031-03-10",
+				check_out_date="2031-03-15",
+				adults=2,
+				children=0,
+				rate_plan="BAR",
+				nights=5,
+				amount_after_tax=2000000,
+				flags=_AttrDict(ignore_permissions=ignore_permissions),
+			)
+			doc.save = lambda ignore_permissions=False: saved_calls.append(bool(ignore_permissions))
+			return doc
+
+		current_doc = {"doc": _make_doc()}
+		frappe.get_doc = lambda dt, name, **kw: current_doc["doc"]
+
+		ns = _exec_module_functions(
+			"kamra/api.py",
+			{"amend_stay", "_amend_dates", "_party"},
+			{
+				"frappe": frappe,
+				"_": frappe._,
+				"cint": lambda v: int(v or 0),
+				"getdate": _parse_date,
+				"require_roles": lambda *roles: (lambda fn: fn),
+				"_with_snapshot_retry": lambda fn: fn(),
+				"_discount_sign_off": lambda *a, **kw: None,
+				"_comp_sign_off": lambda *a, **kw: None,
+				"_restriction_sign_off": lambda *a, **kw: None,
+				"_require_price_confirmation": lambda *a, **kw: None,
+				"_reprice_preview": lambda *a, **kw: {"changed": False},
+				"_plan_change": lambda doc, rp, **kw: (
+					{"rate_plan": rp} if rp and rp != doc.get("rate_plan") else {}
+				),
+			},
+		)
+		amend_stay_fn = ns["amend_stay"]
+		amend_dates_fn = ns["_amend_dates"]
+
+		with patch.dict(sys.modules, modules), patch.object(
+			importlib.import_module("kamra"), "stay_window", sw_stub, create=True,
+		):
+			saved_calls.clear()
+			sw_plan_result["value"] = None
+			doc_early = _make_doc(ignore_permissions=True)
+			amend_dates_fn(doc_early, "2031-03-10", "2031-03-12", confirm_price=1, note="early departure")
+			self.assertEqual(saved_calls, [True])
+
+			# 2. P1-1: Finance calling shared _amend_dates via auto_extend_departures (pure extension)
+			saved_calls.clear()
+			doc_ext = _make_doc(ignore_permissions=True)
+			amend_dates_fn(doc_ext, "2031-03-10", "2031-03-16", confirm_price=1, note="Extended one night")
+			self.assertEqual(saved_calls, [True])
+
+			# 3. P3-2: Finance calling amend_stay with a date shift that extends checkout past orig_out,
+			#    even when dropping an audited night (requires.supervisor=True), MUST be refused!
+			sw_plan_result["value"] = {"nights": [], "blocked": [], "requires": {"supervisor": True}}
+			current_doc["doc"] = _make_doc()
+			with self.assertRaises(_PermissionError):
+				amend_stay_fn("RES-FIN-1", "2031-03-12", "2031-03-17", confirm_price=1)
+
+			# 4. P3-2: Finance calling amend_stay with a date shift that moves check-in earlier MUST be refused!
+			current_doc["doc"] = _make_doc()
+			with self.assertRaises(_PermissionError):
+				amend_stay_fn("RES-FIN-1", "2031-03-09", "2031-03-14", confirm_price=1)
+
+			# 5. Pure extension via amend_stay as Finance MUST be refused!
+			current_doc["doc"] = _make_doc()
+			with self.assertRaises(_PermissionError):
+				amend_stay_fn("RES-FIN-1", "2031-03-10", "2031-03-16", confirm_price=1)
+
+			# 6. staff_beneficiary, party, or plan via amend_stay as Finance MUST be refused!
+			for extra_kw in (
+				{"staff_beneficiary": "EMP-1"},
+				{"adults": 3},
+				{"rate_plan": "COMP"},
+			):
+				current_doc["doc"] = _make_doc()
+				with self.assertRaises(_PermissionError):
+					amend_stay_fn("RES-FIN-1", "2031-03-10", "2031-03-14", confirm_price=1, **extra_kw)
+
+			# 7. Shortening strictly inside window WITHOUT Finance scope MUST be refused!
+			sw_plan_result["value"] = {"nights": [], "blocked": [], "requires": {"supervisor": False}}
+			current_doc["doc"] = _make_doc()
+			with self.assertRaises(_PermissionError):
+				amend_stay_fn("RES-FIN-1", "2031-03-10", "2031-03-14", confirm_price=1)
+
+			# 8. Shortening strictly inside window WITH supervisor sign-off scope succeeds with ignore_permissions=True
+			saved_calls.clear()
+			sw_plan_result["value"] = {"nights": [], "blocked": [], "requires": {"supervisor": True}}
+			current_doc["doc"] = _make_doc()
+			amend_stay_fn("RES-FIN-1", "2031-03-10", "2031-03-14", confirm_price=1)
+			self.assertEqual(saved_calls, [True])
+
+			# 9. Caller WITH Reservation write permission (decided by has_permission, NOT role-name sets)
+			#    succeeds on a pure extension with ignore_permissions=False
+			can_write["value"] = True
+			saved_calls.clear()
+			current_doc["doc"] = _make_doc()
+			amend_stay_fn("RES-FIN-1", "2031-03-10", "2031-03-16", confirm_price=1)
+			self.assertEqual(saved_calls, [False])
+
+		# 10. test_early_checkout_alerts must be registered in kamra/tests/ci_modules.d/
+		ci_modules = set()
+		for manifest in (ROOT / "kamra" / "tests" / "ci_modules.d").glob("*.txt"):
+			for line in manifest.read_text(encoding="utf-8").splitlines():
+				name = line.partition("#")[0].strip()
+				if name:
+					ci_modules.add(name)
+		self.assertIn("test_early_checkout_alerts", ci_modules)
+
+	def test_r1_p1_2_shared_closed_folio_credit_note_not_reused_across_stays(self):
+		"""P1-2: One 400k credit note on a shared closed folio cannot cover two stays' 400k orphaned nights."""
+		res1_row = _row(
+			name="FC-R1-D2", folio="FOLIO-MASTER", folio_status="Closed", folio_type="Group",
+			sales_invoice="ACC-SINV-M1", stay_date="2031-03-14", amount=400000, total=400000,
+			line_reservation="RES-1", folio_reservation="",
+		)
+		res2_row = _row(
+			name="FC-R2-D2", folio="FOLIO-MASTER", folio_status="Closed", folio_type="Group",
+			sales_invoice="ACC-SINV-M1", stay_date="2031-03-14", amount=400000, total=400000,
+			line_reservation="RES-2", folio_reservation="",
+		)
+		one_cn = {
+			"FOLIO-MASTER": {
+				"sales_invoice": "ACC-SINV-M1",
+				"credited_amount": 400000.0,
+				"credit_notes": ["ACC-CN-1"],
+				"settlement_balance": 2000000.0,
+				"net_collectible_balance": 2000000.0,
+				"credit_status": "Partially credited",
+			}
+		}
+
+		# Step 1: RES-1 shortens first while RES-2's night is still inside RES-2's window -> covered!
+		other_before = {
+			"FOLIO-MASTER": [
+				_AttrDict(
+					**res2_row,
+					other_reservation="RES-2",
+					other_check_in_date="2031-03-12",
+					other_check_out_date="2031-03-15",
+				)
+			]
+		}
+		_, modules1, _ = _load_env(
+			sql_rows_by_res={"RES-1": [res1_row], "RES-2": [res2_row]},
+			other_folio_rows_by_folio=other_before,
+			user="fin@harbourview.test",
+			has_sales_invoice=True,
+			credit_positions=one_cn,
+		)
+		with patch.dict(sys.modules, modules1):
+			sw = importlib.import_module("kamra.stay_window")
+			res1 = _AttrDict(
+				name="RES-1", property="Crescent Bay", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			)
+			p1 = sw.plan(res1, "2031-03-12", "2031-03-14", old_check_in="2031-03-12", old_check_out="2031-03-15")
+			self.assertEqual(p1["blocked"], [])
+			self.assertTrue(p1["requires"]["supervisor"])
+
+		# Step 2: RES-1 is now shortened in DB to [2031-03-12, 2031-03-14) so FC-R1-D2 is orphaned on FOLIO-MASTER.
+		# RES-2 tries to shorten against the SAME single 400k credit note -> MUST be blocked KMR-STAY-003!
+		other_after_res1 = {
+			"FOLIO-MASTER": [
+				_AttrDict(
+					**res1_row,
+					other_reservation="RES-1",
+					other_check_in_date="2031-03-12",
+					other_check_out_date="2031-03-14",
+				)
+			]
+		}
+		_, modules2, _ = _load_env(
+			sql_rows_by_res={"RES-1": [res1_row], "RES-2": [res2_row]},
+			other_folio_rows_by_folio=other_after_res1,
+			user="fin@harbourview.test",
+			has_sales_invoice=True,
+			credit_positions=one_cn,
+		)
+		with patch.dict(sys.modules, modules2):
+			sw2 = importlib.import_module("kamra.stay_window")
+			prev2 = _AttrDict(check_in_date="2031-03-12", check_out_date="2031-03-15", status="Checked In")
+			res2 = _AttrDict(
+				name="RES-2", property="Crescent Bay", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-14",
+				flags=_AttrDict(
+					stay_reversal_path=True,
+					stay_reversal={
+						"token": "stale-or-valid",
+						"reason": "Reuse credit note attempt",
+						"supervisor_user": "fin@harbourview.test",
+						"supervisor_pin": "4321",
+					},
+				),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev2,
+			)
+			p2 = sw2.plan(res2, "2031-03-12", "2031-03-14", old_check_in="2031-03-12", old_check_out="2031-03-15")
+			self.assertTrue(any(b["code"] == "KMR-STAY-003" for b in p2["blocked"]))
+			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-003"):
+				sw2.guard(res2)
+
+		# Step 3: With a second credit note bringing total credited to 800k, RES-2 succeeds!
+		two_cns = {
+			"FOLIO-MASTER": {
+				"sales_invoice": "ACC-SINV-M1",
+				"credited_amount": 800000.0,
+				"credit_notes": ["ACC-CN-1", "ACC-CN-2"],
+				"settlement_balance": 1600000.0,
+				"net_collectible_balance": 1600000.0,
+				"credit_status": "Partially credited",
+			}
+		}
+		_, modules3, _ = _load_env(
+			sql_rows_by_res={"RES-1": [res1_row], "RES-2": [res2_row]},
+			other_folio_rows_by_folio=other_after_res1,
+			user="fin@harbourview.test",
+			has_sales_invoice=True,
+			credit_positions=two_cns,
+		)
+		with patch.dict(sys.modules, modules3):
+			sw3 = importlib.import_module("kamra.stay_window")
+			res2_ok = _AttrDict(
+				name="RES-2", property="Crescent Bay", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			)
+			p3 = sw3.plan(res2_ok, "2031-03-12", "2031-03-14", old_check_in="2031-03-12", old_check_out="2031-03-15")
+			self.assertEqual(p3["blocked"], [])
+			self.assertTrue(p3["requires"]["supervisor"])
+
+	def test_r1_p2_1_no_trusted_approver_or_session_user_swap(self):
+		"""P2-1: Remove dead trusted_approver parameter and frappe.session.user mutation completely."""
+		sw_src = (ROOT / "kamra" / "stay_window.py").read_text(encoding="utf-8")
+		tree = ast.parse(sw_src)
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Assign):
+				for tgt in node.targets:
+					self.assertNotEqual(ast.unparse(tgt), "frappe.session.user")
+
+		rows = {
+			"RES-001": [_row(
+				name="FC-1", folio="FOLIO-CLOSED", folio_status="Closed",
+				sales_invoice="ACC-SINV-1", stay_date="2031-03-14", amount=400000, total=400000,
+			)]
+		}
+		frappe, modules, _ = _load_env(
+			sql_rows_by_res=rows,
+			user="desk@harbourview.test",
+			can_read_sales_invoice=False,
+			has_sales_invoice=True,
+			credit_positions={"FOLIO-CLOSED": {
+				"sales_invoice": "ACC-SINV-1", "credited_amount": 400000.0,
+				"credit_notes": ["ACC-CN-99"], "settlement_balance": 0.0,
+				"net_collectible_balance": 0.0, "credit_status": "Partially credited",
+			}},
+		)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			self.assertNotIn("trusted_approver", inspect.signature(sw.plan).parameters)
+			self.assertNotIn("trusted_approver", inspect.signature(sw._erp_credit_note_coverage).parameters)
+			prev = _AttrDict(check_in_date="2031-03-12", check_out_date="2031-03-15", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Crescent Bay", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-14",
+				flags=_AttrDict(
+					stay_reversal_path=True,
+					stay_reversal={
+						"token": "tok",
+						"reason": "Desk attempt with supervisor PIN",
+						"supervisor_user": "fin@harbourview.test",
+						"supervisor_pin": "4321",
+					},
+				),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-003"):
+				sw.guard(doc)
+			self.assertEqual(frappe.session.user, "desk@harbourview.test")
+
+	def test_r1_p2_2_locked_replan_forwards_for_update_and_require_complete(self):
+		"""P2-2: credit_note_positions accepts & forwards for_update/require_complete; lock=True sets both True."""
+		rows = {
+			"RES-001": [_row(
+				name="FC-1", folio="FOLIO-CLOSED", folio_status="Closed",
+				sales_invoice="ACC-SINV-1", stay_date="2031-03-14", amount=400000, total=400000,
+			)]
+		}
+		_, modules, rec = _load_env(
+			sql_rows_by_res=rows,
+			user="fin@harbourview.test",
+			has_sales_invoice=True,
+			credit_positions={"FOLIO-CLOSED": {
+				"sales_invoice": "ACC-SINV-1", "credited_amount": 400000.0,
+				"credit_notes": ["ACC-CN-99"], "settlement_balance": 0.0,
+				"net_collectible_balance": 0.0, "credit_status": "Partially credited",
+			}},
+		)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(
+				name="RES-001", property="Crescent Bay", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			)
+			sw.plan(res, "2031-03-12", "2031-03-14", lock=False, old_check_in="2031-03-12", old_check_out="2031-03-15")
+			sw.plan(res, "2031-03-12", "2031-03-14", lock=True, old_check_in="2031-03-12", old_check_out="2031-03-15")
+
+		self.assertEqual(len(rec.credit_position_calls), 2)
+		self.assertEqual(rec.credit_position_calls[0].get("for_update"), False)
+		self.assertEqual(rec.credit_position_calls[0].get("require_complete"), False)
+		self.assertEqual(rec.credit_position_calls[1].get("for_update"), True)
+		self.assertEqual(rec.credit_position_calls[1].get("require_complete"), True)
+
+		# Also verify kamra.folio.credit_note_positions forwards for_update & require_complete to _credit_projections
+		proj_calls = []
+
+		def _stub_projections(folios, prop, *, read_note_numbers=True, for_update=False, require_complete=False):
+			proj_calls.append((read_note_numbers, for_update, require_complete))
+			return [({"credited_amount": 0.0}, None) for _ in folios]
+
+		folio_ns = _exec_module_functions(
+			"kamra/folio.py",
+			{"credit_note_positions"},
+			{"_credit_projections": _stub_projections},
+		)
+		cnp = folio_ns["credit_note_positions"]
+		cnp([{"name": "F-1"}], "Crescent Bay")
+		cnp([{"name": "F-1"}], "Crescent Bay", read_note_numbers=True, for_update=True, require_complete=True)
+		self.assertEqual(proj_calls, [(True, False, False), (True, True, True)])
+
+	def test_r1_p3_1_group_amend_preview_dedupes_co_sharers_and_isolates_room_errors(self):
+		"""P3-1: group_amend_preview deduplicates co-sharer credit lines and isolates per-room errors."""
+		frappe, modules, _ = _load_env()
+		crs_mod = ModuleType("kamra.crs")
+		crs_mod.assert_property_access = lambda prop: None
+		modules["kamra.crs"] = crs_mod
+
+		gb_doc = _AttrDict(
+			name="GB-1", property="Crescent Bay",
+			check_in_date="2031-03-12", check_out_date="2031-03-15",
+		)
+		res_docs = {
+			"RES-A": _AttrDict(
+				name="RES-A", guest_name="Nadia", room="201",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			),
+			"RES-B": _AttrDict(
+				name="RES-B", guest_name="Kofi", room="201",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			),
+			"RES-BAD": _AttrDict(
+				name="RES-BAD", guest_name="Broken Tariff", room="202",
+				check_in_date="2031-03-12", check_out_date="2031-03-15",
+			),
+		}
+		frappe.get_doc = lambda dt, name, **kw: gb_doc if dt == "Group Booking" else res_docs[name]
+
+		plan_by_res = {
+			"RES-A": {
+				"token": "tok-a",
+				"nights": [{
+					"date": "2031-03-14", "state": "unconsumed", "total": 400000,
+					"lines": [
+						{"name": "FC-A", "folio": "FOLIO-A", "total": 200000},
+						{"name": "FC-B", "folio": "FOLIO-B", "total": 200000, "is_co_sharer": True},
+					],
+				}],
+				"credit_total": 400000,
+				"overage_total": 0,
+				"repost_total": 0,
+				"net_credit_total": 400000,
+				"blocked": [],
+				"requires": {"supervisor": False},
+			},
+			"RES-B": {
+				"token": "tok-b",
+				"nights": [{
+					"date": "2031-03-14", "state": "unconsumed", "total": 400000,
+					"lines": [
+						{"name": "FC-B", "folio": "FOLIO-B", "total": 200000},
+						{"name": "FC-A", "folio": "FOLIO-A", "total": 200000, "is_co_sharer": True},
+					],
+				}],
+				"credit_total": 400000,
+				"overage_total": 0,
+				"repost_total": 0,
+				"net_credit_total": 400000,
+				"blocked": [],
+				"requires": {"supervisor": False},
+			},
+		}
+
+		sw_stub = ModuleType("kamra.stay_window")
+		sw_stub.is_pure_extension = lambda *a, **kw: False
+		sw_stub.redact_plan_for_caller = lambda p: p
+
+		def _plan_stub(doc, *a, **kw):
+			if doc.name == "RES-BAD":
+				raise _ValidationError("Pricing tariff unavailable")
+			return plan_by_res[doc.name]
+
+		sw_stub.plan = _plan_stub
+		modules["kamra.stay_window"] = sw_stub
+
+		def _reprice_stub(doc, **kw):
+			if doc.name == "RES-BAD":
+				raise _ValidationError("No rate for room")
+			return {"current_total": 1200000, "new_total": 800000}
+
+		ns = _exec_module_functions(
+			"kamra/api.py",
+			{"group_amend_preview"},
+			{
+				"frappe": frappe,
+				"_": frappe._,
+				"getdate": _parse_date,
+				"require_roles": lambda *roles: (lambda fn: fn),
+				"_group_rooms": lambda gb, res, st: [_AttrDict(name=k) for k in ("RES-A", "RES-B", "RES-BAD")],
+				"_group_room_target_dates": lambda r, oci, oco, nci, nco: (nci, nco),
+				"_reprice_preview": _reprice_stub,
+				"_is_snapshot_conflict": lambda exc: False,
+			},
+		)
+
+		with patch.dict(sys.modules, modules), patch.object(
+			importlib.import_module("kamra"), "stay_window", sw_stub, create=True,
+		):
+			pv = ns["group_amend_preview"]("GB-1", "2031-03-12", "2031-03-14")
+
+		self.assertEqual(len(pv["rooms"]), 3)
+		by_res = {row["reservation"]: row for row in pv["rooms"]}
+		self.assertIn("Pricing tariff unavailable", by_res["RES-BAD"].get("error", ""))
+		self.assertEqual(by_res["RES-A"]["token"], "tok-a")
+		self.assertEqual(by_res["RES-B"]["token"], "tok-b")
+		# Co-sharer lines FC-A (200k) + FC-B (200k) counted ONCE, not twice (400k, not 800k)
+		self.assertEqual(pv["credit_total"], 400000)
+		self.assertEqual(pv["net_credit_total"], 400000)
+
+	def test_r1_p3_3_co_sharer_filters_inactive_statuses_and_includes_rate_adjustment(self):
+		"""P3-3: Ignore Cancelled/No Show/Checked Out co-sharers; include co-sharer pinned Rate Adjustment lines."""
+		rows = {
+			"RES-A": [_row(
+				name="FC-A", folio="FOLIO-A", stay_date="2031-03-14", amount=200000, total=200000,
+				line_reservation="RES-A", folio_reservation="RES-A", share_group="SG-1", share_room="201",
+			)],
+			"RES-B": [
+				_row(
+					name="FC-B-ROOM", folio="FOLIO-B", stay_date="2031-03-14", charge_type="Room",
+					amount=200000, total=200000, line_reservation="RES-B", folio_reservation="RES-B",
+					guest_name="Kofi Boateng", share_group="SG-1", share_room="201",
+				),
+				_row(
+					name="FC-B-ADJ-PINNED", folio="FOLIO-B", stay_date="2031-03-14", charge_type="Rate Adjustment",
+					amount=-20000, total=-20000, auto_posted=1, line_reservation="RES-B", folio_reservation="RES-B",
+					guest_name="Kofi Boateng", share_group="SG-1", share_room="201",
+				),
+				_row(
+					name="FC-B-ADJ-UNPINNED", folio="FOLIO-B", stay_date="", posting_date="2031-03-14",
+					charge_type="Rate Adjustment", amount=-5000, total=-5000, auto_posted=1,
+					line_reservation="RES-B", folio_reservation="RES-B",
+					guest_name="Kofi Boateng", share_group="SG-1", share_room="201",
+				),
+			],
+			"RES-CANCELLED": [_row(
+				name="FC-C", folio="FOLIO-C-CLOSED", folio_status="Closed", stay_date="2031-03-14",
+				amount=200000, total=200000, line_reservation="RES-CANCELLED", folio_reservation="RES-CANCELLED",
+				guest_name="Former Sharer", share_group="SG-1", share_room="201",
+			)],
+			"RES-NOSHOW": [_row(
+				name="FC-NS", folio="FOLIO-NS-CLOSED", folio_status="Closed", stay_date="2031-03-14",
+				amount=200000, total=200000, line_reservation="RES-NOSHOW", folio_reservation="RES-NOSHOW",
+				guest_name="NoShow Sharer", share_group="SG-1", share_room="201",
+			)],
+			"RES-OUT": [_row(
+				name="FC-OUT", folio="FOLIO-OUT-CLOSED", folio_status="Closed", stay_date="2031-03-14",
+				amount=200000, total=200000, line_reservation="RES-OUT", folio_reservation="RES-OUT",
+				guest_name="CheckedOut Sharer", share_group="SG-1", share_room="201",
+			)],
+		}
+		members = [
+			_AttrDict(name="RES-A", guest_name="Nadia Mensah", status="Checked In"),
+			_AttrDict(name="RES-B", guest_name="Kofi Boateng", status="Checked In"),
+			_AttrDict(name="RES-CANCELLED", guest_name="Former Sharer", status="Cancelled"),
+			_AttrDict(name="RES-NOSHOW", guest_name="NoShow Sharer", status="No Show"),
+			_AttrDict(name="RES-OUT", guest_name="CheckedOut Sharer", status="Checked Out"),
+		]
+		_, modules, _ = _load_env(sql_rows_by_res=rows, share_members=members)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(
+				name="RES-A", property="Crescent Bay", status="Checked In",
+				check_in_date="2031-03-12", check_out_date="2031-03-15", share_group_id="SG-1",
+			)
+			p = sw.plan(res, "2031-03-12", "2031-03-14", old_check_in="2031-03-12", old_check_out="2031-03-15")
+			self.assertIsNotNone(p)
+			self.assertEqual(p["blocked"], [])
+			line_names = [line["name"] for n in p["nights"] for line in n["lines"]]
+			self.assertIn("FC-B-ROOM", line_names)
+			self.assertIn("FC-B-ADJ-PINNED", line_names)
+			self.assertNotIn("FC-B-ADJ-UNPINNED", line_names)
+			self.assertEqual(len(p["co_sharers"]), 1)
+			self.assertEqual(p["co_sharers"][0]["reservation"], "RES-B")
+			self.assertEqual(p["co_sharers"][0]["credit"], 180000)
+			self.assertEqual(p["credit_total"], 380000)
 
 
 if __name__ == "__main__":

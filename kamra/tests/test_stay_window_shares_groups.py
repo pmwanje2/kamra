@@ -316,8 +316,7 @@ class TestStayWindowSharesAndGroups(AuditTestCase):
 					"doctype": "Routing Instruction",
 					"property": PROP,
 					"reservation": rname,
-					"target_type": "Group",
-					"target_group_booking": gb_name,
+					"target_type": "Group Master",
 					"codes": [{"charge_type": "Room"}],
 				}).insert(ignore_permissions=True)
 		return gb_name, r1, r2, master_folio
