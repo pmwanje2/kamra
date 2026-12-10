@@ -1,7 +1,7 @@
 import { RoomDiscountOverride } from "./quick/RoomLine"
 import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
 import {
-  fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
+  fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, resolveDayUsePlan, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
@@ -291,11 +291,17 @@ export function BookingDialog(props: {
   const [offers, setOffers] = useState(false)
   // Day use (hourly): check in and out the same day, inside a time slot.
   // The server prices it (one billable date) - the quote shows that rate.
-  const [dayUse, setDayUse] = useState(false)
-  const [slot, setSlot] = useState({ from: "10:00", to: "18:00" })
+  const initialDayUse = props.initial.nights === 0
+  const [dayUse, setDayUse] = useState(initialDayUse)
+  const [slot, setSlot] = useState(() => ({
+    from: initialDayUse && props.initial.check_in_time ? props.initial.check_in_time : "10:00",
+    to: initialDayUse && props.initial.check_out_time ? props.initial.check_out_time : "18:00",
+  }))
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>(props.initial.extra_rooms ?? [])
+  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>(
+    initialDayUse ? [] : (props.initial.extra_rooms ?? []),
+  )
   const [groupName, setGroupName] = useState(props.initial.group_name || "")
   const [extraQuoted, setExtraQuoted] = useState<{ key: string; rows: (QuickQuote | null)[] }>()
   const [addonQty, setAddonQty] = useState<Record<string, number>>({})
@@ -388,7 +394,10 @@ export function BookingDialog(props: {
   // Overnight stay: the arrival and departure time. They default to the
   // property's standard check-in / check-out time until the desk changes them,
   // and are kept on the reservation as planned times (display only, never price).
-  const [stayTimes, setStayTimes] = useState<{ from: string | null; to: string | null }>({ from: props.initial.check_in_time || null, to: props.initial.check_out_time || null })
+  const [stayTimes, setStayTimes] = useState<{ from: string | null; to: string | null }>({
+    from: initialDayUse ? null : props.initial.check_in_time || null,
+    to: initialDayUse ? null : props.initial.check_out_time || null,
+  })
   const stayIn = stayTimes.from ?? (options?.property?.checkin_time ?? "").slice(0, 5)
   const stayOut = stayTimes.to ?? (options?.property?.checkout_time ?? "").slice(0, 5)
   // what is typed in the check-out box until it is a valid date after check-in;
@@ -481,7 +490,7 @@ export function BookingDialog(props: {
   const autoRoomType = useRef(!props.initial.room_type)
   const optionsLoaded = useRef(false)
   const mealPlanTouched = useRef(false)
-  const ratePlanTouched = useRef(false)
+  const ratePlanTouched = useRef(Boolean(props.initial.rate_plan))
 
   const [syncRev, setSyncRev] = useState(0)
   useEffect(() => {
@@ -510,7 +519,13 @@ export function BookingDialog(props: {
         const governed = o.all_active_plans_tariff && o.rate_plans.length > 0
         const negotiated = o.companies?.find(c => c.name === f.company)?.negotiated_rate_plan
           || o.travel_agents?.find(a => a.name === f.travel_agent)?.negotiated_rate_plan
-        const defaultRate = negotiated ? "" : o.default_rate_plan || o.default_plan || ""
+        const defaultRate = negotiated
+          ? ""
+          : initialDayUse
+            ? (o.default_plan_by_stay_type?.day_use ||
+                (o.rate_plan_required || governed ? resolveDayUsePlan(o) : "") ||
+                "")
+            : o.default_rate_plan || o.default_plan || ""
         const rateValid = !f.rate_plan || o.rate_plans.some((rp) => rp.name === f.rate_plan)
         const canKeepBlankRate = (!o.rate_plan_required && !governed) || !!f.company
         const nextRate = isInitial && !ratePlanTouched.current
@@ -2064,6 +2079,7 @@ export function BookingDialog(props: {
                       onClick={() => {
                         setDayUse(du)
                         if (du) setMoreRooms([])
+                        else setForm((f) => (f.nights < 1 ? { ...f, nights: 1 } : f))
                       }}
                       className={
                         "rounded-md px-3 py-1.5 font-medium " +

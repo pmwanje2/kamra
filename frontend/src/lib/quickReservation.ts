@@ -3,7 +3,7 @@ import { isPhoneComplete } from "./phone"
 import type { Choice } from "./money"
 import type { BookingInitial } from "../AppShell"
 import type { BookingOptions, Quote, TaxBasis } from "./api"
-import { nightsBetween, parseDate, shiftDate, todayPlus } from "./stay"
+import { parseDate, shiftDate, todayPlus } from "./stay"
 
 export interface FixedRate {
   amount: number
@@ -421,17 +421,10 @@ export function bookingRequest(
   quotes: QuickQuote[] = [],
   options?: Options | null,
 ) {
-  const isSameDay =
-    Boolean(parseDate(s.check_in_date) && parseDate(s.check_out_date)) &&
-    s.check_in_date === s.check_out_date
-  const resolveRoomPlan = (ratePlan: string) =>
-    isSameDay
-      ? (resolveDayUsePlan(options, ratePlan) ?? ratePlan) || undefined
-      : ratePlan || undefined
   const rooms = s.rooms.map((r) => ({
     room_type: r.room_type,
     room: r.room || undefined,
-    rate_plan: resolveRoomPlan(r.rate_plan),
+    rate_plan: r.rate_plan || undefined,
     meal_plan: r.meal_plan || undefined,
     count: 1,
     adults: r.adults,
@@ -473,9 +466,8 @@ export function bookingRequest(
       },
     }
   const r = s.rooms[0]
-  const resolvedLine = isSameDay ? { ...r, rate_plan: resolveRoomPlan(r.rate_plan) ?? "" } : r
   const args = {
-    ...quoteArgs(property, s, resolvedLine),
+    ...quoteArgs(property, s, r),
     ...fixedArgs(r.fixed_rate),
     guest: s.guest || undefined,
     idempotency_key: idempotencyKey,
@@ -532,6 +524,7 @@ export function bookingRequest(
 }
 export function handoff(s: Stay) {
   const r = s.rooms[0]
+  const nights = stayNights(s.check_in_date, s.check_out_date)
   return {
     room_type: r.room_type,
     room: r.room,
@@ -568,7 +561,7 @@ export function handoff(s: Stay) {
     notes: s.notes,
     eta: s.eta,
     date: s.check_in_date,
-    nights: nightsBetween(s.check_in_date, s.check_out_date),
+    nights: nights === 0 ? 0 : Math.max(1, nights),
     walkIn: s.mode === "Walk-in",
     guest: s.guest,
     guest_name: s.guest_name,
@@ -614,6 +607,12 @@ export function planSellsStay(
   return stay === "Overnight and Day Use" || stay === (nights === 0 ? "Day Use" : "Overnight")
 }
 
+function isOrdinaryPlan(plan: { rate_category?: string | null; restricted?: boolean }): boolean {
+  if (plan.restricted) return false
+  const category = (plan.rate_category ?? "").trim().toLowerCase()
+  return !category || category === "standard"
+}
+
 export function resolveDayUsePlan(
   options: Options | null | undefined,
   currentPlan?: string,
@@ -630,6 +629,12 @@ export function resolveDayUsePlan(
     const listed = plans.find((p) => p.name === defaultDayUse)
     if (!listed || !listed.stay_type || planSellsStay(listed, 0)) return defaultDayUse
   }
+  const ordinaryDefault = plans.find((p) => p.is_default && isOrdinaryPlan(p) && planSellsStay(p, 0))
+  if (ordinaryDefault) return ordinaryDefault.name
+  const ordinaryDedicated = plans.find((p) => isOrdinaryPlan(p) && p.stay_type === "Day Use")
+  if (ordinaryDedicated) return ordinaryDedicated.name
+  const ordinaryShared = plans.find((p) => isOrdinaryPlan(p) && planSellsStay(p, 0))
+  if (ordinaryShared) return ordinaryShared.name
   const defaultMatch = plans.find((p) => p.is_default && planSellsStay(p, 0))
   if (defaultMatch) return defaultMatch.name
   const dedicated = plans.find((p) => p.stay_type === "Day Use")
@@ -660,6 +665,10 @@ export function resolveOvernightPlan(
   if (defaultOvernight && sellsOvernight(defaultOvernight)) return defaultOvernight
   const propDefault = options?.default_rate_plan || options?.default_plan
   if (propDefault && sellsOvernight(propDefault)) return propDefault
+  const ordinaryDefault = plans.find((p) => p.is_default && isOrdinaryPlan(p) && planSellsStay(p, 1))
+  if (ordinaryDefault) return ordinaryDefault.name
+  const ordinaryOvernight = plans.find((p) => isOrdinaryPlan(p) && planSellsStay(p, 1))
+  if (ordinaryOvernight) return ordinaryOvernight.name
   const defaultMatch = plans.find((p) => p.is_default && planSellsStay(p, 1))
   if (defaultMatch) return defaultMatch.name
   const anyOvernight = plans.find((p) => planSellsStay(p, 1))
@@ -686,7 +695,11 @@ export function applyStayDates(
     let roomsChanged = false
     const updatedRooms = baseRooms.map((r, i) => {
       const prevPlan = prev.rooms[i]?.rate_plan ?? r.rate_plan
-      const targetPlan = resolveDayUsePlan(options, r.rate_plan) ?? r.rate_plan
+      const targetPlan = r.rate_plan
+        ? (resolveDayUsePlan(options, r.rate_plan) ?? r.rate_plan)
+        : options?.rate_plan_required
+          ? (resolveDayUsePlan(options) ?? "")
+          : ""
       if (rememberedOvernight && prevNights > 0 && prevPlan && prevPlan !== targetPlan) {
         rememberedOvernight[r.id] = prevPlan
       }
@@ -720,10 +733,10 @@ export function applyStayDates(
     const updatedRooms = baseRooms.map((r) => {
       const saved = prevNights === 0 ? rememberedOvernight?.[r.id] : undefined
       if (saved && rememberedOvernight) delete rememberedOvernight[r.id]
-      const targetPlan = saved
-        ? resolveOvernightPlan(options, undefined, saved)
-        : r.rate_plan
-          ? resolveOvernightPlan(options, r.rate_plan)
+      const targetPlan = r.rate_plan
+        ? resolveOvernightPlan(options, r.rate_plan, saved)
+        : options?.rate_plan_required && saved
+          ? resolveOvernightPlan(options, undefined, saved)
           : r.rate_plan
       if (targetPlan !== r.rate_plan) {
         roomsChanged = true
@@ -763,17 +776,26 @@ export function validateStay(s: Stay, options: Options | null) {
   const validDates = Boolean(parseDate(s.check_in_date) && parseDate(s.check_out_date))
   const nights = validDates ? stayNights(s.check_in_date, s.check_out_date) : -1
   const dayUsePlan = resolveDayUsePlan(options)
+  const roomBlocksDayUse = (r: Line): boolean => {
+    if (nights !== 0 || !r.rate_plan) return false
+    const listed = options?.rate_plans?.find((p) => p.name === r.rate_plan)
+    return Boolean(listed && !planSellsStay(listed, 0))
+  }
   if (
     s.rooms.some(
       (r) =>
         !r.room_type ||
         r.adults < 1 ||
         r.children < 0 ||
-        (options?.rate_plan_required && !(r.rate_plan || (nights === 0 && dayUsePlan))),
+        (options?.rate_plan_required && !r.rate_plan),
     )
   )
     issues.push(["", "Check room details."])
-  if (!validDates || nights < 0 || (nights === 0 && !dayUsePlan))
+  if (
+    !validDates ||
+    nights < 0 ||
+    (nights === 0 && (!dayUsePlan || s.rooms.some(roomBlocksDayUse)))
+  )
     issues.push(["", CHECK_OUT_DATE_ERROR])
   if (
     s.rooms.length === 1 &&
