@@ -3418,6 +3418,9 @@ No VAT set on room charges,Aucune TVA n’est paramétrée pour les frais de cha
 Out-of-order room supply history is incomplete,L’historique des chambres hors service est incomplet
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Le reçu correspond à plusieurs points de vente. Il est pris en compte, mais le total de la catégorie est partiel."
 Some tenders could not be assigned to a single outlet. They are included in the report total.,Certains règlements ne peuvent pas être attribués à un seul point de vente. Ils sont inclus dans le total du rapport.
+Finance or Night Auditor must run the close.,Le service financier ou l’auditeur de nuit doit exécuter la clôture.
+Original Night Audit Hold Detail,Détail initial du blocage d’audit de nuit
+"The scheduled audit held the date. Clear the blockers and run End of Day, then print the pack.","L’audit planifié a retenu la date. Levez les blocages et exécutez la clôture de journée, puis imprimez le dossier."
 Billed nights,Nuits facturées
 "Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.","Nuits facturées à créditer : {0} ({1}). Vérifiez le crédit de {2}, puis confirmez."
 The bill changed. Check the credit again before you confirm.,La facture a changé. Vérifiez à nouveau le crédit avant de confirmer.

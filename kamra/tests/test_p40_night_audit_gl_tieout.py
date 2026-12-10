@@ -15,6 +15,7 @@ Verifies the thin kamra/night_audit.py consumer against the exact
 from __future__ import annotations
 
 import copy
+import importlib
 import json
 import re
 import sys
@@ -168,6 +169,8 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def bridge_call(self, api_method, *, response_types=None, **form):
 		self.bridge_calls.append((api_method, dict(form)))
+		if api_method == "hotel_night_audit.control_tieout":
+			return getattr(self, "gate", None)
 		if api_method == "hospitality_kamra.control_tieout":
 			return self.tieout_handler(form)
 		if api_method in (
@@ -185,6 +188,169 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
+
+	def test_combined_close_gates(self):
+		balanced = _sample_tieout()
+		block = dict(_sample_tieout(clearing_variance=1), category="1b", approvable=True, fingerprint="v8", remedy="Check clearing")
+		good = dict(status="Balanced", in_balance=True, evidence_verified=True, voucher_exceptions=[{"pos_invoice": "INV-1"}])
+		parked = dict(status="Unverified", finance_mode="external-parked", zero_gl_ok=True)
+		evidence = dict(status="Unverified", category="1a", remedy="Verify the posting")
+		hard = dict(status="Variance", category="1b", fingerprint="v6", remedy="Correct the posting", voucher_exceptions=good["voucher_exceptions"])
+		for g1, g2, blocked, unverified, approvable in (
+			(None, None, False, False, False), (block, None, True, False, True),
+			(None, parked, False, False, False), (balanced, good, False, False, False),
+			(block, dict(hard, fingerprint="v8"), True, False, True),
+			(balanced, evidence, True, True, False), (balanced, dict(good, evidence_verified=False), True, True, False),
+			(balanced, hard, True, False, False), (balanced, dict(hard, category="2-hard"), True, False, False),
+			(block, hard, True, False, False), (dict(evidence, reason="Missing ledger"), good, True, True, False),
+		):
+			with self.subTest(g1=g1 and g1["status"], g2=g2):
+				self.tieout_handler = lambda _: g1
+				self.gate = g2
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertEqual(bool(check["count"] or check["unverified"]), blocked)
+				self.assertEqual(check["unverified"], unverified)
+				self.assertEqual(bool(check.get("approvable")), approvable)
+				if g2:
+					self.assertEqual(check["summary"]["close_gate"]["status"], g2["status"])
+				if g1 is None:
+					self.assertEqual(check["severity"], "info")
+				if g1 is block and g2 is hard:
+					self.assertIn(block["remedy"], check["remedy"])
+					self.assertIn(hard["remedy"], check["remedy"])
+
+	def test_matching_fingerprint_cannot_approve_a_hard_close_gate(self):
+		self.set_override_policy(1)
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="1b", approvable=True, fingerprint="same")
+		for status, category, approvable in (("Unverified", "1a", True), ("Variance", "2-hard", True),
+		                                    ("Variance", "1b", False), ("Balanced", "1b", True)):
+			with self.subTest(status=status, category=category):
+				self.gate = dict(status=status, category=category, approvable=approvable, fingerprint="same")
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertFalse(check["approvable"])
+				self.assertFalse(check["can_override_gl_variance"])
+				with self.assertRaises((ValidationError, self.frappe.PermissionError)):
+					self.night_audit.validate_gl_variance_override("USD Hotel", check, "Controller reviewed")
+
+	def test_installed_close_gate_without_message_fails_closed(self):
+		# Use the actual transport, including its response-type validation and request cleanup.
+		with patch.dict(sys.modules):
+			del sys.modules["kamra.erp_bridge"]
+			bridge = importlib.import_module("kamra.erp_bridge")
+			for reply in (None, "unexpected"):
+				with self.subTest(reply=reply):
+					executed = []
+					def execute():
+						executed.append(True)
+						if reply is not None:
+							self.frappe.response["message"] = reply
+					script = SimpleNamespace(execute_method=execute)
+					with patch.object(bridge, "get_bridge_script", return_value=script), patch.object(
+						self.night_audit, "_fetch_gl_control_tieout", return_value=_sample_tieout()
+					):
+						check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+					self.assertEqual(executed, [True])
+					self.assertTrue(check["unverified"])
+					self.assertEqual(self.night_audit.open_blockers([check]), [check])
+
+	def test_restricted_check_suppresses_provider_free_text(self):
+		private = "Review INV-451 for USD 411.50"
+		self.tieout_handler = lambda _: dict(status="Unverified", reason=private, remedy=private)
+		checks = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertIn(private, json.dumps(self.night_audit._redact_check_figures(checks)))
+		self.can_see_figures = False
+		check, = self.night_audit._redact_check_figures(checks)
+		self.assertTrue(check["action"])
+		self.assertNotRegex(json.dumps(check), r"INV-451|411[.]50")
+
+	def test_restricted_failed_merge_keeps_its_selected_remedy(self):
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="2-hard", fingerprint="same", approvable=False)
+		self.gate = dict(status="Variance", category="1b", approvable=True, fingerprint="same")
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertIn("Retry the failed POS merge", check["action"])
+		self.can_see_figures = False
+		view, = self.night_audit._redact_check_figures([check])
+		self.assertEqual(view["action"], check["action"])
+		self.assertEqual(view["action_key"], check["action_key"])
+
+	def test_restricted_failed_merge_remedy_survives_unmatched_gate_fingerprints(self):
+		self.tieout_handler = lambda _: dict(_sample_tieout(clearing_variance=1), category="2-hard",
+		                                     fingerprint="merge", approvable=False)
+		self.can_see_figures = False
+		for proof in ({"fingerprint": "other"}, {}):
+			with self.subTest(proof=proof):
+				self.gate = dict(status="Variance", category="1b", approvable=True, **proof)
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				view, = self.night_audit._redact_check_figures([check])
+				self.assertFalse(view["approvable"])
+				self.assertIn("Retry the failed POS merge", view["action"])
+				self.assertIn("Retry the failed POS merge", view["action_key"])
+
+	def test_restricted_saved_variance_rebuilds_both_action_fields(self):
+		self.can_see_figures = False
+		check = dict(key="gl_control_tieout", count=1, severity="block", action="USD 411.50",
+		             action_key="INV-451", summary={"status": "Variance"})
+		row, = self.night_audit._redact_check_figures([check])
+		self.assertNotRegex(json.dumps(row), r"INV-451|411[.]50")
+		self.assertIn("Reconcile", row["action"])
+
+	def test_restricted_last_hold_omits_raw_rationale(self):
+		row = Doc(creation="2026-11-24 23:00", rationale="Held for INV-451 USD 411.50")
+		with patch.object(self.frappe, "get_all", return_value=[row]), patch.object(self.frappe.db, "get_value", return_value=None):
+			self.assertEqual(self.night_audit._last_hold("USD Hotel")["detail"], row.rationale)
+			self.can_see_figures = False
+			hold = self.night_audit._last_hold("USD Hotel")
+			self.assertEqual(hold["at"], row.creation)
+			self.assertTrue(hold["detail"])
+			self.assertNotRegex(hold["detail"], r"INV-451|411[.]50")
+
+	def test_unverified_first_gate_keeps_both_remedies_and_permission_guidance(self):
+		self.tieout_handler = lambda _: dict(status="Unverified", reason="Ledger unavailable", remedy="Check mapping")
+		for code in (None, "HSP-TIEOUT-PERM-001"):
+			with self.subTest(code=code):
+				self.gate = dict(status="Unverified", category="1a", error_code=code, remedy="Check voucher evidence")
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertIn("Check mapping", check["remedy"])
+				self.assertIn("Check voucher evidence", check["remedy"])
+				if code:
+					self.assertEqual(check["refusal_code"], code)
+					self.assertIn("Finance or Night Auditor must run the close", check["action"])
+
+	def test_close_gate_company_resolution(self):
+		self.add("Property", "Gate Hotel", company="Property Co")
+		self.gate = {"status": "Balanced", "in_balance": True, "evidence_verified": True}
+		for supplied, field_exists, expected in (("Bridge Co", False, "Bridge Co"), (None, True, "Property Co"), (None, False, None)):
+			with self.subTest(supplied=supplied, field_exists=field_exists):
+				self.tieout_handler = lambda _: dict(_sample_tieout(), company=supplied)
+				with patch.object(self.frappe, "get_meta", return_value=SimpleNamespace(has_field=lambda field: field_exists)):
+					self.live_gl_checks("Gate Hotel", "2026-11-24")
+				method, form = self.bridge_calls[-1]
+				self.assertEqual(method, "hotel_night_audit.control_tieout")
+				self.assertEqual(form["company"], expected)
+
+	def test_redacts_close_gate_remedy_and_bills(self):
+		self.tieout_handler = lambda _: _sample_tieout()
+		self.gate = dict(status="Variance", category="1b", remedy="Fix INV-1", voucher_exceptions=[{"bill":"INV-1"}])
+		checks = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.can_see_figures = False
+		check, = self.night_audit._redact_check_figures(checks)
+		self.assertEqual(check["summary"]["close_gate"], {"status":"Variance", "category":"1b"})
+		self.assertNotIn("INV-1", json.dumps(check))
+
+	def test_extra_settlement_row_is_verified(self):
+		result = _sample_tieout()
+		result["controls"].append(dict(result["controls"][0], key="settlement:cash", gl_balance=251, variance=1, status="Variance"))
+		result.update(total_variance=1, status="Variance", in_balance=False)
+		self.assertTrue(self.night_audit._verified_gl_controls(result))
+		result["total_variance"] = 0
+		self.assertFalse(self.night_audit._verified_gl_controls(result))
+
+	def test_front_desk_permission_action(self):
+		self.roles = ["Front Desk"]
+		self.tieout_handler = lambda _: dict(status="Unverified", error_code="HSP-TIEOUT-PERM-001")
+		check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+		self.assertIn("Finance or Night Auditor must run the close", check["action"])
 
 	def test_control_variance_sign(self):
 		payload = _sample_tieout(clearing_variance=-50)
@@ -400,7 +566,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def test_eod_gl_variance_override_requires_policy_and_role(self):
 		self.tieout_handler = lambda _: _sample_tieout(clearing_variance=0.05)
 		reason = "Controller approved pending reconciliation"
-		for role in ("Night Auditor", "Kamra Agent", "Front Desk", "Finance", "Hotel Admin"):
+		for role in ("Night Auditor", "Kamra Agent", "Front Desk", "Accounts Manager", "Finance", "Hotel Admin"):
 			for enabled in (0, 1):
 				with self.subTest(role=role, enabled=enabled):
 					self.roles = [role]
@@ -869,3 +1035,53 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
 				self.assertTrue(check["unverified"])
 				self.assertEqual(check["refusal_code"], "HSP-NA-GL-004")
+
+	def test_unverified_gl_tieout_marks_category_1a(self):
+		for exc in (RuntimeError("bridge down"), self.frappe.PermissionError("[HSP-TIEOUT-PERM-001]: denied")):
+			with self.subTest(exc=type(exc).__name__):
+				def fail(_form, _exc=exc):
+					raise _exc
+				self.tieout_handler = fail
+				check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				self.assertTrue(check["unverified"])
+				self.assertEqual(check.get("category"), "1a")
+				self.assertEqual(check["summary"].get("category"), "1a")
+
+	def test_late_refusal_with_clean_recheck_uses_evidence_check_needed(self):
+		row = {
+			"key": "gl_control_tieout",
+			"severity": "block",
+			"count": 0,
+			"unverified": False,
+			"refusal_code": "HSP-TIEOUT-GATE-001",
+		}
+		summary = {"status": "Balanced", "in_balance": True}
+		key, text = self.night_audit._restricted_gl_action(row, summary)
+		self.assertEqual(key, "Evidence check needed")
+		self.assertEqual(text, "Evidence check needed")
+		self.assertNotIn("agree", text.lower())
+
+	def test_close_gate_other_property_message_is_scoped_to_cross_property_1b(self):
+		balanced = _sample_tieout(clearing_variance=0)
+		variance = dict(_sample_tieout(clearing_variance=42), category="1b", fingerprint="fp-1", approvable=True)
+		cases = [
+			("open_till_cat2", balanced, {"status": "Variance", "category": "2", "remedy": "Close till"}, False),
+			("differing_fp_1b", variance, {"status": "Variance", "category": "1b", "fingerprint": "fp-2", "voucher_exceptions": ["INV-1"], "remedy": "Check GL"}, False),
+			("empty_vouchers_1b", balanced, {"status": "Variance", "category": "1b", "voucher_exceptions": [], "remedy": "External GL"}, False),
+			("cross_property_1b", balanced, {"status": "Variance", "category": "1b", "voucher_exceptions": ["INV-9"], "remedy": "Wrong property"}, True),
+		]
+		for label, first, gate, expect_other_prop in cases:
+			with self.subTest(case=label):
+				self.tieout_handler = lambda _f, _first=first: _first
+				with patch.object(self.night_audit, "_fetch_close_gate_tieout", return_value=gate):
+					check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+				if expect_other_prop:
+					self.assertIn("another property", check["action"])
+				else:
+					self.assertNotIn("another property", check["action"])
+					self.assertEqual(check["action_key"], "Reconcile the control account variance in Accounting before closing the business date.")
+				_, restricted = self.night_audit._restricted_gl_action(check, check["summary"])
+				if expect_other_prop:
+					self.assertIn("another property", restricted)
+				else:
+					self.assertNotIn("another property", restricted)

@@ -60,6 +60,14 @@ export function outletTillUrl(session?: string | null): string | undefined {
   }
 }
 
+export function outletReferenceUrl(field: string, value: string): string | undefined {
+  if (field === "till" || field === "pos_opening_entry") return outletTillUrl(value)
+  if (!outletTillUrl() || value === "." || value === "..") return undefined
+  const doc = field === "pos_invoice" ? "pos-invoice"
+    : field === "consolidated_invoice" || field === "sales_invoice" ? "sales-invoice" : undefined
+  return doc ? `/app/${doc}/${encodeURIComponent(value)}` : undefined
+}
+
 /** Where an in-app route lives when this app no longer does the job: the ERP
  *  screen that keeps a books route, or the outlet point of sale for /pos. */
 export function externalRoute(path: string): string | undefined {
