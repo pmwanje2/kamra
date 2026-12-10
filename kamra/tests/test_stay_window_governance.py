@@ -58,6 +58,7 @@ class _CreditNoteSalesInvoiceFixture(OwnedSalesInvoiceFixture):
 				added = True
 		if added:
 			dt.save(ignore_permissions=True)
+			frappe.clear_cache(doctype="Sales Invoice")
 
 
 class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
@@ -111,11 +112,11 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 
 	def _as_user(self, user: str, fn, *args, **kwargs):
 		prev = frappe.session.user
-		frappe.set_user(user)
+		frappe.set_user(user)  # nosemgrep: frappe-setuser -- test helper switching user context
 		try:
 			return fn(*args, **kwargs)
 		finally:
-			frappe.set_user(prev)
+			frappe.set_user(prev)  # nosemgrep: frappe-setuser -- test helper switching user context
 
 	def _make_audited_stay(self):
 		self._set_business_date(d(-3))
@@ -159,8 +160,8 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 		self.assertEqual(flt(doc.grand_total), 800000.0)
 
 		# Closed day d(-1) still counts the room sold under STANDS_ON_ITS_DATE
-		stats = room_statistics.rooms_sold(PROP, d(-1))
-		self.assertGreaterEqual(stats, 1)
+		stats = room_statistics.posted_rooms(PROP, d(-1), d(-1))
+		self.assertGreaterEqual(stats["rooms_sold"], 1)
 
 		log = frappe.db.get_value(
 			"Agent Action Log",
@@ -250,9 +251,9 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 		self.assertEqual(waiver.approver, FINANCE)
 		self.assertIn("manager_resign", waiver.before_snapshot or "")
 
-	def _make_closed_erp_invoiced_stay(self):
+	def _make_closed_erp_invoiced_stay(self, *, room: str | None = None):
 		res = make_reservation(
-			PROP, self.rt, TODAY, d(3), status="Checked In", room=self.room2,
+			PROP, self.rt, TODAY, d(3), status="Checked In", room=room or self.room2,
 			guest=make_guest("Claire", last_name="Diallo"),
 		)
 		ledger.force_advance_bill(res.name, nights="entire")
@@ -322,14 +323,15 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 
 	# K2-15
 	def test_k2_15_draft_too_small_or_cancelled_credit_note_still_refused(self):
-		for label, docstatus, amount, self_update in (
+		for idx, (label, docstatus, amount, self_update) in enumerate((
 			("draft", 0, 400000, 0),
 			("too_small", 1, 399999, 0),
 			("cancelled", 2, 400000, 0),
 			("self_updating", 1, 400000, 1),
-		):
+		), start=1):
 			with self.subTest(case=label):
-				res, f_name, sinv = self._make_closed_erp_invoiced_stay()
+				sub_room = make_room(PROP, self.rt, f"41{idx}")
+				res, f_name, sinv = self._make_closed_erp_invoiced_stay(room=sub_room)
 				self._insert_credit_note(sinv, f_name, amount, docstatus=docstatus, self_update=self_update)
 				bn = self._as_user(FINANCE, api.amend_stay_preview, res.name, TODAY, d(2))["billed_nights"]
 				self.assertTrue(any(b["code"] == "KMR-STAY-003" for b in bn["blocked"]))

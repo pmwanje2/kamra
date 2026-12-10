@@ -429,12 +429,10 @@ def _erp_credit_note_coverage(
 
 	import kamra.folio as folio_mod
 
-	fname = folio_row.get("name") or folio_row.get("folio")
 	req_q = _quantize(required_gross, unit)
 
-	can_read_si = bool(frappe.has_permission("Sales Invoice", "read"))
 	pos = None
-	if can_read_si:
+	if frappe.has_permission("Sales Invoice", ptype="read"):
 		positions_fn = getattr(folio_mod, "credit_note_positions", None)
 		if callable(positions_fn):
 			positions = positions_fn([folio_row], prop, read_note_numbers=True)
@@ -444,11 +442,10 @@ def _erp_credit_note_coverage(
 		# Verified Finance / Hotel Admin supervisor signing off at a Front Desk screen (§6.2):
 		# check submitted return Sales Invoices against the active billing invoice chain.
 		prev_user = getattr(frappe.session, "user", None)
-		can_approver_read = bool(
-			frappe.has_permission("Sales Invoice", "read", user=trusted_approver)
+		if prev_user and (
+			frappe.has_permission("Sales Invoice", ptype="read", user=trusted_approver)
 			or {"Finance", "Hotel Admin"}.intersection(frappe.get_roles(trusted_approver))
-		)
-		if can_approver_read and prev_user:
+		):
 			positions_fn = getattr(folio_mod, "credit_note_positions", None)
 			if callable(positions_fn):
 				frappe.session.user = trusted_approver
@@ -1252,23 +1249,23 @@ def _verify_manager_signoff(
 		)
 
 	if g.required or sup_user or sup_pin:
-		if not sup_pin:
-			if not _can_sign_off_stay_window(sup_user or caller):
-				if has_audited:
-					_throw_refusal(
-						"KMR-STAY-002",
-						_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-							audited_night["date"] if audited_night else ""
-						),
-						stage="controller_validate",
-						recoverable=True,
-					)
+		if not _can_sign_off_stay_window(sup_user or caller):
+			if has_audited:
 				_throw_refusal(
 					"KMR-STAY-002",
-					_("This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin."),
+					_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
+						audited_night["date"] if audited_night else ""
+					),
 					stage="controller_validate",
 					recoverable=True,
 				)
+			_throw_refusal(
+				"KMR-STAY-002",
+				_("This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin."),
+				stage="controller_validate",
+				recoverable=True,
+			)
+		if not sup_pin:
 			_throw_refusal(
 				"KMR-STAY-002",
 				_("Supervisor PIN is required to sign off this date change."),

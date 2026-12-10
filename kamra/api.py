@@ -12167,11 +12167,12 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 		assert_property_access(doc.property)
 		_discount_sign_off(doc, supervisor_user, supervisor_pin)
 		if staff_beneficiary is not None:
-			from kamra.authz import ADMIN
+			from kamra.authz import ADMIN, role_label
 			caller_roles = set(frappe.get_roles())
 			if "Finance" in caller_roles and not (caller_roles & (set(ADMIN) | {"Front Desk", "Kamra Agent"})):
+				allowed = ", ".join(role_label(r) for r in ("Front Desk", "Kamra Agent"))
 				frappe.throw(
-					"Not permitted - needs one of: Front Desk, Kamra Agent.",
+					f"Not permitted - needs one of: {allowed}.",
 					frappe.PermissionError,
 				)
 			doc.staff_beneficiary = staff_beneficiary
@@ -12210,9 +12211,10 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 		                 check_out_date=check_out_date, **(party or {}), **(plan or {})),
 		confirm_price)
 	from kamra import stay_window
-	from kamra.authz import ADMIN
+	from kamra.authz import ADMIN, role_label
 	caller_roles = set(frappe.get_roles())
 	finance_only = bool("Finance" in caller_roles and not (caller_roles & (set(ADMIN) | {"Front Desk", "Kamra Agent"})))
+	allowed_amend_roles = ", ".join(role_label(r) for r in ("Front Desk", "Kamra Agent")) if finance_only else ""
 	sw_plan = None
 	if not stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
 		sw_plan = stay_window.plan(
@@ -12232,7 +12234,7 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 			)
 			if party or plan or not has_finance_scope:
 				frappe.throw(
-					"Not permitted - needs one of: Front Desk, Kamra Agent.",
+					f"Not permitted - needs one of: {allowed_amend_roles}.",
 					frappe.PermissionError,
 				)
 		if sw_plan:
@@ -12249,7 +12251,7 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 			)
 	elif finance_only:
 		frappe.throw(
-			"Not permitted - needs one of: Front Desk, Kamra Agent.",
+			f"Not permitted - needs one of: {allowed_amend_roles}.",
 			frappe.PermissionError,
 		)
 	doc.flags.stay_reversal_path = True

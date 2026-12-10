@@ -310,7 +310,7 @@ class TestStayWindowSharesAndGroups(AuditTestCase):
 		frappe.db.set_value("Reservation", r2, "room", self.room2)
 		master_folio = None
 		if route_to_master:
-			master_folio = folio_mod.open_group_folio(frappe.get_doc("Group Booking", gb_name))
+			master_folio = folio_mod.open_group_folio(gb_name)
 			for rname in (r1, r2):
 				frappe.get_doc({
 					"doctype": "Routing Instruction",
