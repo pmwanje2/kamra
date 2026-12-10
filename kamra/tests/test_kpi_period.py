@@ -369,6 +369,74 @@ class TestPeriod(AuditTestCase):
 		self.assertEqual(by_mode["Company Credit"]["attributed"], 256000)
 		self.assertEqual(by_mode["Company Credit"]["difference"], 0)
 
+	def test_outlet_company_credit_with_unpaid_credit_sales_balances_cashier_and_transfers(self):
+		"""R4 P1: Company Credit (is_direct_bill=False) stays a direct payment even when outlet.direct_bill includes unpaid credit sales."""
+		from kamra import audit_pack_details, night_audit
+
+		self.window(currency="UGX")
+		cases = (
+			(
+				"unpaid_only",
+				306000,
+				50000,
+				[{"outlet": "Main Grill", "mode": "Company Credit", "amount": 256000, "txns": 6,
+				  "is_direct_bill": False, "is_room_charge": False}],
+				[("Direct Bill", 50000)],
+			),
+			(
+				"house_account_plus_unpaid",
+				336000,
+				80000,
+				[
+					{"outlet": "Main Grill", "mode": "Company Credit", "amount": 256000, "txns": 6,
+					 "is_direct_bill": False, "is_room_charge": False},
+					{"outlet": "Main Grill", "mode": "House Account", "amount": 50000, "txns": 1,
+					 "is_direct_bill": True, "is_room_charge": False},
+				],
+				[("Direct Bill", 30000), ("House Account", 50000)],
+			),
+		)
+		sessions = [{
+			"outlet": "Main Grill", "source": "pos", "user": "cashier@test.local", "opening_float": 0,
+			"payment_modes": [{"mode": "Company Credit", "expected": 256000}],
+		}]
+		for label, gross, direct_bill, rows, expected_transfers in cases:
+			with self.subTest(case=label):
+				raw = {
+					"outlets": [{
+						"outlet": "Main Grill", "name": "Main Grill", "bills": 7, "covers": 7,
+						"food": gross, "beverage": 0, "alcohol": 0, "other": 0, "unclassified": 0,
+						"item_discount": 0, "order_discount": 0, "total": gross, "tax": 0, "gross_total": gross,
+						"direct_payments": 256000, "direct_bill": direct_bill, "to_rooms": 0,
+					}],
+					"payments_by_mode": rows,
+				}
+
+				def provider(method, _raw=raw, **params):
+					if method.endswith("outlet_revenue_summary"):
+						return _raw if params["from_date"] <= basis.D1 <= params["to_date"] else {"outlets": [], "payments_by_mode": []}
+					return None
+
+				with (
+					patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
+					patch("kamra.erp_bridge.bridge_call", side_effect=provider),
+				):
+					flash = reports.manager_flash(PROP_A, basis.D1)
+					report = audit_report.build(PROP_A, basis.D1)
+					proof = night_audit._departmental_reconciliation(
+						{"property": PROP_A, "audit_report": report, "manager_flash": flash}
+					)
+					breakdown = audit_pack_details.cashier_breakdown(PROP_A, basis.D1, sessions, flash["collections"])
+				self.assertEqual(proof["status"], "Balanced")
+				self.assertEqual(proof["variance"], 0)
+				by_mode = {row["mode"]: row for row in breakdown["cashier_collections_by_mode"]}
+				self.assertNotIn("Direct Payments", by_mode)
+				self.assertEqual(by_mode["Company Credit"]["amount"], 256000)
+				self.assertEqual(by_mode["Company Credit"]["attributed"], 256000)
+				self.assertEqual(by_mode["Company Credit"]["difference"], 0)
+				actual_transfers = sorted((t["mode"], t["amount"]) for t in flash["collections"]["transfers"])
+				self.assertEqual(actual_transfers, expected_transfers)
+
 	def test_tape_chart_and_position_briefing_report_direct_sold_with_ooo_rooms(self):
 		"""R2/R3 P1-2: Tape chart and position briefing must return direct sold count, never occupancy * physical capacity."""
 		from kamra import api
