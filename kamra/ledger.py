@@ -570,10 +570,19 @@ UNVERIFIED_ADVANCE = "Advance origin requires reconciliation"
 VERIFIED_PAYOUT = "Verified payment refund"
 
 
-def _opening_deposit(payment, reservation):
-	return payment.get("mode") == "Prior-system advance" or (
-		bool(reservation) and payment.get("reference") == f"opening-deposit:{reservation}"
-	)
+def _classify_historical_advance(entry_or_row, reservation, snapshot):
+	"""Classify a legacy credit using the original receipt and any surviving desk retry key."""
+	mode = (snapshot or {}).get("mode") or entry_or_row.get("mode") or ""
+	desk_receipt = f"Advance receipt: {mode}"
+	if entry_or_row.get("idempotency_key") or (snapshot or {}).get("idempotency_key"):
+		return desk_receipt
+	if snapshot is None:
+		return UNVERIFIED_ADVANCE
+	if snapshot.get("reference") != f"opening-deposit:{reservation}":
+		return desk_receipt
+	if snapshot.get("mode") == "Prior-system advance":
+		return OPENING_DEPOSIT
+	return UNVERIFIED_ADVANCE
 
 
 def posted_payment_snapshots(folio):
@@ -609,17 +618,7 @@ def _backfill_payment_provenance():
 			last_folio = entry.folio
 		snapshot = snapshots.get(entry.source_name)
 		if entry.credit:
-			# The desk can enter the importer's exact reference. Only the desk receipt carries a retry key.
-			desk_key = entry.idempotency_key or (snapshot or {}).get("idempotency_key")
-			if not desk_key and (
-				entry.description == "Advance Prior-system advance" or (snapshot or {}).get("mode") == "Prior-system advance"
-			):
-				marker = OPENING_DEPOSIT
-			elif desk_key or (snapshot and not _opening_deposit(snapshot, entry.reservation)):
-				mode = (snapshot or {}).get("mode") or entry.description.removeprefix("Advance ")
-				marker = f"Advance receipt: {mode}"
-			else:
-				marker = UNVERIFIED_ADVANCE
+			marker = _classify_historical_advance(entry, entry.reservation, snapshot)
 			if marker != entry.description:
 				frappe.db.set_value("Folio Ledger Entry", entry.name, "description", marker[:140], update_modified=False)
 		else:
@@ -655,9 +654,17 @@ def original_payment_credit(folio, payment):
 	)
 
 
-def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
-                          ledger: str | None = None, *, security_deposit_refund: bool = False,
-                          ordinary_receipt: bool = False):
+def record_payment_ledger(
+	folio_doc,
+	payment_row,
+	session: str | None = None,
+	ledger: str | None = None,
+	*,
+	security_deposit_refund: bool = False,
+	ordinary_receipt: bool = False,
+	opening_deposit: bool = False,
+	description: str | None = None,
+):
 	"""ledger overrides where the row lands: a security-deposit refund is
 	stored as a Refund row on the folio but releases the Deposit ledger
 	(the liability), not the Guest ledger."""
@@ -689,12 +696,14 @@ def record_payment_ledger(folio_doc, payment_row, session: str | None = None,
 				frappe.throw(frappe._("Only {0} is due back to the guest - can't refund more than that.").format(
 					money_text(folio_doc.property, float(max(Decimal(0), _money(total))))))
 
-	description = f"{kind} {payment_row.get('mode') or ''}".strip()
-	if (amt > 0 and not session and not ordinary_receipt and not payment_row.get("repost_of")
-			and not payment_row.get("transfer_group_key") and _opening_deposit(payment_row, folio_doc.reservation)):
-		description = OPENING_DEPOSIT
-	elif amt > 0 and kind == "Advance":
-		description = f"Advance receipt: {payment_row.get('mode') or ''}"
+	mode = payment_row.get("mode") or ""
+	if amt > 0 and kind == "Advance":
+		if opening_deposit and not ordinary_receipt:
+			description = OPENING_DEPOSIT
+		else:
+			description = description or f"Advance receipt: {mode}"
+	else:
+		description = f"{kind} {mode}".strip()
 
 	reversal_of = None
 	signature = payment_row.get("correction_signature") or ""

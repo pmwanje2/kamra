@@ -557,6 +557,21 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 		by_tender[row.mode, row.currency].append(row)
 	modes = {r["mode"]: r for r in collections["modes"]}
 	tenders = {(r["mode"], r["currency"]): r for r in currencies if r.get("source") != "outlets"}
+	if by_tender:
+		# A zero-net currency can still have receipts and refunds. Count desk rows
+		# at the same grain as period_receipt_currencies before subtracting imports.
+		for mode, currency, count in frappe.db.sql(
+			"""
+			SELECT fp.mode, COALESCE(NULLIF(fp.currency,''), %(home)s) AS currency, COUNT(*)
+			FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
+			WHERE f.property=%(p)s AND fp.posting_date BETWEEN %(s)s AND %(e)s
+			  AND IFNULL(fp.transfer_group_key,'')=''
+			GROUP BY fp.mode, COALESCE(NULLIF(fp.currency,''), %(home)s)
+			""",
+			{"p": property, "s": start, "e": end, "home": property_currency(property)},
+		):
+			if (mode, currency) in tenders:
+				tenders[mode, currency]["txns"] = count
 	total = _money(0)
 	for (mode, currency), postings in by_tender.items():
 		count = len(postings)
@@ -570,12 +585,13 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 			row["total"] = _round_currency(_money(row["front_desk"]) + _money(row["outlets"]), places)
 		if (mode, currency) in tenders:
 			row = tenders[mode, currency]
+			row["txns"] -= count
 			row["home_amount"] = _round_currency(_money(row["home_amount"]) - amount, places)
 			row["fx_amount"] = _round_currency(_money(row["fx_amount"]) - fx, _minor_unit(currency))
 	if by_tender:
 		collections["modes"] = [r for r in modes.values() if r["txns"]]
 		collections["grand_total"] = _round_currency(sum(r["total"] for r in collections["modes"]), places)
-		currencies[:] = [r for r in currencies if r["home_amount"] or r.get("fx_amount")]
+		currencies[:] = [r for r in currencies if r.get("txns", 0) > 0 or r["home_amount"] or r.get("fx_amount")]
 	return _round_currency(total, places), sorted(unresolved)
 
 

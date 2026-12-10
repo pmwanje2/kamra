@@ -35,8 +35,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, getdate, now_datetime
 
-from kamra.branding import product_name
 from kamra.authz import require_roles
+from kamra.branding import product_name
 from kamra.migrate import (
 	_detect_dayfirst,
 	_map_headers,
@@ -594,7 +594,7 @@ def _post_deposit(property: str, item: dict, bd: str):
 	})
 	_recalculate(doc)
 	doc.save(ignore_permissions=True)
-	record_payment_ledger(doc, row.as_dict())
+	record_payment_ledger(doc, row.as_dict(), opening_deposit=True)
 	res.reload()  # the folio save reconciled the ledger-owned advance
 	_confirm_status(res)  # a Held / Pending Payment booking is now secured
 
