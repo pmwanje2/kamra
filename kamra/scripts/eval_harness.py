@@ -8791,27 +8791,44 @@ def t336():
 
 	def open_room(number, day):
 		frappe.db.set_value("Property", prop, "business_date", add_days(start, day - 1))
-		return frappe.get_doc({
-			"doctype": "Room", "property": prop, "room_number": number, "room_type": rt,
-		}).insert(ignore_permissions=True).name
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Room",
+					"property": prop,
+					"room_number": number,
+					"room_type": rt,
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
 
 	first = open_room("101", 1)
 	posted = _stay(prop, rt, start, add_days(start, 2), room=first, status="Checked In")
 	for night in (start, add_days(start, 1)):
 		assert post_room_night(posted, night)
 	second = open_room("102", 7)
-	frappe.get_doc({
-		"doctype": "Room Block", "property": prop, "room": second, "reason": "Maintenance",
-		"from_date": add_days(start, 6), "to_date": add_days(start, 8), "block_status": "Active",
-	}).insert(ignore_permissions=True)
+	frappe.get_doc(
+		{
+			"doctype": "Room Block",
+			"property": prop,
+			"room": second,
+			"reason": "Maintenance",
+			"from_date": add_days(start, 6),
+			"to_date": add_days(start, 8),
+			"block_status": "Active",
+		}
+	).insert(ignore_permissions=True)
 	open_room("103", 10)
 
 	before = budget_vs_actual(prop, period)
 	assert before["days_elapsed"] == 9, before
 	inventory = before["periods"]["mtd"]["supply"]
 	assert (inventory["physical"], inventory["ooo"], inventory["sellable"]) == (12, 2, 10), inventory
-	rooms = frappe.db.count("Room", {"property": prop})
-	assert before["elapsed_room_nights"] == rooms * before["days_elapsed"], before
+	# Room 101 contributes nine nights, 102 contributes three less two OOO,
+	# and 103 opens on the still-unserved business date.
+	assert before["elapsed_room_nights"] == 9 + (3 - 2), before
 	assert before["basis"] == "posted" and before["posted_nights"] == 2, before
 	occupancy = next(row["actual"] for row in before["rows"] if row["key"] == "occupancy_pct")
 	assert occupancy == 20, before
