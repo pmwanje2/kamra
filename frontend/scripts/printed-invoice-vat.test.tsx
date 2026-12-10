@@ -27,6 +27,9 @@ import zhCN from "../src/i18n/locales/zh-CN.json"
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock("../src/lib/api", () => ({
   call: (method: string, params: unknown) => rpc(method, params),
+  reverseUnusedNights: (reservation: string, opts: Record<string, unknown> = {}) =>
+    rpc("kamra.ledger.reverse_unused_nights", { reservation, dry_run: 1, ...opts }),
+  stayWindowRefusalCode: () => null,
   getCurrentProperty: () => "Tank Hill Lodge",
   newIdempotencyKey: () => "key-vat",
 }))

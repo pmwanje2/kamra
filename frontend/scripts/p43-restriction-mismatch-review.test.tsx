@@ -32,6 +32,7 @@ vi.mock("../src/lib/api", () => ({
   promoteWaitlist: vi.fn(),
   reservationDetail: (name: string) => detailMock(name),
   setLateArrival: vi.fn(),
+  stayWindowRefusalCode: () => null,
   verifyPrecheckin: vi.fn(),
 }))
 vi.mock("../src/lib/auth", () => ({

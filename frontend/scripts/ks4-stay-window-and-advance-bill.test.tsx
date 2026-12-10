@@ -65,6 +65,52 @@ vi.mock("../src/lib/api", async (original) => {
         confirm_price,
         ...signOff,
       }),
+    groupAmendPreview: (
+      group_booking: string,
+      check_in_date: string,
+      check_out_date: string,
+      reservations?: string[],
+    ) =>
+      rpc("kamra.api.group_amend_preview", {
+        group_booking,
+        check_in_date,
+        check_out_date,
+        ...(reservations?.length ? { reservations } : {}),
+      }),
+    groupAmendDates: (
+      group_booking: string,
+      check_in_date: string,
+      check_out_date: string,
+      opts: Record<string, unknown> = {},
+    ) =>
+      rpc("kamra.api.group_amend_dates", {
+        group_booking,
+        check_in_date,
+        check_out_date,
+        confirm_price: opts.confirm_price ?? 1,
+        ...(Array.isArray(opts.reservations) && opts.reservations.length ? { reservations: opts.reservations } : {}),
+        ...(opts.reversal_tokens && Object.keys(opts.reversal_tokens as Record<string, string>).length
+          ? { reversal_tokens: opts.reversal_tokens }
+          : {}),
+        ...(opts.pin ? { pin: opts.pin } : {}),
+        ...(opts.reversal_supervisor_user ? { reversal_supervisor_user: opts.reversal_supervisor_user } : {}),
+        ...(opts.reversal_supervisor_pin ? { reversal_supervisor_pin: opts.reversal_supervisor_pin } : {}),
+        ...(opts.reversal_reason ? { reversal_reason: opts.reversal_reason } : {}),
+      }),
+    advanceBillPreview: (reservation: string, nights = "tonight") =>
+      rpc("kamra.ledger.advance_bill_preview", { reservation, nights }),
+    forceAdvanceBill: (reservation: string, nights: string, pin?: string) =>
+      rpc("kamra.ledger.force_advance_bill", { reservation, nights, ...(pin ? { pin } : {}) }),
+    reverseUnusedNights: (reservation: string, opts: Record<string, unknown> = {}) =>
+      rpc("kamra.ledger.reverse_unused_nights", {
+        reservation,
+        dry_run: opts.dry_run ?? 1,
+        ...(opts.confirm_reversal ? { confirm_reversal: opts.confirm_reversal } : {}),
+        ...(opts.reason ? { reason: opts.reason } : {}),
+        ...(opts.pin ? { pin: opts.pin } : {}),
+        ...(opts.supervisor_user ? { supervisor_user: opts.supervisor_user } : {}),
+        ...(opts.supervisor_pin ? { supervisor_pin: opts.supervisor_pin } : {}),
+      }),
     getCurrentProperty: () => "Cedar Ridge Hotel",
     frappeFetch: async (p: string) => ({ data: p.includes("?") ? [] : {} }),
     newIdempotencyKey: () => "ks4-idem-key",
@@ -138,6 +184,33 @@ const KS4_I18N_KEYS = [
   "This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.",
   "Already billed",
   "Travel agent folio",
+] as const
+
+const KS4_REUSED_I18N_KEYS = [
+  "Guest folio",
+  "Company folio",
+  "Group folio",
+  "Restricted",
+  "Open folio",
+  "Open reservation",
+  "Refund due",
+  "Cashier PIN",
+  "Advance bill",
+  "Move {v0} room(s) to {v1} → {v2}? Each room's price is worked out again for the new dates.",
+  "Confirm new dates",
+  "Confirm new dates and price",
+  "{n} nights. Stay total {from} to {to} (+{amt}).",
+  "{n} nights. Stay total {from} to {to} (-{amt}).",
+  "{n} nights. No change to the price.",
+  "Supervisor user",
+  "Select a supervisor",
+  "Approve correction",
+  "Confirm correction",
+  "Room Levy",
+  "Extra Guests",
+  "Meal Plan",
+  "Company",
+  "Group",
 ] as const
 
 const UGX_LOCALE = {
@@ -1011,15 +1084,13 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
         },
       ],
       requires: { confirm: true, cashier_pin: false, supervisor: true },
+      audited_supervisors: [{ user: "finance@cedarridge.test", full_name: "Nadia Finance", has_pin: true }],
     })
 
     rpc.mockImplementation(async (method: string) => {
       if (method === "kamra.api.reservation_detail") return makeReservationDetail()
       if (method === "kamra.api.property_locale") return UGX_LOCALE
       if (method === "kamra.api.linked_records") return { folios: [], reservations: [] }
-      if (method === "kamra.authz.list_supervisors") {
-        return [{ user: "finance@cedarridge.test", full_name: "Nadia Finance" }]
-      }
       if (method === "kamra.api.amend_stay_preview") {
         return {
           current_amount: 2400000,
@@ -1028,7 +1099,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
           needs_confirmation: true,
           nights: [],
           billed_nights: auditedPlan,
-          supervisors: [],
+          supervisors: [{ user: "sysmgr@cedarridge.test", full_name: "Sam System" }],
         }
       }
       if (method === "kamra.api.amend_stay") return { nights: 5, amount_after_tax: 2000000 }
@@ -1082,8 +1153,9 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
         reversal_reason: "Guest left early after audit",
       }),
     )
-    // PIN MUST be cleared immediately after submit
+    // PIN MUST be cleared immediately after submit; must NEVER call generic list_supervisors
     expect(pinInput.value).toBe("")
+    expect(rpc).not.toHaveBeenCalledWith("kamra.authz.list_supervisors", expect.anything())
 
     // Also verify RowCorrection enforces supervisor PIN gate when voiding an audited night
     await act(async () => root.unmount())
@@ -1091,16 +1163,21 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
     rpc.mockReset().mockImplementation(async (method: string) => {
       if (method === "kamra.api.payment_correction_options") {
         return {
+          audited_night: true,
+          audited_night_date: "2031-05-09",
+          approval_control: "manager_resign",
+          approval_waived_by_policy: false,
           actions: [
             {
               id: "void_charge",
               label: "Void charge",
-              requires: [],
-              reason_codes: [{ name: "ERR", description: "Posting error", requires_supervisor: 0 }],
+              requires: ["supervisor_user", "supervisor_pin"],
+              reason_codes: [{ name: "ERR", description: "Posting error", requires_supervisor: 0, requires_approval: true }],
             },
           ],
           blocked: [],
           supervisors: [{ user: "finance@cedarridge.test", full_name: "Nadia Finance", has_pin: true }],
+          audited_supervisors: [{ user: "finance@cedarridge.test", full_name: "Nadia Finance", has_pin: true }],
           refund_cap: 0,
         }
       }
@@ -1497,7 +1574,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
             check_out_date: "2031-05-10",
             business_date: "2031-05-07",
             requested_scope: "entire",
-            stay_nights: ["2031-05-05", "2031-05-06", "2031-05-07", "2031-05-08", "2031-05-09"],
+            stay_nights: 5,
             nights: ["2031-05-07", "2031-05-08", "2031-05-09"],
             already_posted: ["2031-05-05", "2031-05-06"],
             night_details: [
@@ -1519,7 +1596,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
             check_out_date: "2031-05-10",
             business_date: "2031-05-07",
             requested_scope: "2",
-            stay_nights: ["2031-05-05", "2031-05-06", "2031-05-07", "2031-05-08", "2031-05-09"],
+            stay_nights: 5,
             nights: ["2031-05-07", "2031-05-08"],
             already_posted: ["2031-05-05", "2031-05-06"],
             night_details: [
@@ -1539,7 +1616,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
           check_out_date: "2031-05-10",
           business_date: "2031-05-07",
           requested_scope: "tonight",
-          stay_nights: ["2031-05-05", "2031-05-06", "2031-05-07", "2031-05-08", "2031-05-09"],
+          stay_nights: 5,
           nights: ["2031-05-07"],
           already_posted: ["2031-05-05", "2031-05-06"],
           night_details: [
@@ -1595,10 +1672,18 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
     await act(async () => entireRadio.click())
     await waitFor(() => expect(dlg.textContent).toContain("UGX 1,200,000"))
 
-    // Switch to Nights to charge -> enter 2 -> previews "2" -> confirm posts "2"
+    // Switch to Nights to charge -> verify max comes from numeric stay_nights (5, not 30) and clamps > 5
     const countRadio = dlg.querySelector<HTMLInputElement>('input[type="radio"][value="count"]')!
     await act(async () => countRadio.click())
     const countInput = dlg.querySelector<HTMLInputElement>('input[aria-label="Nights to bill"]')!
+    expect(countInput.max, "P3-2: max must read numeric stay_nights=5, not fallback 30").toBe("5")
+    await act(async () => setInputValue(countInput, "99"))
+    await waitFor(() => {
+      expect(rpc).toHaveBeenCalledWith("kamra.ledger.advance_bill_preview", {
+        reservation: "RES-KS4-1",
+        nights: "5",
+      })
+    })
     await act(async () => setInputValue(countInput, "2"))
     await waitFor(() => expect(dlg.textContent).toContain("UGX 800,000"))
 
@@ -1619,7 +1704,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
       check_out_date: "2031-05-10",
       business_date: "2031-05-07",
       requested_scope: "tonight",
-      stay_nights: ["2031-05-07"],
+      stay_nights: 1,
       nights: ["2031-05-07"],
       already_posted: [],
       night_details: [{ date: "2031-05-07", folio: "FOL-KS4-1", payee: "Guest", total: 400000, lines: [{ charge_type: "Room", total: 400000 }] }],
@@ -1897,7 +1982,7 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
       ]),
     )
 
-    for (const key of KS4_I18N_KEYS) {
+    for (const key of [...KS4_I18N_KEYS, ...KS4_REUSED_I18N_KEYS]) {
       const row = byKey.get(key)
       if (!row) {
         missingCatalog.push(key)
@@ -2066,5 +2151,624 @@ describe("K-S4: Advance-Bill & Stay-Shortening Screens + 8 Languages (F-01–F-1
       expect(ltrSpans.length).toBeGreaterThan(0)
       expect(ltrSpans.some((s) => s.textContent?.includes("KD 42.500"))).toBe(true)
     })
+  })
+
+  it("R1-P2-1: FolioView uses data.business_date (not document.date) and RowCorrection trusts options.audited_night + audited_supervisors", async () => {
+    // 1. FolioView passes data.business_date ("2031-05-10"), ignoring stale document.date ("2031-05-05")
+    const inv = makeFolioInvoice({
+      business_date: "2031-05-10",
+      document: {
+        title: "Provisional Bill",
+        is_final: false,
+        number: "FOL-KS4-1",
+        date: "2031-05-05",
+        amount_in_words: "",
+        footer: null,
+        service_code_label: "SAC",
+      },
+    })
+    let optsCalls = 0
+    rpc.mockImplementation(async (method: string) => {
+      if (method === "kamra.api.folio_invoice") return inv
+      if (method === "kamra.api.property_locale") return UGX_LOCALE
+      if (method === "kamra.api.linked_records") return { folios: [], reservations: [] }
+      if (method === "kamra.ledger.list_exchange_rates") return { rates: [], business_date: "2031-05-10" }
+      if (method === "kamra.ledger.reverse_unused_nights") {
+        return { dry_run: true, reservation: "RES-KS4-1", reversed: false, billed_nights: null, nights: [], credit_total: 0, reversals: [] }
+      }
+      if (method === "kamra.api.payment_correction_options") {
+        optsCalls++
+        // Simulate server marking audited_night=true even if generic corrections approval is waived,
+        // and returning ONLY Finance in audited_supervisors while supervisors holds System Manager.
+        return {
+          audited_night: true,
+          audited_night_date: "2031-05-05",
+          approval_control: "corrections",
+          approval_waived_by_policy: true,
+          actions: [
+            {
+              id: "void_charge",
+              label: "Void charge",
+              requires: [],
+              reason_codes: [{ name: "VOID-ERR", description: "Posting error", requires_supervisor: 0, requires_approval: false }],
+            },
+          ],
+          blocked: [],
+          supervisors: [{ user: "sysmgr@cedarridge.test", full_name: "Sam System", has_pin: true }],
+          audited_supervisors: [{ user: "finance@cedarridge.test", full_name: "Nadia Finance", has_pin: true }],
+          refund_cap: 0,
+        }
+      }
+      return []
+    })
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/billing/FOL-KS4-1"]}>
+          <Routes>
+            <Route path="/billing/:name" element={<FolioView />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+
+    const correctBtn = await waitFor(() => {
+      const btn = findButton("Correct…")
+      expect(btn).toBeDefined()
+      return btn!
+    })
+    await act(async () => correctBtn.click())
+
+    await waitFor(() => {
+      expect(optsCalls).toBe(1)
+      expect(host.textContent).toContain(
+        "This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.",
+      )
+    })
+    const supSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Supervisor user"]')!
+    expect(supSelect).not.toBeNull()
+    const optionValues = [...supSelect.options].map((o) => o.value).filter(Boolean)
+    expect(optionValues).toEqual(["finance@cedarridge.test"])
+    expect(rpc).not.toHaveBeenCalledWith("kamra.authz.list_supervisors", expect.anything())
+
+    // 2. When server returns audited_night: false, it overrides stale prop; rollover KMR-STAY-002 refreshes audited_supervisors
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    let phase = 1
+    rpc.mockReset().mockImplementation(async (method: string) => {
+      if (method === "kamra.api.payment_correction_options") {
+        if (phase === 1) {
+          return {
+            audited_night: false,
+            audited_night_date: null,
+            actions: [
+              {
+                id: "void_charge",
+                label: "Void charge",
+                requires: [],
+                reason_codes: [{ name: "VOID-ERR", description: "Posting error", requires_supervisor: 0, requires_approval: false }],
+              },
+            ],
+            blocked: [],
+            supervisors: [],
+            audited_supervisors: [],
+            refund_cap: 0,
+          }
+        }
+        return {
+          audited_night: true,
+          audited_night_date: "2031-05-09",
+          approval_control: "manager_resign",
+          approval_waived_by_policy: false,
+          actions: [
+            {
+              id: "void_charge",
+              label: "Void charge",
+              requires: ["supervisor_user", "supervisor_pin"],
+              reason_codes: [{ name: "VOID-ERR", description: "Posting error", requires_supervisor: 0, requires_approval: true }],
+            },
+          ],
+          blocked: [],
+          supervisors: [{ user: "finance@cedarridge.test", full_name: "Nadia Finance", has_pin: true }],
+          audited_supervisors: [{ user: "finance@cedarridge.test", full_name: "Nadia Finance", has_pin: true }],
+          refund_cap: 0,
+        }
+      }
+      if (method === "kamra.api.correct_folio_payment") {
+        phase = 2
+        throw new Error("KMR-STAY-002: The night of 2031-05-09 is already closed. A Finance or Hotel Admin user must sign this off.")
+      }
+      return { ok: true }
+    })
+
+    await act(async () => {
+      root.render(
+        <RowCorrection
+          folio="FOL-KS4-1"
+          row="FC-ROLLOVER"
+          property="Cedar Ridge Hotel"
+          auditedNight
+          home="UGX"
+          modes={[]}
+          act={async (fn, onError) => {
+            try {
+              await fn()
+            } catch (e) {
+              onError(e instanceof Error ? e.message : String(e))
+            }
+          }}
+        />,
+      )
+    })
+
+    await act(async () => findButton("Correct…")!.click())
+    await waitFor(() => expect(host.querySelector('input[aria-label="Reason note"]')).not.toBeNull())
+    // Authoritative server audited_night=false suppresses false audited warning & supervisor dropdown
+    expect(host.textContent).not.toContain("This night is already audited.")
+    expect(host.querySelector('select[aria-label="Supervisor user"]')).toBeNull()
+
+    // Submit hits night-audit rollover KMR-STAY-002 -> switches to audited mode & refreshes audited_supervisors
+    await act(async () => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="Reason note"]')!, "Late rollover void"))
+    await act(async () => findButton("Confirm correction")!.click())
+
+    await waitFor(() => {
+      expect(host.textContent).toContain("This night is already audited.")
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Supervisor user"]')
+      expect(select).not.toBeNull()
+      expect([...select!.options].map((o) => o.value).filter(Boolean)).toEqual(["finance@cedarridge.test"])
+    })
+    expect(rpc).not.toHaveBeenCalledWith("kamra.authz.list_supervisors", expect.anything())
+  })
+
+  it("R1-P2-2 & R1-P3-1: GroupControl preserves partial success on KMR-STAY-001, shows re-pricing warning and per-room price deltas", async () => {
+    const reloadSpy = vi.fn()
+    let detailLoads = 0
+    let groupPreviewCalls: Record<string, unknown>[] = []
+    let groupAmendCalls = 0
+    const room1Plan = makeBilledNightsPlan({ token: "tok-g1", credit_total: 400000 })
+    const room2Plan = makeBilledNightsPlan({ token: "tok-g2", credit_total: 400000 })
+
+    rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "kamra.api.property_locale") return UGX_LOCALE
+      if (method === "kamra.api.group_detail") {
+        detailLoads++
+        return {
+          business_date: "2031-05-10",
+          group: {
+            property: "Cedar Ridge Hotel",
+            name: "GRP-KS4-R1",
+            group_name: "Summit Delegation",
+            company: null,
+            status: "Confirmed",
+            check_in_date: "2031-05-05",
+            check_out_date: "2031-05-11",
+            cutoff_date: null,
+            notes: null,
+            group_type: "Corporate",
+            master_reservation: "RES-G1",
+            master_pays: "Room only",
+            in_house: 2,
+            rooms_total: 2,
+            attrition_pct: 0,
+            deposit_due: 0,
+          },
+          pickup: [],
+          money: { block_value: 4800000, booked: 4800000, deposits: 0, paid: 0, deposit_due: 0, due: 4800000 },
+          attrition: {
+            blocked_room_nights: 0,
+            picked_room_nights: 0,
+            pickup_pct: 100,
+            allowed_pct: 0,
+            shortfall_room_nights: 0,
+            fee_estimate: 0,
+            days_to_cutoff: 0,
+            warn: false,
+          },
+          room_types: [{ name: "CR-DLX", room_type_name: "Deluxe King" }],
+          can_set_rate: true,
+          can_cancel_empty_group: false,
+          rooming_list: [
+            {
+              name: "RES-G1",
+              guest_name: "Amara Osei",
+              phone: null,
+              room_type: "CR-DLX",
+              room_type_name: "Deluxe King",
+              room: "CR-201",
+              room_number: "201",
+              status: "Checked In",
+              check_in_date: "2031-05-05",
+              check_out_date: "2031-05-11",
+              pays_own_charges: 0,
+              is_master: true,
+              own_balance: 0,
+              amount: 2400000,
+            },
+            {
+              name: "RES-G2",
+              guest_name: "David Mensah",
+              phone: null,
+              room_type: "CR-DLX",
+              room_type_name: "Deluxe King",
+              room: "CR-202",
+              room_number: "202",
+              status: "Checked In",
+              check_in_date: "2031-05-05",
+              check_out_date: "2031-05-11",
+              pays_own_charges: 0,
+              is_master: false,
+              own_balance: 0,
+              amount: 2400000,
+            },
+          ],
+          event: null,
+          master_folio: "FOL-GRP-1",
+          master_folio_status: "Open",
+          master_folio_balance: 4800000,
+        }
+      }
+      if (method === "kamra.api.group_amend_preview") {
+        groupPreviewCalls.push(params ?? {})
+        const onlyG2 = Array.isArray(params?.reservations) && params.reservations.length === 1 && params.reservations[0] === "RES-G2"
+        if (onlyG2) {
+          return {
+            group_booking: "GRP-KS4-R1",
+            check_in_date: "2031-05-05",
+            check_out_date: "2031-05-10",
+            rooms: [
+              {
+                reservation: "RES-G2",
+                guest_name: "David Mensah",
+                room: "CR-202",
+                old_check_in: "2031-05-05",
+                old_check_out: "2031-05-11",
+                new_check_in: "2031-05-05",
+                new_check_out: "2031-05-10",
+                price_preview: {
+                  current_amount: 2400000,
+                  new_amount: 2000000,
+                  difference: -400000,
+                  needs_confirmation: true,
+                  nights: [],
+                },
+                billed_nights: makeBilledNightsPlan({ token: "tok-g2-fresh", credit_total: 450000, net_credit_total: 450000 }),
+                credit_total: 450000,
+                blocked: [],
+                token: "tok-g2-fresh",
+              },
+            ],
+            credit_total: 450000,
+            net_credit_total: 450000,
+            nights_count: 1,
+            has_blocked: false,
+            has_audited: false,
+          }
+        }
+        return {
+          group_booking: "GRP-KS4-R1",
+          check_in_date: "2031-05-05",
+          check_out_date: "2031-05-10",
+          rooms: [
+            {
+              reservation: "RES-G1",
+              guest_name: "Amara Osei",
+              room: "CR-201",
+              old_check_in: "2031-05-05",
+              old_check_out: "2031-05-11",
+              new_check_in: "2031-05-05",
+              new_check_out: "2031-05-10",
+              price_preview: {
+                current_amount: 2400000,
+                new_amount: 2000000,
+                difference: -400000,
+                needs_confirmation: true,
+                nights: [],
+              },
+              billed_nights: null,
+              credit_total: 0,
+              blocked: [],
+              token: null,
+            },
+            {
+              reservation: "RES-G2",
+              guest_name: "David Mensah",
+              room: "CR-202",
+              old_check_in: "2031-05-05",
+              old_check_out: "2031-05-11",
+              new_check_in: "2031-05-05",
+              new_check_out: "2031-05-10",
+              price_preview: {
+                current_amount: 2400000,
+                new_amount: 2100000,
+                difference: -300000,
+                needs_confirmation: true,
+                nights: [],
+              },
+              billed_nights: room2Plan,
+              credit_total: 400000,
+              blocked: [],
+              token: "tok-g2",
+            },
+          ],
+          credit_total: 400000,
+          net_credit_total: 400000,
+          nights_count: 1,
+          has_blocked: false,
+          has_audited: false,
+        }
+      }
+      if (method === "kamra.api.group_amend_dates") {
+        groupAmendCalls++
+        if (groupAmendCalls === 1) {
+          return {
+            results: [
+              { reservation: "RES-G1", amended: 1 },
+              { reservation: "RES-G2", error: "KMR-STAY-001: The bill changed." },
+            ],
+          }
+        }
+        return {
+          results: [{ reservation: "RES-G2", error: "KMR-STAY-001: The bill changed again." }],
+        }
+      }
+      return []
+    })
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <GroupControl row={{ name: "GRP-KS4-R1" }} reload={reloadSpy} />
+        </MemoryRouter>,
+      )
+    })
+
+    const changeDatesBtn = await waitFor(() => {
+      const btn = findButton("Change dates")
+      expect(btn).toBeDefined()
+      return btn!
+    })
+    await act(async () => changeDatesBtn.click())
+    const depInput = host.querySelector<HTMLInputElement>('input[aria-label="New departure"]')!
+    await act(async () => setInputValue(depInput, "2031-05-10"))
+
+    // P3-1: re-pricing warning (catalog.csv:4394) AND per-room price_preview delta even for RES-G1 with billed_nights=null
+    await waitFor(() => {
+      expect(host.textContent).toContain(
+        "Move 2 room(s) to 2031-05-05 → 2031-05-10? Each room's price is worked out again for the new dates.",
+      )
+      expect(host.textContent).toContain("5 nights. Stay total UGX 2,400,000 to UGX 2,000,000 (-UGX 400,000).")
+      expect(host.textContent).toContain("5 nights. Stay total UGX 2,400,000 to UGX 2,100,000 (-UGX 300,000).")
+    })
+    expect(room1Plan.token).toBe("tok-g1")
+
+    const loadsBeforeConfirm = detailLoads
+    await act(async () => findButton("Credit UGX 400,000 and change the dates")!.click())
+
+    // P2-2: Partial success MUST surface outcome notice, call load()+reload(), keep stale alert, narrow selection to RES-G2, and refresh preview!
+    await waitFor(() => {
+      expect(host.textContent).toContain("1 moved")
+      expect(host.textContent).toContain("The bill changed. Check the credit again before you confirm.")
+      expect(reloadSpy).toHaveBeenCalledTimes(1)
+      expect(detailLoads).toBeGreaterThan(loadsBeforeConfirm)
+      expect(groupPreviewCalls.some((p) => Array.isArray(p.reservations) && p.reservations.join(",") === "RES-G2")).toBe(true)
+      expect(findButton("Credit UGX 450,000 and change the dates")).toBeDefined()
+    })
+    expect(groupAmendCalls, "must never auto-retry group_amend_dates").toBe(1)
+
+    // P2-2: When ALL rooms fail with KMR-STAY-001 (zero succeeded), show stale alert with NO false "0 moved" notice
+    await act(async () => findButton("Credit UGX 450,000 and change the dates")!.click())
+    await waitFor(() => {
+      expect(groupAmendCalls).toBe(2)
+      expect(host.textContent).toContain("The bill changed. Check the credit again before you confirm.")
+    })
+    expect(host.textContent).not.toContain("0 moved")
+    expect(reloadSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("R1-P3-3: GroupControl and FolioView populate audited-night approvers strictly from audited_supervisors (never list_supervisors)", async () => {
+    const auditedPlan = makeBilledNightsPlan({
+      token: "tok-aud-p33",
+      nights: [
+        {
+          date: "2031-05-08",
+          state: "audited",
+          total: 400000,
+          lines: [{ name: "FC-AUD-8", folio: "FOL-KS4-1", window_no: 1, payee: "Guest", charge_type: "Room", total: 400000 }],
+        },
+      ],
+      requires: { confirm: true, cashier_pin: false, supervisor: true },
+      audited_supervisors: [{ user: "admin@cedarridge.test", full_name: "Grace Admin", has_pin: true }],
+    })
+
+    // 1. GroupControl audited approvers
+    rpc.mockImplementation(async (method: string) => {
+      if (method === "kamra.api.property_locale") return UGX_LOCALE
+      if (method === "kamra.api.group_detail") {
+        return {
+          business_date: "2031-05-10",
+          group: {
+            property: "Cedar Ridge Hotel",
+            name: "GRP-AUD-1",
+            group_name: "Audited Group",
+            company: null,
+            status: "Confirmed",
+            check_in_date: "2031-05-05",
+            check_out_date: "2031-05-11",
+            cutoff_date: null,
+            notes: null,
+            group_type: "Corporate",
+            master_reservation: "RES-G1",
+            master_pays: "Room only",
+            in_house: 1,
+            rooms_total: 1,
+            attrition_pct: 0,
+            deposit_due: 0,
+          },
+          pickup: [],
+          money: { block_value: 2400000, booked: 2400000, deposits: 0, paid: 0, deposit_due: 0, due: 2400000 },
+          attrition: { blocked_room_nights: 0, picked_room_nights: 0, pickup_pct: 100, allowed_pct: 0, shortfall_room_nights: 0, fee_estimate: 0, days_to_cutoff: 0, warn: false },
+          room_types: [{ name: "CR-DLX", room_type_name: "Deluxe King" }],
+          can_set_rate: true,
+          can_cancel_empty_group: false,
+          rooming_list: [
+            {
+              name: "RES-G1",
+              guest_name: "Amara Osei",
+              phone: null,
+              room_type: "CR-DLX",
+              room_type_name: "Deluxe King",
+              room: "CR-201",
+              room_number: "201",
+              status: "Checked In",
+              check_in_date: "2031-05-05",
+              check_out_date: "2031-05-11",
+              pays_own_charges: 0,
+              is_master: true,
+              own_balance: 0,
+              amount: 2400000,
+            },
+          ],
+          event: null,
+          master_folio: "FOL-GRP-1",
+          master_folio_status: "Open",
+          master_folio_balance: 2400000,
+        }
+      }
+      if (method === "kamra.api.group_amend_preview") {
+        return {
+          group_booking: "GRP-AUD-1",
+          check_in_date: "2031-05-05",
+          check_out_date: "2031-05-08",
+          rooms: [
+            {
+              reservation: "RES-G1",
+              guest_name: "Amara Osei",
+              room: "CR-201",
+              old_check_in: "2031-05-05",
+              old_check_out: "2031-05-11",
+              new_check_in: "2031-05-05",
+              new_check_out: "2031-05-08",
+              billed_nights: auditedPlan,
+              credit_total: 400000,
+              blocked: [],
+              token: "tok-aud-p33",
+            },
+          ],
+          credit_total: 400000,
+          net_credit_total: 400000,
+          nights_count: 1,
+          has_blocked: false,
+          has_audited: true,
+          audited_supervisors: [{ user: "admin@cedarridge.test", full_name: "Grace Admin", has_pin: true }],
+        }
+      }
+      return []
+    })
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <GroupControl row={{ name: "GRP-AUD-1" }} reload={() => {}} />
+        </MemoryRouter>,
+      )
+    })
+    await act(async () => (await waitFor(() => {
+      const btn = findButton("Change dates")
+      expect(btn).toBeDefined()
+      return btn!
+    })).click())
+    await act(async () => setInputValue(host.querySelector<HTMLInputElement>('input[aria-label="New departure"]')!, "2031-05-08"))
+
+    const grpSelect = await waitFor(() => {
+      const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Finance or Hotel Admin"]')
+      expect(sel).not.toBeNull()
+      return sel!
+    })
+    expect([...grpSelect.options].map((o) => o.value).filter(Boolean)).toEqual(["admin@cedarridge.test"])
+    expect(rpc).not.toHaveBeenCalledWith("kamra.authz.list_supervisors", expect.anything())
+
+    // 2. FolioView orphan audited-night approvers
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    rpc.mockReset().mockImplementation(async (method: string) => {
+      if (method === "kamra.api.folio_invoice") return makeFolioInvoice({ business_date: "2031-05-10" })
+      if (method === "kamra.api.property_locale") return UGX_LOCALE
+      if (method === "kamra.api.linked_records") return { folios: [], reservations: [] }
+      if (method === "kamra.ledger.list_exchange_rates") return { rates: [], business_date: "2031-05-10" }
+      if (method === "kamra.ledger.reverse_unused_nights") {
+        return {
+          dry_run: true,
+          reservation: "RES-KS4-1",
+          reversed: false,
+          billed_nights: auditedPlan,
+          nights: ["2031-05-08"],
+          credit_total: 400000,
+          token: "tok-aud-p33",
+          blocked: [],
+          reversals: [],
+        }
+      }
+      return []
+    })
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/billing/FOL-KS4-1"]}>
+          <Routes>
+            <Route path="/billing/:name" element={<FolioView />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+
+    const folioSelect = await waitFor(() => {
+      const sel = host.querySelector<HTMLSelectElement>('select[aria-label="Finance or Hotel Admin"]')
+      expect(sel).not.toBeNull()
+      return sel!
+    })
+    expect([...folioSelect.options].map((o) => o.value).filter(Boolean)).toEqual(["admin@cedarridge.test"])
+    expect(rpc).not.toHaveBeenCalledWith("kamra.authz.list_supervisors", expect.anything())
+  })
+
+  it("R1-P3-5: Removes duplicate stayWindowRefusalCode & unused listSupervisors, fixes stay_nights type, and wires typed api.ts helpers", () => {
+    const read = (rel: string) => fs.readFileSync(path.join(FRONTEND_ROOT, rel), "utf8")
+    const apiSrc = read("src/lib/api.ts")
+    const previewSrc = read("src/components/BilledNightsPreview.tsx")
+    const groupSrc = read("src/components/GroupControl.tsx")
+    const advSrc = read("src/components/AdvanceBillDialog.tsx")
+    const folioSrc = read("src/screens/FolioView.tsx")
+    const resSrc = read("src/screens/ReservationDetail.tsx")
+    const tapeSrc = read("src/screens/TapeChart.tsx")
+    const coSrc = read("src/components/CheckOutDialog.tsx")
+
+    expect(previewSrc).not.toMatch(/export\s+function\s+stayWindowRefusalCode/)
+    expect(apiSrc).toMatch(/export\s+function\s+stayWindowRefusalCode/)
+    expect(apiSrc).toMatch(/\bstay_nights:\s*number\b/)
+    expect(apiSrc).not.toMatch(/export\s+const\s+listSupervisors\b/)
+
+    for (const [name, src] of [
+      ["GroupControl.tsx", groupSrc],
+      ["FolioView.tsx", folioSrc],
+      ["ReservationDetail.tsx", resSrc],
+      ["TapeChart.tsx", tapeSrc],
+      ["CheckOutDialog.tsx", coSrc],
+    ] as const) {
+      expect(src, `${name} must import stayWindowRefusalCode from ../lib/api`).not.toMatch(
+        /stayWindowRefusalCode[^\n]*BilledNightsPreview/,
+      )
+    }
+
+    expect(groupSrc).toContain("groupAmendPreview(")
+    expect(groupSrc).toContain("groupAmendDates(")
+    expect(groupSrc).not.toContain('"kamra.api.group_amend_preview"')
+    expect(groupSrc).not.toContain('"kamra.api.group_amend_dates"')
+
+    expect(advSrc).toContain("advanceBillPreview(")
+    expect(advSrc).toContain("forceAdvanceBill(")
+    expect(advSrc).not.toContain('"kamra.ledger.advance_bill_preview"')
+    expect(advSrc).not.toContain('"kamra.ledger.force_advance_bill"')
+
+    expect(folioSrc).toContain("reverseUnusedNights(")
+    expect(folioSrc).not.toContain('"kamra.ledger.reverse_unused_nights"')
   })
 })
