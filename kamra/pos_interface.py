@@ -322,8 +322,9 @@ def _convert_to_home(property: str, amount: float | None, currency: str | None) 
 		rate = settlement_rate(property, cur, bd)["rate"]
 	except frappe.ValidationError as exc:
 		return None, home, f"POS-RC-CURRENCY: {exc}"
-	foreign = round_cents(amount, get_currency_precision(cur))
-	return fx_to_home(foreign, rate, get_currency_precision(home)), home, None
+	fx_places = get_currency_precision(cur)
+	foreign = round_cents(amount, fx_places)
+	return fx_to_home(foreign, rate, get_currency_precision(home), fx_places=fx_places), home, None
 
 
 def _quote_routing(res, charge_type, amount, description, is_alcohol, tax_rate, code):
