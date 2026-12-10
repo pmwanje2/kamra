@@ -69,9 +69,14 @@ def _bridged_tax_basis(property):
 
 
 def _finite_non_negative_rate(raw) -> Decimal | None:
-	"""Parse a tax rate into a finite non-negative Decimal, rejecting NaN/Infinity."""
+	"""Parse a tax rate into a finite non-negative Decimal, rejecting empty/bool/NaN/Infinity."""
+	if raw is None or isinstance(raw, bool):
+		return None
+	text = str(raw).strip()
+	if not text:
+		return None
 	try:
-		dec = Decimal(str(raw or 0))
+		dec = Decimal(text)
 	except (InvalidOperation, ValueError):
 		return None
 	if not dec.is_finite() or dec < 0:
@@ -96,7 +101,7 @@ def _options_tax_basis(property):
 		dec = _finite_non_negative_rate(tax.get("rate"))
 		if dec is None:
 			determined = False
-		elif tax.get("inclusive") is not None and bool(cint(tax.get("inclusive"))) != prop_inclusive:
+		elif dec > 0 and tax.get("inclusive") is not None and bool(cint(tax.get("inclusive"))) != prop_inclusive:
 			determined = False
 		else:
 			rate = float(dec)
@@ -121,7 +126,7 @@ def _entry(property, room_type, home_amount, basis, inclusive, places):
 			slab = _finite_non_negative_rate(tax.get("rate"))
 			if slab is None:
 				determined = False
-		if determined and tax and tax.get("inclusive") is not None and bool(cint(tax.get("inclusive"))) != prop_inclusive:
+		if determined and slab > 0 and tax and tax.get("inclusive") is not None and bool(cint(tax.get("inclusive"))) != prop_inclusive:
 			if prop_inclusive:
 				frappe.throw(
 					_(
