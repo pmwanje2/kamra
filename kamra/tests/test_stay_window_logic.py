@@ -1,0 +1,357 @@
+"""Siteless unit tests for K-S1 stay-window core logic, contracts, and translations.
+
+Runs directly via ``python3 -m unittest kamra.tests.test_stay_window_logic``
+without requiring a Frappe bench, while ``kamra.tests.test_stay_window`` runs
+the full 28-case MariaDB + Frappe integration suite (K1-01..K1-28) in CI.
+"""
+
+from __future__ import annotations
+
+import ast
+import csv
+import datetime as dt
+import importlib
+import re
+import sys
+import unittest
+from decimal import Decimal
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class _AttrDict(dict):
+	def __getattr__(self, key):
+		try:
+			return self[key]
+		except KeyError as exc:
+			raise AttributeError(key) from exc
+
+	def __setattr__(self, key, value):
+		self[key] = value
+
+
+class _ValidationError(Exception):
+	pass
+
+
+class _PermissionError(Exception):
+	pass
+
+
+def _parse_date(val) -> dt.date:
+	if isinstance(val, dt.datetime):
+		return val.date()
+	if isinstance(val, dt.date):
+		return val
+	return dt.date.fromisoformat(str(val)[:10])
+
+
+def _add_days(val, days: int) -> dt.date:
+	return _parse_date(val) + dt.timedelta(days=int(days))
+
+
+def _make_frappe_stub(*, sql_rows=None, has_source_ref=False, has_sales_invoice=False,
+                      can_read_folio=True, require_pin=0):
+	frappe = ModuleType("frappe")
+	frappe.ValidationError = _ValidationError
+	frappe.PermissionError = _PermissionError
+	frappe._ = lambda text: text
+	frappe._dict = _AttrDict
+	frappe.session = SimpleNamespace(user="desk@harbourview.test")
+	frappe.flags = _AttrDict()
+	frappe.local = SimpleNamespace(response={})
+
+	def _throw(msg, exc=None, title=None):
+		cls = exc or _ValidationError
+		raise cls(msg)
+
+	frappe.throw = _throw
+	frappe.has_permission = lambda doctype, ptype="read", doc=None: can_read_folio if doctype == "Folio" else True
+	frappe.get_roles = lambda user=None: ["Front Desk"]
+
+	def _get_meta(doctype):
+		fields = set()
+		if doctype == "Folio Charge" and has_source_ref:
+			fields.add("source_ref")
+		if doctype == "Folio" and has_sales_invoice:
+			fields.add("sales_invoice")
+		return SimpleNamespace(has_field=lambda f: f in fields)
+
+	frappe.get_meta = _get_meta
+
+	def _get_value(doctype, name, fieldname=None, as_dict=False, for_update=False):
+		if doctype == "Property" and fieldname == "require_cashier_pin":
+			return require_pin
+		return None
+
+	frappe.db = SimpleNamespace(
+		sql=lambda query, params=None, as_dict=False: list(sql_rows or []),
+		get_value=_get_value,
+	)
+
+	utils = ModuleType("frappe.utils")
+	utils.add_days = _add_days
+	utils.cint = lambda v: int(v or 0)
+	utils.flt = lambda v: float(v or 0)
+	utils.getdate = _parse_date
+	utils.nowdate = lambda: "2031-03-12"
+	utils.date_diff = lambda a, b: (_parse_date(a) - _parse_date(b)).days
+	frappe.utils = utils
+	return frappe, utils
+
+
+def _load_stay_window(*, sql_rows=None, business_date="2031-03-12", places=0,
+                      has_source_ref=False, has_sales_invoice=False,
+                      can_read_folio=True, require_pin=0, agent_origin=False):
+	frappe, utils = _make_frappe_stub(
+		sql_rows=sql_rows,
+		has_source_ref=has_source_ref,
+		has_sales_invoice=has_sales_invoice,
+		can_read_folio=can_read_folio,
+		require_pin=require_pin,
+	)
+	bd_mod = ModuleType("kamra.business_date")
+	bd_mod.get_business_date = lambda prop: business_date
+
+	ledger_mod = ModuleType("kamra.ledger")
+	ledger_mod._currency_places = lambda prop: places
+	ledger_mod._round_currency = lambda val, p: round(float(val), p) if p else round(float(val))
+	ledger_mod._format_currency_amount = lambda prop, amt: f"UGX {float(amt):,.0f}" if places == 0 else f"{float(amt):,.{places}f}"
+
+	folio_mod = ModuleType("kamra.folio")
+	folio_mod.NOT_VOIDED = "(IFNULL(fc.reversal_of, '') = '' AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v WHERE v.parent = fc.parent AND v.reversal_of = fc.name))"
+	folio_mod.sales_invoice_field = lambda: (["sales_invoice"] if has_sales_invoice else [])
+	folio_mod._is_closed_or_invoiced = lambda f: bool(f.get("status") == "Closed" or f.get("invoice_number") or f.get("sales_invoice"))
+	folio_mod._line_tax = lambda c, amt: Decimal(str(c.get("gst_amount") or 0)) if c.get("tax_as_posted") else amt * Decimal(str(c.get("gst_rate") or 0)) / Decimal(100)
+	folio_mod.void_charges = lambda folio, rows, reason, **kw: {"reversals": []}
+
+	ap_mod = ModuleType("kamra.approval_policy")
+	ap_mod.is_agent_origin = lambda: agent_origin
+
+	api_mod = ModuleType("kamra.api")
+	api_mod._lock_folio_scope = lambda *args, **kwargs: None
+
+	modules = {
+		"frappe": frappe,
+		"frappe.utils": utils,
+		"kamra.business_date": bd_mod,
+		"kamra.ledger": ledger_mod,
+		"kamra.folio": folio_mod,
+		"kamra.approval_policy": ap_mod,
+		"kamra.api": api_mod,
+	}
+	sys.modules.pop("kamra.stay_window", None)
+	return frappe, modules
+
+
+def _row(**overrides):
+	base = {
+		"name": "FC-001",
+		"folio": "FOLIO-0001",
+		"posting_date": "2031-03-10",
+		"stay_date": "2031-03-12",
+		"charge_type": "Room",
+		"transaction_code": "1000",
+		"description": "Room Night",
+		"amount": 400000,
+		"gst_rate": 0,
+		"gst_amount": 0,
+		"tax_as_posted": 0,
+		"total": 400000,
+		"auto_posted": 1,
+		"idempotency_key": None,
+		"fixed_charge_key": None,
+		"native_pos_order": None,
+		"source_ref": None,
+		"share_room": None,
+		"share_group": None,
+		"share_snapshot": None,
+		"line_reservation": "RES-001",
+		"idx": 1,
+		"folio_status": "Open",
+		"folio_type": "Guest",
+		"window_no": 1,
+		"payee_type": "Guest",
+		"payee_company": None,
+		"payee_agent": None,
+		"guest": "GUEST-001",
+		"guest_name": "Amara Osei",
+		"invoice_number": None,
+		"sales_invoice": None,
+		"folio_balance": 2400000,
+		"folio_grand_total": 2400000,
+		"folio_property": "Harbour View Lodge",
+		"folio_reservation": "RES-001",
+	}
+	base.update(overrides)
+	return _AttrDict(base)
+
+
+class StayWindowSitelessTest(unittest.TestCase):
+	def test_window_handles_regular_and_day_use_stays(self):
+		_, modules = _load_stay_window()
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			self.assertEqual(sw.NIGHT_CHARGE_TYPES, ("Room", "Room Levy", "Extra Guests", "Meal Plan", "Rate Adjustment"))
+			self.assertEqual(sw.window("2031-03-07", "2031-03-12"), (dt.date(2031, 3, 7), dt.date(2031, 3, 12)))
+			# Day-use stay check_in == check_out has window [d, d + 1)
+			self.assertEqual(sw.window("2031-03-12", "2031-03-12"), (dt.date(2031, 3, 12), dt.date(2031, 3, 13)))
+
+	def test_plan_allow_list_and_exclusions_with_deterministic_token(self):
+		rows = [
+			_row(name="FC-ROOM", stay_date="2031-03-12", charge_type="Room", amount=400000, total=400000),
+			_row(name="FC-LEVY", stay_date="2031-03-12", charge_type="Room Levy", amount=20000, total=20000),
+			_row(name="FC-PKG", stay_date="2031-03-12", charge_type="Food & Beverage",
+			     idempotency_key="pkg:RES-001:EL1:2031-03-12", amount=30000, total=30000),
+			_row(name="FC-NIGHTLY", stay_date="2031-03-12", charge_type="Misc",
+			     fixed_charge_key="fc:RES-001:ROW1:2031-03-12", amount=10000, total=10000),
+			# Excluded lines (MUST NOT appear in plan nights!)
+			_row(name="FC-DEP", stay_date="2031-03-12", charge_type="Taxi",
+			     fixed_charge_key="fc:RES-001:ROW2:departure", amount=55000, total=55000),
+			_row(name="FC-ARR", stay_date="2031-03-06", charge_type="Taxi",
+			     fixed_charge_key="fc:RES-001:ROW3:arrival", amount=50000, total=50000),
+			_row(name="FC-PKGOVER", stay_date="2031-03-12", charge_type="Food & Beverage",
+			     idempotency_key="pkgover:RES-001:01", amount=15000, total=15000),
+			_row(name="FC-OUTLET", stay_date="2031-03-12", charge_type="Food & Beverage",
+			     native_pos_order="POS-001", amount=60000, total=60000),
+			_row(name="FC-ED", stay_date="2031-03-12", charge_type="Early Departure",
+			     amount=400000, total=400000),
+			_row(name="FC-MANUAL", stay_date="2031-03-12", charge_type="Room",
+			     auto_posted=0, amount=12000, total=12000),
+		]
+		_, modules = _load_stay_window(sql_rows=rows)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+			                check_in_date="2031-03-07", check_out_date="2031-03-13")
+			p1 = sw.plan(res, "2031-03-07", "2031-03-12")
+			self.assertIsNotNone(p1)
+			self.assertEqual(p1["v"], 1)
+			self.assertEqual(len(p1["token"]), 64)
+			self.assertEqual(p1["credit_total"], 460000)
+			line_names = {l["name"] for n in p1["nights"] for l in n["lines"]}
+			self.assertEqual(line_names, {"FC-ROOM", "FC-LEVY", "FC-PKG", "FC-NIGHTLY"})
+			self.assertTrue(any(n["code"] == "manual_charge_outside_stay" for n in p1["notices"]))
+
+		# Business date rolls -> token MUST change!
+		_, modules2 = _load_stay_window(sql_rows=rows, business_date="2031-03-13")
+		with patch.dict(sys.modules, modules2):
+			sw2 = importlib.import_module("kamra.stay_window")
+			p2 = sw2.plan(res, "2031-03-07", "2031-03-12")
+			self.assertNotEqual(p1["token"], p2["token"])
+			self.assertEqual(p2["nights"][0]["state"], "audited")
+
+	def test_guard_refusal_codes_adr0058_and_permission_neutrality(self):
+		rows = [_row(name="FC-1", stay_date="2031-03-12", folio_status="Closed", invoice_number="INV-99")]
+		frappe, modules = _load_stay_window(sql_rows=rows, can_read_folio=False)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			prev = _AttrDict(check_in_date="2031-03-07", check_out_date="2031-03-13", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-07", check_out_date="2031-03-12",
+				flags=_AttrDict(stay_reversal_path=True),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaises(_ValidationError) as ctx:
+				sw.guard(doc)
+			msg = str(ctx.exception)
+			self.assertIn("KMR-STAY-003", msg)
+			# Caller lacks Folio read permission -> MUST NOT leak invoice number, folio name, or amount!
+			self.assertNotIn("INV-99", msg)
+			self.assertNotIn("FOLIO-0001", msg)
+			self.assertNotIn("400,000", msg)
+			refusal = frappe.local.response.get("refusal") or {}
+			self.assertEqual(refusal.get("v"), 2)
+			self.assertEqual(refusal.get("stage"), "workflow_state")
+			self.assertNotIn("next", refusal)
+			self.assertNotIn("expected", refusal)
+
+		# Direct save without governed path -> KMR-STAY-005
+		rows_open = [_row(name="FC-1", stay_date="2031-03-12")]
+		_frappe2, modules2 = _load_stay_window(sql_rows=rows_open)
+		with patch.dict(sys.modules, modules2):
+			sw2 = importlib.import_module("kamra.stay_window")
+			prev = _AttrDict(check_in_date="2031-03-07", check_out_date="2031-03-13", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-07", check_out_date="2031-03-12",
+				flags=_AttrDict(),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-005"):
+				sw2.guard(doc)
+
+		# Audited night for agent origin -> KMR-STAY-002 with recoverable=False
+		rows_aud = [_row(name="FC-1", stay_date="2031-03-11")]
+		frappe3, modules3 = _load_stay_window(sql_rows=rows_aud, agent_origin=True)
+		with patch.dict(sys.modules, modules3):
+			sw3 = importlib.import_module("kamra.stay_window")
+			prev = _AttrDict(check_in_date="2031-03-07", check_out_date="2031-03-13", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-07", check_out_date="2031-03-11",
+				flags=_AttrDict(stay_reversal_path=True),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-002"):
+				sw3.guard(doc)
+			self.assertFalse(frappe3.local.response["refusal"]["recoverable"])
+
+	def test_source_seams_for_ks1_contracts(self):
+		folio_src = (ROOT / "kamra" / "folio.py").read_text(encoding="utf-8")
+		self.assertIn("def void_charges(", folio_src)
+		self.assertIn("_is_closed_or_invoiced(folio)", folio_src.split("def void_charges(", 1)[1][:1500])
+
+		pkg_src = (ROOT / "kamra" / "packages.py").read_text(encoding="utf-8")
+		ensure_body = pkg_src.split("def _ensure_allowance_record(", 1)[1].split("\ndef ", 1)[0]
+		self.assertIn("_charge_key_standing(key)", ensure_body)
+		self.assertNotIn('frappe.db.exists("Folio Charge", {"idempotency_key": key})', ensure_body)
+		void_prov_body = pkg_src.split("def void_unsold_provisional(", 1)[1].split("\ndef ", 1)[0]
+		self.assertIn("_charge_key_standing", void_prov_body)
+		breakage_body = pkg_src.split("def settle_package_breakage(", 1)[1].split("\ndef ", 1)[0]
+		self.assertIn("STANDS_ON_ITS_DATE", breakage_body)
+
+		api_tree = ast.parse((ROOT / "kamra" / "api.py").read_text(encoding="utf-8"))
+		funcs = {n.name: n for n in api_tree.body if isinstance(n, ast.FunctionDef)}
+		for fn_name in ("amend_stay", "early_departure", "check_out"):
+			args = [a.arg for a in funcs[fn_name].args.args] + [a.arg for a in funcs[fn_name].args.kwonlyargs]
+			self.assertIn("confirm_reversal", args, fn_name)
+			self.assertIn("pin", args, fn_name)
+
+		res_src = (ROOT / "kamra" / "kamra" / "doctype" / "reservation" / "reservation.py").read_text(encoding="utf-8")
+		self.assertIn("stay_window.guard(self)", res_src)
+		self.assertIn("stay_window.apply(self)", res_src)
+
+	def test_ks1_backend_translations_present_in_all_8_locales(self):
+		sw_path = ROOT / "kamra" / "stay_window.py"
+		self.assertTrue(sw_path.is_file(), "kamra/stay_window.py must exist")
+		tree = ast.parse(sw_path.read_text(encoding="utf-8"))
+		needed = set()
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_":
+				if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+					needed.add(node.args[0].value)
+		self.assertTrue(needed, "Expected translated backend strings in stay_window.py")
+		placeholder = re.compile(r"\{[^{}]*\}")
+		for lang in ("ar", "de", "es", "fil", "fr", "id", "pt", "zh"):
+			csv_path = ROOT / "kamra" / "translations" / f"{lang}.csv"
+			with csv_path.open(encoding="utf-8", newline="") as handle:
+				mapping = {r[0]: r[1] for r in csv.reader(handle) if len(r) >= 2}
+			for key in sorted(needed):
+				with self.subTest(lang=lang, key=key):
+					self.assertTrue(mapping.get(key), f"Missing {lang} translation for {key!r}")
+					self.assertEqual(
+						sorted(placeholder.findall(key)),
+						sorted(placeholder.findall(mapping[key])),
+					)
+
+
+if __name__ == "__main__":
+	unittest.main()
