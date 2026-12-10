@@ -167,9 +167,19 @@ describe("K-HOLD TapeChart & ReservationDetail hold lifecycle UI (H7, H12)", () 
       const ppBar = host.querySelector<HTMLButtonElement>('button[data-stay="RES-PP-1"]')
       expect(ppBar).not.toBeNull()
       expect(ppBar!.className).toContain("warning")
+      // P3-5: Pending Payment bar uses "Pending payment · until ..." (not "Held · until")
+      expect(ppBar!.textContent).toContain("Pending payment · until 15:15")
+      expect(ppBar!.textContent).not.toContain("Held · until")
 
       // Legend includes both Held and Pending Payment
       expect(host.textContent).toContain("Pending Payment")
+
+      // P3-5: Opening Pending Payment selection sheet shows "Pending payment · until ...", not "Held · until"
+      await act(async () => {
+        ppBar!.click()
+      })
+      expect(host.textContent).toContain("Pending payment · until 15:15")
+      expect(host.textContent).not.toContain("Held · until 15:15")
 
       // Click the Held bar to open the selection sheet
       await act(async () => {
@@ -187,13 +197,129 @@ describe("K-HOLD TapeChart & ReservationDetail hold lifecycle UI (H7, H12)", () 
       expect(releaseBtn).toBeDefined()
       expect(confirmCheckInBtn).toBeDefined()
 
-      // H7 UI wiring: clicking Confirm hold calls kamra.api.confirm_pending_reservation
+      // P3-4: clicking Extend hold + Save expiry invokes kamra.api.extend_hold
       await act(async () => {
-        confirmBtn!.click()
+        extendBtn!.click()
+      })
+      const saveExpiryBtn = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Save expiry"),
+      )
+      expect(saveExpiryBtn).toBeDefined()
+      await act(async () => {
+        saveExpiryBtn!.click()
+      })
+      expect(rpc).toHaveBeenCalledWith(
+        "kamra.api.extend_hold",
+        expect.objectContaining({
+          reservation: "RES-HELD-1",
+          hold_expires_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+        }),
+      )
+
+      // Re-select Held bar and verify H7 UI wiring: clicking Confirm hold calls kamra.api.confirm_pending_reservation
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('button[data-stay="RES-HELD-1"]')!.click()
+      })
+      const confirmBtn2 = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Confirm hold"),
+      )
+      await act(async () => {
+        confirmBtn2!.click()
       })
       expect(rpc).toHaveBeenCalledWith("kamra.api.confirm_pending_reservation", {
         reservation: "RES-HELD-1",
       })
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
+  it("P3-5: multi-day hold expiry on another calendar date includes the date as well as HH:MM", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+    const today = todayIso()
+    const dates = Array.from({ length: 14 }, (_, i) => addDaysIso(today, i))
+    const multiDayDate = addDaysIso(today, 3)
+    const multiDayDayNum = String(Number(multiDayDate.slice(8, 10)))
+    const multiDayExpiry = `${multiDayDate} 16:45:00`
+
+    rpc.mockImplementation(async (method: string) => {
+      if (method === "kamra.api.tape_chart") {
+        return {
+          start: today,
+          dates,
+          position: dates.map((date) => ({
+            date,
+            sold: 1,
+            capacity: 4,
+            occupancy: 25,
+            limit: 4,
+            overbooked: false,
+            premium_pct: 0,
+            min_rate: 0,
+          })),
+          conflicts: [],
+          rooms: [
+            {
+              name: "RM-101",
+              room_number: "101",
+              room_type: "RT-STD",
+              room_type_name: "Standard",
+              housekeeping_status: "Inspected",
+              bookings: [
+                {
+                  name: "RES-MULTI-1",
+                  room: "RM-101",
+                  guest_name: "Multi Day Guest",
+                  status: "Held",
+                  check_in_date: addDaysIso(today, 4),
+                  check_out_date: addDaysIso(today, 6),
+                  is_day_use: 0,
+                  hold_expires_on: multiDayExpiry,
+                },
+              ],
+            },
+          ],
+        }
+      }
+      if (method === "kamra.tape_queue.unassigned_queue") return { items: [] }
+      if (method === "kamra.tape_queue.room_metadata") return { floors: [], rooms: {} }
+      return {}
+    })
+
+    const host = document.createElement("div")
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={["/tape"]}>
+            <Routes>
+              <Route
+                element={
+                  <Outlet
+                    context={{
+                      refreshKey: 0,
+                      canBook: true,
+                      openBooking: () => {},
+                    }}
+                  />
+                }
+              >
+                <Route path="/tape" element={<TapeChart />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>,
+        )
+      })
+      const bar = host.querySelector<HTMLButtonElement>('button[data-stay="RES-MULTI-1"]')
+      expect(bar).not.toBeNull()
+      // Must NOT collapse a multi-day hold into bare "Held · until 16:45"
+      expect(bar!.textContent).not.toContain("Held · until 16:45")
+      expect(bar!.textContent).toContain("16:45")
+      expect(bar!.textContent).toContain(multiDayDayNum)
     } finally {
       await act(async () => {
         root.unmount()
@@ -276,6 +402,9 @@ describe("K-HOLD TapeChart & ReservationDetail hold lifecycle UI (H7, H12)", () 
       if (method === "kamra.api.confirm_pending_reservation") {
         return { reservation: "RES-HELD-2", status: "Confirmed", deposit_state: { status: "Required" } }
       }
+      if (method === "kamra.api.extend_hold") {
+        return { reservation: "RES-HELD-2", status: "Held", hold_expires_on: expiryStr }
+      }
       return { items: [], folios: [], reservations: [], allowances: [] }
     })
 
@@ -304,6 +433,25 @@ describe("K-HOLD TapeChart & ReservationDetail hold lifecycle UI (H7, H12)", () 
       expect(confirmBtn).toBeDefined()
       expect(extendBtn).toBeDefined()
       expect(releaseBtn).toBeDefined()
+
+      // P3-4: clicking Extend hold + Save expiry invokes kamra.api.extend_hold
+      await act(async () => {
+        extendBtn!.click()
+      })
+      const saveExpiryBtn = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Save expiry"),
+      )
+      expect(saveExpiryBtn).toBeDefined()
+      await act(async () => {
+        saveExpiryBtn!.click()
+      })
+      expect(rpc).toHaveBeenCalledWith(
+        "kamra.api.extend_hold",
+        expect.objectContaining({
+          reservation: "RES-HELD-2",
+          hold_expires_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
+        }),
+      )
 
       await act(async () => {
         confirmBtn!.click()
