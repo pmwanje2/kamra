@@ -43,7 +43,7 @@ def _classification(row, tenders):
 	return _underlying_tender(row, tenders)
 
 
-def _underlying_tender(row, tenders):
+def _underlying_tender(row, tenders, *, ignore_transfer_class=False):
 	mode = row.get("mode") or ""
 	key = _key(mode)
 	ref = (row.get("reference") or "").lower()
@@ -52,6 +52,8 @@ def _underlying_tender(row, tenders):
 	if row.get("is_room_charge"):
 		return "room_charge"
 	kind = _key(row.get("class"))
+	if ignore_transfer_class and kind == "folio_transfer":
+		kind = ""
 	tender = _key(tenders.get(mode))
 	for candidate in (key, kind, tender):
 		if candidate in _TRANSFERS:
@@ -185,7 +187,7 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 		kind = _classification(row, tenders)
 		if kind == "folio_transfer":
 			# Provider aggregates group by tender, even when the posting is a folio transfer.
-			kind = _underlying_tender(row, tenders)
+			kind = _underlying_tender(row, tenders, ignore_transfer_class=True)
 		category = kind if kind in _TRANSFERS else "direct_payments"
 		if kind == "company_credit":
 			category = "direct_bill"

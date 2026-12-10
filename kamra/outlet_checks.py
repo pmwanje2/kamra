@@ -422,6 +422,12 @@ def _canonical_outlets(summary):
 		key = keys[index]
 		by_id.setdefault(key, set()).add(index)
 		out = dict(row, outlet=key, outlet_key=entity_key)
+		for field, alias in (
+			("direct_bill", "to_company"),
+			("package_allowance_applied", "package_allowance"),
+		):
+			if alias in row:
+				out.setdefault(field, row[alias])
 		if len(ids) > 1:
 			out["conflicting_profiles"] = sorted(ids)
 		if not profile:
