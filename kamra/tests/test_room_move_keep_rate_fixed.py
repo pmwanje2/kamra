@@ -24,7 +24,7 @@ TRANSLATIONS_DIR = KAMRA_ROOT / "translations"
 
 KMR_MOVE_001_TEMPLATE = (
 	"KMR-MOVE-001: This move would change the stay's discount or fixed rate on {0}. "
-	"Use Keep as charged, or set a new rate (Revenue Manager/Hotel Admin). "
+	"Choose Complimentary to keep the current price, or set a new rate (Revenue Manager/Hotel Admin). "
 	"Nothing was moved."
 )
 GENERIC_DISCOUNT_MSG = (
