@@ -225,6 +225,38 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     expect(host.textContent).toContain(`GL control · ${label}`)
   })
 
+  it.each([
+    ["1b", "Variance", "Variance — action required"],
+    ["2", "Variance", "Variance — action required"],
+    ["2-hard", "Variance", "Variance — action required"],
+    ["1a", "Unverified", "Evidence check needed"],
+  ] as const)("aligns the executive header with ControlTieOutCard when Gate 1 is balanced and Gate 2 blocks (%s)", async (blockedCategory, gateStatus, expectedLabel) => {
+    rpc.mockResolvedValue({
+      audit: "GATE2-BLOCK", has_pack: true, run: {status: "Completed", business_date: "2026-11-24"},
+      pack: {
+        business_date: "2026-11-24",
+        statistics: {occupancy_pct: 75},
+        reports: [{key: "trial_balance"}],
+        ledger_balances: {ledgers: []},
+        gl_control_tieout: {
+          status: "Balanced",
+          in_balance: true,
+          currency: "USD",
+          precision: 2,
+          tolerance: 0.01,
+          total_variance: 0,
+          controls: makeControls(),
+          blocked_category: blockedCategory,
+          close_gate: {status: gateStatus, category: blockedCategory},
+        },
+      },
+    })
+    await act(async () => root.render(<MemoryRouter><AuditPackView audit="GATE2-BLOCK" /></MemoryRouter>))
+    expect(host.querySelector('[data-testid="gl-control-tieout-card"]')?.textContent).toContain(expectedLabel)
+    expect(host.textContent).toContain(`GL control · ${expectedLabel}`)
+    expect(host.textContent).not.toContain("GL control · Balanced")
+  })
+
   it("AuditPackView (TrialBalance) renders Control Tie-Out: Balanced with 5 rows formatted at 3dp KWD", async () => {
     adoptUiLocale({ currency: "KWD", currency_symbol: "KD ", locale: "en-GB", decimals: 3 })
     rpc.mockReset().mockImplementation(async (method: string) => {
