@@ -5,6 +5,10 @@ import { REPORTS, StructuredPack } from "../AuditPack"
 import sharedOutletSales from "../../../../kamra/tests/fixtures/shared_outlet_sales.json"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
 
+import { ProofBridge } from "../../components/audit-pack/StructuredPack"
+import { getLang, setLang } from "../../lib/dir"
+import { ensureDictionary } from "../../lib/locales"
+
 const date = "2026-12-08"
 const charges = [date, "2026-12-09", "2026-12-10"].map(stay_date => ({ stay_date, room: "106" }))
 const bridge = ["Deferral movement", "Opening balances (TC 8900)", "Prior-system advances"]
@@ -27,6 +31,66 @@ function report(key: string, version: number, changes: Record<string, unknown> =
 }
 
 describe("saved Night Audit Pack versions", () => {
+  it.each([
+    pack.departmental_reconciliation,
+    {deferral_movement: 1, opening_balances: 2, prior_system_advances: 3},
+  ])("renders French settlement bridge labels for stored and reconstructed rows", async proof => {
+    const previous = getLang()
+    try {
+      await ensureDictionary("fr")
+      setLang("fr")
+      const html = renderToStaticMarkup(<ProofBridge proof={proof} currency="USD" />)
+      const doc = new DOMParser().parseFromString(html, "text/html")
+      expect([...doc.querySelectorAll("tbody tr td:first-child")].map(cell => cell.textContent)).toEqual([
+        "Variation des produits constatés d’avance", "Soldes d’ouverture (TC 8900)", "Avances du système précédent",
+      ])
+    } finally {
+      setLang(previous)
+    }
+  })
+
+  it.each([
+    ["en", "Opening receipts require reconciliation"],
+    ["fr", "Les encaissements d’ouverture doivent être rapprochés"],
+  ] as const)("shows each affected payment beside a balanced settlement in %s", async (lang, label) => {
+    const previous = getLang()
+    try {
+      await ensureDictionary(lang)
+      setLang(lang)
+      const warning = {warnings: ["opening_receipt_reconciliation_required"]}
+      const ids = {opening_receipts_to_reconcile: ["PAY-001", "PAY-002"]}
+      const flagged = {...warning, ...ids}
+      function notice(period: object, proof: object) {
+        const html = structured(3, {audit_report: {periods: [{
+          ...period, departmental_reconciliation: {...pack.departmental_reconciliation, ...proof},
+        }]}})
+        const doc = new DOMParser().parseFromString(html, "text/html")
+        return [...doc.querySelectorAll("aside")].find(el => el.textContent?.includes(label))
+      }
+      expect(notice({}, {})).toBeUndefined()
+      for (const [period, proof] of [[flagged, {}], [{}, flagged], [ids, {}], [{}, ids], [flagged, ids]]) {
+        const block = notice(period, proof)
+        expect(block?.textContent ?? "").toContain("PAY-001, PAY-002")
+        expect(block?.textContent?.match(/PAY-001/g)).toHaveLength(1)
+        expect(block?.previousElementSibling?.querySelector("table")).toBeTruthy()
+      }
+      const split = notice({opening_receipts_to_reconcile: ["PAY-001"]}, {opening_receipts_to_reconcile: ["PAY-002"]})
+      expect(split?.textContent).toContain("PAY-001, PAY-002")
+      for (const changes of [
+        {audit_report: {periods: [flagged]}},
+        {departmental_reconciliation: {...pack.departmental_reconciliation, ...flagged}},
+      ]) {
+        const doc = new DOMParser().parseFromString(report("trial_balance", 3, changes), "text/html")
+        const block = [...doc.querySelectorAll("aside")].find(el => el.textContent?.includes(label))
+        expect(block?.textContent ?? "").toContain("PAY-001, PAY-002")
+      }
+      expect(notice(warning, {})?.textContent).toContain(label)
+      expect(notice({}, warning)?.textContent).toContain(label)
+    } finally {
+      setLang(previous)
+    }
+  })
+
   it.each([1, 2])("preserves historical room charges for version %s", async version => {
     const html = version === 1 ? report("occupancy", version) : structured(version)
     expect(html).toContain(version === 1 ? "Room charges detail" : "Room charges")
