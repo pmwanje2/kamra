@@ -1,4 +1,5 @@
-import { useState, type MouseEvent } from "react"
+import { useEffect, useState, type MouseEvent } from "react"
+import { ShieldAlert } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
 import { useT } from "../lib/i18n"
 import { serverError } from "../lib/resource"
@@ -21,12 +22,19 @@ type Options = {
   actions: Action[]
   blocked: { id: string; reason: string }[]
   supervisors: { user: string; full_name: string; has_pin?: boolean; must_reset?: boolean; locked?: boolean }[]
+  audited_night?: boolean
+  audited_night_date?: string | null
+  audited_supervisors?: { user: string; full_name: string; has_pin?: boolean; must_reset?: boolean; locked?: boolean }[]
+  approval_control?: string
+  approval_waived_by_policy?: boolean
   refund_cap: number
   refund_decimals?: number
 }
 export default function RowCorrection({
   folio,
   row,
+  businessDate: _businessDate,
+  auditedNight = false,
   modes,
   tenderTypes,
   cashFxPostingMode,
@@ -38,6 +46,9 @@ export default function RowCorrection({
 }: {
   folio: string
   row: string
+  property?: string
+  businessDate?: string | null
+  auditedNight?: boolean
   modes: TenderMode[]
   tenderTypes?: Record<string, string>
   cashFxPostingMode?: string | null
@@ -58,16 +69,44 @@ export default function RowCorrection({
     [note, setNote] = useState(""),
     [user, setUser] = useState(""),
     [padOpen, setPadOpen] = useState(false),
-    [padError, setPadError] = useState("")
+    [padError, setPadError] = useState(""),
+    [forcedAudited, setForcedAudited] = useState(false)
   const [amount, setAmount] = useState(""),
     [mode, setMode] = useState(""),
     [key, setKey] = useState(newIdempotencyKey)
-  const supervisor = options?.supervisors.find((s) => s.user === user)
+  const serverAudited = options?.audited_night
+  const auditedApproval =
+    id === "void_charge" &&
+    (forcedAudited || (serverAudited !== undefined ? Boolean(serverAudited) : Boolean(auditedNight)))
+  const supervisorsList = auditedApproval
+    ? (options?.audited_supervisors ?? options?.supervisors ?? [])
+    : (options?.supervisors ?? [])
+  const supervisor = supervisorsList.find((s) => s.user === user)
   const action = options?.actions.find((a) => a.id === id),
     selectedReason = action?.reason_codes.find((c) => c.name === code),
+    auditedWaived =
+      auditedApproval &&
+      options?.approval_control === "manager_resign" &&
+      Boolean(options?.approval_waived_by_policy) &&
+      !action?.requires.includes("supervisor_user"),
     approvals =
-      action?.requires.includes("supervisor_user") ||
-      (selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
+      (auditedApproval && !auditedWaived) ||
+      Boolean(action?.requires.includes("supervisor_user")) ||
+      Boolean(selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
+
+  useEffect(() => {
+    return () => {
+      setUser("")
+      setPadOpen(false)
+      setPadError("")
+    }
+  }, [])
+
+  useEffect(() => {
+    if (user && !supervisorsList.some((s) => s.user === user)) {
+      setUser("")
+    }
+  }, [user, supervisorsList])
   const refundLocaleUnavailable = id === "partial_refund" && !localeReady
   // Foreign notes (including system Cash) and wire transfers retain the original rate.
   const resolvedTypes = tenderTypes ?? loc.payment_tender_types
@@ -95,6 +134,7 @@ export default function RowCorrection({
     setUser("")
     setPadOpen(false)
     setPadError("")
+    setForcedAudited(false)
     setNote("")
     setAmount("")
     setMode("")
@@ -141,7 +181,7 @@ export default function RowCorrection({
         )
       }
     }
-    if (approvals && !user) problems.push(options.supervisors.length ? t("Choose an approving supervisor.") : t("No eligible supervisor is available for this property."))
+    if (approvals && !user) problems.push(supervisorsList.length ? t("Choose an approving supervisor.") : t("No eligible supervisor is available for this property."))
     const blockedPin = supervisor?.locked ? t("The supervisor’s PIN is locked. Try again later.")
       : supervisor?.has_pin === false || supervisor?.must_reset
         ? t("The supervisor must enroll an approval PIN first.")
@@ -173,6 +213,21 @@ export default function RowCorrection({
         close()
         setKey(newIdempotencyKey())
       }, (message) => {
+        if (message.includes("KMR-STAY-002")) {
+          setForcedAudited(true)
+          setPadOpen(false)
+          setPadError("")
+          setError(message)
+          void call<Options>("kamra.api.payment_correction_options", {
+            folio,
+            payment_row: row,
+          })
+            .then((fresh) => {
+              if (fresh) setOptions(fresh)
+            })
+            .catch(() => {})
+          return
+        }
         if (!approvals) {
           setError(message)
           return
@@ -260,6 +315,17 @@ export default function RowCorrection({
                   placeholder={`${t("Refund amount")} (≤ ${options.refund_cap})`}
                 />
               )}
+              {auditedApproval && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-1.5 rounded border border-warning-line-strong bg-warning-subtle p-2 text-warning-ink"
+                >
+                  <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  <span>
+                    {t("This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.")}
+                  </span>
+                </p>
+              )}
               {!!approvals && (
                 <>
                   <select
@@ -269,7 +335,7 @@ export default function RowCorrection({
                     onChange={(e) => setUser(e.target.value)}
                   >
                     <option value="">{t("Select a supervisor")}</option>
-                    {options.supervisors.map(s => <option key={s.user} value={s.user}>{s.full_name} ({s.user})</option>)}
+                    {supervisorsList.map(s => <option key={s.user} value={s.user}>{s.full_name} ({s.user})</option>)}
                   </select>
 
                 </>

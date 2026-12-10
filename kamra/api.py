@@ -6238,6 +6238,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 
 	from kamra import localization as loc
 	from kamra.authz import ADMIN
+	from kamra.business_date import get_business_date
 	from kamra.folio import _credit_projections, active_billing_contract, reference_currency
 	from kamra.ledger import _currency_places, _money, _round_currency, _settlement_places, credited_total
 	from kamra.refunds import approvals, pending_status
@@ -6538,6 +6539,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 	party, _recipient = _proforma_party(doc, res, bill_company, guest.get("email"))
 	return {
 		"pending_refunds": pending_status(doc) if res and res.status == "Checked Out" else [],
+		"business_date": str(get_business_date(doc.property)),
 		"folio": folio_dict,
 		"delivery_party": party,
 		**proforma_capabilities(),
@@ -16550,6 +16552,16 @@ def group_amend_preview(group_booking: str, check_in_date: str,
 			"token": (bn["token"] if bn else None),
 		})
 
+	audited_supervisors = []
+	if any_audited and not any_redacted:
+		for rm in rooms_out:
+			bn_sups = (rm.get("billed_nights") or {}).get("audited_supervisors")
+			if not rm.get("error") and not rm.get("blocked") and bn_sups is not None:
+				audited_supervisors = list(bn_sups)
+				break
+		else:
+			audited_supervisors = stay_window.audited_approvers_for(gb.property, caller=frappe.session.user)
+
 	total_net = total_credit - total_overage - total_repost
 	return {
 		"group_booking": gb.name,
@@ -16563,6 +16575,7 @@ def group_amend_preview(group_booking: str, check_in_date: str,
 		"nights_count": total_nights,
 		"has_blocked": any_blocked,
 		"has_audited": any_audited,
+		"audited_supervisors": audited_supervisors,
 		"redacted": any_redacted,
 	}
 

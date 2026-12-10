@@ -20,6 +20,7 @@ vi.mock("../src/lib/api", () => ({
   isNetworkError: () => false,
   logout: vi.fn(),
   setHousekeepingStatus: (...args: unknown[]) => setHkMock(...args),
+  stayWindowRefusalCode: () => null,
   uploadTo: vi.fn(),
   whoami: vi.fn().mockResolvedValue({ user: "hk@hotel.test", roles: ["Housekeeping"] }),
 }))

@@ -3173,6 +3173,7 @@ def reverse_unused_nights(
 			"reservation": res.name,
 			"reversed": False,
 			"billed_nights": redacted,
+			"audited_supervisors": list((redacted or {}).get("audited_supervisors") or []),
 			"nights": [n["date"] for n in p["nights"]] if p else [],
 			"credit_total": (redacted or {}).get("credit_total") if p else 0,
 			"token": p["token"] if p else None,
@@ -3189,6 +3190,7 @@ def reverse_unused_nights(
 		old_check_in=res.check_in_date,
 		old_check_out=res.check_out_date,
 		allow_credit_note_settlement=False,
+		include_approvers=False,
 	)
 	if not pre_plan:
 		return {
@@ -3237,6 +3239,7 @@ def reverse_unused_nights(
 			old_check_in=locked_res.check_in_date,
 			old_check_out=locked_res.check_out_date,
 			allow_credit_note_settlement=False,
+			include_approvers=False,
 		)
 		if not p:
 			return {

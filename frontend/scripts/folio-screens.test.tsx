@@ -13,6 +13,9 @@ const banquetCatalogueMock = vi.fn()
 
 vi.mock("../src/lib/api", () => ({
   call: (...args: unknown[]) => callMock(...args),
+  reverseUnusedNights: (reservation: string, opts: Record<string, unknown> = {}) =>
+    callMock("kamra.ledger.reverse_unused_nights", { reservation, dry_run: 1, ...opts }),
+  stayWindowRefusalCode: () => null,
   getCurrentProperty: () => "PROP-1",
   newIdempotencyKey: () => "idem-1",
   banquet: {

@@ -17,10 +17,22 @@ import CreditRebillDialog from "../components/CreditRebillDialog"
 import { ResponsiveList, Popin } from "../components/ui/responsive-list"
 import { flushSync } from "react-dom"
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, ArrowRightLeft, Printer } from "lucide-react"
+import { ArrowLeft, ArrowRightLeft, Printer, TriangleAlert } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
-import { call, getCurrentProperty, newIdempotencyKey, type ReferenceCurrency, type TariffReference } from "../lib/api"
+import {
+  call,
+  getCurrentProperty,
+  newIdempotencyKey,
+  reverseUnusedNights,
+  stayWindowRefusalCode,
+  type BilledNightsPlan,
+  type ReferenceCurrency,
+  type TariffReference,
+} from "../lib/api"
+import AdvanceBillDialog from "../components/AdvanceBillDialog"
+import BilledNightsPreview from "../components/BilledNightsPreview"
+import SupervisorSignOff from "../components/SupervisorSignOff"
 import EditableNationality from "../components/EditableNationality"
 import LinkedRecords from "../components/LinkedRecords"
 import AllowanceRequests from "../components/AllowanceRequests"
@@ -64,6 +76,7 @@ interface ChargedNightPreview {
 
 interface InvoiceData {
   pending_refunds?: import("../components/PendingRefundStatus").PendingRefund[]
+  business_date?: string
   can_generate_proforma: boolean
   can_deliver_proforma: boolean
   currency_decimals?: number
@@ -87,6 +100,11 @@ interface InvoiceData {
     charges: {
       name: string
       posting_date: string
+      stay_date?: string | null
+      auto_posted?: number | boolean
+      idempotency_key?: string | null
+      fixed_charge_key?: string | null
+      native_pos_order?: string | null
       charge_type: string
       description: string
       qty?: number
@@ -227,6 +245,7 @@ interface InvoiceData {
   lines: {
     row: string
     posting_date: string
+    stay_date?: string | null
     charge_type: string
     description: string | null
     qty: number
@@ -349,11 +368,38 @@ function VerifyTaxId({ taxId, name, symbol }: { taxId: string; name: string; sym
   )
 }
 
+const NIGHT_CHARGE_TYPES = new Set(["Room", "Room Levy", "Extra Guests", "Meal Plan"])
+const NIGHTLY_FIXED_RE = /:(\d{4}-\d{2}-\d{2})$/
+
+function isAuditedNightCharge(
+  c: InvoiceData["folio"]["charges"][number],
+  stayDate: string | null,
+  businessDate: string | null,
+): boolean {
+  if (!businessDate || !c.posting_date) return false
+  if (c.source_ref || c.native_pos_order) return false
+  const idem = c.idempotency_key ?? ""
+  if (idem.startsWith("pkgover:")) return false
+  const fcKey = c.fixed_charge_key ?? ""
+  if (fcKey.endsWith(":arrival") || fcKey.endsWith(":departure")) return false
+  let night: string | null = null
+  const m = NIGHTLY_FIXED_RE.exec(fcKey)
+  if (m) night = m[1]
+  else if (idem.startsWith("pkg:") && stayDate) night = stayDate
+  else if (NIGHT_CHARGE_TYPES.has(c.charge_type)) night = stayDate || c.posting_date
+  else if (c.charge_type === "Rate Adjustment" && stayDate) night = stayDate
+  if (!night) return false
+  return night < businessDate && c.posting_date < businessDate
+}
+
 /** A charge line's actions on one compact line (OPERA folio billing); while the inline
  *  correction form is open it has the cell to itself, and Move comes back when it closes. */
-function ChargeActions({ folio, row, correct, onMove, act }: {
+function ChargeActions({ folio, row, property, businessDate, auditedNight, correct, onMove, act }: {
   folio: string
   row: string
+  property?: string
+  businessDate?: string | null
+  auditedNight?: boolean
   correct: boolean
   onMove: (() => void) | null
   act: (fn: () => Promise<unknown>, onError: (message: string) => void) => Promise<void>
@@ -365,7 +411,18 @@ function ChargeActions({ folio, row, correct, onMove, act }: {
   return (
     <div data-row-actions
       className={correcting ? "grid min-w-56 gap-1.5 text-start" : "inline-flex items-center justify-end gap-1.5"}>
-      {correct && <RowCorrection folio={folio} row={row} modes={[]} act={act} onOpenChange={setOpen} />}
+      {correct && (
+        <RowCorrection
+          folio={folio}
+          row={row}
+          property={property}
+          businessDate={businessDate}
+          auditedNight={auditedNight}
+          modes={[]}
+          act={act}
+          onOpenChange={setOpen}
+        />
+      )}
       {onMove && !correcting && (
         <button
           aria-label={t("Move or split this charge")}
@@ -501,6 +558,18 @@ function LiveFolioView() {
     Number(payment.amount), { folio: data?.currency_decimals != null ? name : undefined })
   const [showCreditRebill, setShowCreditRebill] = useState(false)
   const [showRouting, setShowRouting] = useState(false)
+  const [showAdvanceBill, setShowAdvanceBill] = useState(false)
+  const [unusedPlan, setUnusedPlan] = useState<BilledNightsPlan | null>(null)
+  const [unusedRefresh, setUnusedRefresh] = useState(0)
+  const [unusedStaleMessage, setUnusedStaleMessage] = useState<string | null>(null)
+  const [unusedSupervisor, setUnusedSupervisor] = useState("")
+  const [unusedSupervisorPin, setUnusedSupervisorPin] = useState("")
+  const [unusedReason, setUnusedReason] = useState("")
+  const [unusedCashierPin, setUnusedCashierPin] = useState("")
+  const unusedSupervisors = useMemo(
+    () => (unusedPlan?.audited_supervisors ?? []).filter((s) => s.has_pin !== false),
+    [unusedPlan],
+  )
   const [transferPayment, setTransferPayment] = useState<InvoiceData["folio"]["payments"][number] | null>(null)
   const [allowance, setAllowance] = useState({ amount: "", department: "", reason: "", gst_rate: "0", reason_code: "" })
   const creditAmount = Number(allowance.amount)
@@ -697,6 +766,51 @@ function LiveFolioView() {
     return () => { active = false }
   }, [correctionReservation, acceptedInvoiceLoadSeq])
 
+  const unusedEligibleStatus =
+    !data?.stay.status ||
+    ["Confirmed", "Held", "Pending Payment", "Checked In", "Checked Out"].includes(data.stay.status)
+  const unusedReservation =
+    acceptedInvoiceLoadSeq !== null && data?.folio.name === name && stayRes && unusedEligibleStatus
+      ? stayRes
+      : undefined
+  useEffect(() => {
+    return () => {
+      setUnusedSupervisorPin("")
+      setUnusedCashierPin("")
+    }
+  }, [])
+  useEffect(() => {
+    setUnusedPlan(null)
+    setUnusedSupervisorPin("")
+    setUnusedCashierPin("")
+    if (!unusedReservation || acceptedInvoiceLoadSeq !== latestLoad.current) return
+    let active = true
+    reverseUnusedNights(unusedReservation, { dry_run: 1 })
+      .then((res) => {
+        if (!active) return
+        const plan = res && typeof res === "object" && "billed_nights" in res ? res.billed_nights : null
+        if (plan && ((plan.nights?.length ?? 0) > 0 || (plan.blocked?.length ?? 0) > 0)) {
+          setUnusedPlan(plan)
+        } else {
+          setUnusedPlan(null)
+        }
+      })
+      .catch(() => {
+        if (active) setUnusedPlan(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [unusedReservation, acceptedInvoiceLoadSeq, unusedRefresh])
+
+  useEffect(() => {
+    if (unusedSupervisors.length === 1) {
+      setUnusedSupervisor((prev) => prev || unusedSupervisors[0].user)
+    } else if (unusedSupervisor && !unusedSupervisors.some((s) => s.user === unusedSupervisor)) {
+      setUnusedSupervisor("")
+    }
+  }, [unusedSupervisors, unusedSupervisor])
+
   const rates = loc.tax_rates
   const defaultRate = defaultChargeTaxRate(rates, loc.services_tax_rate)
   useEffect(() => {
@@ -747,21 +861,23 @@ function LiveFolioView() {
 
   function advanceBill() {
     if (!stayRes) return
-    act(() => call("kamra.ledger.force_advance_bill", withPin({ reservation: stayRes, nights: "entire" })))
+    setShowAdvanceBill(true)
   }
 
   const wantsAdvanceBill = searchParams.get("action") === ADVANCE_BILL_ACTION
   const focusedAdvanceBill = useRef(false)
   useEffect(() => {
-    if (!wantsAdvanceBill || !data || focusedAdvanceBill.current) return
-    const button = document.getElementById(ADVANCE_BILL_ACTION)
-    if (!button) return
+    if (!wantsAdvanceBill || !data || !folioOpen || !stayRes || focusedAdvanceBill.current) return
     focusedAdvanceBill.current = true
-    const menu = button.closest("details")
-    if (menu) menu.open = true
-    button.scrollIntoView({ block: "center" })
-    button.focus()
-  }, [wantsAdvanceBill, data])
+    const button = document.getElementById(ADVANCE_BILL_ACTION)
+    if (button) {
+      const menu = button.closest("details")
+      if (menu) menu.open = true
+      button.scrollIntoView({ block: "center" })
+      button.focus()
+    }
+    setShowAdvanceBill(true)
+  }, [wantsAdvanceBill, data, folioOpen, stayRes])
 
   if (name && issuedOnlyFolio === name) return <IssuedFolioProforma key={name} folio={name} />
   if (!data || data.folio.name !== name)
@@ -1171,6 +1287,145 @@ function LiveFolioView() {
           }}
         />
       )}
+
+      {showAdvanceBill && open && stay.reservation && (
+        <AdvanceBillDialog
+          reservation={stay.reservation}
+          property={folioProperty}
+          money={money}
+          onClose={() => setShowAdvanceBill(false)}
+          onPosted={() => {
+            setShowAdvanceBill(false)
+            load()
+          }}
+        />
+      )}
+
+      {unusedPlan && stay.reservation && (() => {
+        const unusedBlocked = unusedPlan.blocked.length > 0
+        const unusedNeedsSup = !unusedBlocked && Boolean(unusedPlan.requires?.supervisor)
+        const unusedNeedsPin = !unusedBlocked && Boolean(unusedPlan.requires?.cashier_pin && !pinStatus?.unlocked)
+        const unusedSupReady =
+          !unusedNeedsSup ||
+          (Boolean(unusedSupervisor) && Boolean(unusedSupervisorPin.trim()) && Boolean(unusedReason.trim()))
+        const unusedPinReady = !unusedNeedsPin || Boolean(unusedCashierPin.trim())
+        const bannerTitle =
+          unusedPlan.nights.length === 1
+            ? t("The night of {date} is billed but is outside this stay ({from}–{to}).", {
+                date: formatDate(unusedPlan.nights[0].date),
+                from: formatDate(stay.check_in),
+                to: formatDate(stay.check_out),
+              })
+            : t("Billed nights outside this stay ({from}–{to}): {dates}", {
+                from: formatDate(stay.check_in),
+                to: formatDate(stay.check_out),
+                dates: unusedPlan.nights.map((n) => formatDate(n.date)).join(", "),
+              })
+
+        const creditUnused = async () => {
+          if (!stay.reservation || unusedBlocked) return
+          const supPin = unusedSupervisorPin.trim()
+          const cashPin = unusedCashierPin.trim()
+          setUnusedSupervisorPin("")
+          setUnusedCashierPin("")
+          setBusy(true)
+          setError(null)
+          setUnusedStaleMessage(null)
+          try {
+            if (unusedPlan.requires?.cashier_pin && !cashPin) {
+              await ensureUnlocked()
+            }
+            await reverseUnusedNights(stay.reservation, {
+              dry_run: 0,
+              confirm_reversal: unusedPlan.token,
+              ...(unusedReason.trim() ? { reason: unusedReason.trim() } : {}),
+              ...(cashPin ? { pin: cashPin } : {}),
+              ...(unusedNeedsSup
+                ? { supervisor_user: unusedSupervisor, supervisor_pin: supPin }
+                : {}),
+            })
+            setUnusedReason("")
+            load()
+          } catch (e) {
+            if (stayWindowRefusalCode(e) === "KMR-STAY-001") {
+              setUnusedStaleMessage(t("The bill changed. Check the credit again before you confirm."))
+              setUnusedRefresh((n) => n + 1)
+            } else {
+              setError(serverError(e))
+            }
+          } finally {
+            setUnusedSupervisorPin("")
+            setUnusedCashierPin("")
+            setBusy(false)
+          }
+        }
+
+        return (
+          <div
+            data-testid="orphan-nights-banner"
+            aria-live="polite"
+            className="mb-4 space-y-3 rounded-xl border border-warning-line-strong bg-warning-subtle p-4 text-sm text-warning-ink print:hidden"
+          >
+            <p className="flex items-start gap-2 font-semibold">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span>{bannerTitle}</span>
+            </p>
+            {unusedStaleMessage && (
+              <p role="alert" className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-xs text-danger-ink">
+                {unusedStaleMessage}
+              </p>
+            )}
+            <BilledNightsPreview plan={unusedPlan} money={money} context="folio" />
+            {unusedNeedsSup && (
+              <div className="space-y-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs text-secondary-ink">{t("Reason for reversal")}</span>
+                  <input
+                    aria-label={t("Reason for reversal")}
+                    placeholder={t("Reason (required)")}
+                    value={unusedReason}
+                    onChange={(e) => setUnusedReason(e.target.value)}
+                    className={`${inputCls} min-h-11 w-full sm:min-h-9`}
+                  />
+                </label>
+                <SupervisorSignOff
+                  approverLabel={t("Finance or Hotel Admin")}
+                  reason={t("Audited nights require Finance or Hotel Admin sign-off.")}
+                  supervisors={unusedSupervisors}
+                  supervisor={unusedSupervisor}
+                  pin={unusedSupervisorPin}
+                  onSupervisor={setUnusedSupervisor}
+                  onPin={setUnusedSupervisorPin}
+                />
+              </div>
+            )}
+            {unusedNeedsPin && (
+              <label className="block">
+                <span className="mb-1 block text-xs text-secondary-ink">{t("Cashier PIN")}</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label={t("Cashier PIN")}
+                  placeholder={t("Cashier PIN")}
+                  value={unusedCashierPin}
+                  onChange={(e) => setUnusedCashierPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                  className={`${inputCls} min-h-11 w-32 sm:min-h-9`}
+                />
+              </label>
+            )}
+            {!unusedBlocked && (
+              <Button
+                className="min-h-11 sm:min-h-9"
+                disabled={busy || !unusedSupReady || !unusedPinReady}
+                onClick={() => void creditUnused()}
+              >
+                {t("Credit unused nights")}
+              </Button>
+            )}
+          </div>
+        )
+      })()}
 
       {stay.reservation && (
         <div className="mb-4 print:hidden">
@@ -1741,14 +1996,25 @@ function LiveFolioView() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line-subtle">
-                    {folio.charges.map((c, i) => {
+                    {(() => {
+                      const orphanRowNames = new Set(
+                        (unusedPlan?.nights ?? [])
+                          .flatMap((n) => n.lines)
+                          .filter((l) => !l.redacted && l.name && (!l.folio || l.folio === folio.name))
+                          .map((l) => l.name as string),
+                      )
+                      const openBusinessDate = data.business_date || unusedPlan?.business_date || null
+                      return folio.charges.map((c, i) => {
                       const voided = !!c.reversal_of || folio.charges.some((r) => r.reversal_of === c.name)
                       const split = voided && (c.reversal_of
                         ? !!c.split_of
                         : folio.charges.some((r) => r.reversal_of === c.name && !!r.split_of))
+                      const isOrphanRow = !voided && orphanRowNames.has(c.name)
+                      const rowStayDate = c.stay_date ?? lineByRow.get(c.name)?.stay_date ?? null
+                      const auditedNightRow = !voided && isAuditedNightCharge(c, rowStayDate, openBusinessDate)
                       return (
                       <Fragment key={c.name ?? i}>
-                        <tr className={[voided && "text-muted-ink", split && "print:hidden"]
+                        <tr className={[voided && "text-muted-ink", isOrphanRow && "bg-warning-subtle/40", split && "print:hidden"]
                           .filter(Boolean).join(" ") || undefined}>
                           {open && (
                             <Popin label={t("Select")} importance="medium" className="py-2 pe-2 print:hidden">
@@ -1773,6 +2039,15 @@ function LiveFolioView() {
                             <span className="font-medium">{translate(c.charge_type === "Allowance" ? "Discount" : c.charge_type)}</span>
                             {c.description && (
                               <span className="text-muted-ink"> - {c.description === "Early Check-In Fee" ? translate("Early Check-In Fee") : c.description}</span>
+                            )}
+                            {isOrphanRow && (
+                              <span
+                                data-orphan-night="true"
+                                className="ms-1 inline-flex items-center gap-1 rounded bg-warning-subtle px-1.5 py-0.5 text-xs font-medium text-warning-ink"
+                              >
+                                <TriangleAlert className="size-3" aria-hidden />
+                                {t("Billed outside the stay")}
+                              </span>
                             )}
                             {voided && (
                               <span className="ms-1 rounded bg-subtle px-1 text-xs text-muted-ink">
@@ -1809,16 +2084,23 @@ function LiveFolioView() {
                           })()}
                           {editable && (
                             <Popin label={t("Actions")} importance="medium" className="relative whitespace-nowrap py-2 ps-3 text-end print:hidden">
-                              <ChargeActions folio={folio.name} row={c.name} act={act}
+                              <ChargeActions
+                                folio={folio.name}
+                                row={c.name}
+                                property={folioProperty}
+                                businessDate={openBusinessDate}
+                                auditedNight={auditedNightRow}
+                                act={act}
                                 correct={canRequestCorrection && c.charge_type !== "Allowance" && !voided}
                                 onMove={open && !voided && !selected.has(c.name)
-                                  ? () => setSelected((prev) => new Set(prev).add(c.name)) : null} />
+                                  ? () => setSelected((prev) => new Set(prev).add(c.name)) : null}
+                              />
                             </Popin>
                           )}
                         </tr>
                       </Fragment>
                       )
-                    })}
+                    })})()}
                   </tbody>
                 </ResponsiveList>
               </>

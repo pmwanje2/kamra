@@ -5,7 +5,7 @@ import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
 import { erpPosUrl } from "../lib/erpBooks"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
-import { call, newIdempotencyKey } from "../lib/api"
+import { call, newIdempotencyKey, stayWindowRefusalCode, type BilledNightsPlan } from "../lib/api"
 import { MAX_LINES, allocate, isCash, splitProblem, splitTotals, type PayLine } from "../lib/splitPayment"
 import { checkOutWithCredit } from "./CreditCheckout"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -23,6 +23,7 @@ import { StepFlowFooter, StepFlowHeader, useStepFlow, type FlowStep } from "./St
 import TillCard, { type TillState } from "./TillCard"
 import ChangeCompany from "./ChangeCompany"
 import FolioDiscount from "./FolioDiscount"
+import BilledNightsPreview from "./BilledNightsPreview"
 import AlertBanner, { type GuestAlertItem } from "./AlertBanner"
 
 
@@ -244,6 +245,17 @@ export interface CheckoutContext {
     unused_nights?: number
     policy?: EarlyFee
     fees?: Record<EarlyFee, number>
+    lines?: Record<EarlyFee, { nights: number; amount: number; tax_rate: number }[]>
+    billed_nights?: BilledNightsPlan | null
+    net_by_fee?: Record<
+      EarlyFee,
+      {
+        credit: number | null
+        fee: number
+        fee_gross: number
+        net_change: number | null
+      }
+    >
     can_override?: boolean
   } | null
   companions: { name: string; guest_name: string; room_number: string | null }[]
@@ -575,7 +587,11 @@ export default function CheckOutDialog(props: {
         await fn()
       }
     } catch (e) {
-      setError(serverError(e))
+      if (stayWindowRefusalCode(e) === "KMR-STAY-001") {
+        setError(t("The bill changed. Check the credit again before you confirm."))
+      } else {
+        setError(serverError(e))
+      }
     } finally {
       await load()
       setBusy(false)
@@ -675,12 +691,17 @@ export default function CheckOutDialog(props: {
 
   function shortenStay() {
     if (!early || early.applied) return
-    return run(async () => {
+    if (early.billed_nights?.blocked?.length) return
+    const needsPin = Boolean(early.billed_nights?.requires?.cashier_pin)
+    return run(async (pin?: string) => {
       await call("kamra.api.early_departure", {
-        reservation: props.reservation, reason: earlyReason.trim(),
+        reservation: props.reservation,
+        reason: earlyReason.trim(),
         fee: earlyFee && earlyFee !== early.policy ? earlyFee : undefined,
+        ...(early.billed_nights?.token ? { confirm_reversal: early.billed_nights.token } : {}),
+        ...(pin ? { pin } : {}),
       })
-    }, false)
+    }, needsPin, needsPin)
   }
 
   function addLateFee() {
@@ -1218,63 +1239,139 @@ export default function CheckOutDialog(props: {
             </div>
           )}
 
-          {current === "early" && early && (
-            <Section title={t("Leaving early")} tone={early.applied ? "ok" : "warn"}>
-              {early.applied ? (
-                <p className="text-sm text-secondary-ink">
-                  {t("The stay now ends {date} (booked to {booked}).", {
-                    date: early.new_check_out, booked: early.booked_check_out })}
-                  {early.reason ? ` ${early.reason}` : ""}
-                </p>
-              ) : (
-                <div className="space-y-3 text-sm text-secondary-ink">
-                  <p className="font-medium text-ink">
-                    {t("Leaving early: {n} nights unused", { n: early.unused_nights ?? 0 })}
+          {current === "early" && early && (() => {
+            const selectedEarlyFee: EarlyFee = (earlyFee || early.policy || "All Nights") as EarlyFee
+            const earlyBilled = early.billed_nights ?? null
+            const earlyBlocked = Boolean(earlyBilled?.blocked?.length)
+            const netRow = early.net_by_fee?.[selectedEarlyFee]
+            const creditedAmt = netRow
+              ? netRow.credit
+              : earlyBilled
+                ? (earlyBilled.net_credit_total ?? earlyBilled.credit_total)
+                : 0
+            const feeGrossAmt = netRow ? netRow.fee_gross : (early.fees?.[selectedEarlyFee] ?? 0)
+            const netChangeAmt = netRow
+              ? netRow.net_change
+              : creditedAmt != null
+                ? feeGrossAmt - creditedAmt
+                : null
+            return (
+              <Section title={t("Leaving early")} tone={early.applied ? "ok" : "warn"}>
+                {early.applied ? (
+                  <p className="text-sm text-secondary-ink">
+                    {t("The stay now ends {date} (booked to {booked}).", {
+                      date: early.new_check_out, booked: early.booked_check_out })}
+                    {early.reason ? ` ${early.reason}` : ""}
                   </p>
-                  <p>
-                    {t("Booked to {booked}. Shortening ends the stay {date}: only the nights stayed are billed, and the room goes back on sale.", {
-                      booked: early.booked_check_out, date: early.new_check_out })}
-                  </p>
-                  <label className="block text-xs">
-                    <span className="mb-1 block text-muted-ink">
-                      {t("Charge for the unused nights")}
-                      {!early.can_override && ` · ${t("property policy")}`}
-                    </span>
-                    <select className={inputCls} value={earlyFee || early.policy}
-                      disabled={!early.can_override}
-                      onChange={(e) => setEarlyFee(e.target.value as EarlyFee)}>
-                      {EARLY_FEES.map((f) => (
-                        <option key={f} value={f}>
-                          {t(f === "None" ? "No charge" : f === "One Night" ? "One night" : "All unused nights")}
-                          {` (${fmt(early.fees?.[f] ?? 0)})`}
-                          {f === early.policy ? ` · ${t("policy")}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    {early.can_override && earlyFee && earlyFee !== early.policy && (
-                      <span className="mt-1 block text-warning-ink">
-                        {t("Differs from the property policy: the reason below is logged.")}
-                      </span>
-                    )}
-                  </label>
-                  <label className="block text-xs">
-                    <span className="mb-1 block text-muted-ink">{t("Reason")}</span>
-                    <input className={inputCls} value={earlyReason}
-                      placeholder={t("Flight changed, family emergency…")}
-                      onChange={(e) => setEarlyReason(e.target.value)} />
-                  </label>
-                  <Button disabled={busy || !earlyReason.trim()} onClick={() => void shortenStay()}>
-                    {t("Shorten the stay")}
-                  </Button>
-                  {!earlyProblems.length && (
-                    <p className="text-xs text-muted-ink">
-                      {t("Or skip: every booked night stays on the bill.")}
+                ) : (
+                  <div className="space-y-3 text-sm text-secondary-ink">
+                    <p className="font-medium text-ink">
+                      {t("Leaving early: {n} nights unused", { n: early.unused_nights ?? 0 })}
                     </p>
-                  )}
-                </div>
-              )}
-            </Section>
-          )}
+                    <p>
+                      {t("Booked to {booked}. Shortening ends the stay {date}: only the nights stayed are billed, and the room goes back on sale.", {
+                        booked: early.booked_check_out, date: early.new_check_out })}
+                    </p>
+                    {earlyBilled && (
+                      <BilledNightsPreview
+                        plan={earlyBilled}
+                        money={{
+                          currency: ctx.currency,
+                          currency_symbol: ctx.currency_symbol,
+                          decimals: ctx.currency_decimals,
+                          locale: loc.locale,
+                        }}
+                        context="checkout"
+                        folioHref={folioLink}
+                      />
+                    )}
+                    <label className="block text-xs">
+                      <span className="mb-1 block text-muted-ink">
+                        {t("Charge for the unused nights")}
+                        {!early.can_override && ` · ${t("property policy")}`}
+                      </span>
+                      <select className={inputCls} value={selectedEarlyFee}
+                        disabled={!early.can_override}
+                        onChange={(e) => setEarlyFee(e.target.value as EarlyFee)}>
+                        {EARLY_FEES.map((f) => (
+                          <option key={f} value={f}>
+                            {t(f === "None" ? "No charge" : f === "One Night" ? "One night" : "All unused nights")}
+                            {` (${fmt(early.fees?.[f] ?? 0)})`}
+                            {f === early.policy ? ` · ${t("policy")}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {early.can_override && earlyFee && earlyFee !== early.policy && (
+                        <span className="mt-1 block text-warning-ink">
+                          {t("Differs from the property policy: the reason below is logged.")}
+                        </span>
+                      )}
+                    </label>
+                    <dl
+                      data-testid="early-departure-summary"
+                      aria-live="polite"
+                      className="space-y-1 rounded-xl border border-line bg-surface p-3 text-xs text-ink"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-secondary-ink">{t("Billed nights credited")}</dt>
+                        <dd className="font-medium">
+                          {creditedAmt == null ? (
+                            t("Restricted")
+                          ) : (
+                            <span dir="ltr" className="inline-block tabular-nums">
+                              {creditedAmt > 0 ? `−${fmt(creditedAmt)}` : fmt(0)}
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-secondary-ink">{t("Early-departure charge")}</dt>
+                        <dd className="font-medium">
+                          <span dir="ltr" className="inline-block tabular-nums">
+                            {feeGrossAmt > 0 ? `+${fmt(feeGrossAmt)}` : fmt(0)}
+                          </span>
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 border-t border-line-subtle pt-1 font-semibold">
+                        <dt>{t("Net change")}</dt>
+                        <dd>
+                          {netChangeAmt == null ? (
+                            t("Restricted")
+                          ) : (
+                            <span dir="ltr" className="inline-block tabular-nums">
+                              {netChangeAmt < 0
+                                ? `−${fmt(Math.abs(netChangeAmt))}`
+                                : netChangeAmt > 0
+                                  ? `+${fmt(netChangeAmt)}`
+                                  : fmt(0)}
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                    {!earlyBlocked && (
+                      <>
+                        <label className="block text-xs">
+                          <span className="mb-1 block text-muted-ink">{t("Reason")}</span>
+                          <input className={inputCls} value={earlyReason}
+                            placeholder={t("Flight changed, family emergency…")}
+                            onChange={(e) => setEarlyReason(e.target.value)} />
+                        </label>
+                        <Button disabled={busy || !earlyReason.trim()} onClick={() => void shortenStay()}>
+                          {t("Shorten the stay")}
+                        </Button>
+                      </>
+                    )}
+                    {!earlyProblems.length && (
+                      <p className="text-xs text-muted-ink">
+                        {t("Or skip: every booked night stays on the bill.")}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </Section>
+            )
+          })()}
 
           {current === "late" && ctx.late_checkout && (
             <div className="space-y-4">
