@@ -39,4 +39,6 @@ class TestVoidChargeReason(unittest.TestCase):
 
 	def test_typed_reason_is_passed_to_the_void(self):
 		_, void = self._void(reason="Posted by mistake")
-		void.assert_called_once_with("FOLIO-1", "row1", "Posted by mistake")
+		void.assert_called_once_with(
+			"FOLIO-1", "row1", "Posted by mistake", approver=None, strict_log=False
+		)

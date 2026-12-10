@@ -9,6 +9,31 @@ import { decimalRatio } from "./decimalRatio"
 export type Severity = "block" | "warn" | "info"
 export type StepStatus = "pending" | "running" | "done" | "blocked" | "skipped"
 
+export const CHARGES_OUTSIDE_STAY_KEY = "charges_outside_stay" as const
+
+export interface ChargeOutsideStayItem {
+  name: string
+  charge: string
+  folio: string
+  folio_status?: string
+  invoice_number?: string | null
+  reservation: string
+  reservation_status?: string
+  guest_name?: string | null
+  room?: string | null
+  check_in_date?: string | null
+  check_out_date?: string | null
+  stay_date: string
+  posting_date?: string | null
+  charge_type: string
+  state: "unconsumed" | "audited" | string
+  amount: number
+}
+
+export function isChargesOutsideStayCheck(check?: Pick<Check, "key"> | null): boolean {
+  return check?.key === CHARGES_OUTSIDE_STAY_KEY
+}
+
 export type CheckItem = Record<string, unknown>
 
 export interface ControlTieOutRow {
@@ -332,6 +357,7 @@ export interface OverviewRow {
   open_cashiers: number
   unverified_checks?: Pick<Check, "key" | "title" | "severity" | "action" | "unverified">[]
   open_pos_bills: number
+  charges_outside_stay?: number
   blockers: number
   blocker_keys: string[]
   draft_step: number | null

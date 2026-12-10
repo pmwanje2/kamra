@@ -116,6 +116,66 @@ def _classify_night_charge(row) -> date | None:
 	return None
 
 
+_SNAPSHOT_CONFLICT_CODES = frozenset({1020, 1205, 1213})
+
+
+def _is_db_conflict(exc: Exception, _seen: set[int] | None = None) -> bool:
+	"""True for MariaDB transaction-aborting errors (1020/1205/1213) or Frappe lock/timeout/timestamp errors."""
+	if exc is None:
+		return False
+	if _seen is None:
+		_seen = set()
+	oid = id(exc)
+	if oid in _seen:
+		return False
+	_seen.add(oid)
+	for attr in ("QueryDeadlockError", "QueryTimeoutError", "TimestampMismatchError"):
+		cls = getattr(frappe, attr, None)
+		if isinstance(cls, type) and isinstance(exc, cls):
+			return True
+	args = getattr(exc, "args", ())
+	if args:
+		first = args[0]
+		if isinstance(first, int) and first in _SNAPSHOT_CONFLICT_CODES:
+			return True
+		if isinstance(first, BaseException) and _is_db_conflict(first, _seen):
+			return True
+	cause = getattr(exc, "__cause__", None)
+	if isinstance(cause, BaseException) and _is_db_conflict(cause, _seen):
+		return True
+	return "Record has changed since last read" in str(exc)
+
+
+def is_audited_night_charge(row, business_date) -> date | None:
+	"""Return the audited night date if ``row`` is a night charge whose stay_date AND
+	posting_date are both strictly before ``business_date`` (§9.2 / F3), else None.
+
+	Same-day postings (posting_date >= business_date, including late-posted past nights)
+	and unconsumed future/today nights (stay_date >= business_date) return None so Front
+	Desk can still correct same-day mistakes and unconsumed advance-billed nights.
+	"""
+	if not row:
+		return None
+	night = _classify_night_charge(row)
+	if night is None:
+		if not (row.get("native_pos_order") or row.get("source_ref")):
+			ct = row.get("charge_type") or ""
+			if ct in _CORE_NIGHT_TYPES:
+				raw_night = row.get("stay_date") or row.get("posting_date")
+				night = getdate(raw_night) if raw_night else None
+			elif ct == "Rate Adjustment" and row.get("stay_date"):
+				night = getdate(row.get("stay_date"))
+	if night is None:
+		return None
+	posting = row.get("posting_date")
+	if not posting:
+		return None
+	bd = getdate(business_date)
+	if night < bd and getdate(posting) < bd:
+		return night
+	return None
+
+
 def _is_folio_closed_or_invoiced(row) -> bool:
 	return bool(
 		row.get("folio_status") == "Closed"
@@ -586,6 +646,7 @@ def plan(
 	folios=None,
 	old_check_in=None,
 	old_check_out=None,
+	allow_credit_note_settlement: bool = True,
 ) -> dict | None:
 	"""Night charges of this stay (and co-sharers on unconsumed shared nights)
 	outside the new window, across every folio.
@@ -823,7 +884,7 @@ def plan(
 	has_settled_elsewhere = False
 	for fname, f_entries in sorted(closed_entries_by_folio.items()):
 		sample = f_entries[0]
-		if not sample.get("sales_invoice"):
+		if not allow_credit_note_settlement or not sample.get("sales_invoice"):
 			continue
 		this_gross = sum((item["total"] for item in f_entries), Decimal(0))
 		other_gross = _other_stays_orphaned_gross_on_folio(
@@ -1212,7 +1273,9 @@ def _can_read_folio(folio_name: str) -> bool:
 		if frappe.has_permission("Folio", "read", doc=folio_name):
 			return True
 		return False
-	except Exception:
+	except Exception as exc:
+		if _is_db_conflict(exc):
+			raise
 		return False
 
 
@@ -1304,20 +1367,22 @@ def _can_sign_off_stay_window(user: str) -> bool:
 	return bool({"Finance", "Hotel Admin"}.intersection(frappe.get_roles(user)))
 
 
-def _verify_manager_signoff(
-	doc,
-	p: dict,
-	req: dict,
+def _verify_manager_signoff_core(
+	prop: str,
 	*,
+	reference_doctype: str,
+	reference_name: str,
+	amount_home: float,
+	action_label: str,
+	audited_night_date: str,
 	has_audited: bool,
 	has_settled_elsewhere: bool,
+	req: dict,
+	reason_msg: str,
+	pin_msg: str,
 ) -> tuple[str, dict | None]:
-	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §6.2)."""
+	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §9.2)."""
 	from kamra import approval_policy
-
-	audited_night = next((n for n in (p.get("nights") or []) if n.get("state") == "audited"), None)
-	amount_home = float(p.get("credit_total") or 0)
-	action_label = "stay_window_audited_reversal" if has_audited else "stay_window_credit_note_signoff"
 
 	if approval_policy.is_agent_origin():
 		_throw_refusal(
@@ -1330,7 +1395,7 @@ def _verify_manager_signoff(
 	gate_fn = getattr(approval_policy, "gate", None)
 	if callable(gate_fn):
 		g = gate_fn(
-			doc.property,
+			prop,
 			"manager_resign",
 			legacy_required=True,
 			amount_home=amount_home,
@@ -1349,15 +1414,13 @@ def _verify_manager_signoff(
 	sup_pin = req.get("supervisor_pin")
 	reason = (req.get("reason") or "").strip()
 
-	# If the caller has not attempted sign-off at all (no reason, no supervisor/PIN, and not waiving as Finance/Admin),
-	# show the clear guidance message for audited nights or credited closed invoices.
 	caller = frappe.session.user
 	if not reason:
 		if has_audited and not (sup_user or sup_pin):
 			_throw_refusal(
 				"KMR-STAY-002",
 				_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-					audited_night["date"] if audited_night else ""
+					audited_night_date
 				),
 				stage="controller_validate",
 				recoverable=True,
@@ -1371,7 +1434,7 @@ def _verify_manager_signoff(
 			)
 		_throw_refusal(
 			"KMR-STAY-002",
-			_("A reason is required to sign off this date change. It goes on the record."),
+			reason_msg,
 			stage="controller_validate",
 			recoverable=True,
 		)
@@ -1382,7 +1445,7 @@ def _verify_manager_signoff(
 				_throw_refusal(
 					"KMR-STAY-002",
 					_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-						audited_night["date"] if audited_night else ""
+						audited_night_date
 					),
 					stage="controller_validate",
 					recoverable=True,
@@ -1396,19 +1459,19 @@ def _verify_manager_signoff(
 		if not sup_pin:
 			_throw_refusal(
 				"KMR-STAY-002",
-				_("Supervisor PIN is required to sign off this date change."),
+				pin_msg,
 				stage="controller_validate",
 				recoverable=True,
 			)
 		from kamra.authz import verify_supervisor
 		approver = verify_supervisor(
-			doc.property,
+			prop,
 			sup_user or caller,
 			sup_pin,
 			amount=amount_home,
 			action=action_label,
-			reference_doctype="Reservation",
-			reference_name=doc.name,
+			reference_doctype=reference_doctype,
+			reference_name=reference_name,
 			reason=reason,
 		)
 		if not _can_sign_off_stay_window(approver):
@@ -1426,7 +1489,7 @@ def _verify_manager_signoff(
 			_throw_refusal(
 				"KMR-STAY-002",
 				_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-					audited_night["date"] if audited_night else ""
+					audited_night_date
 				),
 				stage="controller_validate",
 				recoverable=True,
@@ -1445,6 +1508,75 @@ def _verify_manager_signoff(
 		"approver": caller,
 	}
 	return caller, waiver
+
+
+def _verify_manager_signoff(
+	doc,
+	p: dict,
+	req: dict,
+	*,
+	has_audited: bool,
+	has_settled_elsewhere: bool,
+	is_recovery: bool = False,
+) -> tuple[str, dict | None]:
+	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §6.2)."""
+	audited_night = next((n for n in (p.get("nights") or []) if n.get("state") == "audited"), None)
+	return _verify_manager_signoff_core(
+		doc.property,
+		reference_doctype="Reservation",
+		reference_name=doc.name,
+		amount_home=float(p.get("credit_total") or 0),
+		action_label="stay_window_audited_reversal" if has_audited else "stay_window_credit_note_signoff",
+		audited_night_date=audited_night["date"] if audited_night else "",
+		has_audited=has_audited,
+		has_settled_elsewhere=has_settled_elsewhere,
+		req=req,
+		reason_msg=(
+			_("A reason is required to reverse an audited night. It goes on the record.")
+			if is_recovery
+			else _("A reason is required to sign off this date change. It goes on the record.")
+		),
+		pin_msg=(
+			_("Supervisor PIN is required to reverse an audited night.")
+			if is_recovery
+			else _("Supervisor PIN is required to sign off this date change.")
+		),
+	)
+
+
+def verify_audited_void_signoff(
+	prop: str,
+	folio_name: str,
+	row,
+	night_date: date,
+	*,
+	reason: str = "",
+	supervisor_user: str | None = None,
+	supervisor_pin: str | None = None,
+) -> tuple[str, dict | None]:
+	"""Verify Finance or Hotel Admin sign-off for voiding an audited night charge (§9.2 / K3-08)."""
+	import kamra.folio as folio_mod
+
+	_line_tax = getattr(folio_mod, "_line_tax", _fallback_line_tax)
+	amt = _dec(row.get("amount"))
+	gross = float(abs(amt + _line_tax(row, amt)))
+	return _verify_manager_signoff_core(
+		prop,
+		reference_doctype="Folio",
+		reference_name=folio_name,
+		amount_home=gross,
+		action_label="void_audited_night_charge",
+		audited_night_date=str(night_date),
+		has_audited=True,
+		has_settled_elsewhere=False,
+		req={
+			"reason": reason,
+			"supervisor_user": supervisor_user,
+			"supervisor_pin": supervisor_pin,
+		},
+		reason_msg=_("A reason is required to void an audited night. It goes on the record."),
+		pin_msg=_("Supervisor PIN is required to void an audited night."),
+	)
 
 
 def _throw_refusal(code: str, message: str, *, stage: str, recoverable: bool,
@@ -1476,6 +1608,220 @@ def _throw_refusal(code: str, message: str, *, stage: str, recoverable: bool,
 	if isinstance(resp, dict):
 		resp["refusal"] = payload
 	frappe.throw(f"{code}: {message}", exc=StayWindowError, title=_("Billed nights"))
+
+
+def verify_plan(
+	doc,
+	p: dict,
+	req: dict,
+	*,
+	old_window: tuple[date, date],
+	new_window: tuple[date, date],
+	default_reason: str | None = None,
+	preview_tool: str = "amend_stay_preview",
+	preview_args: dict | None = None,
+) -> dict:
+	"""Validate blocks, audited sign-off, and confirmation token for ``p`` and return the staged plan."""
+	from kamra.ledger import _format_currency_amount
+
+	req = req or {}
+	approver = req.get("approver")
+	waiver = None
+	is_recovery = old_window == new_window
+
+	# Blocked folios (closed/invoiced KMR-STAY-003, or shared-room blocks KMR-STAY-004)
+	if p["blocked"]:
+		closed_blocks = [b for b in p["blocked"] if b["code"] == "KMR-STAY-003"]
+		if closed_blocks:
+			closed_block = closed_blocks[0]
+			fname = closed_block["folio"]
+			if _can_read_folio(fname):
+				folio_blocks = [b for b in closed_blocks if b["folio"] == fname]
+				# Sum ALL blocked lines on this closed/invoiced folio (R1 P1-4), not only the first line.
+				folio_entry = next((fb for fb in p["by_folio"] if fb["folio"] == fname), None)
+				folio_total = (
+					folio_entry["credit"]
+					if folio_entry is not None
+					else sum((_dec(b["amount"]) for b in folio_blocks), Decimal(0))
+				)
+				dates_label = ", ".join(sorted({b["night"] for b in folio_blocks}))
+				shortfall = next(
+					(b["credit_shortfall"] for b in folio_blocks if b.get("credit_shortfall") is not None),
+					None,
+				)
+				amt_text = _format_currency_amount(
+					doc.property,
+					shortfall if shortfall is not None and _dec(shortfall) > 0 else folio_total,
+				)
+				if any(b.get("unreadable_credit_notes") for b in folio_blocks) and closed_block.get("invoice_number"):
+					msg = _(
+						"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change."
+					).format(dates_label, closed_block["invoice_number"])
+				elif closed_block.get("invoice_number"):
+					if is_recovery:
+						msg = _(
+							"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead."
+						).format(dates_label, closed_block["invoice_number"], amt_text)
+					else:
+						msg = _(
+							"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates."
+						).format(dates_label, closed_block["invoice_number"], amt_text)
+				elif is_recovery:
+					msg = _(
+						"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead."
+					).format(dates_label, fname, amt_text)
+				else:
+					msg = _(
+						"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates."
+					).format(dates_label, fname, amt_text)
+				_throw_refusal(
+					"KMR-STAY-003",
+					msg,
+					stage="workflow_state",
+					recoverable=True,
+				)
+			# Neutral denial when caller lacks read permission on the blocked folio (ADR-0058)
+			_throw_refusal(
+				"KMR-STAY-003",
+				(
+					_("A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.")
+					if is_recovery
+					else _("A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.")
+				),
+				stage="workflow_state",
+				recoverable=False,
+			)
+
+		shared_block = p["blocked"][0]
+		s_reason = shared_block.get("reason") or ""
+		if s_reason == "shared_check_in_later":
+			_throw_refusal(
+				"KMR-STAY-004",
+				_(
+					"Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first."
+				),
+				stage="workflow_state",
+				recoverable=True,
+			)
+		if s_reason == "co_sharer_closed_folio":
+			fname = shared_block.get("folio") or ""
+			dates_label = ", ".join(
+				sorted({b["night"] for b in p["blocked"] if b.get("reason") == "co_sharer_closed_folio" and b.get("folio") == fname})
+			)
+			if fname and _can_read_folio(fname):
+				guest_label = shared_block.get("guest_name") or shared_block.get("reservation") or fname
+				_throw_refusal(
+					"KMR-STAY-004",
+					_("{0} shares this room and their bill for {1} is closed. Correct that bill first.").format(
+						guest_label, dates_label
+					),
+					stage="workflow_state",
+					recoverable=True,
+				)
+			_throw_refusal(
+				"KMR-STAY-004",
+				_("A co-sharer's bill for {0} is closed. Correct that bill first.").format(dates_label),
+				stage="workflow_state",
+				recoverable=False,
+			)
+		if s_reason == "audited_shared_night":
+			_throw_refusal(
+				"KMR-STAY-004",
+				_(
+					"The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first."
+				).format(shared_block["night"]),
+				stage="workflow_state",
+				recoverable=False,
+			)
+		_throw_refusal(
+			"KMR-STAY-004",
+			_(
+				"The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first."
+			).format(shared_block["night"]),
+			stage="workflow_state",
+			recoverable=True,
+		)
+
+	# Audited nights (§9.1) and ERPNext credit-note closed-folio sign-off (§6.2)
+	has_audited = any(n["state"] == "audited" for n in p["nights"])
+	has_settled_elsewhere = any(fb.get("settled_elsewhere") for fb in p["by_folio"])
+	if has_audited or has_settled_elsewhere:
+		approver, waiver = _verify_manager_signoff(
+			doc,
+			p,
+			req,
+			has_audited=has_audited,
+			has_settled_elsewhere=has_settled_elsewhere,
+			is_recovery=is_recovery,
+		)
+
+	next_args = (
+		dict(preview_args)
+		if preview_args is not None
+		else {
+			"reservation": doc.name,
+			"check_in_date": str(getdate(doc.check_in_date)),
+			"check_out_date": str(getdate(doc.check_out_date)),
+		}
+	)
+
+	# Confirmation token check (KMR-STAY-001)
+	given_token = (req.get("token") or "").strip()
+	if not given_token:
+		can_read_all = all(_can_read_folio(fb["folio"]) for fb in p["by_folio"])
+		if can_read_all:
+			dates_label = ", ".join(n["date"] for n in p["nights"])
+			amt_text = _format_currency_amount(doc.property, p["credit_total"])
+			msg = _("Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.").format(
+				len(p["nights"]), dates_label, amt_text
+			)
+		else:
+			msg = (
+				_("Billed nights fall outside the stay dates. Confirm the reversal before continuing.")
+				if is_recovery
+				else _("Billed nights fall outside the new dates. Confirm the date change before continuing.")
+			)
+		_throw_refusal(
+			"KMR-STAY-001",
+			msg,
+			stage="controller_validate",
+			recoverable=True,
+			next_steps=[{
+				"tool": preview_tool,
+				"args": next_args,
+				"label": "Preview billed nights",
+			}],
+		)
+
+	if given_token != p["token"]:
+		_throw_refusal(
+			"KMR-STAY-001",
+			_("The bill changed. Check the credit again before you confirm."),
+			stage="optimistic_lock_conflict",
+			recoverable=True,
+			next_steps=[{
+				"tool": preview_tool,
+				"args": next_args,
+				"label": "Refresh preview",
+			}],
+		)
+
+	settled_by_credit_notes = {
+		fb["folio"]: list(fb.get("credit_notes") or [])
+		for fb in p["by_folio"]
+		if fb.get("settled_elsewhere")
+	}
+	all_credit_notes = sorted({cn for notes in settled_by_credit_notes.values() for cn in notes})
+	return {
+		"plan": p,
+		"old_window": [str(old_window[0]), str(old_window[1])],
+		"new_window": [str(new_window[0]), str(new_window[1])],
+		"reason": (req.get("reason") or "").strip() or default_reason or _("Stay shortened: unused billed night reversed"),
+		"approver": approver,
+		"waiver": waiver,
+		"credit_notes": all_credit_notes,
+		"settled_by_credit_notes": settled_by_credit_notes,
+	}
 
 
 def guard(doc) -> None:
@@ -1537,181 +1883,13 @@ def guard(doc) -> None:
 			}],
 		)
 
-	from kamra.ledger import _format_currency_amount
-
-	req = doc.flags.get("stay_reversal") or {}
-	approver = req.get("approver")
-	waiver = None
-
-	# Blocked folios (closed/invoiced KMR-STAY-003, or shared-room blocks KMR-STAY-004)
-	if p["blocked"]:
-		closed_blocks = [b for b in p["blocked"] if b["code"] == "KMR-STAY-003"]
-		if closed_blocks:
-			closed_block = closed_blocks[0]
-			fname = closed_block["folio"]
-			if _can_read_folio(fname):
-				folio_blocks = [b for b in closed_blocks if b["folio"] == fname]
-				# Sum ALL blocked lines on this closed/invoiced folio (R1 P1-4), not only the first line.
-				folio_entry = next((fb for fb in p["by_folio"] if fb["folio"] == fname), None)
-				folio_total = (
-					folio_entry["credit"]
-					if folio_entry is not None
-					else sum((_dec(b["amount"]) for b in folio_blocks), Decimal(0))
-				)
-				dates_label = ", ".join(sorted({b["night"] for b in folio_blocks}))
-				shortfall = next(
-					(b["credit_shortfall"] for b in folio_blocks if b.get("credit_shortfall") is not None),
-					None,
-				)
-				amt_text = _format_currency_amount(
-					doc.property,
-					shortfall if shortfall is not None and _dec(shortfall) > 0 else folio_total,
-				)
-				if any(b.get("unreadable_credit_notes") for b in folio_blocks) and closed_block.get("invoice_number"):
-					msg = _(
-						"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change."
-					).format(dates_label, closed_block["invoice_number"])
-				elif closed_block.get("invoice_number"):
-					msg = _(
-						"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates."
-					).format(dates_label, closed_block["invoice_number"], amt_text)
-				else:
-					msg = _(
-						"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates."
-					).format(dates_label, fname, amt_text)
-				_throw_refusal(
-					"KMR-STAY-003",
-					msg,
-					stage="workflow_state",
-					recoverable=True,
-				)
-			# Neutral denial when caller lacks read permission on the blocked folio (ADR-0058)
-			_throw_refusal(
-				"KMR-STAY-003",
-				_("A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically."),
-				stage="workflow_state",
-				recoverable=False,
-			)
-
-		shared_block = p["blocked"][0]
-		s_reason = shared_block.get("reason") or ""
-		if s_reason == "shared_check_in_later":
-			_throw_refusal(
-				"KMR-STAY-004",
-				_(
-					"Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first."
-				),
-				stage="workflow_state",
-				recoverable=True,
-			)
-		if s_reason == "co_sharer_closed_folio":
-			fname = shared_block.get("folio") or ""
-			dates_label = ", ".join(
-				sorted({b["night"] for b in p["blocked"] if b.get("reason") == "co_sharer_closed_folio" and b.get("folio") == fname})
-			)
-			if fname and _can_read_folio(fname):
-				guest_label = shared_block.get("guest_name") or shared_block.get("reservation") or fname
-				_throw_refusal(
-					"KMR-STAY-004",
-					_("{0} shares this room and their bill for {1} is closed. Correct that bill first.").format(
-						guest_label, dates_label
-					),
-					stage="workflow_state",
-					recoverable=True,
-				)
-			_throw_refusal(
-				"KMR-STAY-004",
-				_("A co-sharer's bill for {0} is closed. Correct that bill first.").format(dates_label),
-				stage="workflow_state",
-				recoverable=False,
-			)
-		if s_reason == "audited_shared_night":
-			_throw_refusal(
-				"KMR-STAY-004",
-				_(
-					"The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first."
-				).format(shared_block["night"]),
-				stage="workflow_state",
-				recoverable=False,
-			)
-		_throw_refusal(
-			"KMR-STAY-004",
-			_(
-				"The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first."
-			).format(shared_block["night"]),
-			stage="workflow_state",
-			recoverable=True,
-		)
-
-	# Audited nights (§9.1) and ERPNext credit-note closed-folio sign-off (§6.2)
-	has_audited = any(n["state"] == "audited" for n in p["nights"])
-	has_settled_elsewhere = any(fb.get("settled_elsewhere") for fb in p["by_folio"])
-	if has_audited or has_settled_elsewhere:
-		approver, waiver = _verify_manager_signoff(
-			doc, p, req, has_audited=has_audited, has_settled_elsewhere=has_settled_elsewhere,
-		)
-
-	# Confirmation token check (KMR-STAY-001)
-	given_token = (req.get("token") or "").strip()
-	if not given_token:
-		can_read_all = all(_can_read_folio(fb["folio"]) for fb in p["by_folio"])
-		if can_read_all:
-			dates_label = ", ".join(n["date"] for n in p["nights"])
-			amt_text = _format_currency_amount(doc.property, p["credit_total"])
-			msg = _("Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.").format(
-				len(p["nights"]), dates_label, amt_text
-			)
-		else:
-			msg = _("Billed nights fall outside the new dates. Confirm the date change before continuing.")
-		_throw_refusal(
-			"KMR-STAY-001",
-			msg,
-			stage="controller_validate",
-			recoverable=True,
-			next_steps=[{
-				"tool": "amend_stay_preview",
-				"args": {
-					"reservation": doc.name,
-					"check_in_date": str(getdate(doc.check_in_date)),
-					"check_out_date": str(getdate(doc.check_out_date)),
-				},
-				"label": "Preview billed nights",
-			}],
-		)
-
-	if given_token != p["token"]:
-		_throw_refusal(
-			"KMR-STAY-001",
-			_("The bill changed. Check the credit again before you confirm."),
-			stage="optimistic_lock_conflict",
-			recoverable=True,
-			next_steps=[{
-				"tool": "amend_stay_preview",
-				"args": {
-					"reservation": doc.name,
-					"check_in_date": str(getdate(doc.check_in_date)),
-					"check_out_date": str(getdate(doc.check_out_date)),
-				},
-				"label": "Refresh preview",
-			}],
-		)
-
-	settled_by_credit_notes = {
-		fb["folio"]: list(fb.get("credit_notes") or [])
-		for fb in p["by_folio"]
-		if fb.get("settled_elsewhere")
-	}
-	all_credit_notes = sorted({cn for notes in settled_by_credit_notes.values() for cn in notes})
-	doc.flags.kamra_stay_reversal_plan = {
-		"plan": p,
-		"old_window": [str(old_win[0]), str(old_win[1])],
-		"new_window": [str(new_win[0]), str(new_win[1])],
-		"reason": (req.get("reason") or "").strip() or _("Stay shortened: unused billed night reversed"),
-		"approver": approver,
-		"waiver": waiver,
-		"credit_notes": all_credit_notes,
-		"settled_by_credit_notes": settled_by_credit_notes,
-	}
+	doc.flags.kamra_stay_reversal_plan = verify_plan(
+		doc,
+		p,
+		doc.flags.get("stay_reversal") or {},
+		old_window=old_win,
+		new_window=new_win,
+	)
 
 
 def apply(doc) -> dict | None:
@@ -1827,6 +2005,12 @@ def apply(doc) -> dict | None:
 	if waiver_log:
 		snapshot["waiver_log"] = waiver_log
 	cn_suffix = f"; settled by credit note(s) {', '.join(credit_notes)}" if credit_notes else ""
+	window_clause = (
+		f"outside stay window {staged['new_window'][0]}..{staged['new_window'][1]}"
+		if staged["old_window"] == staged["new_window"]
+		else f"after stay window changed {staged['old_window'][0]}..{staged['old_window'][1]} -> "
+		     f"{staged['new_window'][0]}..{staged['new_window'][1]}"
+	)
 	log_action(
 		"stay_charges_reversed",
 		"Reservation",
@@ -1834,9 +2018,7 @@ def apply(doc) -> dict | None:
 		doc.property,
 		rationale=(
 			f"Reversed {len(nights_list)} unused billed night(s) "
-			f"({', '.join(nights_list)}) after stay window changed "
-			f"{staged['old_window'][0]}..{staged['old_window'][1]} -> "
-			f"{staged['new_window'][0]}..{staged['new_window'][1]}; "
+			f"({', '.join(nights_list)}) {window_clause}; "
 			f"credit {p['credit_total']}{cn_suffix}: {reason}"
 		),
 		approver=approver,

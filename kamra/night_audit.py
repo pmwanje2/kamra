@@ -66,11 +66,12 @@ BLOCKABLE = {
 	"open_tills": "na_block_open_tills",
 	"open_pos_bills": "na_block_open_pos",
 	"departures_due": "na_block_departures",
+	"charges_outside_stay": "na_block_charges_outside_stay",
 }
 
 ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
          "missing_posting_fx", "fx_expiry", "rate_variance", "zero_rate", "pos_room_postings", "high_balance",
-         "departed_balances", "pending_refunds", "credit_limit", "overdue_ar", "gl_control_tieout",
+         "departed_balances", "charges_outside_stay", "pending_refunds", "credit_limit", "overdue_ar", "gl_control_tieout",
          "room_status", "vacant_rooms")
 
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
@@ -84,7 +85,7 @@ STEPS = (
 	("arrivals", "Arrivals not checked in", ("arrivals_pending",)),
 	("departures", "Departures not checked out", ("departures_due",)),
 	("folios", "Open folios and high balances",
-	 ("high_balance", "departed_balances", "pending_refunds", "credit_limit", "overdue_ar", "gl_control_tieout")),
+	 ("high_balance", "departed_balances", "charges_outside_stay", "pending_refunds", "credit_limit", "overdue_ar", "gl_control_tieout")),
 	("outlets", "Outlets and room postings", ("open_pos_bills", "pos_room_postings")),
 	("rates", "Rate check", ("missing_posting_fx", "fx_expiry", "rate_variance", "zero_rate")),
 	("rooms", "Room status", ("room_status", "vacant_rooms")),
@@ -1462,6 +1463,177 @@ def check_departed_balances(property: str) -> dict:
 		"allowance, then close the folio.", None)
 
 
+def check_charges_outside_stay(property: str, bd: str) -> dict:
+	"""Detect standing auto-posted night charges outside their stay's [check_in, check_out) window (§9.4 / §13.3).
+
+	Ignores departure/arrival fixed charges, manual/outlet/pkgover lines, voided pairs,
+	day-use charges on check_in_date, historical closed Checked Out stays, and closed
+	ERPNext-invoiced folios already covered by a submitted credit note.
+	"""
+	from kamra import folio as folio_mod
+	from kamra import stay_window
+
+	# Static NOT_VOIDED predicate is inlined in the query below (Semgrep frappe-sql-format-injection).
+	sales_inv_fn = getattr(folio_mod, "sales_invoice_field", lambda: [])
+	_line_tax = getattr(folio_mod, "_line_tax", stay_window._fallback_line_tax)
+	get_meta = getattr(frappe, "get_meta", None)
+	has_source_ref = bool(get_meta and get_meta("Folio Charge").has_field("source_ref"))
+	has_sales_inv = bool(sales_inv_fn())
+
+	rows = frappe.db.sql(
+		"""
+		SELECT
+			fc.name AS charge, fc.parent AS folio, fc.posting_date, fc.stay_date,
+			fc.charge_type, fc.amount, fc.gst_rate, fc.gst_amount,
+			fc.tax_as_posted, fc.total, fc.auto_posted,
+			fc.idempotency_key, fc.fixed_charge_key,
+			fc.native_pos_order,
+			f.status AS folio_status, f.invoice_number,
+			f.balance AS folio_balance, f.grand_total AS folio_grand_total,
+			r.name AS reservation, r.status AS reservation_status,
+			r.guest_name, r.room, r.check_in_date, r.check_out_date
+		FROM `tabFolio Charge` fc
+		JOIN `tabFolio` f ON f.name = fc.parent
+		JOIN `tabReservation` r ON r.name = COALESCE(NULLIF(fc.reservation, ''), f.reservation)
+		WHERE f.property = %(p)s
+		  AND fc.auto_posted = 1
+		  AND IFNULL(fc.native_pos_order, '') = ''
+		  AND (fc.charge_type IN ('Room', 'Room Levy', 'Extra Guests', 'Meal Plan', 'Rate Adjustment')
+		       OR fc.idempotency_key LIKE 'pkg:%%'
+		       OR fc.fixed_charge_key REGEXP ':[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+		  AND IFNULL(fc.reversal_of, '') = ''
+		  AND NOT EXISTS (
+		      SELECT 1 FROM `tabFolio Charge` v
+		      WHERE v.parent = fc.parent AND v.reversal_of = fc.name
+		  )
+		  AND (r.status IN ('Confirmed', 'Held', 'Pending Payment', 'Checked In')
+		       OR (r.status = 'Checked Out' AND f.status = 'Open'))
+		  AND (COALESCE(fc.stay_date, fc.posting_date) < r.check_in_date
+		       OR COALESCE(fc.stay_date, fc.posting_date) >= GREATEST(r.check_out_date, r.check_in_date + INTERVAL 1 DAY))
+		ORDER BY r.name ASC, COALESCE(fc.stay_date, fc.posting_date) ASC, fc.name ASC
+		""",
+		{"p": property},
+		as_dict=True,
+	)
+
+	if rows and has_source_ref:
+		charge_names = sorted({r.get("charge") for r in rows if isinstance(r, dict) and r.get("charge")})
+		if charge_names:
+			sr_map = {
+				sr["name"]: sr.get("source_ref")
+				for sr in (
+					frappe.get_all(
+						"Folio Charge",
+						filters={"name": ["in", charge_names]},
+						fields=["name", "source_ref"],
+					)
+					or ()
+				)
+			}
+			for r in rows:
+				if isinstance(r, dict) and not r.get("source_ref"):
+					r["source_ref"] = sr_map.get(r.get("charge")) or ""
+	if rows and has_sales_inv:
+		folio_names = sorted({r.get("folio") for r in rows if isinstance(r, dict) and r.get("folio")})
+		if folio_names:
+			si_map = {
+				si["name"]: si.get("sales_invoice")
+				for si in (
+					frappe.get_all(
+						"Folio",
+						filters={"name": ["in", folio_names]},
+						fields=["name", "sales_invoice"],
+					)
+					or ()
+				)
+			}
+			for r in rows:
+				if isinstance(r, dict) and not r.get("sales_invoice"):
+					r["sales_invoice"] = si_map.get(r.get("folio")) or ""
+
+	places = _places(property)
+	unit = Decimal(10) ** -places
+	bd_date = getdate(bd)
+	eligible_statuses = frozenset(("Confirmed", "Held", "Pending Payment", "Checked In", "Checked Out"))
+
+	# Filter candidates with stay_window's canonical allow-list and stay window rules.
+	candidates: list[tuple[dict, object, Decimal]] = []
+	closed_sinv_gross: dict[str, tuple[dict, Decimal]] = {}
+	for r in rows or ():
+		if not isinstance(r, dict):
+			continue
+		res_status = (r.get("reservation_status") or "").strip()
+		if res_status not in eligible_statuses:
+			continue
+		if res_status == "Checked Out" and (r.get("folio_status") or "") == "Closed":
+			continue
+		if not r.get("check_in_date") or not r.get("check_out_date"):
+			continue
+		night = stay_window._classify_night_charge(r)
+		if night is None:
+			continue
+		win_start, win_end = stay_window.window(r.get("check_in_date"), r.get("check_out_date"))
+		if win_start <= night < win_end:
+			continue
+		amt = Decimal(str(r.get("amount") or 0))
+		gross = amt + _line_tax(r, amt)
+		candidates.append((r, night, gross))
+		if (r.get("folio_status") or "") == "Closed" and r.get("sales_invoice"):
+			fname = r.get("folio")
+			if fname:
+				prev_row, prev_sum = closed_sinv_gross.get(fname, (r, Decimal(0)))
+				closed_sinv_gross[fname] = (prev_row, prev_sum + gross)
+
+	# Exclude closed ERPNext-invoiced folios already covered by a submitted credit note (§6.2).
+	settled_closed_folios: set[str] = set()
+	for fname, (sample, req_gross) in closed_sinv_gross.items():
+		folio_row = {
+			"name": fname,
+			"folio": fname,
+			"sales_invoice": sample.get("sales_invoice"),
+			"balance": float(sample.get("folio_balance") or 0),
+			"grand_total": float(sample.get("folio_grand_total") or 0),
+		}
+		cov = stay_window._erp_credit_note_coverage(folio_row, property, req_gross, unit, lock=False)
+		if cov.get("covered"):
+			settled_closed_folios.add(fname)
+
+	items = []
+	total_amount = Decimal(0)
+	for r, night, gross in candidates:
+		if r.get("folio") in settled_closed_folios:
+			continue
+		total_amount += gross
+		items.append({
+			"name": r.get("charge"),
+			"charge": r.get("charge"),
+			"folio": r.get("folio"),
+			"folio_status": r.get("folio_status"),
+			"invoice_number": r.get("invoice_number") or r.get("sales_invoice") or None,
+			"reservation": r.get("reservation"),
+			"reservation_status": r.get("reservation_status"),
+			"guest_name": r.get("guest_name"),
+			"room": _room_no(r.get("room")),
+			"check_in_date": _iso(r.get("check_in_date")),
+			"check_out_date": _iso(r.get("check_out_date")),
+			"stay_date": str(night),
+			"posting_date": _iso(r.get("posting_date")),
+			"charge_type": r.get("charge_type"),
+			"state": "audited" if night < bd_date else "unconsumed",
+			"amount": _r(gross, places),
+		})
+
+	return _check(
+		"charges_outside_stay",
+		_("Billed nights outside the stay"),
+		_severity(property, "charges_outside_stay"),
+		items,
+		_("Reverse unused billed nights on the folio before closing the business date."),
+		"/billing",
+		amount=_r(total_amount, places),
+	)
+
+
 def _in_house_names(property: str, bd: str) -> list[str]:
 	return frappe.get_all(
 		"Reservation",
@@ -1630,6 +1802,7 @@ def run_checks(property: str, business_date: str | None = None,
 		check_pos_room_postings(property, bd),
 		check_high_balance(property),
 		check_departed_balances(property),
+		check_charges_outside_stay(property, bd),
 		check_pending_refunds(property),
 		check_credit_limit(property),
 		check_overdue_ar(property),
@@ -3374,11 +3547,12 @@ def eod_overview():
 		tills = check_open_tills(p.name, bd)
 		pos = check_open_pos_bills(p.name, bd)
 		deps = check_departures_due(p.name, bd)
+		outside_stay = check_charges_outside_stay(p.name, bd)
 		gl_tieout = check_gl_control_tieout(p.name, bd)
 		arrivals = frappe.db.count("Reservation", {
 			"property": p.name, "status": "Confirmed",
 			"check_in_date": ("<=", bd)})
-		blockers = open_blockers([tills, pos, deps, gl_tieout])
+		blockers = open_blockers([tills, pos, deps, outside_stay, gl_tieout])
 		draft = frappe.db.get_value(
 			"Night Audit Run", {"property": p.name, "business_date": bd,
 			                    "status": "Draft"}, ["name", "eod_step"],
@@ -3400,6 +3574,7 @@ def eod_overview():
 			"departures_pending": deps["count"],
 			"open_cashiers": tills["count"],
 			"open_pos_bills": pos["count"],
+			"charges_outside_stay": outside_stay["count"],
 			"blockers": len(blockers),
 			"blocker_keys": [c["key"] for c in blockers],
 			"draft_step": cint(draft.eod_step) if draft else None,

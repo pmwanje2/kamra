@@ -631,7 +631,9 @@ Void a WRONG charge line on an open folio (duplicate, wrong
 amount, wrong guest): the line stays and a reversal line of the
 opposite sign, with the reason, follows it. Pass the folio and the
 charge line's id (`name` from get_folio). For settled/invoiced bills
-use apply_allowance.
+use apply_allowance. Voiding an audited night charge (both stay_date
+and posting_date before the open business date) requires Finance or
+Hotel Admin sign-off at the hotel screen and is refused for agents.
 
 Endpoint: `kamra.api.void_folio_charge`.
 Mutating - logged to the activity ledger.
@@ -1116,10 +1118,10 @@ Mutating - logged to the activity ledger.
 ### `night_audit_precheck()`
 
 The night audit checklist for the current business date, read-only.
-Checks: open_tills, open_pos_bills, departures_due (blocking by
-default), arrivals_pending (with what the no-show policy will do),
-rate_variance, pos_room_postings, high_balance, credit_limit and
-room_status. Each has severity (block | warn | info), count, items
+Checks: open_tills, open_pos_bills, departures_due, charges_outside_stay
+(blocking by default), arrivals_pending (with what the no-show policy
+will do), rate_variance, pos_room_postings, high_balance, credit_limit
+and room_status. Each has severity (block | warn | info), count, items
 (reservation, folio, room, guest, amount, outlet / bill no) and a
 suggested action. blockers lists the checks stopping a manual run;
 can_run is true when there are none.

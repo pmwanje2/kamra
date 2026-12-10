@@ -929,7 +929,10 @@ class ClosedNightVoidAndRepostTests(AuditTestCase):
 			rate_plan=self.comp, comp_supervisor_user=GM, comp_supervisor_pin="4321",
 		)
 		folio_name, orig_row = self._active_room_row(stay.name)
-		self._as_user(GM, api.void_folio_charge, folio_name, orig_row, reason="UT later-date void", pin="4321")
+		self._as_user(
+			GM, api.void_folio_charge, folio_name, orig_row,
+			reason="UT later-date void", pin="4321", supervisor_user=GM, supervisor_pin="4321",
+		)
 
 		# Closed YESTERDAY must never be re-posted by post_room_night or check-out post_remaining_nights
 		self.assertFalse(folio_mod.post_room_night(frappe.get_doc("Reservation", stay.name), YESTERDAY))
@@ -1010,7 +1013,10 @@ class ClosedNightVoidAndRepostTests(AuditTestCase):
 
 		self._set_business_date(TODAY)
 		folio_name, orig_row = self._active_room_row(stay.name)
-		self._as_user(GM, api.void_folio_charge, folio_name, orig_row, reason="UT void closed comp night", pin="4321")
+		self._as_user(
+			GM, api.void_folio_charge, folio_name, orig_row,
+			reason="UT void closed comp night", pin="4321", supervisor_user=GM, supervisor_pin="4321",
+		)
 
 		# Closed YESTERDAY stands on its date, so charged_nights must agree with _charge_posted
 		charged = folio_mod.charged_nights(stay.name)
@@ -1056,7 +1062,10 @@ class ClosedNightVoidAndRepostTests(AuditTestCase):
 
 		self._set_business_date(TODAY)
 		folio_name, orig_row = self._active_room_row(stay.name)
-		self._as_user(GM, api.void_folio_charge, folio_name, orig_row, reason="UT void closed paid night", pin="4321")
+		self._as_user(
+			GM, api.void_folio_charge, folio_name, orig_row,
+			reason="UT void closed paid night", pin="4321", supervisor_user=GM, supervisor_pin="4321",
+		)
 
 		charged = folio_mod.charged_nights(stay.name)
 		self.assertIn(YESTERDAY, charged)
@@ -1304,7 +1313,10 @@ class BackfillRateCategoryChainTests(AuditTestCase):
 		)
 		folio = frappe.get_doc("Folio", guest_folio(stay.name))
 		original = next(c.name for c in folio.charges if c.charge_type == "Room" and not c.get("reversal_of"))
-		self._as_user(GM, api.void_folio_charge, folio.name, original, reason="UT void after switch", pin="4321")
+		self._as_user(
+			GM, api.void_folio_charge, folio.name, original,
+			reason="UT void after switch", pin="4321", supervisor_user=GM, supervisor_pin="4321",
+		)
 		reversal = frappe.db.get_value("Folio Charge", {"reversal_of": original}, "name")
 		self.assertTrue(reversal)
 		self.assertEqual(frappe.db.get_value("Folio Charge", original, "rate_category"), "Standard")
