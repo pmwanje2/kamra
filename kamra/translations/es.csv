@@ -3323,6 +3323,31 @@ Front Desk May Close Day,Recepción puede cerrar el día
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Cerrar el día requiere un Auditor nocturno en este hotel.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Un asistente automatizado no puede anular una comprobación bloqueante del cierre del día. Pida a un Auditor nocturno, Finanzas o Administrador del hotel que la revise y la confirme en la pantalla del hotel. No se modificó nada."
 No public rate,Sin tarifa pública
+Arrival date in the future,Fecha de llegada en el futuro
+Check-In Room Readiness,Estado de la habitación al check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001: La habitación {0} está {1}. Indique un motivo para la autorización del supervisor o pida a ama de llaves que la marque como {2} antes del check-in. No se modificó nada.
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: La habitación {0} está {1}. Ama de llaves debe marcarla como {2} antes del check-in, o un supervisor puede aprobar su entrega ahora. No se modificó nada."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.",KMR-CHK-002: Esta reserva llega el {0}. Mueva la llegada a hoy con Modificar estancia (se vuelve a comprobar el precio) y luego registre la entrada. No se modificó nada.
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Entregar una habitación que no está lista requiere un supervisor en la pantalla del hotel.
+Room not ready,Habitación no lista
+Supervisor required,Se requiere supervisor
+Clean,Limpia
+Clean or Inspected,Limpia o Inspeccionada
+Dirty,Sucia
+Inspected,Inspeccionada
+Pickup,Retoque
+Ready,Lista
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} comparte esta habitación y su cuenta del {1} está cerrada. Corrija esa cuenta primero.
+A co-sharer's bill for {0} is closed. Correct that bill first.,La cuenta de un acompañante compartido del {0} está cerrada. Corrija esa cuenta primero.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,No se puede retrasar el check-in de una habitación compartida después de registrar noches. Separe la habitación compartida o ajuste la cuenta primero.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,La noche del {0} es una noche compartida auditada y no puede volver a dividirse automáticamente. Ajuste primero las cuentas compartidas en Finanzas.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,Revertir una noche auditada requiere un usuario de Finanzas o Administrador del hotel en la pantalla del hotel.
+A reason is required to sign off this date change. It goes on the record.,Se requiere un motivo para autorizar este cambio de fechas. Quedará registrado.
+Supervisor PIN is required to sign off this date change.,Se requiere el PIN del supervisor para autorizar este cambio de fechas.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} no puede aprobar esto. Un usuario de Finanzas o Administrador del hotel debe autorizarlo.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Este cambio de fechas implica una factura cerrada abonada y debe ser autorizado por Finanzas o el Administrador del hotel.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.","La noche del {0} está en la factura {1}, que ya fue emitida. Finanzas debe verificar la nota de crédito y realizar este cambio."
+Could not preview date change for this room.,No se pudo previsualizar el cambio de fechas para esta habitación.
 KMR-SET-001: Mixed currencies or charges without a single foreign contract rate cannot be cleared as an exchange difference. Settle or adjust the folio manually.,KMR-SET-001: Las monedas mixtas o los cargos sin un único tipo de cambio contractual en moneda extranjera no pueden compensarse como diferencia de cambio. Liquide o ajuste el folio manualmente.
 Not clearable: the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400).,No compensable: el ERP no tiene habilitada la contabilización de Diferencia de cambio (9400). Pida a Finanzas que habilite Diferencia de cambio (9400).
 {0} (translation rounding),{0} (redondeo de conversión)

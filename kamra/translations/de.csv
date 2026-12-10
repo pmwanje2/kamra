@@ -173,6 +173,31 @@ Front Desk May Close Day,Empfang darf den Tag abschließen
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Für den Tagesabschluss ist in diesem Hotel ein Nachtauditor erforderlich.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Ein automatisierter Assistent kann keine blockierende Tagesabschlussprüfung übergehen. Bitten Sie einen Nachtauditor, die Finanzabteilung oder die Hotelverwaltung, dies am Hotelbildschirm zu prüfen und zu bestätigen. Es wurde nichts geändert."
 No public rate,Kein öffentlicher Tarif
+Arrival date in the future,Anreisedatum liegt in der Zukunft
+Check-In Room Readiness,Zimmerbereitschaft beim Check-in
+"KMR-CHK-001: Room {0} is {1}. Enter a reason for the supervisor override, or have housekeeping mark it {2} before check-in. Nothing was changed.",KMR-CHK-001: Zimmer {0} ist {1}. Geben Sie einen Grund für die Vorgesetztenfreigabe an oder lassen Sie es vor dem Check-in vom Housekeeping als {2} markieren. Es wurde nichts geändert.
+"KMR-CHK-001: Room {0} is {1}. Housekeeping must mark it {2} before check-in, or a supervisor can approve handing it over now. Nothing was changed.","KMR-CHK-001: Zimmer {0} ist {1}. Das Housekeeping muss es vor dem Check-in als {2} markieren, oder eine vorgesetzte Person kann die sofortige Übergabe freigeben. Es wurde nichts geändert."
+"KMR-CHK-002: This booking arrives on {0}. Move the arrival to today with Amend Stay (the price is re-checked), then check in. Nothing was changed.",KMR-CHK-002: Diese Buchung reist am {0} an. Verschieben Sie die Anreise über Aufenthalt ändern auf heute (der Preis wird neu geprüft) und checken Sie dann ein. Es wurde nichts geändert.
+KMR-CHK-003: Handing over a room that isn't ready needs a supervisor at the hotel screen.,KMR-CHK-003: Die Übergabe eines nicht bereiten Zimmers erfordert eine vorgesetzte Person am Hotelbildschirm.
+Room not ready,Zimmer nicht bereit
+Supervisor required,Vorgesetztenfreigabe erforderlich
+Clean,Sauber
+Clean or Inspected,Sauber oder Geprüft
+Dirty,Schmutzig
+Inspected,Geprüft
+Pickup,Nachreinigung
+Ready,Bereit
+{0} shares this room and their bill for {1} is closed. Correct that bill first.,{0} teilt dieses Zimmer und die Rechnung für {1} ist abgeschlossen. Korrigieren Sie zuerst diese Rechnung.
+A co-sharer's bill for {0} is closed. Correct that bill first.,Die Rechnung eines Mitbewohners für {0} ist abgeschlossen. Korrigieren Sie zuerst diese Rechnung.
+Cannot move check-in later on a shared room after nights have been posted. Break the share or adjust the shared bill first.,Das Check-in-Datum eines geteilten Zimmers kann nach gebuchten Nächten nicht nach hinten verschoben werden. Trennen Sie zuerst die Zimmerteilung oder passen Sie die geteilte Rechnung an.
+The night of {0} is an audited shared night and cannot be re-split automatically. Adjust the shared bills in Finance first.,Die Nacht vom {0} ist eine geprüfte geteilte Nacht und kann nicht automatisch neu aufgeteilt werden. Passen Sie die geteilten Rechnungen zuerst in der Buchhaltung an.
+Reversing an audited night requires a Finance or Hotel Admin user at the hotel screen.,Das Stornieren einer geprüften Nacht erfordert einen Finanz- oder Hotel-Admin-Benutzer am Hotelbildschirm.
+A reason is required to sign off this date change. It goes on the record.,Für die Freigabe dieser Datumsänderung ist eine Begründung erforderlich. Sie wird protokolliert.
+Supervisor PIN is required to sign off this date change.,Für die Freigabe dieser Datumsänderung ist eine Vorgesetzten-PIN erforderlich.
+{0} cannot approve this. A Finance or Hotel Admin user must sign this off.,{0} kann dies nicht genehmigen. Ein Finanz- oder Hotel-Admin-Benutzer muss dies freigeben.
+This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Diese Datumsänderung betrifft eine gutgeschriebene abgeschlossene Rechnung und muss von der Buchhaltung oder einem Hotel-Admin freigegeben werden.
+"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Die Nacht vom {0} steht auf der bereits ausgestellten Rechnung {1}. Die Finanzabteilung muss die Gutschrift prüfen und diese Änderung vornehmen.
+Could not preview date change for this room.,Die Vorschau der Datumsänderung für dieses Zimmer konnte nicht geladen werden.
 KMR-SET-001: Mixed currencies or charges without a single foreign contract rate cannot be cleared as an exchange difference. Settle or adjust the folio manually.,KMR-SET-001: Gemischte Währungen oder Belastungen ohne einheitlichen Fremdwährungs-Vertragskurs können nicht als Kursdifferenz ausgeglichen werden. Begleichen oder korrigieren Sie das Folio manuell.
 Not clearable: the ERP has no Exchange Difference posting (9400). Ask Finance to enable Exchange Difference (9400).,"Nicht ausgleichbar: Das ERP hat keine Buchung für Kursdifferenzen (9400). Bitten Sie die Finanzabteilung, Kursdifferenz (9400) zu aktivieren."
 {0} (translation rounding),{0} (Umrechnungsrundung)

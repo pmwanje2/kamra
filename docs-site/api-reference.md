@@ -5,7 +5,7 @@ outline: 2
 # Maximus REST API reference
 
 Every endpoint below is a whitelisted function - the same governed layer
-the UI and the AI use. **581 endpoints**, generated from the source
+the UI and the AI use. **582 endpoints**, generated from the source
 (`docs-site/gen_api.py`), so this page always matches the code.
 
 ## Calling convention
@@ -2344,7 +2344,7 @@ booking's current type is listed first.
 
 ### `kamra.api.amend_stay_preview`
 
-**GET/POST** · roles: `Front Desk`, `Maximus Assistant`
+**GET/POST** · roles: `Front Desk`, `Finance`, `Maximus Assistant`
 
 What new dates (or a new party: adults, children) would do to the
 bill, before anything changes: the current and new totals and the new
@@ -2369,7 +2369,7 @@ gets comp_governance: a Complimentary or House Use plan's sign-off.
 
 ### `kamra.api.amend_stay`
 
-**GET/POST** · roles: `Front Desk`, `Maximus Assistant`
+**GET/POST** · roles: `Front Desk`, `Finance`, `Maximus Assistant`
 
 Extend / shorten a stay; the overlap guard validates the new window.
 
@@ -3065,13 +3065,29 @@ group. A room that has stayed keeps the group open.
 | `reason` | no | `'Guest request'` |
 | `waive_fee` | no | `0` |
 
+### `kamra.api.group_amend_preview`
+
+**GET/POST** · roles: `Front Desk`, `Maximus Assistant`
+
+Read-only preview of moving a group's rooms to new dates: per-room
+billed nights to credit, blocks, confirmation tokens, and group totals.
+
+| Param | Required | Default |
+| --- | --- | --- |
+| `group_booking` | yes |  |
+| `check_in_date` | yes |  |
+| `check_out_date` | yes |  |
+| `reservations` | no | `None` |
+
 ### `kamra.api.group_amend_dates`
 
 **POST** · roles: `Front Desk`, `Maximus Assistant`
 
 Move the group's rooms (the picked ones, or all) to new dates. Each
 stay is re-quoted as amend_stay does, so pass confirm_price=1 once the
-desk has accepted that prices may change. A guest on their own nights
+desk has accepted that prices may change. When rooms have advance-billed
+nights outside the new dates, call group_amend_preview first and pass
+`reversal_tokens` ({reservation: token}). A guest on their own nights
 keeps them relative to the group's arrival, inside the new dates.
 
 When every room moved, the group moves too: its rooms per night shift
@@ -3085,6 +3101,11 @@ the whole change is refused.
 | `check_out_date` | yes |  |
 | `reservations` | no | `None` |
 | `confirm_price` | no | `0` |
+| `reversal_tokens` | no | `None` |
+| `pin` | no | `None` |
+| `reversal_supervisor_user` | no | `None` |
+| `reversal_supervisor_pin` | no | `None` |
+| `reversal_reason` | no | `None` |
 
 ### `kamra.api.group_check_in`
 

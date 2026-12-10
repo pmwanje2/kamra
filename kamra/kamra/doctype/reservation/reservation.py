@@ -832,7 +832,10 @@ class Reservation(Document):
 		previous = self.get_doc_before_save()
 		if previous and previous.status in ("Checked In", "Checked Out"):
 			return
-		from kamra.checkin import early_checkin_fee
+		from kamra.checkin import assert_arrival_date_ready, assert_room_ready, early_checkin_fee
+		if not (self.flags.get("ignore_validate") or self.flags.get("allow_past_check_in")):
+			assert_arrival_date_ready(self)
+			assert_room_ready(self, self.room)
 		if early_checkin_fee(self, checking_in=True)["amount"]:
 			frappe.throw(_("Use guided check-in when an early check-in fee applies."))
 

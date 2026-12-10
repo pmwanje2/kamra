@@ -6751,6 +6751,43 @@
      }
     },
     {
+     "name": "group_amend_preview",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.api.group_amend_preview",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.api.group_amend_preview"
+       ]
+      },
+      "description": "Read-only preview of moving a group's rooms to new dates: per-room\nbilled nights to credit, blocks, confirmation tokens, and group totals.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"group_booking\": \"<group_booking>\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
      "name": "group_amend_dates",
      "request": {
       "method": "POST",
@@ -6775,7 +6812,7 @@
         "kamra.api.group_amend_dates"
        ]
       },
-      "description": "Move the group's rooms (the picked ones, or all) to new dates. Each\nstay is re-quoted as amend_stay does, so pass confirm_price=1 once the\ndesk has accepted that prices may change. A guest on their own nights\nkeeps them relative to the group's arrival, inside the new dates.\n\nWhen every room moved, the group moves too: its rooms per night shift\nwith it, and the rooms it still holds must be free on the new dates, or\nthe whole change is refused.",
+      "description": "Move the group's rooms (the picked ones, or all) to new dates. Each\nstay is re-quoted as amend_stay does, so pass confirm_price=1 once the\ndesk has accepted that prices may change. When rooms have advance-billed\nnights outside the new dates, call group_amend_preview first and pass\n`reversal_tokens` ({reservation: token}). A guest on their own nights\nkeeps them relative to the group's arrival, inside the new dates.\n\nWhen every room moved, the group moves too: its rooms per night shift\nwith it, and the rooms it still holds must be free on the new dates, or\nthe whole change is refused.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"group_booking\": \"<group_booking>\",\n  \"check_in_date\": \"2026-08-01\",\n  \"check_out_date\": \"2026-08-03\",\n  \"confirm_price\": 0\n}",
