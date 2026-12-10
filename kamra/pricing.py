@@ -450,7 +450,9 @@ def forecast_occupancy(property: str, date,
 	`exclude` leaves one reservation out - re-quoting a saved booking must
 	not count the booking itself, or an amendment would price against a
 	house the original booking never saw."""
-	total = frappe.db.count("Room", {"property": property})
+	from kamra.room_supply import supply
+
+	total = supply(property, date, date)["sellable"]
 	if not total:
 		return 0.0
 	sold = frappe.db.sql(

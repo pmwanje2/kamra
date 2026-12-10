@@ -451,28 +451,9 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 
 
 def _room_nights(property, start, end):
-	"""Count each room from its first business date, using creation for pre-stamp rooms."""
-	nights, = frappe.db.sql("""
-		SELECT COALESCE(SUM(DATEDIFF(%(e)s, GREATEST(%(s)s, first_day)) + 1), 0)
-		FROM (SELECT COALESCE(inventory_from_date, DATE(creation)) AS first_day
-		      FROM `tabRoom` WHERE property=%(p)s) rooms
-		WHERE first_day<=%(e)s""", {"p": property, "s": start, "e": end})[0]
-	return int(nights)
+	from kamra.room_supply import supply
 
-
-def _available_room_nights(property, start, end, room_nights, spans):
-	from kamra.business_date import get_business_date
-	from kamra.manager_period import _excluded_nights
-	start, end = getdate(start), getdate(end)
-	excluded = _excluded_nights(spans, start, end)
-	business = getdate(get_business_date(property))
-	if start <= business <= end:
-		blocked = {room for room, lo, hi in spans if lo <= business < hi}
-		live = frappe.db.sql("""SELECT name FROM `tabRoom` WHERE property=%s
-			AND housekeeping_status='Out of Order' AND COALESCE(inventory_from_date, DATE(creation))<=%s""",
-			(property, business), pluck=True)
-		excluded += len(set(live) - blocked)
-	return max(0, room_nights - excluded)
+	return supply(property, start, end)["physical"]
 
 
 def _exclude_opening_receipts(property, start, end, collections, currencies, places):
@@ -610,17 +591,15 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	food = sum(o["food"] for o in fnb) + f["food"]
 	bev = sum(o["beverage"] for o in fnb) + f["beverage"]
 	nights = rooms["rooms_sold"]
-	from kamra.manager_period import _excluded_nights, _room_block_spans
-	room_nights = total_rooms if getdate(start) == getdate(end) else _room_nights(property, start, end)
-	off_sale, maintenance = _room_block_spans(property, end)
-	available = _available_room_nights(property, start, end, room_nights, off_sale)
-	in_service = available
-	if maintenance != off_sale:
-		in_service = _available_room_nights(property, start, end, room_nights, maintenance)
-	long_term = _excluded_nights(maintenance, getdate(start), getdate(end), long_term=True)
+	from kamra.room_supply import supply
+
+	counts = supply(property, start, end)
+	available = counts["sellable"]
 	inventory = dict(
-		room_nights=room_nights, available_sellable=available,
-		ooo_nights=room_nights - in_service, available_usali=max(0, room_nights - long_term),
+		room_nights=counts["physical"],
+		available_sellable=available,
+		ooo_nights=counts["ooo"],
+		available_usali=counts["usali"],
 	)
 	# ADR, RevPAR and occupancy as every report counts them, by the
 	# property's rate categories (kamra.room_statistics)

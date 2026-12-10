@@ -176,6 +176,8 @@ def _desk_rows(property_name, start, end):
 		.on(folio.name == payment.parent)
 		.select(
 			payment.mode,
+			payment.payment_kind,
+			original.payment_kind.as_("original_kind"),
 			payment.amount,
 			payment.reference,
 			payment.transferred_from,
@@ -391,6 +393,11 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 				)
 				slot["amount"] += amount
 				slot["txns"] += txns
+			elif source == "front_desk" and (
+				row.get("payment_kind") in ("Advance", "Security Deposit")
+				or row.get("original_kind") in ("Advance", "Security Deposit")
+			):
+				continue
 			elif kind in _DIRECT and (kind != "direct_payments" or source == "outlets"):
 				mode = row["mode"]
 				slot = modes.setdefault(
