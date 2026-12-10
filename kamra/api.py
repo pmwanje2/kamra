@@ -8248,6 +8248,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             check_in_date: str | None = None,
             fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
             fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None,
+            fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0,
             dirty_room_reason: str | None = None,
             dirty_room_supervisor_user: str | None = None,
             dirty_room_supervisor_pin: str | None = None):
@@ -8334,6 +8335,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		_allow_walk_in_arrival=True,
 		fixed_rate_amount=fixed_rate_amount, fixed_rate_currency=fixed_rate_currency, fixed_rate_basis=fixed_rate_basis,
 		fixed_rate_reason_code=fixed_rate_reason_code, fixed_rate_note=fixed_rate_note, salutation=salutation,
+		fixed_rate_confirm_variance=fixed_rate_confirm_variance, confirm_rate_variance=confirm_rate_variance,
 		property=property, room_type=room_type,
 		check_in_date=check_in_date, check_out_date=check_out_date,
 		guest_name=guest_name, phone=phone, guest=guest,
@@ -10341,6 +10343,7 @@ def _move_reservation(reservation, new_room, reason, confirm_price, rate_mode,
 	doc.flags.kamra_room_move_audit = True
 	doc.original_room_type = doc.get("original_room_type") or old_type
 	before_rate = flt(doc.get("agreed_rate"))
+	before_fixed = cint(doc.get("fixed_rate"))
 	preview = _move_price(doc, new_type, rate_mode, agreed_rate,
 	                      authoritative=upgrade_type is not None)
 	_require_price_confirmation(preview, confirm_price)
@@ -10353,10 +10356,14 @@ def _move_reservation(reservation, new_room, reason, confirm_price, rate_mode,
 	from kamra.ledger import _currency_places, _round_currency
 	places = _currency_places(doc.property)
 	eps = 0.5 * (10 ** -places)
-	if rate_mode == "custom" or abs(flt(doc.get("agreed_rate")) - before_rate) >= eps:
+	if (rate_mode == "custom"
+			or abs(flt(doc.get("agreed_rate")) - before_rate) >= eps
+			or (doc.flags.get("kamra_contract_relocked")
+			    and cint(doc.get("fixed_rate")) != before_fixed)):
 		# the room move is a governed writer of the agreed rate
 		# (Reservation.guard_agreed_rate): a custom rate is a manager's, even
-		# at the rate the stay already holds; the new room's own rate clears it
+		# at the rate the stay already holds; the new room's own rate clears it,
+		# including when the destination contract tariff equals before_rate
 		doc.flags.kamra_agreed_rate_override = True
 	if rate_mode == "custom":
 		doc.fixed_rate = 1  # a rate set by hand: OPERA's Fixed Rate
@@ -13211,7 +13218,8 @@ def get_quote(property: str, room_type: str, check_in_date: str,
               supervisor_user: str | None = None, travel_agent: str | None = None,
               group_booking: str | None = None, reservation: str | None = None, staff_beneficiary: str | None = None,
               fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
-              fixed_rate_reason_code: str | None = None):
+              fixed_rate_reason_code: str | None = None,
+              fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0):
 	"""Price a stay. With a company and no rate plan, the company's
 	negotiated plan applies - the same plan create_booking stores.
 	check_in_time / check_out_time price an hourly or block day-use plan.
@@ -13681,7 +13689,8 @@ def create_booking(property: str, room_type: str, check_in_date: str,
                restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
                restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
                    fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
-                   fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None):
+                   fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None,
+                   fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0):
 	"""One-call booking: attach to an existing guest profile when given,
 	else reuse a profile whose phone and full name both match (a
 	blacklisted phone always resolves to its profile) / create one.
@@ -13779,7 +13788,8 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
                restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
                     *, _allow_walk_in_arrival: bool = False, _group_discounts=None,
                     fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
-                    fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None):
+                    fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None,
+                    fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0):
 	from kamra.crs import assert_property_access
 	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 	from kamra.reservation_state import find_by_idempotency, lock_sius_for_booking
@@ -13919,7 +13929,10 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 			over_capacity_charge=float(over_capacity_charge or 0), check_in_time=check_in_time,
 			check_out_time=check_out_time, extra_beds=extra_beds_count)
 		plan = quote["fixed_rate"]
-		fixed_gate, fixed_approver = authorize(property, plan, fixed_gate, fixed_rate_reason_code, fixed_rate_note, supervisor_user, supervisor_pin)
+		fixed_gate, fixed_approver = authorize(
+			property, plan, fixed_gate, fixed_rate_reason_code, fixed_rate_note, supervisor_user, supervisor_pin,
+			confirm_rate_variance=cint(fixed_rate_confirm_variance) or cint(confirm_rate_variance),
+		)
 
 	guest_created = False
 	if guest:
@@ -14327,7 +14340,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
                          fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None, supervisor_pin=None, supervisor=None,
                          status: str | None = None, discount_type=None, discount_value=None,
                          discount_reason=None, discount_currency=None, discount_note=None, night_discounts=None,
-                         hold_expires_on: str | None = None):
+                         hold_expires_on: str | None = None,
+                         fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0):
 	"""Create a Group Booking plus one reservation per requested room.
 	`rooms` = [{"room_type": <name>, "count": 2, "room": <optional>,
 	"guest_name": <optional>, "night_prices": <optional>}, ...] (JSON string
@@ -14468,6 +14482,13 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 					fixed_rate_currency=spec.get("fixed_rate_currency"), fixed_rate_basis=spec.get("fixed_rate_basis"),
 					fixed_rate_reason_code=spec.get("fixed_rate_reason_code", fixed_rate_reason_code),
 					fixed_rate_note=spec.get("fixed_rate_note", fixed_rate_note),
+					fixed_rate_confirm_variance=(
+						spec["fixed_rate_confirm_variance"]
+						if "fixed_rate_confirm_variance" in spec
+						else spec["confirm_rate_variance"]
+						if "confirm_rate_variance" in spec
+						else (cint(fixed_rate_confirm_variance) or cint(confirm_rate_variance))
+					),
 					salutation=salutation if same_guest else None,
 					**(dict(supervisor_pin=spec.get("supervisor_pin"),
 					        supervisor_user=spec.get("supervisor_user")) if fixed_row else discounts[i]),
