@@ -350,20 +350,28 @@ class TestCollectionBasis(AuditTestCase):
 		unnamed = tender("Card", 13, outlet="Terminal 1")
 		del unnamed["outlet_name"]
 
-		for rows in ([explicit, named, unnamed], [unnamed, named, explicit]):
-			raw = dict(outlets=[bar, cafe], payments_by_mode=rows)
-			bridge, normalized = self.bridge_and_summary_reports(raw)
-			direct = collections(PROP_A, TODAY, TODAY, raw)
-			for path, data in (("raw", direct), ("bridge", bridge), ("normalized", normalized)):
-				with self.subTest(path=path, first=rows[0]["amount"]):
-					self.assertEqual((data["outlets"], data["total"]), (90, 90))
-					self.assertEqual(
-						[(r["mode"], r["total"], r["txns"]) for r in data["modes"]], [("Card", 90, 3)]
-					)
-					self.assertEqual(
-						[(w["reason"], w["candidates"]) for w in data["warnings"]],
-						[("ambiguous_outlet", ["B1", "C1"])],
-					)
+		from kamra.outlet_checks import outlet_revenue_summary
+
+		for aggregate in (bar, {k: v for k, v in bar.items() if k != "name"}):
+			for rows in ([explicit, named, unnamed], [unnamed, named, explicit]):
+				raw = dict(outlets=[aggregate, cafe], payments_by_mode=rows)
+				for path in ("raw", "bridge", "normalized"):
+					with (
+						self.subTest(path=path, bar_name=aggregate.get("name"), first=rows[0]["amount"]),
+						patch("kamra.erp_bridge.bridge_call", return_value=raw),
+					):
+						summary = raw if path == "raw" else None
+						if path == "normalized":
+							summary = outlet_revenue_summary(PROP_A, TODAY, TODAY)
+						data = collections(PROP_A, TODAY, TODAY, summary)
+						self.assertEqual((data["outlets"], data["total"]), (90, 90))
+						self.assertEqual(
+							[(r["mode"], r["total"], r["txns"]) for r in data["modes"]], [("Card", 90, 3)]
+						)
+						self.assertEqual(
+							[(w["reason"], w["candidates"]) for w in data["warnings"]],
+							[("ambiguous_outlet", ["B1", "C1"])],
+						)
 
 	def test_explicit_receipt_identifies_legacy_aggregate_by_display_name(self):
 		self.assert_outlet_settlements(

@@ -136,6 +136,32 @@ it("keeps each saved tender with its outlet when a profile ID equals a legacy la
     .toEqual([["Card77.00"], ["Card99.00"]])
 })
 
+describe.each([1, 2])("tender fallback for %i historical unmarked period rows", count => {
+  it.each(["section outlets", "section payments only", "report payments only", "unnamed payments with section outlets"])(
+    "keeps Bar and Cafe receipts separate using %s", source => {
+      const outlets = sharedOutletSales.slice(0, count).map(({outlet, outlet_id, net, gross}) => ({
+        outlet, outlet_id, net, gross, bills: 1, covers: 1,
+      }))
+      const saved = {
+        outlets: source.includes("section outlets") ? sharedOutletSales.map(r => ({
+          outlet: r.outlet_id, name: r.outlet, legacy_outlet: r.legacy_outlet, total: r.net,
+        })) : undefined,
+        payments_by_mode: sharedOutletSales.map(r => ({
+          outlet: r.outlet_id, outlet_name: source.startsWith("unnamed") ? undefined : r.outlet,
+          legacy_outlet: r.legacy_outlet, mode: "Card", amount: r.net,
+        })),
+      }
+      const pos = sheet({
+        period_payload: {...fixture, outlets},
+        ...(source === "report payments only" ? {audit_report: {periods: [saved]}} : {pos_audit: saved}),
+      }, "POS & Outlets")
+      const titles = [...pos.querySelectorAll("h4")].filter(el => el.textContent === "Tender mix")
+      expect(titles.map(el => [...el.nextElementSibling!.querySelectorAll("tbody tr")].map(tr => tr.textContent)))
+        .toEqual([["Card77.00"], ["Card99.00"]].slice(0, count))
+    },
+  )
+})
+
 describe.each(["legacy label equals a profile ID", "two legacy outlets share a label"])("%s", scenario => {
   function savedPOS() {
     const shared = scenario === "two legacy outlets share a label"
