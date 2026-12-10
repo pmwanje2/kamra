@@ -494,7 +494,8 @@ TOOLS: tuple[ToolSpec, ...] = (
 		as a whole if the new bill is not settled.""",
 		{"reservation": _p("string"),
 		 "early_reason": _p("string", description="Why the guest leaves before the booked date"),
-		 "early_fee": _p("string", description="None, One Night or All Nights; leave out to apply the property's policy")},
+		 "early_fee": _p("string", description="None, One Night or All Nights; leave out to apply the property's policy"),
+		 "confirm_reversal": _p("string", description="Optional token from checkout_context.early_departure.billed_nights confirming unused billed nights to credit.")},
 		required=("reservation",),
 		mutating=True,
 	),
@@ -502,13 +503,15 @@ TOOLS: tuple[ToolSpec, ...] = (
 		"early_departure",
 		"api.early_departure",
 		"""A guest in house leaves before the booked date: shorten the stay to
-		today (availability, channel manager and price follow) and post the
-		property's early-departure charge for the unused nights (None, One
-		Night or All Nights of room rate). Give the guest's reason. An agent
-		always applies the property's policy; only Finance or a Hotel Admin
-		can change the charge for one stay. checkout_context shows the plan
-		and amounts first. Confirm with the user first.""",
-		{"reservation": _p("string"), "reason": _p("string")},
+		today (availability, channel manager, unused advance-billed night
+		reversals and price follow) and post the property's early-departure
+		charge for the unused nights (None, One Night or All Nights of room
+		rate). Give the guest's reason. An agent always applies the property's
+		policy; only Finance or a Hotel Admin can change the charge for one
+		stay. checkout_context shows the plan, credited nights, and net
+		amounts first. Confirm with the user first.""",
+		{"reservation": _p("string"), "reason": _p("string"),
+		 "confirm_reversal": _p("string", description="Optional token from checkout_context.early_departure.billed_nights confirming unused billed nights to credit.")},
 		required=("reservation", "reason"),
 		mutating=True,
 	),
@@ -565,11 +568,13 @@ TOOLS: tuple[ToolSpec, ...] = (
 		"api.amend_stay_preview",
 		"""What new dates would do to a stay's bill before anything changes:
 		current and new totals, the difference and the new nightly rates,
-		priced by the engine. Read-only. Call before amend_stay and tell the
-		guest / staff the new price. For a guest in house, charged_nights
-		shows what happens to nights already on the folio: kept at their
-		charged rate (kept_difference can be given back as an allowance) or
-		credited (credit_total).""",
+		priced by the engine, plus `billed_nights` listing any already-billed
+		nights outside the new dates and the `token` needed to credit them.
+		Read-only. Call before amend_stay and tell the guest / staff both the
+		new price and any billed nights to credit. For a guest in house,
+		charged_nights shows what happens to nights already on the folio:
+		kept at their charged rate (kept_difference can be given back as an
+		allowance) or credited (credit_total).""",
 		{
 			"reservation": _p("string"),
 			"check_in_date": _p("string"),
@@ -582,13 +587,18 @@ TOOLS: tuple[ToolSpec, ...] = (
 		"api.amend_stay",
 		"""Change a stay's dates (extend/shorten). An auto-priced stay is
 		re-quoted and its nightly rates re-locked; when the total changes the
-		call is refused unless confirm_price=1, so run amend_stay_preview
-		first and confirm the new price with staff. Re-checks room overlaps.""",
+		call is refused unless confirm_price=1. When already-billed nights
+		fall outside the new dates, the call is also refused unless
+		confirm_reversal passes the exact token from
+		amend_stay_preview.billed_nights. Always run amend_stay_preview first
+		and confirm both the new price and any credit with staff. Re-checks
+		room overlaps.""",
 		{
 			"reservation": _p("string"),
 			"check_in_date": _p("string"),
 			"check_out_date": _p("string"),
 			"confirm_price": _p("integer", description="1 = the new price from amend_stay_preview was confirmed."),
+			"confirm_reversal": _p("string", description="Token from amend_stay_preview.billed_nights confirming unused billed nights to credit."),
 		},
 		required=("reservation", "check_in_date", "check_out_date"),
 		mutating=True,

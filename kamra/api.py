@@ -8828,7 +8828,8 @@ def reinstate_checkout(reservation: str, reason: str, pin: str | None = None):
 @require_roles("Front Desk", "Night Auditor", "Kamra Agent")
 def check_out(reservation: str, credit_override_reason: str | None = None,
               early_reason: str | None = None, early_fee: str | None = None,
-              alert_override_reason: str | None = None):
+              alert_override_reason: str | None = None,
+              pin: str | None = None, confirm_reversal: str | None = None):
 	"""Check a guest out. What the company pays moves to the city ledger,
 	after the property's credit control: a warning comes back in
 	`credit_warnings`; a block refuses (CREDIT_BLOCKED) unless Finance or a
@@ -8853,7 +8854,7 @@ def check_out(reservation: str, credit_override_reason: str | None = None,
 	)
 	from kamra.checkout import apply_early_departure, early_departure_plan
 	if (early_reason or "").strip():
-		apply_early_departure(doc.name, early_reason, early_fee)
+		apply_early_departure(doc.name, early_reason, early_fee, pin=pin, confirm_reversal=confirm_reversal)
 		doc = frappe.get_doc("Reservation", reservation, for_update=True)
 	else:
 		plan = early_departure_plan(doc)
@@ -8892,18 +8893,23 @@ def check_out(reservation: str, credit_override_reason: str | None = None,
 
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Kamra Agent")
-def early_departure(reservation: str, reason: str, fee: str | None = None):
+def early_departure(reservation: str, reason: str, fee: str | None = None,
+                    pin: str | None = None, confirm_reversal: str | None = None):
 	"""A guest in house is leaving before the booked date: shorten the stay
-	to today through the amend path (availability, channel manager and
-	price follow), post the property's early-departure charge for the
-	unused nights (None / One Night / All Nights) and log the reason. Then
-	settle and check out as usual. `fee` other than the property's policy
-	needs Finance or a Hotel Admin. checkout_context shows the plan
-	(`early_departure`) before anything changes."""
-	from kamra.crs import assert_property_access
-	assert_property_access(frappe.db.get_value("Reservation", reservation, "property"))
-	from kamra.checkout import apply_early_departure
-	return apply_early_departure(reservation, reason, fee)
+	to today through the amend path (availability, channel manager, unused
+	advance-billed night reversals and price follow), post the property's
+	early-departure charge for the unused nights (None / One Night / All
+	Nights) and log the reason. Then settle and check out as usual. `fee`
+	other than the property's policy needs Finance or a Hotel Admin.
+	checkout_context shows the plan (`early_departure`) before anything
+	changes."""
+	def _run():
+		from kamra.crs import assert_property_access
+		assert_property_access(frappe.db.get_value("Reservation", reservation, "property"))
+		from kamra.checkout import apply_early_departure
+		return apply_early_departure(reservation, reason, fee, pin=pin, confirm_reversal=confirm_reversal)
+
+	return _with_snapshot_retry(_run)
 
 
 HK_SUPERVISOR = "Housekeeping Supervisor"
@@ -12025,10 +12031,24 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	doc = frappe.get_doc("Reservation", reservation)
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
+	orig_in, orig_out = doc.check_in_date, doc.check_out_date
 	plan = _plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date)
 	pv = _reprice_preview(doc, check_in_date=check_in_date,
 	                      check_out_date=check_out_date, **_party(adults, children), **plan)
-	return {**pv, **_repriced_governance(doc),
+	from kamra import stay_window
+	if stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
+		billed_nights = None
+	else:
+		billed_nights = stay_window.redact_plan_for_caller(
+			stay_window.plan(
+				doc,
+				check_in_date,
+				check_out_date,
+				old_check_in=orig_in,
+				old_check_out=orig_out,
+			)
+		)
+	return {**pv, "billed_nights": billed_nights, **_repriced_governance(doc),
 	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"], staff_beneficiary=doc.get("staff_beneficiary"))
 	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category,
 	                                          staff_beneficiary=doc.staff_beneficiary)
@@ -12107,7 +12127,11 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
                children: int | None = None, rate_plan: str | None = None,
                comp_supervisor_user: str | None = None, comp_supervisor_pin: str | None = None,
                restriction_override_reason: str | None = None, restriction_supervisor_user: str | None = None,
-               restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None):
+               restriction_supervisor_pin: str | None = None, restriction_override_violations=None,
+               staff_beneficiary: str | None = None,
+               confirm_reversal: str | None = None, pin: str | None = None,
+               reversal_supervisor_user: str | None = None, reversal_supervisor_pin: str | None = None,
+               reversal_reason: str | None = None):
 	"""Extend / shorten a stay; the overlap guard validates the new window.
 
 	An auto-priced stay is re-quoted for its new dates and its nightly
@@ -12117,6 +12141,12 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 	keeps its amount. Nights already charged are never re-priced in place:
 	the property's rate-change policy keeps them or credits them
 	(Reservation.hold_charged_nights).
+
+	If advance-billed nights fall outside the new dates, amend_stay_preview
+	returns `billed_nights` with the exact credit and confirmation `token`;
+	pass `confirm_reversal` (that token, plus `pin` where the property
+	requires a cashier PIN) so those unused nights are reversed atomically
+	with the date change.
 
 	A discounted stay's new nights take its discount and the discount rules
 	again (discount_governance): a cut over the desk's limit or under the
@@ -12131,29 +12161,40 @@ def amend_stay(reservation: str, check_in_date: str, check_out_date: str,
 	the same way. A Complimentary or House Use plan is signed off with
 	supervisor_user + supervisor_pin when that manager can approve it, else
 	with comp_supervisor_user + comp_supervisor_pin (comp_rate_governance)."""
-	doc = frappe.get_doc("Reservation", reservation)
-	from kamra.crs import assert_property_access
-	assert_property_access(doc.property)
-	_discount_sign_off(doc, supervisor_user, supervisor_pin)
-	if staff_beneficiary is not None:
-		doc.staff_beneficiary = staff_beneficiary
-	_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
-	_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
-	return _amend_dates(
-		doc, check_in_date, check_out_date, confirm_price,
-		party=_party(adults, children),
-		plan=_plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date),
-	)
+	def _run():
+		doc = frappe.get_doc("Reservation", reservation)
+		from kamra.crs import assert_property_access
+		assert_property_access(doc.property)
+		_discount_sign_off(doc, supervisor_user, supervisor_pin)
+		if staff_beneficiary is not None:
+			doc.staff_beneficiary = staff_beneficiary
+		_comp_sign_off(doc, comp_supervisor_user, comp_supervisor_pin)
+		_restriction_sign_off(doc, restriction_supervisor_user, restriction_supervisor_pin, restriction_override_reason, restriction_override_violations)
+		return _amend_dates(
+			doc, check_in_date, check_out_date, confirm_price,
+			party=_party(adults, children),
+			plan=_plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date),
+			confirm_reversal=confirm_reversal, pin=pin,
+			reversal_supervisor_user=reversal_supervisor_user,
+			reversal_supervisor_pin=reversal_supervisor_pin,
+			reversal_reason=reversal_reason,
+		)
+
+	return _with_snapshot_retry(_run)
 
 
 def _amend_dates(doc, check_in_date: str, check_out_date: str,
                  confirm_price: int = 0, note: str = "", party: dict | None = None,
-                 plan: dict | None = None) -> dict:
+                 plan: dict | None = None, *, confirm_reversal: str | None = None,
+                 pin: str | None = None, reversal_supervisor_user: str | None = None,
+                 reversal_supervisor_pin: str | None = None,
+                 reversal_reason: str | None = None) -> dict:
 	"""amend_stay's writer, for callers that already checked access (the
 	early check-out shortens a stay through it)."""
 	if doc.status not in ("Confirmed", "Checked In"):
 		frappe.throw("Only active reservations can be amended.")
-	old = f"{doc.check_in_date}→{doc.check_out_date}"
+	orig_in, orig_out = doc.check_in_date, doc.check_out_date
+	old = f"{orig_in}→{orig_out}"
 	old_party = f"{cint(doc.adults)}+{cint(doc.children)}"
 	old_plan = doc.get("rate_plan")
 	old_amount = float(doc.amount_after_tax or 0)
@@ -12161,9 +12202,30 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 		_reprice_preview(doc, check_in_date=check_in_date,
 		                 check_out_date=check_out_date, **(party or {}), **(plan or {})),
 		confirm_price)
+	from kamra import stay_window
+	if not stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
+		sw_plan = stay_window.plan(
+			doc,
+			check_in_date,
+			check_out_date,
+			old_check_in=orig_in,
+			old_check_out=orig_out,
+		)
+		if sw_plan:
+			from kamra.authz import require_cashier_pin
+			require_cashier_pin(doc.property, pin)
+			doc.flags.kamra_stay_locked_folios = stay_window.lock_stay_folios(doc.name, prop=doc.property)
+	doc.flags.stay_reversal_path = True
+	doc.flags.stay_reversal = {
+		"token": confirm_reversal,
+		"reason": reversal_reason or note,
+		"supervisor_user": reversal_supervisor_user,
+		"supervisor_pin": reversal_supervisor_pin,
+	}
 	if plan:
 		doc.flags.kamra_rate_plan_change = True
 	doc.save()
+	rev = doc.flags.pop("kamra_stay_reversal_result", None)
 	from kamra.savings import log_action
 	discount_approver = (doc.flags.get("kamra_discount_governance") or {}).get("approver")
 	# a move to a comp or house-use plan: who signed it off
@@ -12178,14 +12240,22 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	                     + f"total {old_amount:,.2f} → "
 	                     f"{float(doc.amount_after_tax or 0):,.2f}"
 	                     + (" (new price confirmed)" if cint(confirm_price) else "")
+	                     + (f"; reversed {len(rev['nights'])} billed night(s) ({', '.join(rev['nights'])}), credit {rev['credit_total']}"
+	                        if rev else "")
 	                     + (f"; discount signed off by {discount_approver}"
 	                        if discount_approver else "")
 	                     + (f"; rate category signed off by {comp_approver}" if comp_approver else "")
 	                     + (f"; {note}" if note else ""),
-	           **({"approver": approver} if approver else {}))
-	return {"ok": True, "nights": doc.nights,
-	        "previous_amount": old_amount,
-	        "amount_after_tax": doc.amount_after_tax}
+	           **({"approver": approver} if approver else {}),
+	           **({"after_snapshot": {"stay_reversal": rev}} if rev else {}),
+	           strict=True)
+	out = {"ok": True, "nights": doc.nights,
+	       "previous_amount": old_amount,
+	       "amount_after_tax": doc.amount_after_tax}
+	if rev:
+		out["reversed_nights"] = rev["nights"]
+		out["reversed_credit"] = rev["credit_total"]
+	return out
 
 
 def _can_approve_charged_nights(user: str) -> bool:
@@ -15573,6 +15643,9 @@ def _each_room(rows: list, fn) -> dict:
 		except Exception as e:
 			frappe.db.rollback(save_point=sp)
 			frappe.clear_messages()
+			resp = getattr(frappe.local, "response", None)
+			if isinstance(resp, dict):
+				resp.pop("refusal", None)
 			results.append({"reservation": r.name, "error": str(e)})
 	return {"results": results}
 

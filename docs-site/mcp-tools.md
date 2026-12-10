@@ -1,6 +1,6 @@
 # MCP tool reference
 
-Maximus exposes **171 governed tools** on the hosted MCP
+Maximus exposes **172 governed tools** on the hosted MCP
 endpoint (`/mcp`) and the stdio sidecar (`mcp/kamra_mcp.py`). Every
 call runs as the connected user - **role** permissions apply, tools
 are further filtered by the property's **enabled modules**, prices
@@ -234,7 +234,7 @@ to finish. Confirm with the user first.
 Endpoint: `kamra.api.group_check_in`.
 Mutating - logged to the activity ledger.
 
-### `check_out(reservation, early_reason, early_fee)`
+### `check_out(reservation, early_reason, early_fee, confirm_reversal)`
 
 Check a guest out (posts remaining nights to the folio, frees the
 room, queues housekeeping). Refused while any folio has a balance:
@@ -255,15 +255,16 @@ as a whole if the new bill is not settled.
 Endpoint: `kamra.api.check_out`.
 Mutating - logged to the activity ledger.
 
-### `early_departure(reservation, reason)`
+### `early_departure(reservation, reason, confirm_reversal)`
 
 A guest in house leaves before the booked date: shorten the stay to
-today (availability, channel manager and price follow) and post the
-property's early-departure charge for the unused nights (None, One
-Night or All Nights of room rate). Give the guest's reason. An agent
-always applies the property's policy; only Finance or a Hotel Admin
-can change the charge for one stay. checkout_context shows the plan
-and amounts first. Confirm with the user first.
+today (availability, channel manager, unused advance-billed night
+reversals and price follow) and post the property's early-departure
+charge for the unused nights (None, One Night or All Nights of room
+rate). Give the guest's reason. An agent always applies the property's
+policy; only Finance or a Hotel Admin can change the charge for one
+stay. checkout_context shows the plan, credited nights, and net
+amounts first. Confirm with the user first.
 
 Endpoint: `kamra.api.early_departure`.
 Mutating - logged to the activity ledger.
@@ -312,20 +313,26 @@ Endpoint: `kamra.api.reservation_detail`.
 
 What new dates would do to a stay's bill before anything changes:
 current and new totals, the difference and the new nightly rates,
-priced by the engine. Read-only. Call before amend_stay and tell the
-guest / staff the new price. For a guest in house, charged_nights
-shows what happens to nights already on the folio: kept at their
-charged rate (kept_difference can be given back as an allowance) or
-credited (credit_total).
+priced by the engine, plus `billed_nights` listing any already-billed
+nights outside the new dates and the `token` needed to credit them.
+Read-only. Call before amend_stay and tell the guest / staff both the
+new price and any billed nights to credit. For a guest in house,
+charged_nights shows what happens to nights already on the folio:
+kept at their charged rate (kept_difference can be given back as an
+allowance) or credited (credit_total).
 
 Endpoint: `kamra.api.amend_stay_preview`.
 
-### `amend_stay(reservation, check_in_date, check_out_date, confirm_price)`
+### `amend_stay(reservation, check_in_date, check_out_date, confirm_price, confirm_reversal)`
 
 Change a stay's dates (extend/shorten). An auto-priced stay is
 re-quoted and its nightly rates re-locked; when the total changes the
-call is refused unless confirm_price=1, so run amend_stay_preview
-first and confirm the new price with staff. Re-checks room overlaps.
+call is refused unless confirm_price=1. When already-billed nights
+fall outside the new dates, the call is also refused unless
+confirm_reversal passes the exact token from
+amend_stay_preview.billed_nights. Always run amend_stay_preview first
+and confirm both the new price and any credit with staff. Re-checks
+room overlaps.
 
 Endpoint: `kamra.api.amend_stay`.
 Mutating - logged to the activity ledger.
@@ -627,6 +634,14 @@ charge line's id (`name` from get_folio). For settled/invoiced bills
 use apply_allowance.
 
 Endpoint: `kamra.api.void_folio_charge`.
+Mutating - logged to the activity ledger.
+
+### `request_staff_discount(folio, staff_beneficiary, revenue_groups, reason)`
+
+Request an employee's policy discount on eligible posted folio charges.
+The policy sets the percentages. A manager decides the pending allowance.
+
+Endpoint: `kamra.api.post_discount`.
 Mutating - logged to the activity ledger.
 
 ### `apply_allowance(folio, amount, reason, gst_rate, reason_code)`
@@ -1079,7 +1094,7 @@ Endpoint: `kamra.audit_report.night_audit_report`.
 
 ## Night audit
 
-### `run_night_audit(business_date, acknowledge, note)`
+### `run_night_audit(business_date, acknowledge, note, expected_evidence)`
 
 Run the end-of-day for the property's current business date: post
 the night's room charges for in-house guests at their confirmed
@@ -1111,11 +1126,11 @@ can_run is true when there are none.
 
 Endpoint: `kamra.night_audit.night_audit_precheck`.
 
-### `rebuild_audit_pack(audit)`
+### `rebuild_audit_pack(audit, rebuild_reason)`
 
 Rebuild the printable night-audit pack for a completed Night Audit
 Run (when has_pack is false, or to refresh). Does not re-post charges
-or roll the business date. Pass the audit run name.
+or roll the business date. The reason is recorded on the rebuilt pack.
 
 Endpoint: `kamra.night_audit.rebuild_audit_pack`.
 Mutating - logged to the activity ledger.

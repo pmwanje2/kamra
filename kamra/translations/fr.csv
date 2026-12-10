@@ -3421,4 +3421,19 @@ Some tenders could not be assigned to a single outlet. They are included in the 
 Finance or Night Auditor must run the close.,Le service financier ou l’auditeur de nuit doit exécuter la clôture.
 Original Night Audit Hold Detail,Détail initial du blocage d’audit de nuit
 "The scheduled audit held the date. Clear the blockers and run End of Day, then print the pack.","L’audit planifié a retenu la date. Levez les blocages et exécutez la clôture de journée, puis imprimez le dossier."
+Billed nights,Nuits facturées
+"Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.","Nuits facturées à créditer : {0} ({1}). Vérifiez le crédit de {2}, puis confirmez."
+The bill changed. Check the credit again before you confirm.,La facture a changé. Vérifiez à nouveau le crédit avant de confirmer.
+The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.,La nuit du {0} est déjà clôturée. Un utilisateur Finance ou Administrateur hôtelier doit la valider.
+"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates.","La nuit du {0} figure sur la facture {1}, qui est déjà émise. Créditez d'abord {2} sur cette facture, puis modifiez les dates."
+"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates.","La nuit du {0} figure sur le folio {1}, qui est déjà clôturé. Créditez d'abord {2}, puis modifiez les dates."
+A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.,Une nuit facturée en dehors des nouvelles dates figure sur un folio clôturé ou facturé et ne peut pas être modifiée automatiquement.
+The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first.,La nuit du {0} figure sur une facture de chambre partagée et ne peut pas être annulée automatiquement ici. Ajustez d'abord la facture partagée.
+Use Amend stay to change dates on a stay with billed nights.,Utilisez Modifier le séjour pour changer les dates d'un séjour comportant des nuits facturées.
+A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Un frais saisi manuellement ({0}) se situe en dehors des nouvelles dates de séjour et ne sera pas annulé automatiquement.
+This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Ce folio comporte une remise ou un avoir ({0}) qui a pu être accordé pour le séjour plus long. Vérifiez-le après la modification des dates.
+Stay shortened: unused billed night reversed,Séjour raccourci : nuit facturée non utilisée annulée
+Billed nights fall outside the new dates. Confirm the date change before continuing.,Des nuits facturées tombent en dehors des nouvelles dates. Confirmez le changement de dates avant de continuer.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.
 Service Night,Nuitée de séjour

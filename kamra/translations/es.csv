@@ -3300,4 +3300,19 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Esta bonificación supera los cargos devengados hasta ahora ({earned}). Si el huésped pagó por adelantado, registre un anticipo. Si se acordó una tarifa más baja, modifique la tarifa."
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.","El recibo coincide con varios puntos de venta. Se ha incluido, pero el total de la categoría es parcial."
 Some tenders could not be assigned to a single outlet. They are included in the report total.,Algunos pagos no se pudieron asignar a un único punto de venta. Están incluidos en el total del informe.
+Billed nights,Noches facturadas
+"Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.",Noches facturadas a abonar: {0} ({1}). Revise el abono de {2} y luego confirme.
+The bill changed. Check the credit again before you confirm.,La cuenta cambió. Revise de nuevo el abono antes de confirmar.
+The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.,La noche del {0} ya está cerrada. Un usuario de Finanzas o Administrador del hotel debe aprobarlo.
+"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates.","La noche del {0} está en la factura {1}, que ya fue emitida. Abone {2} en esa factura primero y luego cambie las fechas."
+"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates.","La noche del {0} está en el folio {1}, que ya está cerrado. Abone {2} primero y luego cambie las fechas."
+A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.,Una noche facturada fuera de las nuevas fechas está en un folio cerrado o facturado y no puede modificarse automáticamente.
+The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first.,La noche del {0} está en una cuenta de habitación compartida y no puede revertirse automáticamente aquí. Ajuste primero la cuenta compartida.
+Use Amend stay to change dates on a stay with billed nights.,Use Modificar estancia para cambiar las fechas de una estancia con noches facturadas.
+A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Un cargo registrado manualmente ({0}) queda fuera de las nuevas fechas de estancia y no se revertirá automáticamente.
+This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Este folio tiene un descuento o bonificación ({0}) que pudo haberse otorgado por la estancia más larga. Revíselo después de cambiar las fechas.
+Stay shortened: unused billed night reversed,Estancia acortada: noche facturada no utilizada revertida
+Billed nights fall outside the new dates. Confirm the date change before continuing.,Hay noches facturadas fuera de las nuevas fechas. Confirme el cambio de fechas antes de continuar.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,La bonificación del paquete consumida ({0}: {1}) se cargará en la cuenta como cargo adicional.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,El complemento del paquete ({0}: {1}) se moverá al {2} para ajustarse a la estancia acortada.
 Service Night,Noche de estancia

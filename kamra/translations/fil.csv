@@ -218,4 +218,19 @@ Revise or replace the pending refund. It exceeds the available folio or receipt 
 "This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Mas malaki ang bawas na ito kaysa sa mga singil sa ngayon ({earned}). Kung nagbayad nang maaga ang bisita, itala ito bilang paunang bayad. Kung mas mababang presyo ang napagkasunduan, baguhin ang presyo."
 "Receipt matches multiple outlets. The receipt is included, but the category total is partial.","Tumutugma ang resibo sa higit sa isang outlet. Kasama ang resibo sa ulat, ngunit hindi kumpleto ang kabuuan para sa kategorya."
 Some tenders could not be assigned to a single outlet. They are included in the report total.,Hindi matukoy kung saang outlet nabibilang ang ilang bayad. Kasama ang mga ito sa kabuuang halaga sa ulat.
+Billed nights,Mga nasingil na gabi
+"Billed nights to credit: {0} ({1}). Check the credit of {2}, then confirm.","Mga nasingil na gabi na ike-credit: {0} ({1}). Suriin ang credit na {2}, pagkatapos ay kumpirmahin."
+The bill changed. Check the credit again before you confirm.,Nagbago ang bill. Suriin muli ang credit bago kumpirmahin.
+The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.,Sarado na ang gabi ng {0}. Kailangang aprubahan ito ng Finance o Hotel Admin.
+"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates.",Ang gabi ng {0} ay nasa invoice {1} na naibigay na. I-credit muna ang {2} sa invoice na iyon bago baguhin ang mga petsa.
+"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates.",Ang gabi ng {0} ay nasa folio {1} na sarado na. I-credit muna ang {2} bago baguhin ang mga petsa.
+A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.,Ang isang nasingil na gabi sa labas ng bagong mga petsa ay nasa sarado o na-invoice na folio at hindi maaaring baguhin nang awtomatiko.
+The night of {0} is on a shared room bill and cannot be reversed automatically here. Adjust the shared bill first.,Ang gabi ng {0} ay nasa shared room bill at hindi maaaring i-reverse nang awtomatiko rito. Ayusin muna ang shared bill.
+Use Amend stay to change dates on a stay with billed nights.,Gamitin ang Baguhin ang pananatili upang palitan ang mga petsa ng pananatiling may mga nasingil na gabi.
+A manually posted charge ({0}) falls outside the new stay dates and will not be reversed automatically.,Ang isang manu-manong singil ({0}) ay nasa labas ng bagong mga petsa ng pananatili at hindi awtomatikong ire-reverse.
+This folio has a Discount or Allowance ({0}) that may have been given for the longer stay. Review it after changing the dates.,Ang folio na ito ay may Diskwento o Allowance ({0}) na maaaring ibinigay para sa mas mahabang pananatili. Suriin ito pagkatapos baguhin ang mga petsa.
+Stay shortened: unused billed night reversed,Pinaikli ang pananatili: ni-reverse ang hindi nagamit na nasingil na gabi
+Billed nights fall outside the new dates. Confirm the date change before continuing.,May mga nasingil na gabi na nasa labas ng bagong petsa. Kumpirmahin ang pagbabago ng petsa bago magpatuloy.
+Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Ang nagamit na package allowance ({0}: {1}) ay ipo-post sa bill bilang overage charge.
+Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Ang package add-on ({0}: {1}) ay ililipat sa {2} upang tumugma sa pinaikling pananatili.
 Service Night,Gabi ng pananatili

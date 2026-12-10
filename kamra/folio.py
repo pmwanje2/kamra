@@ -3795,77 +3795,127 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 	return _void_charge_on_folio(frappe.get_doc("Folio", folio_name), charge_row, reason, correction=correction)
 
 
-def _void_charge_on_folio(folio, charge_row, reason, *, correction=None):
-	if folio.status == "Closed":
+def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None = None) -> dict:
+	"""Void one or more charge lines on an OPEN, uninvoiced folio in a single save.
+
+	Appends one immutable reversal line per charge (exact opposite amount and tax,
+	same stay_date, charge_type, transaction_code, share fields, and contract FX
+	trail, never copying idempotency_key or fixed_charge_key), saves the folio
+	once, writes each linked ledger entry, and syncs folio rounding once.
+	"""
+	if _is_closed_or_invoiced(folio):
 		frappe.throw("This folio is settled - post an allowance to reverse a "
 		             "charge, or cancel the invoice first.")
-	if not (reason or "").strip():
+	clean_reason = (reason or "").strip()
+	if not clean_reason:
 		frappe.throw("A void needs a reason - it goes on the record.")
-	row = next((c for c in folio.charges if c.name == charge_row), None)
-	if not row:
-		frappe.throw("That charge line is not on this folio.")
-	if row.get("reversal_of"):
-		frappe.throw("This line reverses a void and can't be voided. Post the "
-		             "charge again if it was right.")
-	if voided_rows(folio).get(row.name):
-		frappe.throw("This line is already voided.")
-	removed = {"charge_type": row.charge_type, "description": row.description,
-	           "amount": row.amount}
-	line = {**removed, "row": row.name, "posting_date": row.posting_date,
-	        "gst_rate": row.gst_rate, "reservation": row.get("reservation")}
+	if not rows:
+		return {"folio": folio.name, "reversals": [], "balance": settlement_balance(folio)}
+
+	existing_voided = voided_rows(folio)
+	by_name = {c.name: c for c in folio.charges}
+	seen: set[str] = set()
+	targets = []
+	for item in rows:
+		row_name = item.name if hasattr(item, "name") else str(item)
+		if row_name in seen:
+			continue
+		row = by_name.get(row_name)
+		if not row:
+			frappe.throw("That charge line is not on this folio.")
+		if row.get("reversal_of"):
+			frappe.throw("This line reverses a void and can't be voided. Post the "
+			             "charge again if it was right.")
+		if existing_voided.get(row.name):
+			frappe.throw("This line is already voided.")
+		seen.add(row_name)
+		targets.append(row)
+
 	from kamra.business_date import get_business_date
 	from kamra.ledger import _original_charge_entry, code_for_charge_type, record_charge_ledger
-	folio.append("charges", {
-		"posting_date": get_business_date(folio.property),
-		"stay_date": row.get("stay_date"),
-		"charge_type": row.charge_type,
-		"transaction_code": row.get("transaction_code")
-		or code_for_charge_type(row.charge_type),
-		"reservation": row.get("reservation"),
-		"rate_category": row.get("rate_category"),
-		"description": f"VOID: {row.description or row.charge_type} - {reason.strip()}"[:140],
-		"allowance_serial": row.get("allowance_serial"),
-		"qty": row.qty,
-		"rate": -float(row.rate or 0),
-		"amount": -float(row.amount or 0),
-		"gst_rate": row.gst_rate,
-		# a line split to the minor unit is voided with the tax it was posted with
-		"tax_as_posted": row.get("tax_as_posted"),
-		"gst_amount": -float(row.gst_amount or 0),
-		"auto_posted": row.auto_posted,
-		"is_alcohol": row.get("is_alcohol"),
-		"reversal_of": row.name,
-		"native_pos_order": row.get("native_pos_order"),
-		"venue_booking": row.get("venue_booking"),
-		"void_reason": reason.strip(),
-		"voided_by": frappe.session.user,
-		**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
-		**(correction or {}),
-	})
-	if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES:
-		folio.flags.kamra_pending_charge_void = folio.charges[-1]
+
+	bd = get_business_date(folio.property)
+	appended = []
+	for row in targets:
+		removed = {"charge_type": row.charge_type, "description": row.description,
+		           "amount": row.amount}
+		line = {**removed, "row": row.name, "posting_date": row.posting_date,
+		        "gst_rate": row.gst_rate, "reservation": row.get("reservation")}
+		folio.append("charges", {
+			"posting_date": bd,
+			"stay_date": row.get("stay_date"),
+			"charge_type": row.charge_type,
+			"transaction_code": row.get("transaction_code")
+			or code_for_charge_type(row.charge_type),
+			"reservation": row.get("reservation"),
+			"rate_category": row.get("rate_category"),
+			"description": f"VOID: {row.description or row.charge_type} - {clean_reason}"[:140],
+			"allowance_serial": row.get("allowance_serial"),
+			"qty": row.qty,
+			"rate": -float(row.rate or 0),
+			"amount": -float(row.amount or 0),
+			"gst_rate": row.gst_rate,
+			# a line split to the minor unit is voided with the tax it was posted with
+			"tax_as_posted": row.get("tax_as_posted"),
+			"gst_amount": -float(row.gst_amount or 0),
+			"auto_posted": row.auto_posted,
+			"is_alcohol": row.get("is_alcohol"),
+			"reversal_of": row.name,
+			"native_pos_order": row.get("native_pos_order"),
+			"venue_booking": row.get("venue_booking"),
+			"void_reason": clean_reason,
+			"voided_by": frappe.session.user,
+			**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
+			**_contract_fx_trail(row),
+			**(correction or {}),
+		})
+		rev_row = folio.charges[-1]
+		if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES:
+			folio.flags.kamra_pending_charge_void = rev_row
+		appended.append((row, rev_row, removed, line))
+
 	_recalculate(folio)
 	folio.save(ignore_permissions=True)
+
 	# the reversal line's own ledger entry, linked to the original's; a line
 	# that never reached the ledger (posted before it existed) takes none,
 	# so the folio and its ledger stay equal
-	first = _original_charge_entry(folio.name, row.name)
-	if first:
-		record_charge_ledger(folio, folio.charges[-1].as_dict(), reversal_of=first.name)
+	ledger_written = False
+	for orig_row, rev_row, _removed, _line in appended:
+		first = _original_charge_entry(folio.name, orig_row.name)
+		if first:
+			record_charge_ledger(folio, rev_row.as_dict(), reversal_of=first.name)
+			ledger_written = True
+	if ledger_written:
 		import kamra.ledger as _ledger_mod
 		if hasattr(_ledger_mod, "sync_folio_rounding_ledger"):
 			_ledger_mod.sync_folio_rounding_ledger(folio)
-	from kamra.webhooks import emit_charge_voided
-	emit_charge_voided(folio, line, reason or "")
+
 	from kamra.localization import money_text
 	from kamra.savings import log_action
-	log_action("void_charge", "Folio", folio.name, folio.property,
-	           rationale=f"Voided {removed['charge_type']} "
-	                     f"{removed['description']} "
-	                     f"{money_text(folio.property, removed['amount'])}"
-	                     + (f" - {reason}" if reason else ""))
-	return {"folio": folio.name, "removed": removed, "reversal": folio.charges[-1].name,
-	        "balance": settlement_balance(folio)}
+	from kamra.webhooks import emit_charge_voided
+
+	reversals = []
+	for orig_row, rev_row, removed, line in appended:
+		emit_charge_voided(folio, line, clean_reason)
+		log_action("void_charge", "Folio", folio.name, folio.property,
+		           rationale=f"Voided {removed['charge_type']} "
+		                     f"{removed['description']} "
+		                     f"{money_text(folio.property, removed['amount'])}"
+		                     + (f" - {reason}" if reason else ""))
+		reversals.append({
+			"original": orig_row.name,
+			"reversal": rev_row.name,
+			"removed": removed,
+		})
+	return {"folio": folio.name, "reversals": reversals, "balance": settlement_balance(folio)}
+
+
+def _void_charge_on_folio(folio, charge_row, reason, *, correction=None):
+	out = void_charges(folio, [charge_row], reason, correction=correction)
+	item = out["reversals"][0]
+	return {"folio": out["folio"], "removed": item["removed"], "reversal": item["reversal"],
+	        "balance": out["balance"]}
 
 
 def voided_rows(folio) -> dict:

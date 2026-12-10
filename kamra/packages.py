@@ -456,15 +456,13 @@ def _adjust_provision(res, row, amount, *, void=False, folios=None):
 
 
 def void_unsold_provisional(res, *, day=None, from_date=None, through=None, keep=()):
-	"""Reverse provisional credits. An existing inclusion charge is evidence of a sale."""
+	"""Reverse provisional credits. Only a standing inclusion charge is evidence of a sale."""
 	allowance = frappe.qb.DocType("Reservation Package Allowance")
-	charge = frappe.qb.DocType("Folio Charge")
-	query = (frappe.qb.from_(allowance).left_join(charge)
-		.on(charge.idempotency_key == allowance.idempotency_key)
-		.select(allowance.name)
+	query = (frappe.qb.from_(allowance)
+		.select(allowance.name, allowance.idempotency_key)
 		.where((allowance.reservation == res.name) & (allowance.property == res.property)
 			& (allowance.reconciled_sale == 0) & allowance.status.isin(["Open", "Consumed"])
-			& allowance.idempotency_key.like("pkg:%") & charge.name.isnull()))
+			& allowance.idempotency_key.like("pkg:%")))
 	if day is not None:
 		query = query.where(allowance.business_date == day)
 	if from_date is not None:
@@ -473,7 +471,9 @@ def void_unsold_provisional(res, *, day=None, from_date=None, through=None, keep
 		query = query.where(allowance.business_date <= through)
 	if keep:
 		query = query.where(allowance.idempotency_key.notin(keep))
-	for name, in query.for_update().run():
+	for name, key in query.for_update().run():
+		if key and _charge_key_standing(key):
+			continue
 		row = frappe.get_doc("Reservation Package Allowance", name, for_update=True)
 		_adjust_provision(res, row, 0, void=True)
 
@@ -497,7 +497,7 @@ def _ensure_allowance_record(res, package_doc, el_item: dict, bd_str: str, *, fo
 			frappe.db.set_value("Reservation Package Allowance", existing.name, "idempotency_key", key)
 	if existing:
 		if (existing.status != "Settled"
-				and not frappe.db.exists("Folio Charge", {"idempotency_key": key})):
+				and not _charge_key_standing(key)):
 			row = frappe.get_doc("Reservation Package Allowance", existing.name, for_update=True)
 			amount = el_item["amount"]
 			if folios is None:
@@ -641,6 +641,154 @@ def post_package_night_split(
 		"addon_amount": float(addon_posted_amount),
 		"total_posted": float(split["total_posted"]),
 	}
+
+
+def boundary_addon_repost_plan(res, old_win, new_win, *, reversed_keys=()) -> list[dict]:
+	"""Separate add-on package elements due on a moved stay boundary whose Room
+	night was already posted (e.g. a Last Night Fixed Per Stay add-on whose
+	original last night is being reversed while the new last night is already
+	billed). Pure read — used by stay_window.plan() so preview matches posted."""
+	import kamra.folio as folio_mod
+
+	charge_posted = getattr(folio_mod, "_charge_posted", None)
+	open_target = getattr(folio_mod, "open_line_target", None)
+	if not callable(charge_posted) or not callable(open_target):
+		return []
+
+	old_start, old_end = old_win
+	new_start, new_end = new_win
+	boundaries: list[str] = []
+	if new_end < old_end:
+		boundaries.append(str(getdate(add_days(new_end, -1))))
+	if new_start > old_start:
+		first_str = str(getdate(new_start))
+		if first_str not in boundaries:
+			boundaries.append(first_str)
+	if not boundaries:
+		return []
+
+	reversed_set = set(reversed_keys or ())
+	unit = minor_unit(res.property)
+	res_view = frappe._dict(res.as_dict() if hasattr(res, "as_dict") else dict(res))
+	res_view["check_in_date"] = str(new_start)
+	res_view["check_out_date"] = str(new_end)
+	res_view["package_dates"] = None
+
+	fulfilled_all = fixed_package_postings(res.name)
+	fulfilled_after = {k: v for k, v in fulfilled_all.items() if v[1] not in reversed_set}
+	out: list[dict] = []
+	seen_keys: set[str] = set()
+
+	for day in boundaries:
+		if not charge_posted(res.name, "Room", day):
+			continue
+		pkg = active_package_for_reservation(res_view, day)
+		if not pkg:
+			continue
+		split = split_package_night(res_view, pkg, 0, day, fulfilled=fulfilled_after)
+		for el_item in split["elements"]:
+			if el_item.get("included_in_rate"):
+				continue
+			el_key = el_item["idempotency_key"]
+			if el_key in seen_keys:
+				continue
+			if _charge_key_standing(el_key) and el_key not in reversed_set:
+				continue
+			seen_keys.add(el_key)
+			amt = _quantize(_dec(el_item["amount"]), unit)
+			gst_rate = flt(el_item.get("gst_rate") or 0)
+			tax = _quantize(amt * _dec(gst_rate) / Decimal(100), unit)
+			gross = amt + tax
+			target = open_target(res, el_item["charge_type"])
+			out.append({
+				"stay_date": day,
+				"folio": target,
+				"package": pkg.name,
+				"package_doctype": pkg.get("doctype") or "Holiday Package",
+				"package_name": pkg.package_name,
+				"element_row": el_item["element_row"],
+				"element_name": el_item["element_name"],
+				"element_type": el_item["element_type"],
+				"transaction_code": el_item["transaction_code"],
+				"charge_type": el_item["charge_type"],
+				"consumption_day": el_item.get("consumption_day") or "Default",
+				"included_in_rate": 0,
+				"idempotency_key": el_key,
+				"amount": amt,
+				"gst_rate": gst_rate,
+				"tax": tax,
+				"gross": gross,
+			})
+	return out
+
+
+def repost_boundary_addon_elements(res, items: list[dict]) -> list[str]:
+	"""Post moved boundary add-on elements planned by boundary_addon_repost_plan."""
+	if not items:
+		return []
+	from kamra.business_date import night_charge_dates
+	from kamra.folio import _append_charge, save_folios
+
+	folios: dict = {}
+	posted_keys: list[str] = []
+	for item in items:
+		el_key = item["idempotency_key"]
+		if _charge_key_standing(el_key):
+			continue
+		day = item["stay_date"]
+		dates = night_charge_dates(res.property, day)
+		_append_charge(folios, res, item["charge_type"], {
+			**dates,
+			"charge_type": item["charge_type"],
+			"transaction_code": item["transaction_code"],
+			"idempotency_key": el_key,
+			"reservation": res.name,
+			"description": f"{item['package_name']} · {item['element_name']}",
+			"qty": 1,
+			"rate": float(item["amount"]),
+			"amount": float(item["amount"]),
+			"gst_rate": float(item.get("gst_rate") or 0),
+			"auto_posted": 1,
+		})
+		existing_rpa = frappe.db.get_value(
+			"Reservation Package Allowance",
+			{"reservation": res.name, "idempotency_key": el_key},
+			["name", "status"],
+			as_dict=True,
+			for_update=True,
+		)
+		if existing_rpa and existing_rpa.status in ("Open", "Consumed"):
+			rpa_doc = frappe.get_doc("Reservation Package Allowance", existing_rpa.name, for_update=True)
+			rpa_doc.business_date = day
+			rpa_doc.valid_until = None
+			rpa_doc.save(ignore_permissions=True)
+		else:
+			pkg_doc = frappe._dict({
+				"doctype": item.get("package_doctype") or "Holiday Package",
+				"name": item["package"],
+				"package_name": item["package_name"],
+			})
+			_ensure_allowance_record(
+				res,
+				pkg_doc,
+				{
+					"element_row": item["element_row"],
+					"element_name": item["element_name"],
+					"element_type": item["element_type"],
+					"transaction_code": item["transaction_code"],
+					"charge_type": item["charge_type"],
+					"consumption_day": item.get("consumption_day") or "Default",
+					"included_in_rate": 0,
+					"idempotency_key": el_key,
+					"amount": _dec(item["amount"]),
+				},
+				day,
+				folios=folios,
+			)
+		posted_keys.append(el_key)
+	if folios:
+		save_folios(folios)
+	return posted_keys
 
 
 def _get_reservation_checked(reservation: str, *, for_update=False):
@@ -885,14 +1033,17 @@ def settle_package_breakage(reservation: str, business_date: str | None = None) 
 	unit = minor_unit(res.property)
 	bd = str(getdate(business_date or get_business_date(res.property)))
 
+	from kamra.folio import STANDS_ON_ITS_DATE
+
 	frappe.db.sql("SELECT name FROM `tabReservation` WHERE name = %s FOR UPDATE", res.name)
 	sql = """
 		SELECT name, allocated_amount, consumed_amount
 		FROM `tabReservation Package Allowance`
 		WHERE reservation = %(res)s AND property = %(prop)s AND status = 'Open'
 		    AND NOT (COALESCE(reconciled_sale, 0) = 0 AND COALESCE(idempotency_key, '') LIKE 'pkg:%%'
-		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` charge
-		            WHERE charge.idempotency_key = `tabReservation Package Allowance`.idempotency_key))
+		        AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` fc
+		            WHERE fc.idempotency_key = `tabReservation Package Allowance`.idempotency_key
+		              AND """ + STANDS_ON_ITS_DATE + """))
 	"""
 	params = {"res": res.name, "prop": res.property}
 	if business_date:

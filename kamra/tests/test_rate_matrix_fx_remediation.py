@@ -447,7 +447,7 @@ class PostedContractFxTrailTest(CurrentDateTrailHarness):
 		self.folio.void_charge(self.guest.name, wrong.name, "wrong exchange rate")
 		reversal = self.guest.charges[-1]
 		self.assertEqual(reversal.reversal_of, wrong.name)
-		self.assertIsNone(reversal.get("contract_currency"))  # void_charge never copies the FX trail
+		self.assertEqual(self.fx_trail(reversal), ("USD", 9999.0, "2026-12-02", 0))  # void_charges preserves posted FX trail so pair nets to zero in contract currency
 		self.post("2026-12-02", 3800)  # the night again, at the corrected rate
 		self.assertEqual(self.shown(), (3750.0, "2026-12-02", 2))
 
