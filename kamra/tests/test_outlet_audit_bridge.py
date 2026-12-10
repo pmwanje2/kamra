@@ -548,17 +548,20 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 
 		def provider(method, **form):
 			if method.endswith("outlet_revenue_summary"):
-				calls.append((form["from_date"], form["to_date"]))
+				calls.append((form["from_date"], form["to_date"], form.get("by_date")))
 				net = 150 if form["from_date"] == TODAY else 200
 				return {"outlets": [dict(OUTLET, food=net, beverage=0, total=net)]}
 			return None
 
 		with patch("kamra.erp_bridge.bridge_call", side_effect=provider):
 			flash = reports.manager_flash(PROP_A, TODAY)
-		self.assertCountEqual(calls, [(TODAY, TODAY), (TODAY[:8] + "01", TODAY)])
+		# K-G1 requests one trailing split. Legacy providers get at most one fallback per day.
+		self.assertEqual([pair[:2] for pair in calls if pair[2]], [(d(-13), TODAY)])
+		self.assertLessEqual(len(calls), 17)
+		self.assertEqual([r["date"] for r in flash["trend"]], [d(i) for i in range(-13, 1)])
 		self.assertEqual((flash["today"]["total_revenue"], flash["mtd"]["total_revenue"]), (150, 200))
 		self.assertEqual(flash["trend"][-1]["total_revenue"], 150)
-		self.assertIsNone(flash["trend"][-2]["total_revenue"])
+		self.assertEqual(flash["trend"][-2]["total_revenue"], 200)
 
 	def test_postings_call_budget(self):
 		start = TODAY[:8] + "01"
@@ -776,10 +779,12 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		)
 		frappe.db.set_value("Room", make_room(PROP_A, rt, "102"), "housekeeping_status", "Out of Order")
 		api.add_folio_charge(guest_folio(stay.name), "Room", "Night", 100, gst_rate=0)
-		# Forward comparisons already pass sellable inventory. Removing the
-		# out-of-order room again would leave zero room nights in this case.
-		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 1)["revpar"], 100)
-		self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, 2)["revpar"], 50)
+		# K-G1 makes the property-night supply authoritative for all callers.
+		from kamra.room_supply import supply
+
+		self.assertEqual(supply(PROP_A, TODAY, TODAY)["sellable"], 1)
+		for supplied in (1, 2):
+			self.assertEqual(reports.range_stats(PROP_A, TODAY, TODAY, supplied)["revpar"], 100)
 
 	def test_eod_outlet_permission(self):
 		from kamra.outlet_checks import OUTLET_CASHIER_SESSIONS, OUTLET_REVENUE, OUTLET_ROOM_POSTINGS
