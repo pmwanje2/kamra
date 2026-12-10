@@ -244,6 +244,13 @@ MODULES: tuple[Module, ...] = (
 			)),
 			Section("holds", "Holds & selling", "", (
 				S("hold_minutes", "Hold unconfirmed bookings for", "number", 120, P, min=5, max=10080, unit="min"),
+				S("confirm_hold_on_advance", "Confirm held bookings on advance payment", "check", 1, P,
+				  hint="On: taking an advance payment moves a Held booking to Confirmed. Off: the stay stays "
+				       "Held until the desk confirms it. Pending Payment bookings always confirm on payment."),
+				S("hold_release_fee_policy", "Fee when releasing a hold", "select", "No fee", P,
+				  options=("No fee", "Apply cancellation policy"),
+				  hint="No fee: releasing a Held or Pending Payment booking is free. Apply cancellation policy: "
+				       "uses the property's cancellation window and fee."),
 				S("sell_message", "Sell message", "textarea", store=P,
 				  hint="Shown in the booking dialog and used by the AI agent as its upsell prompt."),
 			)),

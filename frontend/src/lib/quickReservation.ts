@@ -121,7 +121,39 @@ export function newStay(initial: BookingInitial) {
     quote_id: "",
     discount_value: 0,
     discount_reason: "",
+    hold_expires_on: initial.hold_expires_on || "",
   }
+}
+
+export function formatLocalDateTimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+export function defaultHoldExpiresOn(options: Options | null, now?: Date): string {
+  const rawMinutes = Number(options?.hold_minutes ?? 120)
+  const mins = Number.isFinite(rawMinutes) ? Math.max(5, Math.min(10080, Math.round(rawMinutes))) : 120
+  let base: Date
+  if (now) {
+    base = new Date(now.getTime())
+  } else if (options?.property?.local_datetime) {
+    const m = options.property.local_datetime.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
+    base = m
+      ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]))
+      : new Date()
+  } else {
+    base = new Date()
+  }
+  base.setMinutes(base.getMinutes() + mins)
+  return formatLocalDateTimeInput(base)
+}
+
+export function formatHoldExpiryForServer(value?: string | null): string | undefined {
+  const raw = (value ?? "").trim()
+  if (!raw) return undefined
+  const normalized = raw.replace("T", " ")
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(normalized)) return `${normalized}:00`
+  return normalized
 }
 export type Stay = ReturnType<typeof newStay>
 export function usePriceCurrencies(options: Options | null, home: string) {
@@ -254,6 +286,10 @@ export function bookingRequest(
       ? { comp_supervisor_user: s.compSupervisor, comp_supervisor_pin: s.compPin }
       : {}),
   }
+  const holdExpiresOn =
+    s.mode === "Hold"
+      ? formatHoldExpiryForServer(s.hold_expires_on || defaultHoldExpiresOn(null))
+      : undefined
   if (rooms.length > 1)
     return {
       method: "kamra.api.create_group_booking",
@@ -263,6 +299,7 @@ export function bookingRequest(
         group_name: s.group_name || guest.guest_name,
         rate_plan: rooms[0].rate_plan,
         status: s.mode === "Hold" ? "Held" : "Confirmed",
+        ...(holdExpiresOn ? { hold_expires_on: holdExpiresOn } : {}),
         ...sharedRateReason(s.rooms.map((r) => r.fixed_rate)),
         check_in_date: s.check_in_date,
         check_out_date: s.check_out_date,
@@ -315,6 +352,7 @@ export function bookingRequest(
       instructions: s.notes ? [{ department: "Front Desk", instruction: s.notes }] : undefined,
       stay_details: s.eta ? { arrival_datetime: s.check_in_date + " " + s.eta } : undefined,
       status: s.mode === "Hold" ? "Held" : s.status,
+      ...(holdExpiresOn ? { hold_expires_on: holdExpiresOn } : {}),
     },
   }
 }
@@ -351,6 +389,7 @@ export function handoff(s: Stay) {
     check_out_time: s.check_out_time,
     mode: "full",
     status: s.mode === "Hold" ? "Held" : s.status,
+    hold_expires_on: s.mode === "Hold" ? s.hold_expires_on : undefined,
     source: s.source,
     notes: s.notes,
     eta: s.eta,

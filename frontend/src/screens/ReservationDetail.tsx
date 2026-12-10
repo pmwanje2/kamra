@@ -8,6 +8,8 @@ import { StayRateNote } from "../components/ContractTariff"
 import {
   BedDouble,
   CalendarDays,
+  CheckCircle2,
+  Clock,
   CreditCard,
   Fingerprint,
   FileText,
@@ -61,6 +63,7 @@ import WalkReservation from "../components/WalkReservation"
 import StayInstructions from "../components/StayInstructions"
 import AlertBanner from "../components/AlertBanner"
 import { fmtMoney, moneyDigits, moneyEps, useLocale } from "../lib/money"
+import { formatHoldExpiryForServer, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { HOTKEY_EVENTS } from "../lib/hotkeys"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
@@ -72,11 +75,54 @@ const nightsBetween = (a: string, b: string) =>
 
 const STATUS_TONE: Record<string, string> = {
   Waitlist: "bg-warning-muted text-warning-ink",
+  Held: "border border-dashed border-control-strong bg-subtle text-ink",
+  "Pending Payment": "bg-warning-muted text-warning-ink",
   Confirmed: "bg-info-muted text-info-ink",
   "Checked In": "bg-success-muted text-success-ink",
   "Checked Out": "bg-muted text-secondary-ink",
   Cancelled: "bg-danger-muted text-danger-ink",
   "No Show": "bg-warning-muted text-warning-ink",
+}
+
+function parseLocalDateTime(iso?: string | null): Date | null {
+  if (!iso) return null
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/)
+  if (!m) return null
+  return new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6] || 0),
+  )
+}
+
+function defaultHoldExtendInput(current?: string | null, holdMinutes = 120): string {
+  const parsed = parseLocalDateTime(current)
+  if (parsed && parsed.getTime() > Date.now()) {
+    parsed.setMinutes(parsed.getMinutes() + 60)
+    return formatLocalDateTimeInput(parsed)
+  }
+  const next = new Date()
+  next.setMinutes(next.getMinutes() + Math.max(5, Math.min(10080, holdMinutes)))
+  return formatLocalDateTimeInput(next)
+}
+
+function formatHoldCountdown(iso?: string | null, nowMs = Date.now()): string {
+  const exp = parseLocalDateTime(iso)
+  if (!exp) return ""
+  const diffMin = Math.ceil((exp.getTime() - nowMs) / 60_000)
+  if (diffMin <= 0) return translate("Hold expired")
+  if (diffMin < 60) return translate("Expires in {m}m", { m: diffMin })
+  if (diffMin < 1440) {
+    const h = Math.floor(diffMin / 60)
+    const m = diffMin % 60
+    return m > 0 ? translate("Expires in {h}h {m}m", { h, m }) : translate("Expires in {h}h", { h })
+  }
+  const days = Math.floor(diffMin / 1440)
+  const h = Math.floor((diffMin % 1440) / 60)
+  return h > 0 ? translate("Expires in {d}d {h}h", { d: days, h }) : translate("Expires in {d}d", { d: days })
 }
 
 function Card(props: {
@@ -234,6 +280,9 @@ export default function ReservationDetail({
   const [reverseKeys, setReverseKeys] = useState<string | null>(null)
   const [changingRoom, setChangingRoom] = useState(false)
   const [declineReason, setDeclineReason] = useState("")
+  const [extendOpen, setExtendOpen] = useState(false)
+  const [extendUntil, setExtendUntil] = useState("")
+  const [nowTick, setNowTick] = useState(() => Date.now())
   // the roles set_agreed_rate admits (Hotel Admin and System Manager as admins)
   const { roles } = useAuth()
   const canAgreeRate = ["Front Desk", "Revenue Manager", "Hotel Admin", "System Manager"]
@@ -285,6 +334,18 @@ export default function ReservationDetail({
   const [co, setCo] = useState("")
   const savedCi = d?.check_in_date
   const savedCo = d?.check_out_date
+  const savedHoldExpiry = d?.hold_expires_on ?? null
+  const isHoldStatus = d?.status === "Held" || d?.status === "Pending Payment"
+  useEffect(() => {
+    if (savedHoldExpiry || isHoldStatus) {
+      setExtendUntil(defaultHoldExtendInput(savedHoldExpiry, d?.hold_minutes ?? 120))
+    }
+  }, [savedHoldExpiry, isHoldStatus, d?.hold_minutes])
+  useEffect(() => {
+    if (!isHoldStatus || !savedHoldExpiry) return
+    const timer = setInterval(() => setNowTick(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [isHoldStatus, savedHoldExpiry])
   useEffect(() => {
     if (savedCi) setCi(savedCi)
     if (savedCo) setCo(savedCo)
@@ -553,6 +614,122 @@ export default function ReservationDetail({
       {error && (
         <div className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">
           {translate(error)}
+        </div>
+      )}
+
+      {(d.status === "Held" || d.status === "Pending Payment") && (
+        <div
+          className={
+            "space-y-3 rounded-xl px-4 py-3 text-sm " +
+            (d.status === "Held"
+              ? "border border-dashed border-control-strong bg-subtle/70 text-ink"
+              : "border border-warning-line-strong bg-warning-subtle text-warning-ink")
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold">
+                {d.status === "Held"
+                  ? translate("Held reservation")
+                  : translate("Pending payment hold")}
+              </p>
+              {d.hold_expires_on && (
+                <p className="mt-0.5 text-xs opacity-85 tabular-nums">
+                  {formatHoldCountdown(d.hold_expires_on, nowTick)} · {d.hold_expires_on.slice(0, 16)}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                className="min-h-11 sm:min-h-9"
+                disabled={busy}
+                onClick={() =>
+                  act(() =>
+                    call("kamra.api.confirm_pending_reservation", {
+                      reservation: name,
+                    }),
+                  )
+                }
+              >
+                <CheckCircle2 className="size-4" />
+                {translate("Confirm hold")}
+              </Button>
+              {d.status === "Held" && d.check_in_date <= (d.business_date || todayLocal()) && (
+                <Button
+                  variant="outline"
+                  className="min-h-11 sm:min-h-9"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    setError(null)
+                    try {
+                      await call("kamra.api.confirm_pending_reservation", {
+                        reservation: name,
+                      })
+                      refresh()
+                      reload()
+                      setCheckingIn(true)
+                    } catch (e) {
+                      setError(serverError(e))
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  <LogIn className="size-4" />
+                  {translate("Confirm & check in")}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                className="min-h-11 sm:min-h-9"
+                disabled={busy}
+                aria-expanded={extendOpen}
+                onClick={() => setExtendOpen((prev) => !prev)}
+              >
+                <Clock className="size-4" />
+                {translate("Extend hold")}
+              </Button>
+            </div>
+          </div>
+          {extendOpen && (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1">
+                <span className="mb-1 block text-xs font-medium text-secondary-ink">
+                  {translate("Hold until")}
+                </span>
+                <input
+                  type="datetime-local"
+                  value={extendUntil}
+                  onChange={(e) => setExtendUntil(e.target.value)}
+                  className="min-h-11 w-full rounded-lg border border-control bg-surface px-3 py-1.5 text-sm text-ink focus:outline-2 focus:outline-offset-1 focus:outline-focus sm:min-h-9"
+                />
+              </label>
+              <Button
+                className="min-h-11 sm:min-h-9"
+                disabled={busy || !extendUntil}
+                onClick={() =>
+                  act(async () => {
+                    await call("kamra.api.extend_hold", {
+                      reservation: name,
+                      hold_expires_on: formatHoldExpiryForServer(extendUntil),
+                    })
+                    setExtendOpen(false)
+                  })
+                }
+              >
+                {translate("Save expiry")}
+              </Button>
+            </div>
+          )}
+          <CancelPanel
+            property={d.property}
+            row={{ ...row, name: d.name, status: d.status }}
+            reload={() => {
+              refresh()
+              reload()
+            }}
+          />
         </div>
       )}
 
@@ -886,7 +1063,7 @@ export default function ReservationDetail({
           icon={<BedDouble className="size-4" />}
           title={translate("Room")}
           action={
-            d.status === "Confirmed" || d.status === "Checked In" ? (
+            ["Confirmed", "Checked In", "Held", "Pending Payment"].includes(d.status) ? (
               <button
                 type="button"
                 onClick={() => setChangingRoom(true)}
@@ -1171,8 +1348,8 @@ export default function ReservationDetail({
         )}
       </div>
 
-      {/* cancel flow (self-guards to Confirmed) */}
-      {d.actions.can_cancel && (
+      {/* cancel flow (Held / Pending Payment renders inside the Held banner above) */}
+      {d.actions.can_cancel && d.status !== "Held" && d.status !== "Pending Payment" && (
         <CancelPanel
           property={d.property}
           row={row}

@@ -18,6 +18,8 @@ interface Preview {
   inside_window: boolean
   fee_basis: string
   estimated_fee: number
+  hold_release?: boolean
+  hold_release_fee_policy?: string
 }
 
 export default function CancelPanel({ row, reload, property }: { row: Row; reload: () => void; property?: string }) {
@@ -45,20 +47,25 @@ export default function CancelPanel({ row, reload, property }: { row: Row; reloa
         .catch((e) => setError(serverError(e)))
   }, [open, preview, row.name])
 
-  if (row.status !== "Confirmed" && !done) return null
+  const isHold = row.status === "Held" || row.status === "Pending Payment"
+  if (row.status !== "Confirmed" && !isHold && !done) return null
 
   if (done)
     return (
       <div className="rounded-xl border border-success-line bg-success-subtle px-4 py-3 text-sm text-success-ink">
         <p className="font-semibold">
-          {t("Cancelled - {n}", { n: done.cancellation_number })}
+          {isHold
+            ? t("Hold released - {n}", { n: done.cancellation_number })
+            : t("Cancelled - {n}", { n: done.cancellation_number })}
         </p>
         <p className="mt-0.5">
           {done.fee > 0
             ? t("Cancellation fee {amount} posted to the folio.", {
                 amount: fmt(done.fee),
               })
-            : t("No fee applied.")}{" "}
+            : isHold
+              ? t("No charge.")
+              : t("No fee applied.")}{" "}
           {t("Give the guest the cancellation number.")}
         </p>
         <Link
@@ -74,26 +81,32 @@ export default function CancelPanel({ row, reload, property }: { row: Row; reloa
     <div className="border-t border-line pt-4">
       {!open ? (
         <Button variant="outline" onClick={() => setOpen(true)}>
-          {t("Cancel this stay…")}
+          {isHold ? t("Release hold") : t("Cancel this stay…")}
         </Button>
       ) : (
         <div className="space-y-3">
           {preview && (
             <p className="rounded-lg bg-canvas px-3 py-2 text-sm text-secondary-ink">
-              {t("{n} day{s} before arrival.", {
-                n: preview.days_before_arrival,
-                s: preview.days_before_arrival === 1 ? "" : "s",
-              })}{" "}
-              {preview.inside_window && preview.fee_basis !== "None" ? (
-                <>
-                  {t("Inside the {days}-day window - the {basis} ({amount}) will be charged.", {
-                    days: preview.free_cancel_days,
-                    basis: preview.fee_basis.toLowerCase(),
-                    amount: fmt(preview.estimated_fee),
-                  })}
-                </>
+              {isHold && (!preview.inside_window || preview.fee_basis === "None") ? (
+                t("No charge - releasing this hold returns the room to inventory.")
               ) : (
-                t("Outside the fee window - cancellation is free.")
+                <>
+                  {t("{n} day{s} before arrival.", {
+                    n: preview.days_before_arrival,
+                    s: preview.days_before_arrival === 1 ? "" : "s",
+                  })}{" "}
+                  {preview.inside_window && preview.fee_basis !== "None" ? (
+                    <>
+                      {t("Inside the {days}-day window - the {basis} ({amount}) will be charged.", {
+                        days: preview.free_cancel_days,
+                        basis: preview.fee_basis.toLowerCase(),
+                        amount: fmt(preview.estimated_fee),
+                      })}
+                    </>
+                  ) : (
+                    t("Outside the fee window - cancellation is free.")
+                  )}
+                </>
               )}
             </p>
           )}
@@ -153,10 +166,16 @@ export default function CancelPanel({ row, reload, property }: { row: Row; reloa
                 }
               }}
             >
-              {busy ? t("Cancelling…") : t("Confirm cancellation")}
+              {busy
+                ? isHold
+                  ? t("Releasing…")
+                  : t("Cancelling…")
+                : isHold
+                  ? t("Release hold")
+                  : t("Confirm cancellation")}
             </Button>
             <Button variant="ghost" onClick={() => setOpen(false)}>
-              {t("Keep the booking")}
+              {isHold ? t("Keep the hold") : t("Keep the booking")}
             </Button>
           </div>
           {error && <p className="text-xs text-danger-text">{translate(error)}</p>}

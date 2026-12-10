@@ -460,8 +460,10 @@ class HoldExpiryTestCase(AuditTestCase):
 			return real(*args, **kw)
 
 		with patch.object(frappe, "get_doc", side_effect=flaky), \
+		     patch.object(frappe.local.db, "rollback") as rb, \
 		     patch.object(frappe, "log_error") as log:
 			expire_holds()  # never raises into the scheduler
+		rb.assert_called_once()
 		self.assertEqual(self.status(bad), "Held")
 		self.assertIn(other, seen)  # the job moved on past the failure
 		self.assertIn(f"Hold expiry failed for {bad}",

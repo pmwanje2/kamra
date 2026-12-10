@@ -67,6 +67,16 @@ export default function StayBar({
             ))}
         </select>
       </label>
+      {stay.mode === "Hold" && (
+        <label>
+          {t("Hold until")}
+          <input
+            type="datetime-local"
+            value={stay.hold_expires_on}
+            onChange={(e) => change({ hold_expires_on: e.target.value })}
+          />
+        </label>
+      )}
       {stay.rooms.length === 1 && stay.mode !== "Walk-in" && (
         <label>
           {t("Business source")}

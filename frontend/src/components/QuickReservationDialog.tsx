@@ -7,6 +7,7 @@ import { useLocale } from "../lib/money"
 import { shiftDate, nightsBetween } from "../lib/stay"
 import {
   bookingRequest,
+  defaultHoldExpiresOn,
   validateStay,
   handoff,
   newStay,
@@ -85,6 +86,7 @@ export default function QuickReservationDialog({
             check_out_date: shiftDate(date, initial.nights || 1),
             check_in_time: o.property?.checkin_time?.slice(0, 5) || "",
             check_out_time: o.property?.checkout_time?.slice(0, 5) || "",
+            hold_expires_on: prev.hold_expires_on || defaultHoldExpiresOn(o),
             rooms: prev.rooms.map((r) => ({
               ...r,
               room_type: r.room_type || o.room_types?.[0]?.name || "",
@@ -211,9 +213,10 @@ export default function QuickReservationDialog({
         req.args,
       )
       onBooked()
-      let due = out.deposit
+      let due = s.mode === "Hold" ? undefined : out.deposit
       if (
         !due &&
+        s.mode !== "Hold" &&
         out.reservation &&
         req.method === "kamra.api.create_booking" &&
         options?.property?.deposit_pct
@@ -290,7 +293,11 @@ export default function QuickReservationDialog({
                   className={s.mode === mode ? "bg-accent-subtle text-accent-ink" : ""}
                   onClick={() => {
                     if (mode !== "Walk-in" || !options) {
-                      change({ mode })
+                      change(
+                        mode === "Hold" && !s.hold_expires_on
+                          ? { mode, hold_expires_on: defaultHoldExpiresOn(options) }
+                          : { mode },
+                      )
                       return
                     }
                     const date = walkInArrival(options)

@@ -12,7 +12,8 @@ export interface MobileTapeBooking {
   name: string
   room: string
   guest_name: string
-  status: "Confirmed" | "Checked In"
+  status: "Confirmed" | "Checked In" | "Held" | "Pending Payment"
+  hold_expires_on?: string | null
   check_in_date: string
   check_out_date: string
   is_day_use: 0 | 1
@@ -231,10 +232,14 @@ export function TapeMobileCards({
                         type="button"
                         onClick={() => onOpenBooking(stay)}
                         className={cn(
-                          "flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-start text-sm font-medium text-on-solid",
+                          "flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-start text-sm font-medium",
                           stay.status === "Checked In"
-                            ? "bg-accent-fill hover:bg-accent-fill-hover"
-                            : "bg-info-fill hover:bg-info-fill",
+                            ? "bg-accent-fill text-on-solid hover:bg-accent-fill-hover"
+                            : stay.status === "Held"
+                              ? "border border-dashed border-control-strong bg-subtle text-ink hover:bg-muted"
+                              : stay.status === "Pending Payment"
+                                ? "border border-warning-line-strong bg-warning-subtle text-warning-ink hover:bg-warning-muted"
+                                : "bg-info-fill text-on-solid hover:bg-info-fill",
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-1.5 truncate">
@@ -249,7 +254,18 @@ export function TapeMobileCards({
                           </span>}
                           <span className="truncate">{stay.guest_name}</span>
                         </span>
-                        <Badge tone={stay.status === "Checked In" ? "brand" : "sky"} className="shrink-0 bg-surface/90">
+                        <Badge
+                          tone={
+                            stay.status === "Checked In"
+                              ? "brand"
+                              : stay.status === "Held"
+                                ? "zinc"
+                                : stay.status === "Pending Payment"
+                                  ? "amber"
+                                  : "sky"
+                          }
+                          className="shrink-0 bg-surface/90"
+                        >
                           {t(stay.status)}
                         </Badge>
                       </button>

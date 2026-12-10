@@ -3437,3 +3437,16 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.
 Service Night,Nuitée de séjour
+Confirm Held Booking on Advance Payment,Confirmer la réservation en option à réception d'un acompte
+Hold Release Fee Policy,Politique de frais lors de la libération d'une option
+Hold expired,Option expirée
+Hold limit exceeded,Limite d'option dépassée
+Invalid hold expiry,Échéance d'option invalide
+KMR-HOLD-001: Pick a hold end after {0} and no later than {1}.,KMR-HOLD-001 : Choisissez une fin d'option après le {0} et au plus tard le {1}.
+KMR-HOLD-002: This hold expired at {0} and the room was released. Make a new booking.,KMR-HOLD-002 : Cette option a expiré à {0} et la chambre a été libérée. Créez une nouvelle réservation.
+"KMR-HOLD-003: This hold has {0} paid. Confirm the booking, or refund the payment first. Nothing was changed.",KMR-HOLD-003 : Cette option comporte un paiement de {0}. Confirmez la réservation ou remboursez d'abord le paiement. Aucune modification n'a été apportée.
+KMR-HOLD-004: Only a held booking can be confirmed or extended here (this one is {0}).,KMR-HOLD-004 : Seule une réservation en option peut être confirmée ou prolongée ici (celle-ci est {0}).
+KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KMR-HOLD-005 : Une option peut durer au maximum {0} heures. Confirmez plutôt la réservation.
+KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006 : L'option a expiré avec {0} payé. Confirmez la réservation ou remboursez le paiement avant de la libérer. Aucune modification n'a été apportée.
+Not a held booking,Pas une réservation en option
+Payment held on reservation,Paiement détenu sur la réservation

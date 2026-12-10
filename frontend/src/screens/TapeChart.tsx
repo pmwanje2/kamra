@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useOutletContext, useSearchParams } from "react-router-dom"
 import type { ShellContext } from "../AppShell"
 import {
-  ArrowLeftRight, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, ExternalLink,
+  ArrowLeftRight, CalendarRange, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink,
   Filter, Lock, LogIn, LogOut, RotateCcw, Sparkles, Star, Users,
 } from "lucide-react"
 import {
@@ -27,7 +27,9 @@ import { HK_READINESS_ORDER, hkTone, isAssignableHkStatus, visibleHkToggleOption
 import { useT, t as translate, uiDateLocale } from "../lib/i18n"
 import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
+import CancelPanel from "../components/CancelPanel"
 import RoomChangeDialog from "../components/RoomChangeDialog"
+import { formatHoldExpiryForServer, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { TapeUnassignedDock, type UnassignedBooking } from "../components/TapeUnassignedDock"
 import { TapeMobileCards, type RoomAttributeMeta } from "../components/TapeMobileCards"
 
@@ -41,7 +43,8 @@ interface TapeBooking {
   name: string
   room: string
   guest_name: string
-  status: "Confirmed" | "Checked In"
+  status: "Confirmed" | "Checked In" | "Held" | "Pending Payment"
+  hold_expires_on?: string | null
   check_in_date: string
   check_out_date: string
   is_day_use: 0 | 1
@@ -59,6 +62,34 @@ interface TapeBooking {
 
 /** "14:30:00" → "14:30" for display. */
 const hhmm = (t?: string | null) => (t ? String(t).slice(0, 5) : "")
+
+/** Extract HH:MM from an ISO / Frappe datetime string like "2026-12-10 16:45:00". */
+function holdUntilHHMM(iso?: string | null): string {
+  if (!iso) return ""
+  const m = String(iso).match(/(\d{2}:\d{2})/)
+  return m ? m[1] : ""
+}
+
+function defaultExtendInput(current?: string | null): string {
+  const m = String(current || "").match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
+  const base = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]))
+    : new Date()
+  if (base.getTime() < Date.now()) {
+    const fresh = new Date()
+    fresh.setMinutes(fresh.getMinutes() + 120)
+    return formatLocalDateTimeInput(fresh)
+  }
+  base.setMinutes(base.getMinutes() + 60)
+  return formatLocalDateTimeInput(base)
+}
+
+function barToneClass(status: TapeBooking["status"]): string {
+  if (status === "Checked In") return "bg-accent-fill text-on-solid hover:bg-accent-fill-hover"
+  if (status === "Held") return "border border-dashed border-control-strong bg-subtle text-ink hover:bg-muted"
+  if (status === "Pending Payment") return "border border-warning-line-strong bg-warning-subtle text-warning-ink hover:bg-warning-muted"
+  return "bg-info-fill text-on-solid hover:bg-info-fill"
+}
 
 interface TapeBlock {
   name: string
@@ -242,6 +273,8 @@ export default function TapeChart() {
   })
   const [datesOpen, setDatesOpen] = useState(false)
   const [datePreview, setDatePreview] = useState<RepricePreview | null>(null)
+  const [extendOpen, setExtendOpen] = useState(false)
+  const [extendUntil, setExtendUntil] = useState("")
   const [drag, setDrag] = useState<Drag | null>(null)
   const dragRef = useRef<Drag | null>(null)
   const touchTimerRef = useRef<number | null>(null)
@@ -451,6 +484,8 @@ export default function TapeChart() {
     setError(null)
     setDatePreview(null)
     setDatesOpen(!!dates)
+    setExtendOpen(false)
+    setExtendUntil(defaultExtendInput(b.hold_expires_on))
     const hb = b as HourlyBooking
     setDraft({
       check_in: dates?.check_in ?? b.check_in_date,
@@ -819,6 +854,8 @@ export default function TapeChart() {
   }
 
   const checkInDue = !!sel && sel.status === "Confirmed" && sel.check_in_date <= todayIso()
+  const isSelectedHold = !!sel && (sel.status === "Held" || sel.status === "Pending Payment")
+  const holdCheckInDue = !!sel && sel.status === "Held" && sel.check_in_date <= todayIso()
 
   return (
     <div className="min-w-0">
@@ -1351,10 +1388,22 @@ export default function TapeChart() {
                                     (c) => c.in_res === b.name || c.out_res === b.name)
                                   const roomDrop = dd?.mode === "move" && dd.room !== b.room
                                   const resizable = !b.is_day_use && !b.share_group_id
+                                  const holdUntil = holdUntilHHMM(b.hold_expires_on)
+                                  const holdTag =
+                                    b.status === "Held"
+                                      ? holdUntil
+                                        ? t("Held · until {time}", { time: holdUntil })
+                                        : t("Held")
+                                      : b.status === "Pending Payment"
+                                        ? holdUntil
+                                          ? t("Pending Payment · until {time}", { time: holdUntil })
+                                          : t("Pending Payment")
+                                        : ""
                                   return (
                                     <button key={`${b.name}:${b.check_in_date}`}
                                       type="button"
                                       data-stay={b.name}
+                                      data-status={b.status}
                                       data-dragging={dd ? "true" : "false"}
                                       onPointerDown={(ev) => { if (!b.share_group_id) beginDrag(ev, b, "move") }}
                                       onClick={() => {
@@ -1367,16 +1416,15 @@ export default function TapeChart() {
                                         transform: roomDrop ? `translateY(${dd!.dy}px)` : undefined,
                                       }}
                                       className={cn(
-                                        "group absolute top-1.5 flex h-8 cursor-pointer select-none items-center gap-1 truncate rounded-md px-1.5 text-start text-xs font-medium text-on-solid",
-                                        b.status === "Checked In" ? "bg-accent-fill hover:bg-accent-fill-hover"
-                                          : "bg-info-fill hover:bg-info-fill",
+                                        "group absolute top-1.5 flex h-8 cursor-pointer select-none items-center gap-1 truncate rounded-md px-1.5 text-start text-xs font-medium",
+                                        barToneClass(b.status),
                                         inConflict && "ring-2 ring-rose-500 ring-offset-1",
                                         dd && "pointer-events-none z-20 scale-[1.02] cursor-grabbing touch-none opacity-95 shadow-xl ring-2 ring-accent-control",
                                       )}
-                                      title={(`${b.guest_name} · ${t(seg.label)} · ${b.check_in_date}${eta ? ` ${eta}` : ""} → ${b.check_out_date}${etd ? ` ${etd}` : ""}` +
+                                      title={(`${b.guest_name} · ${holdTag || t(seg.label)} · ${b.check_in_date}${eta ? ` ${eta}` : ""} → ${b.check_out_date}${etd ? ` ${etd}` : ""}` +
                                         (inConflict ? ` · ${t("CHANGEOVER CONFLICT")}` : ""))}>
                                       {/* drag handles: arrival (not once checked in) and departure */}
-                                      {resizable && b.status === "Confirmed" && s0 >= 0 && (
+                                      {resizable && b.status !== "Checked In" && s0 >= 0 && (
                                         <span aria-hidden data-handle="start"
                                           onPointerDown={(ev) => beginDrag(ev, b, "start")}
                                           className="absolute inset-y-0 start-0 w-2 cursor-ew-resize rounded-s-md group-hover:bg-on-solid/30 [@media(pointer:coarse)]:w-6" />
@@ -1401,6 +1449,7 @@ export default function TapeChart() {
                                       <span className="truncate">
                                         {eta && <span className="me-1 font-normal opacity-75">{eta}</span>}
                                         {b.guest_name}
+                                        {holdTag && <span className="ms-1 font-normal opacity-80">· {holdTag}</span>}
                                       </span>
                                       {etd && (e - s) >= 2 && (
                                         <span className="ms-auto shrink-0 font-normal opacity-75">{etd}</span>
@@ -1457,6 +1506,8 @@ export default function TapeChart() {
         <span className="flex items-center gap-1.5">
           <Badge tone="sky">{t("Confirmed")}</Badge>
           <Badge tone="brand">{t("Checked in")}</Badge>
+          <Badge tone="zinc" className="border border-dashed border-control-strong">{t("Held")}</Badge>
+          <Badge tone="amber">{t("Pending Payment")}</Badge>
         </span>
         <span className="flex items-center gap-1">
           <Star className="size-3 fill-amber-400 text-amber-400" /> {t("VIP")}
@@ -1616,6 +1667,114 @@ export default function TapeChart() {
                 <dd className="font-semibold tabular-nums">{sel.check_out_date}</dd>
               </div>
             </dl>
+
+            {isSelectedHold && (
+              <div className="space-y-3 rounded-lg border border-dashed border-control-strong bg-subtle/60 p-3">
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="font-semibold text-ink">
+                    {sel.status === "Held" ? t("Held reservation") : t("Pending payment hold")}
+                  </span>
+                  {sel.hold_expires_on && (
+                    <span className="text-xs font-medium text-secondary-ink tabular-nums">
+                      {t("Held · until {time}", { time: holdUntilHHMM(sel.hold_expires_on) })}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    className="min-h-11 md:min-h-9"
+                    disabled={busy}
+                    onClick={() =>
+                      act(() =>
+                        call("kamra.api.confirm_pending_reservation", {
+                          reservation: sel.name,
+                        }),
+                      )
+                    }
+                  >
+                    <CheckCircle2 className="size-4" aria-hidden />
+                    {t("Confirm hold")}
+                  </Button>
+                  {holdCheckInDue && (
+                    <Button
+                      variant="outline"
+                      className="min-h-11 md:min-h-9"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true)
+                        setError(null)
+                        try {
+                          await call("kamra.api.confirm_pending_reservation", {
+                            reservation: sel.name,
+                          })
+                          const targetName = sel.name
+                          setSel(null)
+                          load()
+                          setCheckingIn(targetName)
+                        } catch (e) {
+                          setError(serverError(e))
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                    >
+                      <LogIn className="size-4" aria-hidden />
+                      {t("Confirm & check in")}
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    className="min-h-11 md:min-h-9"
+                    disabled={busy}
+                    aria-expanded={extendOpen}
+                    onClick={() => {
+                      setExtendOpen((prev) => !prev)
+                      setError(null)
+                    }}
+                  >
+                    <Clock className="size-4" aria-hidden />
+                    {t("Extend hold")}
+                  </Button>
+                </div>
+                {extendOpen && (
+                  <div className="flex flex-wrap items-end gap-2 pt-1">
+                    <label className="min-w-0 flex-1">
+                      <span className="mb-1 block text-xs font-medium text-secondary-ink">
+                        {t("Hold until")}
+                      </span>
+                      <input
+                        type="datetime-local"
+                        className={cn(inputCls, "min-h-11 sm:min-h-9")}
+                        value={extendUntil}
+                        onChange={(e) => setExtendUntil(e.target.value)}
+                      />
+                    </label>
+                    <Button
+                      className="min-h-11 sm:min-h-9"
+                      disabled={busy || !extendUntil}
+                      onClick={() =>
+                        act(() =>
+                          call("kamra.api.extend_hold", {
+                            reservation: sel.name,
+                            hold_expires_on: formatHoldExpiryForServer(extendUntil),
+                          }),
+                        )
+                      }
+                    >
+                      {t("Save expiry")}
+                    </Button>
+                  </div>
+                )}
+                <CancelPanel
+                  row={{ name: sel.name, status: sel.status }}
+                  property={getCurrentProperty()}
+                  reload={() => {
+                    setSel(null)
+                    load()
+                  }}
+                />
+              </div>
+            )}
 
             {/* what the desk can do with it - always visible */}
             <div className="grid grid-cols-2 gap-2" role="group" aria-label={t("Stay actions")}>
@@ -1842,8 +2001,8 @@ function TapeHourly({
                   onClick={() => onOpen(b)}
                   style={{ insetInlineStart: ROOM_COL_W + startOffset(b.from_hour) + 2, width: width(b.from_hour, b.to_hour) - 4 }}
                   className={cn(
-                    "absolute top-2 flex h-9 items-center gap-1 truncate rounded-md px-1.5 text-start text-xs font-medium text-on-solid",
-                    b.status === "Checked In" ? "bg-accent-fill hover:bg-accent-fill-hover" : "bg-info-fill hover:bg-info-fill",
+                    "absolute top-2 flex h-9 items-center gap-1 truncate rounded-md px-1.5 text-start text-xs font-medium",
+                    barToneClass(b.status),
                   )}
                   title={translate("{v0} · {v1}-{v2} · day use", { v0: String(b.guest_name), v1: String(b.from_hour), v2: String(b.to_hour) })}
                 >
