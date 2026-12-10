@@ -341,7 +341,7 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 			explicit_direct_bill[m] += amt
 		elif row_kind in ("company_credit", "direct_bill") and "is_direct_bill" in row:
 			false_direct_bill[m] += amt
-		elif row_kind not in _TRANSFERS:
+		elif row_kind not in _TRANSFERS or ("is_direct_bill" in row and not row.get("is_room_charge")):
 			other_direct[m] += amt
 	covered = defaultdict(Decimal)
 	uncertain = set()
