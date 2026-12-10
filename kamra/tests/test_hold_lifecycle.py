@@ -629,6 +629,7 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 	authz_mod.assert_property_access = lambda prop: None
 	authz_mod.require_it_admin = lambda fn: fn
 	authz_mod.scrub_pin_arguments = lambda fn: fn
+	authz_mod.supervisors_for = lambda *a, **kw: []
 
 	def _require_roles(*req_roles, scope=None, reject_blank_property=False):
 		allowed = set(req_roles) | set(authz_mod.ADMIN)
@@ -811,6 +812,18 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 if not _HAS_FRAPPE:
 
 	class TestHoldLifecycleSiteless(unittest.TestCase):
+		def tearDown(self):
+			import kamra as _kamra_pkg
+
+			for sub in (
+				"api", "reservation_state", "folio", "deposit", "savings", "crs",
+				"authz", "ownership", "labels", "install", "approval_policy",
+				"localization", "masters", "pricing", "day_use", "checkin",
+				"fixed_rate", "rate_calendar",
+			):
+				if f"kamra.{sub}" not in sys.modules and hasattr(_kamra_pkg, sub):
+					delattr(_kamra_pkg, sub)
+
 		"""Siteless tests executing real Kamra modules for K-HOLD (H1-H14 + settings + patch)."""
 
 		FROZEN = dt.datetime(2026, 12, 10, 10, 0, 0)
