@@ -607,17 +607,31 @@ class StayWindowSitelessTest(unittest.TestCase):
 			self.assertEqual(staged["plan"]["repost_total"], 90000)
 
 	def test_r2_p1_a_preview_source_captures_old_dates_before_reprice(self):
-		"""R2 P1-A: amend_stay_preview captures orig check_in/check_out before _reprice_preview mutates doc."""
-		api_src = (ROOT / "kamra" / "api.py").read_text(encoding="utf-8")
-		start = api_src.index("def amend_stay_preview(")
-		end = api_src.index("\ndef _is_tariff_target_plan(", start)
-		body = api_src[start:end]
-		self.assertIn("old_check_in=", body)
-		self.assertIn("old_check_out=", body)
-		self.assertIn("is_pure_extension", body)
+		"""R2 P1-A / R3 P3-2: amend_stay_preview captures orig check_in/check_out before _reprice_preview and forwards them."""
+		import ast
+		tree = ast.parse((ROOT / "kamra" / "api.py").read_text(encoding="utf-8"))
+		fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "amend_stay_preview")
+		orig_line = reprice_line = plan_call = None
+		for node in ast.walk(fn):
+			if isinstance(node, ast.Assign) and ast.unparse(node.value) == "(doc.check_in_date, doc.check_out_date)":
+				orig_line = node.lineno
+			if isinstance(node, ast.Call):
+				func_src = ast.unparse(node.func)
+				if func_src == "_reprice_preview":
+					reprice_line = node.lineno
+				elif func_src == "stay_window.plan":
+					plan_call = node
+		self.assertIsNotNone(orig_line)
+		self.assertIsNotNone(reprice_line)
+		self.assertLess(orig_line, reprice_line)
+		self.assertIsNotNone(plan_call)
+		kw = {k.arg: ast.unparse(k.value) for k in plan_call.keywords}
+		self.assertEqual(kw.get("old_check_in"), "orig_in")
+		self.assertEqual(kw.get("old_check_out"), "orig_out")
 
 	def test_r2_p2_a_pure_extension_helper_and_amend_dates_guard(self):
-		"""R2 P2-A: is_pure_extension detects pure extensions; _amend_dates skips plan/PIN/locks on pure extensions."""
+		"""R2 P2-A / R3 P3-2: is_pure_extension detects pure extensions and gates stay_window.plan/PIN/locks in _amend_dates."""
+		import ast
 		_frappe, modules = _load_stay_window(sql_rows=[])
 		with patch.dict(sys.modules, modules):
 			sw = importlib.import_module("kamra.stay_window")
@@ -627,11 +641,20 @@ class StayWindowSitelessTest(unittest.TestCase):
 			self.assertFalse(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-11", "2031-03-12"))
 			self.assertFalse(sw.is_pure_extension("2031-03-11", "2031-03-13", "2031-03-12", "2031-03-15"))
 
-		api_src = (ROOT / "kamra" / "api.py").read_text(encoding="utf-8")
-		start = api_src.index("def _amend_dates(")
-		end = api_src.index("\n@frappe.whitelist(", start)
-		body = api_src[start:end]
-		self.assertIn("is_pure_extension", body)
+		tree = ast.parse((ROOT / "kamra" / "api.py").read_text(encoding="utf-8"))
+		fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_amend_dates")
+		guard_if = next(
+			(
+				n for n in ast.walk(fn)
+				if isinstance(n, ast.If) and "stay_window.is_pure_extension" in ast.unparse(n.test)
+			),
+			None,
+		)
+		self.assertIsNotNone(guard_if)
+		guarded_src = ast.unparse(guard_if.body)
+		self.assertIn("stay_window.plan", guarded_src)
+		self.assertIn("require_cashier_pin", guarded_src)
+		self.assertIn("stay_window.lock_stay_folios", guarded_src)
 
 	def test_r2_p2_b_discover_stay_folios_handles_tuple_sql_stub(self):
 		"""R2 P2-B: _discover_stay_folios handles tuple rows like [(0,)] from siteless harnesses."""

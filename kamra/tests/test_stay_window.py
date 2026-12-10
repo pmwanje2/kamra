@@ -871,9 +871,15 @@ class TestStayWindowCore(AuditTestCase):
 		frappe.db.set_value("Property", PROP, "require_cashier_pin", 1)
 		frappe.clear_document_cache("Property", PROP)
 
-		pv = api.amend_stay_preview(res.name, d(-1), d(2))
-		self.assertIsNone(pv["billed_nights"])
-		api.amend_stay(res.name, d(-1), d(2), confirm_price=1)
+		# R3 P3-3: run as Front Desk (non-Administrator, no PIN configured) so require_cashier_pin would fire on regression
+		desk = ensure_user("ut-ks1-r3-desk@kamra.local", ["Front Desk"])
+		frappe.set_user(desk)  # nosemgrep: frappe-setuser -- test non-admin Front Desk extension
+		try:
+			pv = api.amend_stay_preview(res.name, d(-1), d(2))
+			self.assertIsNone(pv["billed_nights"])
+			api.amend_stay(res.name, d(-1), d(2), confirm_price=1)
+		finally:
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore
 		self.assertEqual(len(frappe.get_doc("Folio", bill.name).charges), charges_before)
 
 		# Also verify night_audit.auto_extend_departures extends without PIN error on a due-out orphan stay
