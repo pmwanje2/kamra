@@ -6472,7 +6472,8 @@ def run_night_audit(property: str, business_date: str | None = None,
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
 	# Night audit is a front-desk / night-auditor ritual, not admin-only.
 	from kamra.folio import run_night_audit as _run
-	from kamra.night_audit import record_run
+	from kamra.night_audit import assert_can_close_day, record_run
+	assert_can_close_day(property)
 	evidence = {"expected_evidence": expected_evidence} if expected_evidence is not None else {}
 	if gl_variance_fingerprint is not None:
 		evidence["gl_variance_fingerprint"] = gl_variance_fingerprint

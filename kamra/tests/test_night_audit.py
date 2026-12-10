@@ -1289,9 +1289,12 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		                        check_out or d(2), status="Checked In",
 		                        room=self.rooms[room], **kw)
 
-	def open_till(self):
+	def open_till(self, user: str | None = None):
 		from kamra import cashier
-		return cashier.open_session(PROP_A, opening_float=500)["name"]
+		session = cashier.open_session(PROP_A, opening_float=500)["name"]
+		if user:
+			frappe.db.set_value("Cashier Session", session, "user", user)
+		return session
 
 	def outlet(self):
 		outlet = frappe.db.get_value("POS Outlet", {"property": PROP_A,
@@ -1354,7 +1357,8 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertTrue(run["has_pack"])
 
 	def test_open_till_blocks_until_acknowledged_with_a_reason(self):
-		session = self.open_till()
+		cashier_user = ensure_user("ut.audit.cashier@test.local", ["Front Desk"])
+		session = self.open_till(user=cashier_user)
 		c = self.checks()["open_tills"]
 		self.assertEqual((c["severity"], c["count"]), ("block", 1))
 		self.assertEqual(c["items"][0]["session"], session)
@@ -1973,7 +1977,8 @@ class NightAuditChecklistTestCase(AuditTestCase):
 
 	def test_end_of_day_resumes_acknowledges_and_runs_from_the_draft(self):
 		from kamra import night_audit
-		self.open_till()
+		cashier_user = ensure_user("ut.audit.cashier@test.local", ["Front Desk"])
+		self.open_till(user=cashier_user)
 		s = night_audit.eod_session(PROP_A)
 		self.assertEqual(s["status"], "Draft")
 		self.assertEqual(s["current_step"], 1)

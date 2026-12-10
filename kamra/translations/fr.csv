@@ -3437,3 +3437,8 @@ Billed nights fall outside the new dates. Confirm the date change before continu
 Consumed package allowance ({0}: {1}) will be posted to the bill as an overage charge.,Le crédit de forfait consommé ({0} : {1}) sera imputé sur la facture en supplément.
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Le supplément de forfait ({0} : {1}) sera déplacé au {2} pour correspondre au séjour raccourci.
 Service Night,Nuitée de séjour
+Front Desk May Close Day,La réception peut clôturer la journée
+"KMR-NA-001: Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin. Nothing was changed.","KMR-NA-001 : Lever un contrôle bloquant de fin de journée nécessite un auditeur de nuit, le service financier ou un administrateur hôtel. Rien n'a été modifié."
+"KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.",KMR-NA-002 : Vous ne pouvez pas valider votre propre caisse ouverte. Fermez-la ou demandez à un autre auditeur de nuit.
+KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003 : Clôturer la journée nécessite un auditeur de nuit dans cet hôtel.
+"KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004 : Un assistant automatisé ne peut pas lever un contrôle bloquant de fin de journée. Demandez à un auditeur de nuit, au service financier ou à un administrateur hôtel de le vérifier et de le valider à l'écran de l'hôtel. Rien n'a été modifié."
