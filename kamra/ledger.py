@@ -567,7 +567,7 @@ def save_folio(folio_doc, session: str | None = None) -> None:
 SECURITY_DEPOSIT_REFUND_SOURCE = "Security Deposit Refund"
 OPENING_DEPOSIT = "Opening deposit (prior system)"
 VERIFIED_ADVANCE_PREFIX = "Verified advance receipt: "
-UNVERIFIED_ADVANCE = "Advance origin requires reconciliation"
+UNVERIFIED_ADVANCE = "Unverified advance origin"
 VERIFIED_PAYOUT = "Verified payment refund"
 
 
@@ -607,10 +607,10 @@ def _backfill_payment_provenance():
 		WHERE e.source_doctype='Folio Payment' AND (
 		    (e.credit>0 AND e.ledger='Deposit' AND IFNULL(e.session,'')=''
 		     AND fp.payment_kind='Advance' AND IFNULL(fp.repost_of,'')='' AND IFNULL(fp.transfer_group_key,'')=''
-		     AND e.description LIKE 'Advance %%' AND e.description != %(unverified)s)
+		     AND e.description LIKE 'Advance %%')
 		    OR (e.debit>0 AND IFNULL(e.reversal_of,'')='' AND LENGTH(fp.correction_signature)=64 AND IFNULL(e.description,'')!=%(payout)s)
 		) ORDER BY e.folio, e.name""",
-		{"unverified": UNVERIFIED_ADVANCE, "payout": VERIFIED_PAYOUT},
+		{"payout": VERIFIED_PAYOUT},
 		as_dict=True,
 	)
 	last_folio = None
