@@ -1468,5 +1468,7 @@
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Anda tidak dapat menyetujui laci kas terbuka milik Anda sendiri. Tutup laci kas tersebut atau minta auditor malam lain.",
   "Closing the day needs a Night Auditor on this hotel.": "Menutup hari memerlukan Auditor Malam di hotel ini.",
   "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Selesaikan {n} pemeriksaan yang memblokir, atau minta Auditor Malam, Keuangan, atau Admin Hotel untuk memberikan pengecualian.",
-  "Review": "Tinjau"
+  "Review": "Tinjau",
+  "No public rate": "Tidak ada tarif publik",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · tersisa {v2} · {v3}"
 }

@@ -7907,5 +7907,7 @@
   "Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin.": "Ignorar uma verificação bloqueante do fechamento do dia exige um Auditor Noturno, Finanças ou Administrador do hotel.",
   "You can't acknowledge your own open till. Close it, or ask another night auditor.": "Você não pode aprovar o seu próprio caixa aberto. Feche-o ou peça a outro auditor noturno.",
   "Closing the day needs a Night Auditor on this hotel.": "Fechar o dia exige um Auditor Noturno neste hotel.",
-  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Resolva {n} verificação(ões) bloqueante(s) ou peça a um Auditor Noturno, Finanças ou Administrador do hotel para autorizar a exceção."
+  "Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.": "Resolva {n} verificação(ões) bloqueante(s) ou peça a um Auditor Noturno, Finanças ou Administrador do hotel para autorizar a exceção.",
+  "No public rate": "Sem tarifa pública",
+  "{v0} · {v1} · {v2} left · {v3}": "{v0} · {v1} · {v2} disponíveis · {v3}"
 }

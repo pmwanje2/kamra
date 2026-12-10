@@ -240,3 +240,4 @@ Front Desk May Close Day,Maaaring Isara ng Front Desk ang Araw
 "KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.","KMR-NA-002: Hindi mo maaaring kumpirmahin ang sarili mong bukas na kaha. Isara ito, o magpatulong sa ibang night auditor."
 KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Kailangan ng Night Auditor upang isara ang araw sa hotel na ito.
 "KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Hindi maaaring lampasan ng automated assistant ang nakaharang na pagsusuri sa End of Day. Humiling sa Night Auditor, Finance o Hotel Admin na suriin at kumpirmahin ito sa screen ng hotel. Walang binago."
+No public rate,Walang pampublikong presyo
