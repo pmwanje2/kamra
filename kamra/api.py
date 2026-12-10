@@ -2313,7 +2313,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 			if pay.get("exchange_rate") and (pay.get("currency") or "").upper() == req_ccy:
 				rate = float(pay.exchange_rate)
 				rate_date = pay.get("exchange_rate_date")
-				home_amt = fx_to_home(fx_refund, rate, get_currency_precision(home))
+				home_amt = fx_to_home(fx_refund, rate, get_currency_precision(home), fx_places=fx_places)
 			else:
 				r = payment_rate(doc.property, req_ccy, fx_refund)
 				rate = r["rate"]

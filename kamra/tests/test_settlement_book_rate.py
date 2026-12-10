@@ -5,10 +5,11 @@ import json
 import sys
 import unittest
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from kamra.tests.test_fx_erp_rounding_parity import make_frappe_flt
 from kamra.tests.test_v280_carrier_contract import functions
 
 
@@ -50,12 +51,14 @@ class BookRateTests(unittest.TestCase):
 		def add_days(day, days):
 			return str(date.fromisoformat(str(day)) + timedelta(days=days))
 
+		frappe_flt = make_frappe_flt()
+		self.flt = frappe_flt
 		frappe = SimpleNamespace(get_all=lookup, throw=throw, ValidationError=ValueError, _=str,
 		                         db=SimpleNamespace(exists=lambda *a: True, get_value=lambda *a, **k: self.desk))
 		ns = dict(frappe=frappe, get_business_date=lambda p: self.day, home_currency=lambda p: "UGX",
 		          property_currency=lambda p: "UGX", _settlement_window=lambda: self.window, _fx_stale_window=lambda: self.window,
 		          workflow_state_field=lambda dt: "state", getdate=lambda d: date.fromisoformat(str(d)),
-		          add_days=add_days, flt=float, Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP,
+		          add_days=add_days, flt=frappe_flt, Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP,
 		          minor_unit=lambda p: Decimal(1), _EXCHANGE_STORAGE_LIMIT=10**12,
 		          _posting_currencies=lambda *a: set(self.book), hashlib=hashlib, json=json)
 		load_functions("pricing.py", "_dec posting_fx_rate", ns)
@@ -63,7 +66,7 @@ class BookRateTests(unittest.TestCase):
 		load_functions("pos_interface.py", "_convert_to_home", ns)
 		self.fn = SimpleNamespace(**ns)
 		self.enterContext(patch.dict(sys.modules, {
-			"frappe": frappe, "frappe.utils": SimpleNamespace(add_days=add_days),
+			"frappe": frappe, "frappe.utils": SimpleNamespace(add_days=add_days, flt=frappe_flt),
 			"babel.numbers": SimpleNamespace(get_currency_precision=lambda c: 0 if c == "UGX" else 2),
 			"kamra.ledger": self.fn, "kamra.business_date": self.fn,
 			"kamra.cashier": SimpleNamespace(cashier_allowed_modes=lambda p: self.allowed),
@@ -111,7 +114,7 @@ class BookRateTests(unittest.TestCase):
 			for amount in range(1, 1001):
 				q = self.quote(code, amount)
 				self.assertEqual(q["rate"], float(rate))
-				self.assertEqual(q["home_amount"], (rate * amount).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+				self.assertEqual(q["home_amount"], self.flt(self.flt(amount, 2) * self.flt(rate, 9), 0))
 
 	def test_missing(self):
 		del self.book["USD"]
