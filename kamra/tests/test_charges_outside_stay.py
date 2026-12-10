@@ -12,6 +12,7 @@ Covers K3-09 and K3-10 (siteless unit tests + MariaDB/Frappe bench integration t
 
 from __future__ import annotations
 
+import ast
 import csv
 import datetime as dt
 import importlib
@@ -120,6 +121,23 @@ def _orphan_sql_row(**overrides):
 
 
 class TestChargesOutsideStaySiteless(unittest.TestCase):
+	def setUp(self):
+		super().setUp()
+		self._saved_sys_modules = dict(sys.modules)
+		self._saved_kamra_attrs = dict(kamra.__dict__)
+
+	def tearDown(self):
+		for key in list(sys.modules):
+			if key not in self._saved_sys_modules:
+				sys.modules.pop(key, None)
+		sys.modules.update(self._saved_sys_modules)
+		for key in list(kamra.__dict__):
+			if key not in self._saved_kamra_attrs:
+				delattr(kamra, key)
+		for key, val in self._saved_kamra_attrs.items():
+			setattr(kamra, key, val)
+		super().tearDown()
+
 	def _load_night_audit(self, *, sql_rows=None, block_setting=1, user="auditor@cedarridge.test",
 	                      roles=None, agent_origin=False):
 		class _HarnessValError(Exception):
@@ -132,23 +150,23 @@ class TestChargesOutsideStaySiteless(unittest.TestCase):
 		roles = list(roles or ["Night Auditor"])
 		captured_sql: list[str] = []
 
-		frappe = ModuleType("frappe")
-		frappe.ValidationError = _HarnessValError
-		frappe.PermissionError = _HarnessPermError
-		frappe.TimestampMismatchError = type("TimestampMismatchError", (Exception,), {})
-		frappe.DoesNotExistError = type("DoesNotExistError", (Exception,), {})
-		frappe.DuplicateEntryError = type("DuplicateEntryError", (Exception,), {})
-		frappe._ = lambda s: s
-		frappe._dict = _AttrDict
-		frappe.session = SimpleNamespace(user=user)
-		frappe.flags = _AttrDict(kamra_agent_call=agent_origin)
-		frappe.local = SimpleNamespace(response={}, message_log=[])
-		frappe.whitelist = lambda *a, **kw: (lambda fn: fn)
-		frappe.get_roles = lambda u=None: list(roles)
-		frappe.has_permission = lambda *a, **kw: True
-		frappe.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False)
-		frappe.throw = lambda msg, exc=None, title=None: (_ for _ in ()).throw((exc or _HarnessValError)(msg))
-		frappe.get_all = lambda *a, **kw: []
+		frappe_mod = ModuleType("frappe")
+		frappe_mod.ValidationError = _HarnessValError
+		frappe_mod.PermissionError = _HarnessPermError
+		frappe_mod.TimestampMismatchError = type("TimestampMismatchError", (Exception,), {})
+		frappe_mod.DoesNotExistError = type("DoesNotExistError", (Exception,), {})
+		frappe_mod.DuplicateEntryError = type("DuplicateEntryError", (Exception,), {})
+		frappe_mod._ = lambda s: s
+		frappe_mod._dict = _AttrDict
+		frappe_mod.session = SimpleNamespace(user=user)
+		frappe_mod.flags = _AttrDict(kamra_agent_call=agent_origin)
+		frappe_mod.local = SimpleNamespace(response={}, message_log=[])
+		frappe_mod.whitelist = lambda *a, **kw: (lambda fn: fn)
+		frappe_mod.get_roles = lambda u=None: list(roles)
+		frappe_mod.has_permission = lambda *a, **kw: True
+		frappe_mod.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False)
+		frappe_mod.throw = lambda msg, exc=None, title=None: (_ for _ in ()).throw((exc or _HarnessValError)(msg))
+		frappe_mod.get_all = lambda *a, **kw: []
 
 		def _sql(query, params=None, as_dict=False):
 			captured_sql.append(query)
@@ -156,7 +174,7 @@ class TestChargesOutsideStaySiteless(unittest.TestCase):
 				return list(sql_rows)
 			return []
 
-		frappe.db = SimpleNamespace(
+		frappe_mod.db = SimpleNamespace(
 			sql=_sql,
 			get_value=lambda dt_name, name, field=None, as_dict=False, for_update=False: (
 				"201" if dt_name == "Room" else (name if field == "full_name" else None)
@@ -221,7 +239,7 @@ class TestChargesOutsideStaySiteless(unittest.TestCase):
 		bd_mod.ensure_business_date = lambda p: "2031-05-10"
 
 		stubs = {
-			"frappe": frappe,
+			"frappe": frappe_mod,
 			"frappe.utils": frappe_utils,
 			"kamra.audit_run_access": audit_run_access,
 			"kamra.authz": authz_mod,
@@ -347,6 +365,33 @@ class TestChargesOutsideStaySiteless(unittest.TestCase):
 			self.assertEqual(chk_off["count"], 1)
 			self.assertEqual(na.open_blockers([chk_off]), [])
 
+	def test_p1_2_check_charges_outside_stay_uses_static_sql_no_format_injection(self):
+		"""Semgrep frappe-sql-format-injection guard: check_charges_outside_stay must pass a static SQL literal."""
+		src = (ROOT / "kamra" / "night_audit.py").read_text(encoding="utf-8")
+		tree = ast.parse(src)
+		fn = next(
+			node for node in tree.body
+			if isinstance(node, ast.FunctionDef) and node.name == "check_charges_outside_stay"
+		)
+		sql_calls = [
+			node for node in ast.walk(fn)
+			if isinstance(node, ast.Call)
+			and isinstance(node.func, ast.Attribute)
+			and node.func.attr == "sql"
+		]
+		self.assertTrue(sql_calls, "Expected at least one frappe.db.sql call in check_charges_outside_stay")
+		for call in sql_calls:
+			first_arg = call.args[0] if call.args else None
+			self.assertIsInstance(
+				first_arg,
+				ast.Constant,
+				"frappe.db.sql in check_charges_outside_stay must receive a static string literal (no f-string/.format)",
+			)
+			self.assertIsInstance(first_arg.value, str)
+			# Ensure REGEXP uses single braces (not accidentally escaped double braces from an old f-string)
+			self.assertNotIn("{{", first_arg.value)
+			self.assertNotIn("}}", first_arg.value)
+
 	def test_ks3_backend_translations_complete_and_white_label(self):
 		required_strings = [
 			"Billed nights outside the stay",
@@ -354,6 +399,14 @@ class TestChargesOutsideStaySiteless(unittest.TestCase):
 			"Unused billed night outside stay window reversed",
 			"Unused-night recovery only applies to active or checked-out reservations.",
 			"Nights must be 'tonight', 'entire', or a positive number.",
+			"Could not record the advance-bill audit log. The posting was rolled back. Try again.",
+			"Could not record the void audit log. The void was rolled back. Try again.",
+			"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.",
+			"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.",
+			"A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.",
+			"Billed nights fall outside the stay dates. Confirm the reversal before continuing.",
+			"A reason is required to reverse an audited night. It goes on the record.",
+			"Supervisor PIN is required to reverse an audited night.",
 		]
 		for lang in ("ar", "de", "es", "fil", "fr", "id", "pt", "zh"):
 			csv_path = TRANSLATIONS_DIR / f"{lang}.csv"
@@ -388,7 +441,7 @@ if _bench_frappe is not None:
 	PROP = "UT Cedar Ridge EOD Orphan Hotel"
 	AUDITOR = "ks3-auditor@cedarridge.test"
 	DESK = "ks3-eod-desk@cedarridge.test"
-	_MODULES = ("kamra.folio", "kamra.business_date", "kamra.ledger", "kamra.night_audit")
+	_MODULES = ("kamra.folio", "kamra.business_date", "kamra.ledger")
 
 	class TestChargesOutsideStayBench(AuditTestCase):
 		properties = (PROP,)

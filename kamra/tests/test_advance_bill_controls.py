@@ -54,6 +54,10 @@ class _QueryDeadlockError(Exception):
 	pass
 
 
+class _QueryTimeoutError(Exception):
+	pass
+
+
 class _TimestampMismatchError(Exception):
 	pass
 
@@ -264,26 +268,27 @@ def _make_ledger_env(
 		"webhooks": [],
 	}
 
-	frappe = ModuleType("frappe")
-	frappe.ValidationError = _ValidationError
-	frappe.PermissionError = _PermissionError
-	frappe.QueryDeadlockError = _QueryDeadlockError
-	frappe.TimestampMismatchError = _TimestampMismatchError
-	frappe._ = lambda text: text
-	frappe._dict = _AttrDict
-	frappe.session = SimpleNamespace(user=user)
-	frappe.flags = _AttrDict(kamra_agent_call=agent_origin)
-	frappe.local = SimpleNamespace(response={}, message_log=[])
-	frappe.whitelist = lambda *a, **kw: (lambda fn: fn)
-	frappe.clear_messages = lambda: None
-	frappe.generate_hash = lambda length=8: "abcd1234"[:length]
-	frappe.log_error = lambda *a, **kw: None
+	frappe_mod = ModuleType("frappe")
+	frappe_mod.ValidationError = _ValidationError
+	frappe_mod.PermissionError = _PermissionError
+	frappe_mod.QueryDeadlockError = _QueryDeadlockError
+	frappe_mod.QueryTimeoutError = _QueryTimeoutError
+	frappe_mod.TimestampMismatchError = _TimestampMismatchError
+	frappe_mod._ = lambda text: text
+	frappe_mod._dict = _AttrDict
+	frappe_mod.session = SimpleNamespace(user=user)
+	frappe_mod.flags = _AttrDict(kamra_agent_call=agent_origin)
+	frappe_mod.local = SimpleNamespace(response={}, message_log=[], form_dict={})
+	frappe_mod.whitelist = lambda *a, **kw: (lambda fn: fn)
+	frappe_mod.clear_messages = lambda: None
+	frappe_mod.generate_hash = lambda length=8: "abcd1234"[:length]
+	frappe_mod.log_error = lambda *a, **kw: None
 
 	def _throw(msg, exc=None, title=None):
 		raise (exc or _ValidationError)(msg)
 
-	frappe.throw = _throw
-	frappe.get_roles = lambda u=None: list(user_roles.get(u or frappe.session.user, []))
+	frappe_mod.throw = _throw
+	frappe_mod.get_roles = lambda u=None: list(user_roles.get(u or frappe_mod.session.user, []))
 
 	def _has_perm(dt_name, ptype="read", doc=None, user=None):
 		if dt_name == "Folio":
@@ -292,8 +297,8 @@ def _make_ledger_env(
 			return bool(can_read_folio)
 		return True
 
-	frappe.has_permission = _has_perm
-	frappe.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False)
+	frappe_mod.has_permission = _has_perm
+	frappe_mod.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False)
 
 	def _get_doc(dt_name, name=None, for_update=False):
 		if dt_name == "Reservation" and name == res.name:
@@ -306,8 +311,8 @@ def _make_ledger_env(
 			return _AttrDict(name=name, code=name, label="Half Board", price_per_adult=meal_amount / max(res.adults or 1, 1), price_per_child=0)
 		return _AttrDict(doctype=dt_name, name=name, property=prop, charges=[])
 
-	frappe.get_doc = _get_doc
-	frappe.get_cached_doc = lambda dt_name, name: _AttrDict(
+	frappe_mod.get_doc = _get_doc
+	frappe_mod.get_cached_doc = lambda dt_name, name: _AttrDict(
 		name=name,
 		currency=currency,
 		room_levy_percent=levy_percent,
@@ -413,7 +418,7 @@ def _make_ledger_env(
 			folios_store.clear()
 			folios_store.update(fs)
 
-	frappe.db = SimpleNamespace(
+	frappe_mod.db = SimpleNamespace(
 		get_value=_get_value,
 		get_values=_get_values,
 		sql=_sql,
@@ -429,7 +434,7 @@ def _make_ledger_env(
 		after_rollback=SimpleNamespace(_functions=[]),
 		db_type="sqlite",
 	)
-	frappe.get_all = lambda *a, **kw: []
+	frappe_mod.get_all = lambda *a, **kw: []
 
 	frappe_utils = ModuleType("frappe.utils")
 	frappe_utils.add_days = _add_days
@@ -450,12 +455,12 @@ def _make_ledger_env(
 	def _req_pin(p, pin):
 		events["pin_checks"].append((p, pin))
 		if require_cashier_pin and not pin:
-			frappe.throw("Cashier PIN required.")
+			frappe_mod.throw("Cashier PIN required.")
 
 	def _verify_sup(p, sup_user, sup_pin, **kw):
 		events["supervisor_checks"].append((p, sup_user, sup_pin, kw))
 		if sup_pin != "4321":
-			frappe.throw("Invalid supervisor PIN.")
+			frappe_mod.throw("Invalid supervisor PIN.")
 		return sup_user
 
 	authz_mod.require_cashier_pin = _req_pin
@@ -489,7 +494,7 @@ def _make_ledger_env(
 	shares_mod.has_posted_share_nights = lambda *a, **kw: False
 
 	ap_mod = ModuleType("kamra.approval_policy")
-	ap_mod.is_agent_origin = lambda: bool(agent_origin or "Kamra Agent" in frappe.get_roles())
+	ap_mod.is_agent_origin = lambda: bool(agent_origin or "Kamra Agent" in frappe_mod.get_roles())
 
 	def _gate(p, control, legacy_required=True, amount_home=0):
 		if ap_mod.is_agent_origin():
@@ -530,14 +535,14 @@ def _make_ledger_env(
 	@contextmanager
 	def _payment_savepoint():
 		pt = "sp_test"
-		frappe.db.savepoint(pt)
+		frappe_mod.db.savepoint(pt)
 		try:
 			yield
 		except Exception:
-			frappe.db.rollback(save_point=pt)
+			frappe_mod.db.rollback(save_point=pt)
 			raise
 		finally:
-			frappe.db.release_savepoint(pt)
+			frappe_mod.db.release_savepoint(pt)
 
 	folio_mod.payment_savepoint = _payment_savepoint
 
@@ -658,10 +663,21 @@ def _make_ledger_env(
 	babel_numbers = ModuleType("babel.numbers")
 	babel_numbers.get_currency_precision = lambda ccy: {"UGX": 0, "USD": 2, "KWD": 3}.get(ccy, 2)
 
+	pricing_mod = ModuleType("kamra.pricing")
+	pricing_mod._minor_unit = lambda ccy: {"UGX": 0, "USD": 2, "KWD": 3}.get(ccy, 2)
+	pricing_mod.property_currency = lambda p: currency
+	pricing_mod.round_rate_amount = lambda amt, *a, **kw: Decimal(str(amt))
+
+	loc_mod = ModuleType("kamra.localization")
+	loc_mod.pack_for = lambda p: SimpleNamespace(
+		locale=lambda prop_doc=None: {"currency_symbol": f"{currency} "}
+	)
+	loc_mod.money_text = lambda p, amt: f"{currency} {float(amt or 0):,.0f}"
+
 	stubs = {
 		"babel": babel_mod,
 		"babel.numbers": babel_numbers,
-		"frappe": frappe,
+		"frappe": frappe_mod,
 		"frappe.utils": frappe_utils,
 		"kamra.authz": authz_mod,
 		"kamra.crs": crs_mod,
@@ -674,12 +690,30 @@ def _make_ledger_env(
 		"kamra.folio": folio_mod,
 		"kamra.routing": routing_mod,
 		"kamra.packages": pkg_mod,
+		"kamra.pricing": pricing_mod,
+		"kamra.localization": loc_mod,
 		"kamra.api": api_mod,
 	}
 	return res, stubs, events, charges_store, folios_store
 
 
 class TestAdvanceBillControlsSiteless(unittest.TestCase):
+	def setUp(self):
+		super().setUp()
+		self._saved_sys_modules = dict(sys.modules)
+		self._saved_kamra_attrs = dict(kamra.__dict__)
+
+	def tearDown(self):
+		for key in list(sys.modules):
+			if key not in self._saved_sys_modules:
+				sys.modules.pop(key, None)
+		sys.modules.update(self._saved_sys_modules)
+		for key in list(kamra.__dict__):
+			if key not in self._saved_kamra_attrs:
+				delattr(kamra, key)
+		for key, val in self._saved_kamra_attrs.items():
+			setattr(kamra, key, val)
+		super().tearDown()
 	# K3-01
 	def test_k3_01_force_advance_bill_writes_strict_audit_log(self):
 		res, stubs, events, _, _ = _make_ledger_env(
@@ -714,9 +748,14 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 		)
 		with _isolated_kamra_modules(stubs, ("kamra.stay_window", "kamra.ledger")) as mods:
 			ledger = mods["kamra.ledger"]
-			with self.assertRaises(RuntimeError):
+			with self.assertRaises(_ValidationError) as ctx:
 				ledger.force_advance_bill(res.name, nights="tonight")
 
+		msg = str(ctx.exception)
+		self.assertNotIn("KMR-PIN-500", msg)
+		self.assertNotIn("PIN operation", msg)
+		self.assertIn("audit log", msg.lower())
+		self.assertIn("rolled back", msg.lower())
 		self.assertEqual(charges_store, [], "Failed strict audit log must roll back posted folio charges")
 		self.assertEqual(folios_store["FOLIO-CR-001"]["balance"], 0.0)
 		self.assertTrue(events["rollbacks"], "Expected savepoint rollback on strict log failure")
@@ -903,7 +942,7 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 			self.assertTrue(done["reversed"])
 			self.assertEqual(done["approver"], "finance@cedarridge.test")
 
-		# 4. Closed / invoiced folio -> KMR-STAY-003
+		# 4a. Closed / invoiced folio -> KMR-STAY-003 with accurate recovery wording (no "change the dates")
 		closed_orphan = _charge_row(name="FC-CL-10", stay_date="2031-05-10", posting_date="2031-05-08")
 		res, stubs, events, _, _ = _make_ledger_env(
 			reservation={"check_in_date": "2031-05-05", "check_out_date": "2031-05-10", "status": "Checked Out"},
@@ -935,8 +974,87 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 					res.name, confirm_reversal=tok, reason="Try closed",
 					supervisor_user="finance@cedarridge.test", supervisor_pin="4321", dry_run=0,
 				)
-			self.assertIn("KMR-STAY-003", str(ctx.exception))
+			msg = str(ctx.exception)
+			self.assertIn("KMR-STAY-003", msg)
+			self.assertNotIn("change the dates", msg.lower())
+			self.assertNotIn("new dates", msg.lower())
+			self.assertIn("credit note", msg.lower())
 			self.assertEqual(events["void_charges_calls"], [])
+
+		# 4b. Closed folio without invoice_number -> KMR-STAY-003 without "change the dates"
+		res, stubs, events, _, _ = _make_ledger_env(
+			reservation={"check_in_date": "2031-05-05", "check_out_date": "2031-05-10", "status": "Checked Out"},
+			business_date="2031-05-10",
+			folio_charges=[closed_orphan],
+			folios={
+				"FOLIO-CR-001": {
+					"name": "FOLIO-CR-001",
+					"property": "Cedar Ridge Hotel",
+					"reservation": "RES-CR-001",
+					"folio_type": "Guest",
+					"window_no": 1,
+					"status": "Closed",
+					"invoice_number": "",
+					"sales_invoice": "",
+					"balance": 0.0,
+					"grand_total": 400000.0,
+					"guest": "GUEST-CR-1",
+					"guest_name": "Amara Osei",
+				}
+			},
+			user="finance@cedarridge.test",
+		)
+		with _isolated_kamra_modules(stubs, ("kamra.stay_window", "kamra.ledger")) as mods:
+			ledger = mods["kamra.ledger"]
+			tok = ledger.reverse_unused_nights(res.name)["token"]
+			with self.assertRaises(_ValidationError) as ctx:
+				ledger.reverse_unused_nights(
+					res.name, confirm_reversal=tok, reason="Try closed no invoice",
+					supervisor_user="finance@cedarridge.test", supervisor_pin="4321", dry_run=0,
+				)
+			msg = str(ctx.exception)
+			self.assertIn("KMR-STAY-003", msg)
+			self.assertNotIn("change the dates", msg.lower())
+			self.assertNotIn("new dates", msg.lower())
+			self.assertEqual(events["void_charges_calls"], [])
+
+		# 4c. Closed folio caller cannot read -> neutral KMR-STAY-003 without folio/invoice or "new dates"
+		res, stubs, events, _, _ = _make_ledger_env(
+			reservation={"check_in_date": "2031-05-05", "check_out_date": "2031-05-10", "status": "Checked Out"},
+			business_date="2031-05-10",
+			folio_charges=[closed_orphan],
+			folios={
+				"FOLIO-CR-001": {
+					"name": "FOLIO-CR-001",
+					"property": "Cedar Ridge Hotel",
+					"reservation": "RES-CR-001",
+					"folio_type": "Guest",
+					"window_no": 1,
+					"status": "Closed",
+					"invoice_number": "INV-CR-2031-009",
+					"sales_invoice": "",
+					"balance": 0.0,
+					"grand_total": 400000.0,
+					"guest": "GUEST-CR-1",
+					"guest_name": "Amara Osei",
+				}
+			},
+			user="desk@cedarridge.test",
+			can_read_folio=False,
+		)
+		with _isolated_kamra_modules(stubs, ("kamra.stay_window", "kamra.ledger")) as mods:
+			ledger = mods["kamra.ledger"]
+			tok = ledger.reverse_unused_nights(res.name)["token"]
+			with self.assertRaises(_ValidationError) as ctx:
+				ledger.reverse_unused_nights(
+					res.name, confirm_reversal=tok, reason="Try unreadable closed", dry_run=0,
+				)
+			msg = str(ctx.exception)
+			self.assertIn("KMR-STAY-003", msg)
+			self.assertNotIn("INV-CR-2031-009", msg)
+			self.assertNotIn("FOLIO-CR-001", msg)
+			self.assertNotIn("change the dates", msg.lower())
+			self.assertNotIn("new dates", msg.lower())
 
 	# K3-08
 	def test_k3_08_void_folio_charge_audited_night_gate(self):
@@ -955,20 +1073,21 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 			prop = "Cedar Ridge Hotel"
 			bd = "2031-05-10"
 
-			frappe = ModuleType("frappe")
-			frappe.ValidationError = _ValidationError
-			frappe.PermissionError = _PermissionError
-			frappe.QueryDeadlockError = _QueryDeadlockError
-			frappe.TimestampMismatchError = _TimestampMismatchError
-			frappe._ = lambda s: s
-			frappe._dict = _AttrDict
-			frappe.session = SimpleNamespace(user=user)
-			frappe.flags = _AttrDict(kamra_agent_call=agent)
-			frappe.local = SimpleNamespace(response={}, message_log=[])
-			frappe.whitelist = lambda *a, **kw: (lambda fn: fn)
-			frappe.clear_messages = lambda: None
-			frappe.has_permission = lambda *a, **kw: True
-			frappe.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False)
+			frappe_mod = ModuleType("frappe")
+			frappe_mod.ValidationError = _ValidationError
+			frappe_mod.PermissionError = _PermissionError
+			frappe_mod.QueryDeadlockError = _QueryDeadlockError
+			frappe_mod.QueryTimeoutError = _QueryTimeoutError
+			frappe_mod.TimestampMismatchError = _TimestampMismatchError
+			frappe_mod._ = lambda s: s
+			frappe_mod._dict = _AttrDict
+			frappe_mod.session = SimpleNamespace(user=user)
+			frappe_mod.flags = _AttrDict(kamra_agent_call=agent)
+			frappe_mod.local = SimpleNamespace(response={}, message_log=[], form_dict={})
+			frappe_mod.whitelist = lambda *a, **kw: (lambda fn: fn)
+			frappe_mod.clear_messages = lambda: None
+			frappe_mod.has_permission = lambda *a, **kw: True
+			frappe_mod.get_meta = lambda dt_name: SimpleNamespace(has_field=lambda f: False)
 			role_map = {
 				"desk@cedarridge.test": ["Front Desk"],
 				"finance@cedarridge.test": ["Finance"],
@@ -976,12 +1095,12 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 				"agent@cedarridge.test": ["Kamra Agent"],
 			}
 			role_map[user] = list(roles)
-			frappe.get_roles = lambda u=None: list(role_map.get(u or frappe.session.user, []))
+			frappe_mod.get_roles = lambda u=None: list(role_map.get(u or frappe_mod.session.user, []))
 
 			def _throw(msg, exc=None, title=None):
 				raise (exc or _ValidationError)(msg)
 
-			frappe.throw = _throw
+			frappe_mod.throw = _throw
 
 			def _get_value(dt_name, filters, fieldname=None, as_dict=False, for_update=False):
 				if db_err is not None and dt_name == "Folio Charge":
@@ -999,13 +1118,13 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 						return _AttrDict(row) if as_dict else row.get(fieldname)
 				return None
 
-			frappe.db = SimpleNamespace(
+			frappe_mod.db = SimpleNamespace(
 				get_value=_get_value,
 				sql=lambda *a, **kw: [],
 				exists=lambda *a, **kw: False,
 				db_type="sqlite",
 			)
-			frappe.get_all = lambda *a, **kw: []
+			frappe_mod.get_all = lambda *a, **kw: []
 
 			frappe_utils = ModuleType("frappe.utils")
 			frappe_utils.add_days = _add_days
@@ -1028,7 +1147,7 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 
 			def _verify_sup(p, sup_u, sup_p, **kw):
 				if sup_p != "4321":
-					frappe.throw("Invalid supervisor PIN.")
+					frappe_mod.throw("Invalid supervisor PIN.")
 				return sup_u
 
 			authz_mod.verify_supervisor = _verify_sup
@@ -1054,7 +1173,7 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 
 			ledger_mod = ModuleType("kamra.ledger")
 			ledger_mod.require_reason = lambda cat, code, text="", supervisor_pin=None, property=None: (
-				code or text.strip() or frappe.throw("A reason code or reason text is required.")
+				code or text.strip() or frappe_mod.throw("A reason code or reason text is required.")
 			)
 			ledger_mod._currency_places = lambda p: 0
 			ledger_mod._round_currency = lambda v, places=0: float(v)
@@ -1071,7 +1190,7 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 			folio_mod._line_tax = lambda r, amt: Decimal(0)
 
 			ap_mod = ModuleType("kamra.approval_policy")
-			ap_mod.is_agent_origin = lambda: bool(agent or "Kamra Agent" in frappe.get_roles())
+			ap_mod.is_agent_origin = lambda: bool(agent or "Kamra Agent" in frappe_mod.get_roles())
 
 			def _gate(p, control, legacy_required=True, amount_home=0):
 				if ap_mod.is_agent_origin():
@@ -1084,7 +1203,7 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 			ap_mod.record_waiver = lambda g, **kw: waivers.append((g, kw)) or "WAIVER-V1"
 
 			stubs = {
-				"frappe": frappe,
+				"frappe": frappe_mod,
 				"frappe.utils": frappe_utils,
 				"kamra.authz": authz_mod,
 				"kamra.ownership": ownership_mod,
@@ -1105,7 +1224,7 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 					supervisor_pin=supervisor_pin,
 					**({"supervisor_user": supervisor_user} if supervisor_user is not None else {}),
 				)
-				return out, void_calls, waivers, frappe.local.response
+				return out, void_calls, waivers, frappe_mod.local.response
 
 		# 1. Audited night (stay_date < bd AND posting_date < bd) + Front Desk -> REFUSED KMR-STAY-002
 		with self.assertRaises(_ValidationError) as ctx:
@@ -1197,19 +1316,31 @@ class TestAdvanceBillControlsSiteless(unittest.TestCase):
 				self.assertEqual(ctx.exception.args[0], code)
 
 	def test_can_read_folio_never_swallows_snapshot_conflicts(self):
-		for code, msg in ((1020, "Record has changed since last read"), (1213, "Deadlock"), (1205, "Lock wait timeout")):
-			with self.subTest(mariadb_error=code):
+		class _SimulatedOperationalError(Exception):
+			pass
+
+		cases = (
+			("mariadb_1020", RuntimeError(1020, "Record has changed since last read")),
+			("mariadb_1213", RuntimeError(1213, "Deadlock")),
+			("mariadb_1205", RuntimeError(1205, "Lock wait timeout")),
+			("query_timeout_nested_1205", _QueryTimeoutError(_SimulatedOperationalError(1205, "Lock wait timeout exceeded"))),
+			("nested_wrapper_1205", RuntimeError(_SimulatedOperationalError(1205, "Lock wait timeout exceeded"))),
+			("nested_wrapper_1213", RuntimeError(_SimulatedOperationalError(1213, "Deadlock found"))),
+		)
+		for label, err in cases:
+			with self.subTest(conflict=label):
 				_, stubs, _, _, _ = _make_ledger_env()
 
-				def _boom(dt_name, ptype="read", doc=None, user=None):
-					raise RuntimeError(code, msg)
+				def _boom(dt_name, ptype="read", doc=None, user=None, _err=err):
+					raise _err
 
 				stubs["frappe"].has_permission = _boom
 				with _isolated_kamra_modules(stubs, ("kamra.stay_window",)) as mods:
 					sw = mods["kamra.stay_window"]
-					with self.assertRaises(RuntimeError) as ctx:
+					self.assertTrue(sw._is_db_conflict(err), f"_is_db_conflict missed {label}: {err!r}")
+					with self.assertRaises(type(err)) as ctx:
 						sw._can_read_folio("FOLIO-CR-001")
-					self.assertEqual(ctx.exception.args[0], code)
+					self.assertIs(ctx.exception, err)
 
 
 # ── Bench integration tests (Frappe + MariaDB CI) ────────────────────────────
@@ -1325,7 +1456,7 @@ if _bench_frappe is not None:
 			)
 			self.assertEqual(len(logs_after), 1)
 
-		# K3-02
+		# K3-02 + P3-2
 		def test_k3_02_advance_bill_log_failure_rolls_back(self):
 			from kamra import ledger, savings
 
@@ -1337,10 +1468,19 @@ if _bench_frappe is not None:
 					raise RuntimeError("Simulated advance bill log failure")
 				return real_insert(row)
 
+			# Even when a PIN is present on form_dict, it must stay scrubbed while the
+			# caller receives an accurate non-PIN operational error and full rollback.
+			_bench_frappe.local.form_dict["pin"] = "4321"
 			with patch("kamra.savings._insert", side_effect=fail_adv):
-				with self.assertRaises(RuntimeError):
-					ledger.force_advance_bill(res.name, nights="tonight")
+				with self.assertRaises(_bench_frappe.ValidationError) as ctx:
+					ledger.force_advance_bill(res.name, nights="tonight", pin="4321")
 
+			msg = str(ctx.exception)
+			self.assertNotIn("KMR-PIN-500", msg)
+			self.assertNotIn("PIN operation", msg)
+			self.assertIn("audit log", msg.lower())
+			self.assertIn("rolled back", msg.lower())
+			self.assertNotIn("pin", _bench_frappe.local.form_dict)
 			self.assertEqual(
 				_bench_frappe.db.count("Folio Charge", {"reservation": res.name, "charge_type": "Room"}),
 				0,
@@ -1402,6 +1542,23 @@ if _bench_frappe is not None:
 			)
 			self.assertTrue(done2["reversed"])
 
+			# K3-07 + P3-3: Closed folio refuses KMR-STAY-003 with accurate recovery wording (no "change the dates")
+			res3 = make_reservation(PROP, self.rt, d(-2), d(1), status="Checked In", room=self.room2)
+			ledger.force_advance_bill(res3.name, nights="entire")
+			f3 = guest_folio(res3.name)
+			_bench_frappe.db.set_value("Reservation", res3.name, {"check_out_date": TODAY, "status": "Checked Out"})
+			_bench_frappe.db.set_value("Folio", f3, {"status": "Closed", "invoice_number": "INV-CR-CLOSED-01"})
+			dry3 = self._as_user(FINANCE, ledger.reverse_unused_nights, res3.name)
+			with self.assertRaises(_bench_frappe.ValidationError) as ctx3:
+				self._as_user(
+					FINANCE, ledger.reverse_unused_nights, res3.name,
+					confirm_reversal=dry3["token"], reason="Try closed", dry_run=0,
+				)
+			msg3 = str(ctx3.exception)
+			self.assertIn("KMR-STAY-003", msg3)
+			self.assertNotIn("change the dates", msg3.lower())
+			self.assertNotIn("new dates", msg3.lower())
+
 		# K3-08
 		def test_k3_08_void_folio_charge_audited_night_gate(self):
 			from kamra import api
@@ -1439,6 +1596,64 @@ if _bench_frappe is not None:
 				supervisor_user=FINANCE,
 				supervisor_pin="4321",
 			)
+
+		# P3-2: Audited void strict-log failure must roll back cleanly without KMR-PIN-500
+		def test_k3_08_audited_void_strict_log_failure_rolls_back_without_pin_500(self):
+			from kamra import api, savings
+			from kamra import folio as folio_mod
+
+			self._set_business_date(d(-1))
+			res = make_reservation(PROP, self.rt, d(-1), d(2), status="Checked In", room=self.room)
+			folio_mod.post_room_night(res, d(-1))
+			folio_name = guest_folio(res.name)
+			audited_row = _bench_frappe.db.get_value(
+				"Folio Charge", {"parent": folio_name, "charge_type": "Room", "stay_date": d(-1)}, "name"
+			)
+			self._set_business_date(TODAY)
+
+			real_insert = savings._insert
+
+			def fail_void_log(row):
+				if row.get("action_type") == "void_charge":
+					raise RuntimeError("Simulated audited void log failure")
+				return real_insert(row)
+
+			_bench_frappe.local.form_dict["supervisor_pin"] = "4321"
+			with patch("kamra.savings._insert", side_effect=fail_void_log):
+				with self.assertRaises(_bench_frappe.ValidationError) as ctx:
+					self._as_user(
+						FINANCE,
+						api.void_folio_charge,
+						folio_name,
+						audited_row,
+						reason="Finance audited void",
+						supervisor_user=FINANCE,
+						supervisor_pin="4321",
+					)
+			msg = str(ctx.exception)
+			self.assertNotIn("KMR-PIN-500", msg)
+			self.assertNotIn("PIN operation", msg)
+			self.assertIn("audit log", msg.lower())
+			self.assertIn("rolled back", msg.lower())
+			self.assertNotIn("supervisor_pin", _bench_frappe.local.form_dict)
+			self.assertEqual(
+				_bench_frappe.db.count("Folio Charge", {"parent": folio_name, "reversal_of": audited_row}),
+				0,
+			)
+
+		# P3-1: Real Frappe 16 QueryTimeoutError(pymysql.err.OperationalError(1205, ...))
+		def test_p3_1_is_db_conflict_handles_real_frappe_query_timeout_error(self):
+			import pymysql
+			from kamra import api, stay_window
+
+			err = _bench_frappe.QueryTimeoutError(
+				pymysql.err.OperationalError(1205, "Lock wait timeout exceeded; try restarting transaction")
+			)
+			self.assertTrue(stay_window._is_db_conflict(err))
+			self.assertTrue(api._is_snapshot_conflict(err))
+			with patch.object(_bench_frappe, "has_permission", side_effect=err):
+				with self.assertRaises(_bench_frappe.QueryTimeoutError):
+					stay_window._can_read_folio("FOLIO-ANY")
 
 
 if __name__ == "__main__":

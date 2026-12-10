@@ -7,23 +7,31 @@ import * as eod from "../src/lib/eod"
 import { CHECK_FIXES, fixFor } from "../src/lib/eodFixes"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 
-const { session, acknowledge, progress, run } = vi.hoisted(() => {
+const { session, acknowledge, progress, run, isOutsideCheckSpy } = vi.hoisted(() => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: jsdom.window.localStorage })
   return {
     session: vi.fn(),
     acknowledge: vi.fn(),
     progress: vi.fn(),
     run: vi.fn(),
+    isOutsideCheckSpy: vi.fn(),
   }
 })
 
-vi.mock("../src/lib/eod", async (original) => ({
-  ...await original<typeof import("../src/lib/eod")>(),
-  eodSession: session,
-  eodAcknowledge: acknowledge,
-  eodProgress: progress,
-  runNightAudit: run,
-}))
+vi.mock("../src/lib/eod", async (original) => {
+  const actual = await original<typeof import("../src/lib/eod")>()
+  return {
+    ...actual,
+    isChargesOutsideStayCheck: (check?: Parameters<typeof actual.isChargesOutsideStayCheck>[0]) => {
+      isOutsideCheckSpy(check)
+      return actual.isChargesOutsideStayCheck(check)
+    },
+    eodSession: session,
+    eodAcknowledge: acknowledge,
+    eodProgress: progress,
+    runNightAudit: run,
+  }
+})
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ user: "auditor@cedarridge.test" }) }))
 vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({}) }))
 
@@ -120,6 +128,7 @@ it("renders charges_outside_stay check table in EndOfDayWizard with Night Audito
     auto_audit_with_blockers: "Hold and alert",
   })
   await act(async () => root.render(<MemoryRouter><EndOfDayWizard /></MemoryRouter>))
+  expect(isOutsideCheckSpy).toHaveBeenCalled()
   expect(host.textContent).toContain("Billed nights outside the stay")
   expect(host.textContent).toContain("Amara Osei")
   expect(host.textContent).toContain("FOLIO-CR-101")
