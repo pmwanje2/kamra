@@ -6,10 +6,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Existing sites migrate with K-G3 (rooms) and K-E2 (API).
+# Legacy sites pending migration (position_briefing, rooms._compute_insights).
 # Match the individual statement as well as its owner so new queries are still checked.
 LEGACY = {
-	("api.py", "owner_briefing", 'rooms_total = frappe.db.count("Room", {"property": property})'),
 	("api.py", "position_briefing", 'capacity = frappe.db.count("Room", {"property": property})'),
 	("rooms.py", "_compute_insights", "for x in frappe.db.sql("),
 }
@@ -21,6 +20,16 @@ COUNT = re.compile(
 	re.I,
 )
 DENOM_HELPERS = {"occupancy_pct", "pct_of"}
+CASH_SUMMARY_NAMES = {"cash_summary", "cash_summary_v2"}
+CANONICAL_KPI_FUNCTIONS = {"manager_flash", "budget_vs_actual", "_sellable", "owner_briefing"}
+
+
+def _is_canonical_kpi_owner(path: str, fn_name: str) -> bool:
+	return (
+		path == "dashboards.py"
+		or fn_name in CANONICAL_KPI_FUNCTIONS
+		or fn_name.startswith("_owner_briefing")
+	)
 
 
 def _denom_nodes(fn):
@@ -93,6 +102,19 @@ def violations(path, source):
 				):
 					if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:
 						errors.append((fn.name, node.lineno, "posting-day room revenue"))
+			if _is_canonical_kpi_owner(path, fn.name):
+				if isinstance(node, ast.Call):
+					callee = (
+						node.func.attr
+						if isinstance(node.func, ast.Attribute)
+						else getattr(node.func, "id", None)
+					)
+					if callee in CASH_SUMMARY_NAMES:
+						errors.append((fn.name, node.lineno, "cash_summary in KPI consumer"))
+				elif isinstance(node, ast.ImportFrom) and any(
+					alias.name in CASH_SUMMARY_NAMES for alias in node.names
+				):
+					errors.append((fn.name, node.lineno, "cash_summary in KPI consumer"))
 			if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)) or node.value is None:
 				continue
 			expr = ast.unparse(node.value)
@@ -113,8 +135,7 @@ def violations(path, source):
 			if (
 				names.intersection(denom_names)
 				or any(COUNT.search(use) for use in denom_exprs)
-				or path == "dashboards.py"
-				or fn.name in ("manager_flash", "budget_vs_actual", "_sellable")
+				or _is_canonical_kpi_owner(path, fn.name)
 			):
 				if (path, fn.name, lines[node.lineno - 1].strip()) not in LEGACY:
 					errors.append((fn.name, node.lineno, "raw room denominator"))
@@ -243,6 +264,51 @@ class TestSourceGuard(unittest.TestCase):
 				"""def portfolio_dashboard():
 	n = frappe.db.sql("SELECT COUNT(*) FROM `tabRoom` WHERE property=%s")[0][0]
 	return n
+""",
+			)
+		)
+		# K-E2: owner_briefing is no longer in LEGACY and forbids COUNT(Room), cash_summary and posting_date room revenue
+		self.assertFalse(any(owner == "owner_briefing" for _path, owner, _stmt in LEGACY))
+		self.assertTrue(
+			violations(
+				"api.py",
+				"""def owner_briefing(property, date=None):
+	rooms_total = frappe.db.count("Room", {"property": property})
+	return {"rooms_total": rooms_total}
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"api.py",
+				"""def owner_briefing(property, date=None):
+	n = frappe.db.sql("SELECT COUNT(*) FROM `tabRoom` WHERE property=%s")[0][0]
+	return {"rooms_total": n}
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"api.py",
+				"""def owner_briefing(property, date=None):
+	return {"collections": cash_summary(property, date)}
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"api.py",
+				"""def owner_briefing(property, date=None):
+	from kamra.cashier import cash_summary_v2 as till
+	return {"collections": till(property, date)}
+""",
+			)
+		)
+		self.assertTrue(
+			violations(
+				"api.py",
+				"""def owner_briefing(property, date=None):
+	return frappe.db.sql("SELECT SUM(fc.amount) FROM `tabFolio Charge` fc WHERE fc.charge_type = 'Room' AND fc.posting_date BETWEEN %s AND %s")
 """,
 			)
 		)
