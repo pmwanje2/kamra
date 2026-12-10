@@ -625,13 +625,17 @@ export function ControlTieOutCard({
   const presentation = tieOutPresentation(tieout, actions)
   const { items, verified, hiddenCutoff, operationalOnly, available } = presentation
   const gateBlock = blockedCategory && tieout?.close_gate && (tieout.in_balance === true || blockedCategory !== tieout.category)
-  const state = gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state
+  const gateOnly = !blockedCategory && !tieout?.status && (
+    (tieout?.gate_only_decision === "balanced" && tieout.close_gate?.status === "Balanced") ||
+    (tieout?.gate_only_decision === "external-parked" && tieout.close_gate?.status === "Unverified")
+  ) ? tieout.gate_only_decision : undefined
+  const state = gateOnly === "balanced" ? "balanced" : (gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state)
   const timing = gateBlock ? blockedCategory === "2" : presentation.timing
-  const isBalanced = !gateBlock && presentation.isBalanced
-  const tone = gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone
+  const isBalanced = gateOnly === "balanced" || (!gateBlock && presentation.isBalanced)
+  const tone = gateOnly ? (isBalanced ? "green" : "sky") : gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone
   const exceptions = tieout?.close_gate?.voucher_exceptions
   const bills = Array.isArray(exceptions) ? exceptions : []
-  if (!tieout || (!available && !gateBlock)) {
+  if (!tieout || (!available && !gateBlock && !gateOnly)) {
     return (
       <p className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-secondary-ink">
         {saved ? t("Accounting GL control tie-out could not be verified.") : t("Accounting GL control tie-out figures are restricted.")}
@@ -647,7 +651,7 @@ export function ControlTieOutCard({
   const fmt = (n: unknown) => fmtAmount(n, resolvedCurrency, resolvedDigits)
   const fmtWithCur = (n: unknown) => `${resolvedSymbol}${fmt(n)}`
   const isUnverified = state === "unverified"
-  const toneClass = isBalanced ? "border-success-line bg-success-subtle/40"
+  const toneClass = gateOnly === "external-parked" ? "border-line bg-surface" : isBalanced ? "border-success-line bg-success-subtle/40"
     : tone === "amber" ? "border-warning-line bg-warning-subtle/40" : "border-danger-line bg-danger-subtle/40"
   const varianceInk = state === "explained" ? "text-secondary-ink" : timing ? "text-warning-ink" : "text-danger-ink"
   const showBreakdown = state === "variance" && verified &&
@@ -655,11 +659,11 @@ export function ControlTieOutCard({
   const lead = state === "pending_till" ? t("Timing only. It clears when the till closes and its bills post.")
     : state === "pending_merge" ? t("Timing only. It clears when the POS merge finishes.")
     : state === "merge_failed" ? t("The POS merge failed. Retry it; the difference then clears.") : null
-  const StateIcon = isBalanced ? CheckCircle2 : timing ? Clock : TriangleAlert
+  const StateIcon = gateOnly || isBalanced ? CheckCircle2 : timing ? Clock : TriangleAlert
 
   return (
     <section
-      data-tieout-state={state}
+      data-tieout-state={gateOnly ?? state}
       data-testid="gl-control-tieout-card"
       aria-label={t("Accounting GL Control Tie-Out")}
       className={cn("mb-4 space-y-3 rounded-xl border p-4 text-start", toneClass)}
@@ -679,7 +683,9 @@ export function ControlTieOutCard({
         <div className="flex flex-wrap gap-2">
           <Badge tone={tone}>
             <StateIcon className="me-1 size-3.5 shrink-0" aria-hidden />
-            {gateBlock ? (isUnverified ? t("Evidence check needed") : t("Variance — action required"))
+            {gateOnly === "external-parked" ? t("Accounting is kept in external books.")
+              : gateOnly === "balanced" ? t("Accounting GL control balances agree.")
+              : gateBlock ? (isUnverified ? t("Evidence check needed") : t("Variance — action required"))
               : isBalanced && tieout.close_gate ? t("Balanced") : isBalanced ? t("Control Tie-Out: Balanced") : isUnverified ? t("Control Tie-Out: Not verified")
               : !verified ? t(tieOutLabels[state])
               : state === "variance" ? t("Control Tie-Out: Variance ({amount})", {amount: fmtWithCur(tieout.total_variance)})
@@ -731,7 +737,7 @@ export function ControlTieOutCard({
           })}</li>
         })}</ul>
       </details>}
-      {operationalOnly || hiddenCutoff || (gateBlock && !verified) ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified && !verified ? (
+      {gateOnly ? null : operationalOnly || hiddenCutoff || (gateBlock && !verified) ? <p>{t("Accounting GL control tie-out figures are restricted.")}</p> : isUnverified && !verified ? (
         <div className="rounded-lg border border-warning-line bg-surface px-3 py-2.5 text-sm text-warning-ink">
           {tieout.reason
             ? t(tieout.reason)

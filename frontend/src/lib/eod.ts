@@ -90,11 +90,12 @@ interface TieOutEvidence {
 }
 
 export interface ControlTieOutSummary extends TieOutEvidence {
+  gate_only_decision?: "balanced" | "external-parked"
   blocked_category?: TieOutEvidence["category"]
   close_gate?: { status?: string; category?: TieOutEvidence["category"]; remedy?: string; voucher_exceptions?: unknown }
   figures_hidden?: boolean
   ok?: boolean
-  status: "Balanced" | "Variance" | "Unverified" | string
+  status?: "Balanced" | "Variance" | "Unverified" | string
   in_balance?: boolean
   property?: string
   company?: string

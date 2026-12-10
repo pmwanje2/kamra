@@ -1143,7 +1143,7 @@ def _tieout_permits_override(summary: dict) -> bool:
 
 
 def validate_gl_variance_override(property: str, check: dict, reason: str) -> None:
-	action = _(check["action"])
+	action = gl_action_for_reader(check)
 	if check.get("unverified"):
 		message = _("Accounting GL control tie-out is unverified and cannot be overridden.")
 		frappe.throw(f"{message} {action}")
@@ -1201,7 +1201,8 @@ def check_gl_control_tieout(property: str, bd: str) -> dict:
 	}}
 	if passes_gate(gate):
 		if result is None:
-			check["action"] = ("Accounting is kept in external books." if gate.get("finance_mode") == "external-parked"
+			check["summary"]["gate_only_decision"] = "external-parked" if gate.get("finance_mode") == "external-parked" and gate.get("status") == "Unverified" else "balanced"
+			check["action"] = ("Accounting is kept in external books." if check["summary"]["gate_only_decision"] == "external-parked"
 			                   else "Accounting GL control balances agree.")
 		return check
 	code = gate.get("refusal_code") or gate.get("error_code")
@@ -1299,15 +1300,25 @@ def _restricted_gl_action(row, summary):
 			key = ("Accounting is kept in external books." if summary["close_gate"].get("status") == "Unverified"
 			       else "Accounting GL control balances agree.")
 	elif row.get("count"):
+		first_action = _tieout_action(summary)
+		if row.get("action_key") == first_action[0]:
+			return first_action
 		gate = summary.get("close_gate") or {}
 		if gate.get("status") == "Variance" and row.get("approvable") is False:
 			return _tieout_action(gate, close_gate=True)
-		return _tieout_action(summary)
+		return first_action
 	elif summary.get("reconciliation") == "explained":
 		key = "The Guest Ledger Clearing difference is explained by post-cutoff consolidation."
 	else:
 		key = "All five accounting GL control buckets agree within currency tolerance."
 	return key, _(key)
+
+
+def gl_action_for_reader(check):
+	from kamra.dashboards import sees_figures
+	if sees_figures():
+		return _(check["action"])
+	return _restricted_gl_action(check, check.get("summary") or {})[1]
 
 
 def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
@@ -1646,7 +1657,12 @@ def blocker_requires_resolution(check: dict) -> bool:
 
 
 def blocker_summary(blockers: list[dict]) -> str:
-	return "; ".join(f"{c['title']}: {c['action'] if blocker_requires_resolution(c) or c.get('category') in ('2', '2-hard') else c['count']}" for c in blockers)
+	def detail(check):
+		if blocker_requires_resolution(check) or check.get("category") in ("2", "2-hard"):
+			return gl_action_for_reader(check) if check["key"] == "gl_control_tieout" else check["action"]
+		return check["count"]
+
+	return "; ".join(f"{check['title']}: {detail(check)}" for check in blockers)
 
 
 def acknowledgement_rows(blockers: list[dict], keys: list[str], note: str,
@@ -2354,10 +2370,14 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	            if any(blocker_requires_resolution(c) for c in blockers)
 	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
 	msg = f"Night audit for {bd} was held - {summary}. The business date was not rolled. {guidance}"
+	public_message = msg
+	if gl:
+		_, action = _restricted_gl_action(gl, gl.get("summary") or {})
+		public_message = f"Night audit for {bd} was held. {action} {guidance}"
 	log_action("night_audit_held", "Property", property, property,
-	           rationale=msg, agent_name="Night Audit", autonomy="Full",
+	           rationale=public_message, agent_name="Night Audit", autonomy="Full",
 	           channel="API",
-	           after_snapshot={"business_date": bd, **details,
+	           after_snapshot={"business_date": bd,
 	                           "blockers": [{"key": c["key"], "count": c["count"]}
 	                                        for c in blockers]})
 	previous = frappe.db.get_value("Night Audit Log", {

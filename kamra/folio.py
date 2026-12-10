@@ -4594,7 +4594,7 @@ def run_night_audit(property: str, business_date: str | None = None,
 		if gl_blocker and saved_gl and not reviewed_inline and na._approval_evidence_changed(gl_blocker, saved_gl):
 			message = frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint.")
 			if gl_blocker.get("unverified"):
-				message += " " + frappe._(gl_blocker["action"])
+				message += " " + na.gl_action_for_reader(gl_blocker)
 			frappe.throw(message)
 		if inline_gl and expected_evidence and expected_evidence != na._gl_approval_evidence(gl_blocker or {}):
 			frappe.throw(frappe._("[HSP-NA-GL-003] The variance changed. Review it and approve the current fingerprint."))
