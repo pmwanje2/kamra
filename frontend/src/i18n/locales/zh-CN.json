@@ -7997,5 +7997,10 @@
   "Clean or Inspected": "干净或已查房",
   "Room readiness at check-in": "入住客房就绪策略",
   "Warn only": "仅提醒",
-  "Require ready": "必须就绪"
+  "Require ready": "必须就绪",
+  "Published: {amount}": "公布房价：{amount}",
+  "excl. {tax}": "不含{tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003：无法从 ERP 读取税率。请输入含税房价，或请财务修复该酒店的销售税模板。",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003：无法从 ERP 读取税率。请输入不含税房价，或请财务修复该酒店的销售税模板。",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001：该酒店目前没有经理设置审批 PIN。经理可在“我的审批 PIN”中进行设置。"
 }

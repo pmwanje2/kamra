@@ -1,17 +1,35 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Pencil } from "lucide-react"
+import { isTaxUndetermined, type TaxBasis } from "../../lib/api"
 import { useT } from "../../lib/i18n"
 import {
   fixedRateApproval,
+  isMatchingRatePreview,
   needsRateReason,
   type Line,
   type Preview,
   type RateReason,
   type PriceCurrency,
 } from "../../lib/quickReservation"
-import { useLocale } from "../../lib/money"
-import { formatFxRate, tariffDate } from "../ContractTariff"
+import { activeMoneyLocale, roundMoney, useLocale } from "../../lib/money"
+import { currencyText, formatFxRate, tariffDate } from "../ContractTariff"
 import SupervisorSignOff from "../SupervisorSignOff"
+
+function formatTaxTag(basis?: TaxBasis | null, locale?: string): string {
+  if (!basis || isTaxUndetermined(basis)) return ""
+  const rawLabel = (basis.label || "").trim()
+  if (!rawLabel) return ""
+  const rate = Number(basis.rate)
+  const hasRate = basis.rate !== undefined && basis.rate !== null && Number.isFinite(rate) && rate >= 0
+  if (hasRate && !rawLabel.includes("%")) {
+    const rateText = new Intl.NumberFormat(locale || activeMoneyLocale(), {
+      maximumFractionDigits: 2,
+      useGrouping: false,
+    }).format(rate)
+    return `${rawLabel} ${rateText}%`
+  }
+  return rawLabel
+}
 
 export type RateLine = Pick<Line, "fixed_rate" | "pin" | "supervisor" | "id">
 export default function CurrencyRateField({
@@ -24,6 +42,9 @@ export default function CurrencyRateField({
   reasons = [],
   raiseLimit,
   canSetRate,
+  publishedRate,
+  taxBasis,
+  onBlockedChange,
 }: {
   line: RateLine
   currencies: PriceCurrency[]
@@ -34,16 +55,69 @@ export default function CurrencyRateField({
   inclusive?: boolean
   preview?: Preview
   reasons?: RateReason[]
+  publishedRate?: number
+  taxBasis?: TaxBasis | null
+  onBlockedChange?: (blocked: boolean) => void
 }) {
   const { t } = useT()
   const loc = useLocale()
   const [selected, select] = useState(home)
+  const amountInputRef = useRef<HTMLInputElement>(null)
   const f = line.fixed_rate
   const currency =
     f?.currency ||
     (currencies.some((c) => c.currency === selected && c.status === "Available")
       ? selected
       : currencies.find((c) => c.status === "Available")?.currency || "")
+  const isHomeCurrency = currency.trim().toUpperCase() === home.trim().toUpperCase()
+  const activePreview = isMatchingRatePreview(preview, currency, f) ? preview : undefined
+  const effectiveTaxBasis = taxBasis !== undefined ? taxBasis : loc.tax_basis
+  const taxUndetermined = isTaxUndetermined(effectiveTaxBasis)
+  const effectiveInclusive = taxUndetermined
+    ? Boolean(inclusive ?? loc.rates_include_tax)
+    : effectiveTaxBasis && Number(effectiveTaxBasis.determined) && effectiveTaxBasis.inclusive !== undefined
+      ? Boolean(Number(effectiveTaxBasis.inclusive))
+      : Boolean(
+          inclusive ??
+            loc.rates_include_tax ??
+            (effectiveTaxBasis?.inclusive !== undefined ? Boolean(Number(effectiveTaxBasis.inclusive)) : false),
+        )
+  const taxTag = formatTaxTag(effectiveTaxBasis, loc.locale)
+  const grossLabel = taxTag ? t("incl. {tax}", { tax: taxTag }) : t("incl. tax")
+  const netLabel = taxTag ? t("excl. {tax}", { tax: taxTag }) : t("excl. tax")
+  const undeterminedHint = taxUndetermined
+    ? effectiveInclusive
+      ? t(
+          "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.",
+        )
+      : t(
+          "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.",
+        )
+    : undefined
+  const activeCurrencyRow = currencies.find((c) => c.currency === currency && c.status === "Available")
+  const previewHomeMatches =
+    !preview?.home_currency || preview.home_currency.trim().toUpperCase() === home.trim().toUpperCase()
+  const publishedHome =
+    publishedRate != null && Number.isFinite(publishedRate) && publishedRate > 0
+      ? publishedRate
+      : previewHomeMatches
+        ? preview?.nightly?.[0]?.published
+        : undefined
+  const bookRate = isHomeCurrency ? 1 : activeCurrencyRow?.rate
+  const publishedInCurrency =
+    publishedHome != null &&
+    publishedHome > 0 &&
+    bookRate != null &&
+    Number.isFinite(bookRate) &&
+    bookRate > 0
+      ? roundMoney(publishedHome / bookRate, currency)
+      : undefined
+  const publishedLabel =
+    publishedInCurrency != null && currency
+      ? t("Published: {amount}", {
+          amount: currencyText(currency, publishedInCurrency, loc.locale),
+        })
+      : undefined
   return (
     <div className="flex min-w-0 flex-wrap items-end gap-2">
       <label>
@@ -52,8 +126,12 @@ export default function CurrencyRateField({
           aria-label={t("Currency")}
           value={currency}
           onChange={(e) => {
-            select(e.target.value)
-            if (f) change({ fixed_rate: { ...f, currency: e.target.value } })
+            const nextCurrency = e.target.value
+            select(nextCurrency)
+            if (f && nextCurrency !== f.currency) {
+              change({ fixed_rate: { ...f, currency: nextCurrency, amount: 0 }, supervisor: "", pin: "" })
+              amountInputRef.current?.focus()
+            }
           }}
         >
           {currencies.map((c) => (
@@ -70,33 +148,42 @@ export default function CurrencyRateField({
         </select>
       </label>
       {!f ? (
-        <button
-          type="button"
-          disabled={!currency}
-          aria-label={t("Edit nightly rate")}
-          onClick={() =>
-            change({
-              fixed_rate: {
-                amount: 0,
-                currency,
-                basis: inclusive ? "gross" : "net",
-                reason_code: "",
-                note: "",
-              },
-            })
-          }
-        >
-          <Pencil size={16} />
-        </button>
+        <>
+          {publishedLabel && !isHomeCurrency && (
+            <span data-published-preview className="text-xs text-secondary-ink tabular-nums">
+              {publishedLabel}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={!currency}
+            aria-label={t("Edit nightly rate")}
+            onClick={() =>
+              change({
+                fixed_rate: {
+                  amount: 0,
+                  currency,
+                  basis: effectiveInclusive ? "gross" : "net",
+                  reason_code: "",
+                  note: "",
+                },
+              })
+            }
+          >
+            <Pencil size={16} />
+          </button>
+        </>
       ) : (
         <>
           <label>
             {t("Nightly rate")}
             <input
+              ref={amountInputRef}
               type="number"
               step="any"
               min="0"
               value={f.amount || ""}
+              placeholder={publishedLabel}
               aria-invalid={!(f.amount > 0)}
               onChange={(e) => change({ fixed_rate: { ...f, amount: Number(e.target.value) } })}
             />
@@ -112,29 +199,46 @@ export default function CurrencyRateField({
                 })
               }
             >
-              <option value="gross">{t("incl. tax")}</option>
-              <option value="net">{t("excl. tax")}</option>
+              <option
+                value="gross"
+                disabled={taxUndetermined && !effectiveInclusive}
+                title={taxUndetermined && !effectiveInclusive ? undeterminedHint : undefined}
+              >
+                {grossLabel}
+              </option>
+              <option
+                value="net"
+                disabled={taxUndetermined && effectiveInclusive}
+                title={taxUndetermined && effectiveInclusive ? undeterminedHint : undefined}
+              >
+                {netLabel}
+              </option>
             </select>
           </label>
+          {undeterminedHint && (
+            <span role="note" className="text-xs text-warning-ink">
+              {undeterminedHint}
+            </span>
+          )}
           <button onClick={() => change({ fixed_rate: undefined, supervisor: "", pin: "" })}>
             {t("Use published rate")}
           </button>
-          {preview?.approval_waived_by_policy && <span>{t("Approval waived by property policy")}</span>}
-          {!!preview?.cut_pct && <span>{t("−{n}%", { n: Number(preview.cut_pct.toFixed(1)) })}</span>}
-          {!!preview?.raise_pct && <span>{t("+{n}%", { n: Number(preview.raise_pct.toFixed(1)) })}</span>}
+          {activePreview?.approval_waived_by_policy && <span>{t("Approval waived by property policy")}</span>}
+          {!!activePreview?.cut_pct && <span>{t("−{n}%", { n: Number(activePreview.cut_pct.toFixed(1)) })}</span>}
+          {!!activePreview?.raise_pct && <span>{t("+{n}%", { n: Number(activePreview.raise_pct.toFixed(1)) })}</span>}
           {raiseLimit != null && <span>{t("Desk raise limit: {n}%", { n: raiseLimit })}</span>}
-          {preview?.fx_rate != null && preview.fx_date && (
+          {!isHomeCurrency && activePreview?.fx_rate != null && activePreview.fx_date && (
             <span>
               {t("Locked rate: 1 {currency} = {rate} {home} · {date}", {
                 currency,
-                rate: formatFxRate(preview.fx_rate, loc.locale),
+                rate: formatFxRate(activePreview.fx_rate, loc.locale),
                 home,
-                date: tariffDate(preview.fx_date, loc.locale),
+                date: tariffDate(activePreview.fx_date, loc.locale),
               })}
             </span>
           )}
-          {needsRateReason(preview) && <RateReasonFields {...{ line, change, reasons }} required />}
-          <FixedRateSignOff {...{ line, preview, reasons, canSetRate, change }} />
+          {needsRateReason(activePreview) && <RateReasonFields {...{ line, change, reasons }} required />}
+          <FixedRateSignOff {...{ line, preview: activePreview, reasons, canSetRate, change, onBlockedChange }} />
         </>
       )}
     </div>
@@ -142,16 +246,19 @@ export default function CurrencyRateField({
 }
 
 export function FixedRateSignOff({
-  line, preview, reasons, canSetRate, change,
+  line, preview, reasons, canSetRate, change, onBlockedChange,
 }: {
   line: RateLine
   preview?: Preview
   reasons?: RateReason[]
   canSetRate?: boolean
   change: (patch: Partial<RateLine>) => void
+  onBlockedChange?: (blocked: boolean) => void
 }) {
-  const reason = reasons?.find((r) => r.name === line.fixed_rate?.reason_code)
-  const approval = fixedRateApproval(preview, reason, canSetRate)
+  const f = line.fixed_rate
+  const validPreview = isMatchingRatePreview(preview, f?.currency || "", f) ? preview : undefined
+  const reason = reasons?.find((r) => r.name === f?.reason_code)
+  const approval = fixedRateApproval(validPreview, reason, canSetRate)
   if (!approval?.needs_supervisor) return null
   return (
     <SupervisorSignOff
@@ -160,6 +267,7 @@ export function FixedRateSignOff({
       pin={line.pin}
       onSupervisor={(supervisor) => change({ supervisor })}
       onPin={(pin) => change({ pin })}
+      onBlockedChange={onBlockedChange}
     />
   )
 }

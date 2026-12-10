@@ -8027,5 +8027,10 @@
   "Clean or Inspected": "نظيفة أو مفحوصة",
   "Room readiness at check-in": "جاهزية الغرفة عند تسجيل الوصول",
   "Warn only": "تحذير فقط",
-  "Require ready": "اشتراط الجاهزية"
+  "Require ready": "اشتراط الجاهزية",
+  "Published: {amount}": "السعر المنشور: {amount}",
+  "excl. {tax}": "غير شامل {tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: تعذر قراءة نسبة الضريبة من نظام ERP. أدخل السعر شاملاً للضريبة، أو اطلب من الإدارة المالية تصحيح قالب ضريبة المبيعات للمنشأة.",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003: تعذر قراءة نسبة الضريبة من نظام ERP. أدخل السعر غير شامل للضريبة، أو اطلب من الإدارة المالية تصحيح قالب ضريبة المبيعات للمنشأة.",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001: لا يوجد مدير في هذه المنشأة لديه رمز PIN للموافقة بعد. يقوم المدير بتسجيل رمز تحت رمز PIN الخاص بي للموافقة."
 }

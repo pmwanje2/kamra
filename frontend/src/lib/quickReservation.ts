@@ -2,7 +2,7 @@ import { useMemo } from "react"
 import { isPhoneComplete } from "./phone"
 import type { Choice } from "./money"
 import type { BookingInitial } from "../AppShell"
-import type { BookingOptions, Quote } from "./api"
+import type { BookingOptions, Quote, TaxBasis } from "./api"
 import { nightsBetween, shiftDate, todayPlus } from "./stay"
 
 export interface FixedRate {
@@ -27,6 +27,7 @@ export interface Options extends BookingOptions {
   fixed_rate_reason_codes?: RateReason[]
   desk_rate_raise_limit_pct?: number
   rates_include_tax?: boolean
+  tax_basis?: TaxBasis | null
   assign_room_on_booking?: boolean
 }
 export interface RateReason {
@@ -41,6 +42,10 @@ export interface Approval {
   supervisors?: { user: string; full_name: string }[]
 }
 export interface Preview extends Approval {
+  currency?: string
+  amount?: number
+  basis?: "gross" | "net"
+  home_currency?: string
   total_quote_currency?: number
   total_home?: number
   cut_pct?: number
@@ -166,6 +171,82 @@ export function needsRateReason(p?: Preview) {
   return (
     (p?.cut_pct ?? 0) > 0 || (p?.raise_pct ?? 0) > 0 || !!p?.nightly?.some((n) => n.entry !== n.published)
   )
+}
+export function isMatchingRatePreview(
+  preview: Preview | undefined,
+  currency: string,
+  fixedRate?: FixedRate,
+): boolean {
+  if (!preview) return false
+  if (fixedRate && !(Number.isFinite(Number(fixedRate.amount)) && Number(fixedRate.amount) > 0)) return false
+  if (
+    preview.currency &&
+    currency &&
+    preview.currency.trim().toUpperCase() !== currency.trim().toUpperCase()
+  ) {
+    return false
+  }
+  return true
+}
+export function publishedHomeRate(args: {
+  home: string
+  quote?: QuickQuote | null
+  lastPreview?: Preview | null
+  datedPlan?: {
+    agreed_rate?: number | null
+    room_total?: number
+    tariff?: { property_currency?: string } | null
+  } | null
+  datedNights?: { rate: number }[] | null
+  roomTypeBasePrice?: number | null
+}): number | undefined {
+  const homeCode = args.home.trim().toUpperCase()
+  const positive = (n: unknown): number | undefined => {
+    const v = Number(n)
+    return Number.isFinite(v) && v > 0 ? v : undefined
+  }
+  const sameHome = (cur?: string | null) => !cur || !homeCode || cur.trim().toUpperCase() === homeCode
+
+  const liveFr = args.quote?.fixed_rate
+  if (liveFr) {
+    if (!sameHome(liveFr.home_currency)) return undefined
+    const pub = positive(liveFr.nightly?.[0]?.published)
+    if (pub != null) return pub
+  }
+
+  const q = args.quote
+  if (q && !q.fixed_rate) {
+    if (!sameHome(q.property_currency)) return undefined
+    if (q.tariff && sameHome(q.tariff.property_currency)) {
+      const agreed = positive(q.agreed_rate)
+      if (agreed != null) return agreed
+    }
+    const nights = Math.max(1, q.nightly?.length || q.nights || 1)
+    const fromBaseTotal = q.room_base_total != null ? positive(q.room_base_total / nights) : undefined
+    if (fromBaseTotal != null) return fromBaseTotal
+    const fromNight = positive(q.nightly?.[0]?.base_rate ?? q.nightly?.[0]?.rate)
+    if (fromNight != null) return fromNight
+    const fromRoomTotal = q.room_total != null ? positive(q.room_total / nights) : undefined
+    if (fromRoomTotal != null) return fromRoomTotal
+    if (q.room_base_total === 0 || q.room_total === 0) return undefined
+  }
+
+  if (args.lastPreview && sameHome(args.lastPreview.home_currency)) {
+    const pub = positive(args.lastPreview.nightly?.[0]?.published)
+    if (pub != null) return pub
+  }
+
+  const plan = args.datedPlan
+  const datedCount = Math.max(1, args.datedNights?.length || 1)
+  if (plan && (!plan.tariff || sameHome(plan.tariff.property_currency))) {
+    const fromPlan =
+      positive(plan.agreed_rate) ?? (plan.room_total != null ? positive(plan.room_total / datedCount) : undefined)
+    if (fromPlan != null) return fromPlan
+  }
+  const fromDatedNight = positive(args.datedNights?.[0]?.rate)
+  if (fromDatedNight != null) return fromDatedNight
+
+  return positive(args.roomTypeBasePrice)
 }
 export function fixedRateApproval(
   preview: Preview | undefined, reason?: RateReason, canSetRate = false,

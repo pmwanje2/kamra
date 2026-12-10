@@ -8504,5 +8504,10 @@
   "Clean or Inspected": "Propre ou Inspectée",
   "Room readiness at check-in": "Disponibilité de la chambre au check-in",
   "Warn only": "Avertir uniquement",
-  "Require ready": "Exiger une chambre prête"
+  "Require ready": "Exiger une chambre prête",
+  "Published: {amount}": "Tarif publié : {amount}",
+  "excl. {tax}": "hors {tax}",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-inclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003 : Impossible de lire le taux de taxe depuis l’ERP. Saisissez le tarif taxes comprises ou demandez au service financier de corriger le modèle de taxe de vente de l’établissement.",
+  "KMR-RATE-003: Tax rate could not be read from the ERP. Enter the rate tax-exclusive, or ask Finance to fix the property's sales tax template.": "KMR-RATE-003 : Impossible de lire le taux de taxe depuis l’ERP. Saisissez le tarif hors taxes ou demandez au service financier de corriger le modèle de taxe de vente de l’établissement.",
+  "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.": "KMR-PIN-001 : Aucun responsable de cet établissement n’a encore de code PIN d’approbation. Un responsable peut en enregistrer un sous Mon code PIN d’approbation."
 }
