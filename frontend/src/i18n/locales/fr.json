@@ -8463,5 +8463,8 @@
   "Unreconciled Balance": "Solde non rapproché",
   "View calculation": "Voir le calcul",
   "{period} · {sellable} sellable": "{period} · {sellable} vendables",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} sur {sellable} vendables · {ooo} hors service technique"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} sur {sellable} vendables · {ooo} hors service technique",
+  "Deferral movement": "Variation des produits constatés d’avance",
+  "Opening balances (TC 8900)": "Soldes d’ouverture (TC 8900)",
+  "Prior-system advances": "Avances du système précédent"
 }

@@ -2143,5 +2143,8 @@
   "Unreconciled Balance": "Hindi pa nagtutugmang balanse",
   "View calculation": "Tingnan ang pagkalkula",
   "{period} · {sellable} sellable": "{period} · {sellable} maibebenta",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} sa {sellable} maibebenta · {ooo} sira"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} sa {sellable} maibebenta · {ooo} sira",
+  "Deferral movement": "Pagbabago sa ipinagpalibang kita",
+  "Opening balances (TC 8900)": "Mga panimulang balanse (TC 8900)",
+  "Prior-system advances": "Mga paunang bayad mula sa dating sistema"
 }

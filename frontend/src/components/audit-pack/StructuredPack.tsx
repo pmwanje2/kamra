@@ -119,7 +119,8 @@ export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}
   ]
   const rows = proof.bridge_rows ?? fields.filter(([key]) => proof[key] != null)
     .map(([key, name, side]) => ({name, side, amount: proof[key]}))
-  return <Table title="Settlement" rows={rows} fields="name side amount" currency={currency} />
+  return <Table title="Settlement" rows={rows.map((row: Pack) => ({...row, name: t(row.name)}))}
+    fields="name side amount" currency={currency} />
 }
 
 function OriginalSections({p}: {p: Pack}) {

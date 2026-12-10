@@ -7956,5 +7956,8 @@
   "Unreconciled Balance": "未调节余额",
   "View calculation": "查看计算过程",
   "{period} · {sellable} sellable": "{period} · 可售 {sellable}",
-  "{sold} of {sellable} sellable · {ooo} OOO": "已售 {sold} / 可售 {sellable} · 故障 {ooo}"
+  "{sold} of {sellable} sellable · {ooo} OOO": "已售 {sold} / 可售 {sellable} · 故障 {ooo}",
+  "Deferral movement": "递延收入变动",
+  "Opening balances (TC 8900)": "期初余额（TC 8900）",
+  "Prior-system advances": "原系统预收款"
 }

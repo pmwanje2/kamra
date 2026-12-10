@@ -7986,5 +7986,8 @@
   "Unreconciled Balance": "الرصيد غير المطابق",
   "View calculation": "عرض الحساب",
   "{period} · {sellable} sellable": "{period} · {sellable} قابلة للبيع",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} من {sellable} قابلة للبيع · {ooo} خارج النظام"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} من {sellable} قابلة للبيع · {ooo} خارج النظام",
+  "Deferral movement": "التغير في الإيرادات المؤجلة",
+  "Opening balances (TC 8900)": "الأرصدة الافتتاحية (TC 8900)",
+  "Prior-system advances": "الدفعات المقدمة من النظام السابق"
 }

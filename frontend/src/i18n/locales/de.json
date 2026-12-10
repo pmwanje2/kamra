@@ -1441,5 +1441,8 @@
   "Unreconciled Balance": "Nicht abgestimmter Saldo",
   "View calculation": "Berechnung anzeigen",
   "{period} · {sellable} sellable": "{period} · {sellable} verkaufbar",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} von {sellable} verkaufbaren · {ooo} gesperrt"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} von {sellable} verkaufbaren · {ooo} gesperrt",
+  "Deferral movement": "Veränderung der passiven Rechnungsabgrenzung",
+  "Opening balances (TC 8900)": "Anfangssalden (TC 8900)",
+  "Prior-system advances": "Anzahlungen aus dem Altsystem"
 }

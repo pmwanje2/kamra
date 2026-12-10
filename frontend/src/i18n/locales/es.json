@@ -8022,5 +8022,8 @@
   "Unreconciled Balance": "Saldo sin conciliar",
   "View calculation": "Ver cálculo",
   "{period} · {sellable} sellable": "{period} · {sellable} vendibles",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} de {sellable} vendibles · {ooo} fuera de orden"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} de {sellable} vendibles · {ooo} fuera de orden",
+  "Deferral movement": "Variación de ingresos diferidos",
+  "Opening balances (TC 8900)": "Saldos iniciales (TC 8900)",
+  "Prior-system advances": "Anticipos del sistema anterior"
 }

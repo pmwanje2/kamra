@@ -1441,5 +1441,8 @@
   "Unreconciled Balance": "Saldo belum direkonsiliasi",
   "View calculation": "Lihat perhitungan",
   "{period} · {sellable} sellable": "{period} · {sellable} dapat dijual",
-  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} dari {sellable} dapat dijual · {ooo} rusak"
+  "{sold} of {sellable} sellable · {ooo} OOO": "{sold} dari {sellable} dapat dijual · {ooo} rusak",
+  "Deferral movement": "Perubahan pendapatan tangguhan",
+  "Opening balances (TC 8900)": "Saldo awal (TC 8900)",
+  "Prior-system advances": "Uang muka dari sistem sebelumnya"
 }

@@ -612,10 +612,10 @@ def _backfill_payment_provenance():
 			# The desk can enter the importer's exact reference. Only the desk receipt carries a retry key.
 			desk_key = entry.idempotency_key or (snapshot or {}).get("idempotency_key")
 			if not desk_key and (
-				entry.description == "Advance Prior-system advance" or (snapshot and _opening_deposit(snapshot, entry.reservation))
+				entry.description == "Advance Prior-system advance" or (snapshot or {}).get("mode") == "Prior-system advance"
 			):
 				marker = OPENING_DEPOSIT
-			elif desk_key or snapshot:
+			elif desk_key or (snapshot and not _opening_deposit(snapshot, entry.reservation)):
 				mode = (snapshot or {}).get("mode") or entry.description.removeprefix("Advance ")
 				marker = f"Advance receipt: {mode}"
 			else:
