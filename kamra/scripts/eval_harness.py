@@ -7706,7 +7706,7 @@ def t323():
 		settings.clear_cache(P)
 
 
-@check("portfolio: money rounds half up once per property; the tiles are the sum of the rows")
+@check("portfolio: money rounds half up once per property; same-currency totals equal the sum of their rows")
 def t324():
 	from kamra.dashboards import _whole, portfolio_dashboard
 	assert _whole(11792.5) == 11793 and _whole(0.5) == 1 and _whole(2.49) == 2
@@ -7714,7 +7714,14 @@ def t324():
 	for key in ("collections_today", "revenue_today", "outstanding"):
 		rows = [r[key] for r in out["properties"]]
 		assert all(float(v).is_integer() for v in rows), (key, rows)
-		assert out["totals"][key] == sum(rows), (key, out["totals"][key], sum(rows))
+		if out["totals"].get("mixed_currencies"):
+			assert out["totals"][key] is None, (key, out["totals"][key])
+		else:
+			assert out["totals"][key] == sum(rows), (key, out["totals"][key], sum(rows))
+	for cur, bucket in out["by_currency"].items():
+		cur_rows = [r for r in out["properties"] if r["currency"] == cur]
+		for key in ("collections_today", "revenue_today", "outstanding"):
+			assert bucket[key] == sum(r[key] for r in cur_rows), (cur, key, bucket[key])
 
 
 @check("ledgers: an open folio's balance is not an imbalance; a folio the ledger disagrees with is")
