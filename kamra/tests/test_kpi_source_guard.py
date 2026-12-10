@@ -139,6 +139,17 @@ class TestSourceGuard(unittest.TestCase):
 """,
 			)
 		)
+		# R2 P3-2: denominator passed through an intermediate variable
+		self.assertTrue(
+			violations(
+				"consumer.py",
+				"""def report(sold, days):
+	total_rooms = frappe.db.count("Room", {"property": "P"})
+	nights = total_rooms * days
+	return sold / nights
+""",
+			)
+		)
 
 	def test_application(self):
 		errors = []

@@ -266,3 +266,166 @@ class TestPeriod(AuditTestCase):
 		res = outlet_sales.sales(PROP_A, basis.D1, basis.D2, by_date=True, reader=failing_reader)
 		self.assertIn("reason", res)
 		self.assertEqual(frappe.local.message_log, ["existing-caller-msg"])
+
+	def test_unclassified_outlet_modes_without_class_count_in_collections_and_cashier_breakdown(self):
+		"""R2 P1-2: Unrecognised ERP POS modes without 'class' (e.g. Credit Card, Airtel Money) count as other with warning."""
+		from kamra import audit_pack_details, kpi, night_audit
+
+		self.window(currency="UGX")
+		raw = {
+			"outlets": [{
+				"outlet": "Main Grill", "name": "Main Grill", "bills": 24, "covers": 24,
+				"food": 625212, "beverage": 0, "alcohol": 0, "other": 0, "unclassified": 0,
+				"item_discount": 0, "order_discount": 0, "total": 625212, "tax": 112538, "gross_total": 737750,
+				"direct_payments": 737750, "direct_bill": 0, "to_rooms": 0,
+			}],
+			"payments_by_mode": [
+				{"outlet": "Main Grill", "mode": "Cash", "amount": 100000, "txns": 5,
+				 "is_direct_bill": False, "is_room_charge": False},
+				{"outlet": "Main Grill", "mode": "Credit Card", "amount": 387750, "txns": 11,
+				 "is_direct_bill": False, "is_room_charge": False},
+				{"outlet": "Main Grill", "mode": "Airtel Money", "amount": 250000, "txns": 8,
+				 "is_direct_bill": False, "is_room_charge": False},
+			],
+		}
+
+		def provider(method, **params):
+			if method.endswith("outlet_revenue_summary"):
+				return raw if params["from_date"] <= basis.D1 <= params["to_date"] else {"outlets": [], "payments_by_mode": []}
+			return None
+
+		with (
+			patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
+			patch("kamra.erp_bridge.bridge_call", side_effect=provider),
+		):
+			p = kpi.period(PROP_A, basis.D1, basis.D1)
+			flash = reports.manager_flash(PROP_A, basis.D1)
+			report = audit_report.build(PROP_A, basis.D1)
+			proof = night_audit._departmental_reconciliation(
+				{"property": PROP_A, "audit_report": report, "manager_flash": flash}
+			)
+			breakdown = audit_pack_details.cashier_breakdown(
+				PROP_A,
+				basis.D1,
+				[{"outlet": "Main Grill", "user": "cashier@example.com", "source": "pos",
+				  "opening_float": 0, "payment_modes": [
+					  {"mode": "Cash", "expected": 100000},
+					  {"mode": "Credit Card", "expected": 387750},
+					  {"mode": "Airtel Money", "expected": 250000},
+				  ]}],
+				flash["collections"],
+			)
+		self.assertEqual(flash["collections"]["grand_total"], 737750.0)
+		self.assertEqual(p["collections"]["total"], 737750.0)
+		self.assertTrue(any("Credit Card" in w for w in p["warnings"]), p["warnings"])
+		self.assertTrue(any("Airtel Money" in w for w in p["warnings"]), p["warnings"])
+		self.assertEqual(proof["status"], "Balanced")
+		self.assertEqual(proof["variance"], 0)
+		by_mode = {row["mode"]: row for row in breakdown["cashier_collections_by_mode"]}
+		for mode in ("Cash", "Credit Card", "Airtel Money"):
+			self.assertEqual(by_mode[mode]["difference"], 0, by_mode)
+
+	def test_outlet_company_credit_without_direct_bill_flag_stays_balanced(self):
+		"""R2 P3-1: Outlet mode named Company Credit with is_direct_bill=False must not double-count in settlement_proof."""
+		from kamra import night_audit
+
+		self.window(currency="UGX")
+		raw = {
+			"outlets": [{
+				"outlet": "Main Grill", "name": "Main Grill", "bills": 6, "covers": 6,
+				"food": 216949, "beverage": 0, "alcohol": 0, "other": 0, "unclassified": 0,
+				"item_discount": 0, "order_discount": 0, "total": 216949, "tax": 39051, "gross_total": 256000,
+				"direct_payments": 256000, "direct_bill": 0, "to_rooms": 0,
+			}],
+			"payments_by_mode": [
+				{"outlet": "Main Grill", "mode": "Company Credit", "amount": 256000, "txns": 6,
+				 "is_direct_bill": False, "is_room_charge": False},
+			],
+		}
+
+		def provider(method, **params):
+			if method.endswith("outlet_revenue_summary"):
+				return raw if params["from_date"] <= basis.D1 <= params["to_date"] else {"outlets": [], "payments_by_mode": []}
+			return None
+
+		with (
+			patch("kamra.erp_books.erp_pos_url", return_value="/pos"),
+			patch("kamra.erp_bridge.bridge_call", side_effect=provider),
+		):
+			flash = reports.manager_flash(PROP_A, basis.D1)
+			report = audit_report.build(PROP_A, basis.D1)
+			proof = night_audit._departmental_reconciliation(
+				{"property": PROP_A, "audit_report": report, "manager_flash": flash}
+			)
+		self.assertEqual(proof["status"], "Balanced")
+		self.assertEqual(proof["variance"], 0)
+
+	def test_tape_chart_and_position_briefing_report_direct_sold_with_ooo_rooms(self):
+		"""R2 P2-1: Tape chart and position briefing must return direct sold count, never occupancy * physical capacity."""
+		from kamra import api
+		from kamra.tests.audit_fixtures import make_property, make_reservation
+
+		make_property(PROP_A, business_date=basis.D1, currency="USD")
+		rt = make_room_type(PROP_A, "STD", base_price=100)
+		rooms_list = [make_room(PROP_A, rt, f"2{i:02d}") for i in range(10)]
+		for ooo in rooms_list[8:]:
+			frappe.db.set_value("Room", ooo, "housekeeping_status", "Out of Order")
+		for r in rooms_list[:8]:
+			make_reservation(PROP_A, rt, basis.D1, basis.D2, status="Confirmed", room=r)
+
+		chart8 = api.tape_chart(PROP_A, basis.D1, days=1)["position"][0]
+		self.assertEqual((chart8["sold"], chart8["capacity"], chart8["overbooked"]), (8, 10, False))
+		brief8 = api.position_briefing(PROP_A, basis.D1)
+		self.assertEqual((brief8["sold"], brief8["capacity"]), (8, 10))
+
+		# 9th booking with 2 OOO rooms -> sold=9, capacity=10, still NOT overbooked against 10 physical rooms
+		make_reservation(PROP_A, rt, basis.D1, basis.D2, status="Confirmed", room=rooms_list[8])
+		chart9 = api.tape_chart(PROP_A, basis.D1, days=1)["position"][0]
+		self.assertEqual((chart9["sold"], chart9["capacity"], chart9["overbooked"]), (9, 10, False))
+		brief9 = api.position_briefing(PROP_A, basis.D1)
+		self.assertEqual((brief9["sold"], brief9["capacity"]), (9, 10))
+
+	def test_cashier_breakdown_excludes_opening_deposits_on_cutover_day(self):
+		"""R2 P2-2: Cutover opening deposits excluded from flash collections must not create false cashier shortages."""
+		from kamra import audit_pack_details
+
+		doc = self.window(currency="UGX")
+		p_open = doc.append("payments", {
+			"posting_date": basis.D1, "mode": "Cash", "payment_kind": "Advance",
+			"amount": 33000, "reference": "opening-deposit:DEP-1",
+		})
+		p_open.db_insert()
+		p_live = doc.append("payments", {
+			"posting_date": basis.D1, "mode": "Cash", "payment_kind": "Payment",
+			"amount": 5000, "reference": "LIVE-1",
+		})
+		p_live.db_insert()
+
+		flash = reports.manager_flash(PROP_A, basis.D1)
+		self.assertEqual(flash["collections"]["grand_total"], 5000.0)
+		self.assertEqual(flash["collections"]["opening_receipts"], 33000.0)
+		breakdown = audit_pack_details.cashier_breakdown(PROP_A, basis.D1, [], flash["collections"])
+		by_mode = {row["mode"]: row for row in breakdown["cashier_collections_by_mode"]}
+		self.assertEqual(by_mode["Cash"]["amount"], 5000.0)
+		self.assertEqual(by_mode["Cash"]["attributed"], 5000.0)
+		self.assertEqual(by_mode["Cash"]["difference"], 0.0)
+
+	def test_portfolio_aggregates_per_currency_with_exact_ratios(self):
+		"""R2 P3-3: kpi.portfolio aggregates numerators/denominators per currency and deduplicates properties."""
+		from kamra.kpi import portfolio
+
+		doc_a = self.window(PROP_A, "USD")
+		doc_b = self.window(PROP_B, "KWD")
+		self.charge(doc_a, basis.D1, basis.D1, 200.5)
+		self.charge(doc_b, basis.D1, basis.D1, 1.234)
+		frappe.db.set_value("Property", PROP_A, "business_date", basis.D2)
+		frappe.db.set_value("Property", PROP_B, "business_date", basis.D2)
+
+		out = portfolio([PROP_A, PROP_B, PROP_A], basis.D1, basis.D1)
+		self.assertEqual(set(out), {"USD", "KWD"})
+		self.assertEqual(out["USD"]["adr"], 200.5)
+		self.assertEqual(out["USD"]["revpar"], 200.5)
+		self.assertEqual(out["USD"]["occupancy_pct"], 100.0)
+		self.assertEqual(out["KWD"]["adr"], 1.234)
+		self.assertEqual(out["KWD"]["revpar"], 1.234)
+		self.assertEqual(out["KWD"]["trevpar"], 1.234)
