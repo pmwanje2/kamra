@@ -527,8 +527,8 @@ class StayWindowSitelessTest(unittest.TestCase):
 			self.assertNotIn("400,000", str(ctx.exception))
 			self.assertNotIn("FOLIO-SECRET-7", str(ctx.exception))
 
-	def test_r1_p3_1_and_p3_3_each_room_clears_refusal_and_kmr_stay_002_unrecoverable_in_ks1(self):
-		"""R1 P3-1 & P3-3: _each_room clears refusal on per-room failure; KMR-STAY-002 is honest recoverable=False in K-S1."""
+	def test_r1_p3_1_and_p3_3_each_room_clears_refusal_and_kmr_stay_002_recoverable_for_human(self):
+		"""_each_room clears refusal on per-room failure; KMR-STAY-002 is recoverable=True for human callers (Finance sign-off in K-S2)."""
 		api_src = (ROOT / "kamra" / "api.py").read_text(encoding="utf-8")
 		each_room_body = api_src.split("def _each_room(", 1)[1].split("\n@frappe.whitelist", 1)[0]
 		self.assertIn('pop("refusal"', each_room_body)
@@ -547,7 +547,7 @@ class StayWindowSitelessTest(unittest.TestCase):
 			)
 			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-002"):
 				sw.guard(doc)
-			self.assertFalse(frappe.local.response["refusal"]["recoverable"])
+			self.assertTrue(frappe.local.response["refusal"]["recoverable"])
 
 	def test_r1_p2_2_preview_and_guard_tokens_match_for_moved_boundary_addon(self):
 		"""R1 P2-2: plan() during guard(doc) with new dates on doc uses prev dates so token & reposts match preview."""
