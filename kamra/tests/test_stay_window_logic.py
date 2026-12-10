@@ -11,6 +11,7 @@ import ast
 import csv
 import datetime as dt
 import importlib
+import json
 import re
 import sys
 import unittest
@@ -54,7 +55,7 @@ def _add_days(val, days: int) -> dt.date:
 
 
 def _make_frappe_stub(*, sql_rows=None, has_source_ref=False, has_sales_invoice=False,
-                      can_read_folio=True, require_pin=0):
+                      can_read_folio=True, require_pin=0, allowances=None):
 	frappe = ModuleType("frappe")
 	frappe.ValidationError = _ValidationError
 	frappe.PermissionError = _PermissionError
@@ -85,10 +86,25 @@ def _make_frappe_stub(*, sql_rows=None, has_source_ref=False, has_sales_invoice=
 	def _get_value(doctype, name, fieldname=None, as_dict=False, for_update=False):
 		if doctype == "Property" and fieldname == "require_cashier_pin":
 			return require_pin
+		if doctype == "Reservation Package Allowance" and isinstance(name, dict):
+			key = name.get("idempotency_key")
+			if allowances and key in allowances:
+				return _AttrDict(allowances[key])
+		if doctype == "Transaction Code" and fieldname == "default_tax_rate":
+			return 0
 		return None
 
+	queries = []
+
+	def _sql(query, params=None, as_dict=False):
+		queries.append(query)
+		if "AS folio" in query and "tabFolio Charge" in query and "SELECT DISTINCT" in query:
+			return [{"folio": f} for f in sorted({r["folio"] for r in (sql_rows or [])})]
+		return list(sql_rows or [])
+
 	frappe.db = SimpleNamespace(
-		sql=lambda query, params=None, as_dict=False: list(sql_rows or []),
+		sql=_sql,
+		queries=queries,
 		get_value=_get_value,
 	)
 
@@ -105,13 +121,14 @@ def _make_frappe_stub(*, sql_rows=None, has_source_ref=False, has_sales_invoice=
 
 def _load_stay_window(*, sql_rows=None, business_date="2031-03-12", places=0,
                       has_source_ref=False, has_sales_invoice=False,
-                      can_read_folio=True, require_pin=0, agent_origin=False):
+                      can_read_folio=True, require_pin=0, agent_origin=False, allowances=None):
 	frappe, utils = _make_frappe_stub(
 		sql_rows=sql_rows,
 		has_source_ref=has_source_ref,
 		has_sales_invoice=has_sales_invoice,
 		can_read_folio=can_read_folio,
 		require_pin=require_pin,
+		allowances=allowances,
 	)
 	bd_mod = ModuleType("kamra.business_date")
 	bd_mod.get_business_date = lambda prop: business_date
@@ -191,6 +208,15 @@ def _row(**overrides):
 
 
 class StayWindowSitelessTest(unittest.TestCase):
+	def setUp(self):
+		self._saved_stay_window = sys.modules.get("kamra.stay_window")
+
+	def tearDown(self):
+		if self._saved_stay_window is None:
+			sys.modules.pop("kamra.stay_window", None)
+		else:
+			sys.modules["kamra.stay_window"] = self._saved_stay_window
+
 	def test_window_handles_regular_and_day_use_stays(self):
 		_, modules = _load_stay_window()
 		with patch.dict(sys.modules, modules):
@@ -351,6 +377,177 @@ class StayWindowSitelessTest(unittest.TestCase):
 						sorted(placeholder.findall(key)),
 						sorted(placeholder.findall(mapping[key])),
 					)
+
+	def test_r1_p1_1_pkg_allowance_code_1400_is_classified_as_night_charge(self):
+		"""R1 P1-1: Stock package code 1400 carries charge_type='Allowance' and MUST still reverse."""
+		rows = [
+			_row(name="FC-ROOM", stay_date="2031-03-12", charge_type="Room", amount=400000, total=400000),
+			_row(
+				name="FC-PKG-1400",
+				stay_date="2031-03-12",
+				charge_type="Allowance",
+				transaction_code="1400",
+				idempotency_key="pkg:RES-001:EL-BB:2031-03-12",
+				amount=50000,
+				total=50000,
+			),
+		]
+		_, modules = _load_stay_window(sql_rows=rows)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+			                check_in_date="2031-03-11", check_out_date="2031-03-13")
+			p = sw.plan(res, "2031-03-11", "2031-03-12")
+			line_names = {line["name"] for n in p["nights"] for line in n["lines"]}
+			self.assertEqual(line_names, {"FC-ROOM", "FC-PKG-1400"})
+			self.assertEqual(p["credit_total"], 450000)
+			self.assertFalse(any(n["code"] == "review_discount_or_allowance" for n in p["notices"]))
+
+	def test_r1_p1_2_no_unscoped_charge_table_for_update_and_extensions_skip_locks(self):
+		"""R1 P1-2: Plain extension runs zero queries/locks; shortening scopes FOR UPDATE by fc.parent IN."""
+		rows = [_row(name="FC-1", stay_date="2031-03-12")]
+		frappe, modules = _load_stay_window(sql_rows=rows)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			# Plain extension: zero queries and zero locks
+			prev_ext = _AttrDict(check_in_date="2031-03-10", check_out_date="2031-03-12", status="Checked In")
+			doc_ext = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-10", check_out_date="2031-03-15",
+				flags=_AttrDict(kamra_stay_reversal_plan={"stale": True}),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev_ext,
+			)
+			sw.guard(doc_ext)
+			self.assertEqual(frappe.db.queries, [])
+			# P3-4: stale staged reversal plan cleared on unchanged/extension save
+			self.assertNotIn("kamra_stay_reversal_plan", doc_ext.flags)
+
+			# Shortening: any FOR UPDATE on tabFolio Charge MUST be scoped by fc.parent IN
+			sw.plan(
+				_AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+				          check_in_date="2031-03-10", check_out_date="2031-03-13"),
+				"2031-03-10", "2031-03-12", lock=True,
+			)
+			for q in frappe.db.queries:
+				if "FOR UPDATE" in q.upper() and "tabFolio Charge" in q:
+					self.assertIn("fc.parent IN", q, f"Unscoped FOR UPDATE on tabFolio Charge: {q}")
+
+	def test_r1_p1_4_and_p3_2_kmr_stay_003_sums_all_blocked_lines_on_folio(self):
+		"""R1 P1-4 & P3-2: KMR-STAY-003 sums ALL blocked lines on the closed folio and omits unregistered tools."""
+		rows = [
+			_row(name="FC-1", stay_date="2031-03-12", charge_type="Room Levy", amount=20000, total=20000,
+			     folio_status="Closed", invoice_number="INV-55"),
+			_row(name="FC-2", stay_date="2031-03-12", charge_type="Room", amount=400000, total=400000,
+			     folio_status="Closed", invoice_number="INV-55"),
+			_row(name="FC-3", stay_date="2031-03-13", charge_type="Room", amount=420000, total=420000,
+			     folio_status="Closed", invoice_number="INV-55"),
+			_row(name="FC-4", stay_date="2031-03-14", charge_type="Room", amount=420000, total=420000,
+			     folio_status="Closed", invoice_number="INV-55"),
+		]
+		frappe, modules = _load_stay_window(sql_rows=rows, can_read_folio=True)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			prev = _AttrDict(check_in_date="2031-03-10", check_out_date="2031-03-15", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-10", check_out_date="2031-03-12",
+				flags=_AttrDict(stay_reversal_path=True),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaises(_ValidationError) as ctx:
+				sw.guard(doc)
+			msg = str(ctx.exception)
+			self.assertIn("1,260,000", msg)
+			self.assertNotIn("20,000", msg)
+			refusal = frappe.local.response.get("refusal") or {}
+			# P3-2: no unregistered issue_credit_note tool in next
+			for step in refusal.get("next") or []:
+				self.assertNotEqual(step.get("tool"), "issue_credit_note")
+
+	def test_r1_p1_5_reversal_supervisor_pin_in_pin_fields(self):
+		"""R1 P1-5: reversal_supervisor_pin is in authz._PIN_FIELDS so query-string/log scrubbing covers it."""
+		authz_src = (ROOT / "kamra" / "authz.py").read_text(encoding="utf-8")
+		block = authz_src.split("_PIN_FIELDS =", 1)[1].split("})", 1)[0]
+		self.assertIn('"reversal_supervisor_pin"', block)
+
+	def test_r1_p2_1_preview_includes_consumed_package_overage(self):
+		"""R1 P2-1: Partly consumed allowance on reversed night adjusts preview balance_after and emits notice."""
+		rows = [
+			_row(name="FC-ROOM", stay_date="2031-03-12", charge_type="Room", amount=400000, total=400000, folio_balance=900000),
+			_row(
+				name="FC-PKG", stay_date="2031-03-12", charge_type="Allowance", transaction_code="1400",
+				idempotency_key="pkg:RES-001:EL-BB:2031-03-12", amount=50000, total=50000, folio_balance=900000,
+			),
+		]
+		allowances = {
+			"pkg:RES-001:EL-BB:2031-03-12": {
+				"name": "RPA-1", "status": "Open", "consumed_amount": 30000,
+				"element_name": "Breakfast", "transaction_code": "1400", "charge_type": "Food & Beverage",
+			}
+		}
+		_, modules = _load_stay_window(sql_rows=rows, allowances=allowances)
+		modules["kamra.folio"].open_line_target = lambda res, ct: "FOLIO-0001"
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+			                check_in_date="2031-03-11", check_out_date="2031-03-13")
+			p = sw.plan(res, "2031-03-11", "2031-03-12")
+			self.assertEqual(p["credit_total"], 450000)
+			self.assertEqual(p["overage_total"], 30000)
+			self.assertEqual(p["by_folio"][0]["balance_after"], 480000)
+			self.assertTrue(any(n["code"] == "package_allowance_overage" for n in p["notices"]))
+
+	def test_r1_p2_3_redacts_preview_and_kmr_stay_001_without_folio_read(self):
+		"""R1 P2-3: Caller without Folio read permission gets redacted preview and neutral KMR-STAY-001."""
+		rows = [_row(name="FC-1", stay_date="2031-03-12", folio="FOLIO-SECRET-7", amount=400000, total=400000)]
+		frappe, modules = _load_stay_window(sql_rows=rows, can_read_folio=False)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			res = _AttrDict(name="RES-001", property="Harbour View Lodge", status="Checked In",
+			                check_in_date="2031-03-11", check_out_date="2031-03-13")
+			redacted = sw.redact_plan_for_caller(sw.plan(res, "2031-03-11", "2031-03-12"))
+			blob = json.dumps(redacted)
+			self.assertNotIn("FOLIO-SECRET-7", blob)
+			self.assertNotIn("400000", blob)
+			self.assertNotIn("2400000", blob)
+
+			prev = _AttrDict(check_in_date="2031-03-11", check_out_date="2031-03-13", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-11", check_out_date="2031-03-12",
+				flags=_AttrDict(stay_reversal_path=True),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaises(_ValidationError) as ctx:
+				sw.guard(doc)
+			self.assertIn("KMR-STAY-001", str(ctx.exception))
+			self.assertNotIn("400,000", str(ctx.exception))
+			self.assertNotIn("FOLIO-SECRET-7", str(ctx.exception))
+
+	def test_r1_p3_1_and_p3_3_each_room_clears_refusal_and_kmr_stay_002_unrecoverable_in_ks1(self):
+		"""R1 P3-1 & P3-3: _each_room clears refusal on per-room failure; KMR-STAY-002 is honest recoverable=False in K-S1."""
+		api_src = (ROOT / "kamra" / "api.py").read_text(encoding="utf-8")
+		each_room_body = api_src.split("def _each_room(", 1)[1].split("\n@frappe.whitelist", 1)[0]
+		self.assertIn('pop("refusal"', each_room_body)
+
+		rows_aud = [_row(name="FC-1", stay_date="2031-03-11")]
+		frappe, modules = _load_stay_window(sql_rows=rows_aud, agent_origin=False)
+		with patch.dict(sys.modules, modules):
+			sw = importlib.import_module("kamra.stay_window")
+			prev = _AttrDict(check_in_date="2031-03-07", check_out_date="2031-03-13", status="Checked In")
+			doc = _AttrDict(
+				name="RES-001", property="Harbour View Lodge", status="Checked In",
+				check_in_date="2031-03-07", check_out_date="2031-03-11",
+				flags=_AttrDict(stay_reversal_path=True),
+				is_new=lambda: False,
+				get_doc_before_save=lambda: prev,
+			)
+			with self.assertRaisesRegex(_ValidationError, "KMR-STAY-002"):
+				sw.guard(doc)
+			self.assertFalse(frappe.local.response["refusal"]["recoverable"])
 
 
 if __name__ == "__main__":

@@ -752,6 +752,98 @@ class TestStayWindowCore(AuditTestCase):
 		reversals = [c for c in bill.charges if c.reversal_of]
 		self.assertEqual(len(reversals), 90)
 
+	def test_k1_r1_early_departure_with_package_code_1400_no_overcharge(self):
+		"""R1 P1-1: Early departure reverses package element lines (code 1400 / Allowance) across all 3 policies."""
+		mp = frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Bed & Breakfast",
+			"package_elements": [{
+				"element_name": "Breakfast", "element_type": "Meal", "transaction_code": "1400",
+				"allowance_basis": "Per Adult Night", "unit_allowance": 25000, "included_in_rate": 0,
+			}],
+		}).insert(ignore_permissions=True)
+		for policy, expected in (("None", 450000.0), ("One Night", 850000.0), ("All Nights", 1250000.0)):
+			with self.subTest(policy=policy):
+				self.setting("early_departure_fee_policy", policy)
+				res = make_reservation(PROP, self.rt, d(-1), d(2), status="Checked In", room=self.room,
+				                       meal_plan=mp.name, adults=2)
+				self._set_business_date(d(-1))
+				ledger.force_advance_bill(res.name, nights="entire")
+				self._set_business_date(TODAY)
+				res.reload()
+				ed_plan = api.early_departure_plan(res.name)
+				token = ed_plan["billed_nights"]["token"]
+				api.early_departure(res.name, "Guest leaving early", confirm_reversal=token)
+				doc = frappe.get_doc("Folio", guest_folio(res.name))
+				self.assertEqual(flt(doc.grand_total), expected)
+
+	def test_k1_r1_preview_includes_consumed_package_overage(self):
+		"""R1 P2-1: Partly consumed allowance on a reversed night adjusts preview balance_after to match posted."""
+		mp = frappe.get_doc({
+			"doctype": "Meal Plan", "property": PROP, "code": "CP", "label": "Bed & Breakfast",
+			"package_elements": [{
+				"element_name": "Breakfast", "element_type": "Meal", "transaction_code": "1400",
+				"allowance_basis": "Per Adult Night", "unit_allowance": 25000, "included_in_rate": 0,
+			}],
+		}).insert(ignore_permissions=True)
+		res = make_reservation(PROP, self.rt, TODAY, d(2), status="Checked In", room=self.room,
+		                       meal_plan=mp.name, adults=2)
+		ledger.force_advance_bill(res.name, nights="entire")
+		rpa_name = frappe.db.get_value("Reservation Package Allowance",
+		                               {"reservation": res.name, "business_date": d(1)}, "name")
+		frappe.db.set_value("Reservation Package Allowance", rpa_name, "consumed_amount", 30000)
+
+		bn = api.amend_stay_preview(res.name, TODAY, d(1))["billed_nights"]
+		self.assertEqual(bn["overage_total"], 30000.0)
+		self.assertEqual(bn["by_folio"][0]["balance_after"], 480000.0)
+		self.assertTrue(any(n["code"] == "package_allowance_overage" for n in bn["notices"]))
+		api.amend_stay(res.name, TODAY, d(1), confirm_price=1, confirm_reversal=bn["token"])
+		doc = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual(flt(doc.balance), bn["by_folio"][0]["balance_after"])
+
+	def test_k1_r1_last_night_fixed_addon_reposted_when_shortening(self):
+		"""R1 P2-2: Shortening an advance-billed stay preserves a Last Night Fixed Per Stay add-on on the new last night."""
+		holiday = frappe.get_doc({
+			"doctype": "Holiday Package", "property": PROP, "package_name": "Farewell Dinner",
+			"room_type": self.rt, "start_date": TODAY, "end_date": d(5), "package_nights": 2,
+			"price_2_pax": 800000, "elements": [{
+				"element_name": "Farewell Dinner", "element_type": "Meal", "transaction_code": "1400",
+				"allowance_basis": "Fixed Per Stay", "posting_rhythm": "Last Night",
+				"unit_allowance": 90000, "included_in_rate": 0,
+			}],
+		}).insert(ignore_permissions=True)
+		res = make_reservation(PROP, self.rt, TODAY, d(3), status="Checked In", room=self.room)
+		ledger.force_advance_bill(res.name, nights="entire")
+		self.assertEqual(flt(frappe.get_doc("Folio", guest_folio(res.name)).grand_total), 1290000.0)
+		bn = api.amend_stay_preview(res.name, TODAY, d(2))["billed_nights"]
+		self.assertEqual(bn["by_folio"][0]["balance_after"], 890000.0)
+		api.amend_stay(res.name, TODAY, d(2), confirm_price=1, confirm_reversal=bn["token"])
+		doc = frappe.get_doc("Folio", guest_folio(res.name))
+		self.assertEqual(flt(doc.grand_total), 890000.0)
+
+	def test_k1_r1_kmr_stay_003_sums_all_blocked_lines_on_closed_folio(self):
+		"""R1 P1-4: KMR-STAY-003 sums ALL blocked lines on the closed folio rather than only the first line."""
+		make_property(PROP, country="Uganda", currency="UGX", business_date=TODAY,
+		              gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0, room_levy_percent=5)
+		corp = "UT Sum Corp"
+		frappe.get_doc({
+			"doctype": "Corporate Account", "company_name": corp, "credit_allowed": 1,
+			"billing_rules": [
+				{"charge_type": "Room", "pay_by": "Company"},
+				{"charge_type": "Room Levy", "pay_by": "Company"},
+			],
+		}).insert(ignore_permissions=True)
+		res = make_reservation(PROP, self.rt, TODAY, d(4), status="Checked In", room=self.room,
+		                       company=corp, booking_type="Corporate")
+		ledger.force_advance_bill(res.name, nights="entire")
+		comp_folio = frappe.db.get_value("Folio", {"reservation": res.name, "folio_type": "Company"})
+		frappe.db.set_value("Folio", comp_folio, {"status": "Closed", "invoice_number": "INV-SUM-01"})
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			api.amend_stay(res.name, TODAY, d(1), confirm_price=1)
+		msg = str(ctx.exception)
+		self.assertIn("KMR-STAY-003", msg)
+		self.assertIn("1,260,000", msg)
+
 
 class TestStayWindowConcurrency(IntegrationTestCase):
 	"""K1-27: Real two-connection races — amend vs advance-bill, and amend vs folio close."""
@@ -780,9 +872,12 @@ class TestStayWindowConcurrency(IntegrationTestCase):
 		rm1 = make_room(prop_name, rt, f"5{suffix[:3]}")
 		rm2 = make_room(prop_name, rt, f"6{suffix[:3]}")
 
-		# Scenario A: amend shorten vs force_advance_bill
+		# Scenario A: amend shorten vs force_advance_bill (both directions: A1 random race, A2 amend-first!)
 		res_a = make_reservation(prop_name, rt, TODAY, d(3), status="Checked In", room=rm1,
 		                         guest=make_guest("Bina", last_name=f"Patel{suffix}"))
+		rm3 = make_room(prop_name, rt, f"7{suffix[:3]}")
+		res_a2 = make_reservation(prop_name, rt, TODAY, d(3), status="Checked In", room=rm3,
+		                          guest=make_guest("Dara", last_name=f"Mensah{suffix}"))
 		# Scenario B: amend shorten (with token for d(2)) vs close_folio (on a Company folio)
 		corp = f"UT Race Corp {suffix}"
 		frappe.get_doc({
@@ -849,6 +944,59 @@ class TestStayWindowConcurrency(IntegrationTestCase):
 			self.assertIsNone(
 				stay_window.plan(res_a, res_a.check_in_date, res_a.check_out_date),
 				f"Invariant I1 violated after Race A: {outcomes_a}",
+			)
+
+			# --- Race A2 (R1 P2-4): amend acquires lock FIRST while advance_bill waits ---
+			amend_locked = threading.Event()
+			outcomes_a2 = []
+			lock_a2 = threading.Lock()
+
+			def run_a2(kind: str):
+				frappe.init(site=site)
+				frappe.connect()
+				try:
+					frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test fixture
+					frappe.db.sql("SELECT check_out_date FROM `tabReservation` WHERE name=%s", (res_a2.name,))
+					with patch("kamra.folio.nowdate", return_value=TODAY), \
+					     patch("kamra.business_date.nowdate", return_value=TODAY), \
+					     patch("kamra.ledger.nowdate", return_value=TODAY), \
+					     patch("kamra.webhooks._enqueue"):
+						if kind == "amend":
+							real_lock = stay_window.lock_stay_folios
+
+							def signal_after_lock(*a, **kw):
+								out = real_lock(*a, **kw)
+								amend_locked.set()
+								return out
+
+							with patch.object(stay_window, "lock_stay_folios", side_effect=signal_after_lock):
+								api.amend_stay(res_a2.name, TODAY, d(2), confirm_price=1)
+						else:
+							amend_locked.wait(timeout=15)
+							ledger.force_advance_bill(res_a2.name, nights="entire")
+					frappe.db.commit()  # nosemgrep: frappe-manual-commit -- commit worker tx
+					with lock_a2:
+						outcomes_a2.append((kind, "ok", ""))
+				except Exception as exc:
+					frappe.db.rollback()
+					with lock_a2:
+						outcomes_a2.append((kind, "err", str(exc)))
+				finally:
+					frappe.destroy()
+
+			t1b = threading.Thread(target=run_a2, args=("amend",))
+			t2b = threading.Thread(target=run_a2, args=("advance",))
+			t1b.start()
+			t2b.start()
+			t1b.join(timeout=30)
+			t2b.join(timeout=30)
+
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit -- refresh snapshot
+			res_a2.reload()
+			self.assertEqual(str(res_a2.check_out_date), d(2), f"Amend-first did not win Race A2: {outcomes_a2}")
+			self.assertIsNone(
+				stay_window.plan(res_a2, res_a2.check_in_date, res_a2.check_out_date),
+				f"Invariant I1 violated after Race A2 (amend-first): {outcomes_a2}",
 			)
 
 			# --- Race B: amend shorten vs close_folio ---
