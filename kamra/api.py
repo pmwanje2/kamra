@@ -296,13 +296,35 @@ def _sum_briefing_money(values, currency: str | None) -> float:
 
 def _owner_briefing_periods(property: str, day, yesterday):
 	"""Return canonical Period v1 payloads for today, yesterday, MTD and YTD."""
+	from kamra import kpi
 	from kamra.kpi import period as period_kpis
 	from kamra.localization import financial_year_start, pack_for
 
+	# Match manager_flash's 14-day outlet span lineage so cross-day POS room
+	# charges are excluded consistently across owner_briefing, flash and dashboards.
+	span = kpi.sales(property, add_days(day, -13), day, by_date=True)
+	by_date = {row["date"]: row for row in span.get("by_date", ())}
+
+	def _outlet_for(target):
+		row = by_date.get(str(target))
+		if not row or not row.get("available"):
+			return None
+		lineage = list(dict.fromkeys((*span.get("postings", ()), *row.get("postings", ()))))
+		return {**row, "postings": lineage}
+
 	day_details: dict = {}
-	day_period = period_kpis(property, day, day, id="day", details=day_details)
+	day_period = period_kpis(
+		property, day, day, id="day", outlet_data=_outlet_for(day), details=day_details
+	)
 	yesterday_details: dict = {}
-	yesterday_period = period_kpis(property, yesterday, yesterday, id="day", details=yesterday_details)
+	yesterday_period = period_kpis(
+		property,
+		yesterday,
+		yesterday,
+		id="day",
+		outlet_data=_outlet_for(yesterday),
+		details=yesterday_details,
+	)
 
 	month_start = day.replace(day=1)
 	if month_start == day:
@@ -313,8 +335,6 @@ def _owner_briefing_periods(property: str, day, yesterday):
 	fy_start = financial_year_start(pack_for(property), day)
 	if fy_start == month_start:
 		ytd_period = {**mtd_period, "id": "ytd"}
-	elif fy_start == day:
-		ytd_period = {**day_period, "id": "ytd"}
 	else:
 		ytd_period = period_kpis(property, fy_start, day, id="ytd")
 
