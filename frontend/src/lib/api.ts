@@ -2318,12 +2318,118 @@ export interface CompGovernance {
   supervisors: { user: string; full_name: string }[]
 }
 
+export interface BilledNightLine {
+  name?: string
+  folio?: string
+  window_no?: number
+  payee?: string
+  charge_type: string
+  total?: number | null
+  idempotency_key?: string
+  is_co_sharer?: boolean
+  co_sharer_reservation?: string
+  co_sharer_guest?: string
+  settled_elsewhere?: boolean
+  redacted?: boolean
+}
+
+export interface BilledNightItem {
+  date: string
+  state: "unconsumed" | "audited"
+  total: number | null
+  lines: BilledNightLine[]
+}
+
+export interface BilledNightFolioSummary {
+  folio?: string
+  credit?: number
+  overage?: number
+  repost?: number
+  balance_before?: number
+  balance_after?: number
+  refund_due?: number
+  settled_elsewhere?: boolean
+  credit_notes?: string[]
+  credited_amount?: number
+  redacted?: boolean
+}
+
+export interface BilledNightCoSharer {
+  reservation?: string
+  guest_name?: string
+  folio?: string
+  nights?: string[]
+  credit?: number
+  redacted?: boolean
+}
+
+export interface BilledNightBlock {
+  code: string
+  reason: string
+  folio?: string
+  reservation?: string
+  guest_name?: string
+  invoice_number?: string
+  is_erp_invoice?: boolean
+  night: string
+  line?: string
+  amount?: number
+  required_credit?: number
+  credited_amount?: number
+  credit_shortfall?: number
+  unreadable_credit_notes?: boolean
+  redacted?: boolean
+}
+
+export interface BilledNightNotice {
+  code: string
+  folio?: string
+  charge?: string
+  charge_type?: string
+  stay_date?: string
+  element_name?: string
+  total?: number
+  amount?: number
+  message?: string
+  redacted?: boolean
+}
+
+export interface BilledNightsPlan {
+  v: number
+  token: string
+  business_date: string
+  nights: BilledNightItem[]
+  credit_total: number | null
+  overage_total?: number | null
+  repost_total?: number | null
+  net_credit_total?: number | null
+  redacted?: boolean
+  by_folio: BilledNightFolioSummary[]
+  co_sharers?: BilledNightCoSharer[]
+  blocked: BilledNightBlock[]
+  reposted_packages?: {
+    stay_date: string
+    folio?: string
+    element_name?: string
+    gross?: number
+    redacted?: boolean
+  }[]
+  requires: {
+    confirm: boolean
+    cashier_pin: boolean
+    supervisor: boolean
+  }
+  notices: BilledNightNotice[]
+}
+
 export interface RepricePreview {
   current_amount: number
   new_amount: number
   difference: number
   needs_confirmation: boolean
   nights: { date: string; rate: number; demand_premium_pct: number }[]
+  /** advance-billed nights outside the new dates across every folio */
+  billed_nights?: BilledNightsPlan | null
   /** a discounted stay: the discount rules the amendment runs, and who can
    * sign them off when they need a manager (kamra.api._repriced_governance) */
   discount_governance?: DiscountGovernance | null
@@ -2339,6 +2445,24 @@ export interface RepricePreview {
     kept_difference: number
     credit_total: number
   }
+}
+
+/** Extract structured KMR-STAY-* refusal code from a server error, if present. */
+export function stayWindowRefusalCode(err: unknown): string | null {
+  const { body } = (err ?? {}) as { body?: string }
+  if (typeof body === "string" && body) {
+    try {
+      const parsed = JSON.parse(body) as { refusal?: { code?: string } }
+      if (typeof parsed?.refusal?.code === "string" && parsed.refusal.code.startsWith("KMR-STAY-")) {
+        return parsed.refusal.code
+      }
+    } catch {
+      /* ignore non-JSON body */
+    }
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? "")
+  const m = msg.match(/\b(KMR-STAY-\d{3})\b/)
+  return m ? m[1] : null
 }
 
 export const amendStayPreview = (
@@ -2360,7 +2484,8 @@ export const amendStay = (
   check_out_date: string,
   confirm_price = 0,
   /** a manager's sign-off when the discount needs one (supervisorArgs), the
-   * new rate plan, and its own sign-off when its category needs one */
+   * new rate plan, its own sign-off when its category needs one, and
+   * stay-window reversal confirmation token / sign-off when nights are credited */
   signOff: {
     supervisor_user?: string
     supervisor_pin?: string
@@ -2368,6 +2493,11 @@ export const amendStay = (
     staff_beneficiary?: string
     comp_supervisor_user?: string
     comp_supervisor_pin?: string
+    confirm_reversal?: string
+    pin?: string
+    reversal_supervisor_user?: string
+    reversal_supervisor_pin?: string
+    reversal_reason?: string
   } = {},
 ) =>
   call<{ nights: number; amount_after_tax: number }>("kamra.api.amend_stay", {
@@ -2377,6 +2507,177 @@ export const amendStay = (
     confirm_price,
     ...signOff,
   })
+
+export interface GroupAmendRoomPreview {
+  reservation: string
+  guest_name: string
+  room: string | null
+  old_check_in: string
+  old_check_out: string
+  new_check_in?: string
+  new_check_out?: string
+  price_preview?: RepricePreview
+  billed_nights: BilledNightsPlan | null
+  credit_total: number | null
+  blocked: BilledNightBlock[]
+  token: string | null
+  error?: string
+}
+
+export interface GroupAmendPreview {
+  group_booking: string
+  check_in_date: string
+  check_out_date: string
+  rooms: GroupAmendRoomPreview[]
+  credit_total: number | null
+  overage_total?: number | null
+  repost_total?: number | null
+  net_credit_total?: number | null
+  nights_count: number
+  has_blocked: boolean
+  has_audited: boolean
+  redacted?: boolean
+}
+
+export const groupAmendPreview = (
+  group_booking: string,
+  check_in_date: string,
+  check_out_date: string,
+  reservations?: string[],
+) =>
+  call<GroupAmendPreview>("kamra.api.group_amend_preview", {
+    group_booking,
+    check_in_date,
+    check_out_date,
+    ...(reservations?.length ? { reservations } : {}),
+  })
+
+export const groupAmendDates = (
+  group_booking: string,
+  check_in_date: string,
+  check_out_date: string,
+  opts: {
+    reservations?: string[]
+    confirm_price?: number
+    reversal_tokens?: Record<string, string>
+    pin?: string
+    reversal_supervisor_user?: string
+    reversal_supervisor_pin?: string
+    reversal_reason?: string
+  } = {},
+) =>
+  call<{
+    results: { reservation: string; amended?: number; error?: string; skipped?: string; unchanged?: number }[]
+  }>("kamra.api.group_amend_dates", {
+    group_booking,
+    check_in_date,
+    check_out_date,
+    confirm_price: opts.confirm_price ?? 1,
+    ...(opts.reservations?.length ? { reservations: opts.reservations } : {}),
+    ...(opts.reversal_tokens && Object.keys(opts.reversal_tokens).length
+      ? { reversal_tokens: opts.reversal_tokens }
+      : {}),
+    ...(opts.pin ? { pin: opts.pin } : {}),
+    ...(opts.reversal_supervisor_user ? { reversal_supervisor_user: opts.reversal_supervisor_user } : {}),
+    ...(opts.reversal_supervisor_pin ? { reversal_supervisor_pin: opts.reversal_supervisor_pin } : {}),
+    ...(opts.reversal_reason ? { reversal_reason: opts.reversal_reason } : {}),
+  })
+
+export interface AdvanceBillTargetFolio {
+  folio?: string | null
+  folio_type?: string
+  window_no?: number
+  payee?: string
+  nights: string[]
+  amount?: number | null
+  redacted?: boolean
+}
+
+export interface AdvanceBillNightDetail {
+  date: string
+  folio?: string | null
+  payee?: string | null
+  total: number | null
+  lines: {
+    charge_type: string
+    folio?: string | null
+    folio_type?: string
+    window_no?: number
+    payee?: string
+    amount?: number
+    tax?: number
+    total?: number
+    redacted?: boolean
+  }[]
+  redacted?: boolean
+}
+
+export interface AdvanceBillPreview {
+  reservation: string
+  property: string
+  status: string
+  check_in_date: string
+  check_out_date: string
+  business_date: string
+  requested_scope: string
+  stay_nights: string[]
+  nights: string[]
+  already_posted: string[]
+  night_details: AdvanceBillNightDetail[]
+  estimated_amount: number | null
+  target_folios: AdvanceBillTargetFolio[]
+  require_cashier_pin: boolean
+  redacted?: boolean
+}
+
+export const advanceBillPreview = (reservation: string, nights: string = "tonight") =>
+  call<AdvanceBillPreview>("kamra.ledger.advance_bill_preview", { reservation, nights })
+
+export const forceAdvanceBill = (reservation: string, nights: string, pin?: string) =>
+  call<{ folio: string; nights_posted: string[]; amount: number; balance: number }>(
+    "kamra.ledger.force_advance_bill",
+    { reservation, nights, ...(pin ? { pin } : {}) },
+  )
+
+export interface ReverseUnusedNightsResult {
+  dry_run: boolean
+  reservation: string
+  reversed: boolean
+  billed_nights: BilledNightsPlan | null
+  nights: string[]
+  credit_total: number | null
+  token?: string | null
+  blocked?: BilledNightBlock[]
+  by_folio?: BilledNightFolioSummary[]
+  co_sharers?: BilledNightCoSharer[]
+  reversals: { folio: string; original: string; reversal: string }[]
+  withdrawn_allowances?: string[]
+  approver?: string | null
+}
+
+export const reverseUnusedNights = (
+  reservation: string,
+  opts: {
+    dry_run?: 0 | 1
+    confirm_reversal?: string
+    reason?: string
+    pin?: string
+    supervisor_user?: string
+    supervisor_pin?: string
+  } = {},
+) =>
+  call<ReverseUnusedNightsResult>("kamra.ledger.reverse_unused_nights", {
+    reservation,
+    dry_run: opts.dry_run ?? 1,
+    ...(opts.confirm_reversal ? { confirm_reversal: opts.confirm_reversal } : {}),
+    ...(opts.reason ? { reason: opts.reason } : {}),
+    ...(opts.pin ? { pin: opts.pin } : {}),
+    ...(opts.supervisor_user ? { supervisor_user: opts.supervisor_user } : {}),
+    ...(opts.supervisor_pin ? { supervisor_pin: opts.supervisor_pin } : {}),
+  })
+
+export const listSupervisors = (property: string) =>
+  call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", { property })
 
 export const setLateArrival = (reservation: string, late_arrival: boolean, eta?: string) =>
   call<{ ok: boolean }>("kamra.api.set_late_arrival", {

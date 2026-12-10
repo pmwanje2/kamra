@@ -1,4 +1,5 @@
-import { useState, type MouseEvent } from "react"
+import { useEffect, useState, type MouseEvent } from "react"
+import { ShieldAlert } from "lucide-react"
 import { call, newIdempotencyKey } from "../lib/api"
 import { useT } from "../lib/i18n"
 import { serverError } from "../lib/resource"
@@ -27,6 +28,8 @@ type Options = {
 export default function RowCorrection({
   folio,
   row,
+  property,
+  auditedNight = false,
   modes,
   tenderTypes,
   cashFxPostingMode,
@@ -38,6 +41,8 @@ export default function RowCorrection({
 }: {
   folio: string
   row: string
+  property?: string
+  auditedNight?: boolean
   modes: TenderMode[]
   tenderTypes?: Record<string, string>
   cashFxPostingMode?: string | null
@@ -58,16 +63,45 @@ export default function RowCorrection({
     [note, setNote] = useState(""),
     [user, setUser] = useState(""),
     [padOpen, setPadOpen] = useState(false),
-    [padError, setPadError] = useState("")
+    [padError, setPadError] = useState(""),
+    [forcedAudited, setForcedAudited] = useState(false),
+    [extraSupervisors, setExtraSupervisors] = useState<Options["supervisors"]>([])
   const [amount, setAmount] = useState(""),
     [mode, setMode] = useState(""),
     [key, setKey] = useState(newIdempotencyKey)
-  const supervisor = options?.supervisors.find((s) => s.user === user)
+  const auditedApproval = id === "void_charge" && (auditedNight || forcedAudited)
+  const supervisorsList =
+    (options?.supervisors?.length ?? 0) > 0 ? options!.supervisors : extraSupervisors
+  const supervisor = supervisorsList.find((s) => s.user === user)
   const action = options?.actions.find((a) => a.id === id),
     selectedReason = action?.reason_codes.find((c) => c.name === code),
     approvals =
+      auditedApproval ||
       action?.requires.includes("supervisor_user") ||
       (selectedReason?.requires_approval ?? selectedReason?.requires_supervisor)
+
+  useEffect(() => {
+    return () => {
+      setUser("")
+      setPadOpen(false)
+      setPadError("")
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!auditedApproval || !options || options.supervisors.length > 0 || !property) return
+    let active = true
+    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", { property })
+      .then((list) => {
+        if (active && Array.isArray(list)) setExtraSupervisors(list)
+      })
+      .catch(() => {
+        if (active) setExtraSupervisors([])
+      })
+    return () => {
+      active = false
+    }
+  }, [auditedApproval, options, property])
   const refundLocaleUnavailable = id === "partial_refund" && !localeReady
   // Foreign notes (including system Cash) and wire transfers retain the original rate.
   const resolvedTypes = tenderTypes ?? loc.payment_tender_types
@@ -95,6 +129,8 @@ export default function RowCorrection({
     setUser("")
     setPadOpen(false)
     setPadError("")
+    setForcedAudited(false)
+    setExtraSupervisors([])
     setNote("")
     setAmount("")
     setMode("")
@@ -141,7 +177,7 @@ export default function RowCorrection({
         )
       }
     }
-    if (approvals && !user) problems.push(options.supervisors.length ? t("Choose an approving supervisor.") : t("No eligible supervisor is available for this property."))
+    if (approvals && !user) problems.push(supervisorsList.length ? t("Choose an approving supervisor.") : t("No eligible supervisor is available for this property."))
     const blockedPin = supervisor?.locked ? t("The supervisor’s PIN is locked. Try again later.")
       : supervisor?.has_pin === false || supervisor?.must_reset
         ? t("The supervisor must enroll an approval PIN first.")
@@ -173,6 +209,9 @@ export default function RowCorrection({
         close()
         setKey(newIdempotencyKey())
       }, (message) => {
+        if (message.includes("KMR-STAY-002")) {
+          setForcedAudited(true)
+        }
         if (!approvals) {
           setError(message)
           return
@@ -260,6 +299,17 @@ export default function RowCorrection({
                   placeholder={`${t("Refund amount")} (≤ ${options.refund_cap})`}
                 />
               )}
+              {auditedApproval && (
+                <p
+                  role="alert"
+                  className="flex items-start gap-1.5 rounded border border-warning-line-strong bg-warning-subtle p-2 text-warning-ink"
+                >
+                  <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  <span>
+                    {t("This night is already audited. Finance or Hotel Admin sign-off with a reason and PIN is required.")}
+                  </span>
+                </p>
+              )}
               {!!approvals && (
                 <>
                   <select
@@ -269,7 +319,7 @@ export default function RowCorrection({
                     onChange={(e) => setUser(e.target.value)}
                   >
                     <option value="">{t("Select a supervisor")}</option>
-                    {options.supervisors.map(s => <option key={s.user} value={s.user}>{s.full_name} ({s.user})</option>)}
+                    {supervisorsList.map(s => <option key={s.user} value={s.user}>{s.full_name} ({s.user})</option>)}
                   </select>
 
                 </>

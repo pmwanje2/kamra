@@ -4,7 +4,11 @@ import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
 
 import { PostedReceiptLinks, type ReceiptRow, usePostedReceipt } from "./DepositPanel"
-import { call, newIdempotencyKey } from "../lib/api"
+import {
+  call,
+  newIdempotencyKey,
+  type GroupAmendPreview,
+} from "../lib/api"
 import { useRealtime } from "../lib/realtime"
 import { serverError, type Row } from "../lib/resource"
 import LinkedRecords from "./LinkedRecords"
@@ -16,6 +20,7 @@ import { useCashierAuth } from "../lib/cashierAuth"
 import CheckInDialog from "./CheckInDialog"
 import CheckOutDialog from "./CheckOutDialog"
 import SupervisorSignOff from "./SupervisorSignOff"
+import BilledNightsPreview, { stayWindowRefusalCode } from "./BilledNightsPreview"
 
 /** One group, in the order the desk works it. A "What to do next" box
  *  follows the group's stage (quotation, before arrival, arrival day, in
@@ -198,15 +203,105 @@ export default function GroupControl({
   const modes = homeTenderModeNames(loc, loc.currency)
   const depositMode = deposit && modes.includes(deposit.mode) ? deposit.mode : modes[0] ?? ""
   const settleMode = settle && modes.includes(settle.mode) ? settle.mode : modes[0] ?? ""
-  const { ensureUnlocked } = useCashierAuth(property)
+  const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(property)
   const [names, setNames] = useState<Record<string, { guest_name: string; phone: string }>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteText, setPasteText] = useState("")
   const [datesOpen, setDatesOpen] = useState(false)
   const [newDates, setNewDates] = useState({ check_in_date: "", check_out_date: "" })
+  const [groupPreview, setGroupPreview] = useState<GroupAmendPreview | null>(null)
+  const [groupPreviewLoading, setGroupPreviewLoading] = useState(false)
+  const [groupPreviewVersion, setGroupPreviewVersion] = useState(0)
+  const [groupStaleMessage, setGroupStaleMessage] = useState<string | null>(null)
+  const [groupRevSupervisor, setGroupRevSupervisor] = useState("")
+  const [groupRevSupervisorPin, setGroupRevSupervisorPin] = useState("")
+  const [groupRevReason, setGroupRevReason] = useState("")
+  const [groupRevCashierPin, setGroupRevCashierPin] = useState("")
+  const [groupRevSupervisors, setGroupRevSupervisors] = useState<{ user: string; full_name: string }[]>([])
+  const groupPreviewSeq = useRef(0)
+  const lastGroupPreviewKey = useRef("")
   const [notice, setNotice] = useState<string | null>(null)
   const namesDirty = useRef(false)
+
+  useEffect(() => {
+    return () => {
+      setGroupRevSupervisorPin("")
+      setGroupRevCashierPin("")
+    }
+  }, [])
+
+  const selectedResList = [...selected].sort()
+  const selectedKey = selectedResList.join(",")
+  const savedGroupCi = d?.group.check_in_date ?? ""
+  const savedGroupCo = d?.group.check_out_date ?? ""
+  const groupDatesValid =
+    Boolean(newDates.check_in_date) &&
+    Boolean(newDates.check_out_date) &&
+    newDates.check_out_date > newDates.check_in_date
+  const groupDatesDiffer =
+    Boolean(savedGroupCi) &&
+    (newDates.check_in_date !== savedGroupCi || newDates.check_out_date !== savedGroupCo)
+
+  useEffect(() => {
+    const key = `${name}|${datesOpen ? 1 : 0}|${newDates.check_in_date}|${newDates.check_out_date}|${selectedKey}`
+    const changed = lastGroupPreviewKey.current !== key
+    lastGroupPreviewKey.current = key
+    const seq = ++groupPreviewSeq.current
+    setGroupPreview(null)
+    setGroupRevSupervisorPin("")
+    setGroupRevCashierPin("")
+    if (changed) {
+      setGroupStaleMessage(null)
+      setGroupRevReason("")
+    }
+    if (!datesOpen || !groupDatesValid || !groupDatesDiffer) {
+      setGroupPreviewLoading(false)
+      return
+    }
+    setGroupPreviewLoading(true)
+    setError(null)
+    const targetRes = selectedKey ? selectedKey.split(",") : undefined
+    call<GroupAmendPreview>("kamra.api.group_amend_preview", {
+      group_booking: name,
+      check_in_date: newDates.check_in_date,
+      check_out_date: newDates.check_out_date,
+      ...(targetRes?.length ? { reservations: targetRes } : {}),
+    })
+      .then((pv) => {
+        if (seq !== groupPreviewSeq.current) return
+        setGroupPreview(pv)
+      })
+      .catch((e) => {
+        if (seq === groupPreviewSeq.current) setError(serverError(e))
+      })
+      .finally(() => {
+        if (seq === groupPreviewSeq.current) setGroupPreviewLoading(false)
+      })
+    return () => {
+      groupPreviewSeq.current++
+    }
+  }, [name, datesOpen, newDates.check_in_date, newDates.check_out_date, selectedKey, groupDatesValid, groupDatesDiffer, groupPreviewVersion])
+
+  useEffect(() => {
+    if (!groupPreview?.has_audited || !property) return
+    let live = true
+    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", {
+      property,
+    })
+      .then((list) => {
+        if (!live) return
+        const next = Array.isArray(list) ? list : []
+        setGroupRevSupervisors(next)
+        if (next.length === 1) setGroupRevSupervisor((prev) => prev || next[0].user)
+      })
+      .catch(() => {
+        if (live) setGroupRevSupervisors([])
+      })
+    return () => {
+      live = false
+    }
+  }, [groupPreview?.has_audited, property])
 
   const latestLoad = useRef(0)
   const load = useCallback(() => {
@@ -669,28 +764,229 @@ export default function GroupControl({
               </span>
             </div>
           )}
-          {datesOpen && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-canvas px-3 py-2">
-              <input type="date" aria-label={translate("New arrival")} className={inputSm}
-                value={newDates.check_in_date} onChange={(e) => setNewDates({ ...newDates, check_in_date: e.target.value })} />
-              →
-              <input type="date" aria-label={translate("New departure")} className={inputSm}
-                value={newDates.check_out_date} onChange={(e) => setNewDates({ ...newDates, check_out_date: e.target.value })} />
-              <Button
-                disabled={busy || !newDates.check_in_date || newDates.check_out_date <= newDates.check_in_date}
-                onClick={() => {
-                  setDatesOpen(false)
-                  groupAction(
-                    "kamra.api.group_amend_dates", { group_booking: name, ...newDates, confirm_price: 1 },
-                    translate("Move {v0} room(s) to {v1} → {v2}? Each room's price is worked out again for the new dates.", {
-                      v0: String(amendCount), v1: newDates.check_in_date, v2: newDates.check_out_date,
-                    }),
-                    translate("moved"),
-                  )
-                }}
-              >{translate("Apply")}</Button>
-            </div>
-          )}
+          {datesOpen && (() => {
+            const movableRooms = (groupPreview?.rooms ?? []).filter(
+              (rm) => !rm.error && !(rm.blocked && rm.blocked.length > 0),
+            )
+            const allRoomsBlocked = Boolean(groupPreview && groupPreview.rooms.length > 0 && movableRooms.length === 0)
+            const needsAuditedSignOff = Boolean(groupPreview?.has_audited && !allRoomsBlocked)
+            const needsCashierPin = Boolean(
+              !allRoomsBlocked &&
+                !cashierPinStatus?.unlocked &&
+                movableRooms.some((rm) => rm.billed_nights?.requires?.cashier_pin),
+            )
+            const auditedReady =
+              !needsAuditedSignOff ||
+              (Boolean(groupRevSupervisor) && Boolean(groupRevSupervisorPin.trim()) && Boolean(groupRevReason.trim()))
+            const cashierReady = !needsCashierPin || Boolean(groupRevCashierPin.trim())
+            const groupCreditAmt = groupPreview?.credit_total
+
+            const confirmGroupDates = async () => {
+              if (!groupPreview || allRoomsBlocked) return
+              const reversalTokens: Record<string, string> = {}
+              for (const rm of movableRooms) {
+                if (rm.token) reversalTokens[rm.reservation] = rm.token
+              }
+              const supPin = groupRevSupervisorPin.trim()
+              const cashPin = groupRevCashierPin.trim()
+              setGroupRevSupervisorPin("")
+              setGroupRevCashierPin("")
+              setBusy(true)
+              setError(null)
+              setNotice(null)
+              setGroupStaleMessage(null)
+              try {
+                if (
+                  movableRooms.some((rm) => rm.billed_nights?.requires?.cashier_pin) &&
+                  !cashPin
+                ) {
+                  await ensureUnlocked()
+                }
+                const out = await call<{
+                  results: { reservation: string; amended?: number; error?: string; skipped?: string; unchanged?: number }[]
+                }>("kamra.api.group_amend_dates", {
+                  group_booking: name,
+                  check_in_date: newDates.check_in_date,
+                  check_out_date: newDates.check_out_date,
+                  confirm_price: 1,
+                  ...(reservations?.length ? { reservations } : {}),
+                  ...(Object.keys(reversalTokens).length ? { reversal_tokens: reversalTokens } : {}),
+                  ...(cashPin ? { pin: cashPin } : {}),
+                  ...(needsAuditedSignOff
+                    ? {
+                        reversal_supervisor_user: groupRevSupervisor,
+                        reversal_supervisor_pin: supPin,
+                        reversal_reason: groupRevReason.trim(),
+                      }
+                    : {}),
+                })
+                const staleResult = (out.results ?? []).some((r) =>
+                  Boolean(r.error && r.error.includes("KMR-STAY-001")),
+                )
+                if (staleResult) {
+                  setGroupStaleMessage(translate("The bill changed. Check the credit again before you confirm."))
+                  setGroupPreview(null)
+                  setGroupPreviewVersion((v) => v + 1)
+                  return
+                }
+                setDatesOpen(false)
+                setSelected(new Set())
+                setNotice(summarize(out.results, translate("moved")))
+                load()
+                reload()
+              } catch (e) {
+                if (stayWindowRefusalCode(e) === "KMR-STAY-001") {
+                  setGroupStaleMessage(translate("The bill changed. Check the credit again before you confirm."))
+                  setGroupPreview(null)
+                  setGroupPreviewVersion((v) => v + 1)
+                } else {
+                  setError(serverError(e))
+                }
+              } finally {
+                setGroupRevSupervisorPin("")
+                setGroupRevCashierPin("")
+                setBusy(false)
+              }
+            }
+
+            return (
+              <div className="space-y-3 rounded-lg border border-line bg-canvas p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input type="date" aria-label={translate("New arrival")} className={inputSm}
+                    value={newDates.check_in_date} onChange={(e) => setNewDates({ ...newDates, check_in_date: e.target.value })} />
+                  →
+                  <input type="date" aria-label={translate("New departure")} className={inputSm}
+                    value={newDates.check_out_date} onChange={(e) => setNewDates({ ...newDates, check_out_date: e.target.value })} />
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      setDatesOpen(false)
+                      setGroupPreview(null)
+                      setGroupStaleMessage(null)
+                      setGroupRevSupervisorPin("")
+                      setGroupRevCashierPin("")
+                    }}
+                  >
+                    {translate("Cancel")}
+                  </Button>
+                </div>
+
+                {groupStaleMessage && (
+                  <p role="alert" className="rounded-lg border border-warning-line-strong bg-warning-subtle px-3 py-2 text-xs font-medium text-warning-ink">
+                    {groupStaleMessage}
+                  </p>
+                )}
+
+                {groupPreviewLoading && (
+                  <p className="text-xs text-muted-ink">{translate("Checking rooms and billed nights…")}</p>
+                )}
+
+                {groupPreview && (
+                  <div className="space-y-2" aria-live="polite">
+                    {groupPreview.nights_count > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-line-strong bg-warning-subtle px-3 py-2 text-xs font-semibold text-warning-ink">
+                        <span>{translate("Billed nights to credit: {nights}", { nights: groupPreview.nights_count })}</span>
+                        {groupCreditAmt != null && !groupPreview.redacted ? (
+                          <span dir="ltr" className="inline-block tabular-nums">
+                            −{formatMoney(groupCreditAmt)}
+                          </span>
+                        ) : (
+                          <span>{translate("Restricted")}</span>
+                        )}
+                      </div>
+                    )}
+                    {groupPreview.has_blocked && (
+                      <p role="alert" className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-xs text-danger-ink">
+                        {translate("Some rooms are blocked and cannot move until their closed bills are resolved.")}
+                      </p>
+                    )}
+                    {groupPreview.rooms
+                      .filter((rm) => rm.billed_nights || rm.error)
+                      .map((rm) => (
+                        <div key={rm.reservation} className="space-y-1.5 rounded-lg border border-line bg-surface p-2.5 text-xs">
+                          <div className="font-medium text-ink">
+                            {rm.guest_name}
+                            {rm.room ? ` · ${rm.room}` : ""}
+                          </div>
+                          {rm.error && (
+                            <p role="alert" className="text-danger-ink">{rm.error}</p>
+                          )}
+                          {rm.billed_nights && (
+                            <BilledNightsPreview
+                              plan={rm.billed_nights}
+                              money={loc.currency ? loc : undefined}
+                              context="group"
+                              compact
+                            />
+                          )}
+                        </div>
+                      ))}
+
+                    {needsAuditedSignOff && (
+                      <div className="space-y-2">
+                        <label className="block">
+                          <span className="mb-1 block text-xs text-muted-ink">{translate("Reason for reversal")}</span>
+                          <input
+                            aria-label={translate("Reason for reversal")}
+                            placeholder={translate("Reason (required)")}
+                            value={groupRevReason}
+                            onChange={(e) => setGroupRevReason(e.target.value)}
+                            className={`${inputSm} w-full bg-surface`}
+                          />
+                        </label>
+                        <SupervisorSignOff
+                          approverLabel={translate("Finance or Hotel Admin")}
+                          reason={translate("Audited nights require Finance or Hotel Admin sign-off.")}
+                          supervisors={groupRevSupervisors}
+                          supervisor={groupRevSupervisor}
+                          pin={groupRevSupervisorPin}
+                          onSupervisor={setGroupRevSupervisor}
+                          onPin={setGroupRevSupervisorPin}
+                        />
+                      </div>
+                    )}
+
+                    {needsCashierPin && (
+                      <label className="block">
+                        <span className="mb-1 block text-xs text-muted-ink">{translate("Cashier PIN")}</span>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          aria-label={translate("Cashier PIN")}
+                          placeholder={translate("Cashier PIN")}
+                          value={groupRevCashierPin}
+                          onChange={(e) => setGroupRevCashierPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                          className={`${inputSm} w-32 bg-surface`}
+                        />
+                      </label>
+                    )}
+
+                    {!allRoomsBlocked && (
+                      <Button
+                        disabled={
+                          busy ||
+                          groupPreviewLoading ||
+                          !groupDatesValid ||
+                          !groupDatesDiffer ||
+                          !auditedReady ||
+                          !cashierReady
+                        }
+                        onClick={() => void confirmGroupDates()}
+                      >
+                        {groupPreview.nights_count > 0
+                          ? groupCreditAmt != null && groupCreditAmt > 0 && !groupPreview.redacted
+                            ? translate("Credit {amt} and change the dates", { amt: formatMoney(groupCreditAmt) })
+                            : translate("Confirm reversal and change the dates")
+                          : translate("Confirm new dates")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="flex-1 text-xs font-semibold uppercase tracking-wider text-muted-ink">{translate("Guest list")}</h3>

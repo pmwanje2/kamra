@@ -1,7 +1,7 @@
 import PackageAllowancesCard from "../components/PackageAllowancesCard"
 import { PendingRefundStatus } from "../components/PendingRefundStatus"
 import { roomNumberFromKey } from "../lib/utils"
-import { lazy, Suspense, useCallback, useEffect, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useRealtime } from "../lib/realtime"
 import { StayRateNote } from "../components/ContractTariff"
@@ -55,6 +55,8 @@ import CheckInDialog from "../components/CheckInDialog"
 import AgreedRatePanel from "../components/AgreedRatePanel"
 import ChangesLog from "../components/ChangesLog"
 import SupervisorSignOff, { SignOffReasons } from "../components/SupervisorSignOff"
+import BilledNightsPreview, { stayWindowRefusalCode } from "../components/BilledNightsPreview"
+import { useCashierAuth } from "../lib/cashierAuth"
 import { supervisorArgs } from "../lib/reservationDiscount"
 import { useAuth } from "../lib/auth"
 import ShareReservations from "../components/ShareReservations"
@@ -354,9 +356,20 @@ export default function ReservationDetail({
   // and the save sends confirm_price from it. A window.confirm() gate here
   // dropped the save silently whenever the browser suppressed the dialog.
   const [datePreview, setDatePreview] = useState<RepricePreview | null>(null)
+  const [previewVersion, setPreviewVersion] = useState(0)
+  const [staleBillMessage, setStaleBillMessage] = useState<string | null>(null)
+  const previewReqSeq = useRef(0)
+  const lastPreviewDates = useRef("")
   // a discounted stay's new dates may need a manager's sign-off, given here
   const [dateSupervisor, setDateSupervisor] = useState("")
   const [datePin, setDatePin] = useState("")
+  // audited billed nights outside the new dates need Finance or Hotel Admin sign-off
+  const [reversalSupervisor, setReversalSupervisor] = useState("")
+  const [reversalSupervisorPin, setReversalSupervisorPin] = useState("")
+  const [reversalReason, setReversalReason] = useState("")
+  const [reversalCashierPin, setReversalCashierPin] = useState("")
+  const [fetchedReversalSupervisors, setFetchedReversalSupervisors] = useState<{ user: string; full_name: string }[]>([])
+  const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(d?.property ?? "")
   const dateGov = datePreview?.discount_governance ?? null
   const dateSignOff = supervisorArgs(dateGov, dateSupervisor, datePin)
   const dateSigned = !dateGov?.needs_supervisor || !!dateSignOff.supervisor_user
@@ -383,24 +396,78 @@ export default function ReservationDetail({
   const compSigned = !compAsks || (!!compSupervisor && !!compPin.trim())
   const compSignOff = compAsks && compSupervisor && compPin.trim()
     ? { comp_supervisor_user: compSupervisor, comp_supervisor_pin: compPin.trim() } : {}
+  const billedNights = datePreview?.billed_nights ?? null
+  const reversalBlocked = Boolean(billedNights?.blocked?.length)
+  const reversalNeedsSupervisor = Boolean(billedNights && !reversalBlocked && billedNights.requires?.supervisor)
+  const reversalNeedsCashierPin = Boolean(
+    billedNights && !reversalBlocked && billedNights.requires?.cashier_pin && !cashierPinStatus?.unlocked,
+  )
+  const reversalSupervisors =
+    (datePreview?.supervisors?.length ?? 0) > 0 ? datePreview!.supervisors! : fetchedReversalSupervisors
+  const reversalSigned =
+    !reversalNeedsSupervisor ||
+    (Boolean(reversalSupervisor) && Boolean(reversalSupervisorPin.trim()) && Boolean(reversalReason.trim()))
+  const reversalCashierReady = !reversalNeedsCashierPin || Boolean(reversalCashierPin.trim())
+
   useEffect(() => {
+    return () => {
+      setDatePin("")
+      setCompPin("")
+      setReversalSupervisorPin("")
+      setReversalCashierPin("")
+    }
+  }, [])
+
+  useEffect(() => {
+    const datesKey = `${name}|${ci}|${co}|${plan}`
+    const datesOrSelectionChanged = lastPreviewDates.current !== datesKey
+    lastPreviewDates.current = datesKey
+    const seq = ++previewReqSeq.current
     setDatePreview(null)
     setDatePin("")
     setCompPin("")
+    setReversalSupervisorPin("")
+    setReversalCashierPin("")
+    if (datesOrSelectionChanged) {
+      setStaleBillMessage(null)
+      setReversalReason("")
+    }
     if ((!datesDiffer && !planDiffers) || !datesValid) return
-    let live = true
     amendStayPreview(name, ci, co, planDiffers ? { rate_plan: plan } : undefined)
       .then((p) => {
-        if (!live) return
+        if (seq !== previewReqSeq.current) return
         setDatePreview(p)
         if (p.supervisors?.length === 1) setDateSupervisor(p.supervisors[0].user)
         if (p.comp_governance?.supervisors.length === 1) setCompSupervisor(p.comp_governance.supervisors[0].user)
       })
-      .catch((e) => live && setError(serverError(e)))
+      .catch((e) => {
+        if (seq === previewReqSeq.current) setError(serverError(e))
+      })
+    return () => {
+      previewReqSeq.current++
+    }
+  }, [name, ci, co, datesDiffer, datesValid, planDiffers, plan, previewVersion])
+
+  useEffect(() => {
+    if (!reversalNeedsSupervisor || !d?.property) return
+    if ((datePreview?.supervisors?.length ?? 0) > 0) return
+    let live = true
+    call<{ user: string; full_name: string }[]>("kamra.authz.list_supervisors", {
+      property: d.property,
+    })
+      .then((list) => {
+        if (!live) return
+        const next = Array.isArray(list) ? list : []
+        setFetchedReversalSupervisors(next)
+        if (next.length === 1) setReversalSupervisor((prev) => prev || next[0].user)
+      })
+      .catch(() => {
+        if (live) setFetchedReversalSupervisors([])
+      })
     return () => {
       live = false
     }
-  }, [name, ci, co, datesDiffer, datesValid, planDiffers, plan])
+  }, [reversalNeedsSupervisor, d?.property, datePreview?.supervisors])
 
   // editable special requests
   const [req, setReq] = useState<string>("")
@@ -914,6 +981,21 @@ export default function ReservationDetail({
                       })}
                 </p>
               )}
+              {staleBillMessage && (
+                <p role="alert" className="rounded-lg border border-warning-line-strong bg-warning-subtle px-3 py-2 text-xs font-medium text-warning-ink">
+                  {staleBillMessage}
+                </p>
+              )}
+              {billedNights && (
+                <BilledNightsPreview
+                  plan={billedNights}
+                  money={loc.currency ? loc : d.property_currency ? { currency: d.property_currency } : undefined}
+                  context="amend"
+                  reservation={name}
+                  onOpenCheckOut={d.actions.can_check_out ? () => setCheckingOut(true) : undefined}
+                  onNavigate={onClose}
+                />
+              )}
               {planDiffers && (
                 <p className="text-xs text-muted-ink">
                   {translate("Applies from the current business date for remaining nights; posted nights keep their rate.")}
@@ -937,29 +1019,146 @@ export default function ReservationDetail({
                   supervisors={compGov.supervisors} supervisor={compSupervisor} pin={compPin}
                   onSupervisor={setCompSupervisor} onPin={setCompPin} />
               )}
-              <Button
-                className="min-h-11 sm:min-h-9"
-                disabled={busy || !datesValid || !datePreview || !dateSigned || !compSigned}
-                onClick={() =>
-                  datePreview &&
-                  act(() => amendStay(name, ci, co, datePreview.needs_confirmation ? 1 : 0, {
-                    ...dateSignOff,
-                    ...compSignOff,
-                    ...(compGov?.require_employee_beneficiary && beneficiary.trim() ? { staff_beneficiary: beneficiary.trim() } : {}),
-                    ...(planDiffers ? { rate_plan: plan } : {}),
-                  }))
-                }
-              >
-                {busy
-                  ? translate("Updating…")
-                  : planDiffers
-                    ? datePreview?.needs_confirmation
-                      ? translate("Confirm rate plan and price")
-                      : translate("Confirm rate plan")
-                    : datePreview?.needs_confirmation
-                      ? translate("Confirm new dates and price")
-                      : translate("Confirm new dates")}
-              </Button>
+              {reversalNeedsSupervisor && (
+                <div className="space-y-2">
+                  <label className="block">
+                    <span className="mb-1 block text-xs text-muted-ink">{translate("Reason for reversal")}</span>
+                    <input
+                      aria-label={translate("Reason for reversal")}
+                      placeholder={translate("Reason (required)")}
+                      value={reversalReason}
+                      onChange={(e) => setReversalReason(e.target.value)}
+                      className="min-h-11 w-full rounded-lg border border-control bg-surface px-3 py-1.5 text-sm focus:outline-2 focus:outline-offset-1 focus:outline-focus sm:min-h-9"
+                    />
+                  </label>
+                  <SupervisorSignOff
+                    approverLabel={translate("Finance or Hotel Admin")}
+                    reason={translate("Audited nights require Finance or Hotel Admin sign-off.")}
+                    supervisors={reversalSupervisors}
+                    supervisor={reversalSupervisor}
+                    pin={reversalSupervisorPin}
+                    onSupervisor={setReversalSupervisor}
+                    onPin={setReversalSupervisorPin}
+                  />
+                </div>
+              )}
+              {reversalNeedsCashierPin && (
+                <label className="block">
+                  <span className="mb-1 block text-xs text-muted-ink">{translate("Cashier PIN")}</span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    aria-label={translate("Cashier PIN")}
+                    placeholder={translate("Cashier PIN")}
+                    value={reversalCashierPin}
+                    onChange={(e) => setReversalCashierPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                    className="min-h-11 w-32 rounded-lg border border-control bg-surface px-3 py-1.5 text-sm focus:outline-2 focus:outline-offset-1 focus:outline-focus sm:min-h-9"
+                  />
+                </label>
+              )}
+              {!reversalBlocked && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {billedNights && (
+                    <Button
+                      variant="outline"
+                      className="min-h-11 sm:min-h-9"
+                      disabled={busy}
+                      onClick={() => {
+                        setCi(d.check_in_date)
+                        setCo(d.check_out_date)
+                        setStaleBillMessage(null)
+                        setReversalSupervisorPin("")
+                        setReversalCashierPin("")
+                        setReversalReason("")
+                      }}
+                    >
+                      {translate("Cancel")}
+                    </Button>
+                  )}
+                  <Button
+                    className="min-h-11 sm:min-h-9"
+                    disabled={
+                      busy ||
+                      !datesValid ||
+                      !datePreview ||
+                      !dateSigned ||
+                      !compSigned ||
+                      !reversalSigned ||
+                      !reversalCashierReady
+                    }
+                    onClick={async () => {
+                      if (!datePreview) return
+                      const revSupPin = reversalSupervisorPin.trim()
+                      const revCashierPin = reversalCashierPin.trim()
+                      const reversalSignOff = billedNights
+                        ? {
+                            confirm_reversal: billedNights.token,
+                            ...(revCashierPin ? { pin: revCashierPin } : {}),
+                            ...(reversalNeedsSupervisor
+                              ? {
+                                  reversal_supervisor_user: reversalSupervisor,
+                                  reversal_supervisor_pin: revSupPin,
+                                  reversal_reason: reversalReason.trim(),
+                                }
+                              : {}),
+                          }
+                        : {}
+                      setDatePin("")
+                      setCompPin("")
+                      setReversalSupervisorPin("")
+                      setReversalCashierPin("")
+                      setBusy(true)
+                      setError(null)
+                      setStaleBillMessage(null)
+                      try {
+                        if (billedNights?.requires?.cashier_pin && !revCashierPin) {
+                          await ensureUnlocked()
+                        }
+                        await amendStay(name, ci, co, datePreview.needs_confirmation ? 1 : 0, {
+                          ...dateSignOff,
+                          ...compSignOff,
+                          ...reversalSignOff,
+                          ...(compGov?.require_employee_beneficiary && beneficiary.trim() ? { staff_beneficiary: beneficiary.trim() } : {}),
+                          ...(planDiffers ? { rate_plan: plan } : {}),
+                        })
+                        refresh()
+                        reload()
+                      } catch (e) {
+                        if (stayWindowRefusalCode(e) === "KMR-STAY-001") {
+                          setStaleBillMessage(translate("The bill changed. Check the credit again before you confirm."))
+                          setDatePreview(null)
+                          setPreviewVersion((v) => v + 1)
+                        } else {
+                          setError(serverError(e))
+                        }
+                      } finally {
+                        setDatePin("")
+                        setCompPin("")
+                        setReversalSupervisorPin("")
+                        setReversalCashierPin("")
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    {busy
+                      ? translate("Updating…")
+                      : billedNights && billedNights.nights.length > 0
+                        ? billedNights.credit_total != null && !billedNights.redacted
+                          ? translate("Credit {amt} and change the dates", {
+                              amt: fmtReservationMoney(billedNights.credit_total),
+                            })
+                          : translate("Confirm reversal and change the dates")
+                        : planDiffers
+                          ? datePreview?.needs_confirmation
+                            ? translate("Confirm rate plan and price")
+                            : translate("Confirm rate plan")
+                          : datePreview?.needs_confirmation
+                            ? translate("Confirm new dates and price")
+                            : translate("Confirm new dates")}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
           {d.status === "Confirmed" && (

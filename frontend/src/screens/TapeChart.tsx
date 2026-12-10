@@ -29,6 +29,8 @@ import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
 import CancelPanel from "../components/CancelPanel"
 import RoomChangeDialog from "../components/RoomChangeDialog"
+import BilledNightsPreview, { stayWindowRefusalCode } from "../components/BilledNightsPreview"
+import { useCashierAuth } from "../lib/cashierAuth"
 import { formatHoldExpiryForServer, formatHoldUntil, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { TapeUnassignedDock, type UnassignedBooking } from "../components/TapeUnassignedDock"
 import { TapeMobileCards, type RoomAttributeMeta } from "../components/TapeMobileCards"
@@ -244,7 +246,8 @@ interface QueueDrag {
 
 export default function TapeChart() {
   const { t, tn } = useT()
-  useLocale()
+  const loc = useLocale()
+  const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(getCurrentProperty())
   const { roles } = useAuth()
   const hkOptions = useMemo(() => visibleHkToggleOptions(roles), [roles])
   const hkOooOption = hkOptions.find((opt) => opt.needsReason)
@@ -266,6 +269,11 @@ export default function TapeChart() {
   })
   const [datesOpen, setDatesOpen] = useState(false)
   const [datePreview, setDatePreview] = useState<RepricePreview | null>(null)
+  const [previewVersion, setPreviewVersion] = useState(0)
+  const [staleBillMessage, setStaleBillMessage] = useState<string | null>(null)
+  const [reversalPin, setReversalPin] = useState("")
+  const previewReqSeq = useRef(0)
+  const lastPreviewKey = useRef("")
   const [extendOpen, setExtendOpen] = useState(false)
   const [extendUntil, setExtendUntil] = useState("")
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -476,6 +484,8 @@ export default function TapeChart() {
     setSel(b)
     setError(null)
     setDatePreview(null)
+    setStaleBillMessage(null)
+    setReversalPin("")
     setDatesOpen(!!dates)
     setExtendOpen(false)
     setExtendUntil(defaultExtendInput(b.hold_expires_on))
@@ -499,18 +509,47 @@ export default function TapeChart() {
   // new dates re-price the stay: show the server's preview before the desk
   // confirms; amend_stay refuses a changed total without confirm_price
   useEffect(() => {
+    return () => {
+      setReversalPin("")
+    }
+  }, [])
+
+  useEffect(() => {
+    const key = `${sel?.name ?? ""}|${datesOpen ? 1 : 0}|${draft.check_in}|${draft.check_out}`
+    const changed = lastPreviewKey.current !== key
+    lastPreviewKey.current = key
+    const seq = ++previewReqSeq.current
     setDatePreview(null)
+    setReversalPin("")
+    if (changed) setStaleBillMessage(null)
     if (!sel || !datesOpen || !datesChanged || !datesValid) return
-    let live = true
     setError(null)
     amendStayPreview(sel.name, draft.check_in, draft.check_out)
-      .then((p) => live && setDatePreview(p))
-      .catch((e) => live && setError(serverError(e)))
+      .then((p) => {
+        if (seq !== previewReqSeq.current) return
+        setDatePreview(p)
+      })
+      .catch((e) => {
+        if (seq === previewReqSeq.current) setError(serverError(e))
+      })
     return () => {
-      live = false
+      previewReqSeq.current++
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sel, datesOpen, draft.check_in, draft.check_out])
+  }, [sel, datesOpen, draft.check_in, draft.check_out, previewVersion])
+
+  const tapeBilledNights = datePreview?.billed_nights ?? null
+  const tapeReversalBlocked = Boolean(tapeBilledNights?.blocked?.length)
+  const tapeReversalAudited = Boolean(
+    tapeBilledNights && !tapeReversalBlocked && tapeBilledNights.requires?.supervisor,
+  )
+  const tapeReversalNeedsPin = Boolean(
+    tapeBilledNights &&
+      !tapeReversalBlocked &&
+      !tapeReversalAudited &&
+      tapeBilledNights.requires?.cashier_pin &&
+      !cashierPinStatus?.unlocked,
+  )
 
   const money = (n: number) => fmtMoney(Math.abs(n))
 
@@ -841,9 +880,34 @@ export default function TapeChart() {
   }, [data, quickAssign])
 
   async function confirmDates() {
-    if (!sel || !datePreview) return
-    await act(() => amendStay(sel.name, draft.check_in, draft.check_out,
-      datePreview.needs_confirmation ? 1 : 0))
+    if (!sel || !datePreview || tapeReversalBlocked || tapeReversalAudited) return
+    const enteredPin = reversalPin.trim()
+    setReversalPin("")
+    setBusy(true)
+    setError(null)
+    setStaleBillMessage(null)
+    try {
+      if (tapeBilledNights?.requires?.cashier_pin && !enteredPin) {
+        await ensureUnlocked()
+      }
+      await amendStay(sel.name, draft.check_in, draft.check_out, datePreview.needs_confirmation ? 1 : 0, {
+        ...(tapeBilledNights ? { confirm_reversal: tapeBilledNights.token } : {}),
+        ...(enteredPin ? { pin: enteredPin } : {}),
+      })
+      setSel(null)
+      load()
+    } catch (e) {
+      if (stayWindowRefusalCode(e) === "KMR-STAY-001") {
+        setStaleBillMessage(t("The bill changed. Check the credit again before you confirm."))
+        setDatePreview(null)
+        setPreviewVersion((v) => v + 1)
+      } else {
+        setError(serverError(e))
+      }
+    } finally {
+      setReversalPin("")
+      setBusy(false)
+    }
   }
 
   const checkInDue = !!sel && sel.status === "Confirmed" && sel.check_in_date <= todayIso()
@@ -1877,18 +1941,68 @@ export default function TapeChart() {
                         : t("Nights already charged keep their rate.")}
                   </p>
                 )}
+                {staleBillMessage && (
+                  <p role="alert" className="rounded-lg border border-warning-line-strong bg-warning-subtle px-3 py-2 text-xs font-medium text-warning-ink">
+                    {staleBillMessage}
+                  </p>
+                )}
+                {datesChanged && datesValid && tapeBilledNights && (
+                  <BilledNightsPreview
+                    plan={tapeBilledNights}
+                    money={loc.currency ? loc : undefined}
+                    context="tape"
+                    reservation={sel.name}
+                    onNavigate={() => setSel(null)}
+                  />
+                )}
+                {tapeReversalNeedsPin && (
+                  <label className="block">
+                    <span className="mb-1 block text-xs text-muted-ink">{t("Cashier PIN")}</span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-label={t("Cashier PIN")}
+                      placeholder={t("Cashier PIN")}
+                      value={reversalPin}
+                      onChange={(e) => setReversalPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                      className={cn(inputCls, "min-h-11 w-32 sm:min-h-9")}
+                    />
+                  </label>
+                )}
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" className="min-h-11 md:min-h-9" onClick={() => {
                     setDatesOpen(false)
                     setError(null)
+                    setStaleBillMessage(null)
+                    setReversalPin("")
                     setDraft({ ...draft, check_in: sel.check_in_date, check_out: sel.check_out_date })
                   }}>
                     {t("Cancel")}
                   </Button>
-                  <Button className="min-h-11 md:min-h-9" disabled={busy || !datesChanged || !datesValid || !datePreview}
-                    onClick={confirmDates}>
-                    {datePreview?.needs_confirmation ? t("Confirm new dates and price") : t("Confirm new dates")}
-                  </Button>
+                  {!tapeReversalBlocked && !tapeReversalAudited && (
+                    <Button
+                      className="min-h-11 md:min-h-9"
+                      disabled={
+                        busy ||
+                        !datesChanged ||
+                        !datesValid ||
+                        !datePreview ||
+                        (tapeReversalNeedsPin && !reversalPin.trim())
+                      }
+                      onClick={() => void confirmDates()}
+                    >
+                      {tapeBilledNights && tapeBilledNights.nights.length > 0
+                        ? tapeBilledNights.credit_total != null && !tapeBilledNights.redacted
+                          ? t("Credit {amt} and change the dates", {
+                              amt: fmtMoney(tapeBilledNights.credit_total, loc.currency ? loc : undefined),
+                            })
+                          : t("Confirm reversal and change the dates")
+                        : datePreview?.needs_confirmation
+                          ? t("Confirm new dates and price")
+                          : t("Confirm new dates")}
+                    </Button>
+                  )}
                 </div>
               </div>
             )}
