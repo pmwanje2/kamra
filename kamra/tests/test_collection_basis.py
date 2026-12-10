@@ -690,6 +690,15 @@ class TestCollectionBasis(AuditTestCase):
 			self.assertEqual(sum(row[key] for row in daily), expected)
 		self.assertEqual(other["total"], 18.75)
 
+	def test_invalid_defaulted_fields_preserve_desk_receipts(self):
+		self.receipt("Cash", 42)
+		for invalid in (None, "direct_payments", {"direct_payments": True}, [None]):
+			raw = {"outlets": [{"outlet": "bar", "direct_payments": 0, "defaulted_amount_fields": invalid}]}
+			with self.subTest(metadata=invalid), patch("kamra.erp_bridge.bridge_call", return_value=raw):
+				report = collections(PROP_A, TODAY, TODAY)
+				self.assertEqual((report["front_desk"], report["total"]), (42, 42))
+				self.assertEqual([w["reason"] for w in report["warnings"]], ["outlet_provider_failed"])
+
 	def test_unavailable_outlets(self):
 		self.receipt("Bank Transfer", 50)
 		for hook in ({"return_value": None}, {"side_effect": ValueError("invalid provider summary")}):
@@ -822,6 +831,70 @@ class TestCollectionBasis(AuditTestCase):
 		}
 		data = collections(PROP_A, TODAY, TODAY, summary)
 		self.assertEqual((data["total"], sum(row["amount"] for row in data["transfers"])), (0, 60))
+
+
+class TestDeskOpeningCorrections(AuditTestCase):
+	def setUp(self):
+		super().setUp()
+		from kamra.tests.test_revenue_basis_and_proof import TestRevenueBasis
+
+		self.folio, self.original, supervisor = TestRevenueBasis.imported_cash_deposit(self)
+		self.approval = {"supervisor_user": supervisor, "supervisor_pin": "8394"}
+
+	def assert_opening_and_collected(self, opening, collected):
+		from kamra.audit_report import _period
+		from kamra.tests.test_revenue_basis_and_proof import D1
+
+		proof = _period(PROP_A, "Day", D1, D1, 1)
+		expected = (proof["prior_system_advances"], proof["collections"]["grand_total"])
+		self.assertEqual(expected, (opening, collected))
+		report = collections(PROP_A, D1, D1, [])
+		self.assertEqual((report["opening_receipts"], report["front_desk"]), expected)
+		self.assertEqual(report["total"], collected)
+
+	def test_successive_opening_reposts_match_revenue_proof(self):
+		from kamra.api import correct_folio_payment
+
+		source = self.original
+		for mode in ("Bank Transfer", "Cash"):
+			source = correct_folio_payment(
+				self.folio,
+				source,
+				action_type="reclassify_tender",
+				reason_code="REV-ACCOUNT",
+				reason_note="Correct imported tender",
+				destination_mode=mode,
+				idempotency_key="cutover-" + mode,
+				**self.approval,
+			)["repost"]
+			with self.subTest(mode=mode):
+				self.assert_opening_and_collected(33.123, 0)
+
+	def test_partial_payout_and_bookkeeping_reversal_match_revenue_proof(self):
+		from kamra.api import correct_folio_payment
+
+		correct_folio_payment(
+			self.folio,
+			self.original,
+			action_type="partial_refund",
+			refund_amount=10,
+			reason_code="REF-OVER",
+			reason_note="Return cash",
+			idempotency_key="payout",
+			**self.approval,
+		)
+		with self.subTest(action="payout"):
+			self.assert_opening_and_collected(33.123, -10)
+		correct_folio_payment(
+			self.folio,
+			self.original,
+			action_type="reverse_payment",
+			reason_code="REV-ERR",
+			reason_note="Correct imported balance",
+			idempotency_key="reverse",
+			**self.approval,
+		)
+		self.assert_opening_and_collected(10, -10)
 
 
 class TestBridgeOpeningReversal(AuditTestCase):
