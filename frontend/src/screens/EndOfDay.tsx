@@ -226,7 +226,7 @@ export default function EndOfDay() {
                   )}
                   <Button onClick={() => navigate(`/end-of-day/${encodeURIComponent(r.property)}`)}>
                     <MoonStar className="size-4" aria-hidden />
-                    {r.blockers || r.held ? t("Review and close") : t("Close the day")}
+                    {r.can_close === false ? t("Review") : r.blockers || r.held ? t("Review and close") : t("Close the day")}
                   </Button>
                 </div>
               </div>

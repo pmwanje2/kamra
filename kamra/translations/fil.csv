@@ -235,6 +235,11 @@ Consumed package allowance ({0}: {1}) will be posted to the bill as an overage c
 Package add-on ({0}: {1}) will move to {2} to match the shortened stay.,Ang package add-on ({0}: {1}) ay ililipat sa {2} upang tumugma sa pinaikling pananatili.
 Service Night,Gabi ng pananatili
 KMR-DEP-001: On this hotel a deposit refund is a refund request. Use Deposit → Request refund; a second person approves it. Nothing was paid out.,"KMR-DEP-001: Sa hotel na ito, ang refund ng deposito ay isang kahilingan sa refund. Gamitin ang Deposito → Humiling ng refund; isang pangalawang tao ang nag-aapruba nito. Walang ibinayad."
+Front Desk May Close Day,Maaaring Isara ng Front Desk ang Araw
+"KMR-NA-001: Overriding a blocking End of Day check needs a Night Auditor, Finance or Hotel Admin. Nothing was changed.","KMR-NA-001: Kailangan ng Night Auditor, Finance o Hotel Admin upang lampasan ang nakaharang na pagsusuri sa End of Day. Walang binago."
+"KMR-NA-002: You can't acknowledge your own open till. Close it, or ask another night auditor.","KMR-NA-002: Hindi mo maaaring kumpirmahin ang sarili mong bukas na kaha. Isara ito, o magpatulong sa ibang night auditor."
+KMR-NA-003: Closing the day needs a Night Auditor on this hotel.,KMR-NA-003: Kailangan ng Night Auditor upang isara ang araw sa hotel na ito.
+"KMR-NA-004: Overriding a blocking End of Day check cannot be done by an automated assistant. Ask a Night Auditor, Finance or Hotel Admin to review and acknowledge it at the hotel screen. Nothing was changed.","KMR-NA-004: Hindi maaaring lampasan ng automated assistant ang nakaharang na pagsusuri sa End of Day. Humiling sa Night Auditor, Finance o Hotel Admin na suriin at kumpirmahin ito sa screen ng hotel. Walang binago."
 Confirm Held Booking on Advance Payment,Kumpirmahin ang naka-hold na booking kapag may paunang bayad
 Hold Release Fee Policy,Patakaran sa bayad kapag nagbitaw ng hold
 Hold expired,Nag-expire na ang hold
