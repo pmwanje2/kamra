@@ -929,7 +929,9 @@ def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 		if not key:
 			continue
 		occupied.setdefault(key, category)
-	return sum(rules.counts("occupancy", category) for category in occupied.values())
+	count = sum(rules.counts("occupancy", category) for category in occupied.values())
+	physical = sum(1 for first in first_days.values() if first <= night)
+	return min(count, physical)
 
 
 def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) -> list[dict]:

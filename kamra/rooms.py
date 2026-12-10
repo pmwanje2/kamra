@@ -913,6 +913,7 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 	posted_rooms = {}
 	night_categories = {}
 	known_property_nights = {}
+	known_share_days = set()
 	unreplayable_property_nights = {}
 	room_stays = {}
 	for name, date, stamped_room, category in frappe.db.sql(
@@ -963,16 +964,30 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 				room, known = stamped, True
 			else:
 				room, known = assigned(s.name, day, s.room, s.room_move_rate_cutoff)
+			share_key = (bool(s.share_group_id), s.share_group_id or s.name, day)
 			if room in stats:
 				night_categories.setdefault((room, day), category)
 				room_stays.setdefault(room, set()).add(s.name)
 				if known:
 					known_property_nights.setdefault((room, day), category)
+					if s.share_group_id:
+						known_share_days.add((s.share_group_id, day))
 				else:
-					unreplayable_property_nights.setdefault((s.share_group_id or s.name, day), category)
+					unreplayable_property_nights.setdefault(share_key, category)
 			else:
-				unattributed_night_categories.setdefault((s.share_group_id or s.name, day), category)
+				unattributed_night_categories.setdefault(share_key, category)
 			day = getdate(add_days(day, 1))
+
+	unreplayable_property_nights = {
+		key: category
+		for key, category in unreplayable_property_nights.items()
+		if not (key[0] and (key[1], key[2]) in known_share_days)
+	}
+	unattributed_night_categories = {
+		key: category
+		for key, category in unattributed_night_categories.items()
+		if not (key[0] and (key[1], key[2]) in known_share_days)
+	}
 
 	first_days = {r.name: getdate(r.inventory_from_date or r.creation) for r in rooms}
 	first_inventory_day = min(first_days.values()) if first_days else None
@@ -981,17 +996,21 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		stats[room]["nights"] += 1
 		if rules.counts("occupancy", category):
 			stats[room]["occupied_nights"] += 1
-	occupied_nights = 0
+	occupied_by_day = {}
 	for (room, day), category in known_property_nights.items():
 		if rules.counts("occupancy", category) and day >= first_days[room]:
-			occupied_nights += 1
-	for (_key, day), category in unreplayable_property_nights.items():
+			occupied_by_day[day] = occupied_by_day.get(day, 0) + 1
+	for (_is_share, _key, day), category in unreplayable_property_nights.items():
 		if rules.counts("occupancy", category) and first_inventory_day is not None and day >= first_inventory_day:
-			occupied_nights += 1
+			occupied_by_day[day] = occupied_by_day.get(day, 0) + 1
 	unattributed_nights = len(unattributed_night_categories)
-	for (_key, day), category in unattributed_night_categories.items():
+	for (_is_share, _key, day), category in unattributed_night_categories.items():
 		if rules.counts("occupancy", category) and first_inventory_day is not None and day >= first_inventory_day:
-			occupied_nights += 1
+			occupied_by_day[day] = occupied_by_day.get(day, 0) + 1
+	occupied_nights = sum(
+		min(count, sum(1 for first in first_days.values() if first <= day))
+		for day, count in occupied_by_day.items()
+	)
 	for room, stays in room_stays.items():
 		stats[room]["stays"] = len(stays)
 
