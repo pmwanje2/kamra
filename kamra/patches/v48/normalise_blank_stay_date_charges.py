@@ -29,6 +29,33 @@ def _reversal_side_matches(source, moved, reversal):
 	return Decimal(str(round(float(moved), 2))) == stored and Decimal(str(round(float(source), 2))) >= stored
 
 
+def _historical_reversal_matches(row):
+	if not row.prior_count:
+		return _reversal_side_matches(row.source_debit, row.debit, row.reversed_debit) and (
+			_reversal_side_matches(row.source_credit, row.credit, row.reversed_credit)
+		)
+
+	# A transfer after a split cleared the *ledger* remainder. The receiving
+	# charge kept its unrounded gross, so rounding that debit can give a different cent.
+	# Frappe returns the database's DECIMAL columns as floats.
+	source = Decimal(str(row.source_debit)) - Decimal(str(row.source_credit))
+	moved = Decimal(str(row.debit)) - Decimal(str(row.credit))
+	reversed_net = Decimal(str(row.reversed_debit)) - Decimal(str(row.reversed_credit))
+	prior_reversed = Decimal(str(row.prior_reversed))
+	remaining = source - prior_reversed
+	if reversed_net != remaining and reversed_net != Decimal(str(round(float(remaining), 2))):
+		return False
+
+	# The difference between source and destination must also explain the prior
+	# reversals. Each cent-rounded split can have discarded at most half a cent.
+	# With just one such split we can replay its writer's rounding exactly.
+	if row.rounded_splits == 1:
+		rounded_split = Decimal(str(row.rounded_split_total))
+		split_gross = source - moved - (prior_reversed - rounded_split)
+		return Decimal(str(round(float(split_gross), 2))) == rounded_split
+	return abs(remaining - moved) <= Decimal("0.005") * row.rounded_splits
+
+
 def _historical_move_entries(rows, dry_run):
 	entries = tuple(
 		row.earlier_entry for row in rows if row.earlier_entry and row.links == 1 and row.matching
@@ -41,7 +68,14 @@ def _historical_move_entries(rows, dry_run):
 	receipts = frappe.db.sql(
 		"""
 		SELECT e.name, e.debit, e.credit, rev.credit AS reversed_debit, rev.debit AS reversed_credit,
-		       src.debit AS source_debit, src.credit AS source_credit
+		       src.debit AS source_debit, src.credit AS source_credit,
+		       COUNT(prior.name) AS prior_count, COALESCE(SUM(prior.credit - prior.debit), 0) AS prior_reversed,
+		       COUNT(CASE WHEN prior.description LIKE 'SPLIT: to %%'
+		                  AND prior.credit - prior.debit = ROUND(prior.credit - prior.debit, 2)
+		                  THEN 1 END) AS rounded_splits,
+		       SUM(CASE WHEN prior.description LIKE 'SPLIT: to %%'
+		                 AND prior.credit - prior.debit = ROUND(prior.credit - prior.debit, 2)
+		                 THEN prior.credit - prior.debit ELSE 0 END) AS rounded_split_total
 		FROM `tabFolio Ledger Entry` e
 		JOIN `tabFolio Ledger Entry` rev
 		  ON rev.property = e.property AND rev.ledger = e.ledger AND rev.source_doctype = e.source_doctype
@@ -54,18 +88,19 @@ def _historical_move_entries(rows, dry_run):
 		  AND src.property = rev.property AND src.folio = rev.folio AND src.ledger = rev.ledger
 		  AND src.source_doctype = rev.source_doctype AND src.source_name = rev.source_name
 		  AND IFNULL(src.reversal_of, '') = '' AND src.transaction_code <=> rev.transaction_code
+		LEFT JOIN `tabFolio Ledger Entry` prior
+		  ON rev.description = CONCAT('TRANSFER: to ', e.folio) AND prior.reversal_of = src.name
+		  AND prior.property = src.property AND prior.folio = src.folio AND prior.ledger = src.ledger
+		  AND prior.source_doctype = src.source_doctype AND prior.source_name = src.source_name
+		  AND prior.creation < rev.creation
 		WHERE e.name IN %s
+		GROUP BY e.name, rev.name, e.debit, e.credit, rev.credit, rev.debit, src.debit, src.credit
 		"""
 		+ ("" if dry_run else " FOR UPDATE"),
 		(entries,),
 		as_dict=True,
 	)
-	return {
-		r.name
-		for r in receipts
-		if _reversal_side_matches(r.source_debit, r.debit, r.reversed_debit)
-		and _reversal_side_matches(r.source_credit, r.credit, r.reversed_credit)
-	}
+	return {r.name for r in receipts if _historical_reversal_matches(r)}
 
 
 def execute(dry_run=False, hotel_property=None, folio=None):
