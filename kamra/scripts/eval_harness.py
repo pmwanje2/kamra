@@ -4612,6 +4612,7 @@ def t394():
 	saved = frappe.db.get_value("Property", P, "business_date")
 	frappe.db.set_value("Property", P, "business_date", day)
 	try:
+		sup = _supervisor()
 		res = _res(_guest("Eval Void After Audit", "+91 70039 40001"), day, "2033-06-16", _ledger_room("Z394"))
 		res.status = "Checked In"
 		res.save(ignore_permissions=True)
@@ -4620,7 +4621,15 @@ def t394():
 		folio = frappe.db.get_value("Folio", {"reservation": res.name, "folio_type": "Guest"})
 		row = next(c for c in frappe.get_doc("Folio", folio).charges if c.charge_type == "Room")
 		frappe.db.set_value("Property", P, "business_date", nxt)
-		api.void_folio_charge(folio, row.name, reason="eval wrong rate")
+		frappe.clear_document_cache("Property", P)
+		try:
+			api.void_folio_charge(folio, row.name, reason="eval wrong rate")
+			raise AssertionError("unsigned audited-night void should have been refused with KMR-STAY-002")
+		except frappe.ValidationError as exc:
+			assert "KMR-STAY-002" in str(exc), str(exc)
+		api.void_folio_charge(
+			folio, row.name, reason="eval wrong rate", supervisor_user=sup, supervisor_pin=SUP_PIN,
+		)
 		closed, after = _day_stats(P, day, 1), _day_stats(P, nxt, 1)
 		assert closed["rooms_sold"] - closed0["rooms_sold"] == 1, (closed0, closed)
 		assert abs(closed["room_revenue"] - closed0["room_revenue"] - float(row.amount)) < 0.01, closed

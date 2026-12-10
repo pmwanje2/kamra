@@ -296,3 +296,19 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006: Nag-expire ang hold na may bayad na {0}. Kumpirmahin ang booking o i-refund ang bayad bago bitawan. Walang binago.
 Not a held booking,Hindi isang naka-hold na booking
 Payment held on reservation,May bayad na hawak sa reserbasyon
+A reason is required to void an audited night. It goes on the record.,Kailangan ng dahilan upang i-void ang na-audit na gabi. Itatala ito sa rekord.
+Advance bill only for active reservations.,Ang advance bill ay para lamang sa mga aktibong reserbasyon.
+Billed nights outside the stay,Mga nasingil na gabi sa labas ng pananatili
+"Nights must be 'tonight', 'entire', or a positive number.","Ang mga gabi ay dapat 'tonight', 'entire', o positibong numero."
+Reverse unused billed nights on the folio before closing the business date.,I-reverse ang mga hindi nagamit na nasingil na gabi sa folio bago isara ang business date.
+Supervisor PIN is required to void an audited night.,Kailangan ng PIN ng supervisor upang i-void ang na-audit na gabi.
+Unused billed night outside stay window reversed,Na-reverse ang hindi nagamit na nasingil na gabi sa labas ng pananatili
+Unused-night recovery only applies to active or checked-out reservations.,Ang pagbawi ng hindi nagamit na gabi ay para lamang sa mga aktibo o naka-check-out na reserbasyon.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,Hindi maitala ang audit log para sa paunang pagsingil. Ibinabalik ang pag-post. Subukang muli.
+Could not record the void audit log. The void was rolled back. Try again.,Hindi maitala ang audit log para sa pag-void. Ibinabalik ang pag-void. Subukang muli.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.",Ang gabi ng {0} ay nasa invoice {1} na naibigay na. Mag-isyu na lang ng credit note na {2} sa invoice na iyon.
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.",Ang gabi ng {0} ay nasa folio {1} na sarado na. Buksan muli ang folio o mag-isyu na lang ng credit note na {2}.
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,Ang nasingil na gabi sa labas ng mga petsa ng pananatili ay nasa sarado o na-invoice na folio at hindi awtomatikong maibabalik.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,May mga nasingil na gabi sa labas ng mga petsa ng pananatili. Kumpirmahin ang pag-reverse bago magpatuloy.
+A reason is required to reverse an audited night. It goes on the record.,Kailangan ng dahilan upang i-reverse ang na-audit na gabi. Itatala ito sa rekord.
+Supervisor PIN is required to reverse an audited night.,Kailangan ng PIN ng supervisor upang i-reverse ang na-audit na gabi.

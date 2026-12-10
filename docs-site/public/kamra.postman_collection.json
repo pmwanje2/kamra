@@ -2066,7 +2066,7 @@
         "kamra.api.void_folio_charge"
        ]
       },
-      "description": "Remove a wrong charge line from an open folio (the bill-correction\npath): the line stays and a signed reversal line with the reason and\nuser follows it (folio.void_charge). PIN-guarded like other money\nactions for humans; agents are accountable through the action log.",
+      "description": "Remove a wrong charge line from an open folio (the bill-correction\npath): the line stays and a signed reversal line with the reason and\nuser follows it (folio.void_charge). PIN-guarded like other money\nactions for humans; agents are accountable through the action log.\n\nVoiding an audited night charge (both stay_date and posting_date before\nthe open business date) follows \u00a76 / \u00a79.2: Front Desk and agents are\nrefused (KMR-STAY-002); Finance or Hotel Admin sign-off with a reason\nand manager_resign approval gate is required.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"folio\": \"FOLIO-2026-00001\",\n  \"charge_row\": \"<charge_row>\",\n  \"reason\": \"\"\n}",
@@ -4231,10 +4231,10 @@
         "kamra.api.check_in"
        ]
       },
-      "description": "Check the guest in: the last step of the guided check-in.\n\nHard gate: a room must be assigned (or passed here). Soft-required\nsteps (ID, deposit, registration card, \u2026) may still be open \u2014 the desk\nis warned and finishes them later. The check-in checklist\nshows which steps block arrival and which can be completed later. Records who checked the guest\nin and when; a connected door-lock system then makes the keys recorded\nin the Keys step.",
+      "description": "Check the guest in: the last step of the guided check-in.\n\nHard gate: a room must be assigned (or passed here), the arrival date\nmust be on or before the property's open business date (KMR-CHK-002),\nand under Require ready the room must be ready or approved by a\nsupervisor with their PIN and a reason (KMR-CHK-001 / KMR-CHK-003).\nSoft-required steps (ID, deposit, registration card, \u2026) may still be\nopen \u2014 the desk is warned and finishes them later.",
       "body": {
        "mode": "raw",
-       "raw": "{\n  \"reservation\": \"RES-2026-00001\",\n  \"room\": \"Your Property-101\"\n}",
+       "raw": "{\n  \"reservation\": \"RES-2026-00001\",\n  \"room\": \"Your Property-101\",\n  \"dirty_room_pin_secret\": \"<dirty_room_pin_secret>\",\n  \"dirty_room_supervisor_pin\": \"<dirty_room_supervisor_pin>\"\n}",
        "options": {
         "raw": {
          "language": "json"
@@ -4786,7 +4786,7 @@
         "kamra.api.availability_calendar"
        ]
       },
-      "description": "Per room-type, per date: rooms available and the 2-adult rate.\nPowers the calendar view and, later, the agent's availability tool.",
+      "description": "Per room-type, per date: rooms available and the 2-adult quoted default-plan rate.\nPowers the calendar view and, later, the agent's availability tool.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"property\": \"Your Property\",\n  \"start_date\": \"2026-08-01\",\n  \"days\": 14\n}",
@@ -14735,7 +14735,7 @@
       "description": "Everything one hotel's dashboard needs, by department. The year on\nyear comparison is heavy, so only the Dashboard screen asks for it.",
       "body": {
        "mode": "raw",
-       "raw": "{\n  \"property\": \"Your Property\",\n  \"date\": \"2026-08-01\",\n  \"with_comparison\": 0\n}",
+       "raw": "{\n  \"property\": \"Your Property\",\n  \"date\": \"2026-08-01\",\n  \"with_comparison\": 0,\n  \"from_date\": \"2026-08-01\"\n}",
        "options": {
         "raw": {
          "language": "json"
@@ -14772,7 +14772,7 @@
       "description": "The chain's central view: headline metrics rolled up across every\nproperty the signed-in user may access, plus a per-property table.",
       "body": {
        "mode": "raw",
-       "raw": "{\n  \"date\": \"2026-08-01\"\n}",
+       "raw": "{\n  \"date\": \"2026-08-01\",\n  \"from_date\": \"2026-08-01\"\n}",
        "options": {
         "raw": {
          "language": "json"
@@ -15875,6 +15875,43 @@
      }
     },
     {
+     "name": "advance_bill_preview",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.ledger.advance_bill_preview",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.ledger.advance_bill_preview"
+       ]
+      },
+      "description": "Pure read-only preview of an advance bill: exact nights, estimated amount, and target folios.\n\nUses the exact same night selector (_advance_bill_nights) as force_advance_bill.\nNever opens a folio, posts charges, takes write locks, rolls back a savepoint, or emits webhooks.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"reservation\": \"RES-2026-00001\",\n  \"nights\": \"tonight\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
      "name": "force_advance_bill",
      "request": {
       "method": "POST",
@@ -15899,10 +15936,47 @@
         "kamra.ledger.force_advance_bill"
        ]
       },
-      "description": "Post future room (+ meal) charges ahead of night audit.\n\nnights: 'tonight' | 'entire' | integer string of nights.",
+      "description": "Post future room (+ meal) charges ahead of night audit.\n\nnights: 'tonight' | 'entire' | integer string of nights.\nWrites one strict Agent Action Log row recording nights, folio, amount,\nrequested scope, stay dates, and balance before/after; log failure rolls\nback the entire posting. Idempotent retries post nothing and log nothing.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"reservation\": \"RES-2026-00001\",\n  \"nights\": \"entire\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "reverse_unused_nights",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "Authorization",
+        "value": "token {{api_key}}:{{api_secret}}"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/method/kamra.ledger.reverse_unused_nights",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "method",
+        "kamra.ledger.reverse_unused_nights"
+       ]
+      },
+      "description": "Recover standing auto-posted night charges outside a reservation's current stay window (\u00a713.1).\n\nRuns stay_window.plan() against the stay's current [check_in_date, check_out_date), then\nstay_window.apply() when dry_run=0. Dry run by default (dry_run=1 writes nothing).\nSafe to repeat: a second run finds nothing. Enforces the \u00a76 matrix (Front Desk for\nunconsumed nights; Finance or Hotel Admin with sign-off for audited nights; KMR-STAY-003\nfor closed/invoiced folios; works for Checked Out stays with an Open folio).",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"reservation\": \"RES-2026-00001\",\n  \"dry_run\": 1\n}",
        "options": {
         "raw": {
          "language": "json"

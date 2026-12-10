@@ -2559,3 +2559,19 @@ KMR-HOLD-005: A hold can last at most {0} hours. Confirm the booking instead.,KM
 KMR-HOLD-006: Hold expired with {0} paid. Confirm the booking or refund the payment before releasing. Nothing was changed.,KMR-HOLD-006：预留已过期且已付款 {0}。请在释放前确认预订或退还款项。未做任何更改。
 Not a held booking,非预留预订
 Payment held on reservation,预订中保留有付款
+A reason is required to void an audited night. It goes on the record.,作废已夜审房晚必须填写原因，并将记入审计记录。
+Advance bill only for active reservations.,仅可对有效预订执行提前出账。
+Billed nights outside the stay,入住期间外的已计费房晚
+"Nights must be 'tonight', 'entire', or a positive number.",房晚范围必须是 'tonight'、'entire' 或正整数。
+Reverse unused billed nights on the folio before closing the business date.,请在日结关闭营业日前冲回客账上未使用的已计费房晚。
+Supervisor PIN is required to void an audited night.,作废已夜审房晚需要主管 PIN 码。
+Unused billed night outside stay window reversed,已冲回入住期间外的未使用已计费房晚
+Unused-night recovery only applies to active or checked-out reservations.,未使用房晚冲回仅适用于有效或已退房的预订。
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,无法记录预入账审计日志。本次入账已回滚，请重试。
+Could not record the void audit log. The void was rolled back. Try again.,无法记录冲销审计日志。本次冲销已回滚，请重试。
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.",{0} 的房晚位于已开具的发票 {1} 上。请改为对该发票开具金额为 {2} 的贷项通知单。
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.",{0} 的房晚位于已结清的账单 {1} 上。请重新打开该账单，或改为开具金额为 {2} 的贷项通知单。
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,入住日期之外的已计费房晚位于已结清或已开票的账单上，无法自动冲回。
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,存在超出入住日期的已计费房晚。请确认冲回后再继续。
+A reason is required to reverse an audited night. It goes on the record.,冲回已夜审的房晚必须填写原因，该原因将被记入日志。
+Supervisor PIN is required to reverse an audited night.,冲回已夜审的房晚需要主管 PIN 码。

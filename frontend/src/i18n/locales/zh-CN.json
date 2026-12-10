@@ -8025,5 +8025,14 @@
   "Expires in {d}d {h}h": "{d} 天 {h} 小时后过期",
   "Confirm held bookings on advance payment": "收到预付款时自动确认预留预订",
   "Fee when releasing a hold": "释放预留时的费用策略",
-  "Apply cancellation policy": "按取消政策收费"
+  "Apply cancellation policy": "按取消政策收费",
+  "Billed nights outside the stay": "入住期间外的已计费房晚",
+  "No billed nights outside their stay dates.": "没有超出入住日期的已计费房晚。",
+  "Reverse unused billed nights on the folio before closing the business date.": "请在日结关闭营业日前冲回客账上未使用的已计费房晚。",
+  "Billed nights outside the stay block the audit": "入住期间外的已计费房晚阻断夜审",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Off: listed as a warning.": "服务日期不在预订入住日期范围内的有效自动入账房晚费用。关闭时仅作为警告列出。",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "服务日期不在预订入住日期范围内的有效自动入账房晚费用。在日结前冲回可保证已售房数和已实现收入准确。",
+  "Open each folio below and reverse the unused night charge before closing the day.": "打开下方各客账，并在日结前冲回未使用的房晚费用。",
+  "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "如果客账已开票，请先在财务中按准确金额开具贷项通知单。",
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "该已计费房晚将在夜审后保留在客账上。日后冲回不会更改已日结营业日的售房数。"
 }

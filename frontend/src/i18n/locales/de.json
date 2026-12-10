@@ -1521,5 +1521,14 @@
   "Confirm held bookings on advance payment": "Gehaltene Reservierungen bei Anzahlung bestätigen",
   "Fee when releasing a hold": "Gebühr bei Freigabe einer gehaltenen Reservierung",
   "No fee": "Keine Gebühr",
-  "Apply cancellation policy": "Stornierungsrichtlinie anwenden"
+  "Apply cancellation policy": "Stornierungsrichtlinie anwenden",
+  "Billed nights outside the stay": "Berechnete Nächte außerhalb des Aufenthalts",
+  "No billed nights outside their stay dates.": "Keine berechneten Nächte außerhalb der Aufenthaltsdaten.",
+  "Reverse unused billed nights on the folio before closing the business date.": "Stornieren Sie nicht genutzte berechnete Nächte auf dem Folio, bevor Sie den Geschäftstag abschließen.",
+  "Billed nights outside the stay block the audit": "Berechnete Nächte außerhalb des Aufenthalts blockieren den Abschluss",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Off: listed as a warning.": "Bestehende automatisch gebuchte Nachtgebühren, deren Leistungsdatum außerhalb des Aufenthalts liegt. Aus: wird als Warnung angezeigt.",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "Bestehende automatisch gebuchte Nachtgebühren, deren Leistungsdatum außerhalb des Aufenthalts liegt. Eine Stornierung vor dem Abschluss hält verkaufte Zimmer und erzielte Erlöse korrekt.",
+  "Open each folio below and reverse the unused night charge before closing the day.": "Öffnen Sie jedes unten aufgeführte Folio und stornieren Sie die nicht genutzte Nachtgebühr vor dem Tagesabschluss.",
+  "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "Wenn das Folio bereits fakturiert ist, stellen Sie zuerst in der Buchhaltung eine Gutschrift über den genauen Betrag aus.",
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "Die berechnete Nacht verbleibt während des Tagesabschlusses auf dem Folio. Eine spätere Stornierung lässt die Zimmerzahl des abgeschlossenen Tages unverändert."
 }
