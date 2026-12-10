@@ -367,7 +367,14 @@ class TestBookingFixedRate(AuditTestCase):
 			expected = api.booking_options(PROP)["price_currencies"]
 			preview = api.rate_override_preview(name, 222000)
 		self.assertEqual(preview["price_currencies"], expected)
-		self.assertEqual(preview["price_currencies"][1:], rates)
+		self.assertEqual(
+			preview["price_currencies"][1:],
+			[
+				{**rates[0], "rate_date": d(0), "age_days": 0, "stale": False},
+				{**rates[1], "rate_date": d(-3), "age_days": 3, "stale": False},
+				{**rates[2], "rate_date": None, "age_days": None, "stale": False},
+			],
+		)
 
 	def test_group_room_terms_and_signatures(self):
 		make_room(PROP, self.rt, "102")

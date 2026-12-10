@@ -3,7 +3,7 @@ import { act, useState } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { TaxBasis } from "../../lib/api"
-import type { Preview, PriceCurrency, RateReason } from "../../lib/quickReservation"
+import { rateProblem, type Preview, type PriceCurrency, type RateReason } from "../../lib/quickReservation"
 import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./CurrencyRateField"
 
 const mockLocaleState = vi.hoisted(() => ({
@@ -77,6 +77,9 @@ function renderHarness(props: {
   reasons?: RateReason[]
   publishedRate?: number
   taxBasis?: TaxBasis | null
+  canSetRate?: boolean
+  rateVarianceConfirmPct?: number
+  onBlockedChange?: (blocked: boolean) => void
   onLineChange?: (next: RateLine, patch: Partial<RateLine>) => void
 }) {
   let latest = props.initial
@@ -93,6 +96,9 @@ function renderHarness(props: {
         reasons={props.reasons ?? REASONS}
         publishedRate={props.publishedRate}
         taxBasis={props.taxBasis}
+        canSetRate={props.canSetRate}
+        rateVarianceConfirmPct={props.rateVarianceConfirmPct}
+        onBlockedChange={props.onBlockedChange}
         change={(patch) => {
           setLine((prev) => {
             const next = { ...prev, ...patch }
@@ -487,4 +493,185 @@ it("P3-5: FixedRateSignOff forwards onBlockedChange when supervisors list is emp
   expect(host.textContent).toContain("KMR-PIN-001")
   expect(host.querySelector('[data-blocked="true"]')).not.toBeNull()
   expect(onBlockedChange).toHaveBeenCalledWith(true)
+})
+
+it("K-RATE-GUARD (P0-01): preview over threshold renders variance confirmation checkbox, blocks submit until ticked, and resets on amount or currency change", async () => {
+  const onBlockedChange = vi.fn()
+  const preview: Preview = {
+    currency: "USD",
+    home_currency: "UGX",
+    fx_rate: 4198.45,
+    fx_date: "2026-12-10",
+    nightly: [{ entry: 1469457500, published: 629768 }],
+    total_home: 1469457500,
+    total_quote_currency: 350000,
+    raise_pct: 233233.1,
+    raise_allowed: true,
+    needs_supervisor: false,
+  }
+  const h = renderHarness({
+    initial: {
+      id: 1,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350000,
+        currency: "USD",
+        basis: "gross",
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    },
+    canSetRate: true,
+    rateVarianceConfirmPct: 100,
+    preview,
+    publishedRate: 629768,
+    onBlockedChange,
+  })
+  await h.mount()
+
+  const label = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+  expect(label).not.toBeNull()
+  expect(label.textContent).toContain(
+    "I checked the amount and currency (≈ UGX 1,469,457,500 a night, +233,233.1%)",
+  )
+  const checkbox = label.querySelector('input[type="checkbox"]') as HTMLInputElement
+  expect(checkbox).not.toBeNull()
+  expect(checkbox.checked).toBe(false)
+  expect(onBlockedChange).toHaveBeenLastCalledWith(true)
+  expect(rateProblem(h.getLine(), preview, REASONS, true, 100)).toBeTruthy()
+
+  // Ticking the checkbox unblocks submit and records confirm_variance=true
+  await act(async () => checkbox.click())
+  expect(h.getLine().fixed_rate?.confirm_variance).toBe(true)
+  expect(checkbox.checked).toBe(true)
+  expect(onBlockedChange).toHaveBeenLastCalledWith(false)
+  expect(rateProblem(h.getLine(), preview, REASONS, true, 100)).toBe("")
+
+  // Changing the amount resets confirmation to unchecked and blocks again
+  const rateInput = host.querySelector('input[type="number"]') as HTMLInputElement
+  await act(async () => setInputValue(rateInput, "350001"))
+  expect(h.getLine().fixed_rate?.confirm_variance).toBe(false)
+  expect(checkbox.checked).toBe(false)
+  expect(onBlockedChange).toHaveBeenLastCalledWith(true)
+  expect(rateProblem(h.getLine(), preview, REASONS, true, 100)).toBeTruthy()
+
+  // Re-tick then switch currency -> confirmation resets to false and amount clears
+  await act(async () => checkbox.click())
+  expect(h.getLine().fixed_rate?.confirm_variance).toBe(true)
+  const currencySelect = host.querySelector('select[aria-label="Currency"]') as HTMLSelectElement
+  await act(async () => setSelectValue(currencySelect, "GBP"))
+  expect(h.getLine().fixed_rate?.currency).toBe("GBP")
+  expect(h.getLine().fixed_rate?.amount).toBe(0)
+  expect(h.getLine().fixed_rate?.confirm_variance).toBe(false)
+})
+
+it("K-RATE-GUARD (P0-01): symmetric negative variance (-99.9%) renders checkbox and threshold 0 disables it", async () => {
+  const lowPreview: Preview = {
+    currency: "UGX",
+    home_currency: "UGX",
+    fx_rate: 1,
+    fx_date: "2026-12-10",
+    nightly: [{ entry: 350, published: 629768 }],
+    total_home: 350,
+    total_quote_currency: 350,
+    cut_pct: 99.94,
+    raise_allowed: true,
+    needs_supervisor: false,
+  }
+  const h = renderHarness({
+    initial: {
+      id: 1,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350,
+        currency: "UGX",
+        basis: "gross",
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    },
+    canSetRate: true,
+    rateVarianceConfirmPct: 50,
+    preview: lowPreview,
+    publishedRate: 629768,
+  })
+  await h.mount()
+
+  const label = host.querySelector("[data-rate-variance-confirm]") as HTMLLabelElement
+  expect(label).not.toBeNull()
+  expect(label.textContent).toContain("I checked the amount and currency (≈ UGX 350 a night, -99.9%)")
+  expect(rateProblem(h.getLine(), lowPreview, REASONS, true, 50)).toBeTruthy()
+
+  // Threshold 0 disables the checkbox and submit block
+  await act(async () => root.unmount())
+  root = createRoot(host)
+  const hOff = renderHarness({
+    initial: {
+      id: 2,
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350,
+        currency: "UGX",
+        basis: "gross",
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    },
+    canSetRate: true,
+    rateVarianceConfirmPct: 0,
+    preview: lowPreview,
+    publishedRate: 629768,
+  })
+  await hOff.mount()
+  expect(host.querySelector("[data-rate-variance-confirm]")).toBeNull()
+  expect(rateProblem(hOff.getLine(), lowPreview, REASONS, true, 0)).toBe("")
+})
+
+it("K-RATE-GUARD (P1-06): stale foreign FX renders amber age badge pre-Pencil and in edit mode, hidden for fresh or home currency", async () => {
+  const currenciesWithAge: PriceCurrency[] = [
+    { currency: "UGX", status: "Available", rate: 1, rate_date: "2026-12-10", age_days: 0, stale: false },
+    { currency: "USD", status: "Available", rate: 4198.45, rate_date: "2026-12-01", age_days: 9, stale: true },
+    { currency: "EUR", status: "Available", rate: 4545.45, rate_date: "2026-12-09", age_days: 1, stale: true },
+    { currency: "GBP", status: "Available", rate: 5434.78, rate_date: "2026-12-10", age_days: 0, stale: false },
+  ]
+  const h = renderHarness({
+    initial: { id: 1, supervisor: "", pin: "" },
+    currencies: currenciesWithAge,
+    publishedRate: 629768,
+  })
+  await h.mount()
+
+  // Home currency UGX -> no stale badge
+  expect(host.querySelector("[data-fx-stale-badge]")).toBeNull()
+
+  // Pre-Pencil select stale USD -> amber badge rendered
+  const currencySelect = host.querySelector('select[aria-label="Currency"]') as HTMLSelectElement
+  await act(async () => setSelectValue(currencySelect, "USD"))
+  const prePencilBadge = host.querySelector("[data-fx-stale-badge]") as HTMLElement
+  expect(prePencilBadge).not.toBeNull()
+  expect(prePencilBadge.textContent).toContain("Rate from 1 Dec 2026 (9 days old)")
+
+  // Press Pencil -> badge remains visible while editing
+  const pencil = host.querySelector('button[aria-label="Edit nightly rate"]') as HTMLButtonElement
+  await act(async () => pencil.click())
+  const editBadge = host.querySelector("[data-fx-stale-badge]") as HTMLElement
+  expect(editBadge).not.toBeNull()
+  expect(editBadge.textContent).toContain("Rate from 1 Dec 2026 (9 days old)")
+
+  // Singular 1-day-old stale EUR -> singular wording
+  await act(async () => setSelectValue(currencySelect, "EUR"))
+  const singularBadge = host.querySelector("[data-fx-stale-badge]") as HTMLElement
+  expect(singularBadge).not.toBeNull()
+  expect(singularBadge.textContent).toContain("Rate from 9 Dec 2026 (1 day old)")
+
+  // Fresh GBP -> no badge
+  await act(async () => setSelectValue(currencySelect, "GBP"))
+  expect(host.querySelector("[data-fx-stale-badge]")).toBeNull()
+
+  // Home UGX -> no badge
+  await act(async () => setSelectValue(currencySelect, "UGX"))
+  expect(host.querySelector("[data-fx-stale-badge]")).toBeNull()
 })

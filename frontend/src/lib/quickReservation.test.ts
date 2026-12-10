@@ -5,7 +5,17 @@ import { MemoryRouter } from "react-router-dom"
 import { describe, expect, it } from "vitest"
 import CancelPanel from "../components/CancelPanel"
 import StayBar from "../components/quick/StayBar"
-import { bookingRequest, defaultHoldExpiresOn, newStay, type Options } from "./quickReservation"
+import {
+  bookingRequest,
+  defaultHoldExpiresOn,
+  fixedArgs,
+  fixedQuoteArgs,
+  newStay,
+  rateProblem,
+  type FixedRate,
+  type Options,
+  type Preview,
+} from "./quickReservation"
 
 describe("K-HOLD quickReservation & CancelPanel (H15, H16)", () => {
   it("H15: bookingRequest in Hold mode sends hold_expires_on for single and group bookings", () => {
@@ -113,5 +123,93 @@ describe("K-HOLD quickReservation & CancelPanel (H15, H16)", () => {
       },
     } as unknown as Options
     expect(defaultHoldExpiresOn(optsLate, undefined, "2026-12-10")).toBe("2026-12-11T00:02")
+  })
+})
+
+describe("K-RATE-GUARD quickReservation fixedArgs & rateProblem", () => {
+  it("fixedArgs sends fixed_rate_confirm_variance=1 only when confirmed, while fixedQuoteArgs omits it", () => {
+    const unconfirmed: FixedRate = {
+      amount: 350000,
+      currency: "USD",
+      basis: "gross",
+      reason_code: "RATE-PROMO",
+      note: "",
+    }
+    expect(fixedArgs(unconfirmed)).not.toHaveProperty("fixed_rate_confirm_variance")
+
+    const confirmed: FixedRate = { ...unconfirmed, confirm_variance: true }
+    expect(fixedArgs(confirmed)).toMatchObject({
+      fixed_rate_amount: 350000,
+      fixed_rate_currency: "USD",
+      fixed_rate_basis: "gross",
+      fixed_rate_confirm_variance: 1,
+    })
+    expect(fixedQuoteArgs(confirmed)).not.toHaveProperty("fixed_rate_confirm_variance")
+
+    // Single booking, walk-in, and group booking forward fixed_rate_confirm_variance per room
+    const baseStay = {
+      ...newStay({ date: "2026-12-15", nights: 2, room_type: "RT-STD" }),
+      guest_name: "Ada Lovelace",
+      rooms: [{ ...newStay({ date: "2026-12-15", nights: 2, room_type: "RT-STD" }).rooms[0], fixed_rate: confirmed }],
+    }
+    const singleReq = bookingRequest("PROP-1", baseStay, "idem-var-1")
+    expect(singleReq.method).toBe("kamra.api.create_booking")
+    expect(singleReq.args).toMatchObject({ fixed_rate_confirm_variance: 1 })
+
+    const walkInReq = bookingRequest("PROP-1", { ...baseStay, mode: "Walk-in" }, "idem-var-2")
+    expect(walkInReq.method).toBe("kamra.api.walk_in")
+    expect(walkInReq.args).toMatchObject({ fixed_rate_confirm_variance: 1 })
+
+    const groupStay = {
+      ...baseStay,
+      rooms: [
+        { ...baseStay.rooms[0], id: 1, fixed_rate: unconfirmed },
+        { ...baseStay.rooms[0], id: 2, fixed_rate: confirmed },
+      ],
+    }
+    const groupReq = bookingRequest("PROP-1", groupStay, "idem-var-3")
+    expect(groupReq.method).toBe("kamra.api.create_group_booking")
+    const groupRooms = (groupReq.args as { rooms: Record<string, unknown>[] }).rooms
+    expect(groupRooms[0]).not.toHaveProperty("fixed_rate_confirm_variance")
+    expect(groupRooms[1]).toMatchObject({ fixed_rate_confirm_variance: 1 })
+  })
+
+  it("rateProblem blocks submit when preview exceeds rate_variance_confirm_pct until confirm_variance is ticked", () => {
+    const preview: Preview = {
+      currency: "USD",
+      home_currency: "UGX",
+      nightly: [{ entry: 1469457500, published: 629768 }],
+      total_home: 1469457500,
+      total_quote_currency: 350000,
+      raise_allowed: true,
+      needs_supervisor: false,
+      needs_variance_confirmation: true,
+      variance_pct: 233233.1,
+      rate_variance_confirm_pct: 100,
+    }
+    const reasons = [{ name: "RATE-PROMO", description: "Promotion", requires_supervisor: 0 }]
+    const line = {
+      supervisor: "",
+      pin: "",
+      fixed_rate: {
+        amount: 350000,
+        currency: "USD",
+        basis: "gross" as const,
+        reason_code: "RATE-PROMO",
+        note: "",
+      },
+    }
+    expect(rateProblem(line, preview, reasons, true, 100)).toBe(
+      "Confirm the nightly rate amount and currency before booking.",
+    )
+    expect(
+      rateProblem(
+        { ...line, fixed_rate: { ...line.fixed_rate, confirm_variance: true } },
+        preview,
+        reasons,
+        true,
+        100,
+      ),
+    ).toBe("")
   })
 })
