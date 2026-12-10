@@ -343,12 +343,12 @@ function outlets(rows: Pack[] = [], period?: PackPeriod): Pack[] {
     const key = outletJoinKey(row, rows)
     const name = outletName(row)
     let matches = id ? period.outlets.filter(outlet => outlet.outlet_id && outlet.joinKey === key) : []
-    if (matches.length > 1) {
-      matches = matches.filter(outlet => outlet.outlet === name)
-    } else if (!matches.length && id && row.legacy_outlet) {
+    if (!matches.length && id && row.legacy_outlet) {
       // Early v3 payloads omitted the legacy marker even when two rows shared an ID.
       matches = period.outlets.filter(outlet => outlet.legacy_outlet == null && outlet.outlet_id === id && outlet.outlet === name)
     }
+    const sharedId = Boolean(id && rows.filter(other => outletId(other) === id).length > 1)
+    if (sharedId || matches.length > 1) matches = matches.filter(outlet => outlet.outlet === name)
     let saved = matches.length === 1 ? matches[0] : undefined
     if (!saved) {
       // Older snapshots only stored names. Match one only if both lists identify a single outlet.

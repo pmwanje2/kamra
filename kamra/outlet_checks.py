@@ -434,33 +434,28 @@ def _canonical_outlets(summary):
 		claimed = matching_names(owners.get(profile, set()), name)
 		return (possible & claimed) or possible or claimed or matching_names(by_id.get(profile, set()), name)
 
-	# Explicit receipts also establish terminal aliases. Gather the evidence
-	# before resolving any legacy receipt, including ones earlier in the list.
+	# A terminal may serve multiple outlets. Record profile evidence first,
+	# then collect named receipts against that same index regardless of order.
 	for profile, label, name in receipts:
 		if profile and label:
-			matches = profile_matches(profile, label, name)
-			if len(matches) == 1:
-				by_label.setdefault(label, set()).update(matches)
+			by_label.setdefault(label, set()).update(profile_matches(profile, label, name))
 
-	# An unfamiliar terminal label can settle a named outlet. Keep every possible
-	# match when the name is shared, so collections can flag the uncertain residual.
-	legacy_aliases = {}
+	def legacy_matches(label, name):
+		matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
+		if not matches and name:
+			return matching_names(by_label.get(name, set()), name)
+		return matches
+
+	named_aliases = {}
 	for profile, label, name in receipts:
-		if profile or not label or not name or label in by_label or label in by_id:
-			continue
-		matches = matching_names(by_label.get(name, set()), name)
-		legacy_aliases.setdefault(label, set()).update(matches)
-	by_label.update(legacy_aliases)
+		if not profile and label and name:
+			named_aliases.setdefault(label, set()).update(legacy_matches(label, name))
+	for label, matches in named_aliases.items():
+		by_label.setdefault(label, set()).update(matches)
 
 	resolved = []
 	for row, (profile, label, name) in zip(payments, receipts, strict=True):
-		if profile:
-			matches = profile_matches(profile, label, name)
-		else:
-			matches = matching_names(by_id.get(label, set()) | by_label.get(label, set()), name)
-			if not matches and name:
-				# A terminal shared by several outlets can have an alias for just one.
-				matches = matching_names(by_label.get(name, set()), name)
+		matches = profile_matches(profile, label, name) if profile else legacy_matches(label, name)
 		payment = dict(row, outlet_matches=[canonical[i]["outlet_key"] for i in sorted(matches)])
 		if name:
 			payment["outlet_name"] = name
