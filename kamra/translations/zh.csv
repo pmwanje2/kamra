@@ -2478,3 +2478,4 @@ This stay changed. Preview the rate again.,住宿信息已更改。请重新预�
 Creating guest credit requires a distinct supervisor's PIN.,为客人记入贷方余额需要另一位主管的 PIN 码。
 Preview the rate or supply an idempotency key before posting a charged-night adjustment.,请先预览房价或提供幂等键，再为已入账的房晚过账调整。
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,请修改或替换待处理的退款。退款金额超过了账单或收据的可退余额。
+"This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.",此项减免超过截至目前已产生的费用（{earned}）。如果客人已提前付款，请登记预付款。如果约定了较低的房价，请修改房价。

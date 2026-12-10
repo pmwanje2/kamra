@@ -2147,5 +2147,13 @@
   "{sold} of {sellable} sellable · {ooo} OOO": "{sold} sa {sellable} maibebenta · {ooo} sira",
   "Deferral movement": "Pagbabago sa ipinagpalibang kita",
   "Opening balances (TC 8900)": "Mga panimulang balanse (TC 8900)",
-  "Prior-system advances": "Mga paunang bayad mula sa dating sistema"
+  "Prior-system advances": "Mga paunang bayad mula sa dating sistema",
+  "Prior-system advance": "Paunang bayad sa dating sistema",
+  "Advance amount": "Halaga ng paunang bayad",
+  "Evidence reference": "Sanggunian ng katibayan",
+  "Post advance": "Itala ang paunang bayad",
+  "Reduce the bill": "Bawasan ang singil",
+  "Record an advance payment": "Magtala ng paunang bayad",
+  "Advance payment": "Paunang bayad",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Gamitin ang Deposito para sa paunang bayad bago ang paglipat ng sistema, kahit naka-check in na ang bisita. Piliin ang Paunang bayad sa dating sistema at ilagay ang sanggunian ng katibayan."
 }

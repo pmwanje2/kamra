@@ -107,7 +107,7 @@ class TestCutoverPaymentHistory(AuditTestCase):
 
 	def legacy_bank_reversal(self):
 		stay = make_reservation(PROP_A, stocked_room_type(PROP_A, "BANK"), revenue.D2, "2026-12-05")
-		golive._post_deposit(PROP_A, {"reservation": stay.name, "amount": 15, "mode": "Bank Transfer"}, revenue.D1)
+		golive._post_deposit(PROP_A, {"reservation": stay.name, "amount": 15, "mode": "Bank Transfer", "evidence": []}, revenue.D1)
 		window = revenue.guest_folio(stay.name)
 		receipt = frappe.db.get_value("Folio Payment", {"parent": window, "payment_kind": "Advance"})
 		debit = api.correct_folio_payment(window, receipt, action_type="reverse_payment",

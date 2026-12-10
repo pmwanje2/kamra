@@ -1445,5 +1445,13 @@
   "{sold} of {sellable} sellable · {ooo} OOO": "{sold} von {sellable} verkaufbaren · {ooo} gesperrt",
   "Deferral movement": "Veränderung der passiven Rechnungsabgrenzung",
   "Opening balances (TC 8900)": "Anfangssalden (TC 8900)",
-  "Prior-system advances": "Anzahlungen aus dem Altsystem"
+  "Prior-system advances": "Anzahlungen aus dem Altsystem",
+  "Prior-system advance": "Vorauszahlung aus dem Altsystem",
+  "Advance amount": "Vorauszahlungsbetrag",
+  "Evidence reference": "Belegreferenz",
+  "Post advance": "Vorauszahlung buchen",
+  "Reduce the bill": "Rechnungsbetrag mindern",
+  "Record an advance payment": "Vorauszahlung erfassen",
+  "Advance payment": "Vorauszahlung",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Verwenden Sie für Vorauszahlungen vor der Migration den Typ Anzahlung, auch bei bereits eingecheckten Gästen. Wählen Sie Vorauszahlung aus dem Altsystem und geben Sie die Belegreferenz ein."
 }

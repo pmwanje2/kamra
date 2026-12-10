@@ -1382,7 +1382,13 @@ function ReportSheet({ p, report, first }: { p: Pack; report: (typeof REPORTS)[n
   )
 }
 
-export function AuditPackView({ audit, embedded = false }: { audit: string; embedded?: boolean }) {
+type AuditPackViewProps = { audit: string; embedded?: boolean }
+
+export function AuditPackView(props: AuditPackViewProps) {
+  return <AuditPackContent key={props.audit} {...props} />
+}
+
+function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   useLocale()
   const { t } = useT()
   const [data, setData] = useState<PackResponse | null>(null)
@@ -1393,9 +1399,9 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   const [active, setActive] = useState("structured-0")
   const [all, setAll] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [rebuildError, setRebuildError] = useState<string | null>(null)
 
   useEffect(() => {
-    setData(null)
     auditPack(audit).then(setData).catch((e) => setErr(serverError(e)))
   }, [audit])
 
@@ -1420,23 +1426,31 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
   }
 
   async function rebuild() {
+    setRebuildError(null)
+    const reason = window.prompt(t("Enter a reason note."))?.trim()
+    if (reason === undefined) return
+    if (!reason) {
+      setRebuildError(t("Enter a reason note."))
+      return
+    }
     setBusy(true)
-    setErr(null)
     try {
-      setData(await rebuildAuditPack(audit))
+      setData(await rebuildAuditPack(audit, reason))
     } catch (e) {
-      setErr(serverError(e))
+      setRebuildError(serverError(e))
     } finally {
       setBusy(false)
     }
   }
 
+  const rebuildFeedback = rebuildError && <p role="alert" className="text-sm text-danger-text print:hidden">{rebuildError}</p>
   if (err) return <p className="text-sm text-danger-text">{err}</p>
   if (!data) return <p className="text-sm text-muted-ink">{t("Loading the audit pack…")}</p>
   if (!data.has_pack || !data.pack)
     return (
       <Card className="space-y-3 p-5 text-sm text-secondary-ink">
         <p>{data.message || t("No audit pack was saved for this run.")}</p>
+        {rebuildFeedback}
         {data.can_rebuild !== false && (
           <Button disabled={busy} onClick={rebuild}>
             {busy ? t("Building…") : t("Rebuild pack to print")}
@@ -1444,7 +1458,9 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
         )}
       </Card>
     )
-  const p = data.pack
+  const p = data.pack.prior_revision_file
+    ? { ...data.pack, previous_revision_url: data.pack.prior_revision_file }
+    : data.pack
   // the server leaves the money reports out of the pack for the front desk
   const reports = REPORTS.filter(r => (!p.figures_hidden || ["journal","cashier_summary","no_shows","exceptions"].includes(r.key)) && (!p.reports || p.reports.some((x: { key: string }) => x.key === r.key))
     && (!["revenue_centres", "approvals_waived", "fixed_rate_variance"].includes(r.key) || p[r.key] || (p.version >= 3 && r.key === "revenue_centres" && p.period_payload)))
@@ -1514,7 +1530,12 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
             </Badge>
             <span className="text-xs text-muted-ink">{data.audit}</span>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {data.can_rebuild && (
+              <Button variant="outline" disabled={busy} onClick={rebuild}>
+                {busy ? t("Building…") : t("Rebuild pack")}
+              </Button>
+            )}
             <Button variant="outline" onClick={() => print(false)}>
               <Printer className="size-4" aria-hidden />
               {t("Print")}
@@ -1525,6 +1546,7 @@ export function AuditPackView({ audit, embedded = false }: { audit: string; embe
             </Button>
           </div>
         </div>
+        {rebuildFeedback}
         {!p.figures_hidden && !printing && <RevisionBanner p={p} audit={audit}/>}
         <PackMoney.Provider value={{currency:p.currency, symbol:p.currency_symbol}}><ExecutiveStrip p={p}/></PackMoney.Provider>
         <div className="space-y-8">

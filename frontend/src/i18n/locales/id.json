@@ -1445,5 +1445,13 @@
   "{sold} of {sellable} sellable · {ooo} OOO": "{sold} dari {sellable} dapat dijual · {ooo} rusak",
   "Deferral movement": "Perubahan pendapatan tangguhan",
   "Opening balances (TC 8900)": "Saldo awal (TC 8900)",
-  "Prior-system advances": "Uang muka dari sistem sebelumnya"
+  "Prior-system advances": "Uang muka dari sistem sebelumnya",
+  "Prior-system advance": "Uang muka dari sistem lama",
+  "Advance amount": "Jumlah uang muka",
+  "Evidence reference": "Referensi bukti",
+  "Post advance": "Bukukan uang muka",
+  "Reduce the bill": "Kurangi tagihan",
+  "Record an advance payment": "Catat uang muka",
+  "Advance payment": "Uang muka",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Gunakan Deposit untuk uang muka sebelum migrasi, termasuk bagi tamu yang sudah menginap. Pilih Uang muka dari sistem lama dan masukkan referensi bukti."
 }

@@ -7885,5 +7885,13 @@
   "{sold} of {sellable} sellable · {ooo} OOO": "{sold} de {sellable} vendáveis · {ooo} interditados",
   "Deferral movement": "Variação da receita diferida",
   "Opening balances (TC 8900)": "Saldos iniciais (TC 8900)",
-  "Prior-system advances": "Adiantamentos do sistema anterior"
+  "Prior-system advances": "Adiantamentos do sistema anterior",
+  "Prior-system advance": "Adiantamento do sistema anterior",
+  "Advance amount": "Valor do adiantamento",
+  "Evidence reference": "Referência do comprovante",
+  "Post advance": "Lançar adiantamento",
+  "Reduce the bill": "Reduzir a conta",
+  "Record an advance payment": "Registrar um adiantamento",
+  "Advance payment": "Pagamento antecipado",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Use Depósito para um adiantamento anterior à migração, inclusive para hóspedes já hospedados. Selecione Adiantamento do sistema anterior e informe a referência do comprovante."
 }

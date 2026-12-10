@@ -99,13 +99,19 @@ if frappe is not None:
 			fixtures.ensure_user(billing.GM, ["Hotel Admin"])
 			billing.set_pin(billing.GM, "2468")
 
+		def post_paid_charge(self, folio, amount):
+			api.add_folio_charge(folio, "Misc", "Earned service", amount, gst_rate=0)
+			api.add_folio_payment(folio, "Card", amount, reference="Paid service")
+
 		def test_card_overpayment_waits_for_a_distinct_manager(self):
 			folio = self.folio
+			self.post_paid_charge(folio, 54)
 			api.add_folio_payment(folio, "Card", 54, reference="Card receipt 107")
 			self.assertEqual(billing.bal(folio), -54)
 			frappe.set_user(billing.DESK)  # nosemgrep: frappe-setuser -- test fixture
 			result = api.post_allowance(folio, 54, "Card discrepancy")
 			self.assertEqual(billing.bal(folio), -54)
+			self.assertTrue(result["pending"])
 			self.assertEqual(result["code"], "KMR-ALW-010")
 			frappe.set_user(billing.GM)  # nosemgrep: frappe-setuser -- test fixture
 			api.decide_allowance(result["request"], approve=1, pin="2468")
@@ -128,9 +134,10 @@ if frappe is not None:
 			self.assertEqual(billing.ledger_net(folio), -5)
 
 		def test_preview_rounds_the_new_document_total(self):
-			# UGX 82.6 rounds to 83. Subtracting a separately rounded 82.4
-			# would leave 1. The updated raw total of 0.2 rounds to zero.
+			# Before the matching payment of 10, 92.6 rounds to 93. After
+			# the allowance of 82.4, 10.2 rounds to 10 and the bill is paid.
 			folio = self.folio
+			self.post_paid_charge(folio, 10)
 			api.add_folio_charge(folio, "Laundry", "Laundry", 70, gst_rate=18)
 			self.assertEqual(billing.bal(folio), 83)
 			preview = api.preview_allowance(folio, 80, gst_rate=3)
@@ -168,7 +175,11 @@ if frappe is not None:
 				with self.subTest(kind=kind):
 					doc = frappe.get_doc({
 						"doctype": "Folio", "property": fixtures.PROP_A, "status": "Closed",
-						"charges": [{"charge_type": kind, "description": "Adjustment", "qty": 1,
+						"payments": [{"payment_kind": "Payment", "mode": "Cash", "amount": 10,
+						              "posting_date": fixtures.TODAY}],
+						"charges": [{"charge_type": "Misc", "description": "Earned service", "qty": 1,
+						             "rate": 10, "amount": 10, "posting_date": fixtures.TODAY},
+						            {"charge_type": kind, "description": "Adjustment", "qty": 1,
 						             "rate": -10, "amount": -10, "posting_date": fixtures.TODAY}],
 					})
 					with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-010"):
@@ -196,6 +207,8 @@ if frappe is not None:
 
 		def test_pending_replay_projects_stored_amount_and_tax(self):
 			api.add_folio_charge(self.folio, "Misc", "Stay charge", 100, gst_rate=0)
+			self.post_paid_charge(self.folio, 100)
+			self.assertEqual(billing.bal(self.folio), 100)
 			params = dict(reason="Recovery", idempotency_key="stored-impact")
 			first = api.post_allowance(self.folio, 200, gst_rate=10, **params)
 			self.assertTrue(first["pending"])
@@ -236,7 +249,18 @@ if frappe is not None:
 			                                 room=room, voucher=voucher.name)
 			doc = frappe.get_doc("Folio", fixtures.guest_folio(stay.name))
 			discount, = [row for row in doc.charges if row.charge_type == "Discount"]
+			self.assertEqual(stay.status, "Checked In")
+			self.assertEqual([row.charge_type for row in doc.charges], ["Discount"])
 			self.assertLess(doc.balance, 0)
+			discount.rate = discount.amount = discount.amount - 10
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-011"):
+				doc.save()
+
+			# With earned principal available, increasing the discount still
+			# deepens an existing credit and requires a distinct approver.
+			self.post_paid_charge(doc.name, 100)
+			doc.reload()
+			discount, = [row for row in doc.charges if row.charge_type == "Discount"]
 			discount.rate = discount.amount = discount.amount - 10
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-ALW-010"):
 				doc.save()

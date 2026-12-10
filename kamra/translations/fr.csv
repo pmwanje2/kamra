@@ -2925,6 +2925,7 @@ This occupancy tier already has a linked item. Use that item to propose its rate
 Choose an enabled non-stock sales item for the room type.,Choisissez un article de vente actif et non stocké pour ce type de chambre.
 {0} adult occupancy,Occupation pour {0} adulte(s)
 Not permitted,Accès refusé
+Not permitted to redeem package credit at this outlet.,Vous n’êtes pas autorisé à utiliser le crédit du forfait dans ce point de vente.
 The sellable unit does not match the booked room type.,L’unité de vente ne correspond pas à la catégorie de chambre réservée.
 Select a room in the booked unit.,Sélectionnez une chambre de l’unité réservée.
 Select a room in a compatible sellable unit.,Sélectionnez une chambre dans une unité de vente compatible.
@@ -3406,6 +3407,11 @@ Overdue refund requests,Demandes de remboursement en retard
 Review refund requests.,Vérifiez les demandes de remboursement.
 {0} must be a whole number.,{0} doit être un nombre entier.
 Revise or replace the pending refund. It exceeds the available folio or receipt credit.,Modifiez ou remplacez le remboursement en attente. Il dépasse le crédit disponible sur le folio ou le reçu.
+"This allowance is more than the charges so far ({earned}). If the guest paid in advance, record an advance payment. If the rate was agreed lower, change the rate.","Cette remise dépasse les frais acquis à ce jour ({earned}). Si le client a payé à l’avance, enregistrez un acompte. Si un tarif inférieur a été convenu, modifiez le tarif."
+Evidence reference is required.,La référence du justificatif est obligatoire.
+Deposit rows for one stay must use the same payment mode.,Les dépôts d’un même séjour doivent utiliser le même mode de paiement.
+Reservation does not match the property or status,La réservation ne correspond pas à l’établissement ou au statut
+Invalid amount,Montant non valide
 Allowance lines have no department mapping,Aucun service n’est associé aux lignes de dégrèvement
 Enter a rebuild reason for the night audit pack.,Indiquez le motif de la régénération du dossier d’audit de nuit.
 No VAT set on room charges,Aucune TVA n’est paramétrée pour les frais de chambre

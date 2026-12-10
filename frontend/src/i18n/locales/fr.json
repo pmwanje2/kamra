@@ -8467,5 +8467,13 @@
   "{sold} of {sellable} sellable · {ooo} OOO": "{sold} sur {sellable} vendables · {ooo} hors service technique",
   "Deferral movement": "Variation des produits constatés d’avance",
   "Opening balances (TC 8900)": "Soldes d’ouverture (TC 8900)",
-  "Prior-system advances": "Avances du système précédent"
+  "Prior-system advances": "Avances du système précédent",
+  "Prior-system advance": "Avance de l’ancien système",
+  "Advance amount": "Montant de l’avance",
+  "Evidence reference": "Référence du justificatif",
+  "Post advance": "Comptabiliser l’avance",
+  "Reduce the bill": "Réduire la facture",
+  "Record an advance payment": "Enregistrer un acompte",
+  "Advance payment": "Acompte",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "Utilisez Dépôt pour un acompte antérieur à la migration, y compris pour un client déjà présent. Sélectionnez Avance de l’ancien système et saisissez la référence du justificatif."
 }

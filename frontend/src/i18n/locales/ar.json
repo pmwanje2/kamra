@@ -7990,5 +7990,13 @@
   "{sold} of {sellable} sellable · {ooo} OOO": "{sold} من {sellable} قابلة للبيع · {ooo} خارج النظام",
   "Deferral movement": "التغير في الإيرادات المؤجلة",
   "Opening balances (TC 8900)": "الأرصدة الافتتاحية (TC 8900)",
-  "Prior-system advances": "الدفعات المقدمة من النظام السابق"
+  "Prior-system advances": "الدفعات المقدمة من النظام السابق",
+  "Prior-system advance": "دفعة مقدمة من النظام السابق",
+  "Advance amount": "مبلغ الدفعة المقدمة",
+  "Evidence reference": "مرجع الإثبات",
+  "Post advance": "ترحيل الدفعة المقدمة",
+  "Reduce the bill": "تخفيض الفاتورة",
+  "Record an advance payment": "تسجيل دفعة مقدمة",
+  "Advance payment": "دفعة مقدمة",
+  "Use Deposit for a pre-migration advance, including for an in-house guest. Select Prior-system advance and enter the evidence reference.": "استخدم الوديعة لدفعة مقدمة قبل الترحيل، بما في ذلك للنزيل المقيم. اختر الدفعة المقدمة من النظام السابق وأدخل مرجع الإثبات."
 }

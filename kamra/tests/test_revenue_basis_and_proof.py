@@ -209,7 +209,7 @@ class TestRevenueBasis(AuditTestCase):
 
 		make_property(PROP_A, business_date=D1, currency="KWD", require_cashier_pin=0)
 		res = make_reservation(PROP_A, stocked_room_type(PROP_A), D2, "2026-12-05")
-		golive._post_deposit(PROP_A, {"reservation": res.name, "amount": 33.123, "mode": "Cash"}, D1)
+		golive._post_deposit(PROP_A, {"reservation": res.name, "amount": 33.123, "mode": "Cash", "evidence": []}, D1)
 		folio = guest_folio(res.name)
 		original = frappe.db.get_value("Folio Payment", {"parent": folio, "payment_kind": "Advance"})
 		cashier.open_session(PROP_A, 0)
