@@ -264,3 +264,62 @@ class TestEarnedDayReports(AuditTestCase):
 		doc = self.stay()
 		self.line(doc, "Misc", 100, NIGHTS[0], transaction_code="8900", gst_amount=5)
 		self.assertEqual(books.tax_collected(PROP_A, NIGHTS[0], NIGHTS[0]), 6)
+
+	def test_summary_counts_only_occupancy_in_canonical_inventory(self):
+		self.stay()
+		rt = make_room_type(PROP_A)
+		early = make_room(PROP_A, rt, "102")
+		make_reservation(PROP_A, rt, NIGHTS[0], CLOSE, status="Checked In", room=early)
+		frappe.db.set_value("Room", early, "inventory_from_date", NIGHTS[1])
+		for spare in (False, True):
+			if spare:
+				make_room(PROP_A, rt, "103")
+			with self.subTest(spare=spare):
+				report = rooms._compute_insights(PROP_A, 1, getdate(NIGHTS[1]), True)
+				sellable = room_supply.supply(PROP_A, NIGHTS[0], NIGHTS[0])["sellable"]
+				self.assertEqual(sum(r["nights"] for r in report["rooms"]), 2)
+				self.assertEqual(report["summary"]["pre_inventory_sellable_nights"], 1)
+				self.assertEqual(report["summary"]["sellable_nights"], sellable)
+				self.assertEqual(report["summary"]["occupancy_pct"], 100 / sellable)
+
+	def test_shared_source_uses_frozen_lead_after_primary_changes(self):
+		doc = self.stay()
+		stay = frappe.get_doc("Reservation", doc.reservation)
+		other = make_reservation(
+			PROP_A,
+			stay.room_type,
+			NIGHTS[0],
+			CLOSE,
+			status="Checked In",
+			room=make_room(PROP_A, stay.room_type, "102"),
+		)
+		# Give the later reservation the frozen lead, so sorting by stay alone cannot pass.
+		legacy, lead = sorted((stay.name, other.name))
+		frappe.db.set_value("Reservation", lead, "source", "Manual")
+		frappe.db.set_value("Reservation", legacy, "source", "OTA")
+		other_doc = frappe.get_doc("Folio", guest_folio(other.name))
+		for night, row in zip(NIGHTS[:2], doc.charges[:2], strict=True):
+			markers = {
+				"share_room": stay.room,
+				"share_snapshot": frappe.as_json({"lead": lead}) if night == NIGHTS[0] else None,
+			}
+			frappe.db.set_value("Folio Charge", row.name, markers)
+			self.line(other_doc, "Room", 30, night, **markers)
+		for primary in (lead, legacy):
+			for name in (lead, legacy):
+				frappe.db.set_value("Reservation", name, "is_share_primary", int(name == primary))
+			for day, owner in ((NIGHTS[0], "Manual"), (NIGHTS[1], "OTA")):
+				with self.subTest(primary=primary, day=day):
+					rows = custom_reports._fetch_contribution(PROP_A, day, day)
+					self.assertEqual(
+						{r.label: r.room_nights for r in rows},
+						{"Manual": int(owner == "Manual"), "OTA": int(owner == "OTA")},
+					)
+
+	def test_daily_revpax_matches_one_day_period_at_currency_precision(self):
+		self.stay()
+		report = custom_reports._run_dataset(
+			PROP_A, "occupancy_by_day", NIGHTS[0], NIGHTS[0], columns=["revpax"], compare=True
+		)
+		self.assertEqual(report["comparison"]["rows"][0]["this_period"], 50.63)
+		self.assertEqual(report["rows"][0]["revpax"], 50.63)
