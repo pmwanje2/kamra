@@ -499,3 +499,189 @@ class SettlementDifferenceTest(AuditTestCase):
 		self.assertIn("Exchange Difference", view["reason_if_not_clearable"])
 		self.assertIn("9400", view["reason_if_not_clearable"])
 		self.assertIn("Finance", view["reason_if_not_clearable"])
+
+	def test_repost_boundary_addon_elements_stamps_contract_fx_on_bench(self):
+		import json
+
+		from kamra import packages
+
+		stay = frappe.get_doc("Reservation", self.stay)
+		stay.db_set(
+			"contract_tariff",
+			json.dumps({
+				"tariff": {
+					"is_tariff": 1,
+					"currency": "USD",
+					"property_currency": "UGX",
+					"nightly": 185.50,
+					"fx_rate": 4198.45,
+					"fx_date": str(d(-2)),
+					"fx_stale": 0,
+					"agreed_rate": 778812,
+				},
+				"fx_lock_policy": "Fixed at Reservation",
+				"agreed_rate": 778812,
+			}),
+		)
+		package = frappe.get_doc({
+			"doctype": "Holiday Package",
+			"property": PROP_A,
+			"package_name": "K-FX-CLEAR Boundary Repost",
+			"room_type": stay.room_type,
+			"start_date": d(-2),
+			"end_date": TODAY,
+			"package_nights": 2,
+			"price_2_pax": 778812,
+			"elements": [{
+				"element_name": "Spa Credit",
+				"element_type": "Other",
+				"transaction_code": ledger.code_for_charge_type("Meal Plan") or "2100",
+				"allowance_basis": "Per Stay",
+				"unit_allowance": 76000,
+				"included_in_rate": 0,
+			}],
+		}).insert(ignore_permissions=True)
+
+		doc = frappe.get_doc("Folio", self.bill)
+		doc.append(
+			"charges",
+			dict(
+				posting_date=d(-1),
+				stay_date=d(-1),
+				reservation=self.stay,
+				charge_type="Room",
+				idempotency_key=f"pkg:{self.stay}:room:{d(-1)}",
+				description="Room 101 · Boundary",
+				amount=702812,
+				rate=702812,
+				qty=1,
+				auto_posted=1,
+				contract_currency="USD",
+				contract_fx_rate=4205.0,
+				contract_fx_date=str(d(-1)),
+			),
+		)
+		folio._recalculate(doc)
+		doc.save()
+
+		el = package.elements[0]
+		key_room = f"pkg:{self.stay}:{el.name}:stay:{d(-1)}"
+		key_fallback = f"pkg:{self.stay}:{el.name}:stay:{d(-2)}"
+		posted = packages.repost_boundary_addon_elements(
+			frappe.get_doc("Reservation", self.stay),
+			[
+				{
+					"idempotency_key": key_room,
+					"stay_date": str(d(-1)),
+					"charge_type": "Meal Plan",
+					"transaction_code": el.transaction_code,
+					"package": package.name,
+					"package_name": package.package_name,
+					"package_doctype": "Holiday Package",
+					"element_row": el.name,
+					"element_name": el.element_name,
+					"element_type": el.element_type,
+					"amount": 76000,
+					"gst_rate": 0,
+				},
+				{
+					"idempotency_key": key_fallback,
+					"stay_date": str(d(-2)),
+					"charge_type": "Meal Plan",
+					"transaction_code": el.transaction_code,
+					"package": package.name,
+					"package_name": package.package_name,
+					"package_doctype": "Holiday Package",
+					"element_row": el.name,
+					"element_name": el.element_name,
+					"element_type": el.element_type,
+					"amount": 76000,
+					"gst_rate": 0,
+				},
+			],
+		)
+		self.assertEqual(posted, [key_room, key_fallback])
+		reloaded = frappe.get_doc("Folio", self.bill)
+		by_key = {c.idempotency_key: c for c in reloaded.charges}
+		self.assertEqual(
+			(by_key[key_room].contract_currency, float(by_key[key_room].contract_fx_rate), str(by_key[key_room].contract_fx_date)),
+			("USD", 4205.0, str(d(-1))),
+		)
+		self.assertEqual(
+			(by_key[key_fallback].contract_currency, float(by_key[key_fallback].contract_fx_rate), str(by_key[key_fallback].contract_fx_date)),
+			("USD", 4198.45, str(d(-2))),
+		)
+
+	def test_checkout_assert_settled_autoclear_and_kmr_set_003_on_bench(self):
+		# (a) auto_clear=0 refuses translation_rounding with KMR-SET-003 + check-out sheet wording
+		self._post_tankhill_two_nights(stamp_elements=True)
+		settings.write_kv(PROP_A, "auto_clear_fx_difference_at_checkout", 0)
+		stay = frappe.get_doc("Reservation", self.stay)
+		with patch("kamra.folio.post_remaining_nights", return_value=0):
+			with self.assertRaises(frappe.ValidationError) as ctx_off:
+				api._assert_settled(stay)
+		msg_off = str(ctx_off.exception)
+		self.assertIn("KMR-SET-003", msg_off)
+		self.assertIn("from exchange rounding", msg_off)
+		self.assertIn("Clear UGX 1 & continue on the check-out sheet", msg_off)
+		self.assertIn("The stay is still checked in.", msg_off)
+		self.assertNotIn("Folio \u2192 Settlement difference", msg_off)
+
+		# (b) missing 9400 GL code refuses with Finance action even when auto_clear=1
+		frappe.db.set_value("Transaction Code", "9400", "gl_code", "")
+		settings.write_kv(PROP_A, "auto_clear_fx_difference_at_checkout", 1)
+		with patch("kamra.folio.post_remaining_nights", return_value=0):
+			with self.assertRaises(frappe.ValidationError) as ctx_no_gl:
+				api._assert_settled(stay)
+		msg_no_gl = str(ctx_no_gl.exception)
+		self.assertIn("KMR-SET-003", msg_no_gl)
+		self.assertIn("Ask Finance to enable Exchange Difference (9400)", msg_no_gl)
+		self.assertIn("The stay is still checked in.", msg_no_gl)
+
+		# (c) restoring 9400 GL + auto_clear=1 posts 9400 line (+1) and settles to 0
+		frappe.db.set_value("Transaction Code", "9400", "gl_code", "SET-9400")
+		with patch("kamra.folio.post_remaining_nights", return_value=0):
+			api._assert_settled(stay)
+		reloaded = frappe.get_doc("Folio", self.bill)
+		self.assertEqual(float(reloaded.balance), 0.0)
+		lines_9400 = [c for c in reloaded.charges if c.transaction_code == "9400"]
+		self.assertEqual(len(lines_9400), 1)
+		self.assertEqual(float(lines_9400[0].amount), 1.0)
+
+	def test_checkout_assert_settled_rate_movement_and_domestic_refusals_on_bench(self):
+		# Genuine FX rate movement inside configured tolerance says exchange-rate difference, not rounding
+		self._post_tankhill_two_nights(
+			stamp_elements=True,
+			payment_amount=1558200,
+			payment_fx=371.0,
+			payment_rate=4200.0,
+		)
+		settings.write_kv(PROP_A, "fx_difference_amount", 1000)
+		settings.write_kv(PROP_A, "fx_difference_pct", 1)
+		settings.write_kv(PROP_A, "auto_clear_fx_difference_at_checkout", 0)
+		stay = frappe.get_doc("Reservation", self.stay)
+		with patch("kamra.folio.post_remaining_nights", return_value=0):
+			with self.assertRaises(frappe.ValidationError) as ctx_fx:
+				api._assert_settled(stay)
+		msg_fx = str(ctx_fx.exception)
+		self.assertIn("KMR-SET-003", msg_fx)
+		self.assertIn("from an exchange-rate difference", msg_fx)
+		self.assertNotIn("from exchange rounding", msg_fx)
+		self.assertIn("Clear UGX 576 & continue on the check-out sheet", msg_fx)
+		self.assertIn("The stay is still checked in.", msg_fx)
+
+		# Genuine non-FX credit stays generic without KMR-SET-003
+		stay_dom = make_reservation(PROP_A, stocked_room_type(PROP_A), d(-1), TODAY, status="Checked Out")
+		bill_dom = folio.open_folio(stay_dom)
+		doc_dom = frappe.get_doc("Folio", bill_dom)
+		doc_dom.append("charges", dict(posting_date=d(-1), stay_date=d(-1), charge_type="Room",
+			description="Room 102", amount=50000, rate=50000, qty=1))
+		doc_dom.append("payments", dict(posting_date=TODAY, mode="Cash", payment_kind="Payment",
+			amount=60000, currency="UGX", fx_amount=60000, exchange_rate=1))
+		folio._recalculate(doc_dom)
+		doc_dom.save()
+		with patch("kamra.folio.post_remaining_nights", return_value=0):
+			with self.assertRaises(frappe.ValidationError) as ctx_dom:
+				api._assert_settled(frappe.get_doc("Reservation", stay_dom.name))
+		self.assertNotIn("KMR-SET-003", str(ctx_dom.exception))
+		self.assertIn("Cannot check out: the guest is owed", str(ctx_dom.exception))

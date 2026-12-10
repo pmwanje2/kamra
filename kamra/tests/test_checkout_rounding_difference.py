@@ -39,16 +39,34 @@ NEW_TRANSLATION_KEYS = (
 	"Not clearable: the ERP has no Exchange Difference posting (9400). "
 	"Ask Finance to enable Exchange Difference (9400).",
 	"{0} (translation rounding)",
-	"KMR-SET-003: {0} is still owed from exchange rounding. Clear it under Folio \u2192 "
-	"Settlement difference (posts to Exchange Difference 9400), then check out.",
+	"KMR-SET-003: {0} is still owed from exchange rounding. Use Clear {0} & continue "
+	"on the check-out sheet (posts to Exchange Difference 9400), then check out. "
+	"The stay is still checked in.",
 	"KMR-SET-003: {0} is still owed from exchange rounding, but the ERP has no "
 	"Exchange Difference posting (9400). Ask Finance to enable Exchange Difference "
-	"(9400), then clear under Folio \u2192 Settlement difference.",
-	"KMR-SET-003: The guest is owed {0} from exchange rounding. Clear it under Folio \u2192 "
-	"Settlement difference (posts to Exchange Difference 9400), then check out.",
+	"(9400), then use Clear {0} & continue on the check-out sheet. "
+	"The stay is still checked in.",
+	"KMR-SET-003: The guest is owed {0} from exchange rounding. Use Clear {0} & continue "
+	"on the check-out sheet (posts to Exchange Difference 9400), then check out. "
+	"The stay is still checked in.",
 	"KMR-SET-003: The guest is owed {0} from exchange rounding, but the ERP has no "
 	"Exchange Difference posting (9400). Ask Finance to enable Exchange Difference "
-	"(9400), then clear under Folio \u2192 Settlement difference.",
+	"(9400), then use Clear {0} & continue on the check-out sheet. "
+	"The stay is still checked in.",
+	"KMR-SET-003: {0} is still owed from an exchange-rate difference. Use Clear {0} & continue "
+	"on the check-out sheet (posts to Exchange Difference 9400), then check out. "
+	"The stay is still checked in.",
+	"KMR-SET-003: {0} is still owed from an exchange-rate difference, but the ERP has no "
+	"Exchange Difference posting (9400). Ask Finance to enable Exchange Difference "
+	"(9400), then use Clear {0} & continue on the check-out sheet. "
+	"The stay is still checked in.",
+	"KMR-SET-003: The guest is owed {0} from an exchange-rate difference. Use Clear {0} & continue "
+	"on the check-out sheet (posts to Exchange Difference 9400), then check out. "
+	"The stay is still checked in.",
+	"KMR-SET-003: The guest is owed {0} from an exchange-rate difference, but the ERP has no "
+	"Exchange Difference posting (9400). Ask Finance to enable Exchange Difference "
+	"(9400), then use Clear {0} & continue on the check-out sheet. "
+	"The stay is still checked in.",
 )
 
 
@@ -464,6 +482,82 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 		self.assertEqual(self.ledger_entries[0]["row"]["transaction_code"], "9400")
 
 	# ------------------------------------------------------------------
+	# Test 1b: repost_boundary_addon_elements stamps contract FX (room night -> stay fallback)
+	# ------------------------------------------------------------------
+	def test_1b_repost_boundary_addon_elements_stamps_contract_fx(self):
+		res = self._make_contract_stay("RES-REPOST-1")
+		item = {
+			"idempotency_key": f"pkg:{res.name}:EL-BFAST:stay:2026-12-02",
+			"stay_date": "2026-12-02",
+			"charge_type": "Meal Plan",
+			"transaction_code": "2100",
+			"package": "PKG-BB",
+			"package_name": "Bed & Breakfast",
+			"package_doctype": "Holiday Package",
+			"element_row": "EL-BFAST",
+			"element_name": "Breakfast",
+			"element_type": "Meal",
+			"amount": 76000,
+			"gst_rate": 0,
+		}
+
+		# (a) Standing room line on stay_date supplies its stamped contract FX
+		appended_room: list[dict] = []
+		room_row = [{
+			"contract_currency": "USD",
+			"contract_fx_rate": 4198.45,
+			"contract_fx_date": "2026-12-01",
+			"contract_fx_stale": 0,
+		}]
+		with (
+			patch.object(self.frappe.db, "sql", return_value=room_row),
+			patch.object(self.folio, "_append_charge", side_effect=lambda folios, r, ct, line: appended_room.append(dict(line))),
+			patch.object(self.folio, "save_folios", lambda folios: None),
+			patch.object(self.packages, "_charge_key_standing", return_value=False),
+			patch.object(self.packages, "_ensure_allowance_record", return_value="RPA-1"),
+			patch.object(self.frappe.db, "get_value", return_value=None),
+		):
+			keys = self.packages.repost_boundary_addon_elements(res, [item])
+		self.assertEqual(keys, [item["idempotency_key"]])
+		self.assertEqual(len(appended_room), 1)
+		self.assertEqual(appended_room[0].get("contract_currency"), "USD")
+		self.assertEqual(appended_room[0].get("contract_fx_rate"), 4198.45)
+		self.assertEqual(appended_room[0].get("contract_fx_date"), "2026-12-01")
+		self.assertEqual(appended_room[0].get("contract_fx_stale"), 0)
+
+		# (b) No standing room line on stay_date falls back to contract_posting_fx(res)
+		appended_fb: list[dict] = []
+		with (
+			patch.object(self.frappe.db, "sql", return_value=[]),
+			patch.object(self.folio, "_append_charge", side_effect=lambda folios, r, ct, line: appended_fb.append(dict(line))),
+			patch.object(self.folio, "save_folios", lambda folios: None),
+			patch.object(self.packages, "_charge_key_standing", return_value=False),
+			patch.object(self.packages, "_ensure_allowance_record", return_value="RPA-2"),
+			patch.object(self.frappe.db, "get_value", return_value=None),
+		):
+			self.packages.repost_boundary_addon_elements(res, [item])
+		self.assertEqual(len(appended_fb), 1)
+		self.assertEqual(appended_fb[0].get("contract_currency"), "USD")
+		self.assertEqual(appended_fb[0].get("contract_fx_rate"), 4198.45)
+		self.assertEqual(appended_fb[0].get("contract_fx_date"), "2026-12-01")
+
+		# (c) Day-use and share stays leave contract FX unstamped
+		for extra in ({"is_day_use": 1}, {"share_group_id": "SG-1"}):
+			appended_skip: list[dict] = []
+			res_skip = self._make_contract_stay(f"RES-REPOST-{next(iter(extra))}")
+			for k, v in extra.items():
+				res_skip[k] = v
+			with (
+				patch.object(self.folio, "_append_charge", side_effect=lambda folios, r, ct, line: appended_skip.append(dict(line))),
+				patch.object(self.folio, "save_folios", lambda folios: None),
+				patch.object(self.packages, "_charge_key_standing", return_value=False),
+				patch.object(self.packages, "_ensure_allowance_record", return_value="RPA-3"),
+				patch.object(self.frappe.db, "get_value", return_value=None),
+			):
+				self.packages.repost_boundary_addon_elements(res_skip, [item])
+			self.assertIsNone(appended_skip[0].get("contract_currency"))
+
+	# ------------------------------------------------------------------
 	# Test 2: Newly posted package element carries room night's contract FX
 	# ------------------------------------------------------------------
 	def test_2_package_element_carries_room_night_contract_fx(self):
@@ -741,7 +835,9 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 		msg = str(ctx.exception)
 		self.assertIn("KMR-SET-003", msg)
 		self.assertIn("The guest is owed UGX 1 from exchange rounding", msg)
-		self.assertIn("Folio \u2192 Settlement difference", msg)
+		self.assertIn("Clear UGX 1 & continue on the check-out sheet", msg)
+		self.assertIn("The stay is still checked in.", msg)
+		self.assertNotIn("Folio \u2192 Settlement difference", msg)
 		self.assertIn("9400", msg)
 		self.assertEqual(res.status, "Checked In")
 		self.assertEqual(bill.balance, -1.0)
@@ -759,8 +855,46 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 		msg_pos = str(ctx_pos.exception)
 		self.assertIn("KMR-SET-003", msg_pos)
 		self.assertIn("UGX 1 is still owed from exchange rounding", msg_pos)
-		self.assertIn("Folio \u2192 Settlement difference", msg_pos)
+		self.assertIn("Clear UGX 1 & continue on the check-out sheet", msg_pos)
+		self.assertIn("The stay is still checked in.", msg_pos)
+		self.assertNotIn("Folio \u2192 Settlement difference", msg_pos)
 		self.assertIn("9400", msg_pos)
+
+		# Genuine rate movement inside configured FX tolerance (NOT translation_rounding)
+		# must say "from an exchange-rate difference", never "from exchange rounding"
+		self._set_setting("fx_difference_amount", 1000)
+		self._set_setting("fx_difference_pct", 1)
+		res_fx_ref, _bill_fx_ref = self._tankhill_two_night_folio(
+			stamp_elements=True,
+			payment_amount=1558200,
+			payment_rate=4200.0,
+		)
+		with patch.object(self.folio, "post_remaining_nights", lambda d: 0):
+			with self.assertRaises(self.frappe.ValidationError) as ctx_fx_ref:
+				self.api.check_out(res_fx_ref.name)
+		msg_fx_ref = str(ctx_fx_ref.exception)
+		self.assertIn("KMR-SET-003", msg_fx_ref)
+		self.assertIn("The guest is owed UGX 576 from an exchange-rate difference", msg_fx_ref)
+		self.assertNotIn("from exchange rounding", msg_fx_ref)
+		self.assertIn("Clear UGX 576 & continue on the check-out sheet", msg_fx_ref)
+		self.assertIn("The stay is still checked in.", msg_fx_ref)
+
+		res_fx_owed, _bill_fx_owed = self._tankhill_two_night_folio(
+			stamp_elements=True,
+			payment_amount=1557048,
+			payment_rate=4196.894878706,
+		)
+		with patch.object(self.folio, "post_remaining_nights", lambda d: 0):
+			with self.assertRaises(self.frappe.ValidationError) as ctx_fx_owed:
+				self.api.check_out(res_fx_owed.name)
+		msg_fx_owed = str(ctx_fx_owed.exception)
+		self.assertIn("KMR-SET-003", msg_fx_owed)
+		self.assertIn("UGX 576 is still owed from an exchange-rate difference", msg_fx_owed)
+		self.assertNotIn("from exchange rounding", msg_fx_owed)
+		self.assertIn("Clear UGX 576 & continue on the check-out sheet", msg_fx_owed)
+		self.assertIn("The stay is still checked in.", msg_fx_owed)
+		self._set_setting("fx_difference_amount", 0)
+		self._set_setting("fx_difference_pct", 0)
 
 		# Genuine non-FX balance due keeps existing generic checkout refusal intact
 		res_dom = self._make_contract_stay("RES-DOM-1")
@@ -811,10 +945,12 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 						self.api.check_out(res.name)
 				msg = str(ctx.exception)
 				self.assertIn("KMR-SET-003", msg)
-				self.assertIn("UGX 1", msg)
+				self.assertIn("The guest is owed UGX 1 from exchange rounding", msg)
 				self.assertIn("Exchange Difference posting (9400)", msg)
 				self.assertIn("Ask Finance to enable Exchange Difference (9400)", msg)
-				self.assertIn("Folio \u2192 Settlement difference", msg)
+				self.assertIn("Clear UGX 1 & continue on the check-out sheet", msg)
+				self.assertIn("The stay is still checked in.", msg)
+				self.assertNotIn("Folio \u2192 Settlement difference", msg)
 				self.assertEqual(res.status, "Checked In")
 
 		# Also verify debit polarity when 9400 is missing
@@ -832,6 +968,46 @@ class TestCheckoutRoundingDifference(RateMatrixHarness):
 		self.assertIn("UGX 1 is still owed from exchange rounding", msg_pos)
 		self.assertIn("Exchange Difference posting (9400)", msg_pos)
 		self.assertIn("Ask Finance to enable Exchange Difference (9400)", msg_pos)
+		self.assertIn("Clear UGX 1 & continue on the check-out sheet", msg_pos)
+		self.assertIn("The stay is still checked in.", msg_pos)
+		self.assertNotIn("Folio \u2192 Settlement difference", msg_pos)
+
+		# Genuine rate movement inside configured FX tolerance when 9400 is missing
+		self._set_setting("fx_difference_amount", 1000)
+		self._set_setting("fx_difference_pct", 1)
+		res_fx_ref, _ = self._tankhill_two_night_folio(
+			stamp_elements=True,
+			payment_amount=1558200,
+			payment_rate=4200.0,
+		)
+		with patch.object(self.folio, "post_remaining_nights", lambda d: 0):
+			with self.assertRaises(self.frappe.ValidationError) as ctx_fx_ref:
+				self.api.check_out(res_fx_ref.name)
+		msg_fx_ref = str(ctx_fx_ref.exception)
+		self.assertIn("KMR-SET-003", msg_fx_ref)
+		self.assertIn("The guest is owed UGX 576 from an exchange-rate difference", msg_fx_ref)
+		self.assertNotIn("from exchange rounding", msg_fx_ref)
+		self.assertIn("Ask Finance to enable Exchange Difference (9400)", msg_fx_ref)
+		self.assertIn("Clear UGX 576 & continue on the check-out sheet", msg_fx_ref)
+		self.assertIn("The stay is still checked in.", msg_fx_ref)
+
+		res_fx_owed, _ = self._tankhill_two_night_folio(
+			stamp_elements=True,
+			payment_amount=1557048,
+			payment_rate=4196.894878706,
+		)
+		with patch.object(self.folio, "post_remaining_nights", lambda d: 0):
+			with self.assertRaises(self.frappe.ValidationError) as ctx_fx_owed:
+				self.api.check_out(res_fx_owed.name)
+		msg_fx_owed = str(ctx_fx_owed.exception)
+		self.assertIn("KMR-SET-003", msg_fx_owed)
+		self.assertIn("UGX 576 is still owed from an exchange-rate difference", msg_fx_owed)
+		self.assertNotIn("from exchange rounding", msg_fx_owed)
+		self.assertIn("Ask Finance to enable Exchange Difference (9400)", msg_fx_owed)
+		self.assertIn("Clear UGX 576 & continue on the check-out sheet", msg_fx_owed)
+		self.assertIn("The stay is still checked in.", msg_fx_owed)
+		self._set_setting("fx_difference_amount", 0)
+		self._set_setting("fx_difference_pct", 0)
 
 	# ------------------------------------------------------------------
 	# Test 9: reconcile_linked_difference keeps translation_rounding clearing at tolerance 0
