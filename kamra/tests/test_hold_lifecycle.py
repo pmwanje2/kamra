@@ -1908,6 +1908,118 @@ if not _HAS_FRAPPE:
 				)
 
 
+		def test_r3_p1_tx_aborting_db_errors_propagate_on_alert_and_deposit_sync(self):
+			"""R3 P1: MariaDB 1020 / 1213 / QueryDeadlockError must NEVER be swallowed inside money/status transactions."""
+			class OperationalError(Exception):
+				pass
+
+			class QueryDeadlockError(Exception):
+				pass
+
+			frappe_mod, store, _, modules = self._load()
+
+			def _add_alert(res_name: str, alert_name: str):
+				store["alerts"].append({
+					"name": alert_name,
+					"property": "PROP-1",
+					"scope": "Reservation",
+					"reservation": res_name,
+					"guest": "GUEST-1",
+					"trigger_area": "Reservation",
+					"severity": "Warning",
+					"alert_code": "KMR-HOLD-006",
+					"display_mode": "Until Resolved",
+					"status": "Active",
+					"message": "KMR-HOLD-006: Hold expired with USD 200.00 paid.",
+				})
+
+			with patch.dict(sys.modules, modules):
+				rs = importlib.import_module("kamra.reservation_state")
+				api = importlib.import_module("kamra.api")
+
+				self._seed_res(
+					store,
+					"RES-1020",
+					status="Held",
+					advance_paid=0.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				_add_alert("RES-1020", "ALT-1020")
+
+				orig_get_doc = frappe_mod.get_doc
+
+				def _make_failing_get_doc(exc_to_raise):
+					def _wrapped(doctype, name=None, **kwargs):
+						doc = orig_get_doc(doctype, name, **kwargs)
+						if doctype == "Guest Alert":
+							def _boom(ignore_permissions=False):
+								raise exc_to_raise
+							object.__setattr__(doc, 'save', _boom)
+						return doc
+					return _wrapped
+
+				for exc in (
+					OperationalError(1020, "Record has changed since last read in table 'tabGuest Alert'"),
+					OperationalError(1213, "Deadlock found when trying to get lock"),
+					QueryDeadlockError("deadlock"),
+				):
+					with patch.object(frappe_mod, "get_doc", side_effect=_make_failing_get_doc(exc)):
+						with self.assertRaises(type(exc)):
+							rs.resolve_paid_hold_expiry_alerts("RES-1020", note="Refunded")
+						with self.assertRaises(type(exc)):
+							rs.resolve_paid_hold_expiry_alerts_if_unfunded("RES-1020", note="Refunded")
+
+				# Outer query 1020 also propagates (never returns 0 silently)
+				err_1020 = OperationalError(1020, "Record has changed since last read in table 'tabGuest Alert'")
+				with patch.object(frappe_mod, "get_all", side_effect=err_1020):
+					with self.assertRaises(OperationalError):
+						rs.resolve_paid_hold_expiry_alerts("RES-1020", note="Refunded")
+
+				# confirm_pending_reservation propagates 1020 from alert resolution AND from deposit sync
+				self._seed_res(
+					store,
+					"RES-CONF-1020",
+					status="Held",
+					advance_paid=200.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				_add_alert("RES-CONF-1020", "ALT-CONF-1020")
+				with patch.object(frappe_mod, "get_doc", side_effect=_make_failing_get_doc(err_1020)):
+					with self.assertRaises(OperationalError):
+						api.confirm_pending_reservation("RES-CONF-1020")
+
+				self._seed_res(
+					store,
+					"RES-DEP-1020",
+					status="Held",
+					advance_paid=0.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 14, 0, 0),
+				)
+				dep_mod = modules["kamra.deposit"]
+				with patch.object(dep_mod, "ensure_deposit_for_reservation", side_effect=err_1020):
+					with self.assertRaises(OperationalError):
+						api.confirm_pending_reservation("RES-DEP-1020")
+
+				# expire_holds must NOT overcount expired when alert resolution hits 1020 (rolls back candidate)
+				self._seed_res(
+					store,
+					"RES-EXP-1020",
+					status="Held",
+					advance_paid=0.0,
+					hold_expires_on=dt.datetime(2026, 12, 10, 9, 0, 0),
+				)
+				_add_alert("RES-EXP-1020", "ALT-EXP-1020")
+				store["reservations"]["RES-1020"]["status"] = "Cancelled"
+				store["reservations"]["RES-CONF-1020"]["status"] = "Confirmed"
+				with patch.object(frappe_mod, "get_doc", side_effect=_make_failing_get_doc(err_1020)):
+					out = rs.expire_holds()
+				self.assertEqual(out["expired"], 0)
+
+				# Non-aborting RuntimeError in alert save is still caught and logged with defer_insert=True
+				with patch.object(frappe_mod, "get_doc", side_effect=_make_failing_get_doc(RuntimeError("minor"))):
+					self.assertEqual(rs.resolve_paid_hold_expiry_alerts("RES-EXP-1020", note="Minor"), 0)
+
+
 if _HAS_FRAPPE:
 
 	class TestHoldLifecycleIntegration(AuditTestCase):
@@ -2132,3 +2244,74 @@ if _HAS_FRAPPE:
 			held_doc = frappe.get_doc("Reservation", paid_hold.name)
 			api._confirm_status(held_doc)
 			self.assertEqual(frappe.db.get_value("Reservation", paid_hold.name, "status"), "Held")
+
+		def test_r3_p1_tx_aborting_error_propagates_and_alert_resolution_paths(self):
+			from kamra import api
+			from kamra.reservation_state import expire_holds
+
+			class OperationalError(Exception):
+				pass
+
+			prev_user = frappe.session.user
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- refund setup
+			self.addCleanup(frappe.set_user, prev_user)
+
+			frappe.db.set_value("Property", PROP_A, "confirm_hold_on_advance", 0)
+			past = add_to_date(now_datetime(), minutes=-20)
+
+			# (a) Alert resolution on extend_hold (bench)
+			ext_res = make_reservation(PROP_A, self.rt, d(20), d(22), status="Held", room=self.r1)
+			frappe.db.set_value("Reservation", ext_res.name, {"hold_expires_on": past, "advance_paid": 100})
+			with patch.object(frappe.local.db, "rollback"):
+				expire_holds()
+			self.assertTrue(
+				frappe.db.exists("Guest Alert", {"reservation": ext_res.name, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")})
+			)
+			api.extend_hold(ext_res.name, str(add_to_date(now_datetime(), minutes=180)))
+			self.assertFalse(
+				frappe.db.exists("Guest Alert", {"reservation": ext_res.name, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")})
+			)
+
+			# (b) Alert resolution on cancel_reservation (bench)
+			cxl_res = make_reservation(PROP_A, self.rt, d(23), d(25), status="Held", room=self.r1)
+			frappe.db.set_value("Reservation", cxl_res.name, {"hold_expires_on": past, "advance_paid": 100})
+			with patch.object(frappe.local.db, "rollback"):
+				expire_holds()
+			frappe.db.set_value("Reservation", cxl_res.name, "advance_paid", 0)
+			api.cancel_reservation(cxl_res.name, reason="Guest request")
+			self.assertFalse(
+				frappe.db.exists("Guest Alert", {"reservation": cxl_res.name, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")})
+			)
+
+			# (c) Real refund_folio_payment: MariaDB 1020 on Guest Alert.save MUST propagate (never return ok)
+			ref_res = make_reservation(PROP_A, self.rt, d(26), d(28), status="Held", room=self.r2)
+			adv = api.record_advance(ref_res.name, 100)
+			folio_name = adv["folio"]
+			frappe.db.set_value("Reservation", ref_res.name, "hold_expires_on", past)
+			with patch.object(frappe.local.db, "rollback"):
+				expire_holds()
+			alert_name = frappe.db.get_value(
+				"Guest Alert",
+				{"reservation": ref_res.name, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")},
+				"name",
+			)
+			self.assertTrue(alert_name)
+			alert_cls = frappe.get_doc("Guest Alert", alert_name).__class__
+			err_1020 = OperationalError(1020, "Record has changed since last read in table 'tabGuest Alert'")
+			with patch.object(alert_cls, "save", side_effect=err_1020):
+				with self.assertRaises(OperationalError):
+					api.refund_folio_payment(folio_name, 100, "Cash", "Guest refund")
+
+			# Without error, full refund resolves the KMR-HOLD-006 alert cleanly
+			res_ok = api.refund_folio_payment(folio_name, 100, "Cash", "Guest refund")
+			self.assertTrue(res_ok.get("ok"))
+			self.assertFalse(
+				frappe.db.exists("Guest Alert", {"reservation": ref_res.name, "alert_code": "KMR-HOLD-006", "status": ("!=", "Resolved")})
+			)
+
+			# (d) confirm_pending_reservation propagates MariaDB 1020 from deposit sync
+			dep_1020_res = make_reservation(PROP_A, self.rt, d(29), d(31), status="Held", room=self.r2)
+			frappe.db.set_value("Reservation", dep_1020_res.name, "hold_expires_on", add_to_date(now_datetime(), minutes=60))
+			with patch("kamra.deposit.ensure_deposit_for_reservation", side_effect=err_1020):
+				with self.assertRaises(OperationalError):
+					api.confirm_pending_reservation(dep_1020_res.name)
