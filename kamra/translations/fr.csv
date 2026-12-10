@@ -3488,3 +3488,11 @@ Reverse unused billed nights on the folio before closing the business date.,Cont
 Supervisor PIN is required to void an audited night.,Un code PIN de responsable est requis pour annuler une nuitée auditée.
 Unused billed night outside stay window reversed,Nuitée facturée non utilisée hors séjour contre-passée
 Unused-night recovery only applies to active or checked-out reservations.,La récupération des nuitées non utilisées s'applique uniquement aux réservations actives ou clôturées.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,Impossible d'enregistrer le journal d'audit de la facturation anticipée. L'imputation a été annulée. Réessayez.
+Could not record the void audit log. The void was rolled back. Try again.,Impossible d'enregistrer le journal d'audit de l'annulation. L'annulation a été annulée. Réessayez.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.","La nuit du {0} figure sur la facture {1}, qui est déjà émise. Émettez plutôt un avoir de {2} sur cette facture."
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.","La nuit du {0} figure sur le folio {1}, qui est déjà clôturé. Rouvrez le folio ou émettez plutôt un avoir de {2}."
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,Une nuit facturée hors des dates du séjour figure sur un folio clôturé ou facturé et ne peut pas être contre-passée automatiquement.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,Des nuits facturées se trouvent hors des dates du séjour. Confirmez la contre-passation avant de continuer.
+A reason is required to reverse an audited night. It goes on the record.,Un motif est requis pour contre-passer une nuitée auditée. Il sera consigné dans le journal.
+Supervisor PIN is required to reverse an audited night.,Un code PIN de responsable est requis pour contre-passer une nuitée auditée.

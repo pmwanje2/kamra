@@ -3367,3 +3367,11 @@ Reverse unused billed nights on the folio before closing the business date.,اع
 Supervisor PIN is required to void an audited night.,يلزم رمز PIN للمشرف لإلغاء ليلة مدقَّقة.
 Unused billed night outside stay window reversed,تم عكس ليلة مفوترة غير مستخدمة خارج فترة الإقامة
 Unused-night recovery only applies to active or checked-out reservations.,استرداد الليالي غير المستخدمة ينطبق فقط على الحجوزات النشطة أو التي تم تسجيل مغادرتها.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,تعذّر تسجيل سجل تدقيق الفوترة المسبقة. تم التراجع عن الترحيل. حاول مرة أخرى.
+Could not record the void audit log. The void was rolled back. Try again.,تعذّر تسجيل سجل تدقيق الإلغاء. تم التراجع عن الإلغاء. حاول مرة أخرى.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.",ليلة {0} مدرجة في الفاتورة {1} التي سبق إصدارها. أصدر إشعارًا دائنًا بقيمة {2} على تلك الفاتورة بدلًا من ذلك.
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.",ليلة {0} مدرجة في الفاتورة {1} المغلقة بالفعل. أعد فتح الفاتورة أو أصدر إشعارًا دائنًا بقيمة {2} بدلًا من ذلك.
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,تقع ليلة مفوترة خارج تواريخ الإقامة في فاتورة مغلقة أو مفوترة ولا يمكن عكسها تلقائيًا.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,تقع ليالٍ مفوترة خارج تواريخ الإقامة. أكّد العكس قبل المتابعة.
+A reason is required to reverse an audited night. It goes on the record.,يلزم ذكر سبب لعكس ليلة مدقَّقة. سيتم تسجيله في السجل.
+Supervisor PIN is required to reverse an audited night.,يلزم رمز PIN للمشرف لعكس ليلة مدقَّقة.

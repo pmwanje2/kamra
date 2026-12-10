@@ -2819,12 +2819,9 @@ def _is_snapshot_conflict(exc: Exception) -> bool:
 	isolation (error 1020 "Record has changed since last read") or a transient
 	deadlock/lock-wait/timestamp conflict that succeeds after rollback on a
 	fresh snapshot (matches kamra.channel_manager._WEBHOOK_CONFLICT_RETRIES)."""
-	if isinstance(exc, (frappe.QueryDeadlockError, frappe.TimestampMismatchError)):
-		return True
-	args = getattr(exc, "args", ())
-	if args and isinstance(args[0], int) and args[0] in _SNAPSHOT_CONFLICT_CODES:
-		return True
-	return "Record has changed since last read" in str(exc)
+	from kamra.stay_window import _is_db_conflict
+
+	return _is_db_conflict(exc)
 
 
 def _lock_folio_scope(reservations=(), folios=(), *, include_guest_windows=False, lock_groups=False) -> None:

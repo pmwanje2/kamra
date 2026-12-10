@@ -1473,24 +1473,22 @@ def check_charges_outside_stay(property: str, bd: str) -> dict:
 	from kamra import folio as folio_mod
 	from kamra import stay_window
 
-	not_voided = getattr(folio_mod, "NOT_VOIDED", stay_window._DEFAULT_NOT_VOIDED)
+	# Static NOT_VOIDED predicate is inlined in the query below (Semgrep frappe-sql-format-injection).
 	sales_inv_fn = getattr(folio_mod, "sales_invoice_field", lambda: [])
 	_line_tax = getattr(folio_mod, "_line_tax", stay_window._fallback_line_tax)
 	get_meta = getattr(frappe, "get_meta", None)
 	has_source_ref = bool(get_meta and get_meta("Folio Charge").has_field("source_ref"))
-	source_ref_col = "fc.source_ref" if has_source_ref else "NULL AS source_ref"
-	source_ref_filter = "AND IFNULL(fc.source_ref, '') = ''" if has_source_ref else ""
-	sales_inv_col = "f.sales_invoice" if sales_inv_fn() else "NULL AS sales_invoice"
+	has_sales_inv = bool(sales_inv_fn())
 
 	rows = frappe.db.sql(
-		f"""
+		"""
 		SELECT
 			fc.name AS charge, fc.parent AS folio, fc.posting_date, fc.stay_date,
 			fc.charge_type, fc.amount, fc.gst_rate, fc.gst_amount,
 			fc.tax_as_posted, fc.total, fc.auto_posted,
 			fc.idempotency_key, fc.fixed_charge_key,
-			fc.native_pos_order, {source_ref_col},
-			f.status AS folio_status, f.invoice_number, {sales_inv_col},
+			fc.native_pos_order,
+			f.status AS folio_status, f.invoice_number,
 			f.balance AS folio_balance, f.grand_total AS folio_grand_total,
 			r.name AS reservation, r.status AS reservation_status,
 			r.guest_name, r.room, r.check_in_date, r.check_out_date
@@ -1500,11 +1498,14 @@ def check_charges_outside_stay(property: str, bd: str) -> dict:
 		WHERE f.property = %(p)s
 		  AND fc.auto_posted = 1
 		  AND IFNULL(fc.native_pos_order, '') = ''
-		  {source_ref_filter}
 		  AND (fc.charge_type IN ('Room', 'Room Levy', 'Extra Guests', 'Meal Plan', 'Rate Adjustment')
 		       OR fc.idempotency_key LIKE 'pkg:%%'
-		       OR fc.fixed_charge_key REGEXP ':[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$')
-		  AND {not_voided}
+		       OR fc.fixed_charge_key REGEXP ':[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+		  AND IFNULL(fc.reversal_of, '') = ''
+		  AND NOT EXISTS (
+		      SELECT 1 FROM `tabFolio Charge` v
+		      WHERE v.parent = fc.parent AND v.reversal_of = fc.name
+		  )
 		  AND (r.status IN ('Confirmed', 'Held', 'Pending Payment', 'Checked In')
 		       OR (r.status = 'Checked Out' AND f.status = 'Open'))
 		  AND (COALESCE(fc.stay_date, fc.posting_date) < r.check_in_date
@@ -1514,6 +1515,41 @@ def check_charges_outside_stay(property: str, bd: str) -> dict:
 		{"p": property},
 		as_dict=True,
 	)
+
+	if rows and has_source_ref:
+		charge_names = sorted({r.get("charge") for r in rows if isinstance(r, dict) and r.get("charge")})
+		if charge_names:
+			sr_map = {
+				sr["name"]: sr.get("source_ref")
+				for sr in (
+					frappe.get_all(
+						"Folio Charge",
+						filters={"name": ["in", charge_names]},
+						fields=["name", "source_ref"],
+					)
+					or ()
+				)
+			}
+			for r in rows:
+				if isinstance(r, dict) and not r.get("source_ref"):
+					r["source_ref"] = sr_map.get(r.get("charge")) or ""
+	if rows and has_sales_inv:
+		folio_names = sorted({r.get("folio") for r in rows if isinstance(r, dict) and r.get("folio")})
+		if folio_names:
+			si_map = {
+				si["name"]: si.get("sales_invoice")
+				for si in (
+					frappe.get_all(
+						"Folio",
+						filters={"name": ["in", folio_names]},
+						fields=["name", "sales_invoice"],
+					)
+					or ()
+				)
+			}
+			for r in rows:
+				if isinstance(r, dict) and not r.get("sales_invoice"):
+					r["sales_invoice"] = si_map.get(r.get("folio")) or ""
 
 	places = _places(property)
 	unit = Decimal(10) ** -places

@@ -25,12 +25,14 @@ import CheckInDialog from "../components/CheckInDialog"
 import NoShowDialog from "../components/NoShowDialog"
 import AuditSummaryCard from "../components/AuditSummaryCard"
 import {
+  isChargesOutsideStayCheck,
   reconcilingItems, tieOutState, tieOutLabels,
   eodAcknowledge,
   eodProgress,
   eodSession,
   recoverStuckBusinessDate,
   runNightAudit,
+  type ChargeOutsideStayItem,
   type Check,
   type CheckItem,
   type EodState,
@@ -745,6 +747,25 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const body = (c: Check): ReactNode => {
     const items = c.items ?? []
     if (unverifiedOutlet(c) && !items.length) return null
+    if (isChargesOutsideStayCheck(c)) {
+      const orphanCols: (Omit<Column, "key"> & { key: keyof ChargeOutsideStayItem })[] = [
+        { key: "room", label: "Room" },
+        { key: "guest_name", label: "Guest" },
+        { key: "reservation", label: "Confirmation", render: resLink },
+        { key: "folio", label: "Folio", render: folioLink },
+        { key: "stay_date", label: "Date", kind: "date" },
+        { key: "charge_type", label: "Type" },
+        { key: "amount", label: "Amount", kind: "money" },
+      ]
+      return (
+        <StepTable
+          currency={wizardCurrency}
+          cols={orphanCols}
+          rows={items}
+          empty={translate("No billed nights outside their stay dates.")}
+        />
+      )
+    }
     switch (c.key) {
       case "fx_expiry":
         if (!items.length) return null
@@ -853,23 +874,6 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         )
       case "departed_balances":
         return <StepTable currency={wizardCurrency} cols={FOLIO_COLS} rows={items} empty={translate("No balances on departed stays.")} />
-      case "charges_outside_stay":
-        return (
-          <StepTable
-            currency={wizardCurrency}
-            cols={[
-              { key: "room", label: "Room" },
-              { key: "guest_name", label: "Guest" },
-              { key: "reservation", label: "Confirmation", render: resLink },
-              { key: "folio", label: "Folio", render: folioLink },
-              { key: "stay_date", label: "Date", kind: "date" },
-              { key: "charge_type", label: "Type" },
-              { key: "amount", label: "Amount", kind: "money" },
-            ]}
-            rows={items}
-            empty={translate("No billed nights outside their stay dates.")}
-          />
-        )
       case "credit_limit":
         return c.unverified ? (
           <Message tone="warn">{t("Not verified")} — {t(c.action)}</Message>

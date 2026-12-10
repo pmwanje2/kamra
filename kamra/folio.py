@@ -3903,13 +3903,36 @@ def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None
 	reversals = []
 	for orig_row, rev_row, removed, line in appended:
 		emit_charge_voided(folio, line, clean_reason)
-		log_action("void_charge", "Folio", folio.name, folio.property,
-		           rationale=f"Voided {removed['charge_type']} "
-		                     f"{removed['description']} "
-		                     f"{money_text(folio.property, removed['amount'])}"
-		                     + (f" - {reason}" if reason else ""),
-		           approver=approver,
-		           strict=strict_log)
+		try:
+			log_action("void_charge", "Folio", folio.name, folio.property,
+			           rationale=f"Voided {removed['charge_type']} "
+			                     f"{removed['description']} "
+			                     f"{money_text(folio.property, removed['amount'])}"
+			                     + (f" - {reason}" if reason else ""),
+			           approver=approver,
+			           strict=strict_log)
+		except Exception as exc:
+			from kamra.stay_window import _is_db_conflict
+
+			if isinstance(exc, (frappe.ValidationError, frappe.PermissionError)) or _is_db_conflict(exc):
+				raise
+			log_err = getattr(frappe, "log_error", None)
+			if callable(log_err):
+				try:
+					log_err(
+						title=f"Void audit log failure: {type(exc).__name__}",
+						message=(
+							f"Strict Agent Action Log insert failed for Folio {folio.name}: "
+							f"{type(exc).__name__}"
+						),
+						defer_insert=True,
+					)
+				except Exception:
+					pass
+			frappe.throw(
+				frappe._("Could not record the void audit log. The void was rolled back. Try again."),
+				frappe.ValidationError,
+			)
 		reversals.append({
 			"original": orig_row.name,
 			"reversal": rev_row.name,

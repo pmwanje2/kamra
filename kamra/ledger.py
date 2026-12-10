@@ -3062,36 +3062,61 @@ def _advance_bill_locked(reservation, nights, pin):
 			balance_before = balances_before.get(target, 0.0)
 			touched_folios = sorted({r.parent for r in new if r.get("parent")}) or [target]
 			stay_dates = [scope["check_in_date"], scope["check_out_date"]]
-			log_action(
-				"force_advance_bill",
-				"Reservation",
-				res.name,
-				res.property,
-				rationale=(
-					f"Advance-billed {len(posted)} night(s) ({', '.join(posted)}) "
-					f"[scope={scope['scope']}] on folio {target} for {amount} "
-					f"(stay {stay_dates[0]}->{stay_dates[1]}; "
-					f"balance {balance_before} -> {balance_after})"
-				),
-				channel="MCP" if frappe.flags.get("kamra_agent_call") else "Desk",
-				before_snapshot={
-					"folio": target,
-					"balance": balance_before,
-					"stay_dates": stay_dates,
-					"requested_scope": scope["scope"],
-				},
-				after_snapshot={
-					"folio": target,
-					"folios": touched_folios,
-					"nights": posted,
-					"amount": amount,
-					"requested_scope": scope["scope"],
-					"stay_dates": stay_dates,
-					"balance_before": balance_before,
-					"balance_after": balance_after,
-				},
-				strict=True,
-			)
+			try:
+				log_action(
+					"force_advance_bill",
+					"Reservation",
+					res.name,
+					res.property,
+					rationale=(
+						f"Advance-billed {len(posted)} night(s) ({', '.join(posted)}) "
+						f"[scope={scope['scope']}] on folio {target} for {amount} "
+						f"(stay {stay_dates[0]}->{stay_dates[1]}; "
+						f"balance {balance_before} -> {balance_after})"
+					),
+					channel="MCP" if frappe.flags.get("kamra_agent_call") else "Desk",
+					before_snapshot={
+						"folio": target,
+						"balance": balance_before,
+						"stay_dates": stay_dates,
+						"requested_scope": scope["scope"],
+					},
+					after_snapshot={
+						"folio": target,
+						"folios": touched_folios,
+						"nights": posted,
+						"amount": amount,
+						"requested_scope": scope["scope"],
+						"stay_dates": stay_dates,
+						"balance_before": balance_before,
+						"balance_after": balance_after,
+					},
+					strict=True,
+				)
+			except Exception as exc:
+				from kamra.stay_window import _is_db_conflict
+
+				if isinstance(exc, (frappe.ValidationError, frappe.PermissionError)) or _is_db_conflict(exc):
+					raise
+				log_err = getattr(frappe, "log_error", None)
+				if callable(log_err):
+					try:
+						log_err(
+							title=f"Advance bill audit log failure: {type(exc).__name__}",
+							message=(
+								f"Strict Agent Action Log insert failed for Reservation {res.name}: "
+								f"{type(exc).__name__}"
+							),
+							defer_insert=True,
+						)
+					except Exception:
+						pass
+				frappe.throw(
+					frappe._(
+						"Could not record the advance-bill audit log. The posting was rolled back. Try again."
+					),
+					frappe.ValidationError,
+				)
 
 		return {
 			"folio": target,

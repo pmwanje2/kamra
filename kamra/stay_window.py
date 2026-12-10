@@ -119,16 +119,29 @@ def _classify_night_charge(row) -> date | None:
 _SNAPSHOT_CONFLICT_CODES = frozenset({1020, 1205, 1213})
 
 
-def _is_db_conflict(exc: Exception) -> bool:
-	"""True for MariaDB transaction-aborting errors (1020/1205/1213) or Frappe lock/timestamp errors."""
-	deadlock_cls = getattr(frappe, "QueryDeadlockError", None)
-	ts_cls = getattr(frappe, "TimestampMismatchError", None)
-	if deadlock_cls and isinstance(exc, deadlock_cls):
-		return True
-	if ts_cls and isinstance(exc, ts_cls):
-		return True
+def _is_db_conflict(exc: Exception, _seen: set[int] | None = None) -> bool:
+	"""True for MariaDB transaction-aborting errors (1020/1205/1213) or Frappe lock/timeout/timestamp errors."""
+	if exc is None:
+		return False
+	if _seen is None:
+		_seen = set()
+	oid = id(exc)
+	if oid in _seen:
+		return False
+	_seen.add(oid)
+	for attr in ("QueryDeadlockError", "QueryTimeoutError", "TimestampMismatchError"):
+		cls = getattr(frappe, attr, None)
+		if isinstance(cls, type) and isinstance(exc, cls):
+			return True
 	args = getattr(exc, "args", ())
-	if args and isinstance(args[0], int) and args[0] in _SNAPSHOT_CONFLICT_CODES:
+	if args:
+		first = args[0]
+		if isinstance(first, int) and first in _SNAPSHOT_CONFLICT_CODES:
+			return True
+		if isinstance(first, BaseException) and _is_db_conflict(first, _seen):
+			return True
+	cause = getattr(exc, "__cause__", None)
+	if isinstance(cause, BaseException) and _is_db_conflict(cause, _seen):
 		return True
 	return "Record has changed since last read" in str(exc)
 
@@ -1504,6 +1517,7 @@ def _verify_manager_signoff(
 	*,
 	has_audited: bool,
 	has_settled_elsewhere: bool,
+	is_recovery: bool = False,
 ) -> tuple[str, dict | None]:
 	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §6.2)."""
 	audited_night = next((n for n in (p.get("nights") or []) if n.get("state") == "audited"), None)
@@ -1517,8 +1531,16 @@ def _verify_manager_signoff(
 		has_audited=has_audited,
 		has_settled_elsewhere=has_settled_elsewhere,
 		req=req,
-		reason_msg=_("A reason is required to sign off this date change. It goes on the record."),
-		pin_msg=_("Supervisor PIN is required to sign off this date change."),
+		reason_msg=(
+			_("A reason is required to reverse an audited night. It goes on the record.")
+			if is_recovery
+			else _("A reason is required to sign off this date change. It goes on the record.")
+		),
+		pin_msg=(
+			_("Supervisor PIN is required to reverse an audited night.")
+			if is_recovery
+			else _("Supervisor PIN is required to sign off this date change.")
+		),
 	)
 
 
@@ -1605,6 +1627,7 @@ def verify_plan(
 	req = req or {}
 	approver = req.get("approver")
 	waiver = None
+	is_recovery = old_window == new_window
 
 	# Blocked folios (closed/invoiced KMR-STAY-003, or shared-room blocks KMR-STAY-004)
 	if p["blocked"]:
@@ -1635,9 +1658,18 @@ def verify_plan(
 						"The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change."
 					).format(dates_label, closed_block["invoice_number"])
 				elif closed_block.get("invoice_number"):
+					if is_recovery:
+						msg = _(
+							"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead."
+						).format(dates_label, closed_block["invoice_number"], amt_text)
+					else:
+						msg = _(
+							"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates."
+						).format(dates_label, closed_block["invoice_number"], amt_text)
+				elif is_recovery:
 					msg = _(
-						"The night of {0} is on invoice {1}, which is already issued. Credit {2} on that invoice first, then change the dates."
-					).format(dates_label, closed_block["invoice_number"], amt_text)
+						"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead."
+					).format(dates_label, fname, amt_text)
 				else:
 					msg = _(
 						"The night of {0} is on folio {1}, which is already closed. Credit {2} first, then change the dates."
@@ -1651,7 +1683,11 @@ def verify_plan(
 			# Neutral denial when caller lacks read permission on the blocked folio (ADR-0058)
 			_throw_refusal(
 				"KMR-STAY-003",
-				_("A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically."),
+				(
+					_("A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.")
+					if is_recovery
+					else _("A billed night outside the new dates is on a closed or invoiced folio and cannot be changed automatically.")
+				),
 				stage="workflow_state",
 				recoverable=False,
 			)
@@ -1711,7 +1747,12 @@ def verify_plan(
 	has_settled_elsewhere = any(fb.get("settled_elsewhere") for fb in p["by_folio"])
 	if has_audited or has_settled_elsewhere:
 		approver, waiver = _verify_manager_signoff(
-			doc, p, req, has_audited=has_audited, has_settled_elsewhere=has_settled_elsewhere,
+			doc,
+			p,
+			req,
+			has_audited=has_audited,
+			has_settled_elsewhere=has_settled_elsewhere,
+			is_recovery=is_recovery,
 		)
 
 	next_args = (
@@ -1735,7 +1776,11 @@ def verify_plan(
 				len(p["nights"]), dates_label, amt_text
 			)
 		else:
-			msg = _("Billed nights fall outside the new dates. Confirm the date change before continuing.")
+			msg = (
+				_("Billed nights fall outside the stay dates. Confirm the reversal before continuing.")
+				if is_recovery
+				else _("Billed nights fall outside the new dates. Confirm the date change before continuing.")
+			)
 		_throw_refusal(
 			"KMR-STAY-001",
 			msg,

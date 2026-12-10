@@ -3367,3 +3367,11 @@ Reverse unused billed nights on the folio before closing the business date.,Revi
 Supervisor PIN is required to void an audited night.,Se requiere el PIN de un supervisor para anular una noche auditada.
 Unused billed night outside stay window reversed,Noche facturada no utilizada fuera de la estancia revertida
 Unused-night recovery only applies to active or checked-out reservations.,La recuperación de noches no utilizadas solo aplica a reservas activas o con salida registrada.
+Could not record the advance-bill audit log. The posting was rolled back. Try again.,No se pudo registrar el registro de auditoría de la facturación anticipada. El asiento fue revertido. Inténtelo de nuevo.
+Could not record the void audit log. The void was rolled back. Try again.,No se pudo registrar el registro de auditoría de la anulación. La anulación fue revertida. Inténtelo de nuevo.
+"The night of {0} is on invoice {1}, which is already issued. Issue a credit note for {2} on that invoice instead.","La noche del {0} figura en la factura {1}, que ya fue emitida. Emita una nota de crédito por {2} sobre esa factura en su lugar."
+"The night of {0} is on folio {1}, which is already closed. Reopen the folio or issue a credit note for {2} instead.","La noche del {0} figura en el folio {1}, que ya está cerrado. Reabra el folio o emita una nota de crédito por {2} en su lugar."
+A billed night outside the stay dates is on a closed or invoiced folio and cannot be reversed automatically.,Una noche facturada fuera de las fechas de estancia está en un folio cerrado o facturado y no se puede revertir automáticamente.
+Billed nights fall outside the stay dates. Confirm the reversal before continuing.,Hay noches facturadas fuera de las fechas de estancia. Confirme la reversión antes de continuar.
+A reason is required to reverse an audited night. It goes on the record.,Se requiere un motivo para revertir una noche auditada. Quedará registrado.
+Supervisor PIN is required to reverse an audited night.,Se requiere el PIN de un supervisor para revertir una noche auditada.
