@@ -44,6 +44,21 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 		           OR IFNULL(e.transfer_source_ref, '') != '') OR EXISTS (
 		               SELECT 1 FROM `tabFolio Ledger Entry` receipt WHERE receipt.transfer_target_charge = fc.name
 		           ) AS transferred,
+		       MAX(e.business_date < fc.posting_date AND EXISTS (
+		           SELECT 1 FROM `tabFolio Ledger Entry` rev
+		           JOIN `tabFolio Ledger Entry` src ON src.name = rev.reversal_of
+		             AND src.property = rev.property AND src.folio = rev.folio AND src.ledger = rev.ledger
+		             AND src.source_doctype = rev.source_doctype AND src.source_name = rev.source_name
+		             AND IFNULL(src.reversal_of, '') = '' AND src.transaction_code <=> rev.transaction_code
+		             AND src.debit >= rev.credit AND src.credit >= rev.debit
+		           WHERE rev.property = e.property AND rev.ledger = e.ledger AND rev.source_doctype = e.source_doctype
+		             AND rev.folio != e.folio AND rev.source_name != e.source_name
+		             AND rev.business_date = e.business_date AND rev.owner = e.owner AND rev.creation <= e.creation
+		             AND IFNULL(rev.transfer_target_charge, '') = ''
+		             AND rev.description IN (CONCAT('TRANSFER: to ', e.folio), CONCAT('SPLIT: to ', e.folio))
+		             AND rev.transaction_code <=> e.transaction_code
+		             AND rev.credit = e.debit AND rev.debit = e.credit
+		       )) AS historical_move,
 		       MAX(IFNULL(fc.transaction_code, '') != '' AND IFNULL(e.transaction_code, '') != ''
 		           AND NOT (tc.txn_type <=> ledger_tc.txn_type)) AS code_conflict,
 		       MAX(e.folio = f.name AND e.property = f.property AND e.ledger = 'Guest'
@@ -94,6 +109,12 @@ def execute(dry_run=False, hotel_property=None, folio=None):
 			skipped.append({"charge": row.charge, "reason": "invalid date"})
 			continue
 		if row.billed >= row.posting_date:
+			continue
+		# Older writers named the destination in the source reversal. Its opposite
+		# amount can identify several possible receiving entries, especially on a
+		# partial split. None of those entries establishes an original billing day.
+		if row.historical_move:
+			skipped.append({"charge": row.charge, "reason": "historical transfer or split"})
 			continue
 		candidates.append(
 			{
