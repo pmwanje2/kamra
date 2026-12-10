@@ -262,6 +262,30 @@ class TestCutoverPaymentHistory(AuditTestCase):
 				self.assert_origin_warning(True)
 			self.assertEqual(sum(call.args[0].source_name == payment for call in classify.call_args_list), 1)
 
+	def test_keyed_legacy_tender_named_origin_requires_reconciliation(self):
+		self.disable_tills()
+		mode = "origin requires reconciliation"
+		frappe.get_doc(
+			{"doctype": "Payment Method", "property": PROP_A, "code": mode, "tender_type": "Other"}
+		).insert()
+		stay = frappe.db.get_value("Folio", self.window, "reservation")
+		key = "desk-receipt-three"
+		api.record_advance(stay, 3, mode, reference=f"deposit:{stay}", idempotency_key=key)
+		payment = frappe.db.get_value("Folio Payment", {"parent": self.window, "idempotency_key": key})
+		credit = ledger.original_payment_credit(self.window, payment).name
+		# This was a real tender description before ledger provenance markers existed.
+		frappe.db.set_value("Folio Ledger Entry", credit, "description", f"Advance {mode}")
+
+		with patch.dict(frappe.flags, in_migrate=True):
+			for _ in range(2):
+				ledger.ensure_default_transaction_codes()
+				self.assertEqual(
+					frappe.db.get_value("Folio Ledger Entry", credit, "description"),
+					f"Verified advance receipt: {mode}",
+				)
+				self.assertEqual(self.amounts(), (3, 33.123, 0, []))
+				self.assert_origin_warning(False)
+
 	def check_legacy_prior_system_tender(self, rebuild):
 		from kamra.patches.v40 import backfill_charge_ledger
 
