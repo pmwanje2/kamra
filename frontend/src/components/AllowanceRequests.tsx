@@ -175,13 +175,15 @@ export default function AllowanceRequests({ property, folio, status = "Pending",
                   <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off"
                     value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
                     placeholder={t("Their PIN")} aria-label={t("Manager PIN")} />
-                  <Button variant="outline" disabled={busy || !sup || !pin}
+                  <Button variant="outline" disabled={busy || !sup || !pin || (approvers !== null && approvers.length === 0)}
                     onClick={() => void decide(r.name, { approve: 1, supervisor: sup, supervisor_pin: pin }, false)}>
                     {t("Approve")}
                   </Button>
                   {approvers !== null && approvers.length === 0 && (
-                    <span className="text-xs text-danger-ink">
-                      {t("No manager with a cashier PIN can approve here yet.")}
+                    <span role="alert" data-blocked="true" className="text-xs text-danger-ink">
+                      {t(
+                        "KMR-PIN-001: No manager at this property has an approval PIN yet. A manager enrols one under My Approval PIN.",
+                      )}
                     </span>
                   )}
                 </>

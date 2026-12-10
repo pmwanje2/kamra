@@ -40,6 +40,8 @@
   "minimum_nights",
   "booking_mode",
   "hold_minutes",
+  "confirm_hold_on_advance",
+  "hold_release_fee_policy",
   "security_deposit_amount",
   "cleaning_fee",
   "cleaning_fee_taxable",
@@ -292,6 +294,21 @@
    "fieldname": "hold_minutes",
    "fieldtype": "Int",
    "label": "Hold Window (minutes)"
+  },
+  {
+   "default": "1",
+   "description": "When checked, taking an advance payment automatically moves a Held booking to Confirmed. Pending Payment bookings always confirm on payment.",
+   "fieldname": "confirm_hold_on_advance",
+   "fieldtype": "Check",
+   "label": "Confirm Held Booking on Advance Payment"
+  },
+  {
+   "default": "No fee",
+   "description": "Whether releasing a Held or Pending Payment booking charges no fee or follows the property cancellation policy.",
+   "fieldname": "hold_release_fee_policy",
+   "fieldtype": "Select",
+   "label": "Hold Release Fee Policy",
+   "options": "No fee\nApply cancellation policy"
   },
   {
    "description": "In the property's currency. Blank or 0: no security deposit.",

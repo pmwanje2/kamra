@@ -290,6 +290,10 @@ def reconcile_reservation_advance(reservation: str, property: str, *, changed_fo
 		frappe.db.set_value("Reservation", reservation, "legacy_advance_basis", None, update_modified=False)
 	if _money(net) != _money(counter.advance_paid):
 		frappe.db.set_value("Reservation", reservation, "advance_paid", net, update_modified=False)
+		if _money(net) <= 0:
+			from kamra.reservation_state import resolve_paid_hold_expiry_alerts_if_unfunded
+
+			resolve_paid_hold_expiry_alerts_if_unfunded(reservation, note="Advance refunded")
 
 
 def _refund_amounts(folio, sec_idx: set[int]) -> tuple[Decimal, Decimal, Decimal]:

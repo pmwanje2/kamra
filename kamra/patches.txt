@@ -92,3 +92,4 @@ kamra.patches.v48.backfill_native_pos_order # Recover transfers with punctuation
 kamra.patches.v48.backfill_native_pos_order # Resolve dated transfer sources after folio renames
 kamra.patches.v48.backfill_allowance_valid_until
 kamra.patches.v48.restrict_night_audit_hold_logs
+kamra.patches.v48.backfill_held_reservation_expiry

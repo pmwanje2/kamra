@@ -1,7 +1,7 @@
 import { RoomDiscountOverride } from "./quick/RoomLine"
 import CurrencyRateField, { FixedRateSignOff, type RateLine } from "./quick/CurrencyRateField"
 import {
-  fixedArgs, fixedQuoteArgs, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
+  fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
@@ -165,6 +165,7 @@ export function BookingDialog(props: {
     supervisor_user?: string
     supervisor_pin?: string
     status?: string
+    hold_expires_on?: string
     notes?: string
     eta?: string
     source?: string
@@ -1042,6 +1043,10 @@ export function BookingDialog(props: {
           ...(discountGov?.needs_supervisor ? { supervisor: discountSupervisor, supervisor_pin: discountPin } : {}),
           ...sharedRateReason([agreed.fixed_rate, ...moreRooms.map(r => r.fixed_rate)]),
           status: props.initial.status ? (props.initial.status === "Held" ? "Held" : "Confirmed") : undefined,
+          hold_expires_on:
+            props.initial.status === "Held"
+              ? formatHoldExpiryForServer(props.initial.hold_expires_on)
+              : undefined,
           guest_name: form.guest_name,
         ...guestHandoff,
           phone: form.phone || undefined,
@@ -1091,6 +1096,10 @@ export function BookingDialog(props: {
         market_segment: form.market_segment || undefined,
         source: props.initial.source || undefined,
         status: props.initial.status || undefined,
+        hold_expires_on:
+          props.initial.status === "Held"
+            ? formatHoldExpiryForServer(props.initial.hold_expires_on)
+            : undefined,
         booked_by_name: onBehalf ? form.booked_by_name || undefined : undefined,
         booked_by_phone: onBehalf
           ? form.booked_by_phone || undefined
@@ -1526,6 +1535,15 @@ export function BookingDialog(props: {
         {!done && agreed.fixed_rate && <section className="shrink-0 rounded border border-line bg-surface p-2 text-sm">
           <strong>{t("Active fixed rate")}</strong> {currencyText(agreed.fixed_rate.currency,agreed.fixed_rate.amount,loc.locale)} · {t(agreed.fixed_rate.basis === "gross" ? "incl. tax" : "excl. tax")}
           {editingAgreed ? <CurrencyRateField line={agreed} home={loc.currency} currencies={priceCurrencies}
+            inclusive={options?.rates_include_tax ?? loc.rates_include_tax}
+            taxBasis={options?.tax_basis !== undefined ? options.tax_basis : quoteTaxBasis}
+            publishedRate={publishedHomeRate({
+              home: loc.currency,
+              quote,
+              datedPlan: selectedRow,
+              datedNights: dated.data?.nights,
+              roomTypeBasePrice: selectedRt?.base_price,
+            })}
             canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} raiseLimit={options?.desk_rate_raise_limit_pct} preview={quote?.fixed_rate}
             change={changeAgreed}/> : <>
               <FixedRateSignOff line={agreed} preview={quote?.fixed_rate} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes} change={changeAgreed} />
@@ -2561,7 +2579,15 @@ export function BookingDialog(props: {
                     )}
                     {r.fixed_rate && <CurrencyRateField
                       line={{id:i+1, fixed_rate:r.fixed_rate, supervisor:r.supervisor_user || "", pin:r.supervisor_pin || ""}}
-                      home={loc.currency} currencies={priceCurrencies} canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
+                      home={loc.currency} currencies={priceCurrencies}
+                      inclusive={options?.rates_include_tax ?? loc.rates_include_tax}
+                      taxBasis={options?.tax_basis !== undefined ? options.tax_basis : (moreQuotes[i]?.tax_basis === undefined ? loc.tax_basis : moreQuotes[i]?.tax_basis)}
+                      publishedRate={publishedHomeRate({
+                        home: loc.currency,
+                        quote: moreQuotes[i],
+                        roomTypeBasePrice: options?.room_types.find((x) => x.name === r.room_type)?.base_price,
+                      })}
+                      canSetRate={options?.can_set_rate} reasons={options?.fixed_rate_reason_codes}
                       raiseLimit={options?.desk_rate_raise_limit_pct} preview={moreQuotes[i]?.fixed_rate}
                       change={patch => setMoreRooms(rs => rs.map((row, j) => j === i ? {
                         ...row, ...("fixed_rate" in patch ? {fixed_rate:patch.fixed_rate} : {}),

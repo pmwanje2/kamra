@@ -1247,6 +1247,31 @@ def supervisors_for(property: str, roles=SUPERVISOR_ROLES,
 	return out
 
 
+def _throw_no_supervisor(
+	property: str | None,
+	roles,
+	requester,
+	document_owner,
+	*,
+	include_session: bool = False,
+) -> None:
+	if property:
+		session_user = str(getattr(getattr(frappe, "session", None), "user", "") or "").strip()
+		excluded = _people(requester) | _people(document_owner)
+		if session_user and (include_session or not excluded):
+			excluded |= _people(session_user)
+		if not supervisors_for(property, roles=roles, exclude=excluded or None):
+			frappe.throw(
+				frappe._(
+					"KMR-PIN-001: No manager at this property has an approval PIN yet. "
+					"A manager enrols one under My Approval PIN. Nothing was changed."
+				),
+				frappe.PermissionError,
+			)
+	frappe.throw("SUPERVISOR_REQUIRED: pick the supervisor who approves this.",
+	             frappe.PermissionError)
+
+
 def verify_supervisor(property: str, supervisor: str | None, pin,
                       roles=SUPERVISOR_ROLES, requester=None, *,
                       company: str | None = None,
@@ -1275,8 +1300,10 @@ def verify_supervisor(property: str, supervisor: str | None, pin,
 		supervisor_in = (supervisor or "").strip()
 		if doa_script is not None:
 			if not supervisor_in:
-				frappe.throw("SUPERVISOR_REQUIRED: pick the supervisor who approves this.",
-				             frappe.PermissionError)
+				_throw_no_supervisor(
+					property, roles, requester, document_owner,
+					include_session=not signed_in_refund_approver,
+				)
 			if supervisor_in.casefold() in ("administrator", "guest"):
 				frappe.throw(
 					"[SITEOPS-DOA-ELIGIBLE] Floor approver must be a named active System User, "
@@ -1388,6 +1415,8 @@ def verify_supervisor(property: str, supervisor: str | None, pin,
 		supervisor = supervisor_in
 		canonical = frappe.db.exists("User", supervisor) if supervisor else None
 		if not canonical:
+			if not supervisor:
+				_throw_no_supervisor(property, roles, requester, document_owner)
 			frappe.throw("SUPERVISOR_REQUIRED: pick the supervisor who approves this.",
 			             frappe.PermissionError)
 		supervisor = str(canonical)

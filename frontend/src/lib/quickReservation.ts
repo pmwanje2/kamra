@@ -2,7 +2,7 @@ import { useMemo } from "react"
 import { isPhoneComplete } from "./phone"
 import type { Choice } from "./money"
 import type { BookingInitial } from "../AppShell"
-import type { BookingOptions, Quote } from "./api"
+import type { BookingOptions, Quote, TaxBasis } from "./api"
 import { nightsBetween, shiftDate, todayPlus } from "./stay"
 
 export interface FixedRate {
@@ -27,6 +27,7 @@ export interface Options extends BookingOptions {
   fixed_rate_reason_codes?: RateReason[]
   desk_rate_raise_limit_pct?: number
   rates_include_tax?: boolean
+  tax_basis?: TaxBasis | null
   assign_room_on_booking?: boolean
 }
 export interface RateReason {
@@ -41,6 +42,10 @@ export interface Approval {
   supervisors?: { user: string; full_name: string }[]
 }
 export interface Preview extends Approval {
+  currency?: string
+  amount?: number
+  basis?: "gross" | "net"
+  home_currency?: string
   total_quote_currency?: number
   total_home?: number
   cut_pct?: number
@@ -125,7 +130,110 @@ export function newStay(initial: BookingInitial) {
     quote_id: "",
     discount_value: 0,
     discount_reason: "",
+    hold_expires_on: initial.hold_expires_on || "",
   }
+}
+
+export function formatLocalDateTimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function parseCheckInTimeHM(raw?: string | null): [number, number] {
+  const m = String(raw ?? "").trim().match(/^(\d{1,2}):(\d{2})/)
+  if (m) {
+    const h = Number(m[1])
+    const min = Number(m[2])
+    if (h >= 0 && h < 24 && min >= 0 && min < 60) return [h, min]
+  }
+  return [14, 0]
+}
+
+/**
+ * Mirror server `desk_hold_expiry` default clamping so the pre-filled UI default
+ * is always accepted by the server:
+ * - arrival >= now + 5m: cap default at min(arrival, now + 10080m)
+ * - arrival < now + 5m (same-day near/late arrival): cap at min(now + 10080m, max(23:59 on arrival date, now + 5m))
+ */
+export function defaultHoldExpiresOn(
+  options: Options | null,
+  now?: Date,
+  checkInDate?: string,
+): string {
+  const rawMinutes = Number(options?.hold_minutes ?? 120)
+  const mins = Number.isFinite(rawMinutes) ? Math.max(5, Math.min(10080, Math.round(rawMinutes))) : 120
+  let base: Date
+  if (now) {
+    base = new Date(now.getTime())
+  } else if (options?.property?.local_datetime) {
+    const m = options.property.local_datetime.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/)
+    base = m
+      ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0))
+      : new Date()
+  } else {
+    base = new Date()
+  }
+  // datetime-local is minute-precision; round up partial seconds so default is never behind server now + 5m
+  if (base.getSeconds() > 0 || base.getMilliseconds() > 0) {
+    base.setMinutes(base.getMinutes() + 1, 0, 0)
+  } else {
+    base.setSeconds(0, 0)
+  }
+
+  const minMs = base.getTime() + 5 * 60_000
+  const maxCapMs = base.getTime() + 10080 * 60_000
+  const rawDefaultMs = base.getTime() + mins * 60_000
+
+  let upperCapMs = maxCapMs
+  const ciMatch = String(checkInDate ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (ciMatch) {
+    const ciY = Number(ciMatch[1])
+    const ciM = Number(ciMatch[2]) - 1
+    const ciD = Number(ciMatch[3])
+    const [h, min] = parseCheckInTimeHM(options?.property?.checkin_time)
+    const arrivalMs = new Date(ciY, ciM, ciD, h, min, 0, 0).getTime()
+    const endOfArrivalDayMs = new Date(ciY, ciM, ciD, 23, 59, 0, 0).getTime()
+    if (arrivalMs < minMs) {
+      upperCapMs = Math.min(maxCapMs, Math.max(endOfArrivalDayMs, minMs))
+    } else if (arrivalMs < maxCapMs) {
+      upperCapMs = arrivalMs
+    }
+  }
+
+  return formatLocalDateTimeInput(new Date(Math.min(rawDefaultMs, upperCapMs)))
+}
+
+/**
+ * Format a hold expiry timestamp for compact UI badges:
+ * - Same calendar date as referenceDate (default local today): "HH:MM"
+ * - Different calendar date (multi-day holds up to 7 days): "<short date> HH:MM"
+ */
+export function formatHoldUntil(
+  iso?: string | null,
+  referenceDate?: string,
+  dateLocale?: string | string[],
+): string {
+  if (!iso) return ""
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/)
+  if (!m) {
+    const fallback = String(iso).match(/(\d{2}:\d{2})/)
+    return fallback ? fallback[1] : ""
+  }
+  const datePart = `${m[1]}-${m[2]}-${m[3]}`
+  const timePart = m[4]
+  const today = referenceDate || todayPlus(0)
+  if (datePart === today) return timePart
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  const dayLabel = dt.toLocaleDateString(dateLocale || undefined, { day: "numeric", month: "short" })
+  return `${dayLabel} ${timePart}`
+}
+
+export function formatHoldExpiryForServer(value?: string | null): string | undefined {
+  const raw = (value ?? "").trim()
+  if (!raw) return undefined
+  const normalized = raw.replace("T", " ")
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(normalized)) return `${normalized}:00`
+  return normalized
 }
 export type Stay = ReturnType<typeof newStay>
 export function usePriceCurrencies(options: Options | null, home: string) {
@@ -166,6 +274,82 @@ export function needsRateReason(p?: Preview) {
   return (
     (p?.cut_pct ?? 0) > 0 || (p?.raise_pct ?? 0) > 0 || !!p?.nightly?.some((n) => n.entry !== n.published)
   )
+}
+export function isMatchingRatePreview(
+  preview: Preview | undefined,
+  currency: string,
+  fixedRate?: FixedRate,
+): boolean {
+  if (!preview) return false
+  if (fixedRate && !(Number.isFinite(Number(fixedRate.amount)) && Number(fixedRate.amount) > 0)) return false
+  if (
+    preview.currency &&
+    currency &&
+    preview.currency.trim().toUpperCase() !== currency.trim().toUpperCase()
+  ) {
+    return false
+  }
+  return true
+}
+export function publishedHomeRate(args: {
+  home: string
+  quote?: QuickQuote | null
+  lastPreview?: Preview | null
+  datedPlan?: {
+    agreed_rate?: number | null
+    room_total?: number
+    tariff?: { property_currency?: string } | null
+  } | null
+  datedNights?: { rate: number }[] | null
+  roomTypeBasePrice?: number | null
+}): number | undefined {
+  const homeCode = args.home.trim().toUpperCase()
+  const positive = (n: unknown): number | undefined => {
+    const v = Number(n)
+    return Number.isFinite(v) && v > 0 ? v : undefined
+  }
+  const sameHome = (cur?: string | null) => !cur || !homeCode || cur.trim().toUpperCase() === homeCode
+
+  const liveFr = args.quote?.fixed_rate
+  if (liveFr) {
+    if (!sameHome(liveFr.home_currency)) return undefined
+    const pub = positive(liveFr.nightly?.[0]?.published)
+    if (pub != null) return pub
+  }
+
+  const q = args.quote
+  if (q && !q.fixed_rate) {
+    if (!sameHome(q.property_currency)) return undefined
+    if (q.tariff && sameHome(q.tariff.property_currency)) {
+      const agreed = positive(q.agreed_rate)
+      if (agreed != null) return agreed
+    }
+    const nights = Math.max(1, q.nightly?.length || q.nights || 1)
+    const fromBaseTotal = q.room_base_total != null ? positive(q.room_base_total / nights) : undefined
+    if (fromBaseTotal != null) return fromBaseTotal
+    const fromNight = positive(q.nightly?.[0]?.base_rate ?? q.nightly?.[0]?.rate)
+    if (fromNight != null) return fromNight
+    const fromRoomTotal = q.room_total != null ? positive(q.room_total / nights) : undefined
+    if (fromRoomTotal != null) return fromRoomTotal
+    if (q.room_base_total === 0 || q.room_total === 0) return undefined
+  }
+
+  if (args.lastPreview && sameHome(args.lastPreview.home_currency)) {
+    const pub = positive(args.lastPreview.nightly?.[0]?.published)
+    if (pub != null) return pub
+  }
+
+  const plan = args.datedPlan
+  const datedCount = Math.max(1, args.datedNights?.length || 1)
+  if (plan && (!plan.tariff || sameHome(plan.tariff.property_currency))) {
+    const fromPlan =
+      positive(plan.agreed_rate) ?? (plan.room_total != null ? positive(plan.room_total / datedCount) : undefined)
+    if (fromPlan != null) return fromPlan
+  }
+  const fromDatedNight = positive(args.datedNights?.[0]?.rate)
+  if (fromDatedNight != null) return fromDatedNight
+
+  return positive(args.roomTypeBasePrice)
 }
 export function fixedRateApproval(
   preview: Preview | undefined, reason?: RateReason, canSetRate = false,
@@ -235,6 +419,7 @@ export function bookingRequest(
   s: Stay,
   idempotencyKey?: string,
   quotes: QuickQuote[] = [],
+  options?: Options | null,
 ) {
   const rooms = s.rooms.map((r) => ({
     room_type: r.room_type,
@@ -258,6 +443,12 @@ export function bookingRequest(
       ? { comp_supervisor_user: s.compSupervisor, comp_supervisor_pin: s.compPin }
       : {}),
   }
+  const holdExpiresOn =
+    s.mode === "Hold"
+      ? formatHoldExpiryForServer(
+          s.hold_expires_on || defaultHoldExpiresOn(options ?? null, undefined, s.check_in_date),
+        )
+      : undefined
   if (rooms.length > 1)
     return {
       method: "kamra.api.create_group_booking",
@@ -267,6 +458,7 @@ export function bookingRequest(
         group_name: s.group_name || guest.guest_name,
         rate_plan: rooms[0].rate_plan,
         status: s.mode === "Hold" ? "Held" : "Confirmed",
+        ...(holdExpiresOn ? { hold_expires_on: holdExpiresOn } : {}),
         ...sharedRateReason(s.rooms.map((r) => r.fixed_rate)),
         check_in_date: s.check_in_date,
         check_out_date: s.check_out_date,
@@ -326,6 +518,7 @@ export function bookingRequest(
       instructions: s.notes ? [{ department: "Front Desk", instruction: s.notes }] : undefined,
       stay_details: s.eta ? { arrival_datetime: s.check_in_date + " " + s.eta } : undefined,
       status: s.mode === "Hold" ? "Held" : s.status,
+      ...(holdExpiresOn ? { hold_expires_on: holdExpiresOn } : {}),
     },
   }
 }
@@ -362,6 +555,7 @@ export function handoff(s: Stay) {
     check_out_time: s.check_out_time,
     mode: "full",
     status: s.mode === "Hold" ? "Held" : s.status,
+    hold_expires_on: s.mode === "Hold" ? s.hold_expires_on : undefined,
     source: s.source,
     notes: s.notes,
     eta: s.eta,

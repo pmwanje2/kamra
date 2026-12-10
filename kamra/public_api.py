@@ -1429,7 +1429,7 @@ def book(property: str, room_type: str, check_in_date: str,
 		assign_room = 0
 	else:
 		status, hold_expires_on = resolve_instant_status(
-			advance_due=advance_due, hold_minutes=hold_minutes,
+			advance_due=advance_due, hold_minutes=hold_minutes, property=property,
 		)
 
 	with act_as(GUEST_AGENT):

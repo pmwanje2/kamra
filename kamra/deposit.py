@@ -1195,6 +1195,9 @@ def refund_deposit(reservation: str, amount: float | None = None,
 			details.append(f"{tender} deposit refund {_fmt_currency(part, display)}")
 		log_action("refund_security_deposit", "Reservation", res.name, res.property,
 		           rationale=", ".join(details))
+		from kamra.reservation_state import resolve_paid_hold_expiry_alerts_if_unfunded
+
+		resolve_paid_hold_expiry_alerts_if_unfunded(res.name, note="Security deposit refunded")
 		state = deposit_state(res)
 		state["rows"] = rows
 	except Exception:
