@@ -3416,3 +3416,6 @@ Allowance lines have no department mapping,Aucun service n’est associé aux li
 Enter a rebuild reason for the night audit pack.,Indiquez le motif de la régénération du dossier d’audit de nuit.
 No VAT set on room charges,Aucune TVA n’est paramétrée pour les frais de chambre
 Out-of-order room supply history is incomplete,L’historique des chambres hors service est incomplet
+Finance or Night Auditor must run the close.,Le service financier ou l’auditeur de nuit doit exécuter la clôture.
+Original Night Audit Hold Detail,Détail initial du blocage d’audit de nuit
+"The scheduled audit held the date. Clear the blockers and run End of Day, then print the pack.","L’audit planifié a retenu la date. Levez les blocages et exécutez la clôture de journée, puis imprimez le dossier."

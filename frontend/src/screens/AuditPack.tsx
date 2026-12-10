@@ -613,6 +613,21 @@ function tieOutPresentation(tieout?: ControlTieOutSummary | null, actions = fals
   return {items, state, tone, timing, isBalanced, verified, hiddenCutoff, operationalOnly, available}
 }
 
+function resolveControlTieOut(
+  tieout?: ControlTieOutSummary | null,
+  actions = false,
+  blockedCategory = tieout?.blocked_category,
+) {
+  const presentation = tieOutPresentation(tieout, actions)
+  const gateBlock = Boolean(blockedCategory && tieout?.close_gate && (tieout.in_balance === true || blockedCategory !== tieout.category))
+  const gateOnly = gateOnlyPresentation(tieout, blockedCategory)
+  const state = gateOnly?.decision === "balanced" ? "balanced" : (gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state)
+  const timing = gateBlock ? blockedCategory === "2" : presentation.timing
+  const isBalanced = gateOnly?.decision === "balanced" || (!gateBlock && presentation.isBalanced)
+  const tone = gateOnly?.tone ?? (gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone)
+  return {...presentation, gateBlock, gateOnly, state, timing, isBalanced, tone}
+}
+
 export function ControlTieOutCard({
   tieout,
   saved = false,
@@ -633,14 +648,10 @@ export function ControlTieOutCard({
   const { t } = useT()
   const packMoney = usePackMoney()
   const controls = Array.isArray(tieout?.controls) ? tieout.controls : []
-  const presentation = tieOutPresentation(tieout, actions)
-  const { items, verified, hiddenCutoff, operationalOnly, available } = presentation
-  const gateBlock = blockedCategory && tieout?.close_gate && (tieout.in_balance === true || blockedCategory !== tieout.category)
-  const gateOnly = gateOnlyPresentation(tieout, blockedCategory)
-  const state = gateOnly?.decision === "balanced" ? "balanced" : (gateBlock ? (blockedCategory === "1a" ? "unverified" : "variance") : presentation.state)
-  const timing = gateBlock ? blockedCategory === "2" : presentation.timing
-  const isBalanced = gateOnly?.decision === "balanced" || (!gateBlock && presentation.isBalanced)
-  const tone = gateOnly?.tone ?? (gateBlock ? (timing || state === "unverified" ? "amber" : "rose") : presentation.tone)
+  const {
+    items, verified, hiddenCutoff, operationalOnly, available,
+    gateBlock, gateOnly, state, timing, isBalanced, tone,
+  } = resolveControlTieOut(tieout, actions, blockedCategory)
   const exceptions = tieout?.close_gate?.voucher_exceptions
   const bills = Array.isArray(exceptions) ? exceptions : []
   if (!tieout || (!available && !gateBlock && !gateOnly)) {
@@ -1383,10 +1394,12 @@ function ExecutiveStrip({ p }: { p: Pack }) {
   const { money } = usePackMoney()
   const day = p.manager_flash?.today || p.statistics
   if (!day || p.figures_hidden) return null
-  const {state, tone} = tieOutPresentation(p.gl_control_tieout)
-  const gateOnly = gateOnlyPresentation(p.gl_control_tieout)
+  const {state, tone, gateOnly, gateBlock} = resolveControlTieOut(p.gl_control_tieout)
+  const statusLabel = gateOnly ? gateOnly.label
+    : gateBlock ? (state === "unverified" ? t("Evidence check needed") : t("Variance — action required"))
+    : t(tieOutLabels[state])
   return <div className="mb-4 space-y-2 print:hidden">
-    <Badge tone={gateOnly?.tone ?? tone}>{t("GL control")} · {gateOnly?.label ?? t(tieOutLabels[state])}</Badge>
+    <Badge tone={tone}>{t("GL control")} · {statusLabel}</Badge>
     <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
       <Stat label="Occupancy" value={day.occupancy_pct == null ? "—" : day.occupancy_pct + "%"}/>
       <Stat label="ADR / RevPAR" value={money(day.adr) + " / " + money(day.revpar)}/>
