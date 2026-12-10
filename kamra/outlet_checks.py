@@ -19,8 +19,8 @@ A site with no such script gets None, and every caller behaves as before.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import math
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import NamedTuple
 
@@ -33,6 +33,7 @@ _TEXT = ("outlet", "table", "room", "reservation", "opened_at")
 def pack_outlet_cache():
 	"""Give scheduled closes the same cache lifetime as an interactive pack."""
 	import frappe
+
 	previous = getattr(frappe.local, "audit_outlet_cache", None)
 	frappe.local.audit_outlet_cache = {}
 	try:
@@ -43,8 +44,12 @@ def pack_outlet_cache():
 
 def outlet_warning(reason):
 	import frappe
-	return {"status": "Unverified", "reason": reason,
-	        "message": frappe._("Outlet verification unavailable. Figures shown are partial.")}
+
+	return {
+		"status": "Unverified",
+		"reason": reason,
+		"message": frappe._("Outlet verification unavailable. Figures shown are partial."),
+	}
 
 
 class InvalidOutletResponse(ValueError):
@@ -54,6 +59,7 @@ class InvalidOutletResponse(ValueError):
 def read_outlet_report(reader, *args, optional=False, for_close=False):
 	"""Keep partial reports available. A close must reject malformed open items."""
 	import frappe
+
 	from kamra.erp_bridge import UnexpectedResponseType
 
 	# The pack uses these snapshots in both legacy sections and the daily reconciliation.
@@ -89,22 +95,28 @@ def _places(property: str | None) -> int:
 	import frappe
 
 	from kamra.ledger import _currency_places
+
 	try:
 		return _currency_places(property)
 	except frappe.DoesNotExistError:
 		return 2
 
 
-def open_outlet_checks(property: str, *, reservation: str | None = None,
-                       room: str | None = None, business_date: str | None = None) -> list[dict] | None:
+def open_outlet_checks(
+	property: str,
+	*,
+	reservation: str | None = None,
+	room: str | None = None,
+	business_date: str | None = None,
+) -> list[dict] | None:
 	"""The outlet checks still open for a stay (reservation, room) or a
 	property (business_date), or None when no script is installed."""
 	from kamra import erp_bridge
 
-	form = {"property": property, "reservation": reservation, "room": room,
-	        "business_date": business_date}
-	result = erp_bridge.bridge_call(OPEN_CHECKS, response_types=(dict, list),
-	                                **{k: v for k, v in form.items() if v is not None})
+	form = {"property": property, "reservation": reservation, "room": room, "business_date": business_date}
+	result = erp_bridge.bridge_call(
+		OPEN_CHECKS, response_types=(dict, list), **{k: v for k, v in form.items() if v is not None}
+	)
 	if result is None:
 		return None
 	rows = result.get("checks") if isinstance(result, dict) else None
@@ -121,6 +133,7 @@ def _check(row, *, places: int = 2) -> dict:
 	if isinstance(amount, bool) or not isinstance(amount, (int, float)):
 		raise InvalidOutletResponse("Invalid outlet check response.")
 	from kamra.ledger import _round_currency
+
 	out = {"name": row["name"]}
 	for key in _TEXT:
 		value = row.get(key)
@@ -202,6 +215,7 @@ OUTLET_ROOM_POSTINGS = "hospitality_kamra.outlet_room_postings"
 
 def _report(method, key, property, **dates):
 	from kamra import erp_bridge
+
 	try:
 		result = erp_bridge.bridge_call(method, response_types=(dict,), property=property, **dates)
 	except erp_bridge.UnexpectedResponseType as exc:
@@ -234,6 +248,7 @@ def _text_value(row, key, nullable=False):
 
 def _amount(row, key, places):
 	from kamra.ledger import _round_currency
+
 	value = row.get(key)
 	if type(value) not in (int, float):
 		raise ValueError(f"Invalid {key}.")
@@ -252,7 +267,9 @@ def _count(row, key):
 	return value
 
 
-def _lines(payload, key, places, *, text=(), nullable=(), amounts=(), nullable_amounts=(), counts=(), flags=()):
+def _lines(
+	payload, key, places, *, text=(), nullable=(), amounts=(), nullable_amounts=(), counts=(), flags=()
+):
 	rows = payload.get(key, [])
 	if not isinstance(rows, list):
 		raise ValueError(f"Invalid {key}.")
@@ -274,7 +291,9 @@ def _lines(payload, key, places, *, text=(), nullable=(), amounts=(), nullable_a
 	return result
 
 
-def outlet_revenue_summary(property: str, start, end, *, by_date=False, _include_internal_keys=False) -> dict | None:
+def outlet_revenue_summary(
+	property: str, start, end, *, by_date=False, _include_internal_keys=False
+) -> dict | None:
 	"""Sales and tax are net of package coverage. The allowance is informational."""
 	dates = {"from_date": str(start), "to_date": str(end)}
 	if by_date:
@@ -282,7 +301,9 @@ def outlet_revenue_summary(property: str, start, end, *, by_date=False, _include
 	result = _report(OUTLET_REVENUE, "outlets", property, **dates)
 	if result is None:
 		return None
-	return normalize_erp_outlet_summary(result, _places(property), _include_internal_keys=_include_internal_keys)
+	return normalize_erp_outlet_summary(
+		result, _places(property), _include_internal_keys=_include_internal_keys
+	)
 
 
 def _outlet_id(row):
@@ -313,7 +334,9 @@ def _outlet_identity(row, display):
 	profile = _outlet_id(row) if "outlet_id" in row or "pos_profile" in row else None
 	if row.get("legacy_outlet"):
 		# A receipt can declare a POS profile while settling a legacy aggregate.
-		profile = _text_value(row, "pos_profile") if display == "outlet_name" and row.get("pos_profile") else None
+		profile = (
+			_text_value(row, "pos_profile") if display == "outlet_name" and row.get("pos_profile") else None
+		)
 	label_field = "outlet_label" if "outlet_label" in row else "outlet"
 	label = _text_value(row, label_field) if label_field in row else profile
 	name_field = display if row.get(display) else "name"
@@ -419,18 +442,14 @@ def _canonical_outlets(summary):
 			if len(matches) == 1:
 				by_label.setdefault(label, set()).update(matches)
 
-	# A legacy key/name receipt may identify a label-only outlet even without
-	# a declared profile. Keep this evidence as an alias, separate from promotion.
+	# An unfamiliar terminal label can settle a named outlet. Keep every possible
+	# match when the name is shared, so collections can flag the uncertain residual.
 	legacy_aliases = {}
 	for profile, label, name in receipts:
 		if profile or not label or not name or label in by_label or label in by_id:
 			continue
 		matches = matching_names(by_label.get(name, set()), name)
-		if len(matches) == 1:
-			(index,) = matches
-			entity = entities[index]
-			if not entity.profile and (entity.label == name or profiles.get(keys[index]) == index):
-				legacy_aliases.setdefault(label, set()).add(index)
+		legacy_aliases.setdefault(label, set()).update(matches)
 	by_label.update(legacy_aliases)
 
 	resolved = []
@@ -490,11 +509,24 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 		out["bills"] = _count(row, "bills")
 		out["covers"] = _count(row, "covers") if "covers" in row else 0
 		out["cost_center"] = _text_value(row, "cost_center", nullable=True) if "cost_center" in row else None
-		out["usali_department"] = _text_value(row, "usali_department") if "usali_department" in row else "Food & Beverage"
+		out["usali_department"] = (
+			_text_value(row, "usali_department") if "usali_department" in row else "Food & Beverage"
+		)
 		for k in ("food", "beverage", "total"):
 			out[k] = _amount(row, k, places)
-		for k in ("other", "discounts", "tax", "service_charge", "tips", "round_off", "package_allowance_applied", "direct_payments",
-		          "to_rooms", "direct_bill", "unclassified"):
+		for k in (
+			"other",
+			"discounts",
+			"tax",
+			"service_charge",
+			"tips",
+			"round_off",
+			"package_allowance_applied",
+			"direct_payments",
+			"to_rooms",
+			"direct_bill",
+			"unclassified",
+		):
 			if k in row:
 				out[k] = _amount(row, k, places)
 			else:
@@ -517,23 +549,50 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 		if abs(Decimal(str(row["total"])) - net) > Decimal(1).scaleb(-places):
 			raise ValueError("Outlet net differs from its components.")
 		out["total"] = _round_currency(sum(out[k] for k in components), places)
-		out["gross_total"] = (_amount(row, "gross_total", places) if "gross_total" in row else
-		                      _round_currency(sum(out[k] for k in ("total", "tax", "service_charge", "tips", "round_off")), places))
+		out["gross_total"] = (
+			_amount(row, "gross_total", places)
+			if "gross_total" in row
+			else _round_currency(
+				sum(out[k] for k in ("total", "tax", "service_charge", "tips", "round_off")), places
+			)
+		)
 		outlets.append(out)
 	summary = {
-		"outlets": sorted(outlets, key=lambda o: o["name"]), "folio_source_refs": refs,
-		"payments_by_mode": _lines(result, "payments_by_mode", places, text=("outlet", "mode"),
-		                          amounts=("amount",), counts=("txns",), flags=("is_room_charge", "is_direct_bill")),
-		"taxes_by_account": _lines(result, "taxes_by_account", places, text=("account",), nullable=("description",),
-		                          amounts=("taxable_net", "tax_amount")),
-		"direct_postings": _lines(result, "direct_postings", places, text=("outlet", "outlet_name", "posting_type", "reference"),
-		                         nullable=("party", "room", "folio"), amounts=("amount",)),
+		"outlets": sorted(outlets, key=lambda o: o["name"]),
+		"folio_source_refs": refs,
+		"payments_by_mode": _lines(
+			result,
+			"payments_by_mode",
+			places,
+			text=("outlet", "mode"),
+			amounts=("amount",),
+			counts=("txns",),
+			flags=("is_room_charge", "is_direct_bill"),
+		),
+		"taxes_by_account": _lines(
+			result,
+			"taxes_by_account",
+			places,
+			text=("account",),
+			nullable=("description",),
+			amounts=("taxable_net", "tax_amount"),
+		),
+		"direct_postings": _lines(
+			result,
+			"direct_postings",
+			places,
+			text=("outlet", "outlet_name", "posting_type", "reference"),
+			nullable=("party", "room", "folio"),
+			amounts=("amount",),
+		),
 	}
 
 	if result.get("available") is False:
 		summary.update(available=False, reason=result.get("reason") or "provider reported day unavailable")
 	if "by_date" in result:
-		summary["by_date"] = result["by_date"] if _include_internal_keys else _without_outlet_keys(result["by_date"])
+		summary["by_date"] = (
+			result["by_date"] if _include_internal_keys else _without_outlet_keys(result["by_date"])
+		)
 	for raw, payment in zip(result.get("payments_by_mode", []), summary["payments_by_mode"], strict=True):
 		if _include_internal_keys:
 			matches = raw["outlet_matches"]
@@ -549,7 +608,7 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 			payment["class"] = _text_value(raw, "class")
 		if "reference" in raw:
 			payment["reference"] = _text_value(raw, "reference", nullable=True)
-	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"]):
+	for raw, posting in zip(result.get("direct_postings", []), summary["direct_postings"], strict=True):
 		if "customer_group" in raw:
 			posting["customer_group"] = _text_value(raw, "customer_group", nullable=True)
 	return summary
@@ -560,29 +619,48 @@ _normalize_revenue = normalize_erp_outlet_summary
 
 def _optional_lines(method, key, property, start, end, text, amounts, *, balance_fields=()):
 	def read():
-		payload = _report("hospitality_kamra." + method, key, property,
-		                  from_date=str(start), to_date=str(end))
+		payload = _report(
+			"hospitality_kamra." + method, key, property, from_date=str(start), to_date=str(end)
+		)
 		if payload is None:
 			return None
 		list(_records(payload[key], "reference"))
 		places = _places(property)
 		if key == "controls" and "detail" in payload and type(payload["detail"]) is not bool:
 			raise ValueError("Invalid controls detail flag.")
-		return {**({"detail": payload["detail"]} if key == "controls" and "detail" in payload else {}),
-		        key: _lines(payload, key, places, text=text, amounts=amounts),
-		        **{k: _amount(payload, k, places) for k in balance_fields if payload.get(k) is not None}}
+		return {
+			**({"detail": payload["detail"]} if key == "controls" and "detail" in payload else {}),
+			key: _lines(payload, key, places, text=text, amounts=amounts),
+			**{k: _amount(payload, k, places) for k in balance_fields if payload.get(k) is not None},
+		}
+
 	result, warning = read_outlet_report(read, optional=True)
 	return warning or result
 
 
 def outlet_controls(property, from_date, to_date):
-	return _optional_lines("outlet_controls", "controls", property, from_date, to_date,
-	                       ("reference", "outlet", "control"), ("amount",))
+	return _optional_lines(
+		"outlet_controls",
+		"controls",
+		property,
+		from_date,
+		to_date,
+		("reference", "outlet", "control"),
+		("amount",),
+	)
 
 
 def receivables_movement(property, from_date, to_date):
-	return _optional_lines("receivables_movement", "movements", property, from_date, to_date,
-	                       ("reference", "party", "customer_group"), ("amount",), balance_fields=("opening", "closing"))
+	return _optional_lines(
+		"receivables_movement",
+		"movements",
+		property,
+		from_date,
+		to_date,
+		("reference", "party", "customer_group"),
+		("amount",),
+		balance_fields=("opening", "closing"),
+	)
 
 
 def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
@@ -593,14 +671,37 @@ def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
 	places = _places(property)
 	sessions = []
 	for row in _records(result["sessions"], "session"):
-		out = {k: _text_value(row, k) for k in
-		       ("session", "outlet", "user", "user_name", "business_date", "status", "opened_at", "source")}
+		out = {
+			k: _text_value(row, k)
+			for k in (
+				"session",
+				"outlet",
+				"user",
+				"user_name",
+				"business_date",
+				"status",
+				"opened_at",
+				"source",
+			)
+		}
 		if out["business_date"] != str(business_date) or out["status"] not in ("Open", "Closed"):
 			raise ValueError("Invalid outlet shift date or status.")
 		out["terminal"] = _text_value(row, "terminal", nullable=True)
 		out["closed_at"] = _text_value(row, "closed_at", nullable=out["status"] == "Open")
-		for k in ("opening_float", "cash", "card", "upi", "other", "room_charge", "paid_outs",
-		          "drops", "petty_cash", "expected_cash", "counted_cash", "variance"):
+		for k in (
+			"opening_float",
+			"cash",
+			"card",
+			"upi",
+			"other",
+			"room_charge",
+			"paid_outs",
+			"drops",
+			"petty_cash",
+			"expected_cash",
+			"counted_cash",
+			"variance",
+		):
 			if out["status"] == "Open" and k in ("counted_cash", "variance") and k in row and row[k] is None:
 				out[k] = None
 			else:
@@ -609,9 +710,15 @@ def outlet_cashier_sessions(property: str, business_date) -> list[dict] | None:
 			if k in row:
 				out[k] = _text_value(row, k, nullable=True)
 		out["direct_bill"] = _amount(row, "direct_bill", places) if "direct_bill" in row else 0.0
-		out["payment_modes"] = _lines(row, "payment_modes", places, text=("mode",),
-		                              amounts=("expected",), nullable_amounts=("counted", "difference"))
-		for mode, raw in zip(out["payment_modes"], row.get("payment_modes", [])):
+		out["payment_modes"] = _lines(
+			row,
+			"payment_modes",
+			places,
+			text=("mode",),
+			amounts=("expected",),
+			nullable_amounts=("counted", "difference"),
+		)
+		for mode, raw in zip(out["payment_modes"], row.get("payment_modes", []), strict=True):
 			if "opening_amount" in raw:
 				mode["opening_amount"] = _amount(raw, "opening_amount", places)
 		sessions.append({"cashier_id": None, **out, "foreign_drawers": []})
@@ -627,7 +734,9 @@ def outlet_room_postings(property: str, business_date) -> list[dict] | None:
 def outlet_room_postings_range(property, start, end):
 	"""Return known items and whether the provider confirmed the full reporting period."""
 	start, end = str(start), str(end)
-	result = _report(OUTLET_ROOM_POSTINGS, "postings", property, business_date=end, from_date=start, to_date=end)
+	result = _report(
+		OUTLET_ROOM_POSTINGS, "postings", property, business_date=end, from_date=start, to_date=end
+	)
 	if result is None:
 		return [], False
 	coverage = result.get("from_date"), result.get("to_date")

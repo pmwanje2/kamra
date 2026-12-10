@@ -301,7 +301,9 @@ def sales(property_name, start_date, end_date, by_date=False):
 	places = outlet_checks._places(property_name)
 
 	def read(first, last, *, split=False):
-		summary = outlet_checks.outlet_revenue_summary(property_name, first, last, by_date=split, _include_internal_keys=True)
+		summary = outlet_checks.outlet_revenue_summary(
+			property_name, first, last, by_date=split, _include_internal_keys=True
+		)
 		if summary is None:
 			raise ValueError("provider unavailable")
 		if summary.get("available") is False:
@@ -366,8 +368,13 @@ def sales(property_name, start_date, end_date, by_date=False):
 			result["warnings"].append("Range and daily outlet sales differ. Totals use the daily breakdown.")
 		taxes = _roll_up_taxes(covered, places)
 		daily_reconciled = all(_unattributed_vat(d["totals"]["tax"], d["taxes"]) == 0 for d in covered)
-		if (not daily_reconciled or not taxes) and result["taxes"] and (
-			result["totals"]["tax"] == totals["tax"] and _unattributed_vat(totals["tax"], result["taxes"]) == 0
+		if (
+			(not daily_reconciled or not taxes)
+			and result["taxes"]
+			and (
+				result["totals"]["tax"] == totals["tax"]
+				and _unattributed_vat(totals["tax"], result["taxes"]) == 0
+			)
 		):
 			taxes = result["taxes"]
 		elif not daily_reconciled:
