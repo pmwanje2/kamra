@@ -210,9 +210,14 @@ def _desk_rows(property_name, start, end):
 		if row.amount > 0:
 			posting["opening_original"] = row.name in opening and not row.transfer_group_key
 		elif row.original_name:
-			posting["opening_original"] = bool(posting.get("opening_original")) or (
-				row.original_name in opening and _opening_debit(row, snapshots)
-			)
+			if row.original_name in opening or row.original_kind in ("Advance", "Security Deposit"):
+				correction = _opening_debit(row, snapshots)
+				posting["opening_original"] = bool(posting.get("opening_original")) or (
+					row.original_name in opening and correction
+				)
+				posting["advance_correction"] = bool(posting.get("advance_correction")) or (
+					row.original_kind in ("Advance", "Security Deposit") and correction
+				)
 	return postings.values()
 
 
@@ -394,8 +399,7 @@ def collections(property_name, start_date, end_date, outlet_payments=None):
 				slot["amount"] += amount
 				slot["txns"] += txns
 			elif source == "front_desk" and (
-				row.get("payment_kind") in ("Advance", "Security Deposit")
-				or row.get("original_kind") in ("Advance", "Security Deposit")
+				row.get("payment_kind") in ("Advance", "Security Deposit") or row.get("advance_correction")
 			):
 				continue
 			elif kind in _DIRECT and (kind != "direct_payments" or source == "outlets"):

@@ -330,7 +330,10 @@ def manager_flash(property: str, date: str | None = None, from_date: str | None 
 		span = kpi.sales(property, first, last, by_date=True)
 		for day in span["by_date"]:
 			key = day["date"]
-			p, stats, details = _stats(property, key, key, outlet_data=day)
+			# Some providers attach posting lineage to the range only. References
+			# are unique and the folio query still selects this service day.
+			lineage = list(dict.fromkeys((*span["postings"], *day["postings"])))
+			p, stats, details = _stats(property, key, key, outlet_data={**day, "postings": lineage})
 			if not day["available"]:
 				stats.update(
 					dict.fromkeys(("fnb_revenue", "other_revenue", "total_revenue", "trevpar", "revpax"))
