@@ -7,7 +7,14 @@ import frappe
 
 from kamra import folio, ledger, shares
 from kamra.tests.audit_fixtures import (
-	TODAY, AuditTestCase, charges, d, make_guest, make_property, make_reservation, make_room,
+	TODAY,
+	AuditTestCase,
+	charges,
+	d,
+	make_guest,
+	make_property,
+	make_reservation,
+	make_room,
 	make_room_type,
 )
 
@@ -51,7 +58,10 @@ class ShareBillingR5Tests(AuditTestCase):
 
 	def test_break_waits_for_prior_night_then_next_night_bills_unshared(self):
 		for currency, rate, lead, other in CASES:
-			with self.subTest(currency=currency), patch("kamra.folio._nightly_room_rate", return_value=float(rate)):
+			with (
+				self.subTest(currency=currency),
+				patch("kamra.folio._nightly_room_rate", return_value=float(rate)),
+			):
 				a, b = self.pair(currency)
 				for stay in (a, b):
 					stay.status = "Checked In"
@@ -63,12 +73,18 @@ class ShareBillingR5Tests(AuditTestCase):
 					shares.break_share(a.name, new_room)
 				self.assertEqual(a.reload().share_group_id, b.reload().share_group_id)
 				self.assertTrue(folio.post_room_night(b, TODAY))
-				for stay, expected in ((a, lead), (b, other)):
-					line, = charges(stay.name, "Room")
-					self.assertEqual(Decimal(str(line.amount)), Decimal(expected))
+				for stay, expected, billed in ((a, lead, TODAY), (b, other, d(1))):
+					(line,) = charges(stay.name, "Room")
+					self.assertEqual(
+						(str(line.stay_date), str(line.posting_date), Decimal(str(line.amount))),
+						(TODAY, billed, Decimal(expected)),
+					)
 				shares.break_share(a.name, new_room)
 				for stay in (a, b):
 					self.assertFalse(stay.reload().share_group_id)
 					self.assertTrue(folio.post_room_night(stay, d(1)))
-					self.assertEqual({str(r.posting_date): Decimal(str(r.amount)) for r in charges(stay.name, "Room")}[d(1)],
-					                 Decimal(rate))
+					next_night = [r for r in charges(stay.name, "Room") if str(r.stay_date) == d(1)]
+					self.assertEqual(
+						[(str(r.posting_date), Decimal(str(r.amount))) for r in next_night],
+						[(d(1), Decimal(rate))],
+					)
