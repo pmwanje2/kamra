@@ -317,3 +317,11 @@ Supervisor PIN is required to sign off this date change.,O PIN do supervisor é 
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Esta alteração de datas envolve uma fatura fechada creditada e deve ser aprovada por Finanças ou Administrador do hotel.
 "The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.","A noite de {0} está na fatura {1}, que já foi emitida. O Financeiro deve verificar a nota de crédito e efetuar esta alteração."
 Could not preview date change for this room.,Não foi possível pré-visualizar a alteração de datas para este quarto.
+A reason is required to void an audited night. It goes on the record.,É necessário informar um motivo para estornar uma noite auditada. Isso fica registrado.
+Advance bill only for active reservations.,A fatura antecipada só se aplica a reservas ativas.
+Billed nights outside the stay,Noites faturadas fora da estadia
+"Nights must be 'tonight', 'entire', or a positive number.","As noites devem ser 'tonight', 'entire' ou um número positivo."
+Reverse unused billed nights on the folio before closing the business date.,Estorne as noites faturadas não utilizadas no fólio antes de fechar a data comercial.
+Supervisor PIN is required to void an audited night.,É necessário o PIN do supervisor para estornar uma noite auditada.
+Unused billed night outside stay window reversed,Noite faturada não utilizada fora do período da estadia estornada
+Unused-night recovery only applies to active or checked-out reservations.,A recuperação de noites não utilizadas aplica-se apenas a reservas ativas ou com check-out realizado.

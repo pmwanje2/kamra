@@ -2694,19 +2694,114 @@ def _resolve_charge_gst(property: str, charge_type: str, description: str,
 def void_folio_charge(folio: str, charge_row: str, reason: str = "",
                       pin: str | None = None,
                       reason_code: str | None = None,
-                      supervisor_pin: str | None = None):
+                      supervisor_pin: str | None = None,
+                      supervisor_user: str | None = None):
 	"""Remove a wrong charge line from an open folio (the bill-correction
 	path): the line stays and a signed reversal line with the reason and
 	user follows it (folio.void_charge). PIN-guarded like other money
-	actions for humans; agents are accountable through the action log."""
+	actions for humans; agents are accountable through the action log.
+
+	Voiding an audited night charge (both stay_date and posting_date before
+	the open business date) follows §6 / §9.2: Front Desk and agents are
+	refused (KMR-STAY-002); Finance or Hotel Admin sign-off with a reason
+	and manager_resign approval gate is required."""
 	_pin_guard(folio, pin)
 	prop = frappe.db.get_value("Folio", folio, "property")
+
+	from kamra import stay_window
+	from kamra.business_date import get_business_date
+	from kamra.folio import payment_savepoint, void_charge
 	from kamra.ledger import require_reason
+
+	charge_fields = [
+		"name", "charge_type", "stay_date", "posting_date", "amount",
+		"gst_rate", "gst_amount", "tax_as_posted", "auto_posted",
+		"idempotency_key", "fixed_charge_key", "native_pos_order",
+	]
+	get_meta = getattr(frappe, "get_meta", None)
+	if get_meta and get_meta("Folio Charge").has_field("source_ref"):
+		charge_fields.append("source_ref")
+
+	def _load_charge(*, for_update: bool = False):
+		return frappe.db.get_value(
+			"Folio Charge",
+			{"name": charge_row, "parent": folio},
+			charge_fields,
+			as_dict=True,
+			for_update=for_update,
+		)
+
+	# Pre-check audited-night sign-off BEFORE snapshot retry / savepoint so wrong
+	# supervisor PIN attempts persist and are never retried.
+	approver = None
+	waiver = None
+	pre_row = _load_charge(for_update=False) if prop else None
+	pre_audited = (
+		stay_window.is_audited_night_charge(pre_row, get_business_date(prop))
+		if (prop and pre_row)
+		else None
+	)
+	if pre_audited is not None:
+		effective_reason = (reason or "").strip() or (reason_code or "").strip()
+		approver, waiver = stay_window.verify_audited_void_signoff(
+			prop,
+			folio,
+			pre_row,
+			pre_audited,
+			reason=effective_reason,
+			supervisor_user=supervisor_user,
+			supervisor_pin=supervisor_pin,
+		)
+
 	reason_text = require_reason(
 		"Void", reason_code, reason or "",
 		supervisor_pin=supervisor_pin, property=prop)
-	from kamra.folio import void_charge
-	return void_charge(folio, charge_row, str(reason_text))
+
+	def _run():
+		nonlocal approver, waiver
+		with payment_savepoint():
+			_lock_folio_scope(folios=[folio])
+			locked_prop = frappe.db.get_value("Folio", folio, "property") or prop
+			locked_row = _load_charge(for_update=True) if locked_prop else None
+			locked_audited = (
+				stay_window.is_audited_night_charge(locked_row, get_business_date(locked_prop))
+				if (locked_prop and locked_row)
+				else None
+			)
+			# Re-verify under lock if the business date rolled between pre-check and lock acquisition.
+			if locked_audited is not None and approver is None:
+				approver, waiver = stay_window.verify_audited_void_signoff(
+					locked_prop,
+					folio,
+					locked_row,
+					locked_audited,
+					reason=str(reason_text),
+					supervisor_user=supervisor_user,
+					supervisor_pin=supervisor_pin,
+				)
+			if waiver and locked_audited is not None:
+				from kamra import approval_policy
+
+				approval_policy.record_waiver(
+					waiver["gate"],
+					property=locked_prop,
+					action=waiver["action"],
+					reference_doctype="Folio",
+					reference_name=folio,
+					reason_code=reason_code,
+					reason=str(reason_text),
+					amount=waiver["amount"],
+					after={"approver": waiver["approver"], "charge_row": charge_row, "stay_date": str(locked_audited)},
+				)
+			return void_charge(
+				folio,
+				charge_row,
+				str(reason_text),
+				approver=approver,
+				strict_log=bool(locked_audited is not None),
+			)
+
+	return _with_snapshot_retry(_run)
 
 
 # lines a correction may not touch: a room night and its levy change through

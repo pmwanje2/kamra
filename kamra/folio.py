@@ -3784,7 +3784,8 @@ def post_allowance(folio_name: str, amount: float, reason: str,
 	return folio.name
 
 
-def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correction: dict | None = None) -> dict:
+def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correction: dict | None = None,
+                approver: str | None = None, strict_log: bool = False) -> dict:
 	"""Void a wrong charge line on an OPEN folio - the correction path for
 	a mis-posted bill (wrong amount, duplicate, wrong guest). The line stays
 	on the folio and a line of the opposite sign follows it (same charge
@@ -3792,10 +3793,14 @@ def void_charge(folio_name: str, charge_row: str, reason: str = "", *, correctio
 	ledger like any other line, so the pair nets to zero and the bill keeps
 	its trail (OPERA's adjustment). Once the folio is invoiced, use an
 	allowance instead. Every void is logged with who and why."""
-	return _void_charge_on_folio(frappe.get_doc("Folio", folio_name), charge_row, reason, correction=correction)
+	return _void_charge_on_folio(
+		frappe.get_doc("Folio", folio_name), charge_row, reason,
+		correction=correction, approver=approver, strict_log=strict_log,
+	)
 
 
-def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None = None) -> dict:
+def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None = None,
+                 approver: str | None = None, strict_log: bool = False) -> dict:
 	"""Void one or more charge lines on an OPEN, uninvoiced folio in a single save.
 
 	Appends one immutable reversal line per charge (exact opposite amount and tax,
@@ -3902,7 +3907,9 @@ def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None
 		           rationale=f"Voided {removed['charge_type']} "
 		                     f"{removed['description']} "
 		                     f"{money_text(folio.property, removed['amount'])}"
-		                     + (f" - {reason}" if reason else ""))
+		                     + (f" - {reason}" if reason else ""),
+		           approver=approver,
+		           strict=strict_log)
 		reversals.append({
 			"original": orig_row.name,
 			"reversal": rev_row.name,
@@ -3911,8 +3918,12 @@ def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None
 	return {"folio": folio.name, "reversals": reversals, "balance": settlement_balance(folio)}
 
 
-def _void_charge_on_folio(folio, charge_row, reason, *, correction=None):
-	out = void_charges(folio, [charge_row], reason, correction=correction)
+def _void_charge_on_folio(folio, charge_row, reason, *, correction=None,
+                          approver: str | None = None, strict_log: bool = False):
+	out = void_charges(
+		folio, [charge_row], reason, correction=correction,
+		approver=approver, strict_log=strict_log,
+	)
 	item = out["reversals"][0]
 	return {"folio": out["folio"], "removed": item["removed"], "reversal": item["reversal"],
 	        "balance": out["balance"]}

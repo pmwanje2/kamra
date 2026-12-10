@@ -306,6 +306,9 @@ MODULES: tuple[Module, ...] = (
 				S("na_block_departures", "Departures still in house block the audit", "check", 1,
 				  hint="Guests due out on the business date who are still Checked In: check them "
 				       "out or extend the stay. Off: listed as a warning."),
+				S("na_block_charges_outside_stay", "Billed nights outside the stay block the audit", "check", 1,
+				  hint="Standing auto-posted night charges whose service date falls outside the "
+				       "reservation's stay dates. Off: listed as a warning."),
 				S("na_auto_extend", "Extend unchecked-out departures one night", "check", 0,
 				  hint="On: a guest still Checked In past their departure date is extended by one "
 				       "night when the audit runs, and that night is posted like any other. A stay "

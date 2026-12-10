@@ -266,3 +266,11 @@ Supervisor PIN is required to sign off this date change.,Kinakailangan ang PIN n
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Ang pagbabagong ito ng petsa ay may kasamang na-credit na saradong invoice at dapat aprubahan ng Finance o Hotel Admin.
 "The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Ang gabi ng {0} ay nasa invoice {1} na naibigay na. Kailangang beripikahin ng Finance ang credit note at gawin ang pagbabagong ito.
 Could not preview date change for this room.,Hindi ma-preview ang pagbabago ng petsa para sa kuwartong ito.
+A reason is required to void an audited night. It goes on the record.,Kailangan ng dahilan upang i-void ang na-audit na gabi. Itatala ito sa rekord.
+Advance bill only for active reservations.,Ang advance bill ay para lamang sa mga aktibong reserbasyon.
+Billed nights outside the stay,Mga nasingil na gabi sa labas ng pananatili
+"Nights must be 'tonight', 'entire', or a positive number.","Ang mga gabi ay dapat 'tonight', 'entire', o positibong numero."
+Reverse unused billed nights on the folio before closing the business date.,I-reverse ang mga hindi nagamit na nasingil na gabi sa folio bago isara ang business date.
+Supervisor PIN is required to void an audited night.,Kailangan ng PIN ng supervisor upang i-void ang na-audit na gabi.
+Unused billed night outside stay window reversed,Na-reverse ang hindi nagamit na nasingil na gabi sa labas ng pananatili
+Unused-night recovery only applies to active or checked-out reservations.,Ang pagbawi ng hindi nagamit na gabi ay para lamang sa mga aktibo o naka-check-out na reserbasyon.

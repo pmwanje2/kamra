@@ -2529,3 +2529,11 @@ Supervisor PIN is required to sign off this date change.,批准此日期变更�
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,此日期变更涉及已冲红的结账发票，必须由财务或酒店管理员签批。
 "The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",{0} 的房晚位于已开具的发票 {1} 上。必须由财务核实贷项通知单后再进行此更改。
 Could not preview date change for this room.,无法预览此房间的日期更改。
+A reason is required to void an audited night. It goes on the record.,作废已夜审房晚必须填写原因，并将记入审计记录。
+Advance bill only for active reservations.,仅可对有效预订执行提前出账。
+Billed nights outside the stay,入住期间外的已计费房晚
+"Nights must be 'tonight', 'entire', or a positive number.",房晚范围必须是 'tonight'、'entire' 或正整数。
+Reverse unused billed nights on the folio before closing the business date.,请在日结关闭营业日前冲回客账上未使用的已计费房晚。
+Supervisor PIN is required to void an audited night.,作废已夜审房晚需要主管 PIN 码。
+Unused billed night outside stay window reversed,已冲回入住期间外的未使用已计费房晚
+Unused-night recovery only applies to active or checked-out reservations.,未使用房晚冲回仅适用于有效或已退房的预订。

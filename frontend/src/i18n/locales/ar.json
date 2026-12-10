@@ -8027,5 +8027,14 @@
   "Clean or Inspected": "نظيفة أو مفحوصة",
   "Room readiness at check-in": "جاهزية الغرفة عند تسجيل الوصول",
   "Warn only": "تحذير فقط",
-  "Require ready": "اشتراط الجاهزية"
+  "Require ready": "اشتراط الجاهزية",
+  "Billed nights outside the stay": "ليالٍ مفوترة خارج فترة الإقامة",
+  "No billed nights outside their stay dates.": "لا توجد ليالٍ مفوترة خارج تواريخ الإقامة.",
+  "Reverse unused billed nights on the folio before closing the business date.": "اعكس الليالي المفوترة غير المستخدمة في الفاتورة قبل إغلاق تاريخ العمل.",
+  "Billed nights outside the stay block the audit": "الليالي المفوترة خارج فترة الإقامة تمنع الإغلاق",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Off: listed as a warning.": "رسوم الليالي المرحَّلة تلقائيًا التي يقع تاريخ خدمتها خارج تواريخ الإقامة. عند الإيقاف: تظهر كتحذير.",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "رسوم الليالي المرحَّلة تلقائيًا التي يقع تاريخ خدمتها خارج تواريخ الإقامة. عكسها قبل الإغلاق يحافظ على دقة الغرف المباعة والإيرادات المكتسبة.",
+  "Open each folio below and reverse the unused night charge before closing the day.": "افتح كل فاتورة أدناه واعكس رسوم الليلة غير المستخدمة قبل إغلاق اليوم.",
+  "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "إذا كانت الفاتورة قد أُصدرت بالفعل، فأصدر إشعار دائن بالمبلغ المطابق من المالية أولًا.",
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "تبقى الليلة المفوترة في الفاتورة خلال التدقيق الليلي. عكسها في يوم لاحق لن يغيّر عدد الغرف لليوم المغلق."
 }

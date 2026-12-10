@@ -3348,3 +3348,11 @@ Supervisor PIN is required to sign off this date change.,رمز PIN للمشرف
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,يتعلق تغيير التاريخ هذا بفاتورة مغلقة تم إصدار إشعار دائن لها ويجب اعتماده من المالية أو مدير الفندق.
 "The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",ليلة {0} مدرجة في الفاتورة {1} الصادرة بالفعل. يجب على قسم المالية التحقق من إشعار الدائن وإجراء هذا التغيير.
 Could not preview date change for this room.,تعذّرت معاينة تغيير التواريخ لهذه الغرفة.
+A reason is required to void an audited night. It goes on the record.,يلزم ذكر سبب لإلغاء ليلة مدقَّقة. سيتم تسجيله في السجل.
+Advance bill only for active reservations.,الفوترة المسبقة متاحة فقط للحجوزات النشطة.
+Billed nights outside the stay,ليالٍ مفوترة خارج فترة الإقامة
+"Nights must be 'tonight', 'entire', or a positive number.",يجب أن تكون قيمة الليالي «tonight» أو «entire» أو رقمًا موجبًا.
+Reverse unused billed nights on the folio before closing the business date.,اعكس الليالي المفوترة غير المستخدمة في الفاتورة قبل إغلاق تاريخ العمل.
+Supervisor PIN is required to void an audited night.,يلزم رمز PIN للمشرف لإلغاء ليلة مدقَّقة.
+Unused billed night outside stay window reversed,تم عكس ليلة مفوترة غير مستخدمة خارج فترة الإقامة
+Unused-night recovery only applies to active or checked-out reservations.,استرداد الليالي غير المستخدمة ينطبق فقط على الحجوزات النشطة أو التي تم تسجيل مغادرتها.

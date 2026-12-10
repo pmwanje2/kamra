@@ -1488,5 +1488,14 @@
   "Clean or Inspected": "Bersih atau Sudah Diperiksa",
   "Room readiness at check-in": "Kesiapan kamar saat check-in",
   "Warn only": "Peringatan saja",
-  "Require ready": "Wajib siap"
+  "Require ready": "Wajib siap",
+  "Billed nights outside the stay": "Malam ditagih di luar masa inap",
+  "No billed nights outside their stay dates.": "Tidak ada malam yang ditagih di luar tanggal masa inap.",
+  "Reverse unused billed nights on the folio before closing the business date.": "Balikkan malam ditagih yang tidak digunakan pada folio sebelum menutup tanggal bisnis.",
+  "Billed nights outside the stay block the audit": "Malam ditagih di luar masa inap memblokir audit",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Off: listed as a warning.": "Biaya malam otomatis yang masih berlaku dengan tanggal layanan di luar tanggal inap. Nonaktif: ditampilkan sebagai peringatan.",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "Biaya malam otomatis yang masih berlaku dengan tanggal layanan di luar tanggal inap. Membalikkannya sebelum tutup hari menjaga akurasi kamar terjual dan pendapatan yang diakui.",
+  "Open each folio below and reverse the unused night charge before closing the day.": "Buka setiap folio di bawah ini dan balikkan biaya malam yang tidak digunakan sebelum menutup hari.",
+  "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "Jika folio sudah difakturkan, terbitkan nota kredit dengan jumlah persis di Keuangan terlebih dahulu.",
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "Malam yang ditagih tetap ada di folio saat audit malam. Membalikkannya di hari lain tidak akan mengubah jumlah kamar untuk hari yang sudah ditutup."
 }

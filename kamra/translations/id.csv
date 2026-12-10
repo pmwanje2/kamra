@@ -198,3 +198,11 @@ Supervisor PIN is required to sign off this date change.,PIN supervisor diperluk
 This date change involves a credited closed invoice and must be signed off by Finance or Hotel Admin.,Perubahan tanggal ini melibatkan faktur tertutup yang telah dikreditkan dan harus disetujui oleh Keuangan atau Admin Hotel.
 "The night of {0} is on invoice {1}, which is already issued. Finance must verify the credit note and make this change.",Malam tanggal {0} tercatat pada faktur {1} yang sudah diterbitkan. Tim Keuangan harus memverifikasi nota kredit dan melakukan perubahan ini.
 Could not preview date change for this room.,Tidak dapat menampilkan pratinjau perubahan tanggal untuk kamar ini.
+A reason is required to void an audited night. It goes on the record.,Alasan diperlukan untuk membatalkan malam yang sudah diaudit. Ini akan dicatat.
+Advance bill only for active reservations.,Tagihan di muka hanya berlaku untuk reservasi aktif.
+Billed nights outside the stay,Malam ditagih di luar masa inap
+"Nights must be 'tonight', 'entire', or a positive number.","Malam harus berupa 'tonight', 'entire', atau angka positif."
+Reverse unused billed nights on the folio before closing the business date.,Balikkan malam ditagih yang tidak digunakan pada folio sebelum menutup tanggal bisnis.
+Supervisor PIN is required to void an audited night.,PIN supervisor diperlukan untuk membatalkan malam yang sudah diaudit.
+Unused billed night outside stay window reversed,Malam ditagih tidak terpakai di luar masa inap dibalikkan
+Unused-night recovery only applies to active or checked-out reservations.,Pemulihan malam yang tidak digunakan hanya berlaku untuk reservasi aktif atau sudah check-out.

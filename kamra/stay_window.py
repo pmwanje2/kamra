@@ -116,6 +116,53 @@ def _classify_night_charge(row) -> date | None:
 	return None
 
 
+_SNAPSHOT_CONFLICT_CODES = frozenset({1020, 1205, 1213})
+
+
+def _is_db_conflict(exc: Exception) -> bool:
+	"""True for MariaDB transaction-aborting errors (1020/1205/1213) or Frappe lock/timestamp errors."""
+	deadlock_cls = getattr(frappe, "QueryDeadlockError", None)
+	ts_cls = getattr(frappe, "TimestampMismatchError", None)
+	if deadlock_cls and isinstance(exc, deadlock_cls):
+		return True
+	if ts_cls and isinstance(exc, ts_cls):
+		return True
+	args = getattr(exc, "args", ())
+	if args and isinstance(args[0], int) and args[0] in _SNAPSHOT_CONFLICT_CODES:
+		return True
+	return "Record has changed since last read" in str(exc)
+
+
+def is_audited_night_charge(row, business_date) -> date | None:
+	"""Return the audited night date if ``row`` is a night charge whose stay_date AND
+	posting_date are both strictly before ``business_date`` (§9.2 / F3), else None.
+
+	Same-day postings (posting_date >= business_date, including late-posted past nights)
+	and unconsumed future/today nights (stay_date >= business_date) return None so Front
+	Desk can still correct same-day mistakes and unconsumed advance-billed nights.
+	"""
+	if not row:
+		return None
+	night = _classify_night_charge(row)
+	if night is None:
+		if not (row.get("native_pos_order") or row.get("source_ref")):
+			ct = row.get("charge_type") or ""
+			if ct in _CORE_NIGHT_TYPES:
+				raw_night = row.get("stay_date") or row.get("posting_date")
+				night = getdate(raw_night) if raw_night else None
+			elif ct == "Rate Adjustment" and row.get("stay_date"):
+				night = getdate(row.get("stay_date"))
+	if night is None:
+		return None
+	posting = row.get("posting_date")
+	if not posting:
+		return None
+	bd = getdate(business_date)
+	if night < bd and getdate(posting) < bd:
+		return night
+	return None
+
+
 def _is_folio_closed_or_invoiced(row) -> bool:
 	return bool(
 		row.get("folio_status") == "Closed"
@@ -586,6 +633,7 @@ def plan(
 	folios=None,
 	old_check_in=None,
 	old_check_out=None,
+	allow_credit_note_settlement: bool = True,
 ) -> dict | None:
 	"""Night charges of this stay (and co-sharers on unconsumed shared nights)
 	outside the new window, across every folio.
@@ -823,7 +871,7 @@ def plan(
 	has_settled_elsewhere = False
 	for fname, f_entries in sorted(closed_entries_by_folio.items()):
 		sample = f_entries[0]
-		if not sample.get("sales_invoice"):
+		if not allow_credit_note_settlement or not sample.get("sales_invoice"):
 			continue
 		this_gross = sum((item["total"] for item in f_entries), Decimal(0))
 		other_gross = _other_stays_orphaned_gross_on_folio(
@@ -1212,7 +1260,9 @@ def _can_read_folio(folio_name: str) -> bool:
 		if frappe.has_permission("Folio", "read", doc=folio_name):
 			return True
 		return False
-	except Exception:
+	except Exception as exc:
+		if _is_db_conflict(exc):
+			raise
 		return False
 
 
@@ -1304,20 +1354,22 @@ def _can_sign_off_stay_window(user: str) -> bool:
 	return bool({"Finance", "Hotel Admin"}.intersection(frappe.get_roles(user)))
 
 
-def _verify_manager_signoff(
-	doc,
-	p: dict,
-	req: dict,
+def _verify_manager_signoff_core(
+	prop: str,
 	*,
+	reference_doctype: str,
+	reference_name: str,
+	amount_home: float,
+	action_label: str,
+	audited_night_date: str,
 	has_audited: bool,
 	has_settled_elsewhere: bool,
+	req: dict,
+	reason_msg: str,
+	pin_msg: str,
 ) -> tuple[str, dict | None]:
-	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §6.2)."""
+	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §9.2)."""
 	from kamra import approval_policy
-
-	audited_night = next((n for n in (p.get("nights") or []) if n.get("state") == "audited"), None)
-	amount_home = float(p.get("credit_total") or 0)
-	action_label = "stay_window_audited_reversal" if has_audited else "stay_window_credit_note_signoff"
 
 	if approval_policy.is_agent_origin():
 		_throw_refusal(
@@ -1330,7 +1382,7 @@ def _verify_manager_signoff(
 	gate_fn = getattr(approval_policy, "gate", None)
 	if callable(gate_fn):
 		g = gate_fn(
-			doc.property,
+			prop,
 			"manager_resign",
 			legacy_required=True,
 			amount_home=amount_home,
@@ -1349,15 +1401,13 @@ def _verify_manager_signoff(
 	sup_pin = req.get("supervisor_pin")
 	reason = (req.get("reason") or "").strip()
 
-	# If the caller has not attempted sign-off at all (no reason, no supervisor/PIN, and not waiving as Finance/Admin),
-	# show the clear guidance message for audited nights or credited closed invoices.
 	caller = frappe.session.user
 	if not reason:
 		if has_audited and not (sup_user or sup_pin):
 			_throw_refusal(
 				"KMR-STAY-002",
 				_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-					audited_night["date"] if audited_night else ""
+					audited_night_date
 				),
 				stage="controller_validate",
 				recoverable=True,
@@ -1371,7 +1421,7 @@ def _verify_manager_signoff(
 			)
 		_throw_refusal(
 			"KMR-STAY-002",
-			_("A reason is required to sign off this date change. It goes on the record."),
+			reason_msg,
 			stage="controller_validate",
 			recoverable=True,
 		)
@@ -1382,7 +1432,7 @@ def _verify_manager_signoff(
 				_throw_refusal(
 					"KMR-STAY-002",
 					_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-						audited_night["date"] if audited_night else ""
+						audited_night_date
 					),
 					stage="controller_validate",
 					recoverable=True,
@@ -1396,19 +1446,19 @@ def _verify_manager_signoff(
 		if not sup_pin:
 			_throw_refusal(
 				"KMR-STAY-002",
-				_("Supervisor PIN is required to sign off this date change."),
+				pin_msg,
 				stage="controller_validate",
 				recoverable=True,
 			)
 		from kamra.authz import verify_supervisor
 		approver = verify_supervisor(
-			doc.property,
+			prop,
 			sup_user or caller,
 			sup_pin,
 			amount=amount_home,
 			action=action_label,
-			reference_doctype="Reservation",
-			reference_name=doc.name,
+			reference_doctype=reference_doctype,
+			reference_name=reference_name,
 			reason=reason,
 		)
 		if not _can_sign_off_stay_window(approver):
@@ -1426,7 +1476,7 @@ def _verify_manager_signoff(
 			_throw_refusal(
 				"KMR-STAY-002",
 				_("The night of {0} is already closed. A Finance or Hotel Admin user must sign this off.").format(
-					audited_night["date"] if audited_night else ""
+					audited_night_date
 				),
 				stage="controller_validate",
 				recoverable=True,
@@ -1445,6 +1495,66 @@ def _verify_manager_signoff(
 		"approver": caller,
 	}
 	return caller, waiver
+
+
+def _verify_manager_signoff(
+	doc,
+	p: dict,
+	req: dict,
+	*,
+	has_audited: bool,
+	has_settled_elsewhere: bool,
+) -> tuple[str, dict | None]:
+	"""Verify Finance or Hotel Admin sign-off through approval_policy.gate(manager_resign) (§9.1 / §6.2)."""
+	audited_night = next((n for n in (p.get("nights") or []) if n.get("state") == "audited"), None)
+	return _verify_manager_signoff_core(
+		doc.property,
+		reference_doctype="Reservation",
+		reference_name=doc.name,
+		amount_home=float(p.get("credit_total") or 0),
+		action_label="stay_window_audited_reversal" if has_audited else "stay_window_credit_note_signoff",
+		audited_night_date=audited_night["date"] if audited_night else "",
+		has_audited=has_audited,
+		has_settled_elsewhere=has_settled_elsewhere,
+		req=req,
+		reason_msg=_("A reason is required to sign off this date change. It goes on the record."),
+		pin_msg=_("Supervisor PIN is required to sign off this date change."),
+	)
+
+
+def verify_audited_void_signoff(
+	prop: str,
+	folio_name: str,
+	row,
+	night_date: date,
+	*,
+	reason: str = "",
+	supervisor_user: str | None = None,
+	supervisor_pin: str | None = None,
+) -> tuple[str, dict | None]:
+	"""Verify Finance or Hotel Admin sign-off for voiding an audited night charge (§9.2 / K3-08)."""
+	import kamra.folio as folio_mod
+
+	_line_tax = getattr(folio_mod, "_line_tax", _fallback_line_tax)
+	amt = _dec(row.get("amount"))
+	gross = float(abs(amt + _line_tax(row, amt)))
+	return _verify_manager_signoff_core(
+		prop,
+		reference_doctype="Folio",
+		reference_name=folio_name,
+		amount_home=gross,
+		action_label="void_audited_night_charge",
+		audited_night_date=str(night_date),
+		has_audited=True,
+		has_settled_elsewhere=False,
+		req={
+			"reason": reason,
+			"supervisor_user": supervisor_user,
+			"supervisor_pin": supervisor_pin,
+		},
+		reason_msg=_("A reason is required to void an audited night. It goes on the record."),
+		pin_msg=_("Supervisor PIN is required to void an audited night."),
+	)
 
 
 def _throw_refusal(code: str, message: str, *, stage: str, recoverable: bool,
@@ -1478,68 +1588,21 @@ def _throw_refusal(code: str, message: str, *, stage: str, recoverable: bool,
 	frappe.throw(f"{code}: {message}", exc=StayWindowError, title=_("Billed nights"))
 
 
-def guard(doc) -> None:
-	"""Reservation.validate hook: enforce invariant I1 and stage verified plan on doc.flags."""
-	# Always clear any prior staged reversal plan so re-saving with original dates never applies stale state (R1 P3-4).
-	doc.flags.pop("kamra_stay_reversal_plan", None)
-	if doc.is_new():
-		return
-	if doc.status not in _ACTIVE_STATUSES:
-		return
-	prev = doc.get_doc_before_save()
-	if not prev or not prev.get("check_in_date") or not prev.get("check_out_date"):
-		return
-	if not doc.get("check_in_date") or not doc.get("check_out_date"):
-		return
-	# Pure extensions and unchanged windows cannot strand any existing stay night outside the new window (R1 P1-2 / R2 P2-A).
-	if is_pure_extension(prev.check_in_date, prev.check_out_date, doc.check_in_date, doc.check_out_date):
-		doc.flags.pop("kamra_stay_locked_folios", None)
-		return
-	old_win = window(prev.check_in_date, prev.check_out_date)
-	new_win = window(doc.check_in_date, doc.check_out_date)
-
-	# Always lock before re-planning on a date contraction/shift so concurrent
-	# advance-bill or folio-close transactions serialize cleanly (I1 / K1-27).
-	# Reuse folios already locked in this same transaction by _amend_dates (R2 P3-4).
-	locked_folios = doc.flags.pop("kamra_stay_locked_folios", None)
-	folios = (
-		locked_folios
-		if locked_folios is not None
-		else lock_stay_folios(doc.name, prop=doc.get("property"), share_group=doc.get("share_group_id"))
-	)
-	p = plan(
-		doc,
-		doc.check_in_date,
-		doc.check_out_date,
-		lock=True,
-		folios=folios,
-		old_check_in=prev.check_in_date,
-		old_check_out=prev.check_out_date,
-	)
-	if not p:
-		return
-
-	# Direct Desk / REST save bypassing governed Amend stay / Early departure
-	if not doc.flags.get("stay_reversal_path"):
-		_throw_refusal(
-			"KMR-STAY-005",
-			_("Use Amend stay to change dates on a stay with billed nights."),
-			stage="controller_validate",
-			recoverable=True,
-			next_steps=[{
-				"tool": "amend_stay_preview",
-				"args": {
-					"reservation": doc.name,
-					"check_in_date": str(getdate(doc.check_in_date)),
-					"check_out_date": str(getdate(doc.check_out_date)),
-				},
-				"label": "Preview date change",
-			}],
-		)
-
+def verify_plan(
+	doc,
+	p: dict,
+	req: dict,
+	*,
+	old_window: tuple[date, date],
+	new_window: tuple[date, date],
+	default_reason: str | None = None,
+	preview_tool: str = "amend_stay_preview",
+	preview_args: dict | None = None,
+) -> dict:
+	"""Validate blocks, audited sign-off, and confirmation token for ``p`` and return the staged plan."""
 	from kamra.ledger import _format_currency_amount
 
-	req = doc.flags.get("stay_reversal") or {}
+	req = req or {}
 	approver = req.get("approver")
 	waiver = None
 
@@ -1651,6 +1714,16 @@ def guard(doc) -> None:
 			doc, p, req, has_audited=has_audited, has_settled_elsewhere=has_settled_elsewhere,
 		)
 
+	next_args = (
+		dict(preview_args)
+		if preview_args is not None
+		else {
+			"reservation": doc.name,
+			"check_in_date": str(getdate(doc.check_in_date)),
+			"check_out_date": str(getdate(doc.check_out_date)),
+		}
+	)
+
 	# Confirmation token check (KMR-STAY-001)
 	given_token = (req.get("token") or "").strip()
 	if not given_token:
@@ -1669,12 +1742,8 @@ def guard(doc) -> None:
 			stage="controller_validate",
 			recoverable=True,
 			next_steps=[{
-				"tool": "amend_stay_preview",
-				"args": {
-					"reservation": doc.name,
-					"check_in_date": str(getdate(doc.check_in_date)),
-					"check_out_date": str(getdate(doc.check_out_date)),
-				},
+				"tool": preview_tool,
+				"args": next_args,
 				"label": "Preview billed nights",
 			}],
 		)
@@ -1686,12 +1755,8 @@ def guard(doc) -> None:
 			stage="optimistic_lock_conflict",
 			recoverable=True,
 			next_steps=[{
-				"tool": "amend_stay_preview",
-				"args": {
-					"reservation": doc.name,
-					"check_in_date": str(getdate(doc.check_in_date)),
-					"check_out_date": str(getdate(doc.check_out_date)),
-				},
+				"tool": preview_tool,
+				"args": next_args,
 				"label": "Refresh preview",
 			}],
 		)
@@ -1702,16 +1767,84 @@ def guard(doc) -> None:
 		if fb.get("settled_elsewhere")
 	}
 	all_credit_notes = sorted({cn for notes in settled_by_credit_notes.values() for cn in notes})
-	doc.flags.kamra_stay_reversal_plan = {
+	return {
 		"plan": p,
-		"old_window": [str(old_win[0]), str(old_win[1])],
-		"new_window": [str(new_win[0]), str(new_win[1])],
-		"reason": (req.get("reason") or "").strip() or _("Stay shortened: unused billed night reversed"),
+		"old_window": [str(old_window[0]), str(old_window[1])],
+		"new_window": [str(new_window[0]), str(new_window[1])],
+		"reason": (req.get("reason") or "").strip() or default_reason or _("Stay shortened: unused billed night reversed"),
 		"approver": approver,
 		"waiver": waiver,
 		"credit_notes": all_credit_notes,
 		"settled_by_credit_notes": settled_by_credit_notes,
 	}
+
+
+def guard(doc) -> None:
+	"""Reservation.validate hook: enforce invariant I1 and stage verified plan on doc.flags."""
+	# Always clear any prior staged reversal plan so re-saving with original dates never applies stale state (R1 P3-4).
+	doc.flags.pop("kamra_stay_reversal_plan", None)
+	if doc.is_new():
+		return
+	if doc.status not in _ACTIVE_STATUSES:
+		return
+	prev = doc.get_doc_before_save()
+	if not prev or not prev.get("check_in_date") or not prev.get("check_out_date"):
+		return
+	if not doc.get("check_in_date") or not doc.get("check_out_date"):
+		return
+	# Pure extensions and unchanged windows cannot strand any existing stay night outside the new window (R1 P1-2 / R2 P2-A).
+	if is_pure_extension(prev.check_in_date, prev.check_out_date, doc.check_in_date, doc.check_out_date):
+		doc.flags.pop("kamra_stay_locked_folios", None)
+		return
+	old_win = window(prev.check_in_date, prev.check_out_date)
+	new_win = window(doc.check_in_date, doc.check_out_date)
+
+	# Always lock before re-planning on a date contraction/shift so concurrent
+	# advance-bill or folio-close transactions serialize cleanly (I1 / K1-27).
+	# Reuse folios already locked in this same transaction by _amend_dates (R2 P3-4).
+	locked_folios = doc.flags.pop("kamra_stay_locked_folios", None)
+	folios = (
+		locked_folios
+		if locked_folios is not None
+		else lock_stay_folios(doc.name, prop=doc.get("property"), share_group=doc.get("share_group_id"))
+	)
+	p = plan(
+		doc,
+		doc.check_in_date,
+		doc.check_out_date,
+		lock=True,
+		folios=folios,
+		old_check_in=prev.check_in_date,
+		old_check_out=prev.check_out_date,
+	)
+	if not p:
+		return
+
+	# Direct Desk / REST save bypassing governed Amend stay / Early departure
+	if not doc.flags.get("stay_reversal_path"):
+		_throw_refusal(
+			"KMR-STAY-005",
+			_("Use Amend stay to change dates on a stay with billed nights."),
+			stage="controller_validate",
+			recoverable=True,
+			next_steps=[{
+				"tool": "amend_stay_preview",
+				"args": {
+					"reservation": doc.name,
+					"check_in_date": str(getdate(doc.check_in_date)),
+					"check_out_date": str(getdate(doc.check_out_date)),
+				},
+				"label": "Preview date change",
+			}],
+		)
+
+	doc.flags.kamra_stay_reversal_plan = verify_plan(
+		doc,
+		p,
+		doc.flags.get("stay_reversal") or {},
+		old_window=old_win,
+		new_window=new_win,
+	)
 
 
 def apply(doc) -> dict | None:
@@ -1827,6 +1960,12 @@ def apply(doc) -> dict | None:
 	if waiver_log:
 		snapshot["waiver_log"] = waiver_log
 	cn_suffix = f"; settled by credit note(s) {', '.join(credit_notes)}" if credit_notes else ""
+	window_clause = (
+		f"outside stay window {staged['new_window'][0]}..{staged['new_window'][1]}"
+		if staged["old_window"] == staged["new_window"]
+		else f"after stay window changed {staged['old_window'][0]}..{staged['old_window'][1]} -> "
+		     f"{staged['new_window'][0]}..{staged['new_window'][1]}"
+	)
 	log_action(
 		"stay_charges_reversed",
 		"Reservation",
@@ -1834,9 +1973,7 @@ def apply(doc) -> dict | None:
 		doc.property,
 		rationale=(
 			f"Reversed {len(nights_list)} unused billed night(s) "
-			f"({', '.join(nights_list)}) after stay window changed "
-			f"{staged['old_window'][0]}..{staged['old_window'][1]} -> "
-			f"{staged['new_window'][0]}..{staged['new_window'][1]}; "
+			f"({', '.join(nights_list)}) {window_clause}; "
 			f"credit {p['credit_total']}{cn_suffix}: {reason}"
 		),
 		approver=approver,

@@ -124,6 +124,15 @@ export const CHECK_FIXES: Record<string, CheckFix> = {
     override: "The balance stays on the departed folio.",
     ask: (n, d) => `${n} departed stays still have a balance on ${d}. List them with the amount and whether a company can be billed.`,
   },
+  charges_outside_stay: {
+    why: "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.",
+    steps: [
+      { text: "Open each folio below and reverse the unused night charge before closing the day.", to: "/billing", cta: "Open billing" },
+      { text: "If the folio is already invoiced, issue a credit note for the exact amount in Finance first." },
+    ],
+    override: "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.",
+    ask: (n, d) => `${n} billed night charge(s) fall outside their stay dates on ${d}. List each reservation, folio, stay date, and amount. Do not change anything yet.`,
+  },
   credit_limit: {
     why: "Companies whose open bills plus in-house stays exceed their credit limit.",
     steps: [{ text: "Ask the company to pay or raise the limit.", to: "/receivables", cta: "Open Receivables" }],

@@ -8063,5 +8063,14 @@
   "Clean or Inspected": "Limpia o Inspeccionada",
   "Room readiness at check-in": "Estado de la habitación al check-in",
   "Warn only": "Solo advertir",
-  "Require ready": "Exigir lista"
+  "Require ready": "Exigir lista",
+  "Billed nights outside the stay": "Noches facturadas fuera de la estancia",
+  "No billed nights outside their stay dates.": "No hay noches facturadas fuera de las fechas de estancia.",
+  "Reverse unused billed nights on the folio before closing the business date.": "Revierta las noches facturadas no utilizadas en el folio antes de cerrar la fecha comercial.",
+  "Billed nights outside the stay block the audit": "Las noches facturadas fuera de la estancia bloquean el cierre",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Off: listed as a warning.": "Cargos nocturnos automáticos vigentes cuya fecha de servicio queda fuera de la estancia. Desactivado: se muestra como advertencia.",
+  "Standing auto-posted night charges whose service date falls outside the reservation's stay dates. Reversing them before close keeps rooms sold and earned revenue accurate.": "Cargos nocturnos automáticos vigentes cuya fecha de servicio queda fuera de la estancia. Revertirlos antes del cierre mantiene exactos los cuartos vendidos y los ingresos devengados.",
+  "Open each folio below and reverse the unused night charge before closing the day.": "Abra cada folio a continuación y revierta el cargo de la noche no utilizada antes de cerrar el día.",
+  "If the folio is already invoiced, issue a credit note for the exact amount in Finance first.": "Si el folio ya está facturado, emita primero una nota de crédito por el importe exacto en Finanzas.",
+  "The billed night remains on the folio through night audit. Reversing it on a later day will leave the closed day's room count unchanged.": "La noche facturada permanece en el folio durante el cierre nocturno. Revertirla un día posterior dejará sin cambios el recuento de habitaciones del día cerrado."
 }
