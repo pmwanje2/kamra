@@ -159,8 +159,9 @@ def _outlet_summary(property_name, start, end):
 		amounts = {
 			field: outlet_checks._amount(row, field, places) for field, _, _ in _OUTLET_TOTALS if field in row
 		}
-		if "conflicting_profiles" in row:
-			amounts["conflicting_profiles"] = row["conflicting_profiles"]
+		for field in ("conflicting_profiles", "defaulted_amount_fields"):
+			if field in row:
+				amounts[field] = row[field]
 		if "room_postings" in row:
 			amounts["room_postings"] = outlet_checks._amount(row, "room_postings", places)
 		outlets.append(
@@ -184,10 +185,8 @@ def _outlet_rows(summary, tenders, property_name, warnings):
 	covered = defaultdict(Decimal)
 	uncertain = set()
 	for row in summary.get("payments_by_mode", []):
-		kind = _classification(row, tenders)
-		if kind == "folio_transfer":
-			# Provider aggregates group by tender, even when the posting is a folio transfer.
-			kind = _underlying_tender(row, tenders, ignore_transfer_class=True)
+		# Provider aggregates group opening deposits and folio transfers by their original tender.
+		kind = _underlying_tender(row, tenders, ignore_transfer_class=True)
 		category = kind if kind in _TRANSFERS else "direct_payments"
 		if kind == "company_credit":
 			category = "direct_bill"

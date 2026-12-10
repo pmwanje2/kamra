@@ -550,11 +550,9 @@ def normalize_erp_outlet_summary(result, places, *, _include_internal_keys=False
 			"direct_bill",
 			"unclassified",
 		):
-			if k in row:
-				out[k] = _amount(row, k, places)
-			else:
-				# Reports display zero here. Collections reconciles only reported totals.
-				out[k] = 0.0
+			out[k] = _amount(row, k, places) if k in row else 0.0
+			# Keep display defaults distinct from reported amounts on every normalization.
+			if k not in row or k in row.get("defaulted_amount_fields", ()):
 				out.setdefault("defaulted_amount_fields", []).append(k)
 		for k in (
 			"non_alcoholic_beverage",
