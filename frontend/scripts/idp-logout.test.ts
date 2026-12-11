@@ -168,3 +168,44 @@ it("refreshes a stale CSRF token once on POST /api/method/logout and completes u
   expect(logoutCalls).toBe(2)
   expect(assign).toHaveBeenCalledExactlyOnceWith(UNIFIED_LOGOUT_SEAM)
 })
+
+it("treats HTTP 401 on POST /api/method/logout as an already-ended session, clears local state, broadcasts sign-out, and redirects to the unified /login seam", async () => {
+  setCurrentProperty("Tankhill Inn", { confirmed: true })
+  localStorage.setItem("kamra_property_user", "alice@hotel.com")
+  sessionStorage.setItem("kamra:app", "pms")
+
+  const assign = vi.fn()
+  const dispatched: string[] = []
+  vi.stubGlobal("window", Object.create(window, {
+    location: { value: { assign } },
+    dispatchEvent: { value: vi.fn((ev: Event) => { dispatched.push(ev.type); return true }) },
+  }))
+  ;(window as unknown as { csrf_token?: string }).csrf_token = "tok-expired"
+
+  const onConfirmed = vi.fn()
+  const fetchSpy = vi.fn((path: string) => {
+    if (path === "/api/method/logout") {
+      return Promise.resolve(new Response('{"exc_type":"SessionExpired"}', { status: 401 }))
+    }
+    return Promise.resolve(Response.json({ message: {} }))
+  })
+  vi.stubGlobal("fetch", fetchSpy)
+
+  expect(await logout({ onConfirmed })).toBe(true)
+  expect(fetchSpy).toHaveBeenCalledWith("/api/method/logout", expect.objectContaining({ method: "POST" }))
+  expect(onConfirmed).toHaveBeenCalledOnce()
+  expect(getCurrentProperty()).toBe("")
+  expect(localStorage.getItem("kamra_property")).toBeNull()
+  expect(localStorage.getItem("kamra_property_user")).toBeNull()
+  expect(sessionStorage.getItem("kamra:app")).toBeNull()
+  expect((window as unknown as { csrf_token?: string }).csrf_token).toBeUndefined()
+  expect(FakeBroadcastChannel.sent).toEqual([
+    expect.objectContaining({
+      name: "kamra-session",
+      data: expect.objectContaining({ type: "logout" }),
+    }),
+  ])
+  expect(localStorage.getItem("kamra_session_event")).toContain('"logout"')
+  expect(assign).toHaveBeenCalledExactlyOnceWith(UNIFIED_LOGOUT_SEAM)
+  expect(dispatched).not.toContain("kamra:auth-error")
+})

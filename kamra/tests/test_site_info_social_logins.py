@@ -211,7 +211,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		self.assertEqual(info["social_logins"], [])
 		self.assertIs(info["demo_mode"], True)
 
-	def test_paired_floor_device_cookie_hides_maximus_when_not_central_login(self):
+	def test_paired_floor_device_cookie_hides_all_social_providers_when_not_central_login(self):
 		self.frappe.db.get_single_value.return_value = 0
 		self.frappe.get_all.side_effect = lambda dt, filters, **kw: [
 			SimpleNamespace(name=name, provider_name=name.title())
@@ -221,10 +221,7 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		info = self.api.site_info()
 		self.assertIs(info["central_login"], False)
 		self.assertIs(info["paired_floor_device"], True)
-		self.assertEqual([p["name"] for p in info["social_logins"]], ["google"])
-		self.authorize.return_value = "https://id.example/start?state=1"
-		self.assertEqual(self.start("maximus"), {"auth_url": None})
-		self.authorize.assert_not_called()
+		self.assertEqual(info["social_logins"], [])
 
 		# Blank or whitespace cookie does not mark the browser as paired.
 		for raw_cookie in ("", "   "):
@@ -233,6 +230,14 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 				unpaired = self.api.site_info()
 				self.assertIs(unpaired["paired_floor_device"], False)
 				self.assertEqual([p["name"] for p in unpaired["social_logins"]], ["google", "maximus"])
+
+	def test_paired_floor_device_cookie_blocks_all_providers_at_start_when_not_central_login(self):
+		self.frappe.db.get_single_value.return_value = 0
+		self.frappe.local.request = SimpleNamespace(cookies={"ury_floor_device": "paired-token-123"})
+		self.authorize.return_value = "https://id.example/start?state=1"
+		self.assertEqual(self.start("maximus"), {"auth_url": None})
+		self.assertEqual(self.start("google"), {"auth_url": None})
+		self.authorize.assert_not_called()
 
 	def test_paired_floor_device_cookie_keeps_maximus_when_central_login_enabled(self):
 		self.frappe.db.get_single_value.return_value = 1

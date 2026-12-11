@@ -4,8 +4,21 @@ import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { AuthProvider, useAuth } from "../auth"
-import { getCurrentProperty, setCurrentProperty } from "../api"
+import {
+  bindPropertyUser,
+  clearCurrentProperty,
+  getCurrentProperty,
+  setCurrentProperty,
+  subscribeSessionChange,
+  validateCurrentProperty,
+} from "../api"
+import HkApp from "../../screens/HkApp"
 import Login from "../../screens/Login"
+
+vi.mock("../realtime", () => ({
+  subscribeRealtime: () => () => undefined,
+  useRealtime: () => undefined,
+}))
 
 const UNIFIED_LOGOUT_SEAM = "/login?redirect-to=/hotel&signed-out=1"
 
@@ -388,7 +401,7 @@ it("re-validates an unowned legacy kamra_property against my_properties so User 
   expect(localStorage.getItem("kamra_property_user")).toBe("bob@hotel.com")
 })
 
-it("shows the paired-station guidance on a non-central paired browser even when another provider exists", async () => {
+it("hides all social login providers (including Google) and restores Forgot password? on a non-central paired browser", async () => {
   vi.stubGlobal("fetch", vi.fn((path: string) => {
     if (path.includes("kamra.public_api.site_info")) {
       return Promise.resolve(Response.json({
@@ -408,5 +421,258 @@ it("shows the paired-station guidance on a non-central paired browser even when 
   })
 
   expect(host.textContent).toMatch(/paired station/i)
+  expect(host.textContent).not.toMatch(/Sign in with Google/i)
   expect(host.textContent).not.toMatch(/MAX\\MUS/i)
+  expect(host.textContent).toMatch(/Forgot password\?/i)
+})
+
+it("signOut clears auth state and redirects when POST /api/method/logout returns HTTP 401 (expired session)", async () => {
+  let pendingSignOut: Promise<void> | undefined
+  const assign = vi.fn()
+  vi.stubGlobal("window", Object.create(window, { location: { value: { assign } } }))
+  vi.stubGlobal("fetch", vi.fn((path: string) => {
+    if (path.includes("kamra.api.whoami")) {
+      return Promise.resolve(Response.json({
+        message: { user: "alice@hotel.com", full_name: "Alice", roles: ["Front Desk"] },
+      }))
+    }
+    if (path === "/api/method/logout") {
+      return Promise.resolve(new Response('{"exc_type":"SessionExpired"}', { status: 401 }))
+    }
+    return Promise.resolve(Response.json({ message: [] }))
+  }))
+
+  function Probe() {
+    const { status, user, signOut } = useAuth()
+    return (
+      <div>
+        <span data-testid="status">{status}</span>
+        <span data-testid="user">{user ?? "none"}</span>
+        <button type="button" onClick={() => { pendingSignOut = signOut() }}>Sign out</button>
+      </div>
+    )
+  }
+
+  await act(async () => {
+    root.render(
+      <MemoryRouter>
+        <AuthProvider>
+          <Probe />
+        </AuthProvider>
+      </MemoryRouter>,
+    )
+  })
+  expect(host.querySelector('[data-testid="status"]')?.textContent).toBe("authed")
+
+  await act(async () => {
+    host.querySelector("button")!.click()
+    await pendingSignOut
+  })
+
+  expect(host.querySelector('[data-testid="status"]')?.textContent).toBe("anon")
+  expect(host.querySelector('[data-testid="user"]')?.textContent).toBe("none")
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(assign).toHaveBeenCalledExactlyOnceWith(UNIFIED_LOGOUT_SEAM)
+})
+
+it("HkApp catches logout failures without unhandled rejection and displays an alert notice", async () => {
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+  const nodeProcess = (globalThis as unknown as {
+    process?: {
+      on: (event: string, listener: (reason: unknown) => void) => void
+      off: (event: string, listener: (reason: unknown) => void) => void
+    }
+  }).process
+  nodeProcess?.on("unhandledRejection", onUnhandled)
+  try {
+    const assign = vi.fn()
+    vi.stubGlobal("window", Object.create(window, { location: { value: { assign } } }))
+    vi.stubGlobal("fetch", vi.fn((path: string) => {
+      if (path.includes("kamra.api.whoami")) {
+        return Promise.resolve(Response.json({
+          message: { user: "hk@hotel.com", full_name: "Housekeeper", roles: ["Housekeeping"] },
+        }))
+      }
+      if (path.includes("kamra.api.hk_queue")) {
+        return Promise.resolve(Response.json({ message: { tasks: [], rooms: [] } }))
+      }
+      if (path === "/api/method/logout") {
+        return Promise.resolve(new Response("boom", { status: 500 }))
+      }
+      return Promise.resolve(Response.json({ message: {} }))
+    }))
+
+    await act(async () => {
+      root.render(<HkApp />)
+    })
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('button[aria-label="Sign out"]')).not.toBeNull()
+    })
+
+    const signOutBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Sign out"]')!
+    await act(async () => {
+      signOutBtn.click()
+      await new Promise(resolve => setTimeout(resolve, 25))
+    })
+
+    const alert = host.querySelector('[role="alert"]')
+    expect(alert).not.toBeNull()
+    expect(alert?.textContent).toMatch(/Unable to sign out right now/i)
+    expect(unhandled).toEqual([])
+    expect(assign).not.toHaveBeenCalled()
+    expect(host.querySelector('button[aria-label="Sign out"]')).not.toBeNull()
+  } finally {
+    nodeProcess?.off("unhandledRejection", onUnhandled)
+  }
+})
+
+it("broadcasts cross-tab login without looping when AuthProvider cold-loads as User B after SSO (bypassing api.login)", async () => {
+  clearCurrentProperty()
+  localStorage.setItem("kamra_property", "Hotel Alpha")
+  localStorage.setItem("kamra_property_user", "alice@hotel.com")
+
+  const peerChannel = new FakeBroadcastChannel("kamra-session")
+  const peerEvents: unknown[] = []
+  peerChannel.addEventListener("message", ev => peerEvents.push(ev.data))
+
+  vi.stubGlobal("fetch", vi.fn((path: string) => {
+    if (path.includes("kamra.api.whoami")) {
+      return Promise.resolve(Response.json({
+        message: { user: "bob@hotel.com", full_name: "Bob", roles: ["Front Desk"] },
+      }))
+    }
+    if (path.includes("kamra.api.csrf_token")) {
+      return Promise.resolve(Response.json({ message: "tok-bob" }))
+    }
+    return Promise.resolve(Response.json({ message: [] }))
+  }))
+
+  function Probe() {
+    const { status, user } = useAuth()
+    return <span data-testid="sso-who">{status}:{user ?? "none"}</span>
+  }
+
+  try {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AuthProvider>
+            <Probe />
+          </AuthProvider>
+        </MemoryRouter>,
+      )
+    })
+
+    expect(host.querySelector('[data-testid="sso-who"]')?.textContent).toBe("authed:Bob")
+    expect(localStorage.getItem("kamra_property")).toBeNull()
+    expect(localStorage.getItem("kamra_property_user")).toBe("bob@hotel.com")
+
+    expect(peerEvents).toEqual([
+      expect.objectContaining({ type: "login" }),
+    ])
+    const rawEvent = localStorage.getItem("kamra_session_event")
+    expect(rawEvent).not.toBeNull()
+    expect(JSON.parse(rawEvent!)).toMatchObject({ type: "login" })
+
+    const receivedKinds: string[] = []
+    const unsub = subscribeSessionChange(kind => receivedKinds.push(kind))
+    try {
+      const forwarded = {
+        ...(peerEvents[0] as Record<string, unknown>),
+        tabId: "peer-tab-1",
+        nonce: "sso-peer-1",
+      }
+      await act(async () => {
+        peerChannel.postMessage(forwarded)
+      })
+      expect(receivedKinds).toEqual(["login"])
+      expect(bindPropertyUser("bob@hotel.com")).toBe(false)
+      const selfBroadcasts = FakeBroadcastChannel.sent.filter(
+        entry => (entry.data as { tabId?: string })?.tabId !== "peer-tab-1",
+      )
+      expect(selfBroadcasts).toHaveLength(1)
+    } finally {
+      unsub()
+    }
+  } finally {
+    peerChannel.close()
+  }
+})
+
+it("survives SecurityError from restricted localStorage in api module init, bindPropertyUser, and validateCurrentProperty", async () => {
+  clearCurrentProperty()
+  const secErr = () => { throw new DOMException("Storage access denied", "SecurityError") }
+  const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(secErr)
+  const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(secErr)
+  const remSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(secErr)
+
+  try {
+    vi.resetModules()
+    const freshApi = await import("../api")
+    expect(() => freshApi.bindPropertyUser("alice@hotel.com")).not.toThrow()
+    expect(freshApi.validateCurrentProperty([{ name: "Hotel Alpha" }], "alice@hotel.com")).toBe("Hotel Alpha")
+
+    expect(() => bindPropertyUser("alice@hotel.com")).not.toThrow()
+    expect(validateCurrentProperty([{ name: "Hotel Alpha" }], "alice@hotel.com")).toBe("Hotel Alpha")
+  } finally {
+    getSpy.mockRestore()
+    setSpy.mockRestore()
+    remSpy.mockRestore()
+  }
+})
+
+it("renders Login and completes sign-in when sessionStorage and localStorage throw SecurityError", async () => {
+  const secErr = () => { throw new DOMException("Storage access denied", "SecurityError") }
+  const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(secErr)
+  const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(secErr)
+  const remSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(secErr)
+
+  try {
+    vi.stubGlobal("fetch", vi.fn((path: string) => {
+      if (path.includes("kamra.public_api.site_info")) {
+        return Promise.resolve(Response.json({
+          message: { central_login: false, paired_floor_device: false, demo_mode: false, social_logins: [] },
+        }))
+      }
+      if (path === "/api/method/login") {
+        return Promise.resolve(Response.json({ message: "Logged In" }))
+      }
+      return Promise.resolve(Response.json({ message: {} }))
+    }))
+
+    const onSuccess = vi.fn()
+    await act(async () => {
+      root.render(<Login onSuccess={onSuccess} />)
+    })
+
+    const userInput = host.querySelector<HTMLInputElement>('input[type="text"]')!
+    const passInput = host.querySelector<HTMLInputElement>('input[type="password"]')!
+    expect(userInput).not.toBeNull()
+    expect(passInput).not.toBeNull()
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(userInput, "alice@hotel.com")
+      userInput.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(passInput, "secret-123")
+      passInput.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+
+    const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    expect(submitBtn.disabled).toBe(false)
+    await act(async () => {
+      submitBtn.click()
+    })
+
+    await vi.waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledOnce()
+    })
+  } finally {
+    getSpy.mockRestore()
+    setSpy.mockRestore()
+    remSpy.mockRestore()
+  }
 })
