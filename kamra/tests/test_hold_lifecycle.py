@@ -775,7 +775,17 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 		{
 			"date": str(utils_mod.add_days(start, i)),
 			"sold": 0,
-			"sellable": len([r for r in store.get("rooms", {}).values() if r.get("property") == prop]),
+			"sellable": len(
+				[
+					r
+					for r in (
+						store.get("rooms", {}).values()
+						if isinstance(store.get("rooms"), dict)
+						else (store.get("rooms") or [])
+					)
+					if r.get("property") == prop
+				]
+			),
 			"occupancy_pct": 0.0,
 			"day_use_rooms": 0,
 		}
