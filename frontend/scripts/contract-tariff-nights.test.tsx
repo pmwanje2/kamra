@@ -73,4 +73,28 @@ describe("Contract tariff nights", () => {
     expect(host.textContent).toContain("Jan 2, 2027: USD 100.00 · UGX 365,000")
     expect(host.textContent).not.toContain("Jan 1, 2027:")
   })
+
+  it("P3-02: omits duplicate home amount and 'at 1 (date)' FX suffix when contract currency equals property currency", async () => {
+    const homeTariff = {
+      currency: "UGX",
+      nightly: 250000,
+      property_currency: "UGX",
+      fx_rate: 1,
+      fx_date: "2026-12-10",
+    }
+    await act(async () => root.render(<TariffNight tariff={homeTariff} agreed_rate={250000} />))
+    expect(host.textContent).toBe("UGX 250,000 / night")
+    expect(host.textContent).not.toContain("at 1")
+    expect(host.textContent).not.toContain("Dec 10, 2026")
+
+    const homeNights = [
+      { date: "2026-12-30", nightly: 250000, agreed_rate: 250000, item_price: "IP-1" },
+      { date: "2027-01-01", nightly: 300000, agreed_rate: 300000, item_price: "IP-2" },
+    ]
+    await act(async () => root.render(<TariffNight tariff={{ ...homeTariff, nights: homeNights }} agreed_rate={250000} />))
+    expect(host.textContent).toContain("UGX 250,000 / night")
+    expect(host.textContent).toContain("Jan 1, 2027: UGX 300,000")
+    expect(host.textContent).not.toContain("UGX 300,000 · UGX 300,000")
+    expect(host.textContent).not.toContain("at 1")
+  })
 })
