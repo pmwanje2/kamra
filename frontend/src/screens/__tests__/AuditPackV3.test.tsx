@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { REPORTS, StructuredPack, fmtDay } from "../AuditPack"
 import sharedOutletSales from "../../../../kamra/tests/fixtures/shared_outlet_sales.json"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
@@ -96,12 +96,32 @@ describe("saved Night Audit Pack versions", () => {
     expect(html).toContain(version === 1 ? "Room charges detail" : "Room charges")
     for (const day of [date, "2026-12-09", "2026-12-10"]) expect(html).toContain(version === 1 ? fmtDay(day) : day)
     expect(html).not.toMatch(/Rooms served|Billed ahead today|As at original close|Late posting/)
-    // Deliberate K-PRINT-1 update: replaces the pre-K-PRINT-1 HTML SHA-256 snapshot (which pinned
-    // table-fixed, print:[overflow-wrap:anywhere], and @page audit/wide) with semantic print checks.
+    // Structural SHA-256 pin verified byte-identical to pre-K-PRINT-1 base e42d66003 once only
+    // print-layout attributes (data-kind, data-dense, data-print-width, class, style) and the
+    // @page <style> block are stripped, preserving full DOM, column, room, date & amount pinning.
+    const stripped = html
+      .replace(/\s+(?:data-kind|data-dense|data-print-width|class|style)="[^"]*"/g, "")
+      .replace(/<style>[\s\S]*?<\/style>/g, "<style/>")
+    const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto")
+    const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(stripped))
+    const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+    expect(hex).toBe(version === 1
+      ? "9e80d3871c406fa0845c5251d07f9b431556bfd55bc8b759812e4f5fb58b5076"
+      : "d577cc4e1e746674430d7e1af71350fdc9f9af42d2b24c39f694ae35f2d0bb06")
     expect(html).not.toContain("table-fixed")
     expect(html).not.toContain("print:[overflow-wrap:anywhere]")
     expect(html).not.toMatch(/@page\s+(?:audit|wide)\b/)
     if (version === 2) expect(html).toContain('data-print-width="wide"')
+  })
+
+  it("allows translated ProofBridge settlement labels to wrap without data-kind=id", () => {
+    const html = renderToStaticMarkup(<ProofBridge proof={pack.departmental_reconciliation} currency="USD" />)
+    const doc = new DOMParser().parseFromString(html, "text/html")
+    const firstCells = [...doc.querySelectorAll("thead th:first-child, tbody td:first-child")]
+    expect(firstCells.length).toBeGreaterThan(1)
+    for (const el of firstCells) {
+      expect(el.getAttribute("data-kind")).toBeNull()
+    }
   })
   it("identifies the archived predecessor and all six carried sections", () => {
     const doc = new DOMParser().parseFromString(structured(), "text/html")

@@ -105,6 +105,31 @@ class TestCustomReportsPrintHtmlSiteless(unittest.TestCase):
 		direct_narrow = self.helpers["_page_html"]("Narrow Report", "meta", direct_narrow_body, "en")
 		self.assertNotRegex(direct_narrow, r"@page\s*\{[^}]*\bsize\s*:")
 
+	def test_audit_pack_details_has_no_sql_fstring_interpolation(self):
+		"""P1-1: frappe-sql-format-injection forbids f-strings inside frappe.db.sql(...)."""
+		src = (KAMRA / "audit_pack_details.py").read_text(encoding="utf-8")
+		tree = ast.parse(src)
+		offenders = []
+		for node in ast.walk(tree):
+			if (
+				isinstance(node, ast.Call)
+				and isinstance(node.func, ast.Attribute)
+				and node.func.attr == "sql"
+				and node.args
+				and isinstance(node.args[0], ast.JoinedStr)
+			):
+				offenders.append(node.lineno)
+		self.assertEqual(offenders, [], f"frappe.db.sql f-string found at lines {offenders}")
+
+	def test_eval_harness_excludes_print_orientation_storage_key(self):
+		"""P1-2: eval_harness whitelist audit must exclude localStorage prefix kamra.print.orientation."""
+		src = (KAMRA / "scripts" / "eval_harness.py").read_text(encoding="utf-8")
+		self.assertRegex(
+			src,
+			r"calls\s*-=\s*\{[^}]*[\"']kamra\.print\.orientation[\"']",
+			"eval_harness.py must exclude kamra.print.orientation from frontend endpoint sweep",
+		)
+
 
 try:
 	import frappe as _real_frappe
@@ -360,3 +385,54 @@ if _real_frappe is not None:
 			self.assertEqual(by_tender[(self.cashier_email, "Cash")]["home_amount"], 250000.0)
 			self.assertEqual(by_tender[("legacy.cashier@example.org", "Card")]["posted_by"], "legacy.cashier@example.org")
 			self.assertEqual(by_tender[("legacy.cashier@example.org", "Card")]["home_amount"], 100000.0)
+
+		def test_presentation_fallback_branches_and_overnight_day_use(self):
+			"""P3-7: empty room_number, empty rate_plan_name, empty full_name / NULL checked_in_by, and is_day_use=1 with nights>0."""
+			blank_room = make_room(PROP_PRINT, self.rt, "111")
+			_real_frappe.db.set_value("Room", blank_room, "room_number", "")
+			blank_rp = _real_frappe.get_doc({
+				"doctype": "Rate Plan",
+				"property": PROP_PRINT,
+				"code": "BLNK",
+				"rate_plan_name": "Temporary",
+				"is_active": 1,
+			}).insert(ignore_permissions=True).name
+			_real_frappe.db.set_value("Rate Plan", blank_rp, "rate_plan_name", "")
+			blank_user = ensure_user("blank.fullname@example.com", "Front Desk")
+			_real_frappe.db.set_value("User", blank_user, "full_name", "")
+
+			res_blank = make_reservation(
+				PROP_PRINT, self.rt, d(-1), d(1), status="Checked In",
+				room=blank_room, rate_plan=blank_rp,
+			)
+			_real_frappe.db.set_value("Reservation", res_blank.name, "checked_in_by", blank_user)
+			f_blank = guest_folio(res_blank.name)
+			_kamra_api.add_folio_charge(f_blank, "Room", "Night", 200000, gst_rate=0, stay_date=TODAY)
+
+			res_null_actor = make_reservation(
+				PROP_PRINT, self.rt, d(-1), TODAY, status="Checked In",
+				room=self.r109, rate_plan=self.rp_cp,
+			)
+			_real_frappe.db.set_value("Reservation", res_null_actor.name, {
+				"checked_in_by": None,
+				"is_day_use": 1,
+			})
+			f_null = guest_folio(res_null_actor.name)
+			_kamra_api.add_folio_charge(f_null, "Room", "Overstay night", 220000, gst_rate=0, stay_date=TODAY)
+
+			rc_rows = {r["folio"]: r for r in _details.room_charges(PROP_PRINT, TODAY)}
+			b = rc_rows[f_blank]
+			self.assertEqual(b["room"], blank_room)
+			self.assertEqual(b["rate_plan"], blank_rp)
+			self.assertEqual(b["checked_in_by"], blank_user)
+
+			n = rc_rows[f_null]
+			self.assertIsNone(n["checked_in_by"])
+
+			_real_frappe.db.set_value("Reservation", res_null_actor.name, {
+				"status": "Checked Out",
+				"check_out_business_date": TODAY,
+			})
+			co_rows = {r["name"]: r for r in _details.checked_out_settlements(PROP_PRINT, TODAY)}
+			self.assertEqual(co_rows[f_null]["nights"], 1)
+			self.assertEqual(co_rows[f_null]["stay_type"], "overnight")

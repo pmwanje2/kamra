@@ -82,4 +82,55 @@ describe("PrintOrientationControl", () => {
       await act(async () => root.unmount())
     }
   })
+
+  it("moves roving focus and selection across ArrowRight, ArrowLeft, ArrowDown, ArrowUp, Home, and End", async () => {
+    window.kamra_brand = { product: "Kamra", assistant: "Eve", white_label: false }
+    const root = createRoot(host)
+    const key = (target: Element, k: string) =>
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }))
+    try {
+      await act(async () => root.render(<PrintOrientationControl reportKey="kb-test" width="narrow" />))
+      const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+
+      radios()[0].focus()
+      expect(document.activeElement).toBe(radios()[0])
+
+      // First ArrowRight: Auto -> Landscape, focus moves to Landscape
+      await act(async () => { key(document.activeElement!, "ArrowRight") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"])
+      expect(document.activeElement).toBe(radios()[1])
+
+      // Second ArrowRight from focused Landscape -> Portrait
+      await act(async () => { key(document.activeElement!, "ArrowRight") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "true"])
+      expect(document.activeElement).toBe(radios()[2])
+
+      // ArrowDown wraps Portrait -> Auto
+      await act(async () => { key(document.activeElement!, "ArrowDown") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"])
+      expect(document.activeElement).toBe(radios()[0])
+
+      // ArrowUp wraps Auto -> Portrait
+      await act(async () => { key(document.activeElement!, "ArrowUp") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "true"])
+      expect(document.activeElement).toBe(radios()[2])
+
+      // Home -> Auto
+      await act(async () => { key(document.activeElement!, "Home") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"])
+      expect(document.activeElement).toBe(radios()[0])
+
+      // End -> Portrait
+      await act(async () => { key(document.activeElement!, "End") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "false", "true"])
+      expect(document.activeElement).toBe(radios()[2])
+
+      // ArrowLeft -> Landscape
+      await act(async () => { key(document.activeElement!, "ArrowLeft") })
+      expect(radios().map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"])
+      expect(document.activeElement).toBe(radios()[1])
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
 })
