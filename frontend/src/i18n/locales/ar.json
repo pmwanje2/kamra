@@ -8163,5 +8163,11 @@
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} إجمالي الغرف ({occupancy}%)",
   "Night of {stay} · posted {posted}": "ليلة {stay} · تاريخ القيد {posted}",
   "ERP invoice": "فاتورة النظام المحاسبي",
-  "FDN {fdn}": "الرقم الضريبي {fdn}"
+  "FDN {fdn}": "الرقم الضريبي {fdn}",
+  "Print orientation": "اتجاه الطباعة",
+  "Auto": "تلقائي",
+  "Landscape": "أفقي",
+  "Portrait": "عمودي",
+  "{product} sets the page orientation. The browser's Layout option follows it.": "يحدد {product} اتجاه الصفحة، ويتبعه خيار التخطيط في المتصفح.",
+  "Your browser's Layout option decides.": "يحدد خيار التخطيط في متصفحك ذلك."
 }

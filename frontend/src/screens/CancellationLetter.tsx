@@ -5,6 +5,7 @@ import { call } from "../lib/api"
 import { Button } from "../components/ui/button"
 import { cur, fmtAmount } from "../lib/money"
 import { formatDateTime } from "../lib/utils"
+import { printWithOrientation } from "../lib/print"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
 /** Printable cancellation confirmation - the guest's proof, with the
@@ -61,7 +62,7 @@ export default function CancellationLetter() {
           className="inline-flex items-center gap-1 text-sm text-muted-ink hover:text-ink"
         >
           <ArrowLeft className="size-4" aria-hidden />{translate(" Reservations")}</Link>
-        <Button onClick={() => window.print()}>
+        <Button onClick={() => printWithOrientation({ reportKey: "cancellation-letter", width: "narrow" })}>
           <Printer className="size-4" aria-hidden />{translate(" Print letter")}</Button>
       </div>
 

@@ -5,6 +5,7 @@ import { useParams } from "react-router-dom"
 import { frappeFetch, serverError } from "../lib/api"
 import { serverLang, useT } from "../lib/i18n"
 import { formatDate } from "../lib/utils"
+import { printWithOrientation } from "../lib/print"
 import { Button } from "../components/ui/button"
 
 type Status = "original" | "copy" | "void"
@@ -97,7 +98,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
       flushSync(() => { if (activeRef.current) setDoc(printed) })
       if (!activeRef.current) return
       setReason("")
-      window.print()
+      printWithOrientation({ reportKey: "payment-receipt", width: "narrow", delayMs: 0 })
       if (!activeRef.current) return
       setDoc(prev => prev && ({ ...prev, header: { ...prev.header,
         status: printed.header.status === "void" ? "void" : "copy", revision: printed.header.revision + 1 } }))
@@ -108,7 +109,7 @@ function ReceiptPage({ folio, payment }: { folio: string; payment: string }) {
     } finally { if (activeRef.current) setBusy(false) }
   }
   return <main className="mx-auto max-w-3xl p-4 text-ink print:p-0">
-    <style>{thermal ? "@page { size: auto; margin: 0 }" : "@page { size: A4; margin: 15mm }"}</style>
+    <style>{thermal ? "@page { size: auto; margin: 0 }" : "@page { margin: 15mm }"}</style>
     <div className="mb-4 flex flex-wrap items-end justify-end gap-3 print:hidden">
       <BillingActions folio={folio} documents={billing?.receipts?.filter(d => d.name === header.receipt_no && (!d.payment || d.payment === payment)) ?? []}
         reason={reason} onIssued={() => void refreshReceipt()} />

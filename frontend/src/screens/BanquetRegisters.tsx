@@ -13,6 +13,8 @@ import { Download, Printer, ScrollText } from "lucide-react"
 import { banquet, type BanquetRegister, type RegisterRollup } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
+import { PrintOrientationControl } from "../components/PrintOrientationControl"
+import { printWithOrientation, type PrintWidth } from "../lib/print"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import {
   Empty,
@@ -89,6 +91,8 @@ export default function BanquetRegisters() {
     URL.revokeObjectURL(url)
   }
 
+  const printWidth: PrintWidth = reg === "sales" || reg === "receipts" ? "narrow" : "wide"
+
   return (
     <Card>
       <CardHeader className="print:hidden">
@@ -100,6 +104,7 @@ export default function BanquetRegisters() {
           <p className="mt-0.5 text-xs text-muted-ink">{translate("Pick the period once - every book is a tab away.")}</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
+          <PrintOrientationControl reportKey="banquet-registers" width={printWidth} />
           <Field label={translate("From")}>
             <input
               type="date"
@@ -118,7 +123,7 @@ export default function BanquetRegisters() {
           </Field>
           <Button variant="outline" onClick={exportCsv} disabled={!data?.rows.length}>
             <Download className="size-4" />{translate("CSV")}</Button>
-          <Button variant="outline" onClick={() => window.print()}>
+          <Button variant="outline" onClick={() => printWithOrientation({ reportKey: "banquet-registers", width: printWidth })}>
             <Printer className="size-4" />{translate("Print")}</Button>
         </div>
       </CardHeader>

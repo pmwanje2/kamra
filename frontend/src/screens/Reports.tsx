@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { BasisBadge, DepartmentTable, KpiCard, OutletSalesTable, ReconciliationDrawer, RevenueBridge, TrendTable, type TrendDay } from "../components/analytics"
 import type { OutletSalesRow, PeriodPayload } from "../types/analytics"
@@ -12,6 +12,8 @@ import { cur, fmtAmount, roundMoney } from "../lib/money"
 import { useT, serverLang, t as translate } from "../lib/i18n"
 import { useAuth } from "../lib/auth"
 import { SERVICE_ROLE } from "../lib/brand"
+import { PrintOrientationControl } from "../components/PrintOrientationControl"
+import { measureWidth, printWithOrientation, type PrintWidth } from "../lib/print"
 
 const VOID_REPORT_ROLES = ["Finance", "Hotel Admin", "System Manager", "Administrator"]
 const EDIT_ROLES = ["Finance", "Hotel Admin", "System Manager", "Administrator"]
@@ -1053,16 +1055,22 @@ function FlashPanel(props: {
   t: (k: string, vars?: Record<string, string | number>) => string
 }) {
   const { d, date, setDate, from, setFrom, t } = props
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [printWidth, setPrintWidth] = useState<PrintWidth>("narrow")
+  useEffect(() => {
+    if (rootRef.current) setPrintWidth(measureWidth(rootRef.current))
+  }, [d, date, from])
   if (!d) return <p className="py-10 text-center text-muted-ink">{t("Loading…")}</p>
   const day = d.periods?.today
   const todayData = d.today
   const ranged = !!d.from_date && d.from_date !== d.date
 
   return (
-    <div>
+    <div ref={rootRef}>
       {d.outlet_warning && <p role="status">{d.outlet_warning.message}</p>}
       <p className="mb-2 text-sm">{t("Report date")} · {formatDate(d.report_date ?? day?.to_date)} · {t("Business date")} · {formatDate(d.business_date)} · <strong>{day ? <BasisBadge status={day.status} /> : d.basis === "actual" ? t("Actual") : t("Projected")}</strong></p>
-      <div className="mb-4 flex flex-wrap justify-end gap-2 print:hidden">
+      <div className="mb-4 flex flex-wrap items-start justify-end gap-2 print:hidden">
+        <PrintOrientationControl reportKey="reports" width={printWidth} />
         <input
           type="date"
           aria-label={t("From")}
@@ -1079,7 +1087,7 @@ function FlashPanel(props: {
           value={date}
           onChange={(e) => e.target.value && setDate(e.target.value)}
         />
-        <Button variant="outline" onClick={() => window.print()}>
+        <Button variant="outline" onClick={() => printWithOrientation({ reportKey: "reports", root: rootRef.current ?? undefined })}>
           <Printer className="size-4" aria-hidden /> {t("Print")}
         </Button>
       </div>

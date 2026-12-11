@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button"
 import { fmtMoney, moneyLocale } from "../lib/money"
 import { currencyText, formatFxRate } from "../components/ContractTariff"
 import { serverError } from "../lib/resource"
+import { printWithOrientation } from "../lib/print"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
 /** Printable quotation / proforma for one booking - the GroupQuotation
@@ -124,7 +125,7 @@ export default function BookingQuotation() {
             title={d.email_to ?? translate("No email address on record for the booker.")}>
             <Mail className="size-4" aria-hidden />{sending ? translate("Sending…") : translate("Email to guest")}
           </Button>
-          <Button onClick={() => window.print()}>
+          <Button onClick={() => printWithOrientation({ reportKey: "booking-quotation", width: "narrow" })}>
             <Printer className="size-4" aria-hidden />{translate("Print / Save as PDF")}
           </Button>
         </div>

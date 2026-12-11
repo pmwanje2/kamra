@@ -5,6 +5,7 @@ import { t } from "../../lib/i18n"
 import { reconcilingItems, completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
 import { getLang } from "../../lib/dir"
+import type { PrintWidth } from "../../lib/print"
 import { RevenueBridge } from "../analytics/RevenueBridge"
 import { OutletSalesTable } from "../analytics/OutletSalesTable"
 import type { PeriodPayload } from "../../types/analytics"
@@ -191,7 +192,7 @@ export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}
   const rows = proof.bridge_rows ?? fields.filter(([key]) => proof[key] != null)
     .map(([key, name, side]) => ({name, side, amount: proof[key]}))
   return <Table title="Settlement" rows={rows.map((row: Pack) => ({...row, name: t(row.name)}))}
-    fields="name side amount" currency={currency} />
+    fields="name side amount" currency={currency} kindOverrides={{ name: undefined }} />
 }
 
 function OriginalSections({p}: {p: Pack}) {
@@ -322,7 +323,27 @@ const monetary = new Set((
   "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms lhs rhs payments pass_through city_transfers " +
   "city_receipts write_offs delta_g delta_a delta_d delta_x delta_k net_ledger_movement movement house_postings allowance expected_fx counted_fx variance_fx"
 ).split(" "))
+const FIELD_KIND: Record<string, "money" | "number" | "date" | "id" | "code"> = {
+  // money
+  standard_rate: "money", booked_rate: "money", posted_rate: "money", posting_variance: "money", tax: "money", vat: "money",
+  standard_total: "money", room_revenue: "money", room_revenue_base: "money", adjustment: "money", discount: "money",
+  extras: "money", levy: "money", outlet_transfers: "money", tips: "money", opening: "money", other: "money",
+  total_charged: "money", payment: "money", balance: "money", net: "money", gross: "money", fx_amount: "money",
+  home_amount: "money", amount: "money", total: "money", identity_variance: "money",
+  // number
+  nights: "number", rack_variance_pct: "number", variance_pct: "number", exchange_rate: "number", count: "number",
+  // date
+  stay_date: "date", arrival: "date", departure: "date", posting_date: "date", posted_at: "date",
+  // id
+  name: "id", reservation: "id", folio: "id", invoice_number: "id", receipt: "id", reference: "id", session: "id", room: "id",
+  // code
+  currency: "code", type: "code",
+}
+function fieldKind(key: string): "money" | "number" | "date" | "id" | "code" | undefined {
+  return FIELD_KIND[key] ?? (monetary.has(key) ? "money" : undefined)
+}
 function cell(key: string, value: unknown, currency: string, row: Pack, precision?: number): ReactNode {
+  if (key === "nights" && row.stay_type === "day_use") return t("Day use")
   if (value == null) return "—"
   if (key === "status")
     return ["Closed", "Open"].includes(String(value)) ? t(String(value)) : status(String(value))
@@ -337,22 +358,25 @@ function cell(key: string, value: unknown, currency: string, row: Pack, precisio
   }
   return key === "type" ? name(String(value)) : String(value)
 }
-function Table({ title, rows = [], fields, currency, precision, localizedTitle }: {
-  title: string; localizedTitle?: boolean; rows?: Pack[]; fields: string; currency?: string; precision?: number
+function Table({ title, rows = [], fields, currency, precision, localizedTitle, kindOverrides }: {
+  title: string; localizedTitle?: boolean; rows?: Pack[]; fields: string; currency?: string; precision?: number;
+  kindOverrides?: Record<string, "money" | "number" | "date" | "id" | "code" | undefined>
 }) {
   const packCurrency = useContext(Currency)
   if (!rows.length) return null
   const keys = fields.split(" ").filter((k) => rows.some((r) => k in r))
   if (!keys.length) return null
+  const dense = keys.length >= 14
+  const kindFor = (k: string) => (kindOverrides && k in kindOverrides ? kindOverrides[k] : fieldKind(k))
   return (
     <div className="audit-block">
       <h4>{localizedTitle ? title : t(title)}</h4>
       <div className="audit-scroll">
-        <table>
+        <table data-dense={dense ? "" : undefined}>
           <thead>
             <tr>
               {keys.map((k) => (
-                <th key={k}>{name(k)}</th>
+                <th key={k} data-kind={kindFor(k)}>{name(k)}</th>
               ))}
             </tr>
           </thead>
@@ -360,7 +384,7 @@ function Table({ title, rows = [], fields, currency, precision, localizedTitle }
             {rows.map((r, i) => (
               <tr key={i}>
                 {keys.map((k) => (
-                  <td key={k}>{cell(k, r[k], currency || packCurrency, r, precision)}</td>
+                  <td key={k} data-kind={kindFor(k)}>{cell(k, r[k], currency || packCurrency, r, precision)}</td>
                 ))}
               </tr>
             ))}
@@ -968,6 +992,12 @@ function standaloneWithoutOutlets(p: Pack) {
   )
 }
 export const structuredTitles = ["Night Audit", "POS & Outlets", "Manager's Report", "Reconciliation Proof"]
+export const sheetPrintWidth: Record<string, PrintWidth> = {
+  "Night Audit": "wide",
+  "POS & Outlets": "wide",
+  "Manager's Report": "narrow",
+  "Reconciliation Proof": "wide",
+}
 const sources = [
   ["room_status", "room_charges", "checked_out_settlements", "pms_sales_by_type", "receipt_detail"],
   ["pos_audit", "cashier_sessions"],
@@ -979,28 +1009,7 @@ const hasRows = (v: unknown): boolean =>
     ? v.length > 0
     : !!v && typeof v === "object" && Object.values(v).some((x) => typeof x === "number" || (typeof x === "string" && x.length > 0) || hasRows(x))
 
-// CSS string escapes also prevent user-controlled names from terminating the style element.
-function quoted(value: string) {
-  return '"' + value.replace(/["\\<>\u0000-\u001f]/g, (c) => "\\" + c.charCodeAt(0).toString(16) + " ") + '"'
-}
-export function StructuredPack({
-  p,
-  printedBy,
-  audit,
-  renderGL,
-  selected,
-  showRevision = true,
-  printedAt = new Date(),
-}: {
-  p: Pack
-  printedBy: string
-  audit?: string
-  showRevision?: boolean
-  renderGL: (gl: Pack, currency: string) => ReactNode
-  selected?: number
-  printedAt?: Date
-}) {
-  if (p.figures_hidden) return <p>{t("Detail withheld for your role")}</p>
+function activeStructuredSheets(p: Pack, selected?: number): boolean[] {
   const periods: Pack[] = p.audit_report?.periods || []
   const active = [
     !!savedPeriod(p)?.rooms || !!(p.version >= 3 && p.billed_ahead_charges?.length) || revisionPack(p) || sources[0].some((k) => hasRows(p[k])),
@@ -1031,6 +1040,42 @@ export function StructuredPack({
   sources.forEach((keys, i) => {
     if (keys.some((k) => p.errors?.[k])) active[i] = true
   })
+  return active
+}
+
+export function structuredPrintWidth(p: Pack, selected?: number): PrintWidth {
+  if (p.figures_hidden) return "narrow"
+  if (selected != null) return sheetPrintWidth[structuredTitles[selected]] ?? "narrow"
+  const active = activeStructuredSheets(p)
+  const first = Math.max(0, active.indexOf(true))
+  return structuredTitles.some((title, i) => (active[i] || first === i) && sheetPrintWidth[title] === "wide")
+    ? "wide"
+    : "narrow"
+}
+
+// CSS string escapes also prevent user-controlled names from terminating the style element.
+function quoted(value: string) {
+  return '"' + value.replace(/["\\<>\u0000-\u001f]/g, (c) => "\\" + c.charCodeAt(0).toString(16) + " ") + '"'
+}
+export function StructuredPack({
+  p,
+  printedBy,
+  audit,
+  renderGL,
+  selected,
+  showRevision = true,
+  printedAt = new Date(),
+}: {
+  p: Pack
+  printedBy: string
+  audit?: string
+  showRevision?: boolean
+  renderGL: (gl: Pack, currency: string) => ReactNode
+  selected?: number
+  printedAt?: Date
+}) {
+  if (p.figures_hidden) return <p>{t("Detail withheld for your role")}</p>
+  const active = activeStructuredSheets(p, selected)
   const nil = structuredTitles.filter((_, i) => !active[i])
   const first = selected ?? Math.max(0, active.indexOf(true))
   const stamp = t("Printed on {when} by {user}", {
@@ -1048,11 +1093,11 @@ export function StructuredPack({
   return (
     <Currency.Provider value={p.currency}>
       <div className="structured-pack">
-        <style>{"@page audit {" + footer + "} @page wide {" + footer + "}"}</style>
+        <style>{"@page {" + footer + "}"}</style>
         {structuredTitles.map((title, i) => {
           if ((selected != null && i !== selected) || (!active[i] && first !== i)) return null
           return (
-            <section className={"structured-sheet " + ([1, 2].includes(i) ? "wide" : "portrait")} key={title}>
+            <section className="structured-sheet" data-print-width={sheetPrintWidth[title]} key={title}>
               <header>
                 <span>
                   {p.property_name} · {p.business_date} · {p.currency}

@@ -9,6 +9,7 @@ import { chargesTax, cur, fmtAmount, locale, taxLabel, useLocale } from "../lib/
 import { serverError } from "../lib/resource"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { cn } from "../lib/utils"
+import { printWithOrientation } from "../lib/print"
 import RoomChangeDialog from "../components/RoomChangeDialog"
 
 
@@ -625,7 +626,7 @@ export default function RegistrationCard() {
               <Receipt className="size-4" aria-hidden /> {t("Open bill")}
             </Link>
           )}
-          <Button onClick={() => window.print()}>
+          <Button onClick={() => printWithOrientation({ reportKey: "registration-card", width: "narrow" })}>
             <Printer className="size-4" aria-hidden /> {t("Print GRC")}
           </Button>
         </div>

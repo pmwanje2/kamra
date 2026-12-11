@@ -1665,5 +1665,12 @@
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} total kamar ({occupancy}%)",
   "Night of {stay} · posted {posted}": "Malam {stay} · dicatat {posted}",
   "ERP invoice": "Faktur ERP",
-  "FDN {fdn}": "FDN {fdn}"
+  "FDN {fdn}": "FDN {fdn}",
+  "Day use": "Pemakaian siang",
+  "Print orientation": "Orientasi cetak",
+  "Auto": "Otomatis",
+  "Landscape": "Lanskap",
+  "Portrait": "Potret",
+  "{product} sets the page orientation. The browser's Layout option follows it.": "{product} menetapkan orientasi halaman. Opsi Tata letak di browser mengikutinya.",
+  "Your browser's Layout option decides.": "Opsi Tata letak di browser Anda yang menentukan."
 }

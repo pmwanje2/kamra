@@ -9,6 +9,8 @@ import { Printer, Search } from "lucide-react"
 import { call, getCurrentProperty } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
+import { PrintOrientationControl } from "../components/PrintOrientationControl"
+import { printWithOrientation } from "../lib/print"
 import { useT, t as translate } from "../lib/i18n"
 
 
@@ -107,7 +109,8 @@ export default function VoidAllowanceReport() {
             value={to}
             onChange={(e) => setTo(e.target.value)}
           />
-          <Button variant="outline" onClick={() => window.print()}>
+          <PrintOrientationControl reportKey="void-allowance" width="narrow" />
+          <Button variant="outline" onClick={() => printWithOrientation({ reportKey: "void-allowance", width: "narrow" })}>
             <Printer className="size-4" aria-hidden /> {t("Print")}
           </Button>
         </div>

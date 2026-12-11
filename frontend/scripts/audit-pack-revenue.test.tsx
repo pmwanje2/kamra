@@ -274,7 +274,7 @@ it.each([1, 3])("itemizes a closed card count on sheet %i", index => {
     expected_cash: 10, counted_cash: 10, payment_modes: [{mode: "Card", expected: 100, counted: 93, difference: 0}]}],
     pos_audit: {status: "Balanced", till_variance: [], till_reconciliation: [{mode: "Card", direct_tenders: 100, expected: 100, difference: 0}]}})
   expect(html).toContain(">Out of Balance<")
-  expect(html).toContain("<td>Shift B</td><td>Card</td><td>100.00</td><td>93.00</td><td>-7.00</td>")
+  expect(html).toContain('<td data-kind="id">Shift B</td><td>Card</td><td data-kind="money">100.00</td><td data-kind="money">93.00</td><td data-kind="money">-7.00</td>')
 })
 
 it.each([1, 3])("shows a reconciled short tender alongside an uncounted drawer on sheet %i", index => {
@@ -316,7 +316,7 @@ it("prints the GL tie-out's saved precision in the proof total", () => {
   })
   const html = sheet(3, {currency: "UGX", gl_control_tieout: {currency: "UGX", precision: 2,
     total_variance: 0.01, tolerance: 0.01, in_balance: true, status: "Balanced", controls}})
-  expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.01</td>")
+  expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain('<td data-kind="money">0.01</td>')
 })
 
 it("describes empty outlet activity on the POS sheet", () => {
@@ -336,7 +336,7 @@ function savedVariance(subledger: number, gl: number, variance: number) {
 
 it("prints the historical two-decimal proof total in a UGX pack", () => {
   const html = sheet(3, {currency: "UGX", gl_control_tieout: savedVariance(0, 0.01, 0.01)})
-  expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.01</td>")
+  expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain('<td data-kind="money">0.01</td>')
 })
 
 it("verifies and prints a saved USD variance when the display uses whole dollars", () => {
@@ -347,7 +347,7 @@ it("verifies and prints a saved USD variance when the display uses whole dollars
     const tieOut = {...savedVariance(0.40, 0.60, 0.20), currency: "USD"}
     expect(completeTieOut(tieOut)).toBe(true)
     const html = sheet(3, {currency: "USD", gl_control_tieout: tieOut})
-    expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain("<td>0.20</td>")
+    expect(html.split("<h4>Total variance</h4>")[1]?.split("</table>")[0]).toContain('<td data-kind="money">0.20</td>')
     expect(html).toContain(">0.60<")
   } finally {
     settings.currency_decimals = previous
@@ -365,7 +365,7 @@ it("preserves a closed card shortage when USD displays whole dollars", () => {
       pos_audit: {status: "Out of Balance", till_variance: [{session: "Shift B", ...card}]},
     })
     expect(html.match(/>(Balanced|Out of Balance)</g)).toEqual([">Out of Balance<"])
-    expect(html).toContain("<td>Card</td><td>0.60</td><td>0.40</td><td>-0.20</td>")
+    expect(html).toContain('<td>Card</td><td data-kind="money">0.60</td><td data-kind="money">0.40</td><td data-kind="money">-0.20</td>')
   } finally {
     settings.currency_decimals = previous
   }

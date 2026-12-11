@@ -13,7 +13,7 @@ const exists = (rel) => fs.existsSync(new URL(`../src/${rel}`, import.meta.url))
 assert.ok(exists("screens/BookingQuotation.tsx"), "screens/BookingQuotation.tsx renders one booking's quotation")
 const screen = read("screens/BookingQuotation.tsx")
 assert.ok(screen.includes('"kamra.api.booking_quotation"'), "the quotation reads kamra.api.booking_quotation")
-assert.ok(screen.includes("window.print()"), "Print / Save as PDF uses the browser's print, like GroupQuotation")
+assert.ok(screen.includes("printWithOrientation("), "Print / Save as PDF uses the shared print helper, like GroupQuotation")
 assert.ok(screen.includes('"kamra.api.email_booking_quotation"'), "Email to guest calls kamra.api.email_booking_quotation")
 
 // the email goes to the address on record only: the screen sends the booking, never an address

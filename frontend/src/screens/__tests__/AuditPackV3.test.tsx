@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { REPORTS, StructuredPack } from "../AuditPack"
+import { REPORTS, StructuredPack, fmtDay } from "../AuditPack"
 import sharedOutletSales from "../../../../kamra/tests/fixtures/shared_outlet_sales.json"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
 
@@ -94,14 +94,41 @@ describe("saved Night Audit Pack versions", () => {
   it.each([1, 2])("preserves historical room charges for version %s", async version => {
     const html = version === 1 ? report("occupancy", version) : structured(version)
     expect(html).toContain(version === 1 ? "Room charges detail" : "Room charges")
-    // Complete fixture markup captured from K-U0 at fc3717e0, with a fixed print timestamp.
+    for (const day of [date, "2026-12-09", "2026-12-10"]) expect(html).toContain(version === 1 ? fmtDay(day) : day)
+    expect(html).not.toMatch(/Rooms served|Billed ahead today|As at original close|Late posting/)
+    // Structural SHA-256 pin verified byte-identical to pre-K-PRINT-1 base e42d66003 once only
+    // print-layout attributes (data-kind, data-dense, data-print-width, class, style) and the
+    // @page <style> block are stripped, preserving full DOM, column, room, date & amount pinning.
+    const stripped = html
+      .replace(/\s+(?:data-kind|data-dense|data-print-width|class|style)="[^"]*"/g, "")
+      .replace(/<style>[\s\S]*?<\/style>/g, "<style/>")
     const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto")
-    const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(html))
+    const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(stripped))
     const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
     expect(hex).toBe(version === 1
-      ? "70efa97afdf62791393c552734a3a802b808904e4080de8e10d6b08df59a1331"
-      : "5c5fe4dc5bd20e033e3a18115e60b73b977dad1870b266c196571a2646dd1dab")
-    expect(html).not.toMatch(/Rooms served|Billed ahead today|As at original close|Late posting/)
+      ? "9e80d3871c406fa0845c5251d07f9b431556bfd55bc8b759812e4f5fb58b5076"
+      : "d577cc4e1e746674430d7e1af71350fdc9f9af42d2b24c39f694ae35f2d0bb06")
+    // Full head-markup SHA-256 pin (Opus R2 P3-A) keeps all remaining classes (text-end,
+    // tabular-nums, etc.) and inline --table-min styles pinned against regressions.
+    const fullDigest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(html))
+    const fullHex = Array.from(new Uint8Array(fullDigest), byte => byte.toString(16).padStart(2, "0")).join("")
+    expect(fullHex).toBe(version === 1
+      ? "cdb44253828ba5714e07a7bd72d0924e199d3247a1070ede6d38e6b155f5188e"
+      : "609edf79f6ceebf64c495ce6384ac9b2622f95426ea0cc77f49a402322f7c532")
+    expect(html).not.toContain("table-fixed")
+    expect(html).not.toContain("print:[overflow-wrap:anywhere]")
+    expect(html).not.toMatch(/@page\s+(?:audit|wide)\b/)
+    if (version === 2) expect(html).toContain('data-print-width="wide"')
+  })
+
+  it("allows translated ProofBridge settlement labels to wrap without data-kind=id", () => {
+    const html = renderToStaticMarkup(<ProofBridge proof={pack.departmental_reconciliation} currency="USD" />)
+    const doc = new DOMParser().parseFromString(html, "text/html")
+    const firstCells = [...doc.querySelectorAll("thead th:first-child, tbody td:first-child")]
+    expect(firstCells.length).toBeGreaterThan(1)
+    for (const el of firstCells) {
+      expect(el.getAttribute("data-kind")).toBeNull()
+    }
   })
   it("identifies the archived predecessor and all six carried sections", () => {
     const doc = new DOMParser().parseFromString(structured(), "text/html")

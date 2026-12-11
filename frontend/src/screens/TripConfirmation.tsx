@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom"
 import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
+import { printWithOrientation } from "../lib/print"
 import { fmtAmount } from "../lib/money"
 import { useT } from "../lib/i18n"
 import type { Itinerary } from "./CRS"
@@ -35,7 +36,7 @@ export default function TripConfirmation() {
         <Link to="/crs" className="inline-flex items-center gap-1 text-sm text-muted-ink hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden />{t("Central reservations")}
         </Link>
-        <Button onClick={() => window.print()}>
+        <Button onClick={() => printWithOrientation({ reportKey: "trip-confirmation", width: "narrow" })}>
           <Printer className="size-4" aria-hidden />{t("Print")}
         </Button>
       </div>

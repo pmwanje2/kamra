@@ -148,26 +148,44 @@ def room_charges(property, bd, *, billed_ahead=False):
 	date_filter = (f"fc.posting_date=%(d)s AND {service_date}>%(d)s" if billed_ahead
 	               else f"{service_date}=%(d)s")
 	return frappe.db.sql("""
-		SELECT COALESCE(fc.stay_date,fc.posting_date) AS stay_date, GROUP_CONCAT(DISTINCT f.name) AS folio,
-		       r.name AS reservation, COALESCE(NULLIF(MAX(fc.share_room),''),r.room) AS room,
-		       r.guest_name, r.checked_in_by, n.base_rate AS standard_rate, n.rate AS booked_rate,
-		       r.source, r.company, r.rate_plan, r.rate_category,
-		       ROUND((n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 4) AS rack_variance_pct,
-		       SUM(fc.amount) - n.rate AS posting_variance, SUM(fc.amount) AS posted_rate, SUM(fc.gst_amount) AS tax, SUM(fc.total) AS total,
-		       SUM(IF(fc.posting_date=%(d)s, fc.total, 0)) AS billed_today,
-		       MAX(fc.amount != 0 AND IFNULL(fc.gst_amount,0)=0) AS has_untaxed_charge,
-		       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
-		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
-		LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
-		  AND r.property=f.property
-		LEFT JOIN `tabReservation Night Rate` n ON n.parent=r.name AND n.stay_date=COALESCE(fc.stay_date,fc.posting_date)
-		WHERE f.property=%(p)s AND """ + date_filter + """ AND fc.charge_type='Room'
-		  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
-		  AND NOT EXISTS (
-		      SELECT 1 FROM `tabFolio Charge` v
-		      WHERE v.parent=fc.parent AND v.reversal_of=fc.name AND v.posting_date<=%(d)s)
-		GROUP BY COALESCE(r.name,f.name), COALESCE(fc.stay_date,fc.posting_date)
-		ORDER BY r.room, stay_date""", {"p": property, "d": bd}, as_dict=True)
+		SELECT rc.stay_date, rc.folio, rc.reservation,
+		       COALESCE(NULLIF(rm.room_number, ''), rc.room_id) AS room,
+		       rc.room_id,
+		       rc.guest_name,
+		       COALESCE(NULLIF(u.full_name, ''), rc.checked_in_by_id) AS checked_in_by,
+		       rc.checked_in_by_id,
+		       rc.standard_rate, rc.booked_rate, rc.source, rc.company,
+		       COALESCE(NULLIF(rp.rate_plan_name, ''), rc.rate_plan_id) AS rate_plan,
+		       rc.rate_plan_id,
+		       rc.rate_category, rc.rack_variance_pct, rc.posting_variance,
+		       rc.posted_rate, rc.tax, rc.total, rc.billed_today,
+		       rc.has_untaxed_charge, rc.variance_pct
+		FROM (
+			SELECT COALESCE(fc.stay_date,fc.posting_date) AS stay_date, GROUP_CONCAT(DISTINCT f.name) AS folio,
+			       r.name AS reservation, COALESCE(NULLIF(MAX(fc.share_room),''),r.room) AS room_id,
+			       r.room AS order_room,
+			       r.guest_name, r.checked_in_by AS checked_in_by_id, n.base_rate AS standard_rate, n.rate AS booked_rate,
+			       r.source, r.company, r.rate_plan AS rate_plan_id, r.rate_category,
+			       ROUND((n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 4) AS rack_variance_pct,
+			       SUM(fc.amount) - n.rate AS posting_variance, SUM(fc.amount) AS posted_rate, SUM(fc.gst_amount) AS tax, SUM(fc.total) AS total,
+			       SUM(IF(fc.posting_date=%(d)s, fc.total, 0)) AS billed_today,
+			       MAX(fc.amount != 0 AND IFNULL(fc.gst_amount,0)=0) AS has_untaxed_charge,
+			       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
+			FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+			LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
+			  AND r.property=f.property
+			LEFT JOIN `tabReservation Night Rate` n ON n.parent=r.name AND n.stay_date=COALESCE(fc.stay_date,fc.posting_date)
+			WHERE f.property=%(p)s AND """ + date_filter + """ AND fc.charge_type='Room'
+			  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
+			  AND NOT EXISTS (
+			      SELECT 1 FROM `tabFolio Charge` v
+			      WHERE v.parent=fc.parent AND v.reversal_of=fc.name AND v.posting_date<=%(d)s)
+			GROUP BY COALESCE(r.name,f.name), COALESCE(fc.stay_date,fc.posting_date)
+		) rc
+		LEFT JOIN `tabRoom` rm ON rm.name = rc.room_id
+		LEFT JOIN `tabRate Plan` rp ON rp.name = rc.rate_plan_id
+		LEFT JOIN `tabUser` u ON u.name = rc.checked_in_by_id
+		ORDER BY rc.order_room, rc.stay_date""", {"p": property, "d": bd}, as_dict=True)
 
 
 def pack_warnings(property, bd, pack, inclusive):
@@ -213,24 +231,35 @@ def pack_warnings(property, bd, pack, inclusive):
 
 
 def checked_out_settlements(property, bd):
+	si_expr = "f.sales_invoice" if frappe.get_meta("Folio").has_field("sales_invoice") else "NULL"
 	rows = frappe.db.sql("""
-		SELECT r.name AS reservation, r.room, r.guest_name, r.check_in_date AS arrival,
+		SELECT r.name AS reservation,
+		       COALESCE(NULLIF(rm.room_number, ''), r.room) AS room,
+		       r.room AS room_id,
+		       r.guest_name, r.check_in_date AS arrival,
 		       COALESCE(r.check_out_business_date,r.check_out_date) AS departure,
-		       f.name, f.invoice_number, f.tax_total AS tax, f.balance, f.payments_total AS payment,
+		       IFNULL(r.is_day_use, 0) AS is_day_use,
+		       f.name,
+		       COALESCE(NULLIF(f.invoice_number, ''), """ + si_expr + """) AS invoice_number,
+		       f.tax_total AS tax, f.balance, f.payments_total AS payment,
 		       SUM(CASE WHEN c.charge_type IN ('Room','Rate Adjustment') THEN c.amount ELSE 0 END) AS room_revenue,
 		       SUM(CASE WHEN c.charge_type='Room' THEN c.amount ELSE 0 END) AS room_revenue_base,
 		       SUM(CASE WHEN c.charge_type='Rate Adjustment' THEN c.amount ELSE 0 END) AS adjustment,
 		       SUM(CASE WHEN c.charge_type IN ('Allowance','Discount') THEN c.amount ELSE 0 END) AS discount,
 		       SUM(CASE WHEN c.charge_type NOT IN ('Room','Rate Adjustment','Allowance','Discount')
 		                THEN c.amount ELSE 0 END) AS extras
-		FROM `tabReservation` r LEFT JOIN `tabFolio` f ON f.reservation=r.name AND f.property=r.property
+		FROM `tabReservation` r
+		LEFT JOIN `tabRoom` rm ON rm.name = r.room
+		LEFT JOIN `tabFolio` f ON f.reservation=r.name AND f.property=r.property
 		  AND NOT (f.folio_type='Group' AND IFNULL(f.group_booking,'')!='')
 		LEFT JOIN `tabFolio Charge` c ON c.parent=f.name
 		WHERE r.status='Checked Out' AND r.property=%(p)s AND COALESCE(r.check_out_business_date,r.check_out_date)=%(d)s
 		GROUP BY r.name, f.name ORDER BY r.room, f.name""", {"p": property, "d": bd}, as_dict=True)
 	project_settlement_balances([r for r in rows if r.name], property)
 	for row in rows:
-		row["nights"] = (getdate(row.departure) - getdate(row.arrival)).days
+		nights = (getdate(row.departure) - getdate(row.arrival)).days
+		row["nights"] = nights
+		row["stay_type"] = "day_use" if row.pop("is_day_use", 0) and nights == 0 else "overnight"
 	return rows
 
 
@@ -372,6 +401,19 @@ def period_receipt_currencies(property, start, end, collection_modes):
 	return rows
 
 
+def _user_full_names(user_ids) -> dict[str, str]:
+	ids = sorted({u for u in user_ids if u})
+	if not ids:
+		return {}
+	return {
+		name: full_name
+		for name, full_name in frappe.db.sql(
+			"SELECT name, full_name FROM `tabUser` WHERE name IN %s", (tuple(ids),)
+		)
+		if full_name
+	}
+
+
 def receipt_detail(property, bd):
 	from decimal import Decimal
 	from kamra.masters import payment_tender_type
@@ -379,16 +421,24 @@ def receipt_detail(property, bd):
 	rows = _desk_receipts(property, bd)
 	credit = {mode for mode in {r.mode for r in rows} if payment_tender_type(mode, property) == "Company Credit"}
 	rows = [r for r in rows if r.mode not in credit]
+	names = _user_full_names(u for r in rows for u in (r.posted_by, r.received_by))
 	cashier, currency, tendered = defaultdict(Decimal), defaultdict(Decimal), defaultdict(Decimal)
 	for row in rows:
+		posted_id = row.posted_by
+		received_id = row.received_by
+		row["posted_by_id"] = posted_id
+		row["received_by_id"] = received_id
+		row["posted_by"] = names.get(posted_id) or posted_id
+		row["received_by"] = names.get(received_id) or received_id
 		amount = Decimal(str(row.home_amount))
-		cashier[row.received_by, row.mode] += amount
+		cashier[received_id, row.mode] += amount
 		key = (row.mode, row.currency)
 		currency[key] += amount
 		tendered[key] += Decimal(str(row.fx_amount or amount))
 	return {"receipts": rows,
-	        "by_cashier_tender": [{"posted_by": user, "mode": mode, "home_amount": float(total)}
-	                             for (user, mode), total in cashier.items()],
+	        "by_cashier_tender": [{"posted_by": names.get(user_id) or user_id, "posted_by_id": user_id,
+	                               "mode": mode, "home_amount": float(total)}
+	                              for (user_id, mode), total in cashier.items()],
 	        "by_tender_currency": [{"mode": mode, "currency": curr, "fx_amount": float(tendered[mode, curr]),
 	                                "home_amount": float(total)} for (mode, curr), total in currency.items()]}
 
