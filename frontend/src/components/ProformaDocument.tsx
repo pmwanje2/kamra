@@ -9,6 +9,7 @@ import { DocumentLetterhead, type LetterheadProperty } from "./DocumentLetterhea
 
 interface EstimateLine {
   posting_date: string
+  stay_date?: string | null
   description?: string | null
   charge_type?: string
   total: number
@@ -86,7 +87,7 @@ export function ProformaDocument({ payload, canDeliver = payload.invoice.can_del
     </section>
     <table className="w-full text-start text-sm">
       <thead><tr><th className="text-start">{t("Date")}</th><th className="text-start">{t("Description")}</th><th className="text-end">{t("Amount")}</th></tr></thead>
-      <tbody>{lines.map((line, i) => <tr key={i} className="border-t border-line"><td>{formatDate(line.posting_date)}</td>
+      <tbody>{lines.map((line, i) => <tr key={i} className="border-t border-line"><td>{formatDate(line.stay_date || line.posting_date)}</td>
         <td>{line.description || line.charge_type}{i >= posted.length && <small className="ms-2 text-muted-ink">{t("Projected")}</small>}</td><td className="text-end tabular-nums">{amount(line.total)}</td></tr>)}</tbody>
     </table>
     <section><h2 className="font-semibold">{t("Deposits and payments received")}</h2>

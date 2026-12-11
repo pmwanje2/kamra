@@ -30,7 +30,8 @@ type StatusFilter =
   | "occupied"
   | "arriving"
   | "departing"
-  | "out"
+  | "ooo"
+  | "oos"
   | "task"
 
 function matches(r: BoardRoom, f: StatusFilter) {
@@ -51,11 +52,15 @@ function matches(r: BoardRoom, f: StatusFilter) {
       return !!r.arrival
     case "departing":
       return !!r.stay?.departing_today
-    case "out":
+    case "ooo":
       return (
-        !!r.block ||
         r.housekeeping_status === "Out of Order" ||
-        r.housekeeping_status === "Out of Service"
+        (!!r.block && r.housekeeping_status !== "Out of Service" && r.block.reason === "Maintenance")
+      )
+    case "oos":
+      return (
+        r.housekeeping_status === "Out of Service" ||
+        (!!r.block && r.housekeeping_status !== "Out of Order" && r.block.reason !== "Maintenance")
       )
     case "task":
       return !!r.task
@@ -144,15 +149,16 @@ export default function Rooms() {
   )
   const count = (f: StatusFilter) => rooms.filter((r) => matches(r, f)).length
   const chips: { id: StatusFilter; label: string }[] = [
-    { id: "all", label: t("All rooms") },
-    { id: "vacant_ready", label: t("Ready to sell") },
-    { id: "dirty", label: t("Dirty") },
-    { id: "pickup", label: t("Pickup") },
-    { id: "occupied", label: t("Occupied") },
-    { id: "arriving", label: t("Arriving today") },
-    { id: "departing", label: t("Departing today") },
-    { id: "out", label: t("Out of service") },
-    { id: "task", label: t("Open task") },
+    { id: "all", label: "All rooms" },
+    { id: "vacant_ready", label: "Ready to sell" },
+    { id: "dirty", label: "Dirty" },
+    { id: "pickup", label: "Pickup" },
+    { id: "occupied", label: "Occupied" },
+    { id: "arriving", label: "Arriving today" },
+    { id: "departing", label: "Departing today" },
+    { id: "ooo", label: "Out of order" },
+    { id: "oos", label: "Out of service" },
+    { id: "task", label: "Open task" },
   ]
   const floorLabel = (f: string) =>
     f === NO_FLOOR ? t("No floor set") : /floor/i.test(f) ? f : t("Floor {f}", { f })
@@ -251,7 +257,7 @@ export default function Rooms() {
                     : "border-line bg-surface text-secondary-ink hover:border-control-strong",
                 )}
               >
-                {translate(c.label)}
+                {t(c.label)}{" "}
                 <span className="ms-1.5 tabular-nums opacity-75">{count(c.id)}</span>
               </button>
             ))}
@@ -368,8 +374,14 @@ function RoomTile({ r, onOpen }: { r: BoardRoom; onOpen: () => void }) {
       <div className="mt-auto w-full pt-1">
         {who && <div className="truncate text-sm font-semibold">{who}</div>}
         <div className="flex flex-wrap items-center gap-1">
-          <span className="truncate text-[11px] font-medium uppercase tracking-wide opacity-90">
-            {r.block ? t("Out of service") : t(r.housekeeping_status)}
+          <span className="text-[11px] font-medium uppercase leading-tight tracking-wide opacity-90">
+            {r.housekeeping_status === "Out of Order"
+              ? t("Out of Order")
+              : r.housekeeping_status === "Out of Service"
+                ? t("Out of Service")
+                : r.block
+                  ? t(r.block.reason || "Out of Service")
+                  : t(r.housekeeping_status)}
           </span>
           {r.stay?.departing_today && (
             <span

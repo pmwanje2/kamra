@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom"
 import { call } from "../lib/api"
 import { Button } from "../components/ui/button"
 import { cur, fmtAmount } from "../lib/money"
+import { formatDateTime } from "../lib/utils"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
 /** Printable cancellation confirmation - the guest's proof, with the
@@ -80,7 +81,7 @@ export default function CancellationLetter() {
               {r.cancellation_number}
             </p>
             <p className="text-xs text-muted-ink">
-              {r.cancelled_on.slice(0, 16)}
+              {formatDateTime(r.cancelled_on)}
             </p>
           </div>
         </div>

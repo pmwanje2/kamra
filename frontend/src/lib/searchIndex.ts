@@ -47,5 +47,5 @@ export const FEATURES: FeatureEntry[] = [
   { label: "Voids and allowances", to: "/voids-allowances", where: "Reports · Finance", keywords: ["void", "allowance", "who voided"], roles: ["Finance", "Hotel Admin", "System Manager", "Administrator"] },
   { label: "Shift report", to: "/cashier/shift-report", where: "Reports · Daily", keywords: ["till report", "cashier report", "shift"] },
   { label: "SLA report", to: "/ops-sla", where: "Reports · Operations", keywords: ["sla", "response time", "tickets late"] },
-  { label: "Arrivals and departures", to: "/in-house", where: "Front Desk · In House", keywords: ["arrivals", "departures", "due out", "due in", "in house", "who is staying"] },
+  { label: "Arrivals and departures", to: "/in-house?tab=arrivals", where: "Front Desk · In House", keywords: ["arrivals", "departures", "due out", "due in", "in house", "who is staying"] },
 ]

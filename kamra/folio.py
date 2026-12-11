@@ -1032,7 +1032,8 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
                 window_no: int | None = None, payee_type: str | None = None,
                 payee_company: str | None = None, payee_agent: str | None = None,
                 payment_method: str | None = None, bill_to_name: str | None = None,
-                folio_type: str | None = None, *, prearrival: bool = False, for_update=False) -> str:
+                folio_type: str | None = None, *, prearrival: bool = False, for_update=False,
+                charge_type: str | None = None, transaction_code: str | None = None) -> str:
 	"""Open a billing window on a stay or on a group's posting master and
 	return its folio. Without `window_no` it takes the next free number (2
 	on, for a stay: window 1 is the guest's). The payee defaults to the
@@ -1042,8 +1043,11 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 	if bool(reservation) == bool(group_booking):
 		frappe.throw(frappe._("Open a window on a stay or on a group's master bill."))
 	if reservation:
-		res = frappe.db.get_value("Reservation", reservation,
-		                          ["name", "property", "guest"], as_dict=True, for_update=for_update)
+		res = frappe.db.get_value(
+			"Reservation", reservation,
+			["name", "property", "guest", "company", "group_booking", "pays_own_charges"],
+			as_dict=True, for_update=for_update,
+		)
 		if not res:
 			frappe.throw(frappe._("Reservation {0} not found.").format(reservation))
 		prop, guest = res.property, res.guest
@@ -1062,9 +1066,18 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 		if not payee_type:
 			payee_type = "Company" if gb.company else "Guest"
 			payee_company = payee_company or gb.company
-	payee_type = payee_type or "Guest"
 	key = _window_key(reservation, group_booking)
 	n = int(window_no or 0) or next_window(key, prop, start=1 if group_booking else 2, for_update=for_update)
+	if (reservation and n >= 2 and not payee_type and not payee_company and not payee_agent
+			and not bill_to_name and folio_type != "Guest" and res.company
+			and (folio_type == "Company"
+			     or (not existing_company_folio(res, for_update=for_update)
+			         and _stay_company_policy_pays(
+			             res, prop, charge_type=charge_type, code=transaction_code,
+			             for_update=for_update)))):
+		payee_type = "Company"
+		payee_company = res.company
+	payee_type = payee_type or "Guest"
 	if not payment_method and payee_type == "Company" and _company_credit(payee_company):
 		payment_method = DIRECT_BILL
 	if not folio_type:
@@ -1097,7 +1110,8 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 
 
 def window_folio(reservation: str | None = None, group_booking: str | None = None,
-                 window_no: int = 1, *, for_update=False, existing_only=False) -> str | None:
+                 window_no: int = 1, *, for_update=False, existing_only=False,
+                 charge_type: str | None = None, transaction_code: str | None = None) -> str | None:
 	"""The open folio of one window. When the window's folio was closed
 	(invoiced), a new one opens for it with the same payee; a window never
 	used opens now (a stay's window 1 through open_folio, with its one-time
@@ -1132,7 +1146,8 @@ def window_folio(reservation: str | None = None, group_booking: str | None = Non
 			                   bill_to_name=legacy.bill_to_name,
 			                   prearrival=bool(legacy.share_prearrival), **{f: legacy.get(f) for f in WINDOW_FIELDS})
 		return open_folio(frappe.get_doc("Reservation", reservation, for_update=for_update))
-	return open_window(reservation, group_booking, window_no=n, for_update=for_update)
+	return open_window(reservation, group_booking, window_no=n, for_update=for_update,
+	                   charge_type=charge_type, transaction_code=transaction_code)
 
 
 def open_group_folio(group_booking: str, *, for_update=False) -> str:
@@ -1215,6 +1230,50 @@ def _company_pays(company: str, charge_type: str,
 		return False
 	covered = COMPANY_BILLING_DEFAULTS[default_company_billing(property)]
 	return covered is None or charge_type in covered
+
+
+def _company_policy_pays(company: str | None, property: str | None = None, *,
+                         charge_type: str | None = None, code: str | None = None,
+                         for_update: bool = False) -> bool:
+	"""Does this company's billing policy bill the company for this charge
+	(when `charge_type` is given) or for any charge on a stay (when omitted)?
+	Mirrors `_company_pays`: explicit Company Billing Rules decide when any
+	exist; otherwise a credit company follows `default_company_billing` (False
+	for 'Nothing (guest pays unless rules say so)'); a non-credit company with
+	no rules pays nothing."""
+	if not company:
+		return False
+	if charge_type is not None:
+		return _company_pays(company, charge_type, property, code, for_update=for_update)
+	rules = frappe.db.get_values(
+		"Company Billing Rule",
+		filters={"parent": company},
+		fieldname="pay_by", pluck=True, for_update=for_update)
+	if rules:
+		return any(pay_by == "Company" for pay_by in rules)
+	if not frappe.db.get_value("Corporate Account", company, "credit_allowed", for_update=for_update):
+		return False
+	covered = COMPANY_BILLING_DEFAULTS[default_company_billing(property)]
+	return covered is None or bool(covered)
+
+
+def _stay_company_policy_pays(res, prop: str | None = None, *,
+                              charge_type: str | None = None, code: str | None = None,
+                              for_update: bool = False) -> bool:
+	"""Does the stay's corporate billing policy bill `res.company` (honouring
+	group `pays_own_charges` opt-outs)?"""
+	company = res.get("company")
+	if not company:
+		return False
+	if res.get("pays_own_charges") and res.get("group_booking"):
+		g = frappe.db.get_value(
+			"Group Booking", res.get("group_booking"),
+			["company", "status"], as_dict=True, for_update=for_update)
+		if g and g.status != "Cancelled" and g.company == company:
+			return False
+	return _company_policy_pays(
+		company, prop or res.get("property"),
+		charge_type=charge_type, code=code, for_update=for_update)
 
 
 def billing_rule_rows(company: str) -> list[dict]:

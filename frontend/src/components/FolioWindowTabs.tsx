@@ -36,6 +36,7 @@ export default function FolioWindowTabs({
   money,
   reservation,
   groupBooking,
+  stayCompany,
   windowCap,
   canAddWindow,
   busy,
@@ -52,6 +53,7 @@ export default function FolioWindowTabs({
   money?: MoneyContext
   reservation: string | null
   groupBooking: string | null
+  stayCompany?: string | null
   windowCap: number
   canAddWindow: boolean
   busy: boolean
@@ -106,8 +108,13 @@ export default function FolioWindowTabs({
       setPopover(null)
       return
     }
-    setPayeeType("Guest")
-    setPayeeCompany("")
+    const defaultCorp =
+      stayCompany &&
+      !windows.some((w) => w.payee_type === "Company" && w.payee_company === stayCompany)
+        ? stayCompany
+        : ""
+    setPayeeType(defaultCorp ? "Company" : "Guest")
+    setPayeeCompany(defaultCorp)
     setPayeeAgent("")
     setPaymentMethod("")
     setBillToName("")
@@ -320,12 +327,15 @@ export default function FolioWindowTabs({
               <label className="space-y-1 text-xs text-secondary-ink">
                 <span>{t("Company")}</span>
                 <select
-                  aria-label={t("Payee company")}
+                  aria-label={t("Company")}
                   className={fieldCls}
                   value={payeeCompany}
                   onChange={(e) => setPayeeCompany(e.target.value)}
                 >
                   <option value="">{t("Select company")}</option>
+                  {payeeCompany && !companies.some((c) => c.name === payeeCompany) && (
+                    <option value={payeeCompany}>{payeeCompany}</option>
+                  )}
                   {companies.map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.company_name}
