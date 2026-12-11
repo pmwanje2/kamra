@@ -54,7 +54,7 @@ vi.mock("../lib/api", async (original) => {
       if (method === "kamra.cashier.my_till") {
         return { property: "Tankhill Inn", required: false, open: true, can_open: true, who_can_open: [] }
       }
-      if (method === "kamra.api.walk_in_checkin" || method === "kamra.api.create_booking") {
+      if (method === "kamra.api.walk_in" || method === "kamra.api.create_booking") {
         return { reservation: "RES-1" }
       }
       return {}
