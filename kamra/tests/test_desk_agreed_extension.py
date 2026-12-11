@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import kamra
@@ -112,6 +112,11 @@ class TestDeskAgreedExtensionSiteless(RateMatrixHarness):
 			self.addCleanup(p.stop)
 
 		self.prop = "Tankhill Inn"
+		self.frappe.cache = lambda: SimpleNamespace(
+			hget=lambda *a, **k: None,
+			hset=lambda *a, **k: None,
+			hdel=lambda *a, **k: None,
+		)
 		self.add(
 			"Property",
 			self.prop,
@@ -431,6 +436,7 @@ if _real_frappe is not None:
 					"property": PROP_EXT,
 					"room_type": self.rt,
 					"floor_price": 500000,
+					"ceiling_price": 2000000,
 					"disabled": 0,
 				}
 			).insert(ignore_permissions=True)
