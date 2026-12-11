@@ -7252,6 +7252,7 @@
   "Type to find or create": "输入以查找或创建",
   "U-Shape": "U 形",
   "Unable to load sign-in options.": "无法加载登录选项。",
+  "Unable to sign out right now. Your session may still be active. Please try again.": "当前无法退出登录。您的会话可能仍然有效，请重试。",
   "Unapplied credit": "未核销贷方余额",
   "Unapproved": "未批准",
   "unassigned": "未分配",

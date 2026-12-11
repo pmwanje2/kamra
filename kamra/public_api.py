@@ -18,7 +18,7 @@ from frappe.utils import add_days, cint, date_diff
 
 from kamra.authz import act_as
 from kamra.booking_slugs import resolve_public_slug, slugify
-from kamra.branding import WHITE_LABEL_MOUNT, app_path, brand_context, brand_logo, product_name, white_label
+from kamra.branding import app_path, brand_context, brand_logo, product_name, white_label
 from kamra.install import AGENT_EMAIL
 from kamra.labels import room_type_label
 from kamra.precheckin_links import active as _precheckin_link_active
@@ -300,7 +300,7 @@ def _central_login_policy() -> bool | None:
 		return None
 
 
-def _social_logins(central_login: bool) -> list[dict]:
+def _social_logins(central_login: bool, paired_floor_device: bool = False) -> list[dict]:
 	"""Public display names only; generate OAuth state when a guest selects one."""
 	if frappe.session.user != "Guest":
 		return []
@@ -316,7 +316,11 @@ def _social_logins(central_login: bool) -> list[dict]:
 		)
 	except Exception:
 		return []
-	return [{"name": key.name, "provider_name": key.provider_name or key.name} for key in keys]
+	return [
+		{"name": key.name, "provider_name": key.provider_name or key.name}
+		for key in keys
+		if central_login or not paired_floor_device or key.name != "maximus"
+	]
 
 
 def _safe_authorization_url(url: str) -> bool:
@@ -339,7 +343,12 @@ def start_social_login(provider: str):
 		from frappe.utils.oauth import get_oauth2_authorize_url
 
 		central_login = _central_login_policy()
+		request = getattr(getattr(frappe, "local", None), "request", None)
+		cookies = getattr(request, "cookies", None) or {}
+		paired_floor_device = bool(str(cookies.get("ury_floor_device") or "").strip())
 		if central_login is None or (central_login and provider != "maximus"):
+			return {"auth_url": None}
+		if not central_login and paired_floor_device and provider == "maximus":
 			return {"auth_url": None}
 		if isinstance(provider, str) and provider and frappe.db.exists(
 			"Social Login Key", {"name": provider, "enable_social_login": 1}
@@ -370,12 +379,15 @@ def site_info():
 	"""
 	from kamra import __version__
 	central_login = _central_login_policy()
+	request = getattr(getattr(frappe, "local", None), "request", None)
+	cookies = getattr(request, "cookies", None) or {}
+	paired_floor_device = bool(str(cookies.get("ury_floor_device") or "").strip())
 	info = {
 		"login_policy_error": central_login is None,
 		"central_login": central_login is not False,
+		"paired_floor_device": paired_floor_device,
 		"demo_mode": frappe.db.get_default("kamra_demo_mode") == "1",
-		"social_logins": [] if central_login is None else _social_logins(central_login),
-		"idp_logout_url": _idp_logout_url(),
+		"social_logins": [] if central_login is None else _social_logins(central_login, paired_floor_device=paired_floor_device),
 		**_brand(),
 	}
 	info["brand"] = brand_context(info["brand_logo"])
@@ -391,30 +403,6 @@ def site_info():
 		"channel": (frappe.conf.get("kamra_channel") or "")[:20] or None,
 		"build": (frappe.conf.get("kamra_build") or "")[:12] or None,
 	}
-
-
-def _idp_logout_url() -> str | None:
-	from frappe.utils import get_url
-
-	user = frappe.session.user
-	if user in ("Guest", "Administrator"):
-		return None
-	try:
-		if not frappe.db.exists("User Social Login", {"parent": user, "provider": "maximus"}):
-			return None
-		key = frappe.db.get_value(
-			"Social Login Key", {"name": "maximus", "enable_social_login": 1}, ["base_url", "client_id"]
-		)
-		if not key:
-			return None
-		base, client_id = key
-		if not base or not client_id or not _safe_authorization_url(base) or not urlsplit(base).hostname:
-			return None
-		query = urlencode({"client_id": client_id, "post_logout_redirect_uri": get_url(WHITE_LABEL_MOUNT)})
-		return f"{base.rstrip('/')}/protocol/openid-connect/logout?{query}"
-	except Exception:
-		frappe.logger().warning("Failed to resolve the central logout URL", exc_info=True)
-		return None
 
 
 def _brand() -> dict:

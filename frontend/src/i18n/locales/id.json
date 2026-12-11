@@ -1149,6 +1149,7 @@
   "Type": "Jenis",
   "Type or Name": "Jenis atau Nama",
   "Unable to load sign-in options.": "Opsi login tidak dapat dimuat.",
+  "Unable to sign out right now. Your session may still be active. Please try again.": "Tidak dapat keluar saat ini. Sesi Anda mungkin masih aktif. Silakan coba lagi.",
   "Unassigned": "Belum ditetapkan",
   "Unassigned floor": "Lantai belum ditetapkan",
   "unavailable": "tidak tersedia",
