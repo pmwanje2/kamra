@@ -154,17 +154,25 @@ class SettlementDifferenceTest(AuditTestCase):
 			self.clear()
 
 	def test_partial_foreign_tender(self):
+		# Guest was billed 99.00 USD (415,647 UGX @ 4198.45) and tendered 98.99 USD posted at 415,600 UGX:
+		# P_H = 415,647 - round(98.99 * 4198.45) = 42 UGX (9410) and FX_H = 415,605 - 415,600 = 5 UGX (9400).
+		# SAP OBA1/OBA3 separation must NEVER silently co-mingle both into a single 9400 line.
 		self.post(415647, 415600, fx=True)
 		doc = frappe.get_doc("Folio", self.bill)
 		doc.payments[0].fx_amount = 98.99
 		doc.save()
 		self.policy(100, 1)
-		view = self.preview()
-		self.assertEqual((view["kind"], view["transaction_code"], view["foreign_payments"]), ("fx", "9400", 98.99))
-		self.assertFalse(view["clearable"])
 		settings.write_kv(PROP_A, "fx_difference_pct", 1)
 		settings.write_kv(PROP_A, "fx_difference_amount", 50)
-		self.assert_posted("fx", "9400", -47)
+		view = self.preview()
+		self.assertEqual(view["foreign_payments"], 98.99)
+		self.assertEqual((view["fx_amount"], view["payment_difference_amount"]), (5.0, 42.0))
+		self.assertEqual((view["kind"], view["transaction_code"]), ("none", None))
+		self.assertFalse(view["clearable"])
+		self.assertEqual(view["reason"], "both_components_material")
+		self.assertEqual(view["refusal"]["code"], "KMR-SET-004")
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-004"):
+			self.clear()
 
 	def test_fx_requires_both_caps(self):
 		self.post(415647, 415701, fx=True)
