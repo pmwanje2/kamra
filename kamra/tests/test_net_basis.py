@@ -382,6 +382,8 @@ if _real_frappe is not None:
 			transaction_code: str | None = None,
 			reservation: str | None = None,
 			source_ref: str | None = None,
+			gl_code: str | None = None,
+			reversal_of: str | None = None,
 		) -> str:
 			doc = _real_frappe.get_doc("Folio", folio_name)
 			row = doc.append(
@@ -399,6 +401,8 @@ if _real_frappe is not None:
 					"total": amount + gst_amount,
 					"reservation": reservation or doc.reservation,
 					"transaction_code": transaction_code or ledger.code_for_charge_type(charge_type),
+					"gl_code": gl_code,
+					"reversal_of": reversal_of,
 				},
 			)
 			row.db_insert()
@@ -1221,3 +1225,445 @@ if _real_frappe is not None:
 				any(w.get("code") == "KMR-COF-001" for w in pack.get("warnings") or []),
 				pack.get("warnings"),
 			)
+
+		# ── 18a. R1 [P1-1a]: export_invoices excludes POS outlet transfers from item-level lines & header codes ──
+
+		def test_r1_export_invoices_excludes_pos_transfers_from_lines_and_codes(self):
+			res = make_reservation(PROP_BRIDGE, self.rt_ug, d(-1), TODAY, status="Checked In", room=self.r107)
+			folio = guest_folio(res.name)
+			c_room = self._append_charge(
+				folio,
+				charge_type="Room",
+				amount=250000,
+				posting_date=d(-1),
+				stay_date=d(-1),
+				gl_code="4000-ROOM",
+			)
+			self._append_charge(
+				folio,
+				charge_type="Food & Beverage",
+				description="Bar Tab",
+				amount=165000,
+				posting_date=d(-1),
+				stay_date=None,
+				source_ref="POS-INV-R1-1",
+				gl_code="4100-POS-FNB",
+			)
+			c_pos_orig = self._append_charge(
+				folio,
+				charge_type="Food & Beverage",
+				description="Voided Grill Tab",
+				amount=50000,
+				posting_date=d(-1),
+				stay_date=None,
+				source_ref="POS-INV-R1-VOID",
+				gl_code="4100-POS-FNB",
+			)
+			self._append_charge(
+				folio,
+				charge_type="Food & Beverage",
+				description="Reversal of Voided Grill Tab",
+				amount=-50000,
+				posting_date=d(-1),
+				stay_date=None,
+				reversal_of=c_pos_orig,
+				gl_code="4100-POS-FNB",
+			)
+			_real_frappe.db.set_value(
+				"Folio",
+				folio,
+				{
+					"status": "Closed",
+					"invoice_number": None,
+					"sales_invoice": "ACC-SINV-R1-SUBMITTED",
+					"tax_total": 38135.59,
+					"grand_total": 415000.0,
+					"balance": 0.0,
+					"closed_on": f"{TODAY} 10:00:00",
+				},
+				update_modified=False,
+			)
+			fake_submitted = _fake_sales_invoice(
+				"ACC-SINV-R1-SUBMITTED",
+				folio_name=folio,
+				net_total=211864.41,
+				total_taxes=38135.59,
+				grand_total=250000.0,
+				currency="UGX",
+				docstatus=1,
+				items=[{"item_code": "ITEM-ROOM", "source_ref": c_room, "net_amount": 211864.41, "amount": 250000.0}],
+				taxes=[
+					{
+						"charge_type": "On Net Total",
+						"account_head": "VAT - THL",
+						"description": "VAT 18%",
+						"rate": 18.0,
+						"tax_amount": 38135.59,
+						"tax_amount_after_discount_amount": 38135.59,
+						"included_in_print_rate": 1,
+						"item_wise_tax_detail": json.dumps({"ITEM-ROOM": [18.0, 38135.59]}),
+					}
+				],
+			)
+			real_get_doc = _real_frappe.get_doc
+			real_exists = _real_frappe.db.exists
+
+			def fake_service_code(_pack, _prop, charge_type=None):
+				if charge_type == "Room":
+					return {"label": "SAC", "value": "996311"}
+				if charge_type == "Food & Beverage":
+					return {"label": "SAC", "value": "996331"}
+				return None
+
+			with (
+				patch(
+					"frappe.get_doc",
+					side_effect=lambda dt, nm=None, *a, **k: (
+						fake_submitted if dt == "Sales Invoice" and nm == "ACC-SINV-R1-SUBMITTED" else real_get_doc(dt, nm, *a, **k)
+					),
+				),
+				patch(
+					"frappe.db.exists",
+					side_effect=lambda dt, nm=None, *a, **k: (
+						True if dt == "DocType" and nm == "Sales Invoice" else real_exists(dt, nm, *a, **k)
+					),
+				),
+				patch("kamra.localization.service_code_for", side_effect=fake_service_code),
+			):
+				exported = accounting.export_invoices(PROP_BRIDGE, TODAY, TODAY)
+
+			row = next(r for r in exported["rows"] if r["invoice_number"] == "ACC-SINV-R1-SUBMITTED")
+			# Item-level lines must exclude POS outlet transfers (and their reversals)
+			self.assertEqual(len(row["lines"]), 1, row["lines"])
+			self.assertEqual(row["lines"][0]["description"], "Room")
+			self.assertEqual(row["lines"][0]["service_code"], "996311")
+			self.assertEqual(row["lines"][0]["gl_code"], "4000-ROOM")
+			self.assertEqual(row["lines"][0]["taxable"], 211864.0)
+			self.assertEqual(row["lines"][0]["total_tax"], 38136.0)
+			self.assertEqual(row["lines"][0]["total"], 250000.0)
+			self.assertEqual(sum(ln["taxable"] for ln in row["lines"]), row["taxable"])
+			self.assertEqual(sum(ln["total_tax"] for ln in row["lines"]), row["total_tax"])
+			self.assertEqual(sum(ln["total"] for ln in row["lines"]), row["grand_total"])
+			# Header service_code and gl_code must not carry the excluded POS outlet transfer codes
+			self.assertEqual(row["service_code"], "996311")
+			self.assertEqual(row["gl_code"], "4000-ROOM")
+
+		# ── 18b. R1 [P1-1b]: export_invoices skips unfinalised/cancelled bridge folios under accounting_unavailable ──
+
+		def test_r1_export_invoices_skips_unfinalised_and_cancelled_bridge_si(self):
+			r109 = make_room(PROP_BRIDGE, self.rt_ug, "109")
+
+			# Folio 1: submitted SI -> included
+			res_ok = make_reservation(PROP_BRIDGE, self.rt_ug, d(-1), TODAY, status="Checked In", room=self.r107)
+			folio_ok = guest_folio(res_ok.name)
+			c_ok = self._append_charge(folio_ok, charge_type="Room", amount=250000, posting_date=d(-1), stay_date=d(-1))
+			_real_frappe.db.set_value(
+				"Folio",
+				folio_ok,
+				{
+					"status": "Closed",
+					"invoice_number": None,
+					"sales_invoice": "ACC-SINV-R1-FINAL",
+					"tax_total": 38135.59,
+					"grand_total": 250000.0,
+					"balance": 0.0,
+					"closed_on": f"{TODAY} 10:00:00",
+				},
+				update_modified=False,
+			)
+
+			# Folio 2: closed bridged folio with empty invoice_number & cancelled SI (docstatus=2, no active rebill) -> excluded
+			res_can = make_reservation(PROP_BRIDGE, self.rt_ug, d(-1), TODAY, status="Checked In", room=self.r108)
+			folio_can = guest_folio(res_can.name)
+			c_can = self._append_charge(folio_can, charge_type="Room", amount=250000, posting_date=d(-1), stay_date=d(-1))
+			_real_frappe.db.set_value(
+				"Folio",
+				folio_can,
+				{
+					"status": "Closed",
+					"invoice_number": None,
+					"sales_invoice": "ACC-SINV-R1-CANCELLED",
+					"tax_total": 0.0,
+					"grand_total": 250000.0,
+					"balance": 0.0,
+					"closed_on": f"{TODAY} 11:00:00",
+				},
+				update_modified=False,
+			)
+
+			# Folio 3: closed bridged folio with empty invoice_number & draft SI (docstatus=0) -> excluded
+			res_dft = make_reservation(PROP_BRIDGE, self.rt_ug, d(-1), TODAY, status="Checked In", room=r109)
+			folio_dft = guest_folio(res_dft.name)
+			c_dft = self._append_charge(folio_dft, charge_type="Room", amount=118000, posting_date=d(-1), stay_date=d(-1))
+			_real_frappe.db.set_value(
+				"Folio",
+				folio_dft,
+				{
+					"status": "Closed",
+					"invoice_number": None,
+					"sales_invoice": "ACC-SINV-R1-DRAFT",
+					"tax_total": 0.0,
+					"grand_total": 118000.0,
+					"balance": 0.0,
+					"closed_on": f"{TODAY} 12:00:00",
+				},
+				update_modified=False,
+			)
+
+			sis = {
+				"ACC-SINV-R1-FINAL": _fake_sales_invoice(
+					"ACC-SINV-R1-FINAL",
+					folio_name=folio_ok,
+					net_total=211864.41,
+					total_taxes=38135.59,
+					grand_total=250000.0,
+					currency="UGX",
+					docstatus=1,
+					items=[{"item_code": "ITEM-ROOM", "source_ref": c_ok, "net_amount": 211864.41, "amount": 250000.0}],
+					taxes=[
+						{
+							"charge_type": "On Net Total",
+							"account_head": "VAT - THL",
+							"description": "VAT 18%",
+							"rate": 18.0,
+							"tax_amount": 38135.59,
+							"tax_amount_after_discount_amount": 38135.59,
+							"included_in_print_rate": 1,
+							"item_wise_tax_detail": json.dumps({"ITEM-ROOM": [18.0, 38135.59]}),
+						}
+					],
+				),
+				"ACC-SINV-R1-CANCELLED": _fake_sales_invoice(
+					"ACC-SINV-R1-CANCELLED",
+					folio_name=folio_can,
+					net_total=211864.41,
+					total_taxes=38135.59,
+					grand_total=250000.0,
+					currency="UGX",
+					docstatus=2,
+					items=[{"item_code": "ITEM-ROOM", "source_ref": c_can, "net_amount": 211864.41, "amount": 250000.0}],
+					taxes=[],
+				),
+				"ACC-SINV-R1-DRAFT": _fake_sales_invoice(
+					"ACC-SINV-R1-DRAFT",
+					folio_name=folio_dft,
+					net_total=100000.0,
+					total_taxes=18000.0,
+					grand_total=118000.0,
+					currency="UGX",
+					docstatus=0,
+					items=[{"item_code": "ITEM-ROOM", "source_ref": c_dft, "net_amount": 100000.0, "amount": 118000.0}],
+					taxes=[],
+				),
+			}
+			real_get_doc = _real_frappe.get_doc
+			real_exists = _real_frappe.db.exists
+			real_get_all = _real_frappe.get_all
+			with (
+				patch(
+					"frappe.get_doc",
+					side_effect=lambda dt, nm=None, *a, **k: (
+						sis[nm] if dt == "Sales Invoice" and nm in sis else real_get_doc(dt, nm, *a, **k)
+					),
+				),
+				patch(
+					"frappe.db.exists",
+					side_effect=lambda dt, nm=None, *a, **k: (
+						True if dt == "DocType" and nm == "Sales Invoice" else real_exists(dt, nm, *a, **k)
+					),
+				),
+				patch(
+					"frappe.get_all",
+					side_effect=lambda dt, *a, **k: [] if dt == "Sales Invoice" else real_get_all(dt, *a, **k),
+				),
+			):
+				exported = accounting.export_invoices(PROP_BRIDGE, TODAY, TODAY)
+
+			self.assertEqual([r["invoice_number"] for r in exported["rows"]], ["ACC-SINV-R1-FINAL"])
+			self.assertEqual(exported["totals"]["invoices"], 1)
+			self.assertEqual(exported["totals"]["taxable"], 211864.0)
+			self.assertEqual(exported["totals"]["total_tax"], 38136.0)
+			self.assertEqual(exported["totals"]["grand_total"], 250000.0)
+
+		# ── 19. R1 [P2-1]: books.tax_collected excludes Non-Revenue, TC 9300, and POS transfer reversals ──
+
+		def test_r1_books_tax_collected_excludes_non_revenue_9300_and_pos_transfer_reversals(self):
+			res = make_reservation(PROP_BRIDGE, self.rt_ug, TODAY, d(2), status="Checked In", room=self.r107)
+			folio = guest_folio(res.name)
+			# Taxable room charge: 118,000 @ 18% inclusive -> 18,000 VAT
+			self._append_charge(folio, charge_type="Room", amount=118000, posting_date=TODAY, stay_date=TODAY)
+			# Non-Revenue transaction code (9400 Exchange Difference) -> must NOT impute VAT
+			self._append_charge(
+				folio,
+				charge_type="Exchange Difference",
+				amount=59000,
+				posting_date=TODAY,
+				stay_date=TODAY,
+				transaction_code="9400",
+			)
+			# TC 9300 posted under a non-'Outlet Tip' charge_type -> must NOT impute VAT
+			self._append_charge(
+				folio,
+				charge_type="Misc",
+				amount=11800,
+				posting_date=TODAY,
+				stay_date=TODAY,
+				transaction_code="9300",
+			)
+			# POS outlet transfer + reversal whose reversal row omits source_ref -> must NOT impute negative VAT
+			orig_pos = self._append_charge(
+				folio,
+				charge_type="Food & Beverage",
+				description="POS Grill Transfer",
+				amount=165000,
+				posting_date=TODAY,
+				stay_date=None,
+				source_ref="POS-INV-TAX-REV-1",
+			)
+			self._append_charge(
+				folio,
+				charge_type="Food & Beverage",
+				description="Reversal of POS Grill Transfer",
+				amount=-165000,
+				posting_date=TODAY,
+				stay_date=None,
+				reversal_of=orig_pos,
+				source_ref=None,
+			)
+
+			with self._bridge_context():
+				collected = books.tax_collected(PROP_BRIDGE, TODAY, TODAY)
+
+			self.assertEqual(collected, 18000.0)
+
+			# Standalone SQL remains byte-identical (no extra orig/tc joins)
+			res_st = make_reservation(PROP_STAND, self.rt_in, TODAY, d(2), status="Checked In", room=self.r201)
+			folio_st = guest_folio(res_st.name)
+			self._append_charge(folio_st, charge_type="Room", amount=1000, gst_rate=18, gst_amount=180)
+			executed_sql: list[str] = []
+			real_sql = _real_frappe.db.sql
+
+			def capture_sql(query, *args, **kwargs):
+				executed_sql.append(query)
+				return real_sql(query, *args, **kwargs)
+
+			with (
+				patch("kamra.erp_bridge.get_bridge_script", return_value=None),
+				patch.object(_real_frappe.db, "sql", side_effect=capture_sql),
+			):
+				st_collected = books.tax_collected(PROP_STAND, TODAY, TODAY)
+
+			self.assertEqual(st_collected, 180.0)
+			folio_query = next(q for q in executed_sql if "`tabFolio Charge`" in q)
+			self.assertNotIn("`tabTransaction Code`", folio_query)
+			self.assertNotIn("fc.reversal_of", folio_query)
+
+		# ── 20. R1 [P2-3]: checked_out_settlements multi-bucket UGX rounding reconciles without false KMR-COF-001 ──
+
+		def test_r1_checked_out_settlements_multi_bucket_ugx_rounding_reconciles(self):
+			# Case 1: 250,000 VAT-inclusive Room + 250,000 VAT-inclusive Extra = 500,000 total charged, 76,271 tax
+			# Unrounded: 211,864.4068 + 211,864.4068 + 76,271.1864 = 500,000.0000
+			# Naive per-bucket 0dp rounding gives 211,864 + 211,864 + 76,271 = 499,999 (false 1 UGX variance!)
+			res = make_reservation(PROP_BRIDGE, self.rt_ug, d(-1), TODAY, status="Checked In", room=self.r107)
+			folio = guest_folio(res.name)
+			self._append_charge(folio, charge_type="Room", amount=250000, posting_date=d(-1), stay_date=d(-1))
+			self._append_charge(folio, charge_type="Laundry", amount=250000, posting_date=d(-1), stay_date=d(-1))
+			_real_frappe.db.set_value(
+				"Folio",
+				folio,
+				{"grand_total": 500000.0, "payments_total": 500000.0, "balance": 0.0},
+				update_modified=False,
+			)
+			_real_frappe.db.set_value(
+				"Reservation", res.name, {"status": "Checked Out", "check_out_business_date": TODAY}
+			)
+
+			# Case 2: Genuine mismatch (missing tax on a closed folio with submitted SI) MUST still emit KMR-COF-001
+			res_bad = make_reservation(PROP_BRIDGE, self.rt_ug, d(-1), TODAY, status="Checked In", room=self.r108)
+			folio_bad = guest_folio(res_bad.name)
+			c_bad = self._append_charge(folio_bad, charge_type="Room", amount=250000, posting_date=d(-1), stay_date=d(-1))
+			self._insert_si(
+				"ACC-SINV-R1-BADTAX",
+				docstatus=1,
+				net_total=211864.41,
+				total_taxes=38135.59,
+				grand_total=250000.0,
+				items=[{"source_ref": c_bad, "net_amount": 211864.41, "amount": 250000.0}],
+			)
+			_real_frappe.db.set_value(
+				"Folio",
+				folio_bad,
+				{
+					"status": "Closed",
+					"sales_invoice": "ACC-SINV-R1-BADTAX",
+					"tax_total": 0.0,  # corrupted/missing tax on folio header!
+					"grand_total": 250000.0,
+					"payments_total": 250000.0,
+					"balance": 0.0,
+				},
+				update_modified=False,
+			)
+			_real_frappe.db.set_value(
+				"Reservation", res_bad.name, {"status": "Checked Out", "check_out_business_date": TODAY}
+			)
+
+			with self._bridge_context():
+				rows = {r["name"]: r for r in audit_pack_details.checked_out_settlements(PROP_BRIDGE, TODAY)}
+
+			good = rows[folio]
+			self.assertEqual(good["total_charged"], 500000.0)
+			self.assertEqual(good["tax"], 76271.0)
+			self.assertEqual(good["identity_variance"], 0.0)
+			self.assertNotIn("warning", good)
+			self.assertEqual(
+				good["room_revenue"] + good["discount"] + good["extras"] + good["levy"]
+				+ good["tax"] + good["outlet_transfers"] + good["tips"] + good["opening"] + good["other"],
+				good["total_charged"],
+			)
+			self.assertEqual(good["room_revenue_base"] + good["adjustment"], good["room_revenue"])
+
+			bad = rows[folio_bad]
+			self.assertEqual(bad.get("warning"), "KMR-COF-001")
+			self.assertEqual(bad["identity_variance"], 38136.0)
+
+		# ── 21. R1 [P3-1]: net_basis.for_property evicts stale cache on determined==0 or non-permission error ──
+
+		def test_r1_for_property_evicts_cache_on_undetermined_or_config_error_without_refresh(self):
+			from kamra import net_basis
+
+			readonly_user = ensure_user("kf1.r1.readonly@example.com", ["Revenue Manager"])
+			cache_key = f"kamra:net_basis:{PROP_BRIDGE}"
+
+			for case, ctx_kwargs in (
+				("determined_0", {"tax_basis_payload": {"label": "VAT", "rate": 18, "inclusive": 1, "determined": 0}}),
+				("hsp_tax_002", {"tax_basis_error": _real_frappe.ValidationError("HSP-TAX-002")}),
+			):
+				with self.subTest(case=case):
+					_real_frappe.set_user("Administrator")
+					self._clear_net_basis_cache()
+
+					# 1. Warm cache with a valid determined basis
+					with self._bridge_context():
+						warm = net_basis.for_property(PROP_BRIDGE)
+					self.assertEqual(warm.mode, net_basis.BRIDGE_INCLUSIVE)
+					self.assertIsNotNone(_real_frappe.cache().get_value(cache_key))
+
+					# 2. Subsequent staff call (refresh=False) observes determined==0 or config error -> MUST evict cache
+					if hasattr(_real_frappe.local, "net_basis_cache"):
+						delattr(_real_frappe.local, "net_basis_cache")
+					with self._bridge_context(**ctx_kwargs):
+						degraded = net_basis.for_property(PROP_BRIDGE, refresh=False)
+					self.assertEqual(degraded.mode, net_basis.BRIDGE_UNDETERMINED)
+					self.assertIsNone(
+						_real_frappe.cache().get_value(cache_key),
+						f"Stale net_basis cache was not evicted on {case} with refresh=False",
+					)
+
+					# 3. Read-only viewer hitting PermissionError must NOT read stale cached basis
+					if hasattr(_real_frappe.local, "net_basis_cache"):
+						delattr(_real_frappe.local, "net_basis_cache")
+					_real_frappe.set_user(readonly_user)
+					with self._bridge_context(tax_basis_error=_real_frappe.PermissionError("staff only")):
+						ro_basis = net_basis.for_property(PROP_BRIDGE)
+					self.assertEqual(ro_basis.mode, net_basis.BRIDGE_UNDETERMINED)
+					self.assertTrue(any(w["code"] == "KMR-NET-001" for w in ro_basis.warnings))

@@ -17,7 +17,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { REPORTS, StructuredPack } from "../src/screens/AuditPack"
+import { PackMoney, REPORTS, StructuredPack } from "../src/screens/AuditPack"
 import { Overview } from "../src/screens/Dashboard"
 import Reports from "../src/screens/Reports"
 import FolioView from "../src/screens/FolioView"
@@ -53,7 +53,13 @@ const PRINTED_TRANSFER_LABEL =
 
 function renderOccupancy(pack: Record<string, unknown>) {
   const Body = REPORTS.find((r) => r.key === "occupancy")!.Body
-  return renderToStaticMarkup(<Body p={pack} />)
+  const currency = typeof pack.currency === "string" ? pack.currency : undefined
+  const symbol = typeof pack.currency_symbol === "string" ? pack.currency_symbol : undefined
+  return renderToStaticMarkup(
+    <PackMoney.Provider value={{ currency, symbol }}>
+      <Body p={pack} />
+    </PackMoney.Provider>,
+  )
 }
 
 describe("K-FIGURES-1 AuditPack rooms sold / available", () => {
@@ -252,6 +258,59 @@ describe("K-FIGURES-1 StructuredPack Checked-out folios columns, details row & f
     )
     expect(html).toContain(UNDETERMINED_WARNING)
     expect(html).not.toContain("Net of VAT")
+  })
+
+  it("renders interactive Occupancy Checked-out settlement summary with levy, outlet_transfers, tips, total_charged, KMR-COF-001 badge, and VAT footnote", () => {
+    const html = renderOccupancy({
+      version: 3,
+      currency: "UGX",
+      currency_symbol: "UGX ",
+      business_date: "2026-12-10",
+      statistics: {
+        occupancy_pct: 66.7,
+        rooms_sold: 2,
+        available_rooms: 3,
+        total_rooms: 3,
+        adr: 250000,
+        revpar: 166667,
+      },
+      checked_out_settlements: tankhillRows,
+    })
+    const doc = new DOMParser().parseFromString(html, "text/html")
+    const heading = [...doc.querySelectorAll("h4")].find((el) => el.textContent === "Checked-out settlement summary")
+    expect(heading).toBeTruthy()
+    const tableWrap = heading!.nextElementSibling!
+    const headers = [...tableWrap.querySelectorAll("thead th")].map((th) => th.textContent)
+    expect(headers).toContain("Levy")
+    expect(headers).toContain("Outlet transfers")
+    expect(headers).toContain("Tips")
+    expect(headers).toContain("Total charged")
+    expect(tableWrap.textContent).toContain("1,694,915")
+    expect(tableWrap.textContent).toContain("165,000")
+    expect(tableWrap.textContent).toContain("305,085")
+    expect(tableWrap.textContent).toContain("2,165,000")
+    expect(doc.body.textContent).toContain(FOOTNOTE)
+
+    // Variance row surfaces Unreconciled difference + KMR-COF-001 warning badge
+    const warnHtml = renderOccupancy({
+      version: 3,
+      currency: "UGX",
+      currency_symbol: "UGX ",
+      business_date: "2026-12-10",
+      statistics: { occupancy_pct: 50, rooms_sold: 1, available_rooms: 2, total_rooms: 2, adr: 250000, revpar: 125000 },
+      checked_out_settlements: [
+        { ...tankhillRows[0], total_charged: 2165500, identity_variance: 500, warning: "KMR-COF-001" },
+      ],
+    })
+    const warnDoc = new DOMParser().parseFromString(warnHtml, "text/html")
+    const warnHeading = [...warnDoc.querySelectorAll("h4")].find(
+      (el) => el.textContent === "Checked-out settlement summary",
+    )!
+    const warnTableWrap = warnHeading.nextElementSibling!
+    const warnHeaders = [...warnTableWrap.querySelectorAll("thead th")].map((th) => th.textContent)
+    expect(warnHeaders).toContain("Unreconciled difference")
+    expect(warnTableWrap.textContent).toContain("500")
+    expect(warnTableWrap.textContent).toContain("KMR-COF-001")
   })
 })
 
