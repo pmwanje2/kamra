@@ -3923,25 +3923,23 @@ def _tender_currencies(property: str, mode: str | None = None) -> set[str]:
 	Delegates directly to `kamra.localization._matrix_allows` and mirrors
 	`kamra.cashier.authorized_posting_mode` so tenderability always agrees with posting.
 	"""
-	from kamra import localization as _loc
 	from kamra.cashier import cashier_allowed_modes
+	from kamra.localization import (
+		_matrix_allows,
+		foreign_cash_posting_mode,
+		tender_modes,
+	)
+	from kamra.masters import (
+		disabled_payment_methods,
+		is_system_payment_method,
+		payment_tender_type,
+	)
 	from kamra.settings import list_setting
 
 	mode = (mode or "").strip() or None
 	home = home_currency(property)
 	allowed = cashier_allowed_modes(property)
-	matrix = _loc.tender_modes(property)
-	matrix_allows = getattr(_loc, "_matrix_allows", None)
-	foreign_cash_mapping = getattr(_loc, "_foreign_cash_mapping", None)
-
-	def _masters_helpers():
-		from kamra import masters as _masters
-
-		return (
-			getattr(_masters, "disabled_payment_methods", lambda _p: set()),
-			getattr(_masters, "is_system_payment_method", lambda _m, _p=None: False),
-			getattr(_masters, "payment_tender_type", lambda _m, _p=None: None),
-		)
+	matrix = tender_modes(property)
 
 	if matrix is None:
 		fx = {
@@ -3951,37 +3949,21 @@ def _tender_currencies(property: str, mode: str | None = None) -> set[str]:
 		}
 		if not mode:
 			return fx
-		disabled_payment_methods, is_system_payment_method, payment_tender_type = _masters_helpers()
 		disabled = disabled_payment_methods(property)
 		if mode in disabled or (allowed is not None and mode not in allowed):
 			return set()
 		tender = payment_tender_type(mode, property)
 		out = set()
 		for code in {home} | fx:
-			if matrix_allows is not None:
-				if not matrix_allows(None, mode, code, tender, property=property, home=home):
-					continue
-			else:
-				if code == home and tender == "Foreign Cash":
-					continue
-				if code != home and tender not in getattr(_loc, "FOREIGN_CURRENCY_TENDER_TYPES", ()):
-					continue
-			if code != home and tender == "Cash" and is_system_payment_method(mode, property) and foreign_cash_mapping:
-				posted = foreign_cash_mapping(property, None)
+			if not _matrix_allows(None, mode, code, tender, property=property, home=home):
+				continue
+			if code != home and tender == "Cash" and is_system_payment_method(mode, property):
+				posted = foreign_cash_posting_mode(property)
 				if posted is None or (allowed is not None and posted not in allowed):
 					continue
 			out.add(code)
 		return out
 
-	if matrix_allows is None and not mode:
-		return {
-			code.upper()
-			for row in matrix
-			if allowed is None or row["mode"] in allowed
-			for code in row["currencies"]
-		}
-
-	disabled_payment_methods, is_system_payment_method, payment_tender_type = _masters_helpers()
 	disabled = disabled_payment_methods(property)
 	enabled_matrix = [row for row in matrix if row["mode"] not in disabled]
 	all_codes = {code.upper() for row in enabled_matrix for code in row["currencies"]}
@@ -3990,13 +3972,10 @@ def _tender_currencies(property: str, mode: str | None = None) -> set[str]:
 		if candidate_mode in disabled or (allowed is not None and candidate_mode not in allowed):
 			return False
 		tender = payment_tender_type(candidate_mode, property)
-		if matrix_allows is not None:
-			if not matrix_allows(enabled_matrix, candidate_mode, code, tender, property=property, home=home):
-				return False
-		elif not any(row["mode"] == candidate_mode and code in row["currencies"] for row in enabled_matrix):
+		if not _matrix_allows(enabled_matrix, candidate_mode, code, tender, property=property, home=home):
 			return False
-		if code != home and tender == "Cash" and is_system_payment_method(candidate_mode, property) and foreign_cash_mapping:
-			posted = foreign_cash_mapping(property, enabled_matrix)
+		if code != home and tender == "Cash" and is_system_payment_method(candidate_mode, property):
+			posted = foreign_cash_posting_mode(property)
 			if posted is None or (allowed is not None and posted not in allowed):
 				return False
 		return True
