@@ -2,6 +2,12 @@
 export type PeriodId = "day" | "mtd" | "ytd"
 export type PeriodStatus = "open" | "closed"
 
+export interface RevenueBasisInfo {
+  mode: string
+  label: string
+  vat_rate: number | null
+}
+
 export interface RoomSupplySummary {
   physical: number
   ooo: number
@@ -85,6 +91,7 @@ export interface PeriodPayload {
   to_date: string
   status: PeriodStatus
   currency: string
+  revenue_basis?: RevenueBasisInfo
   supply: RoomSupplySummary
   rooms: RoomMetricsSummary
   departments: DepartmentRevenueRow[]

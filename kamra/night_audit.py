@@ -680,16 +680,18 @@ def fixed_rate_variance(property: str, business_date: str) -> dict:
 
 
 def _local_room_postings(property: str, bd: str, end: str | None = None) -> tuple[list[dict], int]:
+	from kamra import net_basis
 	from kamra.audit_report import (
 		_NATIVE_POSTING_MATCH,
 		_NATIVE_POSTING_PERIOD,
 		_ORDER_PATTERN,
 		_native_revenue_joins,
 	)
+	b = net_basis.for_property(property)
 	rows = frappe.db.sql("""
 		SELECT bill.name AS bill_no, bill.name AS `order`, bill.kot_no, bill.table_no,
 		       bill.outlet AS outlet_id, COALESCE(outlet.outlet_name, bill.outlet) AS outlet,
-		       fc.parent AS folio, fc.amount, fc.amount AS net_amount, IFNULL(fc.gst_amount,0) AS tax_amount,
+		       fc.parent AS folio, fc.amount, """ + b.net + """ AS net_amount, """ + b.vat + """ AS tax_amount,
 		       fc.amount + IFNULL(fc.gst_amount,0) AS total, fc.posting_date AS posted_at,
 		       COALESCE(NULLIF(fc.reservation,''), f.reservation) AS reservation,
 		       COALESCE(r.guest_name,f.guest_name) AS guest_name,
@@ -701,9 +703,9 @@ def _local_room_postings(property: str, bd: str, end: str | None = None) -> tupl
 		LEFT JOIN `tabRoom` room ON room.name=r.room AND room.property=f.property
 		LEFT JOIN `tabRoom` ordered ON ordered.name=bill.room AND ordered.property=f.property
 		LEFT JOIN `tabPOS Outlet` outlet ON outlet.name=bill.outlet AND outlet.property=f.property
-		""" + _NATIVE_POSTING_PERIOD + """
+		""" + b.joins + _NATIVE_POSTING_PERIOD + """
 		ORDER BY fc.posting_date, fc.creation, fc.name""",
-		{"p": property, "start": bd, "end": end or bd, "order_pattern": _ORDER_PATTERN}, as_dict=True)
+		{"p": property, "start": bd, "end": end or bd, "order_pattern": _ORDER_PATTERN, **b.params}, as_dict=True)
 	for row in rows:
 		for field in ("amount", "net_amount", "tax_amount", "total"):
 			row[field] = flt(row[field])
@@ -2863,7 +2865,8 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	prints. Built after the night's postings, before the date rolls. A
 	section that fails is left out and named under `errors`; the audit
 	itself never fails because of the pack."""
-	from kamra import __version__, ledger, reports
+	from kamra import __version__, ledger, net_basis, reports
+	basis = net_basis.for_property(property, refresh=True)
 	prop = frappe.db.get_value(
 		"Property", property, ["property_name", "currency", "legal_name",
 		                       "city", "rates_include_tax"], as_dict=True) or {}
@@ -2885,6 +2888,7 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 		"city": prop.get("city"),
 		"currency": prop.get("currency") or currency,
 		"currency_symbol": currency_symbol,
+		"revenue_basis": net_basis.describe(basis),
 		"business_date": bd,
 		"generated_at": str(now_datetime()),
 		"generated_by": frappe.session.user,
@@ -2980,8 +2984,8 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 			errors[key] = oos_error
 	_section(pack, "room_charges", lambda: detail.room_charges(property, bd))
 	_section(pack, "billed_ahead_room_charges", lambda: detail.room_charges(property, bd, billed_ahead=True))
-	_section(pack, "warnings", lambda: detail.pack_warnings(property, bd, pack, cint(prop.get("rates_include_tax"))))
 	_section(pack, "checked_out_settlements", lambda: detail.checked_out_settlements(property, bd))
+	_section(pack, "warnings", lambda: detail.pack_warnings(property, bd, pack, cint(prop.get("rates_include_tax"))))
 	_section(pack, "departmental_reconciliation", lambda: _departmental_reconciliation(pack))
 	_section(pack, "cashier_collections", lambda: detail.cashier_breakdown(
 		property, bd, pack["cashier_sessions"], pack["manager_flash"]["collections"]))

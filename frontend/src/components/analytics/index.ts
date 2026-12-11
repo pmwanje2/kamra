@@ -1,5 +1,6 @@
 export * from "./PeriodSelector"
 export * from "./BasisBadge"
+export * from "./RevenueBasisBadge"
 export * from "./KpiCard"
 export * from "./DepartmentTable"
 export * from "./OutletSalesTable"

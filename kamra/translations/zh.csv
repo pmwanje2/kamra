@@ -2591,3 +2591,6 @@ Agreed Amount,协议金额
 Agreed Basis,协议计税口径
 Agreed FX Rate,协议汇率
 Agreed FX Date,协议汇率日期
+Checked-out folio totals do not reconcile,已退房账单合计不平
+Revenue is shown including tax because the ERP tax basis could not be read.,无法读取 ERP 计税依据，收入按含税显示。
+The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,账单的销售发票缺失或已取消；增值税按物业税率估算。

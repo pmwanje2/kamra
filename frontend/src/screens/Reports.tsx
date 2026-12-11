@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
-import { BasisBadge, DepartmentTable, KpiCard, OutletSalesTable, ReconciliationDrawer, RevenueBridge, TrendTable, type TrendDay } from "../components/analytics"
+import { BasisBadge, DepartmentTable, KpiCard, OutletSalesTable, ReconciliationDrawer, RevenueBasisBadge, RevenueBridge, TrendTable, type TrendDay } from "../components/analytics"
 import type { OutletSalesRow, PeriodPayload } from "../types/analytics"
 import AppLink from "../components/AppLink"
 import { Mail, Plus, Printer, Trash2 } from "lucide-react"
@@ -1228,7 +1228,10 @@ function CanonicalFlash({ d, day }: { d: Flash; day: PeriodPayload }) {
     ] },
   ]
   return <section className="space-y-4">
-    <p>{t("Available (USALI)")} · {day.supply.usali}　{t("Sellable rooms")} · {day.supply.sellable}</p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p>{t("Available (USALI)")} · {day.supply.usali}　{t("Sellable rooms")} · {day.supply.sellable}</p>
+      <RevenueBasisBadge basis={day.revenue_basis} />
+    </div>
     <div className="grid gap-3 md:grid-cols-3">
       {cards.map(card => <div key={card.title} className="relative [&_button[aria-haspopup=dialog]]:after:absolute [&_button[aria-haspopup=dialog]]:after:inset-0">
         <KpiCard title={t(card.title)} value={card.value} basis={day.currency} status={day.status}

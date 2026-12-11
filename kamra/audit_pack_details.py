@@ -144,10 +144,19 @@ def room_status(property, bd, stats, os_rooms):
 
 def room_charges(property, bd, *, billed_ahead=False):
 	"""Signed postings (including corrects_row pairs) and voids known at this close."""
+	from kamra import net_basis
+	from kamra import revenue_basis as basis
+	from kamra.ledger import _currency_places, _round_currency
+
+	b = net_basis.for_property(property)
+	places = _currency_places(property)
 	service_date = "COALESCE(fc.stay_date,fc.posting_date)"
-	date_filter = (f"fc.posting_date=%(d)s AND {service_date}>%(d)s" if billed_ahead
-	               else f"{service_date}=%(d)s")
-	return frappe.db.sql("""
+	date_filter = (
+		"fc.posting_date=%(d)s AND " + service_date + ">%(d)s"
+		if billed_ahead
+		else service_date + "=%(d)s"
+	)
+	rows = frappe.db.sql("""
 		SELECT rc.stay_date, rc.folio, rc.reservation,
 		       COALESCE(NULLIF(rm.room_number, ''), rc.room_id) AS room,
 		       rc.room_id,
@@ -158,7 +167,7 @@ def room_charges(property, bd, *, billed_ahead=False):
 		       COALESCE(NULLIF(rp.rate_plan_name, ''), rc.rate_plan_id) AS rate_plan,
 		       rc.rate_plan_id,
 		       rc.rate_category, rc.rack_variance_pct, rc.posting_variance,
-		       rc.posted_rate, rc.tax, rc.total, rc.billed_today,
+		       rc.posted_rate, rc.adjustment, rc.net, rc.tax, rc.total, rc.billed_today,
 		       rc.has_untaxed_charge, rc.variance_pct
 		FROM (
 			SELECT COALESCE(fc.stay_date,fc.posting_date) AS stay_date, GROUP_CONCAT(DISTINCT f.name) AS folio,
@@ -167,15 +176,25 @@ def room_charges(property, bd, *, billed_ahead=False):
 			       r.guest_name, r.checked_in_by AS checked_in_by_id, n.base_rate AS standard_rate, n.rate AS booked_rate,
 			       r.source, r.company, r.rate_plan AS rate_plan_id, r.rate_category,
 			       ROUND((n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 4) AS rack_variance_pct,
-			       SUM(fc.amount) - n.rate AS posting_variance, SUM(fc.amount) AS posted_rate, SUM(fc.gst_amount) AS tax, SUM(fc.total) AS total,
+			       SUM(fc.amount) - n.rate AS posting_variance,
+			       SUM(IF(fc.charge_type='Room', fc.amount, 0)) AS posted_rate,
+			       SUM(IF(fc.charge_type='Rate Adjustment', fc.amount, 0)) AS adjustment,
+			       SUM(""" + b.net + """) AS net,
+			       SUM(""" + b.vat + """) AS tax,
+			       SUM(fc.total) AS total,
 			       SUM(IF(fc.posting_date=%(d)s, fc.total, 0)) AS billed_today,
-			       MAX(fc.amount != 0 AND IFNULL(fc.gst_amount,0)=0) AS has_untaxed_charge,
+			       MAX(fc.amount != 0 AND (""" + b.vat + """)=0) AS has_untaxed_charge,
 			       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
 			FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+			LEFT JOIN `tabTransaction Code` tc ON tc.name=fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
 			  AND r.property=f.property
 			LEFT JOIN `tabReservation Night Rate` n ON n.parent=r.name AND n.stay_date=COALESCE(fc.stay_date,fc.posting_date)
-			WHERE f.property=%(p)s AND """ + date_filter + """ AND fc.charge_type='Room'
+			""" + b.joins + """
+			WHERE f.property=%(p)s AND """ + date_filter + """
+			  AND """ + basis.REVENUE_KIND + """ IN %(room_kinds)s
+			  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue','Payment')
+			  AND IFNULL(fc.transaction_code, '') != '8900'
 			  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
 			  AND NOT EXISTS (
 			      SELECT 1 FROM `tabFolio Charge` v
@@ -185,10 +204,17 @@ def room_charges(property, bd, *, billed_ahead=False):
 		LEFT JOIN `tabRoom` rm ON rm.name = rc.room_id
 		LEFT JOIN `tabRate Plan` rp ON rp.name = rc.rate_plan_id
 		LEFT JOIN `tabUser` u ON u.name = rc.checked_in_by_id
-		ORDER BY rc.order_room, rc.stay_date""", {"p": property, "d": bd}, as_dict=True)
+		ORDER BY rc.order_room, rc.stay_date""",
+		{"p": property, "d": bd, "room_kinds": basis.ROOM_REVENUE_TYPES, **b.params}, as_dict=True)
+	if b.mode != net_basis.STANDALONE:
+		for row in rows:
+			row["net"] = _round_currency(flt(row.get("net")), places)
+			row["tax"] = _round_currency(flt(row.get("tax")), places)
+	return rows
 
 
 def pack_warnings(property, bd, pack, inclusive):
+	from kamra import net_basis
 	from kamra.business_date import get_business_date
 
 	warnings = []
@@ -227,11 +253,62 @@ def pack_warnings(property, bd, pack, inclusive):
 	if inclusive and any(row["has_untaxed_charge"] for key in ("room_charges", "billed_ahead_room_charges")
 	                     for row in pack.get(key, [])):
 		warnings.append({"code": "no_room_vat", "severity": "info", "message": _("No VAT set on room charges")})
+	b = net_basis.for_property(property)
+	for w in b.warnings:
+		warnings.append(dict(w))
+	for w in net_basis.missing_si_warnings(property, bd, bd, b):
+		warnings.append(dict(w))
+	if any(row.get("warning") == "KMR-COF-001" for row in pack.get("checked_out_settlements") or []):
+		warnings.append({"code": "KMR-COF-001", "severity": "warning",
+		                 "message": _("Checked-out folio totals do not reconcile")})
 	return warnings
 
 
 def checked_out_settlements(property, bd):
-	si_expr = "f.sales_invoice" if frappe.get_meta("Folio").has_field("sales_invoice") else "NULL"
+	from decimal import Decimal
+
+	from kamra import audit_report, net_basis
+	from kamra import revenue_basis as basis
+	from kamra.ledger import _currency_places, _round_currency
+
+	b = net_basis.for_property(property)
+	places = _currency_places(property)
+	has_si_field = frappe.get_meta("Folio").has_field("sales_invoice")
+	si_expr = "f.sales_invoice" if has_si_field else "NULL"
+	has_source_ref = frappe.get_meta("Folio Charge").has_field("source_ref")
+	native_transfer = (
+		"EXISTS (SELECT 1 FROM `tabPOS Order` bill WHERE bill.property=f.property AND "
+		+ audit_report._native_bill_match()
+		+ ")"
+	)
+	is_transfer = (
+		"(IFNULL(fc.source_ref,'')!='' OR IFNULL(orig.source_ref,'')!='' OR " + native_transfer + ")"
+		if has_source_ref
+		else native_transfer
+	)
+	is_opening = "(fc.charge_type='Opening Balance' OR IFNULL(fc.transaction_code,'')='8900')"
+	is_tip = "(fc.charge_type='Outlet Tip' OR IFNULL(fc.transaction_code,'')='9300')"
+	is_levy = "(fc.charge_type='Room Levy')"
+	is_nonrev = "(IFNULL(tc.txn_type,'') IN ('Non-Revenue','Payment'))"
+	is_room = "(" + basis.REVENUE_KIND + " IN %(room_kinds)s)"
+	is_discount = "(" + basis.REVENUE_KIND + "='Allowance' OR fc.charge_type IN ('Allowance','Discount'))"
+	pms_rev_cond = (
+		"fc.name IS NOT NULL AND NOT " + is_opening
+		+ " AND NOT " + is_tip
+		+ " AND NOT " + is_transfer
+		+ " AND NOT " + is_levy
+		+ " AND NOT " + is_nonrev
+	)
+	derived_vat = "COALESCE(SUM(CASE WHEN " + pms_rev_cond + " THEN " + b.vat + " ELSE 0 END), 0)"
+	if b.mode == net_basis.STANDALONE:
+		tax_expr = "COALESCE(f.tax_total, 0)"
+	elif b.mode == net_basis.BRIDGE_UNDETERMINED:
+		tax_expr = "0"
+	elif b.joins:
+		tax_expr = "CASE WHEN f.status='Closed' AND nb_si.name IS NOT NULL THEN COALESCE(f.tax_total, 0) ELSE " + derived_vat + " END"
+	else:
+		tax_expr = derived_vat
+
 	rows = frappe.db.sql("""
 		SELECT r.name AS reservation,
 		       COALESCE(NULLIF(rm.room_number, ''), r.room) AS room,
@@ -241,25 +318,56 @@ def checked_out_settlements(property, bd):
 		       IFNULL(r.is_day_use, 0) AS is_day_use,
 		       f.name,
 		       COALESCE(NULLIF(f.invoice_number, ''), """ + si_expr + """) AS invoice_number,
-		       f.tax_total AS tax, f.balance, f.payments_total AS payment,
-		       SUM(CASE WHEN c.charge_type IN ('Room','Rate Adjustment') THEN c.amount ELSE 0 END) AS room_revenue,
-		       SUM(CASE WHEN c.charge_type='Room' THEN c.amount ELSE 0 END) AS room_revenue_base,
-		       SUM(CASE WHEN c.charge_type='Rate Adjustment' THEN c.amount ELSE 0 END) AS adjustment,
-		       SUM(CASE WHEN c.charge_type IN ('Allowance','Discount') THEN c.amount ELSE 0 END) AS discount,
-		       SUM(CASE WHEN c.charge_type NOT IN ('Room','Rate Adjustment','Allowance','Discount')
-		                THEN c.amount ELSE 0 END) AS extras
+		       COALESCE(f.grand_total, 0) AS total_charged,
+		       """ + tax_expr + """ AS tax, f.balance, f.payments_total AS payment,
+		       COALESCE(SUM(CASE WHEN """ + pms_rev_cond + " AND " + is_room + " THEN " + b.net + """ ELSE 0 END), 0) AS room_revenue,
+		       COALESCE(SUM(CASE WHEN """ + pms_rev_cond + " AND " + is_room + " AND fc.charge_type='Room' THEN " + b.net + """ ELSE 0 END), 0) AS room_revenue_base,
+		       COALESCE(SUM(CASE WHEN """ + pms_rev_cond + " AND " + is_room + " AND fc.charge_type='Rate Adjustment' THEN " + b.net + """ ELSE 0 END), 0) AS adjustment,
+		       COALESCE(SUM(CASE WHEN """ + pms_rev_cond + " AND NOT " + is_room + " AND " + is_discount + " THEN " + b.net + """ ELSE 0 END), 0) AS discount,
+		       COALESCE(SUM(CASE WHEN """ + pms_rev_cond + " AND NOT " + is_room + " AND NOT " + is_discount + " THEN " + b.net + """ ELSE 0 END), 0) AS extras,
+		       COALESCE(SUM(CASE WHEN fc.name IS NOT NULL AND NOT """ + is_opening + " AND NOT " + is_tip + " AND NOT " + is_transfer + " AND " + is_levy + """ THEN fc.amount ELSE 0 END), 0) AS levy,
+		       COALESCE(SUM(CASE WHEN fc.name IS NOT NULL AND NOT """ + is_opening + " AND NOT " + is_tip + " AND " + is_transfer + """ THEN fc.amount ELSE 0 END), 0) AS outlet_transfers,
+		       COALESCE(SUM(CASE WHEN fc.name IS NOT NULL AND NOT """ + is_opening + " AND " + is_tip + """ THEN fc.amount ELSE 0 END), 0) AS tips,
+		       COALESCE(SUM(CASE WHEN fc.name IS NOT NULL AND """ + is_opening + """ THEN fc.amount ELSE 0 END), 0) AS opening,
+		       COALESCE(SUM(CASE WHEN fc.name IS NOT NULL AND NOT """ + is_opening + " AND NOT " + is_tip + " AND NOT " + is_transfer + " AND NOT " + is_levy + " AND " + is_nonrev + """ THEN fc.amount ELSE 0 END), 0) AS other
 		FROM `tabReservation` r
 		LEFT JOIN `tabRoom` rm ON rm.name = r.room
 		LEFT JOIN `tabFolio` f ON f.reservation=r.name AND f.property=r.property
 		  AND NOT (f.folio_type='Group' AND IFNULL(f.group_booking,'')!='')
-		LEFT JOIN `tabFolio Charge` c ON c.parent=f.name
+		LEFT JOIN `tabFolio Charge` fc ON fc.parent=f.name
+		LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of
+		LEFT JOIN `tabTransaction Code` tc ON tc.name=fc.transaction_code
+		""" + b.joins + """
 		WHERE r.status='Checked Out' AND r.property=%(p)s AND COALESCE(r.check_out_business_date,r.check_out_date)=%(d)s
-		GROUP BY r.name, f.name ORDER BY r.room, f.name""", {"p": property, "d": bd}, as_dict=True)
+		GROUP BY r.name, f.name ORDER BY r.room, f.name""",
+		{"p": property, "d": bd, "room_kinds": basis.ROOM_REVENUE_TYPES,
+		 "order_pattern": audit_report._ORDER_PATTERN, **b.params}, as_dict=True)
 	project_settlement_balances([r for r in rows if r.name], property)
+	minor_unit = Decimal(1).scaleb(-places)
+	money_fields = (
+		"room_revenue", "room_revenue_base", "adjustment", "discount", "extras",
+		"levy", "tax", "outlet_transfers", "tips", "opening", "other", "total_charged",
+	)
 	for row in rows:
 		nights = (getdate(row.departure) - getdate(row.arrival)).days
 		row["nights"] = nights
 		row["stay_type"] = "day_use" if row.pop("is_day_use", 0) and nights == 0 else "overnight"
+		for field in money_fields:
+			row[field] = _round_currency(flt(row.get(field)), places)
+		components_sum = (
+			Decimal(str(row["room_revenue"]))
+			+ Decimal(str(row["discount"]))
+			+ Decimal(str(row["extras"]))
+			+ Decimal(str(row["levy"]))
+			+ Decimal(str(row["tax"]))
+			+ Decimal(str(row["outlet_transfers"]))
+			+ Decimal(str(row["tips"]))
+			+ Decimal(str(row["opening"]))
+			+ Decimal(str(row["other"]))
+		)
+		row["identity_variance"] = _round_currency(Decimal(str(row["total_charged"])) - components_sum, places)
+		if abs(Decimal(str(row["identity_variance"]))) >= minor_unit:
+			row["warning"] = "KMR-COF-001"
 	return rows
 
 
@@ -348,13 +456,24 @@ def cashier_breakdown(property, bd, sessions, collections):
 
 def pms_sales_by_type(property, start, end, *, refs=None):
 	"""Net includes signed discounts and adjustments. Levy and VAT are separate."""
-	from kamra import audit_report
+	from kamra import audit_report, net_basis
+	from kamra import revenue_basis as basis
+	from kamra.ledger import _currency_places, _round_currency
 	from kamra.manager_period import STATUS_AT_POSTING
 
 	if refs is None:
 		refs = audit_report._outlet_data(property, start, end)["folio_source_refs"]
-	return frappe.db.sql("""
+	b = net_basis.for_property(property)
+	places = _currency_places(property)
+	is_allowance = basis.REVENUE_KIND + "='Allowance' OR fc.charge_type IN ('Allowance','Discount')"
+	vat_expr = (
+		b.vat
+		if b.mode == net_basis.STANDALONE
+		else "IF(fc.charge_type='Room Levy', IFNULL(fc.gst_amount,0), " + b.vat + ")"
+	)
+	rows = frappe.db.sql("""
 		SELECT CASE
+		  WHEN """ + is_allowance + """ THEN 'allowance'
 		  WHEN fc.charge_type='Early Check-in' OR COALESCE(orig.description,fc.description)='Early Check-In Fee' THEN 'early_checkin'
 		  WHEN fc.charge_type='Late Checkout' THEN 'late_checkout'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show'
@@ -364,20 +483,25 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		      WHEN 'No Show' THEN 'no_show'
 		      ELSE IF(r.is_day_use=1,'day_use','room') END
 		  ELSE 'incidental' END AS type,
-		  SUM(IF(fc.charge_type='Room Levy',0,fc.amount)) AS net,
-		  SUM(IFNULL(fc.gst_amount,0)) AS vat,
-		  SUM(IF(fc.charge_type='Room Levy',fc.amount,0)) AS levy,
-		  SUM(IF(fc.charge_type IN ('Allowance','Discount'),fc.amount,0)) AS discount,
-		  SUM(IF(fc.charge_type='Rate Adjustment',fc.amount,0)) AS adjustment,
+		  SUM(IF(fc.charge_type='Room Levy', 0, """ + b.net + """)) AS net,
+		  SUM(""" + vat_expr + """) AS vat,
+		  SUM(IF(fc.charge_type='Room Levy', fc.amount, 0)) AS levy,
+		  SUM(IF(""" + is_allowance + """, """ + b.net + """, 0)) AS discount,
+		  SUM(IF(fc.charge_type='Rate Adjustment', """ + b.net + """, 0)) AS adjustment,
 		  SUM(fc.amount + IFNULL(fc.gst_amount,0)) AS gross
 		""" + audit_report._FOLIO_JOINS + """
 		LEFT JOIN `tabReservation` r ON r.property=f.property
 		  AND r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation)
-		""" + audit_report._FOLIO_FILTER + audit_report._folio_revenue_origin() + audit_report._exclude_refs(refs) + """
-		  AND fc.charge_type!='Opening Balance'
+		""" + b.joins + audit_report._EARNED_FILTER + audit_report._folio_revenue_origin() + audit_report._exclude_refs(refs) + """
+		  AND fc.charge_type!='Opening Balance' AND IFNULL(fc.transaction_code,'')!='8900'
 		GROUP BY type ORDER BY type""",
 		{"p": property, "s": start, "e": end, "refs": tuple(refs),
-		 "order_pattern": audit_report._ORDER_PATTERN}, as_dict=True)
+		 "order_pattern": audit_report._ORDER_PATTERN, **b.params}, as_dict=True)
+	if b.mode != net_basis.STANDALONE:
+		for row in rows:
+			for col in ("net", "vat", "levy", "discount", "adjustment", "gross"):
+				row[col] = _round_currency(flt(row.get(col)), places)
+	return rows
 
 
 def period_receipt_currencies(property, start, end, collection_modes):

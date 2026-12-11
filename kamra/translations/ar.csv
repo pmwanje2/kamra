@@ -3410,3 +3410,6 @@ Agreed Amount,المبلغ المتفق عليه
 Agreed Basis,أساس الضريبة المتفق عليه
 Agreed FX Rate,سعر الصرف المتفق عليه
 Agreed FX Date,تاريخ سعر الصرف المتفق عليه
+Checked-out folio totals do not reconcile,إجماليات ملفات الحسابات المغلقة غير متطابقة
+Revenue is shown including tax because the ERP tax basis could not be read.,تُعرض الإيرادات شاملة الضريبة لتعذّر قراءة أساس الضريبة من نظام ERP.
+The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,فاتورة المبيعات الخاصة بملف الحساب مفقودة أو ملغاة؛ تُقدَّر ضريبة القيمة المضافة بنسبة المنشأة.

@@ -1672,5 +1672,15 @@
   "Landscape": "Querformat",
   "Portrait": "Hochformat",
   "{product} sets the page orientation. The browser's Layout option follows it.": "{product} legt die Seitenausrichtung fest. Die Layout-Option des Browsers folgt ihr.",
-  "Your browser's Layout option decides.": "Die Layout-Option Ihres Browsers entscheidet."
+  "Your browser's Layout option decides.": "Die Layout-Option Ihres Browsers entscheidet.",
+  "Rooms sold / available": "Verkaufte / verfügbare Zimmer",
+  "Net of VAT": "Netto ohne MwSt.",
+  "Outlet transfers": "Übertragungen aus Outlets",
+  "Total charged": "Belasteter Gesamtbetrag",
+  "Levy": "Abgabe",
+  "Opening balance": "Anfangssaldo",
+  "Unreconciled difference": "Nicht abgestimmte Differenz",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "Outlet-Übertragungen enthalten die MwSt. der Steuerrechnung des Outlets; diese MwSt. wird unter Kassen und Verkaufsstellen ausgewiesen.",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "Umsatz wird inklusive Steuer angezeigt, da die Steuergrundlage aus dem ERP nicht gelesen werden konnte.",
+  "Outlet transfers (VAT included per outlet tax invoice)": "Übertragungen aus Outlets (inkl. MwSt. gemäß Steuerrechnung des Outlets)"
 }

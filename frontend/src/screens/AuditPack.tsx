@@ -16,6 +16,7 @@ import { Badge } from "../components/ui/badge"
 import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "../lib/money"
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
 import { StructuredPack as PackSheets, structuredTitles, structuredPrintWidth, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
+import { RevenueBasisBadge } from "../components/analytics"
 import { PrintOrientationControl } from "../components/PrintOrientationControl"
 import { measureWidth, printWithOrientation, type PrintWidth } from "../lib/print"
 export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
@@ -1025,7 +1026,7 @@ function Occupancy({ p: saved }: { p: Pack }) {
     <div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label={translate("Occupancy")} value={`${s.occupancy_pct ?? 0}%`} />
-        <Stat label={translate("Rooms sold")} value={`${s.rooms_sold ?? 0} / ${s.total_rooms ?? 0}`} />
+        <Stat label={translate("Rooms sold / available")} value={`${s.rooms_sold ?? 0} / ${s.available_rooms ?? s.total_rooms ?? 0}`} />
         <Stat label={translate("ADR")} value={`${symbol}${money(s.adr)}`} />
         <Stat label={translate("RevPAR")} value={`${symbol}${money(s.revpar)}`} />
       </div>
@@ -1402,7 +1403,10 @@ function ExecutiveStrip({ p }: { p: Pack }) {
     : gateBlock ? (state === "unverified" ? t("Evidence check needed") : t("Variance — action required"))
     : t(tieOutLabels[state])
   return <div className="mb-4 space-y-2 print:hidden">
-    <Badge tone={tone}>{t("GL control")} · {statusLabel}</Badge>
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={tone}>{t("GL control")} · {statusLabel}</Badge>
+      <RevenueBasisBadge basis={p.revenue_basis} />
+    </div>
     <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
       <Stat label="Occupancy" value={day.occupancy_pct == null ? "—" : day.occupancy_pct + "%"}/>
       <Stat label="ADR / RevPAR" value={money(day.adr) + " / " + money(day.revpar)}/>

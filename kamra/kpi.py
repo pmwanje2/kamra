@@ -8,6 +8,7 @@ from kamra import (
 	audit_report,
 	collection_basis,
 	erp_books,
+	net_basis,
 	outlet_checks,
 	outlet_sales,
 	room_statistics,
@@ -71,6 +72,7 @@ def sales(property, start, end, *, by_date=False):
 def period(property, start, end, *, id="day", outlet_data=None, details=None):
 	"""Return a Period v1 payload. Report adapters may collect ancillary breakdowns in details."""
 	start, end = getdate(start), getdate(end)
+	basis = net_basis.for_property(property)
 	inventory = room_supply.supply(property, start, end)
 	snapshot = sales(property, start, end) if outlet_data is None else outlet_data
 	source = snapshot["_source"]
@@ -143,12 +145,17 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 			revpar_revenue=room["room_revenue"]
 			- sum(by[c]["revenue"] for c in rules.out_of.get("revpar", ()) if c in by),
 		)
+	net_warnings = [
+		f"{w['code']}: {w['message']}"
+		for w in (*basis.warnings, *net_basis.missing_si_warnings(property, start, end, basis))
+	]
 	return {
 		"id": id,
 		"from_date": str(start),
 		"to_date": str(end),
 		"status": "closed" if end < open_day else "open",
 		"currency": property_currency(property),
+		"revenue_basis": net_basis.describe(basis),
 		"supply": {k: v for k, v in inventory.items() if k != "days"},
 		"rooms": {
 			"sold": room["rooms_sold"],
@@ -170,6 +177,7 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 		"warnings": [
 			*snapshot["warnings"],
 			*bridge["warnings"],
+			*net_warnings,
 			*(
 				r.get("message") or (f"{r['reason']}: {r['mode']}" if r.get("mode") else r["reason"])
 				for r in receipts["warnings"]

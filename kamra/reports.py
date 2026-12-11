@@ -34,11 +34,14 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 	the property's rate categories (kamra.room_statistics: OPERA leaves comp
 	and house use out of ADR). The posted figures are left as they are;
 	these are labelled projected."""
+	from kamra import net_basis
 	from kamra.folio import _nightly_room_rate, _quoted_room_night
+	from kamra.ledger import _round_currency
 	from kamra.localization import _minor_unit_for_currency
 	from kamra.pricing import property_currency
 	from kamra.room_statistics import add_rooms, category_rules, room_figures, stay_categories
 	from kamra.shares import inventory_key, nightly_share
+	b = net_basis.for_property(property)
 	rows = frappe.get_all("Reservation", filters={
 		"property": property, "status": "Checked In",
 		"check_in_date": ("<=", date), "check_out_date": (">", date)},
@@ -51,14 +54,16 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 	}
 	posted_rows = frappe.db.sql(
 		"""
-		SELECT fc.reservation, SUM(fc.amount), MAX(NULLIF(fc.rate_category, ''))
+		SELECT fc.reservation, SUM(""" + b.net + """), MAX(NULLIF(fc.rate_category, ''))
 		FROM `tabFolio Charge` fc
+		JOIN `tabFolio` f ON f.name = fc.parent
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+		""" + b.joins + """
 		WHERE fc.reservation IN %(r)s AND fc.charge_type = 'Room'
 		  AND IFNULL(tc.txn_type, '') != 'Non-Revenue'
 		  AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s AND """ + STANDS_ON_ITS_DATE + """
 		GROUP BY fc.reservation
-		""", {"r": stays or [""], "d": date})
+		""", {"r": stays or [""], "d": date, **b.params})
 	posted = {n: float(v or 0) for n, v, _c in posted_rows}
 	posted_cat = {n: c for n, _v, c in posted_rows if c}
 	unposted = [n for n in stays if n not in posted]
@@ -76,26 +81,33 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 				continue
 			if share_nights.get(name):
 				each[name] = float(share_nights[name]["rate"])
-				continue
-			night = _quoted_room_night(row, str(date))
-			if night.get("room_net") is not None:
-				each[name] = float(night["room_net"])
-				if row.meal_plan or night.get("package_id") or night.get("package"):
-					# Only the residual after included elements is room revenue.
-					from kamra.packages import active_package_for_reservation, split_package_night
-					res = frappe.get_doc("Reservation", name)
-					package = active_package_for_reservation(res, date)
-					if package:
-						gross = (night["room_net"] + night["room_tax"]) if night.get("sold_room_gross") is not None else None
-						split = split_package_night(res, package, night["room_net"], date,
-						                            gst_rate=night.get("room_gst_rate", night["gst_rate"]),
-						                            sold_gross=gross)
-						each[name] = float(split["room_net"])
-			elif name in rates:
-				each[name] = rates[name]
-			else:  # booked before rates were locked: priced as the audit prices it
-				each[name] = _nightly_room_rate(frappe.get_doc("Reservation", name), date)
-	revenue = round(sum(each.values()), _minor_unit_for_currency(property_currency(property)))
+			else:
+				night = _quoted_room_night(row, str(date))
+				if night.get("room_net") is not None:
+					each[name] = float(night["room_net"])
+					if row.meal_plan or night.get("package_id") or night.get("package"):
+						# Only the residual after included elements is room revenue.
+						from kamra.packages import active_package_for_reservation, split_package_night
+						res = frappe.get_doc("Reservation", name)
+						package = active_package_for_reservation(res, date)
+						if package:
+							gross = (night["room_net"] + night["room_tax"]) if night.get("sold_room_gross") is not None else None
+							split = split_package_night(res, package, night["room_net"], date,
+							                            gst_rate=night.get("room_gst_rate", night["gst_rate"]),
+							                            sold_gross=gross)
+							each[name] = float(split["room_net"])
+				elif name in rates:
+					each[name] = rates[name]
+				else:  # booked before rates were locked: priced as the audit prices it
+					each[name] = _nightly_room_rate(frappe.get_doc("Reservation", name), date)
+			if b.mode == net_basis.BRIDGE_INCLUSIVE and b.rate:
+				each[name] = each[name] * (100.0 / (100.0 + b.rate))
+	places = _minor_unit_for_currency(property_currency(property))
+	revenue = (
+		round(sum(each.values()), places)
+		if b.mode == net_basis.STANDALONE
+		else _round_currency(sum(each.values()), places)
+	)
 	rules = category_rules(property)
 	by: dict = {}
 	categories = stay_categories(rules, stays)
@@ -108,7 +120,7 @@ def _projected_room_revenue(property: str, date: str, total_rooms: int) -> dict:
 		category = rules.of(night["category"] if night else posted_cat.get(row.name) or categories[row.name])
 		add_rooms(by, category, room, each.get(row.name, 0), room)
 	figures = room_figures(rules, room_revenue=revenue, rooms_sold=len(counted), by_category=by,
-	                       occupancy_rooms=total_rooms, currency_places=_minor_unit_for_currency(property_currency(property)))
+	                       occupancy_rooms=total_rooms, currency_places=places)
 	return {
 		"projected_room_revenue": revenue,
 		"projected_adr": figures["adr"],

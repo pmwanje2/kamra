@@ -220,6 +220,8 @@ interface InvoiceData {
   charged_night_correction?: boolean
   /** true when hospitality_kamra.credit_and_rebill is installed on this bridge site */
   bridge_credit_and_rebill?: boolean
+  outlet_transfers_total?: number
+  outlet_transfers_vat_included?: boolean
   document: {
     title: string
     title_local?: string | null
@@ -2227,6 +2229,12 @@ function LiveFolioView() {
               <p className="text-muted-ink">
                 {t("Charges")}: <span className="text-ink">{amount(folio.charges_total)}</span>
               </p>
+              {Boolean(data.outlet_transfers_vat_included) && Number(data.outlet_transfers_total || 0) !== 0 && (
+                <p className="text-xs text-muted-ink">
+                  {t("Outlet transfers (VAT included per outlet tax invoice)")}:{" "}
+                  <span className="text-ink">{amount(data.outlet_transfers_total ?? 0)}</span>
+                </p>
+              )}
               {showLineTax && (
                 <p className="text-muted-ink">
                   {docTaxLabel}: <span className="text-ink">{amount(folio.tax_total)}</span>

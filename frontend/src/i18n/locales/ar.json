@@ -8169,5 +8169,15 @@
   "Landscape": "أفقي",
   "Portrait": "عمودي",
   "{product} sets the page orientation. The browser's Layout option follows it.": "يحدد {product} اتجاه الصفحة، ويتبعه خيار التخطيط في المتصفح.",
-  "Your browser's Layout option decides.": "يحدد خيار التخطيط في متصفحك ذلك."
+  "Your browser's Layout option decides.": "يحدد خيار التخطيط في متصفحك ذلك.",
+  "Rooms sold / available": "الغرف المباعة / المتاحة",
+  "Net of VAT": "صافي بدون ضريبة القيمة المضافة",
+  "Outlet transfers": "تحويلات المنافذ",
+  "Total charged": "إجمالي المبلغ المحمّل",
+  "Levy": "الرسوم",
+  "Opening balance": "الرصيد الافتتاحي",
+  "Unreconciled difference": "فرق غير مسوّى",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "تشمل تحويلات المنافذ ضريبة القيمة المضافة المحتسبة في الفاتورة الضريبية للمنفذ، ويُبلَّغ عنها في الصناديق ومنافذ البيع.",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "تُعرض الإيرادات شاملة الضريبة لتعذّر قراءة أساس الضريبة من نظام ERP.",
+  "Outlet transfers (VAT included per outlet tax invoice)": "تحويلات المنافذ (شاملة ضريبة القيمة المضافة وفق الفاتورة الضريبية للمنفذ)"
 }
