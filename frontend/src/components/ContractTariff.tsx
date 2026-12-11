@@ -51,19 +51,38 @@ export function TariffNight({ tariff, agreed_rate, hideFx }: TariffReference & {
   const first = tariff.nights?.[0] ?? { nightly: tariff.nightly, agreed_rate }
   // a stay over a tariff change: the nights priced apart from the first night
   const changes = (tariff.nights ?? []).filter((night) => night.nightly !== first.nightly || night.agreed_rate !== first.agreed_rate)
-  return <span className="tabular-nums">{t(hideFx || !tariff.fx_rate ? "{contract} / night · {home}" : "{contract} / night · {home} at {rate} ({date})", {
-    contract: currencyText(tariff.currency, first.nightly, locale),
-    home: currencyText(tariff.property_currency, first.agreed_rate, locale),
-    rate: tariff.fx_rate ? formatFxRate(tariff.fx_rate, locale) : "—",
-    date: tariff.fx_date ? tariffDate(tariff.fx_date, locale) : "—",
-  })}
-    {changes.map((night) => <span key={night.date} className="block text-xs text-secondary-ink">
-      {t("{date}: {contract} · {home}", {
-        date: tariffDate(night.date, locale),
-        contract: currencyText(tariff.currency, night.nightly, locale),
-        home: currencyText(tariff.property_currency, night.agreed_rate, locale),
+  const sameCurrency = Boolean(
+    tariff.currency &&
+      tariff.property_currency &&
+      tariff.currency.trim().toUpperCase() === tariff.property_currency.trim().toUpperCase(),
+  )
+  const firstContract = currencyText(tariff.currency, first.nightly, locale)
+  const firstHome = currencyText(tariff.property_currency, first.agreed_rate, locale)
+  const firstSameAmount = sameCurrency && firstContract === firstHome
+  return <span className="tabular-nums">{firstSameAmount
+    ? t("{contract} / night", { contract: firstHome })
+    : t(sameCurrency || hideFx || !tariff.fx_rate ? "{contract} / night · {home}" : "{contract} / night · {home} at {rate} ({date})", {
+        contract: firstContract,
+        home: firstHome,
+        rate: tariff.fx_rate ? formatFxRate(tariff.fx_rate, locale) : "—",
+        date: tariff.fx_date ? tariffDate(tariff.fx_date, locale) : "—",
       })}
-    </span>)}
+    {changes.map((night) => {
+      const nightContract = currencyText(tariff.currency, night.nightly, locale)
+      const nightHome = currencyText(tariff.property_currency, night.agreed_rate, locale)
+      return <span key={night.date} className="block text-xs text-secondary-ink">
+        {sameCurrency && nightContract === nightHome
+          ? t("{date}: {contract}", {
+              date: tariffDate(night.date, locale),
+              contract: nightHome,
+            })
+          : t("{date}: {contract} · {home}", {
+              date: tariffDate(night.date, locale),
+              contract: nightContract,
+              home: nightHome,
+            })}
+      </span>
+    })}
   </span>
 }
 

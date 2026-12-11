@@ -312,3 +312,126 @@ describe("K-DAYUSE StayBar nights stepper and plan switching (BUG-P1-04)", () =>
     expect(html).not.toContain("Day use")
   })
 })
+
+describe("K-UX-1 P2-02 StayBar check-in auto-shifts check-out by current nights", () => {
+  it("shifts check-out forward by current nights when check-in moves past check-out", () => {
+    const initial = newStay({ date: "2026-12-10", nights: 3, room_type: "RT-STD" })
+    const h = mountHarness(initial, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")
+      expect(inInput).not.toBeNull()
+      act(() => setNativeInputValue(inInput!, "2026-12-15"))
+      expect(h.getStay().check_in_date).toBe("2026-12-15")
+      expect(h.getStay().check_out_date).toBe("2026-12-18")
+      expect(h.host.innerHTML).toContain("<span>3 nights</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("shifts check-out forward when overnight check-in moves onto check-out instead of collapsing to 0 nights", () => {
+    const initial = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
+    const h = mountHarness(initial, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")
+      act(() => setNativeInputValue(inInput!, "2026-12-11"))
+      expect(h.getStay().check_in_date).toBe("2026-12-11")
+      expect(h.getStay().check_out_date).toBe("2026-12-12")
+      expect(h.host.innerHTML).toContain("<span>1 night</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("OPERA invariant: shifts check-out by preserved nights even when check-in advances while staying before previous check-out", () => {
+    const initial = newStay({ date: "2026-12-10", nights: 5, room_type: "RT-STD" })
+    const h = mountHarness(initial, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")
+      act(() => setNativeInputValue(inInput!, "2026-12-12"))
+      expect(h.getStay().check_in_date).toBe("2026-12-12")
+      expect(h.getStay().check_out_date).toBe("2026-12-17")
+      expect(h.host.innerHTML).toContain("<span>5 nights</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("P1-1: preserves 3 nights across Chromium day keystrokes ('2026-12-01' -> '2026-12-15')", () => {
+    const initial = newStay({ date: "2026-12-10", nights: 3, room_type: "RT-STD" })
+    const h = mountHarness(initial, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")!
+      act(() => setNativeInputValue(inInput, "2026-12-01"))
+      expect(h.getStay().check_in_date).toBe("2026-12-01")
+      expect(h.getStay().check_out_date).toBe("2026-12-04")
+
+      act(() => setNativeInputValue(inInput, "2026-12-15"))
+      expect(h.getStay().check_in_date).toBe("2026-12-15")
+      expect(h.getStay().check_out_date).toBe("2026-12-18")
+      expect(h.host.innerHTML).toContain("<span>3 nights</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("P1-1: preserves Day Use (0 nights) and DAY plan across Chromium day keystrokes ('2026-12-01' -> '2026-12-15')", () => {
+    const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
+    const dayUseStay: Stay = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "DAY" }],
+    }
+    const h = mountHarness(dayUseStay, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")!
+      act(() => setNativeInputValue(inInput, "2026-12-01"))
+      expect(h.getStay().check_in_date).toBe("2026-12-01")
+      expect(h.getStay().check_out_date).toBe("2026-12-01")
+      expect(h.getStay().rooms[0].rate_plan).toBe("DAY")
+
+      act(() => setNativeInputValue(inInput, "2026-12-15"))
+      expect(h.getStay().check_in_date).toBe("2026-12-15")
+      expect(h.getStay().check_out_date).toBe("2026-12-15")
+      expect(h.getStay().rooms[0].rate_plan).toBe("DAY")
+      expect(h.host.innerHTML).toContain("<span>Day use</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("P1-1: preserves 3 nights across Chromium year keystrokes ('0002' -> '0020' -> '0202' -> '2027')", () => {
+    const initial = newStay({ date: "2026-12-10", nights: 3, room_type: "RT-STD" })
+    const h = mountHarness(initial, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")!
+      for (const typed of ["0002-12-10", "0020-12-10", "0202-12-10", "2027-12-10"]) {
+        act(() => setNativeInputValue(inInput, typed))
+      }
+      expect(h.getStay().check_in_date).toBe("2027-12-10")
+      expect(h.getStay().check_out_date).toBe("2027-12-13")
+      expect(h.host.innerHTML).toContain("<span>3 nights</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+
+  it("shifts same-day Day Use check-out to match when check-in moves to a later date", () => {
+    const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
+    const dayUseStay: Stay = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "DAY" }],
+    }
+    const h = mountHarness(dayUseStay, DAY_USE_OPTIONS)
+    try {
+      const inInput = h.dateInput("Check-in date")
+      act(() => setNativeInputValue(inInput!, "2026-12-15"))
+      expect(h.getStay().check_in_date).toBe("2026-12-15")
+      expect(h.getStay().check_out_date).toBe("2026-12-15")
+      expect(h.host.innerHTML).toContain("<span>Day use</span>")
+    } finally {
+      h.unmount()
+    }
+  })
+})

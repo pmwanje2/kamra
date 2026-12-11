@@ -337,7 +337,7 @@ export default function CheckOutDialog(props: {
   onOpenReservation?: (reservation: string) => void
 }) {
   const [revocations, setRevocations] = useState<RevocationWarning[]>([])
-  const { t } = useT()
+  const { t, tn } = useT()
   const loc = useLocale(props.property)
   const [loaded, setCtx] = useState<CheckoutContext | null>(null)
   const { ensureUnlocked, withPin } = useCashierAuth(loaded?.property ?? props.property)
@@ -715,6 +715,7 @@ export default function CheckOutDialog(props: {
         amount: Number(lateAmt), gst_rate: Number(lateRate || 0),
       })
       setLateAmt("")
+      setLateDesc("")
       setLateOverNightOk(false)
     }, false)
   }
@@ -1266,11 +1267,29 @@ export default function CheckOutDialog(props: {
                 ) : (
                   <div className="space-y-3 text-sm text-secondary-ink">
                     <p className="font-medium text-ink">
-                      {t("Leaving early: {n} nights unused", { n: early.unused_nights ?? 0 })}
+                      {tn(
+                        early.unused_nights ?? 0,
+                        "Leaving early: {n} night unused",
+                        "Leaving early: {n} nights unused",
+                      )}
                     </p>
                     <p>
-                      {t("Booked to {booked}. Shortening ends the stay {date}: only the nights stayed are billed, and the room goes back on sale.", {
-                        booked: early.booked_check_out, date: early.new_check_out })}
+                      {selectedEarlyFee !== "None" && feeGrossAmt > 0
+                        ? t(
+                            "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.",
+                            {
+                              booked: early.booked_check_out,
+                              date: early.new_check_out,
+                              fee: fmt(feeGrossAmt),
+                            },
+                          )
+                        : t(
+                            "Booked to {booked}. Shortening ends the stay {date}: only the nights stayed are billed, and the room goes back on sale.",
+                            {
+                              booked: early.booked_check_out,
+                              date: early.new_check_out,
+                            },
+                          )}
                     </p>
                     {earlyBilled && (
                       <BilledNightsPreview

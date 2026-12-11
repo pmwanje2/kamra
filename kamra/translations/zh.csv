@@ -2584,6 +2584,7 @@ Confirm the nightly rate,确认每晚房价
 "KMR-FX-003: {0} is not accepted for payment at this property. Take a currency listed under Exchange rates, or record the payment in {1}. Nothing was paid.",KMR-FX-003：本酒店不支持使用 {0} 付款。请收取“汇率”中列出的币种，或使用 {1} 登记付款。未登记任何付款。
 "KMR-FX-003: {0} is not accepted as {1} at this property. Take a currency listed under Exchange rates, or record the refund in {2}. Nothing was refunded.",KMR-FX-003：本酒店不支持以 {1} 方式退还 {0}。请使用“汇率”中列出的币种，或使用 {2} 登记退款。未登记任何退款。
 "KMR-FX-003: {0} is not accepted for refunds at this property. Take a currency listed under Exchange rates, or record the refund in {1}. Nothing was refunded.",KMR-FX-003：本酒店不支持使用 {0} 退款。请使用“汇率”中列出的币种，或使用 {1} 登记退款。未登记任何退款。
+Invalid trace date.,跟踪日期无效。
 "KMR-RATE-004: Night {0}'s published price rose; keeping the agreed {1} {2} is a {3}% cut, over the desk's {4}%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed.",KMR-RATE-004：房晚 {0} 的公布价格已上涨；继续按协议价 {1} {2} 计费相当于下调 {3}%，超出前台上限 {4}%。请由经理使用 PIN 审批，或按当前房价为新增房晚计价。未作任何更改。
 Agreed Currency,协议币种
 Agreed Amount,协议金额
