@@ -1050,3 +1050,86 @@ if _real_frappe is not None:
 			self.assertEqual(reloaded2.agreed_basis, "net")
 			self.assertAlmostEqual(reloaded2.agreed_fx_rate, 4545.45, places=6)
 			self.assertEqual(str(reloaded2.agreed_fx_date), d(0))
+
+		def test_no_contract_destination_room_move_clears_fixed_foreign_agreed_fields(self):
+			"""R2 P2: Destination-rate move on a no-contract fixed USD stay clears agreed_override and agreed_*."""
+			dlx_rt = make_room_type(PROP_TERMS, code="DLX-NC", base_price=800000)
+			room_std = make_room(PROP_TERMS, self.rt, "401")
+			room_dlx = make_room(PROP_TERMS, dlx_rt, "402")
+
+			with patch.object(_kamra_pricing, "contract_rate", return_value=None):
+				out_mgr = self._as_user(
+					GM,
+					_kamra_api.create_booking,
+					property=PROP_TERMS,
+					room_type=self.rt,
+					room=room_std,
+					rate_plan=self.plan,
+					check_in_date=d(1),
+					check_out_date=d(3),
+					guest_name="No-Contract Move Fixed USD Guest",
+					fixed_rate_amount=130,
+					fixed_rate_currency="USD",
+					fixed_rate_basis="gross",
+					fixed_rate_reason_code="RATE-MGR",
+					fixed_rate_note="GM no-contract fixed USD",
+				)
+				mgr_doc = _real_frappe.get_doc("Reservation", out_mgr["reservation"])
+				self.assertNotIn("tariff", _kamra_pricing.saved_contract_tariff(mgr_doc))
+				self.assertEqual(mgr_doc.agreed_currency, "USD")
+				self.assertEqual(mgr_doc.agreed_amount, 130.0)
+				before_detail = _kamra_api.reservation_detail(mgr_doc.name)
+				self.assertEqual(before_detail.get("pricing_basis"), "fixed_foreign")
+
+				self._as_user(
+					GM,
+					_kamra_api.move_reservation,
+					mgr_doc.name,
+					room_dlx,
+					rate_mode="destination",
+					upgrade_type="Paid",
+					confirm_price=1,
+					reason="Paid upgrade to Deluxe (no contract)",
+				)
+				mgr_doc.reload()
+				self.assertNotIn("agreed_override", _kamra_pricing.saved_contract_tariff(mgr_doc))
+				self.assertFalse(mgr_doc.agreed_currency)
+				self.assertEqual(float(mgr_doc.agreed_amount or 0), 0.0)
+				self.assertFalse(mgr_doc.agreed_basis)
+				self.assertEqual(float(mgr_doc.agreed_fx_rate or 0), 0.0)
+				self.assertFalse(mgr_doc.agreed_fx_date)
+				after_detail = _kamra_api.reservation_detail(mgr_doc.name)
+				self.assertNotEqual(after_detail.get("pricing_basis"), "fixed_foreign")
+				self.assertNotIn("agreed_currency", after_detail)
+
+		def test_no_contract_manager_home_override_persists_agreed_fields_and_fixed_home(self):
+			"""R2 P3: Manager home-currency set_agreed_rate on a no-contract stay persists agreed_override & fixed_home."""
+			with patch.object(_kamra_pricing, "contract_rate", return_value=None):
+				out = self._as_user(
+					GM,
+					_kamra_api.create_booking,
+					property=PROP_TERMS,
+					room_type=self.rt,
+					rate_plan=self.plan,
+					check_in_date=d(5),
+					check_out_date=d(7),
+					guest_name="No-Contract Manager Home Override Guest",
+				)
+				res_name = out["reservation"]
+				self._as_user(
+					GM,
+					_kamra_api.set_agreed_rate,
+					res_name,
+					500000,
+					"RATE-MGR",
+					reason="GM home fixed rate (no contract)",
+					confirm_price=1,
+				)
+				doc = _real_frappe.get_doc("Reservation", res_name)
+				ov = _kamra_pricing.saved_contract_tariff(doc).get("agreed_override") or {}
+				self.assertEqual(ov.get("currency"), "UGX")
+				self.assertEqual(float(ov.get("amount") or 0), 500000.0)
+				self.assertEqual(doc.agreed_currency, "UGX")
+				self.assertEqual(float(doc.agreed_amount or 0), 500000.0)
+				detail = _kamra_api.reservation_detail(res_name)
+				self.assertEqual(detail.get("pricing_basis"), "fixed_home")
