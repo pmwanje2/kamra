@@ -8297,6 +8297,7 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 					"before the booking is made. Nothing was booked."
 				).format(payment_mode)
 			)
+	id_type = (id_type or "").strip() or None
 	validate_id_type(property, id_type)
 
 	from kamra.business_date import effective_walk_in_check_in
@@ -8387,15 +8388,36 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 			"idempotent_replay": 1,
 		}
 
+	raw_id_number = (id_number or "").strip() or None
+	stored_id_number = None
+	if raw_id_number:
+		from kamra.localization import pack_for, store_id_number
+		effective_id_type = id_type or frappe.db.get_value("Guest", booked["guest"], "id_type")
+		stored_id_number = store_id_number(pack_for(property), effective_id_type, raw_id_number) or raw_id_number
 	id_fields = {k: v for k, v in (("id_type", id_type),
-	                               ("id_number", (id_number or "").strip()),
-	                               ("nationality", nationality)) if v}
+	                               ("id_number", stored_id_number),
+	                               ("nationality", (nationality or "").strip() or None)) if v}
 	if id_fields:
 		frappe.db.set_value("Guest", booked["guest"], id_fields)
 
 	# what the walk-in counter did itself, recorded under this operator
 	from kamra.checkin import record_step
 	res_doc = frappe.get_doc("Reservation", reservation)
+	reg_id_fields = {k: v for k, v in id_fields.items() if k in ("id_type", "id_number")}
+	if reg_id_fields:
+		from kamra.public_api import precheckin_registration
+		reg = precheckin_registration(res_doc)
+		merged_reg = {**reg, **reg_id_fields}
+		if merged_reg != reg:
+			payload = frappe.as_json(merged_reg)
+			frappe.db.set_value(
+				"Reservation",
+				res_doc.name,
+				"precheckin_registration",
+				payload,
+				update_modified=False,
+			)
+			res_doc.precheckin_registration = payload
 	record_step(res_doc, "billing_check", "done", note="Walk-in",
 	            payer="Company" if company else "Guest")
 	if id_fields.get("id_number"):
@@ -13055,9 +13077,99 @@ def _sellable_room_types(property: str, room_type_names: list[str]) -> set[str]:
 	return {rt for rt in room_type_names if rt in with_rooms or has_active_sius(property, rt)}
 
 
+def _plan_uses_tariff_list(plan_name: str | None, plans: list[dict]) -> bool:
+	"""True when `plan_name` (or an ancestor via base_rate_plan) carries a governed tariff price list."""
+	if not plan_name:
+		return False
+	by_name = {p.get("name"): p for p in plans if p.get("name")}
+	seen: set[str] = set()
+	current = plan_name
+	while current and current not in seen and len(seen) < 8:
+		seen.add(current)
+		row = by_name.get(current)
+		if row is None and hasattr(frappe, "db") and hasattr(frappe.db, "get_value"):
+			row = frappe.db.get_value(
+				"Rate Plan",
+				current,
+				["name", "custom_tariff_price_list", "base_rate_plan"],
+				as_dict=True,
+			) or {}
+		if not row:
+			return False
+		if row.get("custom_tariff_price_list"):
+			return True
+		current = row.get("base_rate_plan")
+	return False
+
+
+def _default_booking_room_type(
+	property: str,
+	sellable_types: list[dict],
+	default_plan: str | None,
+	plans: list[dict],
+	pricing_date: str | None,
+) -> str | None:
+	"""Select the booking dialog's default room type (P2-01 / P2-2 / P3-7).
+
+	Until OD-9 adds Room Type.inventory_class, picks purely from the default
+	plan's priced room types (cheapest priced type on the default plan),
+	falling back to `sellable_types[0]` (cheapest base_price per #549) when
+	the default plan has no governed tariffs or none are priced. Zero hardcoded
+	room-type name regexes or bed_type priority jumps.
+	"""
+	if not sellable_types:
+		return None
+	if len(sellable_types) == 1:
+		return sellable_types[0]["name"]
+
+	if default_plan and pricing_date and _plan_uses_tariff_list(default_plan, plans):
+		try:
+			from kamra.pricing import ContractRateRefused, contract_list_nightly
+		except Exception:
+			contract_list_nightly = None
+			ContractRateRefused = Exception
+		if contract_list_nightly is not None:
+			directory: dict = {}
+			priced: list[tuple[float, float, str, str]] = []
+			before_msg = len(getattr(getattr(frappe, "local", None), "message_log", None) or [])
+			for rt in sellable_types:
+				adults = max(1, min(2, int(rt.get("adults_capacity") or 2)))
+				try:
+					res = contract_list_nightly(
+						property, rt["name"], default_plan, pricing_date, adults, directory=directory
+					)
+				except ContractRateRefused:
+					msg_log = getattr(getattr(frappe, "local", None), "message_log", None)
+					if isinstance(msg_log, list) and len(msg_log) > before_msg:
+						del msg_log[before_msg:]
+					continue
+				except Exception:
+					msg_log = getattr(getattr(frappe, "local", None), "message_log", None)
+					if isinstance(msg_log, list) and len(msg_log) > before_msg:
+						del msg_log[before_msg:]
+					priced = []
+					break
+				if res is None:
+					break
+				_, nightly = res
+				priced.append(
+					(
+						float(nightly),
+						float(rt.get("base_price") or 0),
+						str(rt.get("room_type_name") or rt["name"]),
+						rt["name"],
+					)
+				)
+			if priced:
+				priced.sort(key=lambda item: (item[0], item[1], item[2]))
+				return priced[0][3]
+
+	return sellable_types[0]["name"]
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Kamra Agent")
-def booking_options(property: str):
+def booking_options(property: str, date: str | None = None):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
 	from kamra.rates import all_active_plans_use_tariffs, booking_default_plan, picker_currency
@@ -13073,11 +13185,12 @@ def booking_options(property: str):
 		"Rate Plan", filters={"property": property, "disabled": 0},
 		fields=plan_fields,
 		order_by="rate_plan_name asc, name asc")
+	rt_fields = ["name", "room_type_code", "room_type_name", "base_price",
+	             "adults_capacity", "children_capacity", "room_category",
+	             "max_extra_beds"]
 	all_room_types = frappe.get_all(
 		"Room Type", filters={"property": property, "disabled": 0},
-		fields=["name", "room_type_code", "room_type_name", "base_price",
-		        "adults_capacity", "children_capacity", "room_category",
-		        "max_extra_beds"],
+		fields=rt_fields,
 		# cheapest first; name breaks ties so the dialog default is stable (#549)
 		order_by="base_price asc, room_type_name asc",
 	)
@@ -13103,15 +13216,26 @@ def booking_options(property: str):
 		if agent.get("negotiated_rate_plan") and agent.negotiated_rate_plan not in active_names:
 			agent.negotiated_rate_plan = travel_agent_rate_plan(property, agent.name)
 	sellable = _sellable_room_types(property, [rt["name"] for rt in all_room_types])
+	sellable_room_types = [rt for rt in all_room_types if rt["name"] in sellable]
 	from kamra.authz import supervisors_for
 	from kamra.fixed_rate import booking_options_for_rates
 	from kamra.reservation_state import DEFAULT_HOLD_MINUTES, MAX_HOLD_MINUTES
 	prop_policy = _booking_property_policy(property)
+	pricing_date = prop_policy.get("business_date")
+	if date:
+		try:
+			pricing_date = str(getdate(date))
+		except Exception:
+			pass
+	default_rt = _default_booking_room_type(
+		property, sellable_room_types, default, plans, pricing_date
+	)
 	return {
 		**booking_options_for_rates(property),
 		"hold_minutes": int(get_setting(property, "hold_minutes") or DEFAULT_HOLD_MINUTES),
 		"hold_max_minutes": MAX_HOLD_MINUTES,
-		"room_types": [rt for rt in all_room_types if rt["name"] in sellable],
+		"room_types": sellable_room_types,
+		"default_room_type": default_rt,
 		"meal_plans": frappe.get_all(
 			"Meal Plan", filters={"property": property, "disabled": 0},
 			fields=["name", "code", "label", "price_per_adult", "is_default"],
@@ -13704,7 +13828,8 @@ def create_booking(property: str, room_type: str, check_in_date: str,
                restriction_supervisor_pin: str | None = None, restriction_override_violations=None, staff_beneficiary: str | None = None,
                    fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
                    fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None,
-                   fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0):
+                   fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0,
+                   email: str | None = None):
 	"""One-call booking: attach to an existing guest profile when given,
 	else reuse a profile whose phone and full name both match (a
 	blacklisted phone always resolves to its profile) / create one.
@@ -13803,7 +13928,8 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
                     *, _allow_walk_in_arrival: bool = False, _group_discounts=None,
                     fixed_rate_amount=None, fixed_rate_currency=None, fixed_rate_basis=None,
                     fixed_rate_reason_code=None, fixed_rate_note=None, salutation=None,
-                    fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0):
+                    fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0,
+                    email: str | None = None):
 	from kamra.crs import assert_property_access
 	from kamra.kamra.doctype.reservation.reservation import lock_property_for_inventory
 	from kamra.reservation_state import find_by_idempotency, lock_sius_for_booking
@@ -13966,6 +14092,9 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 	if (salutation or "").strip():
 		if not frappe.db.exists("Salutation", salutation):
 			frappe.throw(_("Unknown salutation."))
+	clean_email = (email or "").strip() or None
+	if clean_email and not frappe.utils.validate_email_address(clean_email):
+		frappe.throw(_("Enter a valid email address."))
 	if guest_category:
 		frappe.db.set_value("Guest", guest, "guest_category", guest_category)
 		if guest_category == "VIP":
@@ -14137,12 +14266,46 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 	# Special instructions, each routed to the team that acts on it.
 	if isinstance(instructions, str):
 		instructions = frappe.parse_json(instructions)
-	for ins in instructions or []:
-		if ins.get("instruction"):
-			doc.append("instructions", {
-				"department": ins.get("department") or "Front Desk",
-				"instruction": ins["instruction"],
-			})
+	if instructions:
+		from datetime import date as _date
+		from kamra.business_date import get_business_date
+		from kamra.traces import _compute_trace_status
+
+		trace_bd = str(getdate(get_business_date(property)))
+		default_tdate = str(getdate(check_in_date))
+		if default_tdate < trace_bd:
+			default_tdate = trace_bd
+		for ins in instructions:
+			if ins.get("instruction"):
+				raw_tdate = ins.get("trace_date")
+				if raw_tdate in (None, ""):
+					tdate = default_tdate
+				elif isinstance(raw_tdate, _date):
+					tdate = raw_tdate.strftime("%Y-%m-%d")
+				elif isinstance(raw_tdate, str):
+					cleaned = raw_tdate.strip()
+					if not cleaned:
+						tdate = default_tdate
+					elif len(cleaned) == 10 and cleaned[4] == "-" and cleaned[7] == "-":
+						try:
+							tdate = _date.fromisoformat(cleaned).isoformat()
+						except ValueError:
+							frappe.throw(_("Invalid trace date."), frappe.ValidationError)
+					else:
+						frappe.throw(_("Invalid trace date."), frappe.ValidationError)
+				else:
+					frappe.throw(_("Invalid trace date."), frappe.ValidationError)
+				if tdate < trace_bd:
+					tdate = trace_bd
+				tstatus = _compute_trace_status("Open", tdate, trace_bd)
+				activated_on = trace_bd if tstatus in ("Open", "Overdue") else None
+				doc.append("instructions", {
+					"department": ins.get("department") or "Front Desk",
+					"instruction": ins["instruction"],
+					"trace_date": tdate,
+					"trace_status": tstatus,
+					"activated_on": activated_on,
+				})
 	# One-tap service flags become instructions for the right department, so
 	# a pickup or a valet request reaches the people who fulfil it.
 	for flag, dept, text in (
@@ -14179,6 +14342,8 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 				frappe.db.savepoint("kamra_credit_gate")
 			if (salutation or "").strip():
 				frappe.db.set_value("Guest", guest, "salutation", salutation)
+			if clean_email:
+				frappe.db.set_value("Guest", guest, "email", clean_email)
 			if plan:
 				terms = stamp(doc, plan, quote, fixed_rate_reason_code, fixed_rate_note, fixed_approver,
 				              supervisor_user, supervisor_pin)

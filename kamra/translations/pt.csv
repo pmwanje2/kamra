@@ -372,3 +372,5 @@ Confirm the nightly rate,Confirmar a tarifa por noite
 "KMR-FX-003: {0} is not accepted for payment at this property. Take a currency listed under Exchange rates, or record the payment in {1}. Nothing was paid.",KMR-FX-003: {0} não é aceita para pagamento nesta propriedade. Receba uma moeda listada em Taxas de câmbio ou registre o pagamento em {1}. Nenhum pagamento foi registrado.
 "KMR-FX-003: {0} is not accepted as {1} at this property. Take a currency listed under Exchange rates, or record the refund in {2}. Nothing was refunded.",KMR-FX-003: {0} não é aceita como {1} nesta propriedade. Use uma moeda listada em Taxas de câmbio ou registre o reembolso em {2}. Nenhum reembolso foi registrado.
 "KMR-FX-003: {0} is not accepted for refunds at this property. Take a currency listed under Exchange rates, or record the refund in {1}. Nothing was refunded.",KMR-FX-003: {0} não é aceita para reembolsos nesta propriedade. Use uma moeda listada em Taxas de câmbio ou registre o reembolso em {1}. Nenhum reembolso foi registrado.
+Enter a valid email address.,Informe um endereço de e-mail válido.
+Invalid trace date.,Data de acompanhamento inválida.

@@ -321,3 +321,5 @@ Confirm the nightly rate,Kumpirmahin ang presyo kada gabi
 "KMR-FX-003: {0} is not accepted for payment at this property. Take a currency listed under Exchange rates, or record the payment in {1}. Nothing was paid.","KMR-FX-003: Hindi tinatanggap ang {0} para sa bayad sa ari-ariang ito. Tumanggap ng perang nakalista sa Mga Palitan ng Pera, o itala ang bayad sa {1}. Walang naitalang bayad."
 "KMR-FX-003: {0} is not accepted as {1} at this property. Take a currency listed under Exchange rates, or record the refund in {2}. Nothing was refunded.","KMR-FX-003: Hindi tinatanggap ang {0} bilang {1} sa ari-ariang ito. Gumamit ng perang nakalista sa Mga Palitan ng Pera, o itala ang refund sa {2}. Walang naitalang refund."
 "KMR-FX-003: {0} is not accepted for refunds at this property. Take a currency listed under Exchange rates, or record the refund in {1}. Nothing was refunded.","KMR-FX-003: Hindi tinatanggap ang {0} para sa refund sa ari-ariang ito. Gumamit ng perang nakalista sa Mga Palitan ng Pera, o itala ang refund sa {1}. Walang naitalang refund."
+Enter a valid email address.,Maglagay ng wastong email address.
+Invalid trace date.,Hindi wastong petsa ng trace.

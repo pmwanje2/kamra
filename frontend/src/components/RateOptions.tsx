@@ -124,7 +124,7 @@ export function useRateOptions({ roomType, checkIn, checkOut, adults, children, 
   }, [])
 
   useEffect(() => {
-    if (!roomType || !checkIn || !checkOut) return
+    if (!roomType || !checkIn || !checkOut || checkOut < checkIn) return
     let live = true
     const fetchRates = () => call<Options>("kamra.rates.rate_options", {
       property: getCurrentProperty(),

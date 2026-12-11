@@ -11,6 +11,7 @@ import {
   bookingRequest,
   canSellDayUse,
   defaultHoldExpiresOn,
+  defaultRoomType,
   validateStay,
   handoff,
   newStay,
@@ -89,7 +90,10 @@ export default function QuickReservationDialog({
   }, [])
   useEffect(() => {
     let live = true
-    call<Options>("kamra.api.booking_options", { property })
+    call<Options>("kamra.api.booking_options", {
+      property,
+      ...(initial.date ? { date: initial.date } : {}),
+    })
       .then((o) => {
         if (!live) return
         setOptions(o)
@@ -109,7 +113,7 @@ export default function QuickReservationDialog({
               : defaultHoldExpiresOn(o, undefined, date),
             rooms: prev.rooms.map((r) => ({
               ...r,
-              room_type: r.room_type || o.room_types?.[0]?.name || "",
+              room_type: r.room_type || defaultRoomType(o),
               rate_plan: o.default_rate_plan || o.default_plan || "",
               meal_plan: o.meal_plans?.find((m) => m.is_default)?.name || "",
             })),
@@ -288,14 +292,14 @@ export default function QuickReservationDialog({
     }
   }
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-canvas/80 p-2">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-canvas/80 p-2">
       <div
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
         aria-labelledby="quick-title"
         ref={dialog}
-        className="quick-book flex max-h-full w-full max-w-6xl min-w-0 flex-col gap-3 overflow-y-auto rounded-xl border border-line bg-surface p-4 text-sm text-ink shadow-xl"
+        className="quick-book flex max-h-[calc(100dvh-1rem)] w-full max-w-6xl min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-line bg-surface p-4 text-sm text-ink shadow-xl"
         onKeyDown={(e) => {
           if (e.key === "Escape" && !busy) onClose()
           if (e.key !== "Tab") return
@@ -323,7 +327,7 @@ export default function QuickReservationDialog({
       .quick-book button:disabled {opacity:.55}
       @media(max-width:719px){.quick-grid{grid-template-columns:minmax(0,1fr)}}
     `}</style>
-        <header className="flex flex-wrap items-center justify-between gap-2">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <h2 id="quick-title" className="text-lg font-semibold">
             {t("New booking")}
           </h2>
@@ -379,76 +383,86 @@ export default function QuickReservationDialog({
         </header>
         {partial ? (
           <>
-            <p role="alert">
-              {t("Group booking result")} {partial}
-            </p>
-            <button onClick={onClose}>{t("Close")}</button>
+            <div data-booking-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+              <p role="alert">
+                {t("Group booking result")} {partial}
+              </p>
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line pt-2">
+              <button onClick={onClose}>{t("Close")}</button>
+            </footer>
           </>
         ) : deposit ? (
           <>
-            <DepositPanel
-              {...deposit}
-              guestPhone={s.phone}
-              onChanged={(d) => setDeposit({ ...deposit, deposit: d })}
-            />
-            <button onClick={onClose}>{t("Close")}</button>
+            <div data-booking-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+              <DepositPanel
+                {...deposit}
+                guestPhone={s.phone}
+                onChanged={(d) => setDeposit({ ...deposit, deposit: d })}
+              />
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line pt-2">
+              <button onClick={onClose}>{t("Close")}</button>
+            </footer>
           </>
         ) : (
           <>
-            <StayBar stay={s} {...{ options, change, resize }} />
-            {s.rooms.map((line, i) => (
-              <RoomLine
-                key={line.id}
-                {...{ line, options, currencies, home }}
-                stay={s}
-                quoted={!!rows[i]}
-                quote={rows[i]}
-                changeStay={change}
-                lastPreview={result?.rows[i]?.fixed_rate}
-                change={(patch) =>
-                  set((prev) => ({
-                    ...prev,
-                    rooms: prev.rooms.map((r) => (r.id === line.id ? { ...r, ...patch } : r)),
-                  }))
-                }
-                remove={() => change({ rooms: s.rooms.filter((r) => r.id !== line.id) })}
-              />
-            ))}
-            {s.mode !== "Walk-in" && (
-              <button className="self-start text-accent-ink" onClick={() => resize(1)}>
-                {t("+ Add room")}
-              </button>
-            )}
-            <GuestQuickFields stay={s} {...{ options, change }} invalid={attempted} />
-            {more && (
-              <MoreDetailsDrawer
-                stay={s}
-                previews={(current ?? result)?.rows.map((q) => q.fixed_rate) ?? []}
-                totalHome={totalHome}
-                settlementQuote={fx}
-                {...{ options, change }}
-              />
-            )}
-            {foreign && s.payment_amount > 0 && totalHome != null && (
-              <SettlementPreview result={fx} amount={s.payment_amount} balance={totalHome} />
-            )}
-            {dialogAlert && (
-              <p role="alert" className="text-danger-ink">
-                {t(dialogAlert)}
-              </p>
-            )}
-            {attempted && issues.length > 0 && (
-              <section role="region" aria-label={t("Booking messages")} className="text-danger-ink">
-                {issues.map(([id, msg]) => (
-                  <button key={msg} onClick={() => document.getElementById(id)?.focus()}>
-                    {t(msg)}
-                  </button>
-                ))}
-              </section>
-            )}
-            <footer className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
+            <div data-booking-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+              <StayBar stay={s} {...{ options, change, resize }} />
+              {s.rooms.map((line, i) => (
+                <RoomLine
+                  key={line.id}
+                  {...{ line, options, currencies, home }}
+                  stay={s}
+                  quoted={!!rows[i]}
+                  quote={rows[i]}
+                  changeStay={change}
+                  lastPreview={result?.rows[i]?.fixed_rate}
+                  change={(patch) =>
+                    set((prev) => ({
+                      ...prev,
+                      rooms: prev.rooms.map((r) => (r.id === line.id ? { ...r, ...patch } : r)),
+                    }))
+                  }
+                  remove={() => change({ rooms: s.rooms.filter((r) => r.id !== line.id) })}
+                />
+              ))}
+              {s.mode !== "Walk-in" && (
+                <button className="self-start text-accent-ink" onClick={() => resize(1)}>
+                  {t("+ Add room")}
+                </button>
+              )}
+              <GuestQuickFields stay={s} {...{ options, change }} invalid={attempted} />
+              {more && (
+                <MoreDetailsDrawer
+                  stay={s}
+                  previews={(current ?? result)?.rows.map((q) => q.fixed_rate) ?? []}
+                  totalHome={totalHome}
+                  settlementQuote={fx}
+                  {...{ options, change }}
+                />
+              )}
+              {foreign && s.payment_amount > 0 && totalHome != null && (
+                <SettlementPreview result={fx} amount={s.payment_amount} balance={totalHome} />
+              )}
+              {dialogAlert && (
+                <p role="alert" className="text-danger-ink">
+                  {t(dialogAlert)}
+                </p>
+              )}
+              {attempted && issues.length > 0 && (
+                <section role="region" aria-label={t("Booking messages")} className="text-danger-ink">
+                  {issues.map(([id, msg]) => (
+                    <button key={msg} onClick={() => document.getElementById(id)?.focus()}>
+                      {t(msg)}
+                    </button>
+                  ))}
+                </section>
+              )}
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line pt-2">
               <button disabled={busy} aria-expanded={more} onClick={() => setMore(!more)}>
-                {t("More details ▸")}
+                {more ? t("More details ▾") : t("More details ▸")}
               </button>
               <button
                 disabled={busy}

@@ -20,6 +20,7 @@ import {
   applyStayDates,
   bookingRequest,
   defaultHoldExpiresOn,
+  defaultRoomType,
   fixedArgs,
   fixedQuoteArgs,
   handoff,
@@ -845,5 +846,87 @@ describe("K-TENDER quickReservation payment_reference", () => {
 
     const unpaidReq = bookingRequest("PROP-1", { ...paid, payment_amount: 0 }, "idem-ktender-3")
     expect((unpaidReq.args as Record<string, unknown>).payment_reference).toBeUndefined()
+  })
+})
+
+describe("K-UX-1 Opus 5.5 R1: P1-1 keystroke-safe OPERA dates, P2-2 defaultRoomType, P2-3 email gating", () => {
+  it("P1-1: preserves stay length across Chromium day keystrokes ('2026-12-01' -> '2026-12-15') for 3-night stay", () => {
+    const start = newStay({ date: "2026-12-10", nights: 3, room_type: "RT-STD" })
+    const step1 = { ...start, ...applyStayDates(start, { check_in_date: "2026-12-01" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS) }
+    expect(step1.check_in_date).toBe("2026-12-01")
+    expect(step1.check_out_date).toBe("2026-12-04")
+
+    const step2 = { ...step1, ...applyStayDates(step1, { check_in_date: "2026-12-15" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS) }
+    expect(step2.check_in_date).toBe("2026-12-15")
+    expect(step2.check_out_date).toBe("2026-12-18")
+  })
+
+  it("P1-1: preserves Day Use (0 nights) and DAY rate plan across intermediate Chromium day keystrokes", () => {
+    const base = newStay({ date: "2026-12-10", nights: 1, room_type: "RT-STD" })
+    const start = {
+      ...base,
+      check_out_date: "2026-12-10",
+      rooms: [{ ...base.rooms[0], rate_plan: "DAY" }],
+    }
+    const step1 = { ...start, ...applyStayDates(start, { check_in_date: "2026-12-01" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS) }
+    expect(step1.check_in_date).toBe("2026-12-01")
+    expect(step1.check_out_date).toBe("2026-12-01")
+    expect(step1.rooms[0].rate_plan).toBe("DAY")
+
+    const step2 = { ...step1, ...applyStayDates(step1, { check_in_date: "2026-12-15" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS) }
+    expect(step2.check_in_date).toBe("2026-12-15")
+    expect(step2.check_out_date).toBe("2026-12-15")
+    expect(step2.rooms[0].rate_plan).toBe("DAY")
+  })
+
+  it("P1-1: preserves 3 nights across Chromium 4-digit year keystrokes ('0002' -> '0020' -> '0202' -> '2027')", () => {
+    let cur = newStay({ date: "2026-12-10", nights: 3, room_type: "RT-STD" })
+    for (const typed of ["0002-12-10", "0020-12-10", "0202-12-10", "2027-12-10"]) {
+      cur = { ...cur, ...applyStayDates(cur, { check_in_date: typed }, DAY_USE_IN_CATALOG_ONLY_OPTIONS) }
+    }
+    expect(cur.check_in_date).toBe("2027-12-10")
+    expect(cur.check_out_date).toBe("2027-12-13")
+  })
+
+  it("P2-2: defaultRoomType honors server default_room_type and falls back to room_types[0] with zero English regex or bed_type jump", () => {
+    const opts = {
+      room_types: [
+        { name: "THI-CONF", room_type_code: "CONF", room_type_name: "Conference Room", bed_type: "" },
+        { name: "THI-JS", room_type_code: "JS", room_type_name: "Junior Suite", bed_type: "King" },
+      ],
+    } as unknown as Options
+    expect(defaultRoomType(opts)).toBe("THI-CONF")
+    expect(defaultRoomType({ ...opts, default_room_type: "THI-JS" })).toBe("THI-JS")
+  })
+
+  it("P2-3: validateStay allows Frappe-valid emails and never validates hidden email in Walk-in or multi-room mode", () => {
+    const single = {
+      ...newStay({ date: "2026-12-10", nights: 2, room_type: "RT-STD", guest_name: "Grace Nabirye" }),
+      rooms: [{ ...newStay({ date: "2026-12-10", nights: 2, room_type: "RT-STD" }).rooms[0], rate_plan: "BAR" }],
+    }
+    expect(
+      validateStay({ ...single, email: "Grace Nabirye <grace@example.com>" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS),
+    ).toEqual([])
+    expect(
+      validateStay({ ...single, email: "a@x.com, b@y.com" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS),
+    ).toEqual([])
+
+    const walkIn = {
+      ...single,
+      mode: "Walk-in",
+      rooms: [{ ...single.rooms[0], room: "101" }],
+      email: "Grace Nabirye <grace@example.com>",
+    }
+    expect(validateStay(walkIn, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toEqual([])
+    expect(validateStay({ ...walkIn, email: "not-an-email" }, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toEqual([])
+    expect((bookingRequest("PROP-1", walkIn).args as Record<string, unknown>).email).toBeUndefined()
+
+    const multiRoom = {
+      ...single,
+      email: "not-an-email",
+      rooms: [single.rooms[0], { ...single.rooms[0], id: 2 }],
+    }
+    expect(validateStay(multiRoom, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toEqual([])
+    expect((bookingRequest("PROP-1", multiRoom).args as Record<string, unknown>).email).toBeUndefined()
   })
 })

@@ -106,111 +106,145 @@ export default function MoreDetailsDrawer({
       staleMeta.rate_date,
   )
 
+  const idTypes = loc.id_types ?? []
+
   return (
-    <section className="quick-grid rounded-lg border border-line p-2">
-      <label>
-        {t("Company")}
-        <select value={stay.company} onChange={(e) => change({ company: e.target.value })}>
-          <option />
-          {options?.companies?.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.company_name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {t("Travel agent")}
-        <select value={stay.travel_agent} onChange={(e) => change({ travel_agent: e.target.value })}>
-          <option />
-          {options?.travel_agents?.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.agent_name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {(stay.rooms.length > 1 ? (["group_name"] as const) : walk ? [] : (["notes", "eta"] as const)).map(
-        (k) => (
-          <label key={k}>
-            {k === "group_name" ? t("Group") : k === "eta" ? t("ETA") : t("Notes")}
-            <input
-              type={k === "eta" ? "time" : "text"}
-              value={stay[k]}
-              onChange={(e) => change({ [k]: e.target.value })}
-            />
-          </label>
-        ),
-      )}
-      {!walk && stay.rooms.length === 1 && (
+    <section className="space-y-3 rounded-lg border border-line p-3">
+      <div className="quick-grid">
         <label>
-          {t("Market segment")}
-          <select value={stay.market_segment} onChange={(e) => change({ market_segment: e.target.value })}>
+          {t("Company")}
+          <select value={stay.company} onChange={(e) => change({ company: e.target.value })}>
             <option />
-            {loc.market_codes?.map((c) => (
-              <option key={c.value} value={c.value}>
-                {t(c.label)}
+            {options?.companies?.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.company_name}
               </option>
             ))}
           </select>
         </label>
-      )}
-      {options?.can_discount && stay.rooms.length === 1 && !stay.rooms[0].fixed_rate && (
-        <>
-          <label>
-            {t("Discount (%)")}
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              value={stay.discount_value || ""}
-              onChange={(e) => change({ discount_value: Number(e.target.value) })}
-            />
-          </label>
-          <label>
-            {t("Discount reason")}
-            <select
-              value={stay.discount_reason}
-              onChange={(e) => change({ discount_reason: e.target.value })}
-            >
-              <option />
-              {options.discount_reasons?.map((r) => (
-                <option key={r.name} value={r.name}>
-                  {t(r.description)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </>
-      )}
-      {stay.rooms.map(
-        (line, i) =>
-          line.fixed_rate &&
-          !needsRateReason(previews[i]) && (
-            <RateReasonFields
-              key={line.id}
-              line={line}
-              reasons={options?.fixed_rate_reason_codes ?? []}
-              change={(patch) =>
-                change({ rooms: stay.rooms.map((r) => (r.id === line.id ? { ...r, ...patch } : r)) })
-              }
-            />
+        <label>
+          {t("Travel agent")}
+          <select value={stay.travel_agent} onChange={(e) => change({ travel_agent: e.target.value })}>
+            <option />
+            {options?.travel_agents?.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.agent_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {(stay.rooms.length > 1 ? (["group_name"] as const) : walk ? [] : (["notes", "eta"] as const)).map(
+          (k) => (
+            <label key={k}>
+              {k === "group_name" ? t("Group") : k === "eta" ? t("ETA") : t("Notes")}
+              <input
+                type={k === "eta" ? "time" : "text"}
+                value={stay[k]}
+                onChange={(e) => change({ [k]: e.target.value })}
+              />
+            </label>
           ),
-      )}
+        )}
+        {!walk && stay.rooms.length === 1 && (
+          <>
+            <label>
+              {t("Email")}
+              <input
+                id="booking-email"
+                type="email"
+                autoComplete="email"
+                value={stay.email}
+                onChange={(e) => change({ email: e.target.value })}
+              />
+            </label>
+            <label>
+              {t("Market segment")}
+              <select value={stay.market_segment} onChange={(e) => change({ market_segment: e.target.value })}>
+                <option />
+                {loc.market_codes?.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {t(c.label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        {options?.can_discount && stay.rooms.length === 1 && !stay.rooms[0].fixed_rate && (
+          <>
+            <label>
+              {t("Discount (%)")}
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                value={stay.discount_value || ""}
+                onChange={(e) => change({ discount_value: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              {t("Discount reason")}
+              <select
+                value={stay.discount_reason}
+                onChange={(e) => change({ discount_reason: e.target.value })}
+              >
+                <option />
+                {options.discount_reasons?.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {t(r.description)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        {stay.rooms.map(
+          (line, i) =>
+            line.fixed_rate &&
+            !needsRateReason(previews[i]) && (
+              <RateReasonFields
+                key={line.id}
+                line={line}
+                reasons={options?.fixed_rate_reason_codes ?? []}
+                change={(patch) =>
+                  change({ rooms: stay.rooms.map((r) => (r.id === line.id ? { ...r, ...patch } : r)) })
+                }
+              />
+            ),
+        )}
+        {walk && (
+          <>
+            <label>
+              {t("ID type")}
+              {idTypes.length > 0 ? (
+                <select value={stay.id_type} onChange={(e) => change({ id_type: e.target.value })}>
+                  <option value="" />
+                  {stay.id_type && !idTypes.includes(stay.id_type) && (
+                    <option value={stay.id_type}>{t(stay.id_type)}</option>
+                  )}
+                  {idTypes.map((idType) => (
+                    <option key={idType} value={idType}>
+                      {t(idType)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input value={stay.id_type} onChange={(e) => change({ id_type: e.target.value })} />
+              )}
+            </label>
+            <label>
+              {t("ID number")}
+              <input value={stay.id_number} onChange={(e) => change({ id_number: e.target.value })} />
+            </label>
+          </>
+        )}
+      </div>
       {!walk && !!options?.property?.deposit_pct && (
-        <p>{t("Deposit: {n}%", { n: options.property.deposit_pct })}</p>
+        <p className="text-xs text-secondary-ink">{t("Deposit: {n}%", { n: options.property.deposit_pct })}</p>
       )}
       {walk && (
-        <>
-          <label>
-            {t("ID type")}
-            <input value={stay.id_type} onChange={(e) => change({ id_type: e.target.value })} />
-          </label>
-          <label>
-            {t("ID number")}
-            <input value={stay.id_number} onChange={(e) => change({ id_number: e.target.value })} />
-          </label>
+        <div data-walkin-payment className="space-y-2 border-t border-line-subtle pt-2">
           <TillCard till={till} onOpened={() => void refresh()} />
           <TenderPicker
             home={home}
@@ -275,46 +309,48 @@ export default function MoreDetailsDrawer({
               })}
             </p>
           )}
-          <label>
-            {t("Payment amount")}
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={stay.payment_amount || ""}
-              onChange={(e) => {
-                const amount = Number(e.target.value)
-                if (amount > 0) setAutoDefault(false)
-                change({
-                  payment_amount: amount,
-                  payment_mode: chosen.mode,
-                  currency: chosen.currency,
-                })
-              }}
-            />
-          </label>
-          {needsReference && (
+          <div className="quick-grid">
             <label>
-              {t("Reference")}
+              {t("Payment amount")}
               <input
-                id="walkin-payment-reference"
-                type="text"
-                aria-label={t("Reference")}
-                required
-                aria-invalid={missingReference}
-                aria-describedby={missingReference ? "walkin-payment-reference-error" : undefined}
-                placeholder={t("Reference")}
-                value={stay.payment_reference}
-                onChange={(e) => change({ payment_reference: e.target.value })}
+                type="number"
+                min="0"
+                step="any"
+                value={stay.payment_amount || ""}
+                onChange={(e) => {
+                  const amount = Number(e.target.value)
+                  if (amount > 0) setAutoDefault(false)
+                  change({
+                    payment_amount: amount,
+                    payment_mode: chosen.mode,
+                    currency: chosen.currency,
+                  })
+                }}
               />
-              {missingReference && (
-                <span id="walkin-payment-reference-error" role="alert" className="text-xs text-danger-ink">
-                  {t("Enter the transaction reference")}
-                </span>
-              )}
             </label>
-          )}
-        </>
+            {needsReference && (
+              <label>
+                {t("Reference")}
+                <input
+                  id="walkin-payment-reference"
+                  type="text"
+                  aria-label={t("Reference")}
+                  required
+                  aria-invalid={missingReference}
+                  aria-describedby={missingReference ? "walkin-payment-reference-error" : undefined}
+                  placeholder={t("Reference")}
+                  value={stay.payment_reference}
+                  onChange={(e) => change({ payment_reference: e.target.value })}
+                />
+                {missingReference && (
+                  <span id="walkin-payment-reference-error" role="alert" className="text-xs text-danger-ink">
+                    {t("Enter the transaction reference")}
+                  </span>
+                )}
+              </label>
+            )}
+          </div>
+        </div>
       )}
     </section>
   )

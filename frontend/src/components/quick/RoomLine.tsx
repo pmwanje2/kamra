@@ -20,7 +20,7 @@ import {
   type RoomReadinessRoom,
 } from "../../lib/roomReadiness"
 import { useRateOptions } from "../RateOptions"
-import { TariffNight, formatFxRate } from "../ContractTariff"
+import { TariffNight, formatFxRate, tariffDate } from "../ContractTariff"
 import SupervisorSignOff from "../SupervisorSignOff"
 import CurrencyRateField from "./CurrencyRateField"
 
@@ -64,7 +64,7 @@ export default function RoomLine({
   quoted: boolean
   lastPreview?: Preview
 }) {
-  const { t } = useT()
+  const { t, tn } = useT()
   const loc = useLocale()
   const dated = useRateOptions({
     roomType: line.room_type,
@@ -96,7 +96,12 @@ export default function RoomLine({
   useEffect(() => {
     let live = true
     setRooms([])
-    if (line.room_type)
+    if (
+      line.room_type &&
+      stay.check_in_date &&
+      stay.check_out_date &&
+      stay.check_out_date >= stay.check_in_date
+    )
       call<RoomReadinessRoom[]>("kamra.api.available_rooms", {
         property: getCurrentProperty(),
         room_type: line.room_type,
@@ -267,30 +272,95 @@ export default function RoomLine({
           />
         </div>
       )}
-      {quoted && plan?.tariff && !line.fixed_rate && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span>{t("Rates for these dates")}</span>
-          {dated.data?.plans
-            .filter((p) => p.available && p.tariff)
-            .map((p) => (
-              <button
-                key={p.name}
-                aria-pressed={p.name === line.rate_plan}
-                onClick={() => change({ rate_plan: p.name })}
-              >
-                {p.label} <TariffNight tariff={p.tariff} agreed_rate={p.agreed_rate} />
-              </button>
-            ))}
-          <span>
-            {t("Published rate: 1 {foreign} = {rate} {home}", {
-              foreign: plan.tariff.currency,
-              rate: formatFxRate(plan.tariff.fx_rate, loc.locale),
-              home,
-            })}
-          </span>
-          {loc.tax_basis?.inclusive ? <span>{t("Includes {tax}", { tax: loc.tax_basis.label })}</span> : null}
-        </div>
-      )}
+      {quoted && plan?.tariff && !line.fixed_rate && (() => {
+        const tariffForeign = Boolean(
+          plan.tariff.currency &&
+            home &&
+            plan.tariff.currency.trim().toUpperCase() !== home.trim().toUpperCase(),
+        )
+        const tariffCurrencyRow = tariffForeign
+          ? currencies.find(
+              (c) =>
+                c.currency.trim().toUpperCase() === plan.tariff!.currency.trim().toUpperCase() &&
+                c.status === "Available",
+            )
+          : undefined
+        const tariffStaleDate = tariffCurrencyRow?.rate_date ?? tariffCurrencyRow?.date ?? null
+        const showTariffStale = Boolean(
+          tariffForeign &&
+            tariffCurrencyRow?.stale &&
+            tariffCurrencyRow.age_days != null &&
+            Number.isFinite(tariffCurrencyRow.age_days) &&
+            tariffStaleDate,
+        )
+        return (
+          <div className="mt-2 space-y-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-secondary-ink">
+              <span className="font-medium text-ink">{t("Rates for these dates")}</span>
+              {tariffForeign && plan.tariff.fx_rate ? (
+                <span>
+                  {t("Published rate: 1 {foreign} = {rate} {home}", {
+                    foreign: plan.tariff.currency,
+                    rate: formatFxRate(plan.tariff.fx_rate, loc.locale),
+                    home,
+                  })}
+                </span>
+              ) : null}
+              {showTariffStale && tariffStaleDate && tariffCurrencyRow?.age_days != null && (
+                <span
+                  data-fx-stale-badge
+                  role="status"
+                  className="inline-flex items-center rounded-full border border-warning-line bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning-ink"
+                >
+                  {tn(
+                    tariffCurrencyRow.age_days,
+                    "Rate from {date} ({n} day old)",
+                    "Rate from {date} ({n} days old)",
+                    { date: tariffDate(tariffStaleDate, loc.locale) },
+                  )}
+                </span>
+              )}
+              {loc.tax_basis?.inclusive ? <span>{t("Includes {tax}", { tax: loc.tax_basis.label })}</span> : null}
+            </div>
+            <div
+              data-rate-plan-list
+              className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-line bg-canvas/50 p-1.5"
+            >
+              {dated.data?.plans
+                .filter((p) => p.available && p.tariff)
+                .map((p) => {
+                  const selected = p.name === line.rate_plan
+                  const restrictedPlan = Boolean(p.restricted || p.sellable === false)
+                  return (
+                    <button
+                      key={p.name}
+                      type="button"
+                      aria-pressed={selected}
+                      title={restrictedPlan ? p.restriction_reason || t("Restricted") : undefined}
+                      className={
+                        "inline-flex flex-wrap items-center gap-1 rounded-md border px-2 py-1 text-start text-xs transition " +
+                        (selected
+                          ? "border-accent-control bg-accent-subtle font-medium text-accent-ink"
+                          : restrictedPlan
+                            ? "border-warning-line bg-warning-subtle/40 text-secondary-ink hover:border-warning-line-strong"
+                            : "border-line bg-surface text-secondary-ink hover:border-control hover:text-ink")
+                      }
+                      onClick={() => change({ rate_plan: p.name })}
+                    >
+                      <span>{p.label}</span>
+                      <TariffNight tariff={p.tariff} agreed_rate={p.agreed_rate} />
+                      {restrictedPlan && (
+                        <span className="rounded bg-warning-subtle px-1 text-[11px] font-semibold text-warning-ink">
+                          {t("Restricted")}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })}
+            </div>
+          </div>
+        )
+      })()}
       <CurrencyRateField
         {...{ line, currencies, home, change }}
         preview={

@@ -8595,5 +8595,12 @@
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Le départ doit être le jour de l’arrivée ou après. Les séjours le jour même nécessitent un tarif d’usage de jour.",
   "Fewer nights": "Moins de nuits",
   "More nights": "Plus de nuits",
-  "Due {foreign} ≈ {home}": "Montant dû {foreign} ≈ {home}"
+  "Due {foreign} ≈ {home}": "Montant dû {foreign} ≈ {home}",
+  "More details ▾": "Plus de détails ▾",
+  "{contract} / night": "{contract} / nuit",
+  "{date}: {contract}": "{date} : {contract}",
+  "Enter a valid email address.": "Saisissez une adresse e-mail valide.",
+  "Leaving early: {n} night unused": "Départ anticipé : {n} nuit non utilisée",
+  "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Réservé jusqu'au {booked}. Le raccourcissement termine le séjour le {date} et remet la chambre en vente ; des frais de départ anticipé ({fee}) s'appliquent pour les nuits non utilisées.",
+  "Set nightly rate": "Définir le tarif par nuit"
 }
