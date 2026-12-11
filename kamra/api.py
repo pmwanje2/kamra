@@ -10960,13 +10960,12 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 		}
 	else:
 		home_agreed = raw_rate
-		if saved_ct:
-			from kamra.business_date import get_business_date
-			fx_date = str(get_business_date(res.property))
-			base_snap = {k: v for k, v in saved_ct.items() if k != "desk_agreed"}
-			res.contract_tariff = {**base_snap, "agreed_override": {"currency": home, "amount": raw_rate,
-			                      "basis": "gross" if inclusive else "net",
-			                      "home_amount": raw_rate, "fx_rate": 1, "fx_date": fx_date}}
+		from kamra.business_date import get_business_date
+		fx_date = str(get_business_date(res.property))
+		base_snap = {k: v for k, v in saved_ct.items() if k != "desk_agreed"} if isinstance(saved_ct, dict) else {}
+		res.contract_tariff = {**base_snap, "agreed_override": {"currency": home, "amount": raw_rate,
+		                      "basis": "gross" if inclusive else "net",
+		                      "home_amount": raw_rate, "fx_rate": 1, "fx_date": fx_date}}
 	res.flags.rate_override_currency = ov_cur if fx_used else None
 	res.flags.rate_override_amount = ov_amount
 	res.flags.rate_override_fx_date = fx_date
@@ -11304,18 +11303,34 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 		doc.flags.kamra_discount_context.update(supervisor_user=supervisor, supervisor_pin=pin)
 		from frappe.utils import now_datetime
 		from kamra.business_date import get_business_date
+		from kamra.folio import charged_nights
 		from kamra.pricing import rates_include_tax
 		home_cur = property_currency(doc.property)
 		ov_cur = plan.get("override_currency") or home_cur
 		ov_amt = flt(plan.get("override_amount") or plan["agreed_rate"])
 		desk_fx = flt(plan.get("fx_rate")) if ov_cur != home_cur else 1.0
 		desk_fx_date = repriced.flags.get("rate_override_fx_date") or str(get_business_date(doc.property))
+		charged = set(charged_nights(doc.name))
+		pub_rates = [
+			flt(r.get("rate_code_amount"))
+			for r in (doc.get("night_rates") or [])
+			if r.get("stay_date") and str(getdate(r.get("stay_date"))) not in charged
+			and flt(r.get("rate_code_amount")) > 0
+		]
+		if not pub_rates:
+			pub_rates = [
+				flt(r.get("rate_code_amount"))
+				for r in (repriced.flags.get("kamra_repriced_rows") or [])
+				if r.get("stay_date") and str(getdate(r.get("stay_date"))) not in charged
+				and flt(r.get("rate_code_amount")) > 0
+			]
+		published_home = (sum(pub_rates) / len(pub_rates)) if pub_rates else flt(old_nightly)
 		desk_terms = {
 			"currency": ov_cur,
 			"amount": ov_amt,
 			"basis": "gross" if rates_include_tax(doc.property) else "net",
 			"home_amount": flt(plan["agreed_rate"]),
-			"published_home": flt(old_nightly),
+			"published_home": flt(published_home),
 			"fx_rate": desk_fx,
 			"fx_date": desk_fx_date,
 			"fx_source": None,
@@ -12212,8 +12227,42 @@ def set_reservation_discount(reservation: str, discount_type: str | None = None,
 	doc.flags.kamra_discount_context.update(supervisor_user=supervisor_user,
 	                                        supervisor_pin=supervisor_pin)
 	from kamra.pricing import saved_contract_tariff
-	if (saved_contract_tariff(doc) or {}).get("desk_agreed"):
-		doc.flags.kamra_desk_agreed_update = {"clear": True}
+	existing_desk_agreed = (saved_contract_tariff(doc) or {}).get("desk_agreed")
+	if isinstance(existing_desk_agreed, dict):
+		before_discounts = {n["date"]: flt(n.get("discount_amount")) for n in before.get("nights") or []}
+		plan_nights = plan.get("nights") or []
+		after_discounts = {n["date"]: flt(n.get("discount_amount")) for n in plan_nights}
+		uncharged_after = [flt(n.get("discount_amount")) for n in plan_nights if not n.get("charged")]
+		discounts_wiped = (
+			not after_discounts
+			or all(abs(v) < 0.005 for v in after_discounts.values())
+			or (bool(uncharged_after) and all(abs(v) < 0.005 for v in uncharged_after))
+		)
+		amounts_changed = (
+			set(before_discounts) != set(after_discounts)
+			or any(abs(before_discounts[d] - after_discounts[d]) >= 0.005 for d in after_discounts)
+		)
+		if discounts_wiped or amounts_changed:
+			doc.flags.kamra_desk_agreed_update = {"clear": True}
+		else:
+			updated_terms = dict(existing_desk_agreed)
+			night_reasons = {
+				n.get("discount_reason")
+				for n in plan_nights
+				if flt(n.get("discount_amount")) > 0 and n.get("discount_reason")
+			}
+			effective_reason = doc.get("discount_reason") or (
+				next(iter(night_reasons)) if len(night_reasons) == 1 else None
+			)
+			changed_meta = False
+			if effective_reason and effective_reason != updated_terms.get("reason_code"):
+				updated_terms["reason_code"] = effective_reason
+				changed_meta = True
+			if discount_note is not None and discount_note != updated_terms.get("note"):
+				updated_terms["note"] = discount_note
+				changed_meta = True
+			if changed_meta:
+				doc.flags.kamra_desk_agreed_update = {"terms": updated_terms}
 	# the role and limit checks are the permission; Revenue Manager has no
 	# write DocPerm on Reservation
 	doc.save(ignore_permissions=True)
@@ -12420,7 +12469,8 @@ def _move_price(res, new_type: str | None, rate_mode: str,
 				billable_children, contract_rate, room_move_tariff, saved_contract_tariff,
 			)
 
-			booked_tariff = saved_contract_tariff(res).get("tariff")
+			saved_ct = saved_contract_tariff(res)
+			booked_tariff = saved_ct.get("tariff")
 			if (authoritative or booked_tariff) and not res.get("auto_price"):
 				frappe.throw(_("A paid room move needs a server-priced reservation."))
 			resolved = contract_rate(
@@ -12434,9 +12484,17 @@ def _move_price(res, new_type: str | None, rate_mode: str,
 				changes.update(fixed_rate=0, agreed_rate=rate)
 				res.contract_tariff = {"tariff": room_move_tariff(res, start, rate, tariff),
 				                       "agreed_rate": rate, "company": res.get("company")}
+				from kamra.fixed_rate import stamp_agreed_fields
+				stamp_agreed_fields(res, None)
 				res.flags.kamra_contract_relocked = True
 			elif booked_tariff:
 				frappe.throw(_("The destination room type has no rate in this contract."))
+			elif isinstance(saved_ct, dict) and (saved_ct.get("agreed_override") or saved_ct.get("desk_agreed")):
+				cleaned = {k: v for k, v in saved_ct.items() if k not in ("agreed_override", "desk_agreed")}
+				res.contract_tariff = cleaned or None
+				from kamra.fixed_rate import stamp_agreed_fields
+				stamp_agreed_fields(res, None)
+				res.flags.kamra_contract_relocked = True
 		if res.flags.get("kamra_move_cutoff"):
 			# Each earlier locked row carries the occupied room's rate and tax.
 			res.room_move_rate_cutoff = start

@@ -923,7 +923,7 @@ Aging by days overdue,Aging by days overdue,التقادم حسب أيام ال�
 Agreed,Agreed,متفق عليه,Acordado,Concordo,已同意,Convenu,,,,screens/BanquetFunction.tsx,,needs_translation
 "Agreed charge / night, all of them","Agreed charge / night, all of them",الرسوم المتفق عليها / ليلة، لجميعهم,Cargo por noche acordado para todos los huéspedes adicionales,"Taxa/noite acordada, todas",约定的每晚费用（全部房间）,"Tarif convenu / nuit, sur tout le séjour",,"Napagkasunduang charge / night, lahat",,components/BookingDialog.tsx,,needs_translation
 Agreed contract rate,Agreed contract rate,سعر العقد المتفق عليه,Tarifa contractual acordada,,,Tarif contractuel convenu,,,,components/ContractTariff.tsx,,needs_translation
-Agreed rate,Agreed rate,السعر المتفق عليه,Tarifa acordada,Tarifa acordada,,Tarif convenu,,,,components/AgreedRatePanel.tsx,,needs_translation
+Agreed rate,Agreed rate,السعر المتفق عليه,Tarifa acordada,Tarifa acordada,协议房价,Tarif convenu,Vereinbarter Preis,Napagkasunduang presyo,Tarif disepakati,components/AgreedRatePanel.tsx,,translated
 Agreed rate currency,Agreed rate currency,عملة السعر المتفق عليه,Moneda de la tarifa acordada,Moeda da tarifa acordada,协议房价币种,Devise du tarif convenu,Währung der vereinbarten Rate,Pera ng napagkasunduang singil,Mata uang tarif disepakati,components/AgreedRatePanel.tsx,,translated
 Agrees with folios,Agrees with folios,مطابق للفواتير,Concuerda con los folios,Concorda com os fólios,与客账一致,Conforme aux folios,,,,screens/AuditPack.tsx,,needs_translation
 AI,AI,ذكاء اصطناعي,IA,IA,AI,IA,,,,AppShell.tsx,,needs_translation

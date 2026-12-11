@@ -1365,6 +1365,8 @@ def _apply_event(conn, e: dict, requested_reason: str | None = None) -> dict:
 			if not effective_rate_plan_required(conn.property):
 				doc.rate_plan = None
 			doc.agreed_rate, doc.contract_tariff = 0, None
+			from kamra.fixed_rate import stamp_agreed_fields
+			stamp_agreed_fields(doc, None)
 			doc.flags.kamra_channel_tariff = True
 		if requested_reason and not e.get("total"):
 			doc.set("night_rates", [])  # no price until staff resolve it
@@ -1668,6 +1670,8 @@ def _stamp_channel_contract(doc, contract: dict) -> None:
 	doc.rate_plan = contract["rate_plan"]
 	doc.agreed_rate = contract["agreed_rate"]
 	doc.contract_tariff = contract["snapshot"]
+	from kamra.fixed_rate import stamp_agreed_fields
+	stamp_agreed_fields(doc, None)
 	doc.flags.kamra_channel_tariff = True
 
 

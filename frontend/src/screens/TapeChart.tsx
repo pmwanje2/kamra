@@ -492,6 +492,8 @@ export default function TapeChart() {
     setDatePreview(null)
     setStaleBillMessage(null)
     setReversalPin("")
+    setDatePin("")
+    setDateSupervisor("")
     setDatesOpen(!!dates)
     setExtendOpen(false)
     setExtendUntil(defaultExtendInput(b.hold_expires_on))
@@ -517,6 +519,8 @@ export default function TapeChart() {
   useEffect(() => {
     return () => {
       setReversalPin("")
+      setDatePin("")
+      setDateSupervisor("")
     }
   }, [])
 
@@ -908,6 +912,7 @@ export default function TapeChart() {
         ...(tapeBilledNights ? { confirm_reversal: tapeBilledNights.token } : {}),
         ...(enteredPin ? { pin: enteredPin } : {}),
       })
+      setDateSupervisor("")
       setSel(null)
       load()
     } catch (e) {
@@ -2007,6 +2012,8 @@ export default function TapeChart() {
                     setError(null)
                     setStaleBillMessage(null)
                     setReversalPin("")
+                    setDatePin("")
+                    setDateSupervisor("")
                     setDraft({ ...draft, check_in: sel.check_in_date, check_out: sel.check_out_date })
                   }}>
                     {t("Cancel")}

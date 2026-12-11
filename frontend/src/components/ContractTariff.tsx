@@ -152,16 +152,6 @@ function resolveAgreedTerms(stay: TariffReference): AgreedTerms | null {
   if (stay.agreed_override?.currency && Number.isFinite(stay.agreed_override.amount) && stay.agreed_override.amount > 0) {
     return stay.agreed_override
   }
-  if (stay.agreed_currency && stay.agreed_amount != null && Number.isFinite(stay.agreed_amount) && stay.agreed_amount > 0) {
-    return {
-      currency: stay.agreed_currency,
-      amount: stay.agreed_amount,
-      basis: stay.agreed_basis ?? null,
-      fx_rate: stay.agreed_fx_rate ?? null,
-      fx_date: stay.agreed_fx_date ?? null,
-      home_amount: stay.agreed_rate ?? null,
-    }
-  }
   return null
 }
 
