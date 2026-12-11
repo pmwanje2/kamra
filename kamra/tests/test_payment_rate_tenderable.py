@@ -503,6 +503,7 @@ if _real_frappe is not None:
 			matrix = [{"mode": "Cash", "currencies": ["UGX", "USD"]}]
 			with (
 				patch("kamra.localization.tender_modes", return_value=matrix),
+				patch("kamra.cashier._agent_bypass", return_value=False),
 				patch("kamra.cashier.cashier_allowed_modes", return_value=["Cash"]),
 				patch.object(_kamra_ledger, "_settlement_window", return_value=14),
 			):
