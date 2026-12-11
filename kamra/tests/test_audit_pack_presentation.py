@@ -390,13 +390,15 @@ if _real_frappe is not None:
 			"""P3-7: empty room_number, empty rate_plan_name, empty full_name / NULL checked_in_by, and is_day_use=1 with nights>0."""
 			blank_room = make_room(PROP_PRINT, self.rt, "111")
 			_real_frappe.db.set_value("Room", blank_room, "room_number", "")
-			blank_rp = _real_frappe.get_doc({
-				"doctype": "Rate Plan",
-				"property": PROP_PRINT,
-				"code": "BLNK",
-				"rate_plan_name": "Temporary",
-				"is_active": 1,
-			}).insert(ignore_permissions=True).name
+			blank_rp = _real_frappe.db.get_value("Rate Plan", {"property": PROP_PRINT, "code": "BLNK"})
+			if not blank_rp:
+				blank_rp = _real_frappe.get_doc({
+					"doctype": "Rate Plan",
+					"property": PROP_PRINT,
+					"code": "BLNK",
+					"rate_plan_name": "Temporary",
+					"disabled": 0,
+				}).insert(ignore_permissions=True).name
 			_real_frappe.db.set_value("Rate Plan", blank_rp, "rate_plan_name", "")
 			blank_user = ensure_user("blank.fullname@example.com", ["Front Desk"])
 			_real_frappe.db.set_value("User", blank_user, "full_name", "")
@@ -407,18 +409,18 @@ if _real_frappe is not None:
 			)
 			_real_frappe.db.set_value("Reservation", res_blank.name, "checked_in_by", blank_user)
 			f_blank = guest_folio(res_blank.name)
-			_kamra_api.add_folio_charge(f_blank, "Room", "Night", 200000, gst_rate=0, stay_date=TODAY)
+			_kamra_api.add_folio_charge(f_blank, "Room", "Night", 200000, gst_rate=0)
 
 			res_null_actor = make_reservation(
 				PROP_PRINT, self.rt, d(-1), TODAY, status="Checked In",
-				room=self.r109, rate_plan=self.rp_cp,
+				room=self.r109, rate_plan=self.plan,
 			)
 			_real_frappe.db.set_value("Reservation", res_null_actor.name, {
 				"checked_in_by": None,
 				"is_day_use": 1,
 			})
 			f_null = guest_folio(res_null_actor.name)
-			_kamra_api.add_folio_charge(f_null, "Room", "Overstay night", 220000, gst_rate=0, stay_date=TODAY)
+			_kamra_api.add_folio_charge(f_null, "Room", "Overstay night", 220000, gst_rate=0)
 
 			rc_rows = {r["folio"]: r for r in _details.room_charges(PROP_PRINT, TODAY)}
 			b = rc_rows[f_blank]
