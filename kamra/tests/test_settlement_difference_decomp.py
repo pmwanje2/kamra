@@ -48,6 +48,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 		payment_currency: str = "UGX",
 		fx_amount: float | None = None,
 		exchange_rate: float = 1,
+		payment_kind: str = "Payment",
 	):
 		doc = frappe.get_doc("Folio", folio_name)
 		doc.append("charges", dict(
@@ -64,7 +65,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 		doc.append("payments", dict(
 			posting_date=TODAY,
 			mode="Foreign Cash" if payment_currency != "UGX" else "Cash",
-			payment_kind="Payment",
+			payment_kind=payment_kind,
 			amount=paid,
 			currency=payment_currency,
 			fx_amount=fx_amount if fx_amount is not None else paid,
@@ -237,7 +238,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 		prev_user = frappe.session.user
 		try:
 			# Front Desk (500 ceiling) -> refused with escalation next[]
-			frappe.set_user(cashier)
+			frappe.set_user(cashier)  # nosemgrep: frappe-setuser -- test OBA4/OBA3 user role context
 			v_fd = api.settlement_difference_preview(self.bill)
 			self.assertFalse(v_fd["clearable"])
 			self.assertEqual(v_fd["tolerance"], 500.0)
@@ -247,7 +248,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 				api.clear_settlement_difference(self.bill, "oba4-fd", v_fd["modified"])
 
 			# Night Auditor (1,500 ceiling) -> allowed to clear +1,000
-			frappe.set_user(night_auditor)
+			frappe.set_user(night_auditor)  # nosemgrep: frappe-setuser -- test OBA4/OBA3 user role context
 			v_na = api.settlement_difference_preview(self.bill)
 			self.assertTrue(v_na["clearable"])
 			self.assertEqual(v_na["tolerance"], 1500.0)
@@ -255,7 +256,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 			self.assertEqual((cleared["transaction_code"], cleared["balance"]), ("9410", 0))
 
 			# OBA3 customer/group limit (Company: 400, 1%) caps even Finance (5,000) via lowest-of
-			frappe.set_user("Administrator")
+			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- test OBA4/OBA3 user role context
 			settings.write_kv(
 				PROP_A,
 				"settlement_difference_customer_limits",
@@ -279,7 +280,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 			})
 			self._post_folio(bill_co, charge=200000, paid=199400)  # +600 shortfall
 
-			frappe.set_user(finance)
+			frappe.set_user(finance)  # nosemgrep: frappe-setuser -- test OBA4/OBA3 user role context
 			v_co = api.settlement_difference_preview(bill_co)
 			self.assertFalse(v_co["clearable"])
 			self.assertEqual(v_co["tolerance"], 400.0)
@@ -287,7 +288,7 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 			with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-001"):
 				api.clear_settlement_difference(bill_co, "oba3-co", v_co["modified"])
 		finally:
-			frappe.set_user(prev_user)
+			frappe.set_user(prev_user)  # nosemgrep: frappe-setuser -- test OBA4/OBA3 user role context
 
 	def test_corrupt_oba4_and_gain_loss_settings_fail_closed_on_bench(self):
 		self._post_folio(self.bill, charge=200000, paid=199900)
@@ -302,3 +303,85 @@ class SettlementDifferenceDecompBenchTest(AuditTestCase):
 		settings.write_kv(PROP_A, "settlement_difference_limits_by_role", "")
 		settings.write_kv(PROP_A, "settlement_difference_loss_amount", "NaN")
 		self.assertFalse(api.settlement_difference_preview(self.bill)["clearable"])
+
+	def test_r1_prefixed_oba3_dict_validation_and_negative_credit_folio_on_bench(self):
+		role_spec = settings.SETTINGS["settlement_difference_limits_by_role"][1]
+		cust_spec = settings.SETTINGS["settlement_difference_customer_limits"][1]
+
+		# [P3-2] Booleans are rejected by settings._validate
+		for bad_bool in (False, True):
+			with self.assertRaises(frappe.ValidationError):
+				settings._validate(role_spec, bad_bool)
+			with self.assertRaises(frappe.ValidationError):
+				settings._validate(cust_spec, bad_bool)
+
+		# [P2-1] Dict inputs persist canonical JSON (not single-quoted repr) and enforce cleanly
+		corp_name = "OBA3 Prefixed Corp"
+		if not frappe.db.exists("Corporate Account", corp_name):
+			frappe.get_doc({
+				"doctype": "Corporate Account",
+				"company_name": corp_name,
+				"credit_allowed": 1,
+			}).insert(ignore_permissions=True)
+
+		role_json = settings._validate(role_spec, {"Front Desk": {"amount": 500, "pct": 1}})
+		self.assertEqual(json.loads(role_json), {"Front Desk": {"amount": 500, "pct": 1}})
+		cust_json = settings._validate(cust_spec, {f"company:{corp_name}": {"loss_amount": 400, "loss_pct": 1}})
+		self.assertEqual(json.loads(cust_json), {f"company:{corp_name}": {"loss_amount": 400, "loss_pct": 1}})
+
+		settings.write_kv(PROP_A, "settlement_difference_amount", 5000)
+		settings.write_kv(PROP_A, "settlement_difference_pct", 5)
+		settings.write_kv(PROP_A, "settlement_difference_customer_limits", cust_json)
+
+		stay_co = make_reservation(PROP_A, self.room_type, d(-1), TODAY, status="Checked Out")
+		bill_co = folio.open_folio(stay_co)
+		frappe.db.set_value("Folio", bill_co, {
+			"folio_type": "Company",
+			"payee_type": "Company",
+			"payee_company": corp_name,
+			"payee_agent": None,
+		})
+		self._post_folio(bill_co, charge=200000, paid=199400)  # +600 shortfall > 400 OBA3 cap
+		v_dict = api.settlement_difference_preview(bill_co)
+		self.assertFalse(v_dict["clearable"])
+		self.assertEqual(v_dict["tolerance"], 400.0)
+		self.assertEqual(v_dict["tolerance_breakdown"]["binding_layer"], "customer")
+
+		# [P2-2] Prefixed _customer_keys() entries in multiline text parse and enforce OBA3 cap
+		prefixed_cfg = settings._validate(
+			cust_spec,
+			f"company:{corp_name}: 400, 1%\nagent:OTA-1: 200, 0.5%\nguest_category:VIP: 300, 1%",
+		)
+		settings.write_kv(PROP_A, "settlement_difference_customer_limits", prefixed_cfg)
+		v_text = api.settlement_difference_preview(bill_co)
+		self.assertFalse(v_text["clearable"])
+		self.assertEqual(v_text["tolerance"], 400.0)
+		self.assertEqual(v_text["tolerance_breakdown"]["binding_layer"], "customer")
+
+		# [P3-1] Negative-net credit/refund folio translation rounding classifies as 9400 (FX), not 9410
+		settings.write_kv(PROP_A, "fx_difference_amount", 0)
+		settings.write_kv(PROP_A, "fx_difference_pct", 0)
+		settings.write_kv(PROP_A, "settlement_difference_amount", 0)
+		settings.write_kv(PROP_A, "settlement_difference_pct", 0)
+		settings.write_kv(PROP_A, "settlement_difference_customer_limits", "")
+
+		stay_cr = make_reservation(PROP_A, self.room_type, d(-1), TODAY, status="Checked Out")
+		bill_cr = folio.open_folio(stay_cr)
+		self._post_folio(
+			bill_cr,
+			charge=-1557624,
+			paid=-1557625,
+			contract_currency="USD",
+			contract_fx_rate=4198.45,
+			payment_currency="USD",
+			fx_amount=371,
+			exchange_rate=4198.45,
+			payment_kind="Refund",
+		)
+		v_cr = api.settlement_difference_preview(bill_cr)
+		self.assertTrue(v_cr["clearable"])
+		self.assertEqual((v_cr["kind"], v_cr["transaction_code"]), ("fx", "9400"))
+		self.assertEqual((v_cr["fx_amount"], v_cr["payment_difference_amount"]), (1.0, 0.0))
+		self.assertEqual(v_cr["reason"], "translation_rounding")
+		res_cr = api.clear_settlement_difference(bill_cr, "r1-neg-credit-1", v_cr["modified"])
+		self.assertEqual((res_cr["transaction_code"], res_cr["balance"]), ("9400", 0))
