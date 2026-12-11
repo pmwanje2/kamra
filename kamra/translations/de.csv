@@ -261,3 +261,6 @@ Agreed Amount,Vereinbarter Betrag
 Agreed Basis,Vereinbarte Steuerbasis
 Agreed FX Rate,Vereinbarter Wechselkurs
 Agreed FX Date,Datum des vereinbarten Wechselkurses
+Checked-out folio totals do not reconcile,Die Summen der ausgecheckten Folios stimmen nicht überein
+Revenue is shown including tax because the ERP tax basis could not be read.,"Umsatz wird inklusive Steuer angezeigt, da die Steuergrundlage aus dem ERP nicht gelesen werden konnte."
+The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Die Verkaufsrechnung des Folios fehlt oder ist storniert; die MwSt. wird mit dem Satz des Hauses geschätzt.

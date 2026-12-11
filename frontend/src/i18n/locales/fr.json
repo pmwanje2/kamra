@@ -8641,5 +8641,15 @@
   "Landscape": "Paysage",
   "Portrait": "Portrait",
   "{product} sets the page orientation. The browser's Layout option follows it.": "{product} définit l'orientation de la page. L'option Mise en page du navigateur la suit.",
-  "Your browser's Layout option decides.": "L'option Mise en page de votre navigateur décide."
+  "Your browser's Layout option decides.": "L'option Mise en page de votre navigateur décide.",
+  "Rooms sold / available": "Chambres vendues / disponibles",
+  "Net of VAT": "Hors TVA",
+  "Outlet transfers": "Transferts des points de vente",
+  "Total charged": "Total facturé",
+  "Levy": "Prélèvement",
+  "Opening balance": "Solde d'ouverture",
+  "Unreconciled difference": "Écart non rapproché",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "Les transferts des points de vente incluent la TVA de leur facture fiscale ; cette TVA figure dans Caisses et points de vente.",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "Le chiffre d'affaires est affiché TTC car la base fiscale de l'ERP n'a pas pu être lue.",
+  "Outlet transfers (VAT included per outlet tax invoice)": "Transferts des points de vente (TVA incluse selon la facture fiscale du point de vente)"
 }

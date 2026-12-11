@@ -292,9 +292,11 @@ def cash_forecast(property: str, days: int = 5, opening: float | None = None):
 
 
 def _revenue(property: str, start, end) -> dict:
+	from kamra import net_basis
 	from kamra.audit_report import _ORDER_PATTERN, _exclude_venue_postings, _folio_revenue_origin
 	from kamra.ledger import CHARGE_TYPE_TO_CODE
 
+	b = net_basis.for_property(property)
 	external_pos = erp_pos_url()
 	# Under ERP ownership the local outlet ledger cannot establish origin.
 	# Explicit folio links still identify venue and native outlet postings.
@@ -307,10 +309,11 @@ def _revenue(property: str, start, end) -> dict:
 		origin = _folio_revenue_origin()
 	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; the interpolated text is a module constant
 		f"""
-		SELECT {basis.REVENUE_KIND} AS kind, fc.transaction_code, SUM(fc.amount) AS amount
+		SELECT {basis.REVENUE_KIND} AS kind, fc.transaction_code, SUM({b.net}) AS amount
 		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
 		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+		{b.joins}
 		WHERE f.property = %(p)s AND {basis.EARNED_IN_PERIOD}
 		  AND {basis.REVENUE_KIND} NOT IN %(rooms)s
 		  AND fc.charge_type NOT IN %(skip)s {origin}
@@ -324,6 +327,7 @@ def _revenue(property: str, start, end) -> dict:
 			"rooms": basis.ROOM_REVENUE_TYPES,
 			"order_pattern": _ORDER_PATTERN,
 			"skip": (*FOLIO_SKIP, "Outlet Tip"),
+			**b.params,
 		},
 		as_dict=True,
 	)
@@ -390,12 +394,31 @@ def tax_collected(property: str, start, end) -> float:
 	"""Tax on guest bills (folio charges) plus banquets billed outside a
 	folio, less the tax given back by credit notes on closed bills. Tax on
 	restaurant bills paid at the outlet is not split out."""
-	folio = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only the canonical billing predicate is interpolated
-		f"""SELECT COALESCE(SUM(fc.gst_amount), 0)
+	from kamra import net_basis
+
+	b = net_basis.for_property(property)
+	extra_joins = ""
+	extra_filter = ""
+	if b.mode != net_basis.STANDALONE:
+		extra_joins = (
+			" LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of "
+			"LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code "
+		)
+		extra_filter = (
+			" AND fc.charge_type NOT IN ('Room Levy', 'Outlet Tip') "
+			"AND IFNULL(fc.transaction_code, '') != '9300' "
+			"AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment') "
+		)
+		if frappe.get_meta("Folio Charge").has_field("source_ref"):
+			extra_filter += " AND IFNULL(fc.source_ref, '') = '' AND IFNULL(orig.source_ref, '') = '' "
+	folio = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only canonical billing and net_basis expressions are interpolated
+		f"""SELECT COALESCE(SUM({b.vat}), 0)
 		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
+		   {b.joins}{extra_joins}
 		   WHERE f.property = %(p)s AND {basis.BILLED_IN_PERIOD}
-		     AND fc.charge_type != 'Opening Balance' AND IFNULL(fc.transaction_code, '') != '8900'""",
-		{"p": property, "s": start, "e": end},
+		     AND fc.charge_type != 'Opening Balance' AND IFNULL(fc.transaction_code, '') != '8900'
+		     {extra_filter}""",
+		{"p": property, "s": start, "e": end, **b.params},
 	)[0][0]
 	banquet = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; the interpolated text is a module constant
 		f"""SELECT COALESCE(SUM(tax_amount), 0) FROM `tabVenue Booking`

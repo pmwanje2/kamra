@@ -507,23 +507,36 @@ def _minutes(a, b) -> float | None:
 	return round(mins, 1) if 1 <= mins <= _MAX_CLEAN_MINUTES else None
 
 
-def _posted_room_revenue(reservations: list) -> dict:
+def _posted_room_revenue(reservations: list, property: str | None = None) -> dict:
 	"""Room charges posted to folios, per reservation (pre-tax)."""
 	if not reservations:
 		return {}
+	from kamra import net_basis
+	from kamra.ledger import _currency_places, _round_currency
+
+	prop = property or frappe.db.get_value("Reservation", reservations[0], "property")
+	b = net_basis.for_property(prop) if prop else None
+	net_expr = b.net if b else "fc.amount"
+	joins = b.joins if b else ""
+	extra_params = b.params if b else {}
 	rows = frappe.db.sql(
 		"""
 		SELECT COALESCE(fc.reservation, f.reservation) AS res,
-		       COALESCE(SUM(fc.amount), 0) AS amount
+		       COALESCE(SUM("""
+		+ net_expr
+		+ """), 0) AS amount
 		"""
-		+ _room_postings()
+		+ _room_postings(joins)
 		+ """
 		  AND COALESCE(fc.reservation, f.reservation) IN %(names)s
 		GROUP BY res
 		""",
-		{"names": tuple(reservations), "types": revenue_basis.ROOM_REVENUE_TYPES},
+		{"names": tuple(reservations), "types": revenue_basis.ROOM_REVENUE_TYPES, **extra_params},
 		as_dict=True,
 	)
+	if b and b.mode != net_basis.STANDALONE:
+		places = _currency_places(prop)
+		return {r.res: _round_currency(float(r.amount or 0), places) for r in rows}
 	return {r.res: float(r.amount or 0) for r in rows}
 
 
@@ -567,7 +580,7 @@ def room_history(room: str, limit: int = 15):
 		order_by="check_in_date desc",
 		limit=limit,
 	)
-	posted = _posted_room_revenue([s.name for s in stays]) if money else {}
+	posted = _posted_room_revenue([s.name for s in stays], property=r.property) if money else {}
 	for s in stays:
 		s["check_in_date"] = str(s.check_in_date)
 		s["check_out_date"] = str(s.check_out_date)
@@ -782,24 +795,32 @@ def room_insights(
 	return out
 
 
-def _room_postings():
+def _room_postings(joins: str = ""):
 	"""Room postings for reports that split canonical revenue by room or source."""
 	from kamra.audit_report import _exclude_venue_postings
 
-	return f"""
+	return (
+		"""
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON f.name = fc.parent
 		LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
 		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
-		WHERE {revenue_basis.REVENUE_KIND} IN %(types)s
+		"""
+		+ joins
+		+ """
+		WHERE """
+		+ revenue_basis.REVENUE_KIND
+		+ """ IN %(types)s
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		  AND IFNULL(fc.transaction_code, '') != '8900'
-		""" + _exclude_venue_postings()
+		"""
+		+ _exclude_venue_postings()
+	)
 
 
-def _earned_room_lines():
-	return _room_postings() + " AND f.property = %(p)s AND " + revenue_basis.EARNED_IN_PERIOD
+def _earned_room_lines(joins: str = ""):
+	return _room_postings(joins) + " AND f.property = %(p)s AND " + revenue_basis.EARNED_IN_PERIOD
 
 
 def _pre_inventory_supply(property, first_days, start, end):
@@ -1017,18 +1038,22 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 	revenue_places = 0
 	unattributed_revenue = 0.0
 	if money:
+		from kamra import net_basis
 		from kamra.ledger import _currency_places
 
+		b = net_basis.for_property(property)
 		revenue_places = _currency_places(property)
 		for x in frappe.db.sql(
 			"""
 				SELECT COALESCE(NULLIF(fc.share_room, ''), NULLIF(orig.share_room, '')) AS stamp,
 				       r.name AS stay, r.room, r.room_move_rate_cutoff AS cutoff, """
 			+ revenue_basis.SERVICE_DAY
-			+ """ AS service_day, SUM(fc.amount) AS amount """
-			+ _earned_room_lines()
+			+ """ AS service_day, SUM("""
+			+ b.net
+			+ """) AS amount """
+			+ _earned_room_lines(b.joins)
 			+ " GROUP BY stamp, stay, r.room, cutoff, service_day",
-			{"p": property, "s": start, "e": add_days(end, -1), "types": revenue_basis.ROOM_REVENUE_TYPES},
+			{"p": property, "s": start, "e": add_days(end, -1), "types": revenue_basis.ROOM_REVENUE_TYPES, **b.params},
 			as_dict=True,
 		):
 			room = x.stamp or assigned(x.stay, x.service_day, x.room, x.cutoff)[0]

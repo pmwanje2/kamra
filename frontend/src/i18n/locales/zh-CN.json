@@ -8139,5 +8139,15 @@
   "Landscape": "横向",
   "Portrait": "纵向",
   "{product} sets the page orientation. The browser's Layout option follows it.": "页面方向由 {product} 设置，浏览器的“布局”选项随之调整。",
-  "Your browser's Layout option decides.": "由浏览器的“布局”选项决定。"
+  "Your browser's Layout option decides.": "由浏览器的“布局”选项决定。",
+  "Rooms sold / available": "已售客房 / 可售客房",
+  "Net of VAT": "不含增值税",
+  "Outlet transfers": "营业点转账",
+  "Total charged": "收费合计",
+  "Levy": "附加费",
+  "Opening balance": "期初余额",
+  "Unreconciled difference": "未调节差额",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "营业点转账包含营业点税务发票上收取的增值税；该增值税在“收银与营业点”中列报。",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "无法读取 ERP 计税依据，收入按含税显示。",
+  "Outlet transfers (VAT included per outlet tax invoice)": "营业点转账（按营业点税务发票含增值税）"
 }

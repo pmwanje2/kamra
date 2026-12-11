@@ -7,6 +7,7 @@ import { reconcilingItems, completeTieOut, tieOutPrecision, type ControlTieOutSu
 import { getLang } from "../../lib/dir"
 import type { PrintWidth } from "../../lib/print"
 import { RevenueBridge } from "../analytics/RevenueBridge"
+import { RevenueBasisBadge } from "../analytics/RevenueBasisBadge"
 import { OutletSalesTable } from "../analytics/OutletSalesTable"
 import type { PeriodPayload } from "../../types/analytics"
 
@@ -237,6 +238,7 @@ const labels: Record<string, string> = {
   late_checkout: "Late checkout",
   early_checkin: "Early check-in",
   incidental: "Incidental",
+  allowance: "Allowance",
   txns: "Transactions",
   guest_name: "Guest",
   pos_invoice: "POS invoice",
@@ -296,6 +298,12 @@ const labels: Record<string, string> = {
   avg_guests_per_room: "Average guests per room",
   occupancy_pct: "Occ %",
   pax_by_rate_plan: "Rate plan",
+  outlet_transfers: "Outlet transfers",
+  total_charged: "Total charged",
+  opening: "Opening balance",
+  identity_variance: "Unreconciled difference",
+  tips: "Tips",
+  other: "Other",
 }
 const name = (key: string) => t(labels[key] || key.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()))
 function status(value: string, cause?: string) {
@@ -317,7 +325,7 @@ function warning(w?: Pack) {
 }
 const monetary = new Set((
   "unreconciled_balance credit open_balance overdue credit_limit not_due d1_30 d31_60 d61_90 d90p standard_rate booked_rate posted_rate posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
-  "net vat levy gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected counted difference amount posted food beverage other " +
+  "net vat levy outlet_transfers total_charged identity_variance gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected counted difference amount posted food beverage other " +
   "non_alcoholic_beverage alcohol unclassified total gross_total discounts item_discount order_discount service_charge tips round_off direct_payments " +
   "room_postings direct_bill average_check pos_to_pms pos_to_house allowance_applied pms_net pos_net banquet_net property_net property_tax property_gross " +
   "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms lhs rhs payments pass_through city_transfers " +
@@ -455,6 +463,103 @@ function outlets(rows: Pack[] = [], period?: PackPeriod): Pack[] {
       (r.beverage == null ? undefined : r.beverage - (r.alcohol || 0) - (r.non_alcoholic_beverage || 0)),
   }))
 }
+const CHECKED_OUT_FIELDS = [
+  "name",
+  "reservation",
+  "invoice_number",
+  "room",
+  "guest_name",
+  "arrival",
+  "departure",
+  "nights",
+  "room_revenue",
+  "discount",
+  "extras",
+  "levy",
+  "tax",
+  "outlet_transfers",
+  "tips",
+  "total_charged",
+  "payment",
+  "balance",
+] as const
+const CHECKED_OUT_LABELS: Record<string, string> = {
+  guest_name: "Guest name",
+  levy: "Levy",
+}
+function CheckedOutFoliosTable({ rows = [] }: { rows?: Pack[] }) {
+  const currency = useContext(Currency)
+  if (!rows.length) return null
+  const keys: string[] = CHECKED_OUT_FIELDS.filter((k) => rows.some((r) => k in r))
+  if (rows.some((r) => Number(r.opening || 0) !== 0)) keys.push("opening")
+  if (rows.some((r) => Number(r.other || 0) !== 0)) keys.push("other")
+  if (rows.some((r) => Number(r.identity_variance || 0) !== 0 || r.warning === "KMR-COF-001")) {
+    keys.push("identity_variance")
+  }
+  if (!keys.length) return null
+  const dense = keys.length >= 14
+  const headerLabel = (k: string) => (k in CHECKED_OUT_LABELS ? t(CHECKED_OUT_LABELS[k]) : name(k))
+  const hasTransfersCol = rows.some((r) => "outlet_transfers" in r)
+  return (
+    <div className="audit-block">
+      <h4>{t("Checked-out folios")}</h4>
+      <div className="audit-scroll">
+        <table data-dense={dense ? "" : undefined}>
+          <thead>
+            <tr>
+              {keys.map((k) => (
+                <th key={k} data-kind={fieldKind(k)}>{headerLabel(k)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => {
+              const hasBreakdown = r.room_revenue_base != null || r.adjustment != null
+              const hasVariance = r.warning === "KMR-COF-001"
+              return (
+                <Fragment key={i}>
+                  <tr>
+                    {keys.map((k) => (
+                      <td key={k} data-kind={fieldKind(k)}>{cell(k, r[k], currency, r)}</td>
+                    ))}
+                  </tr>
+                  {(hasBreakdown || hasVariance) && (
+                    <tr className="audit-detail-row text-xs text-muted-ink">
+                      <td colSpan={keys.length}>
+                        {r.room_revenue_base != null && (
+                          <span>
+                            {t("Base room revenue")}: {cell("room_revenue_base", r.room_revenue_base, currency, r)}
+                          </span>
+                        )}
+                        {r.adjustment != null && (
+                          <span>
+                            {r.room_revenue_base != null ? " · " : ""}
+                            {t("Adjustment")}: {cell("adjustment", r.adjustment, currency, r)}
+                          </span>
+                        )}
+                        {hasVariance && (
+                          <span>
+                            {hasBreakdown ? " · " : ""}
+                            {t("Unreconciled difference")}: {cell("identity_variance", r.identity_variance, currency, r)} (KMR-COF-001)
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {hasTransfersCol && (
+        <p className="mt-1.5 text-xs text-muted-ink">
+          {t("Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.")}
+        </p>
+      )}
+    </div>
+  )
+}
 function Day({ p }: { p: Pack }) {
   const groups = chargeGroups(p, "Room charges")
   const receipts = p.receipt_detail
@@ -480,11 +585,7 @@ function Day({ p }: { p: Pack }) {
         rows={groups[0].rows}
         fields="room reservation source company rate_plan rate_category checked_in_by"
       />
-      <Table
-        title="Checked-out folios"
-        rows={p.checked_out_settlements}
-        fields="name reservation invoice_number room guest_name arrival departure nights room_revenue room_revenue_base adjustment discount extras tax payment balance"
-      />
+      <CheckedOutFoliosTable rows={p.checked_out_settlements} />
       <Table title="PMS sales by type" rows={p.pms_sales_by_type} fields={"type " + sales} />
       <Table
         title="Receipt detail"
@@ -1103,6 +1204,7 @@ export function StructuredPack({
                   {p.property_name} · {p.business_date} · {p.currency}
                 </span>
                 <h3>{t(title)}</h3>
+                {(i === 0 || i === 2) && <RevenueBasisBadge basis={p.revenue_basis} />}
               </header>
               {first === i && showRevision && <RevisionBanner p={p} audit={audit} />}
               {first === i && nil.length > 0 && (

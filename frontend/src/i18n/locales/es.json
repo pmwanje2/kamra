@@ -8205,5 +8205,15 @@
   "Landscape": "Horizontal",
   "Portrait": "Vertical",
   "{product} sets the page orientation. The browser's Layout option follows it.": "{product} define la orientación de la página. La opción Diseño del navegador la sigue.",
-  "Your browser's Layout option decides.": "Decide la opción Diseño de su navegador."
+  "Your browser's Layout option decides.": "Decide la opción Diseño de su navegador.",
+  "Rooms sold / available": "Habitaciones vendidas / disponibles",
+  "Net of VAT": "Neto de IVA",
+  "Outlet transfers": "Transferencias de puntos de venta",
+  "Total charged": "Total cargado",
+  "Levy": "Gravamen",
+  "Opening balance": "Saldo inicial",
+  "Unreconciled difference": "Diferencia sin conciliar",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "Las transferencias de puntos de venta incluyen el IVA de su factura fiscal; ese IVA se informa en TPV y puntos de venta.",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "Los ingresos se muestran con impuestos porque no se pudo leer la base fiscal del ERP.",
+  "Outlet transfers (VAT included per outlet tax invoice)": "Transferencias de puntos de venta (IVA incluido según factura fiscal del punto de venta)"
 }

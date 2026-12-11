@@ -2366,5 +2366,15 @@
   "Landscape": "Pahiga",
   "Portrait": "Patayo",
   "{product} sets the page orientation. The browser's Layout option follows it.": "Ang {product} ang nagtatakda ng oryentasyon ng pahina. Sumusunod dito ang opsyong Layout ng browser.",
-  "Your browser's Layout option decides.": "Ang opsyong Layout ng iyong browser ang magpapasya."
+  "Your browser's Layout option decides.": "Ang opsyong Layout ng iyong browser ang magpapasya.",
+  "Rooms sold / available": "Naibentang kuwarto / magagamit",
+  "Net of VAT": "Net ng VAT",
+  "Outlet transfers": "Mga transfer mula sa outlet",
+  "Total charged": "Kabuuang siningil",
+  "Levy": "Buwis",
+  "Opening balance": "Panimulang balanse",
+  "Unreconciled difference": "Hindi tugmang diperensya",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "Kasama sa mga transfer mula sa outlet ang VAT sa tax invoice ng outlet; iniuulat ang VAT na iyon sa POS at mga sangay.",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "Ipinapakita ang kita nang may buwis dahil hindi mabasa ang batayan ng buwis mula sa ERP.",
+  "Outlet transfers (VAT included per outlet tax invoice)": "Mga transfer mula sa outlet (kasama ang VAT ayon sa tax invoice ng outlet)"
 }

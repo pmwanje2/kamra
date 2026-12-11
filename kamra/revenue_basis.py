@@ -56,9 +56,11 @@ def allowance_bucket(kind, code, group, prior_day=False):
 	return "unallocated"
 
 
-def _category_postings(property, start, end, exclude_source_refs, audit_origin):
+def _category_postings(property, start, end, exclude_source_refs, audit_origin, *, basis=None):
+	from kamra import net_basis
 	from kamra.folio import STANDS_ON_ITS_DATE
 	from kamra.room_statistics import POSTED_CATEGORY
+	b = basis or net_basis.for_property(property)
 	# The physical room is stamped when a share posts, so breaking the share
 	# or moving the guest later never changes a closed night's room count.
 	key = """CONCAT(CASE WHEN IFNULL(fc.share_room, '') != ''
@@ -68,7 +70,7 @@ def _category_postings(property, start, end, exclude_source_refs, audit_origin):
 	# The integration owns this optional custom field only on bridged sites.
 	exclude = " AND IFNULL(fc.source_ref, '') NOT IN %(refs)s " if exclude_source_refs else ""
 	params = {"p": property, "s": str(start), "e": str(end), "types": ROOM_REVENUE_TYPES,
-	          "refs": tuple(exclude_source_refs)}
+	          "refs": tuple(exclude_source_refs), **b.params}
 	from kamra.audit_report import _exclude_venue_postings
 	if audit_origin:
 		from kamra.audit_report import _ORDER_PATTERN, _exclude_refs, _folio_revenue_origin
@@ -82,16 +84,18 @@ def _category_postings(property, start, end, exclude_source_refs, audit_origin):
 			  COUNT(DISTINCT CASE WHEN COALESCE(fc.stay_date, fc.posting_date) BETWEEN %(s)s AND %(e)s
 			        AND fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
 			        THEN """ + key + """ END),
-			  SUM(IF(""" + EARNED_IN_PERIOD + """, fc.amount, 0)),
-			  SUM(IF(""" + BILLED_IN_PERIOD + """, fc.amount, 0)),
-			  SUM(fc.amount * ((fc.posting_date < %(s)s) - ((""" + EARNED_DAY + """) < %(s)s))),
-			  SUM(IF(""" + BILLED_IN_PERIOD + """ AND NOT (""" + EARNED_IN_PERIOD + """), fc.amount, 0)),
-			  SUM(IF(""" + EARNED_IN_PERIOD + """ AND NOT (""" + BILLED_IN_PERIOD + """), fc.amount, 0))
+			  SUM(IF(""" + EARNED_IN_PERIOD + """, """ + b.net + """, 0)),
+			  SUM(IF(""" + BILLED_IN_PERIOD + """, """ + b.net + """, 0)),
+			  SUM((""" + b.net + """) * ((fc.posting_date < %(s)s) - ((""" + EARNED_DAY + """) < %(s)s))),
+			  SUM(IF(""" + BILLED_IN_PERIOD + """ AND NOT (""" + EARNED_IN_PERIOD + """), """ + b.net + """, 0)),
+			  SUM(IF(""" + EARNED_IN_PERIOD + """ AND NOT (""" + BILLED_IN_PERIOD + """), """ + b.net + """, 0)),
+			  SUM(IF(""" + EARNED_IN_PERIOD + """, """ + b.vat + """, 0)) AS earned_vat
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name = COALESCE(fc.reservation, f.reservation)
 			LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of
+			""" + b.joins + """
 			WHERE f.property = %(p)s AND (fc.posting_date BETWEEN %(s)s AND %(e)s
 			       OR (fc.posting_date < %(s)s AND """ + SERVICE_DAY + """ >= %(s)s)
 			       OR (fc.posting_date > %(e)s AND """ + SERVICE_DAY + """ <= %(e)s))
@@ -103,12 +107,26 @@ def _category_postings(property, start, end, exclude_source_refs, audit_origin):
 
 
 def room_revenue(property_name, start_date, end_date, *, exclude_source_refs=(), audit_origin=False):
-	rows = _category_postings(property_name, start_date, end_date, exclude_source_refs, audit_origin)
-	earned, billed, opening, ahead, released = (sum(row[i] for row in rows) for i in range(2, 7))
-	return {"earned": float(earned), "billed": float(billed),
-	        "deferral": {"opening": float(opening), "billed_ahead": float(ahead),
-	                     "released": float(released), "closing": float(opening + ahead - released)},
-	        "categories": [(category, rooms, float(net)) for category, rooms, net, *_ in rows]}
+	from kamra import net_basis
+	from kamra.ledger import _currency_places, _round_currency
+
+	b = net_basis.for_property(property_name)
+	rows = _category_postings(property_name, start_date, end_date, exclude_source_refs, audit_origin, basis=b)
+	earned, billed, opening, ahead, released, earned_vat = (sum((row[i] or 0) for row in rows) for i in range(2, 8))
+	if b.mode == net_basis.STANDALONE:
+		return {"earned": float(earned), "billed": float(billed), "earned_vat": float(earned_vat),
+		        "deferral": {"opening": float(opening), "billed_ahead": float(ahead),
+		                     "released": float(released), "closing": float(opening + ahead - released)},
+		        "categories": [(category, rooms, float(net or 0)) for category, rooms, net, *_ in rows]}
+	places = _currency_places(property_name)
+	opening_r = _round_currency(opening, places)
+	ahead_r = _round_currency(ahead, places)
+	released_r = _round_currency(released, places)
+	return {"earned": _round_currency(earned, places), "billed": _round_currency(billed, places),
+	        "earned_vat": _round_currency(earned_vat, places),
+	        "deferral": {"opening": opening_r, "billed_ahead": ahead_r,
+	                     "released": released_r, "closing": _round_currency(opening_r + ahead_r - released_r, places)},
+	        "categories": [(category, rooms, _round_currency(net or 0, places)) for category, rooms, net, *_ in rows]}
 
 
 def daily_room_revenue(property_name, start_date, end_date):

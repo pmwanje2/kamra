@@ -261,3 +261,6 @@ Agreed Amount,Jumlah disepakati
 Agreed Basis,Dasar pajak disepakati
 Agreed FX Rate,Kurs tukar disepakati
 Agreed FX Date,Tanggal kurs tukar disepakati
+Checked-out folio totals do not reconcile,Total folio check-out tidak cocok
+Revenue is shown including tax because the ERP tax basis could not be read.,Pendapatan ditampilkan termasuk pajak karena dasar pajak ERP tidak dapat dibaca.
+The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Faktur penjualan folio tidak ada atau dibatalkan; PPN diperkirakan dengan tarif properti.

@@ -329,3 +329,6 @@ Agreed Amount,Napagkasunduang halaga
 Agreed Basis,Napagkasunduang batayan ng buwis
 Agreed FX Rate,Napagkasunduang palitan
 Agreed FX Date,Petsa ng napagkasunduang palitan
+Checked-out folio totals do not reconcile,Hindi tugma ang kabuuan ng mga nag-check-out na folio
+Revenue is shown including tax because the ERP tax basis could not be read.,Ipinapakita ang kita nang may buwis dahil hindi mabasa ang batayan ng buwis mula sa ERP.
+The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Nawawala o kinansela ang sales invoice ng folio; tinatantya ang VAT sa rate ng property.

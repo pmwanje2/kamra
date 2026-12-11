@@ -15,6 +15,7 @@ import {
   KpiCard,
   OutletSalesTable,
   PeriodSelector,
+  RevenueBasisBadge,
   RevenueBridge,
   TrendTable,
   type TrendDay,
@@ -347,6 +348,7 @@ export function Overview({ data, id, owner = false }: { data: OverviewData; id: 
   const legacyDay = !period && (id === "day" ? data.today : id === "mtd" ? data.mtd : data.ytd)
   return (
     <>
+      <RevenueBasisBadge basis={period?.revenue_basis} />
       <Hero f={f} id={id} currency={currency} status={period?.status} />
       {id === "day" && (period?.status === "open" || f.projected != null) && (
         <section className="grid gap-3 sm:grid-cols-2">

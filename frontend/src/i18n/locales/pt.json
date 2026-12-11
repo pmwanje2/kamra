@@ -8063,5 +8063,15 @@
   "Landscape": "Paisagem",
   "Portrait": "Retrato",
   "{product} sets the page orientation. The browser's Layout option follows it.": "O {product} define a orientação da página. A opção Layout do navegador segue essa escolha.",
-  "Your browser's Layout option decides.": "A opção Layout do seu navegador decide."
+  "Your browser's Layout option decides.": "A opção Layout do seu navegador decide.",
+  "Rooms sold / available": "Quartos vendidos / disponíveis",
+  "Net of VAT": "Líquido de IVA",
+  "Outlet transfers": "Transferências de pontos de venda",
+  "Total charged": "Total cobrado",
+  "Levy": "Taxa",
+  "Opening balance": "Saldo inicial",
+  "Unreconciled difference": "Diferença não conciliada",
+  "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "As transferências de pontos de venda incluem o IVA cobrado na fatura fiscal do ponto de venda; esse IVA é reportado em PDV e pontos de venda.",
+  "Revenue is shown including tax because the ERP tax basis could not be read.": "A receita é exibida com impostos porque não foi possível ler a base fiscal do ERP.",
+  "Outlet transfers (VAT included per outlet tax invoice)": "Transferências de pontos de venda (IVA incluído conforme fatura fiscal do ponto de venda)"
 }

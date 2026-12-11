@@ -3410,3 +3410,6 @@ Agreed Amount,Importe acordado
 Agreed Basis,Base fiscal acordada
 Agreed FX Rate,Tipo de cambio acordado
 Agreed FX Date,Fecha del tipo de cambio acordado
+Checked-out folio totals do not reconcile,Los totales de los folios cerrados no cuadran
+Revenue is shown including tax because the ERP tax basis could not be read.,Los ingresos se muestran con impuestos porque no se pudo leer la base fiscal del ERP.
+The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Falta la factura de venta del folio o está cancelada; el IVA se estima con la tasa del establecimiento.

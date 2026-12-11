@@ -1034,11 +1034,13 @@ def _fetch_voids(property: str, from_date: str, to_date: str, **_) -> list[dict]
 
 
 def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> list[dict]:
+	from kamra import net_basis
 	from kamra.folio import STANDS_ON_ITS_DATE
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.revenue_basis import EARNED_DAY, ROOM_REVENUE_TYPES
 	from kamra.rooms import _earned_room_lines, _room_postings
 
+	b = net_basis.for_property(property)
 	places = _currency_places(property)
 	# The frozen owner earns the night even before its folio posts. Each charge stays with its payer.
 	# Each stay's commission is independent of the sharer's source and the selected period.
@@ -1047,11 +1049,11 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 		WITH postings AS (
 			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
 			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
-			       {EARNED_DAY} AS day, fc.amount,
+			       {EARNED_DAY} AS day, {b.net} AS amount,
 			       JSON_VALUE(fc.share_snapshot, '$.room_night_owner') AS night_owner,
 			       (COALESCE(JSON_VALUE(fc.share_snapshot, '$.lead'), '') = r.name) AS posted_lead,
 			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
-			{_earned_room_lines()}
+			{_earned_room_lines(b.joins)}
 		), ranked AS (
 			SELECT postings.*, ROW_NUMBER() OVER (PARTITION BY unit, day
 			       ORDER BY standing DESC, (night_owner IS NOT NULL) DESC, posted_lead DESC, stay, label) AS ownership
@@ -1085,7 +1087,7 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 		SELECT sales.*, COALESCE(allocated, 0) / %(scale)s AS commission
 		FROM sales LEFT JOIN commissions USING (label) ORDER BY revenue DESC, label
 		""",
-		{"p": property, "s": from_date, "e": to_date, "types": ROOM_REVENUE_TYPES, "scale": 10**places},
+		{"p": property, "s": from_date, "e": to_date, "types": ROOM_REVENUE_TYPES, "scale": 10**places, **b.params},
 		as_dict=True,
 	)
 	total = sum(row.revenue for row in rows)

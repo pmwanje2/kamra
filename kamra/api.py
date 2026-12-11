@@ -5832,6 +5832,8 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 			"tax_summary": [] if note else None, "gst_summary": [] if note else None,
 			"accounting_tax_note": note, "by_head": None,
 			"si": None, "state": "none", "erp_credited": 0.0,
+			"outlet_transfers_total": 0.0,
+			"outlet_transfers_vat_included": False,
 		}
 
 	if si is None:
@@ -5844,6 +5846,8 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 			"si": None,
 			"state": state,
 			"erp_credited": 0.0,
+			"outlet_transfers_total": 0.0,
+			"outlet_transfers_vat_included": False,
 		}
 
 	from kamra.ledger import _money, _round_currency
@@ -6114,6 +6118,7 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 		head["lines"] += ln["row"] not in pairs
 
 	returns = _readable_invoice_returns(si, doc.name)
+	outlet_transfers_total = _round_currency(transfer_gross, places)
 	return {
 		"tax_source": "accounting",
 		"tax_summary": tax_summary,
@@ -6124,6 +6129,8 @@ def _apply_accounting_invoice_taxes(doc, prop, prop_currency: str | None, folio_
 		"state": "submitted",
 		"erp_credited": _round_currency(sum(abs(_money(note.get("grand_total"))) for note in returns), places),
 		"returns": returns,
+		"outlet_transfers_total": outlet_transfers_total,
+		"outlet_transfers_vat_included": bool(outlet_transfers_total),
 	}
 
 
@@ -6288,9 +6295,11 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 	# per-line service codes + a summary of what was actually bought
 	from kamra.folio import void_pairs
 	pairs = void_pairs(doc)
+	charge_by_name = {c.name: c for c in doc.charges}
 	lines, by_rate, by_head = [], {}, {}
 	for c in doc.charges:
 		code = loc.service_code_for(pack, prop, c.charge_type)
+		orig_charge = charge_by_name.get(c.get("reversal_of")) if c.get("reversal_of") else None
 		lines.append({
 			"row": c.name, "posting_date": str(c.posting_date),
 			"charge_type": c.charge_type, "description": c.description,
@@ -6308,6 +6317,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			"split_of": c.get("split_of"),
 			"reservation": c.get("reservation"),
 			"stay_date": str(c.stay_date) if c.get("stay_date") else None,
+			"is_outlet_transfer": bool(c.get("source_ref") or (orig_charge and orig_charge.get("source_ref"))),
 		})
 		c_amount = Decimal(str(c.amount or 0))
 		c_tax = Decimal(str(c.gst_amount or 0))
@@ -6571,6 +6581,8 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			and _can_self_approve_charged_nights(res)
 		),
 		"tax_source": acct_tax["tax_source"],
+		"outlet_transfers_total": acct_tax.get("outlet_transfers_total", 0.0),
+		"outlet_transfers_vat_included": bool(acct_tax.get("outlet_transfers_vat_included")),
 		"document": {
 			# a bill before settlement is provisional and must say so - the
 			# invoice number only exists once the folio closes, and under the
