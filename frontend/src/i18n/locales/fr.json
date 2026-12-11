@@ -8602,5 +8602,18 @@
   "Enter a valid email address.": "Saisissez une adresse e-mail valide.",
   "Leaving early: {n} night unused": "Départ anticipé : {n} nuit non utilisée",
   "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Réservé jusqu'au {booked}. Le raccourcissement termine le séjour le {date} et remet la chambre en vente ; des frais de départ anticipé ({fee}) s'appliquent pour les nuits non utilisées.",
-  "Set nightly rate": "Définir le tarif par nuit"
+  "Set nightly rate": "Définir le tarif par nuit",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Convenu : {amount} ({basis}) @ {rate} = {home} ; publié {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Convenu : {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Convenu : {amount} @ {rate} = {home} ; publié {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Convenu : {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Convenu : {amount} ({basis}) ; publié {published}",
+  "Agreed: {amount} ({basis})": "Convenu : {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Convenu : {amount} ; publié {published}",
+  "Agreed: {amount}": "Convenu : {amount}",
+  "Added nights": "Nuits ajoutées",
+  "published {published}, discount {discount}": "publié {published}, remise {discount}",
+  "Carry agreed price": "Conserver le tarif convenu",
+  "When a desk-agreed stay is extended": "Lorsqu'un séjour au tarif convenu à la réception est prolongé",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Conserver le tarif convenu : les nuits ajoutées gardent le prix convenu par nuit (jamais au-dessus du tarif publié) et sont vérifiées par rapport à la limite de remise de la réception ; une réduction plus importante exige le PIN d'un responsable. Tarif actuel : les nuits ajoutées sont facturées au tarif publié en vigueur et affichées pour confirmation."
 }

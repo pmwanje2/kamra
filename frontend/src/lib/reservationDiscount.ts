@@ -58,6 +58,8 @@ export interface DiscountGovernance {
   reason_requires_supervisor: boolean
   supervisors: { user: string; full_name: string }[]
   fixed_rate?: number
+  refusal_code?: string | null
+  refusal_message?: string | null
 }
 
 export interface DiscountArgs {

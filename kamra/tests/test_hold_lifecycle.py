@@ -1120,10 +1120,14 @@ if not _HAS_FRAPPE:
 			with patch.dict(sys.modules, modules):
 				api = importlib.import_module("kamra.api")
 				doc = _FakeDoc({"doctype": "Reservation", **store["reservations"]["RES-AMEND"]}, store)
-				with patch.object(
-					api,
-					"_reprice_preview",
-					return_value={"needs_confirmation": False, "difference": 0, "current_amount": 1000, "new_amount": 1000},
+				_ext_stub = {"added_dates": [], "added_nights": [], "extension_rate_policy": None, "desk_agreed": None}
+				with (
+					patch.object(
+						api,
+						"_reprice_preview",
+						return_value={"needs_confirmation": False, "difference": 0, "current_amount": 1000, "new_amount": 1000},
+					),
+					patch.object(api, "_prepare_stay_extension", return_value=_ext_stub),
 				):
 					out = api._amend_dates(doc, "2026-12-16", "2026-12-18", confirm_price=1)
 				self.assertTrue(out["ok"])
@@ -1139,6 +1143,7 @@ if not _HAS_FRAPPE:
 						"_reprice_preview",
 						return_value={"needs_confirmation": False, "difference": 0, "current_amount": 1000, "new_amount": 1000},
 					),
+					patch.object(api, "_prepare_stay_extension", return_value=_ext_stub),
 					self.assertRaisesRegex(_ValidationError, "already booked"),
 				):
 					api._amend_dates(doc, "2026-12-17", "2026-12-19", confirm_price=1)

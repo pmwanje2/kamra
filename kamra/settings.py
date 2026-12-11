@@ -175,6 +175,12 @@ MODULES: tuple[Module, ...] = (
 				       "back-dated rates: as Keep, plus Finance or a Hotel Admin can correct charged nights to "
 				       "the current rate with a reason and their PIN; each night is reversed and posted again. "
 				       "Post the difference today: Change rate posts the signed difference on today's business date."),
+				S("extension_rate_policy", "When a desk-agreed stay is extended", "select",
+				  "Carry agreed price",
+				  options=("Carry agreed price", "Current rate"),
+				  hint="Carry agreed price: added nights keep the agreed nightly price (never above the published rate) "
+				       "and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. "
+				       "Current rate: added nights bill at the current published tariff and are shown for confirmation."),
 			)),
 		),
 	),

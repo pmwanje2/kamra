@@ -1628,5 +1628,19 @@
   "Leaving early: {n} night unused": "Vorzeitige Abreise: {n} ungenutzte Nacht",
   "Leaving early: {n} nights unused": "Vorzeitige Abreise: {n} ungenutzte Nächte",
   "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Gebucht bis {booked}. Die Verkürzung beendet den Aufenthalt am {date} und gibt das Zimmer wieder zum Verkauf frei; für ungenutzte Nächte fällt eine Gebühr für vorzeitige Abreise ({fee}) an.",
-  "Set nightly rate": "Übernachtungspreis festlegen"
+  "Set nightly rate": "Übernachtungspreis festlegen",
+  "Agreed rate": "Vereinbarter Preis",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Vereinbart: {amount} ({basis}) @ {rate} = {home}; veröffentlicht {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Vereinbart: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Vereinbart: {amount} @ {rate} = {home}; veröffentlicht {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Vereinbart: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Vereinbart: {amount} ({basis}); veröffentlicht {published}",
+  "Agreed: {amount} ({basis})": "Vereinbart: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Vereinbart: {amount}; veröffentlicht {published}",
+  "Agreed: {amount}": "Vereinbart: {amount}",
+  "Added nights": "Hinzugefügte Nächte",
+  "published {published}, discount {discount}": "veröffentlicht {published}, Rabatt {discount}",
+  "Carry agreed price": "Vereinbarten Preis beibehalten",
+  "When a desk-agreed stay is extended": "Wenn ein an der Rezeption vereinbarter Aufenthalt verlängert wird",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Vereinbarten Preis beibehalten: Hinzugefügte Nächte behalten den vereinbarten Nachtpreis (niemals über dem veröffentlichten Preis) und werden gegen das Rabattlimit der Rezeption geprüft; ein höherer Nachlass erfordert die PIN einer Führungskraft. Aktueller Preis: Hinzugefügte Nächte werden zum aktuell veröffentlichten Tarif berechnet und zur Bestätigung angezeigt."
 }

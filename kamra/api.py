@@ -6618,6 +6618,13 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 		"stay": {"reservation": None, "company": bill_company} if not res else {
 			"reservation": res.name, "status": res.status,
 			**billing_contract,
+			**({
+				"agreed_currency": res.get("agreed_currency"),
+				"agreed_amount": flt(res.get("agreed_amount")),
+				"agreed_basis": res.get("agreed_basis") or None,
+				"agreed_fx_rate": flt(res.get("agreed_fx_rate")),
+				"agreed_fx_date": str(res.get("agreed_fx_date") or "") or None,
+			} if res.get("agreed_currency") else {}),
 			# the contract currency beside home amounts (Property reference currency calculation)
 			"reference_currency": reference_currency(
 				res, grand_total=doc.grand_total, balance=doc.balance, charges=doc.charges, payments=doc.payments,
@@ -7628,6 +7635,7 @@ def reservation_detail(reservation: str):
 	)
 	fx_rate = flt(tariff_inner.get("fx_rate")) if tariff_inner else 0.0
 	agreed_override = saved_ct.get("agreed_override") if isinstance(saved_ct, dict) else None
+	desk_agreed = saved_ct.get("desk_agreed") if isinstance(saved_ct, dict) else None
 
 	# guest identity + stay history
 	guest = None
@@ -7770,6 +7778,14 @@ def reservation_detail(reservation: str):
 		"property_currency": home_cur,
 		"rate_currency": rate_cur,
 		**({"agreed_override": agreed_override} if agreed_override else {}),
+		**({"desk_agreed": desk_agreed} if desk_agreed else {}),
+		**({
+			"agreed_currency": res.get("agreed_currency"),
+			"agreed_amount": flt(res.get("agreed_amount")),
+			"agreed_basis": res.get("agreed_basis") or None,
+			"agreed_fx_rate": flt(res.get("agreed_fx_rate")),
+			"agreed_fx_date": str(res.get("agreed_fx_date") or "") or None,
+		} if res.get("agreed_currency") else {}),
 		"group": group,
 		"share": share_summary(res) if res.has_permission("read") else None,
 		"walk_protected": _walk_protected(res),
@@ -10927,10 +10943,12 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 	if not res.get("auto_price") and policy != "Post the difference today":
 		frappe.throw(_("This booking is priced by hand; change its amount instead."))
 	home = property_currency(res.property)
+	inclusive = rates_include_tax(res.property)
 	saved_ct = saved_contract_tariff(res)
 	rate_cur = effective_rate_currency(res.property, contract_tariff=saved_ct, rate_plan=res.get("rate_plan"))
 	ov_cur = (override_currency or "").strip().upper() or home
 	fx_used = None
+	fx_date = None
 	ov_amount = raw_rate
 	if ov_cur != home:
 		tariff_inner = (
@@ -10951,23 +10969,28 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 		ov_dec = round_rate_amount(Decimal(str(raw_rate)), 0, "Nearest", ov_cur)
 		ov_amount = float(ov_dec)
 		home_agreed = float(round_rate_amount(ov_dec * fx_used, 0, "Nearest", home))
-		base_snap = dict(saved_ct) if isinstance(saved_ct, dict) else {}
+		base_snap = {k: v for k, v in saved_ct.items() if k != "desk_agreed"} if isinstance(saved_ct, dict) else {}
 		res.contract_tariff = {
 			**base_snap,
 			"agreed_override": {
 				"currency": ov_cur,
 				"amount": ov_amount,
+				"basis": "gross" if inclusive else "net",
 				"fx_rate": float(fx_used), "fx_date": fx_date,
 				"home_amount": home_agreed,
 			},
 		}
 	else:
 		home_agreed = raw_rate
-		if saved_ct:
-			res.contract_tariff = {**saved_ct, "agreed_override": {"currency": home, "amount": raw_rate,
-			                      "home_amount": raw_rate, "fx_rate": 1}}
+		from kamra.business_date import get_business_date
+		fx_date = str(get_business_date(res.property))
+		base_snap = {k: v for k, v in saved_ct.items() if k != "desk_agreed"} if isinstance(saved_ct, dict) else {}
+		res.contract_tariff = {**base_snap, "agreed_override": {"currency": home, "amount": raw_rate,
+		                      "basis": "gross" if inclusive else "net",
+		                      "home_amount": raw_rate, "fx_rate": 1, "fx_date": fx_date}}
 	res.flags.rate_override_currency = ov_cur if fx_used else None
 	res.flags.rate_override_amount = ov_amount
+	res.flags.rate_override_fx_date = fx_date
 	current = _current_nightly(res)
 	limit = desk_limit_pct(res.property)
 	agent = approval_policy.is_agent_origin() or _noninteractive_rate_call()
@@ -10977,7 +11000,6 @@ def _rate_override_plan(res, agreed_rate, override_currency: str | None = None, 
 	res.flags.preview_rate_lines = []
 	posted = charged_nights(res.name)
 	included = booked_levy_inclusive(res.quote_snapshot)
-	inclusive = rates_include_tax(res.property)
 	places = night_rate_places(res.property)
 	locked = res.get("night_rates") or []
 	if not res.get("auto_price") or len(locked) < max(cint(res.nights), 1):
@@ -11301,10 +11323,61 @@ def set_agreed_rate(reservation: str, agreed_rate: float, reason_code: str,
 	if as_discount:
 		_require_price_confirmation(discount, confirm_price)
 		doc.flags.kamra_discount_context.update(supervisor_user=supervisor, supervisor_pin=pin)
+		from frappe.utils import now_datetime
+		from kamra.business_date import get_business_date
+		from kamra.folio import charged_nights
+		from kamra.pricing import rates_include_tax
+		home_cur = property_currency(doc.property)
+		ov_cur = plan.get("override_currency") or home_cur
+		ov_amt = flt(plan.get("override_amount") or plan["agreed_rate"])
+		desk_fx = flt(plan.get("fx_rate")) if ov_cur != home_cur else 1.0
+		desk_fx_date = repriced.flags.get("rate_override_fx_date") or str(get_business_date(doc.property))
+		charged = set(charged_nights(doc.name))
+		pub_rates = [
+			flt(r.get("rate_code_amount"))
+			for r in (doc.get("night_rates") or [])
+			if r.get("stay_date") and str(getdate(r.get("stay_date"))) not in charged
+			and flt(r.get("rate_code_amount")) > 0
+		]
+		if not pub_rates:
+			pub_rates = [
+				flt(r.get("rate_code_amount"))
+				for r in (repriced.flags.get("kamra_repriced_rows") or [])
+				if r.get("stay_date") and str(getdate(r.get("stay_date"))) not in charged
+				and flt(r.get("rate_code_amount")) > 0
+			]
+		published_home = (sum(pub_rates) / len(pub_rates)) if pub_rates else flt(old_nightly)
+		desk_terms = {
+			"currency": ov_cur,
+			"amount": ov_amt,
+			"basis": "gross" if rates_include_tax(doc.property) else "net",
+			"home_amount": flt(plan["agreed_rate"]),
+			"published_home": flt(published_home),
+			"fx_rate": desk_fx,
+			"fx_date": desk_fx_date,
+			"fx_source": None,
+			"reason_code": reason_code,
+			"note": reason or "",
+			"set_by": frappe.session.user,
+			"set_at": str(now_datetime()),
+		}
+		doc.flags.kamra_desk_agreed_update = {"terms": desk_terms}
 	else:
 		_require_price_confirmation(plan, confirm_price)
 		doc.flags.kamra_agreed_rate_override = True
 		doc.fixed_rate = 1
+		from kamra.business_date import get_business_date
+		from kamra.pricing import rates_include_tax
+		home_cur = property_currency(doc.property)
+		ov_cur = plan.get("override_currency") or home_cur
+		ov_amt = flt(plan.get("override_amount") or plan["agreed_rate"])
+		fixed_rate.stamp_agreed_fields(doc, {
+			"currency": ov_cur,
+			"amount": ov_amt,
+			"basis": "gross" if rates_include_tax(doc.property) else "net",
+			"fx_rate": flt(plan.get("fx_rate")) if ov_cur != home_cur else 1.0,
+			"fx_date": doc.flags.get("rate_override_fx_date") or str(get_business_date(doc.property)),
+		})
 		fixed_rate.set_authority(doc, "set_agreed_rate", plan["reduction_pct"], plan["raise_pct"],
 		                         plan["limit_pct"], plan["raise_limit_pct"], approver, reason_code)
 	# the role and limit checks above are the permission; Revenue Manager
@@ -11479,7 +11552,8 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
                         supervisor_user: str | None = None,
                         supervisor_pin: str | None = None,
                         fixed_held: bool = False, group_plan_only: bool = False,
-                        capability_only: bool = False, correction_requires_pin: bool = True):
+                        capability_only: bool = False, correction_requires_pin: bool = True,
+                        desk_agreed_extension: dict | None = None):
 	"""The rules for a reservation or walk-in discount, on the nights it
 	prices ({date, base_rate, discount_amount, rate, gst_rate} - a quote's
 	nights or a booking's locked rows).
@@ -11620,6 +11694,23 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 		f"{round(max_pct, 2):g}", f"{limit:g}") if max_pct > limit + 0.005 and not manager
 	       else _("A night under the rate floor") if floor_breach
 	       else _("The reason"))
+	extension_refusal_code = None
+	extension_refusal_message = None
+	if desk_agreed_extension and discounted and not manager and not comp and max_pct > limit + 0.005:
+		from kamra.fixed_rate import format_extension_limit_refusal
+		over_nights = [(cut(n), str(n["date"])) for n in discounted if cut(n) > limit + 0.005]
+		if over_nights:
+			worst_cut, worst_date = max(over_nights, key=lambda item: (round(item[0], 6), item[1]))
+			# Tie-break earliest date when cuts are equal
+			worst_date = min(d_str for c_val, d_str in over_nights if round(c_val, 6) == round(worst_cut, 6))
+			extension_refusal_code = "KMR-RATE-004"
+			extension_refusal_message = format_extension_limit_refusal(
+				date=worst_date,
+				currency=desk_agreed_extension.get("currency") or "",
+				amount=desk_agreed_extension.get("amount") or 0,
+				cut_pct=worst_cut,
+				limit_pct=limit,
+			)
 	if group_plan_only:
 		# The group owns a savepoint. Keep the actual insert's facts for its
 		# single decision after every room has finished pricing.
@@ -11634,6 +11725,9 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 	           approval_control=g.control, policy_state=g.policy_state,
 	           supervisors=supervisors_for(property, exclude=frappe.session.user)
 	           if needs_supervisor and not agent and not capability_only else [])
+	if needs_supervisor and extension_refusal_code:
+		out["refusal_code"] = extension_refusal_code
+		out["refusal_message"] = extension_refusal_message
 	if capability_only:
 		# A waived discount still checks a separate approver if the correction
 		# supplies the caller's PIN.
@@ -11658,8 +11752,10 @@ def discount_governance(property: str, room_type: str | None, rate_plan: str | N
 			]
 		return out
 	if agent:
-		_refuse_agent_rate(_("{0} needs a manager's sign-off.").format(why))
-	if not (supervisor_user or "").strip():
+		_refuse_agent_rate(extension_refusal_message or _("{0} needs a manager's sign-off.").format(why))
+	if not (supervisor_user or "").strip() or (extension_refusal_message and not (supervisor_pin or "").strip()):
+		if extension_refusal_message:
+			frappe.throw(extension_refusal_message, frappe.PermissionError)
 		frappe.throw(_("{0} needs a manager's sign-off: a Hotel Admin or Finance user signs "
 		               "it off with their PIN.").format(why), frappe.PermissionError)
 	out["approver"] = _verify_discount_supervisor(
@@ -11805,13 +11901,18 @@ def govern_reservation_discount(doc) -> None:
 	# a night already on the folio keeps what it holds; its rules were
 	# settled when it was given, so only the nights still to come are judged
 	charged = set(ctx.get("charged") or ())
-	nights = [n for n in _night_rows_as_nights(doc.night_rates, doc) if n["date"] not in charged]
+	judged_dates = set(ctx.get("judged_dates") or ())
+	nights = [
+		n for n in _night_rows_as_nights(doc.night_rates, doc)
+		if n["date"] not in charged and (not judged_dates or n["date"] in judged_dates)
+	]
 	doc.flags.kamra_discount_governance = discount_governance(
 		doc.property, doc.room_type, doc.rate_plan, nights,
 		reason_code=doc.get("discount_reason") or ctx.get("reason_code"),
 		fixed_rate=ctx.get("fixed_rate"), check=True,
 		supervisor_user=ctx.get("supervisor_user"), supervisor_pin=ctx.get("supervisor_pin"),
-		group_plan_only=ctx.get("group_plan_only", False))
+		group_plan_only=ctx.get("group_plan_only", False),
+		desk_agreed_extension=ctx.get("desk_agreed_extension"))
 
 
 def _repriced_nights(doc, rows, dates) -> list[dict]:
@@ -11853,6 +11954,20 @@ def _repriced_governance(res) -> dict:
 	rows = res.flags.get("kamra_repriced_rows")
 	if not rows or not res.has_discount() or res.flags.get("kamra_room_pinned"):
 		return out
+	ctx = res.flags.get("kamra_discount_context") if isinstance(res.flags.get("kamra_discount_context"), dict) else None
+	if ctx and ctx.get("desk_agreed_extension"):
+		judged_dates = set(ctx.get("judged_dates") or ())
+		nights = _repriced_nights(res, rows, judged_dates) if judged_dates else []
+		if not nights:
+			return out
+		gov = discount_governance(
+			res.property, res.room_type, res.rate_plan, nights,
+			reason_code=res.get("discount_reason") or ctx.get("reason_code"),
+			fixed_held=res.holds_manager_fixed_rate(),
+			desk_agreed_extension=ctx["desk_agreed_extension"],
+		)
+		return {"discount_governance": gov, "needs_supervisor": bool(gov["needs_supervisor"]),
+		        "supervisors": gov["supervisors"]}
 	saved = res.stored()
 	nights = _repriced_nights(res, rows, res.judged_nights(saved, rows)) if saved else []
 	if not nights:
@@ -12133,6 +12248,43 @@ def set_reservation_discount(reservation: str, discount_type: str | None = None,
 	_require_price_confirmation(plan, confirm_price)
 	doc.flags.kamra_discount_context.update(supervisor_user=supervisor_user,
 	                                        supervisor_pin=supervisor_pin)
+	from kamra.pricing import saved_contract_tariff
+	existing_desk_agreed = (saved_contract_tariff(doc) or {}).get("desk_agreed")
+	if isinstance(existing_desk_agreed, dict):
+		before_discounts = {n["date"]: flt(n.get("discount_amount")) for n in before.get("nights") or []}
+		plan_nights = plan.get("nights") or []
+		after_discounts = {n["date"]: flt(n.get("discount_amount")) for n in plan_nights}
+		uncharged_after = [flt(n.get("discount_amount")) for n in plan_nights if not n.get("charged")]
+		discounts_wiped = (
+			not after_discounts
+			or all(abs(v) < 0.005 for v in after_discounts.values())
+			or (bool(uncharged_after) and all(abs(v) < 0.005 for v in uncharged_after))
+		)
+		amounts_changed = (
+			set(before_discounts) != set(after_discounts)
+			or any(abs(before_discounts[d] - after_discounts[d]) >= 0.005 for d in after_discounts)
+		)
+		if discounts_wiped or amounts_changed:
+			doc.flags.kamra_desk_agreed_update = {"clear": True}
+		else:
+			updated_terms = dict(existing_desk_agreed)
+			night_reasons = {
+				n.get("discount_reason")
+				for n in plan_nights
+				if flt(n.get("discount_amount")) > 0 and n.get("discount_reason")
+			}
+			effective_reason = doc.get("discount_reason") or (
+				next(iter(night_reasons)) if len(night_reasons) == 1 else None
+			)
+			changed_meta = False
+			if effective_reason and effective_reason != updated_terms.get("reason_code"):
+				updated_terms["reason_code"] = effective_reason
+				changed_meta = True
+			if discount_note is not None and discount_note != updated_terms.get("note"):
+				updated_terms["note"] = discount_note
+				changed_meta = True
+			if changed_meta:
+				doc.flags.kamra_desk_agreed_update = {"terms": updated_terms}
 	# the role and limit checks are the permission; Revenue Manager has no
 	# write DocPerm on Reservation
 	doc.save(ignore_permissions=True)
@@ -12339,7 +12491,8 @@ def _move_price(res, new_type: str | None, rate_mode: str,
 				billable_children, contract_rate, room_move_tariff, saved_contract_tariff,
 			)
 
-			booked_tariff = saved_contract_tariff(res).get("tariff")
+			saved_ct = saved_contract_tariff(res)
+			booked_tariff = saved_ct.get("tariff")
 			if (authoritative or booked_tariff) and not res.get("auto_price"):
 				frappe.throw(_("A paid room move needs a server-priced reservation."))
 			resolved = contract_rate(
@@ -12353,9 +12506,17 @@ def _move_price(res, new_type: str | None, rate_mode: str,
 				changes.update(fixed_rate=0, agreed_rate=rate)
 				res.contract_tariff = {"tariff": room_move_tariff(res, start, rate, tariff),
 				                       "agreed_rate": rate, "company": res.get("company")}
+				from kamra.fixed_rate import stamp_agreed_fields
+				stamp_agreed_fields(res, None)
 				res.flags.kamra_contract_relocked = True
 			elif booked_tariff:
 				frappe.throw(_("The destination room type has no rate in this contract."))
+			elif isinstance(saved_ct, dict) and (saved_ct.get("agreed_override") or saved_ct.get("desk_agreed")):
+				cleaned = {k: v for k, v in saved_ct.items() if k not in ("agreed_override", "desk_agreed")}
+				res.contract_tariff = cleaned or None
+				from kamra.fixed_rate import stamp_agreed_fields
+				stamp_agreed_fields(res, None)
+				res.flags.kamra_contract_relocked = True
 		if res.flags.get("kamra_move_cutoff"):
 			# Each earlier locked row carries the occupied room's rate and tax.
 			res.room_move_rate_cutoff = start
@@ -12580,6 +12741,204 @@ def movable_rooms(reservation: str, check_in_date: str | None = None,
 	return out
 
 
+def _prepare_stay_extension(doc, check_in_date: str, check_out_date: str,
+                            party: dict | None = None, plan: dict | None = None, *,
+                            supervisor_user: str | None = None,
+                            supervisor_pin: str | None = None) -> dict:
+	"""Prepare extension pricing for added nights (P1-03).
+
+	For desk-agreed stays (`contract_tariff.desk_agreed` with `fixed_rate == 0`),
+	applies the property's `extension_rate_policy`:
+	- "Carry agreed price" (default): computes night discount = max(0, published(d) - agreed_home)
+	  on each added night, preserves original reason_code, and governs added nights through
+	  `_set_discount_inputs` (refusing over-limit cuts with KMR-RATE-004 unless signed off).
+	- "Current rate": leaves added nights at the current published tariff and itemizes them.
+	"""
+	from copy import deepcopy
+	from decimal import Decimal
+	from kamra import fixed_rate as fr_mod
+	from kamra.folio import charged_nights
+	from kamra.pricing import (
+		_stay_nights,
+		effective_rate_currency,
+		entry_rate,
+		night_rate_places,
+		normalize_discounts,
+		property_currency,
+		rates_include_tax,
+		saved_contract_tariff,
+	)
+
+	orig_in, orig_out = doc.check_in_date, doc.check_out_date
+	orig_agreed = doc.get("agreed_rate")
+	orig_nights = set(doc.stay_nights())
+	new_nights = _stay_nights(check_in_date, check_out_date)
+	new_nights_set = set(new_nights)
+	added_dates = [day for day in new_nights if day not in orig_nights]
+
+	saved_ct = saved_contract_tariff(doc)
+	desk_agreed = saved_ct.get("desk_agreed") if isinstance(saved_ct, dict) else None
+	home = property_currency(doc.property)
+	policy = fr_mod.extension_rate_policy(doc.property)
+
+	if not added_dates:
+		return {
+			"added_dates": [],
+			"added_nights": [],
+			"extension_rate_policy": policy if desk_agreed else None,
+			"desk_agreed": desk_agreed,
+		}
+
+	if not (desk_agreed and not cint(doc.get("fixed_rate")) and cint(doc.get("auto_price"))):
+		return {
+			"added_dates": added_dates,
+			"added_nights": None,
+			"extension_rate_policy": None,
+			"desk_agreed": None,
+		}
+
+	probe = deepcopy(doc)
+	for k, v in {"check_in_date": check_in_date, "check_out_date": check_out_date,
+	             **(party or {}), **(plan or {})}.items():
+		probe.set(k, v)
+	probe.reprice_contract_nights(orig_in, orig_out, booked_agreed_rate=orig_agreed)
+	q_pub = probe.requote()
+	inclusive = rates_include_tax(doc.property)
+	places = night_rate_places(doc.property)
+	added_set = set(added_dates)
+	published_by_date: dict[str, Decimal] = {}
+	for n in q_pub.get("nightly") or []:
+		day = str(n["date"])
+		if day not in added_set:
+			continue
+		if inclusive and "sold_room_gross" in n:
+			pub = Decimal(str(n["sold_room_gross"])) + Decimal(str(n.get("discount_amount") or 0))
+		else:
+			pub = entry_rate(
+				n.get("base_rate", n.get("planned_rate", n.get("quoted_base_rate", n["rate"]))),
+				n["gst_rate"],
+				inclusive,
+				places,
+			)
+		published_by_date[day] = pub
+
+	agreed_home = fr_mod.desk_agreed_home_amount(doc, desk_agreed)
+	repriced_ct = saved_contract_tariff(probe)
+	eff_plan = (plan or {}).get("rate_plan") or doc.get("rate_plan")
+	rate_cur = effective_rate_currency(doc.property, contract_tariff=repriced_ct, rate_plan=eff_plan)
+	reason_code = desk_agreed.get("reason_code") or doc.get("discount_reason")
+
+	added_breakdown: list[dict] = []
+	new_added_discounts: list[dict] = []
+	for day in added_dates:
+		pub = published_by_date.get(day, Decimal(0))
+		if policy == "Carry agreed price" and pub > agreed_home:
+			disc_home = pub - agreed_home
+			nd = fr_mod.night_discount(day, pub, agreed_home, rate_cur, repriced_ct, home)
+			if reason_code:
+				nd["discount_reason"] = reason_code
+			new_added_discounts.append(nd)
+			added_breakdown.append({
+				"date": day,
+				"basis": "agreed",
+				"published_rate": float(pub),
+				"applied_rate": float(agreed_home),
+				"discount": float(disc_home),
+				"currency": home,
+			})
+		else:
+			added_breakdown.append({
+				"date": day,
+				"basis": "current",
+				"published_rate": float(pub),
+				"applied_rate": float(pub),
+				"discount": 0.0,
+				"currency": home,
+			})
+
+	if policy == "Carry agreed price" and new_added_discounts:
+		existing_night_discounts = []
+		for r in doc.get("night_rates") or []:
+			r_day = str(getdate(r.stay_date))
+			if r_day not in new_nights_set or r_day in added_set:
+				continue
+			if r.get("discount_type") and flt(r.get("discount_value")) > 0:
+				entry = {
+					"date": r_day,
+					"discount_type": r.discount_type,
+					"discount_value": flt(r.discount_value),
+				}
+				if r.get("discount_currency"):
+					entry["discount_currency"] = r.discount_currency
+				if r.get("discount_reason"):
+					entry["discount_reason"] = r.discount_reason
+				if cint(r.get("fixed_rate")):
+					entry["fixed_rate"] = 1
+				existing_night_discounts.append(entry)
+		combined = existing_night_discounts + new_added_discounts
+		disc = normalize_discounts(
+			doc.get("discount_type"),
+			flt(doc.get("discount_value")),
+			combined,
+			check_in_date,
+			check_out_date,
+			property=doc.property,
+			discount_currency=doc.get("discount_currency"),
+			rate_currency=rate_cur,
+			inherit_stay_currency=False,
+		)
+		charged = set(charged_nights(doc.name))
+		_set_discount_inputs(
+			doc,
+			disc,
+			reason_code,
+			0,
+			charged=charged,
+			supervisor_user=supervisor_user,
+			supervisor_pin=supervisor_pin,
+		)
+		doc.flags.kamra_discount_context["judged_dates"] = sorted(added_dates)
+		doc.flags.kamra_discount_context["desk_agreed_extension"] = desk_agreed
+
+	return {
+		"added_dates": added_dates,
+		"added_nights": added_breakdown,
+		"extension_rate_policy": policy,
+		"desk_agreed": desk_agreed,
+	}
+
+
+def _added_nights_from_repriced_rows(doc, added_dates: list[str]) -> list[dict]:
+	if not added_dates:
+		return []
+	from kamra.pricing import property_currency
+	home = property_currency(doc.property)
+	rows_by_date = {
+		str(getdate(r.get("stay_date"))): r
+		for r in (doc.flags.get("kamra_repriced_rows") or doc.get("night_rates") or [])
+		if r.get("stay_date")
+	}
+	is_fixed = bool(cint(doc.get("fixed_rate")))
+	out = []
+	for day in added_dates:
+		row = rows_by_date.get(day)
+		if not row:
+			continue
+		figs = _entry_figures(doc.property, row)
+		applied = flt(figs["entry_rate"])
+		published = flt(row.get("rate_code_amount")) or flt(figs["entry_base_rate"])
+		disc = flt(row.get("discount_amount"))
+		out.append({
+			"date": day,
+			"basis": "agreed" if is_fixed else "current",
+			"published_rate": published,
+			"applied_rate": applied,
+			"discount": disc,
+			"currency": home,
+		})
+	return out
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Kamra Agent")
 def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str,
@@ -12600,9 +12959,16 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 	from kamra.crs import assert_property_access
 	assert_property_access(doc.property)
 	orig_in, orig_out = doc.check_in_date, doc.check_out_date
+	party = _party(adults, children)
 	plan = _plan_change(doc, rate_plan, check_in_date=check_in_date, check_out_date=check_out_date)
+	ext = _prepare_stay_extension(doc, check_in_date, check_out_date, party=party, plan=plan)
 	pv = _reprice_preview(doc, check_in_date=check_in_date,
-	                      check_out_date=check_out_date, **_party(adults, children), **plan)
+	                      check_out_date=check_out_date, **party, **plan)
+	added_nights = (
+		ext["added_nights"]
+		if ext["added_nights"] is not None
+		else _added_nights_from_repriced_rows(doc, ext["added_dates"])
+	)
 	from kamra import stay_window
 	if stay_window.is_pure_extension(orig_in, orig_out, check_in_date, check_out_date):
 		billed_nights = None
@@ -12617,6 +12983,9 @@ def amend_stay_preview(reservation: str, check_in_date: str, check_out_date: str
 			)
 		)
 	return {**pv, "billed_nights": billed_nights, **_repriced_governance(doc),
+	        "added_nights": added_nights,
+	        "extension_rate_policy": ext["extension_rate_policy"],
+	        **({"desk_agreed": ext["desk_agreed"]} if ext.get("desk_agreed") else {}),
 	        "comp_governance": comp_rate_governance(doc.property, plan["rate_plan"], staff_beneficiary=doc.get("staff_beneficiary"))
 	        if plan else comp_rate_governance(doc.property, doc.rate_plan, booked_category=doc.rate_category,
 	                                          staff_beneficiary=doc.staff_beneficiary)
@@ -12808,6 +13177,16 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	old_party = f"{cint(doc.adults)}+{cint(doc.children)}"
 	old_plan = doc.get("rate_plan")
 	old_amount = float(doc.amount_after_tax or 0)
+	sign = doc.flags.get("kamra_discount_supervisor") or {}
+	ext = _prepare_stay_extension(
+		doc,
+		check_in_date,
+		check_out_date,
+		party=party,
+		plan=plan,
+		supervisor_user=sign.get("user"),
+		supervisor_pin=sign.get("pin"),
+	)
 	_require_price_confirmation(
 		_reprice_preview(doc, check_in_date=check_in_date,
 		                 check_out_date=check_out_date, **(party or {}), **(plan or {})),
@@ -12851,6 +13230,17 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	comp_approver = doc.flags.get("kamra_comp_approver")
 	rev_approver = (rev or {}).get("approver")
 	approver = rev_approver or discount_approver or comp_approver
+	after_snap = {}
+	if rev:
+		after_snap["stay_reversal"] = rev
+	if ext.get("desk_agreed") and ext.get("added_nights"):
+		after_snap["desk_agreed_extension"] = {
+			"policy": ext["extension_rate_policy"],
+			"added_nights": ext["added_nights"],
+			"reason_code": ext["desk_agreed"].get("reason_code"),
+			"note": ext["desk_agreed"].get("note"),
+		}
+	ext_note = (ext.get("desk_agreed") or {}).get("note") if ext.get("added_nights") else None
 	log_action("amend_stay", "Reservation", doc.name, doc.property,
 	           rationale=f"{old} → {check_in_date}→{check_out_date}; "
 	                     + (f"party {old_party} → {cint(doc.adults)}+{cint(doc.children)}; "
@@ -12859,14 +13249,17 @@ def _amend_dates(doc, check_in_date: str, check_out_date: str,
 	                     + f"total {old_amount:,.2f} → "
 	                     f"{float(doc.amount_after_tax or 0):,.2f}"
 	                     + (" (new price confirmed)" if cint(confirm_price) else "")
+	                     + (f"; extension policy {ext['extension_rate_policy']}"
+	                        if ext.get("desk_agreed") and ext.get("added_nights") else "")
 	                     + (f"; reversed {len(rev['nights'])} billed night(s) ({', '.join(rev['nights'])}), credit {rev['credit_total']}"
 	                        if rev else "")
 	                     + (f"; discount signed off by {discount_approver}"
 	                        if discount_approver else "")
 	                     + (f"; rate category signed off by {comp_approver}" if comp_approver else "")
+	                     + (f"; {ext_note}" if ext_note and ext_note != note else "")
 	                     + (f"; {note}" if note else ""),
 	           **({"approver": approver} if approver else {}),
-	           **({"after_snapshot": {"stay_reversal": rev}} if rev else {}),
+	           **({"after_snapshot": after_snap} if after_snap else {}),
 	           strict=True)
 	out = {"ok": True, "nights": doc.nights,
 	       "previous_amount": old_amount,

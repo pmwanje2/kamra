@@ -2322,5 +2322,19 @@
   "Enter a valid email address.": "Maglagay ng wastong email address.",
   "Leaving early: {n} night unused": "Maagang aalis: {n} gabi ang hindi nagamit",
   "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Booked hanggang {booked}. Pag pinaikli, magtatapos ang stay sa {date} at ibabalik sa benta ang kuwarto; may singil sa maagang pag-alis ({fee}) para sa mga hindi nagamit na gabi.",
-  "Set nightly rate": "Itakda ang presyo kada gabi"
+  "Set nightly rate": "Itakda ang presyo kada gabi",
+  "Agreed rate": "Napagkasunduang presyo",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Napagkasunduan: {amount} ({basis}) @ {rate} = {home}; nakalathala {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Napagkasunduan: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Napagkasunduan: {amount} @ {rate} = {home}; nakalathala {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Napagkasunduan: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Napagkasunduan: {amount} ({basis}); nakalathala {published}",
+  "Agreed: {amount} ({basis})": "Napagkasunduan: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Napagkasunduan: {amount}; nakalathala {published}",
+  "Agreed: {amount}": "Napagkasunduan: {amount}",
+  "Added nights": "Mga idinagdag na gabi",
+  "published {published}, discount {discount}": "nakalathala {published}, diskwento {discount}",
+  "Carry agreed price": "Panatilihin ang napagkasunduang presyo",
+  "When a desk-agreed stay is extended": "Kapag pinahaba ang pananatiling may presyong napagkasunduan sa desk",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Panatilihin ang napagkasunduang presyo: pinananatili ng mga idinagdag na gabi ang napagkasunduang presyo kada gabi (hindi kailanman mas mataas sa nakalathalang presyo) at sinusuri laban sa limitasyon ng diskwento ng front desk; ang mas malaking bawas ay nangangailangan ng PIN ng manager. Kasalukuyang presyo: sinisingil ang mga idinagdag na gabi sa kasalukuyang nakalathalang taripa at ipinapakita para sa kumpirmasyon."
 }

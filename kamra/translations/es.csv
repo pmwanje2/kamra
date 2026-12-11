@@ -3404,3 +3404,9 @@ Confirm the nightly rate,Confirmar la tarifa por noche
 "KMR-FX-003: {0} is not accepted as {1} at this property. Take a currency listed under Exchange rates, or record the refund in {2}. Nothing was refunded.",KMR-FX-003: No se acepta {0} como {1} en este establecimiento. Use una moneda incluida en Tipos de cambio o registre el reembolso en {2}. No se registró ningún reembolso.
 "KMR-FX-003: {0} is not accepted for refunds at this property. Take a currency listed under Exchange rates, or record the refund in {1}. Nothing was refunded.",KMR-FX-003: No se acepta {0} para reembolsos en este establecimiento. Use una moneda incluida en Tipos de cambio o registre el reembolso en {1}. No se registró ningún reembolso.
 Invalid trace date.,Fecha de seguimiento no válida.
+"KMR-RATE-004: Night {0}'s published price rose; keeping the agreed {1} {2} is a {3}% cut, over the desk's {4}%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed.","KMR-RATE-004: El precio publicado de la noche {0} subió; mantener los {1} {2} acordados supone un recorte del {3}%, por encima del límite de recepción del {4}%. Un gerente debe aprobarlo con su PIN, o tarife la noche añadida a la tarifa actual. No se modificó nada."
+Agreed Currency,Moneda acordada
+Agreed Amount,Importe acordado
+Agreed Basis,Base fiscal acordada
+Agreed FX Rate,Tipo de cambio acordado
+Agreed FX Date,Fecha del tipo de cambio acordado

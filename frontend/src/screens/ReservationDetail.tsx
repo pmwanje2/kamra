@@ -4,7 +4,7 @@ import { roomNumberFromKey } from "../lib/utils"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useRealtime } from "../lib/realtime"
-import { StayRateNote } from "../components/ContractTariff"
+import { AddedNightsPreview, AgreedTermsNote, StayRateNote } from "../components/ContractTariff"
 import {
   BedDouble,
   CalendarDays,
@@ -65,7 +65,7 @@ import DoorKeyControls from "../components/DoorKeyControls"
 import WalkReservation from "../components/WalkReservation"
 import StayInstructions from "../components/StayInstructions"
 import AlertBanner from "../components/AlertBanner"
-import { fmtMoney, moneyDigits, moneyEps, useLocale } from "../lib/money"
+import { fmtMoney, moneyDigits, moneyEps, taxLabel, useLocale } from "../lib/money"
 import { formatHoldExpiryForServer, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { HOTKEY_EVENTS } from "../lib/hotkeys"
 import { t as translate, useUILanguage } from "../lib/i18n"
@@ -990,8 +990,15 @@ export default function ReservationDetail({
                   {translate("Applies from the current business date for remaining nights; posted nights keep their rate.")}
                 </p>
               )}
+              {datePreview?.added_nights && datePreview.added_nights.length > 0 && (
+                <AddedNightsPreview
+                  addedNights={datePreview.added_nights}
+                  policy={datePreview.extension_rate_policy}
+                  formatMoney={fmtReservationMoney}
+                />
+              )}
               {dateGov?.needs_supervisor && (
-                <SupervisorSignOff reason={<SignOffReasons gov={dateGov} />}
+                <SupervisorSignOff reason={dateGov.refusal_message || <SignOffReasons gov={dateGov} />}
                   supervisors={datePreview?.supervisors ?? dateGov.supervisors}
                   supervisor={dateSupervisor} pin={datePin} onSupervisor={setDateSupervisor} onPin={setDatePin} />
               )}
@@ -1211,6 +1218,7 @@ export default function ReservationDetail({
               <Field label={translate("Pre-check-in")} value={d.precheckin_status} />
             )}
           </dl>
+          <AgreedTermsNote stay={d} home={homeCurrency} taxName={taxLabel()} className="mt-3" />
           {d.actions.can_amend && ((d.night_rates?.length ?? 0) > 0 || d.can_adjust_charged_nights) && canAgreeRate && (
             <AgreedRatePanel reservation={name} nightRates={d.night_rates ?? []} current={d.discount}
               fxResidual={d.fx_residual} canOverrideFixed={canOverrideFixed} reasonCategories={d.reason_categories}
