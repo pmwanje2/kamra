@@ -363,7 +363,7 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 						else "projected"
 					),
 				},
-				departure_counts=lambda prop, s, e: {"departures": 1, "departures_overdue": 0, "checked_out": 0},
+				departure_counts=lambda prop, s, e: {"departures": 1, "departures_overdue": 0, "checked_out": 1},
 			),
 			"kamra.localization": _stub(
 				"kamra.localization",
@@ -421,6 +421,20 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 					"revpar": round(kw["room_revenue"] / kw["occupancy_rooms"], 0) if kw.get("occupancy_rooms") else 0,
 				},
 				booked_by_night=lambda *a, **kw: {},
+				forecast_nights=lambda prop, start, days, *, rules=None: [
+					{
+						"date": (day := str(getdate(start) + datetime.timedelta(days=i))),
+						"sold": 0,
+						"sellable": (
+							self.supply_table.get((prop, day, day))
+							or self.supply_table.get((prop, str(start), str(start)))
+							or {"sellable": 0}
+						)["sellable"],
+						"occupancy_pct": 0.0,
+						"day_use_rooms": 0,
+					}
+					for i in range(int(days or 0))
+				],
 			),
 			"kamra.reservation_state": _stub(
 				"kamra.reservation_state",
@@ -468,6 +482,10 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 			if doctype == "Reservation":
 				prop = filters.get("property")
 				if "check_in_date" in filters:
+					status = filters.get("status")
+					if status == "Confirmed":
+						return self.reservation_counts.get((prop, "arrivals_due", str(filters["check_in_date"])),
+						                                   self.reservation_counts.get((prop, "arrivals", str(filters["check_in_date"])), 0))
 					return self.reservation_counts.get((prop, "arrivals", str(filters["check_in_date"])), 0)
 				if "check_out_date" in filters:
 					return self.reservation_counts.get((prop, "departures", str(filters["check_out_date"])), 0)
@@ -520,6 +538,7 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 		self.supply_table[(prop, "2026-12-09", "2026-12-09")] = {"physical": 13, "ooo": 3, "oos": 1, "sellable": 10}
 		self.supply_table[(prop, "2026-12-08", "2026-12-08")] = {"physical": 13, "ooo": 3, "oos": 1, "sellable": 10}
 		self.reservation_counts[(prop, "arrivals", "2026-12-09")] = 4
+		self.reservation_counts[(prop, "arrivals_due", "2026-12-09")] = 2
 		self.reservation_counts[(prop, "departures", "2026-12-09")] = 2
 		self.minutes_table[(prop, "2026-12-08")] = 42.5
 		self.audit_runs[(prop, "2026-12-08")] = {
@@ -719,7 +738,9 @@ class TestKE2OwnerBriefingSiteless(RateMatrixHarness):
 		self.assertEqual(brief["collections"], today_p["collections"])
 		self.assertEqual(brief["collections"]["opening_receipts"], 6677666.0)
 		self.assertEqual(brief["arrivals_today"], 4)
+		self.assertEqual(brief["arrivals_due"], 2)
 		self.assertEqual(brief["departures_today"], 2)
+		self.assertEqual(brief["departures_due"], 1)
 		self.assertEqual(len(brief["open_tickets"]), 1)
 		self.assertEqual(len(brief["next_7_days_availability"]), 7)
 		self.assertEqual(self.availability_calls[-1], (prop, "2026-12-09", 7))
@@ -1240,6 +1261,14 @@ class TestKE2OwnerBriefingRealKpiComposition(RateMatrixHarness):
 					"approvals_waived_amount_home": 0.0,
 					"fixed_rate_variance_count": 0,
 					"fixed_rate_variance_home": 0.0,
+				},
+			),
+			"kamra.movements": _stub(
+				"kamra.movements",
+				departure_counts=lambda prop, s, e: {
+					"departures": 0,
+					"departures_overdue": 0,
+					"checked_out": 0,
 				},
 			),
 		}

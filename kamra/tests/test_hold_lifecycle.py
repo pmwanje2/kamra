@@ -770,6 +770,18 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 	phone_mod = ModuleType("kamra.phone")
 	phone_mod.matching = lambda phone, prop: phone
 
+	room_stats_mod = ModuleType("kamra.room_statistics")
+	room_stats_mod.forecast_nights = lambda prop, start, days, *, rules=None: [
+		{
+			"date": str(utils_mod.add_days(start, i)),
+			"sold": 0,
+			"sellable": len([r for r in store.get("rooms", {}).values() if r.get("property") == prop]),
+			"occupancy_pct": 0.0,
+			"day_use_rooms": 0,
+		}
+		for i in range(int(days or 0))
+	]
+
 	# Contextlib helper needed by authz stub
 	from contextlib import nullcontext
 
@@ -805,6 +817,7 @@ def _build_siteless_env(*, now: dt.datetime, roles=("Front Desk",), white_label=
 		"kamra.group_discounts": group_discounts_mod,
 		"kamra.credit": credit_mod,
 		"kamra.phone": phone_mod,
+		"kamra.room_statistics": room_stats_mod,
 	}
 	return frappe_mod, store, clock, modules
 
