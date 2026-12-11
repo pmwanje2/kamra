@@ -42,6 +42,7 @@ import {
   type Stay,
 } from "../../lib/quickReservation"
 import QuickReservationDialog from "../QuickReservationDialog"
+import GroupBookingDialog from "../GroupBookingDialog"
 import CheckOutDialog from "../CheckOutDialog"
 import { StayBilling } from "../RoomStayPanels"
 import CurrencyRateField from "./CurrencyRateField"
@@ -128,6 +129,7 @@ vi.mock("../../lib/api", async (original) => {
         }
       }
       if (method === "kamra.api.available_rooms") return []
+      if (method === "kamra.api.guest_search") return []
       if (method === "kamra.api.guest_alert") return { blacklisted: 0 }
       return {}
     }),
@@ -270,11 +272,12 @@ const TANKHILL_OPTIONS = {
 describe("K-UX-1 P2-01: Default room type skips cheaper Conference Room", () => {
   it("selects the default plan's sleeping room type in QuickReservationDialog instead of cheaper Conference Room", async () => {
     // 1. Direct helper check (defaultRoomType exported from quickReservation.ts)
+    // P2-2: zero English name regex or bed_type jump; falls back to room_types[0] unless server supplies default_room_type
     const helper = (quickReservation as Record<string, unknown>).defaultRoomType as
       | ((opts: Options | null | undefined) => string)
       | undefined
     expect(typeof helper).toBe("function")
-    expect(helper!(TANKHILL_OPTIONS)).toBe("THI-JS")
+    expect(helper!(TANKHILL_OPTIONS)).toBe("THI-CONF")
     expect(
       helper!({ ...TANKHILL_OPTIONS, default_room_type: "THI-DLX" } as unknown as Options),
     ).toBe("THI-DLX")
@@ -304,6 +307,64 @@ describe("K-UX-1 P2-01: Default room type skips cheaper Conference Room", () => 
     const rtSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Room type"]')
     expect(rtSelect).not.toBeNull()
     expect(rtSelect!.value).toBe("THI-JS")
+  })
+
+  it("P3-9: GroupBookingDialog uses default_room_type instead of room_types[0] on initial load and Add room type", async () => {
+    mockEnv.handler = (method) => {
+      if (method === "kamra.api.booking_options") {
+        return { ...TANKHILL_OPTIONS, default_room_type: "THI-JS" }
+      }
+      if (method === "kamra.api.available_rooms") return [{ name: "THI-102" }, { name: "THI-103" }]
+      if (method === "kamra.api.group_price_preview") return null
+      return undefined
+    }
+    render(
+      <MemoryRouter>
+        <GroupBookingDialog onClose={() => {}} onDone={() => {}} />
+      </MemoryRouter>,
+    )
+    await flush()
+
+    // Initial block queries availability for default_room_type (THI-JS), not room_types[0] (THI-CONF)
+    const availCalls = mockEnv.calls.filter((c) => c.method === "kamra.api.available_rooms")
+    expect(availCalls.some((c) => c.args.room_type === "THI-JS")).toBe(true)
+    expect(availCalls.some((c) => c.args.room_type === "THI-CONF")).toBe(false)
+
+    // Advance from Step 1 to Step 2 and verify both the initial row and newly added row default to THI-JS
+    const groupNameInput = host.querySelector<HTMLInputElement>('input[placeholder="e.g. Sharma Wedding"]')!
+    const mainGuestLabel = Array.from(host.querySelectorAll("label")).find((l) =>
+      l.textContent?.includes("Main guest"),
+    )!
+    const mainGuestInput = mainGuestLabel.querySelector<HTMLInputElement>("input")!
+    act(() => {
+      setInputValue(groupNameInput, "Kamra Summit")
+      setInputValue(mainGuestInput, "Grace Nabirye")
+    })
+    const nextBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("Next"),
+    )!
+    await act(async () => {
+      nextBtn.click()
+    })
+    await flush()
+
+    const step2Selects = () =>
+      Array.from(host.querySelectorAll("label"))
+        .filter((l) => l.textContent?.includes("Room type"))
+        .map((l) => l.querySelector<HTMLSelectElement>("select")!)
+        .filter(Boolean)
+
+    expect(step2Selects()).toHaveLength(1)
+    expect(step2Selects()[0].value).toBe("THI-JS")
+
+    const addTypeBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("Add room type"),
+    )!
+    await act(async () => {
+      addTypeBtn.click()
+    })
+    expect(step2Selects()).toHaveLength(2)
+    expect(step2Selects()[1].value).toBe("THI-JS")
   })
 })
 
@@ -483,7 +544,122 @@ describe("K-UX-1 P2-04 & P2-09 (RoomLine): Rate strip layout, selected state, st
     expect(dialog!.querySelector("footer")!.className).toContain("shrink-0")
   })
 
-  it("gives the CurrencyRateField pencil button a visible label and tooltip while preserving aria-label", () => {
+  it("P2-4: wraps both the deposit and partial screens inside a min-h-0 flex-1 overflow-y-auto scroll container", async () => {
+    vi.useFakeTimers()
+    // 1) Deposit screen after single booking
+    mockEnv.handler = (method) => {
+      if (method === "kamra.api.booking_options") return { ...TANKHILL_OPTIONS, default_room_type: "THI-JS" }
+      if (method === "kamra.api.get_quote") return { amount_after_tax: 629768, nights: 1, currency: "UGX", nightly: [] }
+      if (method === "kamra.rates.rate_options") {
+        return { nights: [], plans: [], plain: { room_total: 629768, amount_after_tax: 629768 }, voucher: null }
+      }
+      if (method === "kamra.api.create_booking") {
+        return {
+          reservation: "RES-DEP-1",
+          deposit: {
+            pct: 50,
+            expected: 314884,
+            paid: 0,
+            due: 314884,
+            link_url: null,
+            link_amount: null,
+            can_take: true,
+          },
+        }
+      }
+      return undefined
+    }
+    render(
+      <QuickReservationDialog
+        initial={{ date: "2026-12-15", nights: 1, guest_name: "Grace Nabirye" }}
+        viewer="akampurira@tankhillinn.com"
+        onClose={() => {}}
+        onBooked={() => {}}
+      />,
+    )
+    await flush()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    await flush()
+    const confirmBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Confirm booking"]')!
+    expect(confirmBtn.disabled).toBe(false)
+    await act(async () => {
+      confirmBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await flush()
+
+    const depositBody = host.querySelector<HTMLDivElement>('[role="dialog"] [data-booking-body]')
+    expect(depositBody).not.toBeNull()
+    expect(depositBody!.className).toContain("min-h-0")
+    expect(depositBody!.className).toContain("flex-1")
+    expect(depositBody!.className).toContain("overflow-y-auto")
+    const depositClose = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "Close",
+    )
+    expect(depositClose).not.toBeNull()
+
+    // 2) Partial group booking result screen
+    mockEnv.handler = (method) => {
+      if (method === "kamra.api.booking_options") return { ...TANKHILL_OPTIONS, default_room_type: "THI-JS" }
+      if (method === "kamra.api.get_quote") return { amount_after_tax: 629768, nights: 1, currency: "UGX", nightly: [] }
+      if (method === "kamra.rates.rate_options") {
+        return { nights: [], plans: [], plain: { room_total: 629768, amount_after_tax: 629768 }, voucher: null }
+      }
+      if (method === "kamra.api.create_group_booking") {
+        return { reservation: "", skipped: [{ reason: "No room free for room 2" }] }
+      }
+      return undefined
+    }
+    await act(async () => {
+      root.unmount()
+      root = createRoot(host)
+    })
+    render(
+      <QuickReservationDialog
+        initial={{ date: "2026-12-15", nights: 1, guest_name: "Grace Nabirye" }}
+        viewer="akampurira@tankhillinn.com"
+        onClose={() => {}}
+        onBooked={() => {}}
+      />,
+    )
+    await flush()
+    const addRoomBtn = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("+ Add room"),
+    )!
+    await act(async () => {
+      addRoomBtn.click()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    await flush()
+    const confirmGroupBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Confirm booking"]')!
+    expect(confirmGroupBtn.disabled).toBe(false)
+    await act(async () => {
+      confirmGroupBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await flush()
+
+    const partialAlert = host.querySelector('[role="alert"]')
+    expect(partialAlert?.textContent).toContain("No room free for room 2")
+    const partialBody = host.querySelector<HTMLDivElement>('[role="dialog"] [data-booking-body]')
+    expect(partialBody).not.toBeNull()
+    expect(partialBody!.className).toContain("min-h-0")
+    expect(partialBody!.className).toContain("flex-1")
+    expect(partialBody!.className).toContain("overflow-y-auto")
+    expect(partialBody!.contains(partialAlert)).toBe(true)
+    const partialClose = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "Close",
+    )
+    expect(partialClose).not.toBeNull()
+  })
+
+  it("P3-6: gives the CurrencyRateField pencil button the dedicated 'Set nightly rate' label and tooltip while preserving aria-label", () => {
     const currencies: PriceCurrency[] = [
       { currency: "UGX", status: "Available", rate: 1 },
       { currency: "USD", status: "Available", rate: 4198.45 },
@@ -505,7 +681,7 @@ describe("K-UX-1 P2-04 & P2-09 (RoomLine): Rate strip layout, selected state, st
     const pencil = host.querySelector<HTMLButtonElement>('button[aria-label="Edit nightly rate"]')
     expect(pencil).not.toBeNull()
     expect(pencil!.title).toBe("Edit nightly rate")
-    expect(pencil!.textContent).toContain("Set rate")
+    expect(pencil!.textContent).toContain("Set nightly rate")
   })
 })
 
@@ -717,11 +893,26 @@ describe("K-UX-1 P2-08 & P2-09 (MoreDetailsDrawer & quickReservation): Walk-in l
       notes: "Awaiting director approval",
     })
 
-    // 3. validateStay rejects malformed email, accepts valid or empty email
+    // 3. validateStay rejects obviously non-email in single Confirm mode, accepts Frappe-valid formats, and ignores hidden email in Walk-in mode
     const badIssues = validateStay({ ...stayWithEmailAndNotes, email: "not-an-email" } as Stay, TANKHILL_OPTIONS)
     expect(badIssues.some(([, msg]) => /email/i.test(msg))).toBe(true)
     const okIssues = validateStay(stayWithEmailAndNotes, TANKHILL_OPTIONS)
     expect(okIssues.some(([, msg]) => /email/i.test(msg))).toBe(false)
+    const namedIssues = validateStay(
+      { ...stayWithEmailAndNotes, email: "Grace Nabirye <grace@example.com>" } as Stay,
+      TANKHILL_OPTIONS,
+    )
+    expect(namedIssues.some(([, msg]) => /email/i.test(msg))).toBe(false)
+    const walkInNamedIssues = validateStay(
+      {
+        ...stayWithEmailAndNotes,
+        mode: "Walk-in",
+        rooms: [{ ...stayWithEmailAndNotes.rooms[0], room: "THI-102" }],
+        email: "Grace Nabirye <grace@example.com>",
+      } as Stay,
+      TANKHILL_OPTIONS,
+    )
+    expect(walkInNamedIssues.some(([, msg]) => /email/i.test(msg))).toBe(false)
 
     // 4. MoreDetailsDrawer renders Email input in single Confirm mode, omits in Walk-in mode
     render(
@@ -736,6 +927,55 @@ describe("K-UX-1 P2-08 & P2-09 (MoreDetailsDrawer & quickReservation): Walk-in l
     const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')
     expect(emailInput).not.toBeNull()
     expect(emailInput!.value).toBe("grace@example.com")
+  })
+
+  it("P2-3: GuestQuickFields clears email when typing a new guest name clears a previously picked guest", () => {
+    const patches: Partial<Stay>[] = []
+    const pickedStay: Stay = {
+      ...newStay({ date: "2026-12-15", nights: 1 }),
+      guest: "GUEST-PREV-1",
+      guest_name: "Grace Nabirye",
+      email: "grace@example.com",
+    }
+    render(
+      <GuestQuickFields
+        stay={pickedStay}
+        options={TANKHILL_OPTIONS}
+        change={(p) => patches.push(p)}
+        invalid={false}
+      />,
+    )
+    const guestInput = host.querySelector<HTMLInputElement>("#booking-guest")!
+    act(() => {
+      setInputValue(guestInput, "John Okello")
+    })
+    expect(patches.at(-1)).toMatchObject({
+      guest_name: "John Okello",
+      guest: "",
+      email: "",
+    })
+
+    // Editing a brand-new (unpicked) guest's name does NOT wipe a freshly typed email
+    patches.length = 0
+    const newGuestStay: Stay = {
+      ...newStay({ date: "2026-12-15", nights: 1 }),
+      guest: "",
+      guest_name: "John",
+      email: "john@example.com",
+    }
+    render(
+      <GuestQuickFields
+        stay={newGuestStay}
+        options={TANKHILL_OPTIONS}
+        change={(p) => patches.push(p)}
+        invalid={false}
+      />,
+    )
+    const freshInput = host.querySelector<HTMLInputElement>("#booking-guest")!
+    act(() => {
+      setInputValue(freshInput, "John Okello")
+    })
+    expect(patches.at(-1)?.email).toBeUndefined()
   })
 })
 
@@ -804,7 +1044,7 @@ describe("K-UX-1 P3-09: All 8 locales & catalog.csv cover sidebar labels and K-U
     // K-UX-1 booking & early-departure strings
     "More details ▸",
     "More details ▾",
-    "Set rate",
+    "Set nightly rate",
     "{contract} / night",
     "{date}: {contract}",
     "Enter a valid email address.",
@@ -834,5 +1074,7 @@ describe("K-UX-1 P3-09: All 8 locales & catalog.csv cover sidebar labels and K-U
       }
     }
     expect(missing).toEqual([])
+    // P3-6: Spanish 'Set nightly rate' must refer to room nightly tariff, NEVER FX 'tipo de cambio'
+    expect(LOCALES.es["Set nightly rate"]).not.toMatch(/tipo de cambio/i)
   })
 })

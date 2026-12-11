@@ -97,4 +97,41 @@ describe("Contract tariff nights", () => {
     expect(host.textContent).not.toContain("UGX 300,000 · UGX 300,000")
     expect(host.textContent).not.toContain("at 1")
   })
+
+  it("P2-5: shows the billed home agreed_rate when same-currency nightly differs due to rounding or discount (summary and per-night lines, without 'at 1')", async () => {
+    const roundedTariff = {
+      currency: "UGX",
+      nightly: 251234,
+      property_currency: "UGX",
+      fx_rate: 1,
+      fx_date: "2026-12-10",
+    }
+    await act(async () => root.render(<TariffNight tariff={roundedTariff} agreed_rate={251000} />))
+    expect(host.textContent).toBe("UGX 251,234 / night · UGX 251,000")
+    expect(host.textContent).not.toContain("at 1")
+    expect(host.textContent).not.toContain("Dec 10, 2026")
+
+    const roundedNights = [
+      { date: "2026-12-30", nightly: 251234, agreed_rate: 251000, item_price: "IP-1" },
+      { date: "2027-01-01", nightly: 301400, agreed_rate: 301000, item_price: "IP-2" },
+    ]
+    await act(async () =>
+      root.render(<TariffNight tariff={{ ...roundedTariff, nights: roundedNights }} agreed_rate={251000} />),
+    )
+    expect(host.textContent).toContain("UGX 251,234 / night · UGX 251,000")
+    expect(host.textContent).toContain("Jan 1, 2027: UGX 301,400 · UGX 301,000")
+    expect(host.textContent).not.toContain("at 1")
+
+    // Discounted per-night same-currency rate also displays the billed agreed amount
+    await act(async () =>
+      root.render(
+        <TariffNight
+          tariff={{ ...roundedTariff, nightly: 250000 }}
+          agreed_rate={225000}
+        />,
+      ),
+    )
+    expect(host.textContent).toBe("UGX 250,000 / night · UGX 225,000")
+    expect(host.textContent).not.toContain("at 1")
+  })
 })
