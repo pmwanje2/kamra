@@ -868,8 +868,16 @@ def _pre_inventory_supply(property, first_days, start, end):
 
 
 def _compute_insights(property: str, days: int, today, money: bool, clean_to: str | None = None) -> dict:
+	from kamra.business_date import get_business_date
+
 	start = getdate(add_days(today, -days))
 	end = today  # nights up to last night
+	open_day = getdate(get_business_date(property))
+	rt_rows = frappe.get_all(
+		"Room Type", filters={"property": property}, fields=["name", "room_type_name", "disabled"]
+	)
+	rt_names = {rt.name: rt.room_type_name for rt in rt_rows}
+	disabled_rts = {rt.name for rt in rt_rows if cint(rt.disabled)}
 	rooms = frappe.get_all(
 		"Room",
 		filters={"property": property},
@@ -884,12 +892,9 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		],
 		order_by="room_number asc",
 	)
-	rt_names = {
-		rt.name: rt.room_type_name
-		for rt in frappe.get_all(
-			"Room Type", filters={"property": property}, fields=["name", "room_type_name"]
-		)
-	}
+	if start >= open_day and disabled_rts:
+		rooms = [r for r in rooms if r.room_type not in disabled_rts]
+	disabled_rooms = {r.name for r in rooms if r.room_type in disabled_rts}
 	stats = {
 		r.name: {
 			"room": r.name,
@@ -1029,7 +1034,14 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 		if rules.counts("occupancy", category) and first_inventory_day is not None and day >= first_inventory_day:
 			occupied_by_day[day] = occupied_by_day.get(day, 0) + 1
 	occupied_nights = sum(
-		min(count, sum(1 for first in first_days.values() if first <= day))
+		min(
+			count,
+			sum(
+				1
+				for rname, first in first_days.items()
+				if first <= day and (day < open_day or rname not in disabled_rooms)
+			),
+		)
 		for day, count in occupied_by_day.items()
 	)
 	for room, stays in room_stays.items():
@@ -1065,24 +1077,28 @@ def _compute_insights(property: str, days: int, today, money: bool, clean_to: st
 
 	# Historical packs can identify an outage count without identifying the rooms.
 	# Use named maintenance spans for individual rooms and canonical supply for the summary.
-	from kamra.business_date import get_business_date
-
 	last = add_days(end, -1)
-	open_day = getdate(get_business_date(property))
 	off_sale, maintenance = room_supply._room_block_spans(property, last)
 	live_blocked = {room for room, lo, hi in maintenance if lo <= open_day < hi}
+	room_ends = {
+		r.name: (min(end, open_day) if r.name in disabled_rooms else end)
+		for r in rooms
+	}
 	for room in rooms:
 		first = first_days[room.name]
+		r_end = room_ends[room.name]
 		live_ooo = (
-			max(first, start) <= open_day < end
+			max(first, start) <= open_day < r_end
 			and room.housekeeping_status == "Out of Order"
 			and room.name not in live_blocked
 		)
-		stats[room.name]["sellable_nights"] = max(0, date_diff(end, max(first, start))) - int(live_ooo)
+		stats[room.name]["sellable_nights"] = max(0, date_diff(r_end, max(first, start))) - int(live_ooo)
 	for room, lo, hi in maintenance:
-		stats[room]["sellable_nights"] -= _overlap(lo, hi, start, end)
+		if room in stats:
+			stats[room]["sellable_nights"] -= _overlap(lo, hi, start, room_ends[room])
 	for room, lo, hi in off_sale:
-		stats[room]["out_of_service_nights"] += _overlap(lo, hi, start, end)
+		if room in stats:
+			stats[room]["out_of_service_nights"] += _overlap(lo, hi, start, room_ends[room])
 
 	supply = room_supply.supply(property, start, last)
 	unattributed_ooo = sum(r["sellable_nights"] for r in stats.values()) - supply["sellable"]

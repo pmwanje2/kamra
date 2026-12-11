@@ -320,12 +320,7 @@ def manager_flash(property: str, date: str | None = None, from_date: str | None 
 	the day figures, trend, movement and collections cover from_date..date."""
 	from kamra.business_date import report_range_end
 	from kamra.movements import report_dates
-	from kamra.room_statistics import (
-		booked_by_night,
-		category_rules,
-		counted_occupied,
-		occupancy_pct,
-	)
+	from kamra.room_statistics import forecast_nights
 
 	dates = report_dates(property, date)
 	date = dates["report_date"]
@@ -377,24 +372,17 @@ def manager_flash(property: str, date: str | None = None, from_date: str | None 
 		"outlet_warning": info["outlet_warning"],
 	}
 
-	# the next 7 nights on the books, occupancy by the property's rate
-	# categories (kamra.room_statistics)
-	rules = category_rules(property)
-	nights = booked_by_night(
-		rules, property, add_days(date, 1), add_days(date, 8), ("Confirmed", "Checked In")
-	)
-	outlook = []
-	for i in range(1, 8):
-		od = str(getdate(add_days(date, i)))
-		by = nights.get(od) or {}
-		booked = sum(by.values())
-		outlook.append(
-			{
-				"date": od,
-				"booked": booked,
-				"occupancy_pct": occupancy_pct(counted_occupied(rules, booked, by), sellable),
-			}
-		)
+	# the next 7 nights on the books: same canonical forecast_nights as Dashboard and Tape Chart
+	outlook = [
+		{
+			"date": row["date"],
+			"booked": row["sold"],
+			"sellable": row["sellable"],
+			"occupancy_pct": row["occupancy_pct"],
+			"day_use_rooms": row["day_use_rooms"],
+		}
+		for row in forecast_nights(property, add_days(date, 1), 7)
+	]
 
 	return {
 		**dates,
@@ -514,17 +502,43 @@ def budget_vs_actual(property: str, period: str | None = None):
 		"adr": float(b.get("adr_target") or 0),
 		"revpar": float(b.get("revpar_target") or 0),
 	}
+	from decimal import Decimal
+
+	from kamra.ledger import _currency_places, _round_currency
+	from kamra.pricing import property_currency
+
+	places = _currency_places(property)
+	currency = property_currency(property)
 	rows = []
 	for key, label in [("room_revenue", "Room Revenue"),
 	                   ("occupancy_pct", "Occupancy %"),
 	                   ("adr", "ADR / ARR"), ("revpar", "RevPAR")]:
-		a, t = actual[key], target[key]
+		a, t_full = actual[key], target[key]
+		if key == "room_revenue":
+			t_to_date = (
+				_round_currency(Decimal(str(t_full)) * Decimal(elapsed) / Decimal(days), places)
+				if days
+				else 0.0
+			)
+		else:
+			t_to_date = t_full
+		if key == "occupancy_pct":
+			variance = round(a - t_to_date, 1)
+			variance_full = round(a - t_full, 1)
+		else:
+			variance = _round_currency(Decimal(str(a)) - Decimal(str(t_to_date)), places)
+			variance_full = _round_currency(Decimal(str(a)) - Decimal(str(t_full)), places)
 		rows.append({
-			"metric": label, "key": key, "actual": a, "target": t,
-			"variance": round(a - t, 1),
-			"attainment": round(100 * a / t, 0) if t else None,
+			"metric": label, "key": key, "actual": a,
+			"target": t_full,
+			"target_full_month": t_full,
+			"target_to_date": t_to_date,
+			"variance": variance,
+			"attainment": round(100 * a / t_to_date, 0) if t_to_date else None,
+			"variance_full_month": variance_full,
+			"attainment_full_month": round(100 * a / t_full, 0) if t_full else None,
 		})
-	return {"period": period, "periods": {"mtd": p}, "days_elapsed": elapsed,
+	return {"period": period, "currency": currency, "periods": {"mtd": p}, "days_elapsed": elapsed,
 	        "total_days": days, "rows": rows, "has_budget": bool(b),
 	        "basis": "posted",
 	        "posted_nights": sold,
@@ -558,34 +572,20 @@ def save_budget(property: str, period: str, room_revenue_target: float = 0,
 @require_roles("Finance", "Revenue Manager", "Kamra Agent")
 def contribution(property: str, from_date: str, to_date: str,
                  by: str = "source"):
-	"""Who brings the business: revenue + room nights + share + the
-	commission paid for it (travel agent or OTA), grouped by booking source,
-	company, travel agent or OTA channel.
+	"""Who brings the business: earned net revenue + room nights + share +
+	allocated commission, grouped by booking source, company, travel agent
+	or OTA channel. Thin delegate to custom_reports._fetch_contribution.
 	by = source | company | travel_agent | channel."""
-	col = {"source": "r.source", "company": "r.company",
-	       "travel_agent": "r.travel_agent",
-	       "channel": "r.channel"}.get(by, "r.source")
-	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- values are parameterized; interpolated text is a constant or whitelisted identifier, not user input
-		f"""
-		SELECT COALESCE({col}, 'Direct') AS label,
-		       COUNT(*) AS bookings,
-		       COALESCE(SUM(r.nights),0) AS room_nights,
-		       COALESCE(SUM(r.amount_after_tax),0) AS revenue,
-		       COALESCE(SUM(r.commission_amount),0) AS commission
-		FROM `tabReservation` r
-		WHERE r.property=%(p)s
-		  AND r.status IN ('Confirmed','Checked In','Checked Out')
-		  AND r.check_in_date>=%(f)s AND r.check_in_date<=%(t)s
-		GROUP BY label
-		ORDER BY revenue DESC
-		""",
-		{"p": property, "f": from_date, "t": to_date}, as_dict=True)
-	total = sum(float(x.revenue or 0) for x in rows) or 1
-	for x in rows:
-		x["revenue"] = round(float(x.revenue or 0), 0)
-		x["commission"] = round(float(x.commission or 0), 0)
-		x["share"] = round(100 * x["revenue"] / total, 1)
-	return {"by": by, "total": round(total, 0), "rows": rows}
+	from decimal import Decimal
+
+	from kamra import custom_reports
+	from kamra.ledger import _currency_places, _round_currency
+
+	by = by if by in ("source", "company", "travel_agent", "channel") else "source"
+	rows = custom_reports._fetch_contribution(property, from_date, to_date, by=by)
+	places = _currency_places(property)
+	total = _round_currency(sum((Decimal(str(x["revenue"] or 0)) for x in rows), Decimal(0)), places)
+	return {"by": by, "basis": "earned", "total": total, "rows": rows}
 
 
 @frappe.whitelist()

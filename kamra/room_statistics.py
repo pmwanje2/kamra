@@ -32,7 +32,14 @@ from dataclasses import dataclass, field
 
 import frappe
 
+from kamra import revenue_basis as _revenue_basis
 from kamra.revenue_basis import ROOM_REVENUE_TYPES
+
+DAY_USE_STAY = getattr(
+	_revenue_basis,
+	"DAY_USE_STAY",
+	"(IFNULL(r.is_day_use,0)=1 AND COALESCE(r.check_out_business_date, r.check_out_date) <= r.check_in_date)",
+)
 
 # the figures a category can be left out of
 FIGURES = ("adr", "revpar", "occupancy")
@@ -45,6 +52,9 @@ STAY_CATEGORY = "IFNULL(r.rate_category, '')"
 # a posted room night's category as it was posted (blank: pre-R3 line before
 # backfill, falls back to the stay's category)
 POSTED_CATEGORY = "COALESCE(NULLIF(fc.rate_category, ''), IFNULL(r.rate_category, ''))"
+# USALI 12th Ed day-use ADR numerator decision (R10): day-use revenue counts in
+# Rooms Revenue / RevPAR and is excluded from the overnight ADR numerator.
+ADR_EXCLUDES_DAY_USE_REVENUE = True
 
 
 def can_configure() -> bool:
@@ -167,7 +177,8 @@ def counted_occupied(rules: CategoryRules, occupied, by_category: dict | None) -
 
 
 def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=None,
-                 rooms_occupied=None, occupancy_rooms=0, revpar_rooms=None, currency_places=None) -> dict:
+                 rooms_occupied=None, occupancy_rooms=0, revpar_rooms=None, currency_places=None,
+                 day_use_revenue=0) -> dict:
 	"""ADR, RevPAR, occupancy and rooms by category from a period's room
 	revenue and rooms.
 
@@ -184,7 +195,12 @@ def room_figures(rules: CategoryRules, *, room_revenue, rooms_sold, by_category=
 		return sum(v.get(what, 0) for v in rows)
 
 	paid = rooms_sold - left_out("adr", "rooms")
-	adr_revenue = room_revenue - left_out("adr", "revenue")
+	day_use_excluded = (
+		(float(day_use_revenue or 0) - left_out("adr", "day_use_revenue"))
+		if ADR_EXCLUDES_DAY_USE_REVENUE
+		else 0
+	)
+	adr_revenue = room_revenue - left_out("adr", "revenue") - day_use_excluded
 	occupied = counted_occupied(rules, rooms_sold if rooms_occupied is None else rooms_occupied,
 	                            occupied_by_category(by))
 	revpar_rooms = occupancy_rooms if revpar_rooms is None else revpar_rooms
@@ -213,11 +229,13 @@ def occupied_by_category(by_category: dict | None) -> dict:
 	return {c: v.get("occupied", v.get("rooms", 0)) for c, v in (by_category or {}).items()}
 
 
-def add_rooms(by: dict, category: str, rooms=0, revenue=0.0, occupied=0) -> None:
+def add_rooms(by: dict, category: str, rooms=0, revenue=0.0, occupied=0, day_use_revenue=0.0) -> None:
 	row = by.setdefault(category, {"rooms": 0, "revenue": 0.0, "occupied": 0})
 	row["rooms"] += int(rooms or 0)
 	row["revenue"] += float(revenue or 0)
 	row["occupied"] += int(occupied or 0)
+	if day_use_revenue:
+		row["day_use_revenue"] = float(row.get("day_use_revenue") or 0) + float(day_use_revenue)
 
 
 def sum_categories(rows) -> dict:
@@ -225,7 +243,14 @@ def sum_categories(rows) -> dict:
 	out: dict = {}
 	for by in rows:
 		for category, v in (by or {}).items():
-			add_rooms(out, category, v.get("rooms"), v.get("revenue"), v.get("occupied"))
+			add_rooms(
+				out,
+				category,
+				v.get("rooms"),
+				v.get("revenue"),
+				v.get("occupied"),
+				day_use_revenue=v.get("day_use_revenue", 0),
+			)
 	return out
 
 
@@ -239,8 +264,12 @@ def posted_rooms(property: str, start, end, rules: CategoryRules | None = None, 
 	by = {}
 	for category, rooms, earned in result["categories"]:
 		add_rooms(by, rules.of(category), rooms, earned, rooms)
+	for category, _du_rooms, du_rev in result.get("day_use_by_category", ()):
+		if du_rev:
+			add_rooms(by, rules.of(category), day_use_revenue=du_rev)
 	return {"rooms_sold": sum(v["rooms"] for v in by.values()), "by_category": by,
-	        "room_revenue": result["earned"], "billed_revenue": result["billed"], "deferral": result["deferral"]}
+	        "room_revenue": result["earned"], "billed_revenue": result["billed"], "deferral": result["deferral"],
+	        "day_use_rooms": result.get("day_use_rooms", 0), "day_use_revenue": result.get("day_use_revenue", 0.0)}
 
 
 def posted_night_category(property: str | None, reservation: str | None, stay_date) -> str:
@@ -314,6 +343,7 @@ def in_house_by_category(rules: CategoryRules, property: str, date=None) -> dict
 			FROM `tabReservation` r
 			WHERE r.property = %(p)s AND r.status = 'Checked In'
 			  AND (%(d)s IS NULL OR r.check_in_date <= %(d)s)
+			  AND NOT COALESCE(""" + DAY_USE_STAY + """, 0)
 			ORDER BY r.is_share_primary DESC, r.check_in_date, r.name
 			""", {"p": property, "d": str(date) if date else None}):
 		key = (room,) if group else (room, category)
@@ -368,3 +398,75 @@ def booked_by_night(rules: CategoryRules, property: str, start, end, statuses, *
 				by[category] = by.get(category, 0) + 1
 			night = getdate(add_days(night, 1))
 	return out
+
+
+def _day_use_by_date(property: str, start, end, statuses) -> dict[str, int]:
+	"""Distinct live day-use room stays per business date in [start, end)."""
+	from kamra.shares import inventory_key
+
+	out: dict[str, set] = {}
+	for row in frappe.db.sql(
+		"""
+		SELECT r.name, r.room, r.share_group_id, r.check_in_date
+		FROM `tabReservation` r
+		WHERE r.property = %(p)s AND r.status IN %(st)s
+		  AND r.check_in_date >= %(s)s AND r.check_in_date < %(e)s
+		  AND """
+		+ DAY_USE_STAY,
+		{"p": property, "st": tuple(statuses), "s": str(start), "e": str(end)},
+		as_dict=True,
+	):
+		out.setdefault(str(row.check_in_date), set()).add(inventory_key(row))
+	return {day: len(keys) for day, keys in out.items()}
+
+
+def _forecast_nights_detail(property: str, start, days: int, *, rules: CategoryRules | None = None) -> list[dict]:
+	"""Per-night forecast including counted rooms_occupied for dashboard roll-ups."""
+	from frappe.utils import add_days, getdate
+
+	from kamra.reservation_state import LIVE_STATUSES
+	from kamra.room_supply import supply
+
+	n_days = max(0, int(days or 0))
+	if not n_days:
+		return []
+	rules = rules or category_rules(property)
+	first = getdate(start)
+	last = getdate(add_days(first, n_days - 1))
+	end = getdate(add_days(first, n_days))
+	nights = booked_by_night(rules, property, first, end, LIVE_STATUSES, day_use=False)
+	day_use_counts = _day_use_by_date(property, first, end, LIVE_STATUSES)
+	supply_by_day = {row["date"]: int(row["sellable"]) for row in supply(property, first, last)["days"]}
+	rows = []
+	for i in range(n_days):
+		day = str(getdate(add_days(first, i)))
+		by = nights.get(day) or {}
+		sold = sum(by.values())
+		occupied = counted_occupied(rules, sold, by)
+		sellable = supply_by_day.get(day, 0)
+		rows.append(
+			{
+				"date": day,
+				"sold": sold,
+				"rooms_occupied": occupied,
+				"sellable": sellable,
+				"occupancy_pct": occupancy_pct(occupied, sellable),
+				"day_use_rooms": int(day_use_counts.get(day, 0)),
+			}
+		)
+	return rows
+
+
+def forecast_nights(property: str, start, days: int, *, rules: CategoryRules | None = None) -> list[dict]:
+	"""Canonical on-the-books nights forecast: LIVE_STATUSES, day_use=False,
+	per-day room_supply sellable, and property rate-category rules."""
+	return [
+		{
+			"date": row["date"],
+			"sold": row["sold"],
+			"sellable": row["sellable"],
+			"occupancy_pct": row["occupancy_pct"],
+			"day_use_rooms": row["day_use_rooms"],
+		}
+		for row in _forecast_nights_detail(property, start, days, rules=rules)
+	]

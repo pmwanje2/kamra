@@ -323,6 +323,20 @@ class TestKG2DashboardsSiteless(RateMatrixHarness):
 				counted_occupied=lambda rules, occ, by: occ,
 				in_house_by_category=lambda rules, prop: {},
 				booked_by_night=lambda *a, **kw: {},
+				forecast_nights=lambda prop, start, days, *, rules=None: [
+					{
+						"date": (day := str(getdate(start) + datetime.timedelta(days=i))),
+						"sold": 0,
+						"sellable": (
+							self.supply_table.get((prop, day, day))
+							or self.supply_table.get((prop, str(start), str(start)))
+							or {"sellable": 0}
+						)["sellable"],
+						"occupancy_pct": 0.0,
+						"day_use_rooms": 0,
+					}
+					for i in range(int(days or 0))
+				],
 			),
 			"kamra.reservation_state": _stub("kamra.reservation_state", LIVE_STATUSES=("Confirmed", "Checked In")),
 			"kamra.group_blocks": _stub("kamra.group_blocks", _holding_groups=lambda *a: [], _unpicked=lambda *a: 0),

@@ -31,6 +31,8 @@ export interface RoomMetricsSummary {
   earned: number
   billed: number
   deferral: DeferralMovement
+  day_use_rooms?: number
+  day_use_revenue?: number
   adr: number
   revpar: number
 }
@@ -75,6 +77,7 @@ export interface AllowanceSummary {
   other: number
   unallocated: number
   prior_day_corrections: number
+  closed_bill_credit_notes?: number
 }
 
 export interface CollectionSummary {

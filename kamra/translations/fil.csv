@@ -332,3 +332,14 @@ Agreed FX Date,Petsa ng napagkasunduang palitan
 Checked-out folio totals do not reconcile,Hindi tugma ang kabuuan ng mga nag-check-out na folio
 Revenue is shown including tax because the ERP tax basis could not be read.,Ipinapakita ang kita nang may buwis dahil hindi mabasa ang batayan ng buwis mula sa ERP.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Nawawala o kinansela ang sales invoice ng folio; tinatantya ang VAT sa rate ng property.
+Revenue total (net of VAT),Kabuuang kita (net ng VAT)
+Order total (as rung),Kabuuan ng order (ayon sa naitala)
+Outlet sales are reported from ERP POS,Iniuulat ang benta ng outlet mula sa ERP POS
+POS & Outlets,POS at mga sangay
+Day-use rooms,Mga kuwartong paggamit sa araw
+Revenue kind,Uri ng kita
+Net amount,Halagang net
+Source ref,Sanggunian ng pinagmulan
+Reversal of,Pagbaligtad ng
+Class,Klase
+NC,Walang bayad

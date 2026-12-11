@@ -618,10 +618,26 @@ export default function Today() {
 
   // occupied over sellable rooms (out of order and categories left out of
   // occupancy excluded): read directly from the server's room_statistics rule
+  type TonightPosition = { date: string; sold: number; sellable: number; occupancy_pct: number; day_use_rooms: number }
+  type RoomDiscrepancies = { hk_occupied_without_stay: string[]; in_house_without_hk_occupied: string[] }
   const occNow = kpi?.occupancy_now
   const occupied = occNow ? Number(occNow.occupied) : 0
   const sellableN = occNow ? Number(occNow.sellable) : 0
   const occupancyPct = occNow ? Number(occNow.occupancy_pct) : 0
+  const tonight: TonightPosition | null =
+    (kpi as { tonight?: TonightPosition | null } | null)?.tonight
+    ?? (snap as (Snapshot & { tonight?: TonightPosition | null }) | null)?.tonight
+    ?? null
+  const discrepancies: RoomDiscrepancies | null =
+    (kpi as { room_discrepancies?: RoomDiscrepancies | null } | null)?.room_discrepancies
+    ?? (snap as (Snapshot & { room_discrepancies?: RoomDiscrepancies | null }) | null)?.room_discrepancies
+    ?? null
+  const discrepancyRooms = Array.from(
+    new Set([
+      ...(discrepancies?.hk_occupied_without_stay ?? []),
+      ...(discrepancies?.in_house_without_hk_occupied ?? []),
+    ]),
+  )
   const arrivalsN = snap?.arrivals.length ?? 0
   const departuresN = snap?.departures_due.length ?? 0
   const inhouseN = snap?.in_house.length ?? 0
@@ -864,7 +880,7 @@ export default function Today() {
         />
         <StatCard
           icon={<PieChart className="size-4" />}
-          label={t("Occupancy")}
+          label={t("Occupied now")}
           to="/room-board"
           value={`${occupancyPct}%`}
           progress={occupancyPct}
@@ -873,6 +889,19 @@ export default function Today() {
             total: sellableN,
           })}
         />
+        {tonight && (
+          <StatCard
+            icon={<BedDouble className="size-4" />}
+            label={t("Tonight")}
+            to="/tape"
+            value={`${tonight.occupancy_pct}%`}
+            progress={tonight.occupancy_pct}
+            progressLabel={t("{occupied} of {total} rooms (sellable)", {
+              occupied: tonight.sold,
+              total: tonight.sellable,
+            })}
+          />
+        )}
         {figures && <StatCard
           icon={<Wallet className="size-4" />}
           label={t("Revenue")}
@@ -903,6 +932,15 @@ export default function Today() {
           to={"/housekeeping"}
         />
       </div>
+      {discrepancyRooms.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-warning-line bg-warning-subtle px-3 py-2 text-xs text-warning-ink"
+        >
+          <span className="font-medium">{t("Room status differs from in-house stays")}</span>
+          <span>{discrepancyRooms.join(", ")}</span>
+        </div>
+      )}
       {kpi && figures && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
           {moneyTiles.map((m) => (

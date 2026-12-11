@@ -155,6 +155,7 @@ DATASETS: dict[str, Dataset] = {
 		"columns": [
 			_col("date", "Date", "date"),
 			_col("rooms_sold", "Rooms sold", "number"),
+			_col("day_use_rooms", "Day-use rooms", "number"),
 			_col("occupancy_pct", "Occ %", "number"),
 			_col("adr", "ADR", "number"),
 			_col("revpar", "RevPAR", "number"),
@@ -182,8 +183,14 @@ DATASETS: dict[str, Dataset] = {
 			_col("reservation", "Reservation"),
 			_col("guest_name", "Guest"),
 			_col("charge_type", "Type"),
+			_col("revenue_kind", "Revenue kind"),
+			_col("is_revenue", "Revenue"),
 			_col("description", "Description"),
 			_col("amount", "Amount", "number"),
+			_col("net_amount", "Net amount", "number"),
+			_col("vat", "VAT", "number"),
+			_col("source_ref", "Source ref"),
+			_col("reversal_of", "Reversal of"),
 		],
 	},
 	"payments": {
@@ -200,6 +207,7 @@ DATASETS: dict[str, Dataset] = {
 			_col("reservation", "Reservation"),
 			_col("guest_name", "Guest"),
 			_col("mode", "Mode"),
+			_col("class", "Class"),
 			_col("amount", "Amount", "number"),
 			_col("reference", "Reference"),
 		],
@@ -326,10 +334,11 @@ DATASETS: dict[str, Dataset] = {
 			_col("outlet", "Outlet"),
 			_col("posting_date", "Date", "date"),
 			_col("status", "Status"),
+			_col("nc", "NC"),
 			_col("guest_name", "Guest"),
 			_col("room", "Room"),
 			_col("covers", "Covers", "number"),
-			_col("grand_total", "Total", "number"),
+			_col("grand_total", "Order total (as rung)", "number"),
 			_col("served_by", "Served by"),
 			_col("cashier", "Cashier"),
 		],
@@ -741,7 +750,7 @@ def _pack_sections(property: str, pack_id: str) -> list[dict]:
 		s
 		for s in PACKS[pack_id]["sections"]
 		if _dataset_allowed(DATASETS[s["dataset"]])
-		and _module_enabled(property, DATASETS[s["dataset"]].get("module"))
+		and _dataset_available(property, s["dataset"], DATASETS[s["dataset"]])
 	]
 
 
@@ -779,6 +788,17 @@ def _module_enabled(property: str, module: str | None) -> bool:
 		if erp_pos_url():
 			return False
 	return not module or module in enabled_modules(property)
+
+
+def _dataset_available(property: str, dataset_id: str, ds: Dataset) -> bool:
+	"""Whether a dataset's module is active on property, including bridged ERP POS notice."""
+	if _module_enabled(property, ds.get("module")):
+		return True
+	if dataset_id == "pos_orders" and _erp_pos_notice():
+		from kamra.api import enabled_modules
+
+		return "fnb" in enabled_modules(property)
+	return False
 
 
 def _parse_json(raw: Any, default: Any):
@@ -893,6 +913,7 @@ def _revpax(revenue, pax, places):
 def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 	"""Count physical rooms on the report's live or posted basis, within their inventory dates."""
 	from kamra.folio import STANDS_ON_ITS_DATE, _night_room_assignment
+	from kamra.revenue_basis import DAY_USE_STAY
 	from kamra.room_statistics import POSTED_CATEGORY, STAY_CATEGORY
 	from kamra.rooms import _earned_room_lines
 
@@ -902,6 +923,7 @@ def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, NULL, {STAY_CATEGORY}
 			FROM `tabReservation` r WHERE r.property=%s AND r.status='Checked In'
 			  AND r.check_in_date<=%s
+			  AND NOT COALESCE({DAY_USE_STAY}, 0)
 			ORDER BY r.is_share_primary DESC, r.check_in_date, r.name""",
 			(property, day),
 		)
@@ -909,6 +931,7 @@ def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 		rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed room-statistics SQL is interpolated
 			f"""SELECT r.name, r.room, r.room_move_rate_cutoff, fc.share_room, {POSTED_CATEGORY}
 			{_earned_room_lines()} AND {STANDS_ON_ITS_DATE}
+			  AND NOT COALESCE({DAY_USE_STAY}, 0)
 			ORDER BY fc.creation, fc.name""",
 			{"p": property, "s": day, "e": day, "types": ("Room",)},
 		)
@@ -935,19 +958,21 @@ def _inventory_occupancy(property, day, basis, rules, first_days, moved):
 
 
 def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) -> list[dict]:
-	from kamra.ledger import _currency_places
-	from kamra.reports import _day_parts
-	from kamra.room_statistics import category_rules, occupancy_pct, room_figures
+	from kamra.business_date import get_business_date
+	from kamra.reports import _stats
+	from kamra.room_statistics import _forecast_nights_detail, category_rules, occupancy_pct
 	from kamra.room_supply import supply
 
 	rules = category_rules(property)
-	places = _currency_places(property)
-	first_days = dict(
-		frappe.db.sql(
-			"""SELECT name, COALESCE(inventory_from_date, DATE(creation)) FROM `tabRoom` WHERE property=%s""",
-			(property,),
-		)
+	open_day = getdate(get_business_date(property))
+	room_rows = frappe.db.sql(
+		"""SELECT r.name, COALESCE(r.inventory_from_date, DATE(r.creation)), IFNULL(rt.disabled, 0)
+		   FROM `tabRoom` r LEFT JOIN `tabRoom Type` rt ON rt.name = r.room_type
+		   WHERE r.property=%s""",
+		(property,),
 	)
+	first_days = {name: first for name, first, _dis in room_rows}
+	active_on_open = {name: first for name, first, dis in room_rows if not dis}
 	moved = set(
 		frappe.get_all(
 			"Agent Action Log",
@@ -956,59 +981,148 @@ def _fetch_occupancy_by_day(property: str, from_date: str, to_date: str, **_) ->
 			distinct=True,
 		)
 	)
+	inv_days = supply(property, from_date, to_date)["days"]
+	future_dates = [inv["date"] for inv in inv_days if getdate(inv["date"]) > open_day]
+	forecast_by_date = (
+		{
+			fc["date"]: fc
+			for fc in _forecast_nights_detail(property, future_dates[0], len(future_dates), rules=rules)
+		}
+		if future_dates
+		else {}
+	)
 	rows = []
-	for inventory in supply(property, from_date, to_date)["days"]:
+	for inventory in inv_days:
+		day_str = inventory["date"]
+		day = getdate(day_str)
 		sellable = inventory["sellable"]
-		row, categories = _day_parts(property, inventory["date"], sellable)
-		# Live occupancy always uses the same physical-room and check-in rules.
-		if row["occupancy_basis"] == "in_house" or inventory["physical"] < len(first_days):
-			row["rooms_occupied"] = _inventory_occupancy(
-				property, inventory["date"], row["occupancy_basis"], rules, first_days, moved
-			)
-		figures = room_figures(
-			rules,
-			room_revenue=row["room_revenue"],
-			rooms_sold=row["rooms_sold"],
-			by_category=categories,
-			revpar_rooms=sellable,
-			currency_places=places,
-		)
-		row.update(
-			_period_categories=categories,
-			available_rooms=sellable,
-			occupancy_pct=occupancy_pct(row["rooms_occupied"], sellable),
-			adr=figures["adr"],
-			revpar=figures["revpar"],
-			trevpar=row["total_revenue"] / sellable if sellable else 0,
-			revpax=_revpax(row["total_revenue"], row["pax"], places),
-		)
+		p, row, details = _stats(property, day_str, day_str)
+		row["day_use_rooms"] = p["rooms"].get("day_use_rooms", 0)
+		row["day_use_revenue"] = p["rooms"].get("day_use_revenue", 0.0)
+		row["_period_categories"] = details["by_category"]
+		if day > open_day:
+			fc = forecast_by_date[day_str]
+			row["rooms_sold"] = fc["sold"]
+			row["rooms_occupied"] = fc["rooms_occupied"]
+			row["available_rooms"] = fc["sellable"]
+			row["day_use_rooms"] = fc["day_use_rooms"]
+			row["occupancy_basis"] = "forecast"
+			row["occupancy_pct"] = fc["occupancy_pct"]
+		else:
+			# Pre-inventory dates apply physical-room inventory boundaries.
+			day_firsts = first_days if day < open_day else active_on_open
+			if inventory["physical"] < len(day_firsts):
+				row["rooms_occupied"] = _inventory_occupancy(
+					property, day_str, row["occupancy_basis"], rules, day_firsts, moved
+				)
+				row["occupancy_pct"] = occupancy_pct(row["rooms_occupied"], sellable)
 		rows.append(row)
 	return rows
 
 
 def _fetch_folio_charges(property: str, from_date: str, to_date: str, **_) -> list[dict]:
-	return frappe.db.sql(
+	from kamra import net_basis
+	from kamra import revenue_basis as basis
+	from kamra.ledger import _currency_places, _round_currency
+
+	b = net_basis.for_property(property)
+	places = _currency_places(property)
+	has_source_ref = frappe.get_meta("Folio Charge").has_field("source_ref")
+	src_cols = (
+		"IFNULL(fc.source_ref, '') AS source_ref, IFNULL(orig.source_ref, '') AS orig_source_ref"
+		if has_source_ref
+		else "'' AS source_ref, '' AS orig_source_ref"
+	)
+	net_expr = b.net if b.mode == net_basis.STANDALONE else "IF(fc.charge_type='Room Levy', fc.amount, " + b.net + ")"
+	vat_expr = (
+		b.vat
+		if b.mode == net_basis.STANDALONE
+		else "IF(fc.charge_type='Room Levy', IFNULL(fc.gst_amount, 0), " + b.vat + ")"
+	)
+	rows = frappe.db.sql(
 		"""
 		SELECT fc.posting_date, fc.stay_date, f.name AS folio,
 		       COALESCE(fc.reservation, f.reservation) AS reservation,
-		       f.guest_name, fc.charge_type, fc.description, fc.amount
+		       f.guest_name, fc.charge_type,
+		       """
+		+ basis.REVENUE_KIND
+		+ """ AS revenue_kind,
+		       IFNULL(fc.transaction_code, '') AS transaction_code,
+		       IFNULL(tc.txn_type, '') AS txn_type,
+		       fc.description, fc.amount,
+		       ("""
+		+ net_expr
+		+ """) AS net_amount,
+		       ("""
+		+ vat_expr
+		+ """) AS vat,
+		       """
+		+ src_cols
+		+ """,
+		       IFNULL(fc.reversal_of, '') AS reversal_of,
+		       IFNULL(fc.venue_booking, '') AS venue_booking,
+		       IFNULL(orig.venue_booking, '') AS orig_venue_booking,
+		       IFNULL(fc.native_pos_order, '') AS native_pos_order,
+		       IFNULL(orig.native_pos_order, '') AS orig_native_pos_order
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
+		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
+		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+		"""
+		+ b.joins
+		+ """
 		WHERE f.property = %(p)s
 		  AND fc.posting_date BETWEEN %(f)s AND %(t)s
-		ORDER BY fc.posting_date, f.name
+		ORDER BY fc.posting_date, f.name, fc.creation
 		LIMIT %(lim)s
 		""",
-		{"p": property, "f": from_date, "t": to_date, "lim": MAX_ROWS},
+		{"p": property, "f": from_date, "t": to_date, "lim": MAX_ROWS, **b.params},
 		as_dict=True,
 	)
+	out = []
+	for r in rows:
+		is_rev = (
+			not basis.balance_sheet_credit(r.revenue_kind, r.transaction_code)
+			and r.charge_type not in ("Opening Balance", "Room Levy", "Outlet Tip")
+			and r.transaction_code not in ("8900", "9300")
+			and r.txn_type not in ("Non-Revenue", "Payment")
+			and not r.source_ref
+			and not r.orig_source_ref
+			and not r.venue_booking
+			and not r.orig_venue_booking
+			and not r.native_pos_order
+			and not r.orig_native_pos_order
+		)
+		out.append(
+			frappe._dict(
+				posting_date=r.posting_date,
+				stay_date=r.stay_date,
+				folio=r.folio,
+				reservation=r.reservation,
+				guest_name=r.guest_name,
+				charge_type=r.charge_type,
+				revenue_kind=r.revenue_kind,
+				is_revenue=bool(is_rev),
+				description=r.description,
+				amount=float(r.amount or 0),
+				net_amount=_round_currency(r.net_amount or 0, places),
+				vat=_round_currency(r.vat or 0, places),
+				source_ref=r.source_ref or "",
+				reversal_of=r.reversal_of or "",
+			)
+		)
+	return out
 
 
 def _fetch_payments(property: str, from_date: str, to_date: str, **_) -> list[dict]:
-	return frappe.db.sql(
+	from kamra import collection_basis
+	from kamra.masters import payment_tender_types
+
+	rows = frappe.db.sql(
 		"""
-		SELECT DATE(fp.posting_date) AS posting_date, f.name AS folio,
-		       f.reservation, f.guest_name, fp.mode, fp.amount, fp.reference
+		SELECT fp.name, fp.parent, DATE(fp.posting_date) AS posting_date, f.name AS folio,
+		       f.reservation, f.guest_name, fp.mode, fp.payment_kind, fp.amount, fp.reference,
+		       fp.transferred_from, fp.transferred_to, fp.transfer_group_key
 		FROM `tabFolio Payment` fp
 		JOIN `tabFolio` f ON fp.parent = f.name
 		WHERE f.property = %(p)s
@@ -1019,6 +1133,33 @@ def _fetch_payments(property: str, from_date: str, to_date: str, **_) -> list[di
 		{"p": property, "f": from_date, "t": to_date, "lim": MAX_ROWS},
 		as_dict=True,
 	)
+	opening_names = collection_basis._opening_credits({r.name for r in rows if float(r.amount or 0) > 0})
+	tenders = payment_tender_types(property, include_disabled=True)
+	out = []
+	for r in rows:
+		r["opening_original"] = r.name in opening_names and not r.transfer_group_key
+		kind = collection_basis._classification(r, tenders)
+		if kind is None:
+			cls = "opening_deposit"
+		elif (r.payment_kind or "") == "Security Deposit":
+			cls = "security_deposit"
+		elif kind in collection_basis._TRANSFERS or kind in collection_basis._DIRECT:
+			cls = kind
+		else:
+			cls = "other"
+		out.append(
+			frappe._dict(
+				posting_date=r.posting_date,
+				folio=r.folio,
+				reservation=r.reservation,
+				guest_name=r.guest_name,
+				mode=r.mode,
+				**{"class": cls},
+				amount=float(r.amount or 0),
+				reference=r.reference,
+			)
+		)
+	return out
 
 
 def _fetch_department_revenue(property: str, from_date: str, to_date: str, **_) -> list[dict]:
@@ -1033,26 +1174,35 @@ def _fetch_voids(property: str, from_date: str, to_date: str, **_) -> list[dict]
 	return void_allowance_report(property, from_date, to_date)
 
 
-def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> list[dict]:
+def _fetch_contribution(property: str, from_date: str, to_date: str, *, by: str = "source", **_) -> list[dict]:
+	from decimal import Decimal
+
 	from kamra import net_basis
 	from kamra.folio import STANDS_ON_ITS_DATE
 	from kamra.ledger import _currency_places, _round_currency
-	from kamra.revenue_basis import EARNED_DAY, ROOM_REVENUE_TYPES
+	from kamra.revenue_basis import DAY_USE_STAY, EARNED_DAY, ROOM_REVENUE_TYPES
 	from kamra.rooms import _earned_room_lines, _room_postings
 
+	col_map = {
+		"source": ("r.source", "owner.source"),
+		"company": ("r.company", "owner.company"),
+		"travel_agent": ("r.travel_agent", "owner.travel_agent"),
+		"channel": ("r.channel", "owner.channel"),
+	}
+	col, owner_col = col_map.get(by, col_map["source"])
 	b = net_basis.for_property(property)
 	places = _currency_places(property)
 	# The frozen owner earns the night even before its folio posts. Each charge stays with its payer.
 	# Each stay's commission is independent of the sharer's source and the selected period.
-	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions are interpolated
+	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only fixed posting expressions and whitelisted dimension columns are interpolated
 		f"""
 		WITH postings AS (
-			SELECT COALESCE(r.source, 'Direct') AS label, r.name AS stay,
+			SELECT COALESCE({col}, 'Direct') AS label, r.name AS stay,
 			       COALESCE(CONCAT('room:', NULLIF(fc.share_room, '')), CONCAT('stay:', r.name)) AS unit,
 			       {EARNED_DAY} AS day, {b.net} AS amount,
 			       JSON_VALUE(fc.share_snapshot, '$.room_night_owner') AS night_owner,
 			       (COALESCE(JSON_VALUE(fc.share_snapshot, '$.lead'), '') = r.name) AS posted_lead,
-			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE}) AS standing
+			       (fc.charge_type = 'Room' AND {STANDS_ON_ITS_DATE} AND NOT COALESCE({DAY_USE_STAY}, 0)) AS standing
 			{_earned_room_lines(b.joins)}
 		), ranked AS (
 			SELECT postings.*, ROW_NUMBER() OVER (PARTITION BY unit, day
@@ -1061,7 +1211,7 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 		), contribution AS (
 			SELECT label, stay, amount, 0 AS nights FROM postings
 			UNION ALL
-			SELECT IF(owner.name IS NULL, ranked.label, COALESCE(owner.source, 'Direct')), NULL, 0, 1
+			SELECT IF(owner.name IS NULL, ranked.label, COALESCE({owner_col}, 'Direct')), NULL, 0, 1
 			FROM ranked LEFT JOIN `tabReservation` owner
 			  ON owner.name=ranked.night_owner AND owner.property=%(p)s
 			WHERE standing AND ownership=1 AND unit IS NOT NULL
@@ -1069,7 +1219,7 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 			SELECT label, COUNT(DISTINCT stay) AS bookings, SUM(amount) AS revenue, SUM(nights) AS room_nights
 			FROM contribution GROUP BY label
 		), eligible AS (
-			SELECT DISTINCT r.name AS stay, COALESCE(r.source,'Direct') AS label, {EARNED_DAY} AS day,
+			SELECT DISTINCT r.name AS stay, COALESCE({col},'Direct') AS label, {EARNED_DAY} AS day,
 			       CAST(ROUND(r.commission_amount * %(scale)s) AS SIGNED) AS units
 			{_room_postings()}
 			  AND f.property=%(p)s AND r.name IN (SELECT stay FROM postings)
@@ -1090,10 +1240,11 @@ def _fetch_contribution(property: str, from_date: str, to_date: str, **_) -> lis
 		{"p": property, "s": from_date, "e": to_date, "types": ROOM_REVENUE_TYPES, "scale": 10**places, **b.params},
 		as_dict=True,
 	)
-	total = sum(row.revenue for row in rows)
+	total = sum((Decimal(str(row.revenue or 0)) for row in rows), Decimal(0))
 	for row in rows:
-		row.share = round(100 * row.revenue / total, 1) if total else 0
-		row.revenue = _round_currency(row.revenue, places)
+		raw_rev = Decimal(str(row.revenue or 0))
+		row.share = round(float(raw_rev * Decimal(100) / total), 1) if total else None
+		row.revenue = _round_currency(raw_rev, places)
 		row.commission = _round_currency(row.commission, places)
 	return rows
 
@@ -1179,6 +1330,7 @@ def _fetch_pos_orders(property: str, from_date: str, to_date: str, **_) -> list[
 			"name",
 			"outlet",
 			"status",
+			"nc",
 			"room",
 			"customer_name",
 			"guest",
@@ -1200,6 +1352,7 @@ def _fetch_pos_orders(property: str, from_date: str, to_date: str, **_) -> list[
 				"outlet": r.get("outlet"),
 				"posting_date": str(r.get("creation") or "")[:10],
 				"status": r.get("status"),
+				"nc": bool(r.get("nc")),
 				"guest_name": r.get("customer_name") or r.get("guest") or "",
 				"room": r.get("room"),
 				"covers": int(r.get("guests") or 0),
@@ -1676,6 +1829,7 @@ def _occupancy_period_rates(property, rows):
 		by_category=sum_categories(row["_period_categories"] for row in rows),
 		revpar_rooms=sellable,
 		currency_places=places,
+		day_use_revenue=sum(row.get("day_use_revenue", 0) for row in rows),
 	)
 	pax = sum(row["pax"] for row in rows)
 	return {
@@ -1687,6 +1841,7 @@ def _occupancy_period_rates(property, rows):
 
 
 def _numeric_totals(payload: dict) -> dict[str, float]:
+	preset = payload.get("totals") or {}
 	totals: dict[str, float] = {}
 	for c in payload.get("columns") or []:
 		if c.get("type") != "number":
@@ -1694,6 +1849,9 @@ def _numeric_totals(payload: dict) -> dict[str, float]:
 		cid = c["id"]
 		if cid in payload.get("period_rates", {}):
 			totals[cid] = payload["period_rates"][cid]
+			continue
+		if cid in preset:
+			totals[cid] = preset[cid]
 			continue
 		# averages (occ %, ADR) use mean; counts/sums use sum
 		if cid in (
@@ -1745,6 +1903,73 @@ def _truthy(v) -> bool:
 	return str(v).lower() not in ("0", "false", "none", "")
 
 
+ERP_POS_NOTICE_MESSAGE = "Outlet sales are reported from ERP POS"
+ERP_POS_NOTICE_LINK_LABEL = "POS & Outlets"
+FOLIO_CHARGES_TOTALS_LABEL = "Revenue total (net of VAT)"
+REPORT_RUNTIME_LABELS: tuple[str, ...] = (
+	ERP_POS_NOTICE_MESSAGE,
+	ERP_POS_NOTICE_LINK_LABEL,
+	FOLIO_CHARGES_TOTALS_LABEL,
+)
+
+
+def _erp_pos_notice() -> dict | None:
+	from kamra import erp_books, erp_bridge
+
+	if not erp_bridge.is_bridge_active():
+		return None
+	pos_url = erp_books.erp_pos_url()
+	has_profiles = False
+	if not pos_url and frappe.db.table_exists("POS Profile"):
+		has_profiles = bool(frappe.db.exists("POS Profile", {"disabled": 0}))
+	if not pos_url and not has_profiles:
+		return None
+	return {
+		"message": ERP_POS_NOTICE_MESSAGE,
+		"link_label": ERP_POS_NOTICE_LINK_LABEL,
+		"link_url": pos_url or "/pos",
+	}
+
+
+def _dataset_totals(property: str, dataset_id: str, ds: Dataset, rows: list[dict], col_ids: list[str]):
+	from kamra.ledger import _currency_places, _round_currency
+
+	num_cols = [c["id"] for c in _columns(ds) if c["id"] in col_ids and c.get("type") == "number"]
+	if not num_cols:
+		return None, None
+	if dataset_id == "folio_charges":
+		places = _currency_places(property)
+		rev_rows = [r for r in rows if r.get("is_revenue")]
+		return (
+			{cid: _round_currency(sum(_num(r.get(cid)) for r in rev_rows), places) for cid in num_cols},
+			FOLIO_CHARGES_TOTALS_LABEL,
+		)
+	if dataset_id == "payments":
+		from kamra import collection_basis
+
+		places = _currency_places(property)
+		coll_rows = [r for r in rows if r.get("class") in collection_basis._DIRECT]
+		return (
+			{cid: _round_currency(sum(_num(r.get(cid)) for r in coll_rows), places) for cid in num_cols},
+			None,
+		)
+	if dataset_id == "pos_orders":
+		places = _currency_places(property)
+		active = [r for r in rows if r.get("status") != "Cancelled"]
+		return (
+			{
+				cid: (
+					int(sum(_num(r.get(cid)) for r in active))
+					if cid == "covers"
+					else _round_currency(sum(_num(r.get(cid)) for r in active), places)
+				)
+				for cid in num_cols
+			},
+			None,
+		)
+	return None, None
+
+
 def _run_dataset(
 	property: str,
 	dataset_id: str,
@@ -1761,8 +1986,9 @@ def _run_dataset(
 		frappe.throw(_("Unknown dataset: {0}").format(dataset_id))
 	if not _dataset_allowed(ds):
 		frappe.throw(_("Your role cannot run this dataset."), frappe.PermissionError)
-	if not _module_enabled(property, ds.get("module")):
+	if not _dataset_available(property, dataset_id, ds):
 		frappe.throw(_("This dataset's module is disabled for the property."))
+	notice = _erp_pos_notice() if dataset_id == "pos_orders" else None
 
 	from_date, to_date = _guard_range(from_date, to_date, ds["needs_range"])
 	fetcher = FETCHERS[dataset_id]
@@ -1781,6 +2007,9 @@ def _run_dataset(
 
 	rows = _apply_filters(rows, safe_filters)
 	period_rates = _occupancy_period_rates(property, rows) if dataset_id == "occupancy_by_day" else {}
+	dataset_totals, totals_label = (
+		_dataset_totals(property, dataset_id, ds, rows, col_ids) if not safe_group else (None, None)
+	)
 	if safe_group:
 		rows = _apply_group(rows, safe_group, col_ids, ds.get("averages", ()))
 	rows = _apply_sort(rows, safe_sort)
@@ -1806,6 +2035,12 @@ def _run_dataset(
 	}
 	if period_rates:
 		payload["period_rates"] = {key: value for key, value in period_rates.items() if key in col_ids}
+	if dataset_totals is not None:
+		payload["totals"] = dataset_totals
+	if totals_label:
+		payload["totals_label"] = totals_label
+	if notice:
+		payload["notice"] = notice
 	if compare and ds.get("needs_range"):
 		pf, pt = _previous_range(from_date, to_date)
 		prev = _run_dataset(property, dataset_id, pf, pt, columns, filters, group_by, sort, compare=False)
@@ -1858,7 +2093,23 @@ def _table_html(payload: dict, lang: str = "en") -> str:
 			text = esc(str(val if val is not None else ""))
 			cells.append(f'<td class="num">{text}</td>' if is_num else f"<td>{text}</td>")
 		rows_html.append("<tr>" + "".join(cells) + "</tr>")
-	return f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+	tfoot_html = ""
+	totals = payload.get("totals")
+	if totals and cols:
+		label_text = esc(_tr(payload.get("totals_label") or "Total", lang))
+		foot_cells = []
+		labelled = False
+		for c in cols:
+			cid = c["id"]
+			if cid in totals:
+				foot_cells.append(f'<td class="num"><strong>{esc(str(totals[cid]))}</strong></td>')
+			elif not labelled:
+				foot_cells.append(f"<td><strong>{label_text}</strong></td>")
+				labelled = True
+			else:
+				foot_cells.append("<td></td>")
+		tfoot_html = f"<tfoot><tr>{''.join(foot_cells)}</tr></tfoot>"
+	return f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(rows_html)}</tbody>{tfoot_html}</table>"
 
 
 def _page_html(title: str, meta: str, body: str, lang: str = "en", *, columns: int | None = None) -> str:
@@ -1948,7 +2199,16 @@ def _to_html(payload: dict, lang: str = "en") -> str:
 	meta = f"{payload.get('property')} · {payload.get('from_date')} → {payload.get('to_date')} · " + _tr(
 		"{0} rows", lang
 	).format(payload.get("row_count", 0))
-	body = _table_html(payload, lang)
+	body = ""
+	notice = payload.get("notice")
+	if notice:
+		esc = frappe.utils.escape_html
+		msg = esc(_tr(notice.get("message") or "", lang))
+		link_lbl = esc(_tr(notice.get("link_label") or "", lang))
+		link_url = esc(str(notice.get("link_url") or ""))
+		link_html = f' <a href="{link_url}">{link_lbl}</a>' if link_lbl and link_url else ""
+		body += f'<div class="meta">{msg}{link_html}</div>\n'
+	body += _table_html(payload, lang)
 	if payload.get("comparison"):
 		body += _comparison_html(payload["comparison"], lang)
 	return _page_html(
@@ -2022,7 +2282,7 @@ def list_report_datasets(property: str):
 	for ds in DATASETS.values():
 		if not _dataset_allowed(ds):
 			continue
-		if not _module_enabled(property, ds.get("module")):
+		if not _dataset_available(property, ds["id"], ds):
 			continue
 		out.append(
 			{

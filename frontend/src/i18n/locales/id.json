@@ -1683,5 +1683,21 @@
   "Unreconciled difference": "Selisih belum direkonsiliasi",
   "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "Transfer outlet sudah termasuk PPN pada faktur pajak outlet; PPN tersebut dilaporkan di POS dan gerai.",
   "Revenue is shown including tax because the ERP tax basis could not be read.": "Pendapatan ditampilkan termasuk pajak karena dasar pajak ERP tidak dapat dibaca.",
-  "Outlet transfers (VAT included per outlet tax invoice)": "Transfer outlet (PPN termasuk sesuai faktur pajak outlet)"
+  "Outlet transfers (VAT included per outlet tax invoice)": "Transfer outlet (PPN termasuk sesuai faktur pajak outlet)",
+  "Occupied now": "Terisi sekarang",
+  "Day-use rooms": "Kamar pemakaian siang",
+  "Day-use revenue": "Pendapatan pemakaian siang",
+  "Target to date": "Target sampai saat ini",
+  "Full-month target": "Target satu bulan penuh",
+  "Room status differs from in-house stays": "Status kamar berbeda dari tamu yang menginap",
+  "Closed-bill credit notes": "Nota kredit tagihan tertutup",
+  "Revenue total (net of VAT)": "Total pendapatan (neto tanpa PPN)",
+  "Order total (as rung)": "Total pesanan (sesuai input)",
+  "Outlet sales are reported from ERP POS": "Penjualan outlet dilaporkan dari POS ERP",
+  "Revenue kind": "Jenis pendapatan",
+  "Net amount": "Jumlah neto",
+  "Source ref": "Referensi sumber",
+  "Reversal of": "Pembalikan dari",
+  "Class": "Kelas",
+  "NC": "Gratis"
 }

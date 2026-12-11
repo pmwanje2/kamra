@@ -3534,3 +3534,14 @@ Agreed FX Date,Date du taux de change convenu
 Checked-out folio totals do not reconcile,Les totaux des folios clôturés ne concordent pas
 Revenue is shown including tax because the ERP tax basis could not be read.,Le chiffre d'affaires est affiché TTC car la base fiscale de l'ERP n'a pas pu être lue.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,La facture de vente du folio est manquante ou annulée ; la TVA est estimée au taux de l'établissement.
+Revenue total (net of VAT),Total des revenus (hors TVA)
+Order total (as rung),Total de la commande (tel que saisi)
+Outlet sales are reported from ERP POS,Les ventes des points de vente proviennent du POS de l'ERP
+POS & Outlets,Caisses et points de vente
+Day-use rooms,Chambres en usage de jour
+Revenue kind,Nature du revenu
+Net amount,Montant net
+Source ref,Réf. source
+Reversal of,Contre-passation de
+Class,Catégorie
+NC,Offert
