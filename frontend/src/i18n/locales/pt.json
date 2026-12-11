@@ -8016,5 +8016,18 @@
   "Confirm correction": "Confirmar correção",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "A saída deve ser na data de chegada ou depois. Estadias no mesmo dia exigem uma tarifa de uso diurno.",
   "Fewer nights": "Menos noites",
-  "More nights": "Mais noites"
+  "More nights": "Mais noites",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Acordado: {amount} ({basis}) @ {rate} = {home}; publicado {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Acordado: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Acordado: {amount} @ {rate} = {home}; publicado {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Acordado: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Acordado: {amount} ({basis}); publicado {published}",
+  "Agreed: {amount} ({basis})": "Acordado: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Acordado: {amount}; publicado {published}",
+  "Agreed: {amount}": "Acordado: {amount}",
+  "Added nights": "Noites adicionadas",
+  "published {published}, discount {discount}": "publicado {published}, desconto {discount}",
+  "Carry agreed price": "Manter o preço acordado",
+  "When a desk-agreed stay is extended": "Quando uma estada com preço acordado na receção é prolongada",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Manter o preço acordado: as noites adicionadas mantêm o preço acordado por noite (nunca acima da tarifa publicada) e são verificadas contra o limite de desconto da receção; uma redução maior requer o PIN de um gerente. Tarifa atual: as noites adicionadas são cobradas pela tarifa publicada vigente e mostradas para confirmação."
 }

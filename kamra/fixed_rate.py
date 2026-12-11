@@ -61,8 +61,60 @@ def _fmt_signed_pct(pct, *, threshold=None) -> str:
 	return _format_signed_decimal(d.quantize(Decimal("0.0001"), rounding=ROUND_UP), 4)
 
 
+EXTENSION_RATE_POLICIES = ("Carry agreed price", "Current rate")
+
+
+def extension_rate_policy(property: str) -> str:
+	val = get_setting(property, "extension_rate_policy", "Carry agreed price")
+	return val if val in EXTENSION_RATE_POLICIES else "Carry agreed price"
+
+
+def stamp_agreed_fields(doc, terms: dict | None) -> None:
+	"""Mirror agreed terms onto read-only Reservation fields without touching custom_tariff_*."""
+	if not isinstance(terms, dict) or not terms.get("currency"):
+		doc.agreed_currency = None
+		doc.agreed_amount = 0
+		doc.agreed_basis = None
+		doc.agreed_fx_rate = 0
+		doc.agreed_fx_date = None
+		return
+	basis = terms.get("basis")
+	doc.agreed_currency = terms.get("currency") or None
+	doc.agreed_amount = float(terms.get("amount") or 0)
+	doc.agreed_basis = basis if basis in ("gross", "net") else None
+	doc.agreed_fx_rate = float(terms.get("fx_rate") or 0)
+	doc.agreed_fx_date = terms.get("fx_date") or None
+
+
+def desk_agreed_home_amount(doc, desk_agreed: dict) -> Decimal:
+	"""Return the posting-basis home nightly amount for a desk-agreed stay."""
+	if desk_agreed.get("home_amount") is not None:
+		return Decimal(str(desk_agreed["home_amount"]))
+	home = pricing.property_currency(doc.property)
+	currency = (desk_agreed.get("currency") or home).strip().upper()
+	amount = Decimal(str(desk_agreed.get("amount") or 0))
+	fx = Decimal(str(desk_agreed.get("fx_rate") or 1))
+	value = pricing.round_rate_amount(amount * fx, 0, "Nearest", home) if currency != home else amount
+	inclusive = pricing.rates_include_tax(doc.property)
+	places = pricing.night_rate_places(doc.property)
+	basis = desk_agreed.get("basis") or ("gross" if inclusive else "net")
+	return _entry(doc.property, pricing.billing_room_type(doc), value, basis, inclusive, places)
+
+
+def format_extension_limit_refusal(*, date: str, currency: str, amount, cut_pct, limit_pct) -> str:
+	amount_text = _fmt_currency_amount(amount, currency)
+	pct_text = f"{round(float(cut_pct), 2):g}"
+	limit_text = f"{float(limit_pct):g}"
+	return _(
+		"KMR-RATE-004: Night {0}'s published price rose; keeping the agreed {1} {2} is a {3}% cut, "
+		"over the desk's {4}%. A manager signs it off with their PIN, or price the added night at "
+		"the current rate. Nothing was changed."
+	).format(str(date), currency, amount_text, pct_text, limit_text)
+
+
 def format_fixed_rate_memo(contract_tariff, home_currency):
-	terms = (frappe.parse_json(contract_tariff) or {}).get("agreed_override") or {}
+	parsed = frappe.parse_json(contract_tariff) or {}
+	terms = parsed.get("agreed_override") or parsed.get("desk_agreed") or {}
 	currency = terms.get("currency")
 	if not currency or currency == home_currency or not terms.get("fx_rate"):
 		return None
@@ -470,7 +522,8 @@ def stamp(doc, plan, card, code, note, approver=None, supervisor=None, pin=None)
 	terms = booking_terms(plan, code, note)
 	doc.flags.kamra_channel_tariff = True
 	if _desk_tariff_lower(card, _can_set_rate(), plan["cut_pct"], plan["raise_pct"]):
-		doc.contract_tariff = snapshot
+		doc.contract_tariff = {**snapshot, "desk_agreed": terms}
+		stamp_agreed_fields(doc, terms)
 		doc.fixed_rate = 0
 		doc.agreed_rate = snapshot["agreed_rate"]
 		home = plan["home_currency"]
@@ -483,6 +536,7 @@ def stamp(doc, plan, card, code, note, approver=None, supervisor=None, pin=None)
 	set_authority(doc, "booking_fixed_rate", plan["cut_pct"], plan["raise_pct"],
 	              desk_limit_pct(doc.property), plan["raise_limit_pct"], approver, code)
 	doc.contract_tariff = {**snapshot, "agreed_override": terms}
+	stamp_agreed_fields(doc, terms)
 	doc.flags.kamra_agreed_rate_override = True
 	doc.agreed_rate = rows[0]["entry"]
 	doc.auto_price = doc.fixed_rate = 1

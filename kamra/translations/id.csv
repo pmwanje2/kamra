@@ -248,3 +248,9 @@ Supervisor PIN is required to reverse an audited night.,PIN supervisor diperluka
 Confirm the nightly rate,Konfirmasi tarif per malam
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} setara dengan {2} per malam, {3}% dari tarif terbitan {4}. Periksa jumlah dan mata uangnya, lalu konfirmasi tarif. Tidak ada yang dipesan."
 "KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: {0} {1} setara dengan {2} per malam, sedangkan tarif terbitan adalah {3}. Periksa jumlah dan mata uang, lalu konfirmasikan tarif. Tidak ada pemesanan yang dibuat."
+"KMR-RATE-004: Night {0}'s published price rose; keeping the agreed {1} {2} is a {3}% cut, over the desk's {4}%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed.","KMR-RATE-004: Harga terbitan malam {0} naik; mempertahankan tarif disepakati {1} {2} berarti potongan {3}%, melampaui batas resepsionis {4}%. Manajer menyetujuinya dengan PIN mereka, atau kenakan malam tambahan pada tarif saat ini. Tidak ada yang diubah."
+Agreed Currency,Mata uang disepakati
+Agreed Amount,Jumlah disepakati
+Agreed Basis,Dasar pajak disepakati
+Agreed FX Rate,Kurs tukar disepakati
+Agreed FX Date,Tanggal kurs tukar disepakati

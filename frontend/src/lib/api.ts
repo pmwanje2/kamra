@@ -638,11 +638,33 @@ export interface ContractSummary {
   extras_home_total?: number
 }
 
+export interface AgreedTerms {
+  currency: string
+  amount: number
+  basis?: "gross" | "net" | null
+  home_amount?: number | null
+  published_home?: number | null
+  fx_rate?: number | null
+  fx_date?: string | null
+  fx_source?: string | null
+  reason_code?: string | null
+  note?: string | null
+  set_by?: string | null
+  set_at?: string | null
+}
+
 export interface TariffReference {
   pricing_basis?: "fixed_home" | "fixed_foreign"
   fixed_rate_amount?: number
   tariff?: ContractTariff | null
   agreed_rate?: number | null
+  desk_agreed?: AgreedTerms | null
+  agreed_override?: AgreedTerms | null
+  agreed_currency?: string | null
+  agreed_amount?: number | null
+  agreed_basis?: "gross" | "net" | null
+  agreed_fx_rate?: number | null
+  agreed_fx_date?: string | null
 }
 
 /** A bill's contract currency beside its home amounts (kamra.folio.reference_currency): Property
@@ -2082,7 +2104,6 @@ export interface ReservationDetail extends TariffReference {
   name: string
   property_currency?: string
   rate_currency?: string
-  agreed_override?: { currency: string; amount: number; fx_rate: number; home_amount: number } | null
   /** set when the stay is one room of a group booking */
   group: { name: string; group_name: string; rooms: number; to_check_in: number } | null
   status: string
@@ -2431,12 +2452,25 @@ export interface BilledNightsPlan {
   notices: BilledNightNotice[]
 }
 
+export interface AddedNightPreview {
+  date: string
+  basis: "agreed" | "current"
+  published_rate: number
+  applied_rate: number
+  discount: number
+  currency?: string
+}
+
 export interface RepricePreview {
   current_amount: number
   new_amount: number
   difference: number
   needs_confirmation: boolean
   nights: { date: string; rate: number; demand_premium_pct: number }[]
+  /** per-added-night pricing breakdown when extending a stay (P1-03) */
+  added_nights?: AddedNightPreview[]
+  extension_rate_policy?: "Carry agreed price" | "Current rate" | null
+  desk_agreed?: AgreedTerms | null
   /** advance-billed nights outside the new dates across every folio */
   billed_nights?: BilledNightsPlan | null
   /** a discounted stay: the discount rules the amendment runs, and who can

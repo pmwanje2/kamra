@@ -96,6 +96,11 @@
   "fixed_rate",
   "auto_price",
   "agreed_rate",
+  "agreed_currency",
+  "agreed_amount",
+  "agreed_basis",
+  "agreed_fx_rate",
+  "agreed_fx_date",
   "contract_tariff",
   "sb_notes",
   "special_requests",
@@ -729,6 +734,50 @@
    "label": "Agreed Nightly Rate",
    "read_only": 1,
    "options": "Property:property:currency"
+  },
+  {
+   "description": "Currency of the agreed nightly rate (from desk_agreed or agreed_override).",
+   "fieldname": "agreed_currency",
+   "fieldtype": "Link",
+   "label": "Agreed Currency",
+   "no_copy": 1,
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "description": "Nightly amount agreed with the guest in Agreed Currency.",
+   "fieldname": "agreed_amount",
+   "fieldtype": "Currency",
+   "label": "Agreed Amount",
+   "no_copy": 1,
+   "options": "agreed_currency",
+   "read_only": 1
+  },
+  {
+   "description": "Tax basis of the agreed nightly rate (gross = tax-inclusive, net = tax-exclusive).",
+   "fieldname": "agreed_basis",
+   "fieldtype": "Select",
+   "label": "Agreed Basis",
+   "no_copy": 1,
+   "options": "\ngross\nnet",
+   "read_only": 1
+  },
+  {
+   "description": "Exchange rate used to convert Agreed Amount into property currency.",
+   "fieldname": "agreed_fx_rate",
+   "fieldtype": "Float",
+   "label": "Agreed FX Rate",
+   "no_copy": 1,
+   "precision": "9",
+   "read_only": 1
+  },
+  {
+   "description": "Date of the exchange rate used for Agreed FX Rate.",
+   "fieldname": "agreed_fx_date",
+   "fieldtype": "Date",
+   "label": "Agreed FX Date",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "contract_tariff",

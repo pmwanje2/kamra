@@ -316,3 +316,9 @@ Supervisor PIN is required to reverse an audited night.,Kailangan ng PIN ng supe
 Confirm the nightly rate,Kumpirmahin ang presyo kada gabi
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: Ang {0} {1} ay {2} kada gabi, {3}% mula sa nakalathalang {4}. Suriin ang halaga at pera, pagkatapos ay kumpirmahin ang presyo. Walang na-book."
 "KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.","KMR-RATE-002: Ang {0} {1} ay {2} kada gabi, habang ang nakalathalang presyo ay {3}. Suriin ang halaga at pera, pagkatapos ay kumpirmahin ang presyo. Walang nagawang reserbasyon."
+"KMR-RATE-004: Night {0}'s published price rose; keeping the agreed {1} {2} is a {3}% cut, over the desk's {4}%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed.","KMR-RATE-004: Tumaas ang nakalathalang presyo ng gabi {0}; ang pagpapanatili ng napagkasunduang {1} {2} ay isang {3}% na bawas, na lagpas sa {4}% na limitasyon ng desk. Pipirmahan ito ng manager gamit ang kanilang PIN, o presyuhan ang idinagdag na gabi sa kasalukuyang presyo. Walang nabago."
+Agreed Currency,Napagkasunduang pera
+Agreed Amount,Napagkasunduang halaga
+Agreed Basis,Napagkasunduang batayan ng buwis
+Agreed FX Rate,Napagkasunduang palitan
+Agreed FX Date,Petsa ng napagkasunduang palitan

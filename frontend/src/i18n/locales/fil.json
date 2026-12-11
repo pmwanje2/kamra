@@ -2305,5 +2305,19 @@
   "Group": "Grupo",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Ang pag-alis ay dapat sa araw ng pagdating o pagkatapos nito. Ang pananatili sa parehong araw ay nangangailangan ng taripa para sa paggamit sa araw.",
   "Fewer nights": "Mas kaunting gabi",
-  "More nights": "Mas maraming gabi"
+  "More nights": "Mas maraming gabi",
+  "Agreed rate": "Napagkasunduang presyo",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Napagkasunduan: {amount} ({basis}) @ {rate} = {home}; nakalathala {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Napagkasunduan: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Napagkasunduan: {amount} @ {rate} = {home}; nakalathala {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Napagkasunduan: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Napagkasunduan: {amount} ({basis}); nakalathala {published}",
+  "Agreed: {amount} ({basis})": "Napagkasunduan: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Napagkasunduan: {amount}; nakalathala {published}",
+  "Agreed: {amount}": "Napagkasunduan: {amount}",
+  "Added nights": "Mga idinagdag na gabi",
+  "published {published}, discount {discount}": "nakalathala {published}, diskwento {discount}",
+  "Carry agreed price": "Panatilihin ang napagkasunduang presyo",
+  "When a desk-agreed stay is extended": "Kapag pinahaba ang pananatiling may presyong napagkasunduan sa desk",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Panatilihin ang napagkasunduang presyo: pinananatili ng mga idinagdag na gabi ang napagkasunduang presyo kada gabi (hindi kailanman mas mataas sa nakalathalang presyo) at sinusuri laban sa limitasyon ng diskwento ng front desk; ang mas malaking bawas ay nangangailangan ng PIN ng manager. Kasalukuyang presyo: sinisingil ang mga idinagdag na gabi sa kasalukuyang nakalathalang taripa at ipinapakita para sa kumpirmasyon."
 }

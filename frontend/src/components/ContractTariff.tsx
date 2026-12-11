@@ -1,6 +1,6 @@
-import type { ContractTariff, ReferenceCurrency, TariffReference } from "../lib/api"
+import type { AddedNightPreview, AgreedTerms, ContractTariff, ReferenceCurrency, TariffReference } from "../lib/api"
 import { t, useT } from "../lib/i18n"
-import { activeMoneyLocale, moneyDigits } from "../lib/money"
+import { activeMoneyLocale, moneyDigits, taxLabel } from "../lib/money"
 
 export function currencyText(currency: string, amount: number, locale: string, decimals?: number) {
   const digits = moneyDigits(currency, decimals)
@@ -143,4 +143,179 @@ export function TariffRoomTotal({ tariff, nights, agreedRate, locale }: {
     home: currencyText(tariff.property_currency, own ? own.reduce((sum, night) => sum + night.agreed_rate, 0)
       : agreedRate * Math.max(1, nights), locale),
   })}</span>
+}
+
+function resolveAgreedTerms(stay: TariffReference): AgreedTerms | null {
+  if (stay.desk_agreed?.currency && Number.isFinite(stay.desk_agreed.amount) && stay.desk_agreed.amount > 0) {
+    return stay.desk_agreed
+  }
+  if (stay.agreed_override?.currency && Number.isFinite(stay.agreed_override.amount) && stay.agreed_override.amount > 0) {
+    return stay.agreed_override
+  }
+  if (stay.agreed_currency && stay.agreed_amount != null && Number.isFinite(stay.agreed_amount) && stay.agreed_amount > 0) {
+    return {
+      currency: stay.agreed_currency,
+      amount: stay.agreed_amount,
+      basis: stay.agreed_basis ?? null,
+      fx_rate: stay.agreed_fx_rate ?? null,
+      fx_date: stay.agreed_fx_date ?? null,
+      home_amount: stay.agreed_rate ?? null,
+    }
+  }
+  return null
+}
+
+/** Persisted desk-agreed or manager-agreed rate terms on Reservation Detail & Folio View (P1-01, P2-03). */
+export function AgreedTermsNote({
+  stay,
+  home,
+  taxName,
+  className = "mb-3",
+}: {
+  stay: TariffReference
+  home: string
+  taxName?: string
+  className?: string
+}) {
+  const { t } = useT()
+  const terms = resolveAgreedTerms(stay)
+  if (!terms) return null
+  const locale = activeMoneyLocale()
+  const cur = terms.currency
+  const amountText = currencyText(cur, terms.amount, locale)
+  const resolvedTax = taxName || taxLabel() || "VAT"
+  const basisText =
+    terms.basis === "net"
+      ? t("excl. {tax}", { tax: resolvedTax })
+      : terms.basis === "gross"
+        ? t("incl. {tax}", { tax: resolvedTax })
+        : ""
+  const fxRate = Number(terms.fx_rate ?? 0)
+  const isForeign = Boolean(cur && home && cur !== home && Number.isFinite(fxRate) && fxRate > 0)
+  const homeAmount =
+    terms.home_amount != null && Number.isFinite(terms.home_amount)
+      ? terms.home_amount
+      : isForeign
+        ? terms.amount * fxRate
+        : terms.amount
+  const published =
+    terms.published_home != null && Number.isFinite(terms.published_home) && terms.published_home > 0
+      ? terms.published_home
+      : stay.desk_agreed && stay.agreed_rate != null && stay.agreed_rate > 0
+        ? stay.agreed_rate
+        : null
+  const publishedText = published != null && home ? currencyText(home, published, locale) : ""
+  const homeText = home ? currencyText(home, homeAmount, locale) : ""
+
+  let line: string
+  if (isForeign && homeText) {
+    const rateText = formatFxRate(fxRate, locale)
+    if (basisText && publishedText) {
+      line = t("Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}", {
+        amount: amountText,
+        basis: basisText,
+        rate: rateText,
+        home: homeText,
+        published: publishedText,
+      })
+    } else if (basisText) {
+      line = t("Agreed: {amount} ({basis}) @ {rate} = {home}", {
+        amount: amountText,
+        basis: basisText,
+        rate: rateText,
+        home: homeText,
+      })
+    } else if (publishedText) {
+      line = t("Agreed: {amount} @ {rate} = {home}; published {published}", {
+        amount: amountText,
+        rate: rateText,
+        home: homeText,
+        published: publishedText,
+      })
+    } else {
+      line = t("Agreed: {amount} @ {rate} = {home}", {
+        amount: amountText,
+        rate: rateText,
+        home: homeText,
+      })
+    }
+  } else if (basisText && publishedText) {
+    line = t("Agreed: {amount} ({basis}); published {published}", {
+      amount: amountText,
+      basis: basisText,
+      published: publishedText,
+    })
+  } else if (basisText) {
+    line = t("Agreed: {amount} ({basis})", {
+      amount: amountText,
+      basis: basisText,
+    })
+  } else if (publishedText) {
+    line = t("Agreed: {amount}; published {published}", {
+      amount: amountText,
+      published: publishedText,
+    })
+  } else {
+    line = t("Agreed: {amount}", { amount: amountText })
+  }
+
+  return (
+    <p
+      data-agreed-terms
+      className={`${className} rounded-lg border border-line bg-subtle/50 px-3 py-2 text-sm text-ink tabular-nums`}
+    >
+      {line}
+    </p>
+  )
+}
+
+/** Per-added-night breakdown in Amend Stay preview showing Agreed rate vs Current rate (P1-03). */
+export function AddedNightsPreview({
+  addedNights,
+  policy,
+  formatMoney,
+}: {
+  addedNights?: AddedNightPreview[] | null
+  policy?: "Carry agreed price" | "Current rate" | null
+  formatMoney: (amount: number) => string
+}) {
+  const { t } = useT()
+  if (!addedNights || addedNights.length === 0) return null
+  return (
+    <div
+      data-added-nights-preview
+      className="space-y-1.5 rounded-lg border border-line bg-subtle/40 px-3 py-2 text-xs text-ink"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+        <span>{t("Added nights")}</span>
+        {policy && <span className="text-muted-ink">{t(policy)}</span>}
+      </div>
+      <ul className="space-y-1">
+        {addedNights.map((night) => {
+          const basisLabel = night.basis === "agreed" ? t("Agreed rate") : t("Current rate")
+          return (
+            <li key={night.date} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 tabular-nums">
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium">{night.date}</span>
+                <span className="rounded bg-surface px-1.5 py-0.5 text-[11px] text-secondary-ink border border-line">
+                  {basisLabel}
+                </span>
+              </span>
+              <span className="text-end">
+                <span className="font-medium">{formatMoney(night.applied_rate)}</span>
+                {night.discount > 0 && (
+                  <span className="ms-1.5 text-muted-ink">
+                    ({t("published {published}, discount {discount}", {
+                      published: formatMoney(night.published_rate),
+                      discount: formatMoney(night.discount),
+                    })})
+                  </span>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
 }

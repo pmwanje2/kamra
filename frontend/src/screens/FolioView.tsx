@@ -7,7 +7,7 @@ import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetter
 import { PriorSystemAdvance, usePostedReceipt } from "../components/DepositPanel"
 import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
 import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
-import { currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
+import { AgreedTermsNote, currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
 import RowCorrection from "../components/RowCorrection"
 import { FiscalDocument, type Fiscal } from "../components/FiscalDocument"
 import FolioWindowTabs, { type FolioWindowTabItem } from "../components/FolioWindowTabs"
@@ -1587,6 +1587,7 @@ function LiveFolioView() {
               )}
             </div>
           )}
+          <AgreedTermsNote stay={stay} home={docCurrency} taxName={property.tax_label || taxLabel()} />
           <StayRateNote stay={stay} home={docCurrency} reference={stay.reference_currency} />
           <ReferenceCurrencyNote reference={stay.reference_currency} />
           <dl className="mb-6 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">

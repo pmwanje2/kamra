@@ -8158,5 +8158,18 @@
   "Confirm correction": "Confirmar corrección",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "La salida debe ser en la fecha de llegada o después. Las estancias del mismo día requieren una tarifa de uso diurno.",
   "Fewer nights": "Menos noches",
-  "More nights": "Más noches"
+  "More nights": "Más noches",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Acordado: {amount} ({basis}) @ {rate} = {home}; publicado {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Acordado: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Acordado: {amount} @ {rate} = {home}; publicado {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Acordado: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Acordado: {amount} ({basis}); publicado {published}",
+  "Agreed: {amount} ({basis})": "Acordado: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Acordado: {amount}; publicado {published}",
+  "Agreed: {amount}": "Acordado: {amount}",
+  "Added nights": "Noches añadidas",
+  "published {published}, discount {discount}": "publicado {published}, descuento {discount}",
+  "Carry agreed price": "Mantener el precio acordado",
+  "When a desk-agreed stay is extended": "Cuando se amplía una estancia con tarifa acordada en recepción",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Mantener el precio acordado: las noches añadidas conservan la tarifa acordada por noche (nunca por encima de la tarifa publicada) y se validan contra el límite de descuento de recepción; un recorte mayor requiere el PIN de un gerente. Tarifa actual: las noches añadidas se facturan a la tarifa publicada vigente y se muestran para confirmación."
 }

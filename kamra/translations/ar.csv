@@ -3398,3 +3398,9 @@ Supervisor PIN is required to reverse an audited night.,يلزم رمز PIN لل
 Confirm the nightly rate,تأكيد السعر الليلي
 "KMR-RATE-002: {0} {1} is {2} a night, {3}% from the published {4}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002: المبلغ {0} {1} يعادل {2} لليلة، بفارق {3}% عن السعر المنشور {4}. تحقق من المبلغ والعملة ثم أكّد السعر. لم يتم إنشاء أي حجز.
 "KMR-RATE-002: {0} {1} is {2} a night, while the published rate is {3}. Check the amount and currency, then confirm the rate. Nothing was booked.",KMR-RATE-002: {0} {1} يعادل {2} لليلة الواحدة، بينما السعر المنشور هو {3}. راجع المبلغ والعملة ثم أكّد السعر. لم يتم إنشاء أي حجز.
+"KMR-RATE-004: Night {0}'s published price rose; keeping the agreed {1} {2} is a {3}% cut, over the desk's {4}%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed.",KMR-RATE-004: ارتفع السعر المنشور لليلة {0}؛ الإبقاء على السعر المتفق عليه {1} {2} يمثل خصماً بنسبة {3}%، وهو يتجاوز حد الاستقبال البالغ {4}%. يعتمد المدير ذلك برمز PIN الخاص به، أو تُسعّر الليلة المضافة بالسعر الحالي. لم يتغير شيء.
+Agreed Currency,العملة المتفق عليها
+Agreed Amount,المبلغ المتفق عليه
+Agreed Basis,أساس الضريبة المتفق عليه
+Agreed FX Rate,سعر الصرف المتفق عليه
+Agreed FX Date,تاريخ سعر الصرف المتفق عليه

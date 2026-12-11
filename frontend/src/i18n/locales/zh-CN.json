@@ -8091,5 +8091,19 @@
   "Confirm correction": "确认更正",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "离店日期必须在入住日期当天或之后。当日入住需要钟点房房价。",
   "Fewer nights": "减少晚数",
-  "More nights": "增加晚数"
+  "More nights": "增加晚数",
+  "Agreed rate": "协议房价",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "协议价：{amount}（{basis}）@ {rate} = {home}；公布价 {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "协议价：{amount}（{basis}）@ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "协议价：{amount} @ {rate} = {home}；公布价 {published}",
+  "Agreed: {amount} @ {rate} = {home}": "协议价：{amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "协议价：{amount}（{basis}）；公布价 {published}",
+  "Agreed: {amount} ({basis})": "协议价：{amount}（{basis}）",
+  "Agreed: {amount}; published {published}": "协议价：{amount}；公布价 {published}",
+  "Agreed: {amount}": "协议价：{amount}",
+  "Added nights": "新增房晚",
+  "published {published}, discount {discount}": "公布价 {published}，折扣 {discount}",
+  "Carry agreed price": "延续协议价",
+  "When a desk-agreed stay is extended": "当前台协议价住宿延期时",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "延续协议价：新增房晚保留协议每晚房价（绝不高于公布房价），并按前台折扣上限校验；超出上限需经理 PIN 批准。当前房价：新增房晚按当前公布房价计费并展示以供确认。"
 }

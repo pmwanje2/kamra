@@ -1122,8 +1122,29 @@ class Reservation(Document):
 				cur_snap = frappe.parse_json(self.contract_tariff) if isinstance(self.contract_tariff, str) else self.contract_tariff
 				prev_parsed = frappe.parse_json(prev_snap) if isinstance(prev_snap, str) else (prev_snap or {})
 				if isinstance(cur_snap, dict) and "agreed_override" in cur_snap and isinstance(prev_parsed, dict):
-					self.contract_tariff = {**prev_parsed, "agreed_override": cur_snap["agreed_override"]}
+					base = {k: v for k, v in prev_parsed.items() if k != "desk_agreed"}
+					self.contract_tariff = {**base, "agreed_override": cur_snap["agreed_override"]}
+					from kamra.fixed_rate import stamp_agreed_fields
+					stamp_agreed_fields(self, cur_snap["agreed_override"])
 					return
+			desk_update = self.flags.get("kamra_desk_agreed_update")
+			if isinstance(desk_update, dict):
+				from kamra.fixed_rate import stamp_agreed_fields
+				prev_parsed = frappe.parse_json(prev_snap) if isinstance(prev_snap, str) else (prev_snap or {})
+				if not isinstance(prev_parsed, dict):
+					prev_parsed = {}
+				if desk_update.get("clear"):
+					cleaned = {k: v for k, v in prev_parsed.items() if k != "desk_agreed"}
+					self.contract_tariff = cleaned or None
+					stamp_agreed_fields(self, cleaned.get("agreed_override"))
+				elif isinstance(desk_update.get("terms"), dict):
+					base = {k: v for k, v in prev_parsed.items() if k != "agreed_override"}
+					self.contract_tariff = {**base, "desk_agreed": desk_update["terms"]}
+					stamp_agreed_fields(self, desk_update["terms"])
+				if previous:
+					self.reprice_contract_nights(previous.get("check_in_date"), previous.get("check_out_date"),
+						booked_agreed_rate=previous.get("agreed_rate"))
+				return
 			self.contract_tariff = prev_snap
 			if previous:
 				self.reprice_contract_nights(previous.get("check_in_date"), previous.get("check_out_date"),
@@ -1747,8 +1768,10 @@ class Reservation(Document):
 
 	def restore_contract_discount_base(self, snapshot: dict) -> None:
 		"""Replace a foreign fixed override with the stay's frozen tariff."""
+		from kamra.fixed_rate import stamp_agreed_fields
 		self.agreed_rate = snapshot["agreed_rate"]
 		self.contract_tariff = {key: value for key, value in snapshot.items() if key != "agreed_override"}
+		stamp_agreed_fields(self, self.contract_tariff.get("desk_agreed"))
 		self.fixed_rate = 0
 		self.flags.kamra_restore_contract_rate = True
 

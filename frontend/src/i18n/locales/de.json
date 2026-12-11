@@ -1605,5 +1605,19 @@
   "Group": "Gruppe",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Die Abreise muss am Anreisetag oder später liegen. Aufenthalte am selben Tag erfordern einen Tagesaufenthaltstarif.",
   "Fewer nights": "Weniger Nächte",
-  "More nights": "Mehr Nächte"
+  "More nights": "Mehr Nächte",
+  "Agreed rate": "Vereinbarter Preis",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Vereinbart: {amount} ({basis}) @ {rate} = {home}; veröffentlicht {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "Vereinbart: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "Vereinbart: {amount} @ {rate} = {home}; veröffentlicht {published}",
+  "Agreed: {amount} @ {rate} = {home}": "Vereinbart: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "Vereinbart: {amount} ({basis}); veröffentlicht {published}",
+  "Agreed: {amount} ({basis})": "Vereinbart: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "Vereinbart: {amount}; veröffentlicht {published}",
+  "Agreed: {amount}": "Vereinbart: {amount}",
+  "Added nights": "Hinzugefügte Nächte",
+  "published {published}, discount {discount}": "veröffentlicht {published}, Rabatt {discount}",
+  "Carry agreed price": "Vereinbarten Preis beibehalten",
+  "When a desk-agreed stay is extended": "Wenn ein an der Rezeption vereinbarter Aufenthalt verlängert wird",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "Vereinbarten Preis beibehalten: Hinzugefügte Nächte behalten den vereinbarten Nachtpreis (niemals über dem veröffentlichten Preis) und werden gegen das Rabattlimit der Rezeption geprüft; ein höherer Nachlass erfordert die PIN einer Führungskraft. Aktueller Preis: Hinzugefügte Nächte werden zum aktuell veröffentlichten Tarif berechnet und zur Bestätigung angezeigt."
 }

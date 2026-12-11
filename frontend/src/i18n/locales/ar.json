@@ -8122,5 +8122,18 @@
   "Confirm correction": "تأكيد التصحيح",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "يجب أن يكون تاريخ المغادرة في يوم الوصول أو بعده. تتطلب الإقامات في اليوم نفسه سعر استخدام نهاري.",
   "Fewer nights": "ليالٍ أقل",
-  "More nights": "ليالٍ أكثر"
+  "More nights": "ليالٍ أكثر",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "المتفق عليه: {amount} ({basis}) @ {rate} = {home}؛ المنشور {published}",
+  "Agreed: {amount} ({basis}) @ {rate} = {home}": "المتفق عليه: {amount} ({basis}) @ {rate} = {home}",
+  "Agreed: {amount} @ {rate} = {home}; published {published}": "المتفق عليه: {amount} @ {rate} = {home}؛ المنشور {published}",
+  "Agreed: {amount} @ {rate} = {home}": "المتفق عليه: {amount} @ {rate} = {home}",
+  "Agreed: {amount} ({basis}); published {published}": "المتفق عليه: {amount} ({basis})؛ المنشور {published}",
+  "Agreed: {amount} ({basis})": "المتفق عليه: {amount} ({basis})",
+  "Agreed: {amount}; published {published}": "المتفق عليه: {amount}؛ المنشور {published}",
+  "Agreed: {amount}": "المتفق عليه: {amount}",
+  "Added nights": "الليالي المضافة",
+  "published {published}, discount {discount}": "المنشور {published}، الخصم {discount}",
+  "Carry agreed price": "الاحتفاظ بالسعر المتفق عليه",
+  "When a desk-agreed stay is extended": "عند تمديد إقامة بسعر متفق عليه من الاستقبال",
+  "Carry agreed price: added nights keep the agreed nightly price (never above the published rate) and are checked against the front desk's discount limit; a deeper cut needs a manager's PIN. Current rate: added nights bill at the current published tariff and are shown for confirmation.": "الاحتفاظ بالسعر المتفق عليه: تحتفظ الليالي المضافة بالسعر الليلي المتفق عليه (وليس أعلى من السعر المنشور أبداً) وتُفحص مقابل حد خصم الاستقبال؛ ويتطلب الخصم الأكبر رمز PIN من المدير. السعر الحالي: تُحتسب الليالي المضافة بالتعرفة المنشورة الحالية وتُعرض للتأكيد."
 }

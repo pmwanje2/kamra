@@ -31,6 +31,9 @@ import CheckInDialog from "../components/CheckInDialog"
 import CancelPanel from "../components/CancelPanel"
 import RoomChangeDialog from "../components/RoomChangeDialog"
 import BilledNightsPreview from "../components/BilledNightsPreview"
+import { AddedNightsPreview } from "../components/ContractTariff"
+import SupervisorSignOff, { SignOffReasons } from "../components/SupervisorSignOff"
+import { supervisorArgs } from "../lib/reservationDiscount"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { formatHoldExpiryForServer, formatHoldUntil, formatLocalDateTimeInput } from "../lib/quickReservation"
 import { TapeUnassignedDock, type UnassignedBooking } from "../components/TapeUnassignedDock"
@@ -273,6 +276,8 @@ export default function TapeChart() {
   const [previewVersion, setPreviewVersion] = useState(0)
   const [staleBillMessage, setStaleBillMessage] = useState<string | null>(null)
   const [reversalPin, setReversalPin] = useState("")
+  const [dateSupervisor, setDateSupervisor] = useState("")
+  const [datePin, setDatePin] = useState("")
   const previewReqSeq = useRef(0)
   const lastPreviewKey = useRef("")
   const [extendOpen, setExtendOpen] = useState(false)
@@ -529,6 +534,8 @@ export default function TapeChart() {
       .then((p) => {
         if (seq !== previewReqSeq.current) return
         setDatePreview(p)
+        setDatePin("")
+        if (p.supervisors?.length === 1) setDateSupervisor(p.supervisors[0].user)
       })
       .catch((e) => {
         if (seq === previewReqSeq.current) setError(serverError(e))
@@ -540,6 +547,9 @@ export default function TapeChart() {
   }, [sel, datesOpen, draft.check_in, draft.check_out, previewVersion])
 
   const tapeBilledNights = datePreview?.billed_nights ?? null
+  const tapeDateGov = datePreview?.discount_governance ?? null
+  const tapeDateSignOff = supervisorArgs(tapeDateGov, dateSupervisor, datePin)
+  const tapeDateSigned = !tapeDateGov?.needs_supervisor || !!tapeDateSignOff.supervisor_user
   const tapeReversalBlocked = Boolean(tapeBilledNights?.blocked?.length)
   const tapeReversalAudited = Boolean(
     tapeBilledNights && !tapeReversalBlocked && tapeBilledNights.requires?.supervisor,
@@ -881,9 +891,11 @@ export default function TapeChart() {
   }, [data, quickAssign])
 
   async function confirmDates() {
-    if (!sel || !datePreview || tapeReversalBlocked || tapeReversalAudited) return
+    if (!sel || !datePreview || tapeReversalBlocked || tapeReversalAudited || !tapeDateSigned) return
     const enteredPin = reversalPin.trim()
+    const signOff = tapeDateSignOff
     setReversalPin("")
+    setDatePin("")
     setBusy(true)
     setError(null)
     setStaleBillMessage(null)
@@ -892,6 +904,7 @@ export default function TapeChart() {
         await ensureUnlocked()
       }
       await amendStay(sel.name, draft.check_in, draft.check_out, datePreview.needs_confirmation ? 1 : 0, {
+        ...signOff,
         ...(tapeBilledNights ? { confirm_reversal: tapeBilledNights.token } : {}),
         ...(enteredPin ? { pin: enteredPin } : {}),
       })
@@ -1947,6 +1960,23 @@ export default function TapeChart() {
                     {staleBillMessage}
                   </p>
                 )}
+                {datesChanged && datesValid && datePreview?.added_nights && datePreview.added_nights.length > 0 && (
+                  <AddedNightsPreview
+                    addedNights={datePreview.added_nights}
+                    policy={datePreview.extension_rate_policy}
+                    formatMoney={money}
+                  />
+                )}
+                {datesChanged && datesValid && tapeDateGov?.needs_supervisor && (
+                  <SupervisorSignOff
+                    reason={tapeDateGov.refusal_message || <SignOffReasons gov={tapeDateGov} />}
+                    supervisors={datePreview?.supervisors ?? tapeDateGov.supervisors}
+                    supervisor={dateSupervisor}
+                    pin={datePin}
+                    onSupervisor={setDateSupervisor}
+                    onPin={setDatePin}
+                  />
+                )}
                 {datesChanged && datesValid && tapeBilledNights && (
                   <BilledNightsPreview
                     plan={tapeBilledNights}
@@ -1989,6 +2019,7 @@ export default function TapeChart() {
                         !datesChanged ||
                         !datesValid ||
                         !datePreview ||
+                        !tapeDateSigned ||
                         (tapeReversalNeedsPin && !reversalPin.trim())
                       }
                       onClick={() => void confirmDates()}
