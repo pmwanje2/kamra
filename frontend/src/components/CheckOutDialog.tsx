@@ -982,7 +982,9 @@ export default function CheckOutDialog(props: {
               {t("Your browser blocked a receipt window. Use Print receipt below.")}
             </p>
           )}
-          {!(checkedOut && current === "invoice") && posted.rows.length > 0 && (
+          {(!(checkedOut && current === "invoice") ||
+            (posted.popupBlocked && !ctx.folios.some((f) => f.side !== "group" && (f.receipts?.length ?? 0) > 0))) &&
+            posted.rows.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               {posted.rows.map((row) => (
                 <a
@@ -1952,7 +1954,7 @@ export default function CheckOutDialog(props: {
                           )}
                           {f.status === "Closed" && (f.fiscal_is_final || (!f.fiscal_state && f.accounting_invoice_resolved)) &&
                             <CheckoutEmail folio={f.folio} />}
-                          <details>
+                          <details open={posted.popupBlocked && (f.receipts?.length ?? 0) > 0}>
                             <summary>{t("Receipts ({n})", {n: f.receipts?.length ?? 0})}</summary>
                             {f.receipts?.map(row => <a className="block text-accent-ink underline" key={row.payment}
                               href={receiptPath(f.folio, row.payment)} target="_blank" rel="noreferrer">

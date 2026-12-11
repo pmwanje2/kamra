@@ -8055,7 +8055,6 @@
   "total rooms": "total de quartos",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "Vendidos do total de quartos no quadro (inclui quartos fora de ordem)",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} quartos no total ({occupancy}%)",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} quartos no total ({sellable} vendáveis, {occupancy}%)",
   "Night of {stay} · posted {posted}": "Noite de {stay} · lançado em {posted}",
   "ERP invoice": "Fatura ERP",
   "FDN {fdn}": "FDN {fdn}"

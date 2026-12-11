@@ -860,9 +860,13 @@ function LiveFolioView() {
     })
   }
 
+  function closeMoreMenu() {
+    if (moreMenuRef.current) moreMenuRef.current.open = false
+  }
+
   function advanceBill() {
     if (!stayRes) return
-    if (moreMenuRef.current) moreMenuRef.current.open = false
+    closeMoreMenu()
     setShowAdvanceBill(true)
   }
 
@@ -1001,6 +1005,7 @@ function LiveFolioView() {
     !["Checked In", "Checked Out", "Cancelled", "No Show"].includes(stay.status) && folio.charges.length === 0
   const prints = doc?.reprint ?? doc?.prints ?? 0
   const printFolio = <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} onClick={async () => {
+    closeMoreMenu()
     setBusy(true)
     try {
       if (isFinal) {
@@ -1171,7 +1176,12 @@ function LiveFolioView() {
           {isFinal && invoice && <BillingActions key={folio.name} folio={folio.name} documents={[invoice]} />}
           {open && stay.reservation && <details ref={moreMenuRef} className="relative">
             <summary className="cursor-pointer rounded-lg border border-control px-3 py-1.5 text-sm">{t("More")}</summary>
-            <div className="absolute end-0 top-full z-30 mt-1 flex flex-col gap-1 whitespace-nowrap rounded-lg border border-line bg-surface p-1.5 shadow-lg">
+            <div
+              className="absolute end-0 top-full z-30 mt-1 flex flex-col gap-1 whitespace-nowrap rounded-lg border border-line bg-surface p-1.5 shadow-lg"
+              onClick={(e) => {
+                if ((e.target as HTMLElement | null)?.closest("button, a")) closeMoreMenu()
+              }}
+            >
               {preArrival && printFolio}
               <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} id={ADVANCE_BILL_ACTION}
                 title={t("Post future room & tax ahead of night audit")}

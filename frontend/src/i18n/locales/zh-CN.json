@@ -8131,7 +8131,6 @@
   "total rooms": "总房数",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "已售房数占房态图总房数（含维修停用房）",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} 总房数（{occupancy}%）",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} 总房数（可售 {sellable} 间，{occupancy}%）",
   "Night of {stay} · posted {posted}": "{stay} 房晚 · 入账日期 {posted}",
   "ERP invoice": "ERP 发票",
   "FDN {fdn}": "税控编号 {fdn}"

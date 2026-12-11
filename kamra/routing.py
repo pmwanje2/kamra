@@ -116,7 +116,8 @@ def matching(reservation: str, charge_type: str, code: str | None, day, *, for_u
 	return None
 
 
-def target(ri, res, *, for_update=False, resolve_window=None) -> str | None:
+def target(ri, res, *, for_update=False, resolve_window=None,
+           charge_type: str | None = None, transaction_code: str | None = None) -> str | None:
 	"""The open folio the instruction sends charges to, or None when its
 	target cannot take them now (the other room is not in house, the group
 	is cancelled)."""
@@ -124,6 +125,11 @@ def target(ri, res, *, for_update=False, resolve_window=None) -> str | None:
 	resolve_window = resolve_window or fm.window_folio
 	window = cint(ri.target_window) or 1
 	if ri.target_type == "Window":
+		if resolve_window is fm.window_folio:
+			return resolve_window(
+				reservation=res.name, window_no=window, for_update=for_update,
+				charge_type=charge_type, transaction_code=transaction_code,
+			)
 		return resolve_window(reservation=res.name, window_no=window, for_update=for_update)
 	if ri.target_type == "Room":
 		other = frappe.db.get_value("Reservation", ri.target_reservation,
@@ -171,7 +177,8 @@ def route(reservation, charge_type: str, amount=None, posting_date=None, *,
 		from kamra.business_date import get_business_date
 		posting_date = get_business_date(res.property)
 	day = getdate(posting_date)
-	ri = matching(res.name, charge_type, line_code(charge_type, transaction_code), day, for_update=for_update)
+	resolved_code = line_code(charge_type, transaction_code)
+	ri = matching(res.name, charge_type, resolved_code, day, for_update=for_update)
 	if not ri:
 		return None
 
@@ -180,7 +187,10 @@ def route(reservation, charge_type: str, amount=None, posting_date=None, *,
 	def window_1():
 		return [_part(resolve_window(reservation=res.name, window_no=1, for_update=for_update), amount, None)]
 
-	dst = target(ri, res, for_update=for_update, resolve_window=resolve_window)
+	dst = target(
+		ri, res, for_update=for_update, resolve_window=resolve_window,
+		charge_type=charge_type, transaction_code=resolved_code,
+	)
 	if not dst:
 		return window_1()
 	kind = ri.limit_type or "None"
@@ -528,6 +538,24 @@ def routing_options(property: str, reservation: str | None = None) -> dict:
 	}
 
 
+def _routing_instruction_company_pays(ri, res_info) -> bool:
+	"""True iff `res_info`'s corporate billing policy covers at least one charge
+	routed by `ri`."""
+	from kamra.folio import _company_pays, _stay_company_policy_pays
+
+	if not _stay_company_policy_pays(res_info, res_info.property):
+		return False
+	if cint(ri.all_codes):
+		return True
+	for row in ri.get("codes") or []:
+		tc = row.get("transaction_code") or None
+		ct = (row.get("charge_type") or None) or (code_charge_type(tc) if tc else None)
+		code = tc or (line_code(ct, None) if ct else None)
+		if ct and _company_pays(res_info.company, ct, res_info.property, code):
+			return True
+	return False
+
+
 @frappe.whitelist(methods=["POST"])
 @require_roles("Front Desk", "Finance", "Hotel Admin")
 def save_routing_instruction(data) -> dict:
@@ -635,8 +663,13 @@ def save_routing_instruction(data) -> dict:
 
 	if (doc.reservation and doc.target_type == "Window"
 			and cint(doc.target_window) >= 2 and not cint(doc.disabled)):
-		company = frappe.db.get_value("Reservation", doc.reservation, "company")
-		if company:
+		res_info = frappe.db.get_value(
+			"Reservation", doc.reservation,
+			["name", "property", "status", "company", "group_booking", "pays_own_charges"],
+			as_dict=True,
+		)
+		if (res_info and res_info.status in ("Confirmed", "Checked In")
+				and res_info.company and _routing_instruction_company_pays(doc, res_info)):
 			from kamra.folio import window_folio
 			if not window_folio(reservation=doc.reservation, window_no=cint(doc.target_window),
 			                    existing_only=True):
@@ -653,6 +686,24 @@ def save_routing_instruction(data) -> dict:
 		rationale=f"Saved routing {doc.name} -> {doc.target_type} W{doc.target_window or 1}",
 	)
 	return _serialize_instruction(doc)
+
+
+def _routing_instruction_company_pays(ri, res_info) -> bool:
+	"""True iff `res_info`'s corporate billing policy covers at least one charge
+	routed by `ri`."""
+	from kamra.folio import _company_pays, _stay_company_policy_pays
+
+	if not _stay_company_policy_pays(res_info, res_info.property):
+		return False
+	if cint(ri.all_codes):
+		return True
+	for row in ri.get("codes") or []:
+		tc = row.get("transaction_code") or None
+		ct = (row.get("charge_type") or None) or (code_charge_type(tc) if tc else None)
+		code = tc or (line_code(ct, None) if ct else None)
+		if ct and _company_pays(res_info.company, ct, res_info.property, code):
+			return True
+	return False
 
 
 @frappe.whitelist(methods=["POST"])

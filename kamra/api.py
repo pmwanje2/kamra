@@ -16465,7 +16465,7 @@ def latest_folio_proforma(folio: str):
 	def fields(source, keys):
 		return {key: source.get(key) for key in keys}
 
-	line_fields = ("posting_date", "description", "charge_type", "total")
+	line_fields = ("posting_date", "stay_date", "description", "charge_type", "total")
 	bill = inv["folio"]
 	return {"proforma": row.name, "issued_on": str(row.generated_on)[:10], "invoice": {
 		"property": inv["property"], "guest": {"name": inv["guest"]["name"]},

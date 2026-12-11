@@ -2357,7 +2357,6 @@
   "total rooms": "kabuuang kuwarto",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "Nabenta mula sa kabuuang kuwarto sa tsart (kasama ang mga Out of Order)",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} kabuuang kuwarto ({occupancy}%)",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} kabuuang kuwarto ({sellable} maibebenta, {occupancy}%)",
   "Night of {stay} · posted {posted}": "Gabi ng {stay} · nai-post noong {posted}",
   "ERP invoice": "ERP invoice",
   "FDN {fdn}": "FDN {fdn}"

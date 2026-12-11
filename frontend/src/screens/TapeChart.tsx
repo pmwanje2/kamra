@@ -1260,42 +1260,27 @@ export default function TapeChart() {
                       {t("total rooms")}
                     </span>
                   </div>
-                  {(() => {
-                    const oooOnChart = (data?.rooms ?? []).filter(
-                      (r) => r.housekeeping_status === "Out of Order",
-                    ).length
-                    return data?.position?.map((p) => {
-                      const sellableOnChart = Math.max(0, p.capacity - oooOnChart)
-                      return (
-                        <div key={p.date} style={{ width: cellW }}
-                          title={[
-                            oooOnChart > 0
-                              ? t("{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)", {
-                                  sold: p.sold,
-                                  capacity: p.capacity,
-                                  sellable: sellableOnChart,
-                                  occupancy: p.occupancy,
-                                })
-                              : t("{sold}/{capacity} total rooms ({occupancy}%)", {
-                                  sold: p.sold,
-                                  capacity: p.capacity,
-                                  occupancy: p.occupancy,
-                                }),
-                            p.limit > p.capacity ? t("can sell to {limit} (overbooking)", { limit: p.limit }) : null,
-                            p.premium_pct ? t("demand premium +{premium}%", { premium: p.premium_pct }) : null,
-                            p.min_rate ? t("hurdle {amount}", { amount: fmtMoney(p.min_rate) }) : null,
-                          ].filter(Boolean).join(" · ")}
-                          className={cn("shrink-0 border-s border-line-subtle px-1 py-1 text-center tabular-nums",
-                            p.overbooked ? "bg-danger-subtle font-bold text-danger-text"
-                              : p.occupancy >= 80 ? "bg-success-subtle font-semibold text-success-ink"
-                                : p.occupancy >= 50 ? "text-warning-text" : "text-muted-ink")}>
-                          {p.sold}/{p.capacity}
-                          {p.premium_pct > 0 && <span className="ms-0.5 text-success-text">▲</span>}
-                          {p.overbooked && translate(" OB")}
-                        </div>
-                      )
-                    })
-                  })()}
+                  {data?.position?.map((p) => (
+                    <div key={p.date} style={{ width: cellW }}
+                      title={[
+                        t("{sold}/{capacity} total rooms ({occupancy}%)", {
+                          sold: p.sold,
+                          capacity: p.capacity,
+                          occupancy: p.occupancy,
+                        }),
+                        p.limit > p.capacity ? t("can sell to {limit} (overbooking)", { limit: p.limit }) : null,
+                        p.premium_pct ? t("demand premium +{premium}%", { premium: p.premium_pct }) : null,
+                        p.min_rate ? t("hurdle {amount}", { amount: fmtMoney(p.min_rate) }) : null,
+                      ].filter(Boolean).join(" · ")}
+                      className={cn("shrink-0 border-s border-line-subtle px-1 py-1 text-center tabular-nums",
+                        p.overbooked ? "bg-danger-subtle font-bold text-danger-text"
+                          : p.occupancy >= 80 ? "bg-success-subtle font-semibold text-success-ink"
+                            : p.occupancy >= 50 ? "text-warning-text" : "text-muted-ink")}>
+                      {p.sold}/{p.capacity}
+                      {p.premium_pct > 0 && <span className="ms-0.5 text-success-text">▲</span>}
+                      {p.overbooked && translate(" OB")}
+                    </div>
+                  ))}
                 </div>
 
                 {data &&

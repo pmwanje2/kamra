@@ -8161,7 +8161,6 @@
   "total rooms": "إجمالي الغرف",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "الغرف المباعة من إجمالي الغرف في الجدول (تشمل الغرف خارج الخدمة)",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} إجمالي الغرف ({occupancy}%)",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} إجمالي الغرف ({sellable} قابلة للبيع، {occupancy}%)",
   "Night of {stay} · posted {posted}": "ليلة {stay} · تاريخ القيد {posted}",
   "ERP invoice": "فاتورة النظام المحاسبي",
   "FDN {fdn}": "الرقم الضريبي {fdn}"

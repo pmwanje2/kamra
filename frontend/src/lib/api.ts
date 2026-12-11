@@ -146,7 +146,6 @@ export function serverError(e: unknown): string {
   // 5xx is an unhandled crash (frappe.throw answers 4xx): the text is internals
   if (!status || status < 500) {
     let firstNonInfo = ""
-    let lastNonInfo = ""
     let coded = ""
     let alertFallback = ""
     let flagged = ""
@@ -177,22 +176,15 @@ export function serverError(e: unknown): string {
             if (indicator === "red" || indicator === "error") {
               flagged = text
               firstNonInfo ||= text
-              lastNonInfo = text
               continue
             }
             const isCoded = codedRefusal.test(text)
-            const title = typeof msg.title === "string" ? msg.title.trim().toLowerCase() : ""
             const isInfo =
               !msg.raise_exception &&
               !isCoded &&
-              (infoIndicators.has(indicator) ||
-                successMsg.test(text) ||
-                (title === "message" && !/^Error:/i.test(text)))
+              (infoIndicators.has(indicator) || successMsg.test(text))
             if (isCoded) coded = text
-            if (!isInfo) {
-              firstNonInfo ||= text
-              lastNonInfo = text
-            }
+            if (!isInfo) firstNonInfo ||= text
           } catch {
             // A malformed entry can precede a valid refusal.
           }
@@ -203,8 +195,8 @@ export function serverError(e: unknown): string {
     }
     if (raising || flagged) return translate(raising || flagged)
     const exception = String(parsed.exception ?? "").trim()
-    if (lastNonInfo && (parsed.exc_type === "MandatoryError" || exception.startsWith("frappe.exceptions.MandatoryError:")))
-      return translate(lastNonInfo)
+    if (firstNonInfo && (parsed.exc_type === "MandatoryError" || exception.startsWith("frappe.exceptions.MandatoryError:")))
+      return translate(firstNonInfo)
     if (coded) return translate(coded)
     const exc = htmlToText(exception.replace(/^[\w.]*(?:Error|Exception)(?::\s*|$)/, "")).trim()
     if (exc && !/^[\w.]+$/.test(exc) && !unsafe.test(exc)) return translate(exc)

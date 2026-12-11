@@ -1663,7 +1663,6 @@
   "total rooms": "Gesamtzimmer",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "Verkauft von allen Zimmern im Belegungsplan (einschließlich gesperrter Zimmer)",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} Zimmer gesamt ({occupancy} %)",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} Zimmer gesamt ({sellable} verkaufbar, {occupancy} %)",
   "Night of {stay} · posted {posted}": "Nacht vom {stay} · gebucht am {posted}",
   "ERP invoice": "ERP-Rechnung",
   "FDN {fdn}": "FDN {fdn}"

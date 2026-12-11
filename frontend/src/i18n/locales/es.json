@@ -8197,7 +8197,6 @@
   "total rooms": "habitaciones totales",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "Vendidas del total de habitaciones en el gráfico (incluye fuera de orden)",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} habitaciones totales ({occupancy}%)",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} habitaciones totales ({sellable} vendibles, {occupancy}%)",
   "Night of {stay} · posted {posted}": "Noche del {stay} · contabilizado {posted}",
   "ERP invoice": "Factura ERP",
   "FDN {fdn}": "FDN {fdn}"

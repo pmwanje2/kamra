@@ -1663,7 +1663,6 @@
   "total rooms": "total kamar",
   "Sold out of total rooms on the chart (includes Out of Order rooms)": "Terjual dari total kamar pada bagan (termasuk kamar Out of Order)",
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} total kamar ({occupancy}%)",
-  "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)": "{sold}/{capacity} total kamar ({sellable} layak jual, {occupancy}%)",
   "Night of {stay} · posted {posted}": "Malam {stay} · dicatat {posted}",
   "ERP invoice": "Faktur ERP",
   "FDN {fdn}": "FDN {fdn}"
