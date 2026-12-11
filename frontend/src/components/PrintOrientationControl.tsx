@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import { useT } from "../lib/i18n"
 import {
   effectiveOrientation,
@@ -27,6 +27,7 @@ export function PrintOrientationControl({
 }) {
   const { t } = useT()
   const labelId = useId()
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
   const [choice, setChoice] = useState<PrintOrientation>(() => storedOrientation(reportKey))
 
   useEffect(() => {
@@ -40,11 +41,20 @@ export function PrintOrientationControl({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return
+    let nextIdx: number | null = null
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIdx = (index + 1) % OPTIONS.length
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIdx = (index - 1 + OPTIONS.length) % OPTIONS.length
+    } else if (event.key === "Home") {
+      nextIdx = 0
+    } else if (event.key === "End") {
+      nextIdx = OPTIONS.length - 1
+    }
+    if (nextIdx === null) return
     event.preventDefault()
-    const delta = event.key === "ArrowRight" ? 1 : -1
-    const nextIdx = (index + delta + OPTIONS.length) % OPTIONS.length
     select(OPTIONS[nextIdx].value)
+    buttonRefs.current[nextIdx]?.focus()
   }
 
   const effective = effectiveOrientation(choice, width)
@@ -70,6 +80,9 @@ export function PrintOrientationControl({
             return (
               <button
                 key={opt.value}
+                ref={(el) => {
+                  buttonRefs.current[idx] = el
+                }}
                 type="button"
                 role="radio"
                 aria-checked={checked}

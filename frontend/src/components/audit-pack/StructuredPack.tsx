@@ -192,7 +192,7 @@ export function ProofBridge({ proof, currency }: {proof: Pack; currency: string}
   const rows = proof.bridge_rows ?? fields.filter(([key]) => proof[key] != null)
     .map(([key, name, side]) => ({name, side, amount: proof[key]}))
   return <Table title="Settlement" rows={rows.map((row: Pack) => ({...row, name: t(row.name)}))}
-    fields="name side amount" currency={currency} />
+    fields="name side amount" currency={currency} kindOverrides={{ name: undefined }} />
 }
 
 function OriginalSections({p}: {p: Pack}) {
@@ -358,14 +358,16 @@ function cell(key: string, value: unknown, currency: string, row: Pack, precisio
   }
   return key === "type" ? name(String(value)) : String(value)
 }
-function Table({ title, rows = [], fields, currency, precision, localizedTitle }: {
-  title: string; localizedTitle?: boolean; rows?: Pack[]; fields: string; currency?: string; precision?: number
+function Table({ title, rows = [], fields, currency, precision, localizedTitle, kindOverrides }: {
+  title: string; localizedTitle?: boolean; rows?: Pack[]; fields: string; currency?: string; precision?: number;
+  kindOverrides?: Record<string, "money" | "number" | "date" | "id" | "code" | undefined>
 }) {
   const packCurrency = useContext(Currency)
   if (!rows.length) return null
   const keys = fields.split(" ").filter((k) => rows.some((r) => k in r))
   if (!keys.length) return null
   const dense = keys.length >= 14
+  const kindFor = (k: string) => (kindOverrides && k in kindOverrides ? kindOverrides[k] : fieldKind(k))
   return (
     <div className="audit-block">
       <h4>{localizedTitle ? title : t(title)}</h4>
@@ -374,7 +376,7 @@ function Table({ title, rows = [], fields, currency, precision, localizedTitle }
           <thead>
             <tr>
               {keys.map((k) => (
-                <th key={k} data-kind={fieldKind(k)}>{name(k)}</th>
+                <th key={k} data-kind={kindFor(k)}>{name(k)}</th>
               ))}
             </tr>
           </thead>
@@ -382,7 +384,7 @@ function Table({ title, rows = [], fields, currency, precision, localizedTitle }
             {rows.map((r, i) => (
               <tr key={i}>
                 {keys.map((k) => (
-                  <td key={k} data-kind={fieldKind(k)}>{cell(k, r[k], currency || packCurrency, r, precision)}</td>
+                  <td key={k} data-kind={kindFor(k)}>{cell(k, r[k], currency || packCurrency, r, precision)}</td>
                 ))}
               </tr>
             ))}

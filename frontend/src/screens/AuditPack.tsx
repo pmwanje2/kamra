@@ -1481,8 +1481,10 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   }, [])
 
   const print = (everything: boolean) => {
-    setPrintedAt(new Date())
-    setAll(everything)
+    flushSync(() => {
+      setPrintedAt(new Date())
+      setAll(everything)
+    })
     const pack = data?.pack
     const isStructured = !!pack && pack.version >= 2 && !pack.figures_hidden
     const sel = isStructured && active.startsWith("structured-") ? Number(active.slice(11)) : undefined

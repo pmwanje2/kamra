@@ -232,7 +232,7 @@ def pack_warnings(property, bd, pack, inclusive):
 
 def checked_out_settlements(property, bd):
 	si_expr = "f.sales_invoice" if frappe.get_meta("Folio").has_field("sales_invoice") else "NULL"
-	rows = frappe.db.sql(f"""
+	rows = frappe.db.sql("""
 		SELECT r.name AS reservation,
 		       COALESCE(NULLIF(rm.room_number, ''), r.room) AS room,
 		       r.room AS room_id,
@@ -240,7 +240,7 @@ def checked_out_settlements(property, bd):
 		       COALESCE(r.check_out_business_date,r.check_out_date) AS departure,
 		       IFNULL(r.is_day_use, 0) AS is_day_use,
 		       f.name,
-		       COALESCE(NULLIF(f.invoice_number, ''), {si_expr}) AS invoice_number,
+		       COALESCE(NULLIF(f.invoice_number, ''), """ + si_expr + """) AS invoice_number,
 		       f.tax_total AS tax, f.balance, f.payments_total AS payment,
 		       SUM(CASE WHEN c.charge_type IN ('Room','Rate Adjustment') THEN c.amount ELSE 0 END) AS room_revenue,
 		       SUM(CASE WHEN c.charge_type='Room' THEN c.amount ELSE 0 END) AS room_revenue_base,
