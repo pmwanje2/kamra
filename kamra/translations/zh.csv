@@ -2594,5 +2594,16 @@ Agreed FX Date,协议汇率日期
 Checked-out folio totals do not reconcile,已退房账单合计不平
 Revenue is shown including tax because the ERP tax basis could not be read.,无法读取 ERP 计税依据，收入按含税显示。
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,账单的销售发票缺失或已取消；增值税按物业税率估算。
+Revenue total (net of VAT),收入合计（不含增值税）
+Order total (as rung),订单合计（按录入）
+Outlet sales are reported from ERP POS,营业点销售由 ERP POS 报告
+POS & Outlets,收银与营业点
+Day-use rooms,钟点房间数
+Revenue kind,收入类别
+Net amount,净额
+Source ref,来源单号
+Reversal of,冲销自
+Class,分类
+NC,免单
 KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004：账单余额同时包含汇兑差额（9400）和收款差额（9410）。请由财务手工结算，或先清结收款差额。
 Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,{0} 的结算容差限额无效。请输入正的有限金额或百分比。

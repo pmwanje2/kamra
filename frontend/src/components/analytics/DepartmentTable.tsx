@@ -12,6 +12,7 @@ const allowanceLabels = {
   other: "Other Operated Departments",
   unallocated: "Unallocated allowances",
   prior_day_corrections: "Prior day corrections",
+  closed_bill_credit_notes: "Closed-bill credit notes",
 } as const
 export function DepartmentTable({
   periods,

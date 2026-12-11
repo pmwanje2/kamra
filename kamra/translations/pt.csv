@@ -383,5 +383,16 @@ Agreed FX Date,Data da taxa de câmbio acordada
 Checked-out folio totals do not reconcile,Os totais dos fólios encerrados não conferem
 Revenue is shown including tax because the ERP tax basis could not be read.,A receita é exibida com impostos porque não foi possível ler a base fiscal do ERP.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,A fatura de venda do fólio está ausente ou cancelada; o IVA é estimado pela taxa da propriedade.
+Revenue total (net of VAT),Total da receita (líquido de IVA)
+Order total (as rung),Total do pedido (conforme registrado)
+Outlet sales are reported from ERP POS,As vendas dos pontos de venda são reportadas pelo POS do ERP
+POS & Outlets,PDV e pontos de venda
+Day-use rooms,Quartos de uso diurno
+Revenue kind,Tipo de receita
+Net amount,Valor líquido
+Source ref,Ref. de origem
+Reversal of,Estorno de
+Class,Classe
+NC,Sem cobrança
 KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: O saldo residual do fólio inclui tanto uma diferença de câmbio (9400) quanto uma diferença de pagamento (9410). Liquide manualmente com o Financeiro ou acerte primeiro a diferença de pagamento.
 Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Limite de tolerância de liquidação inválido para {0}. Informe valores ou percentuais positivos e finitos.

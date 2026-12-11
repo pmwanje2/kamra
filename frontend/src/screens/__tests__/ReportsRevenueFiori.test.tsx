@@ -38,7 +38,7 @@ beforeEach(() => {
     }
     if (method.endsWith("budget_vs_actual")) return {
       period: "2026-12", business_date: date, days_elapsed: 8, total_days: 31,
-      rows: [{ metric: "Room Revenue", key: "room_revenue", actual: 99999999, target: 31000 }],
+      rows: [{ metric: "Room Revenue", key: "room_revenue", actual: 99999999, target: 31000, target_full_month: 31000, target_to_date: 8000 }],
     }
     if (method.endsWith("contribution")) return { rows: [] }
     return []
@@ -143,7 +143,7 @@ it("keeps the monthly target editable and saveable after elapsed Flash fails", a
   call.mockImplementation(async (method: string, args: { date?: string }) => {
     if (method.endsWith("budget_vs_actual")) return {
       period: "2026-12", days_elapsed: 8, total_days: 31, has_budget: true,
-      rows: [{ key: "room_revenue", metric: "Room Revenue", target: 31000 }],
+      rows: [{ key: "room_revenue", metric: "Room Revenue", target: 31000, target_full_month: 31000, target_to_date: 8000 }],
     }
     if (method.endsWith("manager_flash") && args.date) throw new Error("Flash offline")
     return method.endsWith("contribution") ? { rows: [] } : flash

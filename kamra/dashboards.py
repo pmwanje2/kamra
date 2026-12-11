@@ -199,6 +199,95 @@ def occupancy_now(property: str, hk: dict) -> dict:
 	        "occupancy_pct": occupancy_pct(counted, sellable)}
 
 
+def room_discrepancies(property: str) -> dict:
+	"""Compare housekeeping Occupied status against physical rooms of active Checked In stays."""
+	rooms = frappe.get_all(
+		"Room",
+		filters={"property": property},
+		fields=["name", "room_number", "occupancy_status"],
+	)
+	by_name = {r.name: r.room_number or r.name for r in rooms}
+	hk_occupied = {r.name for r in rooms if r.occupancy_status == "Occupied"}
+	checked_in = frappe.get_all(
+		"Reservation",
+		filters={"property": property, "status": "Checked In"},
+		fields=["name", "room", "room_type", "sellable_unit"],
+	)
+	in_house: set[str] = set()
+	if checked_in:
+		res_names = [r.name for r in checked_in if r.get("name")]
+		occ_by_res: dict[str, list[str]] = {}
+		if res_names:
+			for row in frappe.get_all(
+				"Reservation Occupied Room",
+				filters={"parent": ("in", res_names)},
+				fields=["parent", "room"],
+			):
+				if row.room and row.room in by_name:
+					occ_by_res.setdefault(row.parent, []).append(row.room)
+
+		unit_names = sorted(
+			{
+				r.sellable_unit
+				for r in checked_in
+				if r.get("sellable_unit") and not occ_by_res.get(r.get("name"))
+			}
+		)
+		unit_members: dict[tuple[str, str], list[str]] = {}
+		if unit_names:
+			for row in frappe.db.sql(
+				"""
+				SELECT u.name AS unit, u.room_type, r.name AS room
+				FROM `tabSellable Unit` u
+				JOIN `tabSellable Unit Room` m ON m.parent = u.name
+				JOIN `tabRoom` r ON r.name = m.room AND r.property = u.property
+				WHERE u.name IN %(units)s
+				  AND u.property = %(p)s
+				  AND u.unit_kind = 'composite'
+				ORDER BY m.idx
+				""",
+				{"units": tuple(unit_names), "p": property},
+				as_dict=True,
+			):
+				unit_members.setdefault((row.unit, row.room_type), []).append(row.room)
+
+		entire_cache: dict[str, list[str]] = {}
+		for r in checked_in:
+			members = occ_by_res.get(r.get("name"))
+			if members:
+				in_house.update(members)
+				continue
+			unit = r.get("sellable_unit")
+			rt = r.get("room_type")
+			if unit and rt:
+				composite = unit_members.get((unit, rt))
+				if composite:
+					in_house.update(composite)
+					continue
+			if r.get("room"):
+				in_house.add(r.room)
+				continue
+			if rt:
+				if rt not in entire_cache:
+					from kamra.kamra.doctype.reservation.reservation import (
+						entire_place_rooms,
+						uses_member_rooms,
+					)
+
+					if uses_member_rooms(property, rt):
+						entire_cache[rt] = [
+							rm.name
+							for rm in entire_place_rooms(property, rt, include_out_of_order=True)
+						]
+					else:
+						entire_cache[rt] = []
+				in_house.update(entire_cache[rt])
+	return {
+		"hk_occupied_without_stay": sorted(by_name.get(rm, rm) for rm in hk_occupied - in_house),
+		"in_house_without_hk_occupied": sorted(by_name.get(rm, rm) for rm in in_house - hk_occupied),
+	}
+
+
 def forecast_summary(forecast: list[dict], sellable: int) -> dict:
 	"""30/60/90-day and weekly occupancy roll-ups of `occupancy_forecast`,
 	using the shared room_statistics rule (rooms_occupied over sellable
@@ -209,8 +298,10 @@ def forecast_summary(forecast: list[dict], sellable: int) -> dict:
 		chunk = forecast[:n]
 		spans.append({
 			"days": n,
-			"occupancy_pct": occupancy_pct(sum(x["rooms_occupied"] for x in chunk),
-			                               sellable * len(chunk)),
+			"occupancy_pct": occupancy_pct(
+				sum(x["rooms_occupied"] for x in chunk),
+				sum(x.get("sellable", sellable) for x in chunk),
+			),
 		})
 	weeks = []
 	for i in range(0, len(forecast), 7):
@@ -220,43 +311,47 @@ def forecast_summary(forecast: list[dict], sellable: int) -> dict:
 			"booked": sum(x["booked"] for x in chunk),
 			"rooms_occupied": sum(x["rooms_occupied"] for x in chunk),
 			"held": sum(x["held"] for x in chunk),
-			"occupancy_pct": occupancy_pct(sum(x["rooms_occupied"] for x in chunk),
-			                               sellable * len(chunk)),
+			"occupancy_pct": occupancy_pct(
+				sum(x["rooms_occupied"] for x in chunk),
+				sum(x.get("sellable", sellable) for x in chunk),
+			),
 		})
 	return {"spans": spans, "weeks": weeks}
 
 
 def occupancy_forecast(property: str, date: str, days: int = FORECAST_DAYS) -> list[dict]:
-	"""On the books for each night from date: live reservations covering the
-	night (every live status, as group_blocks counts a pick up) over sellable rooms,
-	plus group block rooms held but not yet picked up. Rooms only, no money.
-	Every room booked is off sale; occupancy leaves out the rooms on a
-	category left out of it (kamra.room_statistics), which rooms_occupied
-	counts."""
-	sellable = _sellable(property)
+	"""On the books for each night from date: canonical forecast_nights
+	(LIVE_STATUSES, day_use=False, per-day room_supply sellable, category
+	rules) plus group block rooms held but not yet picked up."""
+	from kamra import room_statistics
+
 	start = getdate(date)
 	end = getdate(add_days(start, days))
-	from kamra.reservation_state import LIVE_STATUSES
-	from kamra.room_statistics import (
-		booked_by_night,
-		category_rules,
-		counted_occupied,
-		occupancy_pct,
+	detail_fn = getattr(room_statistics, "_forecast_nights_detail", None)
+	nights = (
+		detail_fn(property, start, days)
+		if callable(detail_fn)
+		else room_statistics.forecast_nights(property, start, days)
 	)
-	rules = category_rules(property)
-	nights = booked_by_night(rules, property, start, end, LIVE_STATUSES, day_use=True)
 	held_by_night = _held_by_night(property, start, end)
-	pct = lambda n: occupancy_pct(n, sellable)  # noqa: E731
 	out = []
-	for i in range(days):
-		d = getdate(add_days(start, i))
-		by = nights.get(str(d)) or {}
-		booked = sum(by.values())
-		counted = counted_occupied(rules, booked, by)
-		held = min(held_by_night.get(str(d), 0), max(0, sellable - booked))
-		out.append({"date": str(d), "booked": booked, "rooms_occupied": counted, "held": held,
-		            "available": max(0, sellable - booked - held),
-		            "occupancy_pct": pct(counted), "occupancy_with_holds_pct": pct(counted + held)})
+	for row in nights:
+		d = row["date"]
+		booked = int(row.get("sold", 0))
+		counted = int(row.get("rooms_occupied", booked))
+		sellable = int(row.get("sellable", 0))
+		held = min(held_by_night.get(d, 0), max(0, sellable - booked))
+		out.append({
+			"date": d,
+			"booked": booked,
+			"rooms_occupied": counted,
+			"sellable": sellable,
+			"day_use_rooms": int(row.get("day_use_rooms", 0)),
+			"held": held,
+			"available": max(0, sellable - booked - held),
+			"occupancy_pct": row["occupancy_pct"],
+			"occupancy_with_holds_pct": room_statistics.occupancy_pct(counted + held, sellable),
+		})
 	return out
 
 
@@ -316,7 +411,7 @@ def comparison(
 		start, end = getdate(forecast[0]["date"]), getdate(forecast[-1]["date"])
 		sellable = _sellable(property)
 		sold = sum(x["booked"] for x in forecast)
-		n = sellable * len(forecast)
+		n = sum(x.get("sellable", sellable) for x in forecast)
 		# occupancy by the same rule as last year's (range_stats)
 		this = {"rooms_sold": sold,
 		        "occupancy_pct": occupancy_pct(sum(x["rooms_occupied"] for x in forecast), n)}
@@ -393,6 +488,21 @@ def property_dashboard(
 	hk = _housekeeping_slice(property)
 	forecast = occupancy_forecast(property, date)
 	summary = forecast_summary(forecast, _sellable(property))
+	if forecast:
+		f0 = forecast[0]
+		tonight = {
+			"date": f0["date"],
+			"sold": f0["booked"],
+			"sellable": f0.get("sellable", _sellable(property, date)),
+			"occupancy_pct": f0["occupancy_pct"],
+			"day_use_rooms": f0.get("day_use_rooms", 0),
+		}
+	else:
+		from kamra import room_statistics
+
+		fn_rows = room_statistics.forecast_nights(property, date, 1)
+		tonight = fn_rows[0] if fn_rows else None
+	discrepancies = room_discrepancies(property)
 	if not sees_figures():
 		from kamra.reports import movement_counts
 		move = movement_counts(property, from_date or date, date)
@@ -405,6 +515,8 @@ def property_dashboard(
 			"front_desk": move,
 			"housekeeping": hk,
 			"occupancy_now": occupancy_now(property, hk),
+			"tonight": tonight,
+			"room_discrepancies": discrepancies,
 			"forecast": forecast,
 			"forecast_summary": summary,
 		}
@@ -490,6 +602,8 @@ def property_dashboard(
 		"trend": flash.get("trend", []),
 		"outlook": flash.get("outlook", []),
 		"occupancy_now": occupancy_now(property, hk),
+		"tonight": tonight,
+		"room_discrepancies": discrepancies,
 		"forecast": forecast,
 		"forecast_summary": summary,
 		**({"comparison": comparison(property, date, day_period["supply"]["physical"], forecast, current=current)}
@@ -504,6 +618,14 @@ def _whole(amount) -> float:
 	disagreed by a unit. Rows are rounded here once; same-currency totals add
 	the rounded rows, so each currency tile equals the sum of its table."""
 	return float(Decimal(str(amount or 0)).quantize(Decimal("1"), ROUND_HALF_UP))
+
+
+def _round_money(amount, currency: str | None) -> float:
+	"""Round money half-up to the currency's minor unit (UGX whole, USD cents)."""
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _minor_unit
+
+	return _round_currency(amount or 0, _minor_unit(currency))
 
 
 def _property_summary(
@@ -561,9 +683,9 @@ def _property_summary(
 		"in_house": frappe.db.count("Reservation", {
 			"property": property, "status": "Checked In",
 		}),
-		"revenue_today": _whole(active["total_revenue"]),
-		"collections_today": _whole(finance["collections_today"]),
-		"outstanding": _whole(finance["outstanding"]),
+		"revenue_today": _round_money(active["total_revenue"], active["currency"]),
+		"collections_today": _round_money(finance["collections_today"], active["currency"]),
+		"outstanding": _round_money(finance["outstanding"], active["currency"]),
 	}
 
 
@@ -612,9 +734,9 @@ def _aggregate_currency_buckets(
 						"arrivals": 0,
 						"departures": 0,
 						"in_house": 0,
-						"revenue_today": 0.0,
-						"collections_today": 0.0,
-						"outstanding": 0.0,
+						"revenue_today": Decimal(0),
+						"collections_today": Decimal(0),
+						"outstanding": Decimal(0),
 					}
 					if include_operational
 					else {}
@@ -645,9 +767,9 @@ def _aggregate_currency_buckets(
 			b["arrivals"] += row["arrivals"]
 			b["departures"] += row["departures"]
 			b["in_house"] += row["in_house"]
-			b["revenue_today"] += row["revenue_today"]
-			b["collections_today"] += row["collections_today"]
-			b["outstanding"] += row["outstanding"]
+			b["revenue_today"] += Decimal(str(row["revenue_today"]))
+			b["collections_today"] += Decimal(str(row["collections_today"]))
+			b["outstanding"] += Decimal(str(row["outstanding"]))
 
 	for currency, b in buckets.items():
 		places = _minor_unit(currency)
@@ -667,6 +789,9 @@ def _aggregate_currency_buckets(
 			"collections_outlets",
 		):
 			b[key] = _round_currency(b[key], places)
+		if include_operational:
+			for key in ("revenue_today", "collections_today", "outstanding"):
+				b[key] = _round_currency(b[key], places)
 	return buckets
 
 

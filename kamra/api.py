@@ -372,14 +372,19 @@ def owner_briefing(property: str, date: str | None = None):
 	yesterday_period = periods["yesterday"]
 	currency = day_period["currency"]
 
-	arrivals = frappe.db.count(
+	from kamra.movements import departure_counts
+
+	arrivals_due = frappe.db.count(
 		"Reservation",
 		{"property": property, "status": "Confirmed", "check_in_date": day_str},
 	)
-	departures = frappe.db.count(
+	arrivals = frappe.db.count(
 		"Reservation",
-		{"property": property, "status": "Checked In", "check_out_date": day_str},
+		{"property": property, "status": ("in", ["Confirmed", "Checked In"]), "check_in_date": day_str},
 	)
+	dep = departure_counts(property, day_str, day_str)
+	departures_due = int(dep.get("departures") or 0)
+	departures = departures_due + int(dep.get("checked_out") or 0)
 
 	open_tickets = frappe.get_all(
 		"Service Ticket",
@@ -432,7 +437,9 @@ def owner_briefing(property: str, date: str | None = None):
 		"outlet_warning": day_details.get("outlet_warning"),
 		"periods": periods,
 		"arrivals_today": arrivals,
+		"arrivals_due": arrivals_due,
 		"departures_today": departures,
+		"departures_due": departures_due,
 		"yesterday": {
 			"date": yesterday_str,
 			"exceptions": owner_exceptions(property, yesterday_str),
@@ -7457,6 +7464,11 @@ def front_desk_snapshot(property: str | None = None, date: str | None = None):
 		{"since": add_days(date, -30)},
 	)[0][0]
 
+	from kamra.dashboards import room_discrepancies
+	from kamra.room_statistics import forecast_nights
+
+	tonight_rows = forecast_nights(property, date, 1)
+
 	return {
 		"date": date,
 		# an arrival due on or before it can be marked a no-show at the desk
@@ -7468,6 +7480,8 @@ def front_desk_snapshot(property: str | None = None, date: str | None = None):
 		"departures": departures,
 		"in_house": in_house,
 		"rooms": rooms,
+		"tonight": tonight_rows[0] if tonight_rows else None,
+		"room_discrepancies": room_discrepancies(property),
 		"minutes_saved_30d": float(minutes or 0),
 	}
 
@@ -9855,22 +9869,30 @@ def tape_chart(property: str, start_date: str | None = None, days: int = 14):
 				})
 				break
 
-	# the day-by-day house position: sold vs capacity vs the overbooking
-	# ceiling, plus the demand tier the pricing engine is applying
-	from kamra.pricing import demand_tier, forecast_occupancy, forecast_sold_rooms
+	# the day-by-day house position: sold vs sellable vs the overbooking
+	# ceiling, plus the demand tier the pricing engine is applying.
+	# pricing.forecast_sold_rooms / forecast_occupancy remain frozen (§8.5).
+	from kamra.pricing import demand_tier
+	from kamra.room_statistics import forecast_nights
+
 	prop_ob = cint(frappe.get_cached_doc("Property", property).get("house_overbooking_limit"))
 	capacity = len(rooms)
 	position = []
-	for i in range(days):
-		d = str(add_days(start, i))
-		occ = forecast_occupancy(property, d)
-		sold = forecast_sold_rooms(property, d)
+	for row in forecast_nights(property, start, days):
+		d = row["date"]
+		sold = row["sold"]
+		sellable = row["sellable"]
+		occ = row["occupancy_pct"]
 		tier = demand_tier(property, "", d, occupancy=occ)
 		position.append({
-			"date": d, "sold": sold, "capacity": capacity,
+			"date": d,
+			"sold": sold,
+			"sellable": sellable,
+			"capacity": capacity,
 			"occupancy": occ,
-			"limit": capacity + prop_ob,
-			"overbooked": sold > capacity,
+			"limit": sellable + prop_ob,
+			"overbooked": sold > sellable,
+			"day_use_rooms": row["day_use_rooms"],
 			"premium_pct": tier["premium_pct"] if tier else 0,
 			"min_rate": tier["min_rate"] if tier else 0,
 		})

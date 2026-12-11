@@ -26,14 +26,20 @@ const inputCls =
   "text-ink placeholder:text-muted-ink " +
   "focus:outline-2 focus:outline-offset-1 focus:outline-focus"
 
-const DEMO_ACCOUNTS = [
-  { label: "System Admin", usr: "admin@kamra.local", pwd: "KamraAdmin1!" },
-  { label: "Hotel Admin (GM)", usr: "gm@kamra.local", pwd: "KamraGM1!" },
-  { label: "Front Desk", usr: "frontdesk@kamra.local", pwd: "KamraDesk1!" },
-  { label: "Revenue", usr: "revenue@kamra.local", pwd: "KamraRev1!" },
-  { label: "Finance", usr: "finance@kamra.local", pwd: "KamraFin1!" },
-  { label: "Housekeeping", usr: "hk@kamra.local", pwd: "KamraHK1!" },
-]
+const ALLOW_DEMO_ACCOUNTS =
+  (import.meta.env.DEV && import.meta.env.MODE !== "production") ||
+  import.meta.env.VITE_KAMRA_DEMO_ACCOUNTS === "true"
+
+const DEMO_ACCOUNTS: readonly { label: string; usr: string; pwd: string }[] = ALLOW_DEMO_ACCOUNTS
+  ? [
+      { label: "System Admin", usr: "admin@kamra.local", pwd: "KamraAdmin1!" },
+      { label: "Hotel Admin (GM)", usr: "gm@kamra.local", pwd: "KamraGM1!" },
+      { label: "Front Desk", usr: "frontdesk@kamra.local", pwd: "KamraDesk1!" },
+      { label: "Revenue", usr: "revenue@kamra.local", pwd: "KamraRev1!" },
+      { label: "Finance", usr: "finance@kamra.local", pwd: "KamraFin1!" },
+      { label: "Housekeeping", usr: "hk@kamra.local", pwd: "KamraHK1!" },
+    ]
+  : []
 
 export default function Login(props: { onSuccess: () => void }) {
   const { t, lang } = useT()
@@ -87,7 +93,7 @@ export default function Login(props: { onSuccess: () => void }) {
       await login(u, p)
       // Navigation + the production CSRF re-boot are handled by the /login
       // route (LoginPage.onSuccess).
-      sessionStorage.removeItem("kamra_session_ended")
+      try { sessionStorage.removeItem("kamra_session_ended") } catch { /* ignore */ }
       props.onSuccess()
     } catch {
       setError(t("Wrong email, username, or password."))
@@ -125,7 +131,7 @@ export default function Login(props: { onSuccess: () => void }) {
     )
   }
 
-  const providers = info.social_logins ?? []
+  const providers = !info.central_login && info.paired_floor_device ? [] : (info.social_logins ?? [])
   const version = versionLabel(info)
 
   if (info.central_login) {
@@ -147,7 +153,12 @@ export default function Login(props: { onSuccess: () => void }) {
     )
   }
 
-  const sessionEnded = sessionStorage.getItem("kamra_session_ended") === "1"
+  let sessionEnded = false
+  try {
+    sessionEnded = sessionStorage.getItem("kamra_session_ended") === "1"
+  } catch {
+    /* restricted storage */
+  }
 
   return (
     <div
@@ -201,7 +212,7 @@ export default function Login(props: { onSuccess: () => void }) {
             submit()
           }}
         >
-          {providers.length === 0 && (
+          {(providers.length === 0 || info.paired_floor_device) && (
             <p className="text-sm text-muted-ink">
               {t("On a paired station, use your local username and password. For single sign-on, use your hotel’s central sign-in page.")}
             </p>
@@ -336,7 +347,7 @@ export default function Login(props: { onSuccess: () => void }) {
         </form>
         )}
 
-        {!whiteLabel() && info.demo_mode && mode === "sign-in" && (
+        {ALLOW_DEMO_ACCOUNTS && !whiteLabel() && info.demo_mode && mode === "sign-in" && (
         <div className="mt-4 rounded border border-dashed border-control p-4">
           <p className="mb-3 rounded bg-warning-subtle px-3 py-2 text-center text-xs leading-relaxed text-warning-ink">
             {t("Shared playground, not a live hotel. Play data is wiped every night and the sample hotel is seeded again. Don't put real guests, payments or API keys here.")}

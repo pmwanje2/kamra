@@ -470,16 +470,16 @@ class TestPeriod(AuditTestCase):
 			frappe.db.set_value("Room", ooo, "housekeeping_status", "Out of Order")
 
 		chart8 = api.tape_chart(PROP_A, basis.D1, days=1)["position"][0]
-		self.assertEqual((chart8["sold"], chart8["capacity"], chart8["overbooked"]), (8, 10, False))
+		self.assertEqual((chart8["sold"], chart8["sellable"], chart8["capacity"], chart8["overbooked"]), (8, 8, 10, False))
 		brief8 = api.position_briefing(PROP_A, basis.D1)
 		self.assertEqual((brief8["sold"], brief8["capacity"]), (8, 10))
 
-		# 9th booking committed before room 208 goes OOO -> sold=9, capacity=10, still NOT overbooked against 10 physical rooms
+		# 9th booking committed before room 208 goes OOO -> sold=9 > sellable=8 (overbooked against sellable, capacity stays 10)
 		frappe.db.set_value("Room", rooms_list[8], "housekeeping_status", "Clean")
 		make_reservation(PROP_A, rt, basis.D1, basis.D2, status="Confirmed", room=rooms_list[8])
 		frappe.db.set_value("Room", rooms_list[8], "housekeeping_status", "Out of Order")
 		chart9 = api.tape_chart(PROP_A, basis.D1, days=1)["position"][0]
-		self.assertEqual((chart9["sold"], chart9["capacity"], chart9["overbooked"]), (9, 10, False))
+		self.assertEqual((chart9["sold"], chart9["sellable"], chart9["capacity"], chart9["overbooked"]), (9, 8, 10, True))
 		brief9 = api.position_briefing(PROP_A, basis.D1)
 		self.assertEqual((brief9["sold"], brief9["capacity"]), (9, 10))
 

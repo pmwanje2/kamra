@@ -433,7 +433,7 @@ class ThreeDecimalReadersTest(QuotePatches, RateMatrixHarness):
 				return []
 			if "tabVendor Bill" in query:
 				return [(0.0,)]
-			return [(0.0,)]
+			return [] if as_dict else [(0.0,)]
 
 		self.frappe.db.sql = bs_sql
 		self.frappe.get_all = lambda *a, **kw: []

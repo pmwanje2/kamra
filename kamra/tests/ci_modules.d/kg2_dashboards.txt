@@ -1,4 +1,5 @@
 test_kg2_dashboards
+test_kpi_parity
 test_flash_allowances
 test_p35_oos_pickup
 test_front_office_business_day

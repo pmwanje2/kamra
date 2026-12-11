@@ -118,7 +118,8 @@ class TestRevenueBasis(AuditTestCase):
 		self.charge(doc, D1, None, -10, "Allowance")
 		period = audit_report._period(PROP_A, "Day", D1, D1, 1)
 		self.assertEqual(period["allowance_breakdown"], {"rooms": -5, "fnb": -5, "other": -5,
-		                                                 "unallocated": -10, "prior_day_corrections": -3})
+		                                                 "unallocated": -10, "prior_day_corrections": -3,
+		                                                 "closed_bill_credit_notes": 0})
 		self.assertIn("unallocated_9100", period["warnings"])
 
 	def period(self, start, end=None):

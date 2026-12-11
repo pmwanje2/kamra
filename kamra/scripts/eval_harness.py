@@ -7737,20 +7737,29 @@ def t323():
 
 @check("portfolio: money rounds half up once per property; same-currency totals equal the sum of their rows")
 def t324():
-	from kamra.dashboards import _whole, portfolio_dashboard
+	from kamra.dashboards import _sum_money, _whole, portfolio_dashboard
+	from kamra.ledger import _round_currency
+	from kamra.pricing import _minor_unit
 	assert _whole(11792.5) == 11793 and _whole(0.5) == 1 and _whole(2.49) == 2
 	out = portfolio_dashboard()
 	for key in ("collections_today", "revenue_today", "outstanding"):
 		rows = [r[key] for r in out["properties"]]
-		assert all(float(v).is_integer() for v in rows), (key, rows)
+		for row in out["properties"]:
+			places = _minor_unit(row.get("currency"))
+			expected = _round_currency(row[key], places)
+			assert row[key] == expected, (key, row["property"], row.get("currency"), row[key], expected)
+			if places == 0:
+				assert float(row[key]).is_integer(), (key, row["property"], row[key])
 		if out["totals"].get("mixed_currencies"):
 			assert out["totals"][key] is None, (key, out["totals"][key])
 		else:
-			assert out["totals"][key] == sum(rows), (key, out["totals"][key], sum(rows))
+			cur = out["properties"][0].get("currency") if out["properties"] else None
+			assert out["totals"][key] == _sum_money(rows, cur), (key, out["totals"][key], _sum_money(rows, cur))
 	for cur, bucket in out["by_currency"].items():
 		cur_rows = [r for r in out["properties"] if r["currency"] == cur]
 		for key in ("collections_today", "revenue_today", "outstanding"):
-			assert bucket[key] == sum(r[key] for r in cur_rows), (cur, key, bucket[key])
+			expected = _sum_money([r[key] for r in cur_rows], cur)
+			assert bucket[key] == expected, (cur, key, bucket[key], expected)
 
 
 @check("ledgers: an open folio's balance is not an imbalance; a folio the ledger disagrees with is")

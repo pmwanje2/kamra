@@ -75,6 +75,9 @@ interface RunPayload {
   rows: Record<string, unknown>[]
   row_count: number
   truncated?: boolean
+  totals?: Record<string, number>
+  totals_label?: string
+  notice?: { message: string; link_label?: string; link_url?: string }
 }
 
 interface Day {
@@ -988,10 +991,23 @@ export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) 
                   {t("Choose columns and press Preview.")}
                 </p>
               )}
+              {preview?.notice && (
+                <div
+                  role="status"
+                  className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-info-line bg-info-subtle px-3 py-2 text-xs text-info-ink"
+                >
+                  <span>{translate(preview.notice.message)}</span>
+                  {preview.notice.link_url && preview.notice.link_label && (
+                    <a href={preview.notice.link_url} className="font-medium underline">
+                      {translate(preview.notice.link_label)}
+                    </a>
+                  )}
+                </div>
+              )}
               {preview && (
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-line text-left text-xs uppercase tracking-wider text-muted-ink">
+                    <tr className="border-b border-line text-start text-xs uppercase tracking-wider text-muted-ink">
                       {preview.columns.map((c) => (
                         <th key={c.id} className="px-2 py-1.5 whitespace-nowrap">
                           {translate(c.label)}
@@ -1020,6 +1036,33 @@ export default function Reports({ initialTab = "saved" }: { initialTab?: Tab }) 
                       )
                     })}
                   </tbody>
+                  {preview.totals && preview.columns.length > 0 && (() => {
+                    let labelled = false
+                    return (
+                      <tfoot>
+                        <tr className="border-t border-line font-semibold">
+                          {preview.columns.map((c) => {
+                            if (Object.prototype.hasOwnProperty.call(preview.totals!, c.id)) {
+                              return (
+                                <td key={c.id} className="px-2 py-1.5 whitespace-nowrap tabular-nums">
+                                  {String(preview.totals![c.id])}
+                                </td>
+                              )
+                            }
+                            if (!labelled) {
+                              labelled = true
+                              return (
+                                <td key={c.id} className="px-2 py-1.5 whitespace-nowrap">
+                                  {translate(preview.totals_label ?? "Total")}
+                                </td>
+                              )
+                            }
+                            return <td key={c.id} className="px-2 py-1.5" />
+                          })}
+                        </tr>
+                      </tfoot>
+                    )
+                  })()}
                 </table>
               )}
               {preview?.truncated && (

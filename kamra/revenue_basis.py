@@ -13,6 +13,9 @@ EARNED_DAY = ("CASE WHEN " + REVENUE_KIND + " = 'Room' AND IFNULL(fc.reversal_of
               + " ELSE GREATEST(" + SERVICE_DAY + ", fc.posting_date) END")
 BILLED_IN_PERIOD = BILLED_DAY + " BETWEEN %(s)s AND %(e)s"
 EARNED_IN_PERIOD = "(" + EARNED_DAY + ") BETWEEN %(s)s AND %(e)s"
+# USALI 12th Ed day-use stay: flagged day-use whose checkout did not roll past check-in.
+# An overstay converted to an overnight stay no longer matches.
+DAY_USE_STAY = "(IFNULL(r.is_day_use,0)=1 AND COALESCE(r.check_out_business_date, r.check_out_date) <= r.check_in_date)"
 
 
 def billed_day(line):
@@ -83,13 +86,19 @@ def _category_postings(property, start, end, exclude_source_refs, audit_origin, 
 			SELECT """ + POSTED_CATEGORY + """,
 			  COUNT(DISTINCT CASE WHEN COALESCE(fc.stay_date, fc.posting_date) BETWEEN %(s)s AND %(e)s
 			        AND fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
+			        AND NOT COALESCE(""" + DAY_USE_STAY + """, 0)
 			        THEN """ + key + """ END),
 			  SUM(IF(""" + EARNED_IN_PERIOD + """, """ + b.net + """, 0)),
 			  SUM(IF(""" + BILLED_IN_PERIOD + """, """ + b.net + """, 0)),
 			  SUM((""" + b.net + """) * ((fc.posting_date < %(s)s) - ((""" + EARNED_DAY + """) < %(s)s))),
 			  SUM(IF(""" + BILLED_IN_PERIOD + """ AND NOT (""" + EARNED_IN_PERIOD + """), """ + b.net + """, 0)),
 			  SUM(IF(""" + EARNED_IN_PERIOD + """ AND NOT (""" + BILLED_IN_PERIOD + """), """ + b.net + """, 0)),
-			  SUM(IF(""" + EARNED_IN_PERIOD + """, """ + b.vat + """, 0)) AS earned_vat
+			  SUM(IF(""" + EARNED_IN_PERIOD + """, """ + b.vat + """, 0)) AS earned_vat,
+			  COUNT(DISTINCT CASE WHEN COALESCE(fc.stay_date, fc.posting_date) BETWEEN %(s)s AND %(e)s
+			        AND fc.charge_type = 'Room' AND """ + STANDS_ON_ITS_DATE + """
+			        AND """ + DAY_USE_STAY + """
+			        THEN """ + key + """ END) AS day_use_rooms,
+			  SUM(IF(""" + EARNED_IN_PERIOD + """ AND """ + DAY_USE_STAY + """, """ + b.net + """, 0)) AS day_use_revenue
 			FROM `tabFolio Charge` fc
 			JOIN `tabFolio` f ON fc.parent = f.name
 			LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
@@ -113,20 +122,30 @@ def room_revenue(property_name, start_date, end_date, *, exclude_source_refs=(),
 	b = net_basis.for_property(property_name)
 	rows = _category_postings(property_name, start_date, end_date, exclude_source_refs, audit_origin, basis=b)
 	earned, billed, opening, ahead, released, earned_vat = (sum((row[i] or 0) for row in rows) for i in range(2, 8))
+	day_use_rooms = sum(int(row[8] or 0) for row in rows)
+	day_use_revenue = sum((row[9] or 0) for row in rows)
 	if b.mode == net_basis.STANDALONE:
 		return {"earned": float(earned), "billed": float(billed), "earned_vat": float(earned_vat),
+		        "day_use_rooms": int(day_use_rooms), "day_use_revenue": float(day_use_revenue),
 		        "deferral": {"opening": float(opening), "billed_ahead": float(ahead),
 		                     "released": float(released), "closing": float(opening + ahead - released)},
-		        "categories": [(category, rooms, float(net or 0)) for category, rooms, net, *_ in rows]}
+		        "categories": [(category, rooms, float(net or 0)) for category, rooms, net, *_ in rows],
+		        "day_use_by_category": [
+		            (row[0], int(row[8] or 0), float(row[9] or 0)) for row in rows if row[8] or row[9]
+		        ]}
 	places = _currency_places(property_name)
 	opening_r = _round_currency(opening, places)
 	ahead_r = _round_currency(ahead, places)
 	released_r = _round_currency(released, places)
 	return {"earned": _round_currency(earned, places), "billed": _round_currency(billed, places),
 	        "earned_vat": _round_currency(earned_vat, places),
+	        "day_use_rooms": int(day_use_rooms), "day_use_revenue": _round_currency(day_use_revenue, places),
 	        "deferral": {"opening": opening_r, "billed_ahead": ahead_r,
 	                     "released": released_r, "closing": _round_currency(opening_r + ahead_r - released_r, places)},
-	        "categories": [(category, rooms, _round_currency(net or 0, places)) for category, rooms, net, *_ in rows]}
+	        "categories": [(category, rooms, _round_currency(net or 0, places)) for category, rooms, net, *_ in rows],
+	        "day_use_by_category": [
+	            (row[0], int(row[8] or 0), _round_currency(row[9] or 0, places)) for row in rows if row[8] or row[9]
+	        ]}
 
 
 def daily_room_revenue(property_name, start_date, end_date):
