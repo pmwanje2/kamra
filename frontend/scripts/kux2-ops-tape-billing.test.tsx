@@ -87,6 +87,7 @@ import InHouse from "../src/screens/InHouse"
 import Rooms from "../src/screens/Rooms"
 import CheckOutDialog from "../src/components/CheckOutDialog"
 import { FiscalDocument, type Fiscal } from "../src/components/FiscalDocument"
+import { FEATURES } from "../src/lib/searchIndex"
 import * as utils from "../src/lib/utils"
 
 let host: HTMLDivElement
@@ -295,12 +296,12 @@ describe("BUG-P2-07: Occupancy label clarity on Today and TapeChart (zero maths 
     expect(host.textContent).toContain("10% occupied · 1 of 10 sellable")
   })
 
-  it("labels TapeChart position row as total rooms and shows sellable breakdown in cell tooltip", async () => {
+  it("labels TapeChart position row as total rooms without computing a synthetic future sellable count (P3-6)", async () => {
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".tape_chart")) {
         return {
           start: "2026-12-10",
-          dates: ["2026-12-10"],
+          dates: ["2026-12-10", "2026-12-11"],
           rooms: [
             { name: "R-101", room_number: "101", room_type: "DLX", room_type_name: "Deluxe", housekeeping_status: "Out of Order", bookings: [] },
             { name: "R-102", room_number: "102", room_type: "JS", room_type_name: "Junior Suite", housekeeping_status: "Clean", bookings: [] },
@@ -309,6 +310,7 @@ describe("BUG-P2-07: Occupancy label clarity on Today and TapeChart (zero maths 
           ],
           position: [
             { date: "2026-12-10", sold: 1, capacity: 4, occupancy: 25, limit: 4, overbooked: false, premium_pct: 0, min_rate: 0 },
+            { date: "2026-12-11", sold: 1, capacity: 4, occupancy: 25, limit: 4, overbooked: false, premium_pct: 0, min_rate: 0 },
           ],
           conflicts: [],
         }
@@ -322,10 +324,14 @@ describe("BUG-P2-07: Occupancy label clarity on Today and TapeChart (zero maths 
     await until(() => expect(host.textContent).toContain("1/4"))
 
     expect(host.textContent).toContain("total rooms")
-    const posCell = [...host.querySelectorAll("div")].find(
+    const posCells = [...host.querySelectorAll("div")].filter(
       (el) => el.textContent?.trim() === "1/4" && el.getAttribute("title"),
     )
-    expect(posCell?.getAttribute("title")).toContain("1/4 total rooms (3 sellable, 25%)")
+    expect(posCells).toHaveLength(2)
+    for (const posCell of posCells) {
+      expect(posCell.getAttribute("title")).toBe("1/4 total rooms (25%)")
+      expect(posCell.getAttribute("title")).not.toContain("sellable")
+    }
   })
 })
 
@@ -555,6 +561,69 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
     await until(() => expect(linkedFolioBtn()?.textContent).toContain("876,294"))
     expect(linkedFolioBtn()?.textContent).not.toContain("UGX 0")
   })
+
+  it("P3-10: closes the FolioView More menu on every item click (including Print folio on pre-arrival stays)", async () => {
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {})
+    rpc.mockImplementation(async (method: string) => {
+      if (method.endsWith(".folio_invoice")) {
+        return {
+          business_date: "2026-12-10",
+          folio: {
+            name: "FOLIO-PRE-1", property: "Tankhill Inn By SEB", status: "Open", folio_type: "Guest",
+            window_no: 1, payee_type: "Guest", guest_name: "Pre Arrival Guest",
+            charges_total: 0, tax_total: 0, grand_total: 0, payments_total: 0, balance: 0,
+            charges: [], payments: [],
+          },
+          lines: [],
+          property: { name: "Tankhill Inn By SEB", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
+          guest: { name: "Pre Arrival Guest" },
+          stay: { reservation: "RES-PRE-1", status: "Confirmed", room: "102", room_number: "102", check_in: "2026-12-12", check_out: "2026-12-14", nights: 2 },
+          gst_summary: [],
+        }
+      }
+      if (method.endsWith(".record_folio_reprint")) return { revision: 1 }
+      if (method.endsWith(".folio_windows_overview")) {
+        return {
+          window_cap: 8, can_add_window: true,
+          windows: [{ name: "FOLIO-PRE-1", folio: "FOLIO-PRE-1", folio_type: "Guest", status: "Open", window_no: 1, payee_type: "Guest", balance: 0, grand_total: 0, payments_total: 0 }],
+        }
+      }
+      if (method.endsWith(".reservation_folios")) return []
+      if (method.endsWith(".list_reason_codes")) return []
+      if (method.endsWith(".routing_options")) return { transaction_codes: [], in_house_reservations: [] }
+      if (method.endsWith(".property_locale")) return { currency: "UGX", currency_symbol: "UGX ", decimals: 0, payment_modes: ["Cash"], tender_modes: [{ mode: "Cash", currencies: ["UGX"] }] }
+      return null
+    })
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={["/billing/FOLIO-PRE-1"]}>
+            <Routes>
+              <Route path="/billing/:name" element={<FolioView />} />
+            </Routes>
+          </MemoryRouter>,
+        )
+      })
+
+      const moreDetails = () =>
+        host.querySelector<HTMLButtonElement>("#advance-bill")?.closest("details") ?? null
+      await until(() => expect(moreDetails()).not.toBeNull())
+
+      const details = moreDetails()!
+      const printBtn = [...details.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Print folio"),
+      )
+      expect(printBtn).toBeDefined()
+
+      details.open = true
+      await act(async () => printBtn!.click())
+      await until(() => expect(printSpy).toHaveBeenCalledTimes(1))
+      expect(details.open).toBe(false)
+    } finally {
+      printSpy.mockRestore()
+    }
+  })
 })
 
 describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestamps", () => {
@@ -695,6 +764,23 @@ describe("BUG-P3-04: Sidebar In House navigation defaults to In house tab", () =
     )
 
     await mountWithShell(<InHouse />, "/in-house", ["/in-house?view=arrivals"])
+    await until(() => expect(host.textContent).toContain("Arriving Guest"))
+
+    const arrivalsTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
+      el.textContent?.includes("Arrivals"),
+    )
+    expect(arrivalsTab?.getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("P3-7: routes search entry 'Arrivals and departures' to /in-house?tab=arrivals so it opens the Arrivals tab", async () => {
+    const entry = FEATURES.find((f) => f.label === "Arrivals and departures")
+    expect(entry).toBeDefined()
+    expect(entry?.to).toBe("/in-house?tab=arrivals")
+
+    rpc.mockImplementation(async (method: string) =>
+      method.endsWith(".front_desk_snapshot") ? snapshot : null,
+    )
+    await mountWithShell(<InHouse />, "/in-house", [entry!.to])
     await until(() => expect(host.textContent).toContain("Arriving Guest"))
 
     const arrivalsTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
@@ -944,6 +1030,71 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
     ])
   })
 
+  it("P3-9: keeps labeled Print receipt links visible on Checkout Step 6 without clicking a collapsed toggle when pop-ups are blocked", async () => {
+    let checkedOut = false
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null)
+    rpc.mockImplementation(async (method: string) => {
+      if (method.endsWith(".checkout_context")) return splitCheckoutCtx(checkedOut)
+      if (method.endsWith(".receipt_print_preference")) return "always"
+      if (method.endsWith(".add_folio_payments")) {
+        return {
+          posted: 2,
+          folios: ["FOLIO-2026-02761"],
+          rows: [
+            { folio: "FOLIO-2026-02761", payment: "PAY-1", kind: "Payment" },
+            { folio: "FOLIO-2026-02761", payment: "PAY-2", kind: "Payment" },
+          ],
+          receipt_details: {
+            "PAY-1": { mode: "Cash", amount: 438147 },
+            "PAY-2": { mode: "Card", amount: 438147 },
+          },
+        }
+      }
+      if (method.endsWith(".check_out")) {
+        checkedOut = true
+        return { ok: true }
+      }
+      if (method.endsWith(".billing_documents")) {
+        return { available: false, invoice: null, receipts: [], credit_notes: [] }
+      }
+      return null
+    })
+
+    try {
+      await mount(<CheckOutDialog reservation="RES-2026-00174" onClose={vi.fn()} onDone={vi.fn()} />)
+      const btn = (pattern: RegExp) =>
+        [...host.querySelectorAll("button")].find((b) => pattern.test(b.textContent ?? ""))
+      await until(() => expect(btn(/Payment/)).toBeDefined())
+
+      await act(async () => btn(/Payment/)!.click())
+      await act(async () => btn(/^Collect UGX/)!.click())
+      await until(() =>
+        expect(host.textContent).toContain("Your browser blocked a receipt window. Use Print receipt below."),
+      )
+
+      await act(async () => btn(/Check out/)!.click())
+      await act(async () => btn(/^Check out guest$|^Check out$/)!.click())
+      await until(() => expect(host.textContent).toContain("David Okello is checked out."))
+
+      expect(host.textContent).toContain(
+        "Your browser blocked a receipt window. Use Print receipt below.",
+      )
+      const step6Links = [...host.querySelectorAll("a")].filter((a) =>
+        a.pathname.startsWith("/receipt/"),
+      )
+      expect(step6Links.map((a) => a.textContent?.trim())).toEqual([
+        "Print receipt · Cash · UGX 438,147",
+        "Print receipt · Card · UGX 438,147",
+      ])
+      for (const link of step6Links) {
+        const container = link.closest("details")
+        if (container) expect(container.open).toBe(true)
+      }
+    } finally {
+      openSpy.mockRestore()
+    }
+  })
+
   it("displays fiscal FDN alongside ERP Sales Invoice ref on Checkout Step 6 and keeps Not fiscal badge single-line", async () => {
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".checkout_context")) {
@@ -1070,7 +1221,6 @@ describe("K-UX-2 8-language i18n integrity", () => {
     "total rooms",
     "Sold out of total rooms on the chart (includes Out of Order rooms)",
     "{sold}/{capacity} total rooms ({occupancy}%)",
-    "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)",
     "Night of {stay} · posted {posted}",
     "ERP invoice",
     "FDN {fdn}",
@@ -1103,14 +1253,21 @@ describe("K-UX-2 8-language i18n integrity", () => {
       } else field += c
     }
     if (field.length || row.length) { row.push(field); catalogKeys.add(row[0]) }
+    const REMOVED_KEYS = [
+      "{sold}/{capacity} total rooms ({sellable} sellable, {occupancy}%)",
+    ]
     const missingCatalog = REQUIRED_KEYS.filter((k) => !catalogKeys.has(k))
     expect(missingCatalog).toEqual([])
+    const leftoverCatalog = REMOVED_KEYS.filter((k) => catalogKeys.has(k))
+    expect(leftoverCatalog).toEqual([])
     for (const locale of LOCALES) {
       const dict = JSON.parse(
         fs.readFileSync(path.join(dir, "locales", `${locale}.json`), "utf8"),
       ) as Record<string, string>
       const missingLocale = REQUIRED_KEYS.filter((k) => !dict[k]?.trim())
       expect(missingLocale, `${locale}.json missing keys`).toEqual([])
+      const leftoverLocale = REMOVED_KEYS.filter((k) => k in dict)
+      expect(leftoverLocale, `${locale}.json leftover unused keys`).toEqual([])
     }
   })
 })

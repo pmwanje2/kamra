@@ -121,4 +121,83 @@ describe("F-5 serverError() _server_messages refusal hygiene", () => {
     ])
     expect(out).toBe("[HSP-TRF-003] Final blocking refusal")
   })
+
+  it("P1-1: preserves Kamra 422 save_fixed_charge msgprint when Frappe stamps default title Message", () => {
+    const out = make4xx(
+      [
+        {
+          message: "No exchange rate from USD to UGX for 2026-12-10.",
+          title: "Message",
+        },
+      ],
+      { status: 422 },
+    )
+    expect(out).toBe("No exchange rate from USD to UGX for 2026-12-10.")
+    expect(out).not.toBe("That didn't go through. Please try again.")
+  })
+
+  it("P1-1: preserves plain msgprint with default title Message followed by bare ValidationError", () => {
+    const out = make4xx(
+      [{ message: "Cannot post to a closed period.", title: "Message" }],
+      {
+        status: 417,
+        exc_type: "ValidationError",
+        exception: "frappe.exceptions.ValidationError",
+      },
+    )
+    expect(out).toBe("Cannot post to a closed period.")
+  })
+
+  it("P1-1: preserves orange warning msgprint with default title Message", () => {
+    const out = make4xx(
+      [
+        {
+          message: "Credit limit exceeded for corporate account.",
+          indicator: "orange",
+          title: "Message",
+        },
+      ],
+      { status: 417 },
+    )
+    expect(out).toBe("Credit limit exceeded for corporate account.")
+  })
+
+  it("P1-1: preserves translated MandatoryError message when Frappe keeps default title Message", () => {
+    const out = make4xx(
+      [
+        {
+          message: "Erreur : Valeur manquante pour Payment Entry : Centre de coût",
+          title: "Message",
+        },
+      ],
+      {
+        status: 417,
+        exc_type: "MandatoryError",
+        exception: "frappe.exceptions.MandatoryError: [Payment Entry, None]: cost_center",
+      },
+    )
+    expect(out).toBe("Erreur : Valeur manquante pour Payment Entry : Centre de coût")
+  })
+
+  it("P3-5: returns the first missing-field MandatoryError message after skipping Successfully Reconciled", () => {
+    const out = make4xx(
+      [
+        SUCCESSFULLY_RECONCILED,
+        {
+          message: "Error: Value missing for Payment Entry: Cost Center",
+          title: "Message",
+        },
+        {
+          message: "Error: Value missing for Payment Entry: Party",
+          title: "Message",
+        },
+      ],
+      {
+        status: 417,
+        exc_type: "MandatoryError",
+        exception: "frappe.exceptions.MandatoryError: [Payment Entry, None]: cost_center, party",
+      },
+    )
+    expect(out).toBe("Error: Value missing for Payment Entry: Cost Center")
+  })
 })

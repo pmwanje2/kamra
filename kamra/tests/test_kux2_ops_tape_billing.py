@@ -47,12 +47,12 @@ class _AttrDict(dict):
 		self[key] = value
 
 
-def _load_functions(rel_path: str, names: tuple[str, ...], ns: dict) -> None:
+def _load_functions(rel_path: str, names: tuple[str, ...], ns: dict, *, optional: tuple[str, ...] = ()) -> None:
 	src = KAMRA / rel_path
 	tree = ast.parse(src.read_text(encoding="utf-8"))
 	by_name = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 	nodes = []
-	for name in names:
+	for name in (*names, *(n for n in optional if n in by_name)):
 		node = by_name[name]
 		node.decorator_list = []
 		nodes.append(node)
@@ -179,7 +179,15 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 		self.assertEqual(by_num["109"]["unavailable_reason"], "Out of Order")
 		self.assertEqual(by_num["110"]["unavailable_reason"], "Booked")
 
-	def test_p2_10_open_window_auto_links_corporate_payee_company(self):
+	def _run_open_window_harness(
+		self,
+		*,
+		default_billing: str = "Room and F&B",
+		credit_allowed: int = 1,
+		billing_rules: list[dict] | None = None,
+		res_extra: dict | None = None,
+		group_row: dict | None = None,
+	):
 		inserted = []
 
 		class FakeDoc(_AttrDict):
@@ -193,46 +201,259 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 		res_row = _AttrDict(
 			name="RES-CORP", property="Tankhill Inn By SEB",
 			guest="GST-1", company="Leo Africa Institute",
+			group_booking=None, pays_own_charges=0,
+			**(res_extra or {}),
 		)
+		rules = [_AttrDict(r) for r in (billing_rules or [])]
+
+		def fake_get_value(dt, name, fields=None, as_dict=False, for_update=False, **kw):
+			if dt == "Reservation":
+				return res_row
+			if dt == "Corporate Account" and fields == "credit_allowed":
+				return credit_allowed
+			if dt == "Group Booking":
+				return _AttrDict(group_row) if group_row else None
+			return None
+
+		def fake_get_values(dt, filters=None, fieldname=None, as_dict=False, pluck=False, for_update=False, **kw):
+			if dt == "Company Billing Rule":
+				if pluck and isinstance(fieldname, str):
+					return [r.get(fieldname) for r in rules]
+				return list(rules)
+			return []
+
 		frappe_stub = SimpleNamespace(
 			_=lambda s: s,
 			throw=lambda msg: (_ for _ in ()).throw(RuntimeError(msg)),
-			db=SimpleNamespace(
-				get_value=lambda dt, name, fields=None, as_dict=False, for_update=False, **kw: (
-					res_row if dt == "Reservation" else None
-				),
-			),
+			db=SimpleNamespace(get_value=fake_get_value, get_values=fake_get_values),
 			get_doc=lambda d: FakeDoc(d),
 		)
+		room_charges = frozenset({
+			"Room", "Meal Plan", "Room Levy", "Early Check-in", "Late Checkout", "Early Departure",
+			"Cleaning Fee", "Extra Guests", "Discount", "Rate Adjustment",
+		})
+		defaults_map = {
+			"Room and F&B": room_charges | {"Food & Beverage"},
+			"Room only": room_charges,
+			"Everything": None,
+			"Nothing (guest pays unless rules say so)": frozenset(),
+		}
+		settings_mod = ModuleType("kamra.settings")
+		settings_mod.get_setting = lambda prop, key: default_billing if key == "default_company_billing" else None
+		kamra_pkg = ModuleType("kamra")
+		kamra_pkg.__path__ = [str(KAMRA)]
+
 		ns = {
 			"frappe": frappe_stub,
 			"DIRECT_BILL": "Company Credit",
+			"COMPANY_BILLING_DEFAULTS": defaults_map,
+			"DEFAULT_COMPANY_BILLING": "Room and F&B",
 			"now_datetime": lambda: "2026-12-10 10:00:00",
 			"_window_key": lambda reservation=None, group_booking=None: {"reservation": reservation},
 			"next_window": lambda key, prop, start=2, for_update=False: start,
-			"_company_credit": lambda company: company == "Leo Africa Institute",
+			"_company_credit": lambda company: company == "Leo Africa Institute" and bool(credit_allowed),
 			"existing_company_folio": lambda res, for_update=False: None,
 			"_recalculate": lambda doc: None,
 		}
-		_load_functions("folio.py", ("open_window",), ns)
+		_load_functions(
+			"folio.py",
+			("default_company_billing", "_company_pays", "open_window"),
+			ns,
+			optional=("_company_policy_pays", "_stay_company_policy_pays"),
+		)
+		return ns, inserted, {"kamra": kamra_pkg, "kamra.settings": settings_mod}
 
-		# Default secondary window on a corporate stay auto-links Company + payee_company
-		name = ns["open_window"](reservation="RES-CORP", window_no=2)
-		self.assertEqual(name, "FOLIO-W2")
-		self.assertEqual(inserted[-1]["payee_type"], "Company")
-		self.assertEqual(inserted[-1]["payee_company"], "Leo Africa Institute")
-		self.assertEqual(inserted[-1]["folio_type"], "Company")
-		self.assertEqual(inserted[-1]["payment_method"], "Company Credit")
+	def test_p2_10_open_window_auto_links_corporate_payee_company(self):
+		ns, inserted, mods = self._run_open_window_harness(default_billing="Room and F&B", credit_allowed=1)
+		with patch.dict(sys.modules, mods):
+			# Default secondary window on a corporate stay auto-links Company + payee_company
+			name = ns["open_window"](reservation="RES-CORP", window_no=2)
+			self.assertEqual(name, "FOLIO-W2")
+			self.assertEqual(inserted[-1]["payee_type"], "Company")
+			self.assertEqual(inserted[-1]["payee_company"], "Leo Africa Institute")
+			self.assertEqual(inserted[-1]["folio_type"], "Company")
+			self.assertEqual(inserted[-1]["payment_method"], "Company Credit")
 
-		# Explicit Guest override is respected
-		ns["open_window"](reservation="RES-CORP", window_no=3, payee_type="Guest")
-		self.assertEqual(inserted[-1]["payee_type"], "Guest")
-		self.assertIsNone(inserted[-1]["payee_company"])
+			# Explicit Guest override is respected
+			ns["open_window"](reservation="RES-CORP", window_no=3, payee_type="Guest")
+			self.assertEqual(inserted[-1]["payee_type"], "Guest")
+			self.assertIsNone(inserted[-1]["payee_company"])
 
-		# Explicit bill_to_name (named friend) stays Guest
-		ns["open_window"](reservation="RES-CORP", window_no=4, bill_to_name="Guest Friend")
-		self.assertEqual(inserted[-1]["payee_type"], "Guest")
-		self.assertIsNone(inserted[-1]["payee_company"])
+			# Explicit bill_to_name (named friend) stays Guest
+			ns["open_window"](reservation="RES-CORP", window_no=4, bill_to_name="Guest Friend")
+			self.assertEqual(inserted[-1]["payee_type"], "Guest")
+			self.assertIsNone(inserted[-1]["payee_company"])
+
+	def test_p1_2_open_window_respects_billing_policy_siteless(self):
+		# P1-2: Under "Nothing (guest pays unless rules say so)", W2 must NOT silently bill Company Credit
+		ns, inserted, mods = self._run_open_window_harness(
+			default_billing="Nothing (guest pays unless rules say so)", credit_allowed=1,
+		)
+		with patch.dict(sys.modules, mods):
+			ns["open_window"](reservation="RES-CORP", window_no=2)
+			self.assertEqual(inserted[-1]["payee_type"], "Guest")
+			self.assertIsNone(inserted[-1]["payee_company"])
+			self.assertEqual(inserted[-1]["folio_type"], "Extra")
+			self.assertIsNone(inserted[-1]["payment_method"])
+
+			# Explicit caller choice (e.g. + Window UI) still links Company under Nothing policy
+			ns["open_window"](
+				reservation="RES-CORP", window_no=3,
+				payee_type="Company", payee_company="Leo Africa Institute",
+			)
+			self.assertEqual(inserted[-1]["payee_type"], "Company")
+			self.assertEqual(inserted[-1]["payee_company"], "Leo Africa Institute")
+
+		# P1-2: Under Nothing policy WITH explicit Company Billing Rule(pay_by="Company"), W2 auto-links
+		ns_rule, inserted_rule, mods_rule = self._run_open_window_harness(
+			default_billing="Nothing (guest pays unless rules say so)",
+			credit_allowed=1,
+			billing_rules=[{"charge_type": "Room", "transaction_code": None, "pay_by": "Company"}],
+		)
+		with patch.dict(sys.modules, mods_rule):
+			ns_rule["open_window"](reservation="RES-CORP", window_no=2)
+			self.assertEqual(inserted_rule[-1]["payee_type"], "Company")
+			self.assertEqual(inserted_rule[-1]["payee_company"], "Leo Africa Institute")
+
+		# P1-2: Non-credit company with no billing rules pays nothing -> W2 stays Guest
+		ns_nocred, inserted_nocred, mods_nocred = self._run_open_window_harness(
+			default_billing="Room and F&B", credit_allowed=0,
+		)
+		with patch.dict(sys.modules, mods_nocred):
+			ns_nocred["open_window"](reservation="RES-CORP", window_no=2)
+			self.assertEqual(inserted_nocred[-1]["payee_type"], "Guest")
+			self.assertIsNone(inserted_nocred[-1]["payee_company"])
+
+	def test_p3_8_open_window_enforces_n_gte_2_guard_on_company_folio_type_siteless(self):
+		# P3-8: Explicit n >= 2 guard ensures Window 1 NEVER auto-links Company even if folio_type="Company"
+		ns_w1, inserted_w1, mods_w1 = self._run_open_window_harness(
+			default_billing="Room and F&B", credit_allowed=1,
+		)
+		with patch.dict(sys.modules, mods_w1):
+			ns_w1["open_window"](reservation="RES-CORP", window_no=1, folio_type="Company")
+			self.assertEqual(inserted_w1[-1]["window_no"], 1)
+			self.assertEqual(inserted_w1[-1]["payee_type"], "Guest")
+			self.assertIsNone(inserted_w1[-1]["payee_company"])
+
+	def test_p2_4_latest_folio_proforma_includes_stay_date_on_lines(self):
+		payload = {
+			"property": {"legal_name": "SEB HOTEL MUYENGA LTD", "currency": "UGX"},
+			"guest": {"name": "David Okello"},
+			"folio": {"name": "FOLIO-1", "payments_total": 0, "charges": []},
+			"stay": {
+				"reservation": "RES-1", "room": "102", "room_number": "102",
+				"room_type": "JS", "room_type_name": "Junior Suite",
+				"check_in": "2026-12-10", "check_out": "2026-12-13", "nights": 3,
+			},
+			"lines": [
+				{"posting_date": "2026-12-10", "stay_date": "2026-12-10", "description": "Night 1", "charge_type": "Room", "total": 415647},
+				{"posting_date": "2026-12-10", "stay_date": "2026-12-11", "description": "Night 2", "charge_type": "Room", "total": 415647},
+			],
+			"projected_lines": [
+				{"posting_date": "2026-12-10", "stay_date": "2026-12-12", "description": "Night 3", "charge_type": "Room", "total": 415647},
+			],
+			"payments": [],
+			"estimate": {"grand_total": 1246941, "balance": 1246941},
+		}
+		pf_row = _AttrDict(
+			name="PF-FOLIO-1-01", generated_on="2026-12-10 10:00:00",
+			payload=json.dumps(payload), grand_total=1246941, balance=1246941,
+		)
+		frappe_stub = SimpleNamespace(
+			db=SimpleNamespace(
+				get_value=lambda dt, filt, fields=None, as_dict=False, order_by=None, **kw: (
+					"Tankhill Inn By SEB" if dt == "Folio" else pf_row
+				),
+			),
+		)
+		crs_mod = ModuleType("kamra.crs")
+		crs_mod.assert_property_access = lambda prop: None
+		kamra_pkg = ModuleType("kamra")
+		kamra_pkg.__path__ = [str(KAMRA)]
+		ns = {"frappe": frappe_stub, "json": json}
+		_load_functions("api.py", ("latest_folio_proforma",), ns)
+		with patch.dict(sys.modules, {"kamra": kamra_pkg, "kamra.crs": crs_mod}):
+			out = ns["latest_folio_proforma"]("FOLIO-1")
+		self.assertEqual([line.get("stay_date") for line in out["invoice"]["lines"]], ["2026-12-10", "2026-12-11"])
+		self.assertEqual([line.get("stay_date") for line in out["invoice"]["projected_lines"]], ["2026-12-12"])
+
+	def test_p2_3_save_routing_instruction_never_opens_folio_on_closed_stay_siteless(self):
+		opened_windows = []
+
+		class FakeRoutingDoc(_AttrDict):
+			def __getattr__(self, key):
+				return self.get(key)
+
+			def is_new(self):
+				return not bool(self.get("name"))
+
+			def set(self, key, val):
+				self[key] = val
+
+			def append(self, key, val):
+				self.setdefault(key, []).append(_AttrDict(val))
+
+			def insert(self, ignore_permissions=False):
+				self["name"] = "RI-CLOSED-1"
+				return self
+
+			def save(self, ignore_permissions=False):
+				return self
+
+		def fake_get_value(dt, name, fields=None, as_dict=False, **kw):
+			if dt == "Reservation":
+				row = _AttrDict(
+					name=name, property="Tankhill Inn By SEB", status="Checked Out",
+					company="Leo Africa Institute", group_booking=None, pays_own_charges=0,
+				)
+				if isinstance(fields, str):
+					return row.get(fields)
+				return row
+			return None
+
+		frappe_stub = SimpleNamespace(
+			parse_json=json.loads,
+			throw=lambda msg, exc=None: (_ for _ in ()).throw(RuntimeError(msg)),
+			db=SimpleNamespace(exists=lambda *a, **kw: False, get_value=fake_get_value),
+			get_doc=lambda d: FakeRoutingDoc(d),
+		)
+		folio_mod = ModuleType("kamra.folio")
+		folio_mod.window_folio = lambda **kw: (
+			None if kw.get("existing_only") else (opened_windows.append(kw) or "FOLIO-UNWANTED")
+		)
+		folio_mod._stay_company_policy_pays = lambda *a, **kw: True
+		folio_mod._company_pays = lambda *a, **kw: True
+		savings_mod = ModuleType("kamra.savings")
+		savings_mod.log_action = lambda *a, **kw: None
+		kamra_pkg = ModuleType("kamra")
+		kamra_pkg.__path__ = [str(KAMRA)]
+
+		ns = {
+			"frappe": frappe_stub,
+			"_": lambda s: s,
+			"cint": lambda v: int(v or 0),
+			"flt": lambda v: float(v or 0),
+			"DAYS": ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"),
+			"assert_record_access": lambda *a, **kw: None,
+			"assert_property_access": lambda *a, **kw: None,
+			"_resolve_routing_scope": lambda res, gb: ("Tankhill Inn By SEB", {"reservation": res}),
+			"_serialize_instruction": lambda doc: dict(doc),
+			"line_code": lambda ct, tc=None: tc,
+			"code_charge_type": lambda tc: None,
+		}
+		_load_functions("routing.py", ("save_routing_instruction",), ns, optional=("_routing_instruction_company_pays",))
+		with patch.dict(sys.modules, {
+			"kamra": kamra_pkg,
+			"kamra.folio": folio_mod,
+			"kamra.savings": savings_mod,
+		}):
+			ns["save_routing_instruction"]({
+				"reservation": "RES-CLOSED",
+				"target_type": "Window",
+				"target_window": 2,
+				"codes": [{"charge_type": "Room"}],
+			})
+		self.assertEqual(opened_windows, [], "Saving routing on a Checked Out stay must never open a folio")
 
 	def test_p2_10_proforma_pdf_uses_stay_date_for_advance_billed_nights(self):
 		captured_html = []
@@ -306,7 +527,9 @@ except ImportError:
 if _real_frappe is not None:
 	from kamra import api as _kamra_api
 	from kamra import folio as _kamra_folio
+	from kamra import ledger as _kamra_ledger
 	from kamra import routing as _kamra_routing
+	from kamra import settings as _kamra_settings
 	from kamra.tests.audit_fixtures import (
 		TODAY,
 		AuditTestCase,
@@ -337,7 +560,9 @@ if _real_frappe is not None:
 				gst_rate_high=0,
 				rates_include_tax=1,
 				require_cashier_pin=0,
+				default_company_billing="Room and F&B",
 			)
+			_kamra_settings.clear_cache(PROP_KUX2)
 			self.rt_js = make_room_type(PROP_KUX2, code="JS", room_type_name="Junior Suite", base_price=415647)
 			self.rt_dlx = make_room_type(PROP_KUX2, code="DLX", room_type_name="Deluxe", base_price=500000)
 			self.r102 = make_room(PROP_KUX2, self.rt_js, "102")
@@ -356,12 +581,17 @@ if _real_frappe is not None:
 			):
 				_real_frappe.db.set_value("Room", room_name, "housekeeping_status", hk)
 
-		def _make_corp(self, name: str = CORP_KUX2, credit: int = 1) -> str:
+		def tearDown(self):
+			_kamra_settings.clear_cache(PROP_KUX2)
+			super().tearDown()
+
+		def _make_corp(self, name: str = CORP_KUX2, credit: int = 1, rules=()) -> str:
 			if _real_frappe.db.exists("Corporate Account", name):
 				doc = _real_frappe.get_doc("Corporate Account", name)
 			else:
 				doc = _real_frappe.get_doc({"doctype": "Corporate Account", "company_name": name})
 			doc.credit_allowed = credit
+			doc.set("billing_rules", [{"charge_type": c, "pay_by": p} for c, p in rules])
 			if doc.is_new():
 				doc.insert(ignore_permissions=True)
 			else:
@@ -416,6 +646,146 @@ if _real_frappe is not None:
 			self.assertEqual(w2_vals.payee_type, "Company")
 			self.assertEqual(w2_vals.payee_company, corp)
 			self.assertEqual(w2_vals.payment_method, "Company Credit")
+
+		def test_bench_p1_2_nothing_policy_blocks_silent_company_auto_link_on_laundry_routing(self):
+			_real_frappe.db.set_value(
+				"Property", PROP_KUX2, "default_company_billing",
+				"Nothing (guest pays unless rules say so)",
+			)
+			_kamra_settings.clear_cache(PROP_KUX2)
+			corp = self._make_corp(CORP_KUX2, credit=1, rules=())
+			res = make_reservation(
+				PROP_KUX2, self.rt_js, TODAY, d(2), status="Checked In", room=self.r102,
+				booking_type="Corporate", company=corp,
+			)
+			_kamra_folio.open_folio(res)
+
+			# Routing Laundry to W2 under "Nothing (guest pays...)" must NOT silently bill Company Credit
+			_kamra_routing.save_routing_instruction({
+				"reservation": res.name,
+				"target_type": "Window",
+				"target_window": 2,
+				"codes": [{"charge_type": "Laundry"}],
+			})
+			posted = _kamra_api.post_stay_charge(res.name, "Laundry", "Express shirt press", 50000)
+			w2_vals = _real_frappe.db.get_value(
+				"Folio", posted["folio"],
+				["window_no", "folio_type", "payee_type", "payee_company", "payment_method"],
+				as_dict=True,
+			)
+			self.assertEqual(w2_vals.window_no, 2)
+			self.assertEqual(w2_vals.payee_type, "Guest")
+			self.assertIsNone(w2_vals.payee_company)
+			self.assertNotEqual(w2_vals.payment_method, "Company Credit")
+
+			# Explicit caller choice (e.g. + Window UI) still creates a Company window under Nothing policy
+			w3 = _kamra_folio.open_window(
+				reservation=res.name, window_no=3,
+				payee_type="Company", payee_company=corp,
+			)
+			w3_vals = _real_frappe.db.get_value(
+				"Folio", w3, ["payee_type", "payee_company", "payment_method"], as_dict=True,
+			)
+			self.assertEqual(w3_vals.payee_type, "Company")
+			self.assertEqual(w3_vals.payee_company, corp)
+			self.assertEqual(w3_vals.payment_method, "Company Credit")
+
+			# Company Billing Rule with pay_by="Company" overrides Nothing default -> auto-links W2
+			corp_rule = self._make_corp("UT KUX2 Rule Corp", credit=1, rules=(("Room", "Company"),))
+			res_rule = make_reservation(
+				PROP_KUX2, self.rt_js, TODAY, d(2), status="Checked In", room=self.r112,
+				booking_type="Corporate", company=corp_rule,
+			)
+			_kamra_folio.open_folio(res_rule)
+			_kamra_routing.save_routing_instruction({
+				"reservation": res_rule.name,
+				"target_type": "Window",
+				"target_window": 2,
+				"codes": [{"charge_type": "Room"}],
+			})
+			w2_rule = _kamra_folio.window_folio(reservation=res_rule.name, window_no=2, existing_only=True)
+			self.assertTrue(w2_rule)
+			w2_rule_vals = _real_frappe.db.get_value(
+				"Folio", w2_rule, ["payee_type", "payee_company", "payment_method"], as_dict=True,
+			)
+			self.assertEqual(w2_rule_vals.payee_type, "Company")
+			self.assertEqual(w2_rule_vals.payee_company, corp_rule)
+			self.assertEqual(w2_rule_vals.payment_method, "Company Credit")
+
+		def test_bench_p3_8_window_one_stays_guest_even_when_company_folio_type_passed(self):
+			corp = self._make_corp(CORP_KUX2, credit=1, rules=())
+			res = make_reservation(
+				PROP_KUX2, self.rt_js, d(3), d(5), status="Confirmed",
+				booking_type="Corporate", company=corp,
+			)
+			w1 = _kamra_folio.open_window(reservation=res.name, window_no=1, folio_type="Company")
+			w1_vals = _real_frappe.db.get_value(
+				"Folio", w1, ["window_no", "payee_type", "payee_company", "payment_method"], as_dict=True,
+			)
+			self.assertEqual(w1_vals.window_no, 1)
+			self.assertEqual(w1_vals.payee_type, "Guest")
+			self.assertIsNone(w1_vals.payee_company)
+			self.assertNotEqual(w1_vals.payment_method, "Company Credit")
+
+		def test_bench_p2_3_save_routing_instruction_never_opens_folio_on_closed_stays(self):
+			corp = self._make_corp(CORP_KUX2, credit=1, rules=())
+			for closed_status, offset in (("Checked Out", 4), ("Cancelled", 7)):
+				with self.subTest(status=closed_status):
+					res = make_reservation(
+						PROP_KUX2, self.rt_js, d(offset), d(offset + 2), status="Confirmed",
+						booking_type="Corporate", company=corp,
+					)
+					_real_frappe.db.set_value("Reservation", res.name, "status", closed_status)
+					created = _kamra_routing.save_routing_instruction({
+						"reservation": res.name,
+						"target_type": "Window",
+						"target_window": 2,
+						"codes": [{"charge_type": "Room"}],
+					})
+					self.assertIsNone(
+						_kamra_folio.window_folio(reservation=res.name, window_no=2, existing_only=True),
+						f"Saving routing on {closed_status} stay must never open W2",
+					)
+					_kamra_routing.save_routing_instruction({
+						"name": created["name"],
+						"reservation": res.name,
+						"target_type": "Window",
+						"target_window": 2,
+						"codes": [{"charge_type": "Room"}],
+						"limit_type": "Percent",
+						"limit_value": 50,
+					})
+					self.assertEqual(
+						_real_frappe.db.count("Folio", {"reservation": res.name, "status": "Open"}),
+						0,
+						f"Editing routing on {closed_status} stay must never create an Open folio",
+					)
+
+		def test_bench_p2_4_latest_folio_proforma_exposes_stay_date_for_advance_billed_nights(self):
+			res = make_reservation(
+				PROP_KUX2, self.rt_js, TODAY, d(2), status="Checked In", room=self.r102,
+			)
+			w1 = _kamra_folio.open_folio(res)
+			doc = _real_frappe.get_doc("Folio", w1)
+			doc.append("charges", {
+				"posting_date": TODAY, "stay_date": TODAY, "charge_type": "Room",
+				"reservation": res.name, "description": "Advance night 1",
+				"qty": 1, "rate": 415647, "amount": 415647, "gst_rate": 0, "auto_posted": 1,
+			})
+			doc.append("charges", {
+				"posting_date": TODAY, "stay_date": d(1), "charge_type": "Room",
+				"reservation": res.name, "description": "Advance night 2",
+				"qty": 1, "rate": 415647, "amount": 415647, "gst_rate": 0, "auto_posted": 1,
+			})
+			_kamra_folio._recalculate(doc)
+			doc.save(ignore_permissions=True)
+			_kamra_ledger.generate_proforma(w1)
+
+			latest = _kamra_api.latest_folio_proforma(w1)
+			self.assertIsNotNone(latest)
+			by_desc = {line["description"]: line for line in latest["invoice"]["lines"]}
+			self.assertEqual(by_desc["Advance night 1"].get("stay_date"), str(TODAY))
+			self.assertEqual(by_desc["Advance night 2"].get("stay_date"), str(d(1)))
 
 		def test_bench_p3_03_reservation_detail_rate_plan_name_strips_property_prefix(self):
 			plan_doc = _real_frappe.get_doc({
