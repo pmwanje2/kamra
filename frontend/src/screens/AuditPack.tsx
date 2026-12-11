@@ -1062,13 +1062,52 @@ function Occupancy({ p: saved }: { p: Pack }) {
           amountCol("standard_rate","Standard rate"),amountCol("booked_rate","Booked rate"),amountCol("posted_rate","Posted"),
           amountCol("tax","Tax"),amountCol("total","Total"),countCol("variance_pct","Var %"),{key:"checked_in_by",label:"Check-in user"}]}/>
       </Fragment>)}
-      {p.checked_out_settlements && <>
-        <Sub>{t("Checked-out settlement summary")}</Sub>
-        <DataTable dense rows={p.checked_out_settlements} cols={[{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
-          {key:"invoice_number",label:"Invoice"},{key:"arrival",label:"Arrival",kind:"date"},{key:"departure",label:"Departure",kind:"date"},
-          {key:"nights",label:"Nights",kind:"num",render:(r: Pack) => r.stay_type === "day_use" ? t("Day use") : (r.nights ?? "-")},amountCol("room_revenue","Room revenue"),amountCol("extras","Extras"),amountCol("discount","Discount"),
-          amountCol("tax","Tax"),amountCol("payment","Payment"),amountCol("balance","Balance")]}/>
-      </>}
+      {p.checked_out_settlements && (() => {
+        const coRows: Pack[] = p.checked_out_settlements
+        const coCols: Col[] = [
+          { key: "room", label: "Room" },
+          { key: "guest_name", label: "Guest" },
+          { key: "invoice_number", label: "Invoice" },
+          { key: "arrival", label: "Arrival", kind: "date" },
+          { key: "departure", label: "Departure", kind: "date" },
+          { key: "nights", label: "Nights", kind: "num", render: (r: Pack) => r.stay_type === "day_use" ? t("Day use") : (r.nights ?? "-") },
+          amountCol("room_revenue", "Room revenue"),
+          amountCol("discount", "Discount"),
+          amountCol("extras", "Extras"),
+          ...(coRows.some((r) => "levy" in r) ? [amountCol("levy", "Levy")] : []),
+          amountCol("tax", "Tax"),
+          ...(coRows.some((r) => "outlet_transfers" in r) ? [amountCol("outlet_transfers", "Outlet transfers")] : []),
+          ...(coRows.some((r) => "tips" in r) ? [amountCol("tips", "Tips")] : []),
+          ...(coRows.some((r) => Number(r.opening || 0) !== 0) ? [amountCol("opening", "Opening balance")] : []),
+          ...(coRows.some((r) => Number(r.other || 0) !== 0) ? [amountCol("other", "Other")] : []),
+          ...(coRows.some((r) => "total_charged" in r) ? [amountCol("total_charged", "Total charged")] : []),
+          amountCol("payment", "Payment"),
+          amountCol("balance", "Balance"),
+          ...(coRows.some((r) => Number(r.identity_variance || 0) !== 0 || r.warning === "KMR-COF-001")
+            ? [{
+                key: "identity_variance",
+                label: "Unreconciled difference",
+                kind: "money" as const,
+                render: (r: Pack) => (
+                  <span className="inline-flex items-center gap-1.5">
+                    {money(r.identity_variance)}
+                    {r.warning === "KMR-COF-001" && <Badge tone="amber">KMR-COF-001</Badge>}
+                  </span>
+                ),
+              }]
+            : []),
+        ]
+        const hasTransfersCol = coRows.some((r) => "outlet_transfers" in r)
+        return <>
+          <Sub>{t("Checked-out settlement summary")}</Sub>
+          <DataTable dense rows={coRows} cols={coCols} />
+          {hasTransfersCol && (
+            <p className="mt-1.5 text-xs text-muted-ink">
+              {t("Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.")}
+            </p>
+          )}
+        </>
+      })()}
       <Sub>{t("Arrivals")}</Sub>
       <DataTable cols={MOVE_COLS} rows={p.arrivals || []} dense />
       <Sub>{t("Departures")}</Sub>

@@ -6295,9 +6295,11 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 	# per-line service codes + a summary of what was actually bought
 	from kamra.folio import void_pairs
 	pairs = void_pairs(doc)
+	charge_by_name = {c.name: c for c in doc.charges}
 	lines, by_rate, by_head = [], {}, {}
 	for c in doc.charges:
 		code = loc.service_code_for(pack, prop, c.charge_type)
+		orig_charge = charge_by_name.get(c.get("reversal_of")) if c.get("reversal_of") else None
 		lines.append({
 			"row": c.name, "posting_date": str(c.posting_date),
 			"charge_type": c.charge_type, "description": c.description,
@@ -6315,6 +6317,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			"split_of": c.get("split_of"),
 			"reservation": c.get("reservation"),
 			"stay_date": str(c.stay_date) if c.get("stay_date") else None,
+			"is_outlet_transfer": bool(c.get("source_ref") or (orig_charge and orig_charge.get("source_ref"))),
 		})
 		c_amount = Decimal(str(c.amount or 0))
 		c_tax = Decimal(str(c.gst_amount or 0))

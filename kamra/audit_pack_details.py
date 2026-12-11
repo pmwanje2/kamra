@@ -344,6 +344,11 @@ def checked_out_settlements(property, bd):
 		 "order_pattern": audit_report._ORDER_PATTERN, **b.params}, as_dict=True)
 	project_settlement_balances([r for r in rows if r.name], property)
 	minor_unit = Decimal(1).scaleb(-places)
+	half_unit = minor_unit / Decimal(2)
+	component_fields = (
+		"room_revenue", "discount", "extras", "levy", "tax",
+		"outlet_transfers", "tips", "opening", "other",
+	)
 	money_fields = (
 		"room_revenue", "room_revenue_base", "adjustment", "discount", "extras",
 		"levy", "tax", "outlet_transfers", "tips", "opening", "other", "total_charged",
@@ -352,19 +357,30 @@ def checked_out_settlements(property, bd):
 		nights = (getdate(row.departure) - getdate(row.arrival)).days
 		row["nights"] = nights
 		row["stay_type"] = "day_use" if row.pop("is_day_use", 0) and nights == 0 else "overnight"
+		raw_components_sum = sum((Decimal(str(row.get(k) or 0)) for k in component_fields), Decimal(0))
+		raw_variance = Decimal(str(row.get("total_charged") or 0)) - raw_components_sum
+		raw_room_eq_parts = abs(
+			Decimal(str(row.get("room_revenue") or 0))
+			- (Decimal(str(row.get("room_revenue_base") or 0)) + Decimal(str(row.get("adjustment") or 0)))
+		) < half_unit
 		for field in money_fields:
 			row[field] = _round_currency(flt(row.get(field)), places)
-		components_sum = (
-			Decimal(str(row["room_revenue"]))
-			+ Decimal(str(row["discount"]))
-			+ Decimal(str(row["extras"]))
-			+ Decimal(str(row["levy"]))
-			+ Decimal(str(row["tax"]))
-			+ Decimal(str(row["outlet_transfers"]))
-			+ Decimal(str(row["tips"]))
-			+ Decimal(str(row["opening"]))
-			+ Decimal(str(row["other"]))
-		)
+		components_sum = sum((Decimal(str(row[k])) for k in component_fields), Decimal(0))
+		residual = Decimal(str(row["total_charged"])) - components_sum
+		if residual and abs(raw_variance) < half_unit:
+			pms_buckets = [k for k in ("room_revenue", "extras", "discount") if Decimal(str(row[k])) != 0]
+			if pms_buckets:
+				dominant = max(pms_buckets, key=lambda k: abs(Decimal(str(row[k]))))
+				row[dominant] = _round_currency(Decimal(str(row[dominant])) + residual, places)
+				if dominant == "room_revenue" and raw_room_eq_parts:
+					sub_buckets = [k for k in ("room_revenue_base", "adjustment") if Decimal(str(row[k])) != 0]
+					if sub_buckets:
+						sub_dom = max(sub_buckets, key=lambda k: abs(Decimal(str(row[k]))))
+						sub_residual = Decimal(str(row["room_revenue"])) - (
+							Decimal(str(row["room_revenue_base"])) + Decimal(str(row["adjustment"]))
+						)
+						row[sub_dom] = _round_currency(Decimal(str(row[sub_dom])) + sub_residual, places)
+				components_sum += residual
 		row["identity_variance"] = _round_currency(Decimal(str(row["total_charged"])) - components_sum, places)
 		if abs(Decimal(str(row["identity_variance"]))) >= minor_unit:
 			row["warning"] = "KMR-COF-001"

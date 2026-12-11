@@ -397,15 +397,24 @@ def tax_collected(property: str, start, end) -> float:
 	from kamra import net_basis
 
 	b = net_basis.for_property(property)
+	extra_joins = ""
 	extra_filter = ""
 	if b.mode != net_basis.STANDALONE:
-		extra_filter = " AND fc.charge_type NOT IN ('Room Levy', 'Outlet Tip') "
+		extra_joins = (
+			" LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of "
+			"LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code "
+		)
+		extra_filter = (
+			" AND fc.charge_type NOT IN ('Room Levy', 'Outlet Tip') "
+			"AND IFNULL(fc.transaction_code, '') != '9300' "
+			"AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment') "
+		)
 		if frappe.get_meta("Folio Charge").has_field("source_ref"):
-			extra_filter += " AND IFNULL(fc.source_ref, '') = '' "
+			extra_filter += " AND IFNULL(fc.source_ref, '') = '' AND IFNULL(orig.source_ref, '') = '' "
 	folio = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- only canonical billing and net_basis expressions are interpolated
 		f"""SELECT COALESCE(SUM({b.vat}), 0)
 		   FROM `tabFolio Charge` fc JOIN `tabFolio` f ON fc.parent = f.name
-		   {b.joins}
+		   {b.joins}{extra_joins}
 		   WHERE f.property = %(p)s AND {basis.BILLED_IN_PERIOD}
 		     AND fc.charge_type != 'Opening Balance' AND IFNULL(fc.transaction_code, '') != '8900'
 		     {extra_filter}""",

@@ -196,14 +196,13 @@ def for_property(property: str, *, refresh: bool = False) -> NetBasis:
 		log = getattr(frappe.local, "message_log", None)
 		if isinstance(log, list) and len(log) > before_log:
 			del log[before_log:]
-		if refresh:
-			frappe.cache().delete_value(cache_key)
+		frappe.cache().delete_value(cache_key)
 	else:
 		if isinstance(tb, dict) and cint(tb.get("determined")):
 			rate = float(tb.get("rate") or 0.0)
 			mode = BRIDGE_INCLUSIVE if cint(tb.get("inclusive")) else BRIDGE_EXCLUSIVE
 			frappe.cache().set_value(cache_key, {"mode": mode, "rate": rate}, expires_in_sec=CACHE_TTL)
-		elif refresh:
+		else:
 			frappe.cache().delete_value(cache_key)
 
 	basis = _build_basis(mode, rate, places)

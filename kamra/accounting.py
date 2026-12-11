@@ -53,6 +53,12 @@ def export_invoices(property: str, from_date: str, to_date: str):
 	for fn in names:
 		inv = folio_invoice(fn)
 		f = inv["folio"]
+		if (
+			inv.get("tax_source") == "accounting_unavailable"
+			and not f.get("invoice_number")
+			and not (inv.get("document") or {}).get("is_final")
+		):
+			continue
 		bt = inv.get("bill_to")
 		lines = _lines_by_code(inv, components, ratios, places=places)
 		if inv.get("tax_source") == "accounting":
@@ -120,8 +126,11 @@ def _lines_by_code(inv: dict, components: list, ratios: dict, *, places: int = 2
 	empty code."""
 	from kamra.ledger import _round_currency
 
+	exclude_transfers = inv.get("tax_source") == "accounting"
 	groups: dict[tuple, dict] = {}
 	for ln in inv.get("lines") or []:
+		if exclude_transfers and ln.get("is_outlet_transfer"):
+			continue
 		code = ln.get("service_code") or ""
 		gl = ln.get("gl_code") or ""
 		rate = float(ln.get("gst_rate") or 0)
